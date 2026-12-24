@@ -276,6 +276,13 @@ def test_the_categories_of_pipenv(project):
     assert found.installed(found.wanted[0]).version == "8.0.0"
 
 
+@pytest.mark.parametrize("lock", [{"_meta": {"sources": [{"name": ["pypi"], "url": "https://pypi.org/simple"}]}, "default": {"a": {"version": "==1.0"}}},
+                                  {"_meta": {}, "default": {"a": {"version": "==1.0", "index": ["pypi"]}}}])
+def test_a_lockfile_with_parts_of_the_wrong_kind_was_not_read(project, lock):
+    found = project({"Pipfile": '[packages]\na = "*"\n', "Pipfile.lock": json.dumps(lock)})
+    assert not found.held and [gap for gap in found.gaps if gap.startswith("Pipfile.lock was not read")]
+
+
 @pytest.mark.parametrize("text", ["lockfileVersion: '9.0'\npackages:\n  7zip-bin@5.2.0:\n    resolution: {integrity: x}\n", "lockfileVersion: '6.0'\npackages:\n  /7zip-bin@5.2.0:\n    resolution: {integrity: x}\n",
                                   "lockfileVersion: 5.4\npackages:\n  /7zip-bin/5.2.0:\n    resolution: {integrity: x}\n"])
 def test_a_name_that_starts_with_a_digit(forge, text):

@@ -46,6 +46,12 @@ def test_well_known_packages_are_fine(desk):
     assert row["verdict"] == "fine" and row["notes"] == ["runs postinstall when it is installed"]
 
 
+def test_what_is_fine_is_written_down_and_checked_whole_before_the_install(desk):
+    order = desk("check", "helper", answers=made())["next_action"]
+    places = [order.index(words) for words in ("Write exactly these versions", "`packages check --changed`", "only then install")]
+    assert places == sorted(places)
+
+
 def test_a_python_package_is_fine(python):
     row = python.check("requests")
     assert (row["package"], row["verdict"], row["version"]) == ("pypi:requests", "fine", "2.34.2")
@@ -278,6 +284,20 @@ def test_a_licence_that_nobody_knows_is_worth_a_look(desk, licence):
     assert row["verdict"] == "look first" and f'"{licence}"' in row["why"]
 
 
+TORCH = "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib"
+
+
+@pytest.mark.parametrize("licence,why", [
+    *((text, "") for text in ("ISC License (ISCL)", "GNU Lesser General Public License v3 or later (LGPLv3+)", "MIT-CMU", "Apache-2.0 AND CNRI-Python", "BSD-3-Clause AND TCL", "Public Domain",
+                              "MIT No Attribution License (MIT-0)", "University of Illinois/NCSA Open Source License", "MIT/X11", TORCH)),
+    ("GNU General Public License v2 or later (GPLv2+)", "can oblige you to publish"),
+    *((text, "none of the open ones that are known here") for text in ("License", "No License", "Free Software", "Free Educational License", "Version 2", "OSI Approved", "MITRE", TORCH + " AND Evil"))])
+def test_a_text_is_open_where_it_names_open_licences_and_nothing_else(desk, licence, why):
+    """PyPI's own list of licences, and what the best-known packages state."""
+    row = desk.check("helper", answers=made(versions={**OLD, "1.1.0": ("2026-11-20", {"license": licence})}))
+    assert (row["verdict"], why in row["why"]) == ("look first" if why else "fine", True) and (why or len(row["facts"]["licence"]) <= 80)
+
+
 @pytest.mark.parametrize("text", ['[project]\nname = "shop"\nlicense = {text = "GPL-3.0-or-later"}\n', '[tool.poetry]\nname = "shop"\nlicense = "GPL-3.0-or-later"\n'])
 def test_a_python_project_under_the_same_licence_may_use_it(python, text):
     python.write({"pyproject.toml": text})
@@ -311,15 +331,52 @@ def test_a_mended_version_that_is_written_short(desk):
     assert desk.check("helper@1.0.3", "--fresh", answers=made(versions=versions, records=flaw("helper", "0", "9.0")))["instead"] == "9.0.0"
 
 
+def _told_osv(desk, word):
+    return any(line.startswith("osv") and word in line for line in [*desk.registry.sent, *desk.asked])
+
+
 @pytest.mark.parametrize("scope", ["@acme", "@types"])
 def test_a_name_that_npm_does_not_show_is_not_told_to_osv(desk, scope):
-    """A private package that npmjs.org hosts looks to everybody else as if it did not exist."""
+    """A private package that npmjs.org hosts looks to everybody else as if it did not exist, even in a scope that all know."""
     name = f"{scope}/ledger"
     desk.write({"package.json": {**MANIFEST, "dependencies": {name: "^1.0.0"}}, "package-lock.json": npm_lock(MANIFEST, {name: "1.0.0"})})
     row = desk.check(name, answers={f"npm {name}": None})
-    assert "only members of its scope" in row["why"] and row["verdict"] == "not checked"
+    assert "only members of its scope" in row["why"] and row["verdict"] == "not checked" and not _told_osv(desk, "ledger")
     desk("outdated", answers={f"npm {name}": None})
-    assert not any(line.startswith("osv") and "ledger" in line for line in [*desk.registry.sent, *desk.asked])
+    assert not _told_osv(desk, "ledger")
+
+
+def test_an_npm_that_fails_has_not_called_a_package_private(desk):
+    """The report gives the true cause, and a question that got no answer leaves it incomplete."""
+    manifest = {**MANIFEST, "dependencies": {"next": "16.5.3"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"next": "16.5.3", "@radix-ui/ledger": "1.0.0"})})
+    report = desk("outdated", answers={"npm @radix-ui/ledger": "registry.npmjs.org answered 503"})
+    told = json.dumps([report["not_checked"], report["gaps"], report["came_along"]])
+    assert not report["success"] and "answered 503" in told and "did not say so of this one" not in told and not _told_osv(desk, "ledger")
+
+
+@pytest.mark.parametrize("licence,why", [
+    ("BSL-1.1", "limits what it may be used for"), ("Business Source License 1.1", "limits what it may be used for"), ("MIT AND BUSL-1.1", "limits what it may be used for"),
+    ("GPL-3.0-only OR BUSL-1.1", "can oblige you to publish"), ("GPL-3.0-only OR SSPL-1.0", "can oblige you to publish"), ("BUSL-1.1 OR MIT", ""), ("BSL-1.0", "")])
+def test_a_choice_of_licences_is_as_good_as_the_best_open_one(desk, licence, why):
+    """A restricted licence beside a share-alike one leaves the share-alike one, whose duty has to be told."""
+    row = desk.check("helper", answers=made(versions={**OLD, "1.1.0": ("2026-11-20", {"license": licence})}))
+    assert (row["verdict"], why in row["why"]) == ("look first" if why else "fine", True), row["why"]
+
+
+@pytest.mark.parametrize("licence,verdict", [("MIT", "look first"), ("GPL-3.0-or-later", "fine")])
+def test_a_licence_that_only_a_classifier_names_counts_too(python, licence, verdict):
+    python.write({"pyproject.toml": f'[project]\nname = "shop"\nlicense = "{licence}"\n'})
+    answers = made_for_python("helper", {**AGES, "1.1": "2026-01-01"}, license=None, classifiers=["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"])
+    row = python.check("helper", answers=answers)
+    assert row["verdict"] == verdict and ("can oblige you to publish" in row["why"]) is (verdict != "fine"), row
+
+
+def test_a_build_with_a_label_is_no_release_that_was_withdrawn(python):
+    """Without a lockfile the pin alone says that another index supplies this build."""
+    python.write({"requirements.txt": "torch==2.99.0+cu999\n"})
+    row = python.check("pypi:torch", answers=made_for_python("torch", {**AGES, "2.0.0": "2023-03-01", "2.9.0": "2026-10-01"}))
+    assert row["verdict"] == "not checked" and "is a build that PyPI does not have" in row["why"] and "+" not in python.sent, row
 
 
 def test_a_build_record_of_another_repository_is_told(python):
@@ -334,7 +391,10 @@ def test_a_file_that_came_later_than_its_release(python):
     answers = made_for_python("helper", {**AGES, "1.1": "2024-01-01"})
     answers["pypi helper"]["releases"]["1.1"].append({"packagetype": "bdist_wheel", "filename": "helper-1.1-cp313-win_amd64.whl", "upload_time_iso_8601": "2026-12-24T09:00:00.000000Z", "yanked": False})
     row = python.check("helper", answers=answers)
-    assert row["verdict"] == "look first" and "2026-12-24" in row["why"] and row["facts"]["published"].startswith("2024-01-01")
+    assert row["verdict"] == "look first" and "a file was added to 1.1, which is from 2024-01-01, less than a day ago (2026-12-24 09:00 UTC)" in row["why"]
+    assert row["facts"]["published"].startswith("2024-01-01")
+    answers["pypi helper"]["releases"]["1.1"][0]["upload_time_iso_8601"] = "2026-12-24T08:50:00.000000Z"
+    assert "1.1 came out less than a day ago (2026-12-24 09:00 UTC)" in python.check("helper", "--fresh", answers=answers)["why"], "Nothing was added to a version whose files all came today."
 
 
 def test_malware_that_was_listed_since_the_answers_were_saved(desk):

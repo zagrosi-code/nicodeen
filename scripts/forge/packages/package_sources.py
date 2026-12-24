@@ -1,12 +1,13 @@
 """Who supplies a package name: a public registry, which may be asked about it, or a private one, whose names stay here.
 
-Asking a registry tells it the name. A nearer setting overrules a farther one, and among settings that are equally near the private
-one wins. A settings file that cannot be read could say anything, so names that hang on it count as private. A lockfile proves who
-supplied a package so far.
+Asking a registry tells it the name. So a setting that names a private registry always counts, and one that names a public registry
+only where the install that asks for the name surely goes by it. A settings file that cannot be read could say anything, so names
+that hang on it count as private. A lockfile proves who supplied a package so far, though not who supplies the next one.
 """
 
 from __future__ import annotations
 
+import posixpath
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import NamedTuple
@@ -14,13 +15,15 @@ from typing import NamedTuple
 from . import package_names as _names
 from . import package_projects as _projects
 from . import package_rows as _rows
-from . import package_settings as _settings
-from .package_settings import DEFAULT, EXTRA, LOST, NAMED, UNREAD, Setting
+from . import settings_places as _places
+from .package_settings import DEFAULT, EXTRA, LOST, MIRROR, NAMED, UNREAD, Setting
 
 # Open to everyone, so a name that comes from here is no secret; but it is not PyPI, so PyPI cannot answer for it.
 OPEN = {"download.pytorch.org", "download-r2.pytorch.org", "test.pypi.org", "pypi.nvidia.com", "data.pyg.org", "npm.jsr.io"}
 WHAT = {"npm": "the npm packages", "pypi": "the Python packages"}
-PROJECT = 2  # The place of the project's own settings among the layers: behind npm's `scope` and the environment.
+ANY = {"npm": frozenset({"npm", "pnpm", "yarn 1", "bun"}), "pypi": frozenset({"pip", "uv"})}  # Who may run an install where nothing says it.
+ADDRESSED = {"git": "Git", "file": "a folder", "url": "a plain address", "archive": "an archive", "another registry": "a registry that its entry names"}
+Name = tuple[str, str]  # Ecosystem and name.
 
 
 class Source(NamedTuple):
@@ -32,37 +35,58 @@ class Source(NamedTuple):
 
 
 class Sources:
-    """The settings that bear on a project, nearest first, and what its own files prove about single names.
+    """The settings that bear on a project, and what its own files prove about single names.
 
     `said` holds the names that the user called public, and is None where they said nothing. It overrules a registry or an index
     that merely stands for all names, never one that this name or its scope is tied to, or that a lockfile took this name from
     while others came from the public registry.
     """
 
-    def __init__(self, project: _projects.Project, settings: list[list[Setting]], said: Iterable[tuple[str, str]] | None = None) -> None:
-        self.settings = settings
+    def __init__(self, project: _projects.Project, settings: list[list[Setting]], said: Iterable[Name] | None = None) -> None:
+        self.project, self.settings = project, settings  # Of the environment, of the project, and of everything outside of it.
         self.said = None if said is None else frozenset(said)
-        rows = [*project.wanted, *project.held]
-        self.own = {(row.ecosystem, row.name) for row in rows if row.local == "workspace"} | project.names
-        self.tied: dict[tuple[str, str], str] = {(row.ecosystem, row.name): row.index for row in project.wanted if row.index}
-        self.placed: dict[tuple[str, str], str] = {}  # Names that uv takes from a folder or from Git, and the file that says so.
+        self.own = {(row.ecosystem, row.name) for row in (*project.wanted, *project.held) if row.local == "workspace"} | project.names
+        self.tied: dict[Name, str] = {(row.ecosystem, row.name): row.index for row in project.wanted if row.index}
+        self.placed: dict[Name, tuple[str, str]] = {}  # Names that come from elsewhere than a registry: from where, and the file that says so.
+        self.asked_in: dict[Name, set[str]] = defaultdict(set)  # The folders that an install runs in which asks for a name.
+        self.held: dict[Name, tuple[str, str]] = {}
+        self.locked: set[Name] = set()  # What some registry supplied.
+        self.others: dict[Name, dict[str, str]] = defaultdict(dict)  # By ecosystem and scope, the hosts that supplied packages, and the file that says so.
+        self.untold: set[str] = set()  # Ecosystems of which a lockfile holds packages without their supplier.
+        for row in project.wanted:
+            self.asked_in[row.ecosystem, row.name].add(project.run_in(row.ecosystem, posixpath.dirname(row.file)))
+            if row.local in ADDRESSED and row.kind != _rows.NESTED and not row.only:
+                self.placed.setdefault((row.ecosystem, row.name), (ADDRESSED[row.local], row.file))
         for folder, table in project.sources.items():
             for name in table:
-                row = _projects.told(name, folder, table)
-                if row.index:
-                    self.tied.setdefault(("pypi", name), row.index)
-                elif row.local:
-                    self.placed["pypi", name] = row.file
-        self.held: dict[tuple[str, str], tuple[str, str]] = {}
-        self.others: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)  # By ecosystem and scope, the hosts that supplied packages, and the file that says so.
-        for held in project.held:
-            if held.origin and held.origin not in OPEN:
+                told = _projects.told(name, folder, table)
+                if told.index:
+                    self.tied.setdefault(("pypi", name), told.index)
+                elif told.local in ADDRESSED:
+                    self.placed.setdefault(("pypi", name), (ADDRESSED[told.local], told.file))
+        self._read_locks()
+        self.judged: dict[Name, Source] = {}
+
+    def _read_locks(self) -> None:
+        """What the lockfiles prove, those that lie beside another one included."""
+        mirrored = any(setting.key == MIRROR for layer in self.settings for setting in layer)
+        for lock in (*self.project.locks, *self.project.unused):
+            for held in lock.held:
                 name = held.ecosystem, held.name
-                if self.held.get(name, ("",))[0] in {"", *_rows.PUBLIC[held.ecosystem]}:
-                    self.held[name] = held.origin, held.file
-                self.others[held.ecosystem, _scope(held.name)].setdefault(held.origin, held.file)
+                self.asked_in[name].add(posixpath.dirname(lock.file))
+                if held.local:
+                    if held.local in ADDRESSED:
+                        self.placed.setdefault(name, (ADDRESSED[held.local], held.file))
+                    continue
+                self.locked.add(name)
+                public = held.origin in _rows.PUBLIC[held.ecosystem]
+                if not held.origin or public and mirrored and lock.tool in ("poetry", "pipenv"):
+                    self.untold.add(held.ecosystem)
+                elif held.origin not in OPEN:
+                    if self.held.get(name, ("",))[0] in {"", *_rows.PUBLIC[held.ecosystem]}:
+                        self.held[name] = held.origin, held.file
+                    self.others[held.ecosystem, _scope(held.name)].setdefault(held.origin, held.file)
         self.mixed = {ecosystem for (ecosystem, _), hosts in self.others.items() if hosts.keys() & _rows.PUBLIC[ecosystem]}  # Else one mirror may supply them all.
-        self.judged: dict[tuple[str, str], Source] = {}
 
     def judge(self, ecosystem: str, name: str) -> Source:
         """Who supplies a name."""
@@ -71,13 +95,26 @@ class Sources:
             self.judged[key] = self._judge(*key)
         return self.judged[key]
 
-    def _nearest(self, ecosystem: str, key: str) -> Setting | None:
-        """What decides about a kind of names: the nearest setting for it, or a nearer file that nobody could read. Of several that are equally near, a private one."""
+    def _goes_by(self, line: Setting, name: Name) -> bool:
+        """Whether every install that asks for a name goes by a line: it runs in the folder that the line stands in, with a tool that reads it there."""
+        ecosystem = name[0]
+        for folder in self.asked_in.get(name) or {self.project.run_in(ecosystem, self.project.near)}:
+            locks = [lock for lock in (*self.project.locks, *self.project.unused) if lock.ecosystem == ecosystem and posixpath.dirname(lock.file) == folder]
+            tools = {"yarn 1" if lock.tool == "yarn" and lock.old else lock.tool for lock in locks} | ({"uv"} if any(lock.tool == "pip" for lock in locks) else set())
+            if ecosystem == "npm" and (manager := self.project.managers.get(folder)) and not (manager == "yarn" and "yarn 1" in tools):
+                tools.add(manager)
+            if line.folder not in (None, folder) or not (tools or ANY[ecosystem]) <= line.tools:
+                return False
+        return True
+
+    def _decides(self, name: Name, key: str) -> Setting | None:
+        """What decides about a kind of names: a line that names a private registry, a file that nobody could read, or a public line that surely counts."""
         for layer in self.settings:
-            found = [setting for setting in layer if setting.ecosystem == ecosystem and setting.key == key]
-            private = next((setting for setting in found if setting.host not in _rows.PUBLIC[ecosystem]), None)
-            lost = next((setting for setting in layer if setting.ecosystem == ecosystem and setting.key == LOST), None)
-            if decides := private or lost or next(iter(found), None):
+            lines = [line for line in layer if line.ecosystem == name[0]]
+            mine = [line for line in lines if line.key == key or key == DEFAULT and line.key == MIRROR]
+            private = next((line for line in mine if line.host not in _rows.PUBLIC[name[0]]), None)
+            lost = next((line for line in lines if line.key == LOST), None)
+            if decides := private or lost or next((line for line in mine if self._goes_by(line, name)), None):
                 return decides
         return None
 
@@ -87,59 +124,61 @@ class Sources:
 
     def _overruled(self, ecosystem: str) -> bool:
         """Whether the project itself puts a private registry in the place of the public one. npm then means that one wherever a lockfile names registry.npmjs.org."""
-        layer = self.settings[PROJECT] if len(self.settings) > PROJECT else []
-        return any(setting.ecosystem == ecosystem and setting.key == DEFAULT and setting.host not in _rows.PUBLIC[ecosystem] for setting in layer)
+        return any(line.ecosystem == ecosystem and line.key == DEFAULT and line.host not in _rows.PUBLIC[ecosystem] for line in self.settings[1])
 
     def _judge(self, ecosystem: str, name: str) -> Source:
         hosts, scope, key = _rows.PUBLIC[ecosystem], _scope(name), (ecosystem, name)
         if key in self.own:
             return Source("private", "this project's own package")
-        called = self.said is not None and (key in self.said or _names.known(ecosystem, name))
+        listed = _names.listed(ecosystem, name)
+        called = self.said is not None and (key in self.said or listed)
         if index := self.tied.get(key):
             return self._indexed(ecosystem, index, called)
-        if key in self.placed:
-            return Source("private", f"{self.placed[key]} takes it from a folder or from Git")
-        near = self._nearest(ecosystem, scope) if scope else None
+        near = self._decides(key, scope) if scope else None
         if near and near.key != LOST:
             return Source("public", "") if near.host in hosts else Source("private", f"{_shown(near.host)} supplies {scope} ({near.where})")
-        proven = [self.held[key]] if key in self.held else [*self.others.get((ecosystem, scope), {}).items()] if scope else []
-        private = next((pair for pair in proven if pair[0] not in hosts), None)
+        proven = self.held.get(key)
+        if proven and proven[0] in hosts and (called or not self._overruled(ecosystem)):
+            return Source("public", "", self._open(ecosystem))
+        if key in self.placed and not listed:
+            return Source("private", f"{self.placed[key][1]} takes it from {self.placed[key][0]}")
+        private = proven if proven and proven[0] not in hosts else self._private(ecosystem, scope) if scope else None
         if called and not (private and ecosystem in self.mixed):
             return Source("public", "", self._open(ecosystem))
         if private:
-            return Source("private", f"{private[0]} supplied {'it' if key in self.held else f'others of {scope}'} ({private[1]})")
-        if proven and not self._overruled(ecosystem):
-            return Source("public", "", self._open(ecosystem))
+            return Source("private", f"{private[0]} supplied {'it' if private == proven else f'others of {scope}'} ({private[1]})")
         if near:
             return Source("private", f"nobody can tell who supplies {scope}: {near.where} could not be read")
+        if not listed and key not in self.locked and (file := self.project.around().get(key)):
+            return Source("private", f"a package of this repository has that name ({file})")
         return self._usual(ecosystem, name)
 
     def _indexed(self, ecosystem: str, index: str, called: bool) -> Source:
         """A name that the project ties to one index; `called` where the user calls it public."""
-        setting = self._nearest(ecosystem, NAMED + index)
-        host = setting.host if setting and setting.key != LOST else "pypi.org" if not setting and index.lower() == "pypi" else UNREAD
+        lines = [line for layer in self.settings for line in layer if line.ecosystem == ecosystem and line.key == NAMED + index]
+        line = next((line for line in lines if line.host not in _rows.PUBLIC[ecosystem]), next(iter(lines), None))
+        host = line.host if line else "pypi.org" if index.lower() == "pypi" else UNREAD
         if host in _rows.PUBLIC[ecosystem] or called and host in OPEN:
             return Source("public", "", host if host in OPEN else "")
         return Source("unsure" if host in OPEN else "private", f"{_shown(host)} supplies it (index {index})")
 
     def _usual(self, ecosystem: str, name: str) -> Source:
         """A name that neither the settings nor the lockfiles say anything special about."""
-        hosts = _rows.PUBLIC[ecosystem]
-        setting = self._nearest(ecosystem, DEFAULT)
-        if setting and setting.key == LOST:
-            return Source("private", f"nobody can tell who supplies {WHAT[ecosystem]}: {setting.where} could not be read")
-        if setting and setting.host not in hosts:
-            return Source("private", f"{_shown(setting.host)} supplies {WHAT[ecosystem]} ({setting.where})")
-        if ecosystem == "npm":
-            found = None if setting else self._private(ecosystem, "")
-            return Source("private", f"{found[0]} supplied others ({found[1]})") if found else Source("public", "")
-        found = self._private(ecosystem, "")
-        if found and not hosts & self.others[ecosystem, ""].keys():
-            return Source("private", f"{found[0]} supplied all others ({found[1]})")
+        hosts, line = _rows.PUBLIC[ecosystem], self._decides((ecosystem, name), DEFAULT)
+        if line and line.key == LOST:
+            return Source("private", f"nobody can tell who supplies {WHAT[ecosystem]}: {line.where} could not be read")
+        if line and line.host not in hosts:
+            return Source("private", f"{_shown(line.host)} supplies {WHAT[ecosystem]} ({line.where})")
         every = [setting for layer in self.settings for setting in layer if setting.ecosystem == ecosystem]
+        found, both = self._private(ecosystem, ""), bool(hosts & self.others[ecosystem, ""].keys())
+        if ecosystem == "npm":  # A public line outside the project is only what counts without one.
+            stands = both and line and line not in self.settings[2]
+            return Source("private", f"{found[0]} supplied others ({found[1]})") if found and not stands else Source("public", "")
+        if found and not both and ecosystem not in self.untold and not any(setting.host == found[0] and setting.key != DEFAULT for setting in every):
+            return Source("private", f"{found[0]} supplied all others ({found[1]})")
         extra = next((setting for setting in every if setting.key == EXTRA and setting.host not in hosts | OPEN), None)
         lost = next((setting for setting in every if setting.key == LOST), None)
-        if not _names.known(ecosystem, name) and (found or extra or lost):
+        if not _names.listed(ecosystem, name) and (found or extra or lost):
             why = (f"{_shown(extra.host)} may supply it ({extra.where})" if extra else f"{found[0]} supplied others ({found[1]})" if found
                    else f"another index may supply it: {lost.where} could not be read" if lost else "")
             return Source("unsure", why)
@@ -159,6 +198,6 @@ def _shown(host: str) -> str:
     return "a registry whose address cannot be read" if host == UNREAD else host
 
 
-def read(project: _projects.Project, where: _settings.Places | None = None, said: Iterable[tuple[str, str]] | None = None) -> Sources:
+def read(project: _projects.Project, where: _places.Places | None = None, said: Iterable[Name] | None = None) -> Sources:
     """The sources of a project's packages, from the environment, the project, the folders above it, the user's own files and the machine's."""
-    return Sources(project, _settings.layers(project, where or _settings.places()), said)
+    return Sources(project, _places.layers(project, where or _places.places()), said)

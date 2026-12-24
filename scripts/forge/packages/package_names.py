@@ -16,6 +16,7 @@ SHORTEST = 5  # Letters that the longer of two names needs: among shorter ones, 
 
 class Known(NamedTuple):
     names: frozenset[str]
+    scoped: frozenset[str]
     scopes: frozenset[str]
     joined: dict[str, str]  # Without separators, to the name.
     bare: dict[str, str]  # Without separators and affixes, to the name.
@@ -32,10 +33,21 @@ def _bare(ecosystem: str, name: str) -> str:
 @functools.lru_cache(maxsize=2)
 def _known(ecosystem: str) -> Known:
     listed = (known_npm_packages if ecosystem == "npm" else known_python_packages).NAMES.split()
-    scopes = known_npm_packages.SCOPES.split() if ecosystem == "npm" else ()
+    scopes, scoped, scope = known_npm_packages.SCOPES.split() if ecosystem == "npm" else (), set(), ""
+    for word in known_npm_packages.SCOPED.split() if ecosystem == "npm" else ():
+        if word.startswith("@"):
+            scope = word
+        else:
+            scoped.add(f"{scope}/{word}")
     # The more popular of two that look the same stands first in the list, so it is the last one written here.
-    return Known(frozenset(listed), frozenset(scopes), {_joined(name): name for name in reversed(listed)},
+    return Known(frozenset(listed), frozenset(scoped), frozenset(scopes), {_joined(name): name for name in reversed(listed)},
                  {_bare(ecosystem, name): name for name in reversed(listed)})
+
+
+def listed(ecosystem: str, name: str) -> bool:
+    """Whether a name itself is among the most downloaded, and so no secret. Beside the packages that all know, a scope may hold private ones."""
+    lists = _known(ecosystem)
+    return name in lists.names or name in lists.scoped
 
 
 def known(ecosystem: str, name: str) -> bool:

@@ -8,6 +8,7 @@ import posixpath
 import re
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -23,22 +24,25 @@ LOCKFILES = {
     "npm-shrinkwrap.json": ("npm", "npm"), "package-lock.json": ("npm", "npm"),
     "uv.lock": ("uv", "pypi"), "poetry.lock": ("poetry", "pypi"), "pdm.lock": ("pdm", "pypi"), "pylock.toml": ("pip", "pypi"),
     "Pipfile.lock": ("pipenv", "pypi")}
-Found = tuple[list[_rows.Held], dict[tuple[str, str], str], set[str]]  # What it holds, what was picked for whom, and the folders of the projects in it.
+# pnpm can keep a lockfile for each branch, and Python's standard one may have a name in its middle.
+NAMED = {re.compile(r"pnpm-lock\..+\.yaml"): "pnpm-lock.yaml", re.compile(r"pylock\.[^.]+\.toml"): "pylock.toml"}
 FOREIGN = "another package"  # The address of an entry leads to an archive of something else.
 # Rush copies its lockfiles into its `temp` folder, and the folders that they name are seen from there.
 RUSH = re.compile(r"((?:.*/)?common)/config/(?:rush|subspaces(/[^/]+))")
 BOMS = {codecs.BOM_UTF32_LE: "utf-32", codecs.BOM_UTF32_BE: "utf-32", codecs.BOM_UTF16_LE: "utf-16", codecs.BOM_UTF16_BE: "utf-16"}
+FOLDER = re.compile(r"(?:file|link|portal):|\.{0,2}/")
+PACKED = re.compile(r"\.(?:whl|zip|tgz|tbz2?|tar\.\w+)$")
+
+
+def usual(file: str) -> str:
+    """The name that a lockfile usually has, `pnpm-lock.yaml` for the `pnpm-lock.fix.yaml` of a branch; nothing for any other file."""
+    name = posixpath.basename(file)
+    return name if name in LOCKFILES else next((known for pattern, known in NAMED.items() if pattern.fullmatch(name)), "")
 
 
 def decoded(data: bytes) -> str:
     """The text of a file, whose first bytes may say that PowerShell wrote it as UTF-16."""
     return data.decode(next((name for mark, name in BOMS.items() if data.startswith(mark)), "utf-8-sig")).replace("\r\n", "\n")
-
-
-def _at(file: str, folder: str) -> str:
-    """A folder that a lockfile names, seen from the project's own folder."""
-    place = posixpath.normpath(posixpath.join(RUSH.sub(r"\1/temp\2", posixpath.dirname(file)), folder))
-    return "" if place == "." else place
 
 
 def _split(text: str) -> tuple[str, str]:
@@ -52,50 +56,89 @@ def _maps(value: object) -> Iterator[tuple[str, dict[str, Any]]]:
     return ((key, item) for key, item in value.items() if isinstance(item, dict)) if isinstance(value, dict) else iter(())
 
 
-def _npm(file: str, name: str, version: object, address: object = None, local: str = "") -> _rows.Held | None:
-    """A row for one npm package; None where the entry is no package that has a version."""
-    origin, word = _rows.supplier(address)
-    if not isinstance(version, str) or not _rows.valid("npm", name):
-        return None
-    if version.startswith("npm:"):  # The first lockfile format writes an alias into the version.
-        name, version = _split(version[4:])
-    if _ranges.parse("npm", version) is None:
-        local = local or _rows.supplier(version)[1] or "url"
-    if origin and not local:
-        before, inside, archive = unquote(urlsplit(str(address)).path).rpartition("/-/")
+@dataclass
+class _Found:
+    """What one lockfile says, entry by entry."""
+
+    file: str
+    held: list[_rows.Held] = field(default_factory=list)
+    picks: dict[tuple[str, str], str] = field(default_factory=dict)  # From a folder and a name, or a name and a range, to the version.
+    members: set[str] = field(default_factory=set)  # The folders of the projects in it.
+    odd: list[str] = field(default_factory=list)  # Entries that nobody can take apart.
+
+    def at(self, folder: str) -> str:
+        """A folder that the lockfile names, seen from the project's own folder."""
+        place = posixpath.normpath(posixpath.join(RUSH.sub(r"\1/temp\2", posixpath.dirname(self.file)), folder))
+        return "" if place == "." else place
+
+    def npm(self, name: str, version: object, address: object = None, local: str = "", seal: object = "") -> _rows.Held | None:
+        """Keep one npm package. An entry without a version may still have an address; one that says neither is odd."""
+        origin, word = _rows.supplier(address)
+        text = version if isinstance(version, str) else ""
+        if text.startswith("npm:"):  # The first lockfile format writes an alias into the version.
+            name, text = _split(text[4:])
+        if not _rows.valid("npm", name) or not (text or origin or word or local):
+            self.odd.append(name)
+            return None
+        if _ranges.parse("npm", text) is None:
+            said = _rows.supplier(text)[1]  # Of old pnpm, `code.example/acme/tool/0123abc` is an address, and no folder.
+            local = local or word or (said if not origin and (said != "file" or FOLDER.match(text)) else "") or "url"
+        if origin and not local:
+            local = _apart(name, text, origin, unquote(urlsplit(str(address)).path))
+        local = local or word
+        held = _rows.Held("npm", name, text if not local else "", self.file, "" if local else origin, local, _sign(address if origin or word else text, seal, local))
+        self.held.append(held)
+        return held
+
+    def python(self, name: str, version: object, origin: str, local: str, *address: object, seal: object = "") -> None:
+        text = version if isinstance(version, str) and not local else ""
+        self.held.append(_rows.Held("pypi", _rows.python_name(name), text, self.file, "" if local else origin, local, _sign(" ".join(map(str, address)), seal, local)))
+
+
+def _sign(address: object, seal: object, local: str) -> str:
+    """The mark of a package that no registry supplies. An archive may be exchanged behind its address, so its checksum counts too; a commit may not."""
+    return _rows.mark(f"{address} {seal if local in ('url', 'archive') and seal else ''}") if local else ""
+
+
+def _apart(name: str, version: str, origin: str, path: str) -> str:
+    """Why an address of an archive is none that a registry gives for this package and version; nothing where it is one."""
+    before, inside, archive = path.rpartition("/-/")
+    if not inside:
+        return "" if name.startswith("@") else "url"  # Registries put `/-/` before the file, except GitHub's, which has scoped packages alone.
+    scope, _, short = name.rpartition("/")
+    if origin in _rows.PUBLIC["npm"]:
+        return "" if before.endswith(f"/{name}") and archive.startswith(f"{short}-{version}.") else FOREIGN
+    # Other registries have addresses of their own: `@acme/ui/-/@acme/ui-1.0.0.tgz`, `@acme/ui/-/1.0.0/ui-1.0.0.tgz`, `@acme/ui/-/0123abc.tgz`.
+    said = re.match(r"(.+?)-(\d+\.\d+\.\d+.*?)\.(?:tgz|tar\.gz)$", archive.rpartition("/")[2])
+    if said:
+        return "" if said[1] in (short, f"{scope[1:]}-{short}") and said[2].partition("+")[0] == version.partition("+")[0] else FOREIGN
+    return "" if before.endswith(f"/{name}") else FOREIGN
+
+
+def _package_lock(found: _Found, text: str) -> None:
+    data = json.loads(text)
+    for place, entry in _maps(data.get("packages")):
+        folder, inside, alias = place.rpartition("node_modules/")
         if not inside:
-            local = "" if name.startswith("@") else "url"  # An archive from a plain address: registries put `/-/` before the file, except GitHub's.
-        elif not before.endswith(f"/{name}") or not archive.startswith(f"{name.rpartition('/')[2]}-{version}."):
-            local = FOREIGN
-    local = local or word
-    return _rows.Held("npm", name, version if not local else "", file, "" if local else origin, local, _rows.mark(address or version) if local else "")
-
-
-def _package_lock(file: str, text: str) -> Found:
-    data, held, picks, members = json.loads(text), [], {}, set()
-    if isinstance(data.get("packages"), dict):
-        for place, entry in _maps(data["packages"]):
-            folder, inside, alias = place.rpartition("node_modules/")
-            if not inside:
-                members.add(_at(file, place))
-                continue
-            name = entry["name"] if isinstance(entry.get("name"), str) else alias
-            local = "workspace" if entry.get("link") else ""
-            if row := _npm(file, name, entry.get("version", "" if local else None), entry.get("resolved") if not local else None, local):
-                held.append(row)
-                if "node_modules/" not in folder and not local:
-                    picks[_at(file, folder), alias] = row.version
-        return held, picks, members
+            found.members.add(found.at(place))
+            continue
+        name = entry["name"] if isinstance(entry.get("name"), str) else alias
+        row = found.npm(name, "", local="workspace") if entry.get("link") else found.npm(name, entry.get("version"), entry.get("resolved"), seal=entry.get("integrity"))
+        if row and not row.local and "node_modules/" not in folder:
+            found.picks[found.at(folder), alias] = row.version
+    old = _Found(found.file) if found.held else found  # npm 6 goes by this part, and npm 7 and 8 write both.
     waiting = [("", data.get("dependencies"))]
     while waiting:
         parent, level = waiting.pop()
         for alias, entry in _maps(level):
-            if row := _npm(file, alias, entry.get("version"), entry.get("resolved")):
-                held.append(row)
-                if not parent and not row.local:
-                    picks[_at(file, ""), alias] = row.version
+            row = old.npm(alias, entry.get("version"), entry.get("resolved"), seal=entry.get("integrity"))
+            if row and not row.local and not parent:
+                old.picks[old.at(""), alias] = row.version
             waiting.append((alias, entry.get("dependencies")))
-    return held, picks, members
+    if old is not found:
+        known = {(row.name, row.version, row.origin) for row in found.held}
+        placed = {row.name for row in found.held if row.local}
+        found.held += [row for row in old.held if (row.name not in placed if row.local else (row.name, row.version, row.origin) not in known)]
 
 
 def _pnpm_version(text: str) -> tuple[str, str]:
@@ -108,27 +151,27 @@ def _pnpm_version(text: str) -> tuple[str, str]:
     return (name, version) if named else ("", text.partition("_")[0])
 
 
-def _pnpm(file: str, text: str) -> Found:
-    data, held, picks, members = _yaml.load(text), [], {}, set()
+def _pnpm(found: _Found, text: str) -> None:
+    data = _yaml.load(text)
     for key, entry in _maps(data.get("packages")):
         name, version = _pnpm_version(key)
-        resolution = entry.get("resolution")
-        address = resolution.get("tarball") if isinstance(resolution, dict) else entry.get("tarball")
-        if row := _npm(file, name or str(entry.get("name", "")), version, address):
-            held.append(row)
+        resolution = entry["resolution"] if isinstance(entry.get("resolution"), dict) else {}
+        git = f"{resolution.get('repo')}#{resolution.get('commit')}" if resolution.get("type") == "git" else ""
+        found.npm(name or str(entry.get("name", "")), version, resolution.get("tarball") or entry.get("tarball") or git, "git" if git else "", resolution.get("integrity"))
     lists = _yaml_catalogs(data)
     projects = [*_maps(data.get("importers")), *_maps(data.get("projects"))]  # A file may hold a part in each format.
     for folder, project in projects or [(".", data)]:
-        members.add(_at(file, folder))
+        found.members.add(found.at(folder))
         for section in ("dependencies", "devDependencies", "optionalDependencies"):
             entries = project.get(section)
             for alias, chosen in entries.items() if isinstance(entries, dict) else ():
                 if isinstance(chosen, str) and chosen.startswith("catalog:"):
                     chosen = lists.get((chosen[8:] or "default", alias))
                 version = chosen.get("version") if isinstance(chosen, dict) else chosen
-                if isinstance(version, str) and not re.match(r"(?:link|file|workspace):", version):
-                    picks[_at(file, folder), alias] = _pnpm_version(version.removeprefix("npm:"))[1]
-    return held, picks, members
+                if isinstance(version, str) and version.startswith("link:") and _rows.valid("npm", alias):
+                    found.npm(alias, "", local="workspace")
+                elif isinstance(version, str) and not re.match(r"(?:file|workspace):", version):
+                    found.picks[found.at(folder), alias] = _pnpm_version(version.removeprefix("npm:"))[1]
 
 
 def _yaml_catalogs(data: dict[str, Any]) -> dict[tuple[str, str], Any]:
@@ -138,139 +181,170 @@ def _yaml_catalogs(data: dict[str, Any]) -> dict[tuple[str, str], Any]:
             for alias, chosen in entries.items()}
 
 
-def _yarn_classic(file: str, text: str) -> Found:
-    held, picks = [], {}
+def _yarn_classic(found: _Found, text: str) -> None:
     for block in re.split(r"\n(?=[^\s#])", "\n" + text):
         head, _, body = block.strip("\n").partition("\n")
-        version = re.search(r'^  version "([^"\n]*)"', body, re.M)
-        if not version or not head.endswith(":"):
+        if not head or head.startswith("#"):
             continue
-        resolved = re.search(r'^  resolved "([^"\n]*)"', body, re.M)
-        for spec in (quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|([^",\s][^",]*)', head[:-1])):
-            alias, wanted = _split(spec)
-            if row := _npm(file, _manifests.entry(alias, wanted, {})[0], version[1], resolved[1] if resolved else None):
-                held.append(row)
-                picks[alias, wanted.removeprefix("npm:")] = row.version
-    return held, picks, set()
+        said = {key: value for key, value in re.findall(r'^  "?(version|resolved|integrity)"? +"?([^"\s]+)', body, re.M)}
+        specs = [quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|([^",\s][^",]*)', re.sub(r":\s*(?:#.*)?$", "", head))]
+        for alias, wanted in map(_split, specs):
+            name, _, local = _manifests.entry(alias, wanted, {})
+            local = local if local in ("file", "archive") else ""
+            row = found.npm(name, said.get("version"), said.get("resolved") or (wanted if local else None), local, said.get("integrity"))
+            if row and not row.local:
+                found.picks[alias, wanted.removeprefix("npm:") or "*"] = row.version
 
 
-def _yarn(file: str, text: str) -> Found:
+def _yarn(found: _Found, text: str) -> None:
     if not re.search(r"(?m)^__metadata:", text):
-        return _yarn_classic(file, text)
-    held, picks, members = [], {}, set()
+        _yarn_classic(found, text)
+        return
     for key, entry in _maps(_yaml.load(text)):
+        if key == "__metadata":
+            continue
         name, reference = _split(str(entry.get("resolution", "")))
         kind, _, place = reference.partition(":")
         if kind == "workspace":
-            members.add(_at(file, place))
+            found.members.add(found.at(place))
         address = re.search(r"__archiveUrl=([^&]+)", reference)
-        local = {"npm": "", "patch": ""}.get(kind, _rows.supplier(reference)[1] or "url")
-        if row := _npm(file, name, entry.get("version"), unquote(address[1]) if address else reference if local else None, local):
-            held.append(row)
-            for spec in key.split(", ") if not local else ():
-                alias, wanted = _split(spec)
-                picks[alias, wanted.removeprefix("npm:")] = row.version
-    return held, picks, members
+        local = {"npm": "", "patch": ""}.get(kind, _rows.supplier(reference)[1] or "url") if reference else ""
+        row = found.npm(name or key, entry.get("version") if reference else None, unquote(address[1]) if address else reference if local else None, local, entry.get("checksum"))
+        for spec in key.split(", ") if row and not row.local else ():
+            alias, wanted = _split(spec)
+            found.picks[alias, wanted.removeprefix("npm:") or "*"] = row.version
 
 
-def _bun(file: str, text: str) -> Found:
-    data, held, picks = _yaml.load_json(text), [], {}
-    folders = {entry.get("name"): _at(file, folder) for folder, entry in _maps(data.get("workspaces"))}
+def _bun(found: _Found, text: str) -> None:
+    data = _yaml.load_json(text)
+    folders = {entry.get("name"): found.at(folder) for folder, entry in _maps(data.get("workspaces"))}
+    found.members |= set(folders.values())
     packages = data.get("packages")
     for key, entry in packages.items() if isinstance(packages, dict) else ():
         if not isinstance(entry, list) or not entry or not isinstance(entry[0], str):
+            found.odd.append(key)
             continue
         name, version = _split(entry[0])
-        if row := _npm(file, name, version, entry[1] if len(entry) > 1 else None):
-            held.append(row)
-            parent, _, alias = key.rpartition("/")
-            if parent.startswith("@") and "/" not in parent and parent not in folders:
-                parent, alias = "", key  # `@types/ms` is one name.
-            elif "/@" in parent:
-                parent, scope = parent.rsplit("/", 1)
-                alias = f"{scope}/{alias}"
-            if not row.local and (not parent or parent in folders):
-                picks[folders.get(parent, _at(file, "")), alias] = row.version
-    return held, picks, set(folders.values())
+        address = entry[1] if len(entry) > 1 and isinstance(entry[1], str) and _ranges.parse("npm", version) else None  # Of a package from Git, the second part is a map.
+        row = found.npm(name, version, address, seal=entry[-1] if isinstance(entry[-1], str) else "")
+        if not row or row.local:
+            continue
+        parent, _, alias = key.rpartition("/")
+        if parent.startswith("@") and "/" not in parent and parent not in folders:
+            parent, alias = "", key  # `@types/ms` is one name.
+        elif "/@" in parent:
+            parent, scope = parent.rsplit("/", 1)
+            alias = f"{scope}/{alias}"
+        if not parent or parent in folders:
+            found.picks[folders.get(parent, found.at("")), alias] = row.version
 
 
-def _artifacts(entry: dict[str, Any]) -> Iterator[str]:
-    """The addresses of the files that a Python package is downloaded from, as far as its lockfile keeps them."""
+def _artifacts(entry: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The files that a Python package is downloaded as, with their addresses and checksums, as far as its lockfile keeps them."""
     for key in ("sdist", "wheels", "archive", "files"):
         for item in entry[key] if isinstance(entry.get(key), list) else [entry.get(key)]:
-            if isinstance(item, dict) and isinstance(item.get("url"), str):
-                yield item["url"]
+            if isinstance(item, dict):
+                yield item
 
 
-def _foreign(name: str, addresses: Iterable[str]) -> bool:
-    """Whether one of these files is of another package: every wheel and archive starts with the name of its own."""
-    files = (unquote(urlsplit(address).path).rpartition("/")[2] for address in addresses)
-    return any(not _rows.python_name(file).startswith(f"{name}-") for file in files)
+def _is(name: str, version: str, file: str) -> bool:
+    """Whether a file is one of this Python package and version: `requests-2.31.0-py3-none-any.whl` or `requests-2.31.0.tar.gz`."""
+    def same(text: str) -> bool:
+        one, other = (_ranges.parse("pypi", _ranges.public(each)) for each in (text, version))
+        return text == version or not version or one is not None and other is not None and one.key == other.key
+
+    parts = PACKED.sub("", file).split("-")
+    if not PACKED.search(file):  # Of an installer or an egg nobody here takes anything.
+        return True
+    if file.endswith(".whl"):
+        return len(parts) > 1 and _rows.python_name(parts[0]) == name and same(parts[1])
+    return any(_rows.python_name("-".join(parts[:at])) == name and same("-".join(parts[at:])) for at in range(1, len(parts)))
 
 
-def _python(file: str, text: str) -> Found:
+# What the entry of a Python package says about where it comes from, where that is no registry. PDM calls a repository `editable` too, so that comes last.
+KINDS = {"virtual": "workspace", "git": "git", "vcs": "git", "url": "url", "directory": "file", "path": "file", "archive": "url", "editable": "workspace"}
+TYPES = {"git": "git", "url": "url", "file": "archive", "directory": "file"}  # Poetry's words for the same.
+
+
+def _python(found: _Found, text: str) -> None:
     """uv.lock, poetry.lock, pdm.lock and pylock.toml, which all list their packages in tables."""
-    data, held, members = tomllib.loads(text), [], {_at(file, "")}
+    data = tomllib.loads(text)
+    found.members.add(found.at(""))
     listed = data.get("package") or data.get("packages")
     for entry in listed if isinstance(listed, list) else ():
-        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str) or not _rows.valid("pypi", entry["name"]):
+        named = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(named, str) or not _rows.valid("pypi", named):
+            found.odd.append(str(named))
             continue
-        name, source, version = _rows.python_name(entry["name"]), entry.get("source"), entry.get("version")
-        source = source if isinstance(source, dict) else {}
+        source, version = entry["source"] if isinstance(entry.get("source"), dict) else {}, entry.get("version")
         address = source.get("registry") or entry.get("index") or (source.get("url") if source.get("type") == "legacy" else None)
-        kinds = (("virtual", "workspace"), ("editable", "workspace"), ("directory", "file"), ("path", "file"), ("git", "git"), ("vcs", "git"), ("url", "url"), ("archive", "url"))
-        key, local = next(((key, word) for key, word in kinds if key in (source if not address else {}) or key in entry), ("", ""))
-        if source.get("type") in ("git", "directory", "file", "url"):
-            key, local = "url", {"git": "git", "url": "url", "file": "archive"}.get(source["type"], "file")
-        if local == "workspace" and isinstance(source.get(key), str):
-            members.add(_at(file, source[key]))
+        where = {**entry, **source}
+        key = next((key for key in KINDS if key in (source if not address else {}) or key in entry), "")
+        local = TYPES.get(str(source.get("type")), "") or KINDS.get(key, "")
+        if source.get("type") in TYPES:
+            key = "url"
+        place = where.get(key)
+        place = place.get("path") or place.get("url") if isinstance(place, dict) else place
+        if local == "file" and _rows.ARCHIVE.search(str(place)) or key == "archive" and isinstance(where[key], dict) and where[key].get("path"):
+            local = "archive"
+        if local in ("workspace", "file") and isinstance(place, str):
+            found.members.add(found.at(place))
+        files = list(_artifacts(entry))
+        links = [item["url"] for item in files if isinstance(item.get("url"), str)] if not local else []
         origin, word = _rows.supplier(address)
-        files = list(_artifacts(entry)) if not local else []
-        if origin in _rows.PUBLIC["pypi"]:  # PyPI has one place for its files; another one stands for whoever is behind it.
-            origin = next((host for item in files if (host := _rows.supplier(item)[0]) not in _rows.PUBLIC["pypi"]), origin)
-        if isinstance(version, str) or local:
-            local = local or word or (FOREIGN if _foreign(name, files) else "")
-            mark = _rows.mark(" ".join(str(part.get(kind, "")) for part in (source, entry) for kind in (key, "resolved_reference", "ref"))) if local else ""
-            held.append(_rows.Held("pypi", name, "" if local else version, file, "" if local else origin, local, mark))
-    return held, {}, members
+        if origin in _rows.PUBLIC["pypi"] or not address:  # PyPI has one place for its files; another one stands for whoever is behind it.
+            hosts = [host for link in links if (host := _rows.supplier(link)[0])]
+            origin = next((host for host in hosts if host not in _rows.PUBLIC["pypi"]), origin or next(iter(hosts), ""))
+        if not isinstance(version, str) and not local:
+            found.odd.append(named)
+            continue
+        if not local:  # An index may be a folder with archives too.
+            foreign = any(not _is(_rows.python_name(named), str(version), unquote(urlsplit(link).path).rpartition("/")[2]) for link in links)
+            local = "archive" if word in ("file", "archive") else word or (FOREIGN if foreign else "")
+        sums = " ".join(sorted(str(item.get("hash") or item.get("hashes") or "") for item in files))
+        parts = [str(part.get(kind, "")) for part in (source, entry) for kind in (key, "resolved_reference", "ref", "revision")]
+        found.python(named, version, origin, local, address or "", version if address else "", *parts, seal=sums)
 
 
-def _pipenv(file: str, text: str) -> Found:
-    data, held = json.loads(text), []
+def _pipenv(found: _Found, text: str) -> None:
+    data = json.loads(text)
+    found.members.add(found.at(""))
     meta = data.get("_meta")
     listed = meta.get("sources") if isinstance(meta, dict) else None
     hosts = {source.get("name"): _rows.supplier(source.get("url"))[0] for source in (listed if isinstance(listed, list) else ()) if isinstance(source, dict)}
     for section, entries in _maps(data):  # `default`, `develop` and whatever other lists the Pipfile has.
         for name, entry in _maps(entries) if section != "_meta" else ():
-            version = entry.get("version")
             local = next((word for key, word in (("git", "git"), ("path", "file"), ("file", "url")) if key in entry), "")
-            if _rows.valid("pypi", name) and (isinstance(version, str) or local):
-                version = "" if local else str(version).removeprefix("==")
-                held.append(_rows.Held("pypi", _rows.python_name(name), version, file, "" if local else hosts.get(entry.get("index"), ""), local,
-                                       _rows.mark(" ".join(str(entry.get(key, "")) for key in ("git", "ref", "path", "file"))) if local else ""))
-    return held, {}, {_at(file, "")}
+            if not _rows.valid("pypi", name) or not isinstance(entry.get("version"), str) and not local:
+                found.odd.append(name)
+                continue
+            if local == "file" and _rows.ARCHIVE.search(str(entry["path"])):
+                local = "archive"
+            found.python(name, str(entry.get("version", "")).removeprefix("=="), hosts.get(entry.get("index"), ""), local, *(entry.get(key, "") for key in ("git", "ref", "path", "file")),
+                         seal=entry.get("hashes"))
 
 
-READERS: dict[str, Callable[[str, str], Found]] = {
+READERS: dict[str, Callable[[_Found, str], None]] = {
     "pnpm-lock.yaml": _pnpm, "yarn.lock": _yarn, "bun.lock": _bun, "package-lock.json": _package_lock, "npm-shrinkwrap.json": _package_lock,
     "uv.lock": _python, "poetry.lock": _python, "pdm.lock": _python, "pylock.toml": _python, "Pipfile.lock": _pipenv}
 
 
 def read_lock(file: str, data: bytes) -> _rows.Lock:
     """One lockfile, from the disk or from a commit; ValueError with the reason when it cannot be read."""
-    name = file.rpartition("/")[2]
+    name, found = usual(file), _Found(file)
     if name not in READERS:
         raise ValueError("is binary: `bun install --save-text-lockfile` writes one that can be read")
     if data.startswith(b"<<<<<<< ") or b"\n<<<<<<< " in data:
         raise ValueError("holds the markers of a merge that is not finished")
     try:
-        held, picks, members = READERS[name](file, decoded(data))
-    except (AttributeError, RecursionError, UnicodeDecodeError) as exc:
+        READERS[name](found, decoded(data))
+    except (AttributeError, TypeError, RecursionError, UnicodeDecodeError) as exc:
         raise ValueError(f"is no lockfile that can be read ({type(exc).__name__})") from None
     except (json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"cannot be read: {exc}") from None
-    if not held and not picks and name == "yarn.lock" and "lockfile" not in data[:400].decode("utf-8", "replace"):
+    if not found.held and not found.picks and name == "yarn.lock" and "lockfile" not in data[:400].decode("utf-8", "replace"):
         raise ValueError("is no lockfile that can be read")
-    old = name == "yarn.lock" and b"\n__metadata:" not in data or name == "poetry.lock" and re.match(rb"[^\n]*by Poetry 1\.", data) is not None
+    old = name == "yarn.lock" and not re.search(rb"(?m)^__metadata:", data) or name == "poetry.lock" and re.match(rb"[^\n]*by Poetry 1\.", data) is not None
     tool, ecosystem = LOCKFILES[name]
-    return _rows.Lock(file, "rush" if RUSH.fullmatch(posixpath.dirname(file)) else tool, ecosystem, list(dict.fromkeys(held)), picks, old, frozenset(members))
+    return _rows.Lock(file, "rush" if RUSH.fullmatch(posixpath.dirname(file)) else tool, ecosystem, list(dict.fromkeys(found.held)), found.picks, old, frozenset(found.members),
+                      odd=tuple(dict.fromkeys(found.odd)))

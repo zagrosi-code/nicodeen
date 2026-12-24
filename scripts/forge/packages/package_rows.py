@@ -79,6 +79,8 @@ class Lock(NamedTuple):
     old: bool = False  # Written by yarn 1 or Poetry 1, whose commands are not those of today.
     members: frozenset[str] = frozenset()  # The folders of the projects that it answers for, as far as it names them.
     whole: bool = True  # False for a requirements file that somebody wrote by hand: it says nothing about what comes along.
+    installs: bool = True  # False for a file of constraints, which only says which versions others may take.
+    odd: tuple[str, ...] = ()  # Entries that nobody can take apart.
 
 
 def valid(ecosystem: str, name: str) -> bool:

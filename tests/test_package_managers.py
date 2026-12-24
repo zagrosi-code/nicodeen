@@ -11,6 +11,7 @@ from package_fixtures import (
     made,
     made_for_python,
     npm_lock,
+    uv_lock,
 )
 from runtime_support import load_runtime
 
@@ -118,6 +119,17 @@ def test_the_install_takes_in_the_list_that_a_package_stands_in(desk, table, row
     desk.write({"pyproject.toml": f"{table}\n", row: '[[package]]\nname = "helper"\nversion = "1.0"\n'})
     move, = desk("upgrade", "helper", answers=made_for_python("helper", {"1.0": "2020-01-01", "1.5": "2026-01-01"}))["steps"][0]["do"]
     assert move["then_install"] == run
+
+
+MEMBER = '\n[[package]]\nname = "core"\nversion = "1.0"\nsource = { editable = "packages/core" }\n'
+
+
+@pytest.mark.parametrize("member,install", [("", "uv sync --locked --inexact"), (MEMBER, "uv sync --locked --inexact --all-packages")])
+def test_a_workspace_is_installed_whole_for_what_came_along(forge, desk, member, install):
+    """The project at its root may not need what only a member brings in."""
+    desk.write({"pyproject.toml": PYTHON % "", "uv.lock": uv_lock(helper="1.0") + member})
+    move, = forge.manager_commands.renewals(forge.package_projects.read(desk.root), {("pypi", "helper")})
+    assert (move["run"], move["then_install"]) == (["uv lock --upgrade-package helper"], install)
 
 
 @pytest.mark.parametrize("tool,commands", [

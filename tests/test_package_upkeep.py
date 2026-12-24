@@ -135,6 +135,17 @@ def test_what_got_no_answer_is_never_passed_over(behind):
         assert not report["success"] and any("got no answer" in gap and "OSV was too slow" in gap for gap in report["gaps"]) and "is not whole" in report["next_action"], asked
 
 
+@pytest.mark.parametrize("failing", ["osv, many at once", "osv npm helper, alone", "osv npm helper"])
+def test_a_version_that_osv_said_nothing_about_is_not_advised(desk, failing):
+    """OSV answers for the version in use, but not for the newer one, of which it lists a flaw or is silent."""
+    manifest = {"dependencies": {"helper": "^1.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "1.0.10"})})
+    answers = made(records=flaw("helper", "1.1.0", known="GHSA-mmmm-mmmm-mmmm"))
+    report = desk("outdated", answers=answers | {failing: "api.osv.dev answered 503"})
+    assert report["together"] == {} and report["current"] == 0 and not report["success"], report
+    assert any(row["package"] == "npm:helper" and "answered 503" in row["why"] for row in report["not_checked"]), report
+
+
 def test_outdated_asks_osv_about_many_versions_at_once(behind):
     behind("outdated", answers=behind.answers)
     assert not {"osv npm helper", "osv npm react"} & set(behind.asked) and "osv npm next" in behind.asked  # Only next has a known flaw.
@@ -177,7 +188,8 @@ def test_what_waits_for_a_newer_runtime_is_named(desk):
 def test_a_list_without_a_lockfile_says_what_it_rests_on(desk):
     desk.write({"requirements.txt": "helper>=1\n"})
     report = desk("outdated", answers=made_for_python("helper", {"1.0": "2020-01-01", "1.5": "2026-01-01"}))
-    assert report["current"] == 0 and "at its newest good version" not in report["next_action"]
+    assert report["current"] == 0 and "at its newest good version" not in report["next_action"] and "could be compared" not in report["next_action"]
+    assert "Commit a lockfile" in report["next_action"]
     assert any("no lockfile says which version of 1 package is in use" in gap and "helper" in gap for gap in report["gaps"])
 
 

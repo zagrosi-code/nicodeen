@@ -27,6 +27,7 @@ from . import package_rows as _rows
 from . import version_ranges as _ranges
 
 BROKEN = {"broken", "worse", "fewer tests", "fails otherwise"}  # What a step may not leave behind.
+KEPT = {"version", "commit", "begun", "packages", "timeout", "checks"}  # What the record of a step holds.
 MOST = 60  # Rows of a list in the report, which says how many more there are.
 # What differs from one run of a check to the next, although it says the same: how long it took, when it ran, and where its scratch files lay.
 PASSING = re.compile(r"\S*(?:/tmp/|/var/folders/|\\Temp\\)\S*|0x[0-9a-f]+|\d{4}-\d\d-\d\d(?:[T ][\d:.,]+Z?)?|\b\d{1,2}:\d\d(?::\d\d)?(?:[.,]\d+)?(?: ?[AP]M)?|"
@@ -43,7 +44,7 @@ def _saved(root: Path) -> tuple[Path, dict[str, Any]]:
         place = folder / _policy.STATE_DIRS[0] / "packages" / "step.json"
         if _storage.has_record(place):
             record = _storage.load_json(place)
-            return folder, record if record.get("version") == 1 else {}
+            return folder, record if isinstance(record, dict) and record.get("version") == 1 and record.keys() >= KEPT else {}
         if os.path.lexists(folder / ".git") or _provenance.commit_id(root, "HEAD") is None:
             break
     return root, {}

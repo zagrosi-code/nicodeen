@@ -20,6 +20,7 @@ from ..changes import provenance as _provenance
 from ..core import storage as _storage
 from ..core import wording as _wording
 from . import npm_manifests as _npm
+from . import own_names as _own
 from . import package_files as _files
 from . import package_locks as _locks
 from . import package_rows as _rows
@@ -60,6 +61,7 @@ class Project:
     near: str = ""  # The folder that somebody asked about, where that is only a part of this one.
     changed: set[str] = field(default_factory=set)  # For a commit, the files that Git tracks and that are different on the disk.
     parsed: dict[str, _rows.Lock] = field(default_factory=dict, repr=False)  # Every lockfile that was read, for a second reading of the same project.
+    _around: dict[tuple[str, str], str] | None = field(default=None, repr=False)
     _index: dict[str, dict[str, dict[str, _rows.Held]]] = field(default_factory=dict, repr=False)
     _answering: dict[tuple[str, str], _rows.Lock | None] = field(default_factory=dict, repr=False)
 
@@ -72,6 +74,12 @@ class Project:
         """Every folder that holds a manifest or a lockfile, readable or not, and the project's own."""
         return {posixpath.dirname(file) for file in (*self.files.names, *self.hidden) if _files.manifest(file) or _files.lockfile(file)} - {
             posixpath.dirname(file) for file in self.aside} | {""}
+
+    def around(self) -> dict[tuple[str, str], str]:
+        """The names of the packages in manifests that nobody reads for what they ask, and where each of them stands."""
+        if self._around is None:
+            self._around = _own.around(self.root, self.aside, self.files.nested)
+        return self._around
 
     def lock_of(self, row: _rows.Wanted) -> _rows.Lock | None:
         """The lockfile that answers for a row: the nearest one that knows its folder, or requirements files that pin versions."""
@@ -96,10 +104,17 @@ class Project:
     def _covers(self, lock: _rows.Lock, folder: str) -> bool:
         """Whether a lockfile answers for the manifest of a folder: its own, one that it names, or one that its workspace takes in."""
         place = posixpath.dirname(lock.file)
-        if folder == place or folder in lock.members:
-            return True
-        members = self.workspaces.get((lock.ecosystem, place))
+        return folder == place or folder in lock.members or self._takes_in(lock.ecosystem, place, folder)
+
+    def _takes_in(self, ecosystem: str, place: str, folder: str) -> bool:
+        """Whether a folder belongs to the workspace of one above it."""
+        members = self.workspaces.get((ecosystem, place))
         return bool(members and (not place or folder.startswith(f"{place}/")) and members.fullmatch(folder[len(place) + 1 if place else 0:]))
+
+    def run_in(self, ecosystem: str, folder: str) -> str:
+        """The folder that an install for this one runs in: that of its lockfile, or else the root of its workspace."""
+        lock = self.lock_of(_rows.Wanted(ecosystem, "", "", ecosystem, posixpath.join(folder, "package.json" if ecosystem == "npm" else "pyproject.toml"), "dependencies"))
+        return posixpath.dirname(lock.file) if lock else next((place for place in above(folder) if self._takes_in(ecosystem, place, folder)), folder)
 
     def _sources_of(self, file: str) -> set[str]:
         """The files that a tool wrote a requirements file from. Its header names them as seen from there or from the project's own folder."""
@@ -275,6 +290,8 @@ class _Reading:
         """setup.cfg, setup.py and requirements files; a requirements file adds those that it takes in."""
         try:
             text = self.text(file)
+            if name in ("setup.cfg", "setup.py"):
+                self.found.names |= set(_own.told(file, text))
             if name == "setup.cfg":
                 self.found.wanted += _python.setup_cfg(file, text)
                 return

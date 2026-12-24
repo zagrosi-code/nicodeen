@@ -10,7 +10,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from forge_test_helpers import SCRIPT
-from package_fixtures import NOW, SAVED, Registry, flaw, npm_answer
+from package_fixtures import (
+    NOW,
+    SAVED,
+    Registry,
+    flaw,
+    made,
+    made_for_python,
+    npm_answer,
+)
 from runtime_support import load_runtime
 
 
@@ -93,7 +101,15 @@ def test_a_private_name_is_never_sent(client, server):
 def test_whether_npm_shows_a_package_is_asked_without_its_page(client, server):
     server.plan = {"/@acme%2Fui": [(200, {}, b"")], "/@acme%2Fsecret": [(404, {}, b"")]}
     asking = client()
-    assert [asking.shows(name) for name in ("@acme/ui", "@acme/secret")] == [True, False] and [seen[0] for seen in server.seen] == ["HEAD", "HEAD"]
+    assert [asking.shows(name).data is not None for name in ("@acme/ui", "@acme/secret")] == [True, False] and [seen[0] for seen in server.seen] == ["HEAD", "HEAD"]
+
+
+def test_whether_npm_shows_a_package_may_stay_unknown(client, server):
+    """An npm that fails has not said that a package is private, and the question counts as one without an answer."""
+    server.plan = {"/@acme%2Fui": [(503, {}, b"")] * 9}
+    asking = client()
+    answer = asking.shows("@acme/ui")
+    assert answer.data is None and not answer.missing and "503" in answer.why and asking.unanswered
 
 
 GOOD = (200, {}, b'{"ok": 1}')
@@ -246,6 +262,26 @@ def test_odd_answers_of_npm_break_nothing(library, data):
 def test_odd_answers_of_pypi_break_nothing(library, data, index):
     facts = library({"pypi odd": data, "simple odd": index}).facts("pypi", "odd")
     assert facts.known and not any(release.proof for release in facts.releases.values())
+
+
+@pytest.mark.parametrize("name,odd", [
+    (("pypi", "client"), {"simple client": {"files": 5}}), (("pypi", "client"), {"simple client": {"files": [{"filename": [], "provenance": "https://pypi.org/integrity/x"}]}}),
+    (("npm", "helper"), {"osv npm helper": {"vulns": [{"id": "GHSA-aaaa-bbbb-cccc", "affected": 3}]}})])
+def test_an_answer_in_a_form_that_nobody_knows_is_none(forge, library, name, odd):
+    """A proxy can send JSON too, and what it says is neither good news nor a reason to break off."""
+    books = library(made() | made_for_python("client", {"1.0": "2020-01-01", "1.1": ("2020-01-01", [])}) | odd)
+    whys = {books.facts(*name).why, forge.package_flaws.of(books, *name).why} - {""}
+    assert whys == set(books.client.unanswered) and len(whys) == 1 and "in a form that nobody knows" in whys.pop()
+
+
+def test_a_list_of_flaws_without_an_end_is_not_taken_for_whole(forge, library):
+    books = library({"osv npm helper": flaw("helper") | {"next_page_token": "more"}})
+    assert "not at its end" in forge.package_flaws.of(books, "npm", "helper").why and "not at its end" in forge.package_flaws.of(books, "npm", "helper").why
+
+
+def test_a_build_record_in_a_form_that_nobody_knows_proves_nothing(library):
+    books = library({"proof npm next@16.5.3": {"attestations": 5}})
+    assert books.built_in(books.facts("npm", "next"), "16.5.3") == "" and books.client.unanswered
 
 
 def test_a_build_record_proves_the_repository(library):

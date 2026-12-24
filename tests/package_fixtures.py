@@ -134,9 +134,9 @@ class Desk:
         self.root, self.home, self.saved = ((tmp_path / name).resolve() for name in ("shop", "home", "saved"))
         self.root.mkdir()
         self.home.mkdir()
-        places = forge.package_settings.places
+        places = forge.settings_places.places
         self.env = {}  # Variables, for the settings alone.
-        monkeypatch.setattr(forge.package_settings, "places", lambda: places(self.env, self.home, []))
+        monkeypatch.setattr(forge.settings_places, "places", lambda: places(self.env, self.home, []))
         monkeypatch.setattr(forge.package_facts, "cache_folder", lambda: self.saved)
         monkeypatch.chdir(self.root)  # Commands are printed for the folder that the shell stands in.
 

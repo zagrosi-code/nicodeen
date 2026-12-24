@@ -34,7 +34,7 @@ COMMAND_FILES = re.compile(r"(?:^|/)(?:Makefile|[jJ]ustfile|Procfile|(?:.*\.)?Do
                            r"|^\.github/(?:workflows|actions)/.+\.ya?ml$|(?:^|/)\.husky/[^/_]+$")
 SETTINGS = re.compile(r"(?:^|/)(?:[^/]*config[^/]*|\.[^/]+rc(?:\.[a-z]+)?)$")
 PYTHON_SETTINGS = re.compile(r"(?:^|/)[^/]*(?:settings|config)[^/]*(?:/.*)?\.py$")  # Where frameworks are told by name what to load.
-OBJECTS = "calls on what the package made are not listed (`client.query()` after `const client = new Client()`): search for those that the notes name"
+OBJECTS = "calls on what the package made are not listed, such as `client.query()` on a client of it: search for those that the notes name"
 # Where the name to import is another one than the package's, and no virtual environment says so.
 OTHER_NAMES = {
     "attrs": ("attr", "attrs"), "beautifulsoup4": ("bs4",), "discord-py": ("discord",), "django-cors-headers": ("corsheaders",), "django-debug-toolbar": ("debug_toolbar",),

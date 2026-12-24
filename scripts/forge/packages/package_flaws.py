@@ -14,7 +14,6 @@ ECOSYSTEMS = {"npm": "npm", "pypi": "PyPI"}
 WEIGHTS = ("critical", "high", "moderate", "low", "")  # The last is for records that state none.
 MOST = 1_000  # Packages in one question; OSV takes no more.
 PAGES = 20
-HIDDEN = "OSV hears only names that npm shows to everybody, and npm did not say so of this one"
 Wanted = tuple[str, str, str]  # Ecosystem, name, version.
 
 
@@ -99,16 +98,17 @@ def _flaw(ecosystem: str, name: str, record: dict[str, Any]) -> Flaw | None:
                 tuple(dict.fromkeys(spans)), tuple(dict.fromkeys(versions)))
 
 
-def of(library: _facts.Library, ecosystem: str, name: str, knowing: Iterable[str] = ()) -> Found:
+def of(library: _facts.Library, ecosystem: str, name: str, knowing: Iterable[str] = (), *, now: bool = False) -> Found:
     """Every flaw on record for a name, whichever versions it is in. OSV also keeps the records of packages that are gone.
 
-    A saved answer that lacks one of the records in `knowing` is older than they are, so OSV is asked again.
+    A saved answer that lacks one of the records in `knowing` is older than they are, so OSV is asked again. With `now` no answer
+    of an earlier run counts: a version that a plan leads to may have been found out since.
     """
-    if not library.open(ecosystem, name):
-        return Found(why=HIDDEN)
+    if why := library.shut(ecosystem, name):
+        return Found(why=why)
     key = f"flaws {' '.join(Flaw._fields)} {ecosystem} {name}"  # A new field makes another key, so no old answer is read as a new one.
     saved = library.saved(key)
-    if saved and (key in library.told or set(knowing) <= set(saved["facts"]["ids"])):
+    if saved and (key in library.told or not now and set(knowing) <= set(saved["facts"]["ids"])):
         return Found(tuple(Flaw(known, tuple(aliases), weight, malware, summary, tuple((a, b, c) for a, b, c in spans), tuple(versions))
                            for known, aliases, weight, malware, summary, spans, versions in saved["facts"]["flaws"]))
     flaws, ids, token = [], [], ""
@@ -119,11 +119,16 @@ def of(library: _facts.Library, ecosystem: str, name: str, knowing: Iterable[str
             return Found(why=answer.why or "OSV does not know the question")
         listed = answer.data.get("vulns")
         records = [record for record in listed if isinstance(record, dict)] if isinstance(listed, list) else []
-        flaws += [flaw for record in records if (flaw := _flaw(ecosystem, name, record))]
+        some, why = library.client.read("osv", lambda rows: [flaw for record in rows if (flaw := _flaw(ecosystem, name, record))], records)
+        if some is None:
+            return Found(why=why)
+        flaws += some
         ids += [record["id"] for record in records if isinstance(record.get("id"), str)]
         token = answer.data.get("next_page_token") or ""
         if not token:
             break
+    else:
+        return Found(why=f"OSV's list was not at its end after {PAGES} pages")
     library.save(key, {"flaws": flaws, "ids": ids})
     return Found(tuple(flaws))
 
@@ -132,8 +137,8 @@ def within(library: _facts.Library, wanted: Iterable[Wanted]) -> dict[Wanted, Fo
     """The flaws in each of these versions, the worst first. One question covers a thousand packages, so whole lockfiles are cheap."""
     asked = list(dict.fromkeys(wanted))
     names = list(dict.fromkeys(row[:2] for row in asked))
-    shown = dict(zip(names, library.client.each(lambda name: library.open(*name), names), strict=True))
-    rows, found = [row for row in asked if shown[row[:2]]], {row: Found(why=HIDDEN) for row in asked if not shown[row[:2]]}
+    shut = dict(zip(names, library.client.each(lambda name: library.shut(*name), names), strict=True))
+    rows, found = [row for row in asked if not shut[row[:2]]], {row: Found(why=shut[row[:2]]) for row in asked if shut[row[:2]]}
     hit: dict[Wanted, list[str]] = {}
     for start in range(0, len(rows), MOST):
         part = rows[start:start + MOST]

@@ -76,15 +76,25 @@ def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question]) -> tu
     return [_rows.Question(*row[:2], version=row[2], direct=False) for row, flaws in sorted(found.items()) if any(flaw.malware or flaw.weight != "low" for flaw in flaws.flaws)], gaps
 
 
-def _all_behind(bench: _verdicts.Judge, known: Iterable[_verdicts.Verdict]) -> dict[Name, Behind]:
-    """How far each package is behind. One question to OSV covers the versions that they could move to; only where one has a flaw do all flaws of its name count."""
+def _all_behind(bench: _verdicts.Judge, known: Iterable[_verdicts.Verdict]) -> tuple[dict[Name, Behind], dict[Name, str]]:
+    """How far each package is behind, and of which nobody can say whether the version to move to has a flaw.
+
+    One question to OSV covers the versions that they could move to; only where one has a flaw do all flaws of its name count.
+    """
     facts = {(verdict.question.ecosystem, verdict.question.name): (verdict.facts, verdict.version) for verdict in known if verdict.facts}
     behind = {name: _behind(bench, *about, _flaws.Found()) for name, about in facts.items()}
     targets = [(*name, version) for name, row in behind.items() for version in (row.near, row.newest) if version != row.has]
-    for (*name, _), found in _flaws.within(bench.library, targets).items():
-        if found.flaws:
-            behind[name[0], name[1]] = _behind(bench, *facts[name[0], name[1]], _flaws.of(bench.library, *name))
-    return behind
+    unsure: dict[Name, str] = {}
+    for (ecosystem, name, version), found in _flaws.within(bench.library, targets).items():
+        every = _flaws.of(bench.library, ecosystem, name, [flaw.id for flaw in found.flaws]) if found.flaws else found
+        if every.why:
+            unsure[ecosystem, name] = (f"OSV lists {found.flaws[0].id} for {version}, but did not say more: {every.why}" if found.flaws
+                                       else f"known vulnerabilities of {version}, which is newer, could not be asked for: {every.why}")
+        elif found.flaws:
+            behind[ecosystem, name] = _behind(bench, *facts[ecosystem, name], every)
+    for name in unsure:  # Nobody moves to a version that OSV may know as bad.
+        behind[name] = behind[name]._replace(near=behind[name].has, newest=behind[name].has, lines=0, waits="")
+    return behind, unsure
 
 
 def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict[str, Any], list[_verdicts.Verdict]]:
@@ -95,7 +105,7 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
     mine, others = verdicts[: len(asked)], verdicts[len(asked):]
     # A build that no public registry has is not compared with those that it has: its own index says what is newer.
     known = [verdict for verdict in mine if verdict.facts and verdict.facts.releases and verdict.version and "+" not in verdict.question.version]
-    behind = _all_behind(bench, known)
+    behind, unsure = _all_behind(bench, known)
     for verdict in known:
         _given_up(bench, verdict)
     urgent = [verdict for verdict in sorted(mine, key=_worst_first) if any(reason.kind in _verdicts.URGENT for reason in verdict.reasons)]
@@ -115,8 +125,9 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
     far = [(row, [*(f"{pin['kind']} in {pin['file']}" for pin in _managers.pins(project, *row.name, row.newest)), *_held_by(behind, asks, row)])
            for row in behind.values() if row.lines]
     unknown = [{"package": ":".join(verdict.question[:2]), "why": reason.text} for verdict in verdicts for reason in verdict.reasons if reason.word == _verdicts.UNKNOWN]
+    unknown += [{"package": ":".join(name), "why": why} for name, why in sorted(unsure.items())]
     report = {
-        "success": not bench.library.client.unanswered and bool(known or not asked),
+        "success": not bench.library.client.unanswered and bool(known or not asked), "compared": len(known),
         "fix_first": [_urgent(verdict, behind, forced, patched) for verdict in urgent],
         "came_along": came_along(bench, [verdict for verdict in others if verdict.reasons]),
         "together": {"packages": [{"package": ":".join(name), "has": behind[name].has, "to": version} for name, version in sorted(near.items())],
@@ -126,7 +137,7 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
         "one_at_a_time": [{"package": ":".join(row.name), "has": row.has, "newest": row.newest, "lines": row.lines, **({"held_by": holders} if holders else {})}
                           for row, holders in sorted(far, key=lambda pair: (bool(pair[1]), pair[0].lines, pair[0].name))],
         "waiting": [{"package": ":".join(row.name), "has": row.has, "newest": row.waits, "why": row.why} for row in sorted(behind.values()) if row.waits],
-        "current": sum(row.newest == row.has and not row.waits and name not in faulty and name[1] not in loose for name, row in behind.items()),
+        "current": sum(row.newest == row.has and not row.waits and name not in faulty and name not in unsure and name[1] not in loose for name, row in behind.items()),
         "not_checked": unknown, "gaps": gaps}
     return report, known
 

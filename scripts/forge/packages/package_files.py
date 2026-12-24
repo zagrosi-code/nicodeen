@@ -57,8 +57,9 @@ def manifest(file: str) -> str:
     return MANIFESTS.get(name) or ("pypi" if listed else "")
 
 
-def lockfile(file: str) -> bool:
-    return posixpath.basename(file) in _locks.LOCKFILES
+def lockfile(file: str) -> str:
+    """The ecosystem of a lockfile; nothing for any other file."""
+    return _locks.LOCKFILES[known][1] if (known := _locks.usual(file)) else ""
 
 
 def other(file: str) -> str:
@@ -76,7 +77,7 @@ def patched(file: str) -> str:
 
 def _matters(file: str) -> bool:
     name = posixpath.basename(file)
-    return bool(manifest(file) or name in _locks.LOCKFILES or name in SETTINGS or name in RUNTIMES or other(file) or patched(file))
+    return bool(manifest(file) or lockfile(file) or name in SETTINGS or name in RUNTIMES or other(file) or patched(file))
 
 
 def _ignored(file: str, *, tracked: bool) -> bool:

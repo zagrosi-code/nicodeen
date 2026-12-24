@@ -40,13 +40,13 @@ def after_step(when: str, report: dict[str, Any]) -> str:
     """What to do once the checks have run before a step, or after it."""
     if when == "begin":
         if report.get("not_installed"):
-            return "The disk holds other packages than the lockfile, so the checks would show the wrong start. Install what the lockfile holds, then begin."
+            return "The disk holds other packages than the lockfile, so the checks would show the wrong start. Install what the lockfile holds, with the extras and groups in use here, then begin."
         return ("Take the step now, install it, then run `packages step end`." if report["success"] else
                 "No check passes before the step, so none of them could show what it breaks. Install the packages or mend the checks first, or name another check.")
     if report["disagree"]:
         return "Let the package manager write the lockfile again with the command that `packages upgrade` names, then install and run this again."
     if report["not_installed"]:
-        return "The checks would run with the old packages. Install what the lockfile holds, then run this again."
+        return "The checks would run with the old packages. Install what the lockfile holds, with the extras and groups in use here, then run this again."
     if report["success"]:
         return "Commit the manifest, the lockfile and the code of this step together. These checks count as the start of the next step, so it needs no new `begin`."
     results = {row["result"] for row in report["checks"]}
@@ -80,7 +80,9 @@ def after_upgrade(whole: bool) -> str:
 def after_outdated(report: dict[str, Any], whole: bool) -> str:
     """What to do with a list of outdated packages, which may lack what some look-ups did not tell."""
     lines = [line for key, line in AFTER_OUTDATED.items() if (not whole if key == "offline" else report[key])]
-    lines = lines or ["Every package that could be checked is at its newest good version." if report["current"] else "No package here could be compared with its registry."]
+    lines = lines or ["Every package that could be checked is at its newest good version." if report["current"]
+                      else "An install takes the newest good version of every package today. Commit a lockfile, so that it takes the same ones tomorrow." if report["compared"]
+                      else "No package here could be compared with its registry."]
     return " ".join([*lines, *([NOT_ALL] if report["not_checked"] else [])])
 
 

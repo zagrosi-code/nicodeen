@@ -33,12 +33,13 @@ STALE = datetime.timedelta(days=730)
 REGISTRIES = {"npm": "npm", "pypi": "PyPI"}
 ENGINES = {"npm": "Node", "pypi": "Python"}
 SHARED_ALIKE = re.compile(r"\bA?GPL|GNU (?:Affero )?General Public", re.IGNORECASE)
-RESTRICTED = re.compile(r"\b(?:BUSL|SSPL|Elastic[- ]|PolyForm|CC-BY-NC|Commons.Clause|Business Source|Proprietary|Commercial)", re.IGNORECASE)
-# Every word that the names of open licences are made of. A text with another word in it is none that this file can weigh, and is quoted.
-OPEN_WORDS = frozenset("""a academic affero afl agpl and apache artistic attribution blueoak boost bsd bsl by c cc cddl clause clear common creative curl development distribution
-    domain eclipse ecl epl eupl european exception expat foundation free general gnu gpl hpnd isc later lesser lgpl libpng library licence license licensed mit modified mozilla mpl
-    mulan ncsa new ofl only open openssl or org osi patent permissive perl postgresql psf public python revised ruby sa sil simplified software source the unicode universal unlicense
-    unported upl v version w with wtfpl x zero zlib zope zpl""".split())
+RESTRICTED = re.compile(r"\b(?:BUSL|BSL[- ]1\.1|SSPL|Elastic[- ]|PolyForm|CC-BY-NC|Commons.Clause|Business Source|Proprietary|Commercial)", re.IGNORECASE)
+# A text names open licences where it holds one of OPEN and no word but these. Any other text is none that this file can weigh, and is quoted.
+OPEN = frozenset("""afl agpl apache artistic blueoak boost bsd bsl cc cddl cnri curl ecl eclipse epl eupl expat gnu gpl hpnd isc iscl lgpl libpng mit mozilla mpl mulanpsl ncsa ofl openssl
+    perl postgresql psf python ruby tcl unicode unlicense upl w3c wtfpl x11 zlib zope zpl""".split())
+FILLING = frozenset("""a academic affero and attribution blue by c clause clear cmu common community compatible creative dedication development dfs disclaimer distribution domain educational
+    european exception font foundation free freebsd gcc general historical illinois later lbnl lesser library licence license licensed llvm model modern modified mulan netbsd new no notice oak of
+    only open or org osi patent permission permissive public revised rfn sa sell sil simplified software source the union universal university unported v variant version with x zero""".split())
 FAMILIES = {"agpl": "agpl|affero", "lgpl": "lgpl|lesser", "gpl": "gpl|general public", "mpl": "mpl|mozilla", "apache": "apache", "bsd": "bsd", "mit": r"\bmit\b", "isc": r"\bisc\b",
             "psf": "psf|python software"}
 URGENT = {"malware", "vulnerable", "withdrawn", "gone", "missing", "absent", "deprecated", "status"}  # Reasons to leave a version that is in use.
@@ -100,8 +101,13 @@ def shown_range(ecosystem: str, text: str) -> str:
 
 def plain(licence: str) -> bool:
     """Whether a text is made of nothing but the names of open licences."""
-    words = re.findall(r"[a-z]+", licence.lower())
-    return bool(words) and set(words) <= OPEN_WORDS and re.fullmatch(r"[A-Za-z0-9 ().,+/&-]*", licence) is not None
+    words = set(re.findall(r"x11|w3c|[a-z]+", re.sub(r"v\d", " ", licence.lower())))  # `GPLv3+` is the GPL.
+    return bool(words & OPEN or {"public", "domain"} <= words) and words <= OPEN | FILLING and re.fullmatch(r"[A-Za-z0-9 ().,+/&-]*", licence) is not None
+
+
+def _labelled(question: _rows.Question) -> bool:
+    """Whether it is about a build such as `2.1.0+cu121`: no public registry takes one, so another index has to supply it."""
+    return question.version != _ranges.public(question.version)
 
 
 def _licences(text: str) -> list[str]:
@@ -170,7 +176,7 @@ class Judge:
 
     def answers(self, questions: Iterable[_rows.Question]) -> list[Verdict]:
         """A verdict for every question. What several need is asked for once, and many names at a time."""
-        found = [Verdict(question) for question in questions]
+        found = [Verdict(self._exact(question)) for question in questions]
         asking = []
         for verdict in found:
             question = verdict.question
@@ -195,6 +201,12 @@ class Judge:
         return found
 
     @staticmethod
+    def _exact(question: _rows.Question) -> _rows.Question:
+        """`torch==2.1.0+cu121` as a question about that build, which no public registry has, and not about a version that is missing there."""
+        pinned = question._replace(version=question.version or question.local or _projects.pinned(question))
+        return pinned if not question.local and _labelled(pinned) else question
+
+    @staticmethod
     def _elsewhere(verdict: Verdict, question: _rows.Question) -> None:
         """A package that no registry supplies."""
         if question.local == _locks.FOREIGN:
@@ -213,9 +225,10 @@ class Judge:
             self._absent(verdict, facts, registry)
         else:
             self._release(verdict, facts, facts.releases.get(verdict.version), registry)
-        if question.version != _ranges.public(question.version):
-            verdict.add(UNKNOWN, "build", f"{question.version} is a build that {registry} does not have, so only its {_ranges.public(question.version)} was judged")
-        if flaws is None and (facts.missing or facts.gone) and self.library.open(question.ecosystem, question.name):  # OSV keeps the records of malware that the registries took away.
+        if _labelled(question):
+            judged = f"so only its {verdict.version} was judged" if verdict.version in facts.releases else "nor any other of that version"
+            verdict.add(UNKNOWN, "build", f"{question.version} is a build that {registry} does not have, {judged}")
+        if flaws is None and (facts.missing or facts.gone) and not self.library.shut(question.ecosystem, question.name):  # OSV keeps the records of malware that the registries took away.
             found = _flaws.of(self.library, question.ecosystem, question.name)
             flaws = _flaws.Found(tuple(flaw for flaw in found.flaws if flaw.malware), found.why)
         self._flawed(verdict, flaws)
@@ -231,7 +244,7 @@ class Judge:
             verdict.add(UNKNOWN, "elsewhere", f"{registry} has {'no package of this name' if facts.missing else 'no such version'}, and {verdict.also}, which may have it, was not asked")
         elif facts.missing:
             members = ", or only members of its scope can see it" if question.name.startswith("@") else ""
-            verdict.add(UNKNOWN if question.version and members else STOP, "missing", f"{registry} has no package of this name{members}")
+            verdict.add(UNKNOWN if question.version and members or _labelled(question) else STOP, "missing", f"{registry} has no package of this name{members}")
         else:
             newest = f"; the newest version is {facts.latest}" if facts.latest else ""
             floor, _ = self.floors[question.ecosystem]
@@ -245,6 +258,8 @@ class Judge:
         question, version = verdict.question, verdict.version
         if release is None and verdict.also:
             verdict.add(UNKNOWN, "elsewhere", f"{registry} does not have version {version}, and {verdict.also}, which may have it, was not asked")
+            return
+        if release is None and _labelled(question):  # Its own index has it, and nobody asked that one.
             return
         if release is None:
             verdict.add(STOP, "absent", f"{registry} no longer has {version}: it was taken away" if version in facts.removed else f"{registry} does not have version {version}")
@@ -272,7 +287,7 @@ class Judge:
             return
         newest = release.last or release.at
         if self._age(newest) < FRESH:
-            what = f"a file was added to {verdict.version}, which is from {_day(release.at)}," if release.last else f"{verdict.version} came out"
+            what = f"{verdict.version} came out" if self._age(release.at) < FRESH else f"a file was added to {verdict.version}, which is from {_day(release.at)},"
             verdict.add(LOOK, "fresh", f"{what} less than a day ago ({newest[:16].replace('T', ' ')} UTC), and bad releases of good packages are mostly found within a day")
         if not settled and self._age(min(dates)) < NEW:
             verdict.add(LOOK, "new", f"it is new: its first version is from {_day(min(dates))}")
@@ -351,9 +366,9 @@ class Judge:
             verdict.add(LOOK, "licence", "its licence is one of its own: read it")
         elif all(RESTRICTED.search(choice) for choice in choices):
             verdict.add(LOOK, "licence", f"its licence, {quoted(text)}, limits what it may be used for")
-        elif not any(map(plain, choices)):
+        elif not (free := [choice for choice in choices if plain(choice) and not RESTRICTED.search(choice)]):
             verdict.add(LOOK, "licence", f"its licence, {quoted(text)}, is none of the open ones that are known here: read it")
-        elif all(SHARED_ALIKE.search(choice) and "exception" not in choice.lower() for choice in choices) and not any(map(SHARED_ALIKE.search, self.project.licences)):
+        elif all(SHARED_ALIKE.search(choice) and "exception" not in choice.lower() for choice in free) and not any(map(SHARED_ALIKE.search, self.project.licences)):
             verdict.add(LOOK, "licence", f"its licence, {quoted(text)}, can oblige you to publish your own code")
 
     def _fits(self, verdict: Verdict, release: _facts.Release) -> None:
@@ -463,7 +478,7 @@ def row(verdict: Verdict) -> dict[str, Any]:
     release = facts.releases.get(verdict.version) if facts else None
     if facts and release and question.direct:
         dates = [row.at for row in facts.releases.values() if row.at]
-        licence = verdict.licence if plain(verdict.licence) or not verdict.licence else quoted(verdict.licence)
+        licence = _facts.said(verdict.licence, 80) if plain(verdict.licence) or not verdict.licence else quoted(verdict.licence)
         line["facts"] = {"published": _day(release.at), "first_published": _day(min(dates, default="")), "last_published": _day(max(dates, default="")), "versions": len(facts.releases),
                          "well_known": _names.known(facts.ecosystem, facts.name), "licence": licence, "repository": verdict.proven or facts.repository,
                          "repository_is": "proven by the registry's build record" if verdict.proven else "claimed by the publisher" if facts.repository else "not stated",

@@ -31,6 +31,8 @@ SCRIPTS = ("preinstall", "install", "postinstall")  # What npm, pnpm, yarn and b
 CODE_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "git.sr.ht", "gitea.com"}
 SIMPLE = "application/vnd.pypi.simple.v1+json"
 NPM_PROOFS = "/-/npm/v1/attestations/"  # The name and the version follow.
+HIDDEN = "OSV hears only names that npm shows to everybody, and npm did not say so of this one"
+LONGEST_LICENCE = 400  # Characters. PyTorch names eight licences, and one that was cut could not be weighed.
 
 
 class Release(NamedTuple):
@@ -116,7 +118,7 @@ def _licence(value: object) -> str:
     """npm's `license`, which is a text, a map or, in old packages, a list of maps."""
     if isinstance(value, list):
         return " OR ".join(filter(None, map(_licence, value)))
-    return said(value.get("type") if isinstance(value, dict) else value, 80)
+    return said(value.get("type") if isinstance(value, dict) else value, LONGEST_LICENCE)
 
 
 def _texts(value: object) -> dict[str, str]:
@@ -164,12 +166,12 @@ def read_npm(name: str, data: dict[str, Any]) -> Facts:
 
 def _python_licence(info: dict[str, Any]) -> str:
     if text := info.get("license_expression"):
-        return said(text, 80)
+        return said(text, LONGEST_LICENCE)
     classifiers = info.get("classifiers")
     named = [text.rpartition(" :: ")[2] for text in (classifiers if isinstance(classifiers, list) else []) if isinstance(text, str) and text.startswith("License ::")]
     named = [text for text in named if text != "OSI Approved"]
     text = info.get("license")
-    return said(" OR ".join(named), 80) if named else said(text.strip().split("\n")[0], 80) if isinstance(text, str) else ""  # Some paste the whole licence.
+    return said(" OR ".join(named), LONGEST_LICENCE) if named else said(text.strip().split("\n")[0], LONGEST_LICENCE) if isinstance(text, str) else ""  # Some paste the whole licence.
 
 
 def _python_repository(info: dict[str, Any]) -> str:
@@ -246,7 +248,7 @@ class Library:
     def __init__(self, client: _client.Client, folder: Path | None = None, *, fresh: bool = False) -> None:
         self.client, self.folder, self.fresh = client, folder, fresh
         self.told: dict[str, dict[str, Any]] = {}  # What this run has heard itself.
-        self.shown: dict[str, bool] = {}  # Which scoped names npm shows to everybody.
+        self.shown: dict[str, str] = {}  # Of each name in a scope that npm was asked about, why OSV may not hear it; nothing where it may.
 
     def _place(self, key: str) -> Path | None:
         return self.folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.json" if self.folder else None
@@ -287,13 +289,15 @@ class Library:
         except OSError:
             pass  # Another run may have been quicker.
 
-    def open(self, ecosystem: str, name: str) -> bool:
-        """Whether OSV may hear a name too. npm holds private packages beside the public ones, so where a scope is not well known, npm has to show the name first."""
-        if ecosystem != "npm" or not name.startswith("@") or _names.known(ecosystem, name):
-            return True
+    def shut(self, ecosystem: str, name: str) -> str:
+        """Why OSV may not hear a name too; nothing where it may. npm holds private packages beside the public ones, so it has to show such a name first, unless all know it."""
+        if ecosystem != "npm" or not name.startswith("@"):
+            return ""
         if name not in self.shown:
-            self.shown[name] = any(self.saved(key) for key in (f"npm {name}", f"shown {name}")) or self.client.shows(name)
-            if self.shown[name]:
+            seen = _names.listed(ecosystem, name) or any(self.saved(key) for key in (f"npm {name}", f"shown {name}"))
+            answer = _client.Answer({}) if seen else self.client.shows(name)
+            self.shown[name] = "" if answer.data is not None else answer.why or HIDDEN
+            if not seen and not self.shown[name]:
                 self.save(f"shown {name}", {})
         return self.shown[name]
 
@@ -310,10 +314,13 @@ class Library:
             answer = self.client.ask("npm", "/" + quote(name, safe="@"), about)
         else:
             answer = self.client.ask("pypi", f"/pypi/{name}/json", about)
-        self.shown[name] = answer.data is not None
+        self.shown[name] = "" if answer.data is not None else answer.why or HIDDEN
         if answer.data is None:
             return Facts(ecosystem, name, asked=self.client.now.replace(microsecond=0).isoformat() if answer.missing else "", why=answer.why, missing=answer.missing)
-        facts = read_npm(name, answer.data) if ecosystem == "npm" else read_pypi(name, answer.data, self.client.ask("pypi", f"/simple/{name}/", about, accept=SIMPLE))
+        rest = [] if ecosystem == "npm" else [self.client.ask("pypi", f"/simple/{name}/", about, accept=SIMPLE)]
+        facts, why = self.client.read(ecosystem, read_npm if ecosystem == "npm" else read_pypi, name, answer.data, *rest)
+        if facts is None:
+            return Facts(ecosystem, name, why=why)
         facts.asked = ""
         if not facts.unknown:
             facts.asked = self.save(key, _packed(facts))
@@ -346,9 +353,10 @@ class Library:
         answer = self.client.ask(facts.ecosystem, path, [(facts.ecosystem, facts.name)])
         if answer.data is None:
             return ""
-        found = _npm_origin(answer.data) if facts.ecosystem == "npm" else _pypi_origin(answer.data)
-        self.save(key, {"repository": found})
-        return found
+        found, _ = self.client.read(facts.ecosystem, _npm_origin if facts.ecosystem == "npm" else _pypi_origin, answer.data)
+        if found is not None:
+            self.save(key, {"repository": found})
+        return found or ""
 
 
 def _packed(facts: Facts) -> dict[str, Any]:

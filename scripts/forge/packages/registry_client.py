@@ -60,20 +60,27 @@ class Client:
         context = ssl.create_default_context()
         self.opener = urllib.request.build_opener(_NoRedirects, urllib.request.HTTPSHandler(context=context))
 
-    def ask(self, place: str, path: str, about: Sequence[tuple[str, str]], *, body: dict[str, Any] | None = None, accept: str = "application/json") -> Answer:
+    def ask(self, place: str, path: str, about: Sequence[tuple[str, str]], *, body: dict[str, Any] | None = None, accept: str = "application/json",
+            bare: bool = False) -> Answer:
         """One question to one of the three hosts. One that gets no answer is counted, so that no report can pass over it in silence."""
         if any(not self.public(ecosystem, name) for ecosystem, name in [*about, *_named(body)]):
             raise RuntimeError("a name that is not known to be public was about to be looked up")
-        answer = self._twice(place, path, body, accept)
+        answer = self._twice(place, path, body, accept, bare=bare)
         if answer.why:
             self.unanswered.append(answer.why)
         return answer
 
-    def shows(self, name: str) -> bool:
-        """Whether npm shows a package to everybody. Only the headers are asked for; without an answer nobody can say so."""
-        if not self.public("npm", name):
-            raise RuntimeError("a name that is not known to be public was about to be looked up")
-        return self._twice("npm", "/" + quote(name, safe="@"), None, "application/json", bare=True).data is not None
+    def shows(self, name: str) -> Answer:
+        """Whether npm shows a package to everybody: with `data` it does, and with `missing` it says that it does not. Only the headers are asked for."""
+        return self.ask("npm", "/" + quote(name, safe="@"), [("npm", name)], bare=True)
+
+    def read(self, place: str, reader: Callable[..., Result], *data: Any) -> tuple[Result | None, str]:
+        """What a reader makes of an answer. One whose parts are not of the usual kind, as from a proxy, tells nothing, and that is counted too."""
+        try:
+            return reader(*data), ""
+        except (AttributeError, KeyError, TypeError, ValueError):
+            self.unanswered.append(f"{urlsplit(self.addresses[place]).hostname} sent an answer in a form that nobody knows")
+            return None, self.unanswered[-1]
 
     def gaps(self) -> list[str]:
         """What this run could not find out, one line for each cause."""

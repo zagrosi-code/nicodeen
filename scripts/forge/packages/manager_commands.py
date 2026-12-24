@@ -189,8 +189,8 @@ class _Group:
                     listed[_group(self.tool, kind) if "{groups}" in commands.renew else ""].append(shlex.quote(name))
                 run += [commands.renew.format(names=" ".join(some), exact=exact, groups=group) for group, some in sorted(listed.items())]
             groups = "".join(dict.fromkeys(_group(self.tool, kind) for kind in sorted(self.kinds)))
-            if self.tool == "uv" and any(posixpath.dirname(file) != self.folder for file in self.files):
-                groups = " --all-packages" + groups
+            if self.tool == "uv" and (any(posixpath.dirname(file) != self.folder for file in self.files) if self.files else len(self.lock.members) > 1):
+                groups = " --all-packages" + groups  # Without it uv installs what the project at the root of a workspace needs, and no more.
             install = commands.install.format(groups=groups) if run else ""
             if self.names and not commands.renew:
                 by_hand = f"{self.tool} has no command that renews only {names}. Upgrade what brings it in: {'; '.join(_reasons(self.project, self.lock, sorted(self.names)))}"

@@ -334,6 +334,12 @@ def test_what_is_missing_is_said(desk, args, words):
     assert not report["success"] and words in report["error"]
 
 
+@pytest.mark.parametrize("record", [[], {"version": 1}, {"version": 2, "checks": []}])
+def test_a_record_of_another_shape_is_no_step(desk, record):
+    desk.write({".nicodeen/packages/step.json": record})
+    assert "No step has begun" in desk("step", "end")["error"] and begin(desk, "unit")["success"] and desk("step", "end")["success"]
+
+
 def test_what_was_uncommitted_before_the_step_stays_out_of_its_commit(desk):
     desk.write({"runner.py": RUNNER + "# mine\n"})
     assert begin(desk, "unit")["uncommitted"] == ["runner.py"]

@@ -117,7 +117,7 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
         patches = {other: file for other in (name, *along) if (file := bench.project.patched.get((ecosystem, other)))}
         reasons = [reason.text for reason in after.reasons if reason not in before.reasons and reason.kind != "peer"]  # `needs` says that with a version to move to.
         if before.licence and after.licence and not _verdicts.same_licence(before.licence, after.licence):
-            reasons.append(f'its licence changes from "{before.licence}" to "{after.licence}"')
+            reasons.append(f"its licence changes from {_verdicts.quoted(before.licence)} to {_verdicts.quoted(after.licence)}")
         row: dict[str, Any] = {
             "to": stop.version, "published": facts.releases[stop.version].at[:10], "passes": list(stop.passes),
             "mends": mended(_flaws.in_version(found, ecosystem, before.version), _flaws.in_version(found, ecosystem, stop.version)), "look_first": reasons,
@@ -172,7 +172,7 @@ def plan(bench: _verdicts.Judge, ecosystem: str, name: str, to: str = "") -> dic
                          else f"No manifest and no lockfile of this project names {name}. Before you add it, run `packages check {name}`.")
     held = bench.has(ecosystem, name)
     facts = known(bench, ecosystem, name, held[-1] if held else "")
-    found = _flaws.of(bench.library, ecosystem, name)
+    found = _flaws.of(bench.library, ecosystem, name, now=True)
     if found.why:
         gaps.append(f"known vulnerabilities could not be asked for: {found.why}")
     now = held[-1] if held else bench.version(_rows.Question(ecosystem, name, rows[0].range, rows[0].grammar), facts)
