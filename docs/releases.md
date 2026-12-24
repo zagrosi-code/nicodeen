@@ -13,6 +13,13 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 - `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
 - A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours.
 
+## 0.11.9 — a second less at every command on Windows
+
+- On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.14 seconds instead of 1.12, and `--help` in 0.12 instead of 1.08.
+- Four hooks also load less on every system. On GitHub's Linux machines the permission hook answers in 0.10 seconds instead of 0.21, and the hook that saves your files before a risky shell command lets a harmless one pass in 0.09 instead of 0.16.
+- The guard's no now also counts where the agent's app leaves the hook's input open. Python ended with an error after it, and Codex lets a call through when its hook ends with an error.
+- Every file is still checked before anything runs, and one that was changed is still refused. Update as usual: installed hooks use the new version by themselves.
+
 ## 0.11.8 — the README shows the machine at work
 
 - The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
@@ -24,7 +31,7 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 
 ## 0.11.6 — very large projects
 
-- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, take about a third of the processor time they did: `implement-verify` 18 seconds instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` take between a third and four fifths of theirs.
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
 - A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records, in half a second.
 - The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief names `status` as the next action, where there was none.
 - Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.

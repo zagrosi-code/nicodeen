@@ -21,8 +21,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..changes import integrity as _integrity
-from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
 from ..core import policy as _policy
 from ..core import storage as _storage
@@ -31,6 +29,8 @@ from ..undo import undo_save as _undo_save
 from ..undo import undo_scan as _undo_scan
 from ..undo import undo_store as _undo_store
 from . import hook_calls as _hook_calls
+
+# This runs at every prompt and stop, so what only a changed file needs, `integrity` and `run_counts`, loads where it is used.
 
 SECONDS = 570  # For all commands together; the installed entry gives the hook 600.
 TRIES = 3  # Failures handed back in one turn. Claude Code itself ends a turn after eight.
@@ -41,7 +41,7 @@ OURS = re.compile(rf"(?:^|/)(?:{'|'.join(map(re.escape, _policy.STATE_DIRS))})/"
 WAITING = ("subagent", "teammate", "workflow")  # Work the session waits for; a dev server is a `shell` task.
 TURNS, TURN_AGE = 50, timedelta(days=1)  # The turns noted, and for how long one that was cut short is waited for.
 RIGHT = "it is right as it is, for example because no check is lost or the user asked for it, say why in your answer and stop again."
-WRITTEN = _integrity.CODE_SUFFIXES | {".css", ".scss", ".sass", ".less", ".sql", ".prisma", ".proto"}  # By people, not by a check that runs.
+WRITTEN = {".css", ".scss", ".sass", ".less", ".sql", ".prisma", ".proto"}  # As code is: by people, not by a check that runs.
 REPORTS = re.compile(r"(?:^|/)(?:coverage|htmlcov|lcov-report|\.nyc_output|playwright-report|test-results)/")
 # Runs that pick their tests by what changed or failed, so that two of them can't be compared by their number of tests.
 PICKS = re.compile(r"--(?:only-?changed|changed\w*|find-?related-?tests|only-?failures|last-failed|failed|lf|sw|stepwise|stale|since"
@@ -55,7 +55,7 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
     if os.name == "posix":  # A host that gives up on the hook then ends the running check too.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
-        event = json.loads(sys.stdin.buffer.read(limit).decode("utf-8"))
+        event = json.loads(_hook_calls.read_event(limit).decode("utf-8"))
         event = event if isinstance(event, dict) else {}
         _hook_calls.note(event, args.target_dir, args.host, args.hook)
         answer = begin(event, args.target_dir) if args.hook == "check-start" else respond(event, args.target_dir, tuple(args.check))
@@ -362,7 +362,9 @@ def _apart(store: _undo_store.Store, commit: str | None) -> set[str]:
 
 def _code(store: _undo_store.Store, names: list[str]) -> bool:
     """Whether somebody wrote code in one of these files."""
-    return any(PurePosixPath(name).suffix in WRITTEN and not _made(store, name) for name in names)
+    from ..changes import integrity as _integrity
+
+    return any(PurePosixPath(name).suffix in _integrity.CODE_SUFFIXES | WRITTEN and not _made(store, name) for name in names)
 
 
 def _made(store: _undo_store.Store, name: str) -> bool:
@@ -385,6 +387,8 @@ def _weaker(store: _undo_store.Store, commands: tuple[str, ...], since: dict[str
     """The problem with a pass after which the check may prove less: tests skipped, deleted or loosened, a checker silenced, or
     fewer tests than at the last pass. Tests that were merged, or an exception with a good reason, look the same, so only the
     agent can say whether anything is lost."""
+    from ..changes import integrity as _integrity
+
     moved = _moved(store, since)
     try:
         diff = store.git("diff-tree", "-r", "-p", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/",
@@ -415,6 +419,8 @@ def _weaker(store: _undo_store.Store, commands: tuple[str, ...], since: dict[str
 
 def _fewer(store: _undo_store.Store, before: dict[str, Any] | None, start: str, tests: dict[str, int]) -> list[str]:
     """The commands that ran fewer tests than at the last pass, unless the user's own edits since then explain it."""
+    from ..changes import integrity as _integrity
+
     if not before:
         return []
     fewer = [(command, count, last) for command, count in tests.items() if count < (last := before["ran"].get(command, 0))]
@@ -446,6 +452,8 @@ def _names(commands: tuple[str, ...]) -> str:
 
 def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None, dict[str, int]]:
     """Run the commands until one does not pass; returns what is wrong with that one, and how many tests the others ran."""
+    from ..checks import run_counts as _run_counts
+
     left, tests = float(SECONDS), {}
     for command in commands:
         argv: Any = ["/bin/sh", "-c", command] if os.name == "posix" else f'{os.environ.get("ComSpec", "cmd.exe")} /d /s /c "{command}"'

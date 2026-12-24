@@ -12,6 +12,7 @@ from typing import Any
 from ..core import answer_time as _answer_time
 from ..core import policy as _policy
 from ..core import storage as _storage
+from . import hook_calls as _hook_calls
 from .helper_allowlist import allows
 from .hook_table import HOOKS, INPUT_LIMIT
 from .resume_brief import brief_text, run_view, scope_line, status_command
@@ -57,9 +58,7 @@ def _unchecked(planning: Path, cause: str) -> str:
 def answer_event(args: argparse.Namespace) -> int:
     """Exit 1 on an error, which both hosts report without blocking; never exit 2, which can block."""
     try:
-        stream = getattr(sys.stdin, "buffer", None)
-        raw = stream.read(INPUT_LIMIT) if stream is not None else sys.stdin.read(INPUT_LIMIT).encode("utf-8")
-        event = json.loads(raw.decode("utf-8"))
+        event = json.loads(_hook_calls.read_event(INPUT_LIMIT).decode("utf-8"))
         if not isinstance(event, dict):
             raise ValueError("the hook input is not a JSON object")
         with _answer_time.answer_within(HOOKS[args.hook][3] - 10):  # Before the host's own limit, after which an answer reaches nobody.

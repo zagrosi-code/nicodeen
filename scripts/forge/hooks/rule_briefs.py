@@ -392,9 +392,7 @@ def reset(event: dict[str, Any], *, host: str | None, target: str) -> None:
 def run(hook: str, *, host: str | None, target: str, session_limit: int) -> int:
     """Answer one event read from stdin; exit 1 on an error, which both hosts report without blocking, never 2."""
     try:
-        stream = getattr(sys.stdin, "buffer", None)
-        raw = (stream.read(_hook_table.INPUT_LIMIT + 1) if stream is not None
-               else sys.stdin.read(_hook_table.INPUT_LIMIT + 1).encode("utf-8"))
+        raw = _hook_calls.read_event(_hook_table.INPUT_LIMIT)
         if len(raw) > _hook_table.INPUT_LIMIT:
             _debug("silent: the event is over 4 MiB")
             return 0
