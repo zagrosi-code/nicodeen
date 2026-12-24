@@ -5,8 +5,8 @@ How to change this repository. Codex reads this file directly, Claude Code throu
 
 ## Layout
 
-- `skills/`: the eighteen skills, each with a `SKILL.md`, a Codex listing in
-  `agents/openai.yaml` and usually a `references/` folder read on demand.
+- `skills/`: each skill's `SKILL.md`, its Codex listing in `agents/openai.yaml` and
+  usually a `references/` folder read on demand.
 - `agents/`: Claude Code's subagents.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with
   [its modules](#modules) in `scripts/forge/`. It uses only the Python 3.11
@@ -34,12 +34,14 @@ its `__init__.py`:
 - `guard`: commands an agent may not run
 - `hooks`: host hooks, rule briefs, the finish check
 - `undo`: saved states and lost files
-- `project`, `plan`, `implement`: the phases, as in the skills
+- `project`, `plan`, `implement`: the skills' phases
+- `parallel`: one plan, built by several agents
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
 - `changes`: what changed in Git, by whom and why
 - `review`: diffs, findings, packets, providers
 - `pull_requests`: readiness, splits, merges
+- `issues`: GitHub issues read, sorted, filed
 - `delivery`: stacks, attestations, outcomes
 - `team`: shared work on a board in Git
 - `design`: pages in a real browser
@@ -49,8 +51,8 @@ its `__init__.py`:
 - `install`: hosts, updates, `doctor`; it schedules `stable_update`
 
 To find a command's code, search for `add_parser("undo"`: `handler` below it names the
-module and function. An alias such as `install` stands beside the name. To find a
-module's tests, search `tests/` for `.undo`.
+module and function. Aliases stand beside the name. For a module's tests, search `tests/`
+for `.undo`.
 
 ## Checks
 
@@ -150,5 +152,4 @@ for modules other systems cannot run. Guard a Linux-only step with
 - Each `SKILL.md` stays within 8,000 bytes, which is all Codex reads, and under
   1,000 words; its description says "Use when" and "Not for". Longer guidance
   belongs in `references/`. The README stays under 900 words.
-- Commit messages start with a Conventional Commits type, such as `feat:`, `fix:`
-  or `docs:`.
+- Commit messages start with a Conventional Commits type, such as `feat:`.

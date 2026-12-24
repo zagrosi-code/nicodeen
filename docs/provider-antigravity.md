@@ -7,7 +7,7 @@ first column holds the slugs. Keep a complete nicodeen checkout or installation 
 ## Register the skills in a project
 
 Set `plugin_root` to nicodeen's absolute path and `TARGET` to your project. Check for skills with the same
-names, then link all eighteen once ([skill discovery](https://antigravity.google/docs/skills?tab=cli)). The links
+names, then link them all once ([skill discovery](https://antigravity.google/docs/skills?tab=cli)). The links
 hold this machine's paths.
 
 ```sh

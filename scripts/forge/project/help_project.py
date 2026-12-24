@@ -39,6 +39,11 @@ TOPICS = {
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
                    "Use nicodeen to block risky commands in this project, and to keep you working until its tests pass."),
+    "issues": (r"issues?[ /]#?\d+|(?:open|github|our|stale|duplicate) issues|which issues (?:are|can|could|should)|triag\w*|backlog|"
+               r"(?:file|open|draft|create|sort|label|close|go through) (?:(?:an?|the|this|that|these|those|all|any|our|my|some|every|each|new|old|open|stale|duplicate|github|\d+) ){0,4}issues?|"
+               r"(?:file|turn|post|write) (?:\w+ ){1,6}(?:as|into) (?:(?:an?|new|github) ){0,2}issues?",
+               ["issues read", "issues list", "issues sort", "issues left", "issues send"],
+               "Use nicodeen to go through our open issues: show which are ready to build, and ask me what only I can answer."),
     "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"
                      r"(?:prs?|pull requests?) (?:\w+ ){0,2}(?:ready|description|queue|comments?|blocked|green)|which (?:prs|pull requests)|"
                      r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",
@@ -62,6 +67,9 @@ TOPICS = {
                "Use nicodeen to find what calls this function, and which tests cover it, before I change it."),
     "review": (r"reviews?|diff|pull request|pr", ["review-diff", "impact", "leftovers"],
                "Use nicodeen to review this change without editing it. Show me the caller each finding breaks."),
+    "parallel": (r"parallel\w*|(?:several|many|multiple|two|three|four|five|six|\d+) (?:\w+ ){0,3}(?:agents?|workers?|sessions?)|worktrees?|swarm\w*",
+                 ["parallel plan", "parallel run", "parallel status"],
+                 "Use nicodeen to build this plan with four agents at once, and check what each of them says it did."),
     "debug": (r"debug\w*|bug|crash\w*|fail\w*|broken|regression", ["debug-record"],
               "Use nicodeen to find out why this test fails. Reproduce it and show me the cause before you fix it."),
     "user-testing": (r"user[- ]?test\w*|dogfood\w*|qa", [],
@@ -221,8 +229,8 @@ def _guidance(topic: str, plans: list[dict], notes: list[dict], packages: list[d
             needs.append("Identify the test command and affected files. No Python or TypeScript sources detected.")
     if topic in {"review", "impact", "team", "delivery", "pull-request"} and not tools["git"]:
         needs.append("Git is missing from PATH. Local repository checks need Git.")
-    if topic in {"delivery", "pull-request"} and not tools["gh"]:
-        needs.append("GitHub CLI is missing from PATH. A remote status refresh requires an authorised connection.")
+    if topic in {"delivery", "pull-request", "issues"} and not tools["gh"]:
+        needs.append("GitHub CLI is missing from PATH. " + ("Issues are read through it." if topic == "issues" else "A remote status refresh requires an authorised connection."))
     if topic == "updates":
         needs.append("See docs/automatic-updates.md. Setup requires macOS, Git, curl and an enabled official "
                      "installation. Only install the per-user 09:00 LaunchAgent on explicit request.")

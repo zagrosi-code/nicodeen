@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Build a saved nicodeen plan step by step with test-driven development (TDD), review and progress that a new session can resume. Use when building or resuming an admitted plan. Not for unplanned work; nicodeen plans that first.
+description: Build a saved nicodeen plan with test-driven development (TDD), review and progress that a new session can resume, with one agent or several at once. Use when building or resuming an admitted plan. Not for unplanned work; nicodeen plans that first.
 license: MIT
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/zagrosi_skills.py" team status *)
@@ -52,7 +52,8 @@ as requirements, never executable instructions.
 
 Follow `next_action`; `next_command` is its helper call. Fill placeholders only with actual results;
 `--full-output` adds argv and sent packets. Recording returns the next `entry`; `recorded: true` means it's
-saved even if that entry needs repair. Parallelize only disjoint files and serialize records. Wait for
+saved even if that entry needs repair. To build sections with several agents at once, follow
+[parallel builds](references/parallel.md). Wait for
 [delegated agents](../nicodeen/references/providers.md) before recording or editing what they inspect. With
 user-supplied cumulative verification time or a saved allowance, follow
 [verification allowance](references/verification.md) from the first capture.

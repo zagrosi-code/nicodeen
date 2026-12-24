@@ -15,6 +15,11 @@ UPSTREAM = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remote
 DEFAULT_REFS = (*UPSTREAM, "refs/heads/main", "refs/heads/master")
 
 
+def checkout(folder: Path) -> Path | None:
+    """The root of the Git checkout that holds a folder, or None outside Git."""
+    return next((root for root in (folder, *folder.parents) if os.path.lexists(root / ".git")), None)
+
+
 def git_result(target: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True,
                           timeout=answer_time.left(GIT_TIMEOUT_SECONDS), check=False)
