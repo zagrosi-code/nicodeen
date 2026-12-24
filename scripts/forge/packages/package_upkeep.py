@@ -8,12 +8,14 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable
 from typing import Any, NamedTuple
 
+from ..core import wording as _wording
 from . import manager_commands as _managers
 from . import package_facts as _facts
 from . import package_flaws as _flaws
 from . import package_neighbours as _neighbours
 from . import package_rows as _rows
 from . import package_verdicts as _verdicts
+from . import upgrade_steps as _steps
 from . import version_ranges as _ranges
 
 Name = tuple[str, str]  # Ecosystem and name.
@@ -28,74 +30,120 @@ class Behind(NamedTuple):
     newest: str
     lines: int  # That begin after the one it has.
     home: str  # The repository that its publisher names.
+    waits: str  # A newer version than all of these, which is none to move to yet.
+    why: str
 
 
 def _behind(bench: _verdicts.Judge, facts: _facts.Facts, has: str, found: _flaws.Found) -> Behind:
     """How far one package is behind, counting only versions that are good to move to."""
     ecosystem, at, latest = facts.ecosystem, _ranges.parse(facts.ecosystem, has), _ranges.parse(facts.ecosystem, facts.latest)
     ahead = [number for number in _ranges.newest_first(ecosystem, facts.releases)
-             if at and (parsed := _ranges.parse(ecosystem, number)) and parsed > at and (not latest or parsed <= latest) and bench.good(facts, number, found)]
-    line = _ranges.line(ecosystem, has)
-    near = next((number for number in ahead if _ranges.line(ecosystem, number) == line), has)
-    return Behind((ecosystem, facts.name), has, near, ahead[0] if ahead else has, len({_ranges.line(ecosystem, number) for number in ahead} - {line}), facts.repository)
+             if at and (parsed := _ranges.parse(ecosystem, number)) and parsed > at and (not latest or parsed <= latest)
+             and not _ranges.early(ecosystem, number) and not facts.releases[number].yanked]
+    good = [number for number in ahead if bench.good(facts, number, found)]
+    line, newest = _ranges.line(ecosystem, has), good[0] if good else has
+    near = next((number for number in good if _ranges.line(ecosystem, number) == line), has)
+    waits = ahead[0] if ahead and ahead[0] != newest else ""
+    return Behind((ecosystem, facts.name), has, near, newest, len({_ranges.line(ecosystem, number) for number in good} - {line}), facts.repository,
+                  waits, _steps.unfit(bench, facts, found, waits) if waits else "")
 
 
 def _asked_for(bench: _verdicts.Judge, names: Collection[Name]) -> list[_rows.Question]:
-    """A question for each package that the project asks for, about the oldest version it has, or about its range where no lockfile holds it."""
+    """A question for each package that the project asks for or forces upon others, about the oldest version it has, or about its range where no lockfile holds it."""
     questions: dict[Name, _rows.Question] = {}
     for row in bench.project.wanted:
         name = (row.ecosystem, row.name)
-        if row.local or row.kind in _managers.PINS or name in questions or names and name not in names:
+        if row.local or row.kind == _rows.NESTED or name in questions or names and name not in names or not bench.project.needed(row):
             continue
         held = bench.has(*name)
+        if row.kind in _rows.PINS and (not held or name in bench.asked):
+            continue  # It forces what nothing brings in, or the row that asks for the package counts.
         if held or row.kind != "peerDependencies":  # A peer that nobody installed is for those who use this project.
             questions[name] = _rows.Question(*name, "" if held else row.range, row.grammar, held[-1] if held else "", direct=False)
     return [questions[name] for name in sorted(questions)]
 
 
-def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question]) -> list[_rows.Question]:
-    """What else the lockfiles hold with a flaw that matters. One question to OSV covers them all."""
+def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question]) -> tuple[list[_rows.Question], list[str]]:
+    """What else the lockfiles hold with a flaw that matters, and what could not be asked about it. One question to OSV covers them all."""
     known = {(question.ecosystem, question.name, question.version) for question in asked}
-    rows = {(row.ecosystem, row.name, row.version) for row in bench.project.held if not row.local} - known
-    found = _flaws.within(bench.library, sorted(row for row in rows if bench.sources.judge(*row[:2], public=bench.public).word == "public"))
-    return [_rows.Question(*row[:2], version=row[2], direct=False) for row, flaws in sorted(found.items()) if any(flaw.malware or flaw.weight != "low" for flaw in flaws.flaws)]
+    rows = sorted({(row.ecosystem, row.name, row.version) for row in bench.project.held if not row.local} - known)
+    public = [row for row in rows if bench.sources.judge(*row[:2]).word == "public"]
+    found, gaps = _flaws.within(bench.library, public), []
+    unasked = {why: [row[1] for row in public if found[row].why == why] for why in sorted({flaws.why for flaws in found.values()} - {""})}
+    private = sorted({row[1] for row in rows} - {row[1] for row in public})
+    for why, names in [*unasked.items(), *([("no public registry supplies them", private)] if private else [])]:
+        gaps.append(f"known vulnerabilities of {_wording.plural(len(names), 'package')} that came along were not asked for ({why}): {_wording.some(names, 6)}")
+    return [_rows.Question(*row[:2], version=row[2], direct=False) for row, flaws in sorted(found.items()) if any(flaw.malware or flaw.weight != "low" for flaw in flaws.flaws)], gaps
+
+
+def _all_behind(bench: _verdicts.Judge, known: Iterable[_verdicts.Verdict]) -> dict[Name, Behind]:
+    """How far each package is behind. One question to OSV covers the versions that they could move to; only where one has a flaw do all flaws of its name count."""
+    facts = {(verdict.question.ecosystem, verdict.question.name): (verdict.facts, verdict.version) for verdict in known if verdict.facts}
+    behind = {name: _behind(bench, *about, _flaws.Found()) for name, about in facts.items()}
+    targets = [(*name, version) for name, row in behind.items() for version in (row.near, row.newest) if version != row.has]
+    for (*name, _), found in _flaws.within(bench.library, targets).items():
+        if found.flaws:
+            behind[name[0], name[1]] = _behind(bench, *facts[name[0], name[1]], _flaws.of(bench.library, *name))
+    return behind
 
 
 def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict[str, Any], list[_verdicts.Verdict]]:
     """The packages of a project in the order in which to renew them, and what is known of those that it asks for."""
-    asked = _asked_for(bench, names)
-    brought = [] if names else _brought_in(bench, asked)
+    project, asked = bench.project, _asked_for(bench, names)
+    brought, gaps = ([], []) if names else _brought_in(bench, asked)
     verdicts = bench.answers([*asked, *brought])
     mine, others = verdicts[: len(asked)], verdicts[len(asked):]
-    known = [verdict for verdict in mine if verdict.facts and verdict.facts.releases and verdict.version]
-    flaws = bench.library.client.each(lambda verdict: _flaws.of(bench.library, *verdict.question[:2]), known)
-    behind: dict[Name, Behind] = {}
-    for verdict, found in zip(known, flaws, strict=True):
-        assert verdict.facts is not None
+    # A build that no public registry has is not compared with those that it has: its own index says what is newer.
+    known = [verdict for verdict in mine if verdict.facts and verdict.facts.releases and verdict.version and "+" not in verdict.question.version]
+    behind = _all_behind(bench, known)
+    for verdict in known:
         _given_up(bench, verdict)
-        behind[verdict.question.ecosystem, verdict.question.name] = _behind(bench, verdict.facts, verdict.version, found)
-    near = {name: row.near for name, row in behind.items() if row.near != row.has}
+    urgent = [verdict for verdict in sorted(mine, key=_worst_first) if any(reason.kind in _verdicts.URGENT for reason in verdict.reasons)]
+    faulty = {(verdict.question.ecosystem, verdict.question.name) for verdict in urgent}
+    beyond = {(verdict.question.ecosystem, verdict.question.name): _steps.beyond(bench, verdict.facts, behind[verdict.question[:2]].near) for verdict in known if verdict.facts}
+    ahead = {name: row.near for name, row in behind.items() if row.near != row.has}
+    forced = {name: pins for name, version in ahead.items() if (pins := _managers.pins(project, *name, version, beyond[name]))}  # Only an override that stands in the way counts.
+    patched = {name: project.patched[name] for name in ahead if name in project.patched}
+    near = {name: version for name, version in ahead.items() if name not in forced and name not in patched}
     pairs = [(verdict.facts, verdict.version) for verdict in known if verdict.facts]
     asks = bench.library.client.each(lambda pair: _neighbours.demands(bench, *pair), pairs) if any(row.lines for row in behind.values()) else []
-    far = [(row, _held_by(behind, asks, row)) for row in behind.values() if row.lines]
+    loose = sorted(verdict.question.name for verdict in known if not verdict.question.version)
+    if loose:
+        gaps.append(f"no lockfile says which version of {_wording.plural(len(loose), 'package')} is in use, so what an install takes today was judged: {_wording.some(loose, 6)}")
+    if silent := [facts.name for (facts, _), wanted in zip(pairs, asks, strict=False) if wanted is None]:
+        gaps.append(f"not known what {_wording.plural(len(silent), 'package')} of this project asks of the others: {_wording.some(sorted(silent), 6)}")
+    far = [(row, [*(f"{pin['kind']} in {pin['file']}" for pin in _managers.pins(project, *row.name, row.newest)), *_held_by(behind, asks, row)])
+           for row in behind.values() if row.lines]
+    unknown = [{"package": ":".join(verdict.question[:2]), "why": reason.text} for verdict in verdicts for reason in verdict.reasons if reason.word == _verdicts.UNKNOWN]
     report = {
-        "success": not any(reason.kind == "network" for verdict in verdicts for reason in verdict.reasons),
-        "fix_first": [_urgent(verdict, behind) for verdict in sorted(mine, key=_worst_first) if any(reason.kind in _verdicts.URGENT for reason in verdict.reasons)],
+        "success": not bench.library.client.unanswered and bool(known or not asked),
+        "fix_first": [_urgent(verdict, behind, forced, patched) for verdict in urgent],
         "came_along": came_along(bench, [verdict for verdict in others if verdict.reasons]),
         "together": {"packages": [{"package": ":".join(name), "has": behind[name].has, "to": version} for name, version in sorted(near.items())],
-                     "do": _managers.moves(bench.project, near, {name: row.newest for name, row in behind.items()})} if near else {},
+                     "do": _managers.moves(project, near, beyond)} if near else {},
+        "forced": [{"package": ":".join(name), "has": behind[name].has, "newer": ahead[name], "by": pins} for name, pins in sorted(forced.items())],
+        "patched": [{"package": ":".join(name), "has": behind[name].has, "newer": ahead[name], "by": file} for name, file in sorted(patched.items()) if name not in forced],
         "one_at_a_time": [{"package": ":".join(row.name), "has": row.has, "newest": row.newest, "lines": row.lines, **({"held_by": holders} if holders else {})}
                           for row, holders in sorted(far, key=lambda pair: (bool(pair[1]), pair[0].lines, pair[0].name))],
-        "current": sum(row.newest == row.has for row in behind.values()),
-        "not_checked": [{"package": ":".join(verdict.question[:2]), "why": reason.text} for verdict in verdicts for reason in verdict.reasons if reason.word == _verdicts.UNKNOWN]}
+        "waiting": [{"package": ":".join(row.name), "has": row.has, "newest": row.waits, "why": row.why} for row in sorted(behind.values()) if row.waits],
+        "current": sum(row.newest == row.has and not row.waits and name not in faulty and name[1] not in loose for name, row in behind.items()),
+        "not_checked": unknown, "gaps": gaps}
     return report, known
 
 
 def came_along(bench: _verdicts.Judge, verdicts: Collection[_verdicts.Verdict]) -> dict[str, Any]:
-    """Packages that others brought in, with the commands that renew them inside the ranges of those others, and the ones that name who that is."""
-    names = {(verdict.question.ecosystem, verdict.question.name) for verdict in verdicts}
-    return {"packages": [_urgent(verdict, {}) for verdict in sorted(verdicts, key=_worst_first)],
-            "do": _managers.renewals(bench.project, names), "brought_in_by": _managers.why(bench.project, names)} if verdicts else {}
+    """Packages that others brought in, with the commands that renew them inside the ranges of those others, those that an override holds, and the commands that name who brings them."""
+    if not verdicts:
+        return {}
+    better: dict[Name, str] = {}
+    for verdict in verdicts:
+        better.setdefault((verdict.question.ecosystem, verdict.question.name), verdict.instead)
+    held = {name: _managers.pins(bench.project, *name, version) for name, version in better.items()}
+    forced = {name: rows for name, version in better.items() if (rows := [*held[name], *(_managers.nested(bench.project, *name, version) if version else [])])}
+    free = {name for name, rows in held.items() if not rows}
+    return {"packages": [_urgent(verdict, {}, forced, {}) for verdict in sorted(verdicts, key=_worst_first)],
+            "forced": [{"package": ":".join(name), "by": pins} for name, pins in sorted(forced.items())],
+            "do": _managers.renewals(bench.project, free), "brought_in_by": _managers.why(bench.project, free)}
 
 
 def brought_in(bench: _verdicts.Judge, name: Name) -> dict[str, Any]:
@@ -119,20 +167,22 @@ def _worst_first(verdict: _verdicts.Verdict) -> tuple[int, str]:
     return -_verdicts.ORDER.index(verdict.word), verdict.question.name
 
 
-def _held_by(behind: dict[Name, Behind], asks: Iterable[dict[str, list[str]]], row: Behind) -> list[str]:
+def _held_by(behind: dict[Name, Behind], asks: Iterable[_neighbours.Demands | None], row: Behind) -> list[str]:
     """The packages of the project that refuse the newest version of another one, without those that move in the same step."""
     ecosystem, name = row.name
     return [other.name[1] for other, asked in zip(behind.values(), asks, strict=True)
-            if other.name[0] == ecosystem and not (other.home and (other.home, other.has) == (row.home, row.has))
+            if asked and other.name[0] == ecosystem and not (other.home and (other.home, other.has) == (row.home, row.has))
             and name in asked and not any(_ranges.allows(ecosystem, wanted, row.newest) is not False for wanted in asked[name])]
 
 
-def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind]) -> dict[str, Any]:
+def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind], forced: Collection[Name], patched: Collection[Name]) -> dict[str, Any]:
     name = (verdict.question.ecosystem, verdict.question.name)
     line = {"package": ":".join(name), "has": verdict.version or None, "verdict": verdict.word, "why": [reason.text for reason in verdict.reasons if reason.word != _verdicts.UNKNOWN],
             "mended_by": verdict.instead or None}
-    if verdict.instead and name in behind:
-        line["how"] = "together" if verdict.instead == behind[name].near else "one at a time"
+    if verdict.instead and name in forced:
+        line["how"] = "held by an override"
+    elif verdict.instead and name in behind:
+        line["how"] = "one at a time" if verdict.instead != behind[name].near else "with its patch" if name in patched else "together"
     return line
 
 

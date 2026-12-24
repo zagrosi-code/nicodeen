@@ -26,7 +26,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     step.add_argument("--timeout", type=float, default=540, help="Seconds before a check stops; the default stays under 10-minute host command limits.")
     for command in (check, outdated, upgrade):
         command.add_argument("--ecosystem", choices=("npm", "pypi"), help="Registry of names without a prefix, where the project has both.")
-        command.add_argument("--public", action="store_true", help="The user said that these names are public: look them up beside a private registry too.")
+        command.add_argument("--public", action="store_true", help="The user said that the names given here are public: look them up, although a private registry supplies them.")
         command.add_argument("--fresh", action="store_true", help="Ask again instead of using answers that are less than six hours old.")
     for command in (check, outdated, upgrade, step):
         command.add_argument("--target-dir", default=".")

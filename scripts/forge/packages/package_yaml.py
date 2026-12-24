@@ -11,9 +11,13 @@ import re
 from typing import Any, NamedTuple
 
 DEEPEST = 40
-KEY = re.compile(r"""(?:'((?:[^']|'')*)'|"((?:[^"\\]|\\.)*)"|([^\s'"\[\]{},&*!|>%@`#-][^#]*?|-[^\s#][^#]*?))\s*:(?:\s+(.*))?""", re.S)
+COLON = re.compile(r":(?=\s|$)")  # The one that ends a key.
 QUOTED = re.compile(r"""'((?:[^']|'')*)'|"((?:[^"\\]|\\.)*)\"""")
 PLAIN = re.compile(r"[^,{}\[\]\s](?:[^,{}\[\]:]|:(?!\s|$))*")
+# Quoted text, up to the end of the line where it is not closed there, and what tells a comment or a list that goes on from it.
+COMMENT = re.compile(r"""(?<![^\s\[{,:])(?:'(?:[^']|'')*(?:'|$)|"(?:[^"\\]|\\.?)*(?:"|$))|(?<!\S)#""")
+BRACKET = re.compile(r"""'(?:[^']|'')*(?:'|$)|"(?:[^"\\]|\\.?)*(?:"|$)|[\[\]{}]""")
+LOOSE = re.compile(r'"(?:[^"\\]|\\.?)*(?:"|\Z)|//[^\n]*|/\*.*?(?:\*/|\Z)|,(?=\s*[}\]])', re.S)  # Strings, and what JSON knows not.
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", '"': '"', "\\": "\\", "/": "/", " ": " "}
 
 
@@ -32,17 +36,19 @@ def _unquoted(single: str | None, double: str | None) -> str:
 
 def _uncommented(text: str) -> str:
     """A line without its comment, which starts at a `#` after a space and outside quotes."""
-    if "#" not in text:
-        return text.rstrip()
-    quote = ""
-    for index, char in enumerate(text):
-        if quote:
-            quote = "" if char == quote else quote
-        elif char in "'\"" and (not index or text[index - 1] in " \t[{,:"):
-            quote = char
-        elif char == "#" and (not index or text[index - 1] in " \t"):
-            return text[:index].rstrip()
-    return text.rstrip()
+    found = next((match for match in COMMENT.finditer(text) if match[0] == "#"), None) if "#" in text else None
+    return text[:found.start() if found else None].rstrip()
+
+
+def _key(text: str) -> tuple[str, str] | None:
+    """The key at the start of a line and what stands behind its colon; nothing where the line begins no entry of a map."""
+    if quoted := QUOTED.match(text):
+        rest = text[quoted.end():].lstrip()
+        return (_unquoted(*quoted.groups()), rest[1:].strip()) if COLON.match(rest) else None
+    if text[0] in "'\"[]{},&*!|>%@`#:" or text[:2] in ("-", "- ", "?", "? "):
+        return None
+    colon = COLON.search(text)
+    return (text[:colon.start()].rstrip(), text[colon.end():].strip()) if colon else None
 
 
 def _flow(text: str, index: int, depth: int) -> tuple[Any, int]:
@@ -72,7 +78,7 @@ def _flow(text: str, index: int, depth: int) -> tuple[Any, int]:
         return found if mapping else items, index + 1
     if match := QUOTED.match(text, index):
         return _unquoted(*match.groups()), match.end()
-    if match := PLAIN.match(text, index):
+    if text[index] not in "'\"" and (match := PLAIN.match(text, index)):
         return match[0].rstrip(), match.end()
     raise ValueError("holds a value that is not read")
 
@@ -92,6 +98,11 @@ def _scalar(text: str) -> Any:
     if text[0] in "&*!%@`":
         raise ValueError("uses an anchor, a tag or a directive")
     return None if text in ("~", "null") else text
+
+
+def _opened(text: str) -> int:
+    """How many more brackets a line opens than it closes."""
+    return sum((match[0] in ("[", "{")) - (match[0] in ("]", "}")) for match in BRACKET.finditer(text))
 
 
 def _folded(lines: list[str], start: int, indent: int, mark: str) -> tuple[str, int]:
@@ -122,17 +133,36 @@ class _Reader:
             self.at += 1
         return None
 
+    def scalar(self, text: str) -> Any:
+        """The value that starts with this text; a list or map in brackets may go on in the lines below."""
+        parts, still = [text], _opened(text) if text[0] in "[{" else 0
+        while still > 0 and (row := self.row()):
+            self.at += 1
+            parts.append(row.text)
+            still += _opened(row.text)
+        return _scalar(" ".join(parts))
+
     def value(self, rest: str, indent: int, depth: int) -> Any:
-        """What stands after a key or a dash: on its line, in the lines below, or nothing."""
+        """What stands after a key or a dash: on its line, in the lines below, or nothing. The depth is below zero after a dash."""
         if rest[:1] in ("|", ">"):
             text, self.at = _folded(self.lines, self.at, indent, rest)
             return text
         if rest:
-            return _scalar(rest)
+            return self.scalar(rest)
         below = self.row()
         if below and (below.indent > indent or below.indent == indent and below.text[:2] in ("-", "- ") and depth >= 0):
             return self.block(below.indent, abs(depth) + 1)
         return None
+
+    def behind(self, row: Row, depth: int) -> Any:
+        """What stands behind the dash of an entry or the colon of a long key; a map may begin right there, with its other keys in the lines below."""
+        rest = row.text[1:].lstrip()
+        if rest and _key(rest):
+            indent = row.indent + len(row.text) - len(rest)
+            self.lines[self.at] = " " * indent + rest
+            return self.block(indent, abs(depth) + 1)
+        self.at += 1
+        return self.value(rest, row.indent, depth)
 
     def block(self, indent: int, depth: int) -> Any:
         if depth > DEEPEST:
@@ -144,15 +174,18 @@ class _Reader:
             return self.sequence(indent, depth)
         found: dict[str, Any] = {}
         while (row := self.row()) and row.indent == indent:
-            match = KEY.fullmatch(row.text)
-            if not match:
-                if found or depth:
-                    raise ValueError(f"has a line that is not read, line {row.number + 1}")
-                self.at += 1
-                return _scalar(row.text)
             self.at += 1
-            key = match[3] if match[3] is not None else _unquoted(match[1], match[2])
-            found[key] = self.value(match[4] or "", indent, depth)
+            if row.text.startswith("? "):  # A key of more than 1,024 characters, whose colon stands on the next line.
+                key, colon = self.scalar(row.text[2:].lstrip()), self.row()
+                if not isinstance(key, str) or colon is None or colon.indent != indent or not COLON.match(colon.text):
+                    raise ValueError(f"has a key that is not read, line {row.number + 1}")
+                found[key] = self.behind(colon, depth)
+            elif entry := _key(row.text):
+                found[entry[0]] = self.value(entry[1], indent, depth)
+            elif found:
+                raise ValueError(f"has a line that is not read, line {row.number + 1}")
+            else:
+                return self.scalar(row.text)
         if row and row.indent > indent:
             raise ValueError(f"indents line {row.number + 1} without a reason")
         return found
@@ -160,22 +193,14 @@ class _Reader:
     def sequence(self, indent: int, depth: int) -> list[Any]:
         items = []
         while (row := self.row()) and row.indent == indent and (row.text == "-" or row.text.startswith("- ")):
-            rest = row.text[1:].lstrip()
-            if rest and rest[0] not in "'\"{[" and KEY.fullmatch(rest):
-                # `- name: x` opens a map whose other keys stand below the first.
-                shift = len(row.text) - len(rest)
-                self.lines[self.at] = " " * (indent + shift) + rest
-                items.append(self.block(indent + shift, depth + 1))
-                continue
-            self.at += 1
-            items.append(self.value(rest, indent, -depth))
+            items.append(self.behind(row, -depth - 1))
         return items
 
 
 def load_json(text: str) -> Any:
     """JSON that may hold comments and a comma after its last entry."""
     try:
-        return json.loads(re.sub(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/|,(?=\s*[}\]])', lambda match: match[0] if match[0][0] == '"' else "", text, flags=re.S))
+        return json.loads(LOOSE.sub(lambda match: match[0] if match[0][0] == '"' else "", text))
     except RecursionError:
         raise ValueError("nests too deep") from None
 

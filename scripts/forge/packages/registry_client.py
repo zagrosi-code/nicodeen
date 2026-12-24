@@ -13,10 +13,11 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 ADDRESSES = {"npm": "https://registry.npmjs.org", "pypi": "https://pypi.org", "osv": "https://api.osv.dev"}
 WAIT, RUN = 15.0, 75.0  # Seconds for one answer, and for all of them together.
@@ -40,6 +41,12 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         """Nowhere: a redirect could hand the name to another host."""
 
 
+def _named(body: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """The packages that a question to OSV names, whatever its caller says that it is about."""
+    asked = [body, *body.get("queries", [])] if body else []
+    return [(query["package"]["ecosystem"].lower(), query["package"]["name"]) for query in asked if "package" in query]
+
+
 class Client:
     """Asks for one run. `public` decides about every name before it is sent; a caller that would send another one has a bug."""
 
@@ -49,13 +56,31 @@ class Client:
         self.now = now or datetime.datetime.now(datetime.timezone.utc)
         self.run, self.until = run, time.monotonic() + run
         self.failed = dict.fromkeys(self.addresses, 0)
+        self.unanswered: list[str] = []  # Why, for each question of this run that got no answer.
         context = ssl.create_default_context()
         self.opener = urllib.request.build_opener(_NoRedirects, urllib.request.HTTPSHandler(context=context))
 
     def ask(self, place: str, path: str, about: Sequence[tuple[str, str]], *, body: dict[str, Any] | None = None, accept: str = "application/json") -> Answer:
-        """One question to one of the three hosts, tried a second time when the host is busy or the connection breaks."""
-        if any(not self.public(ecosystem, name) for ecosystem, name in about):
+        """One question to one of the three hosts. One that gets no answer is counted, so that no report can pass over it in silence."""
+        if any(not self.public(ecosystem, name) for ecosystem, name in [*about, *_named(body)]):
             raise RuntimeError("a name that is not known to be public was about to be looked up")
+        answer = self._twice(place, path, body, accept)
+        if answer.why:
+            self.unanswered.append(answer.why)
+        return answer
+
+    def shows(self, name: str) -> bool:
+        """Whether npm shows a package to everybody. Only the headers are asked for; without an answer nobody can say so."""
+        if not self.public("npm", name):
+            raise RuntimeError("a name that is not known to be public was about to be looked up")
+        return self._twice("npm", "/" + quote(name, safe="@"), None, "application/json", bare=True).data is not None
+
+    def gaps(self) -> list[str]:
+        """What this run could not find out, one line for each cause."""
+        return [f"{count} look-up{'s' * (count > 1)} got no answer, so what hangs on {'them' if count > 1 else 'it'} is missing here: {why}" for why, count in Counter(self.unanswered).most_common()]
+
+    def _twice(self, place: str, path: str, body: dict[str, Any] | None, accept: str, *, bare: bool = False) -> Answer:
+        """An answer, asked for a second time when the host is busy or the connection breaks."""
         host, answer = urlsplit(self.addresses[place]).hostname, Answer()
         for last in (False, True):
             if self.failed[place] >= ENOUGH:
@@ -63,22 +88,22 @@ class Client:
             left = self.until - time.monotonic()
             if left <= 0:
                 return Answer(why=f"the {self.run:.0f} seconds for look-ups were over; another run goes on from here")
-            answer, again = self._once(place, path, body, accept, min(self.wait, left))
+            answer, again = self._once(place, path, body, accept, min(self.wait, left), bare=bare)
             if last or not again:
                 break
             time.sleep(min(self.pause, left))
         return answer
 
-    def _once(self, place: str, path: str, body: dict[str, Any] | None, accept: str, wait: float) -> tuple[Answer, bool]:
-        """The answer, and whether asking again could give a better one."""
+    def _once(self, place: str, path: str, body: dict[str, Any] | None, accept: str, wait: float, *, bare: bool = False) -> tuple[Answer, bool]:
+        """The answer, or with `bare` only whether there is one, and whether asking again could give a better one."""
         host = urlsplit(self.addresses[place]).hostname
         headers = {"User-Agent": "nicodeen", "Accept": accept, "Accept-Encoding": "gzip"}
         if body is not None:
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(self.addresses[place] + path, None if body is None else json.dumps(body).encode(), headers)
+        request = urllib.request.Request(self.addresses[place] + path, None if body is None else json.dumps(body).encode(), headers, method="HEAD" if bare else None)
         try:
             with self.opener.open(request, timeout=wait) as response:
-                data = self._read(response, time.monotonic() + wait)
+                data = {} if bare else self._read(response, time.monotonic() + wait)
             self.failed[place] = 0
             return Answer(data), False
         except urllib.error.HTTPError as exc:

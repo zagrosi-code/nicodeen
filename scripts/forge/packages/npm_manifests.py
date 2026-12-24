@@ -11,8 +11,9 @@ from . import package_rows as _rows
 from . import version_ranges as _ranges
 
 SECTIONS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+CONFIG = "configDependencies"  # pnpm installs these before everything else, and its lockfile does not hold them.
 FILES = re.compile(r"(?:file|link|portal):|\.{0,2}/|~/|[A-Za-z]:[\\/]")
-HOSTED = re.compile(r"git[+:@]|(?:github|gitlab|bitbucket|gist):|[^/\s@:]+/[^/\s]+$|https?://[^#\s]+\.git(?:#|$)")
+HOSTED = re.compile(r"git[+:@]|(?:github|gitlab|bitbucket|gist):|[^/\s@:]+/[^/\s]+$|(?:https?|ssh)://[^#\s]+\.git(?:#|$)")
 OTHER_REGISTRY = re.compile(r"[a-z][a-z0-9+.-]*:", re.I)
 
 
@@ -47,49 +48,75 @@ def entry(name: str, spec: str, lists: dict[str, dict[str, Any]]) -> tuple[str, 
             name, text = (text, "*") if split < 0 else (text[:split], text[split + 1:])
     if _ranges.readable("npm", text):
         return name, text or "*", ""
-    for pattern, word in ((FILES, "file"), (HOSTED, "git"), (re.compile("https?:"), "url"), (OTHER_REGISTRY, "another registry")):
+    for pattern, word in ((FILES, "archive" if _rows.ARCHIVE.search(text) else "file"), (HOSTED, "git"), (re.compile("https?:|ssh:"), "url"), (OTHER_REGISTRY, "another registry")):
         if pattern.match(text):
             return name, "", word
     # What is left is a tag such as `latest`, unless it is no word at all.
     return (name, text, "") if re.fullmatch(r"[A-Za-z][\w.-]*", text) else (name, "", "unreadable")
 
 
-def _pinned(key: str) -> str:
-    """The name that an override pins: `b` in `a>b@2`, `**/b` and `b@npm:^1`."""
-    last = re.split(r"(?<=[^ |@])>", key)[-1]
-    if match := re.fullmatch(r"((?:@[^/@]+/)?[^/@]+)@.+", last):
-        return match[1]
-    parts = last.split("/")
-    return re.sub(r"(?<=.)@.*", "", "/".join(parts[-2:]) if parts[-2:-1] and parts[-2].startswith("@") else parts[-1])
+def _pinned(key: str) -> tuple[str, str, bool]:
+    """What the key of an override pins: the name `b` in `a>b@2`, `**/b` and `b@npm:^1`, the range after it, and whether it is only for the dependencies of `a`."""
+    *parents, last = re.split(r"(?<=[^ |@])>", key)
+    match = re.fullmatch(r"(.*?/)??((?:@[^/@]+/)?[^/@]+)(?:@(.+))?", last)
+    return (match[2], (match[3] or "").removeprefix("npm:"), bool(parents or (match[1] or "").replace("**/", ""))) if match else ("", "", False)
 
 
-def _overrides(data: dict[str, Any]) -> Iterator[tuple[str, str]]:
-    """Every pin of `overrides` and `resolutions`, nested ones too."""
+def _overrides(data: dict[str, Any]) -> Iterator[tuple[str, str, str, str]]:
+    """Every pin of `overrides` and `resolutions`, nested ones too: its kind, its name, what it forces, and which ranges it replaces."""
     pnpm = data.get("pnpm")
-    waiting = [data.get("overrides"), data.get("resolutions"), pnpm.get("overrides") if isinstance(pnpm, dict) else None]
+    waiting = [(data.get("overrides"), False), (data.get("resolutions"), False), (pnpm.get("overrides") if isinstance(pnpm, dict) else None, False)]
     while waiting:
-        level = waiting.pop(0)
+        level, below = waiting.pop(0)
         for key, value in level.items() if isinstance(level, dict) else ():
-            name = _pinned(key) if len(key) < 1_000 else ""
+            name, only, nested = _pinned(key) if len(key) < 1_000 else ("", "", False)
             if isinstance(value, dict):
-                waiting.append({name if inner == "." else inner: spec for inner, spec in value.items()})
-            elif isinstance(value, str) and not value.startswith("$"):  # `$react` repeats what the project asks for itself.
-                yield name, value
+                waiting += [({key: value["."]}, below)] if "." in value else []
+                waiting.append(({inner: spec for inner, spec in value.items() if inner != "."}, True))
+            elif isinstance(value, str) and not value.startswith("$") and value != "-":  # `$react` repeats what the project asks for itself, and `-` takes a package out.
+                yield _rows.NESTED if nested or below else "overrides", name, value, only
 
 
 def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]], listed: str = "") -> list[_rows.Wanted]:
-    """What one package.json asks for; `listed` is the file that the lists stand in."""
+    """What one package.json, or one pnpm-workspace.yaml, asks for; `listed` is the file that the lists stand in."""
     soft = data.get("peerDependenciesMeta")
-    asked = [(kind, name, spec) for kind in SECTIONS for name, spec in (data[kind].items() if isinstance(data.get(kind), dict) else ())]
+    asked = [(kind, name, spec, "") for kind in (*SECTIONS, CONFIG) for name, spec in (data[kind].items() if isinstance(data.get(kind), dict) else ())]
     found = []
-    for kind, alias, spec in asked + [("overrides", name, spec) for name, spec in _overrides(data)]:
+    for kind, alias, spec, only in [*asked, *_overrides(data)]:
+        if kind == CONFIG:  # `1.2.3+sha512-...`, or a map that holds the same.
+            spec = spec.get("integrity") if isinstance(spec, dict) else spec
+            spec = spec.partition("+")[0] if isinstance(spec, str) else spec
         if not isinstance(spec, str) or not _rows.valid("npm", alias):
             continue
         name, wanted, local = entry(alias, spec, lists)
         if not _rows.valid("npm", name):
             continue
         meta = soft.get(alias) if isinstance(soft, dict) and kind == "peerDependencies" else None
+        text = spec.strip()
+        from_list = text.startswith("catalog:")
+        if from_list:
+            text = str(lists.get(text[8:].strip() or "default", {}).get(alias, "")).strip()
         found.append(_rows.Wanted("npm", name, wanted, "npm", file, kind, alias if alias != name else "", local=local,
                                   optional=kind == "optionalDependencies" or isinstance(meta, dict) and meta.get("optional") is True,
-                                  catalog=listed if spec.strip().startswith("catalog:") else ""))
+                                  catalog=listed if from_list else "", listed=spec.strip()[8:].strip() if from_list else "", only=only,
+                                  spec=text if not local and text != wanted else "", mark=_rows.mark(text) if local else ""))
     return found
+
+
+def patches(data: dict[str, Any]) -> Iterator[str]:
+    """The names of the packages that pnpm, bun or yarn patches after it fetched them."""
+    pnpm = data.get("pnpm")
+    for table in (data.get("patchedDependencies"), pnpm.get("patchedDependencies") if isinstance(pnpm, dict) else None):
+        for key in table if isinstance(table, dict) else ():
+            yield key[: key.find("@", 1)] if key.find("@", 1) > 0 else key
+    for table in (data.get(kind) for kind in (*SECTIONS, "resolutions")):
+        for name, spec in table.items() if isinstance(table, dict) else ():
+            if isinstance(spec, str) and spec.startswith("patch:"):
+                yield _pinned(name)[0] if "/" in name or "@" in name[1:] else name
+
+
+def workspaces(data: dict[str, Any]) -> list[str]:
+    """The patterns of the folders that belong to a workspace: `packages/*`, or `!packages/old` for one that does not."""
+    listed = data.get("workspaces")
+    listed = listed.get("packages") if isinstance(listed, dict) else listed
+    return [text for text in (listed if isinstance(listed, list) else []) if isinstance(text, str)]

@@ -36,7 +36,7 @@ def server():
             self.end_headers()
             self.wfile.write(body)
 
-        do_POST = do_GET
+        do_POST = do_HEAD = do_GET
 
         def log_message(self, *_args):
             pass
@@ -71,17 +71,29 @@ def test_a_question_says_nothing_about_who_asks(client, server):
     server.plan = {"/react": [(200, {}, b'{"name": "react"}')], "/v1/query": [(200, {}, b"{}")]}
     asking = client()
     assert asking.ask("npm", "/react", ABOUT).data == {"name": "react"}
-    assert asking.ask("osv", "/v1/query", ABOUT, body={"package": "x"}).data == {}
+    assert asking.ask("osv", "/v1/query", ABOUT, body={"page_token": "x"}).data == {}
     (_, _, get, _), (_, _, post, body) = server.seen
     host = f"127.0.0.1:{server.server_port}"
     assert get == {"Host": host, "User-Agent": "nicodeen", "Accept": "application/json", "Accept-Encoding": "gzip", "Connection": "close"}
-    assert post == {**get, "Content-Type": "application/json", "Content-Length": "16"} and body == b'{"package": "x"}'
+    assert post == {**get, "Content-Type": "application/json", "Content-Length": "19"} and body == b'{"page_token": "x"}'
 
 
 def test_a_private_name_is_never_sent(client, server):
     with pytest.raises(RuntimeError, match="not known to be public"):
         client().ask("npm", "/secret", [("npm", "react"), ("npm", "secret")])
+    asked = [{"package": {"ecosystem": ecosystem, "name": name}, "version": "1.0.0"} for ecosystem, name in (("npm", "react"), ("npm", "secret"))]
+    for body in ({"queries": asked}, asked[1]):  # Also where the caller forgets to say whom its question is about.
+        with pytest.raises(RuntimeError, match="not known to be public"):
+            client().ask("osv", "/v1/querybatch", [("npm", "react")], body=body)
+    with pytest.raises(RuntimeError, match="not known to be public"):
+        client().shows("secret")
     assert not server.seen
+
+
+def test_whether_npm_shows_a_package_is_asked_without_its_page(client, server):
+    server.plan = {"/@acme%2Fui": [(200, {}, b"")], "/@acme%2Fsecret": [(404, {}, b"")]}
+    asking = client()
+    assert [asking.shows(name) for name in ("@acme/ui", "@acme/secret")] == [True, False] and [seen[0] for seen in server.seen] == ["HEAD", "HEAD"]
 
 
 GOOD = (200, {}, b'{"ok": 1}')
@@ -130,7 +142,7 @@ def test_slow_answers_end(client, server):
 def test_a_host_that_cannot_be_reached_is_soon_left_alone(forge, client):
     asking = client(addresses={"npm": "http://127.0.0.1:9", "pypi": "http://127.0.0.1:9", "osv": "http://127.0.0.1:9"})
     tries, once = [], asking._once
-    asking._once = lambda *args: tries.append(args) or once(*args)
+    asking._once = lambda *args, **rest: tries.append(args) or once(*args, **rest)
     answers = asking.each(lambda name: asking.ask("npm", f"/{name}", [("npm", name)]), [f"a{number}" for number in range(40)])
     assert {answer.why for answer in answers} == {"127.0.0.1 could not be reached"} and len(tries) < 20
 

@@ -10,7 +10,7 @@ from runtime_support import load_runtime
 SHOP = {"name": "shop", "license": "MIT", "engines": {"node": ">=20.9"}, "dependencies": {"next": "14.2.30", "react": "^18.2.0", "react-dom": "^18.2.0"}}
 FILES = {"package.json": SHOP, "package-lock.json": npm_lock(SHOP, {"next": "14.2.30", "react": "18.3.1", "react-dom": "18.3.1"}),
          "app/page.tsx": 'import Image from "next/image";\n', "app/layout.tsx": 'import { cookies } from "next/headers";\ncookies();\n'}
-BROKEN = {"success": False, "disagree": [], "not_installed": [], "moved": [{"package": "npm:chalk", "from": ["4.1.2"], "to": "5.6.2"}], "moved_more": 0, "next_action": "", "checks": [
+BROKEN = {"success": False, "began": {"at": "2026-12-24 09:10 UTC", "commit": "0123abc", "folder": "/work/shop"}, "disagree": [], "not_installed": [], "moved": [{"package": "npm:chalk", "from": ["4.1.2"], "to": "5.6.2"}], "moved_more": 0, "next_action": "", "checks": [
     {"command": "npm test", "result": "broken", "why": "it passed before the step and fails now", "seconds": 1.854, "tests": {"passed": 1, "failed": 1, "skipped": 0},
      "said": "✖ a price has two decimals (0.483208ms)\n\n  TypeError: chalk.bold is not a function"},
     {"command": "npm run lint", "result": "passes", "seconds": 1.428}]}
@@ -38,4 +38,5 @@ def test_the_guide_shows_what_the_commands_say(forge, tmp_path, monkeypatch, cap
 
 
 def test_the_guide_shows_how_a_broken_step_reads(forge):
-    assert forge.package_reports.step(BROKEN) == shown("Moved ")
+    first, *lines = forge.package_reports.step(BROKEN)
+    assert first == "The step began on 2026-12-24 09:10 UTC at 0123abc, in /work/shop." and lines == shown("Moved ")

@@ -40,7 +40,7 @@ undoes what an agent changed and blocks dangerous commands. It works in Claude C
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
 | carry on where we left off | The saved plan or note, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
-Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
+Prefer commands? `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
 
 ## Install
 
@@ -77,20 +77,20 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 ## What it catches
 
 In a [first task](examples/first-task/README.md), a one-line fix passed
-the 4 starter tests and 21 sealed ones, written before the build and hidden from the builder. The
-fresh review still broke it, with an object pretending to be text. After the fix:
+the 4 starter tests and 21 sealed ones, written first and hidden from the builder. The fresh
+review still broke it, with an object posing as text. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 
-[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it
-for one-line fixes.
+[Evaluations](examples/evals/README.md#session-break-protocol) include runs it lost. Skip it for
+one-line fixes.
 
 ## How it works
 
 <p>
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme-workflow-mobile.svg" />
-  <img src="assets/readme-workflow.svg" alt="Five phases, one row each: project, plan, implement, user test, cleanup." width="100%" />
+  <img src="assets/readme-workflow.svg" alt="Five phases: project, plan, implement, user test, cleanup." width="100%" />
 </picture>
 </p>
 
@@ -118,12 +118,13 @@ Python script on your machine. [Every file and network call](https://zagrosi-cod
 - **Teams (opt-in):** after you join, commands fetch `refs/heads/nicodeen/team` from your
   remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
-  choose. Keep credentials out of packets.
-- **Packages:** checks ask npm, PyPI and OSV about public names only.
+  choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
+  packets.
+- **Packages:** public names go to npm, PyPI and OSV.
 - **Design:** checks open your page in a hidden browser with an empty profile;
   `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
-  which only read progress; other commands keep your host's prompt.
+  which never push, run checks or call models; others keep your host's prompt.
 
 [Get help](https://github.com/zagrosi-code/nicodeen/issues) · [Contribute](AGENTS.md) · [MIT License](LICENSE) · [Attribution](NOTICE.md)
 

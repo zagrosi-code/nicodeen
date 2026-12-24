@@ -21,6 +21,7 @@ from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
 from ..core import storage as _storage
+from . import package_names as _names
 from . import package_rows as _rows
 from . import registry_client as _client
 from . import version_ranges as _ranges
@@ -38,9 +39,10 @@ class Release(NamedTuple):
     at: str = ""
     deprecated: str = ""
     yanked: str = ""
+    last: str = ""  # When its newest file came, where that was later: PyPI lets a publisher add files to an old version.
     scripts: tuple[str, ...] = ()
     engine: str = ""
-    peers: tuple[tuple[str, str], ...] = ()
+    peers: tuple[tuple[str, str], ...] = ()  # Whole, however long: a range that was cut would hold nobody back.
     licence: str = ""
     proof: str = ""
     built: bool = True  # False for a PyPI version that exists as source only, whose setup code runs on installing.
@@ -83,13 +85,16 @@ def said(text: object, limit: int = 160) -> str:
     return plain if len(plain) <= limit else plain[: limit - 1].rstrip() + "…"
 
 
+PIECE = r"[\w.~-]{1,100}"  # Of the path to a repository.
+
+
 def repository(address: object) -> str:
     """`git+ssh://git@github.com/a/b.git`, `github:a/b` or `a/b` as `github.com/a/b`; nothing for an address that names no repository."""
     text = address.get("url") if isinstance(address, dict) else address
     if not isinstance(text, str):
         return ""
     text = text.strip()
-    if match := re.fullmatch(r"(?:(github|gitlab|bitbucket):)?([\w.-]+/[\w.-]+?)(?:\.git)?(?:#.*)?", text):
+    if match := re.fullmatch(rf"(?:(github|gitlab|bitbucket):)?({PIECE}/{PIECE}?)(?:\.git)?(?:#.*)?", text):
         host = {"gitlab": "gitlab.com", "bitbucket": "bitbucket.org"}.get(match[1] or "", "github.com")
         return f"{host}/{match[2]}"
     if match := re.fullmatch(r"(?:[\w.-]+@)?([\w.-]+\.\w+):([^/].*)", text):  # git@github.com:a/b.git
@@ -100,11 +105,11 @@ def repository(address: object) -> str:
     except ValueError:
         return ""
     path = [part for part in parts.path.split("/") if part]
-    if "." not in host or len(path) < 2 or not all(re.fullmatch(r"[\w.~-]+", part) for part in path[:2]):
-        return ""
-    if host == "gitlab.com" and "-" not in path[2:]:  # Groups can stand inside groups.
-        return f"{host}/{'/'.join(path)}".removesuffix(".git")
-    return f"{host}/{path[0]}/{path[1].removesuffix('.git')}"
+    if host != "gitlab.com" or "-" in path[2:]:  # There groups can stand inside groups.
+        path = path[:2]
+    if not re.fullmatch(r"[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,4}", host) or not 2 <= len(path) <= 6 or not all(re.fullmatch(PIECE, part) for part in path):
+        return ""  # Its publisher could write a whole letter in there.
+    return f"{host}/{'/'.join(path)}".removesuffix(".git")
 
 
 def _licence(value: object) -> str:
@@ -127,13 +132,13 @@ def _npm_release(entry: dict[str, Any], at: str) -> Release:
     scripts, dist = _texts(entry.get("scripts")), entry.get("dist")
     soft = entry.get("peerDependenciesMeta")
     optional = {peer for peer, meta in (soft.items() if isinstance(soft, dict) else ()) if isinstance(meta, dict) and meta.get("optional") is True}
-    peers = {peer: said(wanted, 80) for peer, wanted in _texts(entry.get("peerDependencies")).items() if _rows.valid("npm", peer)}
+    peers = {peer: said(wanted, _ranges.LONGEST) for peer, wanted in _texts(entry.get("peerDependencies")).items() if _rows.valid("npm", peer)}
     commands = entry.get("bin")
     bins = list(commands) if isinstance(commands, dict) else [str(entry.get("name", "")).rpartition("/")[2]] if isinstance(commands, str) else []
     deprecated = entry.get("deprecated")
     proof = isinstance(dist, dict) and isinstance(dist.get("attestations"), dict)
     return Release(
-        at, said(deprecated) or ("no reason given" if deprecated else ""), "", tuple(script for script in SCRIPTS if script in scripts),
+        at, said(deprecated) or ("no reason given" if deprecated else ""), "", "", tuple(script for script in SCRIPTS if script in scripts),
         said(_texts(entry.get("engines")).get("node"), 80), tuple(sorted(peers.items())),
         _licence(entry.get("license") or entry.get("licenses")), NPM_PROOFS if proof else "", soft=tuple(sorted(optional & set(peers))),
         bins=tuple(sorted(name for name in bins if re.fullmatch(r"[\w.-]{1,80}", name))[:20]))
@@ -141,7 +146,8 @@ def _npm_release(entry: dict[str, Any], at: str) -> Release:
 
 def read_npm(name: str, data: dict[str, Any]) -> Facts:
     """The facts in npm's full answer for a name."""
-    times, versions, tags = _texts(data.get("time")), data.get("versions"), _texts(data.get("dist-tags"))
+    times, versions = _texts(data.get("time")), data.get("versions")
+    tags = {tag: version for tag, version in _texts(data.get("dist-tags")).items() if _ranges.parse("npm", version)}
     facts = Facts("npm", name, latest=tags.get("latest", ""), tags=tags, summary=said(data.get("description")))
     entries = {version: entry for version, entry in versions.items() if isinstance(entry, dict)} if isinstance(versions, dict) else {}
     if not entries:
@@ -206,9 +212,9 @@ def read_pypi(name: str, data: dict[str, Any], simple: _client.Answer) -> Facts:
             facts.removed.append(version)
             continue
         yanked = [file for file in files if file.get("yanked") is True]
+        came = sorted(filter(None, (_time(file.get("upload_time_iso_8601")) for file in files))) or [""]
         facts.releases[version] = Release(
-            min(filter(None, (_time(file.get("upload_time_iso_8601")) for file in files)), default=""), "",
-            (said(yanked[0].get("yanked_reason")) or "no reason given") if len(yanked) == len(files) else "", (),
+            came[0], "", (said(yanked[0].get("yanked_reason")) or "no reason given") if len(yanked) == len(files) else "", came[-1] if came[-1] != came[0] else "", (),
             next((said(file["requires_python"], 80) for file in files if file.get("requires_python")), ""), (), licence if version == facts.latest else "",
             next((proofs[file.get("filename")] for file in files if file.get("filename") in proofs), ""), any(file.get("packagetype") == "bdist_wheel" for file in files))
     if not facts.releases and not facts.gone:
@@ -240,6 +246,7 @@ class Library:
     def __init__(self, client: _client.Client, folder: Path | None = None, *, fresh: bool = False) -> None:
         self.client, self.folder, self.fresh = client, folder, fresh
         self.told: dict[str, dict[str, Any]] = {}  # What this run has heard itself.
+        self.shown: dict[str, bool] = {}  # Which scoped names npm shows to everybody.
 
     def _place(self, key: str) -> Path | None:
         return self.folder / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.json" if self.folder else None
@@ -280,21 +287,32 @@ class Library:
         except OSError:
             pass  # Another run may have been quicker.
 
+    def open(self, ecosystem: str, name: str) -> bool:
+        """Whether OSV may hear a name too. npm holds private packages beside the public ones, so where a scope is not well known, npm has to show the name first."""
+        if ecosystem != "npm" or not name.startswith("@") or _names.known(ecosystem, name):
+            return True
+        if name not in self.shown:
+            self.shown[name] = any(self.saved(key) for key in (f"npm {name}", f"shown {name}")) or self.client.shows(name)
+            if self.shown[name]:
+                self.save(f"shown {name}", {})
+        return self.shown[name]
+
     def facts(self, ecosystem: str, name: str, version: str = "") -> Facts:
         """What the registry says about a name. A saved answer that does not know the version in question is asked for again."""
-        key = f"{ecosystem} {name}"
+        key, version = f"{ecosystem} {name}", _ranges.public(version)
         if saved := self.saved(key):
             facts = _unpacked(saved["facts"])
             facts.asked = saved["asked"]
-            if not version or version in facts.releases or version in facts.removed or key in self.told:
+            if not version or _ranges.spelled(ecosystem, version, facts.releases) in facts.releases or version in facts.removed or key in self.told:
                 return facts
         about = [(ecosystem, name)]
         if ecosystem == "npm":
             answer = self.client.ask("npm", "/" + quote(name, safe="@"), about)
         else:
             answer = self.client.ask("pypi", f"/pypi/{name}/json", about)
+        self.shown[name] = answer.data is not None
         if answer.data is None:
-            return Facts(ecosystem, name, asked=self.client.now.replace(microsecond=0).isoformat(), why=answer.why, missing=answer.missing)
+            return Facts(ecosystem, name, asked=self.client.now.replace(microsecond=0).isoformat() if answer.missing else "", why=answer.why, missing=answer.missing)
         facts = read_npm(name, answer.data) if ecosystem == "npm" else read_pypi(name, answer.data, self.client.ask("pypi", f"/simple/{name}/", about, accept=SIMPLE))
         facts.asked = ""
         if not facts.unknown:
@@ -304,6 +322,7 @@ class Library:
 
     def page(self, name: str, version: str) -> tuple[str, list[str], str]:
         """The licence of one version on PyPI, what it requires, and why neither is known. The answer for a name tells its newest version's alone."""
+        version = _ranges.public(version)
         key = f"pypi {name} {version}"
         if not (saved := self.saved(key)):
             answer = self.client.ask("pypi", f"/pypi/{name}/{quote(version)}/json", [("pypi", name)])
@@ -336,16 +355,16 @@ def _packed(facts: Facts) -> dict[str, Any]:
     """The facts as JSON. Thousands of versions share a few dozen sets of scripts, engines and peers, so each set is written once."""
     sets: dict[str, int] = {}
     rows = []
-    for number, (at, deprecated, yanked, *shared) in facts.releases.items():
-        rows.append([number, at, deprecated, yanked, sets.setdefault(json.dumps(shared), len(sets))])
+    for number, (at, deprecated, yanked, last, *shared) in facts.releases.items():
+        rows.append([number, at, deprecated, yanked, last, sets.setdefault(json.dumps(shared), len(sets))])
     return {**asdict(facts), "releases": rows, "sets": [json.loads(text) for text in sets]}
 
 
 def _unpacked(facts: dict[str, Any]) -> Facts:
     releases = {}
-    for number, at, deprecated, yanked, same in facts.pop("releases"):
+    for number, at, deprecated, yanked, last, same in facts.pop("releases"):
         scripts, engine, peers, licence, proof, built, soft, bins = facts["sets"][same]
-        releases[number] = Release(at, deprecated, yanked, tuple(scripts), engine, tuple((peer, wanted) for peer, wanted in peers), licence, proof, built, tuple(soft), tuple(bins))
+        releases[number] = Release(at, deprecated, yanked, last, tuple(scripts), engine, tuple((peer, wanted) for peer, wanted in peers), licence, proof, built, tuple(soft), tuple(bins))
     del facts["sets"]
     return Facts(**facts, releases=releases)
 
@@ -367,5 +386,5 @@ def _pypi_origin(data: dict[str, Any]) -> str:
         if isinstance(publisher, dict) and isinstance(publisher.get("repository"), str):
             host = {"GitHub": "github.com", "GitLab": "gitlab.com"}.get(str(publisher.get("kind")))
             if host:
-                return f"{host}/{publisher['repository']}"
+                return repository(f"https://{host}/{publisher['repository']}")
     return ""

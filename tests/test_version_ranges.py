@@ -66,9 +66,17 @@ def test_npm_takes_this_version(ranges, wanted, options, taken):
     (">=2.0", ["1.0", "2.0"], {"avoid": {"2.0"}}, None),
     ("", ["1.0", "2.0"], {"unfit": {"2.0"}}, "1.0"),
     ("", ["1.0", "2.0"], {"unfit": {"1.0", "2.0"}}, None),
+    (">=1,!=2.0rc1", ["1.0", "2.0", "3.0b1"], {}, "2.0"),  # To refuse one pre-release asks for no other.
 ])
 def test_pip_takes_this_version(ranges, wanted, versions, options, taken):
     assert ranges.pick("pypi", wanted, versions, **options) == taken
+
+
+@pytest.mark.parametrize("ecosystem,version,versions,found", [
+    ("pypi", "1.0", ["1.0.0", "1.0.1"], "1.0.0"), ("pypi", "1.0.0", ["1.0", "1.1"], "1.0"), ("pypi", "1.0rc1", ["1.0c1"], "1.0c1"), ("pypi", "v1.0", ["1.0"], "1.0"),
+    ("pypi", "1.0", ["1.1"], "1.0"), ("npm", "1.0.0", ["1.0.0-rc.1"], "1.0.0")])  # None like it: as it was.
+def test_the_spelling_that_a_registry_uses(ranges, ecosystem, version, versions, found):
+    assert ranges.spelled(ecosystem, version, versions) == found
 
 
 @pytest.mark.parametrize("ecosystem,version,line", [

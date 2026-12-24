@@ -27,7 +27,7 @@ TOPICS = {
                   ["doc-check", "lessons add", "lessons select"],
                   "Use nicodeen to check that CLAUDE.md, AGENTS.md and the README still match the code."),
     "packages": (r"(?:safe|new|fake|which|add\w*|install\w*|check|vet|trust\w*|updat\w*|outdated|old|bump\w*|vulnerable) "
-                 r"(?:(?:an?|the|this|these|our|my|any|all|some|new|old|npm|pypi|python|if|whether|of) ){0,4}(?:packages?|librar(?:y|ies))(?!/)|dependenc(?:y|ies)|"
+                 r"(?:(?:an?|the|this|these|our|my|any|all|some|new|old|npm|pypi|python|if|whether|of) ){0,4}(?:packages?|librar(?:y|ies))(?!/)|(?<!circular )(?<!cyclic )dependenc(?:y|ies)(?! (?:injection|inversion|cycles?|graphs?|arrays?))|"
                  r"(?:packages?|librar(?:y|ies)) (?:\w+ ){0,3}(?:safe|real|exists?|maintained|malware|malicious)|safe to (?:add|install|upgrade|update)(?! (?:\w+ )?(?:nicodeen|hooks?))|"
                  r"upgrad\w*|(?:updat|mov|migrat)\w* (?:\S+ ){1,3}(?:to|from) v?\d[\d.]*|maintained|dependabot|renovate|npm (?:audit|outdated)|pip[- ]audit|typosquat\w*",
                  ["packages check", "packages outdated", "packages upgrade", "packages step"],

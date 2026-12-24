@@ -14,6 +14,7 @@ ECOSYSTEMS = {"npm": "npm", "pypi": "PyPI"}
 WEIGHTS = ("critical", "high", "moderate", "low", "")  # The last is for records that state none.
 MOST = 1_000  # Packages in one question; OSV takes no more.
 PAGES = 20
+HIDDEN = "OSV hears only names that npm shows to everybody, and npm did not say so of this one"
 Wanted = tuple[str, str, str]  # Ecosystem, name, version.
 
 
@@ -31,7 +32,7 @@ class Flaw(NamedTuple):
     def _span(self, ecosystem: str, version: str) -> tuple[str, str, str] | None:
         at = _ranges.parse(ecosystem, version)
         for span in self.spans if at else ():
-            first, mended, last = (_bound(ecosystem, text) for text in span)
+            first, mended, last = (_ranges.parse(ecosystem, text) if text else None for text in span)
             if at and (first is None or first <= at) and (mended is None or at < mended) and (last is None or at <= last):
                 return span
         return None
@@ -45,10 +46,9 @@ class Flaw(NamedTuple):
         return span[1] if span else ""
 
 
-def _bound(ecosystem: str, text: str) -> _ranges.Version | None:
-    """An end of a span; some records write npm versions short, as `13.0`."""
-    parts = text.count(".") if re.fullmatch(r"\d+(?:\.\d+)?", text) else 2
-    return _ranges.parse(ecosystem, text + ".0" * (2 - parts)) if text else None
+def _whole(ecosystem: str, text: str) -> str:
+    """An end of a span as a version of its own: some records write npm's versions short, as `13.0`."""
+    return text + ".0" * (2 - text.count(".")) if ecosystem == "npm" and re.fullmatch(r"\d+(?:\.\d+)?", text) else text
 
 
 class Found(NamedTuple):
@@ -88,7 +88,7 @@ def _flaw(ecosystem: str, name: str, record: dict[str, Any]) -> Flaw | None:
         versions += [version for version in entry.get("versions") or [] if isinstance(version, str)]
         for each in entry.get("ranges") or []:
             if isinstance(each, dict) and each.get("type") in ("SEMVER", "ECOSYSTEM"):
-                spans += _spans(each.get("events"))
+                spans += [(_whole(ecosystem, first), _whole(ecosystem, mended), _whole(ecosystem, last)) for first, mended, last in _spans(each.get("events"))]
     if not spans and not versions:
         return None
     details = record.get("database_specific")
@@ -99,34 +99,45 @@ def _flaw(ecosystem: str, name: str, record: dict[str, Any]) -> Flaw | None:
                 tuple(dict.fromkeys(spans)), tuple(dict.fromkeys(versions)))
 
 
-def of(library: _facts.Library, ecosystem: str, name: str) -> Found:
-    """Every flaw on record for a name, whichever versions it is in. OSV also keeps the records of packages that are gone."""
-    key = f"flaws {ecosystem} {name}"
-    if saved := library.saved(key):
+def of(library: _facts.Library, ecosystem: str, name: str, knowing: Iterable[str] = ()) -> Found:
+    """Every flaw on record for a name, whichever versions it is in. OSV also keeps the records of packages that are gone.
+
+    A saved answer that lacks one of the records in `knowing` is older than they are, so OSV is asked again.
+    """
+    if not library.open(ecosystem, name):
+        return Found(why=HIDDEN)
+    key = f"flaws {' '.join(Flaw._fields)} {ecosystem} {name}"  # A new field makes another key, so no old answer is read as a new one.
+    saved = library.saved(key)
+    if saved and (key in library.told or set(knowing) <= set(saved["facts"]["ids"])):
         return Found(tuple(Flaw(known, tuple(aliases), weight, malware, summary, tuple((a, b, c) for a, b, c in spans), tuple(versions))
                            for known, aliases, weight, malware, summary, spans, versions in saved["facts"]["flaws"]))
-    flaws, token = [], ""
+    flaws, ids, token = [], [], ""
     for _ in range(PAGES):
         body: dict[str, Any] = {"package": {"name": name, "ecosystem": ECOSYSTEMS[ecosystem]}}
         answer = library.client.ask("osv", "/v1/query", [(ecosystem, name)], body=body | ({"page_token": token} if token else {}))
         if answer.data is None:
             return Found(why=answer.why or "OSV does not know the question")
-        records = answer.data.get("vulns")
-        flaws += [flaw for record in records if isinstance(record, dict) and (flaw := _flaw(ecosystem, name, record))] if isinstance(records, list) else []
+        listed = answer.data.get("vulns")
+        records = [record for record in listed if isinstance(record, dict)] if isinstance(listed, list) else []
+        flaws += [flaw for record in records if (flaw := _flaw(ecosystem, name, record))]
+        ids += [record["id"] for record in records if isinstance(record.get("id"), str)]
         token = answer.data.get("next_page_token") or ""
         if not token:
             break
-    library.save(key, {"flaws": flaws})
+    library.save(key, {"flaws": flaws, "ids": ids})
     return Found(tuple(flaws))
 
 
 def within(library: _facts.Library, wanted: Iterable[Wanted]) -> dict[Wanted, Found]:
     """The flaws in each of these versions, the worst first. One question covers a thousand packages, so whole lockfiles are cheap."""
-    rows, found = list(dict.fromkeys(wanted)), {}
+    asked = list(dict.fromkeys(wanted))
+    names = list(dict.fromkeys(row[:2] for row in asked))
+    shown = dict(zip(names, library.client.each(lambda name: library.open(*name), names), strict=True))
+    rows, found = [row for row in asked if shown[row[:2]]], {row: Found(why=HIDDEN) for row in asked if not shown[row[:2]]}
     hit: dict[Wanted, list[str]] = {}
     for start in range(0, len(rows), MOST):
         part = rows[start:start + MOST]
-        queries = [{"package": {"name": name, "ecosystem": ECOSYSTEMS[ecosystem]}, "version": version} for ecosystem, name, version in part]
+        queries = [{"package": {"name": name, "ecosystem": ECOSYSTEMS[ecosystem]}, "version": _ranges.public(version)} for ecosystem, name, version in part]
         answer = library.client.ask("osv", "/v1/querybatch", [(ecosystem, name) for ecosystem, name, _ in part], body={"queries": queries})
         results = answer.data.get("results") if answer.data else None
         if not isinstance(results, list) or len(results) != len(part):
@@ -137,8 +148,10 @@ def within(library: _facts.Library, wanted: Iterable[Wanted]) -> dict[Wanted, Fo
             records = result.get("vulns") if isinstance(result, dict) else None
             if records or isinstance(result, dict) and result.get("next_page_token"):  # Where more pages follow, the first may be empty.
                 hit[row] = [record["id"] for record in records or () if isinstance(record, dict) and isinstance(record.get("id"), str)]
-    names = list(dict.fromkeys((ecosystem, name) for ecosystem, name, _ in hit))
-    known = dict(zip(names, library.client.each(lambda name: of(library, *name), names), strict=True))
+    named: dict[tuple[str, str], set[str]] = {}
+    for row, ids in hit.items():
+        named.setdefault(row[:2], set()).update(ids)
+    known = dict(zip(named, library.client.each(lambda pair: of(library, *pair[0], pair[1]), named.items()), strict=True))
     for row, ids in hit.items():
         if not ids and known[row[:2]].why:
             found[row] = known[row[:2]]

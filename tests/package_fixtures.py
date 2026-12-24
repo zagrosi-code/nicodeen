@@ -60,19 +60,44 @@ def flaw(name, first="0", mended=None, *, weight="HIGH", ecosystem="npm", known=
                        "affected": [{"package": {"name": name, "ecosystem": ecosystem}, "ranges": [{"type": "SEMVER", "events": events}]}], **rest}]}
 
 
+def uv_lock(**versions):
+    """A uv.lock with these versions."""
+    rows = "".join(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ registry = "https://pypi.org/simple" }}\n' for name, version in versions.items())
+    return f'version = 1\nrequires-python = ">=3.11"\n{rows}\n[[package]]\nname = "shop"\nversion = "1.0"\nsource = {{ virtual = "." }}\n'
+
+
+def edits(step):
+    return [(edit["name"], edit["from"], edit["to"]) for move in step["do"] for edit in move.get("edit", [])]
+
+
+# A shop on an old Next.js, whose sign-in package refuses the next version of both Next.js and React until it is renewed itself.
+NEXT = {"name": "shop", "license": "MIT", "engines": {"node": ">=20.9"}, "dependencies": {"next": "14.2.30", "react": "^18.2.0", "react-dom": "^18.2.0", "next-auth": "^4.24.0"}}
+HELD = {"next": "14.2.30", "react": "18.3.1", "react-dom": "18.3.1", "next-auth": "4.24.7"}
+AUTH = made("next-auth", {"4.24.7": ("2024-03-19", {"peerDependencies": {"next": "^12.2.5 || ^13 || ^14", "react": "^17.0.2 || ^18"}}),
+                          "4.24.13": ("2025-10-30", {"peerDependencies": {"next": "^12.2.5 || ^13 || ^14 || ^15 || ^16", "react": "^17.0.2 || ^18 || ^19"}})})
+PYTHON = '[project]\nname = "shop"\nrequires-python = ">=3.11"\nlicense = "MIT"\ndependencies = [%s]\n'
+
+
 class Registry:
     """npm, PyPI and OSV as they answered, or as a test wants them: None for a name that is not there, a text for why there is no
-    answer. A question that no answer is saved for fails the test, unless it asks for a build record: most versions have none."""
+    answer. A question that no answer is saved for fails the test, unless it asks for a build record: most versions have none.
+    An answer to "osv, many at once" or to "osv npm helper, alone" lets one of the two kinds of questions fail and not the other."""
 
     def __init__(self, forge, answers=None, *, public=lambda _ecosystem, _name: True, now=NOW, offline=False):
         self.answers, self.offline, self.asked = {**SAVED["answers"], **(answers or {})}, offline, []
+        self.sent = []  # Every word that left this computer, whatever the question was.
         self.answer = forge.registry_client.Answer
         self.hits = {key: ids for key, ids in SAVED["hits"].items() if f"osv {key.rpartition(' ')[0]}" not in (answers or {})}
         self.flaw_of, self.names = forge.package_flaws._flaw, {"npm": "npm", "PyPI": "pypi"}
         self.client = forge.registry_client.Client(public, pause=0, now=now)
         self.client._once = self._once
 
-    def _once(self, place, path, body, _accept, _wait):
+    def _once(self, place, path, body, _accept, _wait, *, bare=False):
+        self.sent.append(f"{place} {path} {json.dumps(body)}")
+        if bare:  # Whether npm shows a package to everybody: it does wherever an answer is saved.
+            self.asked.append(f"shown {unquote(path[1:])}")
+            there = self.answers.get(f"npm {unquote(path[1:])}", self)
+            return self.answer(why=f"{place} could not be reached") if self.offline else self.answer(why=there) if isinstance(there, str) else self.answer(missing=True) if there is None else self.answer({}), False
         if place == "osv":
             keys = [f"osv {self.names[query['package']['ecosystem']]} {query['package']['name']}" for query in (body.get("queries") or [body])]
         elif match := re.fullmatch(r"/-/npm/v1/attestations/(.+)", path):
@@ -86,9 +111,9 @@ class Registry:
             return self.answer(why=f"{place} could not be reached"), False
         if path == "/v1/querybatch":
             found = [self._hits(key, query["version"]) for key, query in zip(keys, body["queries"], strict=True)]
-            why = next((self.answers[key] for key in keys if isinstance(self.answers.get(key), str)), "")
+            why = self.answers.get("osv, many at once") or next((self.answers[key] for key in keys if isinstance(self.answers.get(key), str)), "")
             return self.answer({"results": [{"vulns": [{"id": known} for known in ids]} if ids else {} for ids in found]} if not why else None, why), False
-        data = self.answers.get(keys[0], {} if place == "osv" else None if keys[0].startswith("proof ") else self)
+        data = self.answers.get(f"{keys[0]}, alone") or self.answers.get(keys[0], {} if place == "osv" else None if keys[0].startswith("proof ") else self)
         assert data is not self, f"no answer is saved for {keys[0]!r}"
         return (self.answer(missing=True) if data is None else self.answer(why=data) if isinstance(data, str) else self.answer(data)), False
 
@@ -109,9 +134,11 @@ class Desk:
         self.root, self.home, self.saved = ((tmp_path / name).resolve() for name in ("shop", "home", "saved"))
         self.root.mkdir()
         self.home.mkdir()
-        places = forge.package_sources.places
-        monkeypatch.setattr(forge.package_sources, "places", lambda: places({}, self.home, []))
+        places = forge.package_settings.places
+        self.env = {}  # Variables, for the settings alone.
+        monkeypatch.setattr(forge.package_settings, "places", lambda: places(self.env, self.home, []))
         monkeypatch.setattr(forge.package_facts, "cache_folder", lambda: self.saved)
+        monkeypatch.chdir(self.root)  # Commands are printed for the folder that the shell stands in.
 
     def write(self, files):
         for name, body in files.items():
@@ -119,8 +146,8 @@ class Desk:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
 
-    def __call__(self, *args, answers=None, text=False, **rest):
-        """The report, or with `text` what a person reads. `self.asked` then holds what was sent."""
+    def __call__(self, *args, answers=None, text=False, folder="", **rest):
+        """The report, or with `text` what a person reads. `self.asked` then holds what was asked, `self.sent` each word of it."""
         self.monkeypatch.setattr(self.forge.registry_client, "Client", self.client)
         self.registry = Registry(self.forge, answers, **rest)
 
@@ -129,7 +156,7 @@ class Desk:
             return self.registry.client
 
         self.monkeypatch.setattr(self.forge.registry_client, "Client", client)
-        code = self.forge.entrypoint.main([*(["--pretty"] if text else []), "packages", *args, "--target-dir", str(self.root)])
+        code = self.forge.entrypoint.main([*(["--pretty"] if text else []), "packages", *args, "--target-dir", str(self.root / folder)])
         out = self.capsys.readouterr().out
         if text:
             return out
@@ -140,6 +167,10 @@ class Desk:
     @property
     def asked(self):
         return self.registry.asked
+
+    @property
+    def sent(self):
+        return "\n".join(self.registry.sent)
 
     def check(self, name, *args, **rest):
         """The one row about a name: its verdict, and the reasons in one text."""

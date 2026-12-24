@@ -6,7 +6,7 @@ import pytest
 from forge_test_helpers import SCRIPT
 from package_fixtures import files_of
 from runtime_support import load_runtime
-from test_undo import write
+from test_undo import git, write
 
 WORD = "hunter" + "2pass"  # Joined here, so that no scanner takes this file for a leak.
 
@@ -148,8 +148,17 @@ def test_a_row_knows_what_pins_or_softens_it(project):
     found = project({"package.json": json.dumps({
         "dependencies": {"a": "1"}, "overrides": {"b": "2.0.1", "c": {"d": "1"}}, "pnpm": {"overrides": {"e@<2": "2"}}, "resolutions": {"**/f": "3"},
         "peerDependencies": {"g": "4"}, "peerDependenciesMeta": {"g": {"optional": True}}})})
-    assert asked(found) == [("a", "1", "dependencies", "package.json"), ("b", "2.0.1", "overrides", "package.json"), ("d", "1", "overrides", "package.json"),
+    assert asked(found) == [("a", "1", "dependencies", "package.json"), ("b", "2.0.1", "overrides", "package.json"), ("d", "1", "nested overrides", "package.json"),
                             ("e", "2", "overrides", "package.json"), ("f", "3", "overrides", "package.json"), ("g", "4", "peerDependencies", "package.json")]
+
+
+def test_an_override_knows_what_it_replaces(project):
+    found = project({"package.json": json.dumps({"resolutions": {"@a/b": "1", "**/@a/c": "1", "x/@a/d": "1", "y@npm:^2": "2.1"}, "overrides": {"z": {".": "3", "w": "4"}, "$t": "$t", "k": "$k"}}),
+                     "pnpm-workspace.yaml": "catalogs:\n  old:\n    v: ^5\noverrides:\n  v@<5: catalog:old\n  '@a/e@1>u': '6'\n  gone: '-'\n"})
+    assert {(row.name, row.range, row.kind, row.only, row.catalog, row.listed) for row in found.wanted} == {
+        ("@a/b", "1", "overrides", "", "", ""), ("@a/c", "1", "overrides", "", "", ""), ("@a/d", "1", "nested overrides", "", "", ""), ("y", "2.1", "overrides", "^2", "", ""),
+        ("z", "3", "overrides", "", "", ""), ("w", "4", "nested overrides", "", "", ""), ("v", "^5", "overrides", "<5", "pnpm-workspace.yaml", "old"),
+        ("u", "6", "nested overrides", "", "", "")}
 
 
 def test_files_that_stand_for_other_projects_are_left_out(project):
@@ -196,6 +205,135 @@ def test_odd_values_in_good_files_break_nothing(project):
         "uv.lock": 'package = [1, {name = "z"}, {name = "k", version = "1"}]\n'})
     assert [row[0] for row in asked(found)] == ["ok"]
     assert {(row.name, row.version) for row in found.held} == {("y", "1.0.0"), ("k", "1")}
+
+
+LEGACY = {"frontend/package.json": {"workspaces": ["packages/*"], "devDependencies": {"typescript": "^5.6.0"}}, "frontend/packages/legacy/package.json": {"name": "legacy", "devDependencies": {"typescript": "^4.9.0"}}}
+OWN_VERSION = {
+    "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {"": {}, "node_modules/typescript": {"version": "5.6.3"}, "packages/legacy/node_modules/typescript": {"version": "4.9.5"}}}),
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .:\n    devDependencies:\n      typescript:\n        specifier: ^5.6.0\n        version: 5.6.3\n  packages/legacy:\n    devDependencies:\n"
+                      "      typescript:\n        specifier: ^4.9.0\n        version: 4.9.5\npackages:\n  typescript@4.9.5:\n    resolution: {integrity: x}\n  typescript@5.6.3:\n    resolution: {integrity: y}\n",
+    "bun.lock": json.dumps({"lockfileVersion": 1, "workspaces": {"": {}, "packages/legacy": {"name": "legacy"}},
+                            "packages": {"legacy": ["legacy@workspace:packages/legacy"], "typescript": ["typescript@5.6.3", "", {}, "x"], "legacy/typescript": ["typescript@4.9.5", "", {}, "y"]}}),
+    "yarn.lock": '# yarn lockfile v1\n\n\ntypescript@^4.9.0:\n  version "4.9.5"\n\ntypescript@^5.6.0:\n  version "5.6.3"\n'}
+
+
+@pytest.mark.parametrize("lockfile", OWN_VERSION)
+def test_a_member_of_a_workspace_below_has_its_own_version(project, lockfile):
+    found = project({**{name: json.dumps(body) for name, body in LEGACY.items()}, f"frontend/{lockfile}": OWN_VERSION[lockfile]})
+    assert {row.file: found.installed(row).version for row in found.wanted} == {"frontend/package.json": "5.6.3", "frontend/packages/legacy/package.json": "4.9.5"}
+
+
+def test_a_lockfile_with_the_line_ends_of_windows(project):
+    files = files_of("yarn1")
+    expected = project(files).held
+    project.root.joinpath("yarn.lock").write_bytes(files["yarn.lock"].replace("\n", "\r\n").encode())
+    assert project({}).held == expected and expected
+
+
+@pytest.mark.parametrize("name", ["yarn.lock", "package.json", ".nvmrc", "requirements.txt"])
+def test_files_that_powershell_wrote(project, name):
+    """`>` writes UTF-16 in the PowerShell that comes with Windows."""
+    texts = {"package.json": json.dumps({"dependencies": {"a": "1"}}), "yarn.lock": '# yarn lockfile v1\n\n\na@1:\n  version "1.0.1"\n', ".nvmrc": "v22.1.0\n", "requirements.txt": "attrs>=20\n"}
+    project(texts)
+    project.root.joinpath(name).write_bytes(texts[name].encode("utf-16"))
+    found = project({})
+    assert not found.gaps and [row[0] for row in asked(found)] == ["a", "attrs"] and found.installed(found.wanted[0]).version == "1.0.1" and found.runtimes["npm"] == {".nvmrc": "22.1.0"}
+
+
+def test_a_runtime_file_that_cannot_be_read_is_a_gap(project):
+    project({"package.json": '{"dependencies": {"a": "1"}}'})
+    project.root.joinpath(".nvmrc").write_bytes(b"\xc3\x28\n")
+    found = project({})
+    assert any(gap.startswith(".nvmrc was not read") for gap in found.gaps) and [row[0] for row in asked(found)] == ["a"]
+
+
+@pytest.mark.parametrize("files,names", [
+    ({"requirements/base.txt": "django>=4.2\n", "requirements/production.txt": "-r base.txt\ngunicorn\n"}, ["django", "gunicorn"]),
+    ({"dev-requirements.txt": "pytest\n", "requirements_test.in": "tox\n"}, ["pytest", "tox"]),
+    ({"pyproject.toml": '[tool.hatch.envs.test]\ndependencies = ["coverage>=7"]\nextra-dependencies = ["mock"]\n'}, ["coverage", "mock"]),
+    ({"Pipfile": '[docs]\nsphinx = "*"\n'}, ["sphinx"])])
+def test_layouts_that_are_easily_missed(project, files, names):
+    assert [row[0] for row in asked(project(files))] == names
+
+
+def test_a_folder_named_build_counts_where_git_tracks_a_lockfile_in_it(project):
+    """Sources stand there in some projects. What a build left behind does not count."""
+    write(project.root, {"build/package.json": '{"dependencies": {"gulp": "1"}}', "build/package-lock.json": lock_of(gulp="1.0.0"), "dist/package.json": '{"dependencies": {"copied": "1"}}',
+                         "package.json": '{"dependencies": {"a": "1"}}'})
+    git(project.root, "init", "-q")
+    git(project.root, "add", "build", "package.json")
+    assert [row[0] for row in asked(project({}))] == ["a", "gulp"]
+
+
+def test_a_lockfile_of_rush_stands_far_from_the_manifests(project):
+    found = project({"apps/a/package.json": '{"dependencies": {"a": "^1.0.0"}}', "common/config/rush/pnpm-lock.yaml":
+                     "lockfileVersion: '9.0'\nimporters:\n  ../../apps/a:\n    dependencies:\n      a:\n        specifier: ^1.0.0\n        version: 1.0.2\npackages:\n  a@1.0.2:\n    resolution: {integrity: x}\n"})
+    assert [(row.name, row.version) for row in found.held] == [("a", "1.0.2")] and found.installed(found.wanted[0]).version == "1.0.2"
+
+
+def test_the_categories_of_pipenv(project):
+    found = project({"Pipfile": '[docs]\nsphinx = "*"\n', "Pipfile.lock": json.dumps({"_meta": {}, "default": {}, "docs": {"sphinx": {"version": "==8.0.0"}}})})
+    assert found.installed(found.wanted[0]).version == "8.0.0"
+
+
+@pytest.mark.parametrize("text", ["lockfileVersion: '9.0'\npackages:\n  7zip-bin@5.2.0:\n    resolution: {integrity: x}\n", "lockfileVersion: '6.0'\npackages:\n  /7zip-bin@5.2.0:\n    resolution: {integrity: x}\n",
+                                  "lockfileVersion: 5.4\npackages:\n  /7zip-bin/5.2.0:\n    resolution: {integrity: x}\n"])
+def test_a_name_that_starts_with_a_digit(forge, text):
+    assert [(row.name, row.version) for row in forge.package_locks.read_lock("pnpm-lock.yaml", text.encode()).held] == [("7zip-bin", "5.2.0")]
+
+
+def test_what_a_package_brings_inside_itself_has_a_version(project):
+    found = project({"package.json": '{"dependencies": {"a": "1"}, "bundleDependencies": ["a"]}', "package-lock.json": json.dumps({"lockfileVersion": 3, "packages": {
+        "": {}, "node_modules/a": {"version": "1.0.0", "inBundle": True}, "node_modules/b/node_modules/c": {"version": "3.3.6", "inBundle": True}}})})
+    assert {(row.name, row.version, row.local) for row in found.held} == {("a", "1.0.0", ""), ("c", "3.3.6", "")} and found.installed(found.wanted[0]).version == "1.0.0"
+
+
+@pytest.mark.parametrize("spec,local", [("file:vendor/evil-1.0.0.tgz", "archive"), ("./evil.tgz", "archive"), ("file:vendor/evil", "file"), ("link:../evil", "file")])
+def test_an_archive_is_no_folder_of_the_project(project, spec, local):
+    assert [row.local for row in project({"package.json": json.dumps({"dependencies": {"evil": spec}})}).wanted] == [local]
+
+
+def test_a_git_address_in_a_berry_lockfile(project):
+    found = project({"yarn.lock": '__metadata:\n  version: 8\n\n"tool@ssh://git@github.com/acme/tool.git#commit=abc":\n  version: 1.0.0\n  resolution: "tool@ssh://git@github.com/acme/tool.git#commit=abc"\n'})
+    assert [(row.name, row.local) for row in found.held] == [("tool", "git")]
+
+
+def test_the_root_of_a_uv_workspace_says_where_a_package_comes_from(project):
+    found = project({"pyproject.toml": '[tool.uv.workspace]\nmembers = ["packages/*"]\n[tool.uv.sources]\nmylib = { git = "https://github.com/acme/mylib" }\nours = { index = "acme" }\n',
+                     "packages/core/pyproject.toml": '[project]\nname = "core"\ndependencies = ["mylib", "ours", "attrs"]\n'})
+    rows = {row.name: row for row in found.wanted}
+    assert rows["mylib"].local == "git" and found.source_of(rows["ours"]) == {"index": "acme"} and not found.source_of(rows["attrs"])
+
+
+def test_overrides_and_configuration_of_a_pnpm_workspace(project):
+    found = project({"package.json": '{"dependencies": {"vite": "^6.0.0"}}', "pnpm-workspace.yaml": "overrides:\n  vite: npm:rolldown-vite@7\nconfigDependencies:\n  plugin: 1.2.0+sha512-abc\n"})
+    assert {(row.name, row.alias, row.range, row.kind) for row in found.wanted} == {
+        ("vite", "", "^6.0.0", "dependencies"), ("rolldown-vite", "vite", "7", "overrides"), ("plugin", "", "1.2.0", "configDependencies")}
+
+
+def test_a_pin_in_the_source_of_compiled_requirements(project):
+    found = project({"requirements.in": "django>=4.2\ncelery==5.3.6\n", "requirements.txt": "#\n# This file is autogenerated by pip-compile\n#\ncelery==5.3.6\n    # via -r requirements.in\ndjango==4.2.0\n"})
+    assert {row.name: found.installed(row).version for row in found.wanted} == {"django": "4.2.0", "celery": "5.3.6"} and {row.file for row in found.wanted} == {"requirements.in"}
+
+
+@pytest.mark.parametrize("text", ['[tool.poetry]\nname = "shop"\nlicense = "GPL-3.0-or-later"\n', '[project]\nname = "shop"\nlicense = { text = "GPL-3.0-or-later" }\n',
+                                  '[project]\nname = "shop"\nlicense = "GPL-3.0-or-later"\n'])
+def test_the_name_and_the_licence_of_a_python_project(project, text):
+    found = project({"pyproject.toml": text})
+    assert found.licences == ["GPL-3.0-or-later"] and ("pypi", "shop") in found.names
+
+
+def test_a_shrinkwrap_counts_before_a_package_lock(project):
+    found = project({"package.json": '{"dependencies": {"a": "1"}}', "package-lock.json": lock_of(a="1.0.0"), "npm-shrinkwrap.json": lock_of(a="1.0.9")})
+    assert found.installed(found.wanted[0]).version == "1.0.9" and any(gap.startswith("npm-shrinkwrap.json counts for its folder") for gap in found.gaps)
+
+
+@pytest.mark.parametrize("marker,python,needed", [
+    ('python_version < "3.11"', ">=3.11", False), ('python_version<"3.11"', ">=3.10", True), ("python_full_version < '3.11.4'", ">=3.11", True), ('python_version <= "3.10"', "^3.11", False),
+    ('python_version < "3.11" or extra == "x"', ">=3.11", True), ('sys_platform == "win32"', ">=3.11", True), ('python_version >= "3.9"', ">=3.11", True), ('python_version < "3.11"', "", True)])
+def test_what_no_supported_python_takes_in(project, marker, python, needed):
+    found = project({"pyproject.toml": f"[project]\nname = 'a'\nrequires-python = '{python}'\ndependencies = ['''tomli; {marker}''']\n"})
+    assert found.needed(found.wanted[0]) == needed
 
 
 def test_links_and_folders_outside_the_project_are_not_followed(project, tmp_path):

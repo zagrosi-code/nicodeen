@@ -88,7 +88,16 @@ def test_the_end_of_one_step_is_the_start_of_the_next(desk):
     ("1 2 failed, 9 passed in 0.10s", "1 2 failed, 9 passed in 0.10s", "failed before", "it failed before the step too, so it says nothing about the step"),
     ("0 12 passed in 0.10s", "0 3 passed in 0.10s", "fewer tests", "it ran 3 tests, and 12 before the step"),
     ("0 12 passed in 0.10s", "0 no tests ran in 0.01s", "broken", "it passed before the step and fails now"),
-    ("0 done", "0 12 passed in 0.10s", "passes", "")])
+    ("0 done", "0 12 passed in 0.10s", "passes", ""),
+    # One failure from before may not hide that the rest is gone.
+    ("1 1 failed, 100 passed in 0.10s", "1 ImportError while loading conftest", "worse", "it ran 101 tests before the step, and now it ends before it can say how many"),
+    ("1 1 failed, 100 passed in 0.10s", "1 no tests ran in 0.01s", "worse", "it ran 0 tests, and 101 before the step"),
+    ("1 1 failed, 100 passed in 0.10s", "1 1 failed, 3 passed in 0.10s", "worse", "it ran 4 tests, and 101 before the step"),
+    ("1 1 failed, 100 passed in 0.10s", "0 3 passed in 0.10s", "fewer tests", "it ran 3 tests, and 101 before the step"),
+    ("0 12 passed in 0.10s", "0 done", "passes", "it does not say how many tests it ran, and before the step it ran 12"),
+    # Two failures without a count: only what they print tells them apart, but for the time it took.
+    ("1 found 2 problems in 0.31s, 10:15:01 /tmp/a1/x", "1 found 2 problems in 12 ms, 10:16:44 /tmp/b2/x", "failed before", "it failed before the step too, so it says nothing about the step"),
+    ("1 found 2 problems", "1 found 7 problems", "fails otherwise", "it failed before the step too, but printed something else then")])
 def test_results_that_an_exit_code_hides(desk, before, now, word, why):
     desk.write({"odd.txt": before})
     begin(desk, "unit", "odd")
@@ -111,11 +120,102 @@ def test_checks_never_run_with_the_old_packages(desk):
 
 def lagging(forge, desk, *names):
     """The packages that the disk holds in another version than the lockfile, and whether it holds any."""
-    return forge.installed_copies.behind(forge.package_projects.read(desk.root), names)
+    project = forge.package_projects.read(desk.root)
+    return forge.installed_copies.behind(project, {lock.file: names for lock in project.locks})
 
 
 def copy(name, version, folder="node_modules"):
     return {f"{folder}/{name}/package.json": {"name": name, "version": version}}
+
+
+def test_a_step_does_not_begin_twice(desk):
+    """To begin again after the packages moved would count what the step broke as broken before."""
+    assert begin(desk, "unit")["success"] and begin(desk, "unit", "lint")["success"]  # Nothing moved in between.
+    move(desk)
+    report = begin(desk, "unit")
+    assert not report["success"] and "is not done, and packages have moved since" in report["error"] and "`packages step end`" in report["error"]
+    git(desk.root, "commit", "-qam", "step")
+    assert begin(desk, "unit")["success"]  # What is committed was settled.
+
+
+def test_a_step_starts_from_what_the_lockfile_holds(desk):
+    """Else the upgrade of somebody else, which is not installed yet, would count as part of this one."""
+    move(desk, installed="1.0.0")
+    git(desk.root, "commit", "-qam", "somebody's upgrade")
+    report = begin(desk, "unit")
+    assert not report["success"] and report["not_installed"] == ["helper 1.0.0 instead of 2.0.0"] and report["checks"] == [] and "then begin" in report["next_action"]
+    move(desk, "3.0.0")
+    report = begin(desk, "unit")
+    assert report["success"] and report["moved"][0] == {"package": "npm:helper", "from": ["2.0.0"], "to": "3.0.0"}
+    assert "Moved before the step began, so what that broke counts as broken before (1): npm:helper 2.0.0 -> 3.0.0" in text_of(desk, "begin", "--check", runs("unit"))
+
+
+def text_of(desk, *args):
+    return desk("step", *args, text=True)
+
+
+def test_the_end_says_when_and_where_the_step_began(desk):
+    begin(desk, "unit")
+    head = git(desk.root, "rev-parse", "HEAD").strip()
+    report = desk("step", "end")
+    assert report["began"]["commit"] == head[:12] and report["began"]["folder"] == str(desk.root) and report["began"]["at"].endswith(" UTC") and "The step began on 20" in text_of(desk, "end")
+    git(desk.root, "switch", "-q", "--orphan", "other")
+    git(desk.root, "commit", "-q", "--allow-empty", "-m", "another history")
+    desk.write({"runner.py": RUNNER, "unit.txt": "0 12 passed in 0.10s"})
+    assert "is not part of this branch" in desk("step", "end")["error"]
+
+
+def test_a_step_may_end_from_a_folder_below(desk):
+    """An agent's shell stays where the last command went."""
+    begin(desk, "unit")
+    move(desk)
+    desk.write({"frontend/src/a.js": ""})
+    report = desk("step", "end", folder="frontend/src")
+    assert report["success"] and report["began"]["folder"] == str(desk.root) and len(report["moved"]) == 3
+
+
+def test_long_lists_say_how_much_longer_they_are(forge, desk):
+    names = [f"p{number}" for number in range(75)]
+    manifest = {"name": "shop", "dependencies": dict.fromkeys(names, "^1.0.0")}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, dict.fromkeys(names, "1.1.0")), **{f"src/{number}.js": "" for number in range(65)}})
+    for name in names:
+        desk.write(copy(name, "1.1.0"))
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "many")
+    desk.write({**{f"src/{number}.js": "1" for number in range(65)}, "writes.py": "import pathlib\npathlib.Path('runner.py').write_text('x')\n"})
+    report = desk("step", "begin", "--check", f'"{sys.executable}" writes.py')
+    assert report["success"] and len(report["uncommitted"]) == 60 and report["uncommitted_more"] == 5 and "runner.py" not in report["uncommitted"]  # Which the check wrote.
+    assert " and 5 more" in "\n".join(forge.package_reports.step(report))
+    desk.write({"package-lock.json": npm_lock(manifest, dict.fromkeys(names, "1.2.0"))})
+    text = text_of(desk, "end")
+    assert text.count("Not installed yet: ") == 60 and "and 15 more" in text
+
+
+def test_a_second_lockfile_that_did_not_move_stops_nothing(desk):
+    """One environment can only hold what one of them says, and one that was never installed here says nothing about the disk."""
+    place = ".venv/lib/python3.12/site-packages/urllib3-%s.dist-info/METADATA"
+    web, left = {"name": "site", "dependencies": {"helper": "^0.9.0"}}, {"name": "old", "dependencies": {"helper": "^0.8.0"}}
+    pnpm = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      helper:\n        specifier: ^%s\n        version: %s\npackages:\n  helper@%s:\n    resolution: {integrity: sha512-x}\n"
+    desk.write({"requirements.txt": "urllib3==2.0.7\n", "docs/requirements.txt": "urllib3==2.0.7\n", place % "2.0.7": "", ".gitignore": "node_modules/\n*.txt\n!requirements.txt\n.venv/\n",
+                "website/package.json": web, "website/package-lock.json": npm_lock(web, {"helper": "0.9.0"}),
+                "package-lock.json": npm_lock(left, {"helper": "0.8.0"}), "pnpm-lock.yaml": pnpm.replace("%s", "1.0.0")})  # The first of these two was left behind.
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "more lockfiles")
+    assert begin(desk, "unit")["success"]
+    desk.write({"package.json": {"name": "shop", "dependencies": {"helper": "^2.0.0"}}, "pnpm-lock.yaml": pnpm.replace("%s", "2.0.0"), **copy("helper", "2.0.0"),
+                "requirements.txt": "urllib3==2.2.3\n", place % "2.2.3": ""})
+    (desk.root / (place % "2.0.7")).unlink()
+    (desk.root / (place % "2.0.7")).parent.rmdir()
+    report = desk("step", "end")
+    assert report["not_installed"] == [] and report["success"] and {moved["package"] for moved in report["moved"]} == {"npm:helper", "pypi:urllib3"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="making links needs a right that Windows users lack")
+def test_a_link_that_leads_to_itself_is_no_copy(forge, desk):
+    (desk.root / "node_modules/helper/package.json").unlink()
+    (desk.root / "node_modules/helper").rmdir()
+    (desk.root / "node_modules/helper").symlink_to(desk.root / "node_modules/helper")
+    assert lagging(forge, desk, ("npm", "helper")) == ([], False)
 
 
 def test_each_manifest_of_a_workspace_has_its_own_copy(forge, desk):
@@ -160,6 +260,22 @@ def test_what_a_real_tool_locked_agrees_with_the_manifests(forge, desk, tool):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(body, encoding="utf-8")
     assert forge.step_checks._disagreeing(forge.package_projects.read(folder)) == []
+
+
+@pytest.mark.parametrize("files", [
+    {**files_of("poetry"), "pyproject.toml": files_of("poetry")["pyproject.toml"] + '\n[build-system]\nrequires = ["poetry-core>=2.0.0,<3.0.0"]\nbuild-backend = "poetry.core.masonry.api"\n'},
+    {**files_of("uv"), "pyproject.toml": files_of("uv")["pyproject.toml"] + '\n[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'},
+    {"requirements.txt": "requests==2.31.0\ndjango>=4.2\n"},
+    {"pyproject.toml": '[project]\nname = "a"\ndependencies = ["django>=4.2"]\n', "requirements-dev.txt": "pytest==8.0.0\n", "requirements.txt": "django==5.2.1\n"},
+    {"package.json": {**MANIFEST, "workspaces": ["packages/*"]}, "package-lock.json": npm_lock(MANIFEST, {"helper": "1.0.0"}), "docs/package.json": {"dependencies": {"vitepress": "^1.0.0"}}},
+    {"package.json": {"dependencies": {"helper": "^1.0.0"}}, "pnpm-workspace.yaml": "overrides:\n  helper: 2.0.0\n",
+     "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      helper:\n        specifier: ^1.0.0\n        version: 2.0.0\npackages:\n  helper@2.0.0:\n    resolution: {integrity: sha512-x}\n"}],
+    ids=["poetry-core", "hatchling", "a pin beside an open line", "requirements for development", "outside the workspace", "overrides of pnpm"])
+def test_what_no_lockfile_answers_for_is_no_disagreement(forge, tmp_path, files):
+    for name, body in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
+    assert forge.step_checks._disagreeing(forge.package_projects.read(tmp_path)) == []
 
 
 def test_a_package_that_nobody_locked(desk):

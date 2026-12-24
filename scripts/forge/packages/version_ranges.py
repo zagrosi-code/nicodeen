@@ -10,7 +10,7 @@ from __future__ import annotations
 import functools
 import operator
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any, NamedTuple
 
 # Longer text is no version or range that a person wrote, and a limit keeps every pattern below quick.
@@ -252,6 +252,17 @@ def newest_first(ecosystem: str, versions: Iterable[str]) -> list[str]:
     return [text for *_, text in sorted(known, reverse=True)]
 
 
+def spelled(ecosystem: str, version: str, versions: Collection[str]) -> str:
+    """The same version as a registry writes it, since pip takes `3.0` for PyPI's 3.0.0; the text itself where it has none like it."""
+    at = None if version in versions else parse(ecosystem, version)
+    return next((text for text in versions if at and (other := parse(ecosystem, text)) and other[:1] + other[5:6] == at[:1] + at[5:6]), version)
+
+
+def public(version: str) -> str:
+    """A version without the label of a build that somebody made for themselves: 2.1.0 of `2.1.0+cu121`. No public registry has those."""
+    return version.partition("+")[0]
+
+
 def pick(ecosystem: str, wanted: str, versions: Iterable[str], *, latest: str | None = None,
          avoid: Iterable[str] = (), unfit: Iterable[str] = ()) -> str | None:
     """The version an install takes for a range.
@@ -269,7 +280,7 @@ def pick(ecosystem: str, wanted: str, versions: Iterable[str], *, latest: str | 
     clauses = [clause for group in _range(ecosystem, wanted) or [] for clause in group]
     named = any(clause.sign == "===" or clause.sign == "==" and not clause.prefix for clause in clauses)
     usable = [version for version in fitting if version not in unfit and (named or version not in avoid)]
-    if any(clause.bound.early for clause in clauses):
+    if any(clause.bound.early and clause.sign != "!=" for clause in clauses):
         return next(iter(usable), None)
     return next((version for version in usable if not early(ecosystem, version)), next(iter(usable), None))
 

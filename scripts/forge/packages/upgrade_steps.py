@@ -6,6 +6,7 @@ a new package is, so a step that adds an install script or changes the licence s
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -51,7 +52,7 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
     last = to or next(iter(good or ahead), "")
     result = Way()
     if ahead and ahead[0] != last:
-        result.left_out.append(f"{ahead[0]} is newer than {last}, but not yet a version to move to: {_unfit(bench, facts, found, ahead[0])}")
+        result.left_out.append(f"{ahead[0]} is newer than {last}, but not yet a version to move to: {unfit(bench, facts, found, ahead[0])}")
     lines: dict[str, list[str]] = defaultdict(list)
     for number in reversed(ahead[ahead.index(last):] if last in ahead else []):
         lines[_ranges.line(ecosystem, number)].insert(0, number)
@@ -72,7 +73,7 @@ def _spread(items: list[int], most: int) -> list[int]:
     return items if len(items) <= most else [items[(step + 1) * len(items) // most - 1] for step in range(most)]
 
 
-def _unfit(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, number: str) -> str:
+def unfit(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, number: str) -> str:
     """Why a version is none to move to."""
     release = facts.releases[number]
     if release.deprecated:
@@ -82,6 +83,15 @@ def _unfit(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, num
     if _flaws.in_version(found, facts.ecosystem, number):
         return "it has a known vulnerability"
     return f"it needs {_verdicts.ENGINES[facts.ecosystem]} {release.engine}" if release.engine else "the registry does not say when it came out"
+
+
+def beyond(bench: _verdicts.Judge, facts: _facts.Facts, version: str) -> _managers.Beyond:
+    """What a command could take instead of a version: the newer ones. Python's tools pass over what is withdrawn or needs another Python."""
+    ecosystem, at = facts.ecosystem, _ranges.parse(facts.ecosystem, version)
+    young = _ranges.early(ecosystem, version)
+    newer = [number for number in _ranges.newest_first(ecosystem, facts.releases) if at and (parsed := _ranges.parse(ecosystem, number)) and parsed > at
+             and (young or not _ranges.early(ecosystem, number)) and (ecosystem == "npm" or not facts.releases[number].yanked and bench.runs(ecosystem, facts.releases[number]))]
+    return _managers.Beyond(newer, facts.tags)
 
 
 def mended(before: Iterable[_flaws.Flaw], after: Iterable[_flaws.Flaw]) -> dict[str, Any] | None:
@@ -104,19 +114,19 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
     rows = []
     for stop, before, after in zip(route.stops, verdicts, verdicts[1:], strict=False):
         along = neighbours.along(facts, now, stop.version)
+        patches = {other: file for other in (name, *along) if (file := bench.project.patched.get((ecosystem, other)))}
         reasons = [reason.text for reason in after.reasons if reason not in before.reasons and reason.kind != "peer"]  # `needs` says that with a version to move to.
         if before.licence and after.licence and not _verdicts.same_licence(before.licence, after.licence):
             reasons.append(f'its licence changes from "{before.licence}" to "{after.licence}"')
         row: dict[str, Any] = {
             "to": stop.version, "published": facts.releases[stop.version].at[:10], "passes": list(stop.passes),
             "mends": mended(_flaws.in_version(found, ecosystem, before.version), _flaws.in_version(found, ecosystem, stop.version)), "look_first": reasons,
-            "needs": [row for row in neighbours.needs(facts, stop.version, before.version) if row["package"].partition(":")[2] not in along],
-            "holders": [row for row in neighbours.holders(stop.version, before.version) if row["package"].partition(":")[2] not in along],
-            "along": along, "pinned_by": _managers.pins(bench.project, ecosystem, name, stop.version)}
+            "needs": neighbours.needs(facts, stop.version, before.version, along), "holders": neighbours.holders(stop.version, before.version, along),
+            "along": along, "patched": patches, "pinned_by": _managers.pins(bench.project, ecosystem, name, stop.version)}
         if not rows:
-            moving = {(ecosystem, other): version for other, version in {name: stop.version, **along}.items()}
-            newest = dict.fromkeys((key for key, version in moving.items() if version == stop.version), versions[-1])
-            row["do"] = _managers.moves(bench.project, moving, newest)
+            moving = {name: (facts, stop.version), **{other: (neighbours.facts[other], version) for other, version in along.items()}}
+            row["do"] = _managers.moves(bench.project, {(ecosystem, other): version for other, (_, version) in moving.items()},
+                                        {(ecosystem, other): beyond(bench, *about) for other, about in moving.items()})
         rows.append({key: value for key, value in row.items() if value})
     unasked = neighbours.unasked
     against = sorted((reason for reason in verdicts[0].reasons if reason.kind in _verdicts.URGENT), key=lambda reason: -_verdicts.ORDER.index(reason.word))
@@ -125,9 +135,9 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
 
 
 def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, to: str) -> str:
-    """The version that `15.5.29`, `15`, `5.2` or a range asks for: the newest good one of those that fit."""
+    """The version that `15.5.29`, `15`, `5.2` or a range asks for: the newest good one of those that fit. PyPI may have a release 5.2 as well; `==5.2` means that one."""
     ecosystem = facts.ecosystem
-    if to in facts.releases:
+    if to in facts.releases and (ecosystem == "npm" or not re.fullmatch(r"\d+(?:\.\d+)?", to)):
         return to
     wanted = to if ecosystem == "npm" or to[:1] in "<>=~!" else f"=={to}.*"
     fitting = [number for number in _ranges.newest_first(ecosystem, facts.releases) if _ranges.allows(ecosystem, wanted, number) and not _ranges.early(ecosystem, number)]
@@ -138,9 +148,11 @@ def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, to
 
 def known(bench: _verdicts.Judge, ecosystem: str, name: str, version: str = "") -> _facts.Facts:
     """What the registry says about a package that is to move; ValueError with the reason where it says nothing."""
-    source, registry = bench.sources.judge(ecosystem, name, public=bench.public), _verdicts.REGISTRIES[ecosystem]
+    source, registry = bench.sources.judge(ecosystem, name), _verdicts.REGISTRIES[ecosystem]
     if source.word != "public":
         raise ValueError(f"{name} was not looked up, because {source.reason}. Ask the registry that supplies it which versions there are.")
+    if version != _ranges.public(version):
+        raise ValueError(f"This project has {name} {version}, a build that {registry} does not have. Ask the index that supplies it which versions there are.")
     facts = bench.library.facts(ecosystem, name, version)
     if facts.why:
         raise ValueError(f"{registry} gave no answer about {name}: {facts.why}")
@@ -153,7 +165,8 @@ def plan(bench: _verdicts.Judge, ecosystem: str, name: str, to: str = "") -> dic
     """The whole way of one package that the project asks for, from the oldest version that it has."""
     project, gaps = bench.project, list(bench.project.gaps)
     asked = [row for row in project.wanted if (row.ecosystem, row.name) == (ecosystem, name)]
-    rows = [row for row in asked if not row.local and row.kind not in _managers.PINS]
+    rows = bench.asked.get((ecosystem, name)) or bench.forced.get((ecosystem, name)) or []  # Where only an override names it, that one decides.
+    rows = [row for row in rows if not row.local]
     if not rows:
         raise ValueError(f"{name} comes from no registry ({asked[0].file}), so nobody can say which versions of it there are." if asked
                          else f"No manifest and no lockfile of this project names {name}. Before you add it, run `packages check {name}`.")

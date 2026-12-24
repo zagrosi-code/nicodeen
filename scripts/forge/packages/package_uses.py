@@ -1,6 +1,6 @@
 """What a project uses of a package: the names it imports, the commands it calls, the settings it keeps. Release notes are read against that.
 
-The files are searched as text and never run. What is asked of an object that the package made cannot be told, and the report says so.
+The files are searched as text and never run. What is asked of an object that the package made is not found, and the report says so.
 """
 
 from __future__ import annotations
@@ -25,19 +25,25 @@ from . import package_rows as _rows
 
 LARGEST = 1024 * 1024
 SCRIPTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro", ".mdx")
-LOOK_BACK = 2_000  # Characters before a module's name, which is where the names that are taken from it stand.
+STYLES = (".css", ".scss", ".sass", ".less", ".pcss", ".postcss")
+LOOK_BACK, LOOK_ON = 2_000, 500  # Characters before a module's name, which is where the names that are taken from it stand, and those after a `then(`.
 MODULES, NAMES, FILES, LINES = 30, 40, 6, 12
 CALLED = re.compile(r"(?:\b(?:const|let|var)\s+(?P<taken>\{[^{}]*\}|[\w$]+)\s*=\s*(?:await\s+)?)?\b(?P<call>require|import|mock|doMock|requireActual|importActual|resolve)\s*\($")
+THEN = re.compile(r"\s*\)\s*\.\s*then\s*\(\s*(?:async\s+)?\(?\s*(\{[^{}]*\}|[\w$]+)")
 COMMAND_FILES = re.compile(r"(?:^|/)(?:Makefile|[jJ]ustfile|Procfile|(?:.*\.)?Dockerfile(?:\..*)?|tox\.ini|noxfile\.py|\.pre-commit-config\.yaml|lefthook\.ya?ml|\.gitlab-ci\.yml|[^/]+\.sh)$"
                            r"|^\.github/(?:workflows|actions)/.+\.ya?ml$|(?:^|/)\.husky/[^/_]+$")
 SETTINGS = re.compile(r"(?:^|/)(?:[^/]*config[^/]*|\.[^/]+rc(?:\.[a-z]+)?)$")
+PYTHON_SETTINGS = re.compile(r"(?:^|/)[^/]*(?:settings|config)[^/]*(?:/.*)?\.py$")  # Where frameworks are told by name what to load.
+OBJECTS = "calls on what the package made are not listed (`client.query()` after `const client = new Client()`): search for those that the notes name"
 # Where the name to import is another one than the package's, and no virtual environment says so.
 OTHER_NAMES = {
-    "attrs": ("attr", "attrs"), "beautifulsoup4": ("bs4",), "discord-py": ("discord",), "django-filter": ("django_filters",), "djangorestframework": ("rest_framework",), "faiss-cpu": ("faiss",),
-    "gitpython": ("git",), "grpcio": ("grpc",), "mysqlclient": ("MySQLdb",), "opencv-python": ("cv2",), "pillow": ("PIL",), "protobuf": ("google.protobuf",), "psycopg2-binary": ("psycopg2",),
-    "pycryptodome": ("Crypto",), "pyjwt": ("jwt",), "pymupdf": ("fitz", "pymupdf"), "pyserial": ("serial",), "python-dateutil": ("dateutil",), "python-dotenv": ("dotenv",), "python-jose": ("jose",),
-    "python-magic": ("magic",), "python-multipart": ("multipart", "python_multipart"), "pyyaml": ("yaml",), "scikit-image": ("skimage",), "scikit-learn": ("sklearn",),
-    "setuptools": ("setuptools", "pkg_resources"), "websocket-client": ("websocket",)}
+    "attrs": ("attr", "attrs"), "beautifulsoup4": ("bs4",), "discord-py": ("discord",), "django-cors-headers": ("corsheaders",), "django-debug-toolbar": ("debug_toolbar",),
+    "django-environ": ("environ",), "django-filter": ("django_filters",), "djangorestframework": ("rest_framework",), "faiss-cpu": ("faiss",), "gitpython": ("git",), "grpcio": ("grpc",),
+    "mysql-connector-python": ("mysql.connector",), "mysqlclient": ("MySQLdb",), "opencv-python": ("cv2",), "opencv-python-headless": ("cv2",), "pillow": ("PIL",),
+    "protobuf": ("google.protobuf",), "psycopg2-binary": ("psycopg2",), "pycryptodome": ("Crypto",), "pyjwt": ("jwt",), "pymupdf": ("fitz", "pymupdf"), "pyopenssl": ("OpenSSL",),
+    "pyserial": ("serial",), "python-dateutil": ("dateutil",), "python-dotenv": ("dotenv",), "python-jose": ("jose",), "python-magic": ("magic",),
+    "python-multipart": ("multipart", "python_multipart"), "python-slugify": ("slugify",), "pyyaml": ("yaml",), "ruamel-yaml": ("ruamel.yaml",), "scikit-image": ("skimage",),
+    "scikit-learn": ("sklearn",), "setuptools": ("setuptools", "pkg_resources"), "websocket-client": ("websocket",)}
 
 
 def python_modules(name: str, copies: Iterable[tuple[str, Path]] = ()) -> tuple[str, ...]:
@@ -63,6 +69,11 @@ def _members(code: str, local: str) -> Iterator[str]:
         yield from re.findall(rf"(?<![\w$.]){re.escape(local)}\s*\??\.\s*([A-Za-z_$][\w$]*)", code)
 
 
+def _braces(taken: str) -> list[tuple[str, str]]:
+    """The names in `{ one, two: three }`."""
+    return [(part.partition(":")[0].strip(), "") for part in taken.strip("{} \n").split(",") if part.strip()]
+
+
 def _script(code: str, name: str) -> Iterator[tuple[str, str]]:
     """Each module of a package that a script names, with each name taken from it; an empty one where it is only loaded or mentioned."""
     for match in re.finditer(rf"""(["'`])({re.escape(name)}(?:/[^"'`\s]*)?)\1""", code):
@@ -74,19 +85,27 @@ def _script(code: str, name: str) -> Iterator[tuple[str, str]]:
             pairs = list(_impact.imported(re.sub(r"^type\b\s*", "", spec))) if spec else []
         elif call := CALLED.search(before):
             taken = call["taken"] or ""
-            if taken.startswith("{"):
-                pairs = [(part.partition(":")[0].strip(), "") for part in taken.strip("{} \n").split(",") if part.strip()]
-            else:
-                pairs = [("*", taken)] if taken else [(found[1], "")] if (found := re.match(r"\s*\)\s*\.\s*(\w+)", code[match.end():])) else []
+            if taken:
+                pairs = _braces(taken) if taken.startswith("{") else [("*", taken)]
+            elif then := THEN.match(code, match.end()):
+                pairs = _braces(then[1]) if then[1].startswith("{") else [(part, "") for part in _members(code[then.end():then.end() + LOOK_ON], then[1])]
+            elif found := re.match(r"\s*\)\s*\.\s*(\w+)", code[match.end():match.end() + LOOK_ON]):
+                pairs = [(found[1], "")]
         elif not re.search(r"\bimport$", before):
-            continue  # A mention, which `_mentions` reports for settings.
+            continue  # A mention, which settings are searched for.
         names = {part for taken, local in pairs for part in ([taken] if taken not in ("*", "default") else [*_members(code, local), *(["default"] if taken == "default" else [])])}
         for part in names or {""}:
             yield module, part
 
 
-def _python(text: str, tops: tuple[str, ...]) -> Iterator[tuple[str, str]]:
-    """The same for a Python file; SyntaxError where it is none."""
+def _style(code: str, name: str) -> Iterator[tuple[str, str]]:
+    """Each module of a package that a stylesheet takes in."""
+    for match in re.finditer(rf"""@(?:import|use|forward|plugin|reference|config|source)\s+(?:url\(\s*)?["']~?({re.escape(name)}(?:/[^"'\s]*)?)["']""", code):
+        yield match[1], ""
+
+
+def _python(text: str, tops: tuple[str, ...], settings: bool) -> Iterator[tuple[str, str]]:
+    """The same for a Python file, with the dotted names that stand in its strings, as in Django's settings; SyntaxError where it is none."""
     def ours(module: str) -> bool:
         return any(module == top or module.startswith(f"{top}.") for top in tops)
 
@@ -101,6 +120,12 @@ def _python(text: str, tops: tuple[str, ...]) -> Iterator[tuple[str, str]]:
             for alias in node.names:
                 if ours(node.module) or ours(f"{node.module}.{alias.name}"):
                     yield node.module, alias.name
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and ours(node.value) and re.fullmatch(r"\w+(?:\.\w+)*", node.value):
+            module, _, name = node.value.rpartition(".")
+            if ours(module):
+                yield module, name
+            elif module or settings:
+                yield node.value, ""
     for node in ast.walk(tree) if bound else ():
         if isinstance(node, ast.Attribute) and (module := bound.get(ast.unparse(node.value) if isinstance(node.value, (ast.Name, ast.Attribute)) else "")):
             yield module, node.attr
@@ -138,17 +163,19 @@ class _Found:
 def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ()) -> dict[str, Any]:
     """Every use of a package in the files of a project. `rows` are what its manifests ask for, `commands` those that the package brings."""
     ecosystem, name = rows[0][:2]
-    found, short = _Found(), name.rpartition("/")[2]
+    found, (scope, _, short) = _Found(), name.rpartition("/")
     copies = _copies.of_python(root, [row.file for row in rows]).get(name, []) if ecosystem == "pypi" else []
     modules = tuple(dict.fromkeys(row.alias or name for row in rows)) if ecosystem == "npm" else python_modules(name, copies)
-    words = sorted({short, *commands} if ecosystem == "npm" else {name, *(module for module in modules if "." not in module)})
+    # `node` is no command of `@types/node`: what a package in a scope can be called by, only its list of commands says.
+    words = sorted({name, *commands} if ecosystem == "npm" else {name, *(module for module in modules if "." not in module)})
     called = re.compile(rf"(?:^|[\s;&|(\"'`=/])(?:{'|'.join(map(re.escape, words))})(?=$|[\s;&|)\"'`])")
-    own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, {short, *words}))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$"
+    titles = sorted({scope.removeprefix("@"), *commands} if scope else {name, *words})
+    own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, titles))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$"
                      + (r"|(?:^|/)tsconfig[^/]*\.json$" if name == "typescript" else ""))
     unread = 0
     for path in _evidence.evidence_files(root):
         file, base = path.as_posix(), path.name
-        code = file.endswith(SCRIPTS) if ecosystem == "npm" else base.endswith(".py")
+        code = file.endswith((*SCRIPTS, *STYLES)) if ecosystem == "npm" else base.endswith(".py")
         plain = base == "package.json" or COMMAND_FILES.search(file) or SETTINGS.search(file) or base == "pyproject.toml"
         if own.search(file) and base != "package.json":
             found.settings.append(file)
@@ -163,8 +190,11 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
             continue
         if code:
             try:
-                bare = _line_mutants.code(text, posixpath.splitext(file)[1], strings=True) if ecosystem == "npm" else text
-                found.take(file, (pair for module in modules for pair in _script(bare, module)) if ecosystem == "npm" else _python(text, modules))
+                if ecosystem == "npm":
+                    bare, read = _line_mutants.code(text, posixpath.splitext(file)[1], strings=True), _style if file.endswith(STYLES) else _script
+                    found.take(file, (pair for module in modules for pair in read(bare, module)))
+                else:
+                    found.take(file, _python(text, modules, bool(PYTHON_SETTINGS.search(file))))
             except (SyntaxError, ValueError, RecursionError):
                 unread += 1
         if base == "package.json":
@@ -174,8 +204,10 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
                                if called.search(line) and not re.match(r"\s*(?:#|-?\s*name:)", line)]
         elif SETTINGS.search(file) and any(re.search(rf"""["']{re.escape(module)}(?:/[^"']*)?["']""", text) for module in modules):
             found.settings.append(file)
-        elif base == "pyproject.toml" and re.search(rf"(?m)^\[+tool\.[\"']?{re.escape(short)}\b", text):
+        elif base == "pyproject.toml" and re.search(rf"(?m)^\[+tool\.[\"']?{re.escape(short)}[\"'.\]]", text):
             found.settings.append(f"{file} [tool.{short}]")
+    if found.files:
+        found.gaps.append(OBJECTS)
     if unread:
         found.gaps.append(f"{_wording.plural(unread, 'file')} could not be read")
     if not found.files and ecosystem == "pypi" and not copies:

@@ -102,7 +102,8 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("Remember that dates are in UTC", "agents-md"), ("Remove the slop from my branch", "cleanup"),
     ("Is this npm package safe to add?", "packages"), ("Bring our dependencies up to date", "packages"), ("Update React to 19", "packages"),
     ("npm audit found 12 vulnerabilities", "packages"), ("How do I upgrade nicodeen?", "updates"), ("Can you undo the upgrade?", "undo"),
-    ("Add tests to packages/api", "write-tests"),
+    ("Add tests to packages/api", "write-tests"), ("How does dependency injection work here?", "explain"), ("Which dependencies are outdated?", "packages"),
+    ("Debug the circular dependency between cart and shop", "debug"),
 ])
 def test_capability_topics_are_discoverable(question, topic, tmp_path):
     result = run_cmd("help", "--target-dir", str(tmp_path), "--question", question)
