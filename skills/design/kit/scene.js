@@ -162,7 +162,7 @@ function frame() {
   }
   turn = requestAnimationFrame(frame);
   const now = look();
-  if (seen.fresh-- > 0 && now.scrollY === seen.from) now.scrollY = seen.scrollY; // In an app the page may stand for two frames more where it was before the scroll: that is not the reader.
+  if (seen.fresh-- > 0 && now.scrollY === seen.from && now.scrollY !== seen.scrollY) return; // In an app the page may stand for two frames more where it was before the scroll: that is not the reader.
   const changed = key => now[key] !== seen[key],
     moved = Object.keys(now).some(changed),
     told = changed('innerWidth') || changed('innerHeight');

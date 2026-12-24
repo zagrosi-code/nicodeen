@@ -244,6 +244,12 @@ def test_a_film_that_the_reader_jumps_past_is_drawn_to_its_end(browser, tmp_path
         for where, how, drawn in (("one", 0.4, [0.4, 0]), ("foot", 0.2, [1, 1]), ("two", 0.5, [1, 0.5]), ("page", 0, [0, 0])):
             _at(page, where, how)
             assert page.evaluate("() => [drawn.one[0], drawn.two[0]]") == pytest.approx(drawn, abs=0.01), where
+        # Words that need more room upright push the film out of sight. In an app the page then stands for two frames where it was, in the middle of the film: nothing is drawn for that.
+        page.evaluate("() => { document.documentElement.style.overflowAnchor = words.style.maxWidth = 'none'; }")
+        _at(page, 6, 10, (1280, 500))
+        page.evaluate("() => { spot = 'one'; apart('page'); }")
+        *_, astray = _rest(page, (390, 844), 6)
+        assert astray == 0 and page.evaluate("() => drawn.one[0]") == 1
 
 
 def test_a_page_that_grows_under_a_finger_is_not_scrolled(browser, tmp_path):
