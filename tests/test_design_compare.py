@@ -322,14 +322,17 @@ def test_a_pixel_that_is_a_shade_off_is_no_look_for_the_dark(shop, compare):
     assert code == 0 and says(data) == [(["terms.html"], "h1 “Our terms”: “Terms” → “Our terms”")] and data["looked_at"]["terms.html"]["at"] == ["800 px"]
 
 
-def test_a_file_that_only_the_dark_look_loads_is_no_file_that_no_screen_loads(shop, compare):
+def test_a_file_that_only_the_dark_look_loads_is_no_file_that_no_screen_loads(shop, compare, tmp_path):
     sign = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30'><rect width='90' height='30' fill='%s'/></svg>"
-    write(shop, {"day.svg": sign % "#246", "night.svg": sign % "#9cf", "terms.html": SHOP["terms.html"] + "<picture><source srcset=night.svg media='(prefers-color-scheme:dark)'><img src=day.svg alt=Logo></picture>"})
+    was = {**SHOP, "day.svg": sign % "#246", "night.svg": sign % "#9cf", "terms.html": SHOP["terms.html"] + "<picture><source srcset=night.svg media='(prefers-color-scheme:dark)'><img src=day.svg alt=Logo></picture>"}
+    write(tmp_path / "old", was)
+    write(shop, was)
     commit(shop, "Logo")
     write(shop, {"night.svg": sign % "#fc9"})
-    code, data = compare(shop, "--before", "HEAD", "--meant", "nothing", *WIDE)
-    assert code == 1 and says(data) == [(["terms.html"], "img “Logo”: drawn differently in the dark at 800 px")]
-    assert data["notes"] == [] and data["looked_at"]["index.html"]["at"] == ["800 px"]  # It has no look for the dark.
+    for before in ("HEAD", str(tmp_path / "old")):
+        code, data = compare(shop, "--before", before, "--meant", "nothing", *WIDE)
+        assert code == 1 and says(data) == [(["terms.html"], "img “Logo”: drawn differently in the dark at 800 px")], data
+        assert data["notes"] == [] and data["looked_at"]["index.html"]["at"] == ["800 px"]  # It has no look for the dark.
 
 
 def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, tmp_path):

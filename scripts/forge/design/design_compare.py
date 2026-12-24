@@ -215,7 +215,7 @@ def _compare(args) -> int:
 
         looks = share([lambda browser, job=(place, size, args.dark, None): look(*job, browser) for place in places for size in sizes])
         # What changed in the light may have changed in the dark too, or there alone, wherever the page has a look for it. A file that no page asks for in the light may be for that look.
-        dim = any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in (both.changed or set()) - both.loaded)
+        dim = both.changed is None or any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in both.changed - both.loaded)  # Without Git, nobody knows of such a file yet.
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and (dim or found.files != []) and found.got.state in ("changed", "same")]
         looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got): look(*job, browser) for place, found in again]))
         if all(look.got.state in (*compare_report.CLOSED, "unread") or look.got.state == "lost" and look.got.failed for look in looks):
