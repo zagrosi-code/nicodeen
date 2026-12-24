@@ -120,7 +120,7 @@ TEST_MANIFEST = {
     "test_intent_blame.py": "29ee742bd8a52dc5f2fd4a3133a91af00de55722b88484d510a5488260647dfc",
     "test_interview.py": "1a42006678a45d36068c8e5743340c11df3526b8a540f124b274ec84978884f6",
     "test_invoice_contract.py": "a78e5abb2e7f3bc8fcc7304b1303f5dd3febed403840c9c59df69b0575ff9488",
-    "test_issue_privacy.py": "8a51130d951a90afd548dd63e8efbb47f507fd0b85d1007e2014350878fc4e87",
+    "test_issue_privacy.py": "3815d34eed3a710bd92203bfd0d3b2d48a1bd503c1a53a03ef41f460c50bdf75",
     "test_issue_send.py": "f7fe5c25fffde2d24bc476468d35c5b6adbe7af96407a15636c92e24c0ac3f2d",
     "test_issue_skill.py": "fb52d1fcb007838640fe711a4a086a6392b85d12844b48d63010603b9ba8ce82",
     "test_issue_sort.py": "bc3cde383de68ca3d41924054daafbddde9f049b3192703a3de5e001fd997b0d",

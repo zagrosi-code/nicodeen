@@ -86,7 +86,7 @@ def test_a_private_name_is_found_however_it_is_written(github, issues, problems,
            "https://github.com/login?return_to=https%3A%2F%2Fgithub.com%2Facme%2Fnever-read%2Fissues%2F7"]
     assert [text for text, how in zip(own, problems([f"See {text} there." for text in own])) if "not everyone there can read" not in how] == []
     fine = ["acme/ops-tools", "acme/ops.tools", "x-acme/ops", "docs/setup#2-install", "-acme/shop#42", "https://github.com/acme/shop-", ".github/workflows#3",
-            "GOOGLE_APPLICATION_CREDENTIALS=/home/runner/work/_temp/creds.json", "auth_token=config/_local/token.json", "password=********", f"&#{'9' * 5000};"]
+            "GOOGLE_APPLICATION_CREDENTIALS=/srv/ci/work/_temp/creds.json", "auth_token=config/_local/token.json", "password=********", f"&#{'9' * 5000};"]
     assert not any(problems([f"See {text} there." for text in fine]))
     token = "a1B2" * 9  # GitHub shows it without the backslash.
     said = send([OPEN | {"body": f"It fails.\n\nWith gh{'p'}\\_{token} too."}], code=1, text=True)
