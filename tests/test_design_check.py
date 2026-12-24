@@ -481,7 +481,7 @@ def test_focus_stays_in_an_open_dialog(browser, tmp_path):
 @pytest.mark.parametrize("trap, faults", [
     ("till.onkeydown = e => { if (e.key === 'Tab' && e.shiftKey && document.activeElement === one) { e.preventDefault(); two.focus(); } }", {("focus-escapes", "#behind"), ("no-focus", "#two")}),  # Shut at its start alone.
     ("till.onkeydown = e => { const to = { false: { two: one }, true: { one: two } }[e.shiftKey][document.activeElement.id]; if (e.key === 'Tab' && to) { e.preventDefault(); to.focus(); } }", {("no-focus", "#two")}),
-    ("before.tabIndex = after.tabIndex = 0; before.onfocus = () => setTimeout(() => two.focus(), 40); after.onfocus = () => setTimeout(() => one.focus(), 40)", {("no-focus", "#two")}),  # Guards that send the focus back.
+    ("before.tabIndex = after.tabIndex = 0; before.onfocus = () => setTimeout(() => two.focus(), 40); after.onfocus = () => setTimeout(() => one.focus(), 300)", {("no-focus", "#two")}),  # Guards that send the focus back, one as late as on a busy computer.
     ("", {("focus-escapes", "#front"), ("no-focus", "#two")}),  # One fault, said once.
 ])
 def test_a_dialog_is_left_by_neither_end_and_each_of_its_controls_is_looked_at(browser, tmp_path, trap, faults):
