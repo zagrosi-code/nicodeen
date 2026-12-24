@@ -90,6 +90,6 @@ submodule or a link that leads out of it. A check that needs Git, as `git diff -
 
 Checks run again every time, unless `"environment"` names what else they depend on, such as `"python 3.12, uv.lock of 23
 December"`. Then a pass counts for an hour, or until the project, the command, a program or file it names or an
-environment variable changes. It never does for a shell, a version manager such as pyenv, a command that hides an outside
+environment variable changes. None is kept for a shell, a version manager such as pyenv, a command that hides an outside
 path in a longer word, or a project with packages of its own, such as `node_modules` or an active `.venv`. In a nicodeen
 build, `implement-verify` still captures the proof.
