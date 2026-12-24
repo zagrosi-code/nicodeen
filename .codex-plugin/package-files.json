@@ -237,6 +237,7 @@
   "scripts/forge/detached/recovery.py",
   "scripts/forge/detached/secure_io.py",
   "scripts/forge/detached/sources.py",
+  "scripts/forge/detached/test_hashes.py",
   "scripts/forge/detached/transaction_io.py",
   "scripts/forge/detached/transaction_state.py",
   "scripts/forge/detached/unit12_adapter.py",
