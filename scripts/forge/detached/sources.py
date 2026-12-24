@@ -212,7 +212,7 @@ TEST_MANIFEST = {
     "test_routing.py": "74b949b16ab8a17bbaf716f8789e5486326861593702abc9b4a75f4aad27e12c",
     "test_rule_briefs.py": "ed405cca921974ff5677e666c4b8a17dd8973d50f26ee724d87dcff668839c6c",
     "test_rules.py": "14fc86895d2bdfcddf308caa960c87bddaae0abb656fbf979b9504d37637bdc3",
-    "test_run_counts.py": "942a027cc35c6933d0c0380b10f343e422cba31ec08ab680bde5d7ced84cf9ad",
+    "test_run_counts.py": "2adcc41e00846964e313222ca2b3440fe1ffccee645fe2e6f38a5fdfba9b56dc",
     "test_runtime_binding.py": "372e0203125a3f1194264d20cdb19c5cc837101b5bab96efff5c8a8527ef67cd",
     "test_runtime_lifecycle.py": "ffd28bc6c15c09565afe3deb4fc89405598d925886bb7be659c52a7065dc4f08",
     "test_runtime_loading.py": "56c09394b1923e938e22286461a46c63aaa25409917045d30a03b952053dd394",

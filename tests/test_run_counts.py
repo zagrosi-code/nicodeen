@@ -99,6 +99,18 @@ SUMMARIES = {
     "behave none": ("0 features passed, 0 failed, 0 skipped\n0 scenarios passed, 0 failed, 0 skipped\n0 steps passed, 0 failed, 0 skipped\nTook 0min 0.000s",
                     (0, 0, 0)),
     "behave dry run": ("0 features passed, 0 failed, 0 skipped, 2 untested\n0 scenarios passed, 0 failed, 1 skipped, 6 untested", (0, 0, 1)),
+    "cucumber": ("7 scenarios (1 failed, 1 ambiguous, 1 undefined, 1 pending, 1 skipped, 1 passed, 1 unknown)\n6 steps (1 failed, 5 passed)\n"
+                 "0m00.000s (executing steps: 0m00.000s)", (1, 1, 2)),
+    "cucumber none": ("0 scenarios\n0 steps\n0m00.000s (executing steps: 0m00.000s)", (0, 0, 0)),
+    "cucumber skipped": ("1 scenario (1 skipped)\n2 steps (1 skipped, 1 passed)\n0m00.000s (executing steps: 0m00.000s)", (0, 0, 1)),
+    "karma none": ("Chrome Headless 140.0.0.0 (Linux x86_64): Executed 0 of 0 SUCCESS (0.002 secs / 0 secs)\nTOTAL: 0 SUCCESS", (0, 0, 0)),
+    "karma skipped": ("Firefox 140.0 (Linux x86_64): Executed 0 of 5 SUCCESS (0 secs / 0 secs)\n"
+                      "Firefox 140.0 (Linux x86_64): Executed 0 of 5 (skipped 5) SUCCESS (0.004 secs / 0 secs)\nTOTAL: 0 SUCCESS", (0, 0, 0)),
+    "cypress none": ("  (Run Starting)\n\n  ┌──────────────────────────────┐\n  │ Cypress:        15.0.0       │\n  │ Specs:          0 found ()   │\n"
+                     "  └──────────────────────────────┘", (0, 0, 0)),
+    "nx none": ("\n NX   No tasks were run\n", (0, 0, 0)),
+    "nx 20 none": ("\n NX   No projects with target test were run\n", (0, 0, 0)),
+    "pnpm none": ('No projects matched the filters in "/work/shop"', (0, 0, 0)),
     "gradle none": ("> Task :compileTestJava NO-SOURCE\n> Task :processTestResources\n> Task :testClasses UP-TO-DATE\n> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL in 1s",
                     (0, 0, 0)),
     "gradle skipped": ("> Task :app:compileTestKotlin UP-TO-DATE\n> Task :app:integrationTest SKIPPED", (0, 0, 0)),
@@ -134,7 +146,13 @@ SUMMARIES = {
                                    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out", None),
     "gradle in part": ("> Task :web:test NO-SOURCE\n> Task :shop:testDebugUnitTest UP-TO-DATE", None),
     "sbt in part": ("[info] No tests to run for web / Test / test\n[info] Passed: Total 4, Failed 0, Errors 0, Passed 4", None),
+    "karma in part": ("Firefox 140.0 (Linux x86_64): Executed 0 of 5 SUCCESS (0 secs / 0 secs)\n"
+                      "Firefox 140.0 (Linux x86_64): Executed 1 of 5 (skipped 4) SUCCESS (0.004 secs / 0.001 secs)", None),
+    "karma in one of two": ("Firefox 140.0 (Linux x86_64): Executed 0 of 0 SUCCESS (0 secs / 0 secs)\n"
+                            "Chrome Headless 140.0.0.0 (Linux x86_64): Executed 2 of 2 SUCCESS (0.004 secs / 0.001 secs)\nTOTAL: 2 SUCCESS", None),
+    "pnpm in part": ('No projects matched the filters "web" in "/work/shop"', None),
     # Nothing to count: a runner that names packages only, other checks, and an application's own words.
+    "cypress": ("  │ Specs:          1 found (cart.cy.js)   │\n  ✔  All specs passed!  00:01   3   3   -   -   -", None),
     "gradle": ("> Task :testClasses UP-TO-DATE\n> Task :test\n\nBUILD SUCCESSFUL in 2s", None),
     "turborepo": (" Tasks:    2 successful, 2 total\nCached:    1 cached, 2 total", None),
     "go": ("ok  \texample.com/a\t0.155s\n?   \texample.com/a/b\t[no test files]", None),

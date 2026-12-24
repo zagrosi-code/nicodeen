@@ -87,13 +87,19 @@ _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     # Dart and Flutter.
     r"^\d\d:\d\d (?P<items>\+\d+(?: ~\d+)?(?: -\d+)?): (?:All tests passed!|All tests skipped\.|Some tests failed\.)$",
     r"^No tests ran\.$",
-    # Behave, whose features and steps count nothing that its scenarios don't.
+    # Behave and Cucumber, whose features and steps count nothing that their scenarios don't.
     r"^(?P<items>\d+ scenarios? passed, \d+ failed[^\n]*)$",
+    r"^\d+ scenarios?(?: \((?P<items>[^)\n]+)\))?\n\d+ steps?(?: \([^)\n]+\))?$",
+    # Karma and Cypress, which are read only where they had nothing to run.
+    r"\bExecuted 0 of (?:0|(?P<all>\d+) \(skipped (?P=all)\))(?= |$)",
+    r"^ +│ Specs: +0 found \(\)",
     # Gradle, one line per task, then ScalaTest and sbt.
     r"^> Task (?::[^\s:]+)*:(?:test|\w*Test) (?:NO-SOURCE|SKIPPED)$",
     r"^(?:\[\w+\] )?No tests (?:were executed\.$|to run for )",
-    # Turborepo, when the filter left it no script to run.
+    # Turborepo, Nx and pnpm, when the filter left them no script to run.
     r"^ *Tasks: +0 successful, 0 total$",
+    r"^ NX {3}No (?:tasks|projects with [^\n]+) were run$",
+    r'^No projects matched the filters in "',
 )]
 _PEST_RAN = re.compile(r"\b(?:deprecated|warnings?|notices?|risky)\b")
 # node --test and tape. Node counts a file in which no test ran as one passing test, named after the file. A suite or a
@@ -115,7 +121,7 @@ _GO_PACKAGE = re.compile(r'^(?P<json>\{(?![^\n]*"Test":)[^\n]*"Output":")?(?:\?\
 _CARGO_BINARY = re.compile(r"^ +(?:Running [^\n]*\([^)\n]*deps[^)\n]*\)|Doc-tests \S+)$", re.M)
 _PASSES = r"(?:pass(?:ed|es|ing)?|succeeded|success(?:es|ful)?)"
 _OTHERS = re.compile(
-    rf"(?<![\d./])(?!20\d ok)[1-9]\d{{0,8}} (?:\w{{1,20}} )?(?:{_PASSES}|ok|specs?|scenarios?|examples?|assert(?:ion)?s)\b"
+    rf"(?<![\d./])(?<!Executed 0 of )(?!20\d ok)[1-9]\d{{0,8}} (?:\w{{1,20}} )?(?:{_PASSES}|ok|specs?|scenarios?|examples?|assert(?:ion)?s)\b"
     rf"|\b(?:{_PASSES}(?: \w{{1,20}})?|tests?|assertions)\s{{0,20}}[:=\]]\s{{0,40}}[1-9]"
     rf"|\b{_PASSES} [1-9]\d{{0,8}}\b(?! ?(?:m?s|sec|min|m|h)\b)"
     r"|\bassertions\s{0,20}[|│]\s{0,40}[1-9]"  # Newman's table.
