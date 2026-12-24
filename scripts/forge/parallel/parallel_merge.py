@@ -29,6 +29,7 @@ from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
 from . import parallel_packet as _packet
+from . import parallel_scope as _scope
 from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
 
@@ -52,10 +53,10 @@ class _Merge:
         self.root, self.target, self.planning = Path(run.root), worker.home(run.root), Path(worker.planning)
         self.said = _claims.told(worker)
         self.waiver = waiver or (self.said["waiver"] if len(self.said.get("waiver", [])) == 2 else None)
-        self.plan = _worktree.plan_paths(self.planning, self.target, self.root)
+        self.plan = _scope.plan_paths(self.planning, self.target, self.root)
         self.seconds = float(run.options.get("timeout") or SECONDS)
         self.before = self.after = ""
-        self.files: list[str] = []
+        self.changed: list[str] = []  # What came in with the merge, from the checkout's root.
         self.ran: list[list[str]] = []
 
     def here(self, argv: list[str]) -> list[str]:
@@ -134,8 +135,8 @@ class _Merge:
         if not (merge := _brought_in(self.root, self.worker.base, commit)):
             return False
         self.before, self.after = _provenance.commit_id(self.root, f"{merge}^1") or "", merge
-        listed = _provenance.git(self.target, "diff", "--name-only", "--no-renames", "--relative", "-z", self.before, self.after) or ""
-        self.files = [name for name in listed.split("\0") if name]
+        listed = _provenance.git(self.root, "diff", "--name-only", "--no-renames", "-z", self.before, self.after) or ""
+        self.changed = [name for name in listed.split("\0") if name]
         return True
 
     def _clash(self, head: str) -> str:
@@ -155,7 +156,7 @@ class _Merge:
     def install(self) -> None:
         """Bring this checkout's packages up to a lock file that came in."""
         locks = {lock for names in _collisions.LOCKS.values() for lock in names}
-        if not any(Path(name).name in locks for name in self.files):
+        if not any(Path(name).name in locks for name in self.changed):
             return
         for item in _packet.set_up_commands(self.run):
             code, said = _worktree.run(self.root / item.folder, item.command, seconds=_worktree.SET_UP_SECONDS)
@@ -164,9 +165,9 @@ class _Merge:
 
     def _put(self, commit: str) -> None:
         """Give the section's own source, but not its tests, the state it had at a commit."""
-        source = [name for name in self.files if not _markdown.is_test_path(name)]
+        source = [name for name in self.changed if not _markdown.is_test_path(name)]
         if source:
-            _worktree.git(self.target, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal){name}" for name in source))
+            _worktree.git(self.root, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal,top){name}" for name in source))
 
     def fails_first(self, main: list[str]) -> None:
         """Record that a check fails here with the section's tests alone, so that the pass after it shows what its change does."""
@@ -228,7 +229,8 @@ class _Merge:
     def record(self) -> None:
         """Record the section in the coordinator's checkout, with the runs that were captured there."""
         worker, planning = self.worker, self.planning
-        tests = [name for name in self.files if _markdown.is_test_path(name)]
+        files = [path.relative_to(self.target).as_posix() for path in (self.root / name for name in self.changed) if path.is_relative_to(self.target)]
+        tests = [name for name in files if _markdown.is_test_path(name)]
         spent = _worker.spent(self.run, worker)
         notes = "; ".join(f"{name}: {reason}" for name, reason in worker.accepted.items())
         waiver = self.waiver
@@ -241,7 +243,7 @@ class _Merge:
         if (answer := _helped(self.target, "implement-record-section", "--sections-dir", str(planning / "sections"), "--section", worker.short, "--target-dir",
                              str(self.target), "--commit", self.after, "--flight", "strict" if pending else "off", *evidence, *self.review,
                              *(part for model in spent["models"] or ["host default"] for part in ("--model", model)),
-                             *(part for name in self.files if name not in tests for part in ("--file", name)),
+                             *(part for name in files if name not in tests for part in ("--file", name)),
                              *(part for name in tests for part in ("--test-file", name)),
                              *(["--notes", f"Accepted: {notes}"] if notes else []), *(["--red-waiver", *waiver] if waiver else []))
             ) and not _recorded(planning, worker, self.target):  # It may stand although its command did not end well.
@@ -312,7 +314,7 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Put right what a command left that ended in the middle of a merge, and what somebody did by hand; what that was, or nothing."""
     root, folder, planning, head = Path(run.root), Path(worker.worktree), Path(worker.planning), worker.merging
     merge = _brought_in(root, worker.base, worker.commit) if worker.commit else ""
-    if merge and (left := _worktree.changed(root, _worktree.plan_paths(planning, worker.home(run.root), root), untracked=False)):
+    if merge and (left := _worktree.changed(root, _scope.plan_paths(planning, worker.home(run.root), root), untracked=False)):
         if not _provenance.git(root, "diff", "--name-only", f"{merge}^1", "--", *(f":(literal,top){name}" for name in left)):
             _worktree.git(root, "checkout", "-q", "--no-overlay", "HEAD", "--", *(f":(literal,top){name}" for name in left))  # As `_put` left them.
     if _recorded(planning, worker, worker.home(run.root)):

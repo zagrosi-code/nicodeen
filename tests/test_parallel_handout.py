@@ -14,7 +14,7 @@ import pytest
 
 from attestation_support import PLAN, commit, forge as load, git, run
 from forge_test_helpers import run_text
-from parallel_support import Hosts, Part, desk, parallel, plan_repo, planned_project, there, write_files
+from parallel_support import commit_files, desk, Hosts, parallel, Part, plan_repo, planned_project, there, write_files
 from runtime_support import runtime_scope
 from test_project_ledger import AUTH, BILLING
 
@@ -228,12 +228,19 @@ def test_a_coordinator_that_forgot_is_told_of_its_agents(runtime, hosts, tmp_pat
     with (build.folder / "coordinator.lock").open("r+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
         assert runtime.hooks.answer("stop", {"hook_event_name": "Stop"}, repo / PLAN) is None, "the command that builds ends by itself"
     folder = desk(repo, ONE)
-    assert "with_agents" not in run(runtime, "status", "--path", str(folder / PLAN))[1], "the worker's copy of the plan is no build's"
+    theirs = run(runtime, "status", "--path", str(folder / PLAN))[1]
+    assert theirs["next_action"] == f"build {ONE} and nothing else in this worktree, as {folder / PLAN}/implementation/verification/parallel/{ONE}-worker.md says"
     book, = (repo / ".git/nicodeen-parallel").glob("*/run.json")
     saved = book.read_text(encoding="utf-8")
     book.write_text("{", encoding="utf-8")
-    assert "it is the ledger of a parallel build, and damaged" in run(runtime, "status", "--path", str(repo / PLAN))[1]["next_action"]
+    said = run(runtime, "status", "--path", str(repo / PLAN))[1]["next_action"]
+    assert f"restore {book}, the ledger of this plan's parallel build, which is damaged" in said and "git worktree list names each one's folder" in said
     book.write_text(saved, encoding="utf-8")
+    other = book.parent.with_name("other-00000000") / "run.json"
+    other.parent.mkdir()
+    other.write_text("{", encoding="utf-8")
+    assert run(runtime, "status", "--path", str(repo / PLAN))[1]["with_agents"] == [ONE], "another build's damage is not this one's"
+    other.unlink()
     git(repo, "worktree", "remove", "--force", str(folder))
     assert run(runtime, "status", "--path", str(repo / PLAN))[1]["next_action"] == before["next_action"], "it was given up"
 
@@ -306,7 +313,7 @@ def test_a_worktree_that_somebody_removed_is_made_again(runtime, hosts, tmp_path
     assert [row["section"] for row in report["start"]] == [ONE] and (desk(repo, ONE) / "check.py").is_file()
 
 
-def test_plan_and_code_in_places_of_their_own(runtime, hosts, tmp_path):
+def test_plan_and_code_in_places_of_their_own(runtime, hosts, tmp_path, monkeypatch):
     """A plan outside the repository, code in a folder of it, and worktrees inside the checkout."""
     repo = plan_repo(tmp_path, PARTS)
     (repo / "app").mkdir()
@@ -321,9 +328,105 @@ def test_plan_and_code_in_places_of_their_own(runtime, hosts, tmp_path):
     assert not git(repo, "status", "--porcelain"), "Git does not list the worktrees"
     copy = folder / ".nicodeen/plans/feature"
     assert (copy / f"implementation/verification/parallel/{ONE}-worker.md").is_file()
+    assert "with_agents" not in run(runtime, "status", "--path", str(away))[1], "nothing in the plan names the repository"
+    monkeypatch.chdir(repo / "app")
+    assert run(runtime, "status", "--path", str(away))[1]["with_agents"] == [ONE], "and whoever asks is in it"
     write_files(folder / "app", {name: "" for name in PARTS[ONE].owns})
     code, ran = run(runtime, "implement-verify", "--planning-dir", str(copy), "--target-dir", str(folder / "app"), "--section", ONE, "--", *there(*PARTS[ONE].owns))
     assert (code, ran["outcome"]) == (0, "passed"), ran
+
+
+def test_a_plan_that_lies_among_code(runtime, hosts, tmp_path):
+    """The plan of `docs/spec.md` is in `docs/`, beside what a section owns there and what its user keeps to itself."""
+    repo = plan_repo(tmp_path, {ONE: Part(("docs/usage.md", "tests/test_one.py"), text="\nSee [the terms](../terms.md).\n"), TWO: PARTS[TWO]},
+                     files={"docs/usage.md": "# Usage\n", "docs/site/index.html": "<p>\n"}, ignore="*.env\n")
+    for path in (repo / PLAN).iterdir():
+        path.rename(repo / "docs" / path.name)
+    git(repo, "rm", "-rq", "--cached", "planning")
+    git(repo, "commit", "-q", "-m", "no plan in here")
+    write_files(repo, {"docs/terms.md": "# Terms\n", "docs/secret.env": "KEY=1\n", "docs/draft.md": "mine\n"})
+    where = ("--planning-dir", str(repo / "docs"), "--target-dir", str(repo))
+    code, report = run(runtime, "parallel", "start", *where, "--host", "claude", "--workers", "2")
+    assert code == 0 and [row["section"] for row in report["start"]] == [ONE, TWO], report
+    assert any("No commit has docs/draft.md, so" in note for note in report["notes"])
+    folder = repo.parent / "repo-workers/docs" / ONE
+    assert {path.name for path in (folder / "docs").iterdir()} >= {"codex-plan.md", "sections", "terms.md", "usage.md", "site"}
+    assert not (folder / "docs/secret.env").exists() and not (folder / "docs/draft.md").exists()
+    write_files(folder, {"docs/usage.md": "# Usage\n\nMore.\n", "docs/new.md": "", "tests/test_one.py": ""})
+    said = run(runtime, "parallel", "report", "--planning-dir", str(folder / "docs"), "--status", "done", "--summary", "It says more.", "--file", "docs/usage.md")[1]
+    assert [row["id"] for row in said["open"] if not row["id"].startswith("not-run:")] == ["outside:docs/new.md"], said["open"]
+
+
+def test_a_project_beside_its_code(runtime, hosts, tmp_path):
+    """The code of `apps/shop/` is in the same folder as its project. It comes from the commit, and what no commit has stays with its user."""
+    repo, project = planned_project(tmp_path)
+    write_files(project, {"src/app.py": "value = 1\n", ".gitignore": "*.env\n"})
+    commit(repo, "code beside the project")
+    write_files(project, {"secret.env": "KEY=1\n", "draft.py": "", "01-auth/reviews/notes.md": "Fine.\n"})
+    code, report = run(runtime, "parallel", "start", "--project-dir", str(project), "--target-dir", str(repo), "--host", "claude", "--workers", "1")
+    folder = Path(report["start"][0]["worktree"]) / "project"
+    assert code == 0 and (folder / "project-manifest.md").is_file() and (folder / "01-auth/reviews/notes.md").is_file()
+    assert (folder / "src/app.py").is_file() and not (folder / "secret.env").exists() and not (folder / "draft.py").exists()
+    assert not [name for name in ledger(repo)["workers"][report["start"][0]["section"]]["leave_out"] if name.startswith("project/src")]
+
+
+def test_a_number_that_was_taken_since_the_plan_was_written(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, {ONE: Part(("migrations/0007_one.sql",)), TWO: Part(("migrations/0008_two.sql",), after=(ONE,))}, files={"migrations/0006_old.sql": ""})
+    commit_files(repo, [{"migrations/0007_theirs.sql": ""}])
+    report = start(runtime, repo)
+    assert f"{ONE} makes migrations/0008_one.sql and not migrations/0007_one.sql, whose number another file has." in report["notes"]
+    assert ledger(repo)["workers"][ONE]["owned"] == ["migrations/0008_one.sql"]
+    assert "- `migrations/0007_one.sql` in your section is now `migrations/0008_one.sql`: another file has its number." in page(repo, ONE)
+
+
+def test_installs_leave_the_active_environment_alone(runtime, tmp_path, monkeypatch):
+    """Whichever virtual environment is active here, no install writes into it, and a worker's checks run in the worktree's own."""
+    worktree = runtime.parallel_worktree
+    root, folder, away = tmp_path / "repo", tmp_path / "desk", tmp_path / "venvs/shop"
+    for made in (root / ".venv/bin", away / "bin", root / "tools", folder / "tools"):
+        made.mkdir(parents=True)
+    place = worktree.Desk(3, root, folder)
+
+    def seen(active: Path, **how) -> tuple[str | None, list[str]]:
+        monkeypatch.setenv("VIRTUAL_ENV", str(active))
+        monkeypatch.setenv("PATH", os.pathsep.join(map(str, (active / "bin", root / "tools", tmp_path / "any"))))
+        env = worktree.environment(place, **how)
+        return env.get("VIRTUAL_ENV"), env["PATH"].split(os.pathsep)
+
+    rest = [str(folder / "tools"), str(tmp_path / "any")]
+    for active in (root / ".venv", away):
+        assert seen(active) == (str(active), [str(active / "bin"), *rest]), "the worktree has none: the packages of this one"
+        assert seen(active, installs=True) == (None, rest)
+        with pytest.raises(worktree.SetUpError, match="cannot run there: .* It does not get to see the environment that is active here"):
+            worktree.set_up(place, [worktree.Install(".", ["pip-of-the-environment", "install", "."])], [])
+    (folder / ".venv/bin").mkdir(parents=True)
+    for active in (root / ".venv", away):
+        assert seen(active) == (str(folder / ".venv"), [str(folder / ".venv/bin"), *rest])
+        assert seen(active, installs=True) == (None, [str(folder / ".venv/bin"), *rest])
+
+
+@pytest.mark.parametrize("theirs", ("nicodeen", f"nicodeen/feature/{ONE}/more", f"nicodeen/feature/{ONE}"))
+def test_a_branch_of_the_user_is_in_nobodys_way(runtime, hosts, tmp_path, theirs):
+    """Git makes no branch below or above the name of another one."""
+    repo = plan_repo(tmp_path, {ONE: PARTS[ONE]})
+    git(repo, "branch", theirs)
+    start(runtime, repo)
+    mine = ledger(repo)["workers"][ONE]["branch"]
+    assert mine == f"nicodeen-workers/feature/{ONE}" and git(desk(repo, ONE), "branch", "--show-current") == mine
+    parallel(runtime, repo, "stop", "--give-up")
+    assert not (repo.parent / "repo-workers").exists() and git(repo, "branch", "--list", theirs, "nicodeen-workers/*").split() == [theirs]
+
+
+def test_what_the_worktrees_lack_is_said_at_once(runtime, hosts, tmp_path, capsys):
+    repo = plan_repo(tmp_path, {ONE: PARTS[ONE], TWO: PARTS[TWO]}, ignore=".venv/\n.env*\n")
+    write_files(repo, {".venv/pyvenv.cfg": "", ".env.test": "PORT=1\n"})
+    notes = start(runtime, repo, "--workers", "1", "--apart", "nowhere.txt")["notes"]
+    assert "The worktrees do not get .env.test, which Git ignores. If the checks need it, list it in .worktreeinclude." in notes
+    assert ("The worktrees do not get .venv, which Git ignores. If the checks need it, name the command that makes it with --setup. A copy would lead back to "
+            "this checkout.") in notes
+    assert any(note.startswith("No section that is left is known to write nowhere.txt") for note in notes)
+    told = capsys.readouterr().err
+    assert all(told.index(note) < told.index("handing out") for note in notes if "Claude Code first needs" not in note)
 
 
 def test_units_of_a_project_are_handed_out_together(runtime, hosts, tmp_path):
@@ -335,7 +438,23 @@ def test_units_of_a_project_are_handed_out_together(runtime, hosts, tmp_path):
     assert report["start"][2]["worktree"] == str(folder)
     assert (folder / "project/03-search/implementation/verification/parallel/section-01-search-worker.md").is_file()
     code, status = run(runtime, "parallel", "status", *where)
-    assert status["other_units"][BILLING] == f"waits for {AUTH}" and "--project-dir" in status["next_command"]
+    assert status["other_units"][BILLING] == f"waits for {AUTH}" and " ".join(shlex.split(status["next_command"])[-4:]) == " ".join(where)
+    assert run(runtime, "status", "--path", str(project / "03-search"))[1]["with_agents"] == ["03-search/section-01-search"]
+
+
+def test_units_that_build_in_folders_of_their_own(runtime, hosts, tmp_path):
+    """Then no command names one folder for all of them, and each unit goes on where it was set up."""
+    repo, project = planned_project(tmp_path)
+    for unit, home in ((AUTH, "auth"), ("03-search", "search")):
+        write_files(repo, {f"{home}/check.py": (repo / "check.py").read_text()})
+        run(runtime, "implement-setup", "--sections-dir", str(project / unit / "sections"), "--target-dir", str(repo / home))
+    commit(repo, "a folder for each unit")
+    code, report = run(runtime, "parallel", "start", "--project-dir", str(project), "--host", "claude", "--workers", "3")
+    assert code == 0 and "--target-dir" not in report["next_command"], report
+    homes = {name: Path(worker["target"]).relative_to(worker["worktree"]).as_posix() for name, worker in ledger(repo)["workers"].items()}
+    assert homes == {f"{AUTH}/section-01-auth": "auth", f"{AUTH}/section-02-auths": "auth", "03-search/section-01-search": "search"}
+    told = run(runtime, "status", "--path", str(project / AUTH))[1]
+    assert len(told["with_agents"]) == 2 and "--target-dir" not in told["next_command"]
 
 
 @pytest.mark.parametrize(("text", "expected"), (

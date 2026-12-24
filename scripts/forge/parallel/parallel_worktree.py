@@ -9,7 +9,6 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import tempfile
 from typing import NamedTuple
 
 from ..changes import diffs as _diffs
@@ -20,6 +19,7 @@ from ..core import child_process as _child_process
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import throwaway as _throwaway
 from ..team.team_git import _REPOSITORY_ENV
 from . import parallel_ledger as _ledger
 
@@ -41,7 +41,8 @@ INSTALLS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("Gemfile.lock", ("vendor/bundle",), ("bundle", "install")),
     ("composer.lock", ("vendor",), ("composer", "install")),
 )
-MISSED = (".env", ".env.*", ".venv", "venv", "node_modules")  # Ignored files and folders that checks often need.
+SETTINGS, ENVIRONMENTS = (".env", ".env.*"), (".venv", "venv", "node_modules")  # Ignored files and folders that checks often need.
+ACTIVE = ("VIRTUAL_ENV", "CONDA_PREFIX", "UV_PROJECT_ENVIRONMENT")  # They name the environment that an install writes into.
 
 
 class Install(NamedTuple):
@@ -64,27 +65,37 @@ class Desk(NamedTuple):
     folder: Path
 
 
-def _moved(part: str, desk: Desk) -> str:
-    """A path into the coordinator's checkout as the same place in the worktree, where there is one."""
-    real = os.path.realpath(part) if os.path.isabs(part) else part
-    if real != str(desk.root) and not real.startswith(f"{desk.root}{os.sep}"):
-        return part
-    there = desk.folder / os.path.relpath(real, desk.root)
-    return str(there) if there.exists() else part
+def _moved(part: str, desk: Desk) -> str | None:
+    """A path as a worker's commands get it: one into the coordinator's checkout, or into the virtual environment that is active, as the same
+    place in the worktree and in its `.venv`. None where the worktree has no such place."""
+    real = os.path.realpath(part) if os.path.isabs(part) else ""
+    for here, there in ((str(desk.root), desk.folder), (os.path.realpath(os.environ.get("VIRTUAL_ENV") or os.devnull), desk.folder / ".venv")):
+        if real == here or real.startswith(f"{here}{os.sep}"):
+            place = there / os.path.relpath(real, here)
+            return str(place) if place.exists() else None
+    return part
 
 
-def environment(desk: Desk | None = None) -> dict[str, str]:
-    """What Git and a worker's commands run with. No variable leads Git to another repository, and nothing asks a question. With a virtual
-    environment of the coordinator's checkout on PATH, checks in the worktree would test the coordinator's files: they get the worktree's."""
+def environment(desk: Desk | None = None, *, installs: bool = False) -> dict[str, str]:
+    """What Git and a worker's commands run with. No variable leads Git to another repository, and nothing asks a question.
+
+    With the coordinator's virtual environment, checks in the worktree would test the coordinator's files: they get the worktree's. Where that
+    has none, a check runs with the coordinator's packages, and an install gets to see none of them: it would change them."""
     kept = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV} | {"GIT_TERMINAL_PROMPT": "0"}
     if desk is None:
         return kept
-    return {key: os.pathsep.join(_moved(part, desk) for part in value.split(os.pathsep)) for key, value in kept.items()} | {_ledger.NUMBER: str(desk.number)}
+    found = {}
+    for key, value in kept.items():
+        if installs and key in ACTIVE:
+            continue
+        parts = [(part, _moved(part, desk)) for part in value.split(os.pathsep)]
+        found[key] = os.pathsep.join(part if there is None else there for part, there in parts if there is not None or not (installs and key == "PATH"))
+    return found | {_ledger.NUMBER: str(desk.number), "POETRY_VIRTUALENVS_IN_PROJECT": "true"}  # Else Poetry's stays behind when the worktree goes.
 
 
-def run(folder: Path, command: list[str], *, seconds: float = GIT_SECONDS, desk: Desk | None = None) -> tuple[int, str]:
+def run(folder: Path, command: list[str], *, seconds: float = GIT_SECONDS, desk: Desk | None = None, installs: bool = False) -> tuple[int, str]:
     """Run a command the way the user would; its exit code and the end of what it said."""
-    env = environment(desk)
+    env = environment(desk, installs=installs)
     if desk and (found := shutil.which(command[0], path=env.get("PATH"))):  # Else this process's own PATH is searched for the program.
         command = [found, *command[1:]]
     done = _child_process.execute(command, folder, timeout=seconds, env=env, inherit_env=False)
@@ -114,13 +125,6 @@ def changed(folder: Path, leave_out: Iterable[str] = (), *, untracked: bool = Tr
     listed = _provenance.git(folder, "status", "--porcelain=v1", "-z", f"--untracked-files={'all' if untracked else 'no'}", "--no-renames", "--", *besides(leave_out)) or ""
     return sorted({entry[3:] for entry in listed.split("\0") if entry and (staged or entry[1] != " ")
                    and not (entry.startswith("??") and _mutable_inputs.in_tool_folder(entry[3:]))})
-
-
-def plan_paths(planning: Path, target: Path, root: Path) -> list[str]:
-    """The files and folders of a checkout that hold the plan and not code, from its root."""
-    scope = {planning.parent} if (planning.parent / "project-manifest.md").is_file() and planning.parent != root else (
-        _mutable_inputs.plan_scope(planning, target))
-    return sorted(path.relative_to(root).as_posix() for path in scope if path.is_relative_to(root) and path != root)
 
 
 # Making one
@@ -158,23 +162,31 @@ def settings_changed(root: Path, folder: Path) -> list[str]:
             and (folder / name).read_bytes() != (root / name).read_bytes()]
 
 
-def missed(root: Path, installed: Collection[Install], copied: Collection[str]) -> list[str]:
-    """What this checkout has, a fresh one lacks, and checks often need: local settings and environments."""
+def missed(root: Path, installed: Collection[Install], copied: Collection[str]) -> tuple[list[str], list[str]]:
+    """What this checkout has, a fresh one lacks, and checks often need: local settings, and environments that an install makes."""
     made = {str(PurePosixPath(item.folder) / leaf) for item in installed for lock, leaves, command in INSTALLS
             if command[0] == item.command[0] for leaf in leaves}
-    return [name.rstrip("/") for name in _ignored(root, "--exclude-standard", "--directory")
-            if any(fnmatch.fnmatch(PurePosixPath(name).name, pattern) for pattern in MISSED)
-            and name.rstrip("/") not in made and name not in copied]
+    left = [name.rstrip("/") for name in _ignored(root, "--exclude-standard", "--directory") if name.rstrip("/") not in made and name not in copied]
+    settings, environments = ([name for name in left if any(fnmatch.fnmatch(PurePosixPath(name).name, pattern) for pattern in kind)] for kind in (SETTINGS, ENVIRONMENTS))
+    return settings, environments
+
+
+def _crosses(name: str, other: str) -> bool:
+    """Whether Git refuses a branch because another one has its name, or a name that goes on where the other one ends."""
+    return f"{name}/".startswith(f"{other}/") or other.startswith(f"{name}/")
 
 
 def free(folder: Path, branch: str, root: Path) -> tuple[Path, str]:
     """A folder and a branch that are not there yet, by names like these."""
+    first, _, rest = branch.partition("/")
+    listed = (_provenance.git(root, "for-each-ref", "--format=%(refname:lstrip=2)", f"refs/heads/{first}", f"refs/heads/{first}-workers") or "").split()
     for number in range(1, 100):
         more = "" if number == 1 else f"-{number}"
-        path, name = folder.with_name(folder.name + more), branch + more
-        if not os.path.lexists(path) and _provenance.commit_id(root, f"refs/heads/{name}") is None:
+        path = folder.with_name(folder.name + more)
+        name = next((name for name in (f"{branch}{more}", f"{first}-workers/{rest}{more}") if not any(_crosses(name, other) for other in listed)), "")
+        if name and not os.path.lexists(path):
             return path.resolve(), name
-    raise SetUpError(f"{folder} and 98 folders after it exist already: remove those that are done.")
+    raise SetUpError(f"no name is free for {folder} and its branch {branch}: remove the worktrees and branches that are done.")
 
 
 def make(root: Path, start: str, folder: Path, branch: str) -> None:
@@ -195,8 +207,10 @@ def make(root: Path, start: str, folder: Path, branch: str) -> None:
 def give_plan(root: Path, folder: Path, plan: Iterable[str], planning: Path, copy: Path) -> None:
     """Give a worktree the plan as it is now, which may differ from the commit or not be in it at all."""
     for source, place in ((root / name, folder / name) for name in plan) if planning.is_relative_to(root) else ((planning, copy),):
+        if place.is_dir() and not place.is_symlink():
+            shutil.rmtree(place)
+        place.unlink(missing_ok=True)
         if source.is_dir():
-            shutil.rmtree(place, ignore_errors=True)
             shutil.copytree(source, place, symlinks=True, ignore=shutil.ignore_patterns("*.lock"))
         elif source.is_file():
             place.parent.mkdir(parents=True, exist_ok=True)
@@ -236,7 +250,10 @@ def _clear(folder: Path, branch: str) -> None:
 def set_up(desk: Desk, commands: Iterable[Install], plan: Collection[str]) -> None:
     """Make a new worktree able to run the checks. What an install changes in committed files, such as its lock file, is nobody's work."""
     for item in commands:
-        code, said = run(desk.folder / item.folder, item.command, seconds=SET_UP_SECONDS, desk=desk)
+        code, said = run(desk.folder / item.folder, item.command, seconds=SET_UP_SECONDS, desk=desk, installs=True)
+        if code == 127:
+            raise SetUpError(f"{item.shown} cannot run there: {_end(said)}. It does not get to see the environment that is active here, so that it changes "
+                             "nothing in that: name a program from outside of it, such as python3 -m venv .venv to make one there")
         if code:
             raise SetUpError(f"{item.shown} failed there: {_end(said)}")
     if left := changed(desk.folder, plan, untracked=False):
@@ -270,7 +287,10 @@ def probe(desk: Desk, target: Path, command: list[str]) -> None:
 
 def _tracked(folder: Path, plan: Iterable[str]) -> list[str]:
     """The parts of the plan that are committed, as Git takes them."""
-    return [f":(literal,top){name}" for name in plan if _provenance.git(folder, "ls-files", "-z", "--", f":(literal,top){name}")]
+    parts = {name: f":(literal,top){name}" for name in plan}
+    known = (_provenance.git(folder, "ls-files", "-z", "--", *parts.values()) or "").split("\0") if parts else []
+    above = {str(place) for name in known for place in (PurePosixPath(name), *PurePosixPath(name).parents)}
+    return [part for name, part in parts.items() if name in above]
 
 
 @contextmanager
@@ -332,7 +352,7 @@ def scratch_index(folder: Path, plan: Collection[str], *intent: str) -> Generato
     """Git's environment over a copy of a worktree's index that holds the work in it, or with `--intent-to-add` only the names of new
     files, for which nothing is written into the repository. The index itself stays as it is."""
     index = Path(os.path.join(folder, (_provenance.git(folder, "rev-parse", "--git-path", "index") or "").strip()))
-    with tempfile.TemporaryDirectory(prefix="nicodeen-index-", ignore_cleanup_errors=True) as temporary:
+    with _throwaway.ThrowawayFolder(prefix="nicodeen-index-") as temporary:
         env = {**environment(), "GIT_INDEX_FILE": str(shutil.copy2(index, Path(temporary) / "index"))}
         _stage(folder, plan, env, *intent)
         yield env

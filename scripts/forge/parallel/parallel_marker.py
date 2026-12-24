@@ -5,8 +5,9 @@ Hooks, the team guard and `status` ask this on every call, so the answer takes n
 
 from __future__ import annotations
 
-import os
+import hashlib
 from pathlib import Path
+import re
 from typing import Any, NamedTuple
 
 from ..core import output as _output
@@ -24,6 +25,13 @@ class Mark(NamedTuple):
     section: str
     run: str  # The folder of the build's ledger.
     root: str  # The coordinator's checkout.
+    page: str  # What its worker reads.
+
+
+def place(what: Path) -> str:
+    """The name of a build's folder: short, as Windows limits a path, and one for each plan or project."""
+    name = re.sub(r"[^\w.-]+", "-", what.name).strip("-.")[:32] or "plan"
+    return f"{name}-{hashlib.sha256(str(what).encode()).hexdigest()[:8]}"
 
 
 def git_folder(folder: Path) -> Path | None:
@@ -75,24 +83,33 @@ def held(planning: Path, target: str = "") -> dict[str, Any]:
     """What `status` says of a plan or project while agents hold sections of it: to go on with them, not to build one here too.
 
     It is empty in any checkout but the one that coordinates them, whose plan the ledger names by its path. A plan that lies outside
-    the repository is found by the folder that it builds in."""
-    if (own := git_folder(Path(target or planning))) is None:
-        return {}
-    shared = own / (own / "commondir").read_text(encoding="utf-8").strip() if (own / "commondir").is_file() else own
-    here = os.path.realpath(planning)
-    for path in sorted((shared / BUILDS).glob(f"*/{LEDGER}")):
-        try:
-            run = _storage.load_json(path)
-            names = [name for name, worker in run["workers"].items() if not worker["recorded_at"] and Path(worker["worktree"]).is_dir()
-                     and here in map(os.path.realpath, (run["what"], worker["planning"]))]
-            whole = "--project-dir" if (Path(run["what"]) / "project-manifest.md").is_file() else "--planning-dir"
-        except (AttributeError, KeyError, TypeError, ValueError) as exc:
-            return {"next_action": f"restore {path}, or remove it once no agent is at work: it is the ledger of a parallel build, and damaged: {exc}"}
-        if names:
-            return {"with_agents": names, "command_at_work": busy(path.parent), "next_section": None, "resume": None,
-                    "next_action": f"see how the parallel build stands: agents hold {', '.join(names)}. Build, commit and record nothing here meanwhile",
-                    "next_command": _output.shell_command(command("parallel", "status", whole, run["what"], "--target-dir", run["target"]))}
+    the repository is found by the folder that it builds in, or the one that somebody asks from. A worker is told its own section."""
+    if mark := read(Path(target or planning)):
+        return {"with_agents": [mark.section], "next_section": None, "resume": None, "next_command": None,
+                "next_action": f"build {mark.section} and nothing else in this worktree, as {mark.page} says"}
+    here = _storage.resolve_path(planning)
+    for own in dict.fromkeys(git_folder(folder) for folder in (Path(target or planning), Path.cwd())):
+        shared = own / (own / "commondir").read_text(encoding="utf-8").strip() if own and (own / "commondir").is_file() else own
+        for path in [shared / BUILDS / place(what) / LEDGER for what in (here, here.parent)] if shared else []:
+            if path.is_file() and (found := _held(path, here)):
+                return found
     return {}
+
+
+def _held(path: Path, here: Path) -> dict[str, Any]:
+    """What the ledger of a plan, or of its project, says of it."""
+    try:
+        run = _storage.load_json(path)
+        names = [name for name, worker in run["workers"].items() if not worker["recorded_at"] and Path(worker["worktree"]).is_dir()
+                 and str(here) in (run["what"], worker["planning"])]
+        project = (Path(run["what"]) / "project-manifest.md").is_file()
+        flags = ["--project-dir" if project else "--planning-dir", run["what"], *([] if project and not run["options"].get("target_dir") else ["--target-dir", run["target"]])]
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+        return {"next_action": f"restore {path}, the ledger of this plan's parallel build, which is damaged: {exc}. The agents' work is safe: "
+                               "git worktree list names each one's folder"}
+    return {"with_agents": names, "command_at_work": busy(path.parent), "next_section": None, "resume": None,
+            "next_action": f"see how the parallel build stands: agents hold {', '.join(names)}. Build, commit and record nothing here meanwhile",
+            "next_command": _output.shell_command(command("parallel", "status", *flags))} if names else {}
 
 
 def unfinished(planning: Path, held: dict[str, Any]) -> str | None:

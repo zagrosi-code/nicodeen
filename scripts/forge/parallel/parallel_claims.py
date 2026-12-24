@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 from typing import Any, NamedTuple
 
@@ -27,6 +28,7 @@ from . import parallel_checks as _checks
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
 from . import parallel_packet as _packet
+from . import parallel_scope as _scope
 from . import parallel_worktree as _worktree
 
 DONE, BLOCKED = "done", "blocked"
@@ -104,9 +106,8 @@ def _diff(worker: _ledger.Worker) -> str:
 
 
 def _from_target(worker: _ledger.Worker, path: str) -> str:
-    """A path from the checkout's root as the plan names it, from the folder it builds in. One outside that folder starts with a slash."""
-    inside = PurePosixPath(Path(worker.target).relative_to(worker.worktree).as_posix())
-    return str(PurePosixPath(path).relative_to(inside)) if PurePosixPath(path).is_relative_to(inside) else f"/{path}"
+    """A path from the checkout's root as the plan names it, from the folder it builds in. One outside that folder starts with `../`."""
+    return posixpath.relpath(path, Path(worker.target).relative_to(worker.worktree).as_posix())
 
 
 def _reported(worker: _ledger.Worker, said: dict[str, Any]) -> set[str]:
@@ -123,8 +124,7 @@ def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -
     """What a section owns, its worker names or its settings got new that Git ignores, so that it does not come in and its worktree alone has it."""
     accepted = {name.partition(":")[2] for name in worker.accepted if name.startswith(f"{HIDDEN}:")}
     settings = {_from_target(worker, name) for name in _worktree.settings_changed(Path(run.root), Path(worker.worktree))}
-    places = {os.path.join(worker.worktree, name[1:]) if name.startswith("/") else os.path.join(worker.target, name): name
-              for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
+    places = {os.path.normpath(os.path.join(worker.target, name)): name for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
     there = "\0".join(filter(os.path.lexists, places)).encode("utf-8", "surrogateescape")
     ignored = _provenance.git_bytes(Path(worker.target), "check-ignore", "-z", "--stdin", check=False, data=there)
     return [places[place.decode("utf-8", "surrogateescape")] for place in (ignored or b"").split(b"\0") if place]
@@ -140,8 +140,8 @@ def _may_write(run: _ledger.Run, worker: _ledger.Worker, path: str) -> bool:
 
 def _others_files(run: _ledger.Run, worker: _ledger.Worker) -> list[tuple[str, list[str]]]:
     """The other sections, of its plan or in other hands, with the files that belong to each."""
-    planning = Path(worker.planning)
-    return [*((name, _sections.section_metrics(name, planning / "sections" / f"{name}.md", {})["files"])
+    planning, target = Path(worker.planning), Path(worker.target)
+    return [*((name, _scope.owned(target, _storage.read_text(planning / "sections" / f"{name}.md"))[0])
               for name in _sections.check_section_progress(planning).get("sections", []) if name != worker.short),
             *((other.section, other.owned) for other in run.open_workers if other.section != worker.section)]
 
@@ -154,8 +154,8 @@ def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Iterable[str])
     for path in strange:
         whose = next((name for name, files in others if _collisions._owns(files, path)), "")
         if not (name := f"{THEIRS if whose else OUTSIDE}:{path}").startswith(folders) and name not in worker.accepted:
-            top, inside, _ = path.lstrip("/").partition("/")
-            groups.setdefault((whose, top if inside else path), []).append(path)
+            top = re.match(r"(?:\.\./)*[^/]+/", path)
+            groups.setdefault((whose, top[0] if top else path), []).append(path)
     found = []
     for (whose, _), paths in groups.items():
         kind, which = (THEIRS, f"belongs to {whose}") if whose else (OUTSIDE, "its section does not name")
@@ -234,7 +234,7 @@ def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str
 def _no_red(worker: _ledger.Worker, greens: list[dict[str, Any]], said: dict[str, Any], changed: list[str]) -> str:
     """Why no check of a section shows that its change made the difference, or nothing when one does."""
     planning, target = Path(worker.plan), Path(worker.target)
-    changed = [path for path in changed if not path.startswith("/")]
+    changed = [path for path in changed if not path.startswith("../")]
     waiver = said["waiver"] if len(said["waiver"]) == 2 else None
     why = ""
     for green in greens:

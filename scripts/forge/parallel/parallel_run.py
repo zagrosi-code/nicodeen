@@ -29,7 +29,7 @@ STOP = "stop"  # In a run's folder: ends the command that builds it.
 STOP_SECONDS = 30  # For that command to end. A merge or a hand-out takes it longer.
 POLL_SECONDS = 1.0
 MINUTES = 90  # For one attempt at a section.
-OPTIONS = ("workers", "share", "apart", "setup", "worktrees", "host", "model", "minutes", "tries", "timeout", "more")
+OPTIONS = ("target_dir", "workers", "share", "apart", "setup", "worktrees", "host", "model", "minutes", "tries", "timeout", "more")
 
 
 def _literal(args: argparse.Namespace) -> list[str]:
@@ -68,6 +68,7 @@ def _keep(run: _ledger.Run, args: argparse.Namespace) -> None:
             for name in {"share", "apart"} & set(given):  # Each command adds to these.
                 given[name] = list(dict.fromkeys([*saved.options.get(name, []), *given[name]]))
             saved.options |= given
+            saved.root, saved.target = run.root, run.target
             for worker in saved.open_workers if "share" in given else []:
                 worker.checked = ""  # What was open about such a file may be settled now.
 
@@ -120,21 +121,33 @@ class Build(_view.Picture):
             if (team := _team_workflow.guard(task.plan.folder, task.plan.target, task.section)) and not team["success"]:
                 raise _choice.ChoiceError(team)
         if not self.run.workers:
-            pay = self.work.pays(None)
-            self.notes += self._warnings() + ([f"One at a time: {pay.why}. To have more at once, add --workers with a number."]
-                                              if not self.run.options.get("workers") and not pay.worth and len(self.work.tasks) > 1 else [])
+            for note in self._warnings():
+                self.note(note)
         self.say(f"handing out {', '.join(names)}")
         self.failed = _packet.hand_out(self.run, [self.work.tasks[name] for name in names], self.work.guesses)
-        return [self.run.workers[name] for name in names if name not in self.failed]
+        handed = [self.run.workers[name] for name in names if name not in self.failed]
+        for worker in handed:
+            for name, new in worker.renamed.items():
+                self.note(f"{worker.section} makes {new} and not {name}, whose number another file has.")
+        return handed
+
+    def note(self, words: str) -> None:
+        """Tell it now, and with the answer again, which can take hours."""
+        self.say(words)
+        self.notes.append(words)
 
     def _warnings(self) -> list[str]:
-        """What the worktrees will lack although this checkout has it, and where the work goes when it is on no branch."""
-        root = Path(self.run.root)
-        new, missed = _packet.uncommitted(root, self.plans, untracked=True), _packet.missed(self.run)
+        """What somebody may want to know before the first section goes out: what the worktrees lack, and how the work is shared out."""
+        root, pay = Path(self.run.root), self.work.pays(None)
+        new, (settings, environments) = _packet.uncommitted(root, self.plans, untracked=True), _packet.missed(self.run)
         return [*([] if _ledger.branch(root) else ["This checkout is on no branch, so what comes in is on none either: give it one with git switch -c NAME."]),
                 *([f"No commit has {_markdown.some(new)}, so the workers do not see it."] if new else []),
-                *([f"The worktrees do not get {_markdown.some(missed)}, which Git ignores. If the checks need it, list it in {_worktree.INCLUDE}, or name "
-                   "with --setup the command that makes it."] if missed else [])]
+                *([f"The worktrees do not get {_markdown.some(settings)}, which Git ignores. If the checks need it, list it in {_worktree.INCLUDE}."] if settings else []),
+                *([f"The worktrees do not get {_markdown.some(environments)}, which Git ignores. If the checks need it, name the command that makes it with --setup. A copy "
+                   "would lead back to this checkout."] if environments else []),
+                *_choice.unused(self.work.nobody),
+                *([f"One at a time: {pay.why}. To have more at once, add --workers with a number."]
+                  if not self.run.options.get("workers") and not pay.worth and len(self.work.tasks) > 1 else [])]
 
     @property
     def hosts(self) -> list[str]:

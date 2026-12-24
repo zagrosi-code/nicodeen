@@ -22,6 +22,7 @@ from ..plan import sections as _sections
 from ..project import ledger as _ledger
 from ..project import projects as _projects
 from . import parallel_collisions as _collisions
+from . import parallel_scope as _scope
 
 WEIGHTS = {"small": 1.0, "medium": 2.0, "large": 3.0}
 SHARE = 0.3  # What handing out, checking and merging a section takes of the coordinator, beside building a small one.
@@ -145,6 +146,11 @@ def named(args: argparse.Namespace) -> list[str]:
     return [word for flag in ("project-dir", "planning-dir", "target-dir") if (value := getattr(args, flag.replace("-", "_"))) for word in (f"--{flag}", value)]
 
 
+def unused(nobody: list[str]) -> list[str]:
+    """What to say of files that keep nobody apart, or nothing."""
+    return [f"No section that is left is known to write {listed(nobody)}, so --apart changes nothing there. Name it in the text of those that do."] if nobody else []
+
+
 def listed(names: Iterable[str]) -> str:
     """Names as a sentence holds them: `a, b and c`."""
     *most, last = names
@@ -155,24 +161,29 @@ def _tasks(plans: list[Plan], share: Collection[str]) -> dict[str, Task]:
     """Every section still to be built; ChoiceError when one does not say which files it owns. Nobody has what is shared for itself."""
     found: dict[str, Task] = {}
     for plan in plans:
-        silent = []
+        silent, patterns = [], {}
         for section in plan.readiness["section_progress"]["sections"]:
             if section in plan.built:
                 continue
             path = plan.folder / "sections" / f"{section}.md"
             text = _storage.read_text(path)
             metrics = _sections.section_metrics(section, path, plan.dependencies)
-            if not metrics["files"]:
+            files, unclear = _scope.owned(plan.target, text)
+            if unclear:
+                patterns[section] = unclear
+            if unclear or not files:
                 silent.append(section)
-            keys = _scheduling.path_keys(plan.target, (name for name in metrics["files"] if not _collisions._owns(share, name)))
+            keys = _scheduling.path_keys(plan.target, (name for name in files if not _collisions._owns(share, name)))
             after = [plan.name(name) for name in plan.dependencies.get(section, []) if name not in plan.built]
-            found[plan.name(section)] = Task(plan.name(section), plan, section, after, keys, _collisions.Work(metrics["files"], text),
+            found[plan.name(section)] = Task(plan.name(section), plan, section, after, keys, _collisions.Work(files, text),
                                              WEIGHTS[metrics["effort"]])
         if silent:
             raise ChoiceError({"success": False, "planning_dir": str(plan.folder), "layers": [],
                                "completed_sections": plan.readiness["completed_sections"], "unknown_ownership": sorted(silent),
                                "unknown_dependencies": unknown(plan), "error_code": "unknown-section-ownership",
-                               "next_action": "declare valid repo-relative owned paths for the listed sections, then rerun parallel-plan"})
+                               **({"no_single_file": patterns} if patterns else {}),
+                               "next_action": "declare valid repo-relative owned paths for the listed sections, then rerun parallel-plan"
+                                              + (": name each file or folder, and no pattern" if patterns else "")})
     return found
 
 
@@ -188,11 +199,14 @@ class OpenWork:
         self.lost = {plan.name(section): names for plan in plans for section, names in unknown(plan).items()}
         self.needs = {name: list(task.after) for name, task in self.tasks.items()}
         before = {name: self._before(name) for name in self.tasks}
+        nobody = [set(apart)]
         for target in {task.plan.target for task in self.tasks.values()}:
             works = {name: task.work for name, task in self.tasks.items() if task.plan.target == target}
             found = _collisions.find(target, works, before, share=share, apart=apart)
             self.collisions += found.collisions
             self.guesses |= found.guesses
+            nobody.append(set(found.nobody))
+        self.nobody = sorted(set.intersection(*nobody)) if self.tasks else []  # Files to keep sections apart that none of them is known to write.
         for item in self.collisions:
             if item.last and item.last not in self._before(first := item.left if item.last == item.right else item.right):
                 self.needs[item.last].append(first)  # Else this order would close a circle: they only never go on at once.

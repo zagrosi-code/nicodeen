@@ -25,6 +25,7 @@ from . import parallel_choice as _choice
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
+from . import parallel_scope as _scope
 from . import parallel_worktree as _worktree
 
 PORTS = 4000
@@ -104,6 +105,7 @@ def text(run: _ledger.Run, worker: _ledger.Worker, unsettled: Iterable[str] = ()
         "- Change only these files: " + ", ".join(f"`{name}`" for name in worker.owned) + ". If your section cannot work without another one, make the "
         "smallest change there, and say why in your summary: the coordinator decides about it.",
         *(meets if worker.meets else []),
+        *(f"- `{name}` in your section is now `{new}`: another file has its number." for name, new in worker.renamed.items()),
         "- Start no agents. Commit and push nothing, and leave the plan as it is: the coordinator commits your files.",
         "- Nobody answers while you work. Decide what the section leaves open, and say so in your summary. Only if it cannot be built as it is "
         "written, stop and report with `--status blocked --question \"…\"`.",
@@ -129,6 +131,8 @@ def base(run: _ledger.Run) -> Path:
 
 def renew(run: _ledger.Run, worker: _ledger.Worker) -> None:
     """Give a worker the plan as it is now. What it recorded for the old one shows nothing any more, and goes."""
+    more = _scope.plan_paths(Path(worker.planning), worker.home(run.root), Path(run.root))  # At the end: the others keep their places.
+    _ledger.change(run, worker.section, leave_out=list(dict.fromkeys([*worker.leave_out, *more])))
     _worktree.give_plan(Path(run.root), Path(worker.worktree), worker.leave_out, Path(worker.planning), Path(worker.plan))
     _begin(worker, desk(run, worker))
 
@@ -193,18 +197,19 @@ def _place(run: _ledger.Run, task: _choice.Task, root: Path, start: str, guesses
     folder, branch = _worktree.free(base(run) / task.name, f"nicodeen/{run.folder.name.rpartition('-')[0]}/{task.name}", root)
     copy = folder / (planning.relative_to(root) if inside else Path(_worktree.PLANS, planning.name))
     taken = {worker.number for worker in run.open_workers}
+    renamed = _collisions.renumbered(target, task.work.owned, [path for worker in run.open_workers for path in worker.owned if worker.home(run.root) == target])
     worker = _ledger.Worker(
         task.name, str(planning), str(copy), str(folder), str(folder / target.relative_to(root)), branch, start, start,
         next(number for number in range(1, len(taken) + 2) if number not in taken), _ledger.now(),
-        owned=[*task.work.owned, *(path for path, guess in guesses.items() if guess.apart)],
+        owned=[*(renamed.get(path, path) for path in task.work.owned), *(path for path, guess in guesses.items() if guess.apart)], renamed=renamed,
         meets={path: guess.why for path, guess in guesses.items() if not guess.apart},
-        leave_out=_worktree.plan_paths(planning, target, root) if inside else [_worktree.PLANS])
+        leave_out=_scope.plan_paths(planning, target, root) if inside else [_worktree.PLANS])
     with _ledger.edit(run) as saved:
         saved.workers[task.name] = worker  # First, so that the next command finds what a killed one has begun to make.
     try:
         _worktree.make(root, start, folder, branch)
         _worktree.give_plan(root, folder, worker.leave_out, planning, copy)
-        _marker.put(folder, _marker.Mark(task.name, str(run.folder), run.root))
+        _marker.put(folder, _marker.Mark(task.name, str(run.folder), run.root, str(page(worker))))
     except (OSError, ValueError):
         drop(run, worker)
         raise
@@ -217,12 +222,13 @@ def drop(run: _ledger.Run, worker: _ledger.Worker, spent: dict[str, Any] | None 
     _ledger.free(run, worker, spent)
 
 
-def missed(run: _ledger.Run) -> list[str]:
-    """What the coordinator's checkout has and the worktrees do not, though checks often need it."""
+def missed(run: _ledger.Run) -> tuple[list[str], list[str]]:
+    """The settings and the environments that the coordinator's checkout has and the worktrees do not, though checks often need them."""
     root = Path(run.root)
-    return [] if run.options.get("setup") else _worktree.missed(root, _worktree.installs(root), _worktree.included(root))
+    settings, environments = _worktree.missed(root, _worktree.installs(root), _worktree.included(root))
+    return settings, [] if run.options.get("setup") else environments
 
 
 def uncommitted(root: Path, plans: Iterable[_choice.Plan], *, untracked: bool) -> list[str]:
     """The coordinator's own changes, the plan's aside, that no commit has, so that no worktree has them either."""
-    return _worktree.changed(root, {name for plan in plans for name in _worktree.plan_paths(plan.folder, plan.target, root)}, untracked=untracked)
+    return _worktree.changed(root, {name for plan in plans for name in _scope.plan_paths(plan.folder, plan.target, root)}, untracked=untracked)

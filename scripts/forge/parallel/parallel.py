@@ -178,7 +178,7 @@ def plan(args: argparse.Namespace) -> int:
         "layers": layers, "blocked_or_cyclic": stuck, "unproven_sections": work.ruled, "unknown_dependencies": work.lost,
         "workers": workers, "now": now, "waiting": [{"section": item.section, "for": item.on, "why": item.why} for item in waits],
         "collisions": [{"sections": [item.left, item.right], "path": item.path, "why": item.why, "apart": item.apart} for item in work.collisions],
-        "pays": pay._asdict(), **({"other_units": others} if others else {}),
+        "pays": pay._asdict(), **({"other_units": others} if others else {}), **({"notes": notes} if (notes := _choice.unused(work.nobody)) else {}),
     }
     if pay.worth and report["success"]:
         flags = [("--workers", str(workers)), *(("--share", path) for path in args.share), *(("--apart", path) for path in args.apart)]
@@ -202,6 +202,7 @@ def _plan_text(report: dict[str, Any]) -> list[str]:
         lines += ["Will meet in files that no section names, where each adds its own lines and the merge settles them:",
                   *(f"  {path}: {_choice.listed(names) if len(names) < 4 else f'{len(names)} sections'}" for path, names in most[:5]),
                   *([f"  and {_output.plural(len(most) - 5, 'more file')}"] if len(most) > 5 else [])]
+    lines += report.get("notes", [])
     pay = report["pays"]
     lines.append(f"Worth it: {pay['why']}." if pay["worth"] else f"Not worth it: {pay['why']}.")
     if "next_command" in report:

@@ -163,3 +163,94 @@ def test_odd_names_are_read_and_a_commit_that_touched_everything_tells_nothing(r
                  + [{f"wide/{number}.py": f"{turn}\n" for number in range(60)} | {"src/one.py": f"wide = {turn}\n"} for turn in range(5)])
     report = parallel(runtime, repo, "plan", "--workers", "2")
     assert set(meets(report, apart=False)) == {odd, "src/one.py", "src/two.py"} and report["now"] == [ONE, TWO]
+
+
+@pytest.mark.parametrize(("text", "names", "unclear"), (
+    ("- `src/cart.py`\n- src/\n- `web/pages/`", ["src", "src/cart.py", "web/pages"], []),
+    ("- src/a.py (new)\n- src/b.py: the rules\n- src/c.py, only if it has to", ["src/a.py", "src/b.py", "src/c.py"], []),
+    ("- `app/[id]/page.tsx`\n- app/(shop)/layout.tsx\n- `src/one file.py` — new", ["app/(shop)/layout.tsx", "app/[id]/page.tsx", "src/one file.py"], []),
+    ("- `a.py`, `b.py` and `c.py` call `d.py`\n- e.py and f.py manifest blocks\n- src/g.py", ["a.py", "b.py", "c.py", "e.py", "f.py", "src/g.py"], []),
+    ("- Create: `src/new.py`\n- [ ] Rename `src/old.py` to `src/newer.py`\n- Leave `src/other.py` alone\n- src/x.py", ["src/new.py", "src/newer.py", "src/old.py", "src/x.py"], []),
+    ("- `src/cart/**`\n- `src/shop/*`\n- `src/*/api.py`\n- `../else.py`", ["src/cart", "src/shop"], ["../else.py", "src/*/api.py"]),
+    ("```\nsrc/a b.py\nsrc/c.py  # new\nsrc/d.py (new)\n- src/e/\n```\n- `not/this.py`", ["src/a b.py", "src/c.py", "src/d.py", "src/e"], []),
+    ("- Makefile\n- nothing.else\n- words that name nothing", ["Makefile", "nothing.else"], []),
+))
+def test_the_files_that_a_section_names(runtime, tmp_path, text, names, unclear):
+    """Two sections that own one file never go on at once, however their plan writes its name down."""
+    write_files(tmp_path, {"Makefile": ""})
+    assert runtime.parallel_scope.owned(tmp_path, f"# One\n\n## Owned files\n\n{text}\n\n## Tests first\n\n- `tests/later.py`\n") == (names, unclear)
+
+
+def test_a_folder_that_two_sections_own_keeps_them_apart(runtime, tmp_path):
+    repo = plan_repo(tmp_path, {ONE: Part(("src/one.py", "docs/")), TWO: Part(("src/two.py", "docs/two.md"))})
+    assert waits(parallel(runtime, repo, "plan", "--workers", "2"))[TWO] == ([ONE], "both own docs/two.md")
+    page = repo / PLAN / "sections" / f"{ONE}.md"
+    page.write_text(page.read_text().replace("docs/", "docs/*.md"))
+    report = parallel(runtime, repo, "plan", code=1)
+    assert report["no_single_file"] == {ONE: ["docs/*.md"]} and "no pattern" in report["next_action"]
+
+
+def test_a_lock_file_above_the_folder_that_the_plan_builds_in(runtime, tmp_path):
+    """A workspace has one lock file for all its packages. Whoever owns a whole package may leave its manifest as it is."""
+    files = {"pnpm-lock.yaml": "", "apps/shop/package.json": "{}", **{f"apps/shop/{name}/package.json": "{}" for name in ("one", "two", "three", "four")}}
+    repo = plan_repo(tmp_path, {ONE: Part(("one/package.json",)), TWO: Part(("two/package.json",)), THREE: Part(("three",)), FOUR: Part(("four",))}, files=files)
+    code, report = run(runtime, "parallel", "plan", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo / "apps/shop"), "--workers", "4")
+    assert code == 0 and report["now"] == [ONE] and waits(report)[TWO] == ([ONE], "both would write ../../pnpm-lock.yaml "
+                                                                                 f"({ONE}: one/package.json changes it; {TWO}: two/package.json changes it)")
+    files = {name: text for name, text in files.items() if name != "apps/shop/package.json"}
+    folders = plan_repo(tmp_path / "folders", {ONE: Part(("apps/shop/three",)), TWO: Part(("apps/shop/four",))}, files=files)
+    report = parallel(runtime, folders, "plan", "--workers", "2")
+    assert report["now"] == [ONE, TWO] and meets(report, apart=False) == {"pnpm-lock.yaml": [ONE, TWO]}
+
+
+def test_a_new_folder_beside_others_meets_what_lists_them(runtime, tmp_path):
+    names = ("users", "orders", "bills", "mails")
+    files = {f"src/modules/{name}/{part}.ts": "export {};\n" for name in names for part in ("index", "service")}
+    files["src/app.ts"] = "".join(f"import {{ {name} }} from './modules/{name}';\n" for name in names)
+    repo = plan_repo(tmp_path, {ONE: Part(("src/modules/teams/index.ts", "src/modules/teams/service.ts")), TWO: Part(("src/modules/plans",)), THREE: Part(("lib/three.ts",))}, files=files)
+    report = parallel(runtime, repo, "plan", "--workers", "3")
+    assert meets(report, apart=False) == {"src/app.ts": [ONE, TWO]} and report["now"] == [ONE, TWO, THREE]
+    assert "it lists the folders of src/modules/" in report["collisions"][0]["why"]
+
+
+def test_what_changed_whenever_a_folder_came_in_is_met(runtime, tmp_path):
+    repo = plan_repo(tmp_path, {ONE: Part(("shop/teams/main.go",)), TWO: Part(("shop/plans",))}, files={"shop/setup.txt": "start\n"})
+    commit_files(repo, [{f"shop/{name}/main.go": "package main\n", f"shop/{name}/go.txt": "", "shop/setup.txt": f"{name}\n"} for name in ("users", "orders", "bills")]
+                 + [{"shop/users/main.go": f"package main // {turn}\n"} for turn in range(6)])
+    report = parallel(runtime, repo, "plan", "--workers", "2")
+    assert meets(report, apart=False) == {"shop/setup.txt": [ONE, TWO]}
+    assert report["collisions"][0]["why"] == "it changed 3 of the last 3 times that something like its new files came in"
+
+
+def test_a_file_in_a_folder_that_another_section_makes_comes_after_it(runtime, tmp_path):
+    repo = plan_repo(tmp_path, {ONE: Part(("src/one.py",), text="\nCall `load()` from `src/store/read.py`.\n"), TWO: Part(("src/store",))})
+    assert waits(parallel(runtime, repo, "plan", "--workers", "2")) == {ONE: ([TWO], f"{ONE} names it, and {TWO} creates it")}
+
+
+def test_files_to_keep_sections_apart_are_those_that_they_speak_of(runtime, tmp_path):
+    """Nobody knew that both write it, so its word is worth something. For a file that no section names, it says that it does nothing."""
+    text = "\nAdd its line to `web/menu.html`.\n"
+    repo = plan_repo(tmp_path, {ONE: Part(("src/one.py",), text=text), TWO: Part(("src/two.py",), text=text), THREE: Part(("src/three.py",))}, files={"web/menu.html": "<ul>\n"})
+    assert parallel(runtime, repo, "plan", "--workers", "3")["now"] == [ONE, TWO, THREE]
+    report = parallel(runtime, repo, "plan", "--workers", "3", "--apart", "web/menu.html")
+    assert report["now"] == [ONE, THREE] and waits(report)[TWO] == ([ONE], "both would write web/menu.html (as --apart says)") and "notes" not in report
+    report = parallel(runtime, repo, "plan", "--workers", "3", "--apart", "web/other.html")
+    assert report["now"] == [ONE, TWO, THREE]
+    assert report["notes"] == ["No section that is left is known to write web/other.html, so --apart changes nothing there. Name it in the text of those that do."]
+
+
+@pytest.mark.parametrize(("there", "owned", "others", "names"), (
+    (("0006_a.sql", "0007_b.sql"), ("db/0007_c.sql",), (), {"db/0007_c.sql": "db/0008_c.sql"}),
+    (("0006_a.sql",), ("db/0007_c.sql",), ("db/0007_d.sql", "db/0008_e.sql"), {"db/0007_c.sql": "db/0009_c.sql"}),
+    (("0006_a.sql",), ("db/0007_c.sql",), ("other/0007_d.sql",), {}),
+    (("0007_b.up.sql", "0007_b.down.sql"), ("db/0007_c.up.sql", "db/0007_c.down.sql", "db/0008_d.up.sql"), (),
+     {"db/0007_c.up.sql": "db/0008_c.up.sql", "db/0007_c.down.sql": "db/0008_c.down.sql", "db/0008_d.up.sql": "db/0009_d.up.sql"}),
+    (("V1__a.sql", "V2__b.sql"), ("db/V2__c.sql",), (), {"db/V2__c.sql": "db/V3__c.sql"}),
+    (("0007_a.sql", "0007_b.sql"), ("db/0007_c.sql",), (), {}),  # There a number twice is nothing new.
+    (("20261201120000_a.sql",), ("db/20261201120000_b.sql",), (), {}),
+    (("2026-report.md",), ("db/2026-costs.md",), (), {}),
+    (("0007_b.sql",), ("db/0007_b.sql",), (), {}),  # Its own, which is there already.
+))
+def test_a_number_that_is_taken_goes_up(runtime, tmp_path, there, owned, others, names):
+    write_files(tmp_path, {f"db/{name}": "" for name in there})
+    assert runtime.parallel_collisions.renumbered(tmp_path, owned, others) == names

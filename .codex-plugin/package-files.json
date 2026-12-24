@@ -250,6 +250,7 @@
   "scripts/forge/parallel/parallel_packet.py",
   "scripts/forge/parallel/parallel_rehearse.py",
   "scripts/forge/parallel/parallel_run.py",
+  "scripts/forge/parallel/parallel_scope.py",
   "scripts/forge/parallel/parallel_view.py",
   "scripts/forge/parallel/parallel_worker.py",
   "scripts/forge/parallel/parallel_worktree.py",

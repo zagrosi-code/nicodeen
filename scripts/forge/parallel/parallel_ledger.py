@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
-import re
 from typing import Any
 
 from ..changes import provenance as _provenance
@@ -61,6 +60,7 @@ class Worker:
     created_at: str
     owned: list[str] = field(default_factory=list)
     meets: dict[str, str] = field(default_factory=dict)  # Files outside its section that it is likely to add lines to, and why.
+    renamed: dict[str, str] = field(default_factory=dict)  # New files whose number was taken since the plan was written, with their names now.
     leave_out: list[str] = field(default_factory=list)  # What holds the plan in its worktree, which is never committed.
     ready_at: str = ""  # Its worktree could run the checks, and its file was written.
     attempts: list[Attempt] = field(default_factory=list)
@@ -115,10 +115,9 @@ class Run:
 
     @property
     def flags(self) -> list[str]:
-        """How a command names this run."""
-        what = Path(self.what)
-        project = (what / "project-manifest.md").is_file()
-        known = not project and _state.load_implementation_config(what).get("target_dir") == self.target
+        """How a command names this run. The units of a project can build in folders of their own, so that nothing but the user's word names one for all."""
+        project = (Path(self.what) / "project-manifest.md").is_file()
+        known = not self.options.get("target_dir") if project else _state.load_implementation_config(Path(self.what)).get("target_dir") == self.target
         return ["--project-dir" if project else "--planning-dir", self.what, *([] if known else ["--target-dir", self.target])]
 
     @property
@@ -153,12 +152,6 @@ def common_dir(folder: Path) -> Path:
     return common
 
 
-def place(what: Path) -> str:
-    """The name of a run's folder: short, as Windows limits a path, and one for each plan."""
-    name = re.sub(r"[^\w.-]+", "-", what.name).strip("-.")[:32] or "plan"
-    return f"{name}-{_mutable_inputs.digest(str(what))[:8]}"
-
-
 def _load(path: Path) -> Run:
     saved = _storage.load_json(path)
     if not isinstance(saved, dict) or saved.get("version") != VERSION:
@@ -182,7 +175,7 @@ def runs(common: Path) -> list[Run]:
 
 def find(what: Path, target: Path) -> Run | None:
     """The build of a plan or project, or None before anything was handed out."""
-    path = common_dir(target) / _marker.BUILDS / place(what) / _marker.LEDGER
+    path = common_dir(target) / _marker.BUILDS / _marker.place(what) / _marker.LEDGER
     return _load(path) if path.is_file() else None
 
 
@@ -242,16 +235,15 @@ def coordinate(args: argparse.Namespace) -> Generator[Run]:
     One checkout takes the work of one run at a time: two would merge into each other's checks."""
     what, target = named(args)
     refuse_worker(target)
-    folder, root = common_dir(target) / _marker.BUILDS / place(what), _provenance.repo_root(target)
+    folder, root = common_dir(target) / _marker.BUILDS / _marker.place(what), _provenance.repo_root(target)
     folder.mkdir(parents=True, exist_ok=True)
     with _alone(folder / _marker.LOCK, what), _alone((_marker.git_folder(root) or folder) / ALONE, what):
         if other := next((run for run in runs(folder.parent.parent) if run.folder != folder and run.root == str(root) and run.open_workers), None):
             raise ValueError(f"{other.what} is being built with several agents in this checkout too: finish it first, or use another checkout.")
         run = find(what, target) or Run(folder, str(what), str(root), str(target), now())
-        if run.root != str(root):
-            if run.open_workers:
-                raise ValueError(f"{what.name} is being built with several agents from {run.root}: go on there.")
-            run.root, run.target = str(root), str(target)
+        if run.root != str(root) and run.open_workers:
+            raise ValueError(f"{what.name} is being built with several agents from {run.root}: go on there.")
+        run.root, run.target = str(root), str(target)
         yield run
 
 
