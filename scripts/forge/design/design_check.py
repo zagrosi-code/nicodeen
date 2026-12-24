@@ -255,8 +255,10 @@ def _tab(page: _browser.Page, script: str, held: int = 0) -> dict[str, Any] | No
     """What has the focus after Tab: nothing when it left the page, or is back where it began."""
     page.press("Tab", 9, held)
     stop = page.evaluate(script, "focus")
-    if stop and stop.get("escapes"):  # A guard at the edge of a dialog may take a moment to send the focus back in.
-        page.browser.listen(0.15)
+    for wait in (0.15, 0.35, 1):  # A guard at the edge of a dialog sends the focus back in later on a busy computer.
+        if not (stop and stop.get("escapes")):
+            break
+        page.browser.listen(wait)
         stop = page.evaluate(script, "focus")
     return stop
 
