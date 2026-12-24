@@ -34,7 +34,7 @@ TEST_MANIFEST = {
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
     "test_adopt_ledger.py": "d9b7b386178f76bc905714b1b43671803c4b3bdef531317a256fa5eef47fd25f",
     "test_adopt_proof.py": "6754690b49a2725911f21a3f59c72c1548d48c418e52f0dec2a4956fca276e9e",
-    "test_adopt_records.py": "493aef394bfaabe2c120171628984e1b4769cac4d6a12d613af84206c4980b78",
+    "test_adopt_records.py": "16779ab6e4068dfe9a80d4520a2416deaac3ed62acb4bc8ffcf7c1f8650c047c",
     "test_adopt_structure.py": "deb4944f92b9a5aaec6ab2f53b5db61b96459521ea5bae4512ee9266e5375194",
     "test_adopt_survey.py": "cad3352cdf0daee235d3244509ea50d69d5781274431bdf803394ad83742441f",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",

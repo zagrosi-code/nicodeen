@@ -117,14 +117,14 @@ def _split(cited: str) -> str:
         return ""
 
 
-def _follow(history: _adopted.History | None, state: State, saved: dict[str, Any] | None, cited: list[str]) -> tuple[str, list[str]]:
-    """The command that shows what changed in the code behind an entry, and which of the lines it cites stand elsewhere now."""
+def _follow(history: _adopted.History | None, state: State, saved: dict[str, Any] | None, cited: list[str]) -> tuple[str, str]:
+    """The command that shows what changed in the code behind an entry, and what the entry has to cite now if it still holds."""
     if not history or not saved or state.rerun or not state.changed:
-        return "", []
+        return "", ""
     commit, strayed = history.follow(state, saved, cited)
     if not commit:
-        return " No commit here holds it as it was recorded.", []
-    return f" See it with git diff {commit[:9]} -- {' '.join(state.files)}." + (f" {'; '.join(strayed)}; correct the spec." if strayed else ""), strayed
+        return " No commit here holds it as it was recorded.", ""
+    return f" See it with git diff {commit[:9]} -- {' '.join(state.files)}.", " and ".join(f"cite {now} instead of {one}" for one, now in strayed.items())
 
 
 def _hidden(target: Path, cited: set[str]) -> list[str]:
@@ -183,7 +183,7 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], hi
         elif state.state == "stale" and not state.rerun:
             lost = [there for cited in behavior.code if held and cited in held["code"] and _places.compare(files, cited, held["code"][cited]).state == "gone"
                     and (there := _places.elsewhere(files, sorted(names), cited, held["code"][cited]))]
-            findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{since}")
+            findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{since}{f' If it still is, {strayed}.' if strayed else ''}")
         elif state.state == "failing":
             findings.append(f"{own} fails its own tests: {state.why[0]}")
         findings += [f"{own} cites {file}, which Git ignores or spells differently." for file in _hidden(product.target, set(map(_split, [*behavior.code, *behavior.proof])) - names)]
@@ -215,7 +215,8 @@ def _odd(product: Product, area: Area, saved: dict[str, Any], files: _places.Fil
             if odd.code and not unclear:
                 unbound.setdefault(state.why[0], []).append(odd.id)
         elif state:
-            notes.append(f"{odd.id} may no longer happen: {'; '.join(state.why)}.{_follow(history, state, saved['odd'][odd.id], odd.code)[0]} If it still does, run adopt record --req {odd.id}. If not, take its row out.")
+            since, strayed = _follow(history, state, saved["odd"][odd.id], odd.code)
+            notes.append(f"{odd.id} may no longer happen: {'; '.join(state.why)}.{since} If it still does, {f'{strayed} and ' if strayed else ''}run adopt record --req {odd.id}. If not, take its row out.")
         notes += [f"{odd.id}: {one}; correct the spec." for one in moved]
         notes.append(f"{odd.id} waits for the user: {odd.what} Keep, fix or drop?")
     return findings, notes

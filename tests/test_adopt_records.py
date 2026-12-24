@@ -14,6 +14,7 @@ from forge_test_helpers import SCRIPT
 from test_undo import write
 
 SPEC, PRODUCT, MANIFEST, RULE = "docs/product/01-cart/spec.md", "docs/product/requirements.md", "docs/product/project-manifest.md", ".nicodeen/rules/observed-01-cart.md"
+STILL = " If it still is, cite {now} instead of src/cart.ts#L3-L7."
 
 
 @pytest.fixture
@@ -137,6 +138,15 @@ def test_changed_code_makes_its_requirement_stale(root):
     assert (code, report["recorded"]) == (0, ["REQ-CART-01"])
 
 
+def test_a_change_within_the_same_lines_asks_for_no_other_numbers(root):
+    edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#L4-L6`")
+    assert adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")[0] == 0
+    commit(root)
+    edit(root, "src/cart.ts", "export async function addItem(req, res) {\n  const { id, count } = req.body;\n  if (count > 10)", "export async function addItem(req, reply) {\n  const { id, count } = req.query;\n  if (count > 9)")
+    assert found(root)[0].endswith(" -- src/cart.ts.")
+    assert adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")[0] == 0
+
+
 def test_comments_layout_and_other_code_change_nothing(root):
     write(root, {"src/cart.ts": "// The cart.\nconst first = 1;\n" + CART.replace("  await db.items.insert({ id, count });", "\n  // Keep it.\n  await db.items.insert({\n    id,\n    count,\n  });")})
     assert adopt(root, "check")[0] == 0
@@ -184,12 +194,14 @@ def test_lines_that_only_shifted_stay_true_and_say_so(root):
     assert (code, report["areas"][0]["notes"]) == (0, ["REQ-CART-02: src/cart.ts#L10-L13 is now src/cart.ts#L11-L14; correct the spec."])
 
 
-@pytest.mark.parametrize("cart,now", [
-    ("const first = 1;\n" + CART, "src/cart.ts#L4-L8"),  # Only moved
-    ("const first = 1;\n" + CART.replace("  await db", "  audit(id);\n  await db", 1), "src/cart.ts#L4-L9"),
-    (CART.replace("count > 10", "count >= 11").replace("  res.status(201).end();\n", "", 1), "src/cart.ts#L3-L6"),
-    (CART.replace("const { id, count } = req.body;\n  if (count > 10) return", "const { id, count } = req.body;\n\n  audit(id);\n  if (count > 10) return"), "src/cart.ts#L3-L9")])
-def test_lines_that_stand_elsewhere_are_corrected_before_they_are_recorded_again(root, cart, now):
+@pytest.mark.parametrize("cart,now,says", [
+    ("const first = 1;\n" + CART, "src/cart.ts#L4-L8", "REQ-CART-01: src/cart.ts#L3-L7 is now src/cart.ts#L4-L8; correct the spec."),
+    ("const first = 1;\n" + CART.replace("  await db", "  audit(id);\n  await db", 1), "src/cart.ts#L4-L9", STILL),
+    (CART.replace("count > 10", "count >= 11").replace("  res.status(201).end();\n", "", 1), "src/cart.ts#L3-L6", STILL),
+    (CART.replace("const { id, count } = req.body;\n  if (count > 10) return", "const { id, count } = req.body;\n\n  audit(id);\n  if (count > 10) return"), "src/cart.ts#L3-L9", STILL),
+    (CART.replace("export async function addItem(req, res) {", "const most = 10;\nexport async function addItem(req, res, most = 10) {"), "src/cart.ts#L3-L8", STILL),
+    (CART.replace('import { db } from "./db";\n\n', 'import { db } from "./db";\n').replace("count > 10", "count > 9"), "src/cart.ts#L2-L6", STILL)])
+def test_lines_that_stand_elsewhere_are_corrected_before_they_are_recorded_again(root, cart, now, says):
     """Whoever names a requirement has read what changed, not that its old numbers name other code now."""
     edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#L3-L7`")
     assert adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")[0] == 0
@@ -197,7 +209,7 @@ def test_lines_that_stand_elsewhere_are_corrected_before_they_are_recorded_again
     before = (root / "docs/product/01-cart/observed.json").read_bytes()
     write(root, {"src/cart.ts": cart})
     said = [*found(root), *adopt(root, "check")[1]["areas"][0]["notes"]]
-    assert len(said) == 1 and said[0].endswith(f"src/cart.ts#L3-L7 is now {now}; correct the spec.")
+    assert len(said) == 1 and said[0].endswith(says.format(now=now))
     code, report = adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")
     assert (code, report["recorded"], report["not_recorded"]) == (1, [], ["REQ-CART-01"]) and (root / "docs/product/01-cart/observed.json").read_bytes() == before
     assert report["next_action"] == "Put right what the lines above say, then record REQ-CART-01 again."
@@ -319,12 +331,16 @@ def test_an_odd_row_follows_its_code_until_the_user_rules(root):
     assert told() == (["ODD-CART-01: src/cart.ts#L5 is now src/cart.ts#L7; correct the spec.", waits], [])
     edit(root, "src/cart.ts", "count > 10", "count > 20")
     [again, _], findings = told()
-    assert again.startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 changed. See it with git diff ") and again.endswith(". If it still does, run adopt record --req ODD-CART-01. If not, take its row out.") and findings == []
-    adopt(root, "record", "--area", "01-cart")  # Only whoever names the row has looked again.
-    assert told()[0][0] == again
+    assert again.startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 changed. See it with git diff ") and again.endswith(". If it still does, cite src/cart.ts#L7 instead of src/cart.ts#L5 and run adopt record --req ODD-CART-01. If not, take its row out.") and findings == []
+    adopt(root, "record", "--area", "01-cart")  # Only whoever names the row has looked again,
+    code, report = adopt(root, "record", "--req", "ODD-CART-01")  # and line 5 holds other code now.
+    assert (code, report["not_recorded"], told()[0][0]) == (1, ["ODD-CART-01"], again)
     edit(root, SPEC, "`src/cart.ts#L5`", "`src/cart.ts#L7`")
     assert told()[0][0].startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 is no longer cited, and its code changed. See it with git diff ")
     assert adopt(root, "record", "--req", "ODD-CART-01")[1]["recorded"] == ["ODD-CART-01"] and told() == ([waits], [])
+    commit(root)
+    edit(root, "src/cart.ts", "count > 20", "count > 30")
+    assert told()[0][0].endswith(" -- src/cart.ts. If it still does, run adopt record --req ODD-CART-01. If not, take its row out.")
     edit(root, SPEC, "| `src/cart.ts#L7` | open | |", "| `src/cart.ts#L7` | keep: REQ-CART-01 | that is on purpose |")
     write(root, {"src/cart.ts": CART})
     assert told() == ([], [])

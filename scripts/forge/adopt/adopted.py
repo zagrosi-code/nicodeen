@@ -96,11 +96,11 @@ class History:
                 return commit
         return None
 
-    def follow(self, state: State, saved: dict[str, Any], cited: list[str]) -> tuple[str | None, list[str]]:
-        """The commit that holds changed code as it was recorded, and which of the lines that an entry still cites are others
-        now, as some came or went in them or above them."""
+    def follow(self, state: State, saved: dict[str, Any], cited: list[str]) -> tuple[str | None, dict[str, str]]:
+        """The commit that holds changed code as it was recorded, and what an entry has to cite for those of its lines that
+        have other numbers now, as some came or went in them or above them."""
         commit = self.last({one: saved["code"][one] for one in state.changed}, saved.get("commit"))
-        return commit, [f"{one} is now {now}" for one in state.changed if commit and one in cited and (now := self._now(one, saved["code"][one], commit))]
+        return commit, {one: now for one in state.changed if commit and one in cited and (now := self._now(one, saved["code"][one], commit))}
 
     def _now(self, cited: str, saved: dict[str, Any], commit: str) -> str | None:
         """The citation of the lines that these ones became since a commit, None where they have the same numbers."""
@@ -135,7 +135,7 @@ def strayed(history: History | None, state: State | None, moved: list[str], save
     """Which of the lines that an entry cites are not the ones it was recorded for, each with where those stand now."""
     if not history or not saved or not state or state.rerun or not state.changed:
         return moved
-    return [*moved, *history.follow(state, saved, cited)[1]]
+    return [*moved, *(f"{one} is now {now}" for one, now in history.follow(state, saved, cited)[1].items())]
 
 
 def sentences(planning_dir: Path) -> dict[str, str]:
