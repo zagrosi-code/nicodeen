@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from .addresses import addresses, join_address
 from .caller_checks import Door
 from .project_code import Sources
 from .route_files import GO_MADE, VERBS
-from .scanned_code import Code, Scope, addresses, join_address, scope_at
+from .scanned_code import Code, Scope, scope_at
 
 # A method or `Handle` on a router, or on a group of one.
 _GO_VERBS = {**{form(verb): verb for verb in VERBS for form in (str, str.title)}, "Any": "ALL", "All": "ALL"}

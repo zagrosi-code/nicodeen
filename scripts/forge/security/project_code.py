@@ -14,8 +14,9 @@ from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
+from .addresses import addresses
 from .route_files import OWN_TEST, is_addressed, makes_routes
-from .scanned_code import INLINE, Answer, Code, addresses, first_mark, written
+from .scanned_code import INLINE, Answer, Code, first_mark, written
 
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
 TESTS = re.compile(r"\b(?:describe|it|test|expect|suite|beforeEach|supertest|pytest|unittest)\b\s*[.(]|\bassert\b|\btesting\.T\b|\bdef test_")
@@ -107,8 +108,12 @@ class Sources:
 
     def read(self, name: str) -> Code:
         if name not in self._read:
-            self._read[name] = Code(self.code[name], PurePosixPath(name).suffix.lower())
+            self._read[name] = Code(self._own(name), PurePosixPath(name).suffix.lower())
         return self._read[name]
+
+    def _own(self, name: str) -> str:
+        """The text of a file, without the tests that Rust keeps in it; also of one that is no code of this project's own, such as a migration."""
+        return self.code[name] if name in self.code else self.text(name)
 
     def line(self, name: str, at: int) -> int:
         return self.read(name).line(at)
@@ -135,11 +140,11 @@ class Sources:
     def _imported(self, near: str) -> dict[str, tuple[str, str]]:
         """The names that a file imports, each with where it comes from and what it is called there. A path from the project's top begins with a slash."""
         if near not in self._imports and near.endswith(".go"):
-            self._imports[near] = {name: (path, "") for name, path in go_packages(self.code[near]).items()}
+            self._imports[near] = {name: (path, "") for name, path in go_packages(self._own(near)).items()}
         elif near not in self._imports:
             names = self._imports[near] = {}
             folder = f"/{PurePosixPath(near).parent.as_posix()}".removesuffix("/.")
-            for match in IMPORTS.finditer(self.code[near]):
+            for match in IMPORTS.finditer(self._own(near)):
                 if match["script"]:
                     module = self._within(script_module(match["script"], near))
                     head, _, listed = match["names"].partition("{")

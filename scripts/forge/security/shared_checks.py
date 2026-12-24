@@ -7,10 +7,11 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from ..testing import line_mutants as _line_mutants
+from .addresses import addresses
 from .caller_checks import CHECK, CHECK_TEXT, PUBLIC
 from .project_code import NO_NAME, WORD, Sources
 from .route_files import ROUTE_CALL
-from .scanned_code import addresses, hashed, short_code
+from .scanned_code import hashed, short_code
 
 # What stands in front of several doors: a call, an entry or a file.
 IN_FRONT = re.compile(r"\.(?:use|Use|addHook|useGlobalGuards|layer|route_layer|wrap|add_middleware|onBeforeHandle|(?P<given>include_router))\s*(?P<open>\()|\b(?P<made>APIRouter|FastAPI|NinjaAPI|Router)(?P<call>\()"

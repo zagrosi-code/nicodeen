@@ -164,10 +164,8 @@ def _declared(project: Project) -> Iterator[Way]:
             for match in row.content.finditer(text):
                 given = {**placed.groupdict(), **{group: own for group, own in match.groupdict().items() if own}}
                 own = " ".join((given.get("other") or given.get("name") or "").split()).strip("/ ")
-                if code and match.groupdict().get("other"):
-                    own = code.constant(own, own)
                 if held := match.groupdict().get("held"):
-                    own = by_constant(code, held) if code else f"${{{held}}}"
+                    own = by_constant(code, held, match.start("held")) if code else f"${{{held}}}"
                 if not own and row.kind != "route":
                     continue
                 called = f"{row.kind} {own}"
@@ -298,7 +296,7 @@ FINDERS = (_pages.pages, _routes, _fields, _declared, _groups.argued, _groups.sc
 def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     """The project, every way in by kind and place, and what this could not read."""
     project = Project(root)
-    found = [way for finder in FINDERS for way in finder(project)]
+    found = [project.named(way) for finder in FINDERS for way in finder(project)]
     named = {(way.name, way.file) for way in found}
     found += [way for way in _commands.programs(project, [way.file for way in found if way.kind == "command"]) if (way.name, way.file) not in named]
     aside = [way for way in found if ASIDE.search(way.file)]

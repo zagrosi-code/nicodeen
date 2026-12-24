@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from .addresses import addresses, join_address
 from .caller_checks import PUBLIC, Door
 from .project_code import Sources
 from .route_files import FILE_ROUTES, MADE, METHODS, place_address
-from .scanned_code import BODY_CHARS, PREFIX, Answer, Code, Scope, addresses, join_address
+from .scanned_code import BODY_CHARS, PREFIX, Answer, Code, Scope
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")

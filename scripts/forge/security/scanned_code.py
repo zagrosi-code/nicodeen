@@ -1,11 +1,11 @@
-"""A code file as the security scan reads it: its strings and brackets, the arguments of a call, the block of a function, and the addresses an argument names."""
+"""A code file as the security scan reads it: its strings and brackets, the arguments of a call and the block of a function."""
 
 from __future__ import annotations
 
 import functools
 import hashlib
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
@@ -18,13 +18,9 @@ BODY_CHARS = 20_000
 UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)\|")
 PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
-CONSTANT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?:?=\s*[\"'`]([^\"'`\n]*)[\"'`]")
-GIVES = re.compile(r"\b(?:(?:const|var)\s*|(?:def|fun|function)\b[^()\n]*)$")  # What stands before the bracket of Go's constants, or of parameters with defaults.
 TAG = re.compile(r"<[\w.:-]+(?=\s)")
-ATTRIBUTE = re.compile(r"\s+(?:[\w.:@#$-]+(?:\s*=\s*(?:([\"'])[^\"']*\1|\{))?|\{)")
-PATH_NAME = re.compile(r"^(?:[A-Z][A-Z\d_]+(?:\.\w+)*|[\w$.]*(?:[pP]ath|[rR]oute|[uU]rl|[eE]ndpoint|[pP]refix)s?(?:\.\w+)*)$")
-ADDRESS = re.compile(r"(?:[A-Z]+ )?[/*]")  # Go's own server names the method in front of the path.
-PIECE = re.compile(r"\s*(?:(?P<text>[rRfFbB]{0,2}[\"'`])|(?P<name>[A-Za-z_$][\w$]*(?:\.\w+)*))")
+ATTRIBUTE = re.compile(r"\s+(?:(?P<name>[\w.:@#$-]+)(?:\s*=\s*(?:([\"'])[^\"']*\2|\{))?|\{)")
+MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])", re.MULTILINE)
 
 _BRACKET = re.compile(r"[()\[\]{}]")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
@@ -54,6 +50,7 @@ class Code:
                     pass
                 self.closing[last.start()] = bracket.start()
         self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
+        self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it.
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)
@@ -89,35 +86,45 @@ class Code:
         return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
 
     @functools.cached_property
-    def _constants(self) -> dict[str, str]:
-        given: dict[str, set[str]] = {}
-        attributes = self._attributes() if self.suffix in _line_mutants.SCRIPTS | _line_mutants.MARKUP else set()
-        around: list[tuple[int, int]] = []
-        brackets = sorted(self.closing.items(), reverse=True)
-        for match in CONSTANT.finditer(self.text):
-            while brackets and brackets[-1][0] < match.start():
-                around.append(brackets.pop())
-            while around and around[-1][1] < match.start():
-                around.pop()
-            opening, closing = around[-1] if around else (0, 0)
-            called = self.bare[opening:opening + 1] == "(" and around and not GIVES.search(self.bare[max(0, opening - UNCLOSED_CHARS):opening]) and not self.bare.startswith("=>", closing + 2)
-            if not called and match.start(2) not in attributes:
-                given.setdefault(match[1], set()).add(match[2])
-        return {name: texts.pop() for name, texts in given.items() if len(texts) == 1}
-
-    def _attributes(self) -> set[int]:
-        """Where the texts begin that a tag gives its attributes, as in `<Route element={<A />} path="/a">`."""
-        texts = set()
-        for tag in TAG.finditer(self.bare):
+    def attributes(self) -> set[int]:
+        """Where the names of a tag's attributes begin, as in `<Route element={<A />} path="/a">`."""
+        names = set()
+        for tag in TAG.finditer(self.bare) if self.suffix in _line_mutants.SCRIPTS | _line_mutants.MARKUP else ():
             at = tag.end()
             while part := ATTRIBUTE.match(self.bare, at):
-                texts.add(part.end(1))
+                names.add(part.start("name"))
                 at = self.end(part.end() - 1) + 1 if part[0].endswith("{") else part.end()
-        return texts
+        return names
 
-    def constant(self, name: str, other: str) -> str:
-        """The one text that this file gives a name, or `other`."""
-        return self._constants.get(name, other)
+    @functools.cached_property
+    def outer(self) -> dict[int, int | None]:
+        """The bracket around each bracket, in their order."""
+        outer: dict[int, int | None] = {}
+        above: list[int] = []
+        for opening in sorted(self.closing):
+            while above and self.closing[above[-1]] < opening:
+                above.pop()
+            outer[opening] = above[-1] if above else None
+            above.append(opening)
+        return outer
+
+    @functools.cached_property
+    def _openings(self) -> list[int]:
+        return list(self.outer)
+
+    def around(self, at: int) -> Iterator[int]:
+        """Where each bracket opens that holds this place, the innermost first."""
+        number = bisect_left(self._openings, at) - 1
+        opening = self._openings[number] if number >= 0 else None
+        while opening is not None:
+            if self.closing[opening] >= at:
+                yield opening
+            opening = self.outer[opening]
+
+    @functools.cached_property
+    def margins(self) -> list[tuple[int, int]]:
+        """Where each line begins that starts something, and how far in it does. One within a text or in front of a closing bracket goes on with what stands above."""
+        return [(match.start(), len(match[1])) for match in MARGIN.finditer(self.whole)]
 
     def parts(self, opening: int) -> list[tuple[int, int]]:
         """Where each argument of a call, or entry of a list or an object, begins and ends."""
@@ -264,41 +271,6 @@ def first_mark(code: Code, start: int) -> int:
             break
         at = above
     return min(first, start) if code.bare[first:start].strip() else start
-
-
-def join_address(prefix: str, path: str) -> str:
-    return "/" + "/".join(part.strip("/") for part in (prefix, path) if part.strip("/")) if prefix else path
-
-
-def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
-    """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
-    if code.bare[start:end][:1] == "[":
-        return [path for one in code.parts(start) for path in addresses(code, *one, loose)]
-    if code.bare[start:end][:1] == "(" and code.end(start) == end - 1:
-        return addresses(code, *(code.parts(start) or [(end, end)])[0], loose)
-    if code.bare[start:end][:1] == "/":
-        return [code.text[start:end][:60]]
-    at, path, named = start, "", False
-    while piece := PIECE.match(code.bare, at, end):
-        if piece["text"]:
-            at = code.bare.find(piece["text"][-1], piece.end(), end) + 1
-            path += re.sub(r"(?<!\{)\$?\{([\w$]+)\}(?!\})", lambda match: code.constant(match[1], match[0]) if "`" in piece["text"] or "f" in piece["text"].lower() else match[0], code.text[piece.end():at - 1])
-        else:
-            at = piece.end()
-            path += code.constant(piece["name"], f"${{{piece['name']}}}")
-            named = named or bool(PATH_NAME.match(piece["name"]))
-        rest = code.bare[at:end].lstrip()
-        if not rest:
-            return [path] if loose or named or ADDRESS.match(path) else []
-        if rest.startswith(("||", "??")):  # `BASE || "/api"`: what stands there unless someone sets another.
-            return addresses(code, end - len(rest[2:].lstrip()), end, loose) if path.startswith("${") else [path]
-        if beside := piece["text"] and re.match(r"[rRfFbB]{0,2}[\"']", rest):  # `r"^orders/" r"(?P<id>\d+)/$"`
-            at = end - len(rest)
-        elif rest.startswith("+"):
-            at = end - len(rest) + 1
-        if not beside and not rest.startswith("+"):
-            break
-    return ["${" + " ".join(code.text[start:end].split())[:60] + "}"] if loose and not INLINE.search(code.bare[start:end]) else []
 
 
 def scope_at(scopes: list[Scope], name: str, at: int) -> Scope:

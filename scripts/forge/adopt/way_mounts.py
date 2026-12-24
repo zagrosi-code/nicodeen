@@ -13,6 +13,7 @@ import re
 import sys
 from typing import NamedTuple
 
+from ..security import addresses as _addresses
 from ..security import go_routes as _go_routes
 from ..security import project_code as _project_code
 from ..security import python_routes as _python_routes
@@ -102,8 +103,8 @@ class Mounts:
 
     def addresses(self, door: Door) -> list[str]:
         """Each address under which a route answers."""
-        own = self.project.known(door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}")
         code, suffix = self.sources.read(door.file), PurePosixPath(door.file).suffix.lower()
+        own = self.project.known(door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}", door.file, code.start(door.line) if door.opening is None else door.opening)
         if door.opening is None and suffix != ".rs":
             return [under(self.nest, own)] if self.nest and suffix in _route_files.JS and _script_routes.BASE.search(code.bare) else [own]
         at = code.start(door.line) if door.opening is None else door.opening
@@ -183,15 +184,15 @@ class Mounts:
         for match in PY_ROUTER.finditer(code.bare) if file.endswith(".py") else ():
             if given := _scanned_code.PREFIX.search(code.text, match.end(), code.end(match.start("open"))):
                 found[match["name"]] = given[1], True
-            elif given := next((path for start, end in code.parts(match.start("open")) if (key := PREFIXED.match(code.bare, start, end)) for path in _scanned_code.addresses(code, key.end(), end, True)), ""):
-                found[match["name"]] = self.project.known(given), False  # `APIRouter(prefix=f"{settings.API}/users")`
+            elif given := next((path for start, end in code.parts(match.start("open")) if (key := PREFIXED.match(code.bare, start, end)) for path in _addresses.addresses(code, key.end(), end, True)), ""):
+                found[match["name"]] = self.project.known(given, file, match.end()), False  # `APIRouter(prefix=f"{settings.API}/users")`
         if PurePosixPath(file).suffix.lower() in _route_files.JS:
-            found = {scope.name or str(opening): (self.project.known(scope.prefix), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix}
+            found = {scope.name or str(opening): (self.project.known(scope.prefix, file, opening), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix}
         return found
 
     def _hang(self, part: Part | None, near: str, at: int, paths: list[str], **more: bool | str) -> None:
         if part:
-            self.hung[part.file] += [Hung(near, at, self.project.known(path), *part[1:], **more) for path in paths]
+            self.hung[part.file] += [Hung(near, at, self.project.known(path, near, at), *part[1:], **more) for path in paths]
 
     def _extent(self, file: str, at: int) -> Part:
         """The function, class or statement that begins here, with the marks above it."""
@@ -266,8 +267,8 @@ class Mounts:
             hung = spans[1:]
             if match["how"] == "register":
                 prefix = code.entries(hung[0][0]).get("prefix") if hung and code.bare[hung[0][0]] == "{" else None
-                paths, hung = _scanned_code.addresses(code, *prefix, True) if prefix else [""], spans[:1]
-            elif not (paths := _scanned_code.addresses(code, *spans[0], code.bare[spans[0][0]] in "\"'`")):
+                paths, hung = _addresses.addresses(code, *prefix, True) if prefix else [""], spans[:1]
+            elif not (paths := _addresses.addresses(code, *spans[0], code.bare[spans[0][0]] in "\"'`")):
                 paths, hung = [""], spans
             if not hung:
                 continue
@@ -282,7 +283,7 @@ class Mounts:
                 part = self._meant(word["word"], name) if word and word["word"] not in _project_code.NO_NAME else None
                 if not part and (not word or word["word"] in _project_code.NO_NAME or _route_files.MADE.match(written)):
                     part = Part(name, None, start, end)
-            self._hang(part, name, opening, paths, shown=match["how"] in ("use", "route") and len(spans) > 1 and written in made and bool(_scanned_code.addresses(code, *spans[0], False)))
+            self._hang(part, name, opening, paths, shown=match["how"] in ("use", "route") and len(spans) > 1 and written in made and bool(_addresses.addresses(code, *spans[0], False)))
 
     def _python(self, name: str, code: _scanned_code.Code) -> None:
         """`app.include_router(shop.router, prefix="/shop")`, `path("shop/", include("shop.urls"))` and their like."""
@@ -304,7 +305,7 @@ class Mounts:
             part = self._listed(name, code, *hung) if table else self._python_part(name, code, *hung)
             if prefix and (said := _python_routes.TRANSLATED.match(code.bare, *prefix)):
                 prefix = (said.end(), prefix[1])
-            paths = _scanned_code.addresses(code, *prefix, True)[:1] if prefix else [""]
+            paths = _addresses.addresses(code, *prefix, True)[:1] if prefix else [""]
             if table:  # `^shop/$` is a pattern.
                 paths = [path if "${" in path else path.lstrip("^").partition("$")[0] for path in paths]
             self._hang(part, name, opening, paths, replaces=match["how"] == "register_blueprint" and bool(prefix))
@@ -362,12 +363,12 @@ class Mounts:
                 word = NAMED.match(code.bare, *spans[1])
                 local = _scanned_code.scope_at(scopes, word["word"], call.start()) if word else None
                 part = Part(name, local.name, local.start, local.end) if local and local.end else self._go_function(word["word"], name) if word and word["word"] != "func" else None
-                paths = _scanned_code.addresses(code, *spans[0], True)[:1]
-                self._hang(part, name, call.start(), [_scanned_code.join_address(front, path) for path in paths])
+                paths = _addresses.addresses(code, *spans[0], True)[:1]
+                self._hang(part, name, call.start(), [_addresses.join_address(front, path) for path in paths])
             elif call["word"] in kept and not spans or own == "Group" and len(spans) > 1 and (word := NAMED.match(code.bare, *spans[1])) and word["word"] in kept:
                 part, router = kept[word["word"] if spans else call["word"]]
                 front = _scanned_code.scope_at(scopes, on.rpartition(".")[2] if spans else router, call.start()).prefix
-                self._hang(part, name, call.start(), [_scanned_code.join_address(front, "".join(_scanned_code.addresses(code, *spans[0], True)[:1])) if spans else front],
+                self._hang(part, name, call.start(), [_addresses.join_address(front, "".join(_addresses.addresses(code, *spans[0], True)[:1])) if spans else front],
                            stood=_scanned_code.scope_at(scopes, router, part.start).prefix)
             elif own in self.takers:
                 place = self.sources._place(call["word"].split("."), name)
@@ -379,7 +380,7 @@ class Mounts:
                         continue
                     if given["open"]:
                         path = code.parts(given.start("open"))[:1]
-                        front = _scanned_code.join_address(front, "".join(_scanned_code.addresses(code, *path[0], True)[:1])) if path else front
+                        front = _addresses.join_address(front, "".join(_addresses.addresses(code, *path[0], True)[:1])) if path else front
                         self.handed.append((name, part))
                         followed.add(given.start("open"))
                     self._hang(part, name, call.start(), [front])
@@ -394,7 +395,7 @@ class Mounts:
         for match in RUST.finditer(code.bare):
             opening = match.start("scope") if match["scope"] else match.start("open")
             spans = code.parts(opening)
-            path = _scanned_code.addresses(code, *spans[0], True)[:1] if spans and (match["scope"] or match["how"] in ("nest", "mount")) else [""]
+            path = _addresses.addresses(code, *spans[0], True)[:1] if spans and (match["scope"] or match["how"] in ("nest", "mount")) else [""]
             if match["scope"]:
                 links = [opened for _, _, opened in code.links(code.end(opening) + 1)]
                 self._hang(Part(name, None, match.start(), code.end(links[-1] if links else opening) + 1), name, match.start() - 1, path, shown=True, inline=True)

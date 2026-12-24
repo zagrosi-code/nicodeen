@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from .addresses import addresses, join_address
 from .caller_checks import CHECK, Door
 from .project_code import NO_NAME, WORD, Sources
 from .route_files import METHODS, PYTHON_ROUTERS
-from .scanned_code import PREFIX, Answer, Code, Scope, addresses, first_mark, join_address, scope_at
+from .scanned_code import PREFIX, Answer, Code, Scope, first_mark, scope_at
 
 DECORATOR = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)(?P<verb>\w+)[ \t]*(?P<open>\()?", re.MULTILINE)
 DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P<open>\()?")

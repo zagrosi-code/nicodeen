@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 import re
 
+from ..security import addresses as _addresses
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from .way import Project, Way
@@ -48,7 +48,7 @@ def pages(project: Project) -> Iterator[Way]:
             continue
         found = _elements if TAG.search(text) else None, _objects if KEY.search(text) and ANSWERED.search(text) and (ROUTERS.search(text) or ROUTERS.search(project.packages)) else None
         code = project.sources.read(name) if any(found) or FILE_ROUTE.search(text) else None
-        for path, at in [*(one for finder in found if finder for one in finder(project, code)), *_files(project, name, code)] if code else ():
+        for path, at in [*(one for finder in found if finder for one in finder(project, name, code)), *_files(project, name, code)] if code else ():
             yield Way("page", f"page {path}", name, code.line(at), code.block(at))
 
 
@@ -97,7 +97,7 @@ def _below(above: str, path: str) -> str:
     return "/" + (path if path.startswith("/") else f"{above}/{path}").strip("/")
 
 
-def _elements(project: Project, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
+def _elements(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
     """`<Route path="orders"><Route path="new" element={<New />} /></Route>`."""
     above: list[str] = []
     for tag in TAG.finditer(code.bare):
@@ -116,24 +116,15 @@ def _elements(project: Project, code: _scanned_code.Code) -> Iterator[tuple[str,
         if given:
             start = tag.end() + given.start("value")
             end = code.end(start) if given["value"] == "{" else code.bare.find(given["value"], start + 1) + 1
-            own = _below(own, project.known("".join(_scanned_code.addresses(code, start + (given["value"] == "{"), end, True)[:1])))
+            own = _below(own, project.known("".join(_addresses.addresses(code, start + (given["value"] == "{"), end, True)[:1]), name, start))
         if (given or re.search(r"(?<![\w-])index\b", flat)) and (alone or SHOWN.search(flat) or not BELOW.match(code.bare, step.end())):
             yield own or "/", tag.start()
         if not alone:
             above.append(own)
 
 
-def _objects(project: Project, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
+def _objects(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tuple[str, int]]:
     """`{ path: "/orders", component: Orders, children: [{ path: "new", component: New }] }`."""
-    outer: dict[int, int | None] = {}  # The bracket around each bracket.
-    around: list[int] = []
-    openings = sorted(code.closing)
-    for opening in openings:
-        while around and code.closing[around[-1]] < opening:
-            around.pop()
-        outer[opening] = around[-1] if around else None
-        around.append(opening)
-
     def entries(opening: int) -> dict[str, tuple[int, int]]:
         if opening not in read:
             read[opening] = code.entries(opening)
@@ -144,19 +135,16 @@ def _objects(project: Project, code: _scanned_code.Code) -> Iterator[tuple[str, 
         if opening is None or code.bare[opening] != "{":
             return ""
         path = entries(opening).get("path")
-        listed = outer[opening]
-        holder = outer[listed] if listed is not None and code.bare[listed] == "[" else None
+        listed = code.outer[opening]
+        holder = code.outer[listed] if listed is not None and code.bare[listed] == "[" else None
         inside = holder is not None and code.bare[holder] == "{" and "children" in entries(holder) and entries(holder)["children"][0] == listed
         above = address(holder) if inside else ""
-        return _below(above, project.known("".join(_scanned_code.addresses(code, *path, True)[:1])) if path else "")
+        return _below(above, project.known("".join(_addresses.addresses(code, *path, True)[:1]), name, path[0]) if path else "")
 
     read: dict[int, dict[str, tuple[int, int]]] = {}
     seen = set()
     for key in KEY.finditer(code.bare):
-        number = bisect_left(openings, key.start()) - 1
-        opening = openings[number] if number >= 0 else None
-        while opening is not None and code.closing[opening] < key.start():
-            opening = outer[opening]
+        opening = next(code.around(key.start()), None)
         if opening is not None and opening not in seen and code.bare[opening] == "{" and entries(opening).keys() & ANSWERS:
             seen.add(opening)
             yield address(opening), opening
@@ -168,5 +156,5 @@ def _files(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tu
     if ".lazy." in name and name.replace(".lazy.", ".") in project.sources.code or any(f"{re.sub(r'[./]route$', '', stem)}{sign}index.{suffix}" in project.sources.code for sign in "./"):
         return
     for match in FILE_ROUTE.finditer(code.bare):
-        for path in _scanned_code.addresses(code, *code.parts(match.start("open"))[0], True) if code.parts(match.start("open")) else ():
+        for path in _addresses.addresses(code, *code.parts(match.start("open"))[0], True) if code.parts(match.start("open")) else ():
             yield _route_files.place_address(path, False), match.start()

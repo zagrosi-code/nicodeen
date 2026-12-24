@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from .addresses import addresses, join_address
 from .caller_checks import Door
 from .project_code import Sources
-from .scanned_code import Code, addresses, join_address
+from .scanned_code import Code
 
 # Axum's and Actix's calls, and the attributes of Actix and Rocket.
 RUST_ROUTE = re.compile(r"(?:\.route(?:_service)?|\bweb::resource)(?P<open>\()")

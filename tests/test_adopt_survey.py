@@ -172,7 +172,7 @@ DECLARED = {
         "apps/web/router.ts": 'import { auth } from "@shop/auth/server";\nconst app = new Hono();\napp.route("/api/auth", auth);\nexport default app;\n',
         "apps/web/main.ts": 'import app from "./router";\nconst inner = new Hono().get("/state", (c) => c.json({}));\nconst server = new Hono();\nserver.route(basePath || "/", app);\nserver.route(process.env.INNER ?? "/inner", inner);\n'}, ["GET /inner/state", "POST /api/auth/two-factor/setup", "GET /api/auth/bills/open"]),
     "pages whose addresses are constants": ({"package.json": '{"dependencies": {"react-router-dom": "6"}}', "src/paths.ts": "export const RoutePaths = {\n  LAYERS: '/layers/list/',\n  TAGS: '/tags/',\n};\n", "src/api.ts": "export const Api = { TAGS: '/api/v1/tags/' };\n",
-        "src/routes.tsx": "export const routes = [\n  { path: RoutePaths.LAYERS, Component: Layers },\n];\nexport const more = <Route path={RoutePaths.TAGS} element={<Tags />} />;\n"}, ["page /layers/list", "page /tags"]),
+        "src/routes.tsx": "import { RoutePaths } from 'src/paths';\nexport const routes = [\n  { path: RoutePaths.LAYERS, Component: Layers },\n];\nexport const more = <Route path={RoutePaths.TAGS} element={<Tags />} />;\n"}, ["page /layers/list", "page /tags"]),
     "SQL that a page shows": ({"src/Sample.tsx": "export function Sample() {\n  return <Code text={'CREATE TABLE memories (id int)'} />;\n}\n"}, []),
     "jobs of Rails": ({"app/jobs/application_job.rb": "class ApplicationJob < ActiveJob::Base\nend", "app/jobs/mail_job.rb": "class MailJob < ApplicationJob\nend", "app/jobs/regular/sweep.rb": "module Jobs\n  class Failed < StandardError; end\n  class Sweep < ::Jobs::Scheduled\n    every 1.hour\n  end\nend"},
         ["job MailJob", "job Sweep"]),
@@ -231,6 +231,20 @@ DECLARED = {
                                          **{f"app/routes/{name}.tsx": "export default function Page() { return null }" for name in ("_auth/_layout", "_auth/login", "_auth/login.server", "users/$name/+shared/card", "users/$name/index", "robots[.]txt")}},
                                         ["page /login", "page /users/$name", "page /robots.txt"]),
     "solid start": ({"package.json": '{"dependencies": {"@solidjs/start": "1"}}', "src/routes/index.tsx": "export default function Home() {}", "src/routes/orders/[id].tsx": "export default function Order() {}"}, ["page /", "page /orders/[id]"]),
+    # A name takes a text only where the code proves it.
+    "a constant called as an entry is": ({"package.json": '{"dependencies": {"commander": "14", "bullmq": "5", "drizzle-orm": "1", "express": "5"}}', "cli.js": "const name = 'acme';\nprogram.name(name);\nfor (const cmd of commands) program.command(cmd.name).action(cmd.run);\n",
+                                          "jobs.ts": "import { Worker } from 'bullmq';\nconst name = 'acme';\nexport const start = (queue: Conf) => new Worker(queue.name, run);\n", "schema.ts": "import { pgTable } from 'drizzle-orm/pg-core';\nconst name = 'shop';\nexport const make = (t: Conf) => pgTable(t.name, {});\n",
+                                          "app.js": "const app = express();\nconst path = '/health';\napp.get(path, ok);\nfor (const hook of hooks) app.post(hook.path, hook.run);\n"},
+                                         ["command ${cmd.name}", "queue ${queue.name}", "table ${t.name}", "GET /health", "POST ${hook.path}"]),
+    "a constant called as a loop's or a function's own name": ({"package.json": '{"dependencies": {"bullmq": "5"}}', "cli.py": "name = 'acme'\nsub = ArgumentParser(name).add_subparsers()\nfor name, run in COMMANDS.items():\n    sub.add_parser(name).set_defaults(run=run)\n",
+                                                               "jobs.ts": "import { Worker } from 'bullmq';\nconst mails = 'mails';\nexport const one = (mails: string) => new Worker(mails, run);\nexport const two = (queue = 'orders') => new Worker(queue, run);\n"},
+                                                              ["command ${name}", "queue ${mails}", "queue ${queue}"]),
+    "names that other files hold": ({"package.json": '{"dependencies": {"bullmq": "5", "knex": "3"}}', "src/globals.ts": "export enum Tables {\n  USERS = 'app_users',\n}\nexport const JOBS = { MAILS: 'mails' } as const;\n", "src/other.ts": "export const Topics = { MAILS: 'topic-mails', USERS: 'topic-users' };\n",
+                                     "src/migrations/001_init.ts": "import { Tables } from '~/globals';\nexport const up = (knex) => knex.schema.createTable(Tables.USERS, (t) => {});\n", "src/worker.ts": "import { Worker } from 'bullmq';\nimport { JOBS } from './globals';\nnew Worker(JOBS.MAILS, run);\n"},
+                                    ["table app_users", "queue mails"]),
+    "one holder of two": ({"package.json": '{"dependencies": {"bullmq": "5"}}', "q.ts": "import { Worker } from 'bullmq';\nenum Queues { MAILS = 'mails' }\nenum Topics { MAILS = 'topic-mails' }\nnew Worker(Queues.MAILS, run);\n"}, ["queue mails"]),
+    "a page's address that another file computes": ({"package.json": '{"dependencies": {"react-router-dom": "6"}}', "src/paths.ts": "export const ORDERS = makePath('orders');\n", "src/api.ts": "export const endpoints = { ORDERS: '/api/v2/orders' };\n",
+                                                     "src/App.tsx": "import { ORDERS } from './paths';\nexport const App = () => <Routes><Route path={ORDERS} element={<Orders />} /></Routes>;\n"}, ["page /${ORDERS}"]),
 }
 
 
@@ -285,7 +299,7 @@ HUNG = {
         {"package.json": '{"dependencies": {"@nestjs/core": "11"}}', "main.ts": "app.setGlobalPrefix('api');\n", "orders.ts": "@Controller('orders')\nexport class Orders {\n  @Get(':id')\n  one() {}\n}\n"},
         ["GET /api/orders/:id"]),
     "fastapi": (
-        {"settings.py": 'class Settings:\n    API: str = "/api/v1"\n', "users.py": 'public = APIRouter()\nadmin = APIRouter(prefix="/admin")\n@public.get("/profile/{name}")\ndef profile(name): ...\n@admin.delete("/users/{id}")\ndef remove(id): ...\n',
+        {"settings.py": 'class Settings:\n    API: str = "/api/v1"\n\n\nsettings = Settings()\n', "users.py": 'public = APIRouter()\nadmin = APIRouter(prefix="/admin")\n@public.get("/profile/{name}")\ndef profile(name): ...\n@admin.delete("/users/{id}")\ndef remove(id): ...\n',
          "api.py": "import users\napi = APIRouter()\napi.include_router(users.public)\napi.include_router(users.admin)\n", "main.py": "from api import api\nfrom settings import settings\napp = FastAPI()\napp.include_router(api, prefix=settings.API)\n"},
         ["GET /api/v1/profile/{name}", "DELETE /api/v1/admin/users/{id}"]),
     "flask, where a blueprint's routes stand in files of their own": (

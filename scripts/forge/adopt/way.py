@@ -13,6 +13,7 @@ import tomllib
 from typing import Any, NamedTuple
 
 from ..project import rule_globs as _rule_globs
+from ..security import constants as _constants
 from ..security import project_code as _project_code
 from ..security import scanned_code as _scanned_code
 from ..security import security_doors as _doors
@@ -81,12 +82,13 @@ def called(code: _scanned_code.Code, start: int, end: int) -> str:
     if re.fullmatch(r"[a-zA-Z]{0,2}([\"'`])_*\1", code.bare[start:end].strip()):
         word = re.match(r"\s*((?:\$?\{[^{}]*\}|[^\s{}|])*)", re.sub(r"^[a-zA-Z]{0,2}(\"{3}|'{3}|[\"'`])([\s\S]*)\1$", r"\2", held))[1]
         return word if "{" in word or re.match(r"[^<\[$*-]*\w", word) else ""
-    return by_constant(code, held).partition(" ")[0] if re.fullmatch(r"[\w$.:]+", held) else f"${{{' '.join(held.split())[:60]}}}" if held else ""
+    return by_constant(code, held, start).partition(" ")[0] if re.fullmatch(r"[\w$.:]+", held) else f"${{{' '.join(held.split())[:60]}}}" if held else ""
 
 
-def by_constant(code: _scanned_code.Code, held: str) -> str:
-    """The text that a file gives this name, or `${NAME}`."""
-    return code.constant(re.split(r"\.|::", held)[-1], f"${{{held}}}")
+def by_constant(code: _scanned_code.Code, held: str, at: int) -> str:
+    """The text that a file proves this name to have at this place, or `${NAME}`."""
+    text = _constants.text_of(code, held, at)
+    return f"${{{held}}}" if text is None else text
 
 
 def name_part(code: _scanned_code.Code, opening: int, skip: int = 0) -> tuple[int, int] | None:
@@ -112,7 +114,9 @@ def kebab(name: str) -> str:
     return re.sub(r"(?<=[a-z\d])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
-HOLDS = re.compile(r"\$\{([\w$.]+)\}")
+HOLDS = re.compile(r"\$\{([\w$.:]+)\}")
+CLASSED = (".java", ".kt", ".scala", ".cs", ".php", ".rb", ".swift", ".dart", ".groovy")
+HOLDER = re.compile(r"\b(?:class|object|enum|interface|struct|record|module|trait)\s+([A-Z]\w*)")
 
 
 class Project:
@@ -125,27 +129,60 @@ class Project:
         self.packages = "\n".join(self.manifests.values())
         self.doors = _doors.doors(self.sources)
         self.gaps: list[str] = []  # What a finder could not read.
-        self._values: dict[str, str] = {}
 
     def text(self, name: str) -> str:
         if name in self.sources.code:
             return self.sources.read(name).text
         return _line_mutants.code(self.sources.text(name), PurePosixPath(name).suffix.lower(), strings=True)
 
-    def known(self, path: str) -> str:
-        """An address with the values of the names in it, such as `API` and `settings.api`, as far as the project gives each only one."""
-        def value(match: re.Match[str]) -> str:
-            holder, _, own = match[1].rpartition(".")
-            if own == match[1].lower():
-                return match[0]
-            if match[1] not in self._values:
-                given = re.compile(rf"\b{re.escape(own)}\b[\"']?\s*(?::[^=\n,]{{1,80}})?[:=]\s*[\"'`]([^\"'`\n]*)[\"'`]")
-                texts = [text for text in self.sources.code.values() if own in text]
-                made = re.compile(rf"\b(?:const|let|var|enum|class|object)\s+{re.escape(holder.rpartition('.')[2])}\b")  # `RoutePaths` of `RoutePaths.LOGIN`
-                found = {one for text in (holder and [text for text in texts if made.search(text)] or texts) for one in given.findall(text)}
-                self._values[match[1]] = next(iter(found)) if len(found) == 1 and next(iter(found)).startswith("/") else ""
-            return self._values[match[1]] or match[0]
-        return re.sub(r"^/{2,}", "/", HOLDS.sub(value, path))
+    def known(self, path: str, file: str, at: int) -> str:
+        """An address that a file gives at some place, with the texts of the names in it, such as `API` and `settings.api`, that the code proves."""
+        return re.sub(r"^/{2,}", "/", HOLDS.sub(lambda match: match[0] if (text := self._text(match[1], file, at)) is None else text, path))
+
+    def named(self, way: Way) -> Way:
+        """This way in with the texts that other files give the names in its own: `queue ${QUEUES.MAILS}`."""
+        if way.kind in ("route", "page") or not HOLDS.search(way.name):
+            return way
+        at, end = self.sources.read(way.file).start(way.line), " " if way.kind == "command" else "\n"  # `add <file>` also says what the command takes.
+        return way._replace(name=HOLDS.sub(lambda match: (self._text(match[1], way.file, at) or "").partition(end)[0] or match[0], way.name))
+
+    def _text(self, name: str, file: str, at: int) -> str | None:
+        """The text of a name in this file, or in the one that it is taken from."""
+        code, (head, *rest) = self.sources.read(file), re.split(r"\.|::", name)
+        text = _constants.text_of(code, name, at)
+        if text is not None or _constants.bound(code, head):
+            return text
+        module, own = self.sources._imported(file).get(head, ("", ""))
+        if file.endswith(".go"):  # The files of a package share their names.
+            folder = self.sources._package(head, file) if module else PurePosixPath(file).parent.as_posix()
+            places = [(other, rest if module else [head, *rest]) for other in self._folders.get(folder or "", ()) if other != file]
+        elif module:
+            other, given = self.origin(file, head) if own else (self.imported(module, file), "")
+            inside = self.imported(f"{module}/{own}", file) if own not in ("", "default") else None  # `from app import config`
+            places = [(inside, rest), (other, rest if given in ("", "default") else [given, *rest])]
+        else:
+            places = [(other, [head, *rest]) for other in self._classes.get(head, ()) if rest]
+        found = {text for other, names in places if other and other != file and names and (text := _constants.handed_out(self.sources.read(other), ".".join(names))) is not None}
+        return found.pop() if len(found) == 1 else None
+
+    @functools.cached_property
+    def _folders(self) -> dict[str, list[str]]:
+        """Go's files by their folder."""
+        found = defaultdict(list)
+        for name in self.sources.code:
+            if name.endswith(".go"):
+                found[PurePosixPath(name).parent.as_posix()].append(name)
+        return found
+
+    @functools.cached_property
+    def _classes(self) -> dict[str, list[str]]:
+        """The files that hold a class or another holder of constants, by its name, in the languages whose imports are not followed."""
+        found = defaultdict(list)
+        for name, text in self.sources.code.items():
+            if name.endswith(CLASSED):
+                for own in {match[1] for match in HOLDER.finditer(text)}:
+                    found[own].append(name)
+        return {own: names for own, names in found.items() if len(names) == 1}
 
     def above(self, name: str) -> str:
         """What the package.json files in a file's folder and above it hold, or all manifests where none stands there."""
