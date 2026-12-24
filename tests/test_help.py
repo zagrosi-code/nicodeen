@@ -90,7 +90,7 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
 
 
 @pytest.mark.parametrize("question,topic", [
-    ("Can nicodeen find callers?", "impact"), ("Where is my inbox?", "team"),
+    ("Can nicodeen find callers?", "impact"), ("What should I know before I change orders.py?", "impact"), ("Where is my inbox?", "team"),
     ("Can I rehearse a merge?", "delivery"), ("Which model is selected?", "routing"),
     ("How do I count database queries?", "performance"), ("Tell me about PR reviews", "review"),
     ("How do I investigate a failing test?", "debug"), ("What can nicodeen do?", "browse"),
@@ -105,6 +105,17 @@ def test_capability_topics_are_discoverable(question, topic, tmp_path):
     result = run_cmd("help", "--target-dir", str(tmp_path), "--question", question)
     assert result["topic"] == topic and result["prompt"] and result["follow_up"]
     assert {"help", "review", "user-testing", "debug", "nicodeen", "design"} <= set(result["skills"])
+
+
+def test_every_command_that_a_topic_names_can_be_run(capsys):
+    runtime = load_zagrosi_module()
+    named = {command for _, commands, _ in runtime.help_project.TOPICS.values() for command in commands}
+    assert {"workflow brief", "workflow checks"} <= named
+    for command in sorted(named):
+        with pytest.raises(SystemExit) as ended:
+            runtime.entrypoint.main([*command.split(), "--help"])
+        assert ended.value.code == 0, command
+    capsys.readouterr()
 
 
 def test_state_first_discovery_and_pretty_next_step(tmp_path):

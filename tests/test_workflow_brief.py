@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from forge_test_helpers import git_out, load_zagrosi_module, run_raw
+from forge_test_helpers import git_out, load_zagrosi_module, run_cmd, run_raw
 
 NOTE = "## Goal\nCancel an order by its number.\n\n## Decided\nThe owner keeps `load_order` in src/orders.py as it is.\n\n## Next\nRun the tests."
 LESSON = "## {}\napplies_when: {}\nretire_when: orders are gone\n"
@@ -185,6 +185,12 @@ def test_reservations_come_from_the_board_as_last_seen(shop, module, monkeypatch
     observe.assert_called_once_with("board", offline=True)
     assert report["reserved"] == {"src/orders.py": ["Bo"]} and report["callers"][0]["reserved_by"] == ["Ann"]
     assert "Run team status" in report["gaps"][0]
+
+
+def test_the_catalogue_lists_the_command_and_its_three_actions():
+    assert "workflow" in {row["name"] for row in run_cmd("commands", "--phase", "utility")["commands"]}
+    said = run_raw("workflow", "--help").stdout
+    assert "{brief,dependencies,checks}" in said, said
 
 
 @pytest.mark.parametrize("argv,said", [(("--file", "../other.py"), "outside"), (("--file", "ui.py", "--base", "nowhere"), "nowhere names no commit here")])

@@ -254,7 +254,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/processes.py": "a04e84044b0edbc30ae2befcbd9772a72e1075bac5993bae22117a26aa18290e",
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "fd0ba09f79dc8b755ccda367a8dfea5a9974f6f9d3984e772c9a2916d31d4b04",
-    "forge/detached/sources.py": "bbcb6448d6ffb15b348aa9270d26919c6c095388395a3999447f0074c80d9d68",
+    "forge/detached/sources.py": "141a5b2482953c193b4fc5eaead9bf864c0bdd2602f17caf1c06f9ba4f3942f3",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "3b7407ae9c494c8509f2296bdb8ff168dc0145dea07266f848e925859b291254",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
