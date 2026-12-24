@@ -11,8 +11,8 @@ holds the limits and the performance check. Set `helper` to the absolute path of
 - Local review compares the working tree with HEAD, including untracked files Git doesn't ignore. `--pr` reads
   the chosen remote's base and pull ref into a disposable repository and compares the merge base with the head.
   For a server other than GitHub, compare two local revisions.
-- A snapshot holds at most 128 MiB and 50,000 files. Check unresolved items and large or unsupported files by
-  hand.
+- A review holds at most 128 MiB and 50,000 files of code and changes, and a check after `--` as much of the whole
+  project. Check unresolved items and large or unsupported files by hand.
 - Static matches are leads: follow re-exports, and check dynamic imports and runtime uses yourself. Success
   means the report was produced. Its excerpts can hold private code.
 - A check after `--` runs on two temporary copies without Git metadata or ignored dependencies. The copies are

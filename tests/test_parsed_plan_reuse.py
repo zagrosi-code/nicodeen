@@ -220,3 +220,28 @@ def test_local_quality_gate_preserves_payload_without_json_roundtrip(tmp_path, m
     assert json.loads(capsys.readouterr().out)["success"]
     assert sum(isinstance(item, dict) for item in outputs) >= 5
     assert forge.session._QUALITY_CAPTURE.get() is None
+
+
+@pytest.mark.parametrize("changes", [False, True])
+def test_an_analysis_looks_once_more_at_what_its_parts_read(tmp_path, monkeypatch, changes):
+    forge = load_zagrosi_module()
+    source, looks, signature = tmp_path / "source.md", [], forge.session._path_signature
+    source.write_text("first")
+    monkeypatch.setattr(forge.session, "_path_signature", lambda path: looks.append(path) or signature(path))
+
+    def part():
+        return forge.session.cached_analysis("part", 1, lambda observe: observe(source).read_text())
+
+    def whole(_observe):
+        read = [part() for _ in range(5)]
+        if changes and read[0] == "first":
+            source.write_text("changed meanwhile")
+        return read
+
+    token = forge.session._CLI_CONTEXT.set({"texts": {}})
+    try:
+        assert forge.session.cached_analysis("whole", 1, whole) == ["first"] * 5
+        assert looks == [source] * 3  # Before and after the first part, then after the whole.
+        assert forge.session.cached_analysis("whole", 1, whole) == ["changed meanwhile" if changes else "first"] * 5
+    finally:
+        forge.session._CLI_CONTEXT.reset(token)

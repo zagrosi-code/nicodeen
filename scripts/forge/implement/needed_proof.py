@@ -16,12 +16,11 @@ from . import actions
 from .carried import BASELINE, Proof, led_command
 
 
-def start_action(planning_dir: Path, section: str, target_dir: Path | None = None, check_fresh: bool = True) -> str:
-    """A started section's next step: its check fails first, then passes on the changed tree, then it is recorded.
-    `check_fresh=False` leaves the source tree unhashed and so never says a green is stale."""
+def start_action(planning_dir: Path, section: str, target_dir: Path | None = None) -> str:
+    """A started section's next step: its check fails first, then passes on the changed tree, then it is recorded."""
     if red_runs.current_red(planning_dir, section, target_dir) is not None:
         return f"implement {section} until its captured red check passes"
-    pairing = red_runs.green_pairing(planning_dir, section, target_dir, check_fresh)
+    pairing = red_runs.green_pairing(planning_dir, section, target_dir)
     if pairing == "stale":
         return f"rerun {section}'s passing check on the current source and contract, then review and record it"
     if pairing == "paired":
@@ -54,7 +53,7 @@ def proof_commands(planning_dir: Path, target_dir: Path, section: str, found: Pr
     return filled
 
 
-def proof_action(planning_dir: Path, target_dir: Path, section: str, found: Proof, check_fresh: bool = True) -> str:
+def proof_action(planning_dir: Path, target_dir: Path, section: str, found: Proof) -> str:
     """What proving a section takes next: the runs on its source as it was, then the same checks on its change, a review
     and its record."""
     record, waiver = found.record, found.record.get("red_waiver")
@@ -64,8 +63,8 @@ def proof_action(planning_dir: Path, target_dir: Path, section: str, found: Proo
         return (f"{lead}set the plan up in this checkout with implement-setup --section {section}"
                 + (", which anchors its compatibility pair here" if found.paired else ""))
     if (not found.before and not waiver and stage in (None, "complete")
-            and red_runs.green_pairing(planning_dir, section, target_dir, check_fresh)):
-        return start_action(planning_dir, section, target_dir, check_fresh)
+            and red_runs.green_pairing(planning_dir, section, target_dir)):
+        return start_action(planning_dir, section, target_dir)
     source = record["verification_result"].get("source")
     after = [*(["capture --stage candidate with the same command"] if stage not in (None, "complete") else []),
              *(["capture each acceptance journey"] if record.get("journeys") else []),

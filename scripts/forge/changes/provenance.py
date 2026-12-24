@@ -24,6 +24,7 @@ from ..core import markdown_layout as _markdown_layout
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+from ..core.git_files import GIT_TIMEOUT_SECONDS
 from ..implement import state as _state
 from ..plan import artifacts as _artifacts
 from ..plan import ownership as _ownership
@@ -37,7 +38,6 @@ VERSION = 1
 CONTEXT_LINES = 3
 LINE_HEX = 16
 MAX_FILE_BYTES = 2 * 1024 * 1024
-GIT_TIMEOUT_SECONDS = 120
 # Finish waits at most this long for blame; files it cannot reach in time are listed as skipped.
 BLAME_BUDGET_SECONDS = 60
 # Paths per git argument list, well under the Windows command-line limit.
