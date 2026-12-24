@@ -16,6 +16,7 @@ import uuid
 from ..core.child_process import execute
 from ..core.output import print_json
 from ..core.storage import resolve_path, same_file, temporary_folder, write_json
+from ..core.throwaway import ThrowawayFolder
 from . import provider_antigravity, provider_http, provider_ollama
 from .provider_output import provider_error, review_output
 from .provider_preflight import check_cli
@@ -62,7 +63,7 @@ def provider_status(args: argparse.Namespace) -> int:
         row["cli"] = {"status": "unchecked", "version": None}
         if getattr(args, "check_cli", False):
             if binary:
-                with tempfile.TemporaryDirectory(prefix="forge-cli-") as directory:
+                with ThrowawayFolder(prefix="forge-cli-") as directory:
                     workspace = Path(directory)
                     try:
                         argv = review_command(name, None, workspace, None)
@@ -74,7 +75,7 @@ def provider_status(args: argparse.Namespace) -> int:
                 row["cli"]["status"] = "unavailable"
         if binary and args.check_auth and name in {"codex", "claude"}:
             command = [binary, "login", "status"] if name == "codex" else [binary, "auth", "status", "--json"]
-            with tempfile.TemporaryDirectory(prefix="forge-auth-") as directory:
+            with ThrowawayFolder(prefix="forge-auth-") as directory:
                 result = execute(command, Path(directory), timeout=20)
             # Never persist account fields or raw status output (which may include credentials).
             if result["timed_out"] or result.get("stdout_truncated") or result.get("stderr_truncated"):
@@ -213,7 +214,7 @@ def packet_report(args: argparse.Namespace, *, analysis: bool = False, packet_te
     try:
         packet_text = packet_text if packet_text is not None else read_packet(args)
         report["input_sha256"] = hashlib.sha256(packet_text.encode("utf-8")).hexdigest()
-        with tempfile.TemporaryDirectory(prefix="forge-review-") as directory:
+        with ThrowawayFolder(prefix="forge-review-") as directory:
             workspace = Path(directory)
             if client is not None:
                 result = client.request(args.provider, args.model, instruction, packet_text,

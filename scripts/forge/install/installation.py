@@ -15,7 +15,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 from ..core import child_process as _child_process
@@ -23,6 +22,7 @@ from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core.throwaway import ThrowawayFolder
 from ..plan import gates as _gates
 from . import codex_config as _codex_config
 from . import hosts as _hosts
@@ -36,7 +36,7 @@ SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
 SUITE_INPUT = ".github/workflows/validate.yml"
 
 def release_check(args: argparse.Namespace) -> int:
-    with tempfile.TemporaryDirectory(prefix="forge-release-check-") as directory:
+    with ThrowawayFolder(prefix="forge-release-check-") as directory:
         return _release_check(args, Path(directory) / "config.toml")
 
 

@@ -4,11 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import tempfile
 from pathlib import Path
 
 from ..checks import mutable_inputs
 from ..core import output, storage
+from ..core.throwaway import ThrowawayFolder
 
 SUCCESS = ("passed", "model_checked")
 LIMIT = 1 << 20
@@ -149,7 +149,7 @@ def _snapshot(target):
 def _invoke(snapshot, args, request):
     from ..changes import change_snapshot
 
-    with tempfile.TemporaryDirectory(prefix="nicodeen-properties-") as temporary:
+    with ThrowawayFolder(prefix="nicodeen-properties-") as temporary:
         folder = Path(temporary) / "copy"
         snapshot.materialize(folder)
         result = change_snapshot.probe(folder, args.argv[1:], args.timeout,

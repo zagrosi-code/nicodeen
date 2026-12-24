@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-import contextlib
+from collections.abc import Callable
 import os
 from pathlib import Path
 import re
@@ -75,16 +74,6 @@ def _insist(clear: Callable[[], Done]) -> Done:
         except OSError:
             time.sleep(wait)
     return clear()
-
-
-@contextlib.contextmanager
-def cleared(folder: Path) -> Iterator[Path]:
-    """A folder that is gone afterwards."""
-    try:
-        yield folder
-    finally:
-        with contextlib.suppress(OSError):
-            _insist(lambda: _remove(folder))
 
 
 def copy_folder(target: Path, copy: Path) -> list[str]:
