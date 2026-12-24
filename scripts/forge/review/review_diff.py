@@ -12,7 +12,7 @@ from ..core import output
 from ..core.models import TeamError
 from ..core.throwaway import ThrowawayFolder
 from ..team import team
-from ..testing import project_copy
+from ..testing import project_copy, python_in_copy
 
 
 def _impact_lines(result):
@@ -123,7 +123,7 @@ def _inspect(path, before, after, findings, gaps):
     return sorted({*module_names.exported(before), *module_names.exported(after)})
 
 
-def _reproduce(root, base, head, args, gaps):
+def _reproduce(root, base, head, changed, args, gaps):
     if args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply the trusted reproduction command after --.")
     argv = args.argv[1:]
@@ -133,6 +133,7 @@ def _reproduce(root, base, head, args, gaps):
             snapshot.materialize(folder)
         shared, note = project_copy.keep_apart(root, argv, folders[0])
         before, after = (change_snapshot.probe(folder, argv, args.timeout, project=root, shared=shared) for folder in folders)
+        note = python_in_copy.doubt(note, folders, lambda: changed)
     if note:
         gaps.insert(0, note)
     if before["returncode"] or before["timed_out"] or after["timed_out"]:
@@ -214,7 +215,7 @@ def _review(args):
                 analyses.append({"revision": label, **result})
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    reproduction = _reproduce(root, base, head, args, gaps) if args.argv else None
+    reproduction = _reproduce(root, base, head, changed, args, gaps) if args.argv else None
     if not reproduction:
         gaps.insert(0, "No check ran. Confirm each candidate with a targeted reproduction.")
     gaps = list(dict.fromkeys(gaps))

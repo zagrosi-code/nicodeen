@@ -6,12 +6,12 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..changes import change_snapshot, git_listing
+from ..changes import change_snapshot, git_listing, provenance
 from ..checks import mutable_inputs
 from ..core import child_process, output
 from ..core.throwaway import ThrowawayFolder
 from ..delivery import delivery
-from ..testing import project_copy
+from ..testing import project_copy, python_in_copy
 
 
 def _basis(repo, prs, args):
@@ -71,6 +71,15 @@ def merge(checkout, setup, commit):
     return paths.rstrip("\0").split("\0")
 
 
+def _differing(project, checkout, commit):
+    """The files that the project has on disk otherwise than the rehearsal's commit."""
+    edited = provenance.git(project, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    names = [entry[3:] for entry in edited.split("\0")]
+    if head := provenance.commit_id(project, "HEAD"):  # Without a commit, each of its files is among the edited ones.
+        names += provenance.git(checkout, "diff", "--name-only", "-z", "--no-renames", head, commit, "--").split("\0")
+    return names
+
+
 def _rehearse(repo, basis, argv, timeout):
     source = repo.git("rev-parse", "--show-toplevel").stdout.removesuffix("\n")
     with scratch(source, repo.env) as (checkout, setup):
@@ -87,6 +96,7 @@ def _rehearse(repo, basis, argv, timeout):
         project = Path(source).resolve()
         shared, note = project_copy.keep_apart(project, command, checkout)
         check = change_snapshot.probe(checkout, command, timeout, project=project, shared=shared)
+        note = python_in_copy.doubt(note, [checkout], lambda: _differing(project, checkout, commit))
         outcome = "failed" if check["returncode"] else "passed"
         if check["timed_out"]:
             outcome = "timed_out"

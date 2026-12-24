@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from forge_test_helpers import STARTS, git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from forge_test_helpers import STARTS, UNTOLD, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_verification_symlinks import symlink
 
@@ -204,6 +204,32 @@ def test_a_package_that_only_the_project_has_there_is_refused(compare, tmp_path,
     report = compare("libs/cart", "cart", start=moved)
     used = repo / ("libs" if linked else "packages") / "cart/__init__.py"
     assert f"Python used {used}, the project's own" in report["error"] and "counters" not in report, report
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs env")
+def test_a_python_that_hides_whose_code_it_ran_is_told_where_the_versions_differ_in_python(page, compare, tmp_path):
+    """Without its variables, each side's runs the package of the project, so both have the new cost. A check of other files may need no Python."""
+    report = compare("packages/cart/src/cart", "cart", start=lambda python, _: ["env", "-i", python], environment=tmp_path / "env")
+    assert report["counters"]["queries"] == OWN | {"before": 102} and report["note"] == UNTOLD, report
+    repo, script, measure = page
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qam", "cart")
+    (repo / "page.css").write_text("a {}\n")
+
+    def hidden():
+        return json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "2", "--", "env", "-i", sys.executable, "page.py").stdout)
+
+    assert hidden()["success"] and "note" not in hidden()
+    script.write_text(script.read_text() + "\n")
+    assert hidden()["note"] == UNTOLD and "note" not in measure("--max-queries", "2")
+
+
+def test_a_doubt_joins_the_note_unless_a_python_told_in_one_of_the_copies(tmp_path):
+    guard, copies = load_zagrosi_module().python_in_copy, [tmp_path / "base", tmp_path / "candidate"]
+    for name in ("cart.py", "cart.pyi", "cart.pyw", "cart.pyx"):
+        assert guard.doubt("Shared.", copies, lambda name=name: ["cart.js", name]) == f"Shared. {UNTOLD}"
+    assert guard.doubt("Shared.", copies, lambda: ["cart.js", "cart.py.txt"]) == "Shared."
+    (guard.start(tmp_path, copies[1]) / "used").touch()
+    assert guard.doubt("Shared.", copies, lambda: ["cart.py"]) == "Shared."
 
 
 def test_a_python_starts_as_it_does_elsewhere(tmp_path):

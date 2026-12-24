@@ -200,6 +200,8 @@ def install_editable(repo: Path, folder: str, *, finder: str = "", environment: 
 
 # A Python that starts the program which its arguments name.
 STARTS = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+# What is said of a command where nothing shows which version's code ran.
+UNTOLD = "No Python of this command told whose code it ran, so each copy may have run the project's own."
 
 
 def write_program(folder: Path, name: str, code: str) -> None:

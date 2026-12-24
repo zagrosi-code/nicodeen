@@ -6,7 +6,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import ROOT, STARTS, git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from forge_test_helpers import ROOT, STARTS, UNTOLD, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, link_to_itself, unreadable
 from test_verification_symlinks import symlink
 
@@ -89,6 +89,12 @@ def test_each_side_of_a_check_runs_its_own_code(project, tmp_path, monkeypatch):
     (project / ".gitignore").write_text(".venv\norders.db\n")
     (project / "orders.db").touch()
     assert "Git ignores orders.db, so each copy used the project's own." in review(project, "--", *kept)["gaps"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs env")
+def test_a_check_whose_python_hides_whose_code_it_ran_is_a_gap(project):
+    assert UNTOLD in review(project, "--", "env", "-i", sys.executable, "-c", "pass")["gaps"]
+    assert UNTOLD not in review(project, "--", sys.executable, "-c", "pass")["gaps"]
 
 
 def test_a_command_runs_on_copies_that_hold_a_link_to_a_source_and_one_that_is_no_utf_8(project):

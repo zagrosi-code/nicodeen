@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 import os
 from pathlib import Path
 import re
@@ -53,6 +53,7 @@ for finder in sys.meta_path:
         known.update([(name, led(leads)) for name, leads in known.items()])
     if hasattr(finder, "find_spec"):
         finder.find_spec = Noting(finder.find_spec)
+open(os.path.join(place, "used"), "ab").close()  # Empty, it tells that this ran.
 for word in getattr(sys, "orig_argv", [])[1:] or getattr(sys, "argv", []):
     if os.path.exists(word):
         note(word)
@@ -67,11 +68,16 @@ except ImportError as error:
 """
 # Where a command names Python's folders itself, as in env PYTHONPATH=lib python, but not in dict(env, PYTHONPATH=lib).
 OWN_PATH = re.compile(r"(?<![\w,(:])(?<!, )PYTHONPATH=")
+PYTHON = (".py", ".pyi", ".pyw", ".pyx")
+
+
+def _place(copy: Path) -> Path:
+    return copy.with_name(f"{copy.name}-python")
 
 
 def start(target: Path, copy: Path) -> Path:
     """The folder, beside a copy, that keeps each Python on the copy's code once it stands first on PYTHONPATH."""
-    place = copy.with_name(f"{copy.name}-python")
+    place = _place(copy)
     place.mkdir(exist_ok=True)
     (place / "sitecustomize.py").write_text(f"target, copy = {os.path.realpath(target)!r}, {str(copy)!r}\nexec({START!r})\n", encoding="utf-8")
     return place
@@ -89,3 +95,10 @@ def refuse_own_code(target: Path, place: Path, shared: Iterable[str]) -> None:
         if not project_copy._installed(target, path) and not any(path.is_relative_to(target / known) for known in shared):
             raise ValueError(f"Python used {path}, the project's own, in place of what the copy has. Either the command leads there, so name files from "
                              "the top folder, where it starts, or an editable install does, to a folder that one version lacks.")
+
+
+def doubt(note: str, copies: Iterable[Path], differing: Callable[[], Iterable[str]]) -> str:
+    """The note on what ran in these copies, and a doubt where files of Python differ but no Python told whose code it ran, as after `env -i`."""
+    if any((_place(copy) / "used").exists() for copy in copies) or not any(name.endswith(PYTHON) for name in differing()):
+        return note
+    return f"{note} No Python of this command told whose code it ran, so each copy may have run the project's own.".lstrip()

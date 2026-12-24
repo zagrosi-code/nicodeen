@@ -4,7 +4,7 @@ import sys
 
 import pytest
 import test_delivery
-from forge_test_helpers import STARTS, install_editable, write_program
+from forge_test_helpers import STARTS, UNTOLD, install_editable, write_program
 from test_delivery import git
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places
 
@@ -150,6 +150,29 @@ def test_a_place_that_is_closed_to_this_user_stops_no_rehearsal(stack, monkeypat
     repo, call, *_ = stack
     with closed_places(monkeypatch, repo, tmp_path_factory.mktemp("closed")):
         assert call("rehearse", *PAIR, "--", sys.executable, "-c", "pass")["success"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs env")
+def test_a_python_that_hides_whose_code_it_ran_is_told_where_the_project_has_other_python_than_the_merge(stack):
+    repo, call, *_ = stack
+
+    def doubted(*start):
+        return call("rehearse", *PAIR, "--", *start, sys.executable, "-c", "pass").get("note") == UNTOLD
+
+    assert not doubted("env", "-i")  # Neither has any.
+    git(repo, "checkout", "parent")
+    (repo / "lib").mkdir()
+    (repo / "lib/prüf.py").touch()
+    assert doubted("env", "-i") and not doubted()  # Not added yet, so the merge lacks it.
+    git(repo, "add", "lib")
+    git(repo, "commit", "-m", "check")
+    assert not doubted("env", "-i")
+    (repo / "lib/prüf.py").write_text("v = 1\n")
+    assert doubted("env", "-i")
+    git(repo, "checkout", "--force", "main")  # Which lacks it.
+    assert doubted("env", "-i")
+    git(repo, "checkout", "--orphan", "fresh", "parent")
+    assert doubted("env", "-i")
 
 
 def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, monkeypatch, tmp_path_factory):

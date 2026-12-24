@@ -58,10 +58,9 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
   as `~/shop` does, or to a program that Git ignores, such as a build (let the command build it); where Python starts
   there, is given a file from there or imports one; and with `python -I` or `-E`, which would hide that. Other ignored
   files that a command or variable names are shared, and the report says so.
-- Some ways into the project stay unseen: a path that is put together while the command runs, by a shell for another
-  program than Python or by code that opens or runs a file, and a Python that a script starts with `-I`, with a
-  `PYTHONPATH` of its own or without the variables it was given. A package of the project that is installed without `-e`
-  is the same on both sides.
+- Where Python files differ but no Python told whose code it ran, as after `env -i`, the report says so. It can't see
+  a path that is put together as the command runs, to open or run a file, nor a second Python that a script starts with
+  `-I` or without its variables. A package of the project that is installed without `-e` is the same on both sides.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally

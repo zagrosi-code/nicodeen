@@ -10,7 +10,7 @@ from statistics import median
 from ..changes import change_snapshot, provenance
 from ..core import output
 from ..core.throwaway import ThrowawayFolder
-from ..testing import mutation_workspace, project_copy
+from ..testing import mutation_workspace, project_copy, python_in_copy
 from . import run_counts
 
 COUNTERS = ("queries", "network_calls", "memory_bytes")
@@ -93,6 +93,7 @@ def compare_snapshots(root, args, base, head):
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
                 samples.append(_sample(root, folder, args, budgets, shared))
+        note = python_in_copy.doubt(note, [folder for folder, _ in pair], lambda: change_snapshot.changed(root, base, head))
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
               "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs, **({"note": note} if note else {})}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:
