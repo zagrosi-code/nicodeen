@@ -481,7 +481,7 @@ def test_focus_stays_in_an_open_dialog(browser, tmp_path):
 @pytest.mark.parametrize("trap, faults", [
     ("till.onkeydown = e => { if (e.key === 'Tab' && e.shiftKey && document.activeElement === one) { e.preventDefault(); two.focus(); } }", {("focus-escapes", "#behind"), ("no-focus", "#two")}),  # Shut at its start alone.
     ("till.onkeydown = e => { const to = { false: { two: one }, true: { one: two } }[e.shiftKey][document.activeElement.id]; if (e.key === 'Tab' && to) { e.preventDefault(); to.focus(); } }", {("no-focus", "#two")}),
-    ("before.tabIndex = after.tabIndex = 0; before.onfocus = () => setTimeout(() => two.focus(), 40); after.onfocus = () => setTimeout(() => one.focus(), 40)", {("no-focus", "#two")}),  # Guards that send the focus back.
+    ("before.tabIndex = after.tabIndex = 0; before.onfocus = () => setTimeout(() => two.focus(), 40); after.onfocus = () => setTimeout(() => one.focus(), 300)", {("no-focus", "#two")}),  # Guards that send the focus back, one as late as on a busy computer.
     ("", {("focus-escapes", "#front"), ("no-focus", "#two")}),  # One fault, said once.
 ])
 def test_a_dialog_is_left_by_neither_end_and_each_of_its_controls_is_looked_at(browser, tmp_path, trap, faults):
@@ -1197,13 +1197,21 @@ def test_a_thing_is_dragged_by_a_finger_or_held_in_the_hand_and_a_dead_one_is_to
         pass
 
 
+# Each of these calls can start four browsers. Keep them on one Windows worker.
+browser_batch = (pytest.mark.xdist_group(name="design-cli") if os.name == "nt" and os.environ.get("PYTEST_XDIST_WORKER")
+                 else lambda test: test)
+
+
+@browser_batch
 def test_what_a_script_places_when_it_is_seen_is_not_called_cut_off(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</main>", """</main><div style="height:3000px"></div><p id=tag style="position:absolute;left:0;top:2900px;white-space:nowrap">Four roof panels</p>
       <script>new IntersectionObserver(all => { if (all.at(-1).isIntersecting) tag.style.left = `${innerWidth - 180}px`; }).observe(tag); addEventListener('resize', () => { if (tag.getBoundingClientRect().top < innerHeight) tag.style.left = `${innerWidth - 180}px`; })</script>"""), encoding="utf-8")
     done = run_raw("design", "check", str(tmp_path / "index.html"), timeout=200)
+    # The long blank stretch is deliberate. Only the script-positioned tag is under test.
     assert "cut-off" not in {row["rule"] for row in told(done)["pages"][0]["findings"]}, done.stdout
 
 
+@browser_batch
 def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND.replace("</style>", "#burger{display:none}@media(max-width:600px){#burger{display:block}}</style>").replace("<main>", """<main><button id=burger onclick="menu.hidden = !menu.hidden">Menu</button><p id=menu hidden style="color:#ccc">Fares coming soon</p>"""), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words."), "states": {"menu open": {"do": [{"click": "#burger"}]}}}}}), encoding="utf-8")
@@ -1212,10 +1220,11 @@ def test_a_state_only_a_phone_has_is_read_there(tmp_path):
     assert {row["rule"]: row["widths"] for row in page["findings"]} == {"low-contrast": [390], "placeholder-text": [390], "partial-state": [820, 1440]} and "#burger" in page["findings"][-1]["note"], page
     assert page["widths"] == [320, 384, 390, 448, 512, 576]
     look = run_raw("design", "look", "--plan", str(tmp_path / "design.json"), "--screen", "home (menu open)", "--out", str(tmp_path / "look"), timeout=200)
-    seen = json.loads(look.stdout)
+    seen = told(look)
     assert look.returncode == 0 and any("1440 px: Step" in note for note in seen["notes"]) and any("390" in path for item in seen["pictures"] for path in item["files"]), look.stdout
 
 
+@browser_batch
 def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps({"version": 1, "screens": {"home": {"open": "index.html", "do": [{"click": "text=No such button"}], "never": dict.fromkeys(("empty", "loading", "error", "long"), "One page of words.")}}}), encoding="utf-8")
@@ -1224,6 +1233,7 @@ def test_a_screen_no_width_can_reach_is_lost_and_not_partly_there(tmp_path):
     assert done.returncode == 1 and [row["rule"] for row in page["findings"]] == ["lost-state"], page
 
 
+@browser_batch
 def test_a_state_that_is_lost_does_not_hide_the_others(tmp_path):
     (tmp_path / "index.html").write_text(SOUND, encoding="utf-8")
     plan = tmp_path / "design.json"

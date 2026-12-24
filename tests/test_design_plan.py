@@ -253,7 +253,7 @@ def test_commands_refuse_what_they_cannot_do(tmp_path):
 
 
 def test_every_rule_the_page_script_can_report_has_a_level_and_a_fix():
-    script = (ROOT / "scripts/forge/design_probe.js").read_text(encoding="utf-8")
+    script = (ROOT / "scripts/forge/design/design_probe.js").read_text(encoding="utf-8")
     told = set(re.findall(r'(?:say\(\s*|rule: )"([a-z-]+)"', script))
     assert len(told) > 20 and told <= FORGE.design_check.RULES.keys()
     assert all(rule.level in ("fail", "warn") and rule.says and rule.fix for rule in FORGE.design_check.RULES.values())
@@ -279,7 +279,7 @@ def test_the_design_guides_link_to_files_and_print_commands_that_parse():
         for line in re.findall(r'^ *python3 "\{plugin_root\}/scripts/zagrosi_skills\.py" --pretty (.+)$', text, re.M):
             args = parser.parse_args(shlex.split(line))
             seen.add(args.handler)
-    assert {("design", name) for name in ("check", "look", "pictures", "prepare")} <= seen
+    assert {("design.design", name) for name in ("check", "look", "pictures", "prepare")} <= seen
 
 
 def test_the_example_plan_in_the_guide_is_a_valid_one(tmp_path):
