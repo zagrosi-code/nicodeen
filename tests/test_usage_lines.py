@@ -248,9 +248,9 @@ def host(monkeypatch, tmp_path, *, claude=None, codex=None):
 
 
 def link(planning, monkeypatch, tmp_path, **sessions):
-    usage = forge().usage
+    session_links = forge().session_links
     host(monkeypatch, tmp_path, **sessions)
-    usage.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(planning)))
+    session_links.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(planning)))
 
 
 def claude_transcript(tmp_path, *rows, session=CLAUDE, name=None):

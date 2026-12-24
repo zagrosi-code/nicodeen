@@ -393,7 +393,7 @@ def test_snapshot_validates_once_and_rechecks_next_observation(prepared, monkeyp
 
 def test_setup_rechecks_before_publishing_configuration(prepared, monkeypatch, capsys):
     forge, planning, target, current = prepared
-    monkeypatch.setattr(forge.compatibility, 'activate', lambda *args: current.update(stale=True))
+    monkeypatch.setattr(forge.reanchor, 'activate', lambda *args: current.update(stale=True))
     code, result = setup(forge, capsys, planning, target)
     assert code == 1 and not result['success'], result
     assert not (planning / 'implementation/zagrosi_implement_config.json').exists()

@@ -134,8 +134,8 @@ def test_resume_names_the_command_that_reads_the_path(tmp_path, given, name, opt
         (project / path).parent.mkdir(parents=True, exist_ok=True)
         (project / path).write_text("{}")
     assert_resume_names(project / given, name, option, project / folder)
-    hooks = load_runtime(ROOT / "scripts/zagrosi_skills.py").hooks
-    assert hooks.run_view(unit) is None and hooks.run_view(project)  # Context hooks print nothing for the unit.
+    resume_brief = load_runtime(ROOT / "scripts/zagrosi_skills.py").resume_brief
+    assert resume_brief.run_view(unit) is None and resume_brief.run_view(project)  # Context hooks print nothing for the unit.
 
 
 @pytest.mark.parametrize("given, name, option, asked", [
