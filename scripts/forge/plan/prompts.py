@@ -16,9 +16,12 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
+from ..core import word_budgets as _word_budgets
 from . import artifacts as _artifacts
+from . import prompt_texts as _prompt_texts
 from . import sections as _sections
 from . import traceability as _traceability
+
 
 def deep_plan_check_sections(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
@@ -42,7 +45,7 @@ def deep_plan_generate_section_prompts(args: argparse.Namespace) -> int:
 
     prompts: list[str] = []
     depth = _artifacts.planning_depth(planning_dir, args.depth)
-    budgets = _markdown.word_budgets(depth)
+    budgets = _word_budgets.budgets(depth)
     canonical = _artifacts.compact_plan_descriptor(planning_dir)
     canonical_path = canonical["path"] if canonical else None
     plan_path = _artifacts.implementation_plan_path(planning_dir) or canonical_path or planning_dir / "codex-plan.md"
@@ -64,10 +67,10 @@ def deep_plan_generate_section_prompts(args: argparse.Namespace) -> int:
         instructions = {
             "section": section,
             "depth": depth,
-            "dependency_evidence": _policy.SECTION_DEPENDENCY_EVIDENCE,
+            "dependency_evidence": _prompt_texts.SECTION_DEPENDENCY_EVIDENCE,
             "max_words": budgets["plan"] if section_path == canonical_path else budgets["section"],
         }
-        text = _policy.SECTION_PROMPT.format(**instructions, **references)
+        text = _prompt_texts.SECTION_PROMPT.format(**instructions, **references)
         if _markdown.word_count(text) > 300:
             if reference_file is None:
                 from ..checks import mutable_inputs
@@ -76,7 +79,7 @@ def deep_plan_generate_section_prompts(args: argparse.Namespace) -> int:
                 reference_file = prompts_dir / f"section-inputs-{mutable_inputs.digest(references)}.json"
                 _storage.write_json(reference_file, references)
             header = f"Resolve paths using `{reference_file.name}` beside this prompt."
-            text = header + "\n\n" + _policy.SECTION_PROMPT.format(**instructions, **{key: key for key in references})
+            text = header + "\n\n" + _prompt_texts.SECTION_PROMPT.format(**instructions, **{key: key for key in references})
         prompt_path.write_text(text, encoding="utf-8")
         prompts.append(str(prompt_path))
 
@@ -185,7 +188,7 @@ def trace_export(args: argparse.Namespace) -> int:
 
 def agent_prompts(args: argparse.Namespace) -> int:
     planning_dir = _storage.resolve_path(args.planning_dir)
-    prompt_names = sorted(_policy.PROMPT_TYPES) if args.type == "all" else [args.type]
+    prompt_names = sorted(_prompt_texts.PROMPT_TYPES) if args.type == "all" else [args.type]
     prompts_dir = planning_dir / ".prompts" / "agents"
     prompts_dir.mkdir(parents=True, exist_ok=True)
     written: list[str] = []
@@ -195,7 +198,7 @@ def agent_prompts(args: argparse.Namespace) -> int:
         path.write_text(
             (
                 f"# {name.replace('-', ' ').title()}\n\n"
-                f"{_policy.PROMPT_TYPES[name]}\n\n"
+                f"{_prompt_texts.PROMPT_TYPES[name]}\n\n"
                 f"Planning directory: `{planning_dir}`\n\n"
                 f"Apply the engineering standard: `{engineering_path}`.\n\n"
                 "Use only evidence from the repository and named planning artifacts. "

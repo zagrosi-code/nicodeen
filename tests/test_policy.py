@@ -93,7 +93,7 @@ def test_an_agent_cannot_widen_the_policy_of_its_own_run(tmp_path, approved):
 def test_a_command_that_a_record_names_is_checked_too(tmp_path, approved):
     approved(tmp_path, [["npm", "test"]])
     with pytest.raises(PermissionError, match="`git push` is not among"):
-        forge().verification._capture(["git", "push"], tmp_path, 5)
+        forge().verification.run_check(["git", "push"], tmp_path, 5)
 
 
 def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper(tmp_path, approved):
@@ -112,14 +112,32 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     assert "approved" not in payload["error"]
 
 
-@pytest.mark.parametrize("command, what", [
-    ("install-codex", "change what is installed"), ("hooks uninstall --target-dir . --host claude", "change what is installed"),
-    ("provider-review --provider openai --model m --input x --output y", "send the project to another provider"),
-    ("project-settle --planning-dir . --change c --same-meaning fine", "rule that a changed requirement means the same")])
-def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, command, what):
+@pytest.mark.parametrize("what, commands", [
+    ("change what is installed", ["install-codex", "auto-update install", "hooks uninstall --target-dir . --host claude"]),
+    ("send the project to another provider", [
+        "provider-review --provider openai --model m --input x --output y", "design pictures p.json --out o",
+        "route-model --role whole-review --allow-provider openai"]),
+    ("run a driver that has to be reviewed first", [
+        "outcomes reproduce --events e --fingerprint f --driver d --expect x --proposal p"]),
+    ("write to the team's board", ["team start --task t", "team init --name n", "team finish --session s --generation 1 --note n"]),
+    ("download a tool", ["mutation-gate --planning-dir . --allow-download"]),
+    ("answer a question", ["question answer return-shipping a"]),
+    ("rule that a changed requirement means the same", ["project-settle --planning-dir . --change c --same-meaning fine"]),
+    ("start or stop a run", ["overnight start", "overnight stop"])])
+def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
+    """Looked up in the real command line, so that a handler with a new name cannot slip through."""
     approved(tmp_path)
-    code, payload = run(forge(), *command.split())
-    assert code == 1 and f"cannot {what}: only the user can" in payload["error"]
+    runtime = forge()
+    for command in commands:
+        with pytest.raises(PermissionError, match=f"cannot {what}: only the user can"):
+            runtime.unattended.check(runtime.cli.build_parser().parse_args(command.split()))
+
+
+def test_the_command_line_itself_refuses_it(tmp_path, approved):
+    approved(tmp_path)
+    code, payload = run(forge(), "project-settle", "--planning-dir", str(tmp_path), "--change", "c", "--same-meaning", "fine")
+    assert code == 1 and "only the user can" in payload["error"]
+    assert run(forge(), "question", "list", "--path", str(tmp_path))[0] == 0
 
 
 def test_a_lost_approval_stops_the_session(tmp_path, monkeypatch):

@@ -1,6 +1,6 @@
 """Install nicodeen in Codex, compare what is installed with this source, check a release.
 
-The commands are `install`, `update-check` and `release-check`; `auto_update` is the one that looks for new releases.
+The commands are `install`, `update-check` and `release-check`; `auto-update`, in `automatic_updates`, is the one that looks for new releases.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.throwaway import ThrowawayFolder
 from ..plan import gates as _gates
 from . import codex_config as _codex_config
@@ -34,6 +35,7 @@ DOCTOR_TIMEOUT_SECONDS = 60
 SUITE_COMMAND = ["uv", "run", "--with", "pytest", "python", "-m", "pytest"]
 # Packages leave out .github/ and most of tools/, which the suite reads, so only a source tree holds this file.
 SUITE_INPUT = ".github/workflows/validate.yml"
+
 
 def release_check(args: argparse.Namespace) -> int:
     with ThrowawayFolder(prefix="forge-release-check-") as directory:
@@ -51,10 +53,12 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
                       f"Run `{' '.join(SUITE_COMMAND)}` in a source checkout; release-check without --run-tests still "
                       "verifies this package."),
         }, 1)
-    modules = sorted(os.path.join(folder, name) for folder, _, names in _storage.walk(scripts)
+    modules = sorted(os.path.relpath(os.path.join(folder, name), plugin_root) for folder, _, names in _storage.walk(scripts)
                      for name in names if name.endswith(".py")) if scripts.is_dir() else []
+    # The list goes in through stdin: Windows ends a command line at 32,767 characters, fewer than all the names need.
+    given = {"compile-cli": "\n".join(modules or [os.path.join("scripts", "zagrosi_skills.py")])}
     checks: list[tuple[str, list[str]]] = [
-        ("compile-cli", [sys.executable, "-m", "py_compile", *modules]),
+        ("compile-cli", [sys.executable, "-X", "utf8", "-m", "py_compile", "-"]),
         ("release-version", [sys.executable, str(plugin_root / "tools/sync_release.py"), "--plugin-root", str(plugin_root), "--check"]),
         ("package-doctor", [sys.executable, str(plugin_root / "scripts/zagrosi_skills.py"), "doctor", "--plugin-root", str(plugin_root), "--strict"]),
         ("runtime-manifest", [sys.executable, str(plugin_root / "tools" / "update_runtime_manifest.py"), "--plugin-root", str(plugin_root), "--check"]),
@@ -93,7 +97,8 @@ def _release_check(args: argparse.Namespace, config_path: Path) -> int:
         name, command = check
         check_started = time.monotonic()
         try:
-            result = subprocess.run(command, cwd=plugin_root, capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+            result = subprocess.run(command, cwd=plugin_root, input=given.get(name), capture_output=True, encoding="utf-8",
+                                    errors="replace", timeout=300)
             return {
                 "name": name,
                 "command": " ".join(command),
@@ -194,7 +199,7 @@ def update_check(args: argparse.Namespace) -> int:
     restart_required = not codex_current or claude["current"] is False or "legacy" in claude
     next_steps: list[str] = []
     if not codex_current:
-        command = _output.shell_command([
+        command = _wording.shell_command([
             _command_args.INTERPRETER, str(plugin_root / "scripts/zagrosi_skills.py"), "self-update",
             "--plugin-root", str(plugin_root), "--config", str(config_path),
         ])

@@ -16,19 +16,17 @@ from pathlib import Path
 from typing import Any
 import unicodedata
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
+from . import rule_globs as _rule_globs
 from . import rule_sources as _rule_sources
+from .rule_limits import LESSON_BYTES, LESSON_ENTRIES, LEVELS
 
 # DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore the store's files.
 PATHS = tuple(f"{state}/lessons.md" for state in _policy.STATE_DIRS)
 FOLDERS = tuple(f"{state}/lessons" for state in _policy.STATE_DIRS)
-# Each file stays small enough to read and edit whole: retire, merge or move entries before adding to a full one.
-MAX_ENTRIES = 30
-MAX_BYTES = 12_000
-# DEC-002: the most `lessons select` loads at once, what one full file holds.
-BUDGET = MAX_BYTES
 FIELDS = ("applies_when", "retire_when")
 # Rule fields count only in the `name: value` lines directly under the title, so prose further down never parses
 # as one.
@@ -157,8 +155,8 @@ def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
     # Count the bytes every checkout shares: no byte order mark, LF line endings.
     data = data.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
     problems = []
-    if len(data) > MAX_BYTES:
-        problems.append(f"{name} has {len(data)} bytes; the cap is {MAX_BYTES}. Retire or merge entries.")
+    if len(data) > LESSON_BYTES:
+        problems.append(f"{name} has {len(data)} bytes; the cap is {LESSON_BYTES}. Retire or merge entries.")
     try:
         text: str | None = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -246,13 +244,13 @@ def _fields(title: str, lines: list[str], title_line: int) -> tuple[dict[str, st
                        "starting with a letter or digit.")
     if value := fields.get("level"):
         level = " ".join(value.upper().split())
-        if level not in _rule_sources.LEVELS:
+        if level not in LEVELS:
             defects.append(f"Lesson '{title}' has level {value!r}; use MUST, MUST NOT, SHOULD or SHOULD NOT.")
         elif "id" not in fields:
             defects.append(f"Lesson '{title}' has a level but no id.")
         fields["level"] = level
     for pattern in _patterns(fields):
-        if problem := _rule_sources.pattern_problem(pattern):
+        if problem := _rule_globs.pattern_problem(pattern):
             defects.append(f"Lesson '{title}' has paths entry {pattern!r}, which {problem}.")
     return fields, defects, warnings
 
@@ -270,10 +268,10 @@ def _entries(text: str, name: str, owners: dict[str, tuple[str, str]]) -> tuple[
     starts with that file's name."""
     entries: list[dict[str, Any]] = []
     prefix = "" if name in PATHS else f"{name}: "
-    shown = [line.rstrip() for line in _markdown.LINE_ENDING.split(_markdown.visible_markdown(text))]
+    shown = [line.rstrip() for line in _markdown_layout.LINE_ENDING.split(_markdown_layout.visible_markdown(text))]
     visible, warnings = _rule_sources.visible_lines(name, text)
     headings = [(index, heading[1]) for index, line in enumerate(visible)
-                if (heading := _markdown.atx_heading(line)) and heading[0] == 2]
+                if (heading := _markdown_layout.atx_heading(line)) and heading[0] == 2]
     for (start, title), end in zip(headings, [*(index for index, _ in headings[1:]), len(visible)]):
         rest = visible[start + 1:end]
         fields, defects, notes = _fields(title, rest, start + 1)
@@ -305,10 +303,10 @@ def check(target_dir: Path) -> dict[str, Any] | None:
     listed, full = [], False
     for file in store.files:
         problems.extend(file.problems)
-        if len(file.entries) > MAX_ENTRIES:
-            problems.append(f"{file.path} has {len(file.entries)} entries; the cap is {MAX_ENTRIES}. "
+        if len(file.entries) > LESSON_ENTRIES:
+            problems.append(f"{file.path} has {len(file.entries)} entries; the cap is {LESSON_ENTRIES}. "
                             "Retire or merge entries.")
-        full = full or len(file.entries) > MAX_ENTRIES or file.size > MAX_BYTES
+        full = full or len(file.entries) > LESSON_ENTRIES or file.size > LESSON_BYTES
         warnings += [*file.warnings, *(warning for entry in file.entries for warning in entry["warnings"])]
         problems.extend(problem for entry in file.entries for problem in entry["problems"])
         listed.append({"path": file.path, "entries": len(file.entries), "bytes": file.size})
@@ -377,7 +375,7 @@ def _unfit(words: str) -> str | None:
     from ..core import redaction as _redaction
 
     if (plain := _redaction.redact(words)) != words:
-        return f"This looks like it holds a secret, and lessons are shared with the project: {_markdown.brief(plain, 200)}"
+        return f"This looks like it holds a secret, and lessons are shared with the project: {_wording.brief(plain, 200)}"
     if any(unicodedata.category(char) == "Cc" and char not in "\n\t" for char in words):
         return "This holds control characters, which a terminal would act on; leave them out."
     return None
@@ -405,7 +403,7 @@ def add(target_dir: Path, title: str, *, file: str | None = None, text: str = ""
         likeness = sorted(((difflib.SequenceMatcher(None, title.casefold(), entry["title"].casefold()).ratio(), item.path, entry)
                            for item in files.values() for entry in item.entries), key=lambda row: -row[0])
         if same := next((f"{path}:{entry['line']} {entry['title']}" for _, path, entry in likeness if _sense(entry["title"]) == _sense(title)), None):
-            raise ValueError(f"The lessons already say this; edit that entry instead: {_markdown.shown(same)}")
+            raise ValueError(f"The lessons already say this; edit that entry instead: {_wording.shown(same)}")
         near = [f"{path}:{entry['line']} {entry['title']}" for score, path, entry in likeness if score >= 0.5][:3]
         kept = files.get(name)
         if kept and (kept.text is None or kept.problems):
@@ -422,7 +420,7 @@ def add(target_dir: Path, title: str, *, file: str | None = None, text: str = ""
             raise ValueError("The lesson must read as one entry: a plain title, no heading in its text, and no comment or code block left open in it or before it.")
         if problems := entries[-1]["problems"] + entries[-1]["warnings"]:
             raise ValueError(" ".join(problems))
-        if len(entries) > MAX_ENTRIES or len(after.encode()) > MAX_BYTES:
+        if len(entries) > LESSON_ENTRIES or len(after.encode()) > LESSON_BYTES:
             raise ValueError(f"{name} is full. {FULL.format(folder=f'{state}/lessons')}")
         path = target_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,4 +428,4 @@ def add(target_dir: Path, title: str, *, file: str | None = None, text: str = ""
         held = path.read_bytes().rstrip() if before else b""
         ending = b"\r\n" if b"\r\n" in held else b"\n"
         _storage.write_bytes(path, held + (ending * 2 if held else b"") + added.encode().replace(b"\n", ending))
-        return _markdown.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})
+        return _wording.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})

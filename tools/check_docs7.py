@@ -130,17 +130,17 @@ class PublicDocs(unittest.TestCase):
                 self.assertEqual(Path(found).parts[-3], version)
 
     def test_guardrails_guide(self):
-        guardrails = load_helper().guardrails
+        config = load_helper().guard_config
         guide = (SITE / "guardrails.mdx").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"^\| `([a-z-]+)` \|", guide, re.MULTILINE), list(guardrails.RULES))
+        self.assertEqual(re.findall(r"^\| `([a-z-]+)` \|", guide, re.MULTILINE), list(config.RULES))
         examples = re.findall(r"^```json\n(.+?)^```", guide, re.MULTILINE | re.DOTALL)
         self.assertEqual(len(examples), 2)
         for example in examples:
             with self.subTest(config=example), tempfile.TemporaryDirectory() as project:
-                path = Path(guardrails.config_path(project))
+                path = Path(config.config_path(project))
                 path.parent.mkdir()
                 path.write_text(example, encoding="utf-8")
-                self.assertIsNone(guardrails.load_config(project).error)
+                self.assertIsNone(config.load_config(project).error)
 
     def test_update_guide(self):
         updates = load_helper().automatic_updates

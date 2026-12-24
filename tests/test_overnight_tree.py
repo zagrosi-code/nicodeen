@@ -97,8 +97,7 @@ def helper(command: str) -> list[str]:
 
 
 def test_files_set_aside_outlast_the_states_that_a_long_night_saves(night, monkeypatch):
-    undo = night.runtime.undo
-    monkeypatch.setattr(undo, "KEEP", 3)
+    monkeypatch.setattr(night.runtime.undo_save, "KEEP", 3)
 
     def half():
         write(night.root / "half.py", "HALF = 'three hours of work'\n")
@@ -106,7 +105,7 @@ def test_files_set_aside_outlast_the_states_that_a_long_night_saves(night, monke
     def busy():
         for number in range(5):
             write(night.root / "work.py", f"N = {number}\n")
-            undo.save(night.root, "command", f"rm {number}")
+            night.runtime.undo_save.save(night.root, "command", f"rm {number}")
         (night.root / "work.py").unlink()
         return night.build(BILLING, REPORTS)()
 
@@ -119,7 +118,7 @@ def test_files_set_aside_outlast_the_states_that_a_long_night_saves(night, monke
 
 def test_what_undo_cannot_keep_stays_where_it_is(night):
     def stuck():
-        (night.root / "sample.bin").write_bytes(b"x" * (night.runtime.undo.FILE_LIMIT + 1))
+        (night.root / "sample.bin").write_bytes(b"x" * (night.runtime.undo_scan.FILE_LIMIT + 1))
 
     night.go(stuck, night.build(BILLING, REPORTS))
     assert night.state()["aside"] == {} and (night.root / "sample.bin").exists()

@@ -16,69 +16,44 @@ CEILINGS = {
     "brief": 650,
     "browser": 650,
     "build_measurements": 550,
-    "cli": 1_050,
-    "compatibility": 900,
+    "compatibility": 800,
     "context": 600,
     "debugging": 750,
     "design_check": 650,
     "design_pictures": 600,
     "detached_state": 550,
     "differential": 550,
-    "direct": 550,
     "doc_check": 650,
     "example_rounds": 900,
     "finish_check": 550,
-    "flights": 550,
-    "guard_data": 800,
-    "guard_shell": 3_150,
-    "guardrails": 4_350,
     "handoff_host": 750,
-    "hooks": 1_400,
     "integrity": 900,
-    "ledger": 1_100,
-    "leftovers": 1_000,
     "lost_files": 600,
-    "markdown": 900,
     "mutable_inputs": 800,
-    "mutation": 1_000,
-    "output": 1_000,
-    "policy": 1_100,
     "projects": 650,
     "provenance": 600,
     "recovery": 550,
     "review_findings": 700,
     "review_map": 900,
     "review_packet": 800,
-    "rule_sources": 650,
-    "rules": 950,
-    "scheduling": 600,
     "sealed": 900,
-    "security_doors": 1_050,
-    "state": 550,
-    "state_first": 850,
+    "state_first": 800,
     "transaction_io": 850,
-    "undo": 1_500,
-    "usage": 600,
     "validation": 700,
     "why": 800,
-    "workflows": 650,
 }
 # Modules that import each other, some of them only inside a function. One may leave its cycle, but none may join one:
 # move what both need into a module that imports neither, or pass it in.
 CYCLES = [
-    "lost_files undo",
     "session storage",
     "lessons rule_sources",
     "event_intake outcomes",
     "team_inbox team_state",
-    "pr_split pull_requests",
-    "guardrails hooks rule_briefs",
-    "actions architecture artifacts attestation attestation_records before_runs brief build_measurements carried "
-    "change_snapshot compatibility context context_links debugging differential direct example_rounds features "
-    "flights gates group_evidence integrity journeys ledger mutable_inputs mutation mutation_plan mutation_stryker "
-    "own_change planning_contract projects proof_inputs provenance reanchor red_runs resume review_findings "
-    "review_map rules scheduling scoring sealed state state_first status team_plans team_workflow traceability "
-    "usage validation verification verification_allowance wrong_versions",
+    "actions artifacts attestation_records before_runs brief carried change_snapshot compatibility context "
+    "context_links debugging differential example_rounds features gates group_evidence integrity journeys "
+    "mutable_inputs own_change planning_contract projects proof_inputs provenance red_runs review_findings "
+    "review_map scoring sealed state state_first team_plans team_workflow traceability validation verification "
+    "verification_allowance wrong_versions",
 ]
 # The loader in scripts/zagrosi_skills.py sets these on the package, so they name no module.
 LOADER_NAMES = {"CLI_PATH", "MODULE_NAMES", "verify_sources", "exact_handoff_cli_shape", "selects_handoff"}
@@ -104,7 +79,7 @@ def folders():
 def imports(path):
     """The line and the module of each relative import, also inside a function; None where it names no module."""
     for node in ast.walk(trees()[path]):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_runtime":  # The guard's own way to import.
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "runtime":  # The guard's own way to import.
             found = tuple(node.args[0].value.split("."))
             yield node.lineno, found if found in modules() else None
         elif isinstance(node, ast.ImportFrom) and node.level:
@@ -174,7 +149,7 @@ def test_every_import_names_a_module():
 def test_a_search_finds_every_command():
     """AGENTS.md leads from a command to its code by a search for `add_parser("undo"`."""
     source = {path: path.read_text(encoding="utf-8") for path in FORGE.rglob("*.py")}
-    names = re.findall(r'"name": "([\w-]+)"', source[FORGE / "core/policy.py"])
+    names = re.findall(r'"name": "([\w-]+)"', source[FORGE / "core/command_catalog.py"])
     assert names and [name for name in names if not any(f'add_parser("{name}"' in text for text in source.values())] == []
 
 

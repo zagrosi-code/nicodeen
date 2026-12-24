@@ -198,7 +198,9 @@ def test_pr_covers_every_module_and_platform_smokes():
     windows = Counter(f"tests/test_{name}.py" for name in (
         "attestation_records", "verification_history", "rule_briefs", "workflow_efficiency"))
     aliases = Counter(f"tests/test_{name}.py" for name in (
-        "guardrails", "certificates", "external_plans", "review_packet", "detached_recording", "routing", "runtime_binding"))
+        "guard_answers", "guard_binary_commit", "guard_delete", "guard_install", "guard_push", "guard_secrets", "guard_shell",
+        "guard_shell_state", "guard_tamper", "guard_wipe_data",
+        "certificates", "external_plans", "review_packet", "detached_recording", "routing", "runtime_binding"))
     assert selected["windows-latest", "3.12"] == platform + windows
     assert selected["macos-latest", "3.12"] == platform + aliases + Counter([NATIVE])
     runtime = Counter(f"tests/test_{name}.py" for name in (

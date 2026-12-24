@@ -259,10 +259,10 @@ def test_a_question_reads_as_something_to_answer(tmp_path):
     ask(project / REPORTS, "report-format", "interface", "--requirement", "REQ-004", question=(
         "--question", "Which format?", "--option", "Reports are CSV files."))
     questions = runtime.questions.load(project)
-    assert runtime.question_cli.shown(questions["return-shipping"]) == [
+    assert runtime.question_commands.shown(questions["return-shipping"]) == [
         "return-shipping (money, REQ-002; holds back 02-billing)", "  Who pays return shipping?",
         "    a  The customer pays return shipping. (recommended) No label service is needed.",
         "    b  The shop pays return shipping. It needs a carrier account."]
-    assert runtime.question_cli.shown(questions["report-format"])[2] == "    a  Reports are CSV files. (assumed for now)"
+    assert runtime.question_commands.shown(questions["report-format"])[2] == "    a  Reports are CSV files. (assumed for now)"
     code, listed = run(runtime, "question", "list", "--path", str(project / BILLING))
     assert code == 0 and [question["name"] for question in listed["questions"]] == ["report-format", "return-shipping"]

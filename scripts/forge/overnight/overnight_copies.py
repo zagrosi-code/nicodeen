@@ -10,14 +10,14 @@ import shutil
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..checks import mutable_inputs as _mutable_inputs
 from ..core import policy as _policy
+from ..core import tool_files as _tool_files
 
 FOLDER = "copies"
 MOST_BYTES, MOST_FILES = 200 * 1024 * 1024, 2000
 # What tools write and can write again.
 MADE = frozenset({
-    *_mutable_inputs.CACHE_DIRECTORIES, "node_modules", "bower_components", ".venv", "venv", "site-packages", ".tox", ".nox", ".eggs",
+    *_tool_files.CACHE_DIRECTORIES, "node_modules", "bower_components", ".venv", "venv", "site-packages", ".tox", ".nox", ".eggs",
     "dist", "build", "out", "target", "bin", "obj", "coverage", "htmlcov", ".nyc_output", "test-results", "playwright-report", ".next",
     ".nuxt", ".output", ".svelte-kit", ".astro", ".angular", ".vite", ".parcel-cache", ".turbo", ".cache", ".gradle", ".dart_tool",
     ".terraform", "pods", "deriveddata", ".git", *_policy.STATE_DIRS})

@@ -11,8 +11,10 @@ from typing import Any
 
 from ..checks import compatibility as _compatibility
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..implement import state_first as _state_first
 from ..overnight import unattended as _unattended
@@ -22,10 +24,10 @@ from ..plan import decisions as _decisions
 from ..plan import sections as _sections
 from ..plan import validation as _validation
 from . import brief as _brief
-from . import ledger as _ledger
 from . import projects as _projects
-from . import question_cli as _question_cli
+from . import question_commands as _question_commands
 from . import questions as _questions
+from . import unit_evidence as _unit_evidence
 
 HEADING = "## Answers"  # In the brief and in a section, over every line that came from an answer.
 SAID = re.compile(r"\(([a-z0-9-]+), answered \d{4}-\d\d-\d\d\)\s*$")  # What such a line ends with.
@@ -57,7 +59,7 @@ def _under_heading(text: str, line: str) -> str:
     if HEADING not in rows:
         return _inserted(f"{text.rstrip()}\n\n{HEADING}\n", line, None)
     later = range(rows.index(HEADING) + 1, len(rows))
-    return _inserted(text, line, next((index + 1 for index in later if _markdown.atx_heading(rows[index])), None))
+    return _inserted(text, line, next((index + 1 for index in later if _markdown_layout.atx_heading(rows[index])), None))
 
 
 def _in_spec(text: str, line: str, ids: Collection[str]) -> str:
@@ -66,7 +68,7 @@ def _in_spec(text: str, line: str, ids: Collection[str]) -> str:
     if (again := _replaced(text, line)) is not None:
         return again
     blocks = _context.context_blocks(text)
-    heads = [start for start, body, _ in blocks if _markdown.atx_heading(body.split("\n")[0])]
+    heads = [start for start, body, _ in blocks if _markdown_layout.atx_heading(body.split("\n")[0])]
     ends = [next((head for head in heads if head > start), None) for start, _, named in blocks if named.intersection(ids)]
     placed = [_inserted(text, line, end) for end in dict.fromkeys([*ends, None])]
     return next((told for told in placed if (line, frozenset(ids)) in _blocks(told)), placed[0])
@@ -123,7 +125,7 @@ def _settle(root: Path, ids: list[str], ruling: str | None) -> None:
 def _built(plan: Path, ids: Collection[str], files: Collection[Path]) -> list[str]:
     """What was begun by what these files said before: the sections of these requirements where the spec changes, and a
     section that changes with those that build on it. A Direct or state-first plan has no section files: all of it."""
-    unit = _ledger.read_unit(plan)
+    unit = _unit_evidence.read_unit(plan)
     if unit.state == "untracked":
         return [plan.name]
     sections = {path.stem for path in files if path.parent == plan / "sections"}
@@ -193,7 +195,7 @@ class _Answer:
         if manifest.source is None:
             raise ValueError(f"The project's brief is gone: name it as `source` in {root / 'project-manifest.md'}.")
         owned = {unit: mine for unit, names in manifest.ownership.requirements.items() if (mine := [name for name in ids if name in names])}
-        planned = {unit: _ledger.read_unit(root / unit).state not in ("missing", "unplanned") for unit in owned}
+        planned = {unit: _unit_evidence.read_unit(root / unit).state not in ("missing", "unplanned") for unit in owned}
         edits = {manifest.source: _edited(manifest.source, self.line(ids), ids, lambda text: _under_heading(text, self.line(ids)), _stated)}
         again, respecified = [], set()
         for unit, mine in owned.items():
@@ -273,7 +275,7 @@ def _chosen(question: dict[str, Any], words: list[str]) -> str:
     lettered = LETTER.fullmatch(said)
     if options and (len(said) == 1 or lettered):
         letter, marked, more = lettered.groups() if lettered else (said, "", "")
-        letters = _question_cli.LETTERS[:len(options)]
+        letters = _question_commands.LETTERS[:len(options)]
         if not more and letter.lower() not in letters:
             raise ValueError(f"{question['name']} has the answers {', '.join(letters)}: give one, or your own words.")
         chosen = options[letters.index(letter.lower())]["answer"] if letter.lower() in letters else None
@@ -286,7 +288,7 @@ def _chosen(question: dict[str, Any], words: list[str]) -> str:
 
 def _about(here: _questions.Place, question: dict[str, Any], given: list[str]) -> dict[str, Any]:
     """The question with the requirements its answer belongs to, without which the build would never read it."""
-    known = _question_cli.requirements(here)
+    known = _question_commands.requirements(here)
     if unknown := [name for name in given if name not in known]:
         raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement.")
     ids = list(dict.fromkeys([*(name for name in question["requirements"] if name in known), *given]))
@@ -294,12 +296,12 @@ def _about(here: _questions.Place, question: dict[str, Any], given: list[str]) -
         held = _questions.units(question["blocks"])
         near = [name for name, unit in known.items() if unit is None or unit in held] or list(known)
         raise ValueError(f"{question['name']} names no requirement, so the brief has no place for its answer. Add --requirement with the "
-                         f"one it is about: {_markdown.some(near, 12)}.")
+                         f"one it is about: {_wording.some(near, 12)}.")
     return {**question, "requirements": ids}
 
 
 def answer(args: argparse.Namespace) -> dict[str, Any]:
-    here = _question_cli.find(args.path, args.name)
+    here = _question_commands.find(args.path, args.name)
     with _unattended.alone(here.root, here.folder.parent) as place:
         asked = _questions.load(here.root)
         if _decisions.DECISION_ID_RE.fullmatch(args.name.upper()):
@@ -308,7 +310,7 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
         elif not (question := asked.get(args.name)):
             raise ValueError(f"There is no question {args.name}. Those here: {', '.join(asked) or 'none'}.")
         text, question = _chosen(question, args.answer), _about(here, question, args.requirement)
-        if unknown := [name for name in _markdown.requirement_ids(text) if name not in _question_cli.requirements(here)]:
+        if unknown := [name for name in _markdown.requirement_ids(text) if name not in _question_commands.requirements(here)]:
             raise ValueError(f"{here.root} has no {', '.join(unknown)}: the brief would ask for a requirement nobody wrote.")
         later = place / _unattended.ANSWERS / f"{question['name']}.json"
         done = {"answered": question["name"], "answer": text, "path": str(here.root)}
@@ -323,7 +325,7 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
         again = take(here.root, question, text)
     missed = [str(other) for other in _unattended.elsewhere(here.root)]
     return {**done, "again": again, "next_action": _next(question, again),
-            **({"also": [_output.shell_command(command("question", "answer", args.name, *args.answer, "--path", other))
+            **({"also": [_wording.shell_command(command("question", "answer", args.name, *args.answer, "--path", other))
                          for other in missed]} if missed else {})}
 
 

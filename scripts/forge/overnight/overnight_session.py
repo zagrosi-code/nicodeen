@@ -11,10 +11,11 @@ from typing import Any
 from .. import CLI_PATH
 from ..checks import verification as _verification
 from ..core import headless as _headless
-from ..core import markdown as _markdown
-from ..core import output as _output
+from ..core import markdown_layout as _markdown_layout
 from ..core import storage as _storage
-from ..hooks import hooks as _hooks
+from ..core import wording as _wording
+from ..hooks import hook_entries as _hook_entries
+from ..hooks import hook_table as _hook_table
 from ..install import hosts as _hosts
 from ..plan import evidence as _evidence
 from ..plan import sections as _sections
@@ -54,8 +55,8 @@ def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Pat
     permission. `held` are files and folders only the user changes. The guard refuses the other commands that those settings allow."""
     allowed = [shlex.join(words) for _, words in map(_unattended.in_folder, asked["commands"] or asked["outside"])]
     hooks: dict[str, list[dict[str, Any]]] = {}
-    for hook in ("guard", *_hooks.UNDO):
-        hooks.setdefault(_hooks.HOOKS[hook][0], []).append(_hooks._group("claude", hook, root))
+    for hook in ("guard", *_hook_table.UNDO):
+        hooks.setdefault(_hook_table.HOOKS[hook][0], []).append(_hook_entries.render_group("claude", hook, root))
     return {
         "permissions": {
             "allow": ["Skill", *(f"Bash({command} *)" for command in (*HELPER, *GIT, *allowed))],
@@ -121,7 +122,7 @@ def prompt(asked: Mapping[str, Any], step: Step, ends: str, notes: Iterable[str]
 
 def shown(asked: Mapping[str, Any], root: Path, folder: Path, dollars: float | None) -> str:
     """The very command a session starts with, as the user can read and run it."""
-    return (f"cd {shlex.quote(str(root))} && {_output.pretty_command(command(asked, root, folder, dollars))} "
+    return (f"cd {shlex.quote(str(root))} && {_wording.pretty_command(command(asked, root, folder, dollars))} "
             f"< {shlex.quote(str(folder / _headless.PROMPT))}")
 
 
@@ -135,7 +136,7 @@ def commands(root: Path, project: Path) -> tuple[list[list[str]], list[list[str]
         planned.append(progress.get("project_config", {}).get("test_command") or "")
         for name in progress.get("sections", []):
             path = project / unit / "sections" / f"{name}.md"
-            planned += _COMMAND.findall(_markdown.visible_markdown(_storage.read_text(path)) if path.is_file() else "")
+            planned += _COMMAND.findall(_markdown_layout.visible_markdown(_storage.read_text(path)) if path.is_file() else "")
     found: list[list[str]] = []
     others: list[list[str]] = []
     for text in (*named, *planned):

@@ -20,16 +20,16 @@ from .. import CLI_PATH
 from ..changes import provenance as _provenance
 from ..checks import mutable_inputs as _mutable_inputs
 from ..core import headless as _headless
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..install import hosts as _hosts
 from ..project import decision_policy as _decision_policy
 from ..project import ledger as _ledger
-from ..project import question_cli as _question_cli
+from ..project import question_commands as _question_commands
 from ..team import team as _team
-from . import overnight as _overnight
+from . import overnight_cli as _overnight_cli
 from . import overnight_copies as _copies
 from . import overnight_run as _overnight_run
 from . import overnight_session as _session
@@ -52,7 +52,7 @@ def place(path: str | None) -> tuple[Path, Path]:
         root = _provenance.repo_root(Path.cwd())
         if (last := _unattended.load(_unattended.folder(root))) and Path(last["project"]).is_dir():
             return root, Path(last["project"])
-    here = _question_cli.find(path)
+    here = _question_commands.find(path)
     if not here.project:
         raise ValueError(f"{here.root} is no project: a run builds one unit after another. Split the brief into units with the "
                          "Project skill first; a plan on its own is one session's work.")
@@ -96,8 +96,8 @@ def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any
         raise ValueError("--sandbox is Claude Code's; Codex always works in its own sandbox.")
     if args.network and host != "codex":
         raise ValueError("--network opens Codex's sandbox. For Claude Code, --allow the commands that need the network.")
-    if not 0 < args.hours <= _overnight.MOST_HOURS:
-        raise ValueError(f"--hours takes up to {_overnight.MOST_HOURS}.")
+    if not 0 < args.hours <= _overnight_cli.MOST_HOURS:
+        raise ValueError(f"--hours takes up to {_overnight_cli.MOST_HOURS}.")
     allowed = [shlex.split(text) for text in args.allow]
     if any(not argv or "*" in argv[0] or argv[0].startswith("-") for argv in allowed):
         raise ValueError('--allow takes the words a command starts with, such as --allow "npm test".')
@@ -118,8 +118,8 @@ def _again(args: argparse.Namespace, project: Path) -> list[str]:
                                       ("--max-tokens", args.max_tokens)) if value is not None for part in (name, f"{value}")]
     return command("overnight", "start", "--path", str(project), *given,
                    *(part for text in args.allow for part in ("--allow", text)),
-                   *(["--hours", f"{args.hours:g}"] if args.hours != _overnight.HOURS and not args.until else []),
-                   *(["--session-usd", f"{args.session_usd:g}"] if args.session_usd != _overnight.SESSION_USD else []),
+                   *(["--hours", f"{args.hours:g}"] if args.hours != _overnight_cli.HOURS and not args.until else []),
+                   *(["--session-usd", f"{args.session_usd:g}"] if args.session_usd != _overnight_cli.SESSION_USD else []),
                    *(["--each", args.each] if args.each != "unit" else []),
                    *(["--sandbox"] if args.sandbox else []), *(["--network"] if args.network else []))
 
@@ -157,14 +157,14 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
                          "claim nothing, so build here while you are there.")
     if own := _overnight_run.of_the_user(root, folder, _unattended.load(folder), _tree.dirty(root, project)):
         raise ValueError("Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: "
-                         f"{_markdown.some(own)}.")
+                         f"{_wording.some(own)}.")
     if lock := _tree.locked(root):
         raise ValueError(f"Git's own lock is there, so a run could commit nothing: {lock}. If no Git command is at work here, one was "
                          "cut off: delete that file.")
     for argv in asked["commands"] or asked["outside"]:
         for text in _session.refused(asked["decisions"]):
             if _unattended.covers(text.split(), _unattended.in_folder(argv)[1]):
-                raise ValueError(f"`{_output.pretty_command(argv)}` reaches others, and what is published waits for you. To leave that to "
+                raise ValueError(f"`{_wording.pretty_command(argv)}` reaches others, and what is published waits for you. To leave that to "
                                  'the agent, set {"decisions": {"publishing": "decide"}} in .nicodeen/config.json.')
     paid = _account(asked["host"])
     cap = "max_usd" if asked["host"] == "claude" else "max_tokens"
@@ -193,12 +193,12 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
         notes.append("Tests run code that the agent wrote, and nothing here limits what that does. --sandbox would.")
         notes.append("Commands that your own Claude Code settings allow do not count here: name what a unit needs with --allow.")
     if asked["sandbox"] and (out := _session.let_out(root)):
-        notes.append(f"Your own Claude Code settings let more out of the sandbox: {_markdown.some(out)}.")
+        notes.append(f"Your own Claude Code settings let more out of the sandbox: {_wording.some(out)}.")
     if asked["host"] == "codex":
         notes.append("Codex runs without your config.toml, so its own default model works unless you name one with --model.")
     taken, left = _copies.ignored(root, _tree.own(root, root / asked["project"]))
     if taken:
-        notes.append(f"Git ignores {_output.plural(len(taken), 'file')} that it could not bring back: {', '.join(taken[:3])}"
+        notes.append(f"Git ignores {_wording.plural(len(taken), 'file')} that it could not bring back: {', '.join(taken[:3])}"
                      f"{', …' if len(taken) > 3 else ''}. The run keeps a copy from before it starts.")
     if left:
         notes.append("Git ignores these too, and they are too big to copy: "
@@ -220,7 +220,7 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
 
 def _ends(asked: Mapping[str, Any], paid: str | None) -> list[str]:
     ends = _until(asked["until"]) if asked["until"] else datetime.now() + timedelta(hours=asked["hours"])
-    limits = [f"at {_output.when(ends.astimezone())}", "when everything is built, or waits for your answer"]
+    limits = [f"at {_wording.when(ends.astimezone())}", "when everything is built, or waits for your answer"]
     if asked["max_usd"]:
         limits.append(f"after {asked['max_usd']:g} dollars" + ("" if paid else " at list price, which your plan does not charge"))
     if asked["max_tokens"]:
@@ -260,7 +260,7 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
 
 def _changed(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
     """What this run may do that the last one could not, or the other way round."""
-    old, new = ([_output.pretty_command(argv) for argv in asked["commands"] or []] for asked in (before, now))
+    old, new = ([_wording.pretty_command(argv) for argv in asked["commands"] or []] for asked in (before, now))
     topics = _decision_policy.about(now["decisions"])
     return [*(f"{topics[topic]}: it {_decision_policy.LEVELS[level]}" for topic, level in now["decisions"].items()
               if before["decisions"].get(topic) != level),
@@ -279,7 +279,7 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     asked = last["asked"] if last and cut_off else _asked(args, root, project)
     paid, digest = _check(root, project, folder, asked), _mutable_inputs.digest(asked)
     if given != digest:
-        return _preview(root, project, folder, asked, paid, _output.shell_command([*again, "--approve", digest]), args.approve)
+        return _preview(root, project, folder, asked, paid, _wording.shell_command([*again, "--approve", digest]), args.approve)
     if _tree.tip(root)[0] != asked["branch"]:
         if _provenance.commit_id(root, f"refs/heads/{asked['branch']}"):
             raise ValueError(f"This run commits on {asked['branch']}: `git switch {asked['branch']}` first.")
@@ -295,7 +295,7 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _report(project: Path) -> str:
-    return _output.shell_command(command("--pretty", "overnight", "report", "--path", str(project)))
+    return _wording.shell_command(command("--pretty", "overnight", "report", "--path", str(project)))
 
 
 def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str]) -> dict[str, Any]:
@@ -311,9 +311,9 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
             said = path.read_text(encoding="utf-8", errors="replace").strip()[-1000:] or "it said nothing"
             raise ValueError(f"The run {'did not start' if process.poll() is None else 'is over already'}: {said}")
         time.sleep(.1)
-    return {"success": True, "started": True, "log": str(path), "ends": _output.when(datetime.fromtimestamp(state["ends"]).astimezone()),
+    return {"success": True, "started": True, "log": str(path), "ends": _wording.when(datetime.fromtimestamp(state["ends"]).astimezone()),
             "next_action": "leave it to work: it goes on when this session or terminal closes",
-            "report_command": _report(project), "stop_command": _output.shell_command(command("overnight", "stop", "--path", str(project)))}
+            "report_command": _report(project), "stop_command": _wording.shell_command(command("overnight", "stop", "--path", str(project)))}
 
 
 def stop(args: argparse.Namespace) -> dict[str, Any]:
@@ -345,7 +345,7 @@ def _text(payload: dict[str, Any]) -> list[str]:
                 ("next_command", "Next"), ("report_command", "See how it goes"), ("stop_command", "Stop it"))
         return [f"{label}: {payload[key]}" for key, label in said if payload.get(key)]
     host = _headless.HOSTS[payload["host"]]
-    lines = [f"Build {payload['project']} with {host} while nobody watches: {_output.plural(len(payload['units_left']), 'unit')} left "
+    lines = [f"Build {payload['project']} with {host} while nobody watches: {_wording.plural(len(payload['units_left']), 'unit')} left "
              f"({', '.join(payload['units_left']) or 'none'})", f"First: {payload['first_step']}"]
     for key, title in (("may", "It may"), ("policy", "On questions, it"), ("never", "It may not"), ("ends", "It ends"),
                        ("notes", "Good to know"), ("changed_since_last_run", "New since the last run")):

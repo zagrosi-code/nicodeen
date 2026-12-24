@@ -11,6 +11,7 @@ from ..changes import provenance as _provenance
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..plan import artifacts as _artifacts
 from ..plan import decisions as _decisions
@@ -36,7 +37,7 @@ def find(path: str | None, name: str | None = None) -> Place:
 
     roots = (holding(f"{FOLDER}/{name}.json") if name else []) or holding("project-manifest.md")
     if len(roots) != 1:
-        raise ValueError(f"Name the project's folder with --path: {_output.plural(len(roots), 'project')} in {root}"
+        raise ValueError(f"Name the project's folder with --path: {_wording.plural(len(roots), 'project')} in {root}"
                          + "".join(f", {folder.relative_to(root)}" for folder in roots[:5]) + ".")
     return Place(roots[0])
 
@@ -120,7 +121,7 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement.")
     if owners and not settles:
         mine = [name for name, unit in owners.items() if unit == here.unit] or list(owners)
-        raise ValueError(f"Name the --requirement it settles, one of {_markdown.some(mine, 12)}: the answer is written beside it, "
+        raise ValueError(f"Name the --requirement it settles, one of {_wording.some(mine, 12)}: the answer is written beside it, "
                          "and says exactly what to build again.")
     if level == "assume" and not options:
         raise ValueError("To go on with your recommendation, give it as the first --option.")
@@ -152,7 +153,7 @@ def shown(question: Mapping[str, Any]) -> list[str]:
 
 
 def how_to_answer(root: Path) -> str:
-    return _output.shell_command(command("question", "answer", "--path", str(root))) + " NAME LETTER"
+    return _wording.shell_command(command("question", "answer", "--path", str(root))) + " NAME LETTER"
 
 
 def _text(payload: dict[str, Any]) -> list[str]:
@@ -183,33 +184,3 @@ def run(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1, text=_text)
     return _output.print_json({"success": True, **payload}, 0, text=_text)
-
-
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("question", help="Ask the user without stopping, list what waits for them, answer, or say who decides what.")
-    actions = parser.add_subparsers(dest="question_action", required=True)
-    asked = actions.add_parser("ask", help="Save a question by the policy: only what it names waits for the answer.")
-    asked.add_argument("name", help="A few words joined by hyphens, such as return-shipping.")
-    asked.add_argument("--path", required=True, help="The project, unit or plan folder it is about.")
-    asked.add_argument("--topic", required=True, help="What it is about, from `question policy`, such as money or interface.")
-    asked.add_argument("--question", required=True)
-    asked.add_argument("--option", action="append", default=[], help="A whole statement that could stand in the brief, then "
-                       f"'{MARK.strip()}' and what it changes. The first is your recommendation.")
-    asked.add_argument("--requirement", action="append", default=[], help="A REQ-* it settles; repeat for each. Its unit waits.")
-    asked.add_argument("--blocks", action="append", default=[],
-                       help="Only this UNIT/section of it waits, or another UNIT does, too; repeat for each.")
-    listed = actions.add_parser("list", help="What waits for the user, and what was assumed for now.")
-    listed.add_argument("--path", help="The project or plan folder; needed only when the repository has several.")
-    listed.add_argument("--all", action="store_true", help="Answered ones too.")
-    told = actions.add_parser("answer", help="Answer one, or change what was decided for you: only what that changes is built again.")
-    told.add_argument("name", help="The question's name, or a decision's DEC-* id.")
-    told.add_argument("answer", nargs="+", help="A letter, or your own words.")
-    told.add_argument("--path", help="The project, unit or plan folder; needed only when several have a question of that name.")
-    told.add_argument("--requirement", action="append", default=[], help="The REQ-* it is about, where the question names none.")
-    told.set_defaults(func=invoke_command, handler=("project.answers", "run"))
-    policy = actions.add_parser("policy", help="Say in plain words who decides what here.")
-    policy.add_argument("--path", help="A folder of the repository; this one otherwise.")
-    for action in (asked, policy):
-        action.add_argument("--target-dir", help="The repository whose .nicodeen/config.json holds the policy, if not that of --path.")
-    for action in (asked, listed, policy):
-        action.set_defaults(func=invoke_command, handler=("project.question_cli", "run"))

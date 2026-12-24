@@ -11,8 +11,8 @@ import shlex
 from typing import Any
 
 from ..core import headless as _headless
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 
 MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the run's folder.
 APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
@@ -23,6 +23,7 @@ UNSAFE = re.compile(r"(?:^|[\s/:_-])(?:deploy|publish|release|upload|push|reset|
 # Programs whose arguments are further tasks: `make test deploy` does both.
 TASKS = ("make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "task", "nox", "invoke", "bazel")
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
+VERSION = 1  # Of that state.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
 
@@ -54,7 +55,10 @@ def running(target: Path) -> Path | None:
 def load(folder: Path) -> dict[str, Any] | None:
     """The state of the last run over a checkout."""
     path = folder / STATE
-    return _storage.load_json(path) if path.is_file() else None
+    state = _storage.load_json(path) if path.is_file() else None
+    if state is not None and state.get("version") != VERSION:
+        raise ValueError(f"Another version of nicodeen wrote {path}. Go on with that one, or move the file away to start anew.")
+    return state
 
 
 def session_folder(folder: Path, number: int) -> Path:
@@ -126,7 +130,7 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "send the project to another provider"
     if handler == "delivery.outcomes.run" and given["action"] == "reproduce":
         return "run a driver that has to be reviewed first"
-    if handler == "team.team_cli.run" and given["team_action"] not in ("status", "inbox", "check"):
+    if handler == "team.team_commands.run" and given["team_action"] not in ("status", "inbox", "check"):
         return "write to the team's board"
     if given.get("allow_download"):
         return "download a tool"
@@ -160,13 +164,13 @@ def listed(commands: Iterable[list[str]]) -> str:
     """The commands in a line of text, each once with the folders of the checkout that it is for."""
     places: dict[str, list[str]] = {}
     for folder, words in map(in_folder, commands):
-        places.setdefault(_output.pretty_command(words), []).append(folder)
+        places.setdefault(_wording.pretty_command(words), []).append(folder)
     return ", ".join(f"`{text}`" + _where(folders) for text, folders in places.items()) or "none"
 
 
 def _where(folders: list[str]) -> str:
     below = [folder for folder in folders if folder]
-    more = f" and {_output.plural(len(below) - 3, 'more folder')}" if len(below) > 3 else ""
+    more = f" and {_wording.plural(len(below) - 3, 'more folder')}" if len(below) > 3 else ""
     return (" here and" if below and "" in folders else "") + (f" in {', '.join(below[:3])}{more}" if below else "")
 
 
@@ -190,5 +194,5 @@ def check_command(argv: list[str]) -> None:
 def _check(approved: dict[str, Any], argv: list[str]) -> None:
     commands = approved["commands"]
     if argv and commands is not None and not any(covers(allowed, argv) for allowed in commands):
-        raise PermissionError(f"`{_output.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
+        raise PermissionError(f"`{_wording.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
                               "Use one of them, or go on without it and say so in your last message.")

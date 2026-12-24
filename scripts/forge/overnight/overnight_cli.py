@@ -1,4 +1,5 @@
-"""The `overnight` commands: build a project while nobody watches, end that, and report what came of it."""
+"""The options of `overnight`: build a project while nobody watches, end that, and report what came of it."""
+
 from __future__ import annotations
 
 import argparse
@@ -14,7 +15,7 @@ def _amount(text: str) -> float:
     return value
 
 
-def add_commands(sub, invoke_command) -> None:
+def add_commands(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("overnight", help="Build a project unit by unit while nobody watches, and report what came of it.")
     actions = parser.add_subparsers(dest="overnight_action", required=True)
     begin = actions.add_parser("start", help="Say what the run may do; with that approved, start it.")
@@ -41,5 +42,5 @@ def add_commands(sub, invoke_command) -> None:
                                              "what was decided for you.")
     for action in (begin, end, told):
         action.add_argument("--path", help="The project's folder; needed only when the repository has several.")
-        action.set_defaults(func=invoke_command, handler=("overnight.overnight_start", "run"))
+        action.set_defaults(handler=("overnight.overnight_start", "run"))
     told.set_defaults(handler=("overnight.overnight_report", "run"))

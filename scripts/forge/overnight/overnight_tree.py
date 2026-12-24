@@ -7,15 +7,15 @@ import time
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
-from ..guard import guardrails as _guardrails
+from ..guard import guard_config as _guard_config
 from ..implement import usage as _usage
 from ..project import handover as _handover
 from ..project import projects as _projects
 from ..project import questions as _questions
-from ..undo import undo as _undo
+from ..undo import undo_save as _undo_save
 
 PATHS = 200  # Per Git command, well under every system's limit.
 WAIT = 3  # Seconds that a Git command of someone else may take before its lock looks left behind.
@@ -104,7 +104,7 @@ def saved(root: Path, project: Path, label: str, proven: Collection[str] = ()) -
     None where there are none, or none that it can keep."""
     if not (names := [name for name in dirty(root, project) if name not in proven and not name.endswith("/")]):
         return None
-    state, facts, _ = _undo.save(root, "aside", label)
+    state, facts, _ = _undo_save.save(root, "aside", label)
     names = [name for name in names if name not in facts["left_out"]]
     return {"state": state["id"], "files": names, "at": tip(root)[1]} if names else None
 
@@ -132,7 +132,7 @@ def bring_back(root: Path, aside: Mapping[str, Any]) -> dict[str, Any]:
                  *_literally(root, aside["files"], "diff", "--name-only", "-z", "--no-renames", aside["at"], "HEAD").split("\0")}
 
     def said(action: str, names: list[str], *more: str) -> str | None:
-        return _output.shell_command(command("undo", action, str(aside["state"]), *more, "--target-dir", str(root),
+        return _wording.shell_command(command("undo", action, str(aside["state"]), *more, "--target-dir", str(root),
                                              *(f"--path={name}" for name in names))) if names else None
 
     changed = [name for name in aside["files"] if name in since]
@@ -149,7 +149,7 @@ class Kept:
 
     @classmethod
     def now(cls, root: Path, project: Path) -> Kept:
-        files = [root / _usage.CONFIG, Path(_guardrails.config_path(root)), _projects.read_manifest(project, []).source]
+        files = [root / _usage.CONFIG, Path(_guard_config.config_path(root)), _projects.read_manifest(project, []).source]
         return cls(project, {"files": {str(path): cls._content(path) for path in files if path}, "questions": _questions.load(project)})
 
     def paths(self) -> list[Path]:

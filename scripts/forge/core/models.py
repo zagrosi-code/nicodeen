@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+
 class PlanningDepthError(ValueError):
     """A saved implementation depth cannot be interpreted safely."""
 
@@ -87,3 +88,13 @@ def detached_io_error_payload(exc: OSError, **extras: Any) -> dict[str, Any]:
         "error": f"Detached implementation I/O failed closed: {exc.__class__.__name__}",
         **extras,
     }
+
+
+class MutableStateError(ValueError):
+    """Saved mutable workflow data cannot safely be read or replaced."""
+
+
+class TeamError(Exception):
+    def __init__(self, code: str, message: str, **details):
+        super().__init__(message)
+        self.code, self.details = code, details

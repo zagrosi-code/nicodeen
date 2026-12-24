@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from ..checks import mutable_inputs
-from ..core import markdown, output, storage
+from ..core import evidence_text, markdown, markdown_layout, output, storage
 from ..plan import sections
 
 OBSERVATION = "NICODEEN_OBSERVATION "
@@ -17,7 +17,7 @@ CAUSES = ("infrastructure", "driver", "product", "unknown")
 def declarations(text: str) -> dict[str, dict]:
     if "acceptance journeys" not in text.lower():
         return {}
-    headings = markdown.markdown_h2_sections(markdown.visible_markdown(text))
+    headings = markdown.markdown_h2_sections(markdown_layout.visible_markdown(text))
     bodies = [body for title, body in headings if title.casefold() == "acceptance journeys"]
     if not bodies or not any(markdown.split_markdown_fences_with_closure(body)[0] for body in bodies):
         return {}
@@ -27,7 +27,7 @@ def declarations(text: str) -> dict[str, dict]:
     rows = json.loads("\n".join(blocks[0][1]))
     if not isinstance(rows, list) or not rows:
         raise ValueError("Acceptance journeys must list at least one case.")
-    _, prose = markdown.split_markdown_fences_with_closure(markdown.visible_markdown(text))
+    _, prose = markdown.split_markdown_fences_with_closure(markdown_layout.visible_markdown(text))
     requirements = set(markdown.requirement_ids("\n".join(prose)))
     cases = {}
     checks = set()
@@ -77,7 +77,7 @@ def _diagnostic(receipt: dict) -> dict:
     result = {"cause": "unknown"} if failed else {}
     if type(receipt.get("exit_code")) is int:
         result["exit_code"] = receipt["exit_code"]
-    if receipt.get("error") or (failed and verification._failure_error(receipt)):
+    if receipt.get("error") or (failed and verification.failure_error(receipt)):
         return result
     stdout = receipt.get("stdout_tail")
     if not isinstance(stdout, str) or len(stdout) > 2000 or receipt.get("stdout_truncated"):
@@ -93,7 +93,7 @@ def _diagnostic(receipt: dict) -> dict:
             or message.get("journey") != receipt["journey"] or message.get("cause", "unknown") not in CAUSES):
         return result
     observed = message.get("observed")
-    if (not is_plain_text(observed, 160) or not markdown.substantive(observed) or observed.strip().casefold() == "unknown"
+    if (not is_plain_text(observed, 160) or not evidence_text.substantive(observed) or observed.strip().casefold() == "unknown"
             or redaction.REDACTED in observed or redaction.redact(observed) != observed):
         return result
     result["observed"] = observed
@@ -114,7 +114,7 @@ def _outcome(receipt: dict) -> str:
     if outcome == "failed":
         return "failed" if type(code) is int and code != 0 else "invalid"
     if outcome == "timed_out":
-        return "invalid" if verification._failure_error(receipt) else "timed_out"
+        return "invalid" if verification.failure_error(receipt) else "timed_out"
     return "invalid" if verification.result_error(receipt) else "passed"
 
 
@@ -142,7 +142,7 @@ def source_coverage(planning: Path, target: Path, features_map: list[dict] | Non
 def observed(planning: Path, target: Path, section: str, cases: dict, *,
              coverage: Coverage | None = None) -> list[dict]:
     """Check receipts against the current plan, implementation and the case's mapped sources."""
-    from ..checks.verification import _check_managed_path
+    from ..core.managed_path import check_managed_path
 
     if not cases:
         return []
@@ -152,7 +152,7 @@ def observed(planning: Path, target: Path, section: str, cases: dict, *,
     rows = []
     for name, case in cases.items():
         path = receipt_path(planning, section, name)
-        receipt = storage.load_json(path) if _check_managed_path(planning, path, single_link=True) else None
+        receipt = storage.load_json(path) if check_managed_path(planning, path, single_link=True) else None
         state = "missing"
         if receipt is not None:
             if (not isinstance(receipt, dict) or receipt.get("source") != "captured"
@@ -186,7 +186,7 @@ def completion(planning: Path, target: Path, section: str) -> dict:
 def record_error(planning: Path, section: str, text: str, evidence: dict | None, *, elsewhere: bool = False) -> str | None:
     """Check the saved case results, without invalidating a record on unrelated source edits, or one made `elsewhere` by
     its proof here, which reruns them."""
-    from ..checks.verification import _check_managed_path
+    from ..core.managed_path import check_managed_path
 
     cases = declarations(text)
     if not cases and evidence is None:
@@ -201,7 +201,7 @@ def record_error(planning: Path, section: str, text: str, evidence: dict | None,
                 or not re.fullmatch(r"[0-9a-f]{64}", row["receipt_digest"])):
             return f"Missing or mismatched captured evidence for acceptance journey {name}."
         path = receipt_path(planning, section, name)
-        if not _check_managed_path(planning, path, single_link=True):
+        if not check_managed_path(planning, path, single_link=True):
             return f"Missing recorded receipt for acceptance journey {name}."
         current = storage.load_json(path)
         if mutable_inputs.digest(current) != row["receipt_digest"] and not (

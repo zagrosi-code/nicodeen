@@ -10,16 +10,20 @@ import itertools
 import os
 import re
 import shlex
-from types import ModuleType
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
 
-from ..core import output as _output
 from ..core import redaction as _redaction
-from ..guard.guard_shell import ShellReader
+from ..core import wording as _wording
+from ..guard import guard_secrets as _guard_secrets
+from ..guard import guard_tamper as _guard_tamper
+from ..guard import guard_text as _guard_text
+from ..guard.guard_context import Context
+from ..guard.guard_copies import copied_arguments
+from ..guard.guard_delete import deleted_targets
+from ..guard.shell_reader import ShellReader
+from ..guard.shell_state import Shell, Value
+from ..guard.shell_targets import Target
 from . import unattended as _unattended
-
-if TYPE_CHECKING:
-    from ..guard.guard_shell import Shell, Target, Value
 
 EDITS = ("Edit", "MultiEdit", "Write", "NotebookEdit")
 # Commands that run no other code and reach nobody. Which files they may touch, the host and the guard's other rules say.
@@ -59,18 +63,17 @@ class Beyond(NamedTuple):
     how: str
 
 
-def refused(context: Any, rules: ModuleType) -> Iterator[tuple[str, str]]:
+def refused(context: Context) -> Iterator[tuple[str, str]]:
     """Why this call is beyond the run, and what to do instead: one pair for each reason."""
     if approved := _unattended.approval():
-        yield from (found[1:] for found in Night(context, rules, approved).beyond())
+        yield from (found[1:] for found in Night(context, approved).beyond())
 
 
 class Night:
-    """One call of a session, held against what its run was approved for. `context` is the call as the guard reads it, and
-    `rules` the guard's own module, which hands itself over because it calls this one."""
+    """One call of a session, as the guard reads it, held against what its run was approved for."""
 
-    def __init__(self, context: Any, rules: ModuleType, approved: Mapping[str, Any]):
-        self.context, self.rules, self.approved = context, rules, approved
+    def __init__(self, context: Context, approved: Mapping[str, Any]):
+        self.context, self.approved = context, approved
         self.allowed = approved["commands"] or approved["outside"]
         self.free = approved["commands"] is None  # A sandbox holds the others.
         self.covered: list[Any] = []
@@ -99,7 +102,7 @@ class Night:
         elif not (self.free or not words or shell.program in PLAIN or shell.wrapper and shell.program in THROUGH
                   or any(shell.argv[0] is word for word in self.covered) or self._is_helper(shell) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
-            shown = _redaction.redact(_output.pretty_command([word or "…" for word in words[:3]]))
+            shown = _redaction.redact(_wording.pretty_command([word or "…" for word in words[:3]]))
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
                          "the user starts the next run with --allow for it. Nobody can now, so use an approved one, or go on without "
                          "it and say so in your last message")
@@ -147,22 +150,22 @@ class Night:
     def _gone(self, shell: Shell) -> Iterator[Target]:
         """What a command deletes or moves away."""
         if shell.program == "mv":
-            yield from self._targets(shell, self.rules._copied(self.context, shell)[0])
+            yield from self._targets(shell, copied_arguments(self.context, shell)[0])
         elif shell.program in ("rm", "rmdir", "unlink"):
             yield from self._targets(shell, self._operands(shell))
         else:
-            yield from self.rules._deleted(self.context, shell)
+            yield from deleted_targets(self.context, shell)
 
     def _changed(self, shell: Shell) -> Iterator[Target]:
         """What else it writes, as far as it names it."""
-        named = [values for operator, values in shell.redirects if self.rules._WRITES.fullmatch(operator)]
+        named = [values for operator, values in shell.redirects if _guard_text.WRITES.fullmatch(operator)]
         if shell.program in ("cp", "mv"):
-            named += self.rules._copied(self.context, shell)[1]
+            named += copied_arguments(self.context, shell)[1]
         elif shell.program in WRITES:
             named += self._operands(shell)
-        elif shell.program == "sed" and any(re.match(self.rules._CHANGES_WITH["sed"], shell.text(index) or "")
+        elif shell.program == "sed" and any(re.match(_guard_tamper._CHANGES_WITH["sed"], shell.text(index) or "")
                                             for index in range(1, len(shell.argv))):
-            named += self.rules._reader_values(self.context, shell)
+            named += _guard_secrets._reader_values(self.context, shell)
         yield from self._targets(shell, named)
 
     @staticmethod

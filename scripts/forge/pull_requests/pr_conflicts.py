@@ -17,12 +17,12 @@ import re
 import shlex
 from typing import Any
 
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
+from ..core import wording as _wording
 from ..core.throwaway import ThrowawayFolder
 from . import merge_case as _merge_case
 from . import merge_leads as _merge_leads
@@ -35,19 +35,9 @@ LINES = 12  # Lines shown of one block, and fewer when there are many.
 Place = tuple[list[str], int | None, list[list[str]], str]  # A file by all its names, a line in it, both versions with the one before between them, and a remark.
 MARKER = re.compile(r"(?:<{7,8}|>{7,8}|\|{7,8})(?: |$)|={7,8}$")  # One longer in a file that both sides renamed.
 PAIRS = ("()", "[]", "{}")
-BRACKETS = _integrity.CODE_SUFFIXES | _leftovers.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
+BRACKETS = _integrity.CODE_SUFFIXES | _changed_file.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--unified=0", "--inter-hunk-context=0", "--find-renames",
         "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none")
-
-
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("conflicts", help="Where a merge clashes and what each side wanted; once it is resolved, what either side lost.")
-    command.add_argument("--target-dir", default=".")
-    command.add_argument("--base", help="The branch that comes in. Defaults to the remote's default branch.")
-    finished = command.add_mutually_exclusive_group()
-    finished.add_argument("--commit", help="Check this finished merge commit, or a squashed one with the branch it took in as --base.")
-    finished.add_argument("--before", help="Check a finished rebase: the commit where the branch stood before it, such as `@{1}` right after it.")
-    command.set_defaults(func=invoke_command, handler=("pull_requests.pr_conflicts", "run"))
 
 
 def _changes(git: Git, *between: str) -> _loss.Changes:
@@ -180,7 +170,7 @@ def _shown(lines: list[str], most: int = LINES) -> list[str]:
     """The first lines of a block, without secrets; a key goes over many lines, so the lines are read as one text."""
     read = _redaction.redact("\n".join(line[:4 * WIDTH] for line in lines[:4 * LINES]), part=True).split("\n") if lines else []
     more = len(lines) - most
-    return [*(line if len(line) <= WIDTH else line[:WIDTH] + " …" for line in read[:most]), *([f"… {_output.plural(more, 'more line')}"] if more > 0 else [])]
+    return [*(line if len(line) <= WIDTH else line[:WIDTH] + " …" for line in read[:most]), *([f"… {_wording.plural(more, 'more line')}"] if more > 0 else [])]
 
 
 def _marks(change: _integrity.FileChange) -> list[tuple[int, str]]:
@@ -373,7 +363,7 @@ def _found(finding: dict[str, Any]) -> list[str]:
     for side in finding["sides"]:
         commits = f" · {'; '.join(side['commits'])}" if side["commits"] else ""
         if side["gone"]:
-            lines += [f"  gone: {side['lost']} of {_output.plural(side['wrote'], 'line')} from {side['name']}{commits}", *_quoted(side["gone"])]
+            lines += [f"  gone: {side['lost']} of {_wording.plural(side['wrote'], 'line')} from {side['name']}{commits}", *_quoted(side["gone"])]
         if side["back"]:
             lines += [f"  back, though {side['name']} had removed it{commits}", *_quoted(side["back"])]
     for key, said in (("dropped", "gone, though neither side had touched it"), ("written", "written in the merge, on neither side")):
@@ -388,9 +378,9 @@ def _text(report: dict[str, Any]) -> list[str]:
     if report["state"] == "settled" and report["wrote"]:
         lines += [f"{report['kept']:,} of the {report['wrote']:,} lines they wrote are there"]
     lines += [line for finding in report.get("findings", []) if finding["kind"] != "joined" for line in _found(finding)]
-    lines += ["", f"And {_output.plural(report['more_findings'], 'more place')}"] if report.get("more_findings") else []
+    lines += ["", f"And {_wording.plural(report['more_findings'], 'more place')}"] if report.get("more_findings") else []
     if clashes := report["clashes"]:
-        lines += ["", f"They clash in {'more than ' if report['more_clashes'] else ''}{_output.plural(len(clashes), 'place')}"]
+        lines += ["", f"They clash in {'more than ' if report['more_clashes'] else ''}{_wording.plural(len(clashes), 'place')}"]
         for clash in clashes:
             lines += ["", f"{clash['path']}:{clash['line']}" if clash["line"] else clash["path"], *([f"  {clash['text']}"] if clash["text"] else [])]
             for side in clash["sides"]:
@@ -411,8 +401,8 @@ def _text(report: dict[str, Any]) -> list[str]:
                         (report.get("markers"), "Conflict markers left over"),
                         (report["generated"], "Not compared, because a tool writes them. Make them anew with it"),
                         (report.get("not_added"), "Not added yet")):
-        lines += ["", f"{said}: {_markdown.some(names)}"] if names else []
-    return _output.printable_lines([*lines, "", f"Next: {report['next_action']}"])
+        lines += ["", f"{said}: {_wording.some(names)}"] if names else []
+    return _wording.printable_lines([*lines, "", f"Next: {report['next_action']}"])
 
 
 def run(args: argparse.Namespace) -> int:

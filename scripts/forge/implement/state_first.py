@@ -16,16 +16,16 @@ import subprocess
 from typing import Any
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, policy, storage
+from ..core import managed_path, markdown, markdown_layout, output, policy, recognize_tests, storage, wording
 from ..core.command_args import command
+from ..core.policy import STATUS_FILE
 from ..plan import artifacts, sections
 from ..project import questions
 
 PLAN = "plan.md"
-STATUS = "status.json"
 NOTES = "notes.md"
 SNAPSHOT = "implementation/state-snapshot.json"
-BOOKKEEPING = (STATUS, NOTES, "implementation")  # Never observed: edits here never stale a receipt.
+BOOKKEEPING = (STATUS_FILE, NOTES, "implementation")  # Never observed: edits here never stale a receipt.
 MODE_RE = re.compile(r'"mode"\s*:\s*"(state-first|direct)"')
 STATES = ("pending", "active", "done")
 FILE_COLUMNS = {"files", "owns", "owned files"}
@@ -54,7 +54,7 @@ def record_mode(planning_dir: Path) -> str | None:
     be read, or broken JSON without that key, raises its error: taken for none, it would let a second plan be written
     over the run.
     """
-    path = storage.looked_up(planning_dir / STATUS)
+    path = storage.looked_up(planning_dir / STATUS_FILE)
     if not path.is_file() or path.is_symlink():
         return None
     try:
@@ -88,7 +88,7 @@ def _regular_text(path: Path) -> str:
 def parse_plan(planning_dir: Path) -> dict[str, Any]:
     plan: dict[str, Any] = {"goal": "", "acceptance": [], "sections": [], "req_ids": [], "errors": []}
     try:
-        text = markdown.visible_markdown(_regular_text(planning_dir / PLAN))
+        text = markdown_layout.visible_markdown(_regular_text(planning_dir / PLAN))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         plan["errors"].append(f"{PLAN} is missing or unreadable ({exc}); rerun plan-setup to draft it from the brief.")
         return plan
@@ -129,7 +129,7 @@ def _section_rows(body: str | None) -> tuple[list[dict[str, Any]], list[str]]:
     seen: set[str] = set()
     for cells in table[1:]:
         if len(cells) != len(header):
-            errors.append(f"Row `| {' | '.join(cells)} |` has {output.plural(len(cells), 'cell')}; "
+            errors.append(f"Row `| {' | '.join(cells)} |` has {wording.plural(len(cells), 'cell')}; "
                           f"the header has {len(header)}.")
             continue
         name = cells[name_column].strip("`* ")
@@ -157,8 +157,8 @@ def _invalid_paths(paths: list[str]) -> list[str]:
 
 def draft(spec_file: Path) -> str:
     brief = storage.read_text(spec_file)
-    title = next((heading[1] for line in markdown.visible_markdown(brief).split("\n")
-                  if (heading := markdown.atx_heading(line)) and heading[0] == 1 and heading[1]), None)
+    title = next((heading[1] for line in markdown_layout.visible_markdown(brief).split("\n")
+                  if (heading := markdown_layout.atx_heading(line)) and heading[0] == 1 and heading[1]), None)
     acceptance = [f"- {req_id}: TODO observable result" for req_id in markdown.requirement_ids(brief)]
     return (f"# Plan: {title or spec_file.stem}\n\n"
             f"Brief: `{spec_file.name}`. Replace every TODO, then rerun plan-setup.\n\n"
@@ -169,7 +169,7 @@ def draft(spec_file: Path) -> str:
 
 
 def load_status(planning_dir: Path) -> dict[str, Any]:
-    path = planning_dir / STATUS
+    path = planning_dir / STATUS_FILE
     status = storage.load_json(path) if path.is_file() and not path.is_symlink() else None
     sections = status.get("sections") if isinstance(status, dict) else None
     if (not isinstance(status, dict) or status.get("version") != 1 or status.get("mode") != "state-first"
@@ -221,7 +221,7 @@ def write_status(planning_dir: Path, status: dict[str, Any], tree: dict[str, str
     """Save state with the tree it describes, so status can list later edits."""
     tree = tree or observe_tree(planning_dir, target_dir(planning_dir, status))
     status["updated_at"] = storage.now_iso()
-    storage.write_json(planning_dir / STATUS, status)
+    storage.write_json(planning_dir / STATUS_FILE, status)
     storage.write_json(planning_dir / SNAPSHOT, {"version": 1, "written_at": status["updated_at"], "files": tree})
 
 
@@ -232,7 +232,7 @@ def append_note(planning_dir: Path, label: str, event: str, text: str) -> None:
         raise ValueError(f"{path} must be a regular file.")
     # Headings inside a note would split it when status reads the log back.
     text = "\n".join(line.replace("#" * heading[0], "###", 1)
-                     if (heading := markdown.atx_heading(line)) and heading[0] <= 2 else line
+                     if (heading := markdown_layout.atx_heading(line)) and heading[0] <= 2 else line
                      for line in text.strip().split("\n"))
     with path.open("a", encoding="utf-8") as handle:
         if handle.tell() == 0:
@@ -251,7 +251,7 @@ def latest_notes(planning_dir: Path) -> list[dict[str, str | None]]:
     text = _regular_text(path) if path.exists() or path.is_symlink() else ""
     lines = text.split("\n")
     entries = [(index, heading[1]) for index, line in enumerate(lines)
-               if (heading := markdown.atx_heading(line)) and heading[0] == 2]
+               if (heading := markdown_layout.atx_heading(line)) and heading[0] == 2]
     if not entries:
         body = text.replace(NOTES_HEADER, "").strip()
         return [{"heading": None, "text": _clip(body)}] if body else []
@@ -454,7 +454,7 @@ def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
     # Observe first: a failed observation must not leave reserved, unmeasured allowance.
     before = before or observe_tree(planning_dir, target)
     allowance = verification_allowance.Allowance(planning_dir, target, allowance_seconds)
-    result = verification._capture(argv, target, allowance.reserve(timeout))
+    result = verification.run_check(argv, target, allowance.reserve(timeout))
     try:
         allowance.settle(result)
     except (OSError, ValueError) as exc:
@@ -479,10 +479,10 @@ def capture(planning_dir: Path, target: Path, argv: list[str], timeout: float,
                for old in previous.values()):
             # Older status retained only its latest attempt. Its unknown history stays visible after a retry.
             legacy = folder / f"legacy-{section or 'integration'}.json"
-            verification._check_managed_path(planning_dir, legacy, single_link=True)
+            managed_path.check_managed_path(planning_dir, legacy, single_link=True)
             storage.write_json(legacy, {"section": section, "source": "captured"})
         measurement = folder / f"{run_id}.json"
-        verification._check_managed_path(planning_dir, measurement, single_link=True)
+        managed_path.check_managed_path(planning_dir, measurement, single_link=True)
         fields = ("source", "command", "outcome", "seconds", "run_id", "exit_code", "started_at", "finished_at")
         storage.write_json(measurement, {"section": section, **{key: record[key] for key in fields if key in record}})
     return record, {"stdout_tail": result["stdout_tail"], "stderr_tail": result["stderr_tail"], **allowance.report()}, after
@@ -506,11 +506,11 @@ def _evidence_gaps(entry: dict[str, Any], reasons: list[str], review: str | None
     return gaps
 
 
-def _after_separator(argv: list[str]) -> list[str]:
+def after_separator(argv: list[str]) -> list[str]:
     return argv[1:] if argv[:1] == ["--"] else argv
 
 
-def _timeout_problem(timeout: float) -> str | None:
+def timeout_problem(timeout: float) -> str | None:
     return None if 0 < timeout <= 86400 else "Check timeout must be positive and at most 86400 seconds."
 
 
@@ -536,10 +536,10 @@ def _progress_problem(args: argparse.Namespace, argv: list[str], example: str) -
         return "The review is blocked; fix its findings before marking the section done."
     if args.allowance_seconds is not None and not argv:
         return "--allowance-seconds applies to a captured check after --."
-    return _timeout_problem(args.timeout)
+    return timeout_problem(args.timeout)
 
 
-def _busy(exc: TimeoutError) -> str:
+def busy_message(exc: TimeoutError) -> str:
     return f"{exc}. Another nicodeen check or status change holds the plan; retry when it ends."
 
 
@@ -553,7 +553,7 @@ def _edited_sources(row: dict[str, Any], entry: dict[str, Any], tree: dict[str, 
     """Non-test files the row covered when the section became active that have changed since."""
     current = _row_tree(tree, row["files"])
     return sorted(name for name, digest in entry["origin"].items()
-                  if not markdown.is_test_path(name) and current.get(name) != digest)
+                  if not recognize_tests.is_test_path(name) and current.get(name) != digest)
 
 
 def _attribute(planning_dir: Path, entry: dict[str, Any], tree: dict[str, str]) -> None:
@@ -564,17 +564,17 @@ def _attribute(planning_dir: Path, entry: dict[str, Any], tree: dict[str, str]) 
 
 def progress(args: argparse.Namespace, planning_dir: Path) -> int:
     """One call per state change; done saves files, host, time, a note and an optional check."""
-    argv = _after_separator(args.command_argv)
+    argv = after_separator(args.command_argv)
     example = f"implement-progress --planning-dir {planning_dir} --section {args.section}"
     if problem := _progress_problem(args, argv, example):
         return failure(planning_dir, "state-first-progress", problem)
     if waits := questions.stopping(planning_dir):
         return failure(planning_dir, "state-first-waiting", f"{args.section} waits: {waits}")
     try:
-        with verification._verification_lock(planning_dir):
+        with verification.verification_lock(planning_dir):
             return _progress(args, planning_dir, argv)
     except TimeoutError as exc:
-        return failure(planning_dir, "state-first-busy", _busy(exc))
+        return failure(planning_dir, "state-first-busy", busy_message(exc))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return failure(planning_dir, "state-first-progress", str(exc))
 
@@ -660,44 +660,6 @@ def _progress(args: argparse.Namespace, planning_dir: Path, argv: list[str]) -> 
                               **{key: overview[key] for key in ("next_section", "next_action", "commands")}})
 
 
-def finish(args: argparse.Namespace, planning_dir: Path) -> int:
-    """Capture the full suite, then run the structural postflight, in one call."""
-    argv = _after_separator(args.command_argv)
-    if args.section or args.stage or args.integration or args.source or args.outcome or args.evidence:
-        return failure(planning_dir, "state-first-finish", "State-first plans capture section checks with implement-progress "
-                       "--stage baseline or done; implement-verify takes only the full suite after --.")
-    if args.command_argv[:1] != ["--"] or not argv:
-        return failure(planning_dir, "state-first-finish", "Finish needs the full suite after --, e.g. implement-verify "
-                       f"--planning-dir {planning_dir} -- python -m pytest")
-    if problem := _timeout_problem(args.timeout):
-        return failure(planning_dir, "state-first-finish", problem)
-    if waits := questions.stopping(planning_dir):
-        return failure(planning_dir, "state-first-waiting", f"The final suite waits: {waits}")
-    try:
-        with verification._verification_lock(planning_dir):
-            status = load_status(planning_dir)
-            target = target_dir(planning_dir, status)
-            if args.target_dir and storage.resolve_path(args.target_dir) != target:
-                return failure(planning_dir, "state-first-target", f"This plan targets {target}; omit --target-dir or pass it.")
-            final, tails, tree = capture(planning_dir, target, argv, args.timeout, args.allowance_seconds)
-            status["final"] = final
-            write_status(planning_dir, status, tree)
-            append_note(planning_dir, "plan", "finish", f"Full suite {final['outcome']}: {final['result']}")
-    except TimeoutError as exc:
-        return failure(planning_dir, "state-first-busy", _busy(exc))
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return failure(planning_dir, "state-first-finish", str(exc))
-    report = postflight_report(planning_dir, "implement")
-    success = final["outcome"] == "passed" and report["success"]
-    payload = {"success": success, "mode": "state-first", "planning_dir": str(planning_dir), "final": final, **tails,
-               "postflight": report}
-    if success:
-        from .status import with_usage
-
-        with_usage(payload, planning_dir, link=True)
-    return output.print_json(payload, 0 if success else 1)
-
-
 def postflight_report(planning_dir: Path, phase: str) -> dict[str, Any]:
     """Block only on structure and the final receipt; assurance gates belong to standard plans."""
     from ..plan import gates
@@ -737,10 +699,10 @@ def options_used(args: argparse.Namespace) -> bool:
         or getattr(args, "allowance_seconds", None) is not None)
 
 
-def _existing_plan(planning_dir: Path) -> str | None:
+def existing_plan(planning_dir: Path) -> str | None:
     from ..plan import artifacts
 
-    for name in ("sections", STATUS, *policy.LEGACY_PLAN_FILES, "zagrosi_plan_config.json", "deep_plan_config.json"):
+    for name in ("sections", STATUS_FILE, *policy.LEGACY_PLAN_FILES, "zagrosi_plan_config.json", "deep_plan_config.json"):
         if (planning_dir / name).exists() or (planning_dir / name).is_symlink():
             return name
     plan = artifacts.plan_file(planning_dir)
@@ -766,16 +728,16 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
     planning_dir = spec_file.parent
     target = storage.resolve_path(args.target_dir or os.getcwd())
     first = not active(planning_dir)
-    if not markdown.is_lean_depth(args.depth):
+    if not policy.is_lean_depth(args.depth):
         return failure(planning_dir, "state-first-depth", "State-first plans use lean depth; use the standard plan for "
                        "standard or deep work.")
     if getattr(args, "for_detached", False):
         return failure(planning_dir, "state-first-detached", "Detached execution needs the physical standard plan.")
-    if first and (existing := _existing_plan(planning_dir)):
+    if first and (existing := existing_plan(planning_dir)):
         return failure(planning_dir, "state-first-existing-plan", f"{planning_dir} already holds {existing}; nothing "
                        "converts in place, so use a new planning directory.")
     try:
-        with verification._verification_lock(planning_dir):
+        with verification.verification_lock(planning_dir):
             created = []
             status = {"version": 1, "mode": "state-first", "spec": spec_file.name,
                       "target_dir": stored_target(planning_dir, target),
@@ -792,7 +754,7 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
             errors, added, removed = (list(plan["errors"]), [], []) if plan["errors"] else _sync(status, plan)
             if first or added or removed:
                 if first:
-                    created.append(STATUS)
+                    created.append(STATUS_FILE)
                 write_status(planning_dir, status)
             if not (planning_dir / NOTES).exists():
                 created.append(NOTES)
@@ -803,7 +765,7 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
                 note = f"{listed} ({'; '.join(changes)})." if previous else f"{listed}."
             append_note(planning_dir, "plan", "ready", note)
     except TimeoutError as exc:
-        return failure(planning_dir, "state-first-busy", _busy(exc))
+        return failure(planning_dir, "state-first-busy", busy_message(exc))
     except (OSError, ValueError) as exc:
         return failure(planning_dir, "state-first-setup", str(exc))
     warnings = [f"{req_id} from the brief is not in {PLAN}; add it to Acceptance or a section row."

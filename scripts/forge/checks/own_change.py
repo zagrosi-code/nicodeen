@@ -15,21 +15,20 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..changes import diffs
-from ..core import markdown, storage
+from ..core import git_files, recognize_tests, storage
 from ..implement import carried, state
 from ..plan import ownership, sections
-from ..project import ledger
-from ..testing import mutation, sealed
-from . import compatibility, mutable_inputs, red_runs
+from ..testing import project_copy
+from . import compatibility, moved_commands, mutable_inputs, red_runs
 
 
 def is_test(name: str) -> bool:
     """Whether a file is a test, or in a folder of tests or of their data, such as `e2e`, by its name."""
-    return markdown.is_test_path(name) or any(map(red_runs._test_data, PurePosixPath(name).parts[:-1]))
+    return recognize_tests.is_test_path(name) or any(map(red_runs._test_data, PurePosixPath(name).parts[:-1]))
 
 
 def resolved(target: Path, name: str) -> str | None:
-    found = sealed._git(target, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
+    found = git_files.git_result(target, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
     return found.stdout.decode().strip() if found.returncode == 0 else None
 
 
@@ -40,8 +39,8 @@ class Change:
                         if isinstance(record, dict)}
         self.record = self.records.get(section, {})
         # The check that failed before the change once, as it runs here.
-        self.check = (ledger.led(self.record["red_run"]["command"], mutable_inputs.recorded_move(planning, self.record),
-                                 self.record["input_snapshot"]["target_dir"]) if self.record.get("red_run") else None)
+        self.check = (moved_commands.led(self.record["red_run"]["command"], mutable_inputs.recorded_move(planning, self.record),
+                                         self.record["input_snapshot"]["target_dir"]) if self.record.get("red_run") else None)
         declared = compatibility.declaration(planning, section) or {}
         paired = declared.get("mode") == "required"
         self.sources = [*declared["source_paths"], *declared.get("source_moves", {}).values()] if paired else []
@@ -50,7 +49,7 @@ class Change:
         self._hashes: dict[tuple[str, str], str] = {}
         self._parents: dict[str, str | None] = {}
         self._state = state.implementation_state_path(planning).relative_to(planning).as_posix()
-        self._empty = sealed._git(target, "hash-object", "-t", "tree", "--stdin", data=b"").stdout.decode().strip()
+        self._empty = git_files.git_result(target, "hash-object", "-t", "tree", "--stdin", data=b"").stdout.decode().strip()
         self.head = resolved(target, "HEAD")
         self.start = self._started()
         for names in (source, list(mutable_inputs.hashed_code(self.record)) or source):
@@ -88,7 +87,7 @@ class Change:
             return not is_test(name) and not mutable_inputs.covered(Path(name), self._kept)
 
         if whole:
-            return lambda name: self.owns(name) or source(name) and not mutation._private(name)
+            return lambda name: self.owns(name) or source(name) and not project_copy.is_env_file(name)
         moved = {name for places in _moves(self.target, commit) if any(map(self.owns, places)) for name in places}
         others = self._apart.get(commit, set()) if apart else set()
         return lambda name: (self.owns(name) or name in moved and source(name)) and not mutable_inputs.covered(Path(name), others)
@@ -98,14 +97,14 @@ class Change:
         start = state.load_implementation_config(self.planning).get("base_commit")
         if isinstance(start, str) and resolved(self.target, start):
             return start
-        added = sealed._git(self.planning, "log", "--no-show-signature", "--diff-filter=A", "--format=%H", "--", "implementation")
+        added = git_files.git_result(self.planning, "log", "--no-show-signature", "--diff-filter=A", "--format=%H", "--", "implementation")
         found = added.stdout.decode().split() if added.returncode == 0 else []
         return self.parent(found[-1]) if found and resolved(self.target, found[-1]) else None
 
     def parent(self, commit: str) -> str | None:
         """The commit before one, or the empty tree before the first. None where a shallow clone lacks it."""
         if commit not in self._parents:
-            header = sealed._git(self.target, "cat-file", "commit", commit).stdout.partition(b"\n\n")[0]
+            header = git_files.git_result(self.target, "cat-file", "commit", commit).stdout.partition(b"\n\n")[0]
             first = b"\nparent " not in header
             self._parents[commit] = self._empty if first else resolved(self.target, f"{commit}^")
         return self._parents[commit]
@@ -115,13 +114,13 @@ class Change:
 
     def _log(self, paths: list[str], *args: str) -> list[str]:
         """The commits that changed these files, the oldest first."""
-        return mutation._git_output(self.target, "rev-list", "--topo-order", "--reverse", *(args or ["HEAD"]), "--",
+        return git_files.git_output(self.target, "rev-list", "--topo-order", "--reverse", *(args or ["HEAD"]), "--",
                                     *paths).decode().split() if paths and self.head else []
 
     def _tree(self, commit: str) -> dict[str, str]:
         """The section's files in a commit, with the object each one is."""
         if commit not in self._trees:
-            listing = mutation._git_output(self.target, "ls-tree", "-r", "-z", commit, "--", *self.files).split(b"\0")
+            listing = git_files.git_output(self.target, "ls-tree", "-r", "-z", commit, "--", *self.files).split(b"\0")
             entries = [entry.partition(b"\t") for entry in listing if entry]
             self._trees[commit] = {os.fsdecode(name): meta.decode() for meta, _, name in entries}
         return self._trees[commit]
@@ -129,8 +128,8 @@ class Change:
     def _touched(self, parent: str, commit: str | None) -> list[str]:
         """The section's files that a commit, or what is not committed yet, changed."""
         if commit is None:
-            names = [*mutation._names(self.target, "diff", "--name-only", "--no-renames", "-z", "--relative", parent, "--", *self.files),
-                     *mutation._names(self.target, "ls-files", "-z", "--others", "--exclude-standard", "--", *self.files)]
+            names = [*git_files.git_names(self.target, "diff", "--name-only", "--no-renames", "-z", "--relative", parent, "--", *self.files),
+                     *git_files.git_names(self.target, "ls-files", "-z", "--others", "--exclude-standard", "--", *self.files)]
         else:
             names = [name for name, _ in self._tree(parent).items() ^ self._tree(commit).items()]
         return sorted({name for name in names if self.owns(name)})
@@ -145,18 +144,18 @@ class Change:
 
     def held(self, commit: str, name: str) -> str | None:
         """The hash of a file as a checkout of a commit would write it."""
-        entry = self._tree(commit).get(name) if self.owns(name) else sealed._git(
+        entry = self._tree(commit).get(name) if self.owns(name) else git_files.git_result(
             self.target, "rev-parse", "--verify", "--quiet", f"{commit}:./{name}").stdout.decode().strip()
         if not entry:
             return None
         if (name, entry) not in self._hashes:
-            shown = sealed._git(self.target, "cat-file", "--filters", f"{commit}:./{name}")
+            shown = git_files.git_result(self.target, "cat-file", "--filters", f"{commit}:./{name}")
             self._hashes[name, entry] = hashlib.sha256(shown.stdout).hexdigest() if shown.returncode == 0 else ""
         return self._hashes[name, entry] or None
 
     def _recorded(self, commit: str) -> dict[str, Any]:
         """The sections that the plan's records in a commit list."""
-        shown = sealed._git(self.planning, "show", f"{commit}:./{self._state}")
+        shown = git_files.git_result(self.planning, "show", f"{commit}:./{self._state}")
         with suppress(ValueError, RecursionError):  # No JSON, as of an unfinished merge, or nested too deep.
             if shown.returncode == 0 and isinstance(saved := json.loads(shown.stdout), dict):
                 return saved.get("completed_sections") or {}
@@ -168,8 +167,8 @@ class Change:
         covers = set(map(Path, mutable_inputs.hashed_code(record)))
         if not any(self.owns(path.as_posix()) for path in covers) and not any(mutable_inputs.covered(path, covers) for path in self._files):
             return
-        listed = sealed._git(self.planning, "log", "--no-show-signature", "--reverse", "--format=%H", f'-S"{name}"', "--",
-                             self._state).stdout.decode().split()
+        listed = git_files.git_result(self.planning, "log", "--no-show-signature", "--reverse", "--format=%H", f'-S"{name}"', "--",
+                                      self._state).stdout.decode().split()
         # Proving it here records the files as later sections left them, so its first record counts.
         came, first = next(((commit, found) for commit in listed if isinstance(found := self._recorded(commit).get(name), dict)),
                            (None, record))
@@ -228,7 +227,7 @@ class Change:
     def undone(self, commit: str) -> list[str]:
         """What is taken for the change since a commit, to judge by: work of someone outside the plan may be in it."""
         since = list(filter(self._brings, self._log(self.files, *self._after(commit))))[:20]
-        shown = sealed._git(self.target, "log", "--no-show-signature", "--no-walk=unsorted", "--format=%h %s", *since) if since else None
+        shown = git_files.git_result(self.target, "log", "--no-show-signature", "--no-walk=unsorted", "--format=%h %s", *since) if since else None
         return [*(shown.stdout.decode(errors="replace").splitlines() if shown else []), *(["not committed yet"] if self._uncommitted() else [])]
 
     def ended(self, commit: str) -> str | None:
@@ -264,7 +263,7 @@ class Change:
                     self._apart[str(parent)] = self._covers(self.theirs[commit])
                     found.append(parent)
         if stage:
-            states = {tuple(self.held(commit, name) or sealed._git(self.target, "rev-parse", f"{commit}:./{name}").stdout
+            states = {tuple(self.held(commit, name) or git_files.git_result(self.target, "rev-parse", f"{commit}:./{name}").stdout
                             for name in self.sources): commit
                       for commit in [*map(self.parent, self._log(self.sources, "--max-count=50", "HEAD")), self.head] if commit}
             found += reversed(states.values())

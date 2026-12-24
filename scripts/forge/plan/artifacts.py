@@ -9,8 +9,11 @@ import errno
 import os
 import re
 
+from ..core import evidence_text as _evidence_text
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import session as _session
@@ -20,7 +23,13 @@ from . import ownership as _ownership
 from . import planning_contract as _contract
 from . import sections as _sections
 
+COMPACT_PLAN_HEADINGS = {
+    "review": "review", "integration_notes": "review", "tdd": "tests first",
+    "research": "evidence", "decisions": "decisions", "risks": "risks",
+}
+
 INCOMPLETE_SECTIONS = "Compact plan requires a valid, complete section manifest."
+
 
 def artifact(path: Path, names: Sequence[str]) -> Path | None:
     for name in names:
@@ -40,10 +49,10 @@ def plan_file(planning_dir: Path) -> Path | None:
         text = _storage.read_text(candidate) if _storage.has_record(candidate) else ""
     except UnicodeDecodeError:
         # A scratch file in another encoding is not a plan; one whose metadata shows through, as in UTF-16, is.
-        if _markdown.meta_block(candidate.read_bytes().replace(b"\0", b"").decode("latin-1")) is not None:
+        if _plan_blocks.meta_block(candidate.read_bytes().replace(b"\0", b"").decode("latin-1")) is not None:
             raise
         return None
-    return candidate if _markdown.meta_block(text) is not None else None
+    return candidate if _plan_blocks.meta_block(text) is not None else None
 
 
 def planning_config(planning_dir: Path) -> dict[str, Any]:
@@ -85,9 +94,9 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
     if not _storage.looked_up(marker_path).is_file():
         return None
     text = _storage.read_text(marker_path)
-    meta, errors = _markdown.parse_forge_meta(text)
+    meta, errors = _plan_blocks.parse_forge_meta(text)
     if not (meta and meta.get("artifact_type") == "compact_plan"):
-        raw = _markdown.meta_block(text) or ""
+        raw = _plan_blocks.meta_block(text) or ""
         if not errors or "compact_plan" not in raw:
             return None
         meta = {}
@@ -126,14 +135,14 @@ def _compact_plan_descriptor(planning_dir: Path, observe) -> dict[str, Any] | No
         elif not candidate.is_file() or candidate.suffix.lower() != ".md":
             errors.append("Compact plan source must name an existing Markdown file.")
         else:
-            source_meta, _ = _markdown.parse_forge_meta(_storage.read_text(candidate))
+            source_meta, _ = _plan_blocks.parse_forge_meta(_storage.read_text(candidate))
             if source_meta and source_meta.get("artifact_type") == "compact_plan":
                 errors.append("Compact plan source must be a source spec, not another compact plan.")
             else:
                 source = candidate
     headings: dict[str, str] = {}
     if path and observe(path).is_file():
-        for title, body in _markdown.markdown_h2_sections(_markdown.visible_markdown(_storage.read_text(path))):
+        for title, body in _markdown.markdown_h2_sections(_markdown_layout.visible_markdown(_storage.read_text(path))):
             key = title.casefold()
             if key in headings:
                 errors.append(f"Compact plan repeats the heading: {title}.")
@@ -154,7 +163,7 @@ def compact_heading(compact: dict[str, Any], name: str) -> str:
     """The compact plan heading that holds an artifact; tests prefer `## Contract` when the plan has one."""
     if name == "tdd" and compact["headings"].get("contract"):
         return "contract"
-    return _policy.COMPACT_PLAN_HEADINGS[name]
+    return COMPACT_PLAN_HEADINGS[name]
 
 
 def planning_artifact_text(planning_dir: Path, name: str, path: Path | None = None) -> str:
@@ -162,7 +171,7 @@ def planning_artifact_text(planning_dir: Path, name: str, path: Path | None = No
     if not path or not path.is_file():
         return ""
     compact = compact_plan_descriptor(planning_dir)
-    if compact and path == compact["path"] and name in _policy.COMPACT_PLAN_HEADINGS:
+    if compact and path == compact["path"] and name in COMPACT_PLAN_HEADINGS:
         return compact["headings"].get(compact_heading(compact, name), "")
     return _storage.read_text(path)
 
@@ -175,7 +184,7 @@ def compact_plan_findings(planning_dir: Path, *, depth: str | None = None, allow
     if not allow_compact:
         return [_quality.finding("critical", "compact-plan-not-supported", "Detached implementation requires the established physical plan and review artifacts.", path)]
     findings = [_quality.finding("high", "invalid-compact-plan", error, path) for error in compact["errors"]]
-    if depth and depth != compact["depth_mode"] and not (_markdown.is_lean_depth(depth) and _markdown.is_lean_depth(compact["depth_mode"])):
+    if depth and depth != compact["depth_mode"] and not (_policy.is_lean_depth(depth) and _policy.is_lean_depth(compact["depth_mode"])):
         findings.append(_quality.finding("high", "compact-depth-mismatch", "Requested depth differs from the explicit compact plan depth.", path))
     if compact["errors"]:
         return findings
@@ -190,10 +199,10 @@ def compact_plan_findings(planning_dir: Path, *, depth: str | None = None, allow
     if not headings.get("owned files") or not _ownership.extract_section_owned_paths(text):
         findings.append(_quality.finding("high", "compact-plan-no-ownership", "Compact plan has no explicit owned files.", path))
     verification = headings.get("contract" if contract else "tests first", "")
-    if not _markdown.has_verification(verification):
+    if not _evidence_text.has_verification(verification):
         findings.append(_quality.finding("high", "compact-plan-no-tests", "Tests first needs a regression case and command, or justified inspection with an expected result.", path,
-                                         _markdown.verification_hint(verification)))
-    if not _markdown.passing_review(headings.get("review", "")):
+                                         _evidence_text.verification_hint(verification)))
+    if not _evidence_text.passing_review(headings.get("review", "")):
         findings.append(_quality.finding("high", "compact-review-incomplete", "Embedded review needs pass/fixed plus concrete Reviewed scope; blocked findings must be resolved.", path))
     return findings
 
@@ -242,7 +251,7 @@ def planning_depth(planning_dir: Path, fallback: str = _policy.DEFAULT_DEPTH) ->
         return depth
     plan_path = plan_file(planning_dir)
     if plan_path and _storage.has_record(plan_path):
-        meta, _ = _markdown.parse_forge_meta(_storage.read_text(plan_path))
+        meta, _ = _plan_blocks.parse_forge_meta(_storage.read_text(plan_path))
         meta_depth = meta.get("depth_mode") if isinstance(meta, dict) else None
         if isinstance(meta_depth, str) and meta_depth in _policy.DEPTH_MODES:
             return meta_depth
@@ -394,7 +403,7 @@ def plan_artifact_state(planning_dir: Path) -> dict[str, Path | None]:
     elif compact and set(compact["errors"]) == {INCOMPLETE_SECTIONS}:
         # Sections still being written hold back every other artifact, but a passing review is not asked for again.
         # With any other error the review stays unrecorded, so a verdict never hides it.
-        if _markdown.passing_review(compact["headings"].get("review", "")):
+        if _evidence_text.passing_review(compact["headings"].get("review", "")):
             state["review"] = state["review"] or compact["path"]
     return state
 
@@ -437,7 +446,7 @@ def planning_artifacts(planning_dir: Path) -> dict[str, Path | None]:
     }
     compact = compact_plan_descriptor(planning_dir)
     if compact and not compact["errors"]:
-        for name, heading in _policy.COMPACT_PLAN_HEADINGS.items():
+        for name, heading in COMPACT_PLAN_HEADINGS.items():
             if compact["headings"].get(heading) and not (paths.get(name) and paths[name].exists()):
                 paths[name] = compact["path"]
         if compact["headings"].get("contract") and not paths["tdd"]:

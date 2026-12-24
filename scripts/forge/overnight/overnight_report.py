@@ -10,16 +10,17 @@ from typing import Any
 
 from ..changes import provenance as _provenance
 from ..core import headless as _headless
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..guard import guardrails as _guardrails
-from ..guard.guard_shell import GuardError
+from ..guard.guard_context import Context
+from ..guard.shell_words import GuardError
 from ..implement import state as _state
 from ..project import answers as _answers
 from ..project import ledger as _ledger
-from ..project import question_cli as _question_cli
+from ..project import question_commands as _question_commands
 from ..project import questions as _questions
 from . import overnight_copies as _copies
 from . import overnight_run as _overnight_run
@@ -135,9 +136,9 @@ def _beyond(root: Path, text: str, approved: Mapping[str, Any]) -> list[str]:
     way it was written was refused."""
     event, whole = {"tool_name": "Bash", "tool_input": {"command": text}, "cwd": str(root)}, " ".join(text.split())[:200]
     try:
-        call = _guardrails._Context(event, root, "claude")
-        found = dict.fromkeys(beyond.what or whole for beyond in Night(call, _guardrails, approved).beyond())
-        return [*found] or ([whole] if call.findings() else [])
+        call = Context(event, root, "claude")
+        found = dict.fromkeys(beyond.what or whole for beyond in Night(call, approved).beyond())
+        return [*found] or ([whole] if _guardrails._findings(call) else [])
     except GuardError:  # Shell that the guard cannot follow, whatever it runs.
         return []
 
@@ -183,14 +184,14 @@ def report(root: Path, project: Path) -> dict[str, Any]:
                "set_aside": _set_aside(root, state) if state else [],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
                "uncommitted": uncommitted, "git_refused": rounds[-1].get("commit_error") if uncommitted and rounds else None,
-               "cost": _cost(state) if state else None, "answer_with": _question_cli.how_to_answer(project)}
+               "cost": _cost(state) if state else None, "answer_with": _question_commands.how_to_answer(project)}
     return {**payload, **_next(project, state, payload, found)}
 
 
 def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, Any], found: Mapping[str, Any]) -> dict[str, Any]:
     run, waits, action = payload["run"] or {}, payload["waits_for_you"], found["next_action"]
     if run.get("state") in ("going on", "waiting"):
-        return {"next_action": "leave it to work, or end it", "next_command": _output.shell_command(
+        return {"next_action": "leave it to work, or end it", "next_command": _wording.shell_command(
             command("overnight", "stop", "--path", str(project)))}
     if payload["complete"]:
         since = f"{state['from'][:12]}..HEAD" if state and state["from"] else "HEAD"
@@ -204,7 +205,7 @@ def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, 
             "answer what waits for you, then let it go on" if waits else
             "settle what ended it, then let it go on" if run["how"] in OUTSIDE else
             f"{action}, then let it go on" if run["said"] == action else "let it go on")  # A step that is the user's own.
-    return {"next_action": said, "next_command": _output.shell_command(state["command"])}
+    return {"next_action": said, "next_command": _wording.shell_command(state["command"])}
 
 
 # As text.
@@ -220,11 +221,11 @@ def _headline(payload: Mapping[str, Any]) -> str:
     if payload["complete"]:
         said = "Everything is built"
     elif built < len(units):
-        said = f"{built} of {_output.plural(len(units), 'unit')} built"
+        said = f"{built} of {_wording.plural(len(units), 'unit')} built"
     else:
         said = "Every unit is built, but not all of it is committed" if payload["uncommitted"] else "Every unit is built, but more is to do"
     if waits:
-        said += f", {_output.plural(len(waits), 'question')} for you"
+        said += f", {_wording.plural(len(waits), 'question')} for you"
     return f"{said}."
 
 
@@ -233,17 +234,17 @@ def _run_line(run: Mapping[str, Any]) -> str:
     end = datetime.fromisoformat(run["ended_at"]) if run["state"] == "over" else datetime.now().astimezone()
     minutes = max(1, round((end - start).total_seconds() / 60))
     lasted = f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
-    did = f"{_output.plural(run['sessions'], 'session')}, {_output.plural(run['commits'], 'commit')} on {run['branch']}, {lasted}"
+    did = f"{_wording.plural(run['sessions'], 'session')}, {_wording.plural(run['commits'], 'commit')} on {run['branch']}, {lasted}"
     if run["state"] == "over":
-        return f"The run ended at {_output.when(end)}: {ENDED.get(run['how'], run['said'])}. {did[0].upper()}{did[1:]}."
+        return f"The run ended at {_wording.when(end)}: {ENDED.get(run['how'], run['said'])}. {did[0].upper()}{did[1:]}."
     if run["state"] == "cut off":
         rest = ("its last session still works by itself" if run["session_still_works"] else "the computer or someone ended it")
         return f"The run was cut off: {rest}. So far: {did}. Start it again, and it goes on where it was."
     if run["state"] == "waiting":
-        return f"The run waits until {_output.when(datetime.fromtimestamp(run['until']))}: {run['why']}. So far: {did}."
+        return f"The run waits until {_wording.when(datetime.fromtimestamp(run['until']))}: {run['why']}. So far: {did}."
     if "since" not in run:
         return f"The run is going on, between two sessions. So far: {did}."
-    since = _output.when(datetime.fromisoformat(run["since"]))
+    since = _wording.when(datetime.fromisoformat(run["since"]))
     return f"The run is going on, with {run['unit'] or 'the project'} since {since}. So far: {did}."
 
 
@@ -253,7 +254,7 @@ def _unit_line(unit: Mapping[str, Any]) -> str:
         said = ", ".join(f"{row['id']} {row['proof'] or NOT_BUILT.get(row['state'], 'not built yet')}" for row in rows) or "done"
         said += f"; {UNITS['finishing']}" if unit["state"] == "finishing" else ""
     else:
-        said = UNITS.get(unit["state"], f"{unit['recorded']} of {_output.plural(sections, 'section')} built" if sections else "begun")
+        said = UNITS.get(unit["state"], f"{unit['recorded']} of {_wording.plural(sections, 'section')} built" if sections else "begun")
     return f"{unit['unit']}: {said}" + (f"; waits for {', '.join(unit['waits_for'])}" if unit["waits_for"] else "")
 
 
@@ -262,7 +263,7 @@ def _text(payload: dict[str, Any]) -> list[str]:
         return [f"Error: {payload['error']}"]
     lines = [_headline(payload), *([_run_line(payload["run"])] if payload["run"] else [])]
     if waits := payload["waits_for_you"]:
-        lines += ["", "Waits for you", *(f"  {line}" for question in waits[:ROWS] for line in _question_cli.shown(question))]
+        lines += ["", "Waits for you", *(f"  {line}" for question in waits[:ROWS] for line in _question_commands.shown(question))]
         lines += [f"  … and {len(waits) - ROWS} more: `question list` shows all"] if len(waits) > ROWS else []
         such = next((f"{question['name']} b" for question in waits if len(question["options"]) > 1), f"{waits[0]['name']}: your words")
         lines += [f"  Answer in the chat, such as “{such}”, or run:", f"    {payload['answer_with']}"]
@@ -285,11 +286,11 @@ def _text(payload: dict[str, Any]) -> list[str]:
     lines += _part("Not in Git and too big to copy, so look yourself whether they are as they were", payload["not_copied"])
     lines += _part("Your answer could not be taken in", [f"{row['name']}: {row['error']}" for row in payload["not_taken_in"]])
     lines += _part("Set aside, unfinished. The unit's next session hears of it", [line for row in payload["set_aside"] for line in (
-        *([f"{_output.plural(len(row['files']) - len(row['changed_since']), 'file')} of {row['unit']}: {row['bring_back']}"]
+        *([f"{_wording.plural(len(row['files']) - len(row['changed_since']), 'file')} of {row['unit']}: {row['bring_back']}"]
           if row["bring_back"] else []),
-        *([f"{_markdown.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []))])
+        *([f"{_wording.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []))])
     if refusal := payload["git_refused"]:
-        lines += _part("Git refused to commit the last work", [_output.printable_text(" ".join(refusal.split()))[:300]])
+        lines += _part("Git refused to commit the last work", [_wording.printable_text(" ".join(refusal.split()))[:300]])
     lines += _part("Not committed yet; the next session goes on from it", payload["uncommitted"])
     lines += _part("Checks that passed and then failed on the same files", [f"`{text}`" for text in payload["flaky"]])
     if cost := payload["cost"]:
@@ -300,14 +301,14 @@ def _text(payload: dict[str, Any]) -> list[str]:
 def _cost_line(cost: Mapping[str, Any]) -> str:
     if not (counted := cost["sessions"] - cost["not_counted_yet"]):
         return "The first session is not counted yet."
-    said = f"{_output.plural(counted, 'session')}, {cost['tokens']:,} tokens"
+    said = f"{_wording.plural(counted, 'session')}, {cost['tokens']:,} tokens"
     if cost["dollars"] is not None:
         said += f", {cost['dollars']:.2f} dollars at list price" + (
             f", billed to {cost['billed_to']}" if cost["billed_to"] else
-            f", {_output.plural(cost['paid_credits'], 'session')} of it partly on paid usage credits" if cost["paid_credits"] else
+            f", {_wording.plural(cost['paid_credits'], 'session')} of it partly on paid usage credits" if cost["paid_credits"] else
             ", which your plan does not charge")
     if cost["silent"]:
-        said += f". {_output.plural(cost['silent'], 'session')} ended too early to say what it cost"
+        said += f". {_wording.plural(cost['silent'], 'session')} ended too early to say what it cost"
     return f"{said}." + (" The latest one is not counted yet." if cost["not_counted_yet"] else "")
 
 

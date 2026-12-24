@@ -130,7 +130,7 @@ jobs:
         run: python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py --durations=20 --durations-min=1
       - name: Check plans in other checkouts
         if: contains(matrix.suites, 'checkouts')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_carried_sections.py --durations=20 --durations-min=1
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py --durations=20 --durations-min=1
       - name: Check project workflows
         if: contains(matrix.suites, 'project')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_workflow_admission.py tests/test_trial_realism.py tests/test_project_commands.py --durations=20 --durations-min=1
@@ -139,7 +139,7 @@ jobs:
         run: python -m pytest -q -n auto --dist loadgroup tests/test_attestation_records.py tests/test_verification_history.py tests/test_rule_briefs.py tests/test_workflow_efficiency.py --durations=20 --durations-min=1
       - name: Check filesystem aliases
         if: contains(matrix.suites, 'aliases')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_guardrails.py tests/test_certificates.py tests/test_external_plans.py tests/test_review_packet.py tests/test_detached_recording.py tests/test_routing.py tests/test_runtime_binding.py --durations=20 --durations-min=1
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_guard_answers.py tests/test_guard_binary_commit.py tests/test_guard_delete.py tests/test_guard_install.py tests/test_guard_push.py tests/test_guard_secrets.py tests/test_guard_shell.py tests/test_guard_shell_state.py tests/test_guard_tamper.py tests/test_guard_wipe_data.py tests/test_certificates.py tests/test_external_plans.py tests/test_review_packet.py tests/test_detached_recording.py tests/test_routing.py tests/test_runtime_binding.py --durations=20 --durations-min=1
       - name: Check undo and lost files
         if: contains(matrix.suites, 'undo')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_undo.py tests/test_lost_files.py --durations=20 --durations-min=1

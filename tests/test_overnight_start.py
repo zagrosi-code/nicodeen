@@ -140,6 +140,15 @@ def test_what_the_users_own_settings_let_out_of_a_sandbox_is_named(house, tmp_pa
     assert "out of the sandbox" not in " ".join(house.start()[1]["notes"])
 
 
+def test_a_run_of_another_version_is_left_to_it(house):
+    folder = house.root / ".git/nicodeen/overnight"
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text('{"version": 2, "ended": null, "sessions": []}', encoding="utf-8")
+    for action in ("start", "stop", "report"):
+        code, said = run(forge(), "overnight", action, "--path", str(house.project))
+        assert code == 1 and "Another version of nicodeen wrote" in said["error"], said
+
+
 def test_a_run_goes_on_by_itself_and_tells_what_it_did(house):
     git(house.root, "branch", "-m", "main")
     git(house.root, "branch", "overnight/project")  # The last run's, merged since.

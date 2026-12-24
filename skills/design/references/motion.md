@@ -1,6 +1,6 @@
 # Motion
 
-Scrolling is the visitor's hand on the film. It moves the story, never the page against their will: no locked wheel, no snapping, no waiting.
+Scrolling is the visitor's hand on the film. It moves the story, never the page against their will: no locked wheel, snapping or waiting, and `scene()` keeps their place when a phone turns or a window changes.
 
 ## A scene
 
@@ -48,7 +48,7 @@ Keep the timeline in one table of numbers and tune it on the film sheets.
 
 ## One take
 
-When the story travels, from a thing to the place it comes from or from outside to inside, let the camera fly there without a cut: [one take](take.md).
+When the story travels, from a thing to its origin or from outside to inside, let the camera fly there without a cut: [one take](take.md).
 
 ## A heap that finds its order
 
@@ -61,7 +61,7 @@ const figure = { word: '34', in: '.figure' }, letters = await gather(stage, { th
 scene(section, p => { if (letters) letters.at = p; });
 ```
 
-Every place is an element of the page, so the style sheet lays them out on each screen. The cut-outs come from
+Every place is an element, so the style sheet lays them out on each screen. The cut-outs come from
 [one sheet](pictures.md#the-shoot).
 
 ## A photograph that lives
@@ -88,12 +88,12 @@ Cut-outs from the shoot are layers: all of one size, stacked with `position: abs
 Follow the pointer slowly, a sixteenth of the way each frame. Real footage, when the user has it, beats all of this: `muted loop playsinline`, a poster,
 under 4 MB.
 
-A component that leaves the page may leave while pictures load: keep the promise, `ready.then(one => one?.stop())`, and call the function `scene()` returned.
+A component may leave the page while pictures load: keep the promise, `ready.then(one => one?.stop())`, and call the function `scene()` returned.
 
 ## Arrivals
 
 - **The first screen** comes up from black in about a second and a half: picture first, headline lines rising out of a mask, then the sentence and the
-  button. Everything is readable after one second, and a reader who scrolls sooner ends it at once.
+  button. Everything is readable after one second, and scrolling sooner ends it at once.
 - **Below it**, `arrive()` lifts a block 24 px as it fades in, once. Neighbours follow 80 ms apart.
 - **`light()`** turns a statement's words from grey to full as they are read. Once on a page, from a grey that already reads at 3 to 1.
 - **Product pictures act by themselves:** a row arrives, a cursor chooses, a number changes, then a rest of two seconds. Pause them out of view.
@@ -106,4 +106,4 @@ A component that leaves the page may leave while pictures load: keep the promise
 ## Under reduced motion
 
 Scenes still answer the scroll, without smoothing, camera or loops; `take.js` cuts from stop to stop. Everything else is simply there. `design check` looks at the page this way, and
-with scripts off: the words must be readable.
+without scripts: the words must be readable.

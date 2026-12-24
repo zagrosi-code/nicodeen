@@ -20,11 +20,10 @@ from typing import Any, NoReturn
 from .. import CLI_PATH
 from ..changes import provenance as _provenance
 from ..core import headless as _headless
-from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..hooks import hook_calls as _hook_calls
-from ..hooks import hooks as _hooks
+from ..hooks import hook_table as _hook_table
 from ..plan import decisions as _decisions
 from ..plan import validation as _validation
 from ..project import answers as _answers
@@ -77,7 +76,7 @@ def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], dig
         if (folder / name).exists():
             (folder / BEFORE).mkdir(parents=True, exist_ok=True)
             os.replace(folder / name, folder / BEFORE / name)
-    return {"version": 1, "approved": digest, "asked": dict(asked), "project": str(project), "started_at": _storage.now_iso(),
+    return {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "project": str(project), "started_at": _storage.now_iso(),
             "ends": ends, "from": _tree.tip(root)[1], "decided": sorted(decided(project)), "rounds": [], "waiting": None,
             "refused_answers": [], "left": {}, "ended": None, "billed_to": billed_to, "command": command,
             **({name: last[name] for name in ("aside", "unfinished")} if last and last["project"] == str(project) else
@@ -224,7 +223,7 @@ class Runner:
     def _notes(self, step: Step) -> Iterator[str]:
         """What a fresh session has to know that neither the ledger nor the plan says."""
         if refused := self.rounds and self.rounds[-1].get("commit_error"):
-            yield f"What the last session changed is not committed, since Git refused that: {_output.printable_text(refused)[:1000]}"
+            yield f"What the last session changed is not committed, since Git refused that: {_wording.printable_text(refused)[:1000]}"
         elif _tree.dirty(self.root, self.project):
             yield "The session before this one was cut off. Its unfinished changes are still here: see `git status`, and go on from them."
         for name, question in _questions.load(self.project).items():
@@ -235,7 +234,7 @@ class Runner:
             if back["command"]:
                 yield f"What a session left unfinished here is set aside. Bring it back if you want to go on from it: {back['command']}"
             if back["since"]:
-                yield (f"Of what is set aside, {_markdown.some(back['since'])} changed here since, so take over by hand what is still "
+                yield (f"Of what is set aside, {_wording.some(back['since'])} changed here since, so take over by hand what is still "
                        f"missing. To see it: {back['look']}")
         if step.unit:
             standing = _units.standing(self.project, step.unit)
@@ -293,7 +292,7 @@ class Runner:
 
     def _unguarded(self, used: set[str], started: datetime) -> bool:
         """Whether a session has used a tool that the guard has to see first, and the guard was not called."""
-        called, seen = _hook_calls.last(self.root, "claude", "guard"), re.compile(str(_hooks.HOOKS["guard"][1]))
+        called, seen = _hook_calls.last(self.root, "claude", "guard"), re.compile(str(_hook_table.HOOKS["guard"][1]))
         return any(map(seen.search, used)) and (called is None or called < started)
 
     @property
@@ -422,7 +421,7 @@ def _message(entry: Mapping[str, Any]) -> str:
 
 
 def _at(moment: float) -> str:
-    return _output.when(datetime.fromtimestamp(moment).astimezone())
+    return _wording.when(datetime.fromtimestamp(moment).astimezone())
 
 
 @contextmanager

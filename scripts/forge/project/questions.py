@@ -9,7 +9,7 @@ from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ..core import markdown as _markdown
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import storage as _storage
 
@@ -45,7 +45,7 @@ def place(path: Path) -> Place:
         folder = folder.parent
     manifest = folder.parent / "project-manifest.md"
     if not _storage.has_record(folder / manifest.name) and _storage.has_record(manifest):
-        units, unread = _markdown.parse_numbered_manifest(_storage.read_text(manifest), "SPLIT_MANIFEST", _policy.SPLIT_RE)
+        units, unread = _plan_blocks.parse_numbered_manifest(_storage.read_text(manifest), "SPLIT_MANIFEST", _policy.SPLIT_RE)
         if folder.name in units or unread:  # A plan that the project does not list is one of its own.
             return Place(folder.parent, folder.name)
     return Place(folder)

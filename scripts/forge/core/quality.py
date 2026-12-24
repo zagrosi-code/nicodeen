@@ -9,11 +9,16 @@ import json
 import re
 
 from . import markdown as _markdown
+from . import markdown_layout as _markdown_layout
 from . import models as _models
 from . import output as _output
 from . import policy as _policy
+from . import quality_profiles as _quality_profiles
+from . import recognize_tests as _recognize_tests
 from . import session as _session
 from . import storage as _storage
+from . import term_groups as _term_groups
+
 
 def finding(
     severity: str,
@@ -51,7 +56,7 @@ def category_for_code(code: str) -> str:
 
 def quality_score(findings: list[_models.Finding], profile: str = "solo") -> int:
     penalties = {"critical": 35, "high": 20, "medium": 10, "low": 4}
-    profile_weights = _policy.QUALITY_PROFILES.get(profile, _policy.QUALITY_PROFILES["solo"])
+    profile_weights = _quality_profiles.QUALITY_PROFILES.get(profile, _quality_profiles.QUALITY_PROFILES["solo"])
     total_penalty = 0
     for item in findings:
         weight = profile_weights.get(item.category, profile_weights["general"])
@@ -214,7 +219,7 @@ def shared_term_texts(groups: dict[str, list[str]], text: str, shared: str) -> l
 
 
 def test_discovery_evidence(text: str, terms: list[str]) -> bool:
-    blocks, lines = _markdown.split_markdown_fences_with_closure(_markdown.visible_markdown(text))
+    blocks, lines = _markdown.split_markdown_fences_with_closure(_markdown_layout.visible_markdown(text))
     if any(not closed for _, _, closed in blocks):
         return False
     legacy = []
@@ -226,7 +231,7 @@ def test_discovery_evidence(text: str, terms: list[str]) -> bool:
         match = re.fullmatch(r"(?i)test discovery:\s*(\S.*)", line)
         if not match or re.search(r"(?i)\b(?:pending|tbd|todo)\b", match[1]):
             continue
-        if any(_markdown.is_test_path(path.strip("`")) for path in _policy.FILE_PATH_RE.findall(match[1])) or re.search(
+        if any(_recognize_tests.is_test_path(path.strip("`")) for path in _policy.FILE_PATH_RE.findall(match[1])) or re.search(
             r"\b(?:test_[A-Za-z0-9_]+|Test[A-Z][A-Za-z0-9_]*)\b(?![.:])", match[1],
         ):
             return True
@@ -237,8 +242,8 @@ def add_term_findings(
     findings: list[_models.Finding], text: str, groups: dict[str, list[str]], path: Path, severity: str = "medium",
 ) -> None:
     """Report each term group the text lacks, naming its accepted words and a line that satisfies it."""
-    stubs = [match[0].strip() for match in _policy.UNFINISHED_FIELD_RE.finditer(text)]
-    text = _policy.UNFINISHED_FIELD_RE.sub("", text)
+    stubs = [match[0].strip() for match in _term_groups.UNFINISHED_FIELD_RE.finditer(text)]
+    text = _term_groups.UNFINISHED_FIELD_RE.sub("", text)
     for label, terms in groups.items():
         covered = test_discovery_evidence(text, terms) if label == "test-discovery" else _markdown.contains_any(text, terms)
         if not covered:
@@ -248,7 +253,7 @@ def add_term_findings(
                 # Quotes keep the spaces a term needs, such as "rg ".
                 *others, last = [f'"{term}"' if term != term.strip() else term for term in terms]
                 advice = "Add one line containing " + (f"{', '.join(others)} or {last}" if others else last)
-            example = _policy.TERM_EXAMPLES.get(label)
+            example = _term_groups.TERM_EXAMPLES.get(label)
             stub = next((line for line in stubs if _markdown.contains_any(line, terms)), None)
             findings.append(finding(
                 severity, f"missing-{label}",

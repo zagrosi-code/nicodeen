@@ -1,4 +1,5 @@
 """Test fixtures keep fresh verified modules without importing the whole runtime."""
+import argparse
 import json
 import os
 import subprocess
@@ -33,6 +34,21 @@ def test_small_unit_fixture_loads_only_requested_modules():
     loaded = loaded_modules(runtime.package)
     assert "markdown" in loaded
     assert not loaded & {"detached_context", "recovery", "installation", "cli"}
+
+
+def test_the_command_line_loads_no_command_it_does_not_run():
+    """Each command first reads the options of all: they stand in modules that import none of the code that answers them."""
+    runtime = load_runtime(SCRIPT)
+    pending, handlers = [runtime.cli.build_parser()], set()
+    loaded = loaded_modules(runtime.package)
+    while pending:
+        parser = pending.pop()
+        handlers.add(parser.get_default("handler"))
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                pending += action.choices.values()
+    answering = {module.rpartition(".")[2] for module, _ in handlers - {None}}
+    assert len(answering) > 50 and answering & loaded == {"cli"}
 
 
 def test_fixture_patches_cannot_leak_between_runtimes(monkeypatch):

@@ -73,7 +73,7 @@ def test_record_binds_a_screenshot_to_requirements_and_the_tested_sources(forge,
         "dirty": False, "source_digest": receipt["snapshot"]["source_digest"], "scanned": False,
         "evidence_dir": "~/evidence"}
     assert "verify nothing" in result["note"]
-    assert "Exhibit E1: home.png (screenshot) for REQ-001" in forge.output.format_pretty(result)
+    assert "Exhibit E1: home.png (screenshot) for REQ-001" in forge.readable.format_pretty(result)
     # Recording reads no receipt and writes none: integration stays current and attestation evidence is unchanged.
     assert forge.verification.integration_report(planning, repo)["success"] is True
     assert forge.attestation_records.collect(planning, repo) == before

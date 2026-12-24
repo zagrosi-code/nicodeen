@@ -9,7 +9,7 @@ import subprocess
 from typing import Any
 
 from ..checks import mutable_inputs, run_counts, verification, verification_allowance
-from ..core import output, policy, storage
+from ..core import output, policy, storage, wording
 from ..plan import artifacts, planning_contract
 from . import state_first
 from .state import load_implementation_config
@@ -21,7 +21,7 @@ OPTIONS = {"falsifier": "hypothesis", "rank": "hypothesis", "about": "evidence",
            "applies_when": "lesson"}
 ESCALATE_AFTER = 3
 RUN_KEYS = {"command", "exit_code", "outcome"}
-RUN_OUTCOMES = ("passed", "failed", "timed_out")  # What verification._capture reports.
+RUN_OUTCOMES = ("passed", "failed", "timed_out")  # What verification.run_check reports.
 UNRUNNABLE = {126, 127}  # The shell could not run the command, so its failure says nothing about the code.
 
 
@@ -449,7 +449,7 @@ def _plan_target(planning: Path) -> Path | None:
     none or cannot be read, so a damaged plan never stops a capture."""
     try:
         if state_first.record_mode(planning):
-            status = storage.load_json(planning / state_first.STATUS)
+            status = storage.load_json(planning / policy.STATUS_FILE)
             named = status.get("target_dir") if isinstance(status, dict) else None
             return state_first.target_dir(planning, status) if isinstance(named, str) and named else None
         return mutable_inputs.target_directory(planning) if load_implementation_config(planning).get("target_dir") else None
@@ -476,12 +476,12 @@ def _capture(planning: Path, command: list[str], target: Path, timeout: float, t
     if not target.is_dir():
         raise ValueError(f"Target directory not found: {target}")
     try:
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             bound = _allowance_target(planning, target, total, home)
             allowance = verification_allowance.Allowance(planning, bound, total)
             before = _tree(planning, target)
             admit(before)
-            result = verification._capture(command, target, allowance.reserve(timeout))
+            result = verification.run_check(command, target, allowance.reserve(timeout))
             allowance.settle(result)
             after = _tree(planning, target)
     except TimeoutError as exc:
@@ -491,7 +491,7 @@ def _capture(planning: Path, command: list[str], target: Path, timeout: float, t
     trees = ({"tree": before["tree"], **({"tree_after": after["tree"]} if "tree" in after
                                          else {"unobserved_after": after["unobserved"]})}
              if "tree" in before else {"unobserved": before["unobserved"]})
-    run = {"command": command, "target": str(target), "outcome": result["outcome"], **verification._capture_summary(result),
+    run = {"command": command, "target": str(target), "outcome": result["outcome"], **verification.check_summary(result),
            **({"termination_error": result["termination_error"]} if "termination_error" in result else {}), **trees}
     return run, allowance.report()
 
@@ -501,7 +501,7 @@ def _cut_short(subject: str, run: dict[str, Any], limit: float | None) -> str | 
     if limit is None or run["outcome"] != "timed_out":
         return None
     return (f"The {subject} stopped when the plan's verification allowance ran out after "
-            f"{output.plural(limit, 'second')}; raise it with --allowance-seconds, then capture it again.")
+            f"{wording.plural(limit, 'second')}; raise it with --allowance-seconds, then capture it again.")
 
 
 def _warnings(entry: dict[str, Any], limit: float | None, entries: list[dict[str, Any]]) -> list[str]:

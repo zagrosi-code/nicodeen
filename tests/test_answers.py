@@ -275,7 +275,7 @@ def test_a_sandbox_that_closes_gits_folder_takes_an_answer_unless_a_run_is_not_o
     assert question(project)["answer"]["text"] == SHOP and "answer" not in git(repo, "ls-files", "--others", "--exclude-standard")
     folder = forge().unattended.folder(project)
     folder.mkdir(parents=True)
-    (folder / "run.json").write_text('{"ended": null, "rounds": []}', encoding="utf-8")
+    (folder / "run.json").write_text('{"version": 1, "ended": null, "rounds": []}', encoding="utf-8")
     with read_only_git(repo):
         code, said = answer("return-shipping", "a", path=project)
     assert code == 1 and "The run here is not over" in said["error"] and question(project)["answer"]["text"] == SHOP
