@@ -133,13 +133,16 @@ def within(library: _facts.Library, wanted: Iterable[Wanted]) -> dict[Wanted, Fo
             found |= dict.fromkeys(part, Found(why=answer.why or "OSV's answer does not fit the question"))
             continue
         for row, result in zip(part, results, strict=True):
+            found[row] = Found() if isinstance(result, dict) else Found(why="OSV's answer does not fit the question")
             records = result.get("vulns") if isinstance(result, dict) else None
-            found[row] = Found()
-            if records:
-                hit[row] = [record["id"] for record in records if isinstance(record, dict) and isinstance(record.get("id"), str)]
+            if records or isinstance(result, dict) and result.get("next_page_token"):  # Where more pages follow, the first may be empty.
+                hit[row] = [record["id"] for record in records or () if isinstance(record, dict) and isinstance(record.get("id"), str)]
     names = list(dict.fromkeys((ecosystem, name) for ecosystem, name, _ in hit))
     known = dict(zip(names, library.client.each(lambda name: of(library, *name), names), strict=True))
     for row, ids in hit.items():
+        if not ids and known[row[:2]].why:
+            found[row] = known[row[:2]]
+            continue
         listed = {flaw.id: flaw for flaw in known[row[:2]].flaws}
         # OSV has said that these hit, so one whose record did not come still counts, with nothing known about it but its name.
         flaws = [listed.get(known_as) or Flaw(_facts.said(known_as, 40), (), "", known_as.startswith("MAL-"), "", (), ()) for known_as in ids]

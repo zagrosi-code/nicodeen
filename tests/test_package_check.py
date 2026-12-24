@@ -327,6 +327,11 @@ def test_a_lockfile_that_cannot_be_read_is_not_fine(repo):
     (repo.root / "package-lock.json").write_text("<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> work\n")
     report = repo("check", "--changed")
     assert report["verdict"] == "not checked" and not report["success"] and any("package-lock.json" in gap for gap in report["gaps"])
+    git(repo.root, "commit", "-qam", "half a merge")
+    report = repo("check", "--changed", "--base", "HEAD")  # The commit that it is compared with has the same fault.
+    assert report["verdict"] == "not checked" and len(report["gaps"]) == 1
+    report = repo("check", "next")
+    assert report["verdict"] == "fine" and report["gaps"][0].startswith("package-lock.json was not read")
 
 
 def test_a_lockfile_that_git_ignores_is_named(repo):

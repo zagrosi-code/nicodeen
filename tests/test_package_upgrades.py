@@ -342,6 +342,13 @@ def test_what_a_person_reads(shop, behind):
         assert line in text, line
 
 
+def test_a_long_list_says_how_much_longer_it_is(forge):
+    rows = [{"package": f"npm:n{number}", "has": "1.0.0", "newest": "2.0.0", "lines": 1, "why": "x"} for number in range(75)]
+    report = {"fix_first": [], "came_along": {}, "together": {}, "one_at_a_time": rows, "not_checked": rows[:60], "current": 0, "gaps": [], "asked": None}
+    lines = forge.package_reports.outdated(report)
+    assert lines[0] == "One at a time (75):" and lines[61] == "  and 15 more" and lines[62:122] == [f"Not checked: npm:n{number}: x" for number in range(60)]
+
+
 def test_saved_answers_of_another_shape_are_asked_for_again(shop, forge, monkeypatch):
     shop("upgrade", "react", answers=AUTH)
     shop("upgrade", "react", answers=AUTH)

@@ -94,6 +94,11 @@ def check(report: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _first(lines: list[str]) -> list[str]:
+    """The start of a long list, and how much longer it is."""
+    return lines if len(lines) <= SHOWN else [*lines[:SHOWN], f"  and {len(lines) - SHOWN} more"]
+
+
 def _moves(moves: Iterable[dict[str, Any]]) -> list[str]:
     """The edits and commands of one step."""
     lines = []
@@ -112,12 +117,12 @@ def _beside(row: dict[str, Any]) -> str:
 
 def _faulty(title: str, rows: list[dict[str, Any]]) -> list[str]:
     """Packages with what speaks against the version in use, and the one that mends it."""
-    lines = [f"{title} ({len(rows)}):"] if rows else []
-    for row in rows[:SHOWN]:
+    lines = []
+    for row in rows:
         better = (f" -> {row['mended_by']}" if row["mended_by"] else "") + (f", {row['how']}" if "how" in row else "")
         why = "; ".join(reason.removeprefix(f"{row['has']} ") for reason in row["why"])
         lines.append(f"  {row['package']} {row['has'] or ''}: {why or 'no known fault'}{better}")
-    return lines
+    return [f"{title} ({len(rows)}):", *_first(lines)] if rows else []
 
 
 def _brought(along: dict[str, Any]) -> list[str]:
@@ -157,12 +162,12 @@ def outdated(report: dict[str, Any]) -> list[str]:
     lines = [*_faulty("Fix first", report["fix_first"]), *_faulty("Came along, with known faults", along.get("packages", [])), *_brought(along)]
     if together:
         lines.append(f"Move together ({len(together['packages'])}):")
-        lines += [f"  {row['package']} {row['has']} -> {row['to']}" for row in together["packages"][:SHOWN]]
+        lines += _first([f"  {row['package']} {row['has']} -> {row['to']}" for row in together["packages"]])
         lines += _moves(together["do"])
     lines += [f"One at a time ({len(report['one_at_a_time'])}):"] if report["one_at_a_time"] else []
-    lines += [f"  {row['package']} {row['has']} -> {row['newest']}, {_wording.plural(row['lines'], 'line')} further" + (f", held by {', '.join(row['held_by'])}" if "held_by" in row else "")
-              for row in report["one_at_a_time"][:SHOWN]]
-    lines += [f"Not checked: {row['package']}: {row['why']}" for row in report["not_checked"][:SHOWN]]
+    lines += _first([f"  {row['package']} {row['has']} -> {row['newest']}, {_wording.plural(row['lines'], 'line')} further"
+                     + (f", held by {', '.join(row['held_by'])}" if "held_by" in row else "") for row in report["one_at_a_time"]])
+    lines += _first([f"Not checked: {row['package']}: {row['why']}" for row in report["not_checked"]])
     lines.append(f"{_wording.plural(report['current'], 'package')} at the newest good version.")
     lines += [f"The catalogue of versions is in {report['catalog']}."] if report.get("catalog") else []
     return [*lines, *(f"Not covered: {gap}." for gap in report["gaps"]), *_told(report)]

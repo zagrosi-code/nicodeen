@@ -342,6 +342,9 @@ def test_an_answer_of_osv_that_does_not_fit_is_no_good_news(forge, library):
         forge.registry_client.Answer({"results": [{"vulns": [{"id": "GHSA-1"}]}, {}]}) if path.endswith("batch") else _ask(place, path, about, **rest))
     found = forge.package_flaws.within(books, rows)[rows[0]]
     assert [item.id for item in found.flaws] == ["GHSA-1"]  # Its record did not come, but OSV had named it.
+    books.client.ask = lambda place, path, about, _ask=books.client.ask, **rest: (
+        forge.registry_client.Answer({"results": [{"next_page_token": "more"}, 3]}) if path.endswith("batch") else _ask(place, path, about, **rest))
+    assert [found.why for found in forge.package_flaws.within(books, rows).values()] == ["osv answered 500", "OSV's answer does not fit the question"]
 
 
 def test_long_lists_of_flaws_come_in_pages(forge, library):

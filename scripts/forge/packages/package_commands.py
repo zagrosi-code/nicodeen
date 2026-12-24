@@ -89,13 +89,14 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     bench = judge(project, args)
     verdicts = bench.answers(questions)
     bench.library.tidy()
-    unread = sorted(project.unread) if args.changed else []
+    unread = list(project.unread.values())  # Whether a package fits this project cannot be told without them, nor all that a change brought in.
     verdicts.sort(key=lambda verdict: (-_verdicts.ORDER.index(verdict.word), not verdict.question.direct, verdict.question))
-    worst = max([verdict.word for verdict in verdicts] + [_verdicts.UNKNOWN] * bool(unread), key=_verdicts.ORDER.index, default=_verdicts.FINE)
+    worst = max([verdict.word for verdict in verdicts] + [_verdicts.UNKNOWN] * bool(args.changed and unread), key=_verdicts.ORDER.index, default=_verdicts.FINE)
     shown = [verdict for verdict in verdicts if verdict.word != _verdicts.FINE or verdict.question.direct]
     dates = sorted(verdict.facts.asked for verdict in verdicts if verdict.facts and verdict.facts.asked)
     return {**report, "success": worst == _verdicts.FINE, "verdict": worst, "counts": dict(Counter(verdict.word for verdict in verdicts)),
-            "packages": [_verdicts.row(verdict) for verdict in shown[:_reports.SHOWN]], "not_shown": len(verdicts) - len(shown[:_reports.SHOWN]), "gaps": gaps,
+            "packages": [_verdicts.row(verdict) for verdict in shown[:_reports.SHOWN]], "not_shown": len(verdicts) - len(shown[:_reports.SHOWN]),
+            "gaps": [*unread, *(gap for gap in gaps if gap not in unread)],
             "asked": {"first": dates[0], "last": dates[-1]} if dates else None, "next_action": _reports.after_check(worst, bool(args.names), len(verdicts))}
 
 

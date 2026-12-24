@@ -51,7 +51,7 @@ class Project:
     addresses: int = 0  # Requirements given as an address or a path, without a name.
     ecosystems: set[str] = field(default_factory=set)
     gaps: list[str] = field(default_factory=list)
-    unread: set[str] = field(default_factory=set)  # The files among the gaps that could not be read at all.
+    unread: dict[str, str] = field(default_factory=dict)  # The gaps of files that could not be read at all.
     hidden: list[str] = field(default_factory=list)  # Lockfiles that Git ignores, so no commit has them.
     _index: dict[str, dict[str, dict[str, _rows.Held]]] = field(default_factory=dict, repr=False)
 
@@ -144,8 +144,8 @@ class _Reading:
         return {}
 
     def unread(self, file: str, why: str) -> None:
-        self.found.unread.add(file)
-        self.found.gaps.append(f"{file} was not read: it {why}")
+        self.found.unread[file] = f"{file} was not read: it {why}"
+        self.found.gaps.append(self.found.unread[file])
 
     def manifests(self) -> list[str]:
         """The manifests that count, without those of examples and test projects."""

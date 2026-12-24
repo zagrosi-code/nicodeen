@@ -10,7 +10,8 @@ from typing import Any, NamedTuple
 from . import package_rows as _rows
 from . import version_ranges as _ranges
 
-REQUIREMENT = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(@\s*\S+|[^;@]*?)\s*(?:;\s*(.*))?")
+# For a line whose spaces were made single ones: runs of them would let this pattern take minutes over a line that somebody made up.
+REQUIREMENT = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?) ?(?:\[[^\]]*\])? ?(@ ?\S+|[^;@]*?) ?(?:; ?(.*))?")
 OPTION = re.compile(r"(-r|--requirement|-c|--constraint|-i|--index-url|--extra-index-url|-f|--find-links|--no-index)(?:[\s=]+(\S+))?(?:\s.*)?|(-r|-c|-i|-f)(\S+)")
 INDEXES = {"-i": "index-url", "--index-url": "index-url", "--extra-index-url": "extra-index-url", "-f": "find-links", "--find-links": "find-links",
            "--no-index": "no-index"}
@@ -27,7 +28,7 @@ class Requirements(NamedTuple):
 
 def requirement(text: str, file: str, kind: str) -> _rows.Wanted | None:
     """One line such as `requests[socks]>=2.31,<3; python_version < "3.13"`; None when it is no such line."""
-    match = REQUIREMENT.fullmatch(text.strip()) if len(text) <= _ranges.LONGEST else None
+    match = REQUIREMENT.fullmatch(" ".join(text.split())) if len(text) <= _ranges.LONGEST else None
     if not match:
         return None
     name, wanted, marker = _rows.python_name(match[1]), match[2].strip(), (match[3] or "").strip()

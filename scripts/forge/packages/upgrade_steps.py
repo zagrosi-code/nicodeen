@@ -142,8 +142,10 @@ def known(bench: _verdicts.Judge, ecosystem: str, name: str, version: str = "") 
     if source.word != "public":
         raise ValueError(f"{name} was not looked up, because {source.reason}. Ask the registry that supplies it which versions there are.")
     facts = bench.library.facts(ecosystem, name, version)
-    if facts.why or facts.missing or facts.gone:
-        raise ValueError(f"{registry} gave no answer about {name}: {facts.why}" if facts.why else f"{name}: {facts.gone or f'{registry} has no package of this name'}. `packages check {name}` says more.")
+    if facts.why:
+        raise ValueError(f"{registry} gave no answer about {name}: {facts.why}")
+    if facts.missing or facts.gone:
+        raise ValueError(f"{name}: {facts.gone or f'{registry} has no package of this name'}. `packages check {name}` says more.")
     return facts
 
 

@@ -143,7 +143,8 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
     modules = tuple(dict.fromkeys(row.alias or name for row in rows)) if ecosystem == "npm" else python_modules(name, copies)
     words = sorted({short, *commands} if ecosystem == "npm" else {name, *(module for module in modules if "." not in module)})
     called = re.compile(rf"(?:^|[\s;&|(\"'`=/])(?:{'|'.join(map(re.escape, words))})(?=$|[\s;&|)\"'`])")
-    own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, {short, *words}))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$" + (r"|(?:^|/)tsconfig[^/]*\.json$" if name == "typescript" else ""))
+    own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, {short, *words}))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$"
+                     + (r"|(?:^|/)tsconfig[^/]*\.json$" if name == "typescript" else ""))
     unread = 0
     for path in _evidence.evidence_files(root):
         file, base = path.as_posix(), path.name

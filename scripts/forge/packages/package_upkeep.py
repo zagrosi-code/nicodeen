@@ -1,6 +1,6 @@
 """Which packages of a project are behind: what to fix first, what can move together, and what needs a step of its own.
 
-It also writes the dated catalogue of versions that `workflow dependencies` compares a project with.
+It also writes the versions of those packages down with their date, for tools that compare without asking a registry.
 """
 
 from __future__ import annotations
@@ -137,7 +137,7 @@ def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind]) -> dict[str,
 
 
 def catalogue(known: Iterable[_verdicts.Verdict], today: str) -> dict[str, Any]:
-    """The versions from the one in use on, as `workflow dependencies --catalog` reads them, with the day they were looked up."""
+    """The versions of each package from the one in use on, those that somebody advises against, and its notes, with the day of the look-up."""
     packages = {}
     for verdict in known:
         facts = verdict.facts

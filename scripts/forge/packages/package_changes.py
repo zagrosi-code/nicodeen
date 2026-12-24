@@ -22,7 +22,8 @@ def compare(now: _projects.Project, before: _projects.Project) -> tuple[list[_ro
         name = (row.ecosystem, row.name)
         if row.file in now.hidden or row.local in ("workspace", "bundled", "file") or (row.version in had[name] if not row.local else (*name, row.local) in odd):
             continue
-        found.setdefault((*name, row.version), _rows.Question(*name, version=row.version, before=tuple(reversed(_ranges.newest_first(row.ecosystem, had[name]))), direct=name in direct, local=row.local, file=row.file))
+        until_now = tuple(reversed(_ranges.newest_first(row.ecosystem, had[name])))
+        found.setdefault((*name, row.version), _rows.Question(*name, version=row.version, before=until_now, direct=name in direct, local=row.local, file=row.file))
     asked = {(row.ecosystem, row.name, row.range, row.local) for row in before.wanted}
     for row in now.wanted:
         if (row.ecosystem, row.name, row.range, row.local) in asked or row.kind == "overrides" or row.local in ("workspace", "file"):
@@ -33,6 +34,7 @@ def compare(now: _projects.Project, before: _projects.Project) -> tuple[list[_ro
         if held and held.file not in now.hidden:
             continue  # Judged above, as the lockfile has it.
         version = held.version if held else ""
-        found.setdefault((row.ecosystem, row.name, version or row.range), _rows.Question(row.ecosystem, row.name, row.range, row.grammar, version, direct=True, local=row.local, file=row.file))
+        found.setdefault((row.ecosystem, row.name, version or row.range),
+                         _rows.Question(row.ecosystem, row.name, row.range, row.grammar, version, direct=True, local=row.local, file=row.file))
     gaps = [f"{file} is ignored by Git, so only the packages that the manifests name were compared" for file in now.hidden]
     return sorted(found.values(), key=lambda row: (not row.direct, row.ecosystem, row.name, row.version)), gaps + [gap for gap in now.gaps if gap not in before.gaps]

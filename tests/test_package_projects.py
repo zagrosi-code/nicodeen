@@ -205,6 +205,16 @@ def test_links_and_folders_outside_the_project_are_not_followed(project, tmp_pat
     assert [row[0] for row in asked(project({}))] == ["attrs"]
 
 
+def test_a_line_that_somebody_made_up_takes_no_time(forge):
+    import time
+    started = time.monotonic()
+    for middle in (" ", "\t", "[", "-", ".", "("):
+        forge.python_manifests.requirement("a" + middle * 1_900 + "@@", "", "")
+    assert time.monotonic() - started < 4
+    found = forge.python_manifests.requirement('a  [x, y]   >=1 ,  <2  ;   python_version  <  "4"', "", "")
+    assert (found.name, found.range, found.marker) == ("a", ">=1 , <2", 'python_version < "4"')
+
+
 def test_a_large_lockfile_is_read_quickly(forge):
     import time
     entry = "  'pkg{0}@1.0.{0}(react@19.0.0)':\n    resolution: {{integrity: sha512-{0}==}}\n    engines: {{node: '>=18'}}\n    peerDependencies:\n      react: ^18 || ^19\n\n"
