@@ -580,6 +580,9 @@ unittest.main(module=None, argv=["unittest"])"""
     assert gaps(repo, "--file", "cart.py", command=(sys.executable, "-c", install))["noticed"] and disk(repo) == before
 
 
+PNPM = '#!/bin/sh\nNODE_PATH="{}" exec node "$(dirname "$0")/../../packages/cart/index.js" "$@"\n'  # As it writes a program, cut to what it names.
+
+
 def packages(tmp_path):
     """A project and a copy of it whose packages came with npm, pnpm, a link to a folder nearby and a workspace."""
     target, copy = (tmp_path / name for name in ("shop", "copy"))
@@ -592,7 +595,9 @@ def packages(tmp_path):
         link = target / "node_modules" / name
         link.parent.mkdir(exist_ok=True)
         link.symlink_to(Path(to), target_is_directory=not name.startswith(".bin"))
-    return target.resolve(), copy.resolve()
+    target, copy = target.resolve(), copy.resolve()
+    (target / "node_modules/.bin/cart").write_text(PNPM.format(target / "node_modules/.pnpm/node_modules"))
+    return target, copy
 
 
 @pytest.mark.parametrize("links", [True, False])
@@ -611,6 +616,7 @@ def test_where_each_package_in_the_copy_leads(forge, tmp_path, monkeypatch, link
     said = {name: (held / name / "index.js").read_text().strip() for name in ("pad", "tax", ".pnpm/node_modules/tax", ".prisma/client", "cart", "@shop/cart", "near")}
     assert said == {"pad": "pad/index.js", "tax": ".pnpm/tax@1/node_modules/tax/index.js", ".pnpm/node_modules/tax": ".pnpm/tax@1/node_modules/tax/index.js",
                     ".prisma/client": ".prisma/client/index.js", "cart": "the step's", "@shop/cart": "the step's", "near": "near"}
+    assert (held / ".bin/cart").read_text() == PNPM.format(held / ".pnpm/node_modules")
     (held / ".prisma/client/index.js").write_text("generated again")
     assert (target / "node_modules/.prisma/client/index.js").read_text() == ".prisma/client/index.js\n"
     for folder in (".pnpm/node_modules", ".pnpm", ".deno", ".bin", "@shop", "."):  # An install empties the folders of its stores, too.

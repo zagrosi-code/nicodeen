@@ -146,7 +146,7 @@ TEST_MANIFEST = {
     "test_lost_files.py": "92f025a0ba7656ebf315c3477eae78a3ba3e23a2f6077aea72b86cca7bbcaf07",
     "test_mutable_state.py": "554234e24dc986eecbc012ff0406de501bc3e833ea6bf2ea94d2c8bec7fdf8ce",
     "test_mutable_state_safety.py": "2abdd4f73732a38197d0b9a543e09be9fd483d32de9700b7463c8440e94bc4d0",
-    "test_mutation_gaps.py": "6757905a96b90394004f5f4768b2436f0adc8d847d86cbc6569cde3a4a8af6ff",
+    "test_mutation_gaps.py": "479bfd234c94812ccaf9727102d33a80e0bfbff06e671bb8d193224e930a07a8",
     "test_mutation_gate.py": "92ef1b64e9dded0baa27b5d45c8562dbf64a5556f1b88bbfba62131e713a93a2",
     "test_mutation_plan.py": "e2848f96112018f81a9caaa1d9fc4b1eb108d185f89386df5e3028a9c1226e70",
     "test_name_migration.py": "b81a20d4e2d6e60b26fa9f2a54e6d193ca4b570c1415651ce4c48808691b4e1d",
