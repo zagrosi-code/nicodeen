@@ -13,6 +13,11 @@ Say “use nicodeen to build this plan with four agents at once”. Each agent g
 - To watch the agents yourself, `parallel start` prints the line that starts each one, and `parallel merge` brings in what they report.
 - `parallel-plan` works as before.
 
+## 0.11.7 — a scene that is jumped past is drawn to its end
+
+- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
+
 ## 0.11.6 — very large projects
 
 - The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
