@@ -339,6 +339,10 @@ def test_issue_titles_are_searched_as_well(forge, shop, monkeypatch, capsys):
     assert len(asked) == 1 and "mutation" not in asked[0][-1]
 
 
+def test_without_a_repository_on_github_its_issues_are_told_as_not_read(shop):
+    assert "the issues that these changes closed: No remote here points at a GitHub repository." in ask(shop, "--issues")["not_looked_at"]
+
+
 @pytest.mark.parametrize(("subject", "routine"), [
     ("Release 1.2.0", True), ("release: v3", True), ("Merge branch 'main' into desk", True), ("Merged PR 12: totals", True), ("Revert \"Count the stock\"", True), ("Bump lodash from 4.1 to 4.2", True),
     ("docs: explain refunds", True), ("Address review comments", True), ("fix pr feedback", True), ("Sync with upstream", True), ("Update dependencies", True), ("chore(deps): pin the tools", True),

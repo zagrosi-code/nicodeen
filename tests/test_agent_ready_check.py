@@ -468,6 +468,24 @@ def test_what_two_branches_kept_comes_together(two, renamed):
     assert held["found"] == sorted(held["found"]) and [sum(sha in line for line in lines) for sha in held["found"]] == [1] * len(held["found"])
 
 
+@pytest.mark.parametrize(("held", "why"), [
+    (b"", "line 1, Expecting value"), (b'{"sizes": {"shop/orders.py": 50000\n"shop/till.py": 60000}}', "line 2, Expecting ',' delimiter"), (b"\xff\xfe{", "it is not UTF-8"), (None, "Not a regular file")])
+def test_a_file_of_ceilings_that_cannot_be_read_is_told_with_the_reason(shop, held, why):
+    if held is None:
+        (shop / FILE).mkdir(parents=True)
+    else:
+        (shop / FILE).parent.mkdir()
+        (shop / FILE).write_bytes(held)
+    for args in ([], ["--check"], ["--keep"]):
+        assert ask(shop, *args, code=1)["error"] == f"{FILE} cannot be read: {why}. Restore it from Git, or delete it and run agent-ready --keep."
+
+
+def test_ceilings_that_cannot_be_written_are_told_as_such(shop):
+    write(shop, {".nicodeen": "Where the folder should be."})
+    told = ask(shop, "--keep", code=1)["error"]
+    assert told.startswith(f"{FILE} cannot be written: ") and shop.name not in told.removeprefix(FILE)
+
+
 def test_a_check_that_cannot_compare_says_why(shop, tmp_path):
     ask(shop, "--keep")
     commit(shop, {}, "Keep it easy to find the way")

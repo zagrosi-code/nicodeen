@@ -1,6 +1,7 @@
 """Where a file that is too big to read at once would split, in every language that is read by its lines."""
 
 import json
+import os
 import time
 
 import pytest
@@ -193,4 +194,27 @@ def test_a_file_without_seams_gets_no_plan(tmp_path, text):
     git(root, "init", "-q")
     report = split(root, "big.py")
     assert report["success"] and report["parts"] == [] and "no groups of definitions were found" in run_raw("agent-ready", "--target-dir", str(root), "--split", "big.py", "--pretty").stdout
-    assert "missing.py" in split(root, "missing.py", code=1)["error"] and "directory" in split(root, "", code=1)["error"]
+
+
+def test_what_is_no_file_here_is_said_in_plain_words(tmp_path):
+    root = (tmp_path / "app").resolve()
+    write(root, {"shop/big.py": ""})
+    git(root, "init", "-q")
+    for name, told in (("shop", "shop is a folder: name one file in it."), ("", ". is a folder: name one file in it."), ("shop/gone.py", "There is no file shop/gone.py in this project."),
+                       ("shop/big.py/gone.py", "There is no file shop/big.py/gone.py in this project."), (__file__, f"{__file__} is not in {root}.")):
+        assert split(root, name, code=1)["error"] == told
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+def test_a_file_that_cannot_be_opened_is_not_waited_for(tmp_path):
+    root = (tmp_path / "app").resolve()
+    write(root, {"shop/closed.py": "", "shut/big.py": ""})
+    git(root, "init", "-q")
+    os.mkfifo(root / "pipe.py")
+    (root / "shop/closed.py").chmod(0)
+    (root / "shut").chmod(0)
+    try:
+        for name, told in (("pipe.py", "There is no file pipe.py in this project."), ("shop/closed.py", "shop/closed.py cannot be read: Permission denied."), ("shut/big.py", "shut/big.py cannot be read: Permission denied.")):
+            assert split(root, name, code=1)["error"] == told
+    finally:
+        (root / "shut").chmod(0o755)

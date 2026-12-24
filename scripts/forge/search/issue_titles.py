@@ -16,8 +16,11 @@ CLOSED = "object(oid: \"%s\") { ... on Commit { associatedPullRequests(first: 1)
 
 def _titles(root: Path, done: Replay) -> dict[str, str]:
     """The title of the issue that each change closed, by the start of the commit's name."""
-    whole = {commit.sha[:12]: commit.sha for commit in done.history.commits}
-    place, found = _pull_requests.repositories(root, None)[0], {}
+    whole, found = {commit.sha[:12]: commit.sha for commit in done.history.commits}, {}
+    try:
+        place = _pull_requests.repositories(root, None)[0]
+    except ValueError as exc:  # It tells of an option that agent-ready doesn't have.
+        raise ValueError(str(exc).replace("; name it with --repo OWNER/NAME", "")) from exc
     for at in range(0, len(done.changes), AT_ONCE):
         fields = " ".join(f"c{change.sha}: {CLOSED % whole[change.sha]}" for change in done.changes[at:at + AT_ONCE])
         answer = _pull_requests._query(place, f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {fields} }} }}")

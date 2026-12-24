@@ -136,12 +136,15 @@ def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
 def split(root: Path, name: str) -> dict[str, Any]:
     """How one file would split."""
     try:
-        path = _storage.existing_path(root / name)
-    except FileNotFoundError:
-        path = _storage.existing_path(name)  # As it is called in the folder where the command runs.
-    if not path.is_relative_to(root):
-        raise ValueError(f"{name} is not in {root}.")
-    text = _own_code.text_of(_own_code.plain(path.read_bytes()))
+        places = [_storage.resolve_path(folder / name) for folder in (root, Path())]  # Or as it is called in the folder where the command runs.
+        path = next(filter(Path.is_file, places), None)
+        if path is None:
+            raise ValueError(f"{name or '.'} is a folder: name one file in it." if any(map(Path.is_dir, places)) else f"There is no file {name} in this project.")
+        if not path.is_relative_to(root):
+            raise ValueError(f"{name} is not in {root}.")
+        text = _own_code.text_of(_own_code.plain(path.read_bytes()))
+    except OSError as exc:
+        raise ValueError(f"{name} cannot be read: {exc.strerror}.") from exc
     plan = _split_plan.plan(path.name, text)
     report: dict[str, Any] = {"success": True, "path": path.relative_to(root).as_posix(), "bytes": len(text.encode()), "parts": [], "inside": "", "shared": [], "kept": 100, "rest": 0}
     if plan is None:

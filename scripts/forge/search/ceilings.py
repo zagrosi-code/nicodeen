@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
+import json
 import math
 from pathlib import Path, PurePosixPath
 import re
@@ -31,6 +32,7 @@ SLACK = .05  # How far a file may pass the size it was kept at. Without it, ever
 MUTE, ENOUGH = 5, 10  # Where at most one in so many files of a language doesn't say what it is for, and there are so many of them, a new one has to say it as well.
 GIVE = .15  # The share of the kept changes that were found then which may be lost to a project that grows: 300 later commits took up to 13%, and 600 up to 17%.
 CONFLICT = re.compile(r"^<{7} ", re.MULTILINE)
+RESTORE = "Restore it from Git, or delete it and run agent-ready --keep."
 CHANCE = 2  # Moving code about loses some changes and brings up others. Where both are as likely, their difference passes so many times the root of their number once in forty.
 PARTIAL = ("This clone holds only a part of the history that past changes come from. In GitHub Actions give actions/checkout fetch-depth: 0; "
            "elsewhere run git fetch --unshallow.")
@@ -64,17 +66,22 @@ class State:
 
 
 def load(root: Path) -> State | None:
-    if not _storage.has_record(path := root / FILE):
-        return None
-    if CONFLICT.search(_storage.read_text(path)):
+    try:
+        if not _storage.has_record(path := root / FILE):
+            return None
+        clash = CONFLICT.search(_storage.read_text(path))
+        held = {} if clash else _storage.load_json(path)
+    except (OSError, ValueError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) else f"line {exc.lineno}, {exc.msg}" if isinstance(exc, json.JSONDecodeError) else "it is not UTF-8"
+        raise ValueError(f"{FILE} cannot be read: {why}. {RESTORE}") from exc
+    if clash:
         raise ValueError(f"{FILE} holds a merge conflict. Take one side whole, with git checkout --ours {FILE}, and run agent-ready --keep, which brings it up to date.")
-    held = _storage.load_json(path)
     shape = {"version": int, "sizes": dict, "floods": list, "silent": dict, "found": list, "missed": list}
     wrong = [name for name, kind in shape.items() if not isinstance(held, dict) or type(held.get(name, kind())) is not kind]
     wrong += [name for name in ("sizes", "silent") if name not in wrong and not all(type(number) is int and 0 <= number < 1 << 60 for number in held.get(name, {}).values())]
     wrong += [name for name in ("floods", "found", "missed") if name not in wrong and not all(isinstance(item, str) for item in held.get(name, []))]
     if wrong:
-        raise ValueError(f"{FILE} does not read as --keep writes it ({', '.join(wrong)}). Restore it from Git, or delete it and run agent-ready --keep.")
+        raise ValueError(f"{FILE} does not read as --keep writes it ({', '.join(wrong)}). {RESTORE}")
     return State(**{name: held.get(name, kind()) for name, kind in shape.items()})
 
 
@@ -297,7 +304,10 @@ def keep(root: Path, most: int) -> dict[str, Any]:
         # Changes that were lost stay on the list, or small losses would add up from one time to the next.
         renew = all(item["kind"] != "found" for item in broken) and (_faded(old, kept) or kept.score.within >= _then(old, kept))
         held = State(dict(sorted(sizes.items())), _places(old, last), silent, *(_results(last) if renew else (old.found, old.missed)))
-    _storage.write_json(root / FILE, held.as_dict())
+    try:
+        _storage.write_json(root / FILE, held.as_dict())
+    except OSError as exc:
+        raise ValueError(f"{FILE} cannot be written: {exc.strerror}.") from exc
     return _report(held, broken, compared, last.sources) | {"success": True, "written": True}
 
 
