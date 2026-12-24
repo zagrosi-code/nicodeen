@@ -5,11 +5,13 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 import threading
 
 import pytest
 
+from forge_test_helpers import CLI_TIMEOUT_SECONDS, ROOT
 from guard_support import bash, config_hint, denied, event, forge, git, guard, log_records, reason, root, write_config
 from test_compact_plan import SECTION, make_plan
 from test_project_commands import UNKNOWN_HOME
@@ -75,6 +77,18 @@ def test_guard_fails_closed_at_the_deadline(forge, guard, root, capsys, monkeypa
         release.set()
     assert "the guard could not check this call: no answer within 0.1 s." in text
     assert text.endswith("Not logged: no answer within 0.1 s.")
+
+
+def test_guard_ends_without_an_error_when_the_host_leaves_its_input_open(root):
+    """Codex reads an answer only when the hook ends well, and the guard's reader still waits for more input then."""
+    program = ("import sys\nfrom forge_test_helpers import SCRIPT\nfrom runtime_support import load_runtime\n"
+               "sys.exit(load_runtime(SCRIPT).guardrails.run_event(sys.argv[1], deadline=1))")
+    with subprocess.Popen([sys.executable, "-c", program, str(root)], cwd=ROOT / "tests", stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as hook:
+        hook.stdin.write(json.dumps(bash("rm -rf ~", root)).encode())
+        hook.stdin.flush()
+        assert hook.wait(CLI_TIMEOUT_SECONDS) == 0, hook.stderr.read().decode()
+        assert "no answer within 1 s." in reason(json.loads(hook.stdout.read()))
 
 
 @UNKNOWN_HOME

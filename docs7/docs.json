@@ -8,6 +8,7 @@
   "favicon": "/icon.svg",
   "navbar": {
     "links": [
+      { "label": "Website", "href": "https://nicodeen.zagrosi.com" },
       { "label": "Releases", "href": "https://github.com/zagrosi-code/nicodeen/releases" },
       { "type": "github", "href": "https://github.com/zagrosi-code/nicodeen" }
     ]
@@ -48,7 +49,7 @@
   "seo": {
     "metatags": { "google-site-verification": "h7Flvf4WQCKkWmrVlN5ERYrBaI1_r17aMJyK-e_fAJA" },
     "organization": {
-      "sameAs": ["https://github.com/zagrosi-code/nicodeen", "https://www.npmjs.com/package/nicodeen"]
+      "sameAs": ["https://nicodeen.zagrosi.com", "https://github.com/zagrosi-code/nicodeen", "https://www.npmjs.com/package/nicodeen"]
     }
   },
   "feedback": { "thumbsRating": true, "suggestEdit": true, "raiseIssue": true }

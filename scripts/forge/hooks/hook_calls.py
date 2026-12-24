@@ -1,4 +1,4 @@
-"""When a host last called each of a project's hooks.
+"""A host's call of a hook: the event it hands over, and when it last called each of a project's hooks.
 
 Self-test runs the installed commands itself, so it can't see a host that skips them: Codex until the user approves them
 in /hooks, a folder nobody trusted, hooks switched off. So each call by a host touches one empty file for its hook in
@@ -11,12 +11,28 @@ from contextlib import suppress
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
 from ..core import policy as _policy
 from ..core import storage as _storage
 
 FOLDER = "hooks"
+SHORT = 64 * 1024  # Bytes; few events are longer.
+
+
+def read_event(limit: int) -> bytes:
+    """What the host wrote to stdin, at most `limit` bytes and one more, which tells that it wrote more.
+
+    Each read asks for little, as Windows goes through every page of the buffer that it asks for. And it goes past Python's own
+    buffer: while a host leaves stdin open, a thread that waits there would make Python end with an error."""
+    stream = getattr(sys.stdin, "buffer", None)
+    if stream is None:
+        return sys.stdin.read(limit + 1).encode("utf-8")
+    stream, event = getattr(stream, "raw", stream), bytearray()
+    while part := stream.read(min(SHORT, limit + 1 - len(event))):
+        event += part
+    return bytes(event)
 
 
 def _mark(target: str | os.PathLike[str], host: str, hook: str) -> Path:
