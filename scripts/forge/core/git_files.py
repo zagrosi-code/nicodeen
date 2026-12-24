@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 from pathlib import Path
 
+GIT_TIMEOUT_SECONDS = 120  # A very large project on a cold disk or a busy computer needs well over ten to be listed.
 # Where a project's default branch may stand: at the remote, then here.
 UPSTREAM = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
 DEFAULT_REFS = (*UPSTREAM, "refs/heads/main", "refs/heads/master")
 
 
 def git_result(target: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True, timeout=120, check=False)
+    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True, timeout=GIT_TIMEOUT_SECONDS, check=False)
 
 
 def _answer(result: subprocess.CompletedProcess[bytes], command: str) -> bytes:
@@ -44,6 +46,13 @@ def tree_modes(listing: bytes) -> dict[str, str]:
             meta, _, name = entry.partition(b"\t")
             modes[os.fsdecode(name)] = meta.split(b" ", 1)[0].decode()
     return modes
+
+
+def blob_id(data: bytes, like: str) -> str:
+    """Git's name for content, in the hash that made the name `like`."""
+    named = hashlib.new("sha1" if len(like) == 40 else "sha256", b"blob %d\0" % len(data), usedforsecurity=False)
+    named.update(data)
+    return named.hexdigest()
 
 
 def first_ref(target: Path, refs) -> str | None:

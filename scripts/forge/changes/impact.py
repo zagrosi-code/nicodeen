@@ -8,6 +8,7 @@ import re
 import sys
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from functools import cache
 from itertools import chain
 
 from ..core import models, recognize_tests
@@ -83,6 +84,41 @@ def _paths(pattern, targets, module):
             yield target.replace("*", match)
 
 
+@cache  # Both sides of a diff hold most files unchanged.
+def _imports(source: str) -> list[tuple[ast.Import | ast.ImportFrom, bool]] | None:
+    """A Python file's import statements in the order of `ast.walk`, which would look at each expression too, and whether
+    each is at the top level. None where the file does not parse."""
+    try:
+        tree = ast.parse(source.removeprefix("\ufeff"))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    top, pending, found = set(tree.body), deque(tree.body), []
+    while pending:
+        node = pending.popleft()
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            found.append((node, node in top))
+        for block in ("body", "handlers", "orelse", "finalbody", "cases"):
+            pending.extend(getattr(node, block, ()))
+    return found
+
+
+def _members(source: str) -> dict[str, int]:
+    """The line where a Python file that parses first names each member, such as `store.load`; negative for a `getattr`."""
+    members = {}
+    for node in ast.walk(ast.parse(source.removeprefix("\ufeff"))):
+        if isinstance(node, ast.Attribute):
+            name, parent = node.attr, node.value
+            while isinstance(parent, ast.Attribute):
+                name, parent = parent.attr + "." + name, parent.value
+            if isinstance(parent, ast.Name):
+                members.setdefault(parent.id + "." + name, node.lineno)
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+              and len(node.args) >= 2 and isinstance(node.args[0], ast.Name)
+              and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
+            members.setdefault(node.args[0].id + "." + node.args[1].value, -node.lineno)
+    return members
+
+
 class Index:
     """Parse imports once, then follow only the reachable aliases for each symbol."""
 
@@ -91,7 +127,7 @@ class Index:
         self.sessions = sessions
         self.incoming = defaultdict(list)
         self.unresolved = defaultdict(list)
-        self.members = defaultdict(dict)
+        self.members = {}
         self.modules = defaultdict(set)
         self.packages = defaultdict(list)
         self.aliases = {}
@@ -135,29 +171,15 @@ class Index:
             self.incoming[target].append((link, len(targets) > 1))
 
     def _python(self, path, source):
-        try:
-            tree = ast.parse(source.removeprefix("\ufeff"))
-        except (SyntaxError, ValueError, RecursionError, MemoryError):
+        if (imports := _imports(source)) is None:
             self.gaps.append(f"{path}: invalid or unsupported Python. Inspect its imports manually.")
             return
-        top = set(tree.body)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute):
-                name, parent = node.attr, node.value
-                while isinstance(parent, ast.Attribute):
-                    name, parent = parent.attr + "." + name, parent.value
-                if isinstance(parent, ast.Name):
-                    self.members[path].setdefault(parent.id + "." + name, node.lineno)
-            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
-                  and len(node.args) >= 2 and isinstance(node.args[0], ast.Name)
-                  and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
-                key = node.args[0].id + "." + node.args[1].value
-                self.members[path].setdefault(key, -node.lineno)
-            elif isinstance(node, ast.Import):
+        for node, top in imports:
+            if isinstance(node, ast.Import):
                 for name in node.names:
                     self._link(self.modules.get(name.name.replace(".", "/")),
                                Link(path, name.lineno, "*", name.asname or name.name, "namespace"))
-            elif isinstance(node, ast.ImportFrom):
+            else:
                 module = (node.module or "").replace(".", "/")
                 # A standard-library import which has no local match is not
                 # an unresolved use of every project export with that name.
@@ -168,7 +190,7 @@ class Index:
                     module = posixpath.normpath(posixpath.join(base, "../" * (node.level - 1), module))
                 for name in node.names:
                     local = name.asname or name.name
-                    exports = (local,) if node in top else ()
+                    exports = (local,) if top else ()
                     self._link(self.modules.get(module), Link(path, name.lineno, name.name, local,
                                "import", exports, uncertain=name.name == "*"))
                     submodule = posixpath.join(module, name.name)
@@ -218,13 +240,13 @@ class Index:
 
     def _typescript(self, path, source):
         aliases = defaultdict(list)
-        links = []
+        links, members = [], {}
         line, previous = 1, 0
         for match in _JS.finditer(source):
             line += source.count("\n", previous, match.start())
             previous = match.start()
             if match["namespace"]:
-                self.members[path].setdefault(match["namespace"] + "." + match["member"], line)
+                members.setdefault(match["namespace"] + "." + match["member"], line)
             elif match["dynamic"]:
                 self._link(self._resolve(path, match["dynamic"]), Link(path, line, "*", "*", "dynamic", uncertain=True))
             elif match["action"]:
@@ -237,13 +259,19 @@ class Index:
                         aliases[name].append(local)
                     else:
                         links.append((line, module, name, local, exporting))
-        self.exports[path] = aliases
+        self.exports[path], self.members[path] = aliases, members
         for line, module, name, local, exporting in links:
             namespace = name == "*" and local != "*" and not exporting
             kind = "reexport" if exporting else "namespace" if namespace else "import"
             exports = (local,) if exporting else tuple(aliases[local])
             self._link(self._resolve(path, module), Link(path, line, name, local, kind, exports,
                        uncertain=exporting and name == "*"))
+
+    def _member_line(self, path, member):
+        """The line where a file names a member of what it imported. Few files are asked, so Python ones are read for it here."""
+        if path not in self.members:
+            self.members[path] = _members(self.files[path])
+        return self.members[path].get(member)
 
     def _peers(self, path):
         return [{"name": row["name"], "id": row["id"], "stale": row.get("stale", False)}
@@ -272,7 +300,7 @@ class Index:
                     continue
                 line = link.line
                 if link.kind == "namespace":
-                    line = self.members[link.path].get(link.local + "." + name)
+                    line = self._member_line(link.path, link.local + "." + name)
                     if not line:
                         continue
                 weak = uncertain or link.uncertain or ambiguous or line < 0

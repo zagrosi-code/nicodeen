@@ -16,6 +16,7 @@ from ..changes import git_listing as _git_listing
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+from ..core.git_files import GIT_TIMEOUT_SECONDS
 
 EVIDENCE_IGNORE_PARTS = {
     ".git",
@@ -47,7 +48,7 @@ def evidence_files(target_dir: Path) -> list[Path]:
     try:
         result = subprocess.run(
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."],
-            cwd=target_dir, env={**os.environ, **_git_listing.C_LOCALE}, capture_output=True, timeout=10,
+            cwd=target_dir, env={**os.environ, **_git_listing.C_LOCALE}, capture_output=True, timeout=GIT_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         result = None

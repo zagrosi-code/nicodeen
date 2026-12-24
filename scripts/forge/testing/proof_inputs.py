@@ -13,6 +13,7 @@ from typing import Any
 
 from ..checks import mutable_inputs
 from ..core import tool_files
+from ..core.git_files import GIT_TIMEOUT_SECONDS
 from ..team.team_git import _REPOSITORY_ENV
 
 # Command-line options override user config that would reshape the parsed output; hunk bodies are
@@ -20,7 +21,6 @@ from ..team.team_git import _REPOSITORY_ENV
 # Without an index refresh, Git lists a file whose stat alone changed but prints no patch for it.
 GIT = ("git", "-c", "core.quotePath=false", "-c", "diff.autoRefreshIndex=true")
 DIFF = ("diff", "--relative", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--submodule=short")
-GIT_TIMEOUT_SECONDS = 120
 HUNK_RE = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 PYTEST_PHASE_RE = re.compile(r"\|(?:setup|run|teardown)$")

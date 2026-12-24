@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
+from functools import cache
 import hashlib
 import json
 import os
@@ -14,17 +15,18 @@ import subprocess
 
 from ..changes import git_listing
 from ..core import policy, session, storage
+from ..core.git_files import GIT_TIMEOUT_SECONDS
 from ..core.tool_files import BYTECODE_SUFFIXES, TOOL_FOLDERS, cache_artifact
 from ..plan import artifacts, context, ownership, sections
 from ..project import lessons
 from .moved_commands import Moved
 
 
-def _link_mode(path: Path) -> int:
-    """A link target's mode, or 0 when it is missing or unresolvable: Windows reports a link it cannot
+def _mode(path: Path, *, follow_symlinks: bool = True) -> int:
+    """A path's mode, or 0 when it is missing or unresolvable: Windows reports a link it cannot
     resolve with errors such as WinError 123 or EINVAL, not FileNotFoundError."""
     try:
-        return path.stat().st_mode
+        return os.stat(path, follow_symlinks=follow_symlinks).st_mode
     except OSError:
         return 0
 
@@ -354,21 +356,23 @@ def recorded_target(planning_dir: Path, record: dict) -> tuple[Path | None, bool
     return moved.target and storage.real_path(moved.target), moved.sure
 
 
-def _code_observation(target_dir: Path, path: Path) -> str | None:
-    """Hash an owned tree, retaining directory links without traversing them."""
-    name = path.relative_to(target_dir).as_posix()
-    if path != target_dir and not storage.real_path(path.parent).is_relative_to(target_dir):
+def _code_observation(path: Path, name: str, inside: Callable[[Path], bool]) -> str | None:
+    """Hash an owned tree, retaining directory links without traversing them. `name` is its path in the target, and `inside`
+    tells whether a folder is still there once its links are followed."""
+    if name != "." and not inside(path.parent):
         raise ValueError(f"Observed code path must stay within the target directory: {name}")
-    if path.is_symlink():
-        linked_mode = _link_mode(path)
-        if not linked_mode or stat.S_ISDIR(linked_mode):
-            return "link:" + digest({"link": os.readlink(path), "target_type": "directory" if linked_mode else "missing"})
-    if not storage.real_path(path).is_relative_to(target_dir):
-        raise ValueError(f"Observed code path must stay within the target directory: {name}")
+    plain = stat.S_ISREG(_mode(path, follow_symlinks=False))  # Such a file lies where its folder does.
+    if not plain:
+        if path.is_symlink():
+            linked_mode = _mode(path)
+            if not linked_mode or stat.S_ISDIR(linked_mode):
+                return "link:" + digest({"link": os.readlink(path), "target_type": "directory" if linked_mode else "missing"})
+        if not inside(path):
+            raise ValueError(f"Observed code path must stay within the target directory: {name}")
     try:
-        if path.is_dir():
+        if not plain and path.is_dir():
             return "directory:" + digest({
-                child.name: _code_observation(target_dir, child)
+                child.name: _code_observation(child, child.name if name == "." else f"{name}/{child.name}", inside)
                 for child in sorted(path.iterdir())
                 if not (child.name in TOOL_FOLDERS and child.is_dir())
                 and not child.name.endswith(BYTECODE_SUFFIXES)
@@ -382,14 +386,20 @@ def _code_observation(target_dir: Path, path: Path) -> str | None:
         return None
 
 
+def _inside(target_dir: Path) -> Callable[[Path], bool]:
+    """Tells whether a path lies in the target once its links are followed, looked up once for each: a large project has
+    many files to a folder."""
+    return cache(lambda path: storage.real_path(path).is_relative_to(target_dir))
+
+
 def code_observations(target_dir: Path, paths) -> dict[str, str | None]:
-    result = {}
+    result, inside = {}, _inside(target_dir)
     for name in sorted(set(paths)):
         relative = Path(name)
         normalized = relative.as_posix()
         if not name or relative.is_absolute() or ".." in relative.parts:
             raise ValueError(f"Observed code path must stay within the target directory: {name}")
-        result[normalized] = _code_observation(target_dir, target_dir / normalized)
+        result[normalized] = _code_observation(target_dir / normalized, normalized, inside)
     return result
 
 
@@ -540,13 +550,13 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
     """Map source paths to staged gitlink identities, never follow directory links."""
     try:
         result = subprocess.run(["git", "ls-files", "-z", "-t", "--stage", "--cached", "--others", "--exclude-standard", "--", "."],
-                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=10,
+                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=GIT_TIMEOUT_SECONDS,
                                 env={**os.environ, **git_listing.C_LOCALE})
         if result.returncode == 0 and not (target_dir / ".git").exists():
             # An ignored nested workspace can return success with no source paths.
             # Check its parent so the target's own ignore rules remain authoritative.
             ignored_target = subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", target_dir.name],
-                                            cwd=target_dir.parent, capture_output=True, timeout=10)
+                                            cwd=target_dir.parent, capture_output=True, timeout=GIT_TIMEOUT_SECONDS)
             if ignored_target.returncode == 0:
                 result = None
     except FileNotFoundError:  # No Git to run, or no folder to run it in.
@@ -557,7 +567,8 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
         result = None
     if result is not None and result.returncode == 0:
         git_listing.refuse_unopened(target_dir, result.stderr, shared=True)
-        paths = {}
+        linked = cache(lambda folder: git_listing.linked(target_dir, folder))
+        paths, folders = {}, []
         for entry in filter(None, result.stdout.split(b"\0")):
             tag, separator, name = entry.partition(b" ")
             metadata = None
@@ -571,19 +582,20 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
                 if fields[0] == b"160000":
                     metadata = header.decode("ascii")
             relative = Path(os.fsdecode(name))
-            if not relative.parts or relative.anchor or ".." in relative.parts or any(
-                os.path.islink(target_dir / parent) for parent in relative.parents if parent.parts
-            ):
+            if not relative.parts or relative.anchor or ".." in relative.parts or linked(relative.parent):
                 raise ValueError(f"Observed repository boundary must stay within the target directory: {relative}")
             if tag == b"?" and cache_artifact(relative.as_posix()):
                 continue  # As in the walk without Git: a test run writes these.
             path = target_dir / relative
-            git_listing.look_up_entry(path)
-            paths.setdefault(path, [])
+            found = git_listing.look_up_entry(path)
+            if path not in paths:
+                paths[path] = []
+                if found and stat.S_ISDIR(found.st_mode):
+                    folders.append(path)
             if metadata:
                 paths[path].append(metadata)
-        for path in list(paths):
-            if not path.is_symlink() and path.is_dir():
+        for path in folders:
+            if path.is_dir():
                 resolved = path.resolve()
                 if resolved == target_dir or not resolved.is_relative_to(target_dir):
                     raise ValueError(f"Observed repository boundary must stay within the target directory: {path}")
@@ -601,29 +613,26 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
 
 def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: list[str]) -> dict[str, dict]:
     """Hash observed files; bind links and directories without reading outside the target."""
-    identities, files = {}, []
+    identities, inside = {}, _inside(target_dir)
     for name in observed:
         path = target_dir / name
-        if path.is_symlink():
-            if not path.parent.resolve().is_relative_to(target_dir):
+        mode = _mode(path, follow_symlinks=False)
+        linked_mode = _mode(path) if stat.S_ISLNK(mode) else None
+        if linked_mode is not None and (not linked_mode or stat.S_ISDIR(linked_mode)):
+            if not inside(path.parent):
                 raise ValueError(f"Observed code path must stay within the target directory: {name}")
-            linked_mode = _link_mode(path)
-            if not linked_mode or stat.S_ISDIR(linked_mode):
-                # Bind the entry, never enumerate linked directories or read outside source roots.
-                identities[name] = {"content": None, "mode": stat.S_IMODE(path.lstat().st_mode),
-                                    "link": os.readlink(path), "target_type": "directory" if linked_mode else "missing"}
-                continue
-        elif path.is_dir():
-            identities[name] = {"content": None, "mode": stat.S_IMODE(path.stat().st_mode), "target_type": "directory"}
-            continue
-        files.append(name)
-    for name, content in code_observations(target_dir, files).items():
-        path = target_dir / name
-        identities[name] = {"content": content, "mode": stat.S_IMODE(path.lstat().st_mode) if content is not None else None,
-                            "link": os.readlink(path) if path.is_symlink() else None}
-    for name, identity in identities.items():
-        if metadata := paths[target_dir / name]:
+            # Bind the entry, never enumerate linked directories or read outside source roots.
+            identity = {"content": None, "mode": stat.S_IMODE(mode), "link": os.readlink(path),
+                        "target_type": "directory" if linked_mode else "missing"}
+        elif not stat.S_ISREG(mode) and path.is_dir():
+            identity = {"content": None, "mode": stat.S_IMODE(path.stat().st_mode), "target_type": "directory"}
+        else:
+            content = _code_observation(path, name, inside)
+            identity = {"content": content, "mode": stat.S_IMODE(path.lstat().st_mode) if content is not None else None,
+                        "link": None if linked_mode is None else os.readlink(path)}
+        if metadata := paths[path]:
             identity["gitlink"] = sorted(metadata)
+        identities[name] = identity
     return identities
 
 
@@ -680,6 +689,28 @@ def covered(path: Path, paths: set[Path]) -> bool:
     """Whether `path` is one of `paths`, inside one of them or the temporary file with which another run replaces one: a
     lookup for it and each of its parents, never a scan of `paths`, which can hold every record of a plan."""
     return path in paths or not paths.isdisjoint(path.parents) or storage.replaced_by(path) in paths
+
+
+def uncovered_names(target_dir: Path, paths: Iterable[Path], by: set[Path]) -> list[str]:
+    """The POSIX names in the target of those `paths` that `by` does not cover. A folder's place is looked up once for all
+    its files, as a large project has many of them."""
+    @cache
+    def start(folder: str) -> str | None:
+        """How the names of a folder's files start, or None where `by` covers them all."""
+        if not by.isdisjoint((Path(folder), *Path(folder).parents)):
+            return None
+        inner = Path(folder).relative_to(target_dir).as_posix()
+        return "" if inner == "." else f"{inner}/"
+
+    names = []
+    for path in paths:
+        if path == target_dir:
+            names.extend([] if covered(path, by) else ["."])
+        elif path not in by and storage.replaced_by(path) not in by:
+            folder, name = os.path.split(path)
+            if (before := start(folder)) is not None:
+                names.append(before + name)
+    return names
 
 
 def verification_snapshot(planning_dir: Path, target_dir: Path, section: str | None = None) -> dict:
@@ -740,8 +771,7 @@ def verification_coverage(planning_dir: Path, target_dir: Path, section: str | N
             paths.setdefault(entry, [])
     # Receipt/report writes may create these containers; ordinary children remain inputs.
     containers = {planning_dir / "implementation", *(planning_dir / state for state in policy.STATE_DIRS)}
-    observed = [path.relative_to(target_dir).as_posix() for path in paths
-                if path not in containers and not covered(path, excluded)]
+    observed = uncovered_names(target_dir, (path for path in paths if path not in containers), excluded)
     # Finish's learning step may add lessons after the integration capture; other files beside them still count.
     observed = [name for name in observed if not (
         is_statement(name) or lessons.is_lesson_path(name) or artifacts.is_project_brief(name))]
