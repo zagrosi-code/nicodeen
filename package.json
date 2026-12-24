@@ -6,7 +6,7 @@
     "name": "Zagrosi",
     "url": "https://github.com/zagrosi-code"
   },
-  "homepage": "https://github.com/zagrosi-code/nicodeen",
+  "homepage": "https://nicodeen.zagrosi.com",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zagrosi-code/nicodeen.git"
@@ -35,7 +35,6 @@
     "undo",
     "pull-request",
     "agents-md",
-    "agent-ready",
     "frontend-design",
     "security",
     "gemini-cli",

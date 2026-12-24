@@ -9,6 +9,11 @@ Say “use nicodeen to make this codebase easy for agents to work in”.
 - `where invoice reminder` names the places to open first, what each is for and its tests. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
 - `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of ten or more files do, or searches find clearly fewer of the kept changes.
 
+## 0.11.10 — a new icon, and a page of its own
+
+- nicodeen has a page at [nicodeen.zagrosi.com](https://nicodeen.zagrosi.com), where a machine takes a sentence through a real run as you scroll. The README, the menu of the guides, npm and the plugin's entry in Claude Code and Codex lead there.
+- The icon is a pack from that machine, in place of the pixel art.
+
 ## 0.11.9 — a second less at every command on Windows
 
 - On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.14 seconds instead of 1.12, and `--help` in 0.12 instead of 1.08.
