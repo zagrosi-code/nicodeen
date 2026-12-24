@@ -99,6 +99,26 @@ def test_a_page_that_misses_a_file_git_ignores_is_not_compared(shop, compare):
     assert data["notes"] == ["Left out of both copies, as Git ignores it, and so not compared: static/app.css."]
 
 
+def test_a_style_sheet_that_neither_copy_has_is_never_passed_over(shop, compare):
+    page = PAGE.replace("/our team", "/team.html").replace("<h1>", "<link rel=stylesheet href='/static/dist/app.css?v=3'><h1>")
+    write(shop, {".gitignore": ".env\nnode_modules\nstatic/dist/\n", "index.html": page, "team.html": "<!doctype html><title>Team</title><link rel=stylesheet href=/gone.css><h1>Team</h1><img src=/map.png alt=Map>"})
+    commit(shop)
+    write(shop, {"src/app.scss": "h1 { color: red }"})
+    code, data = compare(shop, "--before", "HEAD", "--serve", FILES, *WIDE)
+    assert (code, data["same"], data["blocked"]) == (1, ["/team.html"], {
+        "/": "loads static/dist/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
+    assert "Neither version has /gone.css and /map.png, which a page asks for." in data["notes"]
+
+
+@pytest.mark.parametrize("asked, ignores, found", [
+    ("/static/dist/app.css", "static/dist/", "static/dist/app.css"), ("/assets/app.css", "/web/public/assets", "web/public/assets/app.css"), ("/themes/shop/dist/app.js", "/dist/", "dist/app.js"), ("/app.min.js", "*.min.js", "app.min.js"),
+    ("/static/app.css", "static/dist/", None), ("/app.css", "/web/app.css.map", None), ("/", "*", None)])
+def test_a_file_that_was_never_built_here_is_known_by_what_git_ignores(tmp_path, asked, ignores, found):
+    write(tmp_path, {".gitignore": f"{ignores}\n", "logs/.gitignore": "*\n!.gitignore\n", "web/public/robots.txt": "Come in", "static/map.svg": MAP})
+    git_out(tmp_path, "init", "-q", "-b", "main")
+    assert SERVERS.LeftOut(tmp_path).unmade(asked) == found
+
+
 CHART = """<!doctype html><meta name=viewport content="width=device-width"><title>Till</title><link rel=stylesheet href=styles.css><div class=app><aside>Menu</aside><main><h1>Till</h1><svg height=100 aria-label=Orders></svg><canvas height=40></canvas><img src=map.svg alt=Quay></main></div>
 <script>fetch("rows.json").then(got => got.json()).then(rows => { const svg = document.querySelector("svg"), wide = document.querySelector("main").clientWidth; document.querySelector("canvas").width = wide;
   svg.innerHTML = `<path fill=none stroke=#246 d="M${rows.map((row, i) => `${i * wide / rows.length} ${100 - row * 6}`).join("L")}"/>`; });</script>"""

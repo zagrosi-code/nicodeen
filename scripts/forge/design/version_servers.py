@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from functools import cached_property
 from http.client import HTTPException
 import json
 import os
@@ -75,6 +76,18 @@ class LeftOut:
         parts = PurePosixPath(path.lstrip("/")).parts
         return next((name for name in self.files if parts and (f"/{name}".endswith(path) or path.endswith(f"/{name}"))), None) or next((
             f"{folder}{'/'.join(parts[start:])}" for folder in self.folders for start in range(len(parts)) if (self.repo / folder).joinpath(*parts[start:]).is_file()), None)
+
+    def unmade(self, path: str) -> str | None:
+        """The same for a file that nobody has made here: where Git would ignore it. The server may take it from any folder of the project."""
+        parts = path.strip("/").split("/")
+        names = [*("/".join(parts[start:]) for start in range(max(1, len(parts) - 1))), *("/".join([home, *parts]) for home in self._homes)]
+        return site_pages.ignored(self.repo, names) if parts[0] else None
+
+    @cached_property
+    def _homes(self) -> list[str]:
+        """The folders that Git keeps files in, those near the top first. One that holds nothing but a note to keep it, as for logs, may ignore all else."""
+        files = map(PurePosixPath, site_pages.kept(self.repo))
+        return sorted({home.as_posix() for file in files if not file.name.startswith(".") for home in file.parents} - {"."}, key=lambda home: (home.count("/"), home))
 
 
 @contextmanager

@@ -450,6 +450,8 @@ def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, comp
     write(shop, {"dist/app.css": SHOP["styles.css"], "index.html": SHOP["index.html"].replace("styles.css", "dist/app.css") + "<p>More</p>"})
     code, data = compare(shop, "--before", "HEAD", "index.html", *WIDE)
     assert code == 2 and data["error"].startswith("Nothing was compared: index.html loads dist/app.css, which Git does not keep, so there is no old one to compare with. If it is built, give the command")
+    (shop / "dist/app.css").unlink()  # Nor is it any better where nobody has built it.
+    assert compare(shop, "--before", "HEAD", "index.html", *WIDE) == (code, data)
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "gone.css") + "<p>More</p>"})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
     assert code == 0 and "Neither version has gone.css, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root." in data["notes"]

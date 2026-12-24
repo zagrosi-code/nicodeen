@@ -12,7 +12,7 @@ from . import design_look as _look
 from . import design_plan, element_match, scroll_driven, site_pages
 from .compare_elements import Change, Fact, Moment, held_by, merged, stays, under
 from .compare_pixels import FILMS, SPOKEN, Box, Pictures, beside, holders, meets
-from .compare_visit import Kin, Row, Stop, Visit, clean, visit
+from .compare_visit import Kin, Row, Stop, Visit, clean, server_path, visit
 from .compare_words import names, says
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
@@ -69,7 +69,7 @@ class Screen:
     taller: int = 0
     shots: list[Shot] = field(default_factory=list)
     faces: tuple[Face, Face] = ((), ())  # Before and now.
-    missed: dict[str, bool] = field(default_factory=dict)  # What either version asked its own server for in vain, as in `Visit`.
+    missed: dict[str, bool] = field(default_factory=dict)  # What a version asked its own server for in vain and the other did not get either, as in `Visit`.
     asked: set[str] = field(default_factory=set)  # And all that it asked for.
     leads: str = ""  # Where the new version led by itself, as in `Visit`.
 
@@ -313,7 +313,8 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     screen = _told(apart, *_steady(apart, loose), shots, size)
     screen.faces, screen.fits, screen.trouble = (_face(was), _face(now)), was.fits | now.fits, _trouble([was, *again[:1]], [now, *again[1:]], size)
     screen.state, screen.once = "changed" if screen.changes or screen.trouble else "same", missed if doubt else ""
-    screen.missed, screen.asked, screen.leads = was.missed | now.missed, was.asked | now.asked, now.landed
+    screen.asked, screen.leads = was.asked | now.asked, now.landed
+    screen.missed = {path: vital for one, other in ((was, now), (now, was)) for path, vital in one.missed.items() if path in other.missed or path not in map(server_path, other.asked)}
     return None if light and screen.like(light) else screen
 
 

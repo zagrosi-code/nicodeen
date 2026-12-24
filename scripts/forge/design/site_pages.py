@@ -148,6 +148,12 @@ def kept(folder: Path) -> list[str]:
     return git_names(folder, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 
 
+def ignored(folder: Path, names: Iterable[str]) -> str | None:
+    """The first of some files, here or not, that Git would ignore there, as it does what a build makes."""
+    found = provenance.git_bytes(folder, "check-ignore", "-z", "--stdin", data="\0".join(names).encode(), check=False)
+    return found.decode("utf-8", "replace").split("\0")[0] if found else None
+
+
 def held(folder: Path) -> Iterator[str]:
     """The files in a folder that Git knows nothing of."""
     for home, folders, files in os.walk(folder):

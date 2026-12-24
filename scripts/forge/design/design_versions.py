@@ -18,10 +18,11 @@ from ..core import left_behind, storage
 from ..pull_requests import rehearsal
 from . import design as _design
 from . import version_servers
-from .site_pages import git_names, path_of, shown
+from .site_pages import git_names, ignored, path_of, shown
 
 INSTALLED = version_servers.INSTALLED
 UNBUILT = {".ts", ".tsx", ".jsx", ".vue", ".svelte", ".astro", ".scss", ".sass", ".less"}  # A browser takes none of these as they are.
+UNKEPT = "which Git does not keep, so there is no old one to compare with. If it is built, give the command that builds and serves the site with --serve, or a folder with the old build with --before."
 POINTER = re.compile(rb"version https://git-lfs\.github\.com/spec/v1\n(?:.*\n)*?oid sha256:([0-9a-f]{64})\n")
 Changed = Callable[[], "list[str] | None"]  # The changed files that a look at the new version asked for, or None where nobody can tell.
 
@@ -92,6 +93,8 @@ class Versions:
                 raise self._lost(name)
             was = self.before.folder / name
             if not path.exists() and not was.exists():
+                if self.changed is not None and path.suffix.lower() in (".css", ".js", ".mjs") and ignored(self.now.folder, [name]):
+                    raise OutOfReach(f"loads {name}, {UNKEPT}")
                 self.absent.add(name)
             if self.changed is None:
                 changed = set() if version_servers.alike(was, path) else {name}
@@ -123,8 +126,7 @@ class Versions:
             return set() if version_servers.alike(was, path) else {name}
         if path.is_file() and not was.exists():
             if f"{other}/" in self.changed or not other and INSTALLED.isdisjoint(PurePosixPath(name).parts):
-                raise OutOfReach(f"loads {name}, which Git does not keep, so there is no old one to compare with. If it is built, give the command that builds and serves the site "
-                                 "with --serve, or a folder with the old build with --before.")
+                raise OutOfReach(f"loads {name}, {UNKEPT}")
             was.parent.mkdir(parents=True, exist_ok=True)
             half = was.with_name(f"{was.name}.{threading.get_ident()}")  # Another look may be reading it.
             shutil.copy2(path, half)

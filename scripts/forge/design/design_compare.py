@@ -204,12 +204,8 @@ def _compare(args) -> int:
                     both.met(got.asked)
             except OutOfReach as exc:
                 got = compare_screen.Screen("unread", str(exc))
-            if got and both.left:
-                ignored = {name: vital for asked, vital in sorted(got.missed.items()) if (name := both.left.named(asked))}
-                if name := next((name for name, vital in ignored.items() if vital), None):
-                    got = compare_screen.Screen("unread", f"loads {name}, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server.")
-                else:
-                    both.left.asked.update(ignored)
+            if got and running and (name := _wanting(both, got)):
+                got = compare_screen.Screen("unread", f"loads {name}, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server.")
             if got and got.state == "led" and (args.page or plan):  # Somebody asked for this very page.
                 got.state = "unread"
             if size is sizes[-1] and light is None:
@@ -237,13 +233,27 @@ def _compare(args) -> int:
     return _design._print(data, int(not data["success"]), compare_report.lines)
 
 
+def _wanting(both: Versions, got: compare_screen.Screen) -> str | None:
+    """The style or script that a page asked its server for in vain and that Git ignores, without which nobody knows what the page looks like. What else it went without is kept for the notes."""
+    ignored = {}
+    for asked, vital in sorted(got.missed.items()):
+        seen = vital or PurePosixPath(asked).suffix.lower() in SHOWN
+        if name := both.left and (both.left.named(asked) or seen and both.left.unmade(asked)):
+            ignored[name] = vital
+        elif seen and got.state != "new":  # What a new page lacks is wrong with it.
+            both.absent.add(asked)
+    if both.left and not any(ignored.values()):
+        both.left.asked.update(ignored)
+    return next((name for name, vital in ignored.items() if vital), None)
+
+
 def _aside(both: Versions, looks: list[Look]) -> list[str]:
     """What changed and no screen here shows, what a page went without, and what changed while they were looked at."""
     left = sorted(name for name in (both.changed or set()) - both.loaded - {look.own for look in looks} if PurePosixPath(name).suffix.lower() in SHOWN and not any(part.startswith(".") for part in PurePosixPath(name).parts))
-    lost = sorted(name for name in both.absent if PurePosixPath(name).suffix.lower() in SHOWN)
+    lost = sorted(name for name in both.absent if name.startswith("/") or PurePosixPath(name).suffix.lower() in SHOWN)  # A server is asked for a path.
     old = [name for name in both.missing if both.left and name not in both.loaded]
     return [*([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
-            *([f"Neither version has {listed(lost, 4)}, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root."] if lost else []),
+            *([f"Neither version has {listed(lost, 4)}, which a page asks for.{'' if lost[0].startswith('/') else ' If they lie elsewhere, name the folder the site is served from with --root.'}"] if lost else []),
             *([f"No old version was there of {listed(old, 4)}, which no page asked for by that name. {both.missing[old[0]]}"] if old else []),
             *([f"Left out of both copies, as Git ignores it, and so not compared: {listed(sorted(both.left.asked), 4)}."] if both.left and both.left.asked else []),
             *([f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {listed(sorted(both.restless))}. Run it again."] if both.restless else [])]
