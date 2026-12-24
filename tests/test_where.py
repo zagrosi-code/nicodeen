@@ -6,7 +6,7 @@ import os
 import pytest
 
 from forge_test_helpers import run_raw
-from search_support import ask, commit, forge, shop
+from search_support import STOCK, ask, commit, forge, shop
 from test_undo import git, write
 
 
@@ -30,10 +30,13 @@ def test_the_command_runs_the_first_test_and_the_others_are_named(shop):
     assert "    tests: tests/MailTest.php\n" in run_raw("where", "letters", "--target-dir", str(shop), "--pretty").stdout  # Nothing says what runs it.
 
 
-def test_what_older_changes_were_called_finds_code_that_never_says_it(shop):
+def test_what_older_changes_were_called_finds_code_that_never_says_it(forge, shop):
     report = where(shop, "Remind", "customers", "overdue")
     commit(shop, {"shop/ledger.py": '"""Sums."""\n\n\ndef rows(book):\n    return [row for row in book if row.open]\n'}, "Keep a ledger")
     commit(shop, {"shop/ledger.py": '"""Sums."""\n\n\ndef rows(book):\n    return [row for row in book if row.open and row.due]\n'}, "Count unpaid subscriptions of schools")
+    # What a tool asked for, or a change to very many files, tells nothing of one.
+    commit(shop, {"shop/stock.py": STOCK.replace("free", "left")}, "Bump unpaid of schools", "dependabot[bot] <bot@example.com>")
+    commit(shop, {f"shop/shelves/{number}.py": f"def shelf_{number}(): ...\n" for number in range(forge.past_changes.SWEEP + 1)}, "Unpaid schools get shelves")
     [found] = where(shop, "unpaid", "schools")["places"]
     assert (found["path"], found["why"]) == ("shop/ledger.py", ["changed for: Count unpaid subscriptions of schools"])
     assert [place["path"] for place in report["places"]][0] == "shop/invoices.py"
