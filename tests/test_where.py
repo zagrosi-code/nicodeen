@@ -83,6 +83,12 @@ def test_a_file_that_only_its_name_tells_of(shop):
     ("shop/rates.tsx", "const Desk = () => {\n  useEffect(() => {\n    tariff();\n  }, []);\n};\n", 1, "It defines Desk."),
     # What others can use is named first.
     ("shop/rates.py", "def _cents(a): ...\n\n\ndef foreign(tariff): ...\n", 4, "It defines foreign, _cents."),
+    # An annotation may stand on the line of what it is for, and then it belongs to nothing below that.
+    ("shop/Rates.java", "class Rates {\n    @Nullable Integer tariff() {\n    }\n}\n", 2, "It defines tariff, Rates."),
+    ("shop/Rates.java", 'class Rates {\n    @Value("tariff") private int held;\n    @Override int rows() {\n    }\n}\n', 1, "It defines Rates, rows."),
+    # Rules of a style sheet read like functions, and Ruby may have one that is called so.
+    ("shop/rates.css", "@media screen and (max-width: 9px) {\n  .tariff:not(.desk) {\n  }\n}\n", 2, ""), ("shop/rates.rb", "def and(tariff)\n  1\nend\n", 1, "It defines and."),
+    ("shop/rates.scss", "@mixin tariff($rows) {\n}\n\n.desk {\n  @include rows(9) {\n  }\n}\n", 1, "It defines tariff."),
     # A line at the very top, before any definition.
     ("shop/rates.py", "tariff = 1\nfees = 2\n", 1, "")])
 def test_where_opens_a_file_at_the_definition(shop, path, text, line, role):

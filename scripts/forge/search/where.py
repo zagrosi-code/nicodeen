@@ -50,13 +50,13 @@ def looked_for(words: str) -> dict[str, str]:
 def _stretches(path: str, text: str) -> Iterator[tuple[int, str, int, list[str]]]:
     """A file from one definition to the next, each with the comments above it: the line where the definition stands, counted from 1, its name,
     the line where the stretch begins, and its lines."""
-    lines = text.split("\n")
-    bare, notes, _ = _changed_file.lex_lines(lines, PurePosixPath(path).suffix.lower())
+    lines, suffix = text.split("\n"), PurePosixPath(path).suffix.lower()
+    bare, notes, _ = _changed_file.lex_lines(lines, suffix)
     begins = [(0, 0, "")]
     for number, line in enumerate(bare):
         name, value = _code_search.defined(line)
         if name and not value:
-            begins.append((_split_plan.above(bare, notes, number, begins[-1][1]), number, name))
+            begins.append((_split_plan.above(bare, notes, number, begins[-1][1], suffix), number, name))
         elif number - begins[-1][0] == STRETCH:
             begins.append((number, number, ""))
     for (first, number, name), (end, *_) in zip(begins, [*begins[1:], (len(lines),)]):

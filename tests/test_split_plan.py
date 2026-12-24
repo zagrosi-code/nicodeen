@@ -126,6 +126,40 @@ def test_a_group_holds_whole_definitions_and_nothing_else(forge, path):
     assert plan.rest.text.split() == (opens + ends).split()
 
 
+LONG = rows(9, "    total += 1; // as long as real code is")
+# What opens a file, each definition in it with the lines that belong to it, what closes it, and the class or object that they are in.
+CUT = {
+    "annotations on the line of what they are for": (
+        "Till.java", "public class Till {\n", {"rows": '    @Value("${till.rows}") private int rows;\n', "total": "    @Override public int total() { return rows * 2; }\n",
+                                               "left": '    @Getter(AccessLevel.NONE)\n    @Column(\n        name = "left"\n    )\n    @Max(value = 9, groups = { Open.class }) private int left;\n'}, "}\n", "Till"),
+    "two of them": ("Till.swift", "class Till {\n", {"rows": "    let rows = 1\n", "open": "    @available(macOS 15, *)\n    @_spi(Desk) open func open(rows: Int,\n                             most: Int) {\n" + LONG + "    }\n"},
+                    "}\n", "Till"),
+    "attributes in brackets": ("Till.cs", "class Till\n{\n", {"Rows": "    [Key] public int Rows { get; set; }\n", "Total": '    [HttpGet("total"), Produces(typeof(int[]))]\n    public int Total() => Rows;\n'}, "}\n", "Till"),
+    "a list below its name": ("till.ts", "export class Till {\n", {"rows": "  private rows: readonly Row[] =\n    []\n", "total": "  private total = 1\n", "[Symbol": ""}, "}\n", "Till"),
+    "a template": ("till.hpp", "", {"rows": "int rows() {\n    return 1;\n}\n", "total": "template <typename T, typename = std::enable_if_t<(sizeof(T) == 4)>>\nint total(T held)\n{\n" + LONG + "}\n"}, "", ""),
+    "strings of one line": ("till.ts", "", {"PATH": "const PATH = `/till`;\n", "TITLE": "const TITLE = `Till of ${PATH}`;\n", "PAGE": "const PAGE = `\nfunction hidden() {}\n`;\n", "open": "function open() {\n" + LONG + "}\n"},
+                            "", ""),
+    "a function that takes apart what it is given": ("till.tsx", "", {"rows": "const rows = 1;\n", "Till": "export const Till = ({\n  total,\n  most = 2,\n}: Props) => {\n" + LONG + "};\n"}, "", ""),
+    "one with a name": ("till.tsx", "", {"rows": "const rows = 1;\n", "Till": "export default function Till({\n  total,\n  most = 2,\n}) {\n" + LONG + "}\n"}, "", ""),
+    "one that waits": ("till.ts", "", {"rows": "const rows = 1;\n", "load": "export const load = async ({\n  total,\n  most = 2,\n}) => {\n" + LONG + "};\n"}, "", ""),
+    "one inside a call": ("till.tsx", "", {"rows": "const rows = 1;\n", "Till": "export const Till = memo(function Till({\n  total,\n  most = 2,\n}) {\n" + LONG + "});\n"}, "", ""),
+    "one that is a method": ("till.js", "", {"rows": "const rows = 1;\n", "open": "Till.prototype.open = function ({\n  total,\n  most = 2,\n}) {\n" + LONG + "};\n"}, "", ""),
+    "an object": ("till.js", "export const till = {\n", {"open": "  open() {\n" + LONG + "  },\n", "close": "  close: () => {\n" + LONG + "  },\n"}, "};\n", "till"),
+    "an object that a call is given": ("till.js", "export const till = createSlice({\n", {"open": "  open() {\n" + LONG + "  },\n", "close": "  close: () => {\n" + LONG + "  },\n"}, "});\n", "till"),
+    "one that it is given last": ("till.js", "export const till = createStore(rows, {\n", {"open": "  open() {\n" + LONG + "  },\n", "close": "  close: () => {\n" + LONG + "  },\n"}, "});\n", "till"),
+    "a style sheet": ("till.css", "@media only screen and (min-width: 9px),\n  only screen and (max-width: 99px) {\n" + LONG + "}\n\n.till:not(.desk) {\n" + LONG + "}\n", {}, "", ""),
+}
+
+
+@pytest.mark.parametrize("name", CUT)
+def test_each_definition_gets_its_own_lines(forge, name):
+    path, opens, held, ends, inside = CUT[name]
+    text = opens + "".join(held.values()) + ends
+    found, _, within = forge.split_plan.blocks(path, text)
+    lines = text.splitlines(keepends=True)
+    assert ({block.name: "".join(lines[block.first:block.last]) for block in found}, within) == ({name: text for name, text in held.items() if text}, inside)
+
+
 def test_a_long_flat_file_is_planned_in_no_time(forge):
     text = "".join(f"KEY_{number} = 'what the key of number {number} stands for'\n" for number in range(6000))
     began = time.process_time()

@@ -32,11 +32,15 @@ MEMBER = re.compile(r"\s*(?:(?:private|public|protected|static|readonly|override
 SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"})
 HOLDS = re.compile(r"(?:\w+\s+)*(?:impl(?:<[^{]*?>)?\s+(?:[\w:<>', ]+\s+for\s+)?|namespace\s+|extension\s+|record\s+|object\s+|actor\s+|mod\s+|macro_rules!\s*)([A-Za-z_][\w.]*)")
 # What holds definitions that could stand elsewhere: a class or the like, or an object. Those inside a function share what it holds.
-ENTERED = re.compile(r"\b(?:class|struct|interface|trait|impl|namespace|module|object|extension|actor|record|enum|protocol|mod)\b(?!.*=>)|(?:[=(:,]|\bdefault|\breturn)\s*\{\s*$")
-DECORATES = re.compile(r"\s*(?:@\w|#?\[|--\s|template\s*<)")
+ENTERED = re.compile(r"\b(?:class|struct|interface|trait|impl|namespace|module|object|extension|actor|record|enum|protocol|mod)\b(?!.*=>)")
+OBJECT = re.compile(r"(?:[=(:,]|\bdefault|\breturn)\s*\{\s*$")
+# An object that a call is given. A function that takes one apart looks much the same.
+GIVEN = re.compile(r"(?<![\w$.])(?<!\bfunction )(?<!\* )(?!(?:async|function)\b)[\w$.]+\s*(?:<[^()]*>)?\((?:[^()]*,)?\s*\{\s*$")
+# What stands before a definition and belongs to it: a decorator, an attribute, a comment of SQL, what a template of C++ is for.
+MARK = re.compile(r"\s*(?:@[\w.:]+|#!?(?=\[)|(?P<square>)(?=\[)|template\s*(?=<)|--\s[^\n]*)")
+SQUARE = frozenset({".cs", ".fs", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ps1", ".psm1"})  # Languages whose attributes begin with a bracket.
 # The head of a definition is read up to its body, and the brackets in it are passed over.
 HEAD = re.compile(r"[A-Za-z_$][\w$]*|::|->|=>|[=!]=|[^\s\w]")
-MARKED = re.compile(r"\s*(?:@[\w.:]+(?:\([^()]*\))?\s*)*")  # Annotations on the line of what they are for.
 OPENING, CLOSING = frozenset("([{<"), frozenset(")]}>")
 # Words before a bracket or a body that are no name.
 NO_NAMES = frozenset("""if else for foreach while do switch case catch try finally return throw await yield new delete super base import using lock fixed when guard defer repeat
@@ -47,6 +51,7 @@ APART = frozenset({"private", "protected", "public"})  # What Rails writes above
 # Lines that go on with the statement above them, or close it, though they stand no further in.
 GOES_ON = re.compile(r"\s*(?:[)\]}{.,;:?|&+*/=<>-]|(?:end|else|elif|elsif|catch|except|finally|rescue|ensure|when|where|then|do|in)\b)")
 BY_WORD = frozenset({".rb", ".ex", ".exs", ".lua"})  # Languages that close a body with a word rather than a bracket.
+STYLES = frozenset({".css", ".scss", ".sass", ".less"})  # Whose rules have no names that say what hangs together.
 OUTDENTED = re.compile(r"\s*(?:[#;,]|(?:public|private|protected|signals|slots)\b[^;{(]*:\s*$)")  # What may stand further out than the class it is in.
 # Strings in Rust may go on over many lines and hold code. What else may hold a quote is there to be passed over.
 RUST = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\[^\n']{1,10}|[^'\\\n])'|(?P<text>\bb?r(?P<marks>#*)".*?"(?P=marks)|"(?:\\.|[^"\\])*")""", re.DOTALL)
@@ -156,7 +161,22 @@ def _even(bare: list[str]) -> Iterator[str]:
         yield line[min(step or 0, inward):]
 
 
-def _called(statement: str, member: bool) -> str:
+def _marks(statement: str, suffix: str) -> int:
+    """Where the decorators, attributes and the like end that a statement begins with."""
+    at = 0
+    while (found := MARK.match(statement, at)) and (found["square"] is None or suffix in SQUARE):
+        at = found.end()
+        while statement[at:at + 1] in ("(", "[", "<"):
+            pair, depth = ("<", ">") if statement[at] == "<" else ("([{", ")]}"), 0
+            for at in range(at, len(statement)):
+                depth += (statement[at] in pair[0]) - (statement[at] in pair[1])
+                if not depth:
+                    break
+            at += 1
+    return at
+
+
+def _called(statement: str, member: bool, suffix: str) -> str:
     """The name that a definition gives whose first line alone does not tell, such as a method with its parameters on many lines, or "".
 
     Outside of a class it needs a body, or a value of many lines as in `app.use = function (…) {`, because a call looks the same otherwise.
@@ -165,7 +185,7 @@ def _called(statement: str, member: bool) -> str:
     depth = dots = 0
     if NO_DEFINITION.match(statement):
         return ""
-    for found in HEAD.finditer(statement, MARKED.match(statement).end()):
+    for found in HEAD.finditer(statement, _marks(statement, suffix)):
         token = found[0]
         if not depth:
             if token in {"{", "=>", "=", ";"}:
@@ -214,10 +234,10 @@ def _goes_with(statement: str, name: str, names: Collection[str]) -> bool:
     return bool(re.match(rf"\s*(?:export\b|(?:module\.)?exports\b|{re.escape(name)}\.[\w.]+\s*=(?!=))", statement)) and {*NAME.findall(statement)} & {*names} == {name}
 
 
-def _cut(items: list[tuple[int, str]], bare: list[str], notes: Mapping[int, _changed_file.Note], start: int, end: int) -> Iterator[tuple[Block, int]]:
+def _cut(items: list[tuple[int, str]], bare: list[str], notes: Mapping[int, _changed_file.Note], start: int, end: int, suffix: str) -> Iterator[tuple[Block, int]]:
     """The definitions among the statements of a level, each from the comments above it to the next statement that is not a part of it, with its own line."""
     names = {name for _, name in items if name}
-    tops = [*(above(bare, notes, first, start) for first, _ in items), end]
+    tops = [*(above(bare, notes, first, start, suffix) for first, _ in items), end]
     at = 0
     while at < len(items):
         first, name = items[at]
@@ -235,14 +255,29 @@ def _first(bare: list[str], quoted: set[int], line: int, last: int, by_word: boo
     return next((at for at in range(opened + 1, last) if bare[at].strip() and at + 1 not in quoted and not GOES_ON.match(bare[at]) and not OUTDENTED.match(bare[at])), last)
 
 
+def _enters(bare: list[str], line: int, last: int) -> bool:
+    """Whether what begins on a line holds definitions that could stand elsewhere: a class or an object, but not a function that takes one apart."""
+    if ENTERED.search(bare[line]):
+        return True
+    if not OBJECT.search(bare[line]):
+        return False
+    closing = next((text.strip() for text in reversed(bare[line:last]) if text.strip()), "")
+    return _balance(bare[line]) < 2 or bool(GIVEN.search(bare[line])) and closing.startswith("})")
+
+
 def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
     """The definitions that share a file or the one class that fills it, the file's bare code, and that class."""
     suffix = PurePosixPath(path).suffix.lower()
     if suffix == ".rs":
         text = RUST.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["text"] else found[0], text)
-    bare, notes, quoted = _changed_file.lex_lines(text.split("\n"), suffix)
+    lines = text.split("\n")
+    bare, notes, quoted = _changed_file.lex_lines(lines, suffix)
+    # A line with a whole string in it says what it defines, unlike one that a string goes on into.
+    quoted = {number for number in quoted if not bare[number - 1][len(lines[number - 1]) - len(lines[number - 1].lstrip()):][:1].strip()}
     bare = [*_even(bare)] if suffix == ".rb" else bare
     parsed, by_word = suffix in _changed_file.PYTHON, suffix in BY_WORD
+    if suffix in STYLES:
+        return [], bare, ""
     try:
         found = sorted(_python(text)) if parsed else [*_others(bare, quoted, suffix in SCRIPT)]
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -254,15 +289,15 @@ def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
             items = [*_statements(bare, quoted, dict(items), range(begins, end), level, by_word)]
         if not parsed and not by_word:
             ends = [*(first for first, _ in items[1:]), end]
-            items = [(first, name or _called("\n".join(bare[first:last]), member)) for (first, name), last in zip(items, ends)]
-        return [*_cut(items, bare, notes, start, end)]
+            items = [(first, name or _called("\n".join(bare[first:last]), member, suffix)) for (first, name), last in zip(items, ends)]
+        return [*_cut(items, bare, notes, start, end, suffix)]
 
     start, end, inside = 0, len(bare), ""
     level = min((depth for _, depth, name in found if name), default=0)
     chosen = here = cut(level, start, start, end, False)
     while here:
         widest, line = max(here, key=lambda item: item[0].last - item[0].first)
-        if widest.last - widest.first <= NESTED * (end - start) or not ENTERED.search(bare[line]):
+        if widest.last - widest.first <= NESTED * (end - start) or not _enters(bare, line, widest.last):
             break
         deeper = [(first, depth) for first, depth, name in found if line < first < widest.last and depth > level and (name or parsed)]
         first = deeper[0][0] if parsed and deeper else _first(bare, quoted, line, widest.last, by_word)
@@ -276,8 +311,8 @@ def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
     return [block for block, _ in chosen], bare, inside
 
 
-def above(bare: list[str], notes: Mapping[int, _changed_file.Note], first: int, start: int) -> int:
-    """Where the comments and decorators above a definition begin, some of which go over several lines."""
+def above(bare: list[str], notes: Mapping[int, _changed_file.Note], first: int, start: int, suffix: str) -> int:
+    """Where the comments and decorators above a definition begin, some of which go over several lines. A decorator may also stand before another one."""
     while first > start:
         at, depth = first - 1, 0
         if note := notes.get(first):
@@ -286,7 +321,8 @@ def above(bare: list[str], notes: Mapping[int, _changed_file.Note], first: int, 
         else:
             while (depth := depth - _balance(bare[at])) > 0 and at > start:
                 at -= 1
-            if depth or not DECORATES.match(bare[at]):
+            statement = "\n".join(bare[at:first]).rstrip()
+            if depth or not statement or _marks(statement, suffix) < len(statement):
                 break
         first = at
     return first

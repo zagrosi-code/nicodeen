@@ -23,6 +23,8 @@ WORD = re.compile(_leftover_comments.WORD.pattern.encode())
 # What makes a function of a value in JavaScript.
 FUNCTION = re.compile(r"=\s*(?:async\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()]*)*(?:\)\s*(?::[^=]+)?=>|$)|[\w$]+\s*=>|(?:[\w$]+\.)?(?:memo|forwardRef|lazy|observer|styled|defineComponent)\b)")
 CALLS = re.compile(r"=>|\bfunction\b")  # With more brackets opened than closed, such a line hands a function to the one it names.
+MARKED = re.compile(r"(\s*)(?:@(?!include\b)[\w.:]+(?:\((?:[^()]|\([^()]*\))*\))?\s+)+(?=\w)")  # Annotations on the line of what they are for.
+QUERY = re.compile(r":not\(|\b(?:and|or|not)\s+\(")  # In a style sheet, which defines nothing by that, unlike `def not(other)`.
 HALF = .3  # How alike an older change is that counts for half of what the words do.
 
 
@@ -38,7 +40,10 @@ class Place:
 
 def defined(line: str) -> tuple[str, bool]:
     """The name that a line defines, or "", and whether it is only a value. `const save = (…) => {` defines a function, and `useEffect(() => {` calls one."""
-    name, value = _merge_loss.defined(line)
+    marked = MARKED.match(line) if "@" in line else None
+    name, value = _merge_loss.defined(marked[1] + line[marked.end():] if marked else line)
+    if name in ("and", "or", "not") and QUERY.search(line):
+        return "", False
     if name and not value and CALLS.search(line.partition("(")[2]) and line.count("(") > line.count(")"):
         return "", False
     return name, value and not FUNCTION.search(line)
