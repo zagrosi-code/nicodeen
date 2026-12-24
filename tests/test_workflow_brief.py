@@ -246,6 +246,14 @@ def test_impact_names_the_same_users_and_what_was_not_read(shop):
         assert missing in impact["gaps"] and missing in report["gaps"]
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
+def test_a_link_to_a_pipe_is_not_waited_for(shop, tmp_path_factory):
+    os.mkfifo(pipe := tmp_path_factory.mktemp("elsewhere") / "pipe")
+    (shop / "queue").symlink_to(pipe)
+    said = run_raw("workflow", "brief", "--target-dir", str(shop), "--file", "ui.py", timeout=30)
+    assert json.loads(said.stdout)["gaps"] == ["Imported by nothing here, so search for what starts it or loads it by name: ui.py."]
+
+
 def test_an_import_of_an_installed_package_is_none_of_the_project(shop):
     write(shop, {"shop/forms.py": "", "blog/a.py": "from django import forms\n", "blog/b.py": "from rest_framework import forms\n", "blog/c.py": "from wtf import forms\n",
                  "blog/d.py": "from yaml import forms\n", "blog/e.py": "from company import forms\n", "blog/f.py": "from django.shop import forms\n",

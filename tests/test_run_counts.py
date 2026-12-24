@@ -153,6 +153,7 @@ SUMMARIES = {
     "pnpm in part": ('No projects matched the filters "web" in "/work/shop"', None),
     # Nothing to count: a runner that names packages only, other checks, and an application's own words.
     "cypress": ("  │ Specs:          1 found (cart.cy.js)   │\n  ✔  All specs passed!  00:01   3   3   -   -   -", None),
+    "a planner": ("3 scenarios\n12 steps", None),
     "gradle": ("> Task :testClasses UP-TO-DATE\n> Task :test\n\nBUILD SUCCESSFUL in 2s", None),
     "turborepo": (" Tasks:    2 successful, 2 total\nCached:    1 cached, 2 total", None),
     "go": ("ok  \texample.com/a\t0.155s\n?   \texample.com/a/b\t[no test files]", None),

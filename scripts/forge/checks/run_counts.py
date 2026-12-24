@@ -89,7 +89,7 @@ _SUMMARIES = [re.compile(pattern, re.M) for pattern in (
     r"^No tests ran\.$",
     # Behave and Cucumber, whose features and steps count nothing that their scenarios don't.
     r"^(?P<items>\d+ scenarios? passed, \d+ failed[^\n]*)$",
-    r"^\d+ scenarios?(?: \((?P<items>[^)\n]+)\))?\n\d+ steps?(?: \([^)\n]+\))?$",
+    r"^(?:0 scenarios|\d+ scenarios? \((?P<items>[^)\n]+)\))\n\d+ steps?(?: \([^)\n]+\))?$",
     # Karma and Cypress, which are read only where they had nothing to run.
     r"\bExecuted 0 of (?:0|(?P<all>\d+) \(skipped (?P=all)\))(?= |$)",
     r"^ +│ Specs: +0 found \(\)",

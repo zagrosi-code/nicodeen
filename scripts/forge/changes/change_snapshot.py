@@ -69,8 +69,9 @@ def unread(root: Path, names: Collection[str]) -> dict[bool, list[str]]:
     for name in names:
         if "." not in name.rpartition("/")[2]:
             try:
-                with open(root / name, "rb") as stream:
-                    firsts[name] = stream.readline(200)
+                if stat.S_ISREG(os.lstat(root / name).st_mode):  # Not a link, which can lead to a pipe that never answers.
+                    with open(root / name, "rb") as stream:
+                        firsts[name] = stream.readline(200)
             except OSError:  # Gone, a submodule or closed to this user, who then can't run it either.
                 continue
     return {python: sorted(name for name in names if name.endswith(kinds) or STARTS[python].match(firsts.get(name, b"")))
