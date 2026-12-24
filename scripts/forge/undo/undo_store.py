@@ -216,13 +216,6 @@ def object_sizes(git: Callable[..., bytes], objects: Iterable[str], what: str = 
     return {name: int(size) for name, size in zip(objects, said.splitlines()) if size.isdigit()}
 
 
-def blob_id(data: bytes, like: str) -> str:
-    """Git's name for content, in the hash that made the name `like`."""
-    named = hashlib.new("sha1" if len(like) == 40 else "sha256", b"blob %d\0" % len(data), usedforsecurity=False)
-    named.update(data)
-    return named.hexdigest()
-
-
 def name_tree(store: Store, reference: str, tree: str) -> None:
     """Have a reference keep a tree. This process holds the list's own lock, so one on the reference is of a killed run."""
     with suppress(OSError):

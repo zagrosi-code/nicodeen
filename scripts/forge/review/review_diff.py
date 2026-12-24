@@ -47,7 +47,7 @@ def impact_command(args):
 
 def _snapshots(root, args):
     if args.pr is None:
-        return change_snapshot.read(root, args.base or "HEAD"), change_snapshot.read(root, args.head)
+        return change_snapshot.compare(root, args.base or "HEAD", args.head, whole=bool(args.argv))
     if args.pr < 1 or not args.base or not re.fullmatch(r"[\w.-]+", args.remote) or args.remote.startswith("-"):
         raise ValueError("Review a positive PR number with its target branch after --base and a named remote.")
     git(root, "check-ref-format", "refs/heads/" + args.base)
@@ -63,7 +63,7 @@ def _snapshots(root, args):
         git(scratch, "fetch", "--no-tags", "--no-recurse-submodules", "--", url,
             f"refs/heads/{args.base}:refs/heads/base", f"refs/pull/{args.pr}/head:refs/heads/proposal", timeout=120)
         common = git(scratch, "merge-base", "base", "proposal").strip()
-        return change_snapshot.read(scratch, common), change_snapshot.read(scratch, "proposal")
+        return change_snapshot.compare(scratch, common, "proposal")
 
 
 def _definitions(text):

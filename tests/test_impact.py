@@ -1,4 +1,5 @@
 """Static consumers stay distinct from runtime or compilation evidence."""
+import ast
 import json
 import shutil
 import subprocess
@@ -125,3 +126,47 @@ def test_standard_library_import_is_not_a_project_caller():
              "ambiguous.py": "from missing_module import Any"}
     rows = load_zagrosi_module().impact.analyze(files, "types_extra.py", "Any", [])["callers"]
     assert {row["path"]: row["confidence"] for row in rows} == {"real.py": "static", "ambiguous.py": "uncertain"}
+
+
+def test_imports_are_found_in_every_block_as_a_whole_walk_finds_them():
+    source = """import a
+def one(x=lambda: 1):
+    import b
+    async def two():
+        async with x as y:
+            from c import d
+        async for z in y:
+            import e
+        else:
+            import f
+class Three:
+    from g import h
+    try:
+        import i
+    except ImportError:
+        import j
+    else:
+        import k
+    finally:
+        import l
+match a:
+    case [1, *_] if a:
+        import m
+    case _:
+        while a:
+            import n
+        else:
+            import o
+if a:
+    import p
+elif one:
+    with a:
+        import q
+else:
+    import r
+import s
+"""
+    tree = ast.parse(source)
+    within = {node for scope in ast.walk(tree) if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for node in ast.walk(scope)}
+    walked = [(ast.dump(node), node.lineno, node not in within) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    assert len(walked) == 17 and walked == [(ast.dump(node), node.lineno, top) for node, top in load_zagrosi_module().impact._imports(source)]

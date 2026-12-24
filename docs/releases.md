@@ -12,6 +12,13 @@ Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, b
 - `design check` also visits a page as somebody on a slow phone who scrolls before it has settled, flicks back and turns the phone. So it finds words that lie on top of each other for just a moment.
 - For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies on your own computer, and [two new trials](../examples/evals/README.md#follow-up-and-design-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
 
+## 0.11.6 — very large projects
+
+- On a project of 12,000 files, the commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, now do about a third of the work they did, and so do the checks your host runs when you send a prompt or a turn ends. `review-diff` and `impact` do a third to three quarters of it.
+- Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
+- `review-diff` no longer refuses a project for its pictures and data: its limit of 128 MiB and 50,000 files counts code and what changed. Only a check after `--`, which runs in a copy, still needs the whole project within it.
+- An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 units.
+
 ## 0.11.5 — commands start in a fraction of the time
 
 - A command now loads only the code it runs. `commands` takes a fifth of the processor time it did, `undo list` a quarter, and `score`, `why` and `status` less than half, so an agent waits less at each step of its work.
