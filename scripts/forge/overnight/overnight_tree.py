@@ -241,12 +241,13 @@ def _literally(root: Path, names: Collection[str], *args: str) -> str:
                    for start in range(0, len(listed), PATHS))
 
 
-def saved(root: Path, label: str, names: Iterable[str]) -> dict[str, Any] | None:
-    """Have `undo` keep these files, so that `clear` can take them out of the way. None where it can keep none of them."""
-    if not (names := list(names)):
+def saved(root: Path, label: str, names: Mapping[str, str | None]) -> dict[str, Any] | None:
+    """Have `undo` keep these files, so that `clear` can take them out of the way. Each comes with the tree that it is then put back
+    from, or None for the last commit: `undo` tells by that whether anyone changed it since. None where it can keep none of them."""
+    if not names:
         return None
     state, facts, _ = _undo_save.save(root, "aside", label, aside=names)
-    return {"state": state["id"], "files": facts["aside"]} if facts["aside"] else None
+    return {"state": state["id"], "files": sorted(facts["aside"])} if facts["aside"] else None
 
 
 def clear(root: Path, names: Collection[str], tree: str = "HEAD") -> None:

@@ -39,6 +39,16 @@ def _nothing(root: Path) -> str:
     return (_provenance.git_bytes(root, "hash-object", "-t", "tree", "-w", "--stdin", data=b"") or b"").decode().strip()
 
 
+def owed(root: Path, word: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What commits took in, whoever made them, since a run wrote down which files it owes a `word`, by the project and the unit that
+    each is for."""
+    files = word["files"]
+    return [{"project": project, "unit": unit, **commit, "files": {
+                name: steps for name, steps in commit["files"].items() if files.get(name) == [project, unit]}}
+            for commit in (made(root, word["at"]) if files else ())
+            for project, unit in dict.fromkeys((*files[name],) for name in commit["files"] if name in files)]
+
+
 def without(rows: Iterable[Mapping[str, Any]], key: tuple[str, str | None], names: Collection[str]) -> list[dict[str, Any]]:
     """These commits, but for files that need no word any more in those of one unit, which `key` names with its project."""
     kept = ({**row, "files": {name: steps for name, steps in row["files"].items()

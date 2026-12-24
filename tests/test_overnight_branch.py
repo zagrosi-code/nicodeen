@@ -11,12 +11,14 @@ import time
 import pytest
 
 from attestation_support import commit, git, run
+from forge_test_helpers import declare_test_command
 from test_answers import answer
+from test_compact_plan import make_plan
 from test_overnight_report import report, text
 from test_overnight_run import AUTH, BILLING, REPORTS, Killed, Night, commit_later, killed_after, unowned, with_old_times
-from test_overnight_tree import SECOND, refuse, two_sections, write
+from test_overnight_tree import SECOND, helper, refuse, two_sections, write
 from test_overnight_units import blocks
-from test_project_ledger import SECTION, record
+from test_project_ledger import CHECK, SECTION, capture, record, section_record
 from test_questions import ask
 
 
@@ -321,6 +323,114 @@ def test_where_nobody_can_tell_what_a_check_ran_on_the_rest_is_committed_and_nam
     assert (night.root / "src/util.py").exists() == (how != "refused") and git(night.root, "status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("then", ["nothing", "another unit changed it", "Git threw away what the runner noted"])
+def test_a_checked_file_that_a_session_went_on_in_comes_back_by_the_command_with_the_rest(night, then):
+    """The run itself puts that file back as it was checked, which is no change of anybody's since. Where nobody can tell, it may be one."""
+    two_sections(night)
+    auth, more = night.root / "src/auth.py", "SIGN_IN = True\n\n\ndef expired(session):\n    HALF DONE\n"
+
+    def proves_one_and_goes_on_in_its_file():
+        night.prove()
+        write(auth, more)
+        write(night.root / "src/half.py", "HALF = (\n")
+        blocks(night, section=SECOND)()
+
+    def goes_on():
+        assert auth.read_text(encoding="utf-8") == "def sign_in():\n    return True\n" and git(night.root, "status", "--porcelain") == ""
+        if then == "another unit changed it":
+            write(auth, "def sign_in():\n    return 'billed'\n")
+        return night.build(BILLING, REPORTS)()
+
+    night.go(proves_one_and_goes_on_in_its_file, goes_on)
+    if then.startswith("Git"):
+        git(night.root, "prune", "--expire=now")
+    row, = report(night)["set_aside"]
+    assert row["files"] == ["src/auth.py", "src/half.py"] and row["changed_since"] == ([] if then == "nothing" else ["src/auth.py"])
+    assert run(night.runtime, *helper(row["bring_back"]))[0] == 0
+    assert (night.root / "src/half.py").exists() and (auth.read_text(encoding="utf-8") == more) == (then == "nothing")
+
+
+def test_what_the_user_threw_away_after_a_crash_stays_away(night):
+    two_sections(night)
+
+    def proves_one_and_begins_more():
+        write(night.root / "src/util.py", "def trim(name):\n    return name.strip()\n")
+        night.prove(auth="from src.util import trim\n")
+        write(night.root / "src/half.py", "HALF = (\n")
+
+    def gets_nowhere():
+        assert git(night.root, "status", "--porcelain") == ""
+        write(night.root / "src/other.py", "OTHER = (\n")
+
+    killed_after(night, proves_one_and_begins_more)
+    git(night.root, "reset", "-q", "--hard")
+    git(night.root, "clean", "-fdq")
+    night.go(gets_nowhere, night.build(BILLING, REPORTS))
+    assert [one["files"] for one in night.aside[AUTH]] == [["src/other.py"]] and named(night) == []
+    assert not {"src/auth.py", "src/util.py"} & {*git(night.root, "ls-files").splitlines()}
+
+
+def test_what_the_run_itself_put_back_right_before_a_crash_is_not_the_users(night):
+    two_sections(night)
+    auth, word = night.root / "src/auth.py", night.folder / "rounds/0001/out.jsonl"
+
+    def proves_one_and_goes_on_in_its_file():
+        night.prove()
+        write(auth, "HALF = (\n")
+        blocks(night, section=SECOND)()
+        time.sleep(.05)
+        word.touch()  # The last that the session said, before the run puts anything back.
+        time.sleep(.05)
+
+    def dies(*_, **__):
+        raise Killed
+
+    with night.patch.context() as patch:
+        patch.setattr(night.runtime.overnight_tree, "commit", dies)
+        with pytest.raises(Killed):
+            night.go(proves_one_and_goes_on_in_its_file)
+
+    def yours() -> list[str]:
+        dirty = night.runtime.overnight_tree.dirty(night.root, night.project)
+        assert "src/auth.py" in dirty
+        return night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), dirty)
+
+    assert yours() == []
+    write(auth, "MINE = True\n")
+    assert yours() == ["src/auth.py"]
+
+
+def test_a_checked_file_is_committed_before_an_answer_sends_the_run_to_another_unit(night):
+    reports, labels = make_plan(night.project / REPORTS), night.root / "src/labels.py"
+    for path in (reports / "spec.md", *(reports / "sections").iterdir()):
+        path.write_text(path.read_text(encoding="utf-8").replace("REQ-001", "REQ-003"), encoding="utf-8")
+    declare_test_command(reports, *CHECK)
+    ask(night.project / AUTH, "session-length", "security", "--requirement", "REQ-001")
+    commit(night.root, "A plan for one unit, and a question about another")
+
+    def proves_one_and_goes_on_in_its_file():
+        capture(night.runtime, night.root, reports, 1, "--section", SECTION)
+        write(labels, "LABELS = []\n")
+        write(night.root / "tests/test_labels.py", "def test_labels():\n    assert True\n")
+        green = capture(night.runtime, night.root, reports, 0, "--section", SECTION)
+        section_record(night.runtime, night.root, reports, green["receipt_path"])
+        night.runner.note_check()
+        write(labels, "LABELS = [HALF\n")
+        assert answer("session-length", "a", path=night.project)[0] == 0
+        return {"how": "budget"}
+
+    def breaks_it_and_gets_stuck():
+        assert labels.read_text(encoding="utf-8") == "LABELS = []\n" and git(night.root, "show", "HEAD:src/labels.py") == "LABELS = []"
+        write(labels, "BROKEN(\n")
+
+    def goes_on():
+        assert labels.read_text(encoding="utf-8") == "LABELS = []\n" and git(night.root, "status", "--porcelain") == ""
+
+    _, rounds = night.go(proves_one_and_goes_on_in_its_file, breaks_it_and_gets_stuck, goes_on)
+    assert [entry["unit"] for entry in rounds] == [REPORTS, AUTH, REPORTS]
+    assert {unit: [one["files"] for one in left] for unit, left in night.aside.items()} == dict.fromkeys((AUTH, REPORTS), [["src/labels.py"]])
+
+
 def test_what_a_session_changes_after_its_last_check_waits_for_the_next_one(night):
     two_sections(night)
 
@@ -382,6 +492,16 @@ def test_code_of_a_session_on_the_projects_records_is_named_though_git_takes_it_
     assert named(night) == [(None, [(title, ["src/extra.py"])])]
 
 
+def test_what_the_user_commits_once_the_run_is_over_is_theirs(night):
+    unowned(night)
+    hook = refuse(night, "if git diff --cached --name-only | grep -q '^src/extra'; then exit 1; fi")
+    night.go(lambda: write(night.root / "src/extra.py", "EXTRA = True\n"))
+    assert [*night.state()["owed"]["files"]] == ["src/extra.py"]
+    hook.unlink()
+    commit(night.root, "I take it as it is")
+    assert named(night) == []
+
+
 @pytest.mark.parametrize("who", ["the project", "a unit"])
 def test_what_the_run_itself_commits_right_before_a_crash_is_named(night, who):
     two_sections(night) if who == "a unit" else unowned(night)
@@ -405,9 +525,10 @@ def test_what_the_run_itself_commits_right_before_a_crash_is_named(night, who):
         patch.setenv("GIT_COMMITTER_DATE", f"{int(time.time()) + 60} +0000")  # Long after the session's last word, as on a slow computer.
         with pytest.raises(Killed):
             night.go(session)
+    found = [(AUTH if who == "a unit" else None, [["src/half.py"]])]
+    assert [(unit, [files for _, files in commits]) for unit, commits in named(night)] == found, "The page needs no start for that."
     night.go(*[night.build(BILLING, REPORTS)] * (who == "a unit"))
-    assert [(unit, [files for _, files in commits]) for unit, commits in named(night)] == [
-        (AUTH if who == "a unit" else None, [["src/half.py"]])]
+    assert [(unit, [files for _, files in commits]) for unit, commits in named(night)] == found
 
 
 @pytest.mark.parametrize("how", ["committed", "left", "cut off"])

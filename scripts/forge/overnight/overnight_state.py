@@ -83,8 +83,9 @@ def of_the_user(root: Path, folder: Path, last: Mapping[str, Any] | None, names:
     always tell."""
     if last is None or not last["ended"] and not last["rounds"]:
         return names
+    others = [name for name, mark in _tree.marks(root, names).items() if last["left"].get(name) != mark]  # Not as the run left it.
     if last["ended"]:
-        return [name for name, mark in _tree.marks(root, names).items() if last["left"].get(name) != mark]
+        return others
     place = _unattended.session_folder(folder, len(last["rounds"]))
     return [] if _headless.running(place) else [
-        name for name in names if _tree.may_have_changed(root, name, _headless.last_word(place))]
+        name for name in others if _tree.may_have_changed(root, name, _headless.last_word(place))]

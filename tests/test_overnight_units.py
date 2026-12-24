@@ -15,6 +15,8 @@ from test_compact_plan import make_plan
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
 from test_project_ledger import CHECK, SECTION, capture, finish, plan_auth, record, section_record
 from test_questions import ask
+from test_state_first import cli, ready, write_workspace
+from test_state_first_progress import progress
 
 SECOND = "section-02-tokens"
 
@@ -92,16 +94,33 @@ def test_what_a_second_unit_was_recorded_with_outlasts_one_that_is_stuck(tmp_pat
 
 
 def test_the_last_check_of_a_unit_is_read_from_either_kind_of_record(night):
-    """A state-first build writes to the same file at every stage, so the time of that file says little."""
-    units, moment = night.runtime.overnight_units, "2026-12-24T10:00:00+00:00"
+    """A state-first build writes to the same file at every stage, so the time of that file says little. When a section was done, it
+    says from before its check, and a check of one that was begun again says nothing of when that was."""
+    units, moment, later = night.runtime.overnight_units, "2026-12-24T10:00:00+00:00", {"at": "2026-12-24T10:02:00+00:00"}
     record(night.runtime, night.root, night.unit)
     check, written = units.last_record(night.project, AUTH)
     assert 0 < time.time() - check < 600 and check <= written <= time.time()
     at = datetime.fromisoformat(moment).timestamp()
     for sections, found in (({"1": {"completed_at": moment}, "2": {"completed_at": None}}, (at, at + 1)), ({}, (0, 0)),
+                            ({"1": {"completed_at": moment, "state": "done", "check": later}}, (at, at + 121)),
+                            ({"1": {"completed_at": moment, "state": "active", "check": later}}, (at, at + 1)),
                             ({"1": {"completed_at": "soon"}}, (0, 0)), ({"1": "done"}, (0, 0))):
         (night.project / BILLING / "status.json").write_text(json.dumps({"version": 1, "sections": sections}), encoding="utf-8")
         assert units.last_record(night.project, BILLING) == found
+
+
+def test_a_check_that_takes_its_time_does_not_look_like_a_change_after_it(night, capsys, monkeypatch):
+    """It ran on what stood when a lean section was done, and its first cache changes the folder of the code long after that."""
+    monkeypatch.setenv("CLAUDECODE", "1")
+    (night.root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    planning = ready(cli(night.runtime, capsys), write_workspace(night.root))
+    commit(night.root, "A lean plan")
+    (night.root / "src/labels.py").write_text("def trim(value):\n    return value.strip()\n", encoding="utf-8")
+    slow = "import pathlib, time; time.sleep(2.1); pathlib.Path('src/__pycache__').mkdir(); print('3 passed')"
+    code, said = progress(cli(night.runtime, capsys), planning, "section-01-trim", "done", "--notes", "Done.", "--", sys.executable, "-c", slow)
+    assert code == 0, said
+    check, written = night.runtime.overnight_units.last_record(planning.parent, planning.name)
+    assert check + 2 < written <= time.time() and not night.runtime.overnight_tree.may_have_changed(night.root, "src/labels.py", written)
 
 
 def test_a_unit_that_got_stuck_on_a_check_is_done_once_other_units_cured_it(night):

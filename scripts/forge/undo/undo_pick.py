@@ -48,14 +48,16 @@ def _picks(present: Present, saved: dict[str, Any], number: int | None, names: l
 def set_aside(store: Store, state: dict[str, Any]) -> tuple[list[str], list[str]]:
     """The files that a build set aside in a state, but for those that are back: those that stand as that left them, and
     those that someone has changed since, where going back would take away newer work."""
-    names = read_facts(store, state)["aside"]
+    names = read_facts(store, state)["aside"]  # Each with the tree it was put back from, or None for the last commit.
 
-    def of_the_commit(*args: str) -> set[str]:
-        """Every path that Git names. Asked about some alone, it misses one that this disk or Git spells otherwise."""
-        said = state["head"] and ask_git(store.root, *args, "-z", "--name-only", state["head"], "--")
-        return {*map(store.same, (said or "").split("\0"))}
+    def paths(tree: str | None, *args: str) -> set[str]:
+        """Every path that Git names. Asked about some alone, it misses one that this disk or Git spells otherwise. None at all, not
+        even an empty one, where it has thrown that tree away."""
+        said = ask_git(store.root, *args, "-z", "--name-only", tree, "--") if tree else ""
+        return set() if said is None else {*map(store.same, said.split("\0"))}
 
-    there, differ = of_the_commit("ls-tree", "-r"), of_the_commit("diff", "--no-renames")
+    looks = {tree: (paths(tree or state["head"], "ls-tree", "-r"), paths(tree or state["head"], "diff", "--no-renames"))
+             for tree in {*names.values()}}
     then = {store.same(name): entry for name, entry in tree_entries(store, state["tree"]).items()}
     modes = store.word("config", "--type=bool", "--default=true", "core.fileMode") == "true"  # Whether the disk knows runnable files.
 
@@ -70,9 +72,9 @@ def set_aside(store: Store, state: dict[str, Any]) -> tuple[list[str], list[str]
             not modes or path.is_symlink() or bool(path.stat().st_mode & 0o100) == (entry.mode == "100755"))
 
     def as_left(name: str) -> bool:
-        path, same = store.root / name, store.same(name)
+        path, same, (there, differ) = store.root / name, store.same(name), looks[names[name]]
         if same in there or not stands(store.root, name):
-            return same not in differ
+            return bool(there) and same not in differ
         # The commit can have a folder there, which is as it was where it holds nothing else.
         files = (file for file in path.rglob("*") if not is_folder(file))
         return is_folder(path) and all(store.same(file.relative_to(store.root).as_posix()) in there - differ for file in files)

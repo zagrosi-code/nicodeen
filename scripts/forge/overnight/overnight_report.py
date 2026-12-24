@@ -182,6 +182,8 @@ def report(root: Path, project: Path) -> dict[str, Any]:
     uncommitted = _tree.dirty(root, None if refusal else project, never) if state else []  # Git refused the project's records, too.
     yours = _state.of_the_user(root, folder, state, uncommitted) if state and not _unattended.running(root) else []
     uncommitted = [name for name in uncommitted if name not in yours]
+    # One that was cut off right after a commit of its own had no time to name what is in that.
+    unproven = [*last["unproven"], *([] if last["ended"] else _overnight_commits.owed(root, last["owed"]))] if last else []
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
                "elsewhere": away._asdict() if state and (away := _branch.away(root, state, also_held=not state["ended"])) else None,
                "also_built_in": str(other) if (other := _unattended.built_elsewhere(root, project)) else None,
@@ -198,7 +200,7 @@ def report(root: Path, project: Path) -> dict[str, Any]:
                "not_ignored": _tree.exposed(root, never),
                "set_aside": _set_aside(root, last["aside"].get(name, {}), units) if last else [],
                "unproven_commits": [{"unit": unit, **left} for (place, unit), left in _overnight_commits.unproven(
-                   root, last["unproven"], project).items() if place == name] if last else [],
+                   root, unproven, project).items() if place == name],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
                "uncommitted": uncommitted, "yours": yours, "git_refused": refusal if uncommitted else None,
                "cost": _cost(state) if state else None, "answer_with": _question_commands.how_to_answer(project)}

@@ -8,7 +8,7 @@ import re
 import shutil
 import sys
 import time
-from collections.abc import Collection
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from itertools import takewhile
@@ -131,14 +131,16 @@ def _holds_all(store: Store, state: dict[str, Any], tree: str, facts: dict[str, 
 
 
 def save_present(store: Store, saved: dict[str, Any], kind: str, label: str = "", session: str | None = None,
-                 present: tuple[str, dict[str, Any]] | None = None, aside: Collection[str] = ()) -> tuple[dict[str, Any], dict[str, Any]]:
+                 present: tuple[str, dict[str, Any]] | None = None,
+                 aside: Mapping[str, str | None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Save the present state and return it with its facts. A state that holds the same files stands for a command or
     for the present before going back, and a turn that changed nothing gives its place to the session's next one. Where some
-    files are about to be set `aside`, its facts name those of them that it holds. The caller holds the lock."""
+    files are about to be set `aside`, its facts name those of them that it holds, each with the tree of the project's Git that it is
+    put back from, or None for the last commit. The caller holds the lock."""
     tree, facts = present or observe(store)
     if aside:
         out = {store.same(name.rstrip("/")) for name in facts["left_out"]}
-        facts = {**facts, "aside": [name for name in aside if out.isdisjoint(map(store.same, lineage(name)))]}
+        facts = {**facts, "aside": {name: tree for name, tree in aside.items() if out.isdisjoint(map(store.same, lineage(name)))}}
     states, number = saved["states"], saved["next"]
     alike = takewhile(lambda state: _holds_all(store, state, tree, facts), reversed(states))
     if kind in ("command", "undo") and (latest := next(alike, None)):
@@ -211,7 +213,7 @@ def _forget_removed(store: Store) -> None:
 
 
 def save(target: str | os.PathLike[str], kind: str, label: str = "", session: str | None = None,
-         aside: Collection[str] = ()) -> tuple[dict[str, Any], dict[str, Any], Store]:
+         aside: Mapping[str, str | None] | None = None) -> tuple[dict[str, Any], dict[str, Any], Store]:
     store = open_store(target)
     with _storage.file_lock(store.log, LOCK_SECONDS):
         saved = read_states(store)

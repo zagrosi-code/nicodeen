@@ -157,8 +157,15 @@ def last_record(project: Path, unit: str) -> tuple[float, float]:
             rows = _state.load_implementation_state(project / unit)["completed_sections"].values()
         if closed := [row for row in rows if row.get("completed_at")]:
             # A state-first build writes to the same file later on, too. Its own words leave out what is less than a second.
-            return max(map(_checked, closed)), min(path.stat().st_mtime, max(_moment(row["completed_at"]) for row in closed) + 1)
+            return max(map(_checked, closed)), min(path.stat().st_mtime, max(map(_written, closed)) + 1)
     return 0, 0
+
+
+def _written(record: Mapping[str, Any]) -> float:
+    """When a section was recorded. A state-first build says that from before its check ran; one of a section that was begun again
+    since says nothing of it."""
+    check = record.get("check") if record.get("state") == "done" else None
+    return max(_moment(record["completed_at"]), _moment(check.get("at") if isinstance(check, dict) else None))
 
 
 def _checked(record: Mapping[str, Any]) -> float:

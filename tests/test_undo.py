@@ -657,7 +657,7 @@ def test_work_that_a_build_set_aside_comes_back_but_for_what_changed_since(forge
     write(repo, {"src/a.txt": "half\n", "src/c.txt": "half\n", "src/new.txt": "half\n"})
     (repo / "src/b.txt").unlink()
     names = [f"src/{name}.txt" for name in ("a", "b", "c", "new")]
-    forge.undo_save.save(repo, "aside", "what a build left", aside=names)
+    forge.undo_save.save(repo, "aside", "what a build left", aside=dict.fromkeys(names))
     git(repo, "checkout", "-q", "HEAD", "--", "src")
     (repo / "src/new.txt").unlink()
     write(repo, {"src/a.txt": "newer\n", "src/c.txt": "another\n", "src/other.txt": "other\n"})
@@ -684,7 +684,7 @@ def test_work_that_a_build_set_aside_comes_back_but_for_what_changed_since(forge
 def test_whether_a_file_can_be_run_belongs_to_what_a_build_set_aside(forge, repo, undo):
     script = repo / "src/a.txt"
     script.chmod(0o755)
-    forge.undo_save.save(repo, "aside", "what a build left", aside=["src/a.txt"])
+    forge.undo_save.save(repo, "aside", "what a build left", aside={"src/a.txt": None})
     git(repo, "checkout", "-q", "HEAD", "--", "src")
     assert not os.access(script, os.X_OK) and undo("restore", "1")["changed"] == ["src/a.txt"] and os.access(script, os.X_OK)
     assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
@@ -695,7 +695,7 @@ def test_a_file_is_back_on_a_disk_that_does_not_know_which_can_be_run(forge, rep
     """As on a memory stick, or on a Windows disk in WSL: every file can be run there, and Git's own setting says so."""
     script = repo / "src/a.txt"
     write(repo, {"src/a.txt": "half\n"})
-    forge.undo_save.save(repo, "aside", "what a build left", aside=["src/a.txt"])
+    forge.undo_save.save(repo, "aside", "what a build left", aside={"src/a.txt": None})
     git(repo, "checkout", "-q", "HEAD", "--", "src")
     git(repo, f"--git-dir={forge.undo_store.find_store(repo).folder}", "config", "core.fileMode", "false")
     undo("restore", "1")

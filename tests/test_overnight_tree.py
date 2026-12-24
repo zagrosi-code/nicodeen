@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import time
 
 import pytest
 
@@ -14,7 +15,7 @@ from attestation_support import commit, forge, git, run
 from test_answers import answer
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
 from test_overnight_units import blocks
-from test_project_ledger import SECTION, plan_auth
+from test_project_ledger import SECTION, plan_auth, record
 from test_questions import ask
 
 SECOND = "section-02-tokens"
@@ -57,8 +58,10 @@ def test_code_in_the_projects_own_folder_is_no_record_of_it(night):
     assert lost["path"] == "project/orders.db" and Path(lost["copy"]).read_text(encoding="utf-8") == "three years of orders\n"
 
 
-def test_what_only_an_open_section_plans_is_not_proven_by_the_check_of_another(night):
-    """Two agents build two sections side by side, or a session writes the tests of both first."""
+@pytest.mark.parametrize("seen", [True, False])
+def test_what_only_an_open_section_plans_is_not_proven_by_the_check_of_another(night, seen):
+    """Two agents build two sections side by side, or a session writes the tests of both first. The runner can look too late to know
+    what stood at that check."""
     two_sections(night)
     second = night.unit / "sections" / f"{SECOND}.md"
     second.write_text(second.read_text(encoding="utf-8").replace("src/auth.py", "src/tokens.py").replace(
@@ -69,11 +72,17 @@ def test_what_only_an_open_section_plans_is_not_proven_by_the_check_of_another(n
         write(night.root / "tests/test_tokens.py", "def test_tokens():\n    assert False\n")
         write(night.root / "src/tokens.py", "def tokens(:\n    HALF DONE\n")
         write(night.root / "src/util.py", "UTIL = True\n")  # Whose it is, no plan says.
-        night.prove()
+        if seen:
+            night.prove()
+        else:
+            record(night.runtime, night.root, night.unit)
+            time.sleep(.05)
+            write(night.root / "src/tokens.py", "def tokens(:\n    MORE OF IT\n")
         blocks(night, section=SECOND)()
 
     night.go(side_by_side, night.build(BILLING, REPORTS))
     assert night.aside[AUTH][0]["files"] == ["src/tokens.py", "tests/test_tokens.py"]
+    assert [[*row["files"]] for row in night.state()["unproven"]] == ([] if seen else [["src/util.py"]])
     assert {"src/auth.py", "src/util.py"} <= {*git(night.root, "ls-files").splitlines()} and not git(night.root, "status", "--porcelain")
 
 
