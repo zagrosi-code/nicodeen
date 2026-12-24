@@ -253,7 +253,7 @@ TEST_MANIFEST = {
     "test_usertest_exhibits.py": "7b59fee97e4314893afc1979a9c879994454194a36259ec248deb881c6ca7e43",
     "test_verification_allowance.py": "810afedd1a0695b43b219c40d2d719f994ba0a6b4d9b882b8d10250dfc5bf2f2",
     "test_verification_contracts.py": "6db47614748f20db192b516ba39a9dc444c9062473270070d82a8df603831462",
-    "test_verification_diagnostics.py": "4f20581def7ebfe519507df6c912e234f61632128c2ad6c8ea56592a50ebdf91",
+    "test_verification_diagnostics.py": "0d113bba4881cd7a4d62b91ac198d619def5f4462d9a40cc4f4e46b1421f71c3",
     "test_verification_history.py": "49a1051d0380bc9bd7a207043b38adaf87370fb81056a7348ab541e496efb95b",
     "test_verification_preparation.py": "2c3f6b3af4c123a5afc445bafadb1703c7d0dca0818460d48a4f52dd368e1fc6",
     "test_verification_receipts.py": "610c9bdf2361aa61bbb8c4696bd4e9b9e10d0db4b7685609bc4371206f245ea1",
