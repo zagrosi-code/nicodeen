@@ -11,11 +11,6 @@ REDACTED = "[REDACTED]"
 HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
                     "\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff\ud800-\udfff"
                     "\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
-_PART = r"[^\\/\s\"'`<>|:;]"
-# A path in a home folder: /Users/NAME/..., /home/NAME/..., /root/..., C:\Users\NAME\... or WSL's /mnt/c/Users/NAME/...
-# Case counts outside drive paths, so routes such as /users/42 stay whole; so do paths in URLs, after a host.
-HOME_PATH = re.compile(rf"(?a:(?<![\w.\\/~-]))(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home/{_PART}+|/root(?a:(?![\w.-]))"
-                       rf"|[A-Za-z]:[\\/](?i:users)[\\/]{_PART}+)(?P<rest>(?:[\\/]{_PART}*)*)")
 # Keys print with real or escaped line breaks (`\n`, or `\\n` for JSON inside JSON), on one line with spaces as
 # `echo $KEY` does, sometimes behind a line prefix such as pytest's `E   + ` or a container name, and the tail
 # limit can cut them at either end. A cut that lands inside the prefix of the first kept line, a prefix that
@@ -55,12 +50,11 @@ TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}
                    r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
 # What a command takes as a password: behind a short option only of these programs, as `-p` is a port, a path or a package to others.
 # Up to that option, a quoted argument and a line that ends in a backslash belong to the command. The name of a program is a file's,
-# which has no more than 255 characters, and may stand right behind the \n of an escaped text.
-_FROM = r"(?:\b|(?<=\\[nrt]))"
+# which has no more than 255 characters.
 _GAP = r"(?:\.exe)?\\?[\"']?[ \t](?>\"[^\"\r\n]{0,400}\"|'[^'\r\n]{0,400}'|\\\r?\n|[^\r\n;|&]){0,400}?(?<=\s)"
 _OPTION = re.compile(
-    rf"((?:{_FROM}(?:mysql|mariadb)[\w-]{{0,250}}+{_GAP}-p|{_FROM}(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
-    rf"|{_FROM}(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
+    rf"((?:\b(?:mysql|mariadb)[\w-]{{0,250}}+{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
+    rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
     r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
     r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
 
@@ -98,15 +92,12 @@ _KEYS = [
      REDACTED),
     (re.compile(rf"{_BEGIN}{_INSIDE}{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
 ]
-# Whom a request comes from: `curl` takes one for each address. Without quotes around it, a \n behind a password starts the next line of an escaped text.
-_USER = re.compile(rf"(?<=\s)((?:-u[ \t]*|--user[ \t=]++)(?P<quote>\\?[\"'])?[^\s\"'\\:$]*:)(?!{_STARS}(?:[\s\"'`]|\Z))"
-                   r"[^\s\"'`$<{\\](?:[^\s\"'`\\]|\\(?![\"']|(?(quote)(?!)|[nr]))){3,}")
 _SECRETS = [
     (_AUTHORIZATION, _authorization),
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(rf"(?<=://)([^/\s:@\"']*):(?!{_STARS}@(?![^/\s\"']*@))[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(rf"{_FROM}curl(?:{_GAP}{_USER.pattern})+"), lambda match: _USER.sub(rf"\1{REDACTED}", match[0])),
+    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]{{1,99}})\\?[\"']?[^\s\"'\\:$]+:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
     (_OPTION, _option),
     (TOKEN, REDACTED),
 ]
@@ -120,10 +111,9 @@ def _pairs(between: str) -> re.Pattern:
 
 
 _ASSIGNMENT = _pairs(r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*")
-# In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence. Three stars before a space are
-# marks only right behind a colon, as in ***Password:***, and more than three never: else they stand for what a log left out.
+# In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
 _NOTED = _pairs(r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
-                r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)(?:[` \t]|\*{1,2}(?!\*)|(?<=:)\*{3}(?!\*)|\*{3}(?![*\s]))*")
+                r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*")
 _WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
 _LONGEST = 1000  # No word and no placeholder is longer. Without an end, a long `token:{{token:{{` would be read again from every name in it.
 _MIXED = re.compile(r"\d[^\dA-Za-z]*+[A-Za-z][^\d]*+\d")

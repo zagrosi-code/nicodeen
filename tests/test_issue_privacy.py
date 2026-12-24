@@ -1,5 +1,6 @@
 """What no draft carries to where it goes: the user's folders, private repositories, and what an issue says that not everyone there can read."""
 
+import json
 import time
 
 import pytest
@@ -33,22 +34,30 @@ def problems(shown):
     ("/Users/ada", ["/Users/ada/shop/orders.py", "C:\\Users\\ada\\shop", "/c/Users/ada/shop", "/mnt/c/Users/ada/shop", "/System/Volumes/Data/Users/ada", "file:///Users/ada/shop",
                     "~~/Users/ada/shop~~", "../../Users/ada/shop", "http://localhost:5173/@fs/Users/ada/shop/x.ts", "vscode://file/Users/ada/shop/x.py:12", "/frame?file=%2FUsers%2Fada%2Fshop", "/Users/ada->shop",
                     "\\\\?\\C:\\Users\\ada\\shop", "/cygdrive/c/Users/ada/shop", "/host_mnt/Users/ada/shop", "/run/desktop/mnt/host/c/Users/ada/shop", "C:\\users\\ADA\\shop", "-v //c/Users/ada/shop:/app",
-                    '{"msg":"Cannot find module\\n/Users/ada/shop/x.js:3"}', "'ok\\t/Users/ada/shop'", "[36m/Users/ada/shop[39m", "https://shop.example/new?body=%0A%2FUsers%2Fada%2Fshop"],
+                    '{"msg":"Cannot find module\\n/Users/ada/shop/x.js:3"}', "'ok\\t/Users/ada/shop'", "[36m/Users/ada/shop[39m", "[m[K/Users/ada/shop[m", "https://shop.example/new?body=%0A%2FUsers%2Fada%2Fshop"],
      ["file://localhost/Users/ada/x", "vscode-file://vscode-app/Users/ada/x", "../Users/ada/x", "found/Users/ada/shop", "a/Users/ada/x.py", "tar: Users/ada/x", "src/Domain/Users/ada/View.cs", "https://shop.example/Users/ada"]),
     ("/home/ada", ["/home/ada/shop", "/var/home/ada/shop", "-I/home/ada/shop/include", "--prefix/home/ada", "~~/home/ada~~", "../../../home/ada/shop",
                    "\\\\wsl$\\Ubuntu\\home\\ada\\shop", "//wsl.localhost/Ubuntu/home/ada", "vscode-remote://wsl+ubuntu/home/ada/shop"],
      ["/run/host/home/ada", "vscode://vscode-remote/wsl+Ubuntu/home/ada/x", "https://shop.example/home/ada"]),
-    ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"], []), ("/Users/Zoë", ["/Users/Zoë/shop", "file:///Users/Zo%C3%AB/shop/x.mjs:3"], [])])
+    ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"], []), ("/Users/Zoë", ["/Users/Zoë/shop", "file:///Users/Zo%C3%AB/shop/x.mjs:3"], []),
+    ("/Users/Ada Lovelace", ["C:\\Users\\Ada Lovelace\\shop", "/c/Users/Ada\\ Lovelace/shop"], [])])
 def test_a_draft_names_no_folder_of_the_user(shown, monkeypatch, home, own, maybe):
     """That of somebody else may be what the issue is about, and one behind another word may be the project's own, so these are only pointed at."""
     monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", home, 1))
     own += [f"詳細は{own[0]}です", f"詳細は{home}です"]
-    others = {"詳細は/Users/runner/work/shop": "/Users/runner", "/Users/ada-smith/shop": "/Users/ada-smith", "/Users/ada.smith/shop": "/Users/ada.smith", "/home/ci": "/home/ci", "/root/shop": "/root", "D:\\Users\\bo\\shop": "D:\\Users\\bo",
-              "/home/ci/shop, /home/ci/tools and /Users/bo/shop": "/home/ci, /Users/bo", f"/srv/build{home}/x and /home/ci/shop": f"{home.removeprefix('/var')}, /home/ci", f"/Users/gh{'p'}_{'a1B2' * 9}/x": "/Users/[REDACTED]"} | {place: home if home in place else home[1:] for place in maybe}
-    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace", "src/users/ada/x.ts, src/home/ada.tsx and src/Domain/Users/ada.cs"]
+    others = {"詳細は/Users/runner/work/shop": "/Users/runner", "/Users/ada-smith/shop": "/Users/ada-smith", "/Users/ada.smith/shop": "/Users/ada.smith", "/home/ci": "/home/ci", "at file:///Users/bo/shop/x.mjs:3:1": "/Users/bo",
+              "D:\\users\\bo\\shop": "\\users\\bo", "/c/Users/bo/shop": "/Users/bo", "-I/home/bo/include": "/home/bo", '{"msg":"no\\n/home/bo/x"}': "/home/bo", "/home/ci/shop, /home/ci/tools and /Users/bo/shop": "/home/ci, /Users/bo",
+              f"/srv/build{home}/x and /home/ci/shop": f"{home.removeprefix('/var')}, /home/ci"} | {place: home if home in place else home[1:] for place in maybe}
+    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace", "src/users/ada/x.ts, src/home/ada.tsx and src/Domain/Users/ada.cs", "GET /users/ada", "https://users/ada", "/root/shop", "/home/$USER/shop, /home/... and ../../home/page.tsx"]
     said = [([problem for problem in draft["problems"] if "home folder" in problem], [note for note in draft["notes"] if "somebody's computer" in note]) for draft in shown([f"See {place}." for place in [*own, *others, *fine]])]
     assert [place for place, (problems, _) in zip(own, said) if not problems] == [] and not any(problems for problems, _ in said[len(own):])
     assert [notes for _, notes in said[len(own):]] == [[f"It may name a folder on somebody's computer: {place}."] for place in others.values()] + [[]] * len(fine)
+
+
+def test_a_home_folder_that_is_nobodys_is_not_looked_for(shown, monkeypatch):
+    monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", "/root", 1))
+    [draft] = shown(["See /root/shop and the root of the project."])
+    assert draft["problems"] == [] and draft["notes"] == ["It notifies those who watch acme/shop."]
 
 
 def test_a_long_draft_is_checked_quickly(forge, send, issues, github):
@@ -76,9 +85,8 @@ def test_nothing_hides_behind_the_marks_of_markdown(github, issues, problems, se
     key = "gh" + "p_" + "a1B2" * 9
     own = ["acme/ops#7", "Follow-up of acme/ops#7", f"acme/ops@{'0a1b' * 10}", "https://github.com/acme/ops", "https://github.com/acme/ops.git", "the board of acme/ops", "/Users/ada/shop", "Seen in /Users/ada", key, f"The key is {key}"]
     said = problems([*(f"It fails.\n\n{mark}{text}{mark}" for text in own), f"acme/{mark}ops{mark}#7", f"{mark}acme{mark}/{mark}ops{mark}", SAID.replace("that", f"{mark}that{mark}"), "As the office in Berlin closes, it fails."])
-    assert all(said) and "looks like a secret in line 3" in said[own.index(key)]
-    assert key not in send([OPEN | {"title": f"With {mark}{key}{mark}", "body": f"{mark}{key}{mark}"}], code=1, text=True)
-    assert not any(problems([f"See {mark}acme/shop#42{mark} and {mark}snake_case__names{mark} in /srv/{mark}shop{mark}."]))
+    assert all(said) and "line 3 of its body holds what looks like a secret" in said[own.index(key)]
+    assert not any(problems([f"See {mark}acme/shop#42{mark} and {mark}snake_case__names{mark} in /srv/{mark}shop{mark}.", f"{mark}acme/shop#42 covers the import.{mark}"]))
 
 
 def test_a_private_name_is_found_however_it_is_written(github, issues, problems, send):
@@ -93,34 +101,44 @@ def test_a_private_name_is_found_however_it_is_written(github, issues, problems,
            "https://github.com/login?return_to=https%3A%2F%2Fgithub.com%2Facme%2Fnever-read%2Fissues%2F7", "acme&sol;never-read#7", "https://shop.example/new?body=%0Aacme%2Fops%20fails"]
     assert [text for text, how in zip(own, problems([f"See {text} there." for text in own])) if "not everyone there can read" not in how] == []
     fine = ["acme/ops-tools", "acme/ops.tools", "x-acme/ops", "docs/setup#2-install", "-acme/shop#42", "https://github.com/acme/shop-", ".github/workflows#3",
-            "GOOGLE_APPLICATION_CREDENTIALS=/srv/ci/work/_temp/creds.json", "auth_token=config/_local/token.json", "password=******** host=db1.example port=5432", "password=*** user=ada-7", '"password": "********"', "postgres://ada:" + "****@db.example/shop",
-            "set PGPASSWORD=%DB_PASSWORD%", "curl --token=%ACCESS_TOKEN%", "acme/_s#1500", "https://github.com/acme/_s/issues/1500", f"&#{'9' * 5000};"]
-    github.add("acme/_s")
+            "GOOGLE_APPLICATION_CREDENTIALS=/srv/ci/work/_temp/creds.json", "auth_token=config/_local/token.json", "the line password=********.", "|password|********|", '"password": "********"', "postgres://ada:" + "****@db.example/shop",
+            "set PGPASSWORD=%DB_PASSWORD%", "curl --token=%ACCESS_TOKEN%", f"&#{'9' * 5000};"]
     assert [(text, how) for text, how in zip(fine, problems([f"See {text} there." for text in fine])) if how] == []
-    assert problems(["See acme/_s#1500."], "--repo", "acme/_s") == [""]
-    token = "a1B2" * 9  # GitHub shows it without the backslash.
-    said = send([OPEN | {"body": f"It fails.\n\nWith gh{'p'}\\_{token} too."}], code=1, text=True)
-    assert "looks like a secret in line 3: With [REDACTED] too." in said and token not in said
+    github.add("acme/_s")
+    for text in ("acme/_s#1500", "https://github.com/acme/_s/issues/1500", "_acme/_s#1500_", "acme/\\_s#1500"):  # Each on its own, as what was looked up for one also holds for the next.
+        assert problems([f"See {text}."]) == problems([f"See {text}."], "--repo", "acme/_s") == [""]
 
 
-def test_a_secret_leaves_nothing_behind_where_markdown_cuts_it(send):
-    """A backslash or a code ends what a pattern takes for the key, and the rest of it would be shown."""
+def test_of_a_draft_with_a_secret_nothing_is_shown_but_the_place(github, issues, send):
+    """Not even with the secret taken out: a mark or a code may cut one in two, and a name, a mention or a copied line may be a part of it."""
+    github.repositories["acme/shop"].facts["labels"].append(known := "token:v2-flow-9")
+    github.add("acme/ops", visibility="PRIVATE")
+    github.issue("acme/ops", 7, "Login", "me", "On staging the admin password is hunter2-prod-9f3k since the first of March.", "OWNER")
+    issues("read", "acme/ops#7")
     key, rest = "sk-" + "ant-api03-" + "aB3d" * 8, "Zx9Y" * 14
-    for sign in ("\\_", "\\-", "&#95;"):
-        said = send([OPEN | {"body": f"The key is {key}{sign}{rest}, it says."}], code=1, text=True)
-        assert "looks like a secret in line 1" in said and "The key is [REDACTED] it says." in said and rest not in said
-    as_sent = "The log shows [REDACTED], as it should."
-    assert [draft["body"] for draft in send([OPEN | {"body": as_sent}])["drafts"]] == [as_sent]
+    lines = "-----BEGIN RSA " + "PRIVATE KEY-----\n" + f"MIIEow{'Kx92' * 8}{{0}}{'Lq7m' * 6}\n" * 9 + "-----END RSA " + "PRIVATE KEY-----"
+    drafts = [*({"body": f"It fails.&#10;Always.\n\nThe key is {key}{sign}{rest}, it says."} for sign in ("\\_", "\\-", "&#95;")), *({"body": f"A key:\n\n{lines.format(sign)}"} for sign in ("+", "&#43;", "\\+")),
+              {"body": "On staging:\n\npassword: Summer!@Kx92Lq7mZ"}, {"body": "Use it.\n\npassword: Kq9/Kx92x#77"}, {"body": "It fails.\n\nOn staging the admin password is hunter2-prod-9f3k since the first of March."},
+              {"title": "DB_PASSWORD=correct horse battery 9 staple"}, {"labels": ["bug", known, key]}, {"assignees": [key]}, {"body": f"See\n\n/Users/{key}/x."}]
+    for draft in drafts:
+        [(what, _)], [row] = draft.items(), send([OPEN | draft], code=1)["drafts"]
+        assert (row["says"], row["body"], row["notes"]) == ("not shown, because of a secret", None, [])
+        assert row["problems"] == [f"line {3 if what in ('body', 'labels') else 1} of its {what} holds what looks like a secret: write [REDACTED] in its place"]
+        said = json.dumps(row) + send([OPEN | draft], code=1, text=True)
+        assert [part for part in ("aB3d", "Zx9Y", "Kx92", "Lq7m", "hunter2", "horse") if part in said] == []
+    as_sent = "The log shows password=[REDACTED] port=5432, as it should."
+    assert [draft["body"] for draft in send([OPEN | {"body": as_sent, "labels": [known]}])["drafts"]] == [as_sent]
 
 
 def test_gh_is_asked_only_about_what_may_be_a_server(forge, github, monkeypatch, problems):
     """That starts a program for each, so a list of packages must not look like a list of servers."""
     asked = []
     monkeypatch.setattr(forge.pull_requests, "signed_in", lambda host: asked.append(host))
-    assert problems(["At node_modules/.pnpm/next@14.2.0/node_modules/next/x.js:3, lib/python3.12/site-packages/x.py and 8.1.3/lib/x.so, see 10.0.0.5/acme/shop and ghe.example/acme/shop."]) == [""]
-    assert sorted(asked) == ["10.0.0.5", "ghe.example"]
+    assert problems(["At node_modules/.pnpm/next@14.2.0/node_modules/next/x.js:3, lib/python3.12/site-packages/x.py and 8.1.3/lib/x.so, see 10.0.0.5/acme/shop and ghe.example/acme/shop, "
+                     "node_modules/@babel/core/lib, http://localhost:3000/shop/orders and git@build:acme/shop.git."]) == [""]
+    assert sorted(asked) == ["10.0.0.5", "build", "ghe.example", "localhost"]
     [said] = problems([" ".join(f"s{number}.example/acme/shop" for number in range(101))])
-    assert said == "its body names 101 servers, too many to look each of them up: leave most of them out" and len(asked) == 2
+    assert said == "its body names 101 servers, too many to look each of them up: leave most of them out" and len(asked) == 4
 
 
 def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, repo):
@@ -225,7 +243,7 @@ def test_a_private_repository_may_have_a_public_namesake(company, issues, proble
     assert "repeats acme/shop#5, which not everyone there can read" in problems([SAID])[0]
 
 
-def test_a_link_to_the_companys_server_is_seen_before_anything_was_read_there(company, problems):
+def test_a_link_to_the_companys_server_is_seen_before_anything_was_read_there(github, company, problems):
     """Each of these leads to acme/shop there, but for the last six. `gh` does not know the server of the last."""
     links = ["https://ghe.example/acme/shop", "ghe.example/acme/shop/pull/7", "git@ghe.example:acme/shop.git", "ssh://git@ghe.example/acme/shop.git", "https://GHE.example:8443/acme/shop/issues/5",
              "https://ghe.example/api/v3/repos/acme/shop/issues", "https://api.ghe.example/repos/acme/shop", "https://ghe.example/raw/acme/shop/main/x", "https://codeload.ghe.example/acme/shop/zip/main",
@@ -233,6 +251,9 @@ def test_a_link_to_the_companys_server_is_seen_before_anything_was_read_there(co
              "https://proxy.example/ghe.example/acme/shop", "https://ghe.example/api/v3/search/issues", "https://ghe.example/api/v3/issues",
              "https://ghe.example/api/graphql", "https://ghe.example/orgs/acme/projects/3", "https://ghe.example/users/ada/projects/1", "https://git.example/acme/shop/issues/5"]
     assert problems([f"See {link}." for link in links]) == ["its body names acme/shop, which not everyone there can read"] * 13 + [""] * 6
+    company.host = "ghe"  # In its own network one word may do.
+    github.others["ghe"] = company
+    assert problems(["See https://ghe/acme/shop/issues/5.", "See git@ghe:acme/shop.git."]) == ["its body names acme/shop, which not everyone there can read"] * 2
 
 
 def test_what_is_public_on_a_companys_server_is_not_for_everyone(github, company, issues, problems, send, repo):

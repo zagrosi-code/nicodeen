@@ -44,11 +44,10 @@ DEFINITION = re.compile(r"\[(?!\^)(?P<label>(?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(?
                         rf"(?:\"{_WITHIN.format(chr(34))}\"|'{_WITHIN.format(chr(39))}'|\({_WITHIN.format('()')}\)))?[ \t]*$", re.MULTILINE)
 FOOTNOTE = re.compile(r"^ {0,3}\[(?P<label>\^[^\]\s]+)\]:")
 LABEL = re.compile(r"(?<!\\)\[((?:[^\[\]\\]|\\.){1,999})\]")
-# What Markdown writes before a sign and around words, and how a page writes one by its code. Stars with no word beside them stay: they may stand for a password.
-ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
-MARKS = re.compile(r"(?<!\w)_++|(?<!_)_++(?!\w)|(?<=\w)[*~]++|(?<![*~])[*~]++(?=\w)", re.ASCII)
+# The marks that Markdown writes around words, the backslash before a sign that is none of them, and the code that a page may write a sign by. Stars
+# with no word beside them stay: they may stand for a password.
+MARKS = re.compile(r"\\([!-/:-@\[-`{-~])|(?<!\w)_++|(?<!_)_++(?!\w)|(?<=\w)[*~]++|(?<![*~])[*~]++(?=\w)", re.ASCII)
 CODED = re.compile(r"&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]\w{1,31});", re.IGNORECASE | re.ASCII)
-TAIL = re.compile(rf"(?<={re.escape(_redaction.REDACTED)})\S+")
 QUOTES = str.maketrans(dict.fromkeys("\"\u00ab\u00bb\u201c\u201d\u201e\u201f\u2033\u2036\u275d\u275e\u301d\u301e\u301f\uff02", "'"))
 SPACE = re.compile(r"\s")
 LONG, SHORT, TOLD = 16_000, 3_000, 25_000  # Characters of a part that counts, of any other, and of all together: a host cuts an answer of more than 30,000.
@@ -66,18 +65,9 @@ def headline(text: str, most: int = TITLE) -> str:
 
 
 def plain(text: str) -> str:
-    """A text as a reader of GitHub's page has it: without Markdown's backslashes, without its marks around words, of which a pattern takes the
-    underscore for a letter, and with the signs that it writes by a code, such as &#47;."""
-    return CODED.sub(lambda code: unescape(code[0]), MARKS.sub("", ESCAPED.sub(r"\1", text)))
-
-
-def hide(text: str) -> str:
-    """A text without its secrets, and where only GitHub's page shows one, as it stands there without it. What is written on behind a secret goes too:
-    a backslash or a code may have cut that in two."""
-    safe = _redaction.redact(text, note=True)
-    if (hidden := _redaction.redact(page := plain(safe), note=True)) != page:
-        safe = hidden
-    return text if safe == text else TAIL.sub("", safe)
+    """A text as a reader of GitHub's page has it, line by line: without Markdown's backslashes, without its marks around words, of which a pattern
+    takes the underscore for a letter, and with the signs that it writes by a code, such as &#47;."""
+    return CODED.sub(lambda code: SPACE.sub(" ", unescape(code[0])), MARKS.sub(lambda mark: mark[1] or "", text))
 
 
 def standing(said: dict[str, Any], may_write: dict[str, bool] | None) -> tuple[str, bool]:

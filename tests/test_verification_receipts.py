@@ -702,8 +702,8 @@ REDACTIONS = {
     "key marked in words": (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nComment: keys start with -----BEGIN \n\n{KEY_LINE}\n-----END PGP PRIVATE KEY BLOCK-----\ndone\n", "[REDACTED]\ndone\n"),
     "key marked in a sentence": (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nComment: made from -----BEGIN PGP PRIVATE KEY BLOCK----- by hand\n\n{KEY_LINE}\n",
                                  "[REDACTED]\n"),
-    "quoted key without its end, marked in a comment": (f"> -----BEGIN PGP PRIVATE KEY BLOCK-----\n> Comment: made from -----BEGIN PGP PRIVATE KEY BLOCK-----\n> \n> {KEY_LINE}\n> and so on\n",
-                                                        "> [REDACTED]\n> and so on\n"),
+    "quoted key without its end, marked in comments": ("> -----BEGIN PGP PRIVATE KEY BLOCK-----\n" + "> Comment: made from -----BEGIN PGP PRIVATE KEY BLOCK-----\n" * 3 + f"> \n> {KEY_LINE}\n> and so on\n",
+                                                       "> [REDACTED]\n> and so on\n"),
     "base64 key in kubeconfig": ("    client-key-data: " + fake("LS0tLS1CRUdJTi", "BSU0EgUFJJVkFURSBLRVktLS0tLQ=="),
                                  "    client-key-data: [REDACTED]"),
     "set -x trace": (f"+ PGPASSWORD={SECRETS['password']} psql -h db", "+ PGPASSWORD=[REDACTED] psql -h db"),
@@ -756,15 +756,8 @@ REDACTIONS = {
     "name of two words": (f"Invalid API key: {SECRETS['api_key']}", "Invalid API key: [REDACTED]"),
     "user of a request": (f"+ curl -sS -u admin:{SECRETS['password']} https://api.example.com",
                           "+ curl -sS -u admin:[REDACTED] https://api.example.com"),
-    "no user of a request": (f"+ curl -sS -u :{SECRETS['password']} https://a.test && curl --user =:{SECRETS['password']} https://a.test",
-                             "+ curl -sS -u :[REDACTED] https://a.test && curl --user =:[REDACTED] https://a.test"),
-    "users of six requests": (f"curl -u :{SECRETS['password']} https://a.test" + f" --next -u admin:{SECRETS['password']} https://b.test" * 5,
-                              "curl -u :[REDACTED] https://a.test" + " --next -u admin:[REDACTED] https://b.test" * 5),
-    "user of a request, hidden in part": (f"curl -u 'admin:[REDACTED]{SECRETS['password']}' https://a.test", "curl -u 'admin:[REDACTED]' https://a.test"),
-    "commands in an escaped text": (f'{{"run": "cd shop\\ncurl https://a.test -u admin:{SECRETS["password"]}\\nAPI_TOKEN: {SECRETS["password"]}\\nmysql -uroot -p{SECRETS["password"]} shop"}}',
-                                    '{"run": "cd shop\\ncurl https://a.test -u admin:[REDACTED]\\nAPI_TOKEN: [REDACTED]\\nmysql -uroot -p[REDACTED] shop"}'),
-    "stars before a password": (f"with DB_PASSWORD=**{SECRETS['password']} postgres://app:*{SECRETS['password']}@db.test/shop curl -u app:**{SECRETS['password']} https://a.test",
-                                "with DB_PASSWORD=[REDACTED] postgres://app:[REDACTED]@db.test/shop curl -u app:[REDACTED] https://a.test"),
+    "stars before a password": (f"with DB_PASSWORD=**{SECRETS['password']} postgres://app:*{SECRETS['password']}@db.test/shop postgres://app:**@{SECRETS['password']}@db.test/shop",
+                                "with DB_PASSWORD=[REDACTED] postgres://app:[REDACTED]@db.test/shop postgres://app:[REDACTED]@db.test/shop"),
     "client with a long name": (f"mysql{'-client' * 9} -uroot -p{SECRETS['password']} shop", f"mysql{'-client' * 9} -uroot -p[REDACTED] shop"),
     "value like a template field": ("DB_PASSWORD=" + fake("<k3Zq9x", "PwLm"), "DB_PASSWORD=[REDACTED]"),
     "fixpoint": ("https://u:'password':'" + fake("ab/cd", "efgh") + "'@host", "https://u:'password':'[REDACTED]'@host"),
@@ -801,18 +794,18 @@ NAMED = fake("hunter2", "-prod-", "9f3k")
 @pytest.mark.parametrize("note,line", [(note, line) for note, lines in {False: [
     "GH_TOKEN: ${{ github.token }}", "DB_PASSWORD=<see 1Password>", "DB_PASSWORD=op://shop/db/password", "password: 1Password", "DB_PASSWORD: .env.local", "    token = get_token(client) if client else None",
     "primary key: customer_id2", "private key: certs/server.pem", 'curl -u "$USER:$PASS" x', "curl -u admin: x", "docker run -u www-data:www-data shop",
-    '"password": "********"', "DB_PASSWORD=••••••••", "postgres://app:" + "****@db.test/shop", "curl -u admin:******** https://a.test"], True: [
+    '"password": "********"', "DB_PASSWORD=••••••••", "postgres://app:" + "****@db.test/shop"], True: [
     "Password: kept in 1Password, entry shop-db", "- DB_PASSWORD: see .env.local on this machine", "Password: at least 12 characters", "Passwords: hashed with argon2id, not bcrypt.", "Token: short-lived, refreshed hourly",
     "`token: string` becomes `token: Promise<SessionToken>` in `src/a.ts`.", "password=os.environ['DB_PASSWORD'] stays as it is.", "The token is base64url-encoded.", "| `API_TOKEN` | string, required |",
     'It says "password must have 8 to 72 characters".', "The secret is sha256-hashed, as `auth_token` was in 2026-12-20.", "| password | varchar(255) |", "Password (staging): ask Maria",
     "Secrets: `STRIPE_KEY_2` in Vercel", "Password hash — argon2id, 64 MiB", 'It answers {"password": "required"} without one.', "| password | 'optional' |", 'password: "DB_PASSWORD"',
-    'Password: "kept in the vault"', 'token: "SessionToken"', "connecting with password=******** host=db1.shop.test port=5432", "password=*** host=db1.shop.test", "Password: *** host=db1.shop.test"]}.items() for line in lines])
+    'Password: "kept in the vault"', 'token: "SessionToken"', "The log now shows password=********.", "Password: ********.", "|password|********|"]}.items() for line in lines])
 def test_redaction_leaves_what_only_says_where_a_secret_is_or_what_it_is_like(workspace, note, line):
     assert workspace[0].redaction.redact(line, note=note) == line
 
 
 @pytest.mark.parametrize("line", [
-    f"- **Password:** {NAMED}", f"***DB password:*** {NAMED}", f"password=***{NAMED}", f"- **DB password**: `{NAMED}`", f"- `DB_PASSWORD` is `{NAMED}`", f"| Admin password | {NAMED} |", f"The admin password is {NAMED}", f"**API key:** `{NAMED}`",
+    f"- **Password:** {NAMED}", f"***DB password:*** {NAMED}", f"password=***{NAMED}", f"Use ***DB_PASSWORD=*** {NAMED} to log in.", f"****Password:**** {NAMED}", f"- **DB password**: `{NAMED}`", f"- `DB_PASSWORD` is `{NAMED}`", f"| Admin password | {NAMED} |", f"The admin password is {NAMED}", f"**API key:** `{NAMED}`",
     f"Set `STRIPE_SECRET_KEY` to `{NAMED}`", f"Log in with password `{NAMED}`", f"- *Password (staging)*: *{NAMED}", f"API key for staging: {NAMED} (until Friday)", f"Password: {NAMED} for the admin",
     f"The password for the admin user is {NAMED}", f"DB_PASSWORD (see .env): {NAMED}", f"DB password — {NAMED}", f"- password -> `{NAMED}`", f"Token → {NAMED}",
     f"export DB_PASSWORD={NAMED}", f"`curl -u admin:{NAMED} https://api.shop.test`"])

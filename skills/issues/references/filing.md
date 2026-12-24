@@ -37,8 +37,8 @@
    ```
 
    Put right what it names, see whose folder it points at, and look for what it says it did not check. Where a draft
-   reads like an open issue, look there: if that asks the same, make the draft a comment there. Then show the user every draft in full, with its number, who can read it there and whom it notifies, and
-   ask which to send.
+   reads like an open issue, look there: if that asks the same, make the draft a comment there. Then show the user every
+   draft in full, with its number, who can read it there and whom it notifies, and ask which to send.
 5. **Send the ones they said yes to**, by the codes in front of them:
 
    ```bash

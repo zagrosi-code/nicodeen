@@ -247,7 +247,7 @@ def test_a_label_that_is_off_already_does_not_stop_the_rest(github, send):
     ({"do": "comment", "issue": 7, "body": " "}, "body"),
     ({"do": "close", "issue": 7, "as": "wontfix"}, "completed, not planned or duplicate"),
     ({"do": "close", "issue": 7, "as": "duplicate"}, "of"),
-    ({"do": "comment", "issue": 7, "body": "It runs with the key ghp_" + "a1B2" * 9 + "."}, "looks like a secret"),
+    ({"do": "comment", "issue": 7, "body": "It runs with the key ghp_" + "a1B2" * 9 + "."}, "line 1 of its body holds what looks like a secret"),
     ({"do": "comment", "issue": 7, "body": "Hidden\u200b text"}, "invisible"),
     ({"do": "assign", "issue": 7, "to": []}, "lists of names"),
     ({"do": "label", "issue": 7}, "lists of names"),

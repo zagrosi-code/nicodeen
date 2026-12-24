@@ -15,7 +15,7 @@ from . import attestation
 from .attestation_records import EvidenceError, moment, reanchor_summary
 # The page's prose names the product only through PRODUCT.
 from ..core.policy import PRODUCT
-from ..core.redaction import HIDDEN, HOME_PATH
+from ..core.redaction import HIDDEN
 
 # Recheck commands expect the delivered repository in repo/ and the product's checkout in nicodeen/, side by side.
 HELPER = "python3 nicodeen/scripts/zagrosi_skills.py"
@@ -27,6 +27,11 @@ GENERATOR = re.compile(rb'<meta name="generator" content="([^"<>]{0,200})">')
 CERTIFICATE_LIMIT = 4 * attestation.STATEMENT_LIMIT
 # These would end the script element or trip some JSON readers; the \u escapes keep the parsed value.
 DATA_ESCAPES = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029"}
+_PART = r"[^\\/\s\"'`<>|:;]"
+# A path in a home folder: /Users/NAME/..., /home/NAME/..., /root/..., C:\Users\NAME\... or WSL's /mnt/c/Users/NAME/...
+# Case counts outside drive paths, so routes such as /users/42 stay whole; so do paths in URLs, after a host.
+HOME_PATH = re.compile(rf"(?<![\w.\\/~-])(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home/{_PART}+|/root(?![\w.-])"
+                       rf"|[A-Za-z]:[\\/](?i:users)[\\/]{_PART}+)(?P<rest>(?:[\\/]{_PART}*)*)")
 REVIEWS = {"pass": "passed review", "fixed": "passed review after fixes",
            "deferred": "deferred to the whole-change review"}
 COMPATIBILITY = {"required": "required", "not_required": "not required", None: "not recorded"}

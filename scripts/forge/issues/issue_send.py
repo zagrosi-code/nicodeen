@@ -16,6 +16,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
+from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..pull_requests import pull_requests as _pull_requests
 from . import issue_command as _issue_command
@@ -124,7 +125,7 @@ class _Desk:
         labels = list(dict.fromkeys(label for draft in drafts for key in ("labels", "add") for label in _names(draft.get(key))))
         found = _pull_requests._query(place, DRAFTS.replace("LABELS", " ".join(f"l{at}: label(name: {json.dumps(label)}) {{ name }}" for at, label in enumerate(labels))))
         self.titles = {_plain(issue["title"]): issue for issue in reversed(found["issues"]["nodes"])}
-        self.unknown = {label for at, label in enumerate(labels) if found[f"l{at}"] is None}
+        self.labels = {label for at, label in enumerate(labels) if found[f"l{at}"]}
         numbers = list(dict.fromkeys(draft[key] for draft in drafts for key in ("issue", "of") if type(draft.get(key)) is int))
         self.issues = _issue_reader.several(place, "Issues", f"{_issue_reader.FACTS} databaseId comments(last: 20) {{ {_issue_reader.COMMENTS} }}", numbers)
         self.shelf = _issue_shelf.shelf(root, place)
@@ -134,7 +135,7 @@ class _Desk:
         self.looked: list[dict[str, Any]] = []
 
     def look(self, draft: dict[str, Any]) -> dict[str, Any]:
-        """A draft as it would be sent, with what stands in its way."""
+        """A draft as it would be sent, with what stands in its way. Of one with a secret nothing is shown but the place."""
         row: dict[str, Any] = {"code": "", "says": f"{draft.get('do')}", "body": None, "writes": [], "problems": [], "notes": [], "already": None, "before": {}, "approved": False, "at": None,
                                "url": None, "left_out": []}
         self.looked.append(draft)
@@ -142,18 +143,20 @@ class _Desk:
             return row | {"problems": [f"it is the same as draft {first}"]}
         if wrong := _shape(draft):
             return row | {"problems": [wrong]}
+        said = {key: value if isinstance(value, str) else "\n".join("" if name in self.labels else name for name in _names(value)) for key, value in draft.items()}
+        if secrets := [f"line {line} of its {key} holds what looks like a secret: write {_redaction.REDACTED} in its place" for key, text in said.items() if (line := _issue_privacy.secret(text))]:
+            return row | {"says": "not shown, because of a secret", "problems": secrets}
         texts = {key: draft[key] for key in ("title", "body") if key in draft}
         row["problems"] = [f"its {key} {problem}" for key, text in texts.items() for problem in self.gate.unfit(text)]
-        row["body"] = _issue_text.hide(draft["body"]) if "body" in draft else None
+        row["body"] = draft.get("body")
         if missing := [number for number in (draft.get("issue"), draft.get("of")) if number is not None and number not in self.issues]:
             row["problems"] += [f"there is no issue #{number}" for number in missing]
             return row
-        row["problems"] += [f"{self.about['name']} has no label {label}" for label in _names([*draft.get("labels", ()), *draft.get("add", ())]) if label in self.unknown]
+        row["problems"] += [f"{self.about['name']} has no label {label}" for label in _names([*draft.get("labels", ()), *draft.get("add", ())]) if label not in self.labels]
         row |= getattr(self, "_" + draft["do"])(draft, row["problems"])
-        said = "\n".join(texts.values())
-        row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(_issue_leads.LINK.sub(" ", CODE.sub(" ", said)))))) else []
-        row["notes"] += [f"It may name a folder on somebody's computer: {found}."] if (found := _issue_privacy.folders(said)) else []
-        row["says"] = _issue_text.hide(row["says"])
+        whole = "\n".join(texts.values())
+        row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(_issue_leads.LINK.sub(" ", CODE.sub(" ", whole)))))) else []
+        row["notes"] += [f"It may name a folder on somebody's computer: {found}."] if (found := _issue_privacy.folders(whole)) else []
         if row["problems"]:
             row["writes"] = []
         else:

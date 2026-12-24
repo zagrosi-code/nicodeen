@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Iterator
-from itertools import accumulate, chain
+from itertools import accumulate, chain, zip_longest
 import os
 from pathlib import Path
 import re
@@ -26,10 +26,11 @@ COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short te
 SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
 WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
 # Names on GitHub are of plain letters, and with these flags `\w` means only such. Right before one may stand Japanese, which puts no space there, a
-# Russian word cut short by a dot, two dashes or dots, or a dash of its own. What may start in so many places has an end, or each would read all the rest.
-FLAGS, END = re.IGNORECASE | re.ASCII, r"(?!\w|-\w)"
-FREE = r"(?:(?<![\w.-])|(?<=--)|(?<=\.\.)|(?<=(?<![\w.-])-)|(?<=[^\x00-\x7f]\.))"
-NAME = re.compile(rf"{FREE}(?<!/)(\w[\w.-]{{0,99}}+/[\w.-]++)(?:#\d+|@[0-9a-f]{{7,40}}){END}", FLAGS)  # What GitHub makes a link of.
+# Russian word cut short by a dot, two dashes or dots, or a dash or an underscore of its own, and right behind one an underscore: a mark of Markdown.
+# What may start in so many places has an end, or each would read all the rest.
+FLAGS, END = re.IGNORECASE | re.ASCII, r"(?!_*[a-z\d]|-\w)"
+FREE = r"(?:(?<![\w.-])|(?<=--)|(?<=\.\.)|(?<=(?<![\w.-])[-_])|(?<=[^\x00-\x7f]\.))"
+NAME = re.compile(rf"{FREE}(?<!/)([a-z\d][\w.-]{{0,99}}+/[\w.-]++)(?:#\d+|@[0-9a-f]{{7,40}}){END}", FLAGS)  # What GitHub makes a link of.
 # An address on a GitHub server that leads to a repository. What can be nothing else has a way of its own before the name, or more after it.
 PORT = r"(?::\d+)?/+"
 PUBLIC = (rf"(?P<sure>(?:api|uploads)\.github\.com{PORT}repos|(?:codeload|(?:docker|maven)\.pkg)\.github\.com|raw\.github(?:usercontent)?\.com(?:{PORT}wiki)?"
@@ -39,9 +40,15 @@ COMPANY = (rf"(?P<sure>(?:api|uploads)\.SERVER{PORT}repos|(?:codeload|docker|mav
            rf"|(?:raw\.SERVER|SERVER{PORT}raw)(?:{PORT}wiki)?)|(?:(?:www|redirect|ssh)\.)?SERVER")
 REPOSITORY = (r"(?::\d+)?[/:]/*(?P<name>(?!(?:api|orgs|users)/)[\w.-]+/[\w.-]*[\w-])"
               r"(?P<inside>/(?:actions|archive|blame|blob|commits?|compare|discussions|issues|milestones?|projects|pulls?|raw|releases|security|tags|tree|wiki)\b)?")
-HOST = re.compile(FREE + r"(?=(?:(?:api|codeload|docker|maven|media|raw|redirect|ssh|uploads|www)\.)?((?:[\w-]{1,63}+\.){1,9}[a-z][\w-]{0,62}+|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?[/:]/*[\w.-]+/)",
-                  FLAGS)  # May be one. The version in next@14.2.0/node_modules/next is none.
+HOST = re.compile(FREE + r"(?=(?:(?:api|codeload|docker|maven|media|raw|redirect|ssh|uploads|www)\.)?((?:[\w-]{1,63}+\.){1,9}[a-z][\w-]{0,62}+|(?:\d{1,3}\.){3}\d{1,3}"
+                  r"|(?:(?<=://)|(?<=\w@))[a-z][\w-]{0,62}+)(?::\d+)?[/:]/*[\w.-]+/)", FLAGS)  # May be one. The version in next@14.2.0/node_modules/next is none.
 SERVERS = 100  # Asked `gh` about for one text, which takes some seconds.
+# What leads to a home folder from the top of the disk, as shells, systems, containers, compilers and editors write it: C:\Users\ada, /mnt/c/Users/ada,
+# /host_mnt/Users/ada, /var/home/ada, -I/home/ada/include, vscode://file/Users/ada; in a log also right behind a colour or a written line break.
+START = r"(?a:(?<![\w.\\/])|(?<=\\[nrt])|(?<=[\[\d;][mK])|(?<![\w.\\/-])-{1,2}\w+)"
+DRIVE = rf"{START}(?:(?:/cygdrive|(?:/run/desktop)?/mnt(?:/host)?)?//?[A-Za-z]|(?<=(?<!\w)[A-Za-z]:))"  # Of Windows, which takes users for Users.
+DISK = rf"(?:{START}(?:/host_mnt|[\\/]+wsl(?:\$|\.localhost)[\\/]+[^\\/\s]+|/var|/System/Volumes/Data)?|://(?:file|[\w-]+\+[^\\/\s]+)|/@fs)"
+ANYONE = r"(?:Users|home)[\\/]+[^\\/\s\"'`<>|:;,()${}%*]*[^\\/\s\"'`<>|:;,()${}%*.]"
 
 
 class Gate:
@@ -58,13 +65,9 @@ class Gate:
         self.known: dict[tuple[str, str], str | None] = {(self.server, name): self.reach for name in self.own}
 
     def unfit(self, text: str) -> Iterator[str]:
-        """Why a text may not go there."""
-        said = _followed(text)
-        for number, line, safe in ((number, *pair) for one in (text, _issue_text.plain(text)) for number, pair in enumerate(zip(one.splitlines(), _redaction.redact(one, note=True).splitlines()), 1)):
-            if line != safe:
-                yield f"looks like a secret in line {number}: {_wording.brief(_issue_text.TAIL.sub('', _issue_text.hide(safe)), 160)}"
-                break
-        if any(_home(one, sure=True) for one in said):
+        """Why a text without a `secret` may not go there."""
+        said, home = _followed(text), _own()
+        if any(re.search(rf"{_top(home)}|\.\.[\\/]+\.\.[\\/]+{home}", one) for one in said):
             yield "names your home folder: write the path from the project's own folder"
         if _issue_text.INVISIBLE.search(text):
             yield "has invisible characters, which nobody sees here: take them out"
@@ -119,12 +122,21 @@ class Gate:
         return self.known[key]
 
 
+def secret(text: str) -> int | None:
+    """The first line of a text that looks like a secret, as it is written or as GitHub's page shows it."""
+    for said in (text, _issue_text.plain(text)):
+        for number, (line, safe) in enumerate(zip_longest(said.split("\n"), _redaction.redact(said, note=True).split("\n")), 1):
+            if line != safe:
+                return number
+    return None
+
+
 def folders(text: str) -> str:
-    """The home folders that a text may name, the user's own first: that is seen behind another word too."""
+    """The home folders that a text may name, the user's own first: that is seen behind another word too, where it may as well be the project's src/Users/ada."""
     said = _followed(text)
-    found = [match[0] for one in said if (match := _home(one, sure=False))]
-    found += [match[0].removesuffix(match["rest"]).rstrip(".,:;)") for one in said for match in _redaction.HOME_PATH.finditer(one)]
-    return _wording.brief(", ".join(dict.fromkeys(found)), 160)
+    found = [match[0] for one in said if (match := re.search(rf"(?a:(?<![\\/])[\\/]+|\b){_own()}", one))]
+    found += [match["path"] for one in said for match in re.finditer(_top(ANYONE), one)]
+    return _wording.brief(", ".join(dict.fromkeys(re.sub(r"[\\/]+([\\/])", r"\1", path) for path in found)), 160)
 
 
 def _followed(text: str) -> tuple[str, ...]:
@@ -132,20 +144,18 @@ def _followed(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((text, unquote(_issue_text.plain(text)))))
 
 
-def _home(text: str, sure: bool) -> re.Match[str] | None:
-    """The user's own home folder in a text. It is `sure` as a path from the top of the disk, as any shell, system, container, compiler or editor may
-    write it: C:\\Users\\ada, /mnt/c/Users/ada, /host_mnt/Users/ada, /var/home/ada, -I/home/ada/include, ../../Users/ada, vscode://file/Users/ada. Right behind
-    another word it may as well be the project's own src/Users/ada."""
+def _own() -> str:
+    """The user's own home folder, as a pattern: Users/ada, but not Users/ada.lovelace, nor a file such as Users/ada.cs."""
     names = Path(os.path.expanduser("~")).parts[1:]
     names = names[1:] if names[:1] == ("var",) else names
     if len(names) < 2:  # /root names nobody.
-        return None
-    own = r"[\\/]+".join(map(re.escape, names)) + r"(?a:(?![.-]?\w))"  # Not ada.lovelace, nor a file such as ada.cs.
-    if not sure:
-        return re.search(rf"(?a:(?<![\\/])[\\/]+|\b){own}", text)
-    start = r"(?a:(?<![\w.\\/])|(?<=\\[nrt])|(?<=\dm)|(?<![\w.\\/-])-{1,2}\w+)"  # Also behind a line break or a colour, as a log writes them.
-    disk = r"(?:(?:/cygdrive|(?:/run/desktop)?/mnt(?:/host)?)?//?[a-z]|/host_mnt|[\\/]+wsl(?:\$|\.localhost)[\\/]+[^\\/\s]+|/var|/System/Volumes/Data)?"
-    return re.search(rf"{start}{disk}[\\/]+{own}", text, re.IGNORECASE) or re.search(rf"(?:://(?:file|[\w-]+\+[^\\/\s]+)|/@fs|\.\.[\\/]+\.\.)[\\/]+{own}", text)
+        return "(?!)"
+    return r"[\\/]+".join(re.escape(name).replace(r"\ ", r"\\?\ ") for name in names) + r"(?a:(?![.-]?\w))"
+
+
+def _top(folder: str) -> str:
+    """A pattern for that folder in a path from the top of the disk."""
+    return rf"(?:(?P<drive>{DRIVE})|{DISK})(?P<path>[\\/]+(?(drive)(?i:{folder})|(?:{folder})))"
 
 
 def _runs(text: str, room: int | None = None) -> Iterator[tuple[str, ...]]:
