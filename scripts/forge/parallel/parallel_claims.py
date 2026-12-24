@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -51,9 +52,11 @@ WORD = re.compile(r"\b(?!(?:true|false|none|null|nil|undefined|yes|no|on|off)\b|
 # Languages whose assertions `integrity` knows, and what else makes a test fail there.
 CODE = {".c", ".cc", ".cjs", ".cpp", ".cs", ".cts", ".dart", ".ex", ".exs", ".go", ".java", ".js", ".jsx", ".kt", ".mjs", ".mts", ".php", ".py", ".rb", ".rs",
         ".scala", ".swift", ".ts", ".tsx"}
-FAILS = re.compile(r"(?i:\b(?:approve|check|ensure|equal|expect|fail|match|must|panic|raise|reject|should|snapshot|throw|validate|verif|warn)\w*)"
-                   r"|\bt\.(?:deep|false|is|like|not|ok|regex|same|strict|true|truthy|falsy)\w*\("  # Such as AVA's and tap's.
-                   r"|\b(?:[A-Z]+_|Q)(?:ASSERT|CHECK|COMPARE|VERIFY)\w*\(|\bck_assert")  # The macros of Unity, Boost, Qt and Check.
+FAILS = re.compile(r"(?i:(?<!def )(?<!fn )(?<!fun )(?<!func )(?<!void )\b(?!_*test)\w*"  # In any name but that of the test itself.
+                   r"(?:approve|assert|check(?!out|box)|compare|ensure|equal|expect|fail|find(?:all)?by|forall|golden|match|must|no_?err|panic|raise|refute|reject"
+                   r"|scenario|should|snapshot|status_?code|throw|unwrap|validat|verif|wait_?for|warn|wont))"
+                   r"|\bt\.(?:deep|false|is|like|not|ok|regex|same|strict|true|truthy|falsy)\w*\("  # AVA's and tap's.
+                   r"|\b(?:BOOST_TEST|TEST_(?:ASSERT|CHECK|FAIL))|\bcontextLoads|\bcy\.contains|\bdoctest|\btestscript|\bawait(?:Item|Complete)|\?;$")
 SWIFT = re.compile(r"\s*#(?:expect|require)\(")  # They look like comments.
 
 
@@ -144,14 +147,20 @@ def _reported(worker: _ledger.Worker, said: dict[str, Any]) -> set[str]:
     return found
 
 
-def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> list[str]:
-    """What a section owns, its worker names or its settings got new that Git ignores, so that it does not come in and its worktree alone has it."""
+def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any], *, everywhere: bool = False) -> list[str]:
+    """What a section owns, its worker names or its settings got new that Git ignores, so that it does not come in and its worktree alone has it. Or
+    everything of that kind that somebody can have made there."""
     accepted = {name.partition(":")[2] for name in worker.accepted if name.startswith(f"{HIDDEN}:")}
     since = datetime.fromisoformat(worker.ready_at).timestamp() if worker.ready_at else 0.0
     settings = {_from_target(worker, name) for name in _ignored.settings_changed(Path(run.root), Path(worker.worktree), since)}
     places = {os.path.normpath(os.path.join(worker.target, name)): name for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
     there = [place for place in places if os.path.lexists(place)]
-    return [places[place] for place in _ignored.among(Path(worker.target), there)]
+    hidden, top = {*_ignored.among(Path(worker.target), there)}, Path(worker.worktree)
+    folders = [f":(literal,top){Path(os.path.relpath(place, top)).as_posix()}" for place in there if os.path.isdir(place) and place not in hidden]
+    inside = map(partial(_from_target, worker), _ignored.by_hand(top, _worktree.besides(worker.leave_out) if everywhere else folders))
+    named = [places[place] for place in there if place in hidden]
+    # What the coordinator's checkout has too, a tool makes in every checkout.
+    return [*named, *(name for name in inside if name not in named and _ignored.lacks(worker.home(run.root) / name, Path(worker.target, name)))]
 
 
 def _own(worker: _ledger.Worker, path: str) -> bool:
@@ -159,10 +168,9 @@ def _own(worker: _ledger.Worker, path: str) -> bool:
     return _collisions._owns(worker.owned, path) or _snapshot(worker.owned, path)
 
 
-def _shared(run: _ledger.Run, worker: _ledger.Worker) -> Callable[[str], bool]:
-    """What tells whether a section may write a file beside others: the hand-out named it, or every section may."""
-    told = _collisions.said(worker.home(run.root), run.options.get("share", []))
-    return lambda path: path in worker.meets or told.shared(path)
+def _said(run: _ledger.Run, worker: _ledger.Worker) -> _collisions.Said:
+    """What somebody said of files, as the plan of a section names them."""
+    return _collisions.said(worker.home(run.root), run.options.get("share", []), run.options.get("apart", []))
 
 
 def _snapshot(owned: Iterable[str], path: str) -> bool:
@@ -189,8 +197,8 @@ def _others_files(run: _ledger.Run, worker: _ledger.Worker) -> list[tuple[str, l
 def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Mapping[str, str]) -> list[Finding]:
     """The files among those that changed, each with a digest of its change, which the section may not write and that nobody accepted. Many of one
     folder go by its name."""
-    shared = _shared(run, worker)
-    strange = [path for path in changed if not _own(worker, path) and not shared(path)]
+    said = _said(run, worker)
+    strange = [path for path in changed if not (_own(worker, path) or path in worker.meets or said.shared(path))]
     others, folders = _others_files(run, worker) if strange else [], tuple(name for name in worker.accepted if name.endswith("/"))
     groups: dict[tuple[str, str], list[Finding]] = {}
     for path in strange:
@@ -211,12 +219,12 @@ def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Mapping[str, s
 
 
 def _took(run: _ledger.Run, worker: _ledger.Worker, text: str) -> Iterator[Finding]:
-    """What a section took out of files that others write too, but for lock files, which their tool writes. Each only adds its own lines there. One
-    that it changed has its words in a new one."""
-    shared, others = _shared(run, worker), None
+    """What a section took out of files that others write too, its own ones among them that --share names, but for lock files, which their tool writes.
+    Each only adds its own lines there. One that it changed has its words in a new one."""
+    said, others = _said(run, worker), None
     for change in _integrity.parse_diff(text):
         path = _from_target(worker, change.old_path or change.path)
-        if _own(worker, path) or not shared(path) or PurePosixPath(path).name in _collisions.LOCK_NAMES:
+        if PurePosixPath(path).name in _collisions.LOCK_NAMES or not said.shared(path) and (_own(worker, path) or path not in worker.meets):
             continue
         new = {word for hunk in change.hunks for _, line in hunk.added for word in WORD.findall(line)}
         gone = [line.strip() for hunk in change.hunks for _, line in hunk.removed if not new.issuperset(WORD.findall(line))]

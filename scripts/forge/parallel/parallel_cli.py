@@ -123,8 +123,8 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
 
     found = add("stop", "parallel_run", "End the agents and keep what they did.")
     _add_section(found, "End this one alone.")
-    found.add_argument("--give-up", action="store_true", help="Free the sections too. What only a worktree has stays there, for you to use or to remove.")
-    add("clean", "parallel_cleanup", "Remove the worktrees of sections that are in. Nothing that is nowhere else goes.")
+    found.add_argument("--give-up", action="store_true", help="Free the sections too. Work that only a worktree has stays there, for you to use or to remove.")
+    add("clean", "parallel_cleanup", "Remove the worktrees of sections that are in. Work that is nowhere else stays.")
 
     found = _add(actions, "report", ("parallel_claims", "report"), f"A worker says that it is done or cannot go on. {HOLDS}")
     found.add_argument("--planning-dir", required=True, help="The worker's own copy of the plan.")

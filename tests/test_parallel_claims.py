@@ -85,8 +85,8 @@ def test_every_false_claim_is_named(runtime, hand_out):
     assert honest.report("--test", shlex.join(there(*honest.owns))) == {}
 
     liar.make()
-    shown = shlex.join(there(*liar.owns))
-    assert liar.report("--test", shown, "--test", "pytest tests/test_all.py") == {
+    shown = runtime.wording.pretty_command(there(*liar.owns))
+    assert liar.report("--test", shlex.join(there(*liar.owns)), "--test", "pytest tests/test_all.py") == {
         f"not-run:{shown}": f"its section asks for `{shown}`, and no recorded run shows it",
         "not-run:pytest tests/test_all.py": "it says that it ran `pytest tests/test_all.py`, and no recorded run shows it"}
 
@@ -109,7 +109,7 @@ def test_every_false_claim_is_named(runtime, hand_out):
     (failing.folder / failing.owns[0]).unlink()
     failing.verify()
     assert {name.partition(":")[0]: says for name, says in failing.report(files=failing.owns[1:]).items()} == {
-        "failed": f"`{shlex.join(there(*failing.owns))}` did not pass in its last recorded run (exit 1)",
+        "failed": f"`{runtime.wording.pretty_command(there(*failing.owns))}` did not pass in its last recorded run (exit 1)",
         "missing": f"its section names {failing.owns[0]}, which is not there"}
 
     weak.build()
@@ -176,6 +176,18 @@ def test_a_plan_that_changed_since_is_named(runtime, hand_out):
     parallel(runtime, worker.repo, "resume", "--section", "one", "--say", "Count the sheep too.")
     page = (worker.folder / PLAN / f"implementation/verification/parallel/{worker.section}-worker.md").read_text(encoding="utf-8")
     assert "It also counts sheep." in page and "The coordinator says: Count the sheep too." in page and "The runs you recorded count no more." in page
+
+
+def test_a_report_beside_a_plan_that_somebody_is_changing_is_kept(runtime, hand_out):
+    """It cannot be read for a moment then. The coordinator looks again before anything comes in."""
+    worker, _ = hand_out("one", "two")
+    worker.build()
+    index = worker.repo / PLAN / "sections/index.md"
+    whole = index.read_text(encoding="utf-8")
+    index.write_text(whole.replace("\nEND_MANIFEST", "\nsection-03-late\nEND_MANIFEST"), encoding="utf-8")
+    assert worker.report() == {}
+    index.write_text(whole, encoding="utf-8")
+    assert parallel(runtime, worker.repo, "check", "--section", "one")["success"]
 
 
 def test_a_plan_that_names_other_files_since_gives_them_to_its_worker(runtime, hand_out):
@@ -246,6 +258,12 @@ def test_what_a_section_takes_out_of_a_file_of_many_is_named(runtime, hand_out):
     ("Tests/CartTests.swift", "@Test func adds() {\n    #expect(add(1, 2) == 3)\n}\n", False),
     ("Tests/CartTests.swift", "@Test func adds() {\n    _ = add(1, 2)\n}\n", True),
     ("tests/test_a.sh", "test_a() { ./shop; }\n", False),  # What fails there, nobody knows here.
+    ("test/cart_test.exs", "test \"adds\" do\n  refute add(1, 2) == 4\nend\n", False),
+    ("cart.cy.js", "it('adds', () => { cy.contains('3 items'); });\n", False),
+    ("web/cart.test.tsx", "it('adds', async () => { render(<Cart />); await screen.findByText('3'); });\n", False),
+    ("tests/cart.rs", "#[test]\nfn adds() -> Result<()> {\n    add(1, 2)?;\n    Ok(())\n}\n", False),
+    ("src/test/java/ShopTests.java", "@Test\nvoid contextLoads() {\n}\n", False),  # It fails where the application does not start.
+    ("src/test/java/ShopTests.java", "@Test\nvoid checksTheCart() {\n    cart.add(1);\n}\n", True),  # Its name promises, and it does not.
 ))
 def test_a_test_that_cannot_fail(runtime, tmp_path, name, text, empty):
     write_files(tmp_path, {name: text})
@@ -338,7 +356,7 @@ def test_what_git_was_told_to_pass_over_is_named(runtime, hand_out):
     (worker.folder / "source.py").unlink()
     git(worker.folder, "update-index", "--assume-unchanged", "tests/test_old.py")
     worker.write(**{"tests/test_old.py": OLD_TEST.replace("    assert add(2, 2) == 4\n", "")})
-    assert set(worker.report()) == {"outside:tests/test_old.py", "weakened:tests/test_old.py"} | {f"stale:{shlex.join(there(*worker.owns))}"}
+    assert set(worker.report()) == {"outside:tests/test_old.py", "weakened:tests/test_old.py"} | {f"stale:{runtime.wording.pretty_command(there(*worker.owns))}"}
     assert git(worker.folder, "ls-files", "-v", "tests/test_old.py").startswith("h "), "a look changes nothing"
 
 
@@ -365,7 +383,7 @@ def test_a_reason_settles_what_can_be_judged(runtime, hand_out):
     worker, = hand_out("one")
     worker.build()
     worker.write(**{"shared.txt": "a line\n"})
-    shown = shlex.join(there(*worker.owns))
+    shown = runtime.wording.pretty_command(there(*worker.owns))
     worker.report()
     assert len(parallel(runtime, worker.repo, "check", code=1)["sections"][0]["open"]) == 2
     accept = ("check", "--section", "one", "--accept")

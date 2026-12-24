@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 from typing import Any, NamedTuple
 
@@ -32,6 +33,7 @@ ACCOUNT = re.compile(r"\bnot (?:logged|signed) in\b|/login\b|\b(?:log|sign) in a
                      r"|\bset an auth method\b|\bselected model\b|\bmodel is not supported\b", re.IGNORECASE)
 # What Claude Code calls the same (https://code.claude.com/docs/en/agent-sdk/typescript, SDKAssistantMessageError).
 ACCOUNT_FAULTS = {"authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error", "model_not_found", "cloud_credential_error"}
+TASKS = {"gradle", "gradlew", "make", "mvn"}  # Every word after one of these is another thing that it does.
 ALONE = ("Agent", "Task", "Workflow", "SendMessage", "CronCreate", "ScheduleWakeup", "RemoteTrigger")  # Claude Code's ways to start others, or itself later.
 
 
@@ -103,6 +105,16 @@ def by_hand(host: str, folder: Path, page: Path, model: str, more: Iterable[str]
     return {"agent": ask, "terminal": ("" if host == CODEX else go) + _wording.pretty_command(line)}
 
 
+def _runner(check: list[str]) -> list[str]:
+    """A check up to the words that run its tests, which the names of others can follow. Nothing where these are not known, as in `npm run check`, or where
+    what follows is one more thing to do, as in `make test deploy`."""
+    def runs(words: list[str]) -> bool:
+        return _recognize_tests.is_test_command(shlex.join(words))
+
+    found = next((check[:end] for start in range(len(check)) if runs(check[start:]) for end in range(start + 1, len(check) + 1) if runs(check[start:end])), [])
+    return [] if any(_recognize_tests.program_name(word) in TASKS for word in found) else found
+
+
 def _allowed(checks: Iterable[list[str]]) -> list[str]:
     """What Claude Code may run without asking: nicodeen's helper, and the section's checks with other arguments."""
     rules = [f'Bash({INTERPRETER} "{CLI_PATH}" *)']
@@ -110,10 +122,8 @@ def _allowed(checks: Iterable[list[str]]) -> list[str]:
         words = check
         while words and (words[0] == "env" or _recognize_tests.ENV_ASSIGNMENT.fullmatch(words[0])):
             words = words[1:]
-        runner = next((index for index, word in enumerate(words) if _recognize_tests.is_test_command(_wording.pretty_command(words[index:]))), 0)
-        until = next((index for index in range(runner + 1, len(words) + 1) if _recognize_tests.is_test_command(_wording.pretty_command(words[:index]))), 2)
         rules += [f"Bash({_wording.pretty_command(check)})", f"Bash({_wording.pretty_command(words)})"]
-        rules += [] if words[:2] == ["sh", "-c"] else [f"Bash({_wording.pretty_command(words[:until])} *)"]  # Which would allow every command there is.
+        rules += [f"Bash({_wording.pretty_command(runner)} *)"] if (runner := _runner(words)) else []
     return list(dict.fromkeys(rules))
 
 

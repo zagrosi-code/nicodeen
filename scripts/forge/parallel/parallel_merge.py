@@ -37,6 +37,7 @@ from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
 
 SECONDS = 540  # For one check, as implement-verify takes it.
+MERGE = ["git", "-c", "rerere.enabled=false", "merge", "--no-ff"]  # What Git learned from a merge that was taken back must not settle the next one.
 DEFERRED = ["--review-status", _policy.DEFERRED_REVIEW]  # How a section is recorded whose review waits for the one of the whole change.
 # Tests that stand in a source file: Rust's, its examples in comments, those of Python and Elixir, Vitest's, Zig's and D's.
 INSIDE = re.compile(r"#\[(?:\w+::)*test\b|#\[cfg\(test\)\]|^\s*//[/!]\s*```|^[\s/#*!]*(?:>>>|iex(?:\(\d+\))?>) |\bimport\.meta\.vitest\b|^\s*(?:test \"[^\"]*\"|unittest)\s*\{")
@@ -137,19 +138,40 @@ class _Merge:
             return
         if hidden := _ignored.in_the_way(root, commit):
             raise NotIn("checkout", f"Git ignores {_wording.some(hidden)} in {root}, so a merge would write over what is there without a word. Move it away")
-        code, said = _worktree.run(root, ["git", "merge", "--no-ff", "--no-edit", worker.branch])
+        code, said = _worktree.run(root, [*MERGE, "--no-edit", worker.branch])
         if code:
-            clashes = bool(_provenance.git(root, "diff", "--name-only", "--diff-filter=U"))
+            clashes, refused = bool(_provenance.git(root, "diff", "--name-only", "--diff-filter=U")), ""
             try:
                 both = _join.join(root, _worktree.environment())
-            except ValueError as exc:  # Such as a hook that refuses the commit.
-                both, clashes, said = [], False, str(exc)
+            except ValueError as exc:  # Such as a hook that refuses the commit. Its worker can do what that asks for.
+                both, refused = [], f"\nGit does not commit the lines of one side after those of the other:\n{_worktree._end(str(exc))}"
             if not both:
-                _worktree.run(root, ["git", "merge", "--abort"])
-                raise NotIn("conflict", self._clash(head), theirs=True) if clashes else NotIn("checkout", f"Git does not merge it into {root}: {said}")
+                self.undo()
+                raise NotIn("conflict", self._clash(head) + refused, theirs=True) if clashes else NotIn("checkout", f"Git does not merge it into {root}: {said}")
             self.tell(f"{worker.section} and what came in since it started both added lines at one place in {_wording.some(both)}, which now holds them one after the other.")
         self._merged(commit)
         self._submodules()
+
+    def undo(self) -> None:
+        """Take back a merge that has no commit yet. Git alone would refuse to where one of its files changed since, as a hook or a command that ended
+        too early leaves it."""
+        def names(*words: str) -> set[str]:
+            return {name for name in (_provenance.git(self.root, "diff", "--name-only", "--no-renames", "-z", *words) or "").split("\0") if name}
+
+        if not _provenance.commit_id(self.root, "MERGE_HEAD"):
+            return
+        _worktree.run(self.root, ["git", "update-index", "-q", "--refresh"])
+        if changed := sorted((names("--diff-filter=u") & names("--cached", "HEAD")) - names("--diff-filter=U")):
+            for name in changed:
+                self._aside(name, "Git merged there")
+            _worktree.git(self.root, "checkout-index", "--force", "--index", "--", *changed)
+        _worktree.git(self.root, "merge", "--abort")
+
+    def _aside(self, name: str, when: str) -> None:
+        """Keep what a file holds that is about to go, and tell where."""
+        if (self.root / name).is_file() and not (self.root / name).is_symlink():
+            held = (_provenance.git(self.root, "hash-object", "-w", "--", name) or "").strip()
+            self.tell(f"{name} changed in {self.root} while {when}. What it held then is kept: {self.run.git('show', held[:12])}")
 
     def _submodules(self) -> None:
         """Move the submodules that came in to where the section has them, or, once its merge is taken back, to where they were."""
@@ -207,10 +229,9 @@ class _Merge:
         known = {line.split()[2] for commit in (self.before, "HEAD") for line in (
             _provenance.git(self.root, "ls-tree", "-r", "-z", "--full-tree", commit, "--", *names) or "").split("\0") if line}
         files = [name for name in names if (self.root / name).is_file() and not (self.root / name).is_symlink()]
-        for name, held in zip(files, _worktree.git(self.root, "hash-object", "--", *files).split() if files else [], strict=True):
+        for name, held in zip(files, (_provenance.git(self.root, "hash-object", "--", *files) or "").split() if files else [], strict=True):
             if held not in known:
-                kept = _worktree.git(self.root, "hash-object", "-w", "--", name)
-                self.tell(f"{name} changed in {self.root} while a check ran without {self.worker.section}. What it held then is kept: {self.run.git('show', kept[:12])}")
+                self._aside(name, f"a check ran without {self.worker.section}")
         self._put("HEAD", names)
 
     def fails_first(self, main: list[str], red: dict[str, Any] | None) -> None:
@@ -358,7 +379,7 @@ def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool
         if hidden := _ignored.in_the_way(folder, head):
             raise NotIn("folder", f"What came in since it started would write over {_wording.some(hidden)} in {folder}, which Git ignores. Move it away")
         with _worktree.without(folder, worker.leave_out):
-            code, said = _worktree.run(folder, ["git", "merge", "--no-ff", "--no-edit" if commit else "--no-commit", head])
+            code, said = _worktree.run(folder, [*MERGE, "--no-edit" if commit else "--no-commit", head])
             if code and commit:
                 with suppress(ValueError):  # Such as a hook that refuses the commit, which its worker's next one is as well.
                     _join.join(folder, _worktree.environment())
@@ -379,12 +400,12 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
     except (OSError, ValueError) as exc:
         why = exc if isinstance(exc, NotIn) else NotIn("here", str(exc))
         says, left = [str(why)], step.take_back()
-        if why.kind in {"together", "red"} and not left and step.since != worker.base:
+        if why.kind in {"together", "red"} and step.since != worker.base:
             try:
                 _follow(run, run.workers[worker.section], step.since)
                 says.append("What came in since it started is in its folder now.")
             except (OSError, ValueError) as stuck:
-                left = str(stuck)
+                left = "\n".join(filter(None, [left, str(stuck)]))
         raise _keep(run, worker, NotIn(why.kind, "\n".join(filter(None, [*says, left])), theirs=why.theirs and not left), step.since if step.after and step.ours else "") from exc
     return _is_in(run, worker, step.after)  # Its record stands from here on, so nothing takes the merge back any more.
 
@@ -429,7 +450,7 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
             _ledger.change(run, worker.section, merging="")
         return stays or "a command ended before anything showed that it works here, so its merge was taken back"
     if worker.commit and _provenance.commit_id(root, "MERGE_HEAD") == worker.commit:
-        _worktree.git(root, "merge", "--abort")
+        step.undo()
     _worktree.put_back(folder, worker.leave_out)
     if worker.base != head and _provenance.commit_id(folder, "MERGE_HEAD") == head:
         return str(_keep(run, worker, NotIn("conflict", step._clash(head), theirs=True)))

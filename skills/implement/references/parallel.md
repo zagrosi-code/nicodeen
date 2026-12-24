@@ -77,7 +77,7 @@ with `parallel stop --section NAME`.
 
 Once everything is in, the answer names the check of the whole plan. Go on with *Finish* in the
 [implement skill](../SKILL.md): that check, the whole-change review, which also covers sections recorded as `deferred`,
-and postflight. `parallel clean` removes worktrees that are left, and keeps each with something found nowhere else.
+and postflight. `parallel clean` removes worktrees that are left, and keeps each with work found nowhere else.
 To build the rest yourself, free it first with `parallel stop --give-up`, or one with `parallel stop --give-up --section NAME`.
 
 Tell the user what came in, which claims were false, what you accepted and why, and what it took: the first line of

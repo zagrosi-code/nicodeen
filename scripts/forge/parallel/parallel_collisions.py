@@ -59,12 +59,12 @@ class Said(NamedTuple):
     apart: dict[str, list[str]]
 
     def shared(self, path: str) -> bool:
-        """Whether every section may write a file."""
-        return any(_owns(names, path) for names in self.share.values())
+        """Whether every section may write a file. What was said of the file itself goes before what was said of its folder."""
+        return _closest(self.share, path) > _closest(self.apart, path)
 
     def kept_apart(self, path: str) -> bool:
         """Whether only one section at a time may write it."""
-        return any(_owns(names, path) for names in self.apart.values())
+        return _closest(self.apart, path) >= max(1, _closest(self.share, path))
 
 
 class Collision(NamedTuple):
@@ -88,6 +88,11 @@ def _new(target: Path, path: str) -> bool:
 
 def _owns(owned: Iterable[str], path: str) -> bool:
     return any(path == name or path.startswith(f"{name}/") for name in owned)
+
+
+def _closest(said: Mapping[str, list[str]], path: str) -> int:
+    """How long the name is that comes closest to a file among those that somebody gave: its own or that of a folder it is in. Or 0."""
+    return max((len(name) for names in said.values() for name in names if _owns([name], path)), default=0)
 
 
 def said(target: Path, share: Collection[str], apart: Collection[str] = ()) -> Said:
@@ -326,7 +331,8 @@ def _inside(target: Path, works: dict[str, Work], after: Mapping[str, Collection
         found += _both(left, right, {name: works[name].owned for name in (left, right)}, guesses)
     nobody, spoken = [], {name: [*work.owned, *guesses[name], *_ownership.extract_file_paths(work.text)] for name, work in works.items()}
     for given, paths in (told.share | told.apart).items():
-        writers = {path: [name for name, work in works.items() if any(_owns([path], other) for other in spoken[name]) or _owns(work.owned, path)] for path in paths}
+        writers = {path: [name for name, work in works.items() if any(_owns([path], other) and (given in told.share or not told.shared(other)) for other in spoken[name])
+                          or _owns(work.owned, path)] for path in paths}
         if given in told.apart:  # Whoever asks for that knows that the sections write it which speak of it.
             found += [Collision(left, right, path, "as --apart says") for path, names in writers.items() for left, right in combinations(names, 2)]
         nobody += [] if any(writers.values()) else [given]

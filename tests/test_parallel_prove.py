@@ -128,7 +128,7 @@ def test_what_does_not_go_into_the_workers_folder_is_not_said_to_be_there(runtim
     base = lambda: runtime.parallel_ledger.find(one.repo / PLAN, one.repo).workers[TWO].base  # noqa: E731
     before = base()
     with monkeypatch.context() as patch:
-        patch.setattr(worktree, "run", lambda folder, words, **more: (1, "error: the disk is full") if folder == two.folder and words[:2] == ["git", "merge"]
+        patch.setattr(worktree, "run", lambda folder, words, **more: (1, "error: the disk is full") if folder == two.folder and words[3:4] == ["merge"]
                       else real(folder, words, **more))
         report = merge(runtime, one.repo, code=1)
     assert report["came_in"] == [ONE] and "fails, which came in since" in report["not_in"][TWO], report["not_in"]
@@ -137,6 +137,28 @@ def test_what_does_not_go_into_the_workers_folder_is_not_said_to_be_there(runtim
     assert decide["section"] == TWO and "try again" in decide["ways"]
     report = merge(runtime, one.repo, code=1)
     assert report["not_in"][TWO].endswith("What came in since it started is in its folder now.") and base() == git(one.repo, "rev-parse", "HEAD")
+
+
+def test_who_breaks_with_what_came_in_gets_that_although_its_merge_stays(runtime, desks, monkeypatch):
+    """The user went on from the merge, so nicodeen cannot take it back. Its agent still has to see what fails."""
+    one, two = desks(TOGETHER)
+    for worker in (one, two):
+        worker.build()
+    write_files(two.folder, {"shared.txt": "two\n"})
+    two.verify()
+    assert one.report() == two.report("--file", "shared.txt") == {}
+    real = runtime.parallel_merge._Merge.prove
+
+    def prove(step) -> None:
+        if step.worker.section == TWO:
+            write_files(one.repo, {"mine.txt": "mine\n"})
+            commit(one.repo, "something of the user")
+        real(step)
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.parallel_merge._Merge, "prove", prove)
+        said = merge(runtime, one.repo, code=1)["not_in"][TWO]
+    assert "What came in since it started is in its folder now." in said and said.endswith("where other commits follow it"), said
+    assert (two.folder / one.owns[0]).is_file() and (one.repo / "mine.txt").is_file()
 
 
 # What a merge finds in the checkout, and what it leaves there
@@ -201,7 +223,9 @@ def test_a_command_that_is_interrupted_leaves_no_merge_that_nothing_proved(runti
 
 def test_what_somebody_saves_while_a_check_runs_is_kept(runtime, desks, monkeypatch):
     """The check that has to fail runs with the old file in place. Whoever opens that then, and saves it, has to get their words back."""
-    one, _ = desks("import pathlib, sys\nsys.exit('two' not in pathlib.Path('source.py').read_text() and 'missing: two')\n", one=("source.py", "tests/test_one.py"))
+    one, _ = desks("import pathlib, sys\nsys.exit('two' not in pathlib.Path('source.py').read_text() and 'missing: two')\n", one=("source.py", "tests/test_one.py"),
+                   files={".gitattributes": "source.py filter=talks\n"})
+    git(one.repo, "config", "filter.talks.clean", "echo this is no digest >&2; cat")
     one.make("tests/test_one.py")
     one.verify()
     one.make("source.py", text="two = 2\n")
@@ -279,7 +303,7 @@ BASE = "a: 1\nb: 2\n"
 @pytest.mark.parametrize(("ours", "theirs", "both"), (
     ("a: 1\nb: 2\none: 1\n", "a: 1\nb: 2\ntwo: 1\n", None),  # The number may be the next one of a row.
     ("a: 1\nb: 2\none: x\n", "a: 1\nb: 2\ntwo: x\n", "a: 1\nb: 2\none: x\ntwo: x\n"),
-    ("a: 1\none: x\nb: 2\nlast\n", "a: 1\ntwo: x\nb: 2\nend\n", "a: 1\none: x\ntwo: x\nb: 2\nlast\nend\n"),
+    ("a: 1\none: x\nb: 2\nlast\n", "a: 1\ntwo: x\nb: 2\nmore\n", "a: 1\none: x\ntwo: x\nb: 2\nlast\nmore\n"),
     ("a: 1\nb: 2\none: x\n", "a: 1\nb: 2\none: y\n", None),  # Two values of one name.
     ("a: 1\nb: 2\n\ndef one():\n    return x\n", "a: 1\nb: 2\n\ndef two():\n    return x\n",
      "a: 1\nb: 2\n\ndef one():\n    return x\n\ndef two():\n    return x\n"),
@@ -294,9 +318,56 @@ BASE = "a: 1\nb: 2\n"
 def test_lines_that_both_sides_added_stand_side_by_side(runtime, tmp_path, ours, theirs, both):
     base = BASE.replace("\n", "\r\n") if "\r" in ours else BASE
     env = runtime.parallel_worktree.environment()
-    assert runtime.parallel_join._both(base.encode(), ours.encode(), theirs.encode(), env) == (both and both.encode())
-    without = runtime.parallel_join._both(base.strip().encode(), ours.strip().encode(), theirs.strip().encode(), env)
+    assert runtime.parallel_join._both(base.encode(), ours.encode(), theirs.encode(), env, ".py") == (both and both.encode())
+    without = runtime.parallel_join._both(base.strip().encode(), ours.strip().encode(), theirs.strip().encode(), env, ".py")
     assert without is None or without.decode().split() == both.split(), "no line runs into the next one where a file ends without an end of line"
+
+
+COMPOSE, CSS, LIST = "services:\n  web:\n    image: web\n", ".a {\n  color: red;\n", "NAMES = [\n    'a',\n"
+
+
+@pytest.mark.parametrize(("suffix", "before", "one", "two", "after", "joins"), (
+    (".yml", COMPOSE, "  db:\n    image: postgres\n", "  redis:\n    image: redis\n", "", "both ways"),
+    (".yml", COMPOSE, "  db:\n    image: postgres\nvolumes:\n  data:\n", "  redis:\n    image: redis\n", "", "no way"),
+    (".yml", "steps:\n  - run: a\n", "  - run: b\n", "  - run: c\n", "", "both ways"),
+    (".yml", "steps:\n  - run: a\n", "  - run: b\n", "env: c\n", "", "no way"),
+    (".toml", "[a]\nx = 'p'\n", "\n[b]\ny = 'q'\n", "\n[c]\nz = 'r'\n", "", "both ways"),
+    (".toml", "[a]\nx = 'p'\n", "\n[b]\ny = 'q'\n", "z = 'r'\n", "", "two first"),
+    (".toml", "[[a]]\nx = 'p'\n", "\n[[a]]\nx = 'q'\n", "\n[a.b]\nz = 'r'\n", "", "two first"),
+    (".py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "\n\ndef c():\n    z()\n", "", "both ways"),
+    (".py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "    z()\n", "", "no way"),
+    (".py", "if a:\n    x()\n", "if b:\n    y()\n", "else:\n    z()\n", "", "two first"),
+    (".py", "def a():\n    x()\n", "    return b\n", "    log(c)\n", "", "two first"),
+    (".py", "A = 0x08\n", "B = 0x10\n", "C = 0x10\n", "", "no way"),
+    (".py", LIST, "    'b',\n", "    'c',\n", "]\n", "both ways"),
+    (".py", LIST, "    'b'\n", "    'c'\n", "]\n", "no way"),  # Which would be one string there.
+    (".py", "NAMES = {\n", "    'b'\n", "    'c'\n", "}\n", "no way"),
+    (".js", "f([\n", "  b\n", "  c\n", "]);\n", "no way"),
+    (".json", "{\n", "  'b': 'x',\n", "  'c': 'y',\n", "  'd': 'z'\n}\n", "both ways"),
+    (".json", "{\n", "  'b': 'x'\n", "  'c': 'y'\n", "}\n", "no way"),
+    (".go", "import (\n", "\t'b'\n", "\t'c'\n", ")\n", "both ways"),
+    (".js", "a();\n", "function b() {\n  x();\n}\n", "function c() {\n  y();\n}\n", "", "both ways"),
+    (".js", "try {\n  a();\n", "} catch (b) {\n  x();\n", "  c();\n", "}\n", "no way"),
+    (".css", CSS, "  margin: auto;\n", "  padding: 1px;\n", "}\n", "both ways"),
+    (".css", ".a {\n", "  margin: auto\n", "  padding: 1px\n", "}\n", "no way"),  # A browser drops both without a word.
+    ("", "test:\n\tpytest\n", "\nlint:\n\truff check\n", "\tmypy .\n", "", "no way"),
+    ("", "FROM a\nRUN a\n", "FROM b\nRUN b\n", "RUN c\n", "", "no way"),
+    ("", "RUN get \\\n", "  b \\\n", "  c \\\n", "  d\n", "both ways"),
+    ("", "RUN get a\n", "RUN get \\\n  b\n", "RUN get c\n", "", "both ways"),
+    ("", "RUN get \\\n", "  b\n", "  c\n", "RUN d\n", "no way"),
+    ("", "dist/\n", "logs/\n", "tmp/\n", "", "both ways"),
+    ("", "dist/\n", "*.log\n", "!keep.log\n", "", "no way"),
+    (".md", "- a\n", "- b\n", "- c\n", "", "both ways"),
+    (".md", "- a\n", "\n## B\n\n- b\n", "- c\n", "", "no way"),
+    (".md", "| a |\n", "Below it.\n", "| c |\n", "", "no way"),
+    (".md", "a\n", "```\nb\n```\n", "c\n", "", "no way"),
+))
+def test_lines_stand_together_only_where_they_plainly_belong(runtime, suffix, before, one, two, after, joins):
+    """Else the lines of one side get into the block, the table or the chapter that the other one began, and nobody hears of it."""
+    env, (first, second) = runtime.parallel_worktree.environment(), ((before + text + after).replace("'", '"').encode() for text in (one, two))
+    base, both = (before + after).replace("'", '"').encode(), [(before + texts + after).replace("'", '"').encode() for texts in (one + two, two + one)]
+    got = [runtime.parallel_join._both(base, *sides, env, suffix) for sides in ((first, second), (second, first))]
+    assert got == {"both ways": both, "two first": [None, both[1]], "no way": [None, None]}[joins]
 
 
 def test_sections_that_add_lines_at_one_place_both_come_in(runtime, desks):
@@ -311,6 +382,91 @@ def test_sections_that_add_lines_at_one_place_both_come_in(runtime, desks):
     assert report["came_in"] == [ONE, TWO] and (one.repo / "shared.txt").read_text() == f"first\n{ONE}\n{TWO}\n"
     assert report["notes"] == [f"{TWO} and what came in since it started both added lines at one place in shared.txt, which now holds them one after the other."]
     assert git(one.repo, "log", "-1", "--format=%s") == "Merge branch 'nicodeen/feature/section-02-two'" and git(one.repo, "rev-list", "--count", "HEAD^2..HEAD^1")
+
+
+def lists(runtime, desks, one_adds: str, two_adds: str, **files: str) -> tuple[Desk, Desk]:
+    """Two sections that each add a line to shared.txt, the first one in."""
+    one, two = desks(files={"shared.txt": "alpha\n", **files})
+    for worker, word in ((one, one_adds), (two, two_adds)):
+        worker.build()
+        worker.write(**{"shared.txt": f"alpha\n{word}\n"})
+        worker.verify()
+        assert worker.report() == {}
+    assert merge(runtime, one.repo, "--section", "one")["came_in"] == [ONE]
+    return one, two
+
+
+def settled(runtime, two: Desk, text: str) -> None:
+    """The checkout is as it was before the merge, its agent has both sides in its folder, and what it makes of them comes in."""
+    assert not git(two.repo, "status", "--porcelain", "--untracked-files=no") and not (two.repo / ".git/MERGE_HEAD").exists()
+    assert git(two.folder, "rev-parse", "MERGE_HEAD") == git(two.repo, "rev-parse", "HEAD")
+    parallel(runtime, two.repo, "resume", "--section", "two")
+    write_files(two.folder, {"shared.txt": text})
+    two.verify()
+    assert two.report() == {} and merge(runtime, two.repo)["came_in"] == [TWO] and (two.repo / "shared.txt").read_text() == text
+
+
+@pytest.mark.parametrize("repairs", (False, True), ids=("refuses", "repairs and refuses"))
+def test_lines_that_a_hook_does_not_take_together_go_to_the_agent(runtime, desks, tmp_path, repairs):
+    """Each side is sorted, and one after the other they are not."""
+    one, two = lists(runtime, desks, "zeta", "beta")
+    write_files(tmp_path, {"sorts.py": "import pathlib, sys\nplace = pathlib.Path('shared.txt')\nlines = place.read_text().splitlines(True)\n"
+                                       "if lines != sorted(lines):\n" + "    place.write_text(''.join(sorted(lines)))\n" * repairs + "    sys.exit('not sorted')\n"})
+    hook = one.repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{(tmp_path / "sorts.py").as_posix()}"\n')
+    hook.chmod(0o755)
+    report = merge(runtime, one.repo, code=1)
+    assert "it clashes with what came in" in report["not_in"][TWO]
+    assert report["not_in"][TWO].endswith("Git does not commit the lines of one side after those of the other:\nnot sorted")
+    assert (one.repo / "shared.txt").read_text() == "alpha\nzeta\n" and "<<<<<<<" in (two.folder / "shared.txt").read_text()
+    if repairs:
+        note, = report["notes"]
+        assert "shared.txt changed in " in note and subprocess.run(shlex.split(note.partition("is kept: ")[2]), capture_output=True, text=True, check=True
+                                                                   ).stdout == "alpha\nbeta\nzeta\n"
+    settled(runtime, two, "alpha\nbeta\nzeta\n")
+
+
+def test_a_clash_that_the_project_settles_in_its_own_way_goes_to_the_agent(runtime, desks):
+    """Git leaves such a file alone, because its attributes ask for that."""
+    one, two = lists(runtime, desks, "one", "two", **{".gitattributes": "shared.txt -merge\n"})
+    report = merge(runtime, one.repo, code=1)
+    assert "it clashes with what came in" in report["not_in"][TWO] and (one.repo / "shared.txt").read_text() == "alpha\none\n"
+    settled(runtime, two, "alpha\ntwo\none\n")
+
+
+def test_lines_that_were_put_together_halfway_are_put_together_anew(runtime, desks, monkeypatch):
+    """The command ends when Git has both sides, and the file does not. `git merge --abort` refuses that."""
+    one, _ = lists(runtime, desks, "one", "two")
+    with monkeypatch.context() as patch:
+        die_at(patch, runtime.diffs, "_git", after=False, when=lambda folder, *words, **more: words[0] == "checkout-index")
+        with pytest.raises(Killed):
+            merge(runtime, one.repo)
+    assert (one.repo / ".git/MERGE_HEAD").exists() and "<<<<<<<" in (one.repo / "shared.txt").read_text()
+    assert merge(runtime, one.repo)["came_in"] == [TWO] and (one.repo / "shared.txt").read_text() == "alpha\none\ntwo\n"
+
+
+def test_what_git_learned_from_a_merge_that_was_taken_back_settles_no_other(runtime, desks, monkeypatch):
+    """With rerere, Git would put its lines in and leave no clash behind, and nobody would commit that."""
+    one, _ = lists(runtime, desks, "one", "two")
+    git(one.repo, "config", "rerere.enabled", "true")
+    git(one.repo, "config", "rerere.autoupdate", "true")
+
+    def full(step) -> None:
+        raise OSError("the disk is full")
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.parallel_merge._Merge, "prove", full)
+        assert "the disk is full" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+    assert merge(runtime, one.repo)["came_in"] == [TWO] and (one.repo / "shared.txt").read_text() == "alpha\none\ntwo\n"
+
+
+def test_what_a_section_takes_out_of_its_own_file_is_named_where_others_write_it(runtime, desks):
+    """Both sections name it, and somebody let them write it side by side."""
+    one, _ = desks(files={"shared.txt": "first\n"}, one=("src/one.py", "tests/test_one.py", "shared.txt"))
+    one.build()
+    one.write(**{"shared.txt": "one\n"})
+    one.verify()
+    assert one.report() == {"took:shared.txt": "it took 1 line out of shared.txt, which other sections write too: `first`"}
 
 
 # Counts the tests that it finds in the files it is given, as `cargo test` does, and fails when one of them asks for what is not there.

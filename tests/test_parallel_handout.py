@@ -264,7 +264,7 @@ def test_a_coordinator_that_forgot_is_told_of_its_agents(runtime, hosts, tmp_pat
         assert runtime.context_hooks.answer("stop", {"hook_event_name": "Stop"}, repo / PLAN) is None, "the command that builds ends by itself"
     folder = desk(repo, ONE)
     theirs = run(runtime, "status", "--path", str(folder / PLAN))[1]
-    assert theirs["next_action"] == f"build {ONE} and nothing else in this worktree, as {folder / PLAN}/implementation/verification/parallel/{ONE}-worker.md says"
+    assert theirs["next_action"] == f"build {ONE} and nothing else in this worktree, as {folder / PLAN / f'implementation/verification/parallel/{ONE}-worker.md'} says"
     book, = (repo / ".git/nicodeen-parallel").glob("*/run.json")
     saved = book.read_text(encoding="utf-8")
     book.write_text("{", encoding="utf-8")
@@ -381,7 +381,7 @@ def test_plan_and_code_in_places_of_their_own(runtime, hosts, tmp_path, monkeypa
     away.parent.mkdir()
     (repo / PLAN).rename(away)
     commit(repo, "move both")
-    where = ("--planning-dir", str(away), "--target-dir", str(repo / "app"))
+    where = ("--planning-dir", away.as_posix(), "--target-dir", (repo / "app").as_posix())
     shown = run(runtime, "parallel", "status", *where)[1]["next_command"]
     code, report = run(runtime, "parallel", "start", *where, "--host", "claude", "--worktrees", "tmp/work", "--workers", "1")
     folder = repo / "tmp/work/feature" / ONE
@@ -494,7 +494,7 @@ def test_what_the_worktrees_lack_is_said_at_once(runtime, hosts, tmp_path, capsy
 
 def test_units_of_a_project_are_handed_out_together(runtime, hosts, tmp_path):
     repo, project = planned_project(tmp_path)
-    where = ("--project-dir", str(project), "--target-dir", str(repo))
+    where = ("--project-dir", project.as_posix(), "--target-dir", repo.as_posix())
     code, report = run(runtime, "parallel", "start", *where, "--host", "claude", "--workers", "3")
     assert code == 0 and [row["section"] for row in report["start"]] == [f"{AUTH}/section-01-auth", f"{AUTH}/section-02-auths", "03-search/section-01-search"]
     folder = repo.parent / "repo-workers/project/03-search/section-01-search"

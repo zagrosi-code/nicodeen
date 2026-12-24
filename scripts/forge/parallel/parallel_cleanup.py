@@ -20,16 +20,18 @@ from . import parallel_worktree as _worktree
 
 
 def _here_too(run: _ledger.Run, worker: _ledger.Worker, name: str) -> bool:
-    """Whether the coordinator's checkout holds a file just as a worktree does."""
+    """Whether the coordinator's checkout holds a file, or all those of a folder, just as a worktree does."""
     here, there = worker.home(run.root) / name, Path(worker.target) / name
-    return here.is_file() and there.is_file() and filecmp.cmp(here, there, shallow=False)
+    files = [path.relative_to(there) for path in there.rglob("*") if not path.is_dir()] if there.is_dir() else [Path()]
+    return all((here / file).is_file() and (there / file).is_file() and filecmp.cmp(here / file, there / file, shallow=False) for file in files)
 
 
 def _remove(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Remove a section's worktree and branch; what only they have, so that they stay, or nothing."""
     folder = Path(worker.worktree)
-    if _worktree.is_checkout(folder) and (hidden := [name for name in _claims.only_there(run, worker, _packet.told(worker)) if not _here_too(run, worker, name)]):
-        return f"Git ignores {_wording.some(hidden)}, which is only there"
+    alone = _claims.only_there(run, worker, _packet.told(worker), everywhere=True) if _worktree.is_checkout(folder) else []
+    if hidden := [name for name in alone if not _here_too(run, worker, name)]:
+        return f"Git ignores {_wording.some(hidden)}, which {'is' if len(hidden) == 1 else 'are'} only there"
     return _worktree.remove(Path(run.root), folder, worker.branch, worker.leave_out)
 
 
@@ -62,7 +64,7 @@ def give_up(run: _ledger.Run, worker: _ledger.Worker) -> str:
 
 
 def clean(args: argparse.Namespace) -> int:
-    """Remove the worktrees of sections that are in, and name those of sections that were given up. Nothing that is nowhere else goes."""
+    """Remove the worktrees of sections that are in, and name those of sections that were given up. Work that is nowhere else stays."""
     with _ledger.coordinate(args) as run:
         kept, removed = {}, []
         for folder in sorted(_worktree.beside(Path(run.root), _packet.base(run)) - {Path(worker.worktree) for worker in run.workers.values()}):

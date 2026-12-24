@@ -308,8 +308,8 @@ def die_at(monkeypatch, module, name: str, *, after: bool, when=lambda *args: Tr
 POINTS = {
     "before the work is committed": ("parallel_worktree", "collect", False, None),
     "after the work is committed": ("parallel_worktree", "collect", True, None),
-    "before the merge": ("parallel_worktree", "run", False, lambda folder, words, **more: words[1:2] == ["merge"]),
-    "after the merge": ("parallel_worktree", "run", True, lambda folder, words, **more: words[1:2] == ["merge"]),
+    "before the merge": ("parallel_worktree", "run", False, lambda folder, words, **more: words[3:4] == ["merge"]),
+    "after the merge": ("parallel_worktree", "run", True, lambda folder, words, **more: words[3:4] == ["merge"]),
     "while its source is put back": ("parallel_worktree", "git", True, lambda folder, *words, **more: words[0] == "checkout"),
     "after the failing run": ("red_runs", "current_red", True, None),
     "before the record": ("parallel_packet", "helper", False, lambda *words, **more: words[0] == "implement-record-section"),
@@ -365,7 +365,7 @@ def test_an_interrupted_clash_is_put_in_front_of_the_worker(runtime, built, monk
     merge(runtime, one.repo, "--section", "one")
     with monkeypatch.context() as patch:
         folder = two.folder.resolve()
-        die_at(patch, runtime.parallel_worktree, "run", after=after, when=lambda place, words, **more: Path(place).resolve() == folder and words[1:2] == ["merge"])
+        die_at(patch, runtime.parallel_worktree, "run", after=after, when=lambda place, words, **more: Path(place).resolve() == folder and words[3:4] == ["merge"])
         with pytest.raises(Killed):
             merge(runtime, one.repo, "--section", "two")
     assert (two.folder / PLAN / "sections").is_dir()
@@ -445,30 +445,45 @@ def test_clean_never_drops_work(runtime, tmp_path):
             assert here <= {path.read_text() for path in root.glob("file*.txt")} | {git(root, "log", "--all", f"-S{text.strip()}", "--format=%h", "--") and text for text in here}
 
 
+@pytest.mark.parametrize(("name", "made"), (
+    ("src/one.o", True), ("web/build/", True), ("cmake-build-debug/", True), ("shop.egg-info/", True), ("test-results/", True), (".cache/", True),
+    ("seed.db", False), ("notes/", False), ("catalogs/", False), ("rebuild/", False), ("build/notes.txt", False)))
+def test_what_tools_leave_is_known_by_its_name(runtime, name, made):
+    assert bool(runtime.parallel_ignored.BUILT.search(name)) is made
+
+
 def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypatch):
     """A file that Git ignores does not come in, whether its section names it, its worker did, or it was given to the worktree and is another one now.
-    It stays where it is, and its worktree too. The user's own change of one, and data that the checks fill, are no work of a section."""
+    It stays where it is, and its worktree too, also where nobody spoke of it. The user's own change of one, and data that the checks fill, are no work of
+    a section, and nor is what a tool leaves."""
     Hosts(tmp_path / "bin", monkeypatch)
     in_process(runtime, monkeypatch)
     given = ".env*\nsettings/\n*.db\n"
-    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "local.cfg")), TWO: Part(owns("two"))}, ignore=f"*.cfg\n{given}", files={".worktreeinclude": given})
-    write_files(repo, {".env.test": "PORT=1", ".env": "A=1", "settings/local.json": "{}", "settings/mine.json": "{}", "test.db": "\0"})
-    parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
-    one = Desk(runtime, repo, "one")
-    one.owns = (*owns("one"), "local.cfg")
+    own = (*owns("one"), "local.cfg")
+    repo = plan_repo(tmp_path, {ONE: Part((*own, "fixtures")), TWO: Part(owns("two"))}, ignore=f"*.cfg\ndrafts/\nnode_modules/\ndist/\n*.log\n{given}",
+                     files={".worktreeinclude": given}, check=lambda *owned: there(*(name for name in owned if name != "fixtures")))
+    write_files(repo, {".env.test": "PORT=1", ".env": "A=1", "settings/local.json": "{}", "settings/mine.json": "{}", "test.db": "\0", "drafts/b.txt": "b"})
+    parallel(runtime, repo, "start", "--host", "claude", "--workers", "2")
+    one, two = Desk(runtime, repo, "one"), Desk(runtime, repo, "two")
+    one.owns = own
     write_files(repo, {"local.cfg": "mine", "settings/mine.json": "[]"})
     write_files(one.folder, {"local.cfg": "its own", "keys/made.cfg": "made", "keys/other.cfg": "nobody speaks of it", ".env.test": "PORT=1\nMODE=2",
-                             "settings/local.json": "[]", "test.db": "\0\0"})
+                             "settings/local.json": "[]", "test.db": "\0\0", "fixtures/a.txt": "a", "fixtures/seed.cfg": "half a day of it", "drafts/a.txt": "a", "drafts/named/a.txt": "a",
+                             "node_modules/a/index.js": "a", "dist/a.js": "a", "run.log": "a", "src/__pycache__/one.pyc": "a"})
     one.build()
-    hidden = {"hidden:.env.test", "hidden:keys/made.cfg", "hidden:local.cfg", "hidden:settings/local.json"}
-    assert set(one.report("--file", "keys/made.cfg")) == hidden
+    hidden = {"hidden:.env.test", "hidden:keys/made.cfg", "hidden:local.cfg", "hidden:settings/local.json", "hidden:fixtures/seed.cfg", "hidden:drafts/named"}
+    assert set(one.report("--file", "keys/made.cfg", "--file", "fixtures", "--file", "drafts/named")) == hidden
     parallel(runtime, repo, "check", "--section", "one", code=1)
     parallel(runtime, repo, "check", "--section", "one", *(word for name in hidden for word in ("--accept", name)), "--reason", "Everybody has their own.")
     report = merge(runtime, repo, "--section", "one")
-    assert report["came_in"] == [ONE] and any("Git ignores .env.test, keys/made.cfg, local.cfg" in note for note in report["notes"]), report["notes"]
+    assert report["came_in"] == [ONE] and any("Git ignores .env.test, drafts/named, fixtures/seed.cfg, keys/made.cfg" in note for note in report["notes"]), report["notes"]
     assert (one.folder / "local.cfg").read_text() == "its own" and (repo / "local.cfg").read_text() == "mine"
-    write_files(repo, {name: (one.folder / name).read_text() for name in ("local.cfg", "keys/made.cfg", ".env.test", "settings/local.json")})
+    write_files(repo, {name: (one.folder / name).read_text() for name in ("local.cfg", "keys/made.cfg", ".env.test", "settings/local.json", "fixtures/seed.cfg", "drafts/named/a.txt")})
+    assert parallel(runtime, repo, "clean")["not_in"][ONE].endswith("stays, because Git ignores drafts, keys/other.cfg, which are only there")
+    write_files(repo, {name: (one.folder / name).read_text() for name in ("keys/other.cfg", "drafts/a.txt")})
     assert parallel(runtime, repo, "clean")["removed"] == [ONE] and not one.folder.exists(), "this checkout has them just as they are there"
+    write_files(two.folder, {"seed.cfg": "half a day of it"})
+    assert parallel(runtime, repo, "stop", "--give-up", "--section", "two")["not_in"] == {TWO: f"{two.folder} stays, because Git ignores seed.cfg, which is only there"}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="A symbolic link needs a privilege on Windows")

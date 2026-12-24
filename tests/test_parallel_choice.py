@@ -53,15 +53,15 @@ def test_a_chain_does_not_pay(runtime, tmp_path):
     report = parallel(runtime, fan, "plan", "--workers", "8")
     assert report["pays"]["worth"] is True and 1.3 <= report["pays"]["times"] < 4
     assert report["pays"]["enough"] in (3, 4) and f"; {report['pays']['enough']} would do as well as 8" in report["pays"]["why"]
-    assert f"--planning-dir {fan / PLAN}" in report["next_command"].replace("'", "") and "--workers 8" in report["next_command"]
+    assert f"--planning-dir {(fan / PLAN).as_posix()}" in report["next_command"].replace("'", "") and "--workers 8" in report["next_command"]
 
 
 def test_old_command_name_prints_the_same_plan(runtime, tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.parallel_hosts._hosts, "detect_host", lambda: None)  # A terminal, where nothing tells which host it is for.
     monkeypatch.setattr(runtime.parallel_hosts.shutil, "which", lambda name, **more: f"/bin/{name}" if name in {"codex", "gemini"} else None)
     repo = plan_repo(tmp_path, {name: Part((f"src/{name[-3:]}.py",)) for name in (ONE, TWO, THREE, FOUR)})
-    code, old = run(runtime, "parallel-plan", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo))
-    assert code == 0 and old == parallel(runtime, repo, "plan") and old["next_command"].endswith("--host codex")
+    code, old = run(runtime, "parallel-plan", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--workers", "4")
+    assert code == 0 and old == parallel(runtime, repo, "plan", "--workers", "4") and old["next_command"].endswith("--host codex")
 
 
 def test_the_longest_chain_starts_first(runtime, tmp_path):
@@ -149,11 +149,14 @@ def test_a_file_that_two_sections_declare_can_be_shared(runtime, tmp_path):
     """Then only what else they both own keeps them apart."""
     repo = plan_repo(tmp_path, {ONE: Part(("src/one.py", "web/routes.py", "docs/a.md")), TWO: Part(("src/two.py", "web/routes.py", "docs"))})
     def now(*share: str) -> tuple[list[str], list[str]]:
-        report = parallel(runtime, repo, "plan", "--workers", "2", *(word for path in share for word in ("--share", path)))
+        apart = share[share.index("--apart"):] if "--apart" in share else ()
+        report = parallel(runtime, repo, "plan", "--workers", "2", *(word for path in share[:len(share) - len(apart)] for word in ("--share", path)), *apart)
         return report["now"], [item["why"] for item in report["waiting"]]
     assert now() == ([ONE], ["both own docs and web/routes.py"])
     assert now("web/") == ([ONE], ["both own docs"])
     assert now("web/", "docs/a.md") == now(str(repo / "web"), str(repo / "docs/a.md")) == ([ONE, TWO], [])
+    assert now("web", "docs/a.md", "--apart", "docs") == now("web", "docs/a.md")
+    assert now("web", "docs/a.md", "--apart", str(repo / "web/routes.py")) == ([ONE], ["both own web/routes.py"]), "the closest word counts"
     report = parallel(runtime, repo, "plan", "--share", "web/routes.py", "--apart", "web/routes.py", code=1)
     assert report["error"] == "Say either --share or --apart of web/routes.py, not both."
     note, = parallel(runtime, repo, "plan", "--share", "web/menu.html")["notes"]

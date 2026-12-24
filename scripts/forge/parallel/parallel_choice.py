@@ -245,8 +245,8 @@ class OpenWork:
 
     def _why_apart(self, left: Task, right: Task) -> str:
         if _scheduling.ownership_overlaps(left.keys, right.keys):
-            both = sorted({path for path in left.work.owned for owned in right.work.owned
-                           if (_collisions._owns([owned], path) or _collisions._owns([path], owned)) and not self.told[left.work.target].shared(path)})
+            both = sorted({path for path in left.work.owned for owned in right.work.owned  # Of a folder and a file in it, the file is what both own.
+                           if (_collisions._owns([owned], path) or _collisions._owns([path], owned)) and not self.told[left.work.target].shared(max(path, owned, key=len))})
             return f"both own {listed(both[:3])}" if both else "both own one file under two names"
         return next((item.why if item.last else f"both would write {item.path} ({item.why})" for item in self.collisions
                      if item.apart and {item.left, item.right} == {left.name, right.name}), "")

@@ -388,10 +388,12 @@ def test_why_a_host_works_for_nobody(runtime):
 def test_each_host_may_write_in_its_worktree_alone(runtime, hosts, monkeypatch):
     unattended = runtime.parallel_hosts.unattended
     monkeypatch.setattr(runtime.parallel_hosts, "installed", lambda host: host)
-    checks = [["env", "CI=1", "npm", "test", "--", "cart"], [sys.executable, "-m", "pytest", "tests/test_a.py"]]
+    checks = [["env", "CI=1", "npm", "test", "--", "cart"], [sys.executable, "-m", "pytest", "tests/test_a.py"], ["npm", "run", "check"], ["python3", "-m", "shop.check"], ["make", "test"]]
     claude = unattended("claude", session="s", again=False, model=None, checks=checks, more=["--effort", "low"])
     rules = claude[claude.index("--allowedTools") + 1:claude.index("--disallowedTools")]
-    assert {"Bash(env CI=1 npm test -- cart)", "Bash(npm test -- cart)", "Bash(npm test *)"} < set(rules) and any(rule.endswith("-m pytest *)") for rule in rules)
+    assert {"Bash(env CI=1 npm test -- cart)", "Bash(npm test -- cart)", "Bash(npm test *)"} < set(rules)
+    free = [rule for rule in rules[1:] if rule.endswith("*)")]
+    assert len(free) == 2 and free[1].endswith("-m pytest *)"), "no other script, module or target, which would be another command"
     assert claude[claude.index("--permission-mode") + 1] == "acceptEdits" and claude[-4:] == ["--session-id", "s", "--effort", "low"]
     assert "Agent" in claude, "an agent starts no others"
     codex = unattended("codex", session="t", again=True, model="m", checks=checks, more=[])

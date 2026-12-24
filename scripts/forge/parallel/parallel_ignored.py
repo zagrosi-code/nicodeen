@@ -5,12 +5,17 @@ from __future__ import annotations
 from collections.abc import Collection
 import os
 from pathlib import Path, PurePosixPath
+import re
 
 from ..changes import integrity as _integrity
+from ..changes import leftover_files as _leftover_files
 from ..changes import provenance as _provenance
 from ..core import tool_files as _tool_files
 from ..team.team_git import _REPOSITORY_ENV
 
+# What compilers, test runners and other tools leave beside sources, or in a folder of their own.
+BUILT = re.compile(r"\.(?:a|class|d|dll|dylib|exe|gcda|gcno|lib|o|obj|pdb|so|tsbuildinfo)$|(?:^|/)(?:\.[^/]+|bin|coverage|deps|DerivedData|dist|env|htmlcov|obj|Pods"
+                   r"|target|vendor|(?:[^/]*[._-])?(?:build(?:[._-][^/]*)?|cache|info|logs?|modules|out|reports?|results?|static|te?mp))/$", re.IGNORECASE)
 INCLUDE = ".worktreeinclude"  # The ignored files that every new worktree gets, in the words of a .gitignore. Claude Code reads it too.
 
 
@@ -28,6 +33,19 @@ def among(folder: Path, names: Collection[str]) -> list[str]:
         return [os.fsdecode(name) for name in ran.stdout.split(b"\0") if name]
     half = len(asked) // 2
     return [*among(folder, asked[:half]), *among(folder, asked[half:])] if half else []
+
+
+def by_hand(top: Path, places: Collection[str]) -> list[str]:
+    """What Git ignores in some places of a checkout, as Git takes them, and no tool is known to make: a `seed.db` among the fixtures, or a folder of notes,
+    which goes by its name."""
+    listed = _provenance.git(top, "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--no-renames", "--", *places) if places else ""
+    return [name for entry in (listed or "").split("\0") if entry.startswith("!! ")
+            and not (_tool_files.is_tool_file(name := entry[3:]) or BUILT.search(name) or _leftover_files.JUNK.search(name))]
+
+
+def lacks(here: Path, there: Path) -> bool:
+    """Whether one place has nothing by the name of what another holds: the file, or one of those in the folder."""
+    return not os.path.lexists(here) or there.is_dir() and not there.is_symlink() and any(not os.path.lexists(here / path.relative_to(there)) for path in there.rglob("*"))
 
 
 def included(root: Path) -> list[str]:

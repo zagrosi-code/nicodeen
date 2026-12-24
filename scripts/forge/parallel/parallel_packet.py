@@ -52,7 +52,13 @@ def contract(plan: str, name: str) -> str:
 
 def amended(worker: _ledger.Worker) -> bool:
     """Whether the plan asks for something else than a worker's copy of it, which may be gone too, as git clean leaves it."""
-    return not Path(worker.plan, "sections").is_dir() or contract(worker.plan, worker.short) != contract(worker.planning, worker.short)
+    if not Path(worker.plan, "sections").is_dir():
+        return True
+    try:
+        asked = contract(worker.planning, worker.short)
+    except ValueError:  # Somebody is writing the plan right now. The coordinator looks again before the section comes in.
+        return False
+    return contract(worker.plan, worker.short) != asked
 
 
 def desk(run: _ledger.Run, worker: _ledger.Worker) -> _worktree.Desk:

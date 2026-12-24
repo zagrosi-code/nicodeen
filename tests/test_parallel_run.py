@@ -261,6 +261,12 @@ def test_the_last_word_about_a_file_counts(runtime, hosts, tmp_path):
     assert "Say either --share or --apart of other.txt, not both." == parallel(runtime, repo, "start", "--share", "other.txt", "--apart", "other.txt", code=1)["error"]
     parallel(runtime, repo, "start", "--share", "./shared.txt")
     assert saved() == [["other.txt", "shared.txt"], []]
+    parallel(runtime, repo, "start", "--apart", str(repo / "shared.txt"), "--share", "web")
+    assert saved() == [["other.txt", "web"], [str(repo / "shared.txt")]], "by whichever name it goes"
+    parallel(runtime, repo, "start", "--apart", "web/menu.txt")
+    assert saved() == [["other.txt", "web"], [str(repo / "shared.txt"), "web/menu.txt"]], "what is said of a folder still holds for its other files"
+    parallel(runtime, repo, "start", "--share", "web")
+    assert saved() == [["other.txt", "web"], [str(repo / "shared.txt")]]
 
 
 def test_a_plan_that_somebody_changes_beside_the_builder(runtime, hosts, tmp_path, monkeypatch):
@@ -326,7 +332,7 @@ def test_words_for_a_host_stay_with_it(runtime, hosts, tmp_path):
     said = parallel(runtime, repo, "start", "--host", "claude", "--model", "claude=small", "--", "--effort", "low")
     assert said["notes"][0] == "What comes after -- is for Claude Code. Claude Code and Codex go on taking turns."
     assert [row["section"] for row in said["start"]] == [ONE, TWO], "nobody used these lines yet, so it shows them again"
-    ends = [row["terminal"].rpartition("says.")[2] for row in (*first, *said["start"])]
+    ends = [row["terminal"].rpartition("says.")[2].replace('"', "'") for row in (*first, *said["start"])]
     assert ends == ["'", "' --model fast", "' --model small --effort low", "' --model fast"], ends
     assert all(len(worker.attempts) == 1 for worker in runtime.parallel_ledger.find(repo / PLAN, repo).workers.values())
 
@@ -484,7 +490,7 @@ def test_units_of_a_project_are_built_together(runtime, hosts, tmp_path):
     where = ("--project-dir", str(project), "--target-dir", str(repo))
     code, report = run(runtime, "parallel", "run", *where, "--host", "claude", "--workers", "4")
     assert code == 0 and report["headline"].startswith("4 of 4 sections are in")
-    assert f"{AUTH}/section-01-auth" in [row["section"] for row in report["sections"]] and str(project / AUTH) in report["next_command"]
+    assert f"{AUTH}/section-01-auth" in [row["section"] for row in report["sections"]] and (project / AUTH).as_posix() in report["next_command"]
     assert BILLING in str(run(runtime, "parallel", "status", *where)[1]["other_units"])
 
 

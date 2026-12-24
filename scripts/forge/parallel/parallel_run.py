@@ -15,6 +15,7 @@ from ..core.command_args import command
 from . import parallel_build as _build
 from . import parallel_choice as _choice
 from . import parallel_cleanup as _cleanup
+from . import parallel_collisions as _collisions
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
@@ -69,7 +70,8 @@ def _keep(run: _ledger.Run, args: argparse.Namespace) -> list[str]:
         for name, other in (("share", "apart"), ("apart", "share")):  # Each command adds to these. What it says of a file goes before what one said earlier.
             if new := given.pop(name, []):
                 saved.options[name] = list(dict.fromkeys([*saved.options.get(name, []), *new]))
-                saved.options[other] = [path for path in saved.options.get(other, []) if path not in new]
+                said = _collisions.said(Path(run.target), new, earlier := saved.options.get(other, []))
+                saved.options[other] = [path for path in earlier if not any(_collisions._closest(said.share, form) for form in said.apart[path])]
         saved.options |= given
         for worker in saved.open_workers if "host" in given else []:
             worker.given_to = ""
