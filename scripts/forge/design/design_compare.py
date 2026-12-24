@@ -6,6 +6,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import time
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -22,6 +23,7 @@ from .site_pages import Place, shown
 
 SHOWN = {".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm"}  # Files that a page may show.
 RIGHT = "words => { try { document.createDocumentFragment().querySelector(words); return true; } catch { return false; } }"  # Whether they are a CSS selector.
+PART = re.compile(r"(?<![:\\]):(?:before|after|first-l(?:ine|etter))\b|::[\w-]+(?:\([^)]*\))?|\[[^\]]*\]", re.IGNORECASE)  # What CSS draws in an element and no selector finds. In brackets the same signs are words.
 
 
 def compare(args) -> int:
@@ -125,6 +127,8 @@ def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any
         for words, fine in zip(selectors, share([right])[0]):
             if not fine:
                 raise ValueError(f"--meant {shown(words)} is neither a screen here nor a CSS selector. The screens: {listed(place.label for place in places)}.")
+            if (element := PART.sub(lambda part: part[0] if part[0].startswith("[") else "", words)) != words:
+                raise ValueError(f"--meant {shown(words)} names what CSS draws in an element, which no selector finds. Name the element itself: {shown(element) or '*'}")
     return screens, selectors
 
 
