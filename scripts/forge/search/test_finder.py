@@ -310,11 +310,11 @@ class Tests:
 
     def _meant(self, line: str, test: str, path: str) -> bool:
         """Whether a line that brings in a folder means that of this file, such as `index.ts`: the one that it names after the folder above, or where
-        it names none, as in `@/billing`, the one with the most folders in common with the test."""
+        it names none, as in `@/billing`, the one with the most folders in common with the test. In Python it would lead there."""
         if _spells(line, posixpath.dirname(path)):
             return True
         name = key(path)
-        if path.endswith(SCRIPTS) and _called(path) not in {ALIAS.sub("", way).partition("/")[0] for way in NEEDED.findall(line) if ALIAS.match(way)}:
+        if path.endswith(".py") or path.endswith(SCRIPTS) and _called(path) not in {ALIAS.sub("", way).partition("/")[0] for way in NEEDED.findall(line) if ALIAS.match(way)}:
             return False
         if (name, test) not in self.closest:
             common = sorted(((len(posixpath.commonprefix([PurePosixPath(other).parts, PurePosixPath(test).parts])), other) for other in self.sources[name]), reverse=True)
@@ -355,7 +355,7 @@ def modules_of(text: str) -> Iterator[tuple[int, list[str]]]:
     """What each import in some Python brings in: how many dots it begins with, and the modules. A name from a module may be one of its own."""
     for found in filter(None, map(MODULES.match, text.split("\n"))):
         if found["whole"] is not None:
-            yield 0, [name.split()[0] for name in found["whole"].split(",") if name.strip()]
+            yield from ((0, [name.split()[0]]) for name in found["whole"].split(",") if name.strip())
         else:
             yield len(found["up"]), [found["module"], *(f"{found['module']}.{name}".lstrip(".") for name in NAME.findall(found["names"]))]
 
@@ -370,6 +370,8 @@ def _leads(text: str, test: str, source: str) -> bool:
         if up:
             above = posixpath.join(here, *[".."] * (up - 1))
             paths = [f"./{posixpath.normpath(posixpath.join(above, path))}" for path in paths]
+        else:  # The tests may be run from any folder over them.
+            paths += [f"./{folder}/{path}" for folder in map(str, PurePosixPath(test).parents) if folder != "." for path in paths]
         if not ways.isdisjoint(paths):
             return True
     return False

@@ -191,6 +191,7 @@ COMMANDS = {
                              "backend/tests/unit/test_desk.py", "cd backend && python -m pytest tests/unit/test_desk.py"),
     "help above a package of tests": ({"desk/tests/__init__.py": "", "desk/helpers.py": "", "desk/tests/test_desk.py": "import helpers\n\ndef test_it(): ...\n"}, "desk/tests/test_desk.py",
                                       "python -m pytest desk/tests/test_desk.py"),
+    "a line in a text that only begins like an import": ({"tests/test_desk.py": "TEXT = \'\'\'\nimport ,\nfrom\n\'\'\'\n\n\ndef test_it(): ...\n"}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
     "a package up to the top": ({"__init__.py": "", "tests/__init__.py": "", "tests/test_desk.py": IMPORTS_SHOP}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
     "fixtures over help": ({"backend/conftest.py": "", "backend/helpers.py": "", "backend/tests/unit/test_desk.py": HELPED}, "backend/tests/unit/test_desk.py", "python -m pytest backend/tests/unit/test_desk.py"),
     "fixtures over help that pytest does not look for": ({"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--import-mode=importlib'\n", "backend/conftest.py": "", "backend/helpers.py": "",
@@ -455,6 +456,7 @@ ABOUT = {
     "a file whose name has a sign in it": ({"test/checkout.test.ts": "import * as till from '@/ui/price-filter';\nit('works', () => till.start());\n", "test/mail.test.ts": A_TEST[".ts"]},
                                            "src/ui/price-filter.ts", ["test/checkout.test.ts"]),
     "that of the folder which a path from the root names": ({"src/index.ts": "", "docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/ui/till';\nit('works', page);\n"}, "src/ui/till/index.ts", ["test/desk.test.ts"]),
+    "a package that the line begins with": ({"docs/till/__init__.py": "", "web/tests/test_desk.py": brings("from till import PriceFilter", "PriceFilter()")}, "web/till/__init__.py", ["web/tests/test_desk.py"]),
     "that of the nearest folder of its name": ({"docs/till/index.ts": "", "src/desk/desk.test.ts": "import page from '@/till';\nit('works', page);\n"}, "src/till/index.ts", ["src/desk/desk.test.ts"]),
     "a package by the name that it gives itself": ({"lib/till/index.ts": "", "packages/till/package.json": '{\n  "name": "@shop/till"\n}\n', "lib/desk.test.ts": "import page from '@shop/till';\nit('works', page);\n"},
                                                    "packages/till/index.ts", ["lib/desk.test.ts"]),
@@ -507,6 +509,7 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     {"shop/till/billing.py": "class TillDesk: ...\n", "tests/test_desk.py": "import billing\n\n\ndef test_it(): billing.TillDesk()\n"},  # A module at the root that is called like this one.
     {"src/till/index.ts": "", "docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/till';\nit('works', page);\n"},  # One of two folders that are as far away.
     {"src/till/index.ts": "", "test/desk.test.ts": "import page from '@shop/desk/till';\nit('works', page);\n"},  # A folder of its name in another one.
+    {"web/till/__init__.py": "", "shop/till/__init__.py": "", "web/tests/test_desk.py": "from shop.till import price\n\n\ndef test_it(): price()\n"},
     {"src/react/index.ts": "", "src/desk/desk.test.ts": "import { render } from '@testing-library/react';\nit('works', render);\n"},  # A library.
     {"lib/desk/billing.rb": "class Billing\n  def send_reminder; end\n  def overdue_total; end\nend\n",  # Help for tests among the code of a library.
      "lib/desk/test_case.rb": "class TestCase\n  def test_it; Billing.new.send_reminder(overdue_total); end\nend\n"},
