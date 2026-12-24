@@ -58,6 +58,10 @@ class Unreachable(BrowserError):
     """The browser is well, but nothing answers at the page's address."""
 
 
+class NoPage(Unreachable):
+    """The server is well too, but it has a file to download there, or nothing."""
+
+
 def _meant(url: str, pattern: str) -> bool:
     """Whether a pattern such as `*/api/orders*` stands for an address, as the browser reads it: brackets are only brackets."""
     return fnmatchcase(url, pattern.replace("[", "[[]"))
@@ -378,6 +382,8 @@ class Page:
             if error not in PASSING or time.monotonic() > deadline:
                 break
             self.browser.listen(QUIET_SECONDS)  # Until Chrome has shown its own page about the error.
+        if error == "net::ERR_ABORTED":
+            raise NoPage(f"Cannot open {url}: the server answers with a download or with nothing, and not with a page.")
         if error:
             raise Unreachable(f"Cannot open {url}: {error}. Is its server running?")
         while not self.events("Page.loadEventFired") and time.monotonic() < deadline:
@@ -398,9 +404,10 @@ class Page:
 
     def waiting(self) -> set[str]:
         """The requests that are still open. Streams do not count, nor do frames of other sites and the scripts of workers,
-        whose end is told elsewhere, nor requests that are meant to go unanswered."""
+        whose end is told elsewhere, nor requests that are meant to go unanswered, nor those of a page that led on to this one: nobody tells what became of its icon."""
+        past = [item["frame"]["loaderId"] for item in self.events("Page.frameNavigated") if item["frame"]["id"] == self.target][:-1]
         asked = {item["requestId"] for item in self.events("Network.requestWillBeSent")
-                 if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                 if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media") and item.get("loaderId") not in past
                  and not (item.get("type") == "Script" and item.get("loaderId") == "")
                  and (item.get("type") != "Document" or item.get("frameId") == self.target)}
         ended = {item["requestId"] for item in self.events("Network.loadingFinished", "Network.loadingFailed")}

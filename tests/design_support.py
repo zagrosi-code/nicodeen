@@ -127,12 +127,15 @@ def site(held, tmp_path):
 
 @contextmanager
 def server(answers):
-    """A server that gives what `answers` returns for a path: nothing for what it doesn't know, or the number of another refusal."""
+    """A server that gives what `answers` returns for a path: nothing for what it doesn't know, the number of another refusal, or the path of the page that it sends one on to."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             words = answers(self.path)
-            body = b"" if isinstance(words, int) else words.encode()
-            self.send_response(words if isinstance(words, int) else 200 if words else 404)
+            leads = isinstance(words, str) and words.startswith("/")
+            body = b"" if leads or isinstance(words, int) else words.encode()
+            self.send_response(words if isinstance(words, int) else 302 if leads else 200 if words else 404)
+            if leads:
+                self.send_header("Location", words)
             self.send_header("Content-Type", "text/html" if self.path == "/" or body.startswith(b"<!doctype html>") else "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

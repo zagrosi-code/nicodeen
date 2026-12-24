@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -144,20 +145,49 @@ def test_folders_and_addresses_give_the_answer_that_git_gives(tmp_path, compare)
 
 def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_change(compare, tmp_path):
     def answers(path):
-        return 500 if path == "/broken" else "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a>" if path == "/" else ""
+        return {"/": "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a><a href=/export>Export</a>", "/broken": 500, "/export": 204}.get(path, "")
 
     with server(answers) as address:
         both = ("--before", address, "--after", address, *WIDE)
         code, data = compare(tmp_path, *both)
-        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened in either version: the server answers 500"}, ["/old"])
+        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened in either version: the server answers 500"}, ["/old", "/export"])
         said = FORGE.compare_report.lines(data)
-        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared. Compared with ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
+        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared. Compared with ") and "Opens in neither version: /old and /export." in said and "Looked at / at 800 px." in said
         assert compare(tmp_path, "/", "/old", *both)[1]["blocked"] == {"/old": "cannot be opened in either version: the server answers 404"}  # Somebody asked for it.
-        for page, wanted in (("/broken", 126), ("/old", 2)):
+        for page, wanted in (("/broken", 126), ("/old", 2), ("/export", 2)):
             code, data = compare(tmp_path, page, *both)
             assert code == wanted and data["error"].startswith(f"Nothing was compared: {page} cannot be opened in either version: the server answers "), data
     code, data = compare(tmp_path, "/list?page=2", *both)
     assert (code, data["error"]) == (126, "Nothing was compared: /list?page=2 cannot be opened in either version: net::ERR_CONNECTION_REFUSED. Is its server running?")
+
+
+def test_a_page_that_leads_to_another_one_in_both_versions_was_not_compared(compare, tmp_path):
+    page = "<!doctype html><html lang=en><title>Shop</title><h1>Shop</h1>"
+    pages = {"/": "/en/", "/en/": f"{page}<a href=/account>Account</a><a href=/bills>Bills</a>", "/login": page, "/account": "/login?next=/account", "/bills": f"{page}<meta http-equiv=refresh content='0;url=/login'>"}
+    with server(lambda path: pages.get(path.split("?")[0], "")) as address:
+        both = ("--before", address, "--after", address, *WIDE)
+        code, data = compare(tmp_path, *both)
+        assert (code, data["same"], data["led"], data["blocked"]) == (0, ["/", "/login"], ["/account", "/bills"], {}), data
+        said = FORGE.compare_report.lines(data)
+        assert said[0].startswith("Nothing in sight changed on 2 screens, ") and said[-3:] == ["Not compared: /account and /bills lead to /login.", "Looked at / and /login at 800 px.", "/ leads to /en/."]
+        # Somebody asked for this very page, by its address or in a plan.
+        code, data = compare(tmp_path, "/account", *both)
+        assert (code, data["error"]) == (2, "Nothing was compared: /account leads to /login in both versions. Name that page, or give design.json a state whose steps lead past it.")
+        write(tmp_path, {"design.json": json.dumps({"version": 1, "screens": {"account": {"open": "/account", "states": {"past it": {"do": [{"wait": 100}]}}}}})})
+        code, data = compare(tmp_path, *both)
+        assert (code, data["same"], [*data["blocked"]]) == (1, ["account (past it)"], ["account"]), data
+
+
+@pytest.mark.parametrize("asked, there, leads, still", [
+    ("/", "/en/", "/en/", True), ("/", "/#/home", "/#/home", True), ("/", "/index.html", "", None), ("/about", "/About/index.php", "", None), ("/our%20team.html", "/our team", "", None), ("/about", "/en-gb/about/", "/en-gb/about/", True),
+    ("/en/about", "/about", "/about", True), ("/me", "/login?next=/me", "/login", False), ("/me", "/", "/", False), ("/account", "/account/login", "/account/login", False), ("/#/account", "/#/login", "/#/login", False),
+    ("/list?page=2", "/list?page=2&sort=new", "", None), ("/list?page=2", "/list", "", None), ("/shop.php?page=account", "/shop.php?page=login", "/shop.php?page=login", False), ("/app/", "/app/#!/start", "/app/#!/start", True)])
+def test_a_page_leads_elsewhere_where_its_address_names_another_one(asked, there, leads, still):
+    for base in ("", "/v1"):
+        assert FORGE.site_pages.led(f"http://localhost:5000{base}{asked}", f"http://127.0.0.1:5000{base}{there}", base) == leads
+    assert still is None or FORGE.site_pages.itself(asked, leads) == still
+    for other in (f"http://localhost:8000{asked}", f"https://login.example.com{asked}", "chrome-error://chromewebdata/"):
+        assert (elsewhere := FORGE.site_pages.led(f"http://localhost:5000{asked}", other)) and not FORGE.site_pages.itself(asked, elsewhere)
 
 
 def test_an_old_page_that_its_server_refused_is_no_new_one(compare, tmp_path):
@@ -293,14 +323,17 @@ def test_a_pixel_that_is_a_shade_off_is_no_look_for_the_dark(shop, compare):
     assert code == 0 and says(data) == [(["terms.html"], "h1 “Our terms”: “Terms” → “Our terms”")] and data["looked_at"]["terms.html"]["at"] == ["800 px"]
 
 
-def test_a_file_that_only_the_dark_look_loads_is_no_file_that_no_screen_loads(shop, compare):
+def test_a_file_that_only_the_dark_look_loads_is_no_file_that_no_screen_loads(shop, compare, tmp_path):
     sign = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30'><rect width='90' height='30' fill='%s'/></svg>"
-    write(shop, {"day.svg": sign % "#246", "night.svg": sign % "#9cf", "terms.html": SHOP["terms.html"] + "<picture><source srcset=night.svg media='(prefers-color-scheme:dark)'><img src=day.svg alt=Logo></picture>"})
+    was = {**SHOP, "day.svg": sign % "#246", "night.svg": sign % "#9cf", "terms.html": SHOP["terms.html"] + "<picture><source srcset=night.svg media='(prefers-color-scheme:dark)'><img src=day.svg alt=Logo></picture>"}
+    write(tmp_path / "old", was)
+    write(shop, was)
     commit(shop, "Logo")
     write(shop, {"night.svg": sign % "#fc9"})
-    code, data = compare(shop, "--before", "HEAD", "--meant", "nothing", *WIDE)
-    assert code == 1 and says(data) == [(["terms.html"], "img “Logo”: drawn differently in the dark at 800 px")]
-    assert data["notes"] == [] and data["looked_at"]["index.html"]["at"] == ["800 px"]  # It has no look for the dark.
+    for before in ("HEAD", str(tmp_path / "old")):
+        code, data = compare(shop, "--before", before, "--meant", "nothing", *WIDE)
+        assert code == 1 and says(data) == [(["terms.html"], "img “Logo”: drawn differently in the dark at 800 px")], data
+        assert data["notes"] == [] and data["looked_at"]["index.html"]["at"] == ["800 px"]  # It has no look for the dark.
 
 
 def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, tmp_path):
@@ -309,6 +342,7 @@ def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, t
     commit(theme)
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css")})
     commit(shop, "Theme")
+    git_out(shop, "config", "diff.ignoreSubmodules", "all")  # As a project may do to keep `git status` short.
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css").replace("<h1>Team", "<h1>Our team")})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
     assert code == 0 and says(data) == [(["team.html"], "h1 “Our team”: “Team” → “Our team”")]
@@ -323,10 +357,41 @@ def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, t
     commit(theme)
     code, data = compare(shop, "--before", "HEAD", *WIDE)
     assert (code, data["same"], data["blocked"]) == (1, ["index.html", "terms.html"], {
-        "team.html": f"loads theme/theme.css, and the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
+        "team.html": f"loads theme/theme.css, whose old version is out of reach: the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
     code, data = compare(shop, "/team.html", "--before", "HEAD", "--serve", FILES, *WIDE)  # Where only the server knows which page takes what from it.
     assert (code, data["changed"], data["blocked"]) == (1, ["/team.html"], {
-        "theme": f"changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C theme fetch origin {was}`."})
+        "theme": f"changed, but its old version is out of reach, so both copies have it as it is now: the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
+
+
+def test_a_submodule_that_is_not_here_or_lies_in_another_one_was_not_compared(shop, compare):
+    theme, base = write(shop / "theme", {"theme.css": "h1{color:#246}", ".gitignore": "dist"}), write(shop / "theme/base", {"base.css": "h1{color:#246}"})
+    pages = {name: SHOP["team.html"].replace("styles.css", f"theme/{style}") for name, style in {"index.html": "base/base.css", "team.html": "theme.css", "terms.html": "dist/app.css"}.items()}
+    write(shop, pages)
+    for repo in (base, theme):
+        git_out(repo, "init", "-q", "-b", "main")
+        commit(repo)
+    commit(shop, "Theme")
+    write(theme, {"base/base.css": "h1{color:#c00}", "dist/app.css": "h1{color:#c00}"})
+    commit(base)
+    again = "Check the old version out beside this one, with its submodules, and name its folder, or the address where it runs, with --before."
+    code, data = compare(shop, "--before", "HEAD", *pages, *WIDE)
+    assert data["blocked"].pop("terms.html").startswith("loads theme/dist/app.css, which Git does not keep, so there is no old one to compare with.")
+    assert (code, data["same"], data["blocked"]) == (1, ["team.html"], {"index.html": f"loads theme/base/base.css, whose old version is out of reach: theme/base is a submodule in a submodule. {again}"}), data
+    code, data = compare(shop, *(f"/{name}" for name in pages), "--before", "HEAD", "--serve", FILES, *WIDE)
+    assert (code, data["same"], data["blocked"]) == (1, ["/index.html", "/team.html"], {
+        "theme/base": f"changed, but its old version is out of reach, so both copies have it as it is now: theme/base is a submodule in a submodule. {again}",
+        "/terms.html": "loads theme/dist/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
+    commit(theme)
+    commit(shop, "Red")
+    shutil.rmtree(theme)
+    theme.mkdir()  # As a clone has it before anybody asks for its submodules.
+    lost = "loads theme/theme.css, whose old version is out of reach: the commit that theme was at is not here."
+    code, data = compare(shop, "--before", "HEAD~1", "team.html", *WIDE)
+    assert code == 2 and data["error"] == f"Nothing was compared: team.html {lost} Fetch it with `git submodule update --init theme`."
+    git_out(shop, "rm", "-q", "--cached", "theme")
+    write(shop, {"team.html": SHOP["team.html"]})  # What only the old page asks for counts as well.
+    code, data = compare(shop, "--before", "HEAD~1", "team.html", *WIDE)
+    assert code == 2 and data["error"] == f"Nothing was compared: team.html {lost} {again}"
 
 
 def test_a_folder_within_a_site_takes_its_styles_from_above(shop, compare):
@@ -396,8 +461,23 @@ def test_a_plan_gives_the_screens_and_their_states(shop, compare):
     write(shop, {"index.html": SHOP["index.html"] + menu.replace("id=menu", "id=other")})
     code, data = compare(shop, "--before", "HEAD", "--screen", "home (menu open)", *WIDE)
     assert (code, data["lost"], list(data["looked_at"])) == (1, ["home (menu open)"], ["home (menu open)"]) and "can no longer be reached" in data["wrong"][0]["says"]
+    commit(shop, "Other menu")
+    write(shop, TALLER)
+    code, data = compare(shop, "--before", "HEAD", "--screen", "home (menu open)", "--screen", "team", *WIDE)
+    assert (code, data["changed"], [*data["blocked"]]) == (1, ["team"], ["home (menu open)"])  # Somebody asked for it.
     code, data = compare(shop, "--screen", "till")
     assert code == 2 and data["error"].endswith("has no screen named till.")
+
+
+def test_a_state_that_only_a_phone_can_reach_is_there_in_both_versions(shop, compare):
+    menu, styles = "<button id=burger onclick='list.hidden = false'>Menu</button><ul id=list hidden><li class=choice>Bread</li></ul>", SHOP["styles.css"] + "@media(min-width:600px){#burger{display:none}}"
+    plan = {"home": {"open": "index.html", "states": {"menu": {"do": [{"click": "#burger"}]}}}}
+    write(shop, {"index.html": SHOP["index.html"] + menu, "styles.css": styles, "design.json": json.dumps({"version": 1, "screens": plan})})
+    commit(shop, "Menu")
+    write(shop, {"styles.css": styles + ".choice{color:#c00}"})
+    code, data = compare(shop, "--before", "HEAD", "--width", 390, *WIDE)
+    assert (code, data["changed"], data["same"], data["absent"], data["notes"]) == (0, ["home (menu)"], ["home"], [], ["Neither version has home (menu) at 800 px."]), data
+    assert FORGE.compare_report.lines(data)[0].startswith("1 of 2 screens changed") and data["looked_at"]["home (menu)"]["at"] == ["390 px"]
 
 
 def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, compare):
@@ -406,6 +486,8 @@ def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, comp
     write(shop, {"dist/app.css": SHOP["styles.css"], "index.html": SHOP["index.html"].replace("styles.css", "dist/app.css") + "<p>More</p>"})
     code, data = compare(shop, "--before", "HEAD", "index.html", *WIDE)
     assert code == 2 and data["error"].startswith("Nothing was compared: index.html loads dist/app.css, which Git does not keep, so there is no old one to compare with. If it is built, give the command")
+    (shop / "dist/app.css").unlink()  # Nor is it any better where nobody has built it.
+    assert compare(shop, "--before", "HEAD", "index.html", *WIDE) == (code, data)
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "gone.css") + "<p>More</p>"})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
     assert code == 0 and "Neither version has gone.css, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root." in data["notes"]
@@ -414,10 +496,23 @@ def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, comp
     assert code == 2 and data["error"].startswith("Nothing was compared: team.html loads main.ts, which no browser can run before it is built, so this site needs its server. Add --serve")
 
 
+def test_a_folder_of_a_site_that_git_does_not_have_never_passes_for_one_that_did_not_change(shop, compare):
+    built = SHOP["index.html"].replace("styles.css", "app.css")
+    write(shop, {".gitignore": "dist\npublic/app.css\n", "public/index.html": built, "public/terms.html": SHOP["terms.html"]})
+    commit(shop, "Built")
+    write(shop, {"src/app.scss": "h1 { color: red }", "dist/index.html": built, "dist/app.css": SHOP["styles.css"], "public/app.css": SHOP["styles.css"]})
+    for folder, args in ((shop, ("--root", "dist")), (shop / "dist", ())):
+        code, data = compare(folder, "--before", "HEAD", *args, *WIDE)
+        assert code == 2 and data["error"].startswith(f"Found no page in {(shop / 'dist').resolve()} but index.html, which Git does not keep, so there is no old one to compare with. If it is built, give"), data
+    code, data = compare(shop, "--before", "HEAD", "--root", "public", *WIDE)  # The page is Git's, and its styles are not.
+    assert (code, data["same"], [*data["blocked"]]) == (1, ["terms.html"], ["index.html"]) and data["blocked"]["index.html"].startswith("loads app.css, which Git does not keep, "), data
+
+
 def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     red, blue = (f'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="{ink}"/></svg>' for ink in ("#c00", "#00c"))
     oid = hashlib.sha256(red.encode()).hexdigest()
-    write(shop, {".gitattributes": "*.svg filter=lfs\n", "sign.svg": f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(red)}\n", "terms.html": SHOP["terms.html"] + "<img src=sign.svg alt=Sign>"})
+    pointer, page = f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(red)}\n", SHOP["terms.html"] + "<img src=sign.svg alt=Sign>"
+    write(shop, {".gitattributes": "*.svg filter=lfs\n", "sign.svg": pointer, "terms.html": page, "site/sign.svg": pointer, "site/terms.html": page})
     commit(shop, "Sign")
     write(shop, {"sign.svg": blue})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
@@ -433,6 +528,9 @@ def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     for args, page in ((("--before", "HEAD", "terms.html", *WIDE), "terms.html"), (("/terms.html", *served), "/terms.html")):
         code, data = compare(shop, *args)
         assert code == 0 and says(data) == [([page], "img “Sign”: drawn differently")]
+    write(shop, {"site/sign.svg": red})
+    code, data = compare(shop / "site", "--before", "HEAD", *WIDE)  # The rule for LFS lies above the site.
+    assert (code, data["same"], data["blocked"]) == (0, ["terms.html"], {}), data
 
 
 def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, tmp_path):
@@ -445,6 +543,7 @@ def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, 
             (shop, ("css",), "css is a folder. Name the pages in it"),
             (shop, ("--before", "main", "--after", "change"), "change is no folder and no address. To look at another branch, check it out beside this one"),
             (shop, ("--meant", "a["), "--meant a[ is neither a screen here nor a CSS selector. The screens: index.html, team.html and terms.html."),
+            (shop, ("--meant", "a[title='::b']:before, .sm\\:before\\:flex::after"), "which no selector finds. Name the element itself: a[title='::b'], .sm\\:before\\:flex"),
             (shop, ("--before", "nowhere"), "nowhere names no commit here."),
             (shop, ("--after", "."), "--after goes with a --before"),
             (shop, ("none.html",), "There is no none.html, neither now nor before."),

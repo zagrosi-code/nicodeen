@@ -6,6 +6,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import time
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -17,11 +18,12 @@ from . import compare_page, compare_report, compare_screen, design_plan, held_pa
 from . import design as _design
 from . import design_look as _look
 from .compare_report import Look, listed
-from .design_versions import OutOfReach, Versions, elsewhere, versions
+from .design_versions import UNBUILT, UNKEPT, OutOfReach, Versions, elsewhere, versions
 from .site_pages import Place, shown
 
 SHOWN = {".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm"}  # Files that a page may show.
 RIGHT = "words => { try { document.createDocumentFragment().querySelector(words); return true; } catch { return false; } }"  # Whether they are a CSS selector.
+PART = re.compile(r"(?<![:\\]):(?:before|after|first-l(?:ine|etter))\b|::[\w-]+(?:\([^)]*\))?|\[[^\]]*\]", re.IGNORECASE)  # What CSS draws in an element and no selector finds. In brackets the same signs are words.
 
 
 def compare(args) -> int:
@@ -97,7 +99,8 @@ def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home:
     names = site_pages.pages([*site_pages.held(folder), *site_pages.held(was)] if both.changed is None else [
         name for name in (*site_pages.kept(folder), *both.changed) if (folder / name).is_relative_to(here)], (folder, was), both.changed or ())
     if not names:
-        raise ValueError(f"Found no page in {folder} that a browser can open by itself. {version_servers.advice(folder)}")
+        built = site_pages.pages(site_pages.held(folder), (folder,))
+        raise ValueError(f"Found no page in {folder} but {listed(built, 3)}, {UNKEPT}" if built else f"Found no page in {folder} that a browser can open by itself. {version_servers.advice(folder)}")
     if left := names[site_pages.MOST:]:
         both.notes.append(f"Not looked at: {listed(left, 5)}. Name pages to look at those alone.")
     return [site_pages.file_place(folder, name, home) for name in names[:site_pages.MOST]]
@@ -125,6 +128,8 @@ def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any
         for words, fine in zip(selectors, share([right])[0]):
             if not fine:
                 raise ValueError(f"--meant {shown(words)} is neither a screen here nor a CSS selector. The screens: {listed(place.label for place in places)}.")
+            if (element := PART.sub(lambda part: part[0] if part[0].startswith("[") else "", words)) != words:
+                raise ValueError(f"--meant {shown(words)} names what CSS draws in an element, which no selector finds. Name the element itself: {shown(element) or '*'}")
     return screens, selectors
 
 
@@ -172,7 +177,7 @@ def _compare(args) -> int:
         running = not (both.now.folder and both.before.folder)
         if both.guessed and args.meant:
             raise ValueError(f"{both.guessed} A checkout in CI needs the whole history, which actions/checkout gets with fetch-depth: 0.")
-        if both.changed == set():
+        if both.changed == set() and not both.unkept:
             if args.out:
                 compare_page.clear(storage.resolve_path(args.out))
             return _design._print({"success": True, "compared_with": both.named, "changed": [], "notes": both.notes}, 0, lambda data: [
@@ -200,27 +205,29 @@ def _compare(args) -> int:
                     both.met(got.asked)
             except OutOfReach as exc:
                 got = compare_screen.Screen("unread", str(exc))
-            if got and both.left:
-                ignored = {name: vital for asked, vital in sorted(got.missed.items()) if (name := both.left.named(asked))}
-                if name := next((name for name, vital in ignored.items() if vital), None):
-                    got = compare_screen.Screen("unread", f"loads {name}, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server.")
-                else:
-                    both.left.asked.update(ignored)
+            if got and running and (name := _wanting(both, got)):
+                got = compare_screen.Screen("unread", f"loads {name}, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server.")
+            if got and got.state == "led" and (args.page or plan):  # Somebody asked for this very page.
+                got.state = "unread"
             if size is sizes[-1] and light is None:
                 _design._step(place.label, places)
             return got and Look(place.label, size.width, bool(how.get("dark")), got, files, place.own, place.label in screens)
 
         looks = share([lambda browser, job=(place, size, args.dark, None): look(*job, browser) for place in places for size in sizes])
         # What changed in the light may have changed in the dark too, or there alone, wherever the page has a look for it. A file that no page asks for in the light may be for that look.
-        dim = any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in (both.changed or set()) - both.loaded)
+        dim = both.changed is None or any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in both.changed - both.loaded)  # Without Git, nobody knows of such a file yet.
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and (dim or found.files != []) and found.got.state in ("changed", "same")]
         looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got): look(*job, browser) for place, found in again]))
-        if all(look.got.state in ("absent", "unread") or look.got.state == "lost" and look.got.failed for look in looks):
+        if all(look.got.state in (*compare_report.CLOSED, "unread") or look.got.state == "lost" and look.got.failed for look in looks):
             failed, why = any(look.got.failed for look in looks), {look.got.why: [one.screen for one in looks if one.got.why == look.got.why] for look in looks}
             said = "; ".join(f"{listed(dict.fromkeys(screens), 5)} {what.rstrip('.')}" for what, screens in [*why.items()][:3])
             raise (_browser.Unreachable if failed else ValueError)(f"Nothing was compared: {said}{'' if said.endswith('?') else '.'}{both.left or '' if failed else ''}")
         unfit = [words for index, words in enumerate(selectors) if not any(look.got.fits >> index & 1 for look in looks)]
-        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=both.left.behind if both.left else {}, asked={place.label for place in places} if args.page else set(), notes=[*both.notes, *_aside(both, looks)])
+        if not args.page:  # Of a page that somebody named, every width counts.
+            looks, narrow = compare_report.narrowed(looks)
+            both.notes += narrow
+        behind = {name: f"changed, but its old version is out of reach, so both copies have it as it is now: {why}" for name, why in both.submodules.items() if why and both.left}
+        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=behind, asked={place.label for place in places} if args.page or args.screen else set(), notes=[*both.notes, *_aside(both, looks)])
         if any(look.got.failed for look in looks) and str(both.left or ""):
             data["notes"].append(str(both.left).strip())
         if args.out:
@@ -228,13 +235,34 @@ def _compare(args) -> int:
     return _design._print(data, int(not data["success"]), compare_report.lines)
 
 
+def _wanting(both: Versions, got: compare_screen.Screen) -> str | None:
+    """The style or script that a page asked its server for in vain and that Git ignores, without which nobody knows what the page looks like. What else it went without is kept for the notes."""
+    ignored = {}
+    for asked, vital in sorted(got.missed.items()):
+        seen = vital or PurePosixPath(asked).suffix.lower() in SHOWN
+        if name := both.left and (both.left.named(asked) or seen and both.left.unmade(asked)):
+            ignored[name] = vital
+        elif seen and got.state != "new":  # What a new page lacks is wrong with it.
+            both.absent.add(asked)
+    if both.left and not any(ignored.values()):
+        both.left.asked.update(ignored)
+    return next((name for name, vital in ignored.items() if vital), None)
+
+
 def _aside(both: Versions, looks: list[Look]) -> list[str]:
     """What changed and no screen here shows, what a page went without, and what changed while they were looked at."""
-    left = sorted(name for name in (both.changed or set()) - both.loaded - {look.own for look in looks} if PurePosixPath(name).suffix.lower() in SHOWN and not any(part.startswith(".") for part in PurePosixPath(name).parts))
-    lost = sorted(name for name in both.absent if PurePosixPath(name).suffix.lower() in SHOWN)
+    def ours(names: set[str]) -> list[str]:
+        """Those that no tool keeps for itself, first what a page may show and last what lies among tests."""
+        paths = [path for path in map(PurePosixPath, names) if not any(part.startswith(".") and part != ".." for part in path.parts)]
+        return [path.as_posix() for path in sorted(paths, key=lambda path: (not site_pages.ASIDE.isdisjoint(path.parts), path.suffix.lower() not in SHOWN | UNBUILT, path))]
+
+    left = [name for name in ours((both.changed or set()) - both.loaded - {look.own for look in looks}) if PurePosixPath(name).suffix.lower() in SHOWN]
+    lost = sorted(name for name in both.absent if name.startswith("/") or PurePosixPath(name).suffix.lower() in SHOWN)  # A server is asked for a path.
     old = [name for name in both.missing if both.left and name not in both.loaded]
-    return [*([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
-            *([f"Neither version has {listed(lost, 4)}, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root."] if lost else []),
+    quiet = [] if any(look.got.state in ("changed", "new", "lost") for look in looks) else ours(both.unseen - {*old, *(name for name, why in both.submodules.items() if why)})
+    return [*([f"{listed(quiet, 5)} changed, and only the server knows which screens show {'it' if len(quiet) == 1 else 'them'}. Name those screens, if they are not among the ones here."] if quiet else []),
+            *([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
+            *([f"Neither version has {listed(lost, 4)}, which a page asks for.{'' if lost[0].startswith('/') else ' If they lie elsewhere, name the folder the site is served from with --root.'}"] if lost else []),
             *([f"No old version was there of {listed(old, 4)}, which no page asked for by that name. {both.missing[old[0]]}"] if old else []),
             *([f"Left out of both copies, as Git ignores it, and so not compared: {listed(sorted(both.left.asked), 4)}."] if both.left and both.left.asked else []),
             *([f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {listed(sorted(both.restless))}. Run it again."] if both.restless else [])]

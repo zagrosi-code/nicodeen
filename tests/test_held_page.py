@@ -158,6 +158,23 @@ def test_a_request_that_never_ends_is_waited_for_once(page, monkeypatch):
             release.set()
 
 
+def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):
+    release = threading.Event()
+
+    def answers(path):
+        if path == "/icon.svg":
+            release.wait(120)
+        return {"/": "<link rel=icon href=/icon.svg><meta http-equiv=refresh content='1;url=/home'>", "/home": "<!doctype html><p id=out>Home</p>"}.get(path, "")
+
+    with server(answers) as address:
+        try:
+            begun = time.monotonic()
+            page.open(address, 100)
+            assert said(page) == "Home" and time.monotonic() - begun < 50
+        finally:
+            release.set()
+
+
 def test_an_answer_that_is_never_read_to_its_end_is_waited_for_once(page, monkeypatch):
     monkeypatch.setattr(FORGE.held_page, "PATIENCE", 0.5)
     with server(lambda _: "<p id=out></p><script>new Response(new ReadableStream({start() {}})).json(); setTimeout(() => out.textContent = 'went on', 50)</script>") as address:
@@ -209,8 +226,11 @@ def test_a_page_of_the_old_kind_that_names_nothing_that_scrolls_is_read(held, bo
     assert {"html", "body" if "<body" in body else "frameset"} <= {one.tag for one in seen.kin.values()} and len(seen.stops) == 1
 
 
-def test_a_page_that_sends_its_visitor_on_is_followed(held, tmp_path):
-    (tmp_path / "index.html").write_text("<p>Wait</p><script>setTimeout(() => location.replace('home.html'), 300)</script>")
+@pytest.mark.parametrize("wait", [300, 2500])
+def test_a_page_that_sends_its_visitor_on_is_followed(held, tmp_path, wait):
+    (tmp_path / "index.html").write_text(f"<p>Wait</p><script>setTimeout(() => location.replace('home.html'), {wait})</script>")
     (tmp_path / "home.html").write_text("<p id=out></p><script>setTimeout(() => out.textContent = 'Home', 200)</script>")
     with FORGE.design._site(tmp_path) as home:
-        assert words(visit(held, f"{home}/index.html"))["out"] == "Home"
+        seen = visit(held, f"{home}/index.html")
+        assert (words(seen)["out"], seen.landed) == ("Home", "/home.html")
+        assert visit(held, f"{home}/home.html").landed == ""
