@@ -1,4 +1,5 @@
 """Test fixtures keep fresh verified modules without importing the whole runtime."""
+import argparse
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path, PureWindowsPath
 import pytest
 
 from forge_test_helpers import save_run
-from runtime_support import load_entrypoint, load_runtime
+from runtime_support import load_entrypoint, load_runtime, loaded_modules
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/zagrosi_skills.py"
 
@@ -28,12 +29,26 @@ def test_runtime_manifest_keys_and_cli_dispatch_ignore_native_path_separators(tm
 
 def test_small_unit_fixture_loads_only_requested_modules():
     runtime = load_runtime(SCRIPT)
-    prefix = runtime.package.__name__ + "."
-    assert not any(name.startswith(prefix) for name in sys.modules)
+    assert loaded_modules(runtime.package) == set()
     assert runtime.markdown.requirement_ids("REQ-1 REQ-10") == ["REQ-1", "REQ-10"]
-    loaded = {name.removeprefix(prefix) for name in sys.modules if name.startswith(prefix)}
+    loaded = loaded_modules(runtime.package)
     assert "markdown" in loaded
     assert not loaded & {"detached_context", "recovery", "installation", "cli"}
+
+
+def test_the_command_line_loads_no_command_it_does_not_run():
+    """Each command first reads the options of all: they stand in modules that import none of the code that answers them."""
+    runtime = load_runtime(SCRIPT)
+    pending, handlers = [runtime.cli.build_parser()], set()
+    loaded = loaded_modules(runtime.package)
+    while pending:
+        parser = pending.pop()
+        handlers.add(parser.get_default("handler"))
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                pending += action.choices.values()
+    answering = {module.rpartition(".")[2] for module, _ in handlers - {None}}
+    assert len(answering) > 50 and answering & loaded == {"cli"}
 
 
 def test_fixture_patches_cannot_leak_between_runtimes(monkeypatch):

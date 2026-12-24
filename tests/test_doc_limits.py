@@ -1,18 +1,12 @@
 """Documentation stays short: every page has a word limit, and the ceilings of longer pages only go down."""
-import ast
-import re
-import subprocess
-
-import pytest
-
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, limits_on_main
 
 # Words, as `wc -w` counts them.
 LIMIT = 1_000
 # Pages over the limit, at their current size. A cut lowers a page's ceiling, and nothing raises one: new text replaces
 # old text, or moves to the topic's own page.
 CEILINGS = {
-    "AGENTS.md": 1_129,
+    "AGENTS.md": 1_124,
     "docs/attestations.md": 1_547,
     "docs/collaboration.md": 1_580,
     "docs/project-ledger.md": 1_395,
@@ -57,15 +51,8 @@ def test_every_page_keeps_to_its_word_limit():
 
 def test_ceilings_only_go_down():
     """Compared with the commit this branch left main at, no ceiling rises and no page gains one."""
-    def git(*args):
-        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True)
-        return result.stdout.decode("utf-8") if result.returncode == 0 else ""
-
-    base = git("merge-base", "HEAD", "origin/main").strip()
-    earlier = re.search(r"^CEILINGS = (\{.*?^\})", base and git("show", f"{base}:tests/test_doc_limits.py"), re.M | re.S)
-    if not earlier:
-        pytest.skip("Needs a Git checkout whose origin/main has this test")
-    before = ast.literal_eval(earlier[1])
-    raised = [f"{page}: {before.get(page, LIMIT):,} to {words:,} words" for page, words in CEILINGS.items()
-              if words > before.get(page, LIMIT)]
-    assert not raised, "A ceiling may only go down:\n" + "\n".join(raised)
+    before = limits_on_main("tests/test_doc_limits.py")
+    ceilings, limit = before["CEILINGS"], before["LIMIT"]
+    raised = [f"{page}: {ceilings.get(page, limit):,} to {words:,} words" for page, words in CEILINGS.items()
+              if words > ceilings.get(page, limit)]
+    assert LIMIT <= limit and not raised, "A ceiling may only go down:\n" + "\n".join(raised)

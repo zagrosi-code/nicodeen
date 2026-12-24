@@ -117,7 +117,7 @@ def test_declaration_change_carries_the_origin_verbatim(forge, tmp_path, capsys)
     assert commands["commands"]["reanchor"][-4:] == ["--section", SECTION, "--reason", "<finding>"]
     assert "implement-reanchor" in commands["next_action"]
     code, payload = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
-    assert code == 0 and "implement-reanchor" in forge.output.agent_view(payload)["next_command"], payload
+    assert code == 0 and "implement-reanchor" in forge.agent_view.agent_view(payload)["next_command"], payload
     code, payload = reanchor(forge, capsys, planning)
     assert code == 0, payload
     pair = saved_pair(forge, planning)
@@ -316,7 +316,7 @@ def test_reanchor_refusals_change_nothing(forge, tmp_path, capsys, monkeypatch):
 
     assert "rerun without --base" in refused("reanchor-refused", "--base", "HEAD")
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", held)
+        patched.setattr(forge.verification, "verification_lock", held)
         assert f"--section {SECTION} --stage amended" in refused("reanchor-unneeded")
         edit_contract(planning)  # A contract-only change is an amendment, not a re-anchor.
         assert "--stage amended" in refused("reanchor-unneeded")
@@ -327,7 +327,7 @@ def test_reanchor_refusals_change_nothing(forge, tmp_path, capsys, monkeypatch):
     add_check(planning, target)
     assert "adds none" in refused("reanchor-refused", "--base", "HEAD")
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", held)
+        patched.setattr(forge.verification, "verification_lock", held)
         assert "rerun" in refused("reanchor-busy")
         # Progress that disagrees with the pair is refused before the run waits for the lock.
         good = events.read_bytes()
@@ -345,7 +345,7 @@ def test_reanchor_refusals_change_nothing(forge, tmp_path, capsys, monkeypatch):
         yield
 
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", raced)
+        patched.setattr(forge.verification, "verification_lock", raced)
         assert "changed while this run waited" in refused("reanchor-refused")
     declare(planning, {"version": 1, "mode": "not_required", "reason": "Documentation-only: nothing to preserve."})
     assert "required" in refused("reanchor-refused")
@@ -583,7 +583,7 @@ def test_compatibility_reference_documents_reanchor():
                    "`whole_change_review.reanchors`"):
         assert phrase in text, phrase
     # Every refusal the command gives is documented under its own code.
-    codes = set(re.findall(r'"(reanchor-[a-z]+)"', (ROOT / "scripts/forge/reanchor.py").read_text(encoding="utf-8")))
+    codes = set(re.findall(r'"(reanchor-[a-z]+)"', (ROOT / "scripts/forge/checks/reanchor.py").read_text(encoding="utf-8")))
     assert codes == {"reanchor-busy", "reanchor-refused", "reanchor-unneeded", "reanchor-unsaved"}
     assert all(f"`{code}`" in text for code in codes), codes
     finish = " ".join((ROOT / "skills/implement/references/finish-review.md").read_text(encoding="utf-8").split())

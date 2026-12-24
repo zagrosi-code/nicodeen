@@ -1,0 +1,130 @@
+"""Rule delete-outside-project: refuse a recursive or forced delete that reaches outside the project."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from itertools import takewhile
+
+from .guard_config import RULES
+from .guard_context import Context, Finding, acts, quoted
+from .guard_copies import rsync_deleted
+from .guard_powershell import ITEM_VALUES, PWSH_PATHS, REMOVE_ITEM, piped_items
+from .shell_options import abbreviation
+from .shell_state import Shell, Value
+from .shell_targets import Target
+
+_DELETERS = frozenset({"rm", "remove-item", "ri", "del", "erase", "rd", "rmdir", "rimraf"})
+_RM_LONG = ("--recursive", "--force", "--dir", "--interactive", "--one-file-system", "--preserve-root",
+            "--no-preserve-root", "--verbose", "--help", "--version")
+
+
+def _delete_operands(context: Context, shell: Shell, name: str | None, pwsh: bool
+                     ) -> tuple[bool, bool, list[list[Value] | None]]:
+    """Whether a delete is recursive or forced, whether a word only the shell knows may make it so, and its
+    operands, read as rm, Remove-Item and cmd read them. `pwsh` when Remove-Item binds them; del, erase and rd
+    keep cmd's switches in any shell, since a Windows host may hand the command to cmd."""
+    maybe = any(values is None or (len(values) > 1 and any(value.text[:1] in "-/" for value in values))
+                for values in shell.argv[1:])
+    forced = name == "rimraf"
+    switches = shell.dialect == "cmd" or name in ("del", "erase", "rd")
+    operands: list[list[Value] | None] = []
+    index, options = 1, True
+    while index < len(shell.argv):
+        values, text = shell.argv[index], shell.text(index)
+        index += 1
+        lowered = (text or "").lower()
+        if text is None or not options:
+            operands.append(values)
+        elif text == "--":
+            options = False
+        elif switches and re.fullmatch(r"(?:/[a-z])+|/[a-z]:\S*", lowered):
+            forced |= bool(set(lowered.partition(":")[0][1::2]) & set("sqf"))  # rd /s, del /s/q /f.
+        elif pwsh and lowered[:1] == "-" and lowered[:2] != "--" and (
+                found := abbreviation(lowered[1:].partition(":")[0], REMOVE_ITEM)):
+            attached = text.partition(":")[2]
+            forced |= found in ("recurse", "force")
+            if found in ITEM_VALUES:
+                # PowerShell's file system provider reads a leading `~` in any path as the home folder.
+                value = [Value(context.expand_home(attached))] if attached else (
+                    shell.argv[index] if index < len(shell.argv) else None)
+                index += 0 if attached else 1
+                if found in PWSH_PATHS:
+                    operands.append(value)
+        elif lowered.startswith("--"):
+            forced |= abbreviation(lowered.partition("=")[0], _RM_LONG) in ("--recursive", "--force")
+        elif lowered.startswith("-") and len(lowered) > 1:
+            forced |= bool(re.fullmatch(r"-[a-z]*[rf][a-z]*", lowered))
+        else:
+            operands.append(values)
+    return forced, maybe, operands
+
+
+def _may_delete(shell: Shell, pwsh: bool) -> bool:
+    """Whether a command only the shell knows may be a delete: its words name one, as after `$SUDO`, or rm or Remove-Item
+    takes each of its options, unlike the `-m` of `$PY -m pytest -rf`."""
+    texts = [shell.text(index) or "" for index in range(1, len(shell.argv))]
+    if any(text.rpartition("/")[2].lower() in _DELETERS for text in texts):
+        return True
+    for option in (text.partition("=")[0] for text in takewhile(lambda text: text != "--", texts) if text.startswith("-")):
+        if not (re.fullmatch(r"-[dfiIPRrvWx]*", option) or option.startswith("--") and abbreviation(option, _RM_LONG)
+                or pwsh and abbreviation(option[1:].partition(":")[0].lower(), REMOVE_ITEM)):
+            return False
+    return True
+
+
+def deleted_targets(context: Context, shell: Shell) -> list[Target]:
+    """What a command deletes recursively or by force, or through `find`, `xargs` or `rsync --delete`."""
+    name = shell.program
+    if name == "find":
+        deletes, targets = context.find_targets(shell)
+        return targets if deletes else []
+    if name == "rsync":
+        return rsync_deleted(context, shell)
+    # PowerShell outside Windows runs rm and rmdir as programs, not as Remove-Item.
+    native = shell.dialect == "posix" or (shell.dialect == "pwsh" and not context.nt and name in ("rm", "rmdir"))
+    pwsh = (shell.dialect == "pwsh" and not native) or name in ("remove-item", "ri")
+    if name in _DELETERS and not (name == "rmdir" and native):
+        forced, maybe, operands = _delete_operands(context, shell, name, pwsh)
+        if pwsh and forced and not operands and (source := context.items_source(shell.feed)) is not None:
+            return piped_items(context, source)  # Remove-Item deletes what its pipeline hands it.
+    elif name is None and shell.argv and _may_delete(shell, pwsh):
+        forced, _, operands = _delete_operands(context, shell, None, pwsh)  # An unknown command with delete flags.
+        maybe = False
+    else:
+        return []
+    fed = any(values and any(value.feed is not None for value in values) for values in operands)
+    if not (forced or fed or maybe):
+        return []
+    if not (forced or fed):
+        operands = [values for values in operands if values is not None]  # An unknown word may be the flag.
+    return [target for values in operands for target in context.targets(values, shell.cwd)]
+
+
+def _delete_finding(context: Context, target: Target) -> Finding | None:
+    rule = RULES[0]
+    path = target.path
+    if path is None:
+        return Finding(rule, f"it deletes {target.shown}, a path the guard cannot resolve.", context.how_written(rule))
+    kind = context.protected(path)
+    if target.contents:
+        if context.inside(path, context.target) or (kind is None and (
+                context.in_temp(path, strict=False) or context.allowed(rule, path))):
+            return None
+    elif kind is None and (context.inside(path, context.target, strict=True) or context.in_temp(path)
+                           or context.allowed(rule, path)):
+        return None
+    what = f"everything inside {quoted(path)}" if target.contents else quoted(path)
+    if kind:
+        return Finding(rule, f"it deletes {what}, {kind}.", context.how_user(rule))
+    return context.allows(rule, f"it deletes {what}, outside the project.", path)
+
+
+def delete_rule(context: Context) -> Iterator[Finding]:
+    if not context.shell_call:
+        return
+    for shell in context.commands:
+        if acts(shell):
+            for target in deleted_targets(context, shell):
+                if finding := _delete_finding(context, target):
+                    yield finding

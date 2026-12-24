@@ -1,0 +1,98 @@
+"""Read the routes of Python: FastAPI, Flask and their like, classes with a function for each method, and Django's tables."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+
+from .caller_checks import CHECK, Door
+from .project_code import NO_NAME, WORD, Sources
+from .route_files import METHODS, PYTHON_ROUTERS
+from .scanned_code import PREFIX, Answer, Code, Scope, addresses, first_mark, join_address, scope_at
+
+DECORATOR = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)(?P<verb>\w+)[ \t]*(?P<open>\()?", re.MULTILINE)
+DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P<open>\()?")
+ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
+ADDED = re.compile(r"\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
+HTTP_METHODS = re.compile(r"\bmethods?\s*=\s*(?:[\[({][^\])}]*|[\"']\w+)")
+HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_slashes)\s*=")
+CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
+DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
+DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
+PLAIN_VIEW = re.compile(r"^(?:include|admin|RedirectView|TemplateView|static|serve)$")
+
+
+def _verbs(given: str, other: str) -> str:
+    """The methods that `methods=[…]` names."""
+    found = HTTP_METHODS.search(given)
+    return "|".join(re.findall(r"[A-Z]{3,}", found[0].upper().partition("=")[2])) or "ALL" if found else other
+
+
+def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer, asks: str) -> Iterator[Door]:
+    """A class that answers each method with a function of its own name."""
+    text = answer.text
+    verbs = list(CLASS_VERB.finditer(text))
+    head = text[:re.search(r"^[ \t]+(?:@|(?:async\s+)?def\b)", text, re.MULTILINE).start()] if verbs else text
+    code = Code(text, ".py")
+    for verb, own in [(verb[1].upper(), f"{head}\n{code.block(first_mark(code, verb.start(1)))}") for verb in verbs] or [("ALL", text)]:
+        yield Door(verb, path, name, sources.line(name, at), own, f"{asks}\n{sources.in_front(own, answer.file)}")
+
+
+def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+    text, bare = code.text, code.bare
+    scopes = [Scope(match.end(), len(text), match["name"], given[1] if (given := PREFIX.search(text, match.end(), code.end(match.start("open")))) else "",
+                    text[match.start():code.end(match.start("open")) + 1]) for match in PYTHON_ROUTERS.finditer(bare)]
+    group: list[re.Match[str]] = []
+    for mark in DECORATOR.finditer(bare):
+        group.append(mark)
+        after = code.end(mark.start("open")) + 1 if mark["open"] else mark.end()
+        if not (written := DEFINES.match(bare, after)):
+            if not re.match(r"\s*@", bare[after:after + 200]):
+                group = []
+            continue
+        whole = code.block(group[0].start())
+        front = sources.in_front(whole, name)
+        # What a function takes that is no part of the address comes from the caller too, unless something else fills it in.
+        takes = [bare[start:end] for start, end in code.parts(written.start("open"))] if written["open"] and written["kind"] == "def" else []
+        sent = tuple(re.match(r"\**(\w*)", one)[1] for one in takes if not re.search(r"\b(?:Depends|Security|Annotated)\b", one))
+        for one in group:
+            spans = code.parts(one.start("open")) if one["open"] else []
+            if one["verb"] in ("on_request", "on_call"):
+                yield Door(ROUTED[one["verb"]], written["name"], name, sources.line(name, one.start()), whole, front)
+            if one["verb"] not in ROUTED or not spans:
+                continue
+            scope = scope_at(scopes, one["on"].rstrip("."), one.start())
+            named = next((start + key.end() for start, end in spans if (key := re.match(r"(?:path|rule|route)\s*=\s*", bare[start:end]))), None)
+            first = spans[0] if named is None else (named, next(end for start, end in spans if start < named <= end))
+            paths = [path for path in addresses(code, *first, bool(scope.end)) if path.startswith(("/", "$", "{")) or not path and one["on"]]
+            for path in paths if "=" not in bare[slice(*first)] else ():
+                address = join_address(scope.prefix, path or "/")
+                if written["kind"] == "class":
+                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name), scope.asks)
+                else:
+                    yield Door(_verbs(text[one.start("open"):code.end(one.start("open"))], ROUTED[one["verb"]]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", None, sent)
+        group = []
+    for match in ADDED.finditer(bare):
+        opening = match.start("open")
+        spans = code.parts(opening)
+        paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])]
+        asks = scope_at(scopes, bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip().rstrip("."), match.start())
+        rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)])]
+        behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
+        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)]))
+        for path in (path for span in paths for path in addresses(code, *span, False)):
+            if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
+                yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks)
+            else:
+                yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
+                           f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing)
+    for match in DJANGO.finditer(bare) if DJANGO_FILE.search(bare) else ():
+        spans = code.parts(match.start("open"))
+        if len(spans) < 2 or not re.match(r"[rRfF]?[\"']", text[slice(*spans[0])]):
+            continue
+        view = [word for word in WORD.findall(bare[slice(*spans[1])]) if word not in NO_NAME]
+        behind = sources.follow(name, code, spans[1:2])
+        if view and (not any(PLAIN_VIEW.match(word.partition(".")[0]) for word in view) or CHECK.search(bare, *spans[1])):
+            path = text[slice(*spans[0])].lstrip("rRfF").strip("\"'")
+            yield Door("ALL", "/" + path.lstrip("^/"), name, sources.line(name, match.start()), f"{text[slice(*spans[1])]}\n{behind.text}", behind.front,
+                       behind.missing if not CHECK.search(bare, *spans[1]) else None, ("id",) if match["set"] else ())  # A set answers for one record as well.

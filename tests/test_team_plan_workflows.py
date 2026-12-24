@@ -7,12 +7,13 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from forge_test_helpers import load_zagrosi_module
+from runtime_support import module_name
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_checks import block, contract
 from test_project_commands import BOUND_BY_PERMISSIONS, UNKNOWN_HOME, link_to_itself, unreadable
 from test_rule_briefs import symlink
 from test_team_git import git
-from test_team_workflows import call, configure, record, repositories, reserve, setup, team, verify
+from test_team_workflows import call, configure, record, repositories, reserve, reserved_scope, setup, team, verify
 
 
 @pytest.fixture
@@ -23,21 +24,21 @@ def prepared(tmp_path, monkeypatch):
     planning = make_plan(target / '.git/forge-plans/prepared')
     current = {'stale': False, 'descriptor': {'path': '.forge/plans/labels', 'digest': 'a' * 64,
                                             'commit': 'b' * 40, 'section': None}}
-    api = ModuleType(f'{forge.package.__name__}.team_plans')
+    api = ModuleType(module_name(forge.package, 'team_plans'))
 
     def validate(path, selected_target=None):
         if path.resolve() != planning.resolve():
             return None
         if current['stale']:
-            raise forge.team_state.TeamError('team-plan-stale', 'The canonical plan changed; prepare it again.')
+            raise forge.models.TeamError('team-plan-stale', 'The canonical plan changed; prepare it again.')
         if selected_target is not None and selected_target.resolve() != target.resolve():
-            raise forge.team_state.TeamError('team-plan-target', 'The prepared target changed.')
+            raise forge.models.TeamError('team-plan-target', 'The prepared target changed.')
         return dict(current['descriptor'])
 
     api.validate = validate
     api.mutable_path = lambda root, destination: destination.is_relative_to(root / 'implementation')
     monkeypatch.setitem(sys.modules, api.__name__, api)
-    monkeypatch.setattr(forge.package, 'team_plans', api, raising=False)
+    monkeypatch.setattr(sys.modules[forge.team_state.__package__], 'team_plans', api, raising=False)
     return forge, planning, target, current
 
 
@@ -260,10 +261,10 @@ def test_nested_prepared_contract_cannot_be_rewritten_by_authoring_helper(prepar
 
 def test_prepared_scope_reserves_only_code_and_validates_target(prepared):
     forge, planning, target, _ = prepared
-    _, paths = forge.team_workflow.plan_scope(planning, target, target, SECTION)
+    _, paths = reserved_scope(forge, planning, target, target, SECTION)
     assert paths == ['src/labels.py', 'tests/test_labels.py']
-    with pytest.raises(forge.team_state.TeamError, match='target'):
-        forge.team_workflow.plan_scope(planning, target / 'other', target, SECTION)
+    with pytest.raises(forge.models.TeamError, match='target'):
+        reserved_scope(forge, planning, target / 'other', target, SECTION)
 
 
 @pytest.mark.parametrize('change', ['missing', 'path', 'digest', 'commit', 'section'])
@@ -281,7 +282,7 @@ def test_guard_requires_exact_prepared_contract_binding(prepared, monkeypatch, c
 
 
 def bind_guard(forge, planning, target, monkeypatch, descriptor, *, full=False):
-    key, _ = forge.team_workflow.plan_scope(planning, target, target, None if full else SECTION)
+    key, _ = reserved_scope(forge, planning, target, target, None if full else SECTION)
     context = {'repo': SimpleNamespace(root=target),
                'checkout': {'bindings': {key: {'session_id': 'a' * 32, 'generation': 'b' * 32}}},
                'snapshot': SimpleNamespace(revision='c' * 40)}
@@ -302,14 +303,14 @@ def test_guard_validates_once_and_rechecks_the_next_observation(prepared, monkey
     forge, planning, target, current = prepared
     descriptor = {**current['descriptor'], 'section': None if full else SECTION}
     bind_guard(forge, planning, target, monkeypatch, descriptor, full=full)
-    validate = forge.package.team_plans.validate
+    validate = forge.team_plans.validate
     calls = []
 
     def observed(*args):
         calls.append(args)
         return validate(*args)
 
-    monkeypatch.setattr(forge.package.team_plans, 'validate', observed)
+    monkeypatch.setattr(forge.team_plans, 'validate', observed)
     assert forge.team_workflow.guard(planning, target, SECTION)['success']
     assert calls == [(planning, target)]
     current['stale'] = True
@@ -370,14 +371,14 @@ def test_snapshot_validates_once_and_rechecks_next_observation(prepared, monkeyp
     (planning / 'codex-plan.md').write_text(marker + 'END_FORGE_META -->\n' + body, encoding='utf-8')
     index.write_text(rest.replace('END_MANIFEST', 'section-02-other\nEND_MANIFEST'), encoding='utf-8')
     (planning / 'sections/section-02-other.md').write_text(body.replace(SECTION, 'section-02-other'), encoding='utf-8')
-    validate = forge.package.team_plans.validate
+    validate = forge.team_plans.validate
     calls = []
 
     def observed(*args):
         calls.append(args)
         return validate(*args)
 
-    monkeypatch.setattr(forge.package.team_plans, 'validate', observed)
+    monkeypatch.setattr(forge.team_plans, 'validate', observed)
     def snapshot():
         return (forge.mutable_inputs.verification_snapshot(planning, target) if kind == 'verification' else
                 forge.mutable_inputs.contract_snapshot(planning, SECTION, target_dir=target))
@@ -392,7 +393,7 @@ def test_snapshot_validates_once_and_rechecks_next_observation(prepared, monkeyp
 
 def test_setup_rechecks_before_publishing_configuration(prepared, monkeypatch, capsys):
     forge, planning, target, current = prepared
-    monkeypatch.setattr(forge.compatibility, 'activate', lambda *args: current.update(stale=True))
+    monkeypatch.setattr(forge.reanchor, 'activate', lambda *args: current.update(stale=True))
     code, result = setup(forge, capsys, planning, target)
     assert code == 1 and not result['success'], result
     assert not (planning / 'implementation/zagrosi_implement_config.json').exists()
@@ -423,13 +424,13 @@ def test_changed_canonical_contract_cannot_produce_passing_capture(prepared, mon
         section.write_text(section.read_text() + block(contract()), encoding='utf-8')
         (target / 'source.py').write_text('value = 1\n', encoding='utf-8')
         (target / 'checks.py').write_text('assert True\n', encoding='utf-8')
-        forge.compatibility.activate(planning, target, SECTION)
+        forge.reanchor.activate(planning, target, SECTION)
 
     def capture(command, *args):
         current['stale'] = True
         return {'source': 'captured', 'command': command, 'exit_code': 0, 'outcome': 'passed'}
 
-    monkeypatch.setattr(forge.verification, '_capture', capture)
+    monkeypatch.setattr(forge.verification, 'run_check', capture)
     extra = ['--stage', stage] if stage else []
     code, result = verify(forge, capsys, planning, target, '--section', SECTION, *extra,
                           '--', sys.executable, '-c', 'pass')
@@ -455,7 +456,7 @@ def test_drift_after_pending_receipt_prevents_execution(prepared, monkeypatch, c
         return {'source': 'captured', 'command': command, 'exit_code': 0, 'outcome': 'passed'}
 
     monkeypatch.setattr(forge.storage, 'write_json', write_pending)
-    monkeypatch.setattr(forge.verification, '_capture', capture)
+    monkeypatch.setattr(forge.verification, 'run_check', capture)
     code, result = verify(forge, capsys, planning, target, '--section', SECTION,
                           '--', sys.executable, '-c', 'pass')
     assert code == 1 and not result['success'], result

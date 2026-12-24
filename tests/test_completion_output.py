@@ -79,7 +79,7 @@ def test_successful_retry_names_saved_evidence_without_relabeling_history(comple
     assert payload["next_action"] in pretty
 
     before = copy.deepcopy(payload)
-    assert forge.output.format_pretty(payload) + "\n" == pretty
+    assert forge.readable.format_pretty(payload) + "\n" == pretty
     assert payload == before
     assert forge.output.print_json(payload, 0) == 0
     raw = capsys.readouterr().out
@@ -107,7 +107,7 @@ def test_history_does_not_hide_simultaneous_current_errors(forge):
         "diagnostics": [{"severity": "high", "code": "current-extra", "message": "CURRENT OTHER ERROR"}],
     }
     before = copy.deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     for text in ("CURRENT CANDIDATE ERROR", "CURRENT POSTFLIGHT ERROR", "CURRENT ENTRY ERROR",
                  "CURRENT OTHER ERROR", "repair current entry", "next-section", payload["section"], payload["state_path"]):
         assert text in pretty
@@ -127,7 +127,7 @@ def test_only_the_known_record_compatibility_history_is_historical(forge):
         "other": {"compatibility": {"prior_attempts": [{"error": "CURRENT UNRELATED ERROR"}]}},
     }
     before = copy.deepcopy(payload)
-    pretty = forge.output.format_pretty(payload)
+    pretty = forge.readable.format_pretty(payload)
     assert "KNOWN OLD ERROR" not in pretty
     for text in ("CURRENT RECORD SIBLING ERROR", "CURRENT ROOT ERROR", "CURRENT UNRELATED ERROR"):
         assert text in pretty
@@ -139,8 +139,8 @@ def test_absent_optional_completion_details_are_not_invented(forge):
     minimal = {"success": True, "recorded": True, "next_section": None}
     explicit_nulls = {**minimal, "section": None, "state_path": None, "record": None}
     before = copy.deepcopy(explicit_nulls)
-    pretty = forge.output.format_pretty(minimal)
-    assert forge.output.format_pretty(explicit_nulls) == pretty
+    pretty = forge.readable.format_pretty(minimal)
+    assert forge.readable.format_pretty(explicit_nulls) == pretty
     assert not re.search(r"\b(history|historical|retained|previous|prior)\b", pretty, re.I)
     assert explicit_nulls == before
 

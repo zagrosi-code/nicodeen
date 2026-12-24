@@ -315,7 +315,7 @@ def test_a_round_of_fixes_keeps_what_reviewers_saw(repo):
 def test_a_finish_check_that_passed_on_these_files_backs_the_claim(repo, forge):
     branch(repo, CHANGE)
     body = GOOD + "\nAll tests pass.\n"
-    store = forge.undo.open_store(repo)
+    store = forge.undo_store.open_store(repo)
     record = store.folder / f"check-{store.key}.json"
     record.write_text(json.dumps({"version": 1, "commands": ["npm test"], "tree": "x", "passed": "2026-12-23T01:00:00Z",
                                   "passed_tree": forge.finish_check._present(store)}))

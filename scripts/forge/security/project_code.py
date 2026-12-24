@@ -1,0 +1,182 @@
+"""The project's own code for the security scan: its files apart from tests, where each function is written, and what a named handler does."""
+
+from __future__ import annotations
+
+import functools
+import os
+import posixpath
+import re
+from collections.abc import Iterator
+from pathlib import Path, PurePosixPath
+
+from ..changes import changed_file as _changed_file
+from ..changes import integrity as _integrity
+from ..changes import provenance as _provenance
+from ..core import recognize_tests as _recognize_tests
+from ..plan import evidence as _evidence
+from .route_files import OWN_TEST, is_addressed, makes_routes
+from .scanned_code import INLINE, Answer, Code, first_mark, written
+
+READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
+TESTS = re.compile(r"\b(?:describe|it|test|expect|suite|beforeEach|supertest|pytest|unittest)\b\s*[.(]|\bassert\b|\btesting\.T\b|\bdef test_")
+EXPORTS = re.compile(r"(?<![\w$.])(?:export\s+(?:(?P<function>(?:async\s+)?function\b\s*\*?\s*(?P<named>[\w$]+))|(?:const|let|var|class)\s+(?P<name>[\w$]+)|(?P<default>default)\b(?:\s+(?:async\s+)?(?:function|class)\s+(?P<its>[\w$]+))?"
+                     r"|(?:const\s*)?(?P<list>\{))|(?:module\.)?exports\.(?P<common>[\w$]+)\s*=(?!=)|module\.exports\s*(?P<whole>=)(?!=))")
+FROM = re.compile(r"\s*(?:from\s*[\"']([^\"']+)[\"']|=\s*([\w$.]+))")
+NEEDED = re.compile(r"(?:^[ \t]*@|\b(?:Depends|Security|method_decorator)\(\s*)(\w+(?:\.\w+)*)", re.MULTILINE)
+
+DEFINED = re.compile(r"(?:\bfunction\s*\*?\s+|\b(?:const|let|var)\s+|\bdef\s+|\bfn\s+|\bfunc\s+(?:\([^)]*\)\s*)?|\bclass\s+|\bexports\.)(?P<name>[A-Za-z_$][\w$]*)\s*(?=[=(:<{])"
+                     r"|^[ \t]+(?:(?:static|public|private|protected|override|readonly|async)\s+)*(?!(?:if|for|while|switch|catch|return|function|with|await)\b)(?P<member>[A-Za-z_$][\w$]*)"
+                     r"(?=\s*(?:\([^;{}]*\)\s*(?::[^;{}=]*)?\{|[=:]\s*(?:async\s*)?(?:function\b|\([^;{}]*\)\s*(?::[^;{}=]*)?=>|\w+\s*=>)))", re.MULTILINE)
+DEFAULT = re.compile(r"(?:\bexport\s+default\s+|\bmodule\.exports\s*=\s*)(?:(?P<same>[A-Za-z_$][\w$]*)\s*(?:;|$)|(?=async\b|function\b|\(|[\w$.]+\s*(?:=>|\()))", re.MULTILINE)
+MODULE = re.compile(r"(?:/(?:index|mod|__init__))?\.[^./]+$")  # What an import leaves out of a file's path.
+IMPORTS = re.compile(r"\b(?:import|export|const|let|var)\b(?P<names>[^;\"'`=()]{1,2000}?)(?:\bfrom\s*|=\s*(?:await\s+)?(?:require|import)\(\s*)[\"'](?P<script>[^\"'\n]+)[\"']"
+                     r"|^[ \t]*from\s+(?P<module>[\w.]+)\s+import\s+(?P<taken>\([^)]*|[^\n(]+)|^[ \t]*import\s+(?P<whole>[\w.]+)(?:[ \t]+as[ \t]+(?P<alias>\w+))?", re.MULTILINE)
+IMPORTED = re.compile(r"\b(?!(?:type|as)\b)(?P<name>[A-Za-z_$][\w$]*)(?:\s*(?::|\bas\b)\s*(?P<alias>[\w$]+))?")
+WORD = re.compile(r"(?<![\w$.\"'`:])[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*)*(?!\s*(?::(?!:)|=(?![=>]))|[\w$])")
+NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
+RECEIVERS = frozenset({"this", "self", "bind", "call", "as_view", "default"})  # Parts of a name that name no code of the project.
+
+
+class Sources:
+    """The project's own code, apart from its tests and what tools generate."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.names = [path.as_posix() for path in _evidence.evidence_files(root)]
+        try:
+            listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", check=False) or ""
+        except ValueError:  # Git is missing.
+            listed = ""
+        # An address can hold a word such as `build`, which elsewhere names what a tool made.
+        self.names += sorted({name for name in listed.split("\0") if name and is_addressed(name) and os.path.isfile(root / name)}.difference(self.names))
+        self.code: dict[str, str] = {}
+        self.tests: dict[str, str] = {}
+        self.large: list[str] = []
+        for name in self.names:
+            if PurePosixPath(name).suffix.lower() in READ:
+                text = self.text(name)
+                if not text and (root / name).stat().st_size > 1024 * 1024:
+                    self.large.append(name)
+                if is_addressed(name):
+                    self.code[name] = text
+                elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not makes_routes(name, text)):
+                    self.tests[name] = text
+                elif not _changed_file.GENERATED.search(name):
+                    self.code[name] = text
+        self._read: dict[str, Code] = {}
+        self._imports: dict[str, dict[str, tuple[str, str]]] = {}
+
+    def text(self, name: str) -> str:
+        return written(self.root / name)
+
+    def read(self, name: str) -> Code:
+        if name not in self._read:
+            self._read[name] = Code(self.code[name], PurePosixPath(name).suffix.lower())
+        return self._read[name]
+
+    def line(self, name: str, at: int) -> int:
+        return self.read(name).line(at)
+
+    def _imported(self, near: str) -> dict[str, tuple[str, str]]:
+        """The names that a file imports, each with where it comes from and what it is called there. A path from the project's top begins with a slash."""
+        if near not in self._imports:
+            names = self._imports[near] = {}
+            folder = f"/{PurePosixPath(near).parent.as_posix()}".removesuffix("/.")
+            for match in IMPORTS.finditer(self.code[near]):
+                if match["script"]:
+                    module = re.sub(r"\.[cm]?[jt]sx?$", "", match["script"])
+                    module = posixpath.normpath(f"{folder}/{module}") if module.startswith(".") else re.sub(r"^(?:@/|~/|#/?|/)+(?:src/)?", "", module)
+                    head, _, listed = match["names"].partition("{")
+                    names |= {one["name"]: (module, "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head.replace("*", "")))}
+                else:
+                    dotted, listed = match["module"] or match["whole"], match["taken"] or ""
+                    up = len(dotted) - len(dotted.lstrip("."))
+                    path = dotted.lstrip(".").replace(".", "/")
+                    module = posixpath.normpath("/".join([folder, *[".."] * (up - 1), path])) if up else path
+                    if match["whole"]:
+                        names[match["alias"] or dotted.partition(".")[0]] = (module, "")
+                names |= {one["alias"] or one["name"]: (module, one["name"]) for one in IMPORTED.finditer(re.sub(r"[#/].*", "", listed))}
+        return self._imports[near]
+
+    def _place(self, words: list[str], near: str) -> tuple[str, int] | None:
+        """Where the function or class is written: where this file imports it from, in this file, beside it, in the file or folder its name
+        begins with, or in the only file that has it. None where that leaves several."""
+        module, own = self._imported(near).get(words[0], ("", ""))
+        folder, places = PurePosixPath(near).parent, self._defined.get(words[-1], [])
+        part = len(words) > 1  # `orders.list`: the import may name a file, or a folder that holds it.
+        ends = (f"/{module.lstrip('/')}", *([posixpath.normpath(f"/{module}/{own}")] if part else []))
+        there = [[place for place in self._defined.get(name, []) if f"/{MODULE.sub('', place[0])}".endswith(ends)] for name in (words[-1:] if part else [own, "default"])] if module else []
+        named = [place for place in places if part and words[-2] in (PurePosixPath(place[0]).stem, PurePosixPath(place[0]).parent.name)]
+        # `orders := api.OrderAPI{DB: db}` says in which package the methods of `orders` stand.
+        made = re.search(rf"\b{re.escape(words[0])}\s*:?=\s*&?(\w+)\.\w+\s*[{{(]", self.code[near]) if part and near.endswith(".go") else None
+        packed = [place for place in places if made and PurePosixPath(place[0]).parent.name == made[1]]
+        for some in (*there, packed, [place for place in places if place[0] == near], [place for place in places if PurePosixPath(place[0]).parent == folder], named, places):
+            if some:
+                return some[0] if len(some) == 1 else None
+        return None
+
+    @functools.cached_property
+    def _defined(self) -> dict[str, list[tuple[str, int]]]:
+        """Where every function and class is written, and what each script hands out by default."""
+        found: dict[str, list[tuple[str, int]]] = {}
+        for file, text in self.code.items():
+            own: dict[str, int] = {}
+            for match in DEFINED.finditer(text):
+                if not text[text.rfind("\n", 0, match.start()) + 1:match.end()].lstrip().startswith(("//", "#", "*", "/*")):
+                    own.setdefault(match["name"] or match["member"], match.start())
+                    found.setdefault(match["name"] or match["member"], []).append((file, match.start()))
+            if (given := DEFAULT.search(text)) and (at := own.get(given["same"]) if given["same"] else given.start()) is not None:
+                found.setdefault("default", []).append((file, at))
+        return found
+
+    def definition(self, word: str, near: str) -> Answer:
+        """What a function or class named here does, with the decorators above it, or nothing where it is not clear which one is meant."""
+        words = [part for part in re.split(r"\.|::", word) if part not in RECEIVERS]
+        if not words or not (place := self._place(words, near)):
+            return Answer()
+        file, start = place
+        code = self.read(file)
+        return Answer(code.block(first_mark(code, start)), file=file)
+
+    def in_front(self, text: str, near: str) -> str:
+        """What the decorators and dependencies of a Python function do, which its own code only names."""
+        words = dict.fromkeys(match[1] for match in NEEDED.finditer(text)) if near.endswith(".py") else ()
+        return "\n".join(filter(None, (self.definition(word, near).text for word in words)))
+
+    def follow(self, name: str, code: Code, spans: list[tuple[int, int]]) -> Answer:
+        """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
+        own, front, file, missing = [], [], "", None
+        for start, end in spans:
+            inline = INLINE.search(code.bare[start:end])
+            words: dict[str, bool] = {}  # Whether each is called here, as `wrap` is in `wrap(handler)`.
+            for match in WORD.finditer(code.bare, start, start + inline.start() if inline else end):
+                if match[0] not in NO_NAME and len(words) < 8:
+                    words.setdefault(match[0], bool(re.match(r"\s*\(", code.bare[match.end():end])))
+            answers = [] if inline or (start, end) != spans[-1] else [word for word, called in words.items() if not called] or list(words)
+            for word, called in words.items():
+                found = self.definition(word, name) if called or not inline else Answer()
+                if word in answers:
+                    own.append(found.text)
+                    file, missing = found.file or file, word
+                    front.append(self.in_front(found.text, found.file))
+                else:
+                    front.append(found.text)
+        return Answer("\n".join(filter(None, own)), "\n".join(filter(None, front)), None if any(own) else missing, file)
+
+    def exports(self, name: str) -> Iterator[tuple[str, int, Answer]]:
+        """What a script hands out: each name, where it stands and the code behind it."""
+        code = self.read(name)
+        for match in EXPORTS.finditer(code.bare):
+            if match["list"]:
+                close = code.end(match.start("list"))
+                source = FROM.match(code.text, close + 1)
+                for start, end in code.parts(match.start("list")):
+                    own, _, given = code.text[start:end].partition(" as ")
+                    text = self.definition(source[2] if source and source[2] else own.strip(), name).text
+                    yield given.strip() or own.strip(), start, Answer(code.text[match.start():source.end() if source else close + 1] + "\n" + text, missing=None if text else own.strip())
+                continue
+            answer = Answer(code.block(match.start()))
+            if not match["function"] and not match["its"]:  # A value, which may only name the function.
+                behind = self.follow(name, code, [(match.end(), match.start() + len(answer.text))])
+                answer = behind._replace(text=f"{answer.text}\n{behind.text}")
+            yield match["named"] or match["name"] or match["common"] or "default", match.start(), answer

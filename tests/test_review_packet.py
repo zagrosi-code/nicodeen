@@ -15,6 +15,7 @@ import pytest
 from attestation_support import (PLAN, RULINGS, SECOND, STATEMENT, WAIVER, add_section, as_pre_gate, check, commit,
                                  finish, forge as load_forge, git, new_repository, record_section, run)
 from forge_test_helpers import ROOT, broken_links
+from runtime_support import module_file
 from test_compact_plan import SECTION
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
@@ -603,7 +604,7 @@ def test_exhibits_are_listed_apart_and_verify_nothing(forge, tmp_path, monkeypat
     (evidence / "gone.png").unlink()
     code, result = packet(forge, repo)
     assert code == 0 and result["exhibits_not_here"] == ["E2 run.log (changed)", "E3 gone.png (missing)"], result
-    assert "Exhibits not here: E2 run.log (changed), E3 gone.png (missing)" in forge.output.format_pretty(result)
+    assert "Exhibits not here: E2 run.log (changed), E3 gone.png (missing)" in forge.readable.format_pretty(result)
     text = body(repo)
     rows = part(text, "Runtime exhibits (non-verifying)")
     assert rows[0] == forge.review_packet.NON_VERIFYING and "verify nothing" in rows[0]
@@ -662,7 +663,7 @@ def test_bundle_copies_checked_exhibits_outside_the_repository(forge, tmp_path):
     copies = ["exhibits/E1-home.png", "exhibits/E2-run.log", "exhibits/E3-my-shot-1-.png"]
     assert code == 0 and result["bundle"]["exhibits"] == copies, result
     assert result["bundle"]["unscanned"] == ["E1 home.png", "E3 my shot (1).png"]
-    assert "Unscanned: E1 home.png, E3 my shot (1).png\nNothing was uploaded" in forge.output.format_pretty(result)
+    assert "Unscanned: E1 home.png, E3 my shot (1).png\nNothing was uploaded" in forge.readable.format_pretty(result)
     assert (share / copies[0]).read_bytes() == PNG == (share / copies[2]).read_bytes()
     assert (share / copies[1]).read_text(encoding="utf-8") == "Opened the page.\n"
     shared = (share / "review-packet.md").read_text(encoding="utf-8")
@@ -785,8 +786,8 @@ def test_guide_documents_each_command_refusal_and_limit(forge):
         "review-packet", "review-findings check", "review-findings confirm", "usertest-exhibit"}
     assert [parser.parse_args(argv).bundle for argv in commands if argv[0] == "review-packet"] == [
         None, "~/review-bundles/feature"]
-    sources = "".join((ROOT / "scripts/forge" / name).read_text(encoding="utf-8")
-                      for name in ("review_findings.py", "exhibits.py", "review_packet.py"))
+    sources = "".join(module_file(name).read_text(encoding="utf-8")
+                      for name in ("review_findings", "exhibits", "review_packet"))
     # Beside the refusals these modules raise: the codes they return or pass through from the records they read.
     codes = {*re.findall(r'EvidenceError\("([a-z0-9-]+)"', sources), "invalid-record", "not-confirmed",
              "unsupported-plan", "external-plan-file", "plan-busy"}

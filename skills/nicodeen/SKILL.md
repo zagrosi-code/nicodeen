@@ -39,7 +39,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Starting point | Load |
 |---|---|
 | What nicodeen can do | [Help](../help/SKILL.md) |
-| Review an existing PR or diff without changes | [Review](../review/SKILL.md) |
+| Review a PR or diff without changes | [Review](../review/SKILL.md) |
 | Several products or planning units | [Project](../project/SKILL.md), then each ready unit; resume from its ledger |
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
@@ -47,7 +47,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
-| Simplify code or remove an agent's leftovers, with no change in behavior | [Cleanup](../cleanup/SKILL.md) |
+| Simplify code or remove an agent's leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
@@ -71,7 +71,7 @@ in that unit's folder.
 
 Use `lean` unless the user requests `standard`/`deep` or risk warrants it, and explain a depth change. Every depth
 keeps the same obligations.
-[State-first](../implement/references/state-first.md) lean is opt-in: use it only when the user asks or a
+[State-first](../implement/references/state-first.md) lean is opt-in: only when the user asks or a
 state-first `status.json` exists. [Direct](../implement/references/direct.md) is opt-in too. When a change meets
 all its criteria (a Git work tree; about 100 changed lines or fewer, no binary files; none of its risk triggers,
 such as a public contract, schema, migration, auth or payments; one owner), say so in one line, naming each, and
@@ -85,10 +85,10 @@ materially affect the result. The user's authorization governs commits and publi
 
 Apply the shared [engineering standard](../implement/references/engineering.md). Repair bad code on
 the task's path, with before/after checks. Before delivery, review the changed code and
-its callers once for regressions and needless complexity; record other debt separately.
+its callers once for regressions and needless complexity; record other debt.
 
 When asked for several providers/models, or for a concrete risk,
-use [provider reviews](references/providers.md) with one primary writer. Never substitute a provider/model
+use [provider reviews](references/providers.md) with one writer. Never substitute a provider/model
 silently or treat reviewer agreement as proof. Run delegated agents on the
 [model tier](references/providers.md) their role sets. Use `route-model` before delegating when preferences,
 risk or availability affect the choice ([examples](../../docs/routing.md)); report selected and observed models.

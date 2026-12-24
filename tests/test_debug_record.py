@@ -388,18 +388,18 @@ def test_a_command_that_cannot_run_is_no_symptom_and_no_red_run(debug):
 
 def test_a_run_that_leaves_processes_behind_proves_nothing(debug, monkeypatch):
     make_plan(debug.planning)
-    capture = debug.forge.verification._capture
+    capture = debug.forge.verification.run_check
 
     def leaves_processes(*args, **kwargs):
         return {**capture(*args, **kwargs), "termination_error": "a child process kept running"}
 
-    monkeypatch.setattr(debug.forge.verification, "_capture", leaves_processes)
+    monkeypatch.setattr(debug.forge.verification, "run_check", leaves_processes)
     assert "did not finish on its own (a child process" in refused(debug, "--symptom", "Checkout fails", argv=FAIL)
     monkeypatch.undo()
     investigated(debug)
     ok(debug, "--cause", "The coupon applies once per cart line", "--cites", "E1")
     (debug.target / "fixed").touch()
-    monkeypatch.setattr(debug.forge.verification, "_capture", leaves_processes)
+    monkeypatch.setattr(debug.forge.verification, "run_check", leaves_processes)
     error = refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=FAIL)
     assert "check did not finish on its own" in error and "symptom" not in error
     assert debug.status()["debug"]["failed_fixes"] == 0
@@ -495,11 +495,11 @@ def test_a_rehashed_entry_with_unusable_fields_is_damaged(debug, index, field, v
 
 
 def test_debug_record_is_cataloged_with_parsable_examples(debug):
-    row = next(row for row in debug.forge.policy.COMMAND_CATALOG if row["name"] == "debug-record")
+    row = next(row for row in debug.forge.command_catalog.COMMAND_CATALOG if row["name"] == "debug-record")
     parser = debug.forge.cli.build_parser()
     assert row["summary"] and row["examples"]
     for example in row["examples"]:
-        assert parser.parse_args(shlex.split(example)).handler == ("debugging", "debug_record"), example
+        assert parser.parse_args(shlex.split(example)).handler == ("implement.debugging", "debug_record"), example
 
 
 def test_status_resumes_the_case_and_survives_a_damaged_record(debug):
@@ -608,7 +608,7 @@ def test_readable_output_shows_the_case(debug):
     text = pretty("status", "--path", str(debug.record))
     assert f"Debug record: {debug.status()['debug']['error']}" in text and "gate-error" not in text
     # A state-first progress entry is not a next-section entry.
-    assert "Next entry" not in debug.forge.output.format_pretty(
+    assert "Next entry" not in debug.forge.readable.format_pretty(
         {"success": True, "section": "section-01", "stage": "done", "entry": {"state": "done"}})
 
 
@@ -1002,7 +1002,7 @@ def test_a_capture_observes_its_tree_once_before_and_once_after_it_runs(debug, m
         monkeypatch.setattr(module, name, wrapper)
 
     counted(debug.forge.state_first, "observe_tree", "observe_tree")
-    counted(debug.forge.verification, "_capture", "capture")
+    counted(debug.forge.verification, "run_check", "capture")
     # The unchanged tree is refused on the observation the check would run on, before the check runs.
     assert "Nothing changed since S1" in refused(debug, "--fix", "Nothing yet", "--req", "REQ-001", argv=FAIL)
     assert calls == {"observe_tree": 1, "capture": 0}
@@ -1070,7 +1070,7 @@ def test_a_fix_binds_its_tree_and_stands_on_no_run_without_one(debug, monkeypatc
     # The reproduction fails here, but with no tree to tell, E3 from another tree could carry the fix: it never runs.
     unobservable(debug, monkeypatch)
     ran: list = []
-    monkeypatch.setattr(debug.forge.verification, "_capture", lambda *args, **kwargs: ran.append(args))
+    monkeypatch.setattr(debug.forge.verification, "run_check", lambda *args, **kwargs: ran.append(args))
     assert "a link left the target" in refused(debug, "--fix", "Apply the coupon once", "--req", "REQ-001", argv=CHECK)
     assert not ran
     monkeypatch.undo()

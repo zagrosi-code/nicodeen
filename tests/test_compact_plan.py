@@ -278,7 +278,7 @@ def test_full_context_does_not_repeat_embedded_artifacts(forge, tmp_path, capsys
 def test_only_canonical_section_receives_the_plan_word_budget(forge, tmp_path, capsys, depth):
     planning = make_plan(tmp_path / "planning", depth)
     section = planning / "sections" / f"{SECTION}.md"
-    budgets = forge.markdown.word_budgets(depth)
+    budgets = forge.word_budgets.budgets(depth)
     text = section.read_text()
     case = 1
     while forge.markdown.word_count(text) <= budgets["section"]:
@@ -308,7 +308,7 @@ def test_canonical_section_prompts_include_budget_format_and_engineering(forge, 
     raw = prompt.read_text(encoding="utf-8")
     text = expanded_section_prompt(prompt)
     assert (raw == text) == (forge.markdown.word_count(text) <= 300)
-    assert f'{forge.markdown.word_budgets(depth)["plan"]} words max' in text
+    assert f'{forge.word_budgets.budgets(depth)["plan"]} words max' in text
     assert str(planning / "spec.md") in text
     assert str(planning / "sections/index.md") in text
     assert str(planning / "sections" / f"{SECTION}.md") in text
