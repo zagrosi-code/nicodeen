@@ -213,8 +213,7 @@ def test_what_this_user_cannot_open_is_named(forge, shop):
             path.chmod(0o755)
     assert [place["path"] for place in found["places"]] == ["shop/stock.py"] and found["gaps"][0] == "tests/test_stock.py: Permission denied"
     assert unread == {"shop/mail.py": "Permission denied", "shop/stock_mail.py": "a link or a submodule"}
-    assert [name for name in ("shop/new", "shop/mail.py", "tests/test_stock.py") if not any(name in gap for gap in report["not_looked_at"])] == []
-    assert report["tests"]["none_found"] == []  # The closed test may be about any of them.
+    assert [name for name in ("shop/new", "shop/mail.py") if not any(name in gap for gap in report["not_looked_at"])] == []
 
 
 def test_where_says_when_nothing_holds_the_words(shop):
@@ -240,7 +239,3 @@ def test_git_without_a_fast_search_or_out_of_time(forge, shop, monkeypatch, caps
     assert forge.entrypoint.main(["where", "letter", "--target-dir", str(shop)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert (report["places"][0]["tests"], bool(report["gaps"])) == ((["tests/test_flows.py"], False) if same else ([], True))
-    assert forge.entrypoint.main(["agent-ready", "--target-dir", str(shop)]) == 0
-    report = json.loads(capsys.readouterr().out)
-    gaps = [gap for gap in report["not_looked_at"] if "no code" not in gap]
-    assert ([item["path"] for item in report["tests"]["none_found"]], gaps) == ((["shop/stock.py"], []) if same else ([], ["the tests that use a file's names: Git did not finish the search"]))

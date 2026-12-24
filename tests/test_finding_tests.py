@@ -1,4 +1,4 @@
-"""Which tests are about a source file: by its name, by what they bring in and by the names they use."""
+"""Which tests are about a source file: by its name and by what they bring in."""
 
 from pathlib import PurePosixPath
 import time
@@ -54,11 +54,10 @@ ABOUT = {
     "a module that a fixture brings in": ({"tests/test_cookies/test_page1.py": PAGE.replace("FOLDER", "cookies"), "tests/test_body/test_page1.py": PAGE.replace("FOLDER", "body")}, "docs/cookies/page1.py", ["tests/test_cookies/test_page1.py"]),
     "a file of a package by its name": ({"packages/api/flows.test.ts": "import { PriceFilter } from '@shop/lib/filters';\nit('works', () => PriceFilter());\n", "packages/lib/package.json": '{"name": "@shop/lib"}'},
                                "packages/lib/filters.ts", ["packages/api/flows.test.ts"]),
-    "a name brought in from the root": ({"src/index.ts": "", "test/till/filters.test.ts": "import {\n  PriceFilter,\n} from '../../src';\nit('works', () => PriceFilter());\n",
+    "a name brought in from the root": ({"src/index.ts": "export * from './ui';\n", "src/ui/index.ts": "export {\n  PriceFilter,\n} from './filters';\n", "test/till/filters.test.ts": "import {\n  PriceFilter,\n} from '../../src';\nit('works', () => PriceFilter());\n",
                                          "test/money.test.ts": "import { PriceFilter } from '../src/ui/filters';\nit('works', () => PriceFilter());\n"}, "src/ui/filters.ts", ["test/till/filters.test.ts"]),
     "the one for the whole after that for the part": ({"tests/Integration/Mail/PriceFilterTest.php": A_TEST[".php"], "tests/Mail/PriceFilterTest.php": "public function testIt() { new PriceFilter(); }\n"},
                                                       "src/Mail/PriceFilter.php", ["tests/Mail/PriceFilterTest.php", "tests/Integration/Mail/PriceFilterTest.php"]),
-    "a name that goes on": ({"tests/Mail/PriceFilterRuleTest.php": A_TEST[".php"], "tests/Mail/MoneyTest.php": "public function testIt() { new PriceFilter(); }\n"}, "src/Mail/PriceFilter.php", ["tests/Mail/MoneyTest.php"]),
     "a namesake of another package": ({"src/Letters/Mail/PriceFilter.php": "", "tests/MoneyTest.php": "use Shop\\Letters\\Mail\\PriceFilter;\npublic function testIt() {}\n"}, "src/Till/Mail/PriceFilter.php", []),
     "a file whose name has a sign in it": ({"test/checkout.test.ts": "import * as till from '@/ui/price-filter';\nit('works', () => till.start());\n", "test/mail.test.ts": A_TEST[".ts"],
                                             "test/receipt.test.ts": "import * as till from '../src/ui/price-filter.js';\nit('works', () => till.start());\n"},
@@ -73,8 +72,10 @@ ABOUT = {
     "that of a folder in src": ({"docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/till';\nit('works', page);\n"}, "src/till/index.ts", ["test/desk.test.ts"]),
     "a package that a fixture holds another of": ({"packages/shop/package.json": '{"name": "shop"}', "test/app/node_modules/shop/package.json": '{"name": "shop"}', "test/app/node_modules/shop/ui/filters.js": "",
                                                    "test/till.test.ts": "import { PriceFilter } from 'shop/dist/ui/filters';\nit('works', () => PriceFilter());\n"}, "packages/shop/src/ui/filters.ts", ["test/till.test.ts"]),
-    "one beside an index, not one of those that bring it in": ({"src/ui/till/desk.ts": "export function PriceFilter() {}\n", "src/ui/till/index.ts": "export { PriceFilter } from './desk';\n", "src/ui/till/desk.test.ts": "import { PriceFilter } from './desk';\nit('works', PriceFilter);\n",
-                                                                "src/lib/mount.test.ts": "import { PriceFilter } from '../ui/till';\nit('works', PriceFilter);\n"}, "src/ui/till/index.ts", ["src/ui/till/desk.test.ts"]),
+    "one that brings in an index, not one beside it that is about its neighbour": (
+        {"src/ui/till/desk.ts": "export function PriceFilter() {}\n", "src/ui/till/index.ts": "import { money } from '../money';\nexport { PriceFilter } from './desk';\n", "src/ui/money.ts": "",
+         "src/ui/till/desk.test.ts": "import { PriceFilter } from './desk';\nimport { money } from '../money';\nit('works', PriceFilter);\n", "src/lib/mount.test.ts": "import { PriceFilter } from '../ui/till';\nit('works', PriceFilter);\n"},
+        "src/ui/till/index.ts", ["src/lib/mount.test.ts"]),
     "one of another package that has its name and brings it in": (
         {"mail/lib/rails/generators/filters/filters_generator.rb": "", "rails/test/generators/filters_generator_test.rb": f'require "rails/generators/filters/filters_generator"\n{A_TEST[".rb"]}',
          "rails/test/generators/names_test.rb": f'require "rails/generators/filters/filters_generator"\n{A_TEST[".rb"]}'},
@@ -84,33 +85,24 @@ ABOUT = {
          "packages/api/test/money.test.ts": "import { PriceFilter, priceRange } from '@shop/ui/filters';\nit('works', () => PriceFilter(priceRange()));\n",
          "packages/ui/test/desk.test.ts": "import { PriceFilter } from '../src/filters';\nit('works', () => PriceFilter());\n"},
         "packages/ui/src/filters.ts", ["packages/ui/test/desk.test.ts"]),
-    "one that is called after it and its folder before one that uses more of it": (
-        {"src/Mail/PriceFilter.php": "class PriceFilter {\n    public function priceRange() {}\n}\n", "tests/Mail/MailPriceFilterTest.php": "public function testIt() { new PriceFilter(); }\n",
-         "tests/Mail/MoneyTest.php": "public function testIt() { (new PriceFilter())->priceRange(); }\n"},
-        "src/Mail/PriceFilter.php", ["tests/Mail/MailPriceFilterTest.php", "tests/Mail/MoneyTest.php"]),
     "one that is called like another of its kind after its own": (
         {"tills/euro/filters.py": "", "tests/tills/euro/test_filters.py": brings("from tills.euro.filters import till"), "tests/tills/pound/tests.py": brings("from tills.pound.filters import PriceFilter", "PriceFilter()"),
          "tests/tills/euro/test_pound.py": brings("from tills.pound.filters import PriceFilter, price", "PriceFilter(price())")},
         "tills/pound/filters.py", ["tests/tills/pound/tests.py", "tests/tills/euro/test_pound.py"]),
     "the one called after a file that many use": (
-        {f"tests/Till/Flow{number}Test.php": "public function testIt() { new PriceFilter(); }\n" for number in range(13)} | {"tests/Mail/MailPriceFilterTest.php": "public function testIt() { new PriceFilter(); }\n"},
-        "src/Mail/PriceFilter.php", ["tests/Mail/MailPriceFilterTest.php"]),
+        {f"tests/till/test_flow_{number}.py": brings("from shop.mail.price_filter import PriceFilter", "PriceFilter()") for number in range(13)} | {"tests/test_mail_price_filter.py": brings("from shop.mail.price_filter import price", "price()")},
+        "shop/mail/price_filter.py", ["tests/test_mail_price_filter.py"]),
     "one called after it and its folder, wherever that lies": (
         {"src/lib/till/filters.ts": "export function PriceFilter() {}\nexport function priceRange() {}\n", "test/unit/till-filters.test.ts": "import { PriceFilter } from '../../src/lib/till/filters';\nit('works', PriceFilter);\n",
          "test/till/money.test.ts": "import { PriceFilter, priceRange } from '../../src/lib/till/filters';\nit('works', () => PriceFilter(priceRange()));\n"},
         "src/lib/till/filters.ts", ["test/unit/till-filters.test.ts", "test/till/money.test.ts"]),
     "one called after a part of its name": (
-        {"src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { public void OpenDesk() {} }\n",
-         "tests/Till/FilterTests.cs": "namespace Shop.Till;\n\npublic class FilterTests\n{\n    [Fact] public void Works() { new PriceFilter().OpenDesk(); }\n}\n",
-         "tests/Till/DeskTests.cs": "namespace Shop.Till;\n\npublic class DeskTests\n{\n    [Fact] public void Works() { new PriceFilter(new PriceFilter()).OpenDesk(); }\n}\n"},
-        "src/Till/PriceFilter.cs", ["tests/Till/FilterTests.cs", "tests/Till/DeskTests.cs"]),
+        {"src/till/filter.test.ts": "import { PriceFilter } from './price-filter';\nit('works', () => PriceFilter());\n", "src/till/desk.test.ts": "import { PriceFilter } from './price-filter';\nit('works', () => PriceFilter(PriceFilter()));\n"},
+        "src/till/price-filter.ts", ["src/till/filter.test.ts", "src/till/desk.test.ts"]),
     "one called after a namesake of it last": (
         {"tills/euro/filters.py": "", "tests/tills/pound/tests.py": brings("from tills.pound.filters import PriceFilter", "PriceFilter()"),
          "tests/tills/euro/test_filters.py": brings("from tills.euro.filters import till\nfrom tills.pound.filters import PriceFilter, price", "PriceFilter(price(till))")},
         "tills/pound/filters.py", ["tests/tills/pound/tests.py", "tests/tills/euro/test_filters.py"]),
-    "one that has one of many names from elsewhere": (
-        {"shop/__init__.py": "from .errors import *\n", "shop/compat.py": "class LetterError(Exception): ...\n", "shop/errors.py": "from .compat import LetterError\n\n\nclass LetterErrors(LetterError): ...\nclass PriceError(Exception): ...\nclass MoneyError(Exception): ...\n",
-         "tests/test_desk.py": brings("import shop\nfrom shop.compat import LetterErrors", "shop.errors.PriceError(shop.errors.MoneyError(LetterErrors))")}, "shop/errors.py", ["tests/test_desk.py"]),
     # In Ruby, a file of a library may well be called like a test, and only one that is named after it is told to be about it.
     "that of code called like a test": (RESPONSES, "lib/shop/testing/test_response.rb", ["test/dispatch/test_response_test.rb"]),
     "that of its namesake": (RESPONSES, "lib/shop/http/response.rb", ["test/dispatch/response_test.rb"]),
@@ -118,14 +110,13 @@ ABOUT = {
     # Each way to bring something in.
     "one that brings it in late": ({"src/flows.test.ts": "it('works', async () => {\n  const { PriceFilter } = await import(\n    './till/filters'\n  );\n});\n"}, "src/till/filters.ts", ["src/flows.test.ts"]),
     "one that requires it": ({"test/flows.test.js": "const { PriceFilter } = require('../lib/filters');\ntest('works', PriceFilter);\n", "lib/filters.js": "module.exports = { PriceFilter };\n"}, "lib/filters.js", ["test/flows.test.js"]),
-    "one that has its names from the package": (
-        {"shop/__init__.py": "from .till import *\n", "shop/till/__init__.py": "from .filters import PriceFilter, print_price\n", "shop/till/filters.py": "class PriceFilter: ...\ndef print_price(): ...\n",
-         "shop/till/old/filters.py": "class PriceFilter: ...\ndef print_price(): ...\n", "tests/test_flows.py": brings("from shop import PriceFilter, print_price", "print_price(PriceFilter())")},
-        "shop/till/filters.py", ["tests/test_flows.py"]),
-    "one in another package of Go": (
-        {"go.mod": "module example.com/shop\n\ngo 1.25\n", "till/filters.go": "package till\n\nfunc PriceFilter() {}\nfunc OverdueTotal() {}\n",
-         "test/flows/flows_test.go": 'package flows\n\nimport (\n\t"testing"\n\n\t"example.com/shop/till" // The desk.\n)\n\nfunc TestIt(t *testing.T) { till.PriceFilter(till.OverdueTotal()) }\n',
-         "test/bell/bell_test.go": 'package bell\n\nimport (\n\t"example.com/desk/till"\n\t"testing"\n)\n\nfunc TestIt(t *testing.T) { till.PriceFilter(till.OverdueTotal()) }\n'}, "till/filters.go", ["test/flows/flows_test.go"]),
+    "one that requires the folder it lies in": ({"packages/till/index.js": "", "packages/till/test/prices.test.js": "const till = require('..');\ntest('works', () => till.start());\n"}, "packages/till/index.js", ["packages/till/test/prices.test.js"]),
+    "one of Cypress": ({"src/flows.cy.tsx": "import { PriceFilter } from './filters';\nit('works', () => cy.mount(<PriceFilter />));\n"}, "src/filters.ts", ["src/flows.cy.tsx"]),
+    "one that begins with a byte order mark": ({"tests/test_flows.py": "\ufefffrom shop import filters\n\n\ndef test_it(): filters.price()\n"}, "shop/filters.py", ["tests/test_flows.py"]),
+    "one whose settings begin with a byte order mark": (
+        {"tsconfig.json": '\ufeff{"compilerOptions": {"paths": {"@lib/*": ["./src/shared/code/*"]}}}', "src/flows.test.ts": "import { PriceFilter } from '@lib/filters';\nit('works', () => PriceFilter());\n"}, "src/shared/code/filters.ts", ["src/flows.test.ts"]),
+    **{f"one of {name}": ({"test/flows.test.ts": f"import page from '../src/{name}';\nit('works', page);\n"}, f"src/{name}.ts", ["test/flows.test.ts"])  # Pages are called by what they answer to.
+       for name in ("[id]", "[...slug]", "+page.server", "$userId", "404", "price list", "_desk")},
     "one that uses a component": ({"src/PriceFilter.vue": "<script setup>\n</script>\n", "test/flows.test.ts": "import Filter from '../src/PriceFilter.vue';\nit('works', () => mount(Filter));\n"}, "src/PriceFilter.vue", ["test/flows.test.ts"]),
     "the file itself": ({"src/till/filters.rs": "pub struct PriceFilter;\n\n#[cfg(test)]\nmod tests {}\n", "tests/filters.rs": A_TEST[".rs"]}, "src/till/filters.rs", ["src/till/filters.rs"]),
     # What a test may look like.
@@ -140,25 +131,20 @@ ABOUT = {
     "one of QUnit": ({"src/filters.js": "", "test/filters_test.js": "const {module} = QUnit;\nmodule('filters', run);\n"}, "src/filters.js", ["test/filters_test.js"]),
     "one of Deno": ({"src/filters.test.ts": "Deno.test('works', () => {});\n"}, "src/filters.ts", ["src/filters.test.ts"]),
     # What has to say where a name comes from.
-    "one that brings in all of a package": (
-        {"src/main/java/shop/till/PriceFilter.java": "package shop.till;\n\nclass PriceFilter { void openDesk() {} }\n",
-         "src/test/java/shop/mail/MoneyTest.java": "package shop.mail;\n\nimport shop.till.*;\n\nclass MoneyTest {\n    @Test void works() { new PriceFilter().openDesk(); }\n}\n",
-         "src/test/java/shop/bell/BellTest.java": "package shop.bell;\n\nimport shop.desk.*;\n\nclass BellTest {\n    @Test void works() { new PriceFilter().openDesk(); }\n}\n"},
-        "src/main/java/shop/till/PriceFilter.java", ["src/test/java/shop/mail/MoneyTest.java"]),
+    "one that brings in all of its package": (
+        {"src/main/java/shop/till/PriceFilter.java": "package shop.till;\n\nclass PriceFilter { void openDesk() {} }\n", "src/main/java/shop/desk/PriceFilter.java": "package shop.desk;\n\nclass PriceFilter {}\n",
+         "src/test/java/shop/mail/PriceFilterTest.java": "package shop.mail;\n\nimport shop.till.*;\n\nclass PriceFilterTest {\n    @Test void works() { new PriceFilter().openDesk(); }\n}\n",
+         "src/test/java/shop/bell/PriceFilterTest.java": "package shop.bell;\n\nimport shop.desk.*;\n\nclass PriceFilterTest {\n    @Test void works() { new PriceFilter().openDesk(); }\n}\n"},
+        "src/main/java/shop/till/PriceFilter.java", ["src/test/java/shop/mail/PriceFilterTest.java"]),
     "one in a namespace inside its own": (
-        {"src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { public void OpenDesk() {} }\n",
-         "tests/Shop.Tests/MoneyTests.cs": "namespace Shop.Till.Tests;\n\npublic class MoneyTests\n{\n    [Fact] public void Works() { new PriceFilter().OpenDesk(); }\n}\n",
-         "tests/Shop.Tests/MailTests.cs": "using Shop.Till;\n\nnamespace Shop.Mail.Tests;\n\npublic class MailTests\n{\n    [Fact] public void Works() { new PriceFilter().OpenDesk(); }\n}\n",
-         "tests/Shop.Tests/BellTests.cs": "using Shop.Bell;\n\nnamespace Shop.Mail.Tests;\n\npublic class BellTests\n{\n    [Fact] public void Works() { new PriceFilter().OpenDesk(); }\n}\n"},
-        "src/Till/PriceFilter.cs", ["tests/Shop.Tests/MailTests.cs", "tests/Shop.Tests/MoneyTests.cs"]),
-    "one that sees all that the project has every file see": (
-        {"src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { public void OpenDesk() {} }\n", "tests/Usings.cs": "global using Shop.Till;\n",
-         "tests/BellTests.cs": "namespace Shop.Mail.Tests;\n\npublic class BellTests\n{\n    [Fact] public void Works() { new PriceFilter().OpenDesk(); }\n}\n"},
-        "src/Till/PriceFilter.cs", ["tests/BellTests.cs"]),
+        {"src/Till/PriceFilter.cs": "namespace Shop.Till;\n\npublic class PriceFilter { public void OpenDesk() {} }\n", "src/Bell/PriceFilter.cs": "namespace Shop.Bell;\n\npublic class PriceFilter { public void OpenDesk() {} }\n"}
+        | {f"tests/{folder}/PriceFilterTests.cs": f"{using}namespace Shop.{space}.Tests;\n\npublic class PriceFilterTests\n{{\n    [Fact] public void Works() {{ new PriceFilter().OpenDesk(); }}\n}}\n"
+           for folder, using, space in (("Money", "", "Till"), ("Mail", "using Shop.Till;\n\n", "Mail"), ("Letters", "using Shop.Bell;\n\n", "Mail"))},
+        "src/Till/PriceFilter.cs", ["tests/Mail/PriceFilterTests.cs", "tests/Money/PriceFilterTests.cs"]),
     "one that brings in this one of two": (
         {"src/Mail/PriceFilter.php": "namespace Shop\\Mail;\n\nclass PriceFilter {\n    public function openDesk() {}\n}\n", "src/Till/PriceFilter.php": "namespace Shop\\Till;\n\nclass PriceFilter {}\n",
-         "tests/MoneyTest.php": "use Shop\\Mail\\{Letter, PriceFilter};\n\npublic function testIt() { (new PriceFilter())->openDesk(); }\n",
-         "tests/BellTest.php": "use Shop\\Till\\PriceFilter;\n\npublic function testIt() { (new PriceFilter())->openDesk(); }\n"}, "src/Mail/PriceFilter.php", ["tests/MoneyTest.php"]),
+         "tests/Money/PriceFilterTest.php": "use Shop\\Mail\\{Letter, PriceFilter};\n\npublic function testIt() { (new PriceFilter())->openDesk(); }\n",
+         "tests/Bell/PriceFilterTest.php": "use Shop\\Till\\PriceFilter;\n\npublic function testIt() { (new PriceFilter())->openDesk(); }\n"}, "src/Mail/PriceFilter.php", ["tests/Money/PriceFilterTest.php"]),
     "those in Ruby that require it": (
         {"till/lib/shop/filters.rb": "module Shop\nend\n", "till/test/flows_test.rb": f'require "shop/filters"\n{A_TEST[".rb"]}', "till/test/desk/bell_test.rb": f"require_relative('../../lib/shop/filters')\n{A_TEST['.rb']}",
          "till/test/mail_test.rb": f'require "shop/filters/price"\n{A_TEST[".rb"]}', "till/test/desk/mail_test.rb": f'require_relative "../lib/shop/filters"\n{A_TEST[".rb"]}'},
@@ -200,15 +186,12 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
      "src/keys.test.ts": "import { hashApiKey, sendReminder } from './keys';\nit('works', () => hashApiKey(sendReminder()));\n"},
     {"src/till/billing.ts": "export function hashApiKey() {}\nexport function sendReminder() {}\n",  # What a file next to it defines as well.
      "src/mail/flows.test.ts": "import { hashApiKey, sendReminder } from '../till/keys';\nit('works', () => hashApiKey(sendReminder()));\n"},
-    {"src/main/java/Customer.java": "class Customer {\n    String getName() {\n    }\n    void setAddress() {\n    }\n}\n",  # Methods that many classes have.
-     "src/test/java/OrderTest.java": "class OrderTest {\n    @Test void works() { order.setAddress(order.getName()); }\n}\n"},
     {"src/index.ts": "export const start = 1;\n", "src/mail.test.ts": "import { send } from './mail';\nit('works', send);\n"},  # A test beside it that is about its neighbour.
     {"src/billing.ts": "export const sendReminder = () => 1;\nexport const overdueTotal = 2;\n", "tests/mail.test.ts": A_TEST[".ts"],  # Help for them, though it says "test(".
      "tests/helpers/api.ts": "import { overdueTotal, sendReminder } from '../../src/billing';\nexport const late = /days/.test(`${overdueTotal}`) && test(sendReminder());\n"},
     {"src/billing.ts": "export const sendReminder = () => 1;\nexport const overdueTotal = 2;\n", "test/mail.test.ts": A_TEST[".ts"],  # Though it holds what a test does.
      "test/lib/shop-test-utils.ts": "import { overdueTotal, sendReminder } from '../../src/billing';\nexport const each = (run) => describe(`${overdueTotal}`, () => run(sendReminder()));\n"},
     {"shop/billing.py": "", "shop/billing_test.py": '"""`shop billing-test`: whether the till answers."""\nassert True\n'},  # A command that tests something else.
-    {"src/billing.rs": "pub fn send_reminder() {}\npub struct OverdueTotal;\n", "tests/flows.test.ts": "it('works', () => send_reminder(new OverdueTotal()));\n"},  # The same names in two languages.
     {"Sources/Queue.swift": "final class Queue {}\n", "Tests/QueueTests.swift": "/// Waits for `Queue` on the calling test's task.\nextension Queue {}\n"},  # Prose about tests.
     {"src/main/java/shop/Utils.java": "", "src/test/java/shop/TestUtils.java": "class TestUtils {}\n"}, {"src/Case.php": "", "tests/TestCase.php": "public function testCase() {}\n"},  # Help for tests.
     {"shop/core/checks.py": "class PriceChecks: ...\n", "shop/mail/checks.py": "class MailChecks: ...\n", "tests/mail_tests/test_checks.py": A_TEST[".py"]},  # The test of a namesake.
@@ -222,8 +205,6 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
     {"web/src/billing.ts": "", "tests/test_billing.py": "from shop.till import billing\n" + A_TEST[".py"]},  # Of something in another language.
     {"a/src/billing.ts": "", "b/src/billing.ts": "", "b/src/billing.test.ts": A_TEST[".ts"]},  # The test of another package.
     {"packages/ui/src/format.ts": "", "packages/api/test/format.test.ts": A_TEST[".ts"]},
-    {"till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n",  # The same names in a package that knows nothing of this one.
-     "mail/flows_test.go": "package mail\n\nfunc TestIt(t *testing.T) { SendReminder(OverdueTotal()) }\n"},
     {"shop/billing.py": "def price(): ...\ndef tariff(): ...\n", "tests/test_desk.py": "from shop import desk\n\n\ndef test_it(): desk.price(desk.tariff())\n"},  # Two words that any file might define.
     {"shop/till/billing.py": "class TillDesk: ...\n", "tests/test_desk.py": "import billing\n\n\ndef test_it(): billing.TillDesk()\n"},  # A module at the root that is called like this one.
     {"src/till/index.ts": "", "till/index.ts": "", "test/desk.test.ts": "import page from '@/till';\nit('works', page);\n"},  # One of two folders that are as far away.
@@ -231,18 +212,13 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
     {"web/till/__init__.py": "", "shop/till/__init__.py": "", "web/tests/test_desk.py": "from shop.till import price\n\n\ndef test_it(): price()\n"},
     {"lib/desk/desk.ts": "", "lib/desk/index.ts": "", "lib/desk/package.json": '{\n  "name": "@shop/desk"\n}\n', "lib/mail/mail.test.ts": "import page from '@shop/desk';\nit('works', page);\n"},  # Its neighbour stands for the package.
     {"src/react/index.ts": "", "src/desk/desk.test.ts": "import { render } from '@testing-library/react';\nit('works', render);\n"},  # A library.
-    {"lib/desk/billing.rb": "class Billing\n  def send_reminder; end\n  def overdue_total; end\nend\n",  # Help for tests among the code of a library.
-     "lib/desk/test_case.rb": "class TestCase\n  def test_it; Billing.new.send_reminder(overdue_total); end\nend\n"},
-    {"till/billing.go": "package till\n\nfunc SendReminder() {}\nfunc OverdueTotal() {}\n", "till/test_helpers.go": "package till\n\nfunc testDesk() { SendReminder(OverdueTotal()) }\n"},
     # A file at the root of the project, whose folder has no name.
     {"main.py": "def create_app(): ...\n", "shop/app.py": "def create_app(): ...\n", "tests/test_app.py": brings("from shop.app import create_app", "create_app()")},
-    {"index.ts": "export const start = 1;\n", "tests/desk.test.ts": "import page from '../dist/index';\nit('works', page);\n"}, {"lib.rs": "pub fn open_desk() {}\n", "tests/opens.rs": "use desk::open_till;\n\n#[test]\nfn it() {}\n"},
+    {"index.ts": "export const start = 1;\n", "tests/desk.test.ts": "import page from '../dist/index';\nit('works', page);\n"},
     # What only a library has, or a file that lies nearer.
     {"shop/logging.py": "def configure_logs(): ...\n", "shop/__init__.py": "", "shop/desk.py": "", "shop/tests/__init__.py": "", "shop/tests/test_desk.py": brings("import logging\nfrom shop.desk import open_desk")},
     {"shop/celery.py": "def shop_app(): ...\n", "shop/__init__.py": "", "tests/test_desk.py": brings("from celery import shared_task")},
     {"services/common.py": "def open_desk(): ...\n", "services/api/common.py": "", "services/api/tests/test_desk.py": brings("from common import open_till")},
-    {"src/http_client/mod.rs": "pub struct Config;\n", "src/database/mod.rs": "", "tests/storage.rs": "use shop::database::{open_database, Config};\n\n#[test]\nfn it() {}\n"},
-    {"src/till_tasks/mod.rs": "pub struct TillTasks;\n", "tests/storage.rs": "use till_tasks::open_till;\n\n#[test]\nfn it() {}\n"},
     {"server/index.ts": "", "src/desk.test.ts": "import { render } from 'react-dom/server';\nit('works', render);\n"}, {"utils/index.ts": "", "src/desk.test.ts": "import page from '@acme/ui/utils';\nit('works', page);\n"},
     {"packages/button/index.ts": "", "packages/button/package.json": '{"name": "button"}', "src/page.test.ts": "it('works', () => screen.getByRole('button'));\n"},  # A word, not a package.
     {"packages/till/index.ts": "", "packages/till/package.json": '{"author": {"name": "desk"}, "name": "@shop/till"}', "src/mail.test.ts": "import page from 'desk';\nit('works', page);\n"},
@@ -255,81 +231,50 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
     # A test of another package, which only uses it.
     {"packages/till/src/billing.ts": "export function sendReminder() {}\n", "packages/till/package.json": '{"name": "@shop/till"}', "packages/mail/test/mail.test.ts": "import { sendReminder } from '@shop/till/src/billing';\nit('works', () => sendReminder());\n"},
     {"till/lib/shop/billing.rb": "class Billing\nend\n", "mail/test/mail_test.rb": f'require "shop/billing"\n{A_TEST[".rb"]}'},
-    # What a line of Ruby or Rust brings in, or says of something else.
+    # What a line of Ruby brings in, or says of something else.
     *({"lib/shop/billing_desk.rb": "class BillingDesk\nend\n", "test/mail_test.rb": f"{line}\n{A_TEST['.rb']}"}
       for line in ('require "shop/billing_desk/letters"', 'require "billing_desk"', "require 'set' # billing_desk", "required: ['shop/billing_desk'],", 'require_relative "shop/billing_desk"')),
-    {"src/till/billing.rs": "pub struct Billing;\n", "tests/flows.rs": "use till::billing::open_till;\n\n#[test]\nfn works() {}\n"},
     {"shop/tills/euro/client.py": "class TillClient:\n    def settings_to_words(self): ...\n", "shop/tills/pound/client.py": "class TillClient:\n    def settings_to_words(self): ...\n",  # The same names from a namesake.
      "shop/tills/__init__.py": "", "tests/shell/test_pound.py": brings("from shop.tills import desk\nfrom shop.tills.pound.client import TillClient", "TillClient(desk).settings_to_words()")},
-    # One name that a test of something else uses as well, or that it defines itself.
-    {"lib/shop/rules/filter.rb": "module Shop\n  class FilterRule\n    def filters_price; end\n  end\nend\n", "test/rules/letters_test.rb": "class LettersTest < Shop::TestCase\n  test 'it' do\n    FilterRule.new\n  end\nend\n"},
-    {"lib/shop/type/number.rb": "module Shop\n  class Number\n    def cast_price(value); end\n  end\nend\n", "lib/shop/type/cast_price.rb": "module Shop\n  module CastPrice\n  end\nend\n",
-     "test/type/cast_price_test.rb": "class CastPriceTest < Shop::TestCase\n  test 'it' do\n    Till.new.cast_price(1)\n  end\nend\n"},
-    {"mail/lib/shop/tags/desk.rb": "module Shop\n  class Document\n    def to_letters; end\n  end\nend\n",
-     "till/test/order_test.rb": "class OrderTest < Shop::TestCase\n  test 'it' do\n    Document.new.to_letters\n  end\nend\n"},
-    {"mail/lib/shop/tags/desk.rb": "module Shop\n  class Builder\n  end\nend\n", "till/test/builder_test.rb": "class BuilderTest < Shop::TestCase\n  test 'it' do\n    Builder.new\n  end\nend\n"},
-    {"tools/leak_checker.rb": "module LeakChecker\n  def before_setup\n    super\n  end\n  def after_teardown\n    super\n  end\nend\n",
-     "test/order_test.rb": "class OrderTest < Minitest::Test\n  def before_setup\n    super\n  end\n  def after_teardown\n    super\n  end\n  test 'it' do\n  end\nend\n"},
     # What no word of a test tells for sure: another form of the name, one that goes on, or what other files have as well.
     {"shop/filters.py": "", "tests/test_filter.py": A_TEST[".py"]}, {"lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": A_TEST[".rb"]},
     {"src/main/java/BillingDesk.java": "class BillingDesk {}\n", "src/test/java/BillingDeskPrinterTests.java": "class BillingDeskPrinterTests {\n    @Test void works() {}\n}\n"},
     {"shop/mail/forms/filters.py": "", "shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"]}, {"till/billing.go": "package till\n", "till/mail_test.go": A_TEST[".go"]},
     {"shop/billing.py": "", "tests/letters/test_billing.py": A_TEST[".py"]}, {"shop/billing.py": "", "shop/till/billing.py": "", "tests/test_billing.py": A_TEST[".py"]},
-    {"src/Billing/SendsReminders.php": "<?php\n\ntrait SendsReminders\n{\n    public function sendReminder() {}\n    public function overdueTotal() {}\n}\n",
-     "tests/CustomerTest.php": "<?php\n\npublic function testIt() { $this->customer->sendReminder($this->customer->overdueTotal()); }\n"},
-    {"src/main/java/shop/Desk.java": "package shop;\n\ninterface Desk {\n    void openTill();\n    void closeTill();\n}\n",
-     "src/test/java/shop/BellTest.java": "package shop;\n\nclass BellTest {\n    @Test void works() { bell.openTill(); bell.closeTill(); }\n}\n"},
-    {"till/price.go": "package till\n\ntype PriceList struct{}\n\nfunc (p PriceList) WriteHeader() {}\nfunc (p PriceList) WriteTotals() {}\n",
-     "till/mail_test.go": "package till\n\nfunc TestIt(t *testing.T) { MailList{}.WriteHeader(MailList{}.WriteTotals()) }\n"},
-    {"json/api.go": "package json\n\nfunc MarshalAll() {}\nfunc NewReader() {}\n", "go.mod": "module example.com/shop\n",
-     "mail/mail_test.go": 'package mail\n\nimport "encoding/json"\n\nfunc TestIt(t *testing.T) { json.MarshalAll(json.NewReader()) }\n'},
     {"shop/till/old/desk.py": "def open_desk(): ...\ndef close_desk(): ...\n", "shop/till/desk.py": "def open_desk(): ...\ndef close_desk(): ...\n", "shop/till/__init__.py": "from .desk import close_desk, open_desk\n",
      "tests/test_flows.py": brings("from shop.till import close_desk, open_desk", "open_desk(close_desk())")},
-    {"src/Till/Invoice.php": "<?php\n\nnamespace Shop\\Till;\n\nclass Invoice\n{\n    public function sendReminder() {}\n}\n",
-     "tests/MailTest.php": "<?php\n\nnamespace Shop\\Tests;\n\nclass MailTest\n{\n    public function testIt() { (new Invoice())->sendReminder(); }\n}\n"},
-    {"src/Till/PriceDesk.php": "<?php\n\nnamespace Shop\\Till;\n\nclass PriceDesk {}\n", "tests/MailTest.php": "<?php\n\nuse Other\\Till\\PriceDesk;\n\npublic function testIt() { new PriceDesk(); }\n"},
-    {"Sources/ShopKit/ShopKit.swift": "public enum ShopKit {}\n", "Tests/ShopKitTests/MailTests.swift": "@testable import ShopKit\n\nfinal class MailTests: XCTestCase {\n    func testIt() {}\n}\n"},
     # What a test cannot see, or what it brings in from elsewhere under the same name.
-    {"src/main/java/shop/till/Desk.java": "package shop.till;\n\nclass Desk { void openTill() {} }\n",
-     "src/test/java/shop/mail/MailTest.java": "package shop.mail;\n\nclass MailTest {\n    @Test void works() { new Desk().openTill(); }\n}\n"},
     {"docs/main/java/shop/weblogic/MyApplication.java": "package shop.weblogic;\n\nclass MyApplication {}\n", "docs/main/java/shop/builder/MyApplication.java": "package shop.builder;\n\nclass MyApplication {}\n",
      "docs/test/java/shop/fluent/MyApplicationTests.java": "package shop.fluent;\n\nclass MyApplicationTests {\n    @Test void works() { MyApplication.main(); }\n}\n"},
-    {"src/main/java/shop/till/Filters.java": "package shop.till;\n\nclass Filters {\n    class TypeFilter {}\n    class NameFilter {}\n}\n",
-     "src/test/java/shop/till/MailTest.java": "package shop.till;\n\nimport org.other.NameFilter;\nimport org.other.TypeFilter;\n\nclass MailTest {\n    @Test void works() { new TypeFilter(new NameFilter()); }\n}\n"},
-    {"src/Entities/Track.cs": "namespace Shop.Entities;\n\npublic class Track { public void OpenTill() {} }\n",
-     "tests/Audio/RegressionTests.cs": "using Shop.Audio.Entities;\n\nnamespace Shop.Audio.Tests;\n\npublic class RegressionTests\n{\n    [Fact] public void Works() { new Track().OpenTill(); }\n}\n"},
-    {"src/Database/Attributes/Connection.php": "namespace Shop\\Database\\Attributes;\n\nclass Connection {\n    public function openTill() {}\n}\n",
-     "tests/Bus/BusTest.php": "use Shop\\Database\\Connection;\n\npublic function testIt() { (new Connection())->openTill(); }\n"},
-    {"src/Queue/Attributes/Queue.php": "namespace Shop\\Queue\\Attributes;\n\nclass Queue {\n    public function openTill() {}\n}\n",  # Its name in that of a package.
-     "tests/Bus/BusTest.php": "use Shop\\Queue\\Events\\Sent;\n\npublic function testIt() { (new Sent())->openTill(); }\n"},
-    {"src/billing.rs": "pub fn send_reminder() {}\npub struct OverdueTotal;\n", "tests/common/mod.rs": "#[test]\nfn works() { send_reminder(OverdueTotal); }\n"}])  # A module that tests share.
+    # One that is called like it, and brings in another file or a folder of that name.
+    {"src/ui/billing.ts": "", "src/billing/charge.ts": "", "test/billing.test.ts": "import { charge } from '../src/billing/charge';\nit('works', charge);\n"},
+    {"src/till/index.ts": "", "src/till/till.ts": "", "src/till/till.test.ts": "import till from './till';\nit('works', till);\n"}, {"app.py": "", "shop/app.py": "", "tests/test_app.py": brings("from shop.app import create_app")},
+    {"shop/forms/backends/utils.py": "", "shop/db/backends/utils.py": "", "tests/backends/test_utils.py": brings("from shop.db.backends import utils")},
+    {"shop/letters/__init__.py": "", "shop/letters/test.py": "# For any unittest of letters.\nclass Letters: ...\n"}])
 def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     source = next(iter(project(tmp_path, files)))
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]}) == {source: []}
 
 
 @pytest.mark.parametrize(("source", "text", "test", "says"), [
-    ("lib/shop/desk.rb", "class PriceDesk\nend\n", "test/mail_test.rb", "PriceDesk.new"), ("src/desk.rs", "pub struct PriceDesk;\n", "tests/mail.rs", ""), ("Sources/Desk.swift", "class PriceDesk {}\n", "Tests/MailTests.swift", ""),
-    ("src/SendsLetters.php", "trait SendsLetters { function sendLetter() {} }\n", "tests/MailTest.php", ""), ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", "# Unlike PriceDesk."),
-    ("src/desk.go", "package src\n\nfunc priceDesk() {}\n", "mail/mail_test.go", "// Unlike priceDesk."), ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_price_and_desk.py", ""),
-    # What only says how others look, and what only a test of another package uses.
-    ("src/main/java/shop/Desk.java", "package shop;\n\npublic interface Desk {\n    void openTill();\n}\n", "src/test/java/shop/MailTest.java", "package shop;\n\nclass Mail { Desk desk = mock(Desk.class); }"),
-    ("src/Desk.php", "<?php\n\ninterface PriceDesk\n{\n    public function openTill();\n}\n", "tests/MailTest.php", "Mockery::mock(PriceDesk::class)->openTill();"),
-    ("src/IPriceDesk.cs", "public interface IPriceDesk { void OpenTill(); }\n", "tests/MailTests.cs", "Mock.Of<IPriceDesk>().OpenTill();"),
-    ("src/types.ts", "export type PriceDesk = { open: boolean };\n\nexport interface PriceTill {\n  close(): void;\n}\n", "src/mail.test.ts", "import type { PriceDesk } from './types';"),
-    ("till/src/desk.ts", "export default 1;\n", "mail/test/mail.test.ts", "import page from '../../till/src/desk';")])
-def test_what_no_name_or_import_tells_is_not_known(forge, tmp_path, source, text, test, says):
-    files = project(tmp_path, {source: text, test: f"{a_test(test)}{says}\n"})
-    tests = forge.test_finder.Tests(tmp_path, files)
-    assert (tests.of({source: text}), tests.unsure(source, text)) == ({source: []}, True)
-
-
-@pytest.mark.parametrize(("source", "text"), [("shop/desk.py", "class PriceDesk: ...\n"), ("src/desk.go", "package src\n\nfunc priceDesk() {}\n"), ("src/main/java/Desk.java", "class PriceDesk {}\n"),
-                                              ("src/desk.ts", "export class PriceDesk {}\n"), ("src/PriceDesk.php", "class PriceDesk {}\n"), ("src/PriceDesk.cs", "class PriceDesk {}\n")])
-def test_a_file_of_which_no_test_says_a_word_has_none(forge, tmp_path, source, text):
-    files = project(tmp_path, {source: text, "tests/test_mail.py": A_TEST[".py"], "mail/mail_test.go": A_TEST[".go"], "src/mail.test.ts": A_TEST[".ts"], "src/test/java/MailTest.java": A_TEST[".java"]})
-    tests = forge.test_finder.Tests(tmp_path, files)
-    assert (tests.of({source: text}), tests.unsure(source, text)) == ({source: []}, False)
+    # What a test says of a file or uses of it, in a language where it need not bring that in, does not tell that it is about the file.
+    ("lib/shop/desk.rb", "class PriceDesk\nend\n", "test/mail_test.rb", "PriceDesk.new"), ("src/PriceDesk.php", "<?php\n\nclass PriceDesk {}\n", "tests/MailTest.php", "new PriceDesk();"),
+    ("src/desk.go", "package shop\n\nfunc OpenDesk() {}\n", "src/mail_test.go", "func opens() { OpenDesk() }"), ("src/PriceDesk.cs", "public class PriceDesk {}\n", "tests/MailTests.cs", "class Desks { PriceDesk one; }"),
+    ("src/main/java/shop/PriceDesk.java", "class PriceDesk {}\n", "src/test/java/shop/MailTest.java", "class Desks { PriceDesk one; }"), ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", "# Unlike PriceDesk."),
+    ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_price_and_desk.py", ""),
+    # Nor does an import of which nothing is there once the test runs, or in whose place it puts something else.
+    ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "import type { PriceDesk } from './desk';"), ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "import { type PriceDesk, type Lamp as Light } from './desk';"),
+    ("src/types.ts", "export type PriceDesk = { open: boolean };\n\nexport interface PriceTill {\n  close(): void;\n}\n", "src/mail.test.ts", "import { PriceDesk } from './types';"),
+    ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "// import { PriceDesk } from './desk';\n/* import { PriceDesk } from './desk'; */\n/*\nimport { PriceDesk } from './desk';\n*/"),
+    ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "import {\n  PriceDesk,\n} from './desk';\nTest.create({ providers: [Mail, { provide: PriceDesk, useValue: { open: () => 1 } }] });"),
+    ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", "import typing\n\nif typing.TYPE_CHECKING:\n    import shop.mail\n\n    from shop.desk import PriceDesk"),
+    # Only a test of the same package tells, whether that has a `src` or not.
+    *((f"packages/{one}desk.ts", "export class PriceDesk {}\n", f"packages/{other}mail.test.ts", f"import {{ PriceDesk }} from '{way}desk';\n") for one, other, way in (("core/", "mail/", "../core/"), ("lib/", "app/", "../lib/"), ("lib/src/", "mail/src/", "../../lib/src/"))),
+    ("till/src/desk.ts", "export default 1;\n", "mail/test/mail.test.ts", "import page from '../../till/src/desk';"), ("libs/till/till/desk.py", "class PriceDesk: ...\n", "libs/mail/tests/test_mail.py", "from till.desk import PriceDesk")])
+def test_what_does_not_tell_that_a_test_is_about_a_file(forge, tmp_path, source, text, test, says):
+    packages = {f"{folder}/{name}": text for folder in ("packages/core", "packages/mail", "packages/lib", "packages/app", "libs/till", "libs/mail") for name, text in (("package.json", "{}"), ("pyproject.toml", ""))}
+    files = project(tmp_path, packages | {source: text, test: f"{a_test(test)}{says}\n"})
+    assert forge.test_finder.Tests(tmp_path, files).of({source: text}) == {source: []}
 
 
 def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
@@ -337,12 +282,6 @@ def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
     for name, value in (("color.ui", "always"), ("color.grep", "always"), ("grep.lineNumber", "true"), ("grep.column", "true"), ("submodule.recurse", "true")):
         git(tmp_path, "config", name, value)
     assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_flows.py"]}
-
-
-def test_a_file_that_an_index_passes_on_may_have_a_test(forge, tmp_path):
-    files = project(tmp_path, {"src/money-format.ts": "const x = 1;\n", "src/index.ts": "export * from './money-format';\n", "src/desk-lamp.ts": "const y = 1;\n", "src/mail.test.ts": A_TEST[".ts"]})
-    tests = forge.test_finder.Tests(tmp_path, files)
-    assert [tests.unsure(path, files[path]) for path in ("src/money-format.ts", "src/desk-lamp.ts")] == [True, False]
 
 
 def test_a_test_counts_before_git_knows_it(forge, tmp_path):
@@ -355,23 +294,32 @@ def test_more_names_than_one_command_takes_are_searched_in_turns(forge, tmp_path
     names = [f"send_reminder_{number}" for number in range(4)]
     files = project(tmp_path, {f"shop/{name}/desk.py": f"def {name}(): ...\ndef print_{name}(): ...\n" for name in names}
                     | {f"tests/test_flow_{at}.py": f"from shop.{name}.desk import {name}, print_{name}\n\n\ndef test_it(): {name}(print_{name}())\n" for at, name in enumerate(names)})
-    monkeypatch.setattr(forge.test_finder, "ARGUMENTS", 40)
+    monkeypatch.setattr(forge.test_finder, "AT_ONCE", 3)
     sources = {path: text for path, text in files.items() if path.startswith("shop/")}
     assert forge.test_finder.Tests(tmp_path, files).of(sources) == {f"shop/{name}/desk.py": [f"tests/test_flow_{at}.py"] for at, name in enumerate(names)}
 
 
-def test_a_file_that_many_tests_import_is_covered_by_those_that_use_most_of_it(forge, tmp_path):
-    files = project(tmp_path, {"shop/billing.py": "def send_reminder(): ...\ndef overdue_total(): ...\ndef print_invoice(): ...\n",
-                               **{f"tests/test_flow_{number}.py": "from shop.billing import print_invoice\n\n\ndef test_it(): print_invoice()\n" for number in range(20)},
-                               "tests/test_money.py": "from shop.billing import overdue_total, send_reminder\n\n\ndef test_it(): send_reminder(overdue_total())\n"})
-    assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_money.py"]}
+def test_a_file_that_many_tests_bring_in_is_what_none_of_them_is_about(forge, tmp_path):
+    files = project(tmp_path, {"shop/billing.py": "def print_invoice(): ...\n"} | {f"tests/test_flow_{number}.py": brings("from shop.billing import print_invoice", "print_invoice()") for number in range(13)})
+    text = {"shop/billing.py": files["shop/billing.py"]}
+    assert forge.test_finder.Tests(tmp_path, files).of(text) == {"shop/billing.py": []}
+    del files["tests/test_flow_0.py"]
+    assert forge.test_finder.Tests(tmp_path, files).of(text, 1) == {"shop/billing.py": ["tests/test_flow_1.py"]}
+
+
+def test_many_files_of_one_name_take_no_time(forge, tmp_path):
+    files = {f"app/page{number}/{name}": text for number in range(1500) for name, text in (("page.tsx", ""), ("page.test.tsx", A_TEST[".ts"]), ("utils.py", ""), ("test_flow.py", "from utils import price\n" + A_TEST[".py"]))}
+    files = project(tmp_path, {"app/last/page.tsx": "export function LonelyDesk() {}\n", "app/last/utils.py": ""} | files)
+    tests, begun = forge.test_finder.Tests(tmp_path, files), time.process_time()
+    assert tests.of({path: files[path] for path in ("app/last/page.tsx", "app/last/utils.py", "app/page7/utils.py")}) == {"app/last/page.tsx": [], "app/last/utils.py": [], "app/page7/utils.py": ["app/page7/test_flow.py"]}
+    assert time.process_time() - begun < 5
 
 
 @pytest.mark.parametrize(("source", "test", "text"), [
     *(("shop/billing.py", "tests/test_billing.py", text) for text in ("KEY = 0x" + "a1" * 50_000, "KEY = '" + "a-" * 50_000 + "'", "KEY = '" + "shop." * 20_000 + "'", "import " + "shop." * 20_000, "\n" * 100_000,
                                                                           "from" + " " * 100_000 + "x", "from shop import (" + "a," * 50_000)),
     *(("src/main/java/shop/Billing.java", "src/test/java/shop/BillingTest.java", text) for text in ("import" + " " * 100_000 + "x", "abstract " * 11_000, "@Slow\n" * 16_000 + ";", "TEST_" * 20_000)),
-    *(("src/billing.ts", "tests/flows.test.ts", text) for text in ("import" + " " * 100_000 + "x", "  import a\n" * 11_000)), ("till/billing.go", "till/billing_test.go", "func" + " " * 100_000 + "x"),
+    *(("src/billing.ts", "tests/flows.test.ts", text) for text in ("import" + " " * 100_000 + "x", "  import a\n" * 11_000, "export a\n" * 11_000, "/* " * 40_000 + "*/", "type " * 20_000, "import type A\n" * 8_000)), ("till/billing.go", "till/billing_test.go", "func" + " " * 100_000 + "x"),
     ("src/Billing.php", "tests/BillingTest.php", "use" + " " * 100_000 + "x")])
 def test_a_long_line_takes_no_time(forge, tmp_path, source, test, text):
     files = project(tmp_path, {source: f"{text}\n{DEFINES.get(PurePosixPath(source).suffix, '')}", test: f"{text}\n{a_test(test)}import {{ PriceFilter }} from '../src/billing';\n"})

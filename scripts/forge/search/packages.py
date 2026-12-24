@@ -8,8 +8,6 @@ import re
 JVM = (".java", ".kt", ".groovy")
 SPACED = (*JVM, ".cs", ".php")
 SPACE = re.compile(r"^(?:<\?php)?[ \t]*(?:package|namespace)[ \t]+([\w.\\`]+)[ \t]*(?:[;{]|//|/\*|\r?$)", re.MULTILINE)
-IMPORT = re.compile(r"\s*(?:import|use|(?:global\s+)?using(?!\s*\(|\s+\w+\s+\w+\s*=))\b")  # Not what holds a value of C# until the end of a block.
-USING = re.compile(r"\s*(?:global\s+)?using\s+[\w.]+\s*;")  # What brings in a namespace of C#, and no name.
 
 
 def space(text: str) -> str | None:
@@ -26,19 +24,3 @@ def sees(text: str, path: str, package: str, names: Collection[str]) -> bool:
         return True
     found = re.findall(rf"(?<![\w.])(?<!\w\\){re.escape(package)}(?:[.\\](\w+|[*{{])|\s*(;))", text) if package else []
     return any(name in ("*", "{") or name in names or whole and wide for name, whole in found)
-
-
-def meant(line: str, package: str, name: str) -> tuple[bool, bool | None]:
-    """Whether a line of code says a `name` for itself, not as a part of a package, and whether it brings that in from this `package`, with None where
-    it does not say from which."""
-    word = re.escape(name)
-    if SPACE.match(line) or USING.match(line):
-        return False, None
-    if not IMPORT.match(line):
-        return True, None
-    if not (found := re.search(rf"\b{word}\b(?![.\\]\w)", line)):
-        return False, None
-    if re.search(rf"(?<![\w.\\])\\?{re.escape(package)}[.\\](?:\{{[^{{}}]*\b|(?:[A-Z]\w*\.)+)?{word}\b(?![.\\]\w)", line):
-        return True, True
-    before = line[:found.start()]
-    return True, False if re.search(r"[.\\]", before if "{" in before else before.rpartition(",")[2]) else None

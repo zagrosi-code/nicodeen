@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 from typing import Any
 
-from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import output as _output
@@ -20,19 +18,13 @@ from . import issue_titles as _issue_titles
 from . import obstacles as _obstacles
 from . import own_code as _own_code
 from . import split_plan as _split_plan
-from . import test_finder as _test_finder
 from .past_changes import Change
 from .replay import ONE_READ, REACH, Replay, Score, opened, replay
 from .where import SUBJECT
 
 SHOWN = 8  # Rows of one kind.
-LOOKED_UP = 20  # The files changed most often whose tests are looked for.
 SMALL = 30  # Changes below which a share says little.
 LONG = 1.1  # How many times the advised length of instructions is worth a word.
-# Files that nobody writes a test for: settings, types and constants, and scripts that stand on their own.
-SET_UP = re.compile(r"(?:^|/)(?:docs?|docs_src|examples?|benchmarks?)/|(?:^|/)(?:scripts|tools|bin|build)/[^/]+$"
-                    r"|(?:^|[/._-])(?:setup|conf|gulpfile|gruntfile|main|types?|typing|constants?|codes|icons?|version|__init__|__version__)"
-                    r"\.\w+$|\.(?:config|d)\.\w+$|\.(?:sh|bash|zsh|ps1|bat|sql)$", re.IGNORECASE)
 SKILL = re.compile(r"(?:^|/)skills?/")  # What a skill holds is read when the skill is used.
 HIDE = "Put {} into .ignore, which rg reads, and nothing else changes. What a build can write again may leave Git instead."
 SPLIT = "agent-ready --split {} lists its groups, and cleanup moves them into files of their own."
@@ -73,20 +65,6 @@ def _obstacle(fix: _obstacles.Fix, done: Replay) -> dict[str, Any]:
     why = f"a tool wrote {'them' if len(fix.hides) > 1 else 'it'}, or {'they come' if len(fix.hides) > 1 else 'it comes'} from elsewhere"
     ways = _obstacles.hiding(fix)
     return row | {"why": why + _obstacles.unsigned(fix), "fix": HIDE.format(ways["line"])} | ways
-
-
-def _tests(root: Path, done: Replay) -> tuple[dict[str, Any], list[str]]:
-    """The files that changes touch most often and that have no test, and what was not looked at, such as those of which nothing tells."""
-    often = Counter(path for change in done.changes for path in change.right if path in done.sources.code and PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES)
-    ranked = sorted((path for path in often if not SET_UP.search(path)), key=lambda path: (-often[path], path))[:LOOKED_UP]
-    finder = _test_finder.Tests(root, done.sources.names)
-    covered = finder.of({path: done.sources.code[path] for path in ranked}, 1)
-    without = [path for path in ranked if not covered[path]]
-    unsure = [path for path in without if finder.unsure(path, done.sources.code[path])]
-    missing = [path for path in without if path not in unsure]
-    unknown = [f"whether these have a test, since no name or import tells: {_wording.some(unsure, 3)}"] if unsure and not finder.gaps else []
-    return {"looked_up": len(ranked), "none_found": [{"path": path, "changes": often[path]} for path in missing[:SHOWN]], "more_none_found": max(0, len(missing) - SHOWN),
-            "not_known": unsure}, sorted(finder.gaps) + unknown
 
 
 class _Told(_doc_check.Project):
@@ -148,12 +126,11 @@ def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
             measured["issues"] = _issue_titles.measure(root, done)
         except (OSError, ValueError) as exc:  # Without gh, its sign-in or a repository on GitHub.
             unread.append(f"the issues that these changes closed: {exc}")
-    tests, closed = _tests(root, done)
     told = _instructions(root, {*done.sources.names, *_doc_check.kept_local(root)})
     return {"success": True, "answer": _answer(done), "measure": measured, "since_kept": _ceilings.since(again, kept), "obstacles": [_obstacle(fix, done) for fix in fixes],
             "more_obstacles": len(held_up.fixes) - len(fixes),
-            "big_but_fine": held_up.fine, "big_without_seam": held_up.whole, "tests": tests, "instructions": told,
-            "not_looked_at": _gaps(done, most, held_up.untried, unread + closed + told.pop("closed"))}
+            "big_but_fine": held_up.fine, "big_without_seam": held_up.whole, "instructions": told,
+            "not_looked_at": _gaps(done, most, held_up.untried, unread + told.pop("closed"))}
 
 
 def split(root: Path, name: str) -> dict[str, Any]:
@@ -229,13 +206,7 @@ def _text(report: dict[str, Any]) -> list[str]:
 
 
 def _notes(report: dict[str, Any]) -> list[str]:
-    tests, told = report["tests"], report["instructions"]
-    lines = []
-    if len(tests["none_found"]) + tests["more_none_found"] == tests["looked_up"] > 1:
-        lines.append(f"No test was found for any of the {_wording.plural(tests['looked_up'], 'file')} that changes touch most.")
-    elif tests["none_found"]:
-        lines.append("Changed often, and no test was found by name or import: " + ", ".join(f"{item['path']} ({_wording.plural(item['changes'], 'change')})" for item in tests["none_found"])
-                     + _more(tests["more_none_found"]))
+    told, lines = report["instructions"], []
     if not told["files"]:
         lines.append("No instructions for agents: agents-md writes the commands and traps an agent can't work out by itself.")
     if told["wrong"]:
