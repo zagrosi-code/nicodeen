@@ -53,6 +53,10 @@ GENERATED = re.compile(rf"""
           \bdo\snot\s(?:edit|modify)\b(?=\W*$ | \s*[^\w\s] | \s(?:this|it|by|manually|directly|anything|the\s(?:file|code|contents?|source))\b)
         | do\snot\s(?:edit|modify)\b(?:\W+(?:this\s\w+|it|by\shand|manually|directly))*\W+(?:(?:this\s\w+|it|code)\s)?(?:(?:is|was|has\sbeen)\s)?(?:generated|{ITSELF})\b(?!\s(?:files|code)))
     """.encode(), re.IGNORECASE | re.MULTILINE | re.VERBOSE)
+WARNS = re.compile(rb"\bdo\snot\s(?:edit|modify)\b", re.IGNORECASE)
+# An assistant, or a command that starts a project, writes a file once. People keep it from then on, unless it warns them.
+ONCE = re.compile(rb"\b(?:by|using)\W+(?:[\w.-]+\W+){0,4}?(?:(?-i:AI|LLM)|claude|chatgpt|gpt|copilot|codex|cursor|gemini|devin|windsurf|lovable|v0(?:\.dev)?"
+                  rb"|init|scaffold\w*|quickstart|startproject)(?![\w/-]|\.\w)", re.IGNORECASE)
 COMMENT = re.compile(rb" ?(?:#|//|/?\*|--|;|<!--|\"\"\")")  # Not further in, where it is about a field.
 MARKS = re.compile(rb"^(?:<!--|[^\w@<])*")
 OPENS = re.compile(rb"`|\"\"\"|'''")  # A text that goes on over lines: what stands there is no comment, but what a generator writes.
@@ -151,18 +155,18 @@ def _lent(names: Collection[str]) -> tuple[str, ...]:
     return tuple(sorted(folder for folder, files in held.items() if says_so(folder, files)))
 
 
-def _signed(head: bytes) -> bool:
-    """Whether a comment at the top of a file says that a tool wrote it."""
+def _signed(head: bytes, warned: bool) -> bool:
+    """Whether a comment at the top of a file says that a tool wrote it, and `warned` that it has to tell people not to edit it as well."""
     lines = head.split(b"\n") if b"generated" in head.lower() else []
     top = takewhile(lambda line: COMMENT.match(line) or b"<<" not in line and len(OPENS.findall(line)) % 2 == 0, lines)
     comments = [MARKS.sub(b"", line) if COMMENT.match(line) else None for line in top]
-    return any(line and not RUNS_ON.search(above or b"") and GENERATED.match(b"\n".join(takewhile(bool, comments[at:at + 3])))
-               for at, (above, line) in enumerate(zip([None, *comments], comments)))
+    begins = [b"\n".join(takewhile(bool, comments[at:at + 3])) for at, (above, line) in enumerate(zip([None, *comments], comments)) if line and not RUNS_ON.search(above or b"")]
+    return any(GENERATED.match(said) and (WARNS.search(said) or not warned and not ONCE.search(said)) for said in begins)
 
 
 def _made(path: str, data: bytes) -> bool:
     """Whether a tool wrote what this file holds, or packed it."""
-    return bool(len(data) > PACKED * (10 + data.count(b"\n")) or _signed(data[:2000]) or path.endswith((".html", ".htm")) and PAGE.search(data[:2000] + data[-1000:]))
+    return bool(len(data) > PACKED * (10 + data.count(b"\n")) or _signed(data[:2000], warned=path.endswith(".go")) or path.endswith((".html", ".htm")) and PAGE.search(data[:2000] + data[-1000:]))
 
 
 def _names(listing: bytes | None) -> set[str]:
