@@ -23,8 +23,7 @@ LINES = re.compile(r"L(\d+)(?:-L?(\d+))?")
 ENDED = frozenset({".rb", ".rake", ".ex", ".exs", ".lua", ".cr", ".jl"})  # A block closes there with `end`.
 UNMARKED = frozenset({".kt", ".kts", ".scala", ".swift"})  # A statement ends there with its line.
 LAID_OUT = frozenset({".py", ".yml", ".yaml", ".pug", ".haml", ".slim", ".sass", ".coffee", ".nim", ".fs", ".hs"})  # Indentation has a meaning there.
-SCRIPTS = _text.SCRIPTS
-BRACES = SCRIPTS | {".java", ".cs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".dart", ".php", ".groovy", ".sh", ".bash"}
+BRACES = _text.SCRIPTS | {".java", ".cs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".dart", ".php", ".groovy", ".sh", ".bash"}
 VALUES = r"const|let|var|val|static|type"
 KINDS = (r"function\s*\*?|def|defp|defmacrop?|defmodule|fn|fun|func(?:\s*\([^)\n]*\))?|sub|class|struct|enum|interface|trait|module|mod|namespace|object|record|protocol|extension|actor"
          rf"|model|message|service|rpc|{VALUES}")
@@ -33,6 +32,7 @@ SQL_END = re.compile(r"(?:[^;$]|\$(\w*)\$[\s\S]*?\$\1\$|\$)*;?")
 STOP = re.compile(r"[;\n()\[\]{}]")
 CALLING = "return|await|throw|new|else|case|yield|in|of|typeof|delete"  # What follows one of these is a call.
 BODY = re.compile(r"\s*(?![?&|,.+*/%]|-(?!>))[^;{}()=]*(?:\{|=>)")  # What follows the parameters of a method.
+TITLE = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n]){6,200})\1""")  # What a test may be called.
 HOLDER = re.compile(r"\b(?:class|struct|trait|interface|module|mod|namespace|object|enum|impl(?:\s*<[^{;]*?>)?(?:\s+[\w:]+(?:<[^{;]*?>)?\s+for)?)\s+(?:\w+::)*(\w+)|\bfunc\s*\([^()]*?(\w+)\s*\)")
 HEAD = r"(?:where|extends|implements|throws|with)\b"  # How a line begins that belongs to the head of a definition above it.
 CARRIED = re.compile(rf"{_line_mutants.GOES_ON.pattern}|\{{|else\b|{HEAD}")
@@ -106,7 +106,7 @@ def _patterns(name: str, suffix: str) -> Iterator[tuple[str, str]]:
         yield rf"\b{MADE}(?:\"?\w+\"?\.)?{own}", "sql"
     if suffix in BRACES:
         yield rf"^[ \t]*(?:(?:\[[^\]\n]*\]|@[\w.]+\([^()\n]*\))[ \t]*)*(?:(?!(?:{CALLING})\b)[\w@<>\[\],.?*&:]+[ \t]+)*(?:\w+::)?(?<![\w$.]){own}\s*(?:<[^<>()]*>)?\(", "method"
-    if suffix in SCRIPTS:
+    if suffix in _text.SCRIPTS:
         yield rf"^[ \t]*[\"']?{own}[\"']?\s*:", "entry"
         yield rf"^[ \t]*(?:(?:static|public|private|protected|readonly|override)\s+)*{own}\s*=(?![=>])", "statement"
     yield rf"^[ \t]*(?:[\w$]+(?:\.|::))*{own}\s*(?::[^=\n]+)?=(?![=>~])", "statement"
@@ -198,12 +198,20 @@ def _impls(code: _text.Code, suffix: str, holder: str) -> Iterator[tuple[int, in
             yield match.start(), code.end(match.start(1))
 
 
+def _absent(code: _text.Code, file: str, name: str) -> str:
+    """That a file lacks what was cited, with the title in it that says more, or less, than the citation."""
+    wanted = name.casefold()
+    near = [match[2] for match in TITLE.finditer(code.text) if (title := match[2].casefold()) in wanted or wanted in title]
+    return ((f"{file} defines no {name}." if re.fullmatch(r"[\w$.?!]+", name) else f"{file} holds nothing called “{name}”.")
+            + (f" Near it: “{max(near, key=len)}”." if near else ""))
+
+
 def _defined(code: _text.Code, file: str, name: str) -> tuple[int, int]:
     """The one definition of a name that a person means by it."""
     suffix = PurePosixPath(file).suffix.lower()
     spans = _spans(code, suffix, name)
     if not spans:
-        raise Gone(f"{file} defines no {name}.")
+        raise Gone(_absent(code, file, name))
     if suffix in (".ex", ".exs") and len(spans) > 1:
         return spans[0][0], max(end for _, end in spans)  # The clauses of one function.
     if len(spans) > 1:

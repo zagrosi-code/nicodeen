@@ -122,11 +122,29 @@ def test_mistakes_in_other_languages(forge, suffix, line, mistake):
     (".ts", "console.log(total);", 1), (".go", 'fmt.Println("done")', 1), (".rs", 'println!("{}", total);', 1), (".rb", "puts total", 1),
     (".ts", "import * as path from 'node:path';", 1), (".rb", "class Cart < Base", 1), (".ts", "const label = 'a > b && c';", 1),
     (".ts", "const text = `\n  save(item);\n`;", 2), (".ts", "const link = /a > b && c/;", 1), (".ts", "function save(item) {", 1), (".ts", "x".join(["save(", ");"]) * 80, 1),
-    (".ts", "while (left(\n  a)) {", 1), (".ts", "const all = [\n  load(1 , 2)\n];", 2), (".ts", "items\n  .map(save);", 2), (".go", "\treturn nil", 1), (".swift", "guard let first = items.first else {", 1),
+    (".ts", "while (left(\n  a)) {", 1), (".ts", "const all = [\n  'load(1)'\n];", 2), (".ts", "items\n  .map(save);", 2), (".go", "\treturn nil", 1), (".swift", "guard let first = items.first else {", 1),
+    (".ts", "import {\n  add,\n  clear,\n} from './cart';", 2), (".ts", "export {\n  add,\n};", 2), (".ts", "function add(\n  id,\n  count\n) {", 2), (".ts", "const {\n  id,\n} = item;", 2), (".ts", "enum Kind {\n  Paid,\n}", 2),
+    (".ts", "const all = load(\n  1,\n  null,\n);", 3), (".ts", "const all = load(\n  first\n);", 1), (".js", "console.log(\n  total,\n);", 1), (".go", "all := load(\n\tfirst,\n)", 2),
     (".ts", "const add = (a) =>\n  save(a);", 1), (".ts", "let done: (item: Item) => void;", 1), (".ts", "  private done: (item: Item) => Promise<void>;", 1), (".ts", "function run(\n  done: (item: Item) => void,\n) {", 2),
     (".ts", "const add = (a) => {", 1), (".js", "const none = () => null;", 1), (".php", "$all = ['a' => load($b)];", 1), (".rs", "Some(a) => load(b),", 1)])
 def test_lines_with_nothing_to_break(forge, suffix, text, line):
     assert tried(forge, suffix, text, line) == []
+
+
+@pytest.mark.parametrize("suffix,text,line,mistake,after", [
+    (".ts", "res.status(401).send({\n  error: 'no',\n});\nnext();\n", 1, "this statement is gone", ";;\nnext();\n"),
+    (".ts", "if (a) {\n  await db.items\n    .where({ id })\n    .delete();\n}\n", 2, "this statement is gone", "if (a) {\n  ;;\n}\n"),
+    (".js", "this.total = sum(\n  items\n)\nsave()\n", 1, "this statement is gone", ";\nsave()\n"),
+    (".js", "throw new Error(\n  `no ${id}`,\n);\n", 1, "this statement is gone", ";;\n"),
+    (".go", "\tctx.JSON(401, gin.H{\n\t\t\"error\": \"no\",\n\t})\n\treturn\n", 1, "this statement is gone", "\t;\n\treturn\n"),
+    (".rb", "client.charge(\n  total,\n  card\n)\nsave\n", 1, "this statement is gone", "nil\nsave\n"),
+    (".ts", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  validate(rules),\n  (req, res) => {}\n);\n", 3, "this line is gone", "router.get(\n  '/:id',\n  \n  validate(rules),\n  (req, res) => {}\n);\n"),
+    (".ts", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  validate(rules),\n  (req, res) => {}\n);\n", 4, "this line is gone", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  \n  (req, res) => {}\n);\n"),
+    (".ts", "return {\n  id,\n  total: 1,\n};\n", 2, "this line is gone", "return {\n  \n  total: 1,\n};\n"),
+    (".js", "const steps = [\n  first,\n  second\n];\n", 3, "this line is gone", "const steps = [\n  first,\n  \n];\n")])
+def test_statements_over_several_lines_and_parts_of_a_list_can_go(forge, suffix, text, line, mistake, after):
+    (what, (start, end, new)), *_ = forge.line_mutants.mistakes(text, suffix, {line})[line]
+    assert (what, text[:start] + new + text[end:]) == (mistake, after)
 
 
 @pytest.mark.parametrize("text,line,after", [

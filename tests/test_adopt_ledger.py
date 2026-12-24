@@ -136,6 +136,23 @@ def test_changed_tests_run_again_once_their_command_is_approved(root):
     assert code == 0 and ran["sections"] == [{"section": "REQ-CART-01", "outcome": "passed", "checks": []}] and rows(ledger(root))["REQ-CART-01"] == "verified"
 
 
+def test_each_requirement_runs_its_own_tests_again(root):
+    """The saved command keeps `{tests}`, so a file that fails holds up only the requirement that cites it."""
+    write(root, {"clear.py": (root / "check.py").read_text(encoding="utf-8"), "run.py": "import subprocess, sys\nsys.exit(max(subprocess.call([sys.executable, name]) for name in sys.argv[1:]))\n"})
+    edit(root, SPEC, "- Proof: `tests/cart.test.ts#adds a product`,\n  `tests/cart.test.ts#refuses more than ten`", "- Proof: `check.py`")
+    edit(root, SPEC, "- Proof: none: no test calls it yet", "- Proof: `clear.py`")
+    template = [sys.executable, "run.py", "{tests}"]
+    code, report = adopt(root, "prove", "--area", "01-cart", "--", *template)
+    assert set(report["requirements"]) == {"REQ-CART-01", "REQ-CART-02"}, report
+    edit(root, "check.py", '"""The cart', 'LIMIT = 10\n"""The cart')
+    edit(root, "clear.py", "sys.exit(1)", "sys.exit(1)\nsys.exit(3)")
+    code, listing = ask("project-reverify", "--planning-dir", root / PRODUCT, "--unit", "01-cart")
+    assert [run["checks"] for run in listing["runs"]] == [[template], [template]]
+    code, ran = ask("project-reverify", "--planning-dir", root / PRODUCT, "--unit", "01-cart", "--approve", listing["checks_sha256"])
+    assert code == 1 and {entry["section"]: entry["outcome"] for entry in ran["sections"]} == {"REQ-CART-01": "passed", "REQ-CART-02": "failed"}
+    assert rows(ledger(root)) == {"REQ-CART-01": "verified", "REQ-CART-02": "failing"}
+
+
 def test_tests_that_fail_now_lead(root):
     edit(root, SPEC, "- Proof: `tests/cart.test.ts#adds a product`,\n  `tests/cart.test.ts#refuses more than ten`", "- Proof: `check.py`")
     prove(root, "--req", "REQ-CART-01")
@@ -230,6 +247,12 @@ def test_the_words_of_a_sentence_find_its_requirement(root, query, named):
     code, found = ask("features", "lookup", query, "--target-dir", root)
     assert ([row["id"] for row in found["requirements"]] if named else found["status"]) == (named or "unknown") and code == (0 if named else 1)
     assert not named or "feature" not in found
+
+
+def test_a_list_that_cannot_be_read_is_not_the_maps_fault(root):
+    write(root, {f"{PRODUCT}/01-cart/observed.json": "[]"})
+    code, found = ask("features", "lookup", "cart", "--target-dir", root)
+    assert (code, found["status"]) == (1, "unavailable") and found["error"].startswith(f"{root / PRODUCT / '01-cart/observed.json'} is no record this release of nicodeen can read")
 
 
 def test_the_feature_map_and_an_area_are_one_feature(root):

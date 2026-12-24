@@ -205,10 +205,11 @@ def test_a_name_finds_its_code(tmp_path, file, text, name, first, last):
 @pytest.mark.parametrize("cited,error", [
     ("gone.ts#add", "gone.ts is not there."), ("a.ts#nothing", "a.ts defines no nothing."), ("a.py#total", "a.py defines total 2 times (lines 24, 28): cite the lines, as in path#L10-L42."),
     ("a.go#Add", "a.go defines Add 2 times (lines 7, 12): cite a.go#Cart.Add or a.go#Order.Add."), ("b.rs#add", "b.rs defines add 2 times (lines 2, 6): cite b.rs#Store.add or b.rs#tests.add."), ("../a.ts#add", "../a.ts is no path from the project's top."), ("/etc/hosts", "/etc/hosts is no path from the project's top."),
-    ("a.ts#L2", "a.ts#L2 holds no code."), ("a.ts#L90-L95", "a.ts has no line 95."), ("a.ts#L9-L3", "a.ts#L9-L3 spans no lines, or more than 400."),
+    ("a.test.ts#cart adds a product", "a.test.ts holds nothing called “cart adds a product”. Near it: “adds a product”."), ("a.test.ts#Adds", "a.test.ts defines no Adds. Near it: “adds a product”."),
+    ("a.test.ts#takes one out", "a.test.ts holds nothing called “takes one out”."), ("a.ts#L2", "a.ts#L2 holds no code."), ("a.ts#L90-L95", "a.ts has no line 95."), ("a.ts#L9-L3", "a.ts#L9-L3 spans no lines, or more than 400."),
     ("long.txt", "long.txt has more than 400 lines: write long.txt#name or long.txt#L10-L42."), ("", "'' is no citation: write path#name or path#L10-L42.")])
 def test_code_that_is_not_clear_is_refused(tmp_path, cited, error):
-    write(tmp_path, {"a.ts": TS, "a.py": PY, "a.go": GO, "long.txt": "x\n" * 401, "b.rs": "impl<'a> Store<'a> {\n    fn add(&self) {}\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn add() {}\n}\n"})
+    write(tmp_path, {"a.ts": TS, "a.py": PY, "a.go": GO, "a.test.ts": 'describe("cart", () => {\n  it("adds a product", () => {});\n});\n', "long.txt": "x\n" * 401, "b.rs": "impl<'a> Store<'a> {\n    fn add(&self) {}\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn add() {}\n}\n"})
     with pytest.raises(ValueError) as raised:
         places.find(places.Files(tmp_path), cited)
     assert str(raised.value) == error

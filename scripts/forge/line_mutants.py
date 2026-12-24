@@ -57,7 +57,11 @@ TYPED = frozenset({".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"})
 TYPE = re.compile(r"^[ \t]*(?:export\s+)?(?:declare\b|type\s+[\w$]+\s*(?=[<=])|interface\s+[\w$]+)", re.MULTILINE)
 TYPE_RUNS_ON = re.compile(r"(?:[=|&,?:]|\bextends)\s*$")
 TYPE_GOES_ON = re.compile(r"\s*(?:[|&?:={]|extends\b)")
-ARROWS = TYPED | {".js", ".jsx", ".mjs", ".cjs"}
+SCRIPTS = TYPED | {".js", ".jsx", ".mjs", ".cjs"}
+ONE_OF = re.compile(rf"(?!(?:{_KEYWORDS}|null|undefined|true|false)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\([^()]*\))?,?")  # A name in a list, such as what a route asks first.
+HOLDS = re.compile(r"\[$|(?<!\bif)(?<!\bfor)(?<!\bwhile)(?<!\bswitch)[\w$)\]>]\s*\($|(?:[=(:,\[?]|=>|&&|\|\||\breturn)\s*\{$")  # What opens a list of values: no import, no parameters.
+DEFINES = re.compile(r"\b(?:function|import|export|enum|constructor)\b[^=]*$")
+AT_ONCE = 12  # Lines of a statement that is taken out as one.
 SIGNS = re.compile(r"[(\[{)\]}]|=>|(?<![=!<>])=(?![=>])")
 DECLARED = re.compile(r"\s*(?:export\s+)?(?:declare|let|const|var|private|protected|public|readonly|static|abstract)\b")  # Without a value, such a line gives a type.
 NO_VALUE = re.compile(r"\{|(?:null|undefined|void|never|any|unknown|string|number|boolean|[A-Z][\w.]*(?:<.*>)?(?:\[\])?)\s*(?:[,;)=]|$)")  # A block, nothing, or the name of a type.
@@ -180,6 +184,28 @@ def _expression(rows: list[str], index: int, at: int) -> int:
     return end
 
 
+def _statement(rows: list[str], index: int, first: int) -> int | None:
+    """Where a call, a stored value or an error ends that begins on this line and goes on below, counted from its start."""
+    end = _expression(rows, index, first)
+    text = "\n".join(rows[index:index + AT_ONCE])
+    if end > len(text) or text[end:end + 1] in tuple(",)]}"):
+        return None
+    said = re.sub(r"\s+(?=\??\.)", "", " ".join(text[first:end].split()))
+    return end if DROPPED.fullmatch(said) and not LOGS.match(said) else None
+
+
+def _listed(rows: list[str], index: int) -> bool:
+    """Whether the bracket that is open around this line holds values, such as the arguments of a call."""
+    depth = 0
+    for number in range(index - 1, max(-1, index - 41), -1):
+        for place in range(len(rows[number]) - 1, -1, -1):
+            depth += (rows[number][place] in ")]}") - (rows[number][place] in "([{")
+            if depth < 0:
+                head = rows[number][:place + 1]
+                return bool(HOLDS.search(head)) and not DEFINES.search(head[:-1])
+    return False
+
+
 def _near(rows: list[str], index: int, step: int) -> str:
     """The next line in one direction that holds code."""
     while 0 <= (index := index + step) < len(rows):
@@ -193,17 +219,21 @@ def _line(text: str, rows: list[str], index: int, start: int, suffix: str) -> It
     row = rows[index]
     body = row.strip()
     first, last = len(row) - len(row.lstrip()), len(row.rstrip())
-    before = _near(rows, index, -1)
-    whole = (all(body.count(left) == body.count(right) for left, right in ("()", "[]", "{}"))
-             and not (RUNS_ON.search(before) and not CASE.match(before)) and not GOES_ON.match(_near(rows, index, 1)))
+    before, after = _near(rows, index, -1), _near(rows, index, 1)
+    begins = not RUNS_ON.search(before) or CASE.match(before)
+    whole = all(body.count(left) == body.count(right) for left, right in ("()", "[]", "{}")) and begins and not GOES_ON.match(after)
     if whole and DROPPED.fullmatch(body) and not LOGS.match(body):
         yield "this line is gone", first, last, NOTHING.get(suffix, ";")
+    elif begins and not whole and (end := _statement(rows, index, first)):
+        yield "this statement is gone", first, end, NOTHING.get(suffix, ";")
+    elif suffix in SCRIPTS and before[-1:] in tuple("([{,") and ONE_OF.fullmatch(body) and (body[-1] == "," or after[:1] in tuple(")]}")) and _listed(rows, index):
+        yield "this line is gone", first, last, ""
     if span := _condition(row, suffix):
         yield "the condition is turned around", *span, f"!({text[start + span[0]:start + span[1]]})"
     if whole and suffix in QUOTED and (found := RETURNED.match(body)):
         nothing = "nil" if suffix == ".rb" else "null"
         yield f"it returns {nothing}", first + found.start(1), first + found.end(1), nothing
-    if suffix in ARROWS and (at := _answer(row, before)) is not None:
+    if suffix in SCRIPTS and (at := _answer(row, before)) is not None:
         yield "it returns null", at, _expression(rows, index, at), "null"
     for pattern in SWAPPED if not NO_SUM.match(body) else ():
         for found in pattern.finditer(row):

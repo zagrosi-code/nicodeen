@@ -104,8 +104,8 @@ class _Record:
     """The saved record of an area, as one test command changes it. What each requirement came to is written at once, so
     that a run that is cut off goes on from there."""
 
-    def __init__(self, target: Path, area: Area, argv: list[str], keep: list[str]) -> None:
-        self.target, self.area, self.argv, self.keep = target, area, argv, keep
+    def __init__(self, target: Path, area: Area, argv: list[str], keep: list[str], tries: int) -> None:
+        self.target, self.area, self.argv, self.keep, self.tries = target, area, argv, keep, tries
         self.kept = _adopted.kept(target)
         self.each = any(TESTS in word for word in argv)  # Whether each requirement has a run of its own tests.
 
@@ -140,19 +140,21 @@ class _Record:
 
     def judge(self, prover: Prover, own: str, sentence: str) -> dict[str, Any]:
         """Prove one requirement, keep what its tests noticed, and tell it."""
-        behavior, files = self.area.behaviors[own], prover.files
+        behavior, files, before = self.area.behaviors[own], prover.files, self.load()["requirements"].get(own, {})
+        tries = max(self.tries, before.get("proof", {}).get("each", 0))  # Fewer than last time could miss what was found then.
         try:
-            held = _observed.bound(files, behavior, sentence, self.kept.of(behavior.code), self.load()["requirements"].get(own))
+            held = _observed.bound(files, behavior, sentence, self.kept.of(behavior.code), before)
             tests = {cited: _places.find(files, cited).saved() for cited in behavior.proof}
-            verdict = prover.judge(behavior)
+            verdict = prover.judge(behavior, tries)
         except _sealed.SealError:
             raise
         except ValueError as error:
             verdict = Verdict("unclear", [str(error)])
-        row = {"title": behavior.title, "tried": verdict.tried, "noticed": len(verdict.noticed)}
+        counts = {"tried": verdict.tried, "noticed": len(verdict.noticed), "possible": verdict.possible}
+        row = {"title": behavior.title, **counts}
         if verdict.problem:
             return {**row, "state": verdict.problem, "why": verdict.why}
-        proof = {"argv": self.argv, **({"keep_env": self.keep} if self.keep else {}), "tests": tests, "why": verdict.why, "tried": verdict.tried, "noticed": len(verdict.noticed),
+        proof = {"argv": self.argv, **({"keep_env": self.keep} if self.keep else {}), "each": tries, "tests": tests, "why": verdict.why, **counts,
                  "unnoticed": list(verdict.unnoticed), "commit": self.kept.of(behavior.proof), "at": _storage.now_iso()}
         held.pop("failed", None)
         with _adopted.locked(self.target, self.area.folder.name):
@@ -193,11 +195,12 @@ def _begin(prover: Prover, record: _Record, names: list[str], budget: float, lim
         raise
 
 
-def prove(target: Path, given: str | None, name: str | None, asked: list[str], argv: list[str], budget: float, keep: list[str], only: list[str] | None = None) -> dict[str, Any]:
+def prove(target: Path, given: str | None, name: str | None, asked: list[str], argv: list[str], budget: float, keep: list[str], only: list[str] | None = None,
+          tries: int = _mistakes.EACH) -> dict[str, Any]:
     started = time.monotonic()
     product = _adopted.read(target, given)
     area = _adopted.area(product, name, asked)
-    record = _Record(target, area, argv, keep)
+    record = _Record(target, area, argv, keep, tries)
 
     def waiting_in(files: _places.Files) -> tuple[list[str], dict[str, str]]:
         return _due(area, _observed.states(area, record.load(), files, product.said), product, asked, only)
@@ -255,7 +258,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     if any(row["state"] in _observed.RAN for row in rows.values()):
         _check.protect(product, area, record.load())
     ended = time.monotonic()
-    each = (ended - begun) / len(rows) if rows else (_mistakes.EACH + 2) * usual
+    each = (ended - begun) / len(rows) if rows else (tries + 2) * usual
     needed = 100 * math.ceil(1.5 * ((begun or ended) - started + each * len(waiting)) / 100)  # The copy and its first build again, and room for slower ones.
     said = _next(rows, report["left"]) if not waiting else \
         f"The time was up; one run of these tests takes {usual:.1f} seconds. Run it again in the background with --budget {max(needed, budget):g}, and it goes on with {', '.join(waiting)}."
@@ -286,10 +289,9 @@ def _headline(own: str, row: dict[str, Any]) -> str:
     if not row["tried"]:
         return said
     said += f", its tests noticed {row['noticed']} of {_output.plural(row['tried'], 'mistake')}"
-    if row.get("named") == row["tried"]:
-        said += ", all of them breaks from its entry"
-    besides = [*([f"{_output.plural(row['accepted'], 'gap')} accepted"] if row.get("accepted") else []), *([f"{_output.plural(row['untried'], 'place')} not tried"] if row.get("untried") else [])]
-    return f"{said}, with {' and '.join(besides)}" if besides else said
+    besides = [*([f"{row['possible']} possible"] if row["possible"] > row["tried"] else []), *(["from its Break lines"] if row.get("named") == row["tried"] else []),
+               *([f"{_output.plural(row['accepted'], 'gap')} accepted"] if row.get("accepted") else []), *([f"{_output.plural(row['untried'], 'place')} not tried"] if row.get("untried") else [])]
+    return f"{said} ({', '.join(besides)})" if besides else said
 
 
 def text(payload: dict[str, Any]) -> list[str]:
@@ -318,8 +320,10 @@ def run(args: Any) -> int:
             raise ValueError("Pass the test command after --, such as -- npm test.")
         if not 0 < args.budget <= 86400:
             raise ValueError("Give --budget from 1 to 86400 seconds.")
+        if args.each < 1:
+            raise ValueError("Give --each the number of mistakes to try, from 1.")
         _mutation._check_keep(args.keep_env)
-        payload = prove(_storage.existing_path(Path(args.target_dir)), args.planning_dir, args.area, args.req, argv, args.budget, args.keep_env)
+        payload = prove(_storage.existing_path(Path(args.target_dir)), args.planning_dir, args.area, args.req, argv, args.budget, args.keep_env, tries=args.each)
     except _sealed.SealError as error:
         payload = {"success": False, "error_code": error.code, "error": str(error), **error.details}
     except TROUBLE as error:

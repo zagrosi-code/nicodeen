@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 import re
 from typing import Any
@@ -13,6 +14,15 @@ from . import features as _features
 from . import observed as _observed
 
 SMALL = frozenset("a an the of to in on at it its is are be by or and for from with what when where who how does do can this that".split())
+
+
+@contextmanager
+def _lists() -> Iterator[None]:
+    """Tell what is wrong with an area's files as it is: the feature map has no part in it."""
+    try:
+        yield
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
 
 
 def _keys(behavior: _observed.Behavior) -> set[str]:
@@ -52,10 +62,11 @@ def _said(areas: list[tuple[_adopted.Product, _observed.Area]], query: str) -> l
 def join(target: Path, rows: list[dict[str, Any]], index: dict[str, list[dict[str, Any]]]) -> Callable[[dict[str, Any] | None, str], dict[str, Any]]:
     """Add each area to the feature map's rows, or to the row that is about it. What the map names itself stays its own."""
     known, areas = set(index), {}
-    for folder in _adopted.folders(target):
-        product = _adopted.read(target, str(folder))
+    with _lists():
+        products = [_adopted.read(target, str(folder)) for folder in _adopted.folders(target)]
+    for product in products:
         for split, area in product.areas.items():
-            where, name = (folder / split).relative_to(target).as_posix(), split[3:].replace("-", " ")
+            where, name = area.folder.relative_to(target).as_posix(), split[3:].replace("-", " ")
             row = next((row for row in rows if row.get("area") == where or "area" not in row and _features._key(row["name"]) == _features._key(name)), None)
             if row is None:
                 rows.append(row := {"name": name, "entry": f"{where}/spec.md"})
@@ -64,9 +75,10 @@ def join(target: Path, rows: list[dict[str, Any]], index: dict[str, list[dict[st
                 index.setdefault(key, []).append(row)
 
     def asked(row: dict[str, Any] | None, query: str) -> dict[str, Any]:
-        if row is None:
-            return {"requirements": found} if (found := _said(list(areas.values()), query)) else {}
-        return {"requirements": _asked(*areas[row["area"]], query)} if row.get("area") in areas else {}
+        with _lists():
+            if row is None:
+                return {"requirements": found} if (found := _said(list(areas.values()), query)) else {}
+            return {"requirements": _asked(*areas[row["area"]], query)} if row.get("area") in areas else {}
 
     return asked
 

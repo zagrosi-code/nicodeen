@@ -10,7 +10,7 @@ import re
 from . import evidence as _evidence
 from . import line_mutants as _line_mutants
 
-SCRIPTS = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"})
+SCRIPTS = _line_mutants.SCRIPTS
 BODY_CHARS = 20_000
 UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 CONSTANT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?:?=\s*[\"'`]([^\"'`\n]*)[\"'`]")

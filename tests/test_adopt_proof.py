@@ -230,7 +230,7 @@ def test_a_gap_that_does_no_harm_is_accepted_with_a_reason(root):
     assert states(root)["REQ-CART-02"] == "verified"  # Nothing has to run again for it.
     assert "REQ-CART-02 accepts 1 gap in its tests: members pay the full price since May" in shown(root, "check")
     said = shown(root, "prove", "--req", "REQ-CART-02", "--", *UNITTEST)
-    assert "REQ-CART-02 Total for members: verified, its tests noticed 3 of 4 mistakes, with 1 gap accepted" in said
+    assert "REQ-CART-02 Total for members: verified, its tests noticed 3 of 4 mistakes (8 possible, 1 gap accepted)" in said
 
 
 def test_accepted_gaps_alone_prove_nothing(root):
@@ -248,10 +248,18 @@ def test_every_place_is_tried_and_one_that_is_not_says_why(tmp_path):
     row = prove(root)["requirements"]["REQ-RATE-01"]
     assert (row["state"], row["tried"], row["noticed"], row["untried"]) == ("partly-proven", 9, 9, 1)
     assert row["why"] == ["rates.py#Limits was not tried: nothing in these lines can be broken. Say what to break there, as in - Break: `old text` -> `new text`."]
-    assert "partly-proven, its tests noticed 9 of 9 mistakes, with 1 place not tried" in shown(root, "prove", "--req", "REQ-RATE-01", "--", *UNITTEST)
+    assert "partly-proven, its tests noticed 9 of 9 mistakes (27 possible, 1 place not tried)" in shown(root, "prove", "--req", "REQ-RATE-01", "--", *UNITTEST)
     edit(root, SPEC, "- Proof: `test_rates.py`", "- Proof: `test_rates.py`\n- Break: `pass` -> `MOST = 3`")
     row = prove(root, "--req", "REQ-RATE-01")["requirements"]["REQ-RATE-01"]
     assert (row["tried"], row["named"], row["why"]) == (10, 1, ["rates.py:38 `pass` -> `MOST = 3`: no test fails"])
+
+
+def test_more_mistakes_can_be_asked_for_and_are_tried_again(root):
+    row = prove(root, "--req", "REQ-CART-01", "--each", "1")["requirements"]["REQ-CART-01"]
+    assert (row["state"], row["tried"]) == ("verified", 1) and row["possible"] > 5
+    more = prove(root, "--req", "REQ-CART-01", "--each", "30")["requirements"]["REQ-CART-01"]
+    assert more["tried"] == more["possible"] == row["possible"]
+    assert prove(root, "--req", "REQ-CART-01")["requirements"]["REQ-CART-01"]["tried"] == more["tried"]  # Fewer could miss what was found then.
 
 
 def test_code_that_is_cited_twice_is_broken_once(root):

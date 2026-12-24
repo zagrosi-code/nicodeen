@@ -50,5 +50,6 @@ def add_commands(sub: Any, invoke_command: Any) -> None:
     prove = chosen("prove", "adopt_proof", "Break the code behind each requirement, in a copy, and record whether its tests notice.",
                    "Only this requirement; one whose code changed is proven again only when you name it, having checked its sentence.")
     prove.add_argument("--budget", type=float, default=100, help="Seconds to spend. The default ends before Claude Code stops a command.")
+    prove.add_argument("--each", type=int, default=8, metavar="N", help="Mistakes to try for each requirement, 8 unless you say more. Each costs a run of its tests.")
     prove.add_argument("--keep-env", action="append", default=[], metavar="NAME", help="Pass this variable to the copy although its name looks secret. Repeatable.")
-    prove.add_argument("command_argv", nargs=argparse.REMAINDER, help="The test command, after --.")
+    prove.add_argument("command_argv", nargs=argparse.REMAINDER, help="The test command, after --. {tests} in it stands for the test files that a requirement names, so that each runs only its own.")

@@ -21,10 +21,10 @@ from . import verification as _verification
 from .failed_tests import Failed, Finder
 from .observed import Behavior
 
-EACH = 8  # Mistakes that are tried for one requirement, or one in each of its places where there are more of them.
+EACH = 8  # Mistakes that are tried for one requirement unless more are asked for. Each of its places gets one in any case.
 MANY = 2 * EACH  # Mistakes in one place that may fail to compile before it is given up.
 CODE = 100  # Characters of a line that is shown.
-GONE = frozenset({";", "pass", "nil", "_ = 0"})  # What stands in for a line that is gone.
+GONE = frozenset({"", "pass", "nil", "_ = 0"})  # What stands in for a line that is gone, besides semicolons.
 ASK = "Say what to break there, as in - Break: `old text` -> `new text`"
 REFUSED = "every mistake in it either doesn't compile or never ends"
 UNBUILT = re.compile(r"\[(?:build|setup) failed\]|could not compile `|\berror(?:\[E\d{4}\]| (?:TS|CS|BC|FS)\d{3,5})\b|COMPILATION ERROR|[Cc]ompilation (?:failed|error)|"
@@ -58,7 +58,8 @@ class Verdict(NamedTuple):
     problem: str  # `untried` or `not-run` where they met no broken code.
     why: list[str]  # Each of its places that was not tried, and the reason.
     tried: int = 0
-    named: int = 0  # Those of them that its entry says to try.
+    possible: int = 0  # Mistakes that its code has room for.
+    named: int = 0  # Those that were tried because its entry says so.
     noticed: tuple[dict[str, Any], ...] = ()
     unnoticed: tuple[dict[str, Any], ...] = ()
     tail: str = ""
@@ -70,7 +71,7 @@ def shown(text: str, edit: Edit) -> tuple[str, str]:
     old = text[start:end]
     before, after = text[text.rfind("\n", 0, start) + 1:start], "" if old.endswith("\n") else text[end:].partition("\n")[0]
     lines = [" ".join(f"{before}{one}{after}".split()) for one in (old, new)]
-    if lines[1] in GONE:
+    if lines[1].strip("; ") in GONE:
         lines[1] = ""
     if max(map(len, lines)) > CODE:
         skip = max(0, len(os.path.commonprefix(lines)) - CODE // 3)
@@ -168,9 +169,10 @@ class Prover:
                 raise self.tests.unstable(self.about)
             self.unsure = False
 
-    def judge(self, behavior: Behavior) -> Verdict:
-        """Whether the tests that a requirement cites fail when its code breaks."""
+    def judge(self, behavior: Behavior, each: int = EACH) -> Verdict:
+        """Whether the tests that a requirement cites fail when its code breaks, in as many ways as this."""
         mistakes, unbroken = self._mistakes(behavior)
+        possible = len({(one.file, edit) for one in mistakes for edit in one.edits})
         tried: set[tuple[str, Edit]] = set()
         reached: set[str] = set()  # The places that a mistake was tried in,
         refused: Counter[str] = Counter()  # and how many in each came to nothing.
@@ -181,7 +183,7 @@ class Prover:
             edit = one.edits[index]
             if (one.file, edit) in tried:  # Another place that is cited holds this line as well.
                 reached.add(one.cited)
-            if len(tried) >= EACH and one.cited in reached or refused[one.cited] >= MANY or (one.file, edit) in tried:
+            if len(tried) >= each and one.cited in reached or refused[one.cited] >= MANY or (one.file, edit) in tried:
                 continue
             code, made = shown(self.source(one.file).text, edit)
             accepted = (code, made) in behavior.gaps  # Whoever wrote the entry says that no test has to notice it.
@@ -209,4 +211,4 @@ class Prover:
             if not any(map(self._runs, files)):
                 return Verdict("not-run", [f"The command passes with {' and '.join(files)} broken, so it doesn't run {'it' if len(files) == 1 else 'them'}."], len(tried))
         self._settled()
-        return Verdict("", why, len(tried), named, tuple(noticed), tuple(missed), tail)
+        return Verdict("", why, len(tried), possible, named, tuple(noticed), tuple(missed), tail)
