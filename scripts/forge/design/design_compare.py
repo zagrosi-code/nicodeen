@@ -217,12 +217,15 @@ def _compare(args) -> int:
         dim = any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in (both.changed or set()) - both.loaded)
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and (dim or found.files != []) and found.got.state in ("changed", "same")]
         looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got): look(*job, browser) for place, found in again]))
-        if all(look.got.state in ("absent", "led", "unread") or look.got.state == "lost" and look.got.failed for look in looks):
+        if all(look.got.state in (*compare_report.CLOSED, "unread") or look.got.state == "lost" and look.got.failed for look in looks):
             failed, why = any(look.got.failed for look in looks), {look.got.why: [one.screen for one in looks if one.got.why == look.got.why] for look in looks}
             said = "; ".join(f"{listed(dict.fromkeys(screens), 5)} {what.rstrip('.')}" for what, screens in [*why.items()][:3])
             raise (_browser.Unreachable if failed else ValueError)(f"Nothing was compared: {said}{'' if said.endswith('?') else '.'}{both.left or '' if failed else ''}")
         unfit = [words for index, words in enumerate(selectors) if not any(look.got.fits >> index & 1 for look in looks)]
-        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=both.left.behind if both.left else {}, asked={place.label for place in places} if args.page else set(), notes=[*both.notes, *_aside(both, looks)])
+        if not args.page:  # Of a page that somebody named, every width counts.
+            looks, narrow = compare_report.narrowed(looks)
+            both.notes += narrow
+        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=both.left.behind if both.left else {}, asked={place.label for place in places} if args.page or args.screen else set(), notes=[*both.notes, *_aside(both, looks)])
         if any(look.got.failed for look in looks) and str(both.left or ""):
             data["notes"].append(str(both.left).strip())
         if args.out:

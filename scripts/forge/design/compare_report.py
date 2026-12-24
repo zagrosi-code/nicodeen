@@ -18,6 +18,7 @@ NTH = re.compile(r":nth-of-type\(\d+\)")
 BY_KIND = {"there", "picture", "place", "stays"}  # Facts that say nothing of the element, so only elements of a kind are told together.
 MOST, FOLLOWED = 14, 5  # Lines for what changed, and for what merely followed.
 UNSEEN = "Not compared: what else opens on a click or a hover, and how things move."
+CLOSED = ("absent", "led")  # States of a screen that is in neither version.
 
 
 class Look(NamedTuple):
@@ -194,6 +195,21 @@ def _among(looks: list[Look]) -> dict[str, list[str]]:
     return among
 
 
+def narrowed(looks: list[Look]) -> tuple[list[Look], list[str]]:
+    """The looks without those at a width that has nothing of a screen which another width opens, such as a menu that only a phone has a button for, and what to say of these."""
+    there = {look.screen for look in looks if look.got.state not in CLOSED}
+    kept, closed = [], defaultdict(list)
+    for look in looks:
+        if look.got.state in CLOSED and look.screen in there:
+            closed[look.screen, look.got.leads].append(look.at)
+        else:
+            kept.append(look)
+    alike = defaultdict(list)
+    for (screen, leads), at in closed.items():
+        alike[_places(at), leads].append(screen)
+    return kept, [f"Neither version has {listed(screens, 6)} {at}{f', which leads to {shown(leads)} there' if leads else ''}." for (at, leads), screens in alike.items()]
+
+
 def _on(screens: Iterable[str], among: dict[str, list[str]]) -> str:
     """On which screens, where that isn't clear from there being one."""
     screens = list(screens)
@@ -270,7 +286,7 @@ def headline(data: dict[str, Any], name: Callable[[str], str] = str) -> tuple[st
 
 def _compared(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The screens that were looked at in either version."""
-    return {screen: one for screen, one in data["looked_at"].items() if not any(screen in data[state] for state in ("absent", "led", "unread"))}
+    return {screen: one for screen, one in data["looked_at"].items() if not any(screen in data[state] for state in (*CLOSED, "unread"))}
 
 
 def _leading(data: dict[str, Any], screens: Iterable[str]) -> str:

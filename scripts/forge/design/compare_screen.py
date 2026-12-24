@@ -245,7 +245,7 @@ def _reach(browser: _browser.Browser, look: Callable[..., Visit], site: str, **m
         except _browser.BrowserError as exc:
             browser.call("Browser.getVersion", seconds=10)
             if isinstance(exc, _browser.Unreachable):
-                return Gone("be opened", clean(str(exc).partition(": ")[2]), trouble=True)
+                return Gone("be opened", clean(str(exc).partition(": ")[2]), trouble=not isinstance(exc, _browser.NoPage))
             if late:
                 return late
             waited = str(exc).rpartition(" within ")[2].rstrip(".") if isinstance(exc, _browser.Unanswered) else ""

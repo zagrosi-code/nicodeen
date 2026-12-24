@@ -144,16 +144,16 @@ def test_folders_and_addresses_give_the_answer_that_git_gives(tmp_path, compare)
 
 def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_change(compare, tmp_path):
     def answers(path):
-        return 500 if path == "/broken" else "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a>" if path == "/" else ""
+        return {"/": "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a><a href=/export>Export</a>", "/broken": 500, "/export": 204}.get(path, "")
 
     with server(answers) as address:
         both = ("--before", address, "--after", address, *WIDE)
         code, data = compare(tmp_path, *both)
-        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened in either version: the server answers 500"}, ["/old"])
+        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened in either version: the server answers 500"}, ["/old", "/export"])
         said = FORGE.compare_report.lines(data)
-        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared. Compared with ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
+        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared. Compared with ") and "Opens in neither version: /old and /export." in said and "Looked at / at 800 px." in said
         assert compare(tmp_path, "/", "/old", *both)[1]["blocked"] == {"/old": "cannot be opened in either version: the server answers 404"}  # Somebody asked for it.
-        for page, wanted in (("/broken", 126), ("/old", 2)):
+        for page, wanted in (("/broken", 126), ("/old", 2), ("/export", 2)):
             code, data = compare(tmp_path, page, *both)
             assert code == wanted and data["error"].startswith(f"Nothing was compared: {page} cannot be opened in either version: the server answers "), data
     code, data = compare(tmp_path, "/list?page=2", *both)
@@ -425,8 +425,23 @@ def test_a_plan_gives_the_screens_and_their_states(shop, compare):
     write(shop, {"index.html": SHOP["index.html"] + menu.replace("id=menu", "id=other")})
     code, data = compare(shop, "--before", "HEAD", "--screen", "home (menu open)", *WIDE)
     assert (code, data["lost"], list(data["looked_at"])) == (1, ["home (menu open)"], ["home (menu open)"]) and "can no longer be reached" in data["wrong"][0]["says"]
+    commit(shop, "Other menu")
+    write(shop, TALLER)
+    code, data = compare(shop, "--before", "HEAD", "--screen", "home (menu open)", "--screen", "team", *WIDE)
+    assert (code, data["changed"], [*data["blocked"]]) == (1, ["team"], ["home (menu open)"])  # Somebody asked for it.
     code, data = compare(shop, "--screen", "till")
     assert code == 2 and data["error"].endswith("has no screen named till.")
+
+
+def test_a_state_that_only_a_phone_can_reach_is_there_in_both_versions(shop, compare):
+    menu, styles = "<button id=burger onclick='list.hidden = false'>Menu</button><ul id=list hidden><li class=choice>Bread</li></ul>", SHOP["styles.css"] + "@media(min-width:600px){#burger{display:none}}"
+    plan = {"home": {"open": "index.html", "states": {"menu": {"do": [{"click": "#burger"}]}}}}
+    write(shop, {"index.html": SHOP["index.html"] + menu, "styles.css": styles, "design.json": json.dumps({"version": 1, "screens": plan})})
+    commit(shop, "Menu")
+    write(shop, {"styles.css": styles + ".choice{color:#c00}"})
+    code, data = compare(shop, "--before", "HEAD", "--width", 390, *WIDE)
+    assert (code, data["changed"], data["same"], data["absent"], data["notes"]) == (0, ["home (menu)"], ["home"], [], ["Neither version has home (menu) at 800 px."]), data
+    assert FORGE.compare_report.lines(data)[0].startswith("1 of 2 screens changed") and data["looked_at"]["home (menu)"]["at"] == ["390 px"]
 
 
 def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, compare):
