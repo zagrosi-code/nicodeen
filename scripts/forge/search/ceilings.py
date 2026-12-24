@@ -109,15 +109,23 @@ def _results(done: Replay) -> tuple[list[str], list[str]]:
     return tuple([change.sha for change, found in zip(done.changes, done.found) if found.within is within] for within in (True, False))
 
 
+def _look(root: Path, commit: str | None, names: Collection[str]) -> _change_snapshot.Look:
+    """Which of these files stood in a commit, and what those held that can be read."""
+    return _change_snapshot.look(root, commit, first=names, others=False) if commit else _change_snapshot.Look()
+
+
 def _held(root: Path, commit: str | None, names: Collection[str]) -> dict[str, str]:
     """What files held in a commit."""
-    look = _change_snapshot.look(root, commit, first=names, others=False).texts if commit else {}
-    return {path: _own_code.text_of(_own_code.plain(data)) for path, data in look.items()}
+    return {path: _own_code.text_of(_own_code.plain(data)) for path, data in _look(root, commit, names).texts.items()}
 
 
 def _when_kept(root: Path) -> str | None:
     """The commit that last wrote the ceilings, or the last one of all where none did yet."""
     return (_provenance.git(root, "log", "-1", "--format=%H", "--", FILE, check=False) or "").strip() or _provenance.commit_id(root, "HEAD")
+
+
+def _since(root: Path, commit: str | None) -> set[str]:
+    return {*_provenance.git(root, "rev-list", f"{commit}..HEAD").split()} if commit else set()
 
 
 def _lines(text: str) -> Counter[str]:
@@ -132,12 +140,14 @@ def _alike(one: Counter[str], other: Counter[str]) -> float:
 
 def _names(root: Path, old: State, done: Replay) -> dict[str, str]:
     """What files are called today by the names they had when the ceilings were written, as far as Git knows."""
-    last = _provenance.commit_id(root, "HEAD")
+    history, last, kept = done.history, _provenance.commit_id(root, "HEAD"), _when_kept(root)
     if _held(root, last, {FILE}).get(FILE) == _own_code.text_of(_own_code.plain((root / FILE).read_bytes())):
-        kept = _when_kept(root)
-        return done.history.renamed({kept, *(_provenance.git(root, "rev-list", f"{kept}..HEAD") or "").split()})
-    # They were written since, or never committed. All those files had their names then.
-    return {} if all(map(done.sources.there, old.sizes)) else done.history.renamed(done.history.apart(old.sizes, _held(root, last, old.sizes)))
+        names = old.sizes.keys()
+        # Where more of them went with the commit of the ceilings than came with it, that moved its files after these were written.
+        return history.renamed(_since(root, kept) | {commit.sha for commit in history.commits if commit.sha == kept and len(commit.before & names) > len(commit.after & names)})
+    # They were written since, or never committed. The most of those files had their names then.
+    apart = history.apart(old.sizes, [*filter(done.sources.there, old.sizes)], _look(root, last, old.sizes).names)
+    return {} if apart is None else history.renamed(apart)
 
 
 def _moved(root: Path, old: State, now: Mapping[str, int], done: Replay) -> dict[str, int]:
@@ -174,11 +184,12 @@ def _moved(root: Path, old: State, now: Mapping[str, int], done: Replay) -> dict
     return held
 
 
-def _fell_silent(root: Path, old: State, mute: Collection[str], done: Replay) -> list[str]:
+def _fell_silent(root: Path, mute: Collection[str], done: Replay) -> list[str]:
     """Those files that said something about themselves when the ceilings were written, or were not there, as far as Git knows. The one that changed
     last comes first."""
-    before = {path: name for name, path in _names(root, old, done).items()}
-    was = _held(root, _when_kept(root), {before.get(path, path) for path in mute})
+    kept = _when_kept(root)
+    before = {path: name for name, path in done.history.renamed(_since(root, kept)).items()}
+    was = _held(root, kept, {before.get(path, path) for path in mute})
     found = [path for path in mute if (name := before.get(path, path)) not in was or not _mute(name, was[name])] or mute
     committed, changed = _held(root, _provenance.commit_id(root, "HEAD"), found), {}
     for age, commit in enumerate(done.history.commits):
@@ -228,7 +239,7 @@ def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
         mute = silent.get(kind, ([], 0))[0]
         if len(mute) > most:
             broken += [{"kind": "silent", "path": path, "text": "begin it with one sentence that says what it is for, as the other files here do"}
-                       for path in _fell_silent(root, old, mute, done)[:len(mute) - most]]
+                       for path in _fell_silent(root, mute, done)[:len(mute) - most]]
     then, still = _then(old, done), done.score.within
     lost = [change.subject for change, found in zip(done.changes, done.found) if change.sha in old.found and not found.within]
     if _worse(then, still, len(lost)):

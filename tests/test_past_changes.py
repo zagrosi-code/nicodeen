@@ -98,9 +98,12 @@ def test_names_are_followed_from_a_commit_on_or_from_where_files_stood_together(
     assert history.renamed(()) == moved | {"shop/stock.py": "shop/shelves.py"}
     assert history.renamed(last[:4]) == moved | {"shop/stock.py": "shop/cellar.py", "shop/warehouse.py": "shop/attic.py"}
     assert history.renamed(last[:6]) == moved | {"shop/stock.py": "shop/attic.py", "shop/warehouse.py": "shop/attic.py"}
-    assert history.apart({"shop/stock.py", "shop/mail.py"}, {"shop/stock.py", "shop/mail.py"}) == set()
-    assert history.apart({"shop/stock.py", "shop/warehouse.py", "shop/never.py"}, {"shop/stock.py"}) == {*last[:2]}
-    assert history.apart({"shop/warehouse.py", "shop/cellar.py", "shop/till.py"}, {"shop/cellar.py", "shop/till.py"}) == set()  # Never all, and two of them now.
+    stock, mail, warehouse, cellar, till = (f"shop/{name}.py" for name in ("stock", "mail", "warehouse", "cellar", "till"))
+    assert history.apart({stock, mail}, {}, {stock, mail}) == set()
+    assert history.apart({stock, warehouse, "shop/never.py"}, {}, {stock}) == {*last[:2]}
+    assert history.apart({stock, warehouse}, {stock, warehouse}, {stock}) is None
+    # Never all, and two of them today and in the last commit.
+    assert history.apart({warehouse, cellar, till}, {cellar, till}, {cellar, till}) is None and history.apart({warehouse, cellar, till}, {till}, {cellar, till}) == set()
 
 
 @pytest.mark.parametrize("lost", ["HEAD~1^{tree}", "HEAD~1:shop/stock.py"])

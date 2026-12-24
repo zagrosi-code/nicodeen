@@ -65,6 +65,16 @@ class Commit:
     def by_bot(self) -> bool:
         return bool(BOT.search(self.author))
 
+    @property
+    def before(self) -> set[str]:
+        """The names that no longer stand after it."""
+        return {file.old for file in self.files if file.status in "DR"}
+
+    @property
+    def after(self) -> set[str]:
+        """The names that did not stand before it."""
+        return {file.new for file in self.files if file.status in "ACR"}
+
 
 @dataclass(frozen=True)
 class Change:
@@ -92,16 +102,15 @@ class History:
                 names |= {file.old: file.now for file in commit.files if file.status == "R"}
         return names
 
-    def apart(self, names: Collection[str], there: Collection[str]) -> set[str]:
-        """The commits since the most of these files last stood side by side, of which those `there` do in the last commit."""
-        present, passed, most, since = {*there}, set(), len(there), set()
+    def apart(self, names: Collection[str], today: Collection[str], last: Collection[str]) -> set[str] | None:
+        """The commits since the most of these files last stood side by side, of which those of the `last` commit still did there, or None where as
+        many do `today`."""
+        count, here = [len(today), len(last)], {*last}
         for commit in self.commits:
-            passed.add(commit.sha)
-            present -= {file.new for file in commit.files if file.status in "ACR"}
-            present |= {file.old for file in commit.files if file.status not in "AC"}.intersection(names)
-            if len(present) > most:
-                most, since = len(present), {*passed}
-        return since
+            here = here - commit.after | commit.before.intersection(names)
+            count.append(len(here))
+        back = count.index(max(count))
+        return {commit.sha for commit in self.commits[:back - 1]} if back else None
 
 
 def _partial(root: Path) -> bool:

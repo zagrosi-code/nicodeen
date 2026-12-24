@@ -145,6 +145,21 @@ def test_names_that_files_had_before_do_not_lead_astray(shop, kept):
     assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/desk.py": len(DESK), "shop/till.py": len(MAIL)}
 
 
+@pytest.mark.parametrize("told", ["in one commit with the ceilings", "before them", "not at all"])
+def test_a_file_that_was_moved_before_it_was_kept_may_be_rewritten(shop, told):
+    commit(shop, {"shop/orders.py": MAIL, "shop/calls.py": orders(5000)}, "Take orders")
+    git(shop, "mv", "shop/orders.py", "shop/desk.py")
+    if told == "before them":
+        git(shop, "commit", "-qm", "Call it a desk")
+    ask(shop, "--keep")
+    if told != "not at all":
+        commit(shop, {}, "Keep it so")
+    (shop / "shop/calls.py").unlink()
+    assert ask(shop, "--check")["success"]
+    write(shop, {"shop/desk.py": DESK})
+    assert ask(shop, "--check")["success"]
+
+
 def test_a_ceiling_goes_to_no_file_that_has_one_or_was_not_read(forge, shop, monkeypatch):
     commit(shop, {"shop/orders.py": orders(6000), "shop/calls.py": orders(5000)}, "Take orders")
     ask(shop, "--keep")
@@ -224,6 +239,16 @@ def test_a_file_that_is_closed_to_this_user_may_say_nothing(shop):
 def test_first_lines_are_held_from_ten_files_and_four_in_five_on(shop, spoken, mute, held):
     commit(shop, {f"desk/part{number}.go": ("// Sells what a customer asks for.\n" if number < spoken else "") + f"package desk\n\nfunc sell{number}() {{}}\n" for number in range(spoken + mute)}, "Sell parts")
     assert ask(shop, "--keep")["ceilings"]["silent"] == held
+
+
+def test_a_silent_file_that_moved_with_the_ceilings_is_not_blamed(shop):
+    commit(shop, {f"shop/part{number}.py": f'"""Part {number} of the shop and what it sells."""\n' for number in range(12)}, "Sell parts")
+    git(shop, "mv", "shop/version.py", "shop/release.py")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    commit(shop, {"shop/part3.py": "def sell3(): ...\n"}, "Say less")
+    commit(shop, {"shop/release.py": "VERSION = 2\n\n\ndef version(): ...\n"}, "Tell the version")
+    assert broken(shop) == [("silent", "shop/part3.py")]
 
 
 def test_the_file_that_fell_silent_is_named(shop):
