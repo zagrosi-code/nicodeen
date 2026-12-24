@@ -33,7 +33,7 @@ TEST_MANIFEST = {
     "test_adapter_loading.py": "37f498de3c3edc8b34d52292e24c6c2f9b351747241df7a30105d9d2f693f03e",
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
     "test_agent_ready.py": "1d0b0e35cbe2334966f1dd388e7120842df3b9db53c112961d4d83b38fc611fb",
-    "test_agent_ready_check.py": "f0e1f8c15c2d559e6d77f0d8a3522bc3daca28912b6a4014ff0d505a1822c0d8",
+    "test_agent_ready_check.py": "8e25b18537102454a68902cdc3b2fa14b3cc2f4b3abc5f16020a3b64ce1d5b38",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
     "test_architecture_rules.py": "dcb8e8c1ec47876613fc7270535bf08cd2ff3f7671a650b851e122e3d0add0a7",

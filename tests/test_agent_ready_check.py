@@ -145,16 +145,20 @@ def test_names_that_files_had_before_do_not_lead_astray(shop, kept):
     assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/desk.py": len(DESK), "shop/till.py": len(MAIL)}
 
 
-@pytest.mark.parametrize("told", ["in one commit with the ceilings", "before them", "not at all"])
+@pytest.mark.parametrize("told", ["in one commit with the ceilings", "there, where another one went", "before them", "not at all"])
 def test_a_file_that_was_moved_before_it_was_kept_may_be_rewritten(shop, told):
-    commit(shop, {"shop/orders.py": MAIL, "shop/calls.py": orders(5000)}, "Take orders")
+    commit(shop, {"shop/desk.py": "LAMPS = 1\n" * 20}, "Write a desk")
+    git(shop, "mv", "shop/desk.py", "shop/lamp.py")
+    commit(shop, {"shop/orders.py": MAIL, "shop/calls.py": orders(5000)}, "Make a lamp of it, and take orders")
     git(shop, "mv", "shop/orders.py", "shop/desk.py")
     if told == "before them":
         git(shop, "commit", "-qm", "Call it a desk")
     ask(shop, "--keep")
+    if told == "there, where another one went":
+        (shop / "shop/calls.py").unlink()
     if told != "not at all":
         commit(shop, {}, "Keep it so")
-    (shop / "shop/calls.py").unlink()
+    (shop / "shop/calls.py").unlink(missing_ok=True)
     assert ask(shop, "--check")["success"]
     write(shop, {"shop/desk.py": DESK})
     assert ask(shop, "--check")["success"]
