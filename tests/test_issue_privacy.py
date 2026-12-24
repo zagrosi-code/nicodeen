@@ -105,7 +105,7 @@ def test_a_private_name_is_found_however_it_is_written(github, issues, problems,
             "set PGPASSWORD=%DB_PASSWORD%", "curl --token=%ACCESS_TOKEN%", f"&#{'9' * 5000};"]
     assert [(text, how) for text, how in zip(fine, problems([f"See {text} there." for text in fine])) if how] == []
     github.add("acme/_s")
-    for text in ("acme/_s#1500", "https://github.com/acme/_s/issues/1500", "_acme/_s#1500_", "acme/\\_s#1500"):  # Each on its own, as what was looked up for one also holds for the next.
+    for text in ("acme/_s#1500", "https://github.com/acme/_s/issues/1500", "_acme/_s#1500_", "__acme/_s#1500__", "___acme/_s#1500___", "acme/\\_s#1500"):  # Each on its own, as what was looked up for one also holds for the next.
         assert problems([f"See {text}."]) == problems([f"See {text}."], "--repo", "acme/_s") == [""]
 
 
@@ -117,7 +117,8 @@ def test_of_a_draft_with_a_secret_nothing_is_shown_but_the_place(github, issues,
     issues("read", "acme/ops#7")
     key, rest = "sk-" + "ant-api03-" + "aB3d" * 8, "Zx9Y" * 14
     lines = "-----BEGIN RSA " + "PRIVATE KEY-----\n" + f"MIIEow{'Kx92' * 8}{{0}}{'Lq7m' * 6}\n" * 9 + "-----END RSA " + "PRIVATE KEY-----"
-    drafts = [*({"body": f"It fails.&#10;Always.\n\nThe key is {key}{sign}{rest}, it says."} for sign in ("\\_", "\\-", "&#95;")), *({"body": f"A key:\n\n{lines.format(sign)}"} for sign in ("+", "&#43;", "\\+")),
+    drafts = [*({"body": f"It fails.\n\nThe key is {key}{sign}{rest}, it says."} for sign in ("\\_", "\\-", "&#95;")), *({"body": f"A key:&#10;An old one.\n\n{lines.format(sign)}"} for sign in ("+", "&#43;", "\\+")),
+              *({"body": f"It fails.\n\nThe key is {'gh' + 'p_' + 'a1B2' * 2}{sign}{'a1B2' * 7}."} for sign in ("&#8203;", "&shy;")), {"title": "DB_PASSWORD=ab*cd*efg"},
               {"body": "On staging:\n\npassword: Summer!@Kx92Lq7mZ"}, {"body": "Use it.\n\npassword: Kq9/Kx92x#77"}, {"body": "It fails.\n\nOn staging the admin password is hunter2-prod-9f3k since the first of March."},
               {"title": "DB_PASSWORD=correct horse battery 9 staple"}, {"labels": ["bug", known, key]}, {"assignees": [key]}, {"body": f"See\n\n/Users/{key}/x."}]
     for draft in drafts:
@@ -125,8 +126,8 @@ def test_of_a_draft_with_a_secret_nothing_is_shown_but_the_place(github, issues,
         assert (row["says"], row["body"], row["notes"]) == ("not shown, because of a secret", None, [])
         assert row["problems"] == [f"line {3 if what in ('body', 'labels') else 1} of its {what} holds what looks like a secret: write [REDACTED] in its place"]
         said = json.dumps(row) + send([OPEN | draft], code=1, text=True)
-        assert [part for part in ("aB3d", "Zx9Y", "Kx92", "Lq7m", "hunter2", "horse") if part in said] == []
-    as_sent = "The log shows password=[REDACTED] port=5432, as it should."
+        assert [part for part in ("aB3d", "Zx9Y", "Kx92", "Lq7m", "a1B2", "*efg", "hunter2", "horse") if part in said] == []
+    as_sent = "The log shows password=[REDACTED] port=5432, and `Authorization: Bearer [REDACTED]` gets a 401."
     github.issue("acme/shop", 1, "Flow", "me", "", "OWNER", labels=["bug", known])
     for draft in (OPEN | {"body": as_sent, "labels": [known]}, {"do": "label", "issue": 1, "remove": [known]}):  # The label is one that everybody can see there.
         assert send([draft])["drafts"][0]["body"] == draft.get("body")

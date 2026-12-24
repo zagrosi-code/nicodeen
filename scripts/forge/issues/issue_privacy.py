@@ -26,10 +26,10 @@ COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short te
 SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
 WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
 # Names on GitHub are of plain letters, and with these flags `\w` means only such. Right before one may stand Japanese, which puts no space there, a
-# Russian word cut short by a dot, two dashes or dots, or a dash or an underscore of its own, and right behind one an underscore: a mark of Markdown.
+# Russian word cut short by a dot, two dashes or dots, a dash of its own or up to three underscores, and right behind one an underscore: marks of Markdown.
 # What may start in so many places has an end, or each would read all the rest.
 FLAGS, END = re.IGNORECASE | re.ASCII, r"(?!_*[a-z\d]|-\w)"
-FREE = r"(?:(?<![\w.-])|(?<=--)|(?<=\.\.)|(?<=(?<![\w.-])[-_])|(?<=[^\x00-\x7f]\.))"
+FREE = r"(?:(?<![\w.-])|(?<=--)|(?<=\.\.)|(?<=(?<![\w.-])[-_])|(?<=(?<![\w.-])__)|(?<=(?<![\w.-])___)|(?<=[^\x00-\x7f]\.))"
 NAME = re.compile(rf"{FREE}(?<!/)([a-z\d][\w.-]{{0,99}}+/[\w.-]++)(?:#\d+|@[0-9a-f]{{7,40}}){END}", FLAGS)  # What GitHub makes a link of.
 # An address on a GitHub server that leads to a repository. What can be nothing else has a way of its own before the name, or more after it.
 PORT = r"(?::\d+)?/+"
