@@ -1,5 +1,11 @@
 # Releases
 
+## 0.11.2 — readers keep their place when a phone turns
+
+- On a site made with the design kit, a turned phone or a resized window threw readers off their place: a third of the way into a scene became 72%, and in the words below it Safari showed another part of the text. `scene()` now takes them back, with one scroll for all scenes of a page: to the same moment of the scene, or to the same words after it. Then it draws the scene in its new size.
+- On a touch screen a change of height alone, as when the browser inside an app hides its toolbar, leaves a scene with a height in `vh` as long as it was: its film no longer runs back under the finger.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
+
 ## 0.11.1 — a finished check keeps its answer on Windows
 
 - On Windows, `design check` could do all its work and then answer only `[WinError 5] Access is denied`, because the browser still held a file of its temporary folder. nicodeen now tries again for two seconds, gives the answer either way and names on stderr a folder it had to leave behind.
