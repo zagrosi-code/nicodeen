@@ -220,6 +220,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     started = time.monotonic()
     product = _adopted.read(target, given)
     target, area = product.target, _adopted.area(product, name, asked)
+    _check.guard(product, area.folder.name)
     record = _Record(target, area, argv, keep, tries)
 
     git = _adopted.in_git(target)

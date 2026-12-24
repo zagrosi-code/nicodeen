@@ -490,6 +490,44 @@ def test_a_rule_that_is_not_there_or_guards_too_much_is_told(root):
     assert adopt(root, "record", "--area", "01-cart")[0] == 0 and "REQ-CART-02" not in rule(root)
 
 
+def test_nobodys_own_rule_is_overwritten(root):
+    own = "---\nmetadata:\n  actual:\n    status: active\n---\n- **TEAM-7** MUST: Ask Kim first.\n"
+    write(root, {RULE: own})
+    says = f"{RULE} holds another rule than OBSERVED-01-cart, which would overwrite it: give that file another name."
+    assert found(root) == [says]
+    before = (root / "docs/product/01-cart/observed.json").read_bytes()
+    assert adopt(root, "record", "--req", "REQ-CART-01")[1]["error"] == adopt(root, "prove", "--area", "01-cart", "--", "npm", "test")[1]["error"] == says
+    assert (root / RULE).read_text(encoding="utf-8") == own and (root / "docs/product/01-cart/observed.json").read_bytes() == before
+
+
+def test_two_folders_with_an_area_of_the_same_name_have_a_rule_each(root):
+    kiosk = str(root / "docs/kiosk")
+    adopt(root, "area", "cart", "--covers", "/health", "--planning-dir", kiosk)
+    write(root, {"docs/kiosk/requirements.md": "# Kiosk\n\n- REQ-KIOSK-01: Asking for the health of the shop gets an empty answer.\n"})
+    edit(root, "docs/kiosk/01-cart/spec.md", "## What it does\n", "## What it does\n\n### REQ-KIOSK-01 Say that it runs\n\n- Ways in: `GET /health`\n- Code: `src/app.ts#L6`\n- Proof: none: too small\n")
+    code, payload = adopt(root, "record", "--area", "01-cart", "--planning-dir", kiosk)
+    assert code == 0 and payload["rule"] == ".nicodeen/rules/observed-docs-kiosk-01-cart.md"
+    assert "**OBSERVED-docs-kiosk-01-cart** MUST: " in (root / payload["rule"]).read_text(encoding="utf-8") and "REQ-CART-01" in rule(root)
+    for folder in (kiosk, str(root / "docs/product")):
+        assert not [one for one in adopt(root, "check", "--planning-dir", folder)[1]["findings"] if "rules/" in one]
+    shutil.rmtree(root / "docs/kiosk")
+    assert adopt(root, "check")[1]["findings"] == [f"{payload['rule']} guards an area that no list has any more: delete it."]
+
+
+@pytest.mark.parametrize("line,now", [
+    ("**Boundary:** `/cart`, `src/cart.ts`", "**Boundary:** `/cart`, `/health`"), ("- **Boundary: `/cart`, `src/cart.ts`** (Kim's)", "- **Boundary: `/cart`, `/health`** (Kim's)"),
+    ("boundary: src/cart.ts", "Boundary: `/cart`, `/health`"), ("Boundary:", "Boundary: `/cart`, `/health`"), ("", "Boundary: `/cart`, `/health`")])
+@pytest.mark.parametrize("end", ["\n", "\r\n"])
+def test_an_area_that_covers_more_says_so_however_its_boundary_is_written(root, line, now, end):
+    before = (root / SPEC).read_text(encoding="utf-8")
+    assert "Boundary: `/cart`, `src/cart.ts`\n" in before
+    text = before.replace("Boundary: `/cart`, `src/cart.ts`\n", f"{line}\n" if line else "")
+    (root / SPEC).write_bytes(text.replace("\n", end).encode())
+    assert adopt(root, "area", "cart", "--covers", "/cart", "--covers", "/health")[0] == 0
+    assert (root / SPEC).read_bytes().decode() == before.replace("Boundary: `/cart`, `src/cart.ts`\n", f"{now}\n").replace("\n", end)
+    assert any("GET /health" in one for one in found(root))
+
+
 def test_the_rule_of_an_area_that_was_taken_out_is_told(root):
     shutil.rmtree(root / "docs/product")
     write(root, {".nicodeen/rules/observed-01-weather.md": "---\npaths: [src/**]\n---\n- **WEATHER-01** MUST: Look out of the window.\n"})  # Someone's own.

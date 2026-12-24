@@ -36,7 +36,7 @@ WITHOUT_GIT = "without Git"
 RAN = ("verified", "partly-proven", "unproven")  # What a requirement comes to once its tests met broken code.
 # A brief may also say what was observed, so the line of an area holds the commit it was read at and nothing else.
 MARK = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?[*_]*Observed[*_]*:[*_]*[ \t]*`?([0-9a-f]{{7,64}}|{WITHOUT_GIT})`?[ \t]*$", re.MULTILINE)
-BOUNDARY = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Boundary[*_]*:[*_]*[ \t]*(\S.*)$", re.MULTILINE | re.IGNORECASE)
+BOUNDARY = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Boundary[*_]*:[*_]*[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
 LABEL = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(ways? in|code|proof|breaks?|gaps?)[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
 SPAN = re.compile(r"(`+)(.+?)\1(?!`)")
 WAY = re.compile(rf"{SPAN.pattern}(?:\s*\(\s*`([^`]+)`\s*\))?")
@@ -210,6 +210,17 @@ def read(folder: Path) -> Area:
     if not behaviors:
         findings.append("No requirement has an entry yet, such as ### REQ-CART-01 Put a product in the cart.")
     return Area(folder, marked[1] if marked else "", spans(boundary[1]) if boundary else [], behaviors, left_out, odd, findings)
+
+
+def bounded(text: str, boundary: str) -> str:
+    """A spec that names this boundary instead of its own, in the line where `read` finds it, or in a new one."""
+    lines, seen = text.split("\n"), "\n".join(_markdown_layout.markdown_visible_lines(text.replace("\r\n", "\n"))[0])
+    own = BOUNDARY.search(seen)
+    if found := own or MARK.search(seen):
+        at = seen.count("\n", 0, found.start())
+        line, named = re.subn(r"`.*`", lambda _: boundary, lines[at]) if own else ("", 0)
+        lines[at:at + bool(own)] = [line if named else f"Boundary: {boundary}" + "\r" * lines[at].endswith("\r")]
+    return "\n".join(lines)
 
 
 def wording(own: str, sentence: str | None, brief: str) -> str | None:

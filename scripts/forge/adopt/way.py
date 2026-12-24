@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 from ..project import rule_globs as _rule_globs
 from ..security import project_code as _project_code
+from ..security import scanned_code as _scanned_code
 from ..security import security_doors as _doors
 from ..testing import line_mutants as _line_mutants
 
@@ -64,6 +65,32 @@ def reach(token: str, way: Way) -> tuple[bool, int] | None:
 
 def owns(token: str, way: Way) -> bool:
     return reach(token, way) is not None
+
+
+def called(code: _scanned_code.Code, start: int, end: int) -> str:
+    """The name that this part of a call gives, up to its first blank: a text, the one that the file gives a constant, or `${…}` where the program
+    puts it together. "" for what is no name, such as `*`."""
+    part = re.compile(r"\s*(?:\w+\s*=(?!=)\s*)?").match(code.bare, start, end)
+    held = code.text[part.end():end].strip()
+    if re.fullmatch(r"[a-zA-Z]{0,2}([\"'`])_*\1", code.bare[part.end():end].strip()):
+        word = re.match(r"(?:\$?\{[^{}]*\}|[^\s{}])*", re.sub(r"^[a-zA-Z]{0,2}[\"'`]|[\"'`]$", "", held))[0]
+        return word if re.fullmatch(r"[\w:.-]+", word) or "{" in word else ""
+    return by_constant(code, held).partition(" ")[0] if re.fullmatch(r"[\w$.:]+", held) else f"${{{' '.join(held.split())[:60]}}}" if held else ""
+
+
+def by_constant(code: _scanned_code.Code, held: str) -> str:
+    """The text that a file gives this name, or `${NAME}`."""
+    return code.constant(re.split(r"\.|::", held)[-1], f"${{{held}}}")
+
+
+def first_name(code: _scanned_code.Code, opening: int) -> str:
+    """The name that a call, a list or an object of yargs gives first."""
+    if not (spans := code.parts(opening)):
+        return ""
+    start, end = spans[0]
+    if code.bare[start] == "{":
+        start, end = code.entries(start).get("command", (start, start))
+    return first_name(code, start) if code.bare[start:end][:1] == "[" else called(code, start, end)
 
 
 def kebab(name: str) -> str:

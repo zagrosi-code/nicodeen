@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from forge_test_helpers import SCRIPT
 from runtime_support import load_runtime
 from test_undo import write
 
-places = load_runtime(SCRIPT).code_places
+forge = load_runtime(SCRIPT)
+places = forge.code_places
 
 TS = '''import { db } from "./db";
 
@@ -218,7 +221,11 @@ QUERY = "\n  DELETE FROM carts\n   WHERE age > 10;\n"
     ("a.ex", "defmodule Cart do\n  def full?(cart),\n    do: cart.count > 10", "full?", "\n\n  def rest, do: 1\nend\n"),
     ("a.cpp", "Cart::Cart(int max) : max_{max}, count_(0) {\n  if (max > 10) throw 1;\n}", "Cart", "\nint rest = 1;\n"),
     ("a.scala", "object Cart:\n  def add(cart: Cart, item: Item): Cart =\n    if cart.count > 10 then\n      throw Full()\n    log(item)\n    cart.copy(item)", "add", "\n\n  val rest = 1\n"),
-    ("a.sql", "CREATE TRIGGER hold AFTER INSERT ON items\nBEGIN\n  UPDATE stock SET held = CASE WHEN held > 0 THEN 1 END;\n  DELETE FROM offers;\nEND;", "hold", "\ncreate table rest (id int);\n")])
+    ("a.sql", "CREATE TRIGGER hold AFTER INSERT ON items\nBEGIN\n  UPDATE stock SET held = CASE WHEN held > 0 THEN 1 END;\n  DELETE FROM offers;\nEND;", "hold", "\ncreate table rest (id int);\n"),
+    ("a.go", "package a\n\nfunc add(dir string) string {\n\tif strings.HasSuffix(dir, `\\`) {\n\t\treturn dir\n\t}\n\treturn full(dir)\n}", "add", "\n\nfunc rest() string { return `x` }\n"),
+    ("a.rs", 'fn add() -> String {\n    let close = r#"" }"#;\n    full(close)\n}', "add", '\n\nfn rest() -> &str { "x" }\n'),
+    ("a.py", "class Cart:\n" + "    def add(self):\n        return 1\n\n" * 700 + "    def clear(self):\n        self.items.clear()", "Cart.clear", "\n\nrest = 1\n"),
+    ("a.ts", "export class Cart {\n" + "  add() { return 1; }\n" * 1200 + "  clear() {\n    this.items = [];\n  }", "Cart.clear", "\n}\n")])
 def test_a_definition_goes_on_to_its_end(tmp_path, file, held, name, rest):
     write(tmp_path, {file: f"{held}{rest}"})
     assert places.find(places.Files(tmp_path), f"{file}#{name}").last == held.count("\n") + 1
@@ -279,6 +286,12 @@ def sha(tmp_path, file, text, name="add"):
     ("a.py", "@guarded\n@app.delete('/cart')\ndef add():\n    pass\n", ["@guarded\n# Called by the kiosk.\n\n@app.delete('/cart')\ndef add():\n    pass\n"], ["# Called by the kiosk.\n@app.delete('/cart')\ndef add():\n    pass\n"]),
     ("A.java", "class Cart {\n  @Guarded(1)\n  // Called by the kiosk.\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n", ["class Cart {\n  @Guarded(1)\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n"], ["class Cart {\n  // Called by the kiosk.\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n"]),
     ("A.cs", 'class Cart {\n  [Authorize(Roles = "Admin")]\n  [HttpDelete]\n  int add() {\n    return 1;\n  }\n}\n', [], ["class Cart {\n  [HttpDelete]\n  int add() {\n    return 1;\n  }\n}\n"]),
+    ("a.ts", 'class Cart {\n  @UseGuards(Admin)\n  @ApiOperation({\n    summary: "Adds",\n  })\n  @Post()\n  add() {\n    return 1;\n  }\n}\n', [], ['class Cart {\n  @ApiOperation({\n    summary: "Adds",\n  })\n  @Post()\n  add() {\n    return 1;\n  }\n}\n', 'class Cart {\n  @UseGuards(Admin)\n  @ApiOperation({\n    summary: "Puts",\n  })\n  @Post()\n  add() {\n    return 1;\n  }\n}\n']),  # A page of the API shows its summary.
+    ("a.py", '@permission_required("cart",\n                     raise_exception=True)\ndef add():\n    return 1\n', ['@permission_required("cart", raise_exception=True)\ndef add():\n    return 1\n'], ["def add():\n    return 1\n"]),
+    ("a.go", "package a\n\n//go:embed public/*\nvar add embed.FS\n", ["package a\n\n// What anyone may read.\n//go:embed public/*\nvar add embed.FS // all of it\n"], ["package a\n\n//go:embed public/* private/*\nvar add embed.FS\n"]),
+    ("a.py", 'def add(user):\n    if user.is_superuser:\n        sql = """\ndelete\n"""\n        run(sql)\n', [], ['def add(user):\n    if user.is_superuser:\n        sql = """\ndelete\n"""\n    run(sql)\n']),
+    ("a.py", "def add(a: int = 0):\n    x: int = 1\n    if a > {1: 2}[1]:\n        return a\n    elif (b := x):\n        a = b\n        x = 2\n    else:\n        a = 1\n    return a\n",
+     ["def add(a: int = 0):\n    x: int = 1\n    if a > {1: 2}[1]: return a\n    elif (b := x): a = b; x = 2;\n    else: a = 1\n    return a\n"], ["def add(a: int = 0):\n    x: int = 1\n    if a > {1: 2}[1]: return a\n    elif (b := x): a = b\n    x = 2\n    if not b: a = 1\n    return a\n"]),
     ("a.ts", "const add = () => `a\nb`;\n", ["const add = () =>\n  // Two lines.\n  `a\nb`;\n", "const add = () => `a\r\nb`;\r\n"], ["const add = () => `a b`;\n", "const add = () => `a\n\nb`;\n", "const add = () => `a\n b`;\n"]),
     ("a.py", 'def add():\n    say("""a\nb""")\n', ['def add():\n    say(\n        """a\nb""",\n    )\n'], ['def add():\n    say("""a b""")\n', 'def add():\n    say("""a\n\nb""")\n']),
     ("a.go", "package a\n\nfunc add() string { return `a\nb` }\n", ["package a\n\nfunc add() string {\n\treturn `a\nb`\n}\n"], ["package a\n\nfunc add() string { return `a b` }\n"]),
@@ -302,6 +315,22 @@ def test_every_language_has_its_own_comments(tmp_path, file, text, noted, other)
         write(tmp_path, {file: one})
         hashes.append(places.find(places.Files(tmp_path), file).sha)
     assert hashes[0] == hashes[1] != hashes[2]
+
+
+@pytest.mark.parametrize("suffix, text", [
+    (".ts", 'a(`${b(`//`)}/${c ? "//" : `d`}`); «// why»'), (".ts", 'a(`${b.map((c) => { return { d: "}" }; })}//`); «// why»'), (".js", 'a("b \\\n//c"); «// why»'),
+    (".go", "a(`\\`) «// why»"), (".go", "//go:embed b/* c/*\nvar a embed.FS «// why»"), (".go", "«//go:generate b»\n«// go:embed b»"), (".cpp", 'a(R"b(" //)b"); «// why»'), (".c", "a('\\'', '\"'); «// why»"),
+    (".rs", 'a(r#"//"b"#); «// why»'), (".rs", "«/* a /* b */ c */» d();"), (".rs", 'a("b\n//c"); «// why»'), (".rs", "a::<'b>('\"'); «// '»"),
+    (".cs", 'a($"{b["//"]}"); «// why»'), (".cs", 'a(@"b:\\"); «// why»'), (".cs", 'a($@"{b["//"]}\\"); «// why»'), (".cs", 'a("""{ "b": "//" }"""); «// why»'),
+    (".kt", 'a("${b["//"]}") «// why»'), (".swift", 'a("\\(b["//"] ?? "")") «// why»'), (".swift", 'a(#"\\"//"#) «// why»'), (".dart", "a('${b['//']}'); «// why»"), (".java", 'a("""\n  "//"\n  """); «// why»'),
+    (".php", '<?php a("{$b["#"]}"); «# why»'), (".php", "<?php a('b\n# c'); «# why»"), (".php", '<?php a(<<<"X"\n# b\nX); «# why»'),
+    (".rb", "a.split /#/ «# why»"), (".rb", 'a "#{b["c#d"]}" «# why»'), (".rb", 'a = %(<b href="#">) «# why»'), (".rb", "a = %r{\n  [#] \\}\n}x «# why»"), (".rb", "a = /\n  [#/]\n/x «# why»"), (".rb", "a = $' «# '»"), (".rb", "a == ?# «# why»"),
+    (".rb", "a <<-'end;', \"#\" «# why»\n  # b\n  end\nend;\n«# why»"), (".rb", "a %w[# b] «# why»"), (".ex", 'a("#{b("#")}") «# why»'), (".ex", 'a("b\n # c") «# why»'),
+    (".py", 'a(f"{b["#"]}") «# why»'), (".py", 'a("b \\\n#c") «# why»'), (".py", 'a = 1\n«"why"»\nb = (\n"c"\n)'), (".py", 'a = \\\n"b"'),
+    (".sh", "a '\n# b\n' «# why»"), (".sh", 'a "$(b "# c")" «# why»'), (".sh", "a <<'X' «# why»\n# b\nX\n«# why»"), (".sh", 'a \\" «# why"»'), (".sh", "a $'\\' # b' «# why»"), (".sql", "select '--' «-- why»")])
+def test_a_comment_is_told_from_what_looks_like_one(suffix, text):
+    left = re.sub("«([^»]*)»", lambda comment: re.sub(r"[^\n]", " ", comment[1]), text)
+    assert forge.line_mutants.code(re.sub("[«»]", "", text), suffix, strings=True) == left
 
 
 def test_a_hash_stays_the_same_from_one_release_to_the_next(tmp_path):

@@ -10,8 +10,9 @@ Say “use nicodeen to take over this codebase”. You get a list of what the pr
 - **The list stays true.** `adopt check` names each sentence whose code changed, each new way in and each that is gone, also [in CI](https://zagrosi-code-nicodeen.docs7.io/ci). Plans and reviews that touch such code keep what it does, or ask you.
 - **It is a normal project from then on.** Each area is a unit of the [project ledger](project-ledger.md): `status` says where you stand, a new session goes on with the next area, and a larger change gets a plan of its own beside it.
 - `adopt structure` finds the few rules that the code follows, such as the one folder that reaches the database, and the places that break them. What you confirm [holds for later plans and reviews](rules.md).
-- **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests):** `test-gaps` first tries a missing access check, row filter or password check, where a mistake costs most. It now also breaks what arrow functions return, statements over several lines, and the buttons and shown values of a JSX page.
-- `security-scan` also finds the routes that a Django app returns from `get_urls`, those of nested Go groups and those in React Router's own list. A bracket that nothing closes no longer stops it.
+- **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests):** `test-gaps` first tries the mistakes that cost most: a missing access check, row filter or password check, or a check that stops nothing. It now also breaks what arrow functions return, statements over several lines, and the buttons and shown values of a JSX page. So the same code can show other gaps than before.
+- `security-scan` also finds the routes that a Django app returns from `get_urls`, those of nested Go groups and those in React Router's own list. It finds the code behind more routes and the checks in it, so it lists fewer as open to anyone: 17 instead of 24 for the server Gotify. A bracket that nothing closes no longer stops it, and a project with a thousand functions of one name takes seconds.
+- Both now read strings and comments as each language does, such as a Go string that ends in a backslash or code inside a Kotlin string.
 
 ## 0.11.6 — very large projects
 

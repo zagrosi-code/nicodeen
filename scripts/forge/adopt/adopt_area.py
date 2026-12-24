@@ -207,8 +207,7 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
         held[split] = tokens or held[split]
         spec = folder / split / "spec.md"
         if _storage.has_record(spec) and tokens:
-            text = spec.read_bytes().decode("utf-8")
-            _storage.write_bytes(spec, re.sub(r"(?im)^([ \t]*boundary[ \t]*:[ \t]*)[^\r\n]*", lambda match: match[1] + boundary, text, count=1).encode())
+            _storage.write_bytes(spec, _observed.bounded(spec.read_bytes().decode("utf-8"), boundary).encode())
         elif not later and not _storage.has_record(spec):
             _spec(folder, target, split, source, ", ".join(f"`{token}`" for token in held[split]))
         splits.append(split)

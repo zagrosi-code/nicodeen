@@ -202,6 +202,9 @@ def test_a_function_from_another_file_is_read(scan, imported, file, text):
 @pytest.mark.parametrize("files,found", [
     ({f"{app}/{file}": text for app in ("shop", "blog") for file, text in {"urls.py": 'from . import views\nurlpatterns = [path("' + app + '/", views.all)]\n',
       "views.py": ("@login_required\n" if app == "shop" else "") + "def all(request):\n    pass\n"}.items()}, "ALL /blog/, ALL /shop/ asks"),
+    ({"shop/api/urls.py": 'from ..orders import views\nurlpatterns = [path("a/", views.all)]\n', "shop/orders/views.py": "@login_required\ndef all(request):\n    pass\n", "shop/bills/views.py": "def all(request):\n    pass\n"}, "ALL /a/ asks"),
+    ({"urls.py": 'urlpatterns = [path("mine/", views.mine), path("all/", views.every)]\n', "views.py": "@login_required\n@cache_control(private=True,\n               max_age=60)\ndef mine(request):\n    pass\n\n\n@cache_control(private=True,\n               max_age=60)\ndef every(request):\n    pass\n"},
+     "ALL /all/, ALL /mine/ asks"),
     ({"main.go": 'func main() {\n\tr := gin.Default()\n\tr.GET("/a", users.List)\n\tr.GET("/b", orders.List)\n}\n', "users/list.go": "package users\nfunc List(c *gin.Context) {\n\trequireUser(c)\n}\n",
       "orders/list.go": "package orders\nfunc List(c *gin.Context) {\n}\n"}, "GET /a asks, GET /b"),
     ({"main.go": 'func List() {\n\tr := gin.Default()\n\tpeople := users.Handler{DB: db}\n\tr.GET("/a", people.List)\n}\n', "users/list.go": "package users\nfunc (h *Handler) List(c *gin.Context) {\n\trequireUser(c)\n}\n",

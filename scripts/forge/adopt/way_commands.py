@@ -9,7 +9,7 @@ import re
 from ..security import python_routes as _python_routes
 from ..security import scanned_code as _scanned_code
 from . import way_patterns as _patterns
-from .way import Project, Way, kebab
+from .way import Project, Way, by_constant, kebab
 from .way_groups import Clicked
 
 SCRIPT = re.compile(r"\bArgumentParser\(")
@@ -26,6 +26,9 @@ ARM = re.compile(r"\b(?P<enum>\w+)::(?P<name>[A-Z]\w*)\b\s*(?:\{[^{}]*\}|\([^()]
 STEP = re.compile(r"[(\[{,\n}]")
 ALONE = re.compile(r"(?:^|/)(?:management/commands|src/bin)/|(?:^|/)cmd/[^/]+/main\.go$|\.rake$|(?:^|/)Rakefile$")  # Programs of their own, no part of another.
 NAMED = re.compile(r"\bname\s*=\s*[\"']([^\"']+)|^\s*\(\s*[\"']([\w:.-]+)")
+
+
+HELD_NAME = re.compile(r"\(\s*(?:(?P<first>[A-Za-z_][\w.]*)\s*[,)]|(?:[^()]|\([^()]*\))*?\bname\s*=\s*(?P<name>[A-Za-z_][\w.]*)\s*[,)])")
 
 
 def decorated(project: Project) -> Iterator[Way]:
@@ -46,7 +49,9 @@ def decorated(project: Project) -> Iterator[Way]:
                 continue
             seen.add((kind, written.start(1)))
             said = NAMED.search(code.text[mark.start("open"):after]) if mark["open"] else None
+            held = HELD_NAME.match(code.text, mark.start("open"), after) if mark["open"] and not said else None
             own = next(filter(None, said.groups())) if said else kebab(written[1]) if kind == "command" else written[1]
+            own = by_constant(code, held["name"] or held["first"]) if held and (held["name"] or kind == "command") else own
             group = mark["on"].rstrip(".").rpartition(".")[2]
             own = clicked.name(name, group, written[1], own) if kind == "command" else own
             yield Way(kind, f"{kind} {own}", name, code.line(mark.start("verb")), code.block(mark.start()))

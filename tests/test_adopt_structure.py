@@ -100,6 +100,18 @@ def test_a_confirmed_line_is_a_rule_that_later_work_is_held_to(tmp_path):
     assert adopt(tmp_path, "structure", "--confirm", "ARCH-knex-in-src-db")[0] == 0 and (tmp_path / payload["confirmed"][0]["rule"]).read_bytes() == before
 
 
+@pytest.mark.parametrize("old,new,told", [
+    ("**ARCH-knex-in-src-db**", "**TEAM-7**", "holds another rule than ARCH-knex-in-src-db"), ("status: active", "status: superseded", "is there already, and its rule is not in force")])
+def test_confirming_never_overwrites_what_someone_made_of_a_rule(tmp_path, old, new, told):
+    layered(tmp_path)
+    adopt(tmp_path, "structure", "--confirm", "ARCH-knex-in-src-db")
+    edit(tmp_path, ".nicodeen/rules/arch-knex-in-src-db.md", old, new)
+    before = (tmp_path / ".nicodeen/rules/arch-knex-in-src-db.md").read_bytes()
+    code, payload = adopt(tmp_path, "structure", "--confirm", "ARCH-src-db-below", "--confirm", "ARCH-knex-in-src-db")
+    assert code == 1 and payload["error"].startswith(".nicodeen/rules/arch-knex-in-src-db.md ") and told in payload["error"]
+    assert (tmp_path / ".nicodeen/rules/arch-knex-in-src-db.md").read_bytes() == before and not (tmp_path / ".nicodeen/rules/arch-src-db-below.md").exists()
+
+
 def test_the_check_names_what_goes_against_a_confirmed_line(tmp_path):
     root = adopted_shop(tmp_path)
     layered(root)
@@ -129,6 +141,18 @@ def test_a_rule_that_can_no_longer_be_checked_says_so(tmp_path):
     assert "keeps away from the rest of" in printed and "Can't be checked as it is worded" in printed
     edit(root, ".nicodeen/rules/arch-src-db-below.md", "**ARCH-src-db-below**", "**DB-BELOW**")
     assert not [one for one in adopt(root, "check")[1]["findings"] if "arch-src-db-below" in one]
+
+
+def test_a_rule_whose_other_side_is_gone_says_so(tmp_path):
+    root = adopted_shop(tmp_path)
+    layered(root)
+    adopt(root, "structure", "--confirm", "ARCH-src-db-below", "--confirm", "ARCH-knex-in-src-db")
+    rule = ".nicodeen/rules/arch-src-db-below.md"
+    edit(root, rule, "the rest of `src/**`", "`src/web/**`")
+    write(root, dict.fromkeys(("src/db/orders.ts", "src/db/users.ts", "src/db/carts.ts", "src/api/report.ts"), 'import pg from "pg";\n'))
+    assert [one for one in adopt(root, "check")[1]["findings"] if "ARCH-" in one] == [
+        "ARCH-knex-in-src-db is about knex, which nothing here uses. Word it again, or remove .nicodeen/rules/arch-knex-in-src-db.md if the user drops it.",
+        f"ARCH-src-db-below is about src/web/**, which is gone. Word it again, or remove {rule} if the user drops it."]
 
 
 @pytest.mark.parametrize("ending,through", [

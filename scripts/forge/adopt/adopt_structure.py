@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Iterator
-import hashlib
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any, NamedTuple
@@ -103,8 +102,7 @@ def _part(folder: str, name: str) -> tuple[str, bool]:
 
 
 def _identity(kind: str, *names: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", "-".join(names).lower()).strip("-")
-    return PREFIX + (slug if len(slug) < 50 else f"{slug[:42].rstrip('-')}-{hashlib.sha256(slug.encode()).hexdigest()[:6]}") + {"kept": "", "apart": "-apart"}.get(kind, "-below")
+    return _adopted.rule_id(PREFIX, *names) + {"kept": "", "apart": "-apart"}.get(kind, "-below")
 
 
 def _above(name: str) -> list[str]:
@@ -251,17 +249,29 @@ def _places(uses: list[Use]) -> list[str]:
     return [f"{use.file}:{use.line}" + ("" if use.outside else f" uses {use.name}") for use in uses]
 
 
+def _gone(rule: Rule, read: Structure, project: Project) -> str | None:
+    """What a decision is about that is not there any more, so that nothing could go against it."""
+    folders = (rule.place, *(rule.others if rule.kind in ("lowest", "below") else ()))
+    if lost := next((place for place in folders if not any(_in(place, name) for name in project.sources.code)), None):
+        return f"{lost}, which is gone"
+    if rule.kind == "kept" and not any(use.outside and use.name in rule.others for use in read.uses):
+        return "environment variables, which nothing here reads" if rule.others == (ENVIRONMENT,) else f"{rule.others[0]}, which nothing here uses"
+    return None
+
+
 def broken(target: Path, project: Project) -> list[str]:
     """What goes against the confirmed decisions now, or keeps one of them from being checked."""
-    findings, held = [], _confirmed(target)
-    read = Structure(project) if held else None
+    findings: list[str] = []
+    if not (held := _confirmed(target)):
+        return findings
+    read = Structure(project)
     for own, stated in held.items():
         if not (rule := heard(stated["text"])):
             findings.append(f"{own} can't be checked as {stated['source']} words it. Give its first sentence the form that adopt structure wrote, with what may go against it at the end: {EXCEPTION} "
                             f"Or take {PREFIX} off its ID, and only reviews hold the code to it.")
-        elif not any(_in(rule.place, name) for name in project.sources.code):
-            findings.append(f"{own} is about {rule.place}, which is gone. Word it again, or remove {stated['source']} if the user drops it.")
-        elif read and (found := _places(read.breaks(rule))):
+        elif gone := _gone(rule, read, project):
+            findings.append(f"{own} is about {gone}. Word it again, or remove {stated['source']} if the user drops it.")
+        elif found := _places(read.breaks(rule)):
             more = f" and {len(found) - SHOWN} more" if len(found) > SHOWN else ""
             findings.append(f"{own} is broken in {'; '.join(found[:SHOWN])}{more}. The rule: {say(rule)} Put the code right, or ask the user to change the rule.")
     return findings
@@ -274,12 +284,14 @@ def structure(target: Path, confirm: list[str], everything: bool = False) -> dic
     held = _confirmed(target)
     if unknown := [own for own in confirm if own not in found and own not in held]:
         raise ValueError(f"Nothing here has the ID {', '.join(unknown)}. Run adopt structure --all to see them.")
-    for own in confirm:
-        if own not in held:
-            rule = found[own].rule
-            rule = rule._replace(aside=(*rule.aside, *(use.file for use in read.breaks(rule))))
-            _adopted.write_rule(target, own.lower(), read.scope(rule), "How this code is put together", f"The user confirmed this. Written by `adopt structure`, and checked by `adopt check` as long as its first sentence keeps this form. What may go against it stands at its end: {EXCEPTION}",
-                                f"- **{own}** MUST: {say(rule)} Ask the user before a change goes against it.")
+    new = [own for own in dict.fromkeys(confirm) if own not in held]
+    if known := next((path for own in new if (path := _adopted.rule_file(target, own)).exists()), None):
+        raise ValueError(f"{known.relative_to(target).as_posix()} is there already, and its rule is not in force: its status or its form was changed. Put that right, or delete the file, and run this again.")
+    for own in new:
+        rule = found[own].rule
+        rule = rule._replace(aside=(*rule.aside, *(use.file for use in read.breaks(rule))))
+        _adopted.write_rule(target, own, read.scope(rule), "How this code is put together", f"The user confirmed this. Written by `adopt structure`, and checked by `adopt check` as long as its first sentence keeps this form. What may go against it stands at its end: {EXCEPTION}",
+                            f"- **{own}** MUST: {say(rule)} Ask the user before a change goes against it.")
     held = _confirmed(target) if confirm else held
     rows = [{"id": own, "says": say(rule) if (rule := heard(stated["text"])) else stated["text"], "rule": stated["source"], "checked": rule is not None, "breaks": _places(read.breaks(rule)) if rule else []} for own, stated in held.items()]
     shown, more = [], 0

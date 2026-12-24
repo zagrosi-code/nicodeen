@@ -12,7 +12,7 @@ import re
 
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
-from .way import Project, Way, kebab
+from .way import Project, Way, called, first_name, kebab
 from .way_mounts import before
 
 ARGUED = re.compile(r"\bdef\s+\w+\s*\((?P<takes>[^)]*)\)|(?<![\w.])(?:(?:self\.)?(?P<held>\w+)\s*(?::[^=\n]{1,80})?=\s*)?(?:\w+\.)*(?P<on>\w+)\.add_(?P<what>parser|subparsers)\s*(?P<open>\()")
@@ -34,7 +34,7 @@ GO_FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\(", re.MU
 GO_IMPORT = re.compile(r"^\s*(?:import\s+)?(?:(?P<alias>\w+)\s+)?\"(?P<path>[^\"\n]+)\"\s*$", re.MULTILINE)
 GO_NAME = re.compile(r"\s*(?:(?P<package>\w+)\.)?(?P<name>\w+)")
 
-RAKE = re.compile(r"^(?P<indent>[ \t]*)(?P<what>namespace|(?:multi)?task)\b\s*\(?\s*:?[\"']?(?P<name>\w[\w:-]*)", re.MULTILINE)
+RAKE = re.compile(r"^(?P<indent>[ \t]*)(?P<what>namespace|(?:multi)?task)\b[ \t]*\(?[ \t]*(?::?[\"'](?P<text>[^\"'\n]+)[\"']|:(?P<sign>\w+)|(?P<pair>\w+):(?!:)|(?P<held>\w[\w.]*)(?=[ \t]*(?:do\b|=>|,|\)|\{|$)))", re.MULTILINE)
 
 
 def argued(project: Project) -> Iterator[Way]:
@@ -51,9 +51,9 @@ def argued(project: Project) -> Iterator[Way]:
                 continue
             own = above.get(match["on"], "")
             if match["what"] == "parser":
-                word = WORD.match(code.text, match.start("open"))
-                own = f"{own} {word['name']}".strip() if word else ""
-                if word:
+                said = first_name(code, match.start("open"))
+                own = f"{own} {said}".strip() if said else ""
+                if said:
                     yield Way("command", f"command {own}", name, code.line(match.start("open")), code.block(match.start("on")))
             if match["held"]:
                 above[match["held"]] = own
@@ -82,13 +82,12 @@ def scripted(project: Project) -> Iterator[Way]:
                 for first, end in code.parts(opening):
                     added.append((name, on, last, code.text[first:end]))
                 continue
-            word = WORD.match(code.text, opening)
-            if not word:
+            if not (said := first_name(code, opening)):
                 continue
             while around and around[-1][0] < opening:
                 around.pop()
             number = opened[opening] = len(ways)
-            ways.append((word["name"], Way("command", "", name, code.line(opening), code.block(match.start()))))
+            ways.append((said, Way("command", "", name, code.line(opening), code.block(match.start()))))
             if (parent := last if last is not None else around[-1][1] if around else None) is not None:
                 above[number] = parent
             around.append((code.end(opening), number))
@@ -185,9 +184,7 @@ class _Compiled:
         def take(opening: int, start: int, on: str) -> None:
             entries, function = code.entries(opening), file.function(start)
             use = entries.get("Use") or entries.get("Name")
-            word = re.match(r"[\"`](?P<name>[\w:.-]+)", code.text[slice(*use)]) if use else None
-            said = word["name"] if word else code.constant(code.text[slice(*use)], "").partition(" ")[0] if use else ""
-            if not said:
+            if not (said := called(code, *use) if use else ""):
                 return
             number = len(self.ways)
             self.ways.append((said, Way("command", "", file.name, code.line(opening), code.block(start))))
@@ -270,7 +267,7 @@ def raked(project: Project) -> Iterator[Way]:
             continue
         text, around, seen = project.text(name), [], set()
         for match in RAKE.finditer(text):
-            indent, own = len(match["indent"].expandtabs()), match["name"].strip(":")
+            indent, own = len(match["indent"].expandtabs()), match["text"] or match["sign"] or match["pair"] or f"${{{match['held']}}}"
             while around and around[-1][0] >= indent:
                 around.pop()
             if match["what"] == "namespace":

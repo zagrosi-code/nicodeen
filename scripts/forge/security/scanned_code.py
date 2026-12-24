@@ -19,6 +19,8 @@ UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)\|")
 PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
 CONSTANT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?:?=\s*[\"'`]([^\"'`\n]*)[\"'`]")
+GIVES = re.compile(r"\b(?:(?:const|var)\s*|(?:def|fun|function)\b[^()\n]*)$")  # What stands before the bracket of Go's constants, or of parameters with defaults.
+IN_TAG = re.compile(r"(?:<[\w.]+|[\"'}])\s+$")  # What stands before `name="Home"` where that is an attribute.
 PATH_NAME = re.compile(r"^(?:[A-Z][A-Z\d_]+(?:\.\w+)*|[\w$.]*(?:[pP]ath|[rR]oute|[uU]rl|[eE]ndpoint|[pP]refix)s?(?:\.\w+)*)$")
 ADDRESS = re.compile(r"(?:[A-Z]+ )?[/*]")  # Go's own server names the method in front of the path.
 PIECE = re.compile(r"\s*(?:(?P<text>[rRfFbB]{0,2}[\"'`])|(?P<name>[A-Za-z_$][\w$]*(?:\.\w+)*))")
@@ -50,7 +52,6 @@ class Code:
                     pass
                 self.closing[last.start()] = bracket.start()
         self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
-        self._constants: dict[str, str] | None = None
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)
@@ -85,12 +86,25 @@ class Code:
     def end(self, opening: int) -> int:
         return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
 
+    @functools.cached_property
+    def _constants(self) -> dict[str, str]:
+        given: dict[str, set[str]] = {}
+        around: list[tuple[int, int]] = []
+        brackets = sorted(self.closing.items(), reverse=True)
+        for match in CONSTANT.finditer(self.text):
+            while brackets and brackets[-1][0] < match.start():
+                around.append(brackets.pop())
+            while around and around[-1][1] < match.start():
+                around.pop()
+            before = self.bare[max(0, match.start() - UNCLOSED_CHARS):match.start()]
+            opening, closing = around[-1] if around else (0, 0)
+            called = self.bare[opening:opening + 1] == "(" and around and not GIVES.search(self.bare[max(0, opening - UNCLOSED_CHARS):opening]) and not self.bare.startswith("=>", closing + 2)
+            if not called and not (self.suffix in _line_mutants.SCRIPTS | _line_mutants.MARKUP and IN_TAG.search(before)):
+                given.setdefault(match[1], set()).add(match[2])
+        return {name: texts.pop() for name, texts in given.items() if len(texts) == 1}
+
     def constant(self, name: str, other: str) -> str:
-        """The text that this file gives a name, or `other`."""
-        if self._constants is None:
-            self._constants = {}
-            for match in CONSTANT.finditer(self.text):
-                self._constants.setdefault(match[1], match[2])
+        """The one text that this file gives a name, or `other`."""
         return self._constants.get(name, other)
 
     def parts(self, opening: int) -> list[tuple[int, int]]:
@@ -125,11 +139,11 @@ class Code:
             at = close
         return "".join([*pieces, self.bare[at:end]])
 
-    def block(self, start: int) -> str:
+    def block(self, start: int, longest: int = BODY_CHARS) -> str:
         """From `start` to the end of the function, class or statement that begins there."""
         if self.python:
-            return self._indented(start)
-        at, limit = start, min(len(self.bare), start + BODY_CHARS)
+            return self._indented(start, longest)
+        at, limit = start, min(len(self.bare), start + longest)
         while step := _END.search(self.bare, at, limit):
             if step[0] in ")]}":
                 return self.text[start:step.start()]
@@ -143,10 +157,10 @@ class Code:
                 break
         return self.text[start:min(at, limit) if step else limit]
 
-    def _indented(self, start: int) -> str:
+    def _indented(self, start: int, longest: int) -> str:
         first = self.text.rfind("\n", 0, start) + 1
         at, depth, opened = first, None, False
-        for line in self.bare[first:first + BODY_CHARS].splitlines(keepends=True):
+        for line in self.bare[first:first + longest].splitlines(keepends=True):
             indent = len(line) - len(line.lstrip())
             depth = indent if depth is None else depth
             # A line inside a string that spans several is covered up to its end, and may stand anywhere.
@@ -217,12 +231,12 @@ def first_mark(code: Code, start: int) -> int:
     first = at = code.text.rfind("\n", 0, start) + 1
     while at:
         above = code.bare.rfind("\n", 0, at - 1) + 1
-        line = code.bare[above:at].strip()
-        opening = next((opening for opening, close in code.closing.items() if above <= close < at and opening < above), None) if line[:1] in (")", "]") else None
-        above = code.bare.rfind("\n", 0, opening) + 1 if opening is not None else above
-        if code.bare[above:at].lstrip().startswith(("@", "#[", "[") if code.suffix == ".cs" else ("@", "#[")):
+        line = code.bare[above:at].rstrip()
+        if line.endswith((")", "]")):  # What ends here may have begun further up.
+            above = code.bare.rfind("\n", 0, code.opening.get(above + len(line) - 1, above)) + 1
+        if code.bare[above:at].lstrip().startswith(("@", "#[", "//go:", "[") if code.suffix == ".cs" else ("@", "#[", "//go:")):
             first = above
-        elif line:
+        elif line.strip():
             break
         at = above
     return min(first, start) if code.bare[first:start].strip() else start
@@ -234,9 +248,9 @@ def join_address(prefix: str, path: str) -> str:
 
 def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
     """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
-    if code.bare[start] == "[":
+    if code.bare[start:end][:1] == "[":
         return [path for one in code.parts(start) for path in addresses(code, *one, loose)]
-    if code.bare[start] == "/":
+    if code.bare[start:end][:1] == "/":
         return [code.text[start:end][:60]]
     at, path, named = start, "", False
     while piece := PIECE.match(code.bare, at, end):

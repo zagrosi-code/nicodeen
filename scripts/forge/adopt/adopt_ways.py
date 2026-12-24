@@ -27,7 +27,7 @@ from . import way_mounts as _mounts
 from . import way_pages as _pages
 from . import way_patterns as _patterns
 from . import way_tables as _tables
-from .way import ASIDE, Project, Way, kebab
+from .way import ASIDE, Project, Way, by_constant, kebab
 
 # Every kind, in the order a person would tell them: what is seen, what is called, what runs by itself, what is kept.
 KINDS = ("page", "screen", "route", "webhook", "action", "procedure", "query", "mutation", "subscription", "rpc", "message", "command", "schedule", "job", "queue", "export", "table")
@@ -42,7 +42,7 @@ ADDRESS = re.compile(r"[rRfFbB]{0,2}[\"'`]")
 WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # What a function that is written there is handed to: `wrap(async (req) => …)`.
 ON_ERROR = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+(?:\s*:[^,()]+)?(?:\s*,\s*\w+(?:\s*:[^,()]+)?){3}\s*\)")  # Express calls a function of four only when something failed.
 SERVICE = re.compile(r"^[ \t]*service\s+(\w+)", re.MULTILINE)
-NUMBERED = frozenset(("command", "schedule", "job", "queue", "rpc"))  # Two of one name in a file are two ways in.
+SINGLE = frozenset(("page", "screen", "export", "table"))  # Of any other kind, two of one name in a file are two ways in.
 COVERED = {"GraphQL fields": ("query", "mutation"), "gRPC services": ("rpc",), "Messages over a socket": ("message",)}
 
 
@@ -156,6 +156,8 @@ def _declared(project: Project) -> Iterator[Way]:
                 own = " ".join((given.get("other") or given.get("name") or "").split()).strip("/ ")
                 if code and match.groupdict().get("other"):
                     own = code.constant(own, own)
+                if held := match.groupdict().get("held"):
+                    own = by_constant(code, held) if code else f"${{{held}}}"
                 if not own and row.kind != "route":
                     continue
                 called = f"{row.kind} {own}"
@@ -261,7 +263,7 @@ def _once(ways: list[Way]) -> list[Way]:
     for way in _tables.without_doubles(ways):
         if way.name.startswith("GET ") and way.kind == "route" and (way.file in pages or re.search(r"\+page\.server\.[jt]s$", way.file) and way.name[4:] in shown):
             continue  # The code that fills a page is a part of it.
-        kept.setdefault((way.name, way.file, way.line if way.kind in NUMBERED else 0), way)
+        kept.setdefault((way.name, way.file, 0 if way.kind in SINGLE else way.line), way)
         files[way.name].add(way.file)
     times: Counter[tuple[str, str]] = Counter()
     named = []

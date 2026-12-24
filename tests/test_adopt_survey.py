@@ -121,7 +121,26 @@ DECLARED = {
     "urfave, two deep": ({"go.mod": "module example.org/shop\nrequire github.com/urfave/cli/v2 v2.27.0", "main.go": 'package main\nfunc main() {\n\tapp := &cli.App{Name: "shop", Commands: []*cli.Command{\n\t\t{Name: "serve", Subcommands: []*cli.Command{{Name: "http", Action: serve}}},\n\t}}\n\tapp.Run(nil)\n}\nvar cookie = http.Cookie{Name: "id"}'},
                          ["command shop", "command serve", "command serve http"]),
     "rake": ({"lib/tasks/users.rake": "namespace :users do\n  desc 'x'\n  task purge: :environment do\n  end\nend\ntask :clean do\nend"}, ["command users:purge", "command clean"]),
+    # Names that the code holds or puts together.
+    "commander, without texts": ({"package.json": '{"dependencies": {"commander": "14"}}', "cli.js": 'const WIPE = "wipe <db>";\nconst app = new Command();\napp.command(WIPE).action(wipe);\nfor (const one of ALL) app.command(one.name).action(one.run);\napp.command(`db-${kind} <db>`);\napp.command("*").action(help);'},
+                                 ["command wipe", "command ${one.name}", "command db-${kind}"]),
+    "yargs, with an object": ({"package.json": '{"dependencies": {"yargs": "18"}}', "cli.js": 'yargs.command({ command: "serve [port]", handler: run }).command("$0", "Start", {}, run).command(require("./purge"));'}, ["command serve", 'command ${require("./purge")}']),
+    "argparse, without texts": ({"cli.py": 'WIPE = "wipe"\nsub.add_parser(WIPE)\nfor name in ALL:\n    sub.add_parser(name, help="x")\nsub.add_parser(f"db-{kind}")'}, ["command wipe", "command ${name}", "command db-{kind}"]),
+    "click, without texts": ({"cli.py": 'import click\nWIPE = "wipe"\n@click.command(WIPE)\ndef a(): ...\n@click.command(name=OTHER, help="x")\ndef b(): ...\n@click.command(cls=Big)\ndef shut_all(): ...'}, ["command wipe", "command ${OTHER}", "command shut-all"]),
+    "cobra, without texts": ({"go.mod": "module x\nrequire github.com/spf13/cobra v1.9.0", "cmd/a.go": 'package cmd\nconst purge = "purge [name]"\nvar a = &cobra.Command{Use: purge}\nfunc make(name string) *cobra.Command { return &cobra.Command{Use: name + " [id]"} }'}, ["command purge", 'command ${name + " [id]"}']),
+    "rake, without texts": ({"lib/tasks/db.rake": 'namespace "db" do\n  task "wipe" => :environment do\n  end\n  ALL.each do |name|\n    task name => :environment do\n    end\n    task "#{name}:seed" do\n    end\n  end\nend\ntask = Task.new\ntask.save'},
+                            ["command db:wipe", "command db:${name}", "command db:#{name}:seed"]),
+    "a job and a schedule, without texts": ({"jobs.py": 'from celery import shared_task\n@shared_task(bind=True, name=NAME)\ndef a(self): ...', "jobs.js": 'const DAILY = "0 0 * * *";\ncron.schedule(DAILY, send);\ncron.schedule(every(5), send);'}, ["job ${NAME}", "schedule 0 0 * * *", "schedule ${every(5)}"]),
+    "queues and tables, without texts": ({"package.json": '{"dependencies": {"amqplib": "1", "knex": "3", "@nestjs/bullmq": "11"}}', "a.ts": 'channel.consume(queue.name, read);\n@Processor(QUEUES.MAIL)\nclass Mail {}\nknex.schema.createTable(name, (table) => {});'},
+                                         ["queue ${queue.name}", "queue ${QUEUES.MAIL}", "table ${name}"]),
+    "a signature is no command": ({"a.php": "<?php $signature = hash_hmac('sha256', $body, $key);"}, []),
+    "a name that calls and tags give is no constant": ({"cli.py": 'def add(sub, name):\n    sub.add_argument("--x", action="append")\n    for action in ALL:\n        sub.add_parser(action)\n    sub.add_parser(name)', "Tabs.tsx": 'const more = <Tabs.Screen\n  name="Home"\n/>;\nconst all = names.map((name) => <Tabs.Screen name={name} />);'},
+                                                   ["command ${action}", "command ${name}", "screen Home", "screen ${name}"]),
+    "a name with two texts is none": ({"cli.py": 'def a():\n    own = "open"\n    sub.add_parser(own)\ndef b():\n    own = "shut"\n    sub.add_parser(own)'}, ["command ${own}", "command ${own} (2)"]),
+    "an address that is not written yet": ({"app.ts": 'const app = Fastify();\napp.get("/in", show);\napp.register(orders, { prefix:'}, ["GET /in"]),
     # Two of one name in a file.
+    "a route given twice": ({"app.js": 'const express = require("express");\nconst app = express();\napp.get("/carts", all);\napp.get("/carts", mine);'}, ["GET /carts", "GET /carts (2)"]),
+    "two routers of tRPC": ({"api.ts": "export const carts = router({ list: publicProcedure.query(all) });\nexport const orders = router({ list: publicProcedure.query(all) });"}, ["procedure list", "procedure list (2)"]),
     "a schedule used twice": ({"jobs.js": "cron.schedule('0 0 * * *', send);\ncron.schedule('0 0 * * *', () => purge());"}, ["schedule 0 0 * * *", "schedule 0 0 * * * (2)"]),
     # Pages.
     "react router, nested elements": ({"src/App.tsx": '<Routes>\n  <Route path="/" element={<Layout />}>\n    <Route index element={<Home />} />\n    <Route path="orders">\n      <Route index element={<Orders />} />\n      <Route path="new" element={<NewOrder />} />\n    </Route>\n'
@@ -428,6 +447,15 @@ def test_long_lines_and_many_files_take_no_longer_than_their_size(tmp_path):
     started = time.process_time()
     _, found = survey(tmp_path, "--all")
     assert [(one["name"], one["why"]) for one in found["list"]] == [("GET /a", [])] and time.process_time() - started < 15  # Under a second here.
+
+
+def test_many_functions_of_one_name_take_no_longer_than_their_number(tmp_path):
+    """As the views of a thousand Django apps have: each route looks for its own."""
+    write(tmp_path, {"shop/urls.py": "from . import views\nurlpatterns = [\n" + "".join(f'    path("a{number}/", views.index),\n' for number in range(300)) + "]\n",
+                     "shop/views.py": "def index(request): ...\n", "other/views.py": "def index(request): ...\n" * 20_000})
+    started = time.process_time()
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert {way.behind for way in ways} == {"shop/views.py:1"} and len(ways) == 300 and time.process_time() - started < 15  # Under a second here.
 
 
 STAFF = {"urls.py": "\n".join(['urlpatterns = [', *(f'    path("{path}", view),' for path in (

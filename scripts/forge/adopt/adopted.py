@@ -9,7 +9,9 @@ from collections import Counter
 from collections.abc import Callable, Collection
 import contextlib
 import functools
-from pathlib import Path
+import hashlib
+import os
+from pathlib import Path, PurePath
 import re
 from typing import Any, NamedTuple
 
@@ -32,6 +34,7 @@ from .way import Way, reach
 
 MANIFEST = "project-manifest.md"
 DEFAULT = "docs/product"
+GUARD = "OBSERVED-"
 BEGIN = "begin with adopt survey, then adopt area NAME --covers GLOB."
 OLDER = 30  # Commits of a file that are looked through for the code as it was recorded.
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
@@ -296,9 +299,29 @@ def locked(target: Path, name: str) -> contextlib.AbstractContextManager[None]:
     return _storage.file_lock(Path(_storage.ignored_folder(str(target / ".nicodeen"), "adopt")) / name)
 
 
-def write_rule(target: Path, name: str, paths: list[str], title: str, note: str, rule: str) -> Path:
+def rule_id(kind: str, *names: str) -> str:
+    """An ID for a rule, short enough to be one."""
+    slug = re.sub(r"[^a-z0-9]+", "-", "-".join(names).lower()).strip("-")
+    return kind + (slug if len(slug) < 50 else f"{slug[:42].rstrip('-')}-{hashlib.sha256(slug.encode()).hexdigest()[:6]}")
+
+
+def guard_id(folder: Path, target: Path, name: str) -> str:
+    """The ID of the rule that guards an area. Another folder than docs/product can hold an area of the same name."""
+    place = PurePath(os.path.relpath(folder, target)).as_posix()
+    return rule_id(GUARD, *(() if place == DEFAULT else (place,)), name)
+
+
+def rule_file(target: Path, own: str) -> Path:
+    """Where the rule with this ID stands, unless someone keeps another one in a file of that name."""
+    path = target / _rule_sources.OWN_RULE_FOLDER / f"{own.lower()}.md"
+    if path.exists() and f"**{own}** " not in _storage.read_text(path):
+        raise ValueError(f"{path.relative_to(target).as_posix()} holds another rule than {own}, which would overwrite it: give that file another name.")
+    return path
+
+
+def write_rule(target: Path, own: str, paths: list[str], title: str, note: str, rule: str) -> Path:
     """Write a file with one rule that later plans, builds and reviews of these paths are held to."""
-    path = target / _rule_sources.OWN_RULE_FOLDER / f"{name}.md"
+    path = rule_file(target, own)
     quoted = "\n".join("      - '" + one.replace("'", "''") + "'" for one in paths)
     text = f"---\nmetadata:\n  scope:\n    paths:\n{quoted}\n  actual:\n    status: active\n---\n# {title}\n\n{note}\n\n### Rules\n\n{rule}\n"
     if not path.exists() or path.read_text(encoding="utf-8") != text:

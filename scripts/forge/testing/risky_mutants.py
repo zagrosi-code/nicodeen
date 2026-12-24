@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 import re
 
+from . import code_marks as _code_marks
 from . import line_mutants as _line_mutants
 from .line_mutants import Mistake
 
@@ -17,7 +18,7 @@ MOST = 3  # On one line.
 FAR = 2_000  # Characters in which a bracket has to close.
 NEAR = 200  # Characters before a call that say what it is for.
 NAMED = 60  # Characters of a condition that is named.
-CHECKED = _line_mutants.SUFFIXES - _line_mutants.QUOTED  # A compiler there refuses a value of another type.
+CHECKED = _code_marks.SUFFIXES - _code_marks.QUOTED  # A compiler there refuses a value of another type.
 WORDED = (".py", ".rb")  # Languages that write `and` and `or`.
 WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 # Words of code that asks who may do something, or how often;

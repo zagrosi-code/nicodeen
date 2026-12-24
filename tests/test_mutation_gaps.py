@@ -130,6 +130,7 @@ def test_mistakes_in_other_languages(forge, suffix, line, mistake):
     (".ts", "const text = `\n  save(item);\n`;", 2), (".ts", "const link = /a > b && c/;", 1), (".ts", "function save(item) {", 1), (".ts", "x".join(["save(", ");"]) * 80, 1),
     (".ts", "while (left(\n  a)) {", 1), (".ts", "const all = [\n  'load(1)'\n];", 2), (".ts", "items\n  .map(save);", 2), (".go", "\treturn nil", 1), (".swift", "guard let first = items.first else {", 1),
     (".ts", "import {\n  add,\n  clear,\n} from './cart';", 2), (".ts", "export {\n  add,\n};", 2), (".ts", "function add(\n  id,\n  count\n) {", 2), (".ts", "const {\n  id,\n} = item;", 2), (".ts", "enum Kind {\n  Paid,\n}", 2),
+    (".go", "//go:build linux && !cgo\n\npackage db", 1), (".go", "//go:embed pages/*.html", 1),
     (".ts", "const all = load(\n  1,\n  null,\n);", 3), (".ts", "const all = load(\n  first\n);", 1), (".js", "console.log(\n  total,\n);", 1), (".go", "all := load(\n\tfirst,\n)", 2),
     (".ts", "const add = (a) =>\n  save(a);", 1), (".ts", "let done: (item: Item) => void;", 1), (".ts", "  private done: (item: Item) => Promise<void>;", 1), (".ts", "function run(\n  done: (item: Item) => void,\n) {", 2),
     (".tsx", "<i\n  onClick={() =>\n    save(1)\n  }\n/>", 3), (".tsx", "<p>{' '}</p>", 1), (".tsx", "<i {...all} />", 1), (".tsx", "<i>\n  {...all}\n</i>", 2), (".tsx", "const all = [\n  { id }\n];", 2),

@@ -46,6 +46,8 @@ TITLE = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n]){6,200})\1""")  # What a tes
 HOLDER = re.compile(r"\b(?:class|struct|trait|interface|module|mod|namespace|object|enum|impl(?:\s*<[^{;]*?>)?(?:\s+[\w:]+(?:<[^{;]*?>)?\s+for)?)\s+(?:\w+::)*(\w+)|\bfunc\s*\([^()]*?(\w+)\s*\)")
 HEAD = r"(?:where|extends|implements|throws|with)\b"  # How a line begins that belongs to the head of a definition above it.
 CARRIED = re.compile(rf"{_line_mutants.GOES_ON.pattern}|\{{|else\b|{HEAD}")
+CLAUSE = re.compile(r"\s*(?:if|elif|else|for|while|with|try|except|finally|def|class|async|case)\b")  # A colon ends such a line of Python, or what it says stands behind it.
+SIGN = re.compile(r"[()\[\]{};]|:(?!=)")
 LONE = re.compile(r"(?:(?<![\w\])])|\b(?:return|yield|in|not|and|or|is|if|else|assert|for|from))\([^(),]*,$")  # `(a,)` is a tuple of one, `f(a,)` a call.
 
 
@@ -228,11 +230,11 @@ def _span(code: _scanned_code.Code, match: re.Match[str], suffix: str, how: str)
     start = _scanned_code.first_mark(code, begin)
     if how == "statement" or suffix in UNMARKED or re.fullmatch(VALUES, kind) and suffix != ".rs":
         return start, _statement(code, match.start("own"))
-    end = begin + len(code.block(begin))
+    end = begin + len(code.block(begin, len(code.bare)))
     if how == "method" and suffix in MEMBERED:
         end = code.end(code.bare.find("{", _past(code, match.end() - 1))) + 1
     while "{" not in code.bare[begin:end] and (more := re.compile(rf"\s*(?={HEAD})").match(code.bare, end)):
-        end = more.end() + len(code.block(more.end()))
+        end = more.end() + len(code.block(more.end(), len(code.bare)))
     return start, max(end, match.end("own"))
 
 
@@ -301,18 +303,32 @@ def _defined(code: _scanned_code.Code, file: str, name: str) -> tuple[int, int]:
     return spans[0]
 
 
+def _rows(held: str, python: bool) -> Iterator[tuple[int, int, float]]:
+    """The lines of this code, each with how far in it stands. What follows a colon or a semicolon of Python is a line of its own."""
+    depth, heads = 0, False
+    for line in re.finditer(r"[^\n]+", held):
+        begin, margin = line.start(), float(_margin(line[0]))
+        heads = bool(CLAUSE.match(line[0])) if not depth else heads
+        for sign in SIGN.finditer(line[0]) if python else ():
+            if sign[0] in "([{)]}":
+                depth = max(0, depth + (1 if sign[0] in "([{" else -1))
+            elif not depth and (sign[0] == ";" or heads):
+                yield begin, line.start() + (sign.start() if sign[0] == ";" else sign.end()), margin
+                begin, margin, heads = line.start() + sign.end(), margin + (0.5 if sign[0] == ":" else 0), False
+        yield begin, line.end(), margin
+
+
 def plain(code: _scanned_code.Code, start: int, end: int, laid_out: bool = False) -> str:
     """What this code says, without comments and layout: what stands in a string stays as it is."""
     pieces: list[str] = []
-    levels: list[int] = []
+    levels: list[float] = []
     depth = 0
     held = code.whole[start:end]
-    for line in re.finditer(r"[^\n]+", held) if laid_out else [re.match(r"[\s\S]*", held)]:
-        words = [code.text[start + line.start() + word.start():start + line.start() + word.end()] for word in re.finditer(r"\S+", line[0])]
+    for begin, until, indent in _rows(held, code.python) if laid_out else [(0, len(held), 0.0)]:
+        words = [code.text[start + word.start():start + word.end()] for word in re.compile(r"\S+").finditer(held, begin, until)]
         if not words:
             continue
         if laid_out and depth <= 0:
-            indent = len(line[0].expandtabs()) - len(line[0].expandtabs().lstrip())
             while levels and indent < levels[-1]:
                 levels.pop()
             if not levels or indent > levels[-1]:
@@ -323,7 +339,7 @@ def plain(code: _scanned_code.Code, start: int, end: int, laid_out: bool = False
             if last.endswith(",") and word[0] in ")]}" and not (code.python and word[0] == ")" and LONE.search("".join(pieces[-12:]))):
                 pieces[-1] = last = last[:-1]  # Formatters add this one.
             pieces += [" ", word] if re.search(r"[\w$]$", last) and re.match(r"[\w$]", word) else [word]
-        depth += sum(line[0].count(one) for one in "([{") - sum(line[0].count(one) for one in ")]}")
+        depth += sum(held.count(one, begin, until) for one in "([{") - sum(held.count(one, begin, until) for one in ")]}")
     return "".join(pieces)
 
 

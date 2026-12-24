@@ -30,6 +30,7 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.throwaway import ThrowawayFolder
 from . import changed_sources as _changed_sources
+from . import code_marks as _code_marks
 from . import line_mutants as _line_mutants
 from . import mutants as _mutants
 from . import mutation_workspace as _mutation_workspace
@@ -127,7 +128,7 @@ def _broken(name: str, source: Source, lines: set[int]) -> tuple[dict[int, list[
     suffix = PurePosixPath(name).suffix.lower()
     if DECLARES.search(name):
         raise ValueError("it only declares types")
-    if suffix != ".py" and suffix not in _line_mutants.SUFFIXES:
+    if suffix != ".py" and suffix not in _code_marks.SUFFIXES:
         raise ValueError(f"{_policy.PRODUCT} can't make mistakes in this kind of file")
     try:
         found = _python(source.text, lines) if suffix == ".py" else _line_mutants.mistakes(source.text, suffix, lines)

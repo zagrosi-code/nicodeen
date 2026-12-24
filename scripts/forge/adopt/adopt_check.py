@@ -139,7 +139,10 @@ def _hidden(target: Path, cited: set[str]) -> list[str]:
 
 def _guarded(product: Product, name: str, area: Area, saved: dict[str, Any]) -> tuple[list[str], list[str]]:
     """What is wrong with the rule that guards an area, and what to tell of it."""
-    path = _rule_path(product.target, name)
+    try:
+        path = guard(product, name)
+    except ValueError as error:
+        return [str(error)], []
     shown = path.relative_to(product.target).as_posix()
     if not path.exists():
         guards = any(behavior.code for own, behavior in area.behaviors.items() if own in saved["requirements"])
@@ -148,12 +151,13 @@ def _guarded(product: Product, name: str, area: Area, saved: dict[str, Any]) -> 
     return [f"{shown} still guards {', '.join(gone)}, which {name} has no entry for. adopt record --area {name} puts that right."] if gone else [], []
 
 
-def _orphans(target: Path) -> list[str]:
-    """The rules that guard an area which no list has any more."""
-    rules = _storage.entries(_rule_path(target, "").parent, _rule_path(target, "*").name)
-    known = {path.name for folder in _adopted.folders(target) for path in _storage.entries(folder)} if rules else set()
+def _orphans(target: Path, *also: Path) -> list[str]:
+    """The rules that guard an area which no list has any more. A list may stand above the code, in `also`."""
+    kind = _adopted.GUARD.lower()
+    rules = _storage.entries(target / _rule_sources.OWN_RULE_FOLDER, f"{kind}*.md")
+    known = {_adopted.guard_id(folder, target, path.name).lower() for folder in {*_adopted.folders(target), *also} for path in _storage.entries(folder)} if rules else set()
     return [f"{rule.relative_to(target).as_posix()} guards an area that no list has any more: delete it."
-            for rule in rules if (own := rule.stem.removeprefix("observed-")) not in known and f"**OBSERVED-{own}** MUST: " in _storage.read_text(rule)]
+            for rule in rules if rule.stem not in known and f"**{_adopted.GUARD}{rule.stem.removeprefix(kind)}** MUST: " in _storage.read_text(rule)]
 
 
 def _area(product: Product, name: str, files: _places.Files, names: set[str], history: _adopted.History | None, coverage: tuple[list[str], list[str]]) -> dict[str, Any]:
@@ -265,7 +269,7 @@ def check(target: Path, given: str | None = None, only: str | None = None) -> di
     if only is None:
         strayed = {own for name in product.lost for own in _observed.read(product.folder / name).behaviors}
         findings += [f"{own} stands in {product.brief}, but no area and no planned unit has it." for own in product.said if own not in {*owners, *product.planned, *strayed}]
-        findings += [_adopted.astray(name) for name in product.lost] + _adopted.misnumbered(product.folder) + _orphans(target)
+        findings += [_adopted.astray(name) for name in product.lost] + _adopted.misnumbered(product.folder) + _orphans(target, product.folder)
         findings += _structure.broken(target, project)
     clean = not findings and not any(area["findings"] for area in areas)
     return {"success": clean, "status": "clean" if clean else "findings", "folder": str(product.folder), "areas": areas, "findings": findings, "waiting": waiting,
@@ -290,13 +294,14 @@ def _next(areas: list[dict[str, Any]], waiting: dict[str, int], nowhere: list[Wa
     return "Give the ways in that are in no area one with adopt area." if nowhere else "Every way in is listed and every listed behavior is proven."
 
 
-def _rule_path(target: Path, name: str) -> Path:
-    return target / _rule_sources.OWN_RULE_FOLDER / f"observed-{name}.md"
+def guard(product: Product, name: str) -> Path:
+    """The file with the rule that guards an area."""
+    return _adopted.rule_file(product.target, _adopted.guard_id(product.folder, product.target, name))
 
 
 def _rule(product: Product, name: str, area: Area, saved: dict[str, Any]) -> Path | None:
     """The rule by which later plans, builds and reviews meet this area: keep what it does, or ask."""
-    path = _rule_path(product.target, name)
+    path, rule = guard(product, name), _adopted.guard_id(product.folder, product.target, name)
     held = {own: area.behaviors[own] for own in saved["requirements"] if own in area.behaviors}
     paths = sorted({_places.split(cited)[0] for behavior in held.values() for cited in behavior.code})
     if not paths:
@@ -309,8 +314,8 @@ def _rule(product: Product, name: str, area: Area, saved: dict[str, Any]) -> Pat
         told, left = f"{told}; {own} {behavior.title}" if told else f"{own} {behavior.title}", left - 1
     source = (_projects.requirement_source(product.folder) or product.folder / "requirements.md").relative_to(product.target).as_posix()
     return _adopted.write_rule(
-        product.target, path.stem, paths, f"What {name} does today", "Written by `adopt record`; do not edit.",
-        f"- **OBSERVED-{name}** MUST: Keep what these files do today, as `{source}` words it: {told}{f'; and {left} more' if left else ''}. "
+        product.target, rule, paths, f"What {name} does today", "Written by `adopt record`; do not edit.",
+        f"- **{rule}** MUST: Keep what these files do today, as `{source}` words it: {told}{f'; and {left} more' if left else ''}. "
         "Change one only when the user says so: reword it there, change its test and the code, then run `adopt prove --req` with its ID.")
 
 
@@ -337,6 +342,7 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
     """Bind the requirements and the odd rows of an area to the code they cite: new ones, and those that are named."""
     product = _adopted.read(target, given)
     target, area = product.target, _adopted.area(product, name, again, odd=True)
+    guard(product, area.folder.name)  # Before anything is written, whether its rule can be.
     ways = _ways.find(target)[1]
     name, kept, bound, listed = area.folder.name, _adopted.kept(target), [], _listed(area, ways)
     history = _adopted.History(target) if again and _adopted.in_git(target) else None

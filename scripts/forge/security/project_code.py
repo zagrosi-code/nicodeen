@@ -40,6 +40,11 @@ NO_NAME = frozenset("async await function func fn new null nil None undefined tr
 RECEIVERS = frozenset({"this", "self", "bind", "call", "as_view", "default"})  # Parts of a name that name no code of the project.
 
 
+def _tail(module: str) -> str:
+    """The last two parts of a module's path, or its only one."""
+    return "/".join(module.split("/")[-2:]).lstrip("/")
+
+
 def script_module(path: str, near: str) -> str:
     """What a script imports, without its ending. A path from the project's top begins with a slash."""
     module = re.sub(r"\.[cm]?[jt]sx?$", "", path)
@@ -74,6 +79,7 @@ class Sources:
                     self.code[name] = text
         self._read: dict[str, Code] = {}
         self._imports: dict[str, dict[str, tuple[str, str]]] = {}
+        self._told: dict[str, dict[tuple[str, str], list[tuple[str, int]]]] = {}
 
     def text(self, name: str) -> str:
         return written(self.root / name)
@@ -128,21 +134,38 @@ class Sources:
     def _place(self, words: list[str], near: str) -> tuple[str, int] | None:
         """Where the function or class is written: where this file imports it from, in this file, beside it, in the file or folder its name
         begins with, or in the only file that has it. None where that leaves several."""
+        some = next(filter(None, self._places(words, near)), [])
+        return some[0] if len(some) == 1 else None
+
+    def _places(self, words: list[str], near: str) -> Iterator[list[tuple[str, int]]]:
+        """What `_place` chooses from, the surest first."""
         module, own = self._imported(near).get(words[0], ("", ""))
-        folder, places = PurePosixPath(near).parent, self._defined.get(words[-1], [])
+        folder, homes = PurePosixPath(near).parent, self._homes(words[-1])
         part = len(words) > 1  # `orders.list`: the import may name a file, or a folder that holds it.
-        ends = (f"/{module.lstrip('/')}", *([posixpath.normpath(f"/{module}/{own}")] if part else []))
-        there = [[place for place in self._defined.get(name, []) if f"/{MODULE.sub('', place[0])}".endswith(ends)] for name in (words[-1:] if part else [own, "default"])] if module else []
-        named = [place for place in places if part and words[-2] in (PurePosixPath(place[0]).stem, PurePosixPath(place[0]).parent.name)]
+        for name in (words[-1:] if part else [own, "default"]) if module else ():
+            ends = {f"/{module.lstrip('/')}", *([posixpath.normpath(f"/{module.lstrip('/')}/{own}")] if part else [])}
+            yield list({place: None for end in ends for place in self._homes(name).get(("module", _tail(end)), []) if f"/{MODULE.sub('', place[0])}".endswith(end)})
+        named = homes.get(("named", words[-2]), []) if part else []
         # `orders := api.OrderAPI{DB: db}` says in which package the methods of `orders` stand and, as `api.NewOrderAPI(db)` does, on which type.
-        made = re.search(rf"\b{re.escape(words[0])}\s*:?=\s*&?(?:(\w+)\.)?(\w+)\s*[{{(]", self.code[near]) if part and near.endswith(".go") else None
-        packed = [place for place in places if made and PurePosixPath(place[0]).parent.name == (made[1] or folder.name)]
-        typed = [place for place in packed if re.match(rf"func\s*\(\s*\w*\s*\*?{made[2].removeprefix('New')}\b", self.code[place[0]][place[1]:place[1] + 200])]
-        for some in (*there, typed, [place for place in packed if place in named], packed if len(packed) == 1 else [], [place for place in places if place[0] == near],
-                     [place for place in places if PurePosixPath(place[0]).parent == folder], named, places):
-            if some:
-                return some[0] if len(some) == 1 else None
-        return None
+        if part and near.endswith(".go") and (made := re.search(rf"\b{re.escape(words[0])}\s*:?=\s*&?(?:(\w+)\.)?(\w+)\s*[{{(]", self.code[near])):
+            packed = homes.get(("package", made[1] or folder.name), [])
+            yield [place for place in packed if re.match(rf"func\s*\(\s*\w*\s*\*?{made[2].removeprefix('New')}\b", self.code[place[0]][place[1]:place[1] + 200])]
+            yield list(set(packed).intersection(named))
+            yield packed if len(packed) == 1 else []
+        yield homes.get(("file", near), [])
+        yield homes.get(("folder", folder.as_posix()), [])
+        yield named
+        yield self._defined.get(words[-1], [])
+
+    def _homes(self, name: str) -> dict[tuple[str, str], list[tuple[str, int]]]:
+        """The places of a name by what tells them apart, as a thousand files may each have one."""
+        if name not in self._told:
+            homes = self._told[name] = {}
+            for place in self._defined.get(name, []):
+                path, module = PurePosixPath(place[0]), f"/{MODULE.sub('', place[0])}"
+                for key in {("module", _tail(module)), ("module", module.rpartition("/")[2]), ("file", place[0]), ("folder", path.parent.as_posix()), ("package", path.parent.name), ("named", path.stem), ("named", path.parent.name)}:
+                    homes.setdefault(key, []).append(place)
+        return self._told[name]
 
     @functools.cached_property
     def _defined(self) -> dict[str, list[tuple[str, int]]]:
