@@ -49,16 +49,24 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
              if (at := _ranges.parse(ecosystem, number)) and start and at > start and (end is None or at <= end)
              and (number == to or not _ranges.early(ecosystem, number) and not facts.releases[number].yanked)]
     good = [number for number in ahead if bench.good(facts, number, found)]
-    last = to or next(iter(good or ahead), "")
+    last = to or next(iter(good), "")
     result = Way()
     if ahead and ahead[0] != last:
-        result.left_out.append(f"{ahead[0]} is newer than {last}, but not yet a version to move to: {unfit(bench, facts, found, ahead[0])}")
+        result.left_out.append(f"{ahead[0]} is newer than {last or now}, but not yet a version to move to: {unfit(bench, facts, found, ahead[0])}")
     lines: dict[str, list[str]] = defaultdict(list)
     for number in reversed(ahead[ahead.index(last):] if last in ahead else []):
         lines[_ranges.line(ecosystem, number)].insert(0, number)
-    stops = [(line, last if last in numbers else next((number for number in numbers if number in good), numbers[0])) for line, numbers in lines.items()]
+    def between(numbers: list[str]) -> str:
+        """The stop of a line on the way: its newest good version, or one that only has a known hole, which the next stop mends."""
+        passable = [number for number in numbers if (release := facts.releases[number]) and not release.deprecated and bench.stood(release) and bench.runs(ecosystem, release)
+                    and not _bad(found, ecosystem, number)]
+        return next((number for number in numbers if number in good), next(iter(passable), ""))
+
+    stops = [(line, last if last in numbers else between(numbers)) for line, numbers in lines.items()]
     kinds: dict[str, list[int]] = defaultdict(list)
-    for index, (line, _) in enumerate(stops):
+    for index, (line, version) in enumerate(stops):
+        if not version:  # Whoever moves on passes this line.
+            continue
         kinds["here" if line == _ranges.line(ecosystem, now) else "young" if line.startswith("0") else "whole"].append(index)
     kept = sorted([*kinds["here"], *_spread(kinds["young"], FEW), *_spread(kinds["whole"], MOST)])
     before = 0
@@ -80,8 +88,8 @@ def unfit(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, numb
         return "its publisher advises against it"
     if release.at and bench.now.isoformat() > release.at and not bench.stood(release):
         return "it came out less than a day ago"
-    if _flaws.in_version(found, facts.ecosystem, number):
-        return "it has a known vulnerability"
+    if flaws := _flaws.in_version(found, facts.ecosystem, number):
+        return "OSV lists it as malware" if any(flaw.malware for flaw in flaws) else "it has a known vulnerability"
     return f"it needs {_verdicts.ENGINES[facts.ecosystem]} {release.engine}" if release.engine else "the registry does not say when it came out"
 
 
@@ -110,19 +118,24 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
     neighbours = _neighbours.Neighbours(bench, ecosystem, name)
     versions = [now, *(stop.version for stop in route.stops)]
     asked = [_rows.Question(ecosystem, name, version=version, before=(before,) if before else ()) for before, version in zip(["", *versions], versions)]
-    verdicts = bench.answers(asked)
+    beside = [neighbours.along(facts, now, stop.version) for stop in route.stops]
+    others = [_rows.Question(ecosystem, other, version=version, before=(neighbours.has[other],)) for along in beside for other, version in along.items()]
+    judged = bench.answers([*asked, *others])
+    verdicts, theirs = judged[:len(asked)], {(verdict.question.name, verdict.question.version): verdict for verdict in judged[len(asked):]}
     rows = []
-    for stop, before, after in zip(route.stops, verdicts, verdicts[1:], strict=False):
-        along = neighbours.along(facts, now, stop.version)
+    for stop, along, before, after in zip(route.stops, beside, verdicts, verdicts[1:], strict=False):
         patches = {other: file for other in (name, *along) if (file := bench.project.patched.get((ecosystem, other)))}
         reasons = [reason.text for reason in after.reasons if reason not in before.reasons and reason.kind != "peer"]  # `needs` says that with a version to move to.
         if before.licence and after.licence and not _verdicts.same_licence(before.licence, after.licence):
             reasons.append(f"its licence changes from {_verdicts.quoted(before.licence)} to {_verdicts.quoted(after.licence)}")
+        reasons += [f"{other} {version}, which moves along: {reason.text}" for other, version in along.items() for reason in theirs[other, version].reasons if reason.kind != "peer"]
         row: dict[str, Any] = {
             "to": stop.version, "published": facts.releases[stop.version].at[:10], "passes": list(stop.passes),
             "mends": mended(_flaws.in_version(found, ecosystem, before.version), _flaws.in_version(found, ecosystem, stop.version)), "look_first": reasons,
             "needs": neighbours.needs(facts, stop.version, before.version, along), "holders": neighbours.holders(stop.version, before.version, along),
-            "along": along, "patched": patches, "pinned_by": _managers.pins(bench.project, ecosystem, name, stop.version)}
+            "along": along, "patched": patches,
+            "pinned_by": [{**({"package": other} if other != name else {}), **pin} for other, version in {name: stop.version, **along}.items()
+                          for pin in _managers.pins(bench.project, ecosystem, other, version)]}
         if not rows:
             moving = {name: (facts, stop.version), **{other: (neighbours.facts[other], version) for other, version in along.items()}}
             row["do"] = _managers.moves(bench.project, {(ecosystem, other): version for other, (_, version) in moving.items()},
@@ -143,7 +156,12 @@ def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, to
     fitting = [number for number in _ranges.newest_first(ecosystem, facts.releases) if _ranges.allows(ecosystem, wanted, number) and not _ranges.early(ecosystem, number)]
     if not fitting:
         raise ValueError(f"{_verdicts.REGISTRIES[ecosystem]} has no version of {facts.name} for {to}. The newest is {facts.latest or 'not stated'}.")
-    return next((number for number in fitting if bench.good(facts, number, found)), fitting[0])
+    return next((number for number in fitting if bench.good(facts, number, found)), next((number for number in fitting if not _bad(found, ecosystem, number)), fitting[0]))
+
+
+def _bad(found: _flaws.Found, ecosystem: str, number: str) -> bool:
+    """Whether OSV lists a version as malware."""
+    return any(flaw.malware for flaw in _flaws.in_version(found, ecosystem, number))
 
 
 def known(bench: _verdicts.Judge, ecosystem: str, name: str, version: str = "") -> _facts.Facts:
@@ -181,6 +199,8 @@ def plan(bench: _verdicts.Judge, ecosystem: str, name: str, to: str = "") -> dic
     target = _target(bench, facts, found, to) if to else ""
     if target and _ranges.newest_first(ecosystem, {now, target})[0] != target:
         raise ValueError(f"This project has {name} {now}, which is newer than {target}. To go back, revert the commit that raised it.")
+    if target and _bad(found, ecosystem, target):
+        raise ValueError(f"OSV lists {name} {target} as malware, so no step leads there.")
     route = way(bench, facts, found, now, target)
     done = steps(bench, facts, found, now, route)
     return {"package": f"{ecosystem}:{name}", "now": now, "target": route.stops[-1].version if route.stops else now, "in_use": done["in_use"], "asked_by": [

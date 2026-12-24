@@ -6,7 +6,7 @@ import functools
 import re
 from typing import NamedTuple
 
-from . import known_npm_packages, known_python_packages
+from . import known_npm_packages, known_npm_scopes, known_python_packages
 
 # What people add to a name, or leave out, when they do not remember it: `python-jwt` for `pyjwt`, `docx` for `python-docx`.
 AFFIXES = {"npm": re.compile(r"^(?:nodejs|node|js)[-_.]?(?=...)|(?<=...)[-_.]?(?:nodejs|node|js)$"),
@@ -33,8 +33,8 @@ def _bare(ecosystem: str, name: str) -> str:
 @functools.lru_cache(maxsize=2)
 def _known(ecosystem: str) -> Known:
     listed = (known_npm_packages if ecosystem == "npm" else known_python_packages).NAMES.split()
-    scopes, scoped, scope = known_npm_packages.SCOPES.split() if ecosystem == "npm" else (), set(), ""
-    for word in known_npm_packages.SCOPED.split() if ecosystem == "npm" else ():
+    scopes, scoped, scope = known_npm_scopes.SCOPES.split() if ecosystem == "npm" else (), set(), ""
+    for word in known_npm_scopes.SCOPED.split() if ecosystem == "npm" else ():
         if word.startswith("@"):
             scope = word
         else:

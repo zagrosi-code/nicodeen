@@ -18,6 +18,7 @@ from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from ..core import storage as _storage
+from . import package_files as _files
 from . import package_locks as _locks
 from . import package_projects as _projects
 from . import package_rows as _rows
@@ -301,9 +302,16 @@ def _setting(line: Line, env: Mapping[str, str], where: str, folder: str | None 
     return Setting(line.ecosystem, key, host, where, line.tools, folder)
 
 
+def _said(data: bytes, shown: str, kind: Reader, env: Mapping[str, str], folder: str | None) -> list[Setting]:
+    ecosystem, reader = kind
+    try:
+        return [_setting(line, env, shown, folder) for line in reader(_locks.decoded(data))]
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        return [Setting(ecosystem, LOST, UNREAD, shown, folder=folder)]
+
+
 def read_file(path: Path, shown: str, kind: Reader, env: Mapping[str, str], folder: str | None = None) -> list[Setting]:
     """The settings of one file, none where no file is. `folder` is that of the project which it stands in, or None outside of one."""
-    ecosystem, reader = kind
     try:
         if str(path) == os.devnull or not os.path.lexists(_storage.looked_up(path)):
             return []
@@ -314,11 +322,24 @@ def read_file(path: Path, shown: str, kind: Reader, env: Mapping[str, str], fold
             data = path.read_bytes()
         else:
             data = _storage.read_no_follow(str(path), LARGEST)
-        return [_setting(line, env, shown, folder) for line in reader(_locks.decoded(data))]
     except (FileNotFoundError, IsADirectoryError):
         return []  # A link that leads nowhere, or a folder of that name: the tools pass over both.
-    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
-        return [Setting(ecosystem, LOST, UNREAD, shown, folder=folder)]
+    except (OSError, ValueError):
+        return [Setting(kind[0], LOST, UNREAD, shown, folder=folder)]
+    return _said(data, shown, kind, env, folder)
+
+
+def of_file(project: _projects.Project, file: str) -> list[Setting]:
+    """What one file says about registries, as the project or its commit has it. No variable is filled in; nothing where there is no such file."""
+    kind = ("pypi", _requirements) if file in project.requirements else FILES.get(posixpath.basename(file))
+    if kind is None:
+        return []
+    try:
+        data = project.data(file, LARGEST)
+    except (OSError, ValueError):
+        lost = not project.commit and _files.there(project.root / file)
+        return [Setting(kind[0], LOST, UNREAD, file)] if lost else []
+    return _said(data, file, kind, {}, posixpath.dirname(file))
 
 
 def environment(env: Mapping[str, str]) -> list[Setting]:

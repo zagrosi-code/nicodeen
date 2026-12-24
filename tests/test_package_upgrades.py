@@ -227,7 +227,7 @@ def test_saved_flaws_with_other_fields_are_asked_for_again(desk, forge, monkeypa
 
 def test_the_newest_version_needs_no_step(desk):
     report = one(desk, KEPT, has="1.1.0")
-    assert report["success"] and report["steps"] == [] and "Nothing to do" in report["next_action"] and report["in_use"] == []
+    assert report["success"] and report["steps"] == [] and "needs no step" in report["next_action"] and report["in_use"] == []
     report = one(desk, {**KEPT, "1.1.0": ("2026-01-01", {"deprecated": "Use another"})}, has="1.1.0")
     assert report["steps"] == [] and report["in_use"] == ["its publisher gave it up (deprecated)"] and "another package" in report["next_action"]
 

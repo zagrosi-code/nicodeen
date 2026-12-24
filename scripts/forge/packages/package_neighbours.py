@@ -104,14 +104,21 @@ class Neighbours:
             rows.append({**self._row(other, self.has[other], " or ".join(dict.fromkeys(wanted)), ready, when), **({"of": refused} if refused != self.name else {})})
         return rows
 
-    def needs(self, facts: _facts.Facts, version: str, before: str, along: Collection[str]) -> list[dict[str, Any]]:
-        """What a version of our package asks of the others that the project does not give it yet."""
+    def needs(self, facts: _facts.Facts, version: str, before: str, along: Mapping[str, str]) -> list[dict[str, Any]]:
+        """What our package and those that move with it ask of the others in their new versions, and what the project does not give them yet."""
+        found = {}
+        for about, old, new in [(facts, before, version), *((self.facts[other], self.has[other], number) for other, number in along.items())]:
+            for row in self._needs(about, old, new, {self.name, *along}):
+                found.setdefault(row["package"], row if about is facts else {**row, "for": about.name})
+        return list(found.values())
+
+    def _needs(self, facts: _facts.Facts, before: str, version: str, moving: Collection[str]) -> list[dict[str, Any]]:
         rows, present, wanted = [], demands(self.bench, facts, before) or {}, demands(self.bench, facts, version) or {}
         soft = facts.releases[version].soft if version in facts.releases else ()
-        for other, text, has, _ in self.bench.unmet(self.ecosystem, self.name, wanted, soft):
-            if not has and other not in present:
+        for other, text, has, _ in self.bench.unmet(self.ecosystem, facts.name, wanted, soft):
+            if not has and other not in present and other not in moving:
                 rows.append({"package": f"{self.ecosystem}:{other}", "has": None, "range": text, "ready": None, "when": f"add it {TOGETHER}"})
-            elif has and other in self.has and other not in along:
+            elif has and other in self.has and other not in moving:
                 ready = self._ready(other, lambda number, other=other: self._works(wanted[other], number), start=has)
                 when = (BEFORE if self._works(present.get(other, ["*"]), ready) else TOGETHER) if ready else ""
                 rows.append(self._row(other, has, text, ready, when))

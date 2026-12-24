@@ -113,7 +113,7 @@ def test_a_real_lockfile_of_every_tool_against_an_empty_project(forge, tmp_path)
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(body, encoding="utf-8")
         now = forge.package_projects.read(root)
-        rows, _, unseen = forge.package_changes.compare(now, forge.package_projects.read(root, git(root, "rev-parse", "HEAD").strip()))
+        rows, _, unseen, _ = forge.package_changes.compare(now, forge.package_projects.read(root, git(root, "rev-parse", "HEAD").strip()))
         supplied = {(held.name, held.version) for held in now.held if not held.local}
         assert supplied and supplied <= {(row.name, row.version) for row in rows} and len(rows) == len(set(rows)) and not unseen, (tool, unseen)
 
@@ -127,7 +127,7 @@ def entry(name, version, **rest):
 
 
 @pytest.mark.parametrize("address,words", [
-    ("https://evil.example/helper/-/helper-1.0.3.tgz", "evil.example supplies it now, and registry.npmjs.org did before"),
+    ("https://evil.example/helper/-/helper-1.0.3.tgz", "evil.example supplies it now, and the usual registry did before"),
     ("https://registry.npmjs.org/evil/-/evil-1.0.0.tgz", "leads to the archive of another package or version"),
     ("git+ssh://git@github.com/evil/helper.git#abc", "comes from a Git repository"), ("https://evil.example/any.tgz", "comes from a plain address")])
 def test_a_package_that_changes_its_supplier_alone(repo, address, words):
@@ -292,6 +292,13 @@ def test_a_member_of_a_workspace_sees_what_its_root_says(desk, monkeypatch):
     assert str(desk.root) in text.splitlines()[0]
     report = desk("check", "@shop/ui", "@acme/ui", folder="apps/web")
     assert {row["verdict"] for row in report["packages"]} == {"not checked"} and desk.asked == []
+    # A lockfile of its tests below it, a folder without a manifest, and one that only another tool's files lie in.
+    desk.write({"apps/web/test/fixtures/app/package.json": {"name": "fixture"}, "apps/web/test/fixtures/app/package-lock.json": lock({}, {"name": "fixture"}),
+                "apps/web/src/index.js": "1\n", "apps/mobile/android/build.gradle": "plugins {}\n"})
+    for folder in ("apps/web", "apps/web/src", "apps/mobile/android"):
+        report = desk("check", "--changed", folder=folder)
+        assert verdicts(report) == {"npm:event-stream": "stop", "npm:@acme/ui": "not checked"} and report["project"] == str(desk.root), folder
+        assert "acme" not in desk.sent and "shop" not in desk.sent
 
 
 def test_the_word_of_the_user_reaches_no_name_that_was_not_typed(desk):

@@ -79,8 +79,9 @@ def _overrides(data: dict[str, Any]) -> Iterator[tuple[str, str, str, str]]:
 
 def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]], listed: str = "") -> list[_rows.Wanted]:
     """What one package.json, or one pnpm-workspace.yaml, asks for; `listed` is the file that the lists stand in."""
-    soft = data.get("peerDependenciesMeta")
-    asked = [(kind, name, spec, "") for kind in (*SECTIONS, CONFIG) for name, spec in (data[kind].items() if isinstance(data.get(kind), dict) else ())]
+    soft, pnpm = data.get("peerDependenciesMeta"), data.get("pnpm")
+    tables = [(kind, data.get(kind)) for kind in (*SECTIONS, CONFIG)] + [(CONFIG, pnpm.get(CONFIG) if isinstance(pnpm, dict) else None)]
+    asked = [(kind, name, spec, "") for kind, table in tables for name, spec in (table.items() if isinstance(table, dict) else ())]
     found = []
     for kind, alias, spec, only in [*asked, *_overrides(data)]:
         if kind == CONFIG:  # `1.2.3+sha512-...`, or a map that holds the same.

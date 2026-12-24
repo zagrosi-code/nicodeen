@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import posixpath
-import tomllib
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -21,12 +19,12 @@ Name = tuple[str, str]  # Ecosystem and name.
 def told(file: str, text: str) -> Iterator[Name]:
     """The names that one manifest gives its own package."""
     kind = posixpath.basename(file)
-    if kind == "package.json":
-        data = json.loads(text)
-        names = [data.get("name")] if isinstance(data, dict) else []
-    else:
-        names = [_python.called(tomllib.loads(text))[0]] if kind == "pyproject.toml" else _python.setup_names(kind, text)
     ecosystem = _files.MANIFESTS.get(kind, "")
+    if kind.startswith("setup."):
+        names = _python.setup_names(kind, text)
+    else:
+        data = _files.parsed(file, text)
+        names = [data.get("name") if ecosystem == "npm" else _python.called(data)[0]]
     for name in names:
         if isinstance(name, str) and _rows.valid(ecosystem, name):
             yield ecosystem, _rows.python_name(name) if ecosystem == "pypi" else name

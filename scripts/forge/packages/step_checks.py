@@ -21,10 +21,9 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..plan import evidence as _evidence
 from . import installed_copies as _copies
+from . import locked_requests as _locked
 from . import package_changes as _changes
 from . import package_projects as _projects
-from . import package_rows as _rows
-from . import version_ranges as _ranges
 
 BROKEN = {"broken", "worse", "fewer tests", "fails otherwise"}  # What a step may not leave behind.
 KEPT = {"version", "commit", "begun", "packages", "timeout", "checks"}  # What the record of a step holds.
@@ -137,20 +136,6 @@ def _weigh(before: dict[str, Any], now: dict[str, Any]) -> tuple[str, str]:
     return "failed before", "it failed before the step too, so it says nothing about the step"
 
 
-def _disagreeing(project: _projects.Project) -> list[str]:
-    """Where a lockfile does not hold what a manifest asks for, as after an edit that was not locked."""
-    forced = {(row.ecosystem, name) for row in project.wanted if row.kind in _rows.PINS for name in (row.alias, row.name)}
-    found = []
-    for row in project.wanted:
-        lock = project.lock_of(row)
-        if lock is None or not lock.whole or row.local or row.kind == "peerDependencies" or row.kind in _rows.PINS or (row.ecosystem, row.alias or row.name) in forced:
-            continue
-        held = project.installed(row)
-        if held is None and not row.marker and not row.optional or held and _ranges.allows(row.grammar, row.range, held.version) is False:
-            found.append(f"{row.file} asks for {row.name}{' ' * bool(row.range)}{row.range}, and {lock.file} holds {held.version if held else 'none'}")
-    return found
-
-
 def end(root: Path) -> dict[str, Any]:
     """Run the same checks again and compare. What passed then becomes the start of the next step."""
     root, start = _saved(root)
@@ -162,7 +147,7 @@ def end(root: Path) -> dict[str, Any]:
     project = _projects.whole(root)
     change, before = _since(project, [head, start["commit"]])  # A step that was committed already is compared with the commit it began at.
     old, seen = _copies.behind(project, _copies.moved(project, before) if before else {})
-    report: dict[str, Any] = {"success": False, "began": {"at": _day(start["begun"]), "commit": (start["commit"] or "")[:12], "folder": str(root)}, "disagree": _disagreeing(project),
+    report: dict[str, Any] = {"success": False, "began": {"at": _day(start["begun"]), "commit": (start["commit"] or "")[:12], "folder": str(root)}, "disagree": _locked.Answers(project).lagging(),
                               "not_installed": old, **_listed(change), "gaps": [*change.open, *change.gaps]}
     if old or report["disagree"]:
         return {**report, "checks": []}  # The checks would run with other packages than the lockfile names.

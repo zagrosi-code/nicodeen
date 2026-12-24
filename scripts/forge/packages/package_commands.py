@@ -16,6 +16,7 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from . import package_changes as _changes
 from . import package_facts as _facts
+from . import package_neighbours as _neighbours
 from . import package_projects as _projects
 from . import package_reports as _reports
 from . import package_rows as _rows
@@ -83,10 +84,33 @@ def _place(project: _projects.Project, root: Path) -> dict[str, Any]:
 def _changed(project: _projects.Project, args: argparse.Namespace) -> tuple[_changes.Change, str]:
     """What this branch brought in, and what it was compared with."""
     start = _change_range.start_of(project.root, args.base)
-    change = _changes.compare(project, _projects.read(project.root, start.commit, everything=True, near=project.near, now=project), args.ecosystem or "")
-    unknown = start.note and not start.ref and start.commit == _provenance.commit_id(project.root, "HEAD")  # Compared with itself, a branch brings in nothing.
-    note = f"{start.note} In CI, fetch the whole history first (`fetch-depth: 0` for actions/checkout)" if unknown else start.note
-    return change._replace(open=[note, *change.open] if note and unknown else change.open, gaps=[note, *change.gaps] if note and not unknown else change.gaps), start.ref or start.commit[:12]
+    before = _projects.read(project.root, start.commit, everything=True, near=project.near, now=project)
+    change = _changes.compare(project, before, args.ecosystem or "")
+    note, missing = start.note, []
+    if start.commit == _provenance.commit_id(project.root, "HEAD") and not args.base:  # Compared with itself, a branch brings in nothing.
+        branch = (_provenance.git(project.root, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip()
+        if note and not start.ref:
+            note, missing = "", [f"{note} In CI, fetch the whole history first (`fetch-depth: 0` for actions/checkout)"]
+        elif start.ref and branch in ("", start.ref.split("/", 1)[-1]) and not change.questions and not before.changed:
+            missing = [f"this is {start.ref} itself with nothing uncommitted, so there was nothing to compare: name the commit before the push, such as `--base HEAD^`"]
+    return change._replace(open=[*missing, *change.open], gaps=[*([note] if note else []), *change.gaps]), start.ref or start.commit[:12]
+
+
+def _worst(verdicts: list[_verdicts.Verdict]) -> list[_verdicts.Verdict]:
+    """One verdict for each version of a package, the worst first. Several lockfiles may bring in the same one, each from another version."""
+    kept: dict[tuple[str, ...], _verdicts.Verdict] = {}
+    for verdict in sorted(verdicts, key=lambda verdict: (-_verdicts.ORDER.index(verdict.word), not verdict.question.direct, verdict.question)):
+        first = kept.setdefault((*verdict.question[:2], verdict.version or verdict.question.range, verdict.question.local), verdict)
+        first.reasons += [reason for reason in verdict.reasons if reason not in first.reasons]
+    return list(kept.values())
+
+
+def _unlisted(bench: _verdicts.Judge, change: _changes.Change, verdicts: list[_verdicts.Verdict]) -> list[str]:
+    """What stands in no lockfile: the packages that a build system, an environment of Hatch's or a plugin brings along."""
+    names = sorted({verdict.question.name for verdict in verdicts if verdict.question[:2] in change.apart and verdict.facts and verdict.version
+                    and _neighbours.demands(bench, verdict.facts, verdict.version) != {}})
+    many = "brings" if len(names) == 1 else "bring"
+    return [f"what {_wording.some(names, 6)} {many} along was not checked, because no lockfile holds what builds the project or plugs into its tools"] if names else []
 
 
 def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -96,19 +120,19 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     typed = [question(name, project, args.ecosystem) for name in args.names]
     questions = list(dict.fromkeys(row for asked in typed for row in _here(asked, project)))
     change, base = _changed(project, args) if args.changed else (_changes.Change([], [], []), None)
-    questions += [row for row in change.questions if row[:2] not in {asked[:2] for asked in typed}]
+    questions += change.questions
     bench = _judge(project, args, [asked[:2] for asked in typed])
-    verdicts = bench.answers(questions)
+    verdicts = _worst(bench.answers(questions))
+    hidden = [*change.open, *_unlisted(bench, change, verdicts)]
     bench.library.tidy()
-    verdicts.sort(key=lambda verdict: (-_verdicts.ORDER.index(verdict.word), not verdict.question.direct, verdict.question))
     # What may hide a package that the change brought in keeps the whole from being fine.
-    worst = max([verdict.word for verdict in verdicts] + [_verdicts.UNKNOWN] * bool(change.open), key=_verdicts.ORDER.index, default=_verdicts.FINE)
+    worst = max([verdict.word for verdict in verdicts] + [_verdicts.UNKNOWN] * bool(hidden), key=_verdicts.ORDER.index, default=_verdicts.FINE)
     shown = [verdict for verdict in verdicts if verdict.word != _verdicts.FINE or verdict.question.direct]
     dates = sorted(verdict.facts.asked for verdict in verdicts if verdict.facts and verdict.facts.asked)
     told = any(reason.kind == "network" for verdict in verdicts for reason in verdict.reasons)
     # Whether a package fits this project cannot be told without the files that nobody could read.
-    gaps = list(dict.fromkeys([*change.open, *project.unread.values(), *change.gaps, *([] if told else bench.library.client.gaps())]))
-    unasked = bool(change.open) or any(verdict.word == _verdicts.UNKNOWN for verdict in verdicts)
+    gaps = list(dict.fromkeys([*hidden, *project.missing, *change.gaps, *([] if told else bench.library.client.gaps())]))
+    unasked = bool(hidden) or any(verdict.word == _verdicts.UNKNOWN for verdict in verdicts)
     return {**({"compared_with": base} if args.changed else {}), **_place(project, root), "success": worst == _verdicts.FINE, "verdict": worst,
             "counts": dict(Counter(verdict.word for verdict in verdicts)), "packages": [_verdicts.row(verdict) for verdict in shown[:_reports.SHOWN]],
             "not_shown": len(verdicts) - len(shown[:_reports.SHOWN]), "gaps": gaps, "asked": {"first": dates[0], "last": dates[-1]} if dates else None,
@@ -138,20 +162,22 @@ def upgrade(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         return {"success": not bench.library.client.unanswered and not any(row["verdict"] == _verdicts.UNKNOWN for row in found["packages"]), "package": ":".join(name),
                 **_place(project, root), "came_along": found, "gaps": [*project.gaps, *bench.library.client.gaps()], "next_action": _reports.after_renewal(found)}
     report = _steps.plan(bench, *name, args.to or "")
+    if along := _upkeep.brought_in(bench, name):
+        report["came_along"] = along
     bench.library.tidy()
     report = {"success": not bench.library.client.unanswered, **_place(project, root), **report, "gaps": [*report["gaps"], *bench.library.client.gaps()]}
     if not report["steps"]:
-        return {**report, "next_action": _reports.STUCK if report["in_use"] else f"{name[1]} {report['now']} is the newest version to move to. Nothing to do."}
+        return {**report, "next_action": _reports.nothing_newer(report)}
     release = bench.library.facts(*name).releases.get(report["now"])
     report["uses"] = _uses.uses(project.root, rows, release.bins if release else ())
-    return {**report, "next_action": _reports.after_upgrade(report["success"])}
+    return {**report, "next_action": _reports.after_upgrade(report)}
 
 
 def outdated(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     project = _projects.whole(root)
     names = [_known(project, text, args.ecosystem) for text in args.names]
     if missing := [name for ecosystem, name in names if (ecosystem, name) not in {(row.ecosystem, row.name) for row in project.wanted}]:
-        raise ValueError(f"No manifest of this project names {', '.join(missing)}.")
+        raise ValueError(f"No manifest of this project names {', '.join(missing)}. For one that came along with others, run `packages upgrade {missing[0]}`.")
     bench = _judge(project, args, names)
     report, known = _upkeep.outdated(bench, names)
     bench.library.tidy()

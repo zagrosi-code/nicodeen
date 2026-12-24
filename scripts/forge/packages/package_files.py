@@ -2,22 +2,28 @@
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
+import tomllib
 from collections.abc import Collection, Iterable
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..changes import provenance as _provenance
 from ..core import storage as _storage
 from ..plan import evidence as _evidence
 from . import package_locks as _locks
+from . import package_yaml as _yaml
 
-MANIFESTS = {"package.json": "npm", "pyproject.toml": "pypi", "setup.cfg": "pypi", "setup.py": "pypi", "Pipfile": "pypi", "hatch.toml": "pypi"}
-REQUIREMENTS = re.compile(r"(?:.*[-_.])?(?:requirements|constraints)(?:[-_.].*)?\.(?:txt|in)")
+# pnpm reads a package.yaml or a package.json5 too.
+MANIFESTS = {"package.json": "npm", "package.yaml": "npm", "package.json5": "npm", "pyproject.toml": "pypi", "setup.cfg": "pypi", "setup.py": "pypi", "Pipfile": "pypi", "hatch.toml": "pypi"}
+REQUIREMENTS = re.compile(r"(?:.*[-_.])?(?:requirements|constraints)(?:[-_.].*)?\.(?:txt|in|lock)")  # Rye writes a `requirements.lock`.
 LISTS = {"requirements", "reqs", "constraints"}  # Folders of such files under any name, as in `requirements/base.txt`.
-SETTINGS = {"pnpm-workspace.yaml", ".yarnrc.yml"}
+SETTINGS = {"pnpm-workspace.yaml", ".yarnrc.yml", "lerna.json"}
+INDEXES = {".npmrc", ".yarnrc", "bunfig.toml", ".bunfig.toml", "uv.toml", "pdm.toml", "poetry.toml", "pip.conf", "pip.ini"}  # Files that only say which registries are asked.
+BESIDE = {"tox.ini", "noxfile.py", ".pre-commit-config.yaml"}  # Files that install packages of their own.
 RUNTIMES = {".nvmrc": "npm", ".node-version": "npm", ".python-version": "pypi"}
 # Folders that stand in for other projects: what they ask for is no part of this one.
 FIXTURES = {"fixtures", "__fixtures__", "testdata", "__testdata__"}
@@ -39,6 +45,7 @@ class Files(NamedTuple):
     names: list[str]
     nested: list[str]
     closed: list[str]
+    skipped: frozenset[str] = frozenset()  # Files that a sparse checkout left out.
 
 
 def above(folder: str) -> list[str]:
@@ -53,13 +60,21 @@ def above(folder: str) -> list[str]:
 def manifest(file: str) -> str:
     """The ecosystem of a file that says what a project asks for; nothing for any other file."""
     folder, name = posixpath.split(file)
-    listed = REQUIREMENTS.fullmatch(name) or name.endswith((".txt", ".in")) and posixpath.basename(folder) in LISTS
+    listed = REQUIREMENTS.fullmatch(name) or name.endswith((".txt", ".in")) and LISTS & set(folder.split("/"))
     return MANIFESTS.get(name) or ("pypi" if listed else "")
 
 
 def lockfile(file: str) -> str:
     """The ecosystem of a lockfile; nothing for any other file."""
     return _locks.LOCKFILES[known][1] if (known := _locks.usual(file)) else ""
+
+
+def parsed(file: str, text: str) -> dict[str, Any]:
+    """A JSON, YAML or TOML file as a map; ValueError where it holds none."""
+    data = {".json": json.loads, ".json5": _yaml.load_json, ".yaml": _yaml.load, ".yml": _yaml.load}.get(posixpath.splitext(file)[1], tomllib.loads)(text)
+    if not isinstance(data, dict):
+        raise ValueError("holds no map")
+    return data
 
 
 def other(file: str) -> str:
@@ -77,7 +92,7 @@ def patched(file: str) -> str:
 
 def _matters(file: str) -> bool:
     name = posixpath.basename(file)
-    return bool(manifest(file) or lockfile(file) or name in SETTINGS or name in RUNTIMES or other(file) or patched(file))
+    return bool(manifest(file) or lockfile(file) or name in SETTINGS | INDEXES | BESIDE or name in RUNTIMES or other(file) or patched(file))
 
 
 def _ignored(file: str, *, tracked: bool) -> bool:
@@ -107,18 +122,19 @@ def on_disk(root: Path) -> Files:
     closed: list[str] = []
     errors: list[OSError] = []
     try:
-        staged = _provenance.git_bytes(root, "ls-files", "--stage", "-z", check=False)
+        staged = _provenance.git_bytes(root, "ls-files", "-t", "--stage", "-z", check=False)
         loose = _provenance.git_bytes(root, "ls-files", "--others", "--exclude-standard", "-z", check=False, unread=errors)
     except ValueError:  # Without Git.
         staged = loose = None
     closed += [f"{error}, so nothing in it was read" for error in errors]
-    rows = [os.fsdecode(row).partition("\t")[::2] for row in (staged or b"").split(b"\0") if row]
-    nested = sorted({file for mode, file in rows if mode.startswith("160000")})
-    names = {file for mode, file in rows if not mode.startswith("160000") and _matters(file) and not _ignored(file, tracked=True)}
+    rows = [(*about.split()[:2], file) for row in (staged or b"").split(b"\0") if row for about, _, file in [os.fsdecode(row).partition("\t")]]
+    nested = sorted({file for _, mode, file in rows if mode == "160000"})
+    names = {file for _, mode, file in rows if mode != "160000" and _matters(file) and not _ignored(file, tracked=True)}
+    skipped = frozenset(file for tag, _, file in rows if tag == "S" and file in names)
     names |= {file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and _matters(file) and not _ignored(file, tracked=False)}
     if not rows and not loose:
         names = {file for file in _walked(root, closed) if _matters(file)}
-    return Files(sorted(file for file in names if there(root / file)), nested, closed)
+    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped)
 
 
 def in_commit(root: Path, commit: str) -> Files:

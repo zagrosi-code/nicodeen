@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from typing import NamedTuple
 
+from . import one_project as _one
 from . import package_names as _names
 from . import package_projects as _projects
 from . import package_rows as _rows
@@ -59,13 +60,14 @@ class Sources:
                 self.placed.setdefault((row.ecosystem, row.name), (ADDRESSED[row.local], row.file))
         for folder, table in project.sources.items():
             for name in table:
-                told = _projects.told(name, folder, table)
+                told = _one.told(name, folder, table)
                 if told.index:
                     self.tied.setdefault(("pypi", name), told.index)
                 elif told.local in ADDRESSED:
                     self.placed.setdefault(("pypi", name), (ADDRESSED[told.local], told.file))
         self._read_locks()
         self.judged: dict[Name, Source] = {}
+        self.lent: Sources | None = None  # For names that only the examples and tests of the project ask for: their own registries decide.
 
     def _read_locks(self) -> None:
         """What the lockfiles prove, those that lie beside another one included."""
@@ -92,7 +94,8 @@ class Sources:
         """Who supplies a name."""
         key = ecosystem, _rows.python_name(name) if ecosystem == "pypi" else name
         if key not in self.judged:
-            self.judged[key] = self._judge(*key)
+            lent = self.lent if self.lent and key in self.lent.asked_in and key not in self.asked_in else None
+            self.judged[key] = lent.judge(*key) if lent else self._judge(*key)
         return self.judged[key]
 
     def _goes_by(self, line: Setting, name: Name) -> bool:
@@ -136,7 +139,7 @@ class Sources:
             return self._indexed(ecosystem, index, called)
         near = self._decides(key, scope) if scope else None
         if near and near.key != LOST:
-            return Source("public", "") if near.host in hosts else Source("private", f"{_shown(near.host)} supplies {scope} ({near.where})")
+            return Source("public", "") if near.host in hosts else Source("private", f"{shown(near.host)} supplies {scope} ({near.where})")
         proven = self.held.get(key)
         if proven and proven[0] in hosts and (called or not self._overruled(ecosystem)):
             return Source("public", "", self._open(ecosystem))
@@ -160,7 +163,7 @@ class Sources:
         host = line.host if line else "pypi.org" if index.lower() == "pypi" else UNREAD
         if host in _rows.PUBLIC[ecosystem] or called and host in OPEN:
             return Source("public", "", host if host in OPEN else "")
-        return Source("unsure" if host in OPEN else "private", f"{_shown(host)} supplies it (index {index})")
+        return Source("unsure" if host in OPEN else "private", f"{shown(host)} supplies it (index {index})")
 
     def _usual(self, ecosystem: str, name: str) -> Source:
         """A name that neither the settings nor the lockfiles say anything special about."""
@@ -168,7 +171,7 @@ class Sources:
         if line and line.key == LOST:
             return Source("private", f"nobody can tell who supplies {WHAT[ecosystem]}: {line.where} could not be read")
         if line and line.host not in hosts:
-            return Source("private", f"{_shown(line.host)} supplies {WHAT[ecosystem]} ({line.where})")
+            return Source("private", f"{shown(line.host)} supplies {WHAT[ecosystem]} ({line.where})")
         every = [setting for layer in self.settings for setting in layer if setting.ecosystem == ecosystem]
         found, both = self._private(ecosystem, ""), bool(hosts & self.others[ecosystem, ""].keys())
         if ecosystem == "npm":  # A public line outside the project is only what counts without one.
@@ -179,14 +182,14 @@ class Sources:
         extra = next((setting for setting in every if setting.key == EXTRA and setting.host not in hosts | OPEN), None)
         lost = next((setting for setting in every if setting.key == LOST), None)
         if not _names.listed(ecosystem, name) and (found or extra or lost):
-            why = (f"{_shown(extra.host)} may supply it ({extra.where})" if extra else f"{found[0]} supplied others ({found[1]})" if found
+            why = (f"{shown(extra.host)} may supply it ({extra.where})" if extra else f"{found[0]} supplied others ({found[1]})" if found
                    else f"another index may supply it: {lost.where} could not be read" if lost else "")
             return Source("unsure", why)
         return Source("public", "", self._open(ecosystem))
 
     def _open(self, ecosystem: str) -> str:
         """An index beside the public one, which may have names and builds such as `2.1.0+cu121` that the public one lacks."""
-        return next((_shown(setting.host) for layer in self.settings for setting in layer
+        return next((shown(setting.host) for layer in self.settings for setting in layer
                      if setting.ecosystem == ecosystem and setting.key == EXTRA and setting.host not in _rows.PUBLIC[ecosystem]), "")
 
 
@@ -194,10 +197,17 @@ def _scope(name: str) -> str:
     return name.partition("/")[0] if name.startswith("@") else ""
 
 
-def _shown(host: str) -> str:
+def shown(host: str) -> str:
+    """A host as a report names it."""
     return "a registry whose address cannot be read" if host == UNREAD else host
 
 
 def read(project: _projects.Project, where: _places.Places | None = None, said: Iterable[Name] | None = None) -> Sources:
     """The sources of a project's packages, from the environment, the project, the folders above it, the user's own files and the machine's."""
-    return Sources(project, _places.layers(project, where or _places.places()), said)
+    where = where or _places.places()
+    if not project.lent:
+        return Sources(project, _places.layers(project, where), said)
+    mine = project.without_lent()
+    found = Sources(mine, _places.layers(mine, where), said)
+    found.lent = Sources(project, _places.layers(project, where), said)
+    return found

@@ -106,7 +106,7 @@ the next patch. To publish by hand, use a fresh clone: npm packs untracked files
 
 - **Runtime:** `tools/update_runtime_manifest.py` records SHA-256 hashes of
   `scripts/forge/**/*.py` in `scripts/zagrosi_skills.py` and of `tests/*.py` in
-  `scripts/forge/detached/sources.py`. The helper loads only modules whose hashes match.
+  `scripts/forge/detached/test_hashes.py`. The helper loads only modules whose hashes match.
 - **Package:** `tools/update_package_manifest.py` writes
   `.codex-plugin/package-files.json`, the tracked files the helper's `install` copies.
   npm ships the same files through the `files` list in `package.json`, and

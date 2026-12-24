@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 from ..core import wording as _wording
 from . import manager_commands as _managers
 from . import package_facts as _facts
+from . import package_files as _files
 from . import package_flaws as _flaws
 from . import package_neighbours as _neighbours
 from . import package_rows as _rows
@@ -63,16 +64,16 @@ def _asked_for(bench: _verdicts.Judge, names: Collection[Name]) -> list[_rows.Qu
     return [questions[name] for name in sorted(questions)]
 
 
-def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question]) -> tuple[list[_rows.Question], list[str]]:
-    """What else the lockfiles hold with a flaw that matters, and what could not be asked about it. One question to OSV covers them all."""
+def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question], names: Collection[Name]) -> tuple[list[_rows.Question], list[str]]:
+    """What else the lockfiles hold with a flaw that matters, or of some names alone, and what could not be asked about it. One question to OSV covers them all."""
     known = {(question.ecosystem, question.name, question.version) for question in asked}
-    rows = sorted({(row.ecosystem, row.name, row.version) for row in bench.project.held if not row.local} - known)
+    rows = sorted({(row.ecosystem, row.name, row.version) for row in bench.project.held if not row.local and (not names or (row.ecosystem, row.name) in names)} - known)
     public = [row for row in rows if bench.sources.judge(*row[:2]).word == "public"]
     found, gaps = _flaws.within(bench.library, public), []
     unasked = {why: [row[1] for row in public if found[row].why == why] for why in sorted({flaws.why for flaws in found.values()} - {""})}
     private = sorted({row[1] for row in rows} - {row[1] for row in public})
-    for why, names in [*unasked.items(), *([("no public registry supplies them", private)] if private else [])]:
-        gaps.append(f"known vulnerabilities of {_wording.plural(len(names), 'package')} that came along were not asked for ({why}): {_wording.some(names, 6)}")
+    for why, left in [*unasked.items(), *([("no public registry supplies them", private)] if private else [])]:
+        gaps.append(f"known vulnerabilities of {_wording.plural(len(left), 'package')} that came along were not asked for ({why}): {_wording.some(left, 6)}")
     return [_rows.Question(*row[:2], version=row[2], direct=False) for row, flaws in sorted(found.items()) if any(flaw.malware or flaw.weight != "low" for flaw in flaws.flaws)], gaps
 
 
@@ -100,7 +101,9 @@ def _all_behind(bench: _verdicts.Judge, known: Iterable[_verdicts.Verdict]) -> t
 def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict[str, Any], list[_verdicts.Verdict]]:
     """The packages of a project in the order in which to renew them, and what is known of those that it asks for."""
     project, asked = bench.project, _asked_for(bench, names)
-    brought, gaps = ([], []) if names else _brought_in(bench, asked)
+    brought, gaps = _brought_in(bench, asked, names)
+    if left := [f"{file} ({tool})" for file in project.files.names if not names and (tool := _files.other(file))]:
+        gaps.append(f"only packages from npm and PyPI are looked up, so what these files hold was not: {_wording.some(left, 6)}")
     verdicts = bench.answers([*asked, *brought])
     mine, others = verdicts[: len(asked)], verdicts[len(asked):]
     # A build that no public registry has is not compared with those that it has: its own index says what is newer.
@@ -158,12 +161,13 @@ def came_along(bench: _verdicts.Judge, verdicts: Collection[_verdicts.Verdict]) 
 
 
 def brought_in(bench: _verdicts.Judge, name: Name) -> dict[str, Any]:
-    """Every copy of one package that no manifest asks for."""
-    versions = {row.version for row in bench.project.held if (row.ecosystem, row.name) == name and not row.local}
+    """The copies of one package that others brought in: all of them, or beside copies that the project asked for itself those with a fault."""
+    own = bench.has(*name)
+    versions = {row.version for row in bench.project.held if (row.ecosystem, row.name) == name and not row.local} - set(own)
     verdicts = bench.answers(_rows.Question(*name, version=version, direct=False) for version in _ranges.newest_first(name[0], versions))
     for verdict in verdicts:
         _given_up(bench, verdict)
-    return came_along(bench, verdicts)
+    return came_along(bench, [verdict for verdict in verdicts if not own or any(reason.kind in _verdicts.URGENT for reason in verdict.reasons)])
 
 
 def _given_up(bench: _verdicts.Judge, verdict: _verdicts.Verdict) -> None:

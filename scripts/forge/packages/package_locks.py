@@ -7,7 +7,7 @@ import json
 import posixpath
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -210,7 +210,9 @@ def _yarn(found: _Found, text: str) -> None:
         address = re.search(r"__archiveUrl=([^&]+)", reference)
         local = {"npm": "", "patch": ""}.get(kind, _rows.supplier(reference)[1] or "url") if reference else ""
         row = found.npm(name or key, entry.get("version") if reference else None, unquote(address[1]) if address else reference if local else None, local, entry.get("checksum"))
-        for spec in key.split(", ") if row and not row.local else ():
+        if row is None or row.local:
+            continue
+        for spec in key.split(", "):
             alias, wanted = _split(spec)
             found.picks[alias, wanted.removeprefix("npm:") or "*"] = row.version
 

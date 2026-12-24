@@ -259,7 +259,7 @@ def test_what_a_real_tool_locked_agrees_with_the_manifests(forge, desk, tool):
     for name, body in files_of(tool).items():
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(body, encoding="utf-8")
-    assert forge.step_checks._disagreeing(forge.package_projects.read(folder)) == []
+    assert forge.locked_requests.Answers(forge.package_projects.read(folder)).lagging() == []
 
 
 @pytest.mark.parametrize("files", [
@@ -275,7 +275,7 @@ def test_what_no_lockfile_answers_for_is_no_disagreement(forge, tmp_path, files)
     for name, body in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
-    assert forge.step_checks._disagreeing(forge.package_projects.read(tmp_path)) == []
+    assert forge.locked_requests.Answers(forge.package_projects.read(tmp_path)).lagging() == []
 
 
 def test_a_package_that_nobody_locked(desk):

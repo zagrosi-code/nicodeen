@@ -179,7 +179,7 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
         plain = base == "package.json" or COMMAND_FILES.search(file) or SETTINGS.search(file) or base == "pyproject.toml"
         if own.search(file) and base != "package.json":
             found.settings.append(file)
-        if not code and not plain or base in _locks.LOCKFILES:
+        if not code and not plain or _locks.usual(file):
             continue
         try:
             text = _storage.read_no_follow(str(root / path), LARGEST).decode("utf-8")
