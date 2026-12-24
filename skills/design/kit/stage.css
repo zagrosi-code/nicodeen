@@ -1,0 +1,14 @@
+/* A stage that holds still while its section scrolls by, for `scene()`. Give the section its height.
+     <section class="night"><div class="stage"><div class="scenery">pictures, lines, canvases</div> words and buttons</div></section>
+   It is as high as a phone's screen with the toolbar in sight, so that no word is ever under the toolbar. The scenery lies behind the words, also when no script runs. */
+.stage { position: sticky; top: 0; height: 100svh; overflow: hidden }
+.scenery { position: absolute; z-index: -1; inset: 0 0 var(--under, 0px) }
+
+/* On an iPhone the toolbar shrinks as the reader scrolls, and the page shows on down to the edge of the screen, almost 60px below 100lvh. There the scenery goes on under the stage.
+   Safari cuts whatever is pinned to the page off at 100lvh, but not what is pinned inside a layer: `isolation` and `overflow: clip` together make the section one.
+   And where the middle of the lower edge shows something pinned, it paints a strip in one colour over it. The `::before` stands there instead, empty, under the stage's lower edge; it takes no room. */
+@supports (-webkit-touch-callout: none) and (overflow: clip) {
+  :has(> .stage) { --under: calc(100svh - 100lvh - 60px); overflow: clip; isolation: isolate }
+  :has(> .stage)::before { content: ''; display: block; position: sticky; z-index: 9; top: 100svh; height: calc(0px - var(--under)); margin-bottom: var(--under); pointer-events: none }
+  .stage { overflow: visible }
+}

@@ -145,6 +145,17 @@ def test_structure_faults(probe, rule, body, says):
     assert says in " ".join(probe(body, "structure").get(rule, []))
 
 
+def test_a_preload_whose_address_outlives_its_contents_is_named(probe):
+    said = lambda head: " ".join(probe("<main><h1>Ferry</h1></main>", "structure", head=head).get("unmarked-preload", []))
+    assert "kit/scene.js: the address stays" in said('<link rel=modulepreload href="kit/scene.js">')
+    wide = 'imagesrcset="img/night-1920.webp 1920w, img/day-3840.webp 3840w" imagesizes=100vw>'
+    assert "img/boat.webp, img/night-1920.webp, img/day-3840.webp and 1 more" in said(f'<link rel=preload as=image href="img/boat.webp" {wide}<link rel="preload" as=script href="/main.js">')
+    for file in ("kit/scene.js?2a7fb251", "assets/index-DiwrgTda.js", "main.3c3a8f5d.js", "chunk-7QWERTY2.js", "/_next/static/chunks/main-app.js", "/_nuxt/DlAUqK2U.js",
+                 "assets/B-9x_2aQ.css", "https://cdn.example.com/boat.webp"):
+        assert not said(f'<link rel=preload as=script href="{file}">'), file
+    assert not said('<link rel=preload as=font href="fonts/harbour.woff2" crossorigin><link rel=stylesheet href="style.css"><link rel=preload as=image imagesrcset="img/boat.webp?1f 1x">')
+
+
 def test_an_icon_may_carry_the_name_and_an_id_that_counts_is_no_place(probe):
     assert "no-name" not in probe('<a href="#x"><svg role=img aria-label="GitHub" width=20 height=20></svg></a><p id=x>Words</p>', "structure")
     assert probe('<nav id="radix-:r3:"><a class=top href="#">Fares</a></nav>', "structure")["dead-link"][0].startswith("nav > a.top:")

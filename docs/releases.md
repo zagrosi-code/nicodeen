@@ -1,5 +1,11 @@
 # Releases
 
+## 0.13.1 — scenes reach the lower edge of an iPhone
+
+- On a site made with the design kit, a scene ended above the lower edge of an iPhone once Safari's toolbar had shrunk, and a band in the page's colour lay across the screen, 98 of the 874 px of an iPhone 17 Pro. The kit's new [`stage.css`](../skills/design/kit/stage.css) lets the pictures run on to the edge. Words, buttons and the length of the page stay as they are.
+- A site keeps its own copy of the kit. To mend one, add `stage.css`, link it before your own styles, take out your own rule for `.stage`, and put everything drawn into a `<div class="scenery">`, [as here](../skills/design/references/motion.md#a-scene). `draw()`, `gather()` and `take()` get that box in place of the stage.
+- `design check` names files that a page preloads under an address that stays the same when they change. Safari doesn't ask for them again, so a returning visitor could get a new page with old scripts.
+
 ## 0.13.0 — build one plan with several agents at once
 
 Say “use nicodeen to build this plan with four agents at once”. Each agent gets a part of the plan and a Git worktree of its own, nicodeen holds what it says against what it did, and only what passes its checks on the merged result lands on your branch. [How it works](https://zagrosi-code-nicodeen.docs7.io/parallel).

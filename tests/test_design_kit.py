@@ -92,6 +92,47 @@ def test_the_kit_plays_scenes_and_brings_photographs_to_life(browser, tmp_path):
         page.close()
 
 
+def test_the_scenery_runs_on_to_the_edge_of_an_iphone_and_nothing_else_moves(browser, tmp_path):
+    for name in ("scene.js", "still.js"):
+        (tmp_path / name).write_bytes((ROOT / "skills/design/kit" / name).read_bytes())
+    for name, colour in (("red", "#c02010"), ("blue", "#1020c0")):
+        (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><title>t</title><link rel=stylesheet href=stage.css><style>body{margin:0}header{height:300px}#night{height:3000px;background:#fff}#next{height:2000px;background:#0a0}
+      #words{width:100px;height:60px;margin:0;background:#111}#foot{position:absolute;bottom:0}.still,img{width:100%;height:100%}img{display:block;object-fit:cover}</style><header></header>
+      <section id=night><div class=stage id=stage><div class=scenery id=scenery><div class=still><img src=red.png alt=""></div></div><p id=words>Words</p><a id=foot href=#next>Go on</a></div></section><section id=next></section>
+      <script type=module>import { scene } from './scene.js'; import { still } from './still.js'; scene(night, p => { window.read = p; }, { smooth: 1 });
+      await still(document.querySelector('.still'), { pictures: ['red.png', 'blue.png'], grain: 0, moving: false }); window.ready = 1;</script>""", encoding="utf-8")
+    # Chrome has no toolbar that shrinks. The screen is that of an iPhone below its clock, with the sizes Safari gives there, and only an iPhone passes the condition.
+    style = (ROOT / "skills/design/kit/stage.css").read_text(encoding="utf-8").replace("100svh", "714px").replace("100lvh", "754px")
+    condition = "@supports (-webkit-touch-callout: none) and (overflow: clip)"
+    assert condition in style
+    seen = []
+    for css in (style, style.replace(condition, "@supports (overflow: clip)")):
+        (tmp_path / "stage.css").write_text(css, encoding="utf-8")
+        with FORGE.design._site(tmp_path) as address, closing(browser.page()) as page:
+            page.viewport(402, 812)
+            page.open(f"{address}/index.html")
+            assert until(browser, lambda: page.evaluate("() => window.ready")), page.problems()
+
+            def at(top, *places):
+                """Where everything stands with the page scrolled to `top`, and the colours down the middle of the screen."""
+                page.evaluate("top => scrollTo(0, top)", top)
+                browser.listen(0.3)
+                now = page.evaluate("""() => [document.documentElement.scrollHeight, night.offsetHeight, read, ...[night, stage, words, foot, next].map(box => Math.round(box.getBoundingClientRect().top)), stage.offsetHeight]""")
+                drawn = page.evaluate("() => [scenery, scenery.querySelector('canvas')].map(box => box.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom)")
+                return now, drawn, ["red" if r > 150 > 60 > g else "green" if g > 150 > 60 > r else "dark" if r < 60 else "white" for r, g, _ in dots(browser, page.capture(), *places)]
+
+            foot = [[200, y] for y in (700, 730, 760, 811)]
+            # Before it is held, in the middle, and where the next section pushes it out; the words need no place of their own to stand in front.
+            seen.append([at(100, [200, 150], [200, 250]), at(1500, [50, 30], *foot), at(2900, [200, 390], [200, 410], [200, 811])])
+            assert page.problems() == []
+    others, iphone = seen
+    assert [stop[0] for stop in others] == [stop[0] for stop in iphone] and others[1][0][4:6] == [0, 0]
+    assert [stop[1] for stop in others] == [[0, 0]] * 3 and [stop[1] for stop in iphone] == [[100, 100]] * 3
+    assert others[1][2] == ["dark", "red", "white", "white", "white"] and iphone[1][2] == ["dark", "red", "red", "red", "red"]
+    assert others[0][2] == iphone[0][2] == ["white", "red"] and others[2][2] == iphone[2][2] == ["red", "green", "green"]
+
+
 def test_a_hidden_step_keeps_its_words_and_gives_up_the_keyboard(browser, tmp_path):
     (tmp_path / "scene.js").write_bytes((ROOT / "skills/design/kit/scene.js").read_bytes())
     held = """<a id=a{0} href=#x>A</a><button id=b{0}>B</button><button inert id=locked{0}>Locked</button><select id=c{0}><option>C</select><textarea id=d{0}></textarea><details><summary id=e{0}>E</summary>More</details><div id=f{0} tabindex=0>A table to scroll</div>

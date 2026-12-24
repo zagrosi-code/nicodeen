@@ -770,8 +770,26 @@
     for (const [id, n] of ids) if (n > 1 && id) say("page-basics", document.getElementById(id), `${n} elements share the id “${id}”`);
     unreachable();
     links();
+    preloads();
     media();
     return { findings };
+  }
+
+  // On a return visit Safari takes what a page preloads as it fetched it before; only another address brings a newer file. An address changes with
+  // the contents when it has a query, a hash in its name or a folder that a bundler fills. Typefaces stay as they are.
+  function preloads() {
+    const marked = /\?.|(^|\/)_\w|(?=[a-f]*\d)[\da-f]{6}|(^|[-./])(?=[\w-]*(\d[a-z]|[a-z]\d|[a-z_-][A-Z]|[A-Z]{2}))[\w-]{8}\.\w+$/;
+    const ours = file => Object.assign(document.createElement("a"), { href: file }).host === location.host;
+    const files = [...document.querySelectorAll("link:is([rel~=preload], [rel~=modulepreload]):not([as=font])")].flatMap(link =>
+      [link.getAttribute("href") || "", ...(link.getAttribute("imagesrcset") || "").split(/,\s+/)].map(one => one.trim().split(/\s/)[0]),
+    );
+    const bare = [...new Set(files)].filter(file => file && !marked.test(file) && ours(file));
+    if (bare.length)
+      say(
+        "unmarked-preload",
+        root,
+        `${bare.slice(0, 3).join(", ")}${bare.length > 3 ? ` and ${bare.length - 3} more` : ""}: the address stays when the contents change`,
+      );
   }
 
   function links() {
