@@ -56,7 +56,7 @@ def test_a_page_where_everything_moves_is_the_same_on_a_computer_six_times_slowe
         first = visit(held, f"{home}/index.html")
         monkeypatch.setattr(FORGE.compare_visit, "HeldPage", Slow)
         slow = visit(held, f"{home}/index.html")
-    assert (list(first.kin.values()), first.rows, first.problems) == (list(slow.kin.values()), slow.rows, [])
+    assert (list(first.kin.values()), first.rows, first.problems) == (list(slow.kin.values()), slow.rows, {})
     assert [stop._replace(picture=b"") for stop in first.stops] == [stop._replace(picture=b"") for stop in slow.stops]
     assert [stop.picture == other.picture for stop, other in zip(first.stops, slow.stops)] == [True] * len(first.stops)
     # What comes to an end is shown at its end, and what a visitor scrolls to has come in.

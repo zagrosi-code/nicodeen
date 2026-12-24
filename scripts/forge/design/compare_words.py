@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import re
 
 from .compare_elements import DRAWN, Fact, under
-from .compare_visit import Visit, server_path
+from .compare_visit import Visit, clean, server_path
 from .element_match import steady_id
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
@@ -62,12 +62,13 @@ def fact(one: Fact, tag: str = "") -> str:
         return "another file under the same name"
     if one.name == "lines":
         return f"{one.now} lines, was {one.before}" if one.now != "1" else f"1 line, was {one.before}"
+    before, now = clean(one.before), clean(one.now)
     if one.name == "words" and tag in DRAWN - FIELDS - {"svg"}:
-        before, now = (cut(PurePosixPath(server_path(address)).name or address, 60) for address in (one.before, one.now))
-        return f"shows {now or 'nothing'}, was {before or 'nothing'}"
+        before, now = (cut(PurePosixPath(server_path(address)).name or address, 60) for address in (before, now))
+        return f"shows {now or 'nothing'}, was {before or 'nothing'}" if before != now else f"shows another {now}"
     if one.name == "words":
-        return f"“{cut(one.before)}” → “{cut(one.now)}”" if one.before and one.now else f"says “{cut(one.now)}”" if one.now else f"no longer says “{cut(one.before)}”"
-    before, now = values(one.before, one.now)
+        return f"“{cut(before)}” → “{cut(now)}”" if before and now else f"says “{cut(now)}”" if now else f"no longer says “{cut(before)}”"
+    before, now = values(before, now)
     if before == now:  # Cut before the part that differs.
         before, now = "another value", "a new one"
     elif one.name in ("title", "options"):
@@ -148,5 +149,5 @@ def says(seen: Visit, at: int, below: dict[int, list[int]]) -> str:
     for one in under(at, below):
         kin, row = seen.kin[one], seen.rows.get(one)
         if text := kin.label or (row.words if row and (kin.tag not in DRAWN or kin.tag in FIELDS | {"svg"}) else ""):
-            return cut(text, 32)
+            return cut(clean(text), 32)
     return ""

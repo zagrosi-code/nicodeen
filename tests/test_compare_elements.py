@@ -234,6 +234,73 @@ def test_what_scrolling_drives_is_no_change_when_the_page_above_it_grew(site):
     assert own and all(line.startswith("img “The harbour”: transform ") for line in own)
 
 
+def test_a_new_look_of_what_scrolling_drives_is_told_though_the_page_grew(site):
+    bar = "<header>Shop</header>{}<div class=tall></div><script>addEventListener('scroll', () => document.querySelector('header').classList.toggle('scrolled', scrollY > 10))</script>"
+    style = "header{position:fixed;inset:0 0 auto;padding:20px;background:#eee}header.scrolled{background:%s;color:%s}.tall{height:2400px;padding-top:80px}.news{padding-top:80px}"
+    old, new = plain(bar.format(""), style % ("#fff", "#111")), plain(bar.format("<p class=news>Open again</p>"), style % ("#111", "#fff"))
+    own, followed, _ = site(old, new)
+    assert sorted(own) == ["header “Shop”: background-color #ffffff → #111111, color #111111 → #ffffff", "p.news “Open again”: new"], own
+    assert "Other elements moved 104 px down" in followed
+    assert site(old, {**new, "styles.css": old["styles.css"]})[0] == ["p.news “Open again”: new"]
+
+
+@pytest.mark.parametrize("before, now, same", [
+    ("matrix(0.12345, 0, 0, 1, 0, 0)", "matrix(0.12352, 0, 0, 1, 0, 0)", True), ("12.301px", "12.312px", True), ("12.3px", "12.4px", False),
+    ("0.5", "0.51", False), ("12px solid", "12px dashed", False)])
+def test_a_difference_of_a_hair_is_none(before, now, same):
+    assert FORGE.compare_elements._by_a_hair(before, now) is same
+
+
+WORDS = "<svg width=300 height=60><foreignObject width=300 height=60><p>Order is {}</p></foreignObject></svg>"
+SHOWN = "<svg width=200 height=100><image href=map.svg width=200 height=100 /></svg>"
+CLOSED = "<button>Open</button><dialog><img src=map.svg alt=Plan width=200 height=100></dialog>"
+GROUND = "header{height:%spx}.hero{height:300px;background:url(map.svg)}"
+LIST = "<select><option>One, by far the longest</option><option>Two</option>{}</select>"
+OTHER = {"map.svg": MAP.replace('r="20"', 'r="26"')}
+# What a picture of the page does not show, or shows only once something else moved.
+FAR = {
+    "a page in a drawing": (plain(WORDS.format("paid")), plain(WORDS.format("lost")), ["p “Order is lost”: “Order is paid” → “Order is lost”"]),
+    "a file in a drawing": (plain(SHOWN), {**plain(SHOWN), **OTHER}, ["svg: drawn differently"]),
+    "a picture in a dialog that is closed": (plain(CLOSED), {**plain(CLOSED), **OTHER}, ["img “Plan”: another file under the same name, out of sight"]),
+    "a ground that moved": (plain("<header></header><div class=hero>Sea</div>", GROUND % 40), {**plain("<header></header><div class=hero>Sea</div>", GROUND % 60), **OTHER}, ["header: height 40px → 60px, 40 → 60 px tall", "div.hero “Sea”: drawn differently"]),
+    "a choice in a list that is closed": (plain(LIST.format("")), plain(LIST.format("<option>Three</option>")), ["select “One, by far the longest”: options “One, by far the longest, Two” → “One, by far the longest, Two, Three”"]),
+    "the title": (plain("<p>Goods</p>"), {name: body.replace("<title>Till", "<title>Shop") for name, body in plain("<p>Goods</p>").items()}, ["html: title “Till” → “Shop”"]),
+    "a key in an address": (plain("", "h1{background:url('map.svg?key=one')}"), {**plain("", "h1{background:url('sea.svg?key=two')}"), "sea.svg": OTHER["map.svg"]}, ["h1 “Till”: background-image url(\"/map.svg\") → url(\"/sea.svg\")"]),
+}
+
+
+@pytest.mark.parametrize("name", FAR)
+def test_what_a_picture_does_not_show_by_itself_is_told(site, name):
+    old, new, own = FAR[name]
+    assert sorted(site(old, new)[0]) == sorted(own)
+
+
+def test_two_addresses_that_differ_by_a_key_alone_are_told_without_it():
+    fact, told = FORGE.compare_elements.Fact, FORGE.compare_words.fact
+    assert told(fact("background-image", 'url("/map?key=one")', 'url("/map?key=two")')) == "background-image another value → a new one"
+    assert told(fact("words", "/map.png?key=one", "/map.png?key=two"), "img") == "shows another map.png"
+
+
+def test_a_fault_that_was_there_is_none_of_this_change_wherever_its_line_is_now(site):
+    faults = "<script>{}\nfunction load() {{ console.error(new Error('no orders')); }} load();{}</script>"
+    old = plain(faults.format("", ""))
+    assert site(old, plain(faults.format("// Orders\n\n", "")))[2] == []
+    (told,) = site(old, plain(faults.format("", "\nconsole.error(new Error('no goods'));")))[2]
+    assert told.startswith("logs Console: Error: no goods at ") and "index.html:" in told and "\n" not in told
+
+
+def test_a_colour_that_a_server_picks_is_not_compared(held):
+    visits = []
+
+    def answers(path):
+        visits.append(path)
+        return f"<!doctype html><title>Team</title><h1>Team</h1><i class=face style='display:block;width:40px;height:40px;background:rgb({len(visits) * 20},0,0)'></i>" if path == "/" else ""
+
+    with server(answers) as address:
+        got = FORGE.compare_screen.compare(held, address, address, LAPTOP, {}, 1_800_000_000_000, whole=True)
+    assert (got.state, got.unsteady) == ("same", ["i.face"])
+
+
 def test_what_differs_on_each_visit_is_not_compared_and_named(held):
     visits = []
 

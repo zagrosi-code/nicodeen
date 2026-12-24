@@ -2,11 +2,17 @@
 import hashlib
 import json
 import os
+import signal
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import pytest
 
 from design_support import FORGE, compare, held, server  # noqa: F401
-from forge_test_helpers import git_out, run_raw
+from forge_test_helpers import SCRIPT, git_out, run_raw
 
 HEAD = "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Shop</title><link rel=stylesheet href=styles.css>"
 SHOP = {
@@ -52,7 +58,7 @@ def says(data):
 
 def test_a_branch_tells_what_it_did_to_each_screen_and_first_what_lies_outside_its_pages(shop, compare, monkeypatch):
     visits, visit = [], FORGE.compare_screen.visit
-    monkeypatch.setattr(FORGE.compare_screen, "visit", lambda browser, url, *args, **more: visits.append(url.rsplit("/", 1)[-1]) or visit(browser, url, *args, **more))
+    monkeypatch.setattr(FORGE.compare_screen, "visit", lambda *args, path, **more: visits.append(path.lstrip("/")) or visit(*args, path=path, **more))
     write(shop, TALLER)
     commit(shop)
     write(shop, {"index.html": SHOP["index.html"].replace("<h1>Shop", "<h1>Our shop"), "notes.md": "Other words."})
@@ -75,7 +81,9 @@ def test_a_gate_fails_on_what_nobody_meant(shop, compare):
     assert compare(shop, "--meant", "nothing", "team.html", *WIDE)[0] == 1
     write(shop, {"styles.css": SHOP["styles.css"] + "/* Only a note. */"})
     code, data = compare(shop, "--meant", "nothing", *WIDE)
-    assert code == 0 and FORGE.compare_report.lines(data)[:4] == [f"Nothing changed on 3 screens, compared with {data['compared_with']}.", "", "Meant to change: nothing.", "Looked at index.html, team.html and terms.html at 800 px."]
+    assert code == 0 and FORGE.compare_report.lines(data)[:6] == [
+        f"Nothing in sight changed on 3 screens, compared with {data['compared_with']}.", "styles.css changed all the same.", FORGE.compare_report.UNSEEN, "",
+        "Meant to change: nothing.", "Looked at index.html, team.html and terms.html at 800 px."]
 
 
 def test_a_gate_takes_a_new_page_a_lost_one_and_a_name_that_fits_nothing_for_what_they_are(shop, compare):
@@ -85,12 +93,12 @@ def test_a_gate_takes_a_new_page_a_lost_one_and_a_name_that_fits_nothing_for_wha
     (shop / "team.html").unlink()
     code, data = compare(shop, "--before", "HEAD", "--meant", "about", "--meant", ".buton", *WIDE)
     first, second = FORGE.compare_report.lines(data)[:2]
-    assert code == 1 and first == f"help.html is new, which was not meant, and team.html is gone, compared with {data['compared_with']}."
+    assert code == 1 and first == f"help.html is new, which was not meant, and team.html no longer opens, compared with {data['compared_with']}."
     assert second == "Meant, but no screen and no element here fits: .buton."
     # `index` is the start page alone, and no page of a folder.
     assert compare(shop, "--before", "HEAD", "--meant", "index", "--meant", "help", "--meant", "team", *WIDE)[1]["stray"] == ["about/index.html"]
     code, data = compare(shop, "--before", "HEAD", "--meant", "about", "--meant", "help", *WIDE)
-    assert code == 1 and FORGE.compare_report.lines(data)[0].startswith("Only what was meant changed, but team.html is gone, ")
+    assert code == 1 and FORGE.compare_report.lines(data)[0].startswith("Only what was meant changed, but team.html no longer opens, ")
     assert compare(shop, "--before", "HEAD", "--meant", "about", "--meant", "help", "--meant", "team", *WIDE)[0] == 0
     code, data = compare(shop, "--meant", " ", *WIDE)
     assert code == 2 and data["error"].startswith("--meant names nothing.")
@@ -139,13 +147,115 @@ def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_cha
     with server(answers) as address:
         both = ("--before", address, "--after", address, *WIDE)
         code, data = compare(tmp_path, *both)
-        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened: the server answers 500"}, ["/broken", "/old"])
+        assert (code, data["same"], data["blocked"], data["absent"]) == (1, ["/"], {"/broken": "cannot be opened in either version: the server answers 500"}, ["/old"])
         said = FORGE.compare_report.lines(data)
-        assert said[0].startswith("Nothing changed, but /broken could not be compared, ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
-        assert compare(tmp_path, "/", "/old", *both)[1]["blocked"] == {"/old": "cannot be opened: the server answers 404"}  # Somebody asked for it.
+        assert said[0].startswith("Nothing in sight changed, but /broken could not be compared, ") and "Opens in neither version: /old." in said and "Looked at / at 800 px." in said
+        assert compare(tmp_path, "/", "/old", *both)[1]["blocked"] == {"/old": "cannot be opened in either version: the server answers 404"}  # Somebody asked for it.
         for page, wanted in (("/broken", 126), ("/old", 2)):
             code, data = compare(tmp_path, page, *both)
-            assert code == wanted and data["error"].startswith(f"Nothing was compared: in both versions {page} cannot be opened: the server answers "), data
+            assert code == wanted and data["error"].startswith(f"Nothing was compared: {page} cannot be opened in either version: the server answers "), data
+
+
+def test_a_page_that_nobody_can_read_leaves_the_answer_for_the_others(shop, compare, monkeypatch):
+    visit, asked, stuck = FORGE.compare_screen.visit, [], set()
+
+    def visits(browser, site, *args, path, **more):
+        if path == "/team.html":
+            asked.append(site)  # The new version is asked first.
+            if ("now" if site == asked[0] else "before") in stuck:
+                raise FORGE.browser.Unanswered("Runtime.evaluate did not finish within 60 seconds.")
+        return visit(browser, site, *args, path=path, **more)
+
+    monkeypatch.setattr(FORGE.compare_screen, "visit", visits)
+
+    def answer(which, *args):
+        asked.clear()
+        stuck.clear()
+        stuck.update(which)
+        return compare(shop, *args, *WIDE)
+
+    write(shop, TALLER)
+    slow = "the page did not answer in time (Runtime.evaluate did not finish within 60 seconds.)"
+    for which, state, why in ((("now", "before"), "unread", f"cannot be read in either version: {slow}"), (("now",), "lost", f"can no longer be read: {slow}"),
+                              (("before",), "unread", f"cannot be compared, as the old version cannot be read: {slow}")):
+        code, data = answer(which)
+        assert (code, data["changed"], data[state]) == (1, ["index.html"], ["team.html"]), (which, data)
+        assert why in [*data["blocked"].values(), *(row["says"] for row in data["wrong"])]
+    code, data = answer(("now", "before"), "team.html")
+    assert code == 126 and data["error"] == f"Nothing was compared: team.html cannot be read in either version: {slow}."
+
+
+def test_versions_that_lie_below_a_path_are_told_apart_by_it(compare, tmp_path):
+    def answers(path):
+        version, _, page = path.lstrip("/").partition("/")
+        size = {"v1": 32, "v2": 40}.get(version)
+        links = f"<a href=/{version}/team style='background:url(/{version}/map.svg)'>Team</a><a href=/help>Help</a>"
+        return f"<!doctype html><title>Shop</title><h1 style='font-size:{size}px;line-height:48px'>{page or 'Shop'}</h1>{links}" if size and page in ("", "team") else ""
+
+    with server(answers) as address:
+        both = ("--before", f"{address}v1", "--after", f"{address}v2/", *WIDE)
+        code, data = compare(tmp_path, *both)
+        assert (code, data["changed"], data["absent"]) == (0, ["/", "/team"], []) and [text for _, text in says(data)] == ["h1 “Shop”: font-size 32px → 40px"], data
+        assert compare(tmp_path, f"{address}v2/team", *both)[1]["changed"] == ["/team"]
+        code, data = compare(tmp_path, f"{address}v2/team", "--before", f"{address}v1", *WIDE)
+        assert code == 2 and data["error"].endswith("v1 lies below a path of its server, so say with --after where the new version starts.")
+
+
+def test_a_password_in_an_address_stays_out_of_the_answer(compare, tmp_path):
+    word = "-".join(("harbour", "lamp", "7421"))
+    with server(lambda path: "<!doctype html><title>Shop</title><h1>Shop</h1>" if path == "/" else "") as address:
+        code, data = compare(tmp_path, "/", "--before", address.replace("//", f"//ada:{word}@"), "--after", address, *WIDE)
+    assert code == 0 and data["compared_with"].startswith("http://ada:") and word not in json.dumps(data)
+
+
+def test_a_file_is_missing_in_the_same_words_whatever_lies_beside_it(tmp_path):
+    write(tmp_path, {"docs/notes.txt": "No page."})
+    with FORGE.design._site(tmp_path) as address:
+        said = []
+        for path in ("docs/", "none.css", "none/none.css", ".git/config"):
+            with pytest.raises(HTTPError) as failed:
+                urlopen(f"{address}/{path}")
+            said.append((failed.value.code, failed.value.reason))
+    assert said == [(404, "Not Found")] * 4
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows lets few people make links")
+def test_packages_borrowed_from_another_checkout_are_served_and_nothing_else_of_it(tmp_path):
+    main = write(tmp_path / "main", {"node_modules/.pnpm/frame@1/node_modules/frame/frame.css": "b{}", "node_modules/plain/plain.css": "i{}", "secret/plan.css": "u{}", "secret/node_modules": "file"})
+    (main / "node_modules/frame").symlink_to(".pnpm/frame@1/node_modules/frame", target_is_directory=True)
+    (main / "node_modules/stray").symlink_to("../secret", target_is_directory=True)
+    tree = write(tmp_path / "tree", {"index.html": SHOP["index.html"]})
+    (tree / "node_modules").symlink_to(main / "node_modules", target_is_directory=True)
+    (tree / "assets").symlink_to(main / "secret", target_is_directory=True)
+    with FORGE.design._site(tree) as address:
+        assert [urlopen(f"{address}/node_modules/{name}").read() for name in ("frame/frame.css", "plain/plain.css")] == [b"b{}", b"i{}"]
+        for path in ("node_modules/stray/plan.css", "assets/plan.css"):
+            with pytest.raises(HTTPError):
+                urlopen(f"{address}/{path}")
+
+
+def test_what_only_the_dark_shows_further_down_is_told(shop, compare):
+    drawing = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'><style>rect{fill:#cde}@media(prefers-color-scheme:dark){rect{fill:%s}}</style><rect width='300' height='200'/></svg>"
+    write(shop, {"terms.html": SHOP["terms.html"] + "<div style=height:2000px></div><img src=map.svg alt=Map>", "map.svg": drawing % "#123"})
+    commit(shop, "Map")
+    write(shop, {"map.svg": drawing % "#f00"})
+    code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
+    assert code == 0 and says(data) == [(["terms.html"], "img “Map”: drawn differently in the dark at 800 px")]
+
+
+def test_a_repository_in_the_project_counts_as_it_is_until_it_is_at_another_commit(shop, compare):
+    theme = write(shop / "theme", {"theme.css": "h1{color:#246}"})
+    git_out(theme, "init", "-q", "-b", "main")
+    commit(theme)
+    write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css")})
+    commit(shop, "Theme")
+    write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css").replace("<h1>Team", "<h1>Our team")})
+    code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
+    assert code == 0 and says(data) == [(["team.html"], "h1 “Our team”: “Team” → “Our team”")]
+    write(theme, {"theme.css": "h1{color:#c00}"})
+    commit(theme)
+    code, data = compare(shop, "--before", "HEAD", *WIDE)
+    assert (code, data["same"]) == (1, ["index.html", "terms.html"]) and data["blocked"]["team.html"].startswith("loads theme/theme.css from theme, a repository of its own that is at another commit")
 
 
 def test_a_folder_within_a_site_takes_its_styles_from_above(shop, compare):
@@ -166,6 +276,9 @@ def test_a_file_behind_a_link_out_of_the_site_counts_as_changed(tmp_path, compar
     write(shop, {"shared/styles.css": TALLER["styles.css"]})
     code, data = compare(shop, "--root", "site", *WIDE)
     assert (code, data["changed"], data["through"], data["notes"]) == (0, ["index.html"], {"index.html": ["assets/styles.css"]}, [])
+    # Git has another name for it here too, and the answer must not say that no page loads that one.
+    code, data = compare(shop, "site/index.html", "--root", ".", *WIDE)
+    assert (code, data["through"], data["notes"]) == (0, {"site/index.html": ["site/assets/styles.css"]}, [])
 
 
 def test_a_large_project_and_a_clone_without_history(tmp_path, compare):
@@ -191,12 +304,14 @@ def test_the_report_takes_the_place_of_nothing_but_an_earlier_one(shop, compare)
     assert code == 2 and "holds something else, which the report could overwrite" in data["error"] and (shop / "index.html").read_text(encoding="utf-8") == SHOP["index.html"]
     assert compare(shop, "team.html", "--out", "compared", *WIDE)[0] == 0
     assert {path.name for path in (shop / "compared").iterdir()} == {".gitignore", "index.html", "pull-request.md", "team-before.png", "team-now.png"} and "compared" not in git_out(shop, "status", "--short")
+    write(shop, {"compared/.gitignore": "# Ours\n*\n"})
     # A second run finds no page in the first one's report, not even where Git has nothing to say, and leaves none of its pictures.
     code, data = compare(shop, "--before", ".", "index.html", "terms.html", "--out", "compared", *WIDE)
     assert (code, data["same"]) == (0, ["index.html", "terms.html"]) and {path.name for path in (shop / "compared").iterdir()} == {".gitignore", "index.html", "pull-request.md"}
     assert list(compare(shop, "--before", ".", *WIDE)[1]["looked_at"]) == ["index.html", "team.html", "terms.html"]
     write(shop, {"styles.css": SHOP["styles.css"]})
     assert compare(shop, "--out", "compared", *WIDE)[1]["changed"] == [] and [path.name for path in (shop / "compared").iterdir()] == [".gitignore"]
+    assert (shop / "compared/.gitignore").read_text(encoding="utf-8") == "# Ours\n*\n"
 
 
 def test_a_plan_gives_the_screens_and_their_states(shop, compare):
@@ -219,13 +334,13 @@ def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, comp
     commit(shop)
     write(shop, {"dist/app.css": SHOP["styles.css"], "index.html": SHOP["index.html"].replace("styles.css", "dist/app.css") + "<p>More</p>"})
     code, data = compare(shop, "--before", "HEAD", "index.html", *WIDE)
-    assert code == 2 and data["error"].startswith("Git keeps no dist/app.css, so there is no old one to compare with. If it is built, give the command")
+    assert code == 2 and data["error"].startswith("Nothing was compared: index.html loads dist/app.css, which Git does not keep, so there is no old one to compare with. If it is built, give the command")
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "gone.css") + "<p>More</p>"})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
     assert code == 0 and "Neither version has gone.css, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root." in data["notes"]
     write(shop, {"team.html": "<!doctype html><title>Team</title><script type=module src=main.ts></script>", "main.ts": "const one: number = 1"})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
-    assert code == 2 and data["error"].startswith("A browser cannot run main.ts before it is built, so this site needs its server. Add --serve")
+    assert code == 2 and data["error"].startswith("Nothing was compared: team.html loads main.ts, which no browser can run before it is built, so this site needs its server. Add --serve")
 
 
 def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
@@ -235,7 +350,7 @@ def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     commit(shop, "Sign")
     write(shop, {"sign.svg": blue})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
-    assert code == 2 and data["error"] == "The old version of sign.svg is out of reach: Git LFS has it elsewhere. Fetch it with `git lfs fetch --all`."
+    assert code == 2 and data["error"] == "Nothing was compared: terms.html loads sign.svg, whose old version is out of reach: Git LFS has it elsewhere. Fetch it with `git lfs fetch --all`."
     write(shop, {f".git/lfs/objects/{oid[:2]}/{oid[2:4]}/{oid}": red})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
     assert code == 0 and says(data) == [(["terms.html"], "img “Sign”: drawn differently")]
@@ -256,11 +371,40 @@ def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, 
             (shop, ("none.html",), "There is no none.html, neither now nor before."),
             (shop, ("http://localhost:1/",), "http://localhost:1/ shows one version only."),
             (shop, ("--width", 10), "Widths run from 200 to 3840 pixels."),
+            (shop, ("--screen", "home"), "--screen names a screen of a plan, and there is none here."),
             (shop, ("--before", str(shop), "--serve", "true"), "--serve starts both versions from Git."),
             (tmp_path, (), "is in no Git repository, so say with --before where the old version is"),
             (tmp_path, ("--before", "bare", "--after", "bare"), "Found no page in ")):
         code, data = compare(folder, *args)
         assert code == 2 and words in data["error"], (args, data)
+
+
+def test_a_branch_goes_before_a_folder_of_its_name(shop, compare):
+    write(shop, TALLER)
+    write(shop / "main", {"team.html": SHOP["team.html"], "styles.css": TALLER["styles.css"]})
+    code, data = compare(shop, "--before", "main", "team.html", *WIDE)
+    assert (code, data["changed"], data["notes"][0]) == (0, ["team.html"], "There is a folder named main here too. Write ./main for that one.")
+    assert compare(shop, "--before", "./main", "team.html", *WIDE)[1]["changed"] == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no signal that a program cannot see coming")
+def test_no_copy_of_the_old_version_outlives_a_command_that_was_killed(shop, tmp_path):
+    write(shop, TALLER)
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    asked = subprocess.Popen([sys.executable, str(SCRIPT), "design", "compare", *map(str, WIDE)], cwd=shop, env={**os.environ, "TMPDIR": str(copies)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 60
+        while not (there := [*copies.glob("*/checkout/terms.html")]) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert there
+    finally:
+        asked.send_signal(signal.SIGKILL)
+        asked.wait()
+    deadline = time.monotonic() + 30
+    while there[0].exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not there[0].exists()
 
 
 def test_the_command_starts_its_own_browser_and_answers_in_words(shop):

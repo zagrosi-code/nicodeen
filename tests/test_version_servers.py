@@ -76,8 +76,43 @@ def test_where_every_page_fails_nothing_was_compared_and_what_the_copies_lack_is
     write(shop, {"generated/prices.json": "{}"})
     serves(shop, SERVE.replace("200 if page else 404", "200 if (here / 'generated').exists() else 500"))
     code, data = compare(shop, "--serve", f'"{sys.executable}" serve.py {{port}} here', "/", *WIDE)
-    assert code == 126 and data["error"].startswith("Nothing was compared: in both versions / cannot be opened: the server answers 5"), data
+    assert code == 126 and data["error"].startswith("Nothing was compared: / cannot be opened in either version: the server answers 5"), data
     assert data["error"].endswith(" Neither copy has generated/, which Git ignores.")
+
+
+def test_a_page_that_misses_a_file_git_ignores_is_not_compared(shop, compare):
+    page = PAGE.replace("<h1>", "<link rel=stylesheet href=/app.css><h1>")
+    write(shop, {".gitignore": ".env\nnode_modules\n*.css\n", "index.html": page, "static/app.css": "h1{color:#00c}"})
+    commit(shop)
+    write(shop, {"index.html": page.replace("<h1>", "<h1 style='color:#c00'>")})
+    code, data = compare(shop, "--before", "HEAD", "--serve", f'"{sys.executable}" serve.py {{port}} here', *WIDE)
+    assert (code, data["same"], data["blocked"]) == (1, ["/our%20team"], {
+        "/": "loads static/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
+    # Without a picture the rest of a page still looks like itself.
+    page = PAGE.replace("<h1>", "<img src=/app.css alt=Map><h1>")
+    write(shop, {"index.html": page})
+    commit(shop)
+    write(shop, {"index.html": page.replace("<h1>", "<h1 style='color:#c00'>")})
+    code, data = compare(shop, "--before", "HEAD", "--serve", f'"{sys.executable}" serve.py {{port}} here', *WIDE)
+    assert (code, says(data)) == (0, [(["/"], "h1 “Shop of Ada”: color #000000 → #cc0000")])
+    assert "Neither copy has static/app.css, which a page asks for, as Git ignores them. What they show was not compared." in data["notes"]
+
+
+@pytest.mark.parametrize("asked, found", [
+    ("/static/app.css", "shop/static/app.css"), ("/shop/static/app.css", "shop/static/app.css"), ("/under/shop/static/app.css", "shop/static/app.css"), ("/assets/main.js", "dist/assets/main.js"),
+    ("/dist/assets/main.js", "dist/assets/main.js"), ("/", None), ("/api/prices", None), ("/assets/other.js", None)])
+def test_a_file_that_was_left_out_is_known_by_what_a_page_asked_for(tmp_path, asked, found):
+    write(tmp_path, {"dist/assets/main.js": "one"})
+    assert SERVERS.LeftOut(tmp_path, ["dist/"], ["shop/static/app.css"]).named(asked) == found
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows stops a program with all that it started")
+def test_a_command_that_is_asked_to_end_stops_what_it_started_elsewhere(tmp_path):
+    with FORGE.left_behind.Watch() as watch, SERVERS._Server(f'exec "{sys.executable}" -c "{RUNNER.format(tmp_path)}"', tmp_path, tmp_path / "log", watch):
+        deadline = time.monotonic() + 30
+        while not (started := [*tmp_path.glob("at-*")]) and time.monotonic() < deadline:
+            time.sleep(0.02)
+    assert started and not _runs(int(started[0].name.removeprefix("at-")))
 
 
 def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_copy(tmp_path):
@@ -96,6 +131,14 @@ def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_co
     assert (repo / "node_modules/kit/kit.js").read_text(encoding="utf-8") == "kit"
 
 
+# Runs a server in a session of its own and stops it when it is asked to end, as the task runners of large projects do.
+RUNNER = """import os, pathlib, signal, subprocess, sys
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], start_new_session=True)
+signal.signal(signal.SIGTERM, lambda *_: (child.terminate(), child.wait(), os._exit(0)))
+pathlib.Path('{}', f'at-{{child.pid}}').write_text(os.getcwd())
+child.wait()"""
+
+
 def _runs(pid):
     try:
         os.kill(pid, 0)
@@ -106,7 +149,7 @@ def _runs(pid):
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no signal that a program cannot see coming")
 def test_no_server_and_no_copy_outlives_a_command_that_was_killed(shop, tmp_path):
-    serves(shop, f"import os, pathlib, time\npathlib.Path({str(tmp_path)!r}, f'at-{{os.getpid()}}').write_text(os.getcwd())\ntime.sleep(300)")
+    serves(shop, RUNNER.format(tmp_path))
     asked = subprocess.Popen([sys.executable, str(SCRIPT), "design", "compare", "--serve", f'exec "{sys.executable}" serve.py {{port}}'], cwd=shop, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 60

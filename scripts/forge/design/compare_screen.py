@@ -12,7 +12,7 @@ from . import design_look as _look
 from . import design_plan, element_match
 from .compare_elements import Change, Fact, Moment, held_by, merged, under
 from .compare_pixels import FILMS, SPOKEN, Box, Pictures, beside, holders, meets
-from .compare_visit import Kin, Row, Stop, Visit, visit
+from .compare_visit import Kin, Row, Stop, Visit, clean, visit
 from .compare_words import names, says
 from .scroll_driven import sweep
 
@@ -20,6 +20,7 @@ PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
 # Facts that may differ between two visits to one version, and the properties by which scripts move and fade things.
 RESTLESS = {"words", "title", "options", "there", "place", "picture", "lines", "transform", "translate", "rotate", "scale", "opacity", "inset", "clip-path", "filter"}
 Unsteady = dict[int, set[str]]  # What differs about an element between two visits to one version, by its number.
+Face = tuple[int, ...]  # The same numbers for the same look: how each element looks, and then the picture of each stop.
 
 
 class Mark(NamedTuple):
@@ -54,11 +55,11 @@ class Told:
 @dataclass
 class Screen:
     """What became of a screen at one width."""
-    state: str = "same"  # Or `changed`, `new`, `lost`, or `absent` from both versions.
-    why: str = ""  # What keeps a lost or new one from being opened.
+    state: str = "same"  # Or `changed`, `new`, `lost`, `absent` from both versions, or `unread` where something kept it from being compared.
+    why: str = ""  # What keeps it from being opened or compared, as the end of a sentence that its name begins.
     once: str = ""  # What kept it from being looked at twice, so that nobody knows what differs from visit to visit.
     looked: bool = True  # Whether the old version had to be opened at all.
-    failed: bool = False  # Whether the server fails at it in both versions.
+    failed: bool = False  # Whether that is the browser's or a server's trouble, and says nothing of the page.
     fits: int = 0  # Which of the selectors of what was meant to change fit something here, a bit for each.
     trouble: list[str] = field(default_factory=list)  # What is wrong with it now and was not before.
     changes: list[Told] = field(default_factory=list)
@@ -66,7 +67,19 @@ class Screen:
     unsteady: list[str] = field(default_factory=list)  # Elements that also differ between two visits to the same version.
     taller: int = 0
     shots: list[Shot] = field(default_factory=list)
-    faces: tuple[int, int] = (0, 0)  # The same number for the same look, before and now.
+    faces: tuple[Face, Face] = ((), ())  # Before and now.
+    missed: dict[str, bool] = field(default_factory=dict)  # What either version asked its own server for in vain, as in `Visit`.
+
+
+class Gone(NamedTuple):
+    """Why one version of a screen could not be looked at."""
+    verb: str  # `be opened`, `be reached` or `be read`.
+    reason: str
+    answered: int = 0  # What the server said, if that is why.
+    trouble: bool = False  # Whether nobody answers there, or the page keeps the browser from working.
+
+    def __str__(self) -> str:
+        return f"{self.verb}: {self.reason}"
 
 
 @dataclass
@@ -186,31 +199,46 @@ def _chosen(seen: dict[int, set[int]], most: int) -> list[int]:
     return sorted(found)
 
 
-def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how: dict[str, Any], start: float, *, whole: bool, meant: Sequence[str] = (),
-            files: Callable[[], list[str] | None] = lambda: None, sharp: int = 0, light: tuple[int, int] | None = None) -> Screen | None:
-    """Look at a screen in both versions. `files` gives, once the new one is loaded, the changed files that it asked for, where that is known. Up to `sharp` places of what
-    changed come with pictures for people. In the dark, `light` is how both look in the light: a screen that has no look for the dark in either gives None."""
-    look = partial(visit, browser, size=size, how=how, start=start, whole=whole, meant=meant)
+def _reach(browser: _browser.Browser, look: Callable[..., Visit], site: str, **more: Any) -> Visit | Gone:
+    """A visit, or what stood in its way. One page that nobody can read leaves the answer for all others as it is, as long as the browser itself is well."""
+    try:
+        seen = look(site, **more)
+    except design_plan.LostStep as exc:
+        return Gone("be reached", clean(str(exc)))
+    except _browser.BrowserError as exc:
+        browser.call("Browser.getVersion", seconds=10)
+        if isinstance(exc, _browser.Unreachable):
+            return Gone("be opened", clean(str(exc)).partition(": ")[2], trouble=True)
+        return Gone("be read", f"the page did not answer in time ({exc})" if isinstance(exc, _browser.Unanswered) else clean(str(exc)), trouble=True)
+    return seen if seen.status < 400 else Gone("be opened", f"the server answers {seen.status}", seen.status)
 
-    def reach(url: str, **more: Any) -> tuple[Visit | None, str, int]:
-        try:
-            seen = look(url, **more)
-        except design_plan.LostStep as exc:
-            return None, f"be reached: {exc}", 0
-        return (seen, "", 0) if seen.status < 400 else (None, f"be opened: the server answers {seen.status}", seen.status)
 
-    now, why, answered = reach(new)
-    if now and light and _face(now) == light[1] and _face(reach(old, places=lambda _: [now.stops[0].top])[0]) == light[0]:
-        return None
-    changed = files() if now else None
+def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how: dict[str, Any], start: float, *, path: str = "", whole: bool, meant: Sequence[str] = (),
+            files: Callable[[], list[str] | None] = lambda: None, sharp: int = 0, light: tuple[Face, Face] | None = None) -> Screen | None:
+    """Look at the screen that lies at `path` in both versions. `files` gives, once the new one is loaded, the changed files that it asked for, where that is known. Up to `sharp`
+    places of what changed come with pictures for people. In the dark, `light` is how both look in the light: a screen that has no look for the dark in either gives None."""
+    reach = partial(_reach, browser, partial(visit, browser, size=size, how=how, start=start, path=path, whole=whole, meant=meant))
+    now = reach(new)
+    if isinstance(now, Gone):
+        was = reach(old)
+        if isinstance(was, Gone):
+            failed = now.trouble or now.answered >= 500
+            return Screen("unread" if failed else "absent", f"cannot {now.verb} in either version: {now.reason}", failed=failed)
+        return Screen("lost", f"can no longer {now}", failed=now.trouble and now.verb == "be opened", fits=was.fits)
+    changed, as_lit = files(), light is not None and _face(now) == light[1]
     if changed == []:
-        return Screen(looked=False, faces=(0, _face(now)), fits=now.fits)
-    was, before, once = reach(old, places=(lambda seen: beside(seen, now, element_match.match(seen, now), [stop.top for stop in now.stops])) if now else None)
-    if not now:
-        return Screen("lost", f"can no longer {why}", fits=was.fits) if was else Screen("absent", f"cannot {why}", failed=min(answered, once) >= 500)
-    if not was:
-        shown = reach(new, places=lambda _: [now.stops[0].top], fine=[0])[0] if sharp else None
-        return Screen("new", f"could not {before}", shots=[Shot(b"", shown.stops[0].fine, [])] if shown else [], faces=(0, _face(now)), fits=now.fits)
+        return Screen(looked=False, faces=((), _face(now)), fits=now.fits)
+    # Where only styles and pages changed, the elements tell of a look for the dark. A picture further down may have one of its own.
+    if as_lit and changed and all(file.lower().endswith(PLAIN) for file in changed) and _face(reach(old, places=lambda _: [now.stops[0].top])) == light[0][:2]:
+        return None
+    was = reach(old, places=lambda seen: beside(seen, now, element_match.match(seen, now), [stop.top for stop in now.stops]))
+    if isinstance(was, Gone):
+        if was.trouble:
+            return Screen("unread", f"cannot be compared, as the old version cannot {was}", failed=True, fits=now.fits)
+        shown = reach(new, places=lambda _: [now.stops[0].top], fine=[0]) if sharp else None
+        return Screen("new", f"could not {was}", shots=[Shot(b"", shown.stops[0].fine, [])] if isinstance(shown, Visit) else [], faces=((), _face(now)), fits=now.fits, missed=now.missed)
+    if as_lit and _face(was) == light[0]:
+        return None
     pictures = Pictures(browser, size)
     apart = Apart.between(pictures, was, now, element_match.match(was, now), changed)
     own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
@@ -220,9 +248,9 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     if at or ends:
         places = [[*(seen.stops[stop].top for stop in at), *(end[side] for end in ends)] for side, seen in enumerate((was, now))]
         fine = [*map(at.index, stops), *range(len(at), len(at) + len(ends))]
-        looks = [reach(url, places=lambda _, tops=tops: tops, fine=fine) for url, tops in zip((old, new), places)]
-        missed = next((lost for seen, lost, _ in looks if not seen), "")  # A step that deletes something can be taken once.
-        again = [] if missed else [seen for seen, *_ in looks]
+        looks = [reach(site, places=lambda _, tops=tops: tops, fine=fine) for site, tops in zip((old, new), places)]
+        missed = next((str(lost) for lost in looks if isinstance(lost, Gone)), "")  # A step that deletes something can be taken once.
+        again = [] if missed else looks
     loose = apart.at_home()
     if doubt and again:
         for wild, seen, other in zip(loose, (was, now), again):
@@ -232,13 +260,12 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
         (stop, was.stops[stop], now.stops[stop]) for stop in stops]
     screen = _told(apart, *_steady(apart, loose), shots, size)
     screen.faces, screen.fits, screen.trouble = (_face(was), _face(now)), was.fits | now.fits, _trouble([was, *again[:1]], [now, *again[1:]], size)
-    screen.state, screen.once = "changed" if screen.changes or screen.trouble else "same", missed if doubt else ""
+    screen.state, screen.once, screen.missed = "changed" if screen.changes or screen.trouble else "same", missed if doubt else "", was.missed | now.missed
     return screen
 
 
-def _face(seen: Visit | None) -> int:
-    """The same number for the same look as a page opens: what is on the screen, and how all else would look."""
-    return hash((seen.stops[0].picture, *seen.rows.items())) if seen else 0
+def _face(seen: Visit | Gone) -> Face:
+    return () if isinstance(seen, Gone) else (hash(tuple(seen.rows.items())), *(hash(stop.picture) for stop in seen.stops))
 
 
 def _doubt(apart: Apart, served: bool) -> bool:
@@ -254,7 +281,7 @@ def _trouble(before: list[Visit], after: list[Visit], size: _look.View) -> list[
     """What is wrong on every visit now, and was on none before."""
     was, now = before[0], after[0]
     found = [f"runs {now.width - size.width} px past the edge of its screen"] if now.width > size.width + 1 >= was.width else []
-    return found + [f"logs {note}" for note in now.problems if all(note in seen.problems for seen in after) and not any(note in seen.problems for seen in before)]
+    return found + [f"logs {note}" for said, note in now.problems.items() if all(said in seen.problems for seen in after) and not any(said in seen.problems for seen in before)]
 
 
 def _told(apart: Apart, kept: dict[int, Change], less: set[int], shots: list[tuple[int | None, Stop, Stop]], size: _look.View) -> Screen:

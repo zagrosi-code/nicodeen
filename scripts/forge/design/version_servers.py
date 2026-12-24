@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from http.client import HTTPException
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import socket
@@ -56,32 +57,45 @@ def beside(repo: Path) -> str | None:
     return None
 
 
+@dataclass
+class LeftOut:
+    """What Git ignores in a project and neither copy has: whole folders, and files that a build makes."""
+    repo: Path
+    folders: list[str] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+
+    def __str__(self) -> str:
+        """What to add when a server or a page in the copies fails."""
+        return f" Neither copy has {wording.some([*self.folders, *self.files], 6)}, which Git ignores." if self.folders or self.files else ""
+
+    def named(self, path: str) -> str | None:
+        """Which of these files a page asked for, by its path on the server. A server may give its folder another name there, or none."""
+        parts = PurePosixPath(path.lstrip("/")).parts
+        return next((name for name in self.files if parts and (f"/{name}".endswith(path) or path.endswith(f"/{name}"))), None) or next((
+            f"{folder}{'/'.join(parts[start:])}" for folder in self.folders for start in range(len(parts)) if (self.repo / folder).joinpath(*parts[start:]).is_file()), None)
+
+
 @contextmanager
-def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind.Watch) -> Iterator[tuple[list[str], list[str], list[str]]]:
+def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind.Watch) -> Iterator[tuple[list[str], list[str], LeftOut]]:
     """The addresses of the command's two servers, one in the old version's checkout and one in another that holds the files as they are now, what a reader
-    should know of the copies, and the folders that neither has because Git ignores them."""
+    should know of the copies, and what neither has."""
     installed_browser.confined()
     with rehearsal.scratch(repo, dict(os.environ), within=beside(repo)) as (now, setup):
         watch.over(str(now.parent))
         if provenance.commit_id(repo, "HEAD"):
             rehearsal._git(now, setup, "read-tree", "HEAD")  # A build may ask Git which commit this is.
-        notes, without = _copied(repo, now, before)
+        notes, left = _copied(repo, now, before)
         print(f"Starting {wording.printable_text(command)} in a copy of each version. That may take some minutes.", file=sys.stderr, flush=True)
         with _Server(command, before / inside, before.parent / "before.log", watch) as first, _Server(command, now / inside, now.parent / "now.log", watch) as second:
-            yield _addresses(without, first, second), notes, without
+            yield _addresses(left, first, second), notes, left
 
 
-def lacks(without: list[str]) -> str:
-    """What to say of the copies when a server or a page in them fails."""
-    return f" Neither copy has {wording.some(without, 6)}, which Git ignores." if without else ""
-
-
-def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], list[str]]:
-    """Copy the files as they are into `now`, and give both copies what a server needs and Git doesn't keep. Gives notes on that, and the folders left out."""
+def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], LeftOut]:
+    """Copy the files as they are into `now`, and give both copies what a server needs and Git doesn't keep. Gives notes on that, and what was left out."""
     def names(*options: str) -> list[str]:
         return list(dict.fromkeys(site_pages.git_names(repo, "ls-files", *options, "--exclude-standard", "-z")))
 
-    notes, without, budget = [], [], MOST_BYTES
+    notes, left, budget = [], LeftOut(repo), MOST_BYTES
     for name in names("--cached", "--others"):
         source = repo / name
         if source.name in INSTALLED and storage.linked(source) and source.is_dir():  # A worktree often borrows the packages of the main checkout.
@@ -102,8 +116,10 @@ def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], list[str]]:
                 for copy in (before, now):
                     _packages(repo, source, copy / name)
             else:
-                without.append(name)
-        elif source.is_file() and not BUILT.search(name):
+                left.folders.append(name)
+        elif BUILT.search(name):
+            left.files.append(name)
+        elif source.is_file():
             if (budget := budget - source.stat().st_size) < 0:
                 notes.append(f"{name} was left out of both copies, as the files Git ignores hold more than {MOST_BYTES >> 20} MB.")
                 continue
@@ -113,7 +129,7 @@ def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], list[str]]:
                 (copy / name).chmod(0o600)  # It may hold secrets, and goes with the copy.
     if moved := sorted(name for name in names("--cached") if Path(name).name in LOCKS and not _alike(repo / name, before / name)):
         notes.append(f"{', '.join(moved)} changed, and both versions ran with the packages that are installed now.")
-    return notes, without
+    return notes, left
 
 
 def _alike(one: Path, other: Path) -> bool:
@@ -182,7 +198,7 @@ def _answers(port: int) -> bool:
     return False
 
 
-def _addresses(without: list[str], *servers: _Server) -> list[str]:
+def _addresses(left: LeftOut, *servers: _Server) -> list[str]:
     """The address of each server once all of them answer. A port that all of them name is a service they share, such as the one their pages get their data from."""
     deadline, ports = time.monotonic() + START_SECONDS, [None]
     while time.monotonic() < deadline and all(server.process.poll() is None for server in servers):
@@ -196,7 +212,7 @@ def _addresses(without: list[str], *servers: _Server) -> list[str]:
     how = f"answered at no port of its own within {START_SECONDS} seconds" if server.process.poll() is None else f"ended with code {server.process.returncode}"
     port = "" if "{port}" in server.command else " Both copies may have asked for the same port: write {port} in the command where its number goes."
     said = "\n".join(wording.printable_lines(redaction.redact(server.said()[-1500:].strip(), cut=True).splitlines()))
-    raise _browser.Unreachable(f"The --serve command {how} in a copy of {'the old' if server is servers[0] else 'this'} version.{port}{lacks(without)} Correct it, or start both versions "
+    raise _browser.Unreachable(f"The --serve command {how} in a copy of {'the old' if server is servers[0] else 'this'} version.{port}{left} Correct it, or start both versions "
                                f"yourself and give their addresses with --before and --after. It said:\n{said or 'nothing'}")
 
 

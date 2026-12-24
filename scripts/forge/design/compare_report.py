@@ -15,6 +15,7 @@ from .compare_screen import Screen, Told
 NTH = re.compile(r":nth-of-type\(\d+\)")
 BY_KIND = {"there", "picture", "place"}  # Facts that say nothing of the element, so only elements of a kind are told together.
 MOST, FOLLOWED = 14, 5  # Lines for what changed, and for what merely followed.
+UNSEEN = "Not compared: what else opens on a click or a hover, and how things move."
 
 
 class Look(NamedTuple):
@@ -197,13 +198,13 @@ def _on(screens: Iterable[str], among: dict[str, list[str]]) -> str:
 
 def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit: Collection[str] = (), asked: Collection[str] = (), notes: list[str]) -> dict[str, Any]:
     """The whole answer. Where somebody said what was `meant` to change, anything else fails it, as what is wrong now always does, and a screen that nobody could look at:
-    one that was `asked` for, or where the server fails. The `unfit` are those of `meant` that fit nothing here."""
+    one that was `asked` for, or that something kept from being compared. The `unfit` are those of `meant` that fit nothing here."""
     among, gate = _among(looks), bool(meant)
     wrong: dict[tuple[str, str], list[Look]] = {}
     for look in looks:
         for said in [*look.got.trouble, *([look.got.why] if look.got.state == "lost" and not look.meant else [])]:
             wrong.setdefault((look.screen, said), []).append(look)
-    states = {state: [screen for screen in among if any(look.screen == screen and look.got.state == state for look in looks)] for state in ("changed", "new", "lost", "absent")}
+    states = {state: [screen for screen in among if any(look.screen == screen and look.got.state == state for look in looks)] for state in ("changed", "new", "lost", "absent", "unread")}
     changes = [_line(groups, among) for groups in _varied(grouped(looks, "own"))]
     own = {look.screen for look in looks if look.files is not None and look.own in look.files}
     through = {look.screen: [file for file in look.files if file != look.own] for look in looks if look.files and look.screen in states["changed"] and look.screen not in own}
@@ -211,11 +212,13 @@ def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit:
     changes.sort(key=lambda change: (change["meant"], -sum(screen in through for screen in change["screens"]) * bool(own), -len(change["screens"])))
     stray = [*dict.fromkeys(screen for change in changes if gate and not change["meant"] for screen in change["screens"]),
              *(screen for screen in states["new"] if gate and not any(look.meant for look in looks if look.screen == screen))]
-    blocked = {look.screen: look.got.why for look in looks if look.got.state == "absent" and (look.got.failed or look.screen in asked)}
+    blocked = {look.screen: look.got.why for look in looks if look.got.state == "unread" or look.got.state == "absent" and look.screen in asked}
+    same = [screen for screen in among if not any(screen in found for found in states.values())]
+    quiet = [look.files for look in looks if look.screen in same]
     return {
         "success": not (wrong or stray or blocked), "compared_with": named, "gate": gate, "meant": [*meant], "unfit": [*unfit], "stray": stray, "blocked": blocked,
         "looked_at": {screen: {"at": places, "opened_before": any(look.got.looked for look in looks if look.screen == screen)} for screen, places in among.items()}, **states,
-        "same": [screen for screen in among if not any(screen in found for found in states.values())],
+        "same": same, "loaded": None if None in quiet else sorted({file for files in quiet for file in files}),
         "wrong": [{"screen": screen, "says": said, "at": _where(found, among)} for (screen, said), found in wrong.items()],
         "changes": changes, "followed": followed(looks), "own": sorted(own), "through": through,
         "unsteady": {screen: names for screen in among if (names := list(dict.fromkeys(name for look in looks if look.screen == screen for name in look.got.unsteady)))},
@@ -224,22 +227,26 @@ def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit:
 
 
 def _are(names: list[str], what: str) -> str:
-    """`a is gone`, or `a and b are gone`."""
+    """`a is new`, or `a and b are new`."""
     return f"{listed(names)} {'is' if len(names) == 1 else 'are'} {what}" if names else ""
 
 
 def headline(data: dict[str, Any], name: Callable[[str], str] = str) -> tuple[str, list[str]]:
     """What came out of it in one line, and what to know first. `name` writes the name of a screen or a file."""
-    changed, every = data["changed"], len(data["looked_at"]) - len(data["absent"])
+    changed, every = data["changed"], len(_compared(data))
     broken, more = list(dict.fromkeys(row["screen"] for row in data["wrong"])), []
+    lost = [name(screen) for screen in broken if screen in data["lost"]]
     wrong = " and ".join(filter(None, (
-        _are([name(screen) for screen in broken if screen in data["lost"]], "gone"), _are([name(screen) for screen in broken if screen not in data["lost"]], "wrong now"),
+        f"{listed(lost)} no longer open{'s' if len(lost) == 1 else ''}" if lost else "", _are([name(screen) for screen in broken if screen not in data["lost"]], "wrong now"),
         f"{listed(map(name, data['blocked']))} could not be compared" if data["blocked"] else "")))
     if data["unfit"]:
         more.append(f"Meant, but no screen and no element here fits: {listed(map(name, data['unfit']))}.")
     files = sorted({file for screen in (data["stray"] if data["gate"] else data["through"]) for file in data["through"].get(screen, [])})
     if not (changed or data["new"] or data["lost"]):
-        title = f"Nothing changed{'' if every == 1 else f' on {every} screens'}"
+        # An answer is about what was looked at, and the files say when there may be more.
+        title = f"Nothing {'changed' if data['loaded'] == [] else 'in sight changed'}{'' if every == 1 else f' on {every} screens'}"
+        if data["loaded"] != []:
+            more += [*([f"{listed(map(name, data['loaded']), 4)} changed all the same."] if data["loaded"] else []), UNSEEN]
     elif data["stray"]:
         moved, new = [name(screen) for screen in data["stray"] if screen in changed], [name(screen) for screen in data["stray"] if screen not in changed]
         title = " and ".join(filter(None, (f"{listed(moved)} changed in ways that were not meant{f', through {listed(map(name, files), 4)}' if files else ''}" if moved else "", _are(new, "new, which was not meant"))))
@@ -256,9 +263,14 @@ def headline(data: dict[str, Any], name: Callable[[str], str] = str) -> tuple[st
     return title, more
 
 
+def _compared(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The screens that were looked at in either version."""
+    return {screen: one for screen, one in data["looked_at"].items() if screen not in data["absent"] and screen not in data["unread"]}
+
+
 def rest(data: dict[str, Any]) -> list[str]:
     """What did not change, what could not be compared, and what the answer rests on."""
-    said, looked = [], {screen: one for screen, one in data["looked_at"].items() if screen not in data["absent"]}
+    said, looked = [], _compared(data)
     if data["gate"]:
         said.append(f"Meant to change: {listed(data['meant'], 12)}.")
     if data["same"] and (data["changed"] or data["new"] or data["lost"]):
@@ -270,7 +282,8 @@ def rest(data: dict[str, Any]) -> list[str]:
     for screen, names in data["unsteady"].items():
         said.append(f"Different on each visit, so not compared{f', on {screen}' if len(looked) > 1 else ''}: {listed(names, 5)}.")
     said += [f"Looked at once only{f', on {screen}' if len(looked) > 1 else ''}, so some of it may be different on each visit: on the second it could not {why}." for screen, why in data["once"].items()]
-    said.append(f"Looked at {listed(looked, 12)} {_places(place for one in looked.values() for place in one['at'])}.")
+    if looked:
+        said.append(f"Looked at {listed(looked, 12)} {_places(place for one in looked.values() for place in one['at'])}.")
     if unopened := [screen for screen, one in looked.items() if not one["opened_before"]]:
         said.append(f"No file that changed is loaded by {'any of them' if len(unopened) == len(looked) > 1 else listed(unopened, 6)}.")
     return [*said, *data["notes"]]
@@ -283,7 +296,7 @@ def lines(data: dict[str, Any]) -> list[str]:
     if data["wrong"]:
         said += ["", "Wrong now, and not before:", *(f"- {row['screen']} {row['says']}{' ' + row['at'] if row['at'] else ''}" for row in data["wrong"])]
     if data["blocked"]:
-        said += ["", "Not compared, as neither version shows it:", *(f"- {screen} {why}" for screen, why in data["blocked"].items())]
+        said += ["", "Not compared:", *(f"- {screen} {why}" for screen, why in data["blocked"].items())]
     title, left = None, MOST
     for change in data["changes"]:
         on = f"On {listed(change['screens'], 6)}" if 1 < every != len(change["screens"]) else "On every screen" if every > 1 else ""
