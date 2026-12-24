@@ -106,7 +106,8 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         for *_, path in past.commits[age].files:
             asked[path] = max(asked.get(path, (0., 0)), (share, -age))
     shown = {place.path: sources.code[place.path] for place in first}
-    covered, runner, places = _test_finder.Tests(root, sources.names).of(shown, NAMED), _test_finder.Runner(root, sources.names), []
+    finder, runner, places = _test_finder.Tests(root, sources.names), _test_finder.Runner(root, sources.names), []
+    covered = finder.of(shown, NAMED)
     for place in first:
         text = shown[place.path]
         line, named = _start(text, weights)
@@ -120,7 +121,7 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         tests = covered[place.path]
         places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": tests, "run": runner(tests[0]) if tests else None})
     return {"success": True, "words": list(dict.fromkeys(words.values())), "places": places, "more": max(0, len(ranked) - most), "also": _also(sources, words),
-            "gaps": _leftovers.few([f"{path}: {why}" for path, why in sorted(sources.unread.items())], NAMED)}
+            "gaps": finder.gaps + _leftovers.few([f"{path}: {why}" for path, why in sorted(sources.unread.items())], NAMED)}
 
 
 def _text(report: dict[str, Any]) -> list[str]:

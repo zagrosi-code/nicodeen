@@ -12,6 +12,7 @@ import re
 
 from . import doc_check as _doc_check
 from . import integrity as _integrity
+from . import leftovers as _leftovers
 from . import markdown as _markdown
 from . import merge_loss as _merge_loss
 from . import mutation_plan as _mutation_plan
@@ -27,7 +28,7 @@ ROOTS = frozenset({"src", "lib", "app", "source", "Sources", "test", "tests", "T
 SCRIPTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 JVM = (".java", ".kt", ".groovy")  # Where a test may be called TestInvoice; elsewhere that names a help for tests, such as PHP's TestCase.
 # What a file with tests holds, and one that only helps them does not.
-HOLDS = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bunittest\b|\bdoctest\b|@test\b|@\w*Test\b|@Property\b"
+HOLDS = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bunittest\b|\bdoctest\b|\bQUnit\b|@test\b|@\w*Test\b|@Property\b"
                    r"|\b(?:it|test|describe|context|suite|scenario|specify|feature|property|should|Deno\.test|QUnit\.\w+)(?:\.\w+)*\s*(?:\(|[\"'`])"
                    r"|\[(?:\w*Fact|\w*Theory|\w*Test\w*)\b|#\[(?:[\w:]*\btest|rstest|cfg\(test|Test)|\bproptest!")
 IMPORTS = re.compile(r"""["'](vitest|@jest/globals|node:test|bun:test|@playwright/test|mocha|ava)["']""")
@@ -36,22 +37,34 @@ MANY = 12  # Tests from which a name they use says nothing about any of them.
 PARTICULAR = 20  # Names of a file that are looked for at first.
 
 
+def _bare(path: str) -> str:
+    """The name of a file without what marks a test, or that of its folder where many files are called so."""
+    file = PurePosixPath(path)
+    stem = file.stem.split(".")[0] if file.suffix == ".cs" else file.stem  # One class may fill `Invoice.cs` and `Invoice.Totals.cs`.
+    stem = MARK.sub("", MARK.sub("", stem))
+    return file.parent.name if stem in SHARED or not stem else stem
+
+
 def key(path: str) -> str:
     """What a file is about by its name alone, the same for `user_service.py` and `UserServiceTest.java`."""
-    file = PurePosixPath(path)
-    stem = MARK.sub("", MARK.sub("", file.name.split(".")[0] if "." not in file.stem else file.stem))
-    named = file.parent.name if stem in SHARED or not stem else stem
-    return re.sub(r"[\W_]", "", named).lower()
+    return re.sub(r"[\W_]", "", _bare(path)).lower()
 
 
-def _near(source: str, test: str) -> int:
-    """How far the folders of a test are those of a source file: 2 for each of the same name, 1 for one named alike, and below 0 for another package."""
+@functools.lru_cache(maxsize=None)
+def said(path: str) -> tuple[str, ...]:
+    """The words of that name without their endings."""
+    return tuple(stem for word in re.findall(rf"\d+|{_leftovers.WORD.pattern}", _bare(path)) for stem in _leftovers._words(word) or (word,))
+
+
+def _near(source: str, test: str, form: bool = False) -> int:
+    """How far the folders of a test are those of a source file: 2 for each of the same name, 1 for one named alike, and below 0 for another package.
+    All but one have to be where the name says little, being that of many files or, by its `form`, only alike."""
     one, other = PurePosixPath(source).parent.parts, PurePosixPath(test).parent.parts
     if other and one and other[0] != one[0] and not _markdown.is_test_path(f"{other[0]}/x"):
         return -1
     said, own = {stem for part in other for stem in stems(part)}, {part for part in one if part not in ROOTS}
     near = sum(2 if part in other else not said.isdisjoint(stems(part)) for part in own)
-    return near if PurePosixPath(source).stem not in SHARED or near >= 2 * len(own) - 2 else -1
+    return near if near >= 2 * len(own) - 2 or not (form or PurePosixPath(source).stem in SHARED) else -1
 
 
 def _package(path: str) -> str:
@@ -77,7 +90,9 @@ class Tests:
 
     def __init__(self, root: Path, names: Iterable[str]):
         self.root = root
+        self.gaps: list[str] = []
         self.sources: dict[str, list[str]] = defaultdict(list)
+        self.spelled: dict[tuple[str, ...], list[str]] = defaultdict(list)
         self.named: dict[str, list[str]] = defaultdict(list)
         self.folders: dict[str, list[str]] = defaultdict(list)
         self.tests = set()
@@ -89,6 +104,28 @@ class Tests:
                 self.folders[str(PurePosixPath(path).parent)].append(path)
             elif PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES and not _markdown.is_test_path(path):
                 self.sources[key(path)].append(path)
+                self.spelled[said(path)].append(path)
+
+    @functools.cached_property
+    def longer(self) -> dict[tuple[str, ...], list[str]]:
+        """The tests whose names go on from the words of a file's name, such as `InvoiceServiceRetryTest`, by those words: the most that a file has.
+        A single word has to be all of the name, as in `test_invoices.py`."""
+        found: dict[tuple[str, ...], list[str]] = defaultdict(list)
+        for test in self.tests:
+            words = said(test)
+            fits = next((words[:count] for count in range(len(words), 0, -1) if words[:count] in self.spelled and (count > 1 or len(words) == 1)), None)
+            if fits:
+                found[fits].append(test)
+        return found
+
+    def unsure(self, path: str, text: str) -> bool:
+        """Whether a file without a test may have one all the same: many tests use it, the name of one holds all words of its own, or none of the
+        names it defines would tell. An import does, unless the package passes them on."""
+        if self.gaps or path in self.widely or any({*said(path)} <= {*said(test)} for test in self.tests):
+            return True
+        file = PurePosixPath(path)
+        passed_on = any(file.stem in NAME.findall(_read(self.root, str(file.with_name(index)))) for index in ("__init__.py", "index.ts", "index.js"))
+        return not telling(text) and (passed_on or file.suffix not in (".py", *SCRIPTS))
 
     def of(self, files: Mapping[str, str], most: int = 3) -> dict[str, list[str]]:
         """The tests that cover each of these files, given with their text, the likeliest first: those named after it, or else those that use
@@ -101,8 +138,9 @@ class Tests:
             lines = self._lines(wanted) if wanted else {}
             found |= {path: self._holding(self._by_use(path, left[path], lines), most, path) for path in left}
         for path in files:
-            if not found[path] and path not in self.widely and (path.endswith(".go") or PurePosixPath(path).stem in SHARED):
-                found[path] = self._holding(sorted(self.folders[str(PurePosixPath(path).parent)]), most)
+            if not found[path] and path not in self.widely:
+                beside = path.endswith(".go") or PurePosixPath(path).stem in SHARED
+                found[path] = beside and self._holding(sorted(self.folders[str(PurePosixPath(path).parent)]), most) or self._by_name(path, names[path], most, form=True)
         return found
 
     def _holding(self, tests: Iterable[str], most: int, source: str = "") -> list[str]:
@@ -110,12 +148,15 @@ class Tests:
         texts = ((test, _read(self.root, test)) for test in tests)
         return list(islice((test for test, text in texts if HOLDS.search(text) and (not source or _brings(text, source))), most))
 
-    def _by_name(self, path: str, names: Collection[str], most: int) -> list[str]:
-        name = key(path)
-        near = {test: _near(path, test) for test in self.named[name]}
+    def _by_name(self, path: str, names: Collection[str], most: int, form: bool = False) -> list[str]:
+        """The tests named after a file, and by its `form` also those that say its one word in another, such as `test_invoices.py` for `invoice.py`."""
+        tests, files, words = self.named[key(path)], self.sources[key(path)], said(path)
+        if form or not tests and len(words) > 1:
+            tests, files = self.longer.get(words, []), self.spelled[words]
+        near = {test: _near(path, test, form) for test in tests}
         nearest = max(near.values(), default=-1)
-        elsewhere = [other for other in self.sources[name] if other != path]
-        tests = sorted(test for test, shared in near.items() if shared == nearest >= max((_near(other, test) for other in elsewhere), default=0))
+        elsewhere = [other for other in files if other != path]
+        tests = sorted(test for test, shared in near.items() if shared == nearest >= max((_near(other, test, form) for other in elsewhere), default=0))
         if not nearest and (elsewhere or len({*map(posixpath.dirname, tests)}) > 1):  # Then the name alone does not tell whose test it is.
             tests = [test for test in tests if self._speaks_of(test, path, names)]
         return self._holding(tests, most) if nearest >= 0 else []
@@ -128,9 +169,21 @@ class Tests:
     def _lines(self, names: Collection[str]) -> dict[str, list[tuple[str, str]]]:
         """The lines of tests that hold each of these names as a word, each with its file."""
         marks = [f":(icase,glob)**/*{mark}*{rest}" for mark in ("test", "spec") for rest in ("", "/**")]
-        any_of = r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b"  # Many times faster than one pattern for each, where Git was built with it.
-        ways = (["-P", "-e", any_of], ["-wF", *(part for name in sorted(names) for part in ("-e", name))])
-        raw = next(filter(None, (_provenance.git_bytes(self.root, "grep", "-zI", "--full-name", *way, "--", *marks, check=False) for way in ways)), None)
+
+        def grep(*way: str) -> bytes | None:
+            try:
+                return _provenance.git_bytes(self.root, "grep", "-zI", "--full-name", *way, "--", *marks)
+            except ValueError as exc:
+                if "Perl" in str(exc):
+                    return None
+                if str(exc) != "git grep failed.":  # Where it finds nothing, it says nothing.
+                    self.gaps = ["the tests that use a file's names: Git did not finish the search"]
+                return b""
+
+        # One pattern for all is many times faster than one for each, where Git was built with it.
+        raw = grep("-P", "-e", r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b")
+        if raw is None:
+            raw = grep("-wF", *(part for name in sorted(names) for part in ("-e", name)))
         found: dict[str, list[tuple[str, str]]] = defaultdict(list)
         for row in (raw or b"").decode("utf-8", "replace").split("\n"):
             path, _, line = row.partition("\0")

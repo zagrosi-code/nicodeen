@@ -47,11 +47,11 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
 | Design or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
-| Simplify code or remove an agent's leftovers, with no intended behavior change | [Cleanup](../cleanup/SKILL.md) |
+| Simplify code or remove an agent's leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Make a codebase easy for agents | [Agent-ready](../agent-ready/SKILL.md) |
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
-| Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
+| Undo an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
 | Leave or read a session note | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
@@ -59,8 +59,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Explain code or changes | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
-Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its
-`SKILL.md`.
+Load a phase by invoking its skill (`nicodeen:plan`); where the host can't, follow its `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Its ledger
 gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing
@@ -79,13 +78,13 @@ keep the default route unless the user opts in.
 
 A request to build covers planning and implementation; don't ask again at each phase. A
 plan, audit, or review-only request stops there. Ask only about decisions that
-materially affect the result. The user's authorization governs commits and publishing.
+change the result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 
 Apply the shared [engineering standard](../implement/references/engineering.md). Repair bad code on
 the task's path, with before/after checks. Before delivery, review the changed code and
-its callers once for regressions and needless complexity; record other debt separately.
+its callers once for regressions and needless complexity; note other debt.
 
 When asked for several providers/models, or for a concrete risk,
 use [provider reviews](references/providers.md) with one primary writer. Never substitute a provider/model

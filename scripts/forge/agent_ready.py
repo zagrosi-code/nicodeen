@@ -26,8 +26,10 @@ from .where import SUBJECT
 SHOWN = 8  # Rows of one kind.
 LOOKED_UP = 20  # The files changed most often whose tests are looked for.
 SMALL = 30  # Changes below which a share says little.
+LONG = 1.1  # How many times the advised length of instructions is worth a word.
 # Files that nobody writes a test for: settings, types and constants, and scripts that stand on their own.
-SET_UP = re.compile(r"(?:^|/)(?:docs?|docs_src|examples?|benchmarks?)/|(?:^|/)(?:scripts|tools|bin|build)/[^/]+$|(?:^|[/.])(?:setup|conf|gulpfile|gruntfile|types?|constants?|icons?|version|__init__|__version__)"
+SET_UP = re.compile(r"(?:^|/)(?:docs?|docs_src|examples?|benchmarks?)/|(?:^|/)(?:scripts|tools|bin|build)/[^/]+$"
+                    r"|(?:^|[/._-])(?:setup|conf|gulpfile|gruntfile|main|types?|typing|constants?|codes|icons?|version|__init__|__version__)"
                     r"\.\w+$|\.(?:config|d)\.\w+$|\.(?:sh|bash|zsh|ps1|bat|sql)$", re.IGNORECASE)
 SKILL = re.compile(r"(?:^|/)skills?/")  # What a skill holds is read when the skill is used.
 FIXES = {"flood": "If a build can write {} again, take it out of Git and list it in .gitignore. If it has to stay, add it to .ignore, which rg reads.",
@@ -71,15 +73,16 @@ def _obstacle(fix: _obstacles.Fix, done: Replay) -> dict[str, Any]:
             "finds": fix.finds, "why": why + hand, "fix": FIXES[fix.kind].format(fix.path)}
 
 
-def _tests(root: Path, done: Replay) -> dict[str, Any]:
-    """The files that changes touch most often and that no test can be found for, and whether one test file can be run alone."""
+def _tests(root: Path, done: Replay) -> tuple[dict[str, Any], list[str]]:
+    """The files that changes touch most often and that no test can be found for, whether one test file can be run alone, and what was not looked at."""
     often = Counter(path for change in done.changes for path in change.right if PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES)
     ranked = sorted((path for path in often if not SET_UP.search(path)), key=lambda path: (-often[path], path))[:LOOKED_UP]
     finder, runner = _test_finder.Tests(root, done.sources.names), _test_finder.Runner(root, done.sources.names)
     covered = finder.of({path: done.sources.code[path] for path in ranked}, 1)
     found = [tests[0] for tests in covered.values() if tests]
-    return {"looked_up": len(ranked), "none_found": [{"path": path, "changes": often[path]} for path in ranked if not covered[path] and path not in finder.widely][:SHOWN],
-            "command": next(filter(None, map(runner, found)), None), "example": found[0] if found else None}
+    missing = [path for path in ranked if not covered[path] and not finder.unsure(path, done.sources.code[path])]
+    return {"looked_up": len(found if finder.gaps else ranked), "none_found": [{"path": path, "changes": often[path]} for path in missing[:SHOWN]],
+            "command": next(filter(None, map(runner, found)), None), "example": found[0] if found else None}, finder.gaps
 
 
 class _Told(_doc_check.Project):
@@ -100,18 +103,18 @@ def _instructions(root: Path, names: set[str]) -> dict[str, Any]:
     for path, page in sorted(pages.items(), key=lambda item: item[1]):
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         report = _doc_check.check_page(project, page, text)
-        if (told := _doc_check._instructions(project, page, text, report))["long"]:
-            long.append({"path": page, "lines": told["lines"]})
+        lines = _doc_check._instructions(project, page, text, report)["lines"]
+        long += [{"path": page, "lines": lines}] if lines > LONG * _doc_check.READ_LINES else []
         found += sorted(report.findings, key=lambda item: item["line"])
     gone = _doc_check.ignored(root, sorted({item["path"] for item in found if item["path"]}))  # Built files, which Git leaves out.
     wrong = [{"path": item["page"], "line": item["line"], "kind": item["kind"], "text": item["text"], "hint": item.get("hint", "")} for item in found if item["path"] not in gone]
     return {"files": sorted(pages.values()), "wrong": wrong[:SHOWN], "more_wrong": max(0, len(wrong) - SHOWN), "long": long[:SHOWN]}
 
 
-def _gaps(done: Replay, most: int) -> list[str]:
+def _gaps(done: Replay, most: int, others: list[str]) -> list[str]:
     gaps = [f"{path}: {why}" for path, why in sorted(done.sources.unread.items())] + done.sources.gaps
     shallow = ["the changes that this shallow clone leaves out: git fetch --unshallow"] if done.history.shallow and len(done.changes) < most else []
-    return shallow + _leftovers.few(gaps)
+    return shallow + others + _leftovers.few(gaps)
 
 
 def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
@@ -127,8 +130,9 @@ def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
         measured["with_fixes"] = Score.sum(_obstacles.fixed(done.search, done.changes, fixes)).as_dict()
     if issues:
         measured["issues"] = _issue_titles.measure(root, done)
+    tests, unread = _tests(root, done)
     return {"success": True, "answer": _answer(done), "measure": measured, "since_kept": _ceilings.since(done, kept), "obstacles": [_obstacle(fix, done) for fix in fixes[:SHOWN]],
-            "big_but_fine": whole, "tests": _tests(root, done), "instructions": _instructions(root, done.sources.names), "not_looked_at": _gaps(done, most)}
+            "big_but_fine": whole, "tests": tests, "instructions": _instructions(root, done.sources.names), "not_looked_at": _gaps(done, most, unread)}
 
 
 def split(root: Path, name: str) -> dict[str, Any]:
@@ -182,7 +186,7 @@ def _text(report: dict[str, Any]) -> list[str]:
         what = f"{_output.plural(item['files'], 'file')}, " if item["files"] > 1 else ""
         lines.append(f"  {item['saves']}%  {item['path']} ({what}{size(item['bytes'])}): {item['why']}. Helps {_output.plural(item['helps'], 'change')}, finds {item['finds']} more.")
     lines += [f"  {fix.format('FILE' if kind == 'big' else 'it')}" for kind, fix in FIXES.items() if any(item["kind"] == kind for item in report["obstacles"])]
-    lines += [f"  Too big for one read as well, but splitting them would not have helped: {fine}"] if fine else []
+    lines += [f"  Too big for one read as well, but splitting them would hardly have helped: {fine}"] if fine else []
     if measured["failed"]:
         lines += ["", f"Found late or not at all ({len(measured['failed']) + measured['more_failed']}, the newest {len(measured['failed'])})" if measured["more_failed"] else "Found late or not at all",
                   *(f"  {item['commit'][:9]} {_markdown.brief(item['asked'], SUBJECT)}: {item['why']}" for item in measured["failed"])]

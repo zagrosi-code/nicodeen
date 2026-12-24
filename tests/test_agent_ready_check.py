@@ -37,7 +37,8 @@ def test_ceilings_only_fall(shop):  # noqa: F811
 def test_the_check_runs_from_the_command_line(shop):  # noqa: F811
     run = run_raw("agent-ready", "--target-dir", str(shop), "--check", "--pretty")
     assert run.returncode == 1 and "--keep" in run.stdout
-    ask(shop, "--keep")
+    run = run_raw("agent-ready", "--target-dir", str(shop), "--keep", "--pretty")
+    assert run.returncode == 0 and FILE in run.stdout and (shop / FILE).is_file()
     write(shop, {"shop/orders.py": orders(5000)})
     run = run_raw("agent-ready", "--target-dir", str(shop), "--check", "--pretty")
     assert run.returncode == 1 and "[size] shop/orders.py: 50,014 bytes; one read shows 40,000" in run.stdout and "--split" in run.stdout

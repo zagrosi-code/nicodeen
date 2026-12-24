@@ -56,7 +56,7 @@ LANGUAGES = {
 @pytest.mark.parametrize("path", LANGUAGES)
 def test_every_language_splits_by_its_calls(forge, path):
     opens, function, line, call, ends = LANGUAGES[path]
-    lines = "".join(f"{line} {number}, which keeps this function as long as real ones are\n" for number in range(60))
+    lines = "".join(f"{line} {number}, which keeps this façade as long as real ones are\n" for number in range(60))
     made = [function.replace("LINES", lines).replace("CALL", call.replace("NAME", f"{kind}{step - 1}") if step else "total").replace("NAME", f"{kind}{step}")
             for step in range(5) for kind in KINDS]
     text = opens + "\n".join(made) + ends
@@ -65,8 +65,8 @@ def test_every_language_splits_by_its_calls(forge, path):
     assert plan.inside == ("" if path in ("till.js", "till.go") else "Till") and plan.kept == 1
     # Every line of a definition goes with it, and a place in the file is found again in its part.
     at = text.index("letter3")
-    number, inside = plan.find(text, at)
-    assert plan.parts[number - 1].text[inside:].startswith(text[text.rindex("\n", 0, at) + 1:at + 7])
+    number, inside = plan.find(len(text[:at].encode()))
+    assert plan.parts[number - 1].text.encode()[inside:].decode().startswith(text[text.rindex("\n", 0, at) + 1:at + 7])
 
 
 def test_what_all_parts_use_ties_none_of_them_together(forge):

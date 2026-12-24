@@ -72,7 +72,7 @@ again. Take back what doesn't help, unless the user wants it for another reason.
    with one sentence in the words people ask with.
 
 Leave vague file names, import cycles and equal names alone: in replays on fourteen projects they held up no search. The
-same goes for big files that, by the report, a split would not have helped.
+same goes for big files that, by the report, a split would hardly have helped.
 
 ## Look a place up
 

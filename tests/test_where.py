@@ -56,6 +56,10 @@ A_TEST = {".py": "def test_it(): ...\n", ".ts": "it('works', () => {});\n", ".js
 # The files of a small project, the test that covers its billing, and the command that runs just that one. A test without a text holds one.
 PROJECTS = {
     "a test named after it": ({"shop/billing.py": "", "tests/test_billing.py": "import pytest\n\n\ndef test_it(): ...\n"}, "tests/test_billing.py", "python -m pytest tests/test_billing.py"),
+    "a longer name": ({"gradlew": "", "core/build.gradle": "", "core/src/main/java/BillingDesk.java": "", "core/src/main/java/BillingDeskQueue.java": "",
+                       "core/src/test/java/BillingDeskPrinterTests.java": "", "core/src/test/java/BillingDeskQueueSizeTests.java": ""},
+                      "core/src/test/java/BillingDeskPrinterTests.java", "./gradlew :core:test --tests '*BillingDeskPrinterTests'"),
+    "another form of its one word": ({"lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": ""}, "spec/billing/invoices_spec.rb", "bundle exec rspec spec/billing/invoices_spec.rb"),
     "a test that uses its names": ({"uv.lock": "", "shop/billing.py": "def send_reminder(): ...\ndef overdue_total(): ...\n", "tests/test_flows.py": "from shop.billing import overdue_total, send_reminder\n\n\ndef test_it(): send_reminder(overdue_total())\n",
                                     "tests/test_other.py": ""}, "tests/test_flows.py", "uv run python -m pytest tests/test_flows.py"),
     "unittest": ({"shop/billing.py": "", "tests/test_billing.py": "import unittest\n\n\nclass BillingTest(unittest.TestCase): ...\n"}, "tests/test_billing.py", "python -m unittest tests/test_billing.py"),
@@ -75,6 +79,8 @@ PROJECTS = {
     "Node's own": ({"package.json": '{"scripts": {"test": "node --test"}}', "lib/billing.mjs": "", "test/billing.test.mjs": ""}, "test/billing.test.mjs", "node --test test/billing.test.mjs"),
     "an index": ({"package.json": '{"devDependencies": {"mocha": "11"}}', "src/billing/index.js": "", "src/mail/index.js": "", "test/billing.js": "", "test/billing.test.js": "", "test/mail.test.js": ""},
                  "test/billing.test.js", "npx mocha test/billing.test.js"),
+    "QUnit": ({"package.json": '{"devDependencies": {"jest": "30"}}', "src/billing.js": "", "test/billing_test.js": "const {module} = QUnit;\nmodule('billing', run);\n"},
+              "test/billing_test.js", "npx jest test/billing_test.js"),
     "Go": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "", "till/mail_test.go": ""}, "till/billing_test.go", "go test ./till"),
     "a Go package": ({"till/go.mod": "module till\n", "till/billing.go": "", "till/mail_test.go": "", "mail_test.go": ""}, "till/mail_test.go", "cd till && go test ."),
     "Maven": ({"pom.xml": "", "mvnw": "", "src/main/java/shop/Billing.java": "", "src/test/java/shop/BillingTest.java": ""}, "src/test/java/shop/BillingTest.java", "./mvnw test -Dtest=BillingTest"),
@@ -87,6 +93,8 @@ PROJECTS = {
     "PHPUnit": ({"src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", "vendor/bin/phpunit tests/BillingTest.php"),
     ".NET": ({"src/Shop/Billing.cs": "", "tests/Shop.Tests/Shop.Tests.csproj": "", "tests/Shop.Tests/Till/BillingTests.cs": ""}, "tests/Shop.Tests/Till/BillingTests.cs",
              "dotnet test tests/Shop.Tests --filter FullyQualifiedName~BillingTests"),
+    "a part of a class": ({"src/Shop/Billing.Totals.cs": "", "tests/Shop.Tests/Shop.Tests.csproj": "", "tests/Shop.Tests/BillingTests.cs": ""}, "tests/Shop.Tests/BillingTests.cs",
+                          "dotnet test tests/Shop.Tests --filter FullyQualifiedName~BillingTests"),
     "Rust, in the file itself": ({"Cargo.toml": "", "src/billing.rs": "#[cfg(test)]\nmod tests {}\n"}, "src/billing.rs", "cargo test billing"),
     "Rust, next to it": ({"crates/till/Cargo.toml": "", "crates/till/src/billing.rs": "", "crates/till/tests/billing.rs": ""}, "crates/till/tests/billing.rs",
                          "cargo test --manifest-path crates/till/Cargo.toml --test billing"),
@@ -115,6 +123,7 @@ def test_the_tests_of_a_file_and_how_to_run_only_them(forge, tmp_path, name):  #
     {"src/main/java/shop/Utils.java": "", "src/test/java/shop/TestUtils.java": "class TestUtils {}\n"}, {"src/Case.php": "", "tests/TestCase.php": "public function testCase() {}\n"},  # Help for tests.
     {"shop/core/checks.py": "class PriceChecks: ...\n", "shop/mail/checks.py": "class MailChecks: ...\n", "tests/mail_tests/test_checks.py": A_TEST[".py"]},  # The test of a namesake.
     {"shop/admin/base.py": "class AdminBase: ...\n", "tests/files/test_base.py": A_TEST[".py"], "tests/fields/test_base.py": A_TEST[".py"]},  # Tests of who knows what.
+    {"shop/billing.py": "", "tests/test_billing_printer.py": A_TEST[".py"]}, {"shop/till/desk/billing.py": "", "tests/test_billings.py": A_TEST[".py"]},  # Of something that is called alike.
     {"a/src/billing.ts": "", "b/src/billing.ts": "", "b/src/billing.test.ts": A_TEST[".ts"]}])  # The test of another package.
 def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):  # noqa: F811
     write(tmp_path, files)
@@ -124,12 +133,34 @@ def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):  # no
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]}) == {source: []}
 
 
+@pytest.mark.parametrize(("trouble", "same"), [("fatal: cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE", True), ("Git is unavailable: it timed out after 120 seconds", False)])
+def test_git_without_a_fast_search_or_out_of_time(forge, shop, monkeypatch, capsys, trouble, same):  # noqa: F811
+    commit(shop, {"shop/mail.py": "def write_letter(): ...\n", "tests/test_flows.py": "from shop.mail import write_letter\n\n\ndef test_it(): write_letter()\n"}, "Write letters to customers")
+    real = forge.provenance.git_bytes
+
+    def git_bytes(root, *args, **options):
+        if "-P" in args:
+            raise ValueError(trouble)
+        return real(root, *args, **options)
+
+    monkeypatch.setattr(forge.provenance, "git_bytes", git_bytes)
+    assert forge.entrypoint.main(["where", "letter", "--target-dir", str(shop)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert (report["places"][0]["tests"], bool(report["gaps"])) == ((["tests/test_flows.py"], False) if same else ([], True))
+    assert forge.entrypoint.main(["agent-ready", "--target-dir", str(shop)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert ([item["path"] for item in report["tests"]["none_found"]], report["not_looked_at"]) == ((["shop/stock.py"], []) if same else ([], ["the tests that use a file's names: Git did not finish the search"]))
+
+
 FIRST_WORDS = {
     "a.py": ['"""Bills the customers. Nothing else."""\nimport os\n', "# Copyright 2026 Shop\n\n'''Bills the customers.\n\nMore.'''\n", "#!/usr/bin/env python3\n# Bills the customers.\nimport os\n"],
     "a.ts": ["/**\n * Bills the customers.\n * @module billing\n */\nimport a from 'a';\n", "/* eslint-disable no-console */\nimport a from 'a';\n\n// Bills the customers.\nexport class Billing {}\n"],
-    "a.go": ["//go:build linux\n\n// Bills the customers.\npackage billing\n", "package billing\n\nimport \"os\"\n\n// Bills the customers.\ntype Bill struct{}\n"],
+    "a.go": ["//go:build linux\n\n// Bills the customers.\npackage billing\n", "package billing\n\nimport \"os\"\n\n// Bills the customers.\ntype Bill struct{}\n",
+             "// Bills the customers.\n\n// Keeps one bill.\ntype Bill struct{}\n\ntype Line struct{}\n"],
     "A.java": ["/*\n * Licensed under the Apache License, Version 2.0.\n */\npackage shop;\n\nimport java.util.List;\n\n/**\n * <p>Bills the customers.\n */\npublic class A {}\n"],
     "a.rb": ["# frozen_string_literal: true\n\nrequire \"json\"\n\n# Bills the customers.\nclass A\nend\n"],
+    "invoice_job.rb": ["module Shop\n  # = Shop Invoice \\Job\n  #\n  # Bills the customers.\n  class Billing::InvoiceJob\n  end\n\n  class Other\n  end\nend\n",
+                       "# Shop Invoice Job\n# ================\n#\n# Bills the customers.\nclass InvoiceJob\nend\n\nclass Other\nend\n"],
     "A.php": ["<?php\n\nnamespace Shop;\n\nuse Shop\\B;\n\n/**\n * Bills the customers.\n */\nclass A {}\n"],
     "A.cs": ["using System;\n\nnamespace Shop;\n\n/// <summary>\n/// Bills the customers.\n/// </summary>\npublic class A {}\n"],
     "a.rs": ["//! Bills the customers.\nuse std::io;\n", "#![allow(dead_code)]\n/*! Bills the customers. */\n"],
@@ -146,6 +177,7 @@ def test_a_file_says_what_it_is_for(forge, path, text):  # noqa: F811
     ("a.py", "# Adds one to a number.\ndef add(n): ...\n\n\nclass Billing:\n    '''Bills the customers.'''\n"), ("a.py", '"""Billing."""\n'),
     ("a.ts", "// const old = require('old');\nexport const a = 1;\n"), ("a.ts", "export const a = 1;\n\n// Bills the customers.\nexport const b = 1;\n"),
     ("A.cs", "#nullable disable\n// We need lower case for the printer\n#pragma warning disable CA1308\n\nusing System;\n\npublic class A {}\n"),
-    ("a.go", "// Copyright 2026 The Shop Authors. All rights reserved.\npackage billing\n")])
+    ("a.go", "// Copyright 2026 The Shop Authors. All rights reserved.\npackage billing\n"), ("Bill.swift", "import Foundation\n\n// MARK: Bills the customers\n\nclass Bill {}\n"),
+    ("types.ts", "/** The name of one method. */\ntype Method = string;\n\n/** All names. */\nexport type Methods = Method[];\n")])  # One definition of several.
 def test_first_words_about_something_else_do_not_count(forge, path, text):  # noqa: F811
     assert forge.purpose.purpose(path, text) == ("Adds one to a number." if text.startswith("# Adds") else "")

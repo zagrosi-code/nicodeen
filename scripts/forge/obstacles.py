@@ -18,7 +18,8 @@ from .replay import ONE_READ, Found, Replay, follow, opened
 
 PLANNED = 12  # Big files that are planned and replayed: those that cost the most reading.
 NEARLY = .9  # The share of a folder's files that a tool wrote from which the folder is the tool's.
-WORTH = .01  # The share of all reading that a fix has to save to be worth a line.
+WORTH = .01  # The share of all reading that a fix has to save to be worth a line where it finds more changes,
+PLENTY = .05  # and where it finds none.
 FEW = 2  # Changes that a fix has to help, so that one odd commit asks for nothing.
 
 
@@ -106,7 +107,7 @@ def split(path: str, text: str, wanted: Collection[str]) -> Fix | None:
     def turn(change: Change) -> Change:
         if path not in change.right:
             return change
-        number, at = plan.find(text, change.right[path])
+        number, at = plan.find(change.right[path])
         right = {f"{path}#{number}" if name == path else name: at if name == path else where for name, where in change.right.items()}
         return replace(change, right=right, own={**change.own, f"{path}#{number}": change.own.get(path, {})})
 
@@ -116,7 +117,7 @@ def split(path: str, text: str, wanted: Collection[str]) -> Fix | None:
 def worth(done: Replay, fixes: Sequence[Fix]) -> list[Fix]:
     """Those of the fixes that would have saved past changes reading, the most first."""
     _judge(done.search, done.changes, fixes)
-    return sorted((fix for fix in fixes if fix.saves >= WORTH * done.spent and fix.helps >= FEW), key=lambda fix: (-fix.saves, fix.path))
+    return sorted((fix for fix in fixes if fix.saves >= (WORTH if fix.finds > 0 else PLENTY) * done.spent and fix.helps >= FEW), key=lambda fix: (-fix.saves, fix.path))
 
 
 def find(done: Replay) -> tuple[list[Fix], list[str]]:

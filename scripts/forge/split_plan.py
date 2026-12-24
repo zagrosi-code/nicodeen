@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import accumulate
 import math
 from pathlib import PurePosixPath
 import re
@@ -59,17 +61,18 @@ class Plan:
     inside: str  # The class that holds nearly all of the file, or "".
     shared: list[str]  # What most parts use, and so belongs in a place of its own or stays.
     kept: float  # The share of all uses that stay within a part.
+    begins: list[int]  # How many bytes stand before each line of the file.
 
-    def find(self, text: str, at: int) -> tuple[int, int]:
+    def find(self, at: int) -> tuple[int, int]:
         """The part, counted from 1, that takes what stands so many bytes into the file, and how far into that part. What precedes the
         definitions goes to the first."""
-        line = text.encode()[:at].count(b"\n")
+        line = bisect_right(self.begins, at) - 1
         for number, part in enumerate(self.parts, 1):
             before = 0
             for block in part.blocks:
                 if block.first <= line < block.last:
-                    return number, before + len("\n".join(text.split("\n")[block.first:line]).encode())
-                before += len("\n".join(text.split("\n")[block.first:block.last]).encode()) + 1
+                    return number, before + self.begins[line] - self.begins[block.first]
+                before += self.begins[block.last] - self.begins[block.first]
         return 1, 0
 
 
@@ -220,4 +223,5 @@ def plan(path: str, text: str, most: int = PART) -> Plan | None:
             row = parts[home[user]].uses
             row[home[owner]] = row.get(home[owner], 0) + times
     counted = inner + sum(sum(part.uses.values()) for part in parts)
-    return Plan(parts, inside, [found[index].name for index in sorted(shared)], inner / counted if counted else 1.)
+    begins = [*accumulate((len(line.encode()) + 1 for line in lines), initial=0)]
+    return Plan(parts, inside, [found[index].name for index in sorted(shared)], inner / counted if counted else 1., begins)

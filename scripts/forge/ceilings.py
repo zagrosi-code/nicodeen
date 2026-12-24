@@ -23,7 +23,7 @@ VERSION = 1  # Of the file and of the measure behind it: a search that ranks oth
 SPEAKING, ENOUGH = .8, 10  # The share of a language's files that say what they are for, and their number, from which a new one has to as well.
 SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 GIVE = .1  # The share of the kept changes that may be lost to a project that grows. Replays of 600 to 900 later commits lost up to 5%.
-LEAST = 3
+LEAST = 3  # As many may always be lost.
 
 
 @dataclass

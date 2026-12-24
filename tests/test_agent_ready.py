@@ -2,6 +2,7 @@
 
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -118,6 +119,15 @@ def test_a_file_too_big_for_one_read_is_listed_when_a_split_would_help(shop):
     assert late.startswith("its lines stand ") and late.endswith("into shop/desk.py")
 
 
+def test_a_fix_is_listed_when_it_finds_more_or_saves_much(forge):
+    def fix(path, saves, finds, helps=9):
+        return forge.obstacles.Fix("flood", path, frozenset({path}), forge.code_search.Search([]), saves=saves, finds=finds, helps=helps)
+
+    done = SimpleNamespace(search=None, changes=[], spent=1000)
+    fixes = [fix("saves little", 40, 0), fix("finds one more", 20, 1), fix("saves much", 60, 0), fix("saves nearly nothing", 5, 3), fix("helps one odd commit", 90, 1, helps=1)]
+    assert [item.path for item in forge.obstacles.worth(done, fixes)] == ["saves much", "finds one more"]
+
+
 def test_code_that_moved_since_is_found_where_it_is_now(shop):
     commit(shop, {"shop/invoices.py": '"""Nothing here any more."""\n', "shop/billing/reminders.py": (shop / "shop/invoices.py").read_text()}, "Move the invoices")
     report = ask(shop)
@@ -127,18 +137,23 @@ def test_code_that_moved_since_is_found_where_it_is_now(shop):
     assert report["measure"]["changes"] == 2 and report["measure"]["left_out"]["what it wrote is gone, or a tool wrote it"] == 1
 
 
-def test_it_reads_what_agents_are_told(shop):
+def test_it_reads_what_agents_are_told(forge, shop):
     assert "agents-md writes" in run_raw("agent-ready", "--target-dir", str(shop), "--pretty").stdout
     commit(shop, {"package.json": '{"scripts": {"test": "node --test"}}', "AGENTS.md": "# Shop\n\nRun `npm run lint` first. See [the desk](desk.md).\n" + "Be kind.\n" * 220}, "Tell agents")
     told = ask(shop)["instructions"]
     assert told["files"] == ["AGENTS.md"] and [(item["kind"], item["line"]) for item in told["wrong"]] == [("broken-link", 3), ("no-such-command", 3)]
     assert told["long"] == [{"path": "AGENTS.md", "lines": 223}]
+    write(shop, {"AGENTS.md": "# Shop\n" + "Be kind.\n" * 210})  # A few lines over the advised 200 are not worth a word.
+    assert forge.agent_ready._instructions(shop, {"AGENTS.md"})["long"] == []
 
 
 def test_files_changed_often_without_a_test_are_named(shop):
     tests = ask(shop)["tests"]
     assert [item["path"] for item in tests["none_found"]] == ["shop/mail.py", "shop/stock.py"]
     assert (tests["example"], tests["command"]) == ("tests/test_invoices.py", "python -m pytest tests/test_invoices.py")
+    # A test that holds the file's name may be about it, and so may one that uses a name which the package passes on.
+    commit(shop, {"tests/test_phone_and_mail.py": "def test_it(): ...\n", "shop/__init__.py": "from .stock import reserve\n"}, "Test the phone")
+    assert ask(shop)["tests"]["none_found"] == []
 
 
 def test_a_partial_clone_says_what_to_fetch(shop, tmp_path):
