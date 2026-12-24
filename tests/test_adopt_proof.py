@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 
 import pytest
@@ -208,7 +209,7 @@ def test_a_mistake_that_does_not_compile_proves_nothing(tmp_path):
     entries = "\n### REQ-CART-01 Add\n\n- Code: `cart.go#Add`\n- Proof: `check.py`\n"
     root = area(tmp_path, {"cart.go": GO, "check.py": CHECK, "go.mod": "module shop\n"}, "- REQ-CART-01: Adding more than the limit answers minus one and saves nothing.\n", entries, "cart.go")
     row = prove(root, command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
-    assert (row["state"], row["tried"], row["noticed"]) == ("verified", 4, 4)
+    assert (row["state"], row["tried"], row["noticed"], row["possible"]) == ("verified", 4, 4, 4)  # Only what compiles was possible.
     edit(root, SPEC, "- Proof: `check.py`", "- Proof: `check.py`\n- Break: `audit(count)` -> nothing")
     row = prove(root, command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
     assert (row["state"], row["tried"], row["why"]) == ("partly-proven", 4, ["The break `audit(count)` -> nothing was not tried: it doesn't compile."])
@@ -216,7 +217,14 @@ def test_a_mistake_that_does_not_compile_proves_nothing(tmp_path):
     edit(root, SPEC, "`cart.go#Add`", "`cart.go#L8`")
     row = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
     assert (row["state"], row["tried"]) == ("untried", 0)
-    assert row["why"] == ["cart.go#L8 was not tried: every mistake in it either doesn't compile, stops the whole run or never ends. Say what to break there, as in - Break: `old text` -> `new text`."]
+    assert row["why"] == ["cart.go#L8 was not tried: every mistake in it either doesn't compile, keeps the tests from loading, stops the whole run or never ends. Say what to break there, as in - Break: `old text` -> `new text`."]
+
+
+@pytest.mark.parametrize("printed,built", [
+    ("Tests/CartTests.swift:9: error: -[ShopTests.CartTests testAdd] : XCTAssertEqual failed", True), ("Tests/CartTests.swift:9: error: CartTests.testAdd : XCTAssertEqual failed", True), ("E   ValueError: no error[1] here", True),
+    ("Sources/Cart.swift:3:5: error: cannot find 'limit' in scope", False), ("error[E0425]: cannot find value `limit` in this scope", False), ("Cart.cs(3,9): error CS0103: The name 'limit' does not exist", False), ("FAIL\tshop [build failed]", False)])
+def test_a_failing_test_is_told_from_code_that_does_not_compile(printed, built):
+    assert (forge.adopt_mistakes.UNBUILT.search(printed) is None) is built
 
 
 def test_a_mistake_that_stops_the_whole_run_proves_nothing(root):
@@ -239,16 +247,79 @@ def test_what_names_the_failing_test_is_shown_and_not_the_noise_beside_it(root):
     ("`CHECK (count < 100)` -> `CHECK (count < 900)`", "verified", []),
     ("`CHECK (count < 100)` -> nothing", "verified", []),
     ("`-- a remark` -> nothing", "unproven", ["cart.sql:3 `count int CHECK (count < 100) -- a remark` -> `count int CHECK (count < 100)`: no test that ran fails"]),
-    ("`price` -> `cost`", "unclear", ["The break `price` stands nowhere in the code that REQ-CART-01 cites."]),
-    ("`count` -> `amount`", "unclear", ["`count` stands more than once in cart.sql#item: quote more of the line in the break."]),
+    ("`price` -> `cost`", "", "its break `price` stands nowhere in the code that it cites. Quote that as it is now."),
+    ("`count` -> `amount`", "", "its break `count` stands more than once in cart.sql#item. Quote more of the line."),
     (None, "untried", ["cart.sql#item was not tried: nicodeen can't make mistakes in this kind of file. Say what to break there, as in - Break: `old text` -> `new text`."])])
 def test_a_spec_can_say_what_to_break(tmp_path, given, state, why):
     sql = "CREATE TABLE item (\n  id int,\n  count int CHECK (count < 100) -- a remark\n);\n"
     check = "import sys\nsys.exit(0 if 'CHECK (count < 100)' in open('cart.sql').read() else 'test_count failed')\n"
     entries = "\n### REQ-CART-01 Limit\n\n- Code: `cart.sql#item`\n- Proof: `test_count.py`\n" + (f"- Break: {given}\n" if given else "")
     root = area(tmp_path, {"cart.sql": sql, "test_count.py": check}, "- REQ-CART-01: The database refuses an item with a count of a hundred or more.\n", entries, "cart.sql")
-    row = prove(root, command=(sys.executable, "test_count.py"))["requirements"]["REQ-CART-01"]
+    report = prove(root, command=(sys.executable, "test_count.py"))
+    if not state:  # Told at once, before a copy is made and the tests run.
+        assert report["requirements"] == {} and report["left"] == {"REQ-CART-01": why} and "seconds" not in report
+        return
+    row = report["requirements"]["REQ-CART-01"]
     assert (row["state"], row["why"]) == (state, why)
+
+
+def test_every_break_that_an_entry_names_is_tried(root):
+    """Also two for the same words, one that stands in two of its places, and more of them than are tried for one requirement."""
+    write(root, {"cart.py": CART.replace("def clear(items):\n", "def least(price):\n    if price < 0:\n        return 0\n    return price\n\n\ndef clear(items):\n")})
+    breaks = ["`price < 0` -> `price < 1`", "`price < 0` -> `price < -5`", *(f"`return len(items)` -> `return len(items) + {number}`" for number in range(1, 9))]
+    edit(root, SPEC, "- Code: `cart.py#add`\n- Proof: `test_cart.py#CartTest.test_add`", "- Code: `cart.py#add`, `cart.py#least`\n- Proof: `test_cart.py#CartTest.test_add`" + "".join(f"\n- Break: {one}" for one in breaks))
+    row = prove(root, "--req", "REQ-CART-01")["requirements"]["REQ-CART-01"]
+    assert (row["named"], row["tried"], row["why"][:2]) == (12, 12, ["cart.py:16 `if price < 0:` -> `if price < 1:`: no test that ran fails", "cart.py:16 `if price < 0:` -> `if price < -5:`: no test that ran fails"])
+
+
+def test_the_test_command_holds_no_secret(root):
+    word = "DB_PASSWORD=" + "gh" + "p_" + "a1B2c3D4e5" * 3 + "f6G7h8"
+    code, report = adopt(root, "prove", "--area", "01-cart", "--", "sh", "-c", f"{word} python3 -m unittest")
+    assert code == 1 and report["error"].endswith("Set it as a variable before this command, and name that with --keep-env.")
+    assert proofs(root) == {} and "a1B2c3D4e5" not in (root / RECORD).read_text(encoding="utf-8")
+
+
+def test_time_that_was_too_short_for_anything_is_doubled(root):
+    """The same budget again would end at the same place."""
+    write(root, {"slow.py": "import subprocess, sys, time\ntime.sleep(4)\nsys.exit(subprocess.run([sys.executable, '-m', 'unittest']).returncode)\n"})
+    report = prove(root, "--budget", "14", command=(sys.executable, "slow.py"))
+    assert report["requirements"] == {} and report["waiting"] == ["REQ-CART-01", "REQ-CART-02"]
+    assert float(report["next_action"].partition("--budget ")[2].partition(",")[0]) >= 28
+
+
+def test_tests_that_do_not_load_have_noticed_nothing(tmp_path):
+    """Node reports a whole file that breaks on the way to its tests like a test that failed."""
+    if not (node := shutil.which("node")):
+        pytest.skip("Node is not installed")
+    code = "export function open(limit) {\n  return { limit };\n}\n"
+    tests = 'import test from "node:test";\nimport { open } from "./open.mjs";\n\nconst limit = open(3).limit.toFixed(0);\n\ntest("opens", () => {\n  if (!limit) throw new Error("no");\n});\n'
+    root = area(tmp_path, {"open.mjs": code, "open.test.mjs": tests}, "- REQ-OPEN-01: Opening a cart answers it with the limit that it was given.\n",
+                "\n### REQ-OPEN-01 Open\n\n- Code: `open.mjs#L2`\n- Proof: `open.test.mjs`\n- Break: `{ limit }` -> `{}`\n", "open.mjs")
+    row = prove(root, command=(node, "--test", "{tests}"))["requirements"]["REQ-OPEN-01"]
+    assert row["state"] == "untried" and row["why"][0] == "The break `return { limit };` -> `return {};` was not tried: the tests don't load with it."
+
+
+def test_a_run_that_ends_with_the_first_failing_test_says_so(root):
+    """As `cargo test` does with each file, and others with --bail."""
+    write(root, {"first.py": "import sys, unittest\nsuite = unittest.defaultTestLoader.loadTestsFromNames(['test_cart.CartTest.test_add', 'test_cart.CartTest.test_total'])\n"
+                             "sys.exit(not unittest.TextTestRunner(failfast='-x' in sys.argv).run(suite).wasSuccessful())\n"})
+    edit(root, SPEC, "- Proof: `test_cart.py#CartTest.test_add`", "- Proof: `test_cart.py#CartTest.test_total`")
+    report = prove(root, "--req", "REQ-CART-01", "--each", "1", command=(sys.executable, "first.py", "-x"))
+    assert report["requirements"]["REQ-CART-01"]["why"][0].endswith("“test_add (test_cart.CartTest.test_add)” fails and the run ends there, after 1 of 2 tests: a cited one may not have had its turn")
+    assert report["next_action"] == "Give a command that goes on after a test fails, as cargo test --no-fail-fast does and others without --bail or -x, and prove REQ-CART-01 again."
+    assert adopt(root, "check")[1]["areas"][0]["requirements"]["REQ-CART-01"]["why"][0].endswith("a cited one may not have had its turn")
+    assert " fails, and the proof does not cite it" in prove(root, "--req", "REQ-CART-01", "--each", "1", command=(sys.executable, "first.py"))["requirements"]["REQ-CART-01"]["why"][0]
+
+
+def test_only_the_requirement_whose_test_fails_is_blamed(root):
+    """Tests of one file run together, whichever requirement they belong to."""
+    edit(root, "test_cart.py", "total([10, 20], False), 30", "total([10, 20], False), 31")
+    rows = prove(root, command=(*UNITTEST, "{tests}"))["requirements"]
+    assert [rows[own]["state"] for own in ("REQ-CART-01", "REQ-CART-02")] == ["untried", "failing"]
+    assert rows["REQ-CART-01"]["why"][0].endswith(" exits 1 on the code as it is: a test of REQ-CART-02 fails, and none of its own")
+    assert states(root) == {"REQ-CART-01": "pending", "REQ-CART-02": "pending", "REQ-CART-03": "pending"}  # Nothing was recorded that could fail.
+    adopt(root, "record", "--area", "01-cart")
+    assert prove(root)["failing"] == ["REQ-CART-02"] and states(root) == {"REQ-CART-01": "unproven", "REQ-CART-02": "failing", "REQ-CART-03": "unproven"}
 
 
 def test_a_changed_break_waits_for_the_tests(root):
@@ -306,7 +377,7 @@ def test_every_place_is_tried_and_one_that_is_not_says_why(tmp_path):
     root = area(tmp_path, {"rates.py": code, "test_rates.py": tests}, "- REQ-RATE-01: Every rate answers twice the price that it is given.\n", entries, "rates.py")
     row = prove(root)["requirements"]["REQ-RATE-01"]
     assert (row["state"], row["tried"], row["noticed"], row["untried"]) == ("partly-proven", 9, 9, 1)
-    assert row["why"] == ["rates.py#Limits was not tried: nothing in these lines can be broken. Say what to break there, as in - Break: `old text` -> `new text`."]
+    assert row["why"] == ["rates.py#Limits was not tried: no ready-made mistake fits these lines. Say what to break there, as in - Break: `old text` -> `new text`."]
     assert "partly-proven, its tests noticed 9 of 9 mistakes (27 possible, 1 place not tried)" in shown(root, "prove", "--req", "REQ-RATE-01", "--", *UNITTEST)
     edit(root, SPEC, "- Proof: `test_rates.py`", "- Proof: `test_rates.py`\n- Break: `pass` -> `MOST = 3`")
     row = prove(root, "--req", "REQ-RATE-01")["requirements"]["REQ-RATE-01"]
@@ -414,8 +485,9 @@ def test_only_what_the_failing_tests_name_reads_as_failing(root):
     prove(root)
     edit(root, "cart.py", "subtotal * 90 / 100", "subtotal * 90 / 100\n    subtotal += 1")
     report = prove(root, "--req", "REQ-CART-02", command=(sys.executable, "-m", "unittest", "-q"))
-    assert report["error_code"] == "tests-fail-already" and report["failing"] == []  # Another command proved them.
-    assert prove(root, "--req", "REQ-CART-02")["failing"] == ["REQ-CART-02"]
+    assert report["error_code"] == "tests-fail-already" and report["failing"] == ["REQ-CART-02"] and states(root)["REQ-CART-01"] == "verified"
+    edit(root, "cart.py", "\n    subtotal += 1", "")
+    assert prove(root, "--req", "REQ-CART-02")["passing_again"] == ["REQ-CART-02"]
 
 
 def test_a_failing_test_that_no_entry_cites_is_named_and_blamed_on_nobody(root):

@@ -552,14 +552,111 @@ def test_a_longer_name_where_the_report_stands_is_the_one_that_failed(tmp_path):
 def test_titles_with_values_in_them_are_found(tmp_path):
     files = {"a.test.js": 'describe.each(roles)("as %s", () => {\n  it.each([1, 2])("takes %d of $name", () => {\n    check();\n  });\n  it(`pays ${sum} at once`, () => {});\n});\n'}
     found, cited = finder(tmp_path, files), ("a.test.js#takes %d of $name", "a.test.js#pays ${sum} at once")
-    _, milk, sums = forge.failed_tests.read("FAIL a.test.js\n  ● as admin › takes 2 of milk\n  ● as guest › pays 12 at once\n")
+    milk, sums = forge.failed_tests.read("FAIL a.test.js\n  ● as admin › takes 2 of milk\n  ● as guest › pays 12 at once\n")
     assert [[found.among([one], name) for name in cited] for one in (milk, sums)] == [[True, False], [False, True]]
 
 
+def told(root, files, streams, cited, *argv):
+    """Which of these tests the output of a run says have failed."""
+    found, read = finder(root, files, *argv), forge.failed_tests.read(*([streams] if isinstance(streams, str) else streams))
+    return [found.among(read, one) for one in cited]
+
+
+BOTH_JS = 'test("adds a product", () => {\n  check();\n});\n\ntest("answers", () => {\n  console.error(new Error("put"));\n});\n'
+BOTH_RS = "#[test]\nfn adds() {\n    assert!(add(11));\n}\n\n#[test]\nfn answers() {\n    let added = add(1);\n}\n"
+BOTH_PY = "def test_put():\n    put([], 1)\n\n\ndef test_add():\n    assert add(1) == 2\n"
+
+
+@pytest.mark.parametrize("file,text,streams,cited", [
+    ("a.test.js", BOTH_JS, "✖ adds a product (1ms)\nError: put\n    at answers (/work/a.test.js:6:17)\n✔ answers (1ms)\n", ["adds a product", "answers", "L5-L7"]),
+    ("tests/cart.rs", BOTH_RS, ("running 2 tests\ntest answers ... ok\ntest adds ... FAILED\n\n---- adds stdout ----\n\nthread 'adds' (7) panicked at tests/cart.rs:3:5:\nno\n",
+                                "warning: unused variable: `added`\n --> tests/cart.rs:8:9\n"), ["adds", "answers", "L6-L9"]),
+    ("tests/test_cart.py", BOTH_PY, "tests/test_cart.py::test_put PASSED\ntests/test_cart.py::test_add FAILED\n\n=== FAILURES ===\n=== warnings summary ===\n"
+     "tests/test_cart.py:2\n  /work/tests/test_cart.py:2: DeprecationWarning: use add\n=== short test summary info ===\nFAILED tests/test_cart.py::test_add - assert 1 == 2\n", ["test_add", "test_put", "L1-L2"])])
+def test_a_place_that_another_test_or_a_warning_prints_proves_nothing(tmp_path, file, text, streams, cited):
+    assert told(tmp_path, {file: text}, streams, [f"{file}#{one}" for one in cited]) == [True, False, False]
+
+
+def test_a_place_tells_a_test_whose_name_is_worked_out(tmp_path):
+    """No name in the file is the one that the runner prints, so the place that failed has to say which it is."""
+    files = {"a.test.js": "for (const [name, count] of cases) {\n  test(name, () => {\n    check(count);\n  });\n}\ntest(last, () => {\n  check(9);\n});\n", "b.test.js": 'test("adds", () => {});\n'}
+    printed = "✖ takes three (1ms)\n  Error: no\n      at check (/work/a.test.js:3:5)\n"
+    assert told(tmp_path, files, printed, ["a.test.js#L2-L4", "a.test.js#L6-L8", "b.test.js#adds"]) == [True, False, False]
+
+
+def test_a_path_that_fits_two_files_says_neither(tmp_path):
+    go = {"store/cart_test.go": "package store\n\nfunc TestAdd(t *testing.T) {\n\tt.Fatal(1)\n}\n", "api/cart_test.go": "package api\n\nfunc TestAnswers(t *testing.T) {\n\tt.Fatal(1)\n}\n"}
+    printed = "--- FAIL: TestAdd (0.00s)\n    cart_test.go:4: 1\nFAIL\nFAIL\tshop/store\t0.2s\nok  \tshop/api\t0.3s\n"
+    cited = ["store/cart_test.go#TestAdd", "store/cart_test.go#L3-L5", "api/cart_test.go#TestAnswers", "api/cart_test.go#L3-L5", "api/cart_test.go"]
+    assert told(tmp_path / "go", go, printed, cited) == [True, True, False, False, False]
+    same = 'test("refuses too many", () => {\n  check();\n});\n'
+    packages = {f"packages/{name}/tests/cart.test.js": same for name in ("api", "store")}
+    printed = "✖ failing tests:\n\ntest at tests/cart.test.js:1:1\n✖ refuses too many (1ms)\n  Error: no\n{}"
+    cited = [f"{file}{name}" for file in packages for name in ("#refuses too many", "")]
+    assert told(tmp_path / "js", packages, printed.format(""), cited) == [False] * 4
+    assert told(tmp_path / "js", packages, printed.format("      at check (/work/packages/store/tests/cart.test.js:2:3)\n"), cited) == [False, False, True, True]
+
+
+CASED = {
+    "test_cart.py": ("class CartTest(TestCase):\n    def test_refuses(self):\n        for role in (\"guest\", \"admin\"):\n            with self.subTest(role):\n                check(role)\n\n    def test_names(self):\n        login(\"admin\", \"ann\")\n",
+                     "FAIL: test_refuses (test_cart.CartTest.test_refuses) [admin]\nTraceback (most recent call last):\n", ["test_refuses", "test_names"]),
+    "tests/test_cart.py": ("def test_refuses(role):\n    check(role)\n\n\ndef test_names():\n    login(\"admin\", \"ann\")\n", "FAILED tests/test_cart.py::test_refuses[admin] - AssertionError\n", ["test_refuses", "test_names"]),
+    "cart_test.go": ("package shop\n\nfunc TestAdd(t *testing.T) {\n\tfor _, one := range cases {\n\t\tt.Run(one.name, func(t *testing.T) { check(t) })\n\t}\n}\n\nfunc TestClear(t *testing.T) {\n\tt.Run(\"empty\", func(t *testing.T) {})\n}\n",
+                     "--- FAIL: TestAdd (0.00s)\n    --- FAIL: TestAdd/empty (0.00s)\n", ["TestAdd", "TestClear"]),
+    "CartTests.cs": ("public class CartTests\n{\n    public void Refuses(string role)\n    {\n        Check(role);\n    }\n\n    public void Names()\n    {\n        Login(\"admin\", \"ann\");\n    }\n}\n",
+                     "  Failed Shop.CartTests.Refuses(role: \"admin\") [3 ms]\n", ["Refuses", "Names"]),
+}
+
+
+@pytest.mark.parametrize("file", CASED)
+def test_the_name_of_a_case_is_no_other_test_that_uses_the_word(tmp_path, file):
+    text, printed, cited = CASED[file]
+    assert told(tmp_path, {file: text}, printed, [f"{file}#{one}" for one in cited]) == [True, False]
+
+
+@pytest.mark.parametrize("printed,named", [
+    ("✖ locks for 30 s (1.2ms)", "locks for 30 s"), ("× locks for 30s 4ms", "locks for 30s"), ("FAILED test_cache.py::test_expires_after_30s - assert 1", "test_cache.py::test_expires_after_30s"), ("✕ adds [0.12ms]", "adds"),
+    ("SUBFAILED[old] test_cache.py::CacheTest::test_fresh - assert 1", "test_cache.py::CacheTest::test_fresh"), ("SUBFAILED[old](i=1) test_cache.py::test_fresh - assert 1", "test_cache.py::test_fresh"),
+    ("  1) Failure:\nCartTest#test_adds [/tmp/work/test/cart_test.rb:8]:\n", "CartTest#test_adds"), ("cart ... adds => ./tests/cart_test.ts:4:11", "cart ... adds")])
+def test_a_name_is_told_without_its_time_and_place(printed, named):
+    assert [one.id for one in forge.failed_tests.read(printed)] == [named]
+
+
+def test_a_file_with_brackets_in_its_path_heads_its_own_tests(tmp_path):
+    page = 'it("shows a price", () => {});\n'
+    files = {"app/cart/page.test.js": page, "app/shop/[id]/page.test.js": page, "app/(shop)/page.test.js": page}
+    for failing in files:
+        printed = "".join(f"{'FAIL' if file == failing else 'PASS'} {file}\n  ● Console\n\n    console.log\n      put\n\n" + "  ● shows a price\n\n    no\n\n" * (file == failing) for file in files)
+        assert [one.id for one in forge.failed_tests.read(printed)] == ["shows a price"]
+        assert told(tmp_path, files, printed, [f"{file}{name}" for file in files for name in ("", "#shows a price")]) == [file == failing for file in files for _ in range(2)]
+
+
+def test_cargo_names_the_file_of_a_test_on_its_other_stream(tmp_path):
+    files = {f"tests/{name}.rs": "#[test]\nfn works() {\n    check();\n}\n" for name in ("cart", "orders")}
+    streams = ("\nrunning 1 test\ntest works ... ok\n\n\nrunning 1 test\ntest works ... FAILED\n\n---- works stdout ----\n\nthread 'works' (9) panicked at src/lib.rs:6:50:\ntoo many\n",
+               "    Finished `test` profile\n     Running tests/cart.rs (target/debug/deps/cart-66968bef91c8fdf4)\n     Running tests/orders.rs (target/debug/deps/orders-651c9eacb613cc7d)\nerror: test failed, to rerun pass `--test orders`\n")
+    assert told(tmp_path, files, streams, [f"{file}#works" for file in files]) == [False, True]
+    assert told(tmp_path, files, streams[:1], [f"{file}#works" for file in files]) == [False, False]
+
+
+def test_what_a_class_sets_up_fails_every_test_in_it(tmp_path):
+    printed = "ERROR: setUpClass (test_cart.CartTest)\nTraceback (most recent call last):\n"
+    files = {"test_cart.py": "class CartTest(TestCase):\n    def test_add(self):\n        pass\n\n\nclass OrderTest(TestCase):\n    def test_pay(self):\n        pass\n"}
+    assert told(tmp_path, files, printed, ["test_cart.py#CartTest.test_add", "test_cart.py#CartTest", "test_cart.py#OrderTest.test_pay"]) == [True, True, False]
+
+
+@pytest.mark.parametrize("printed,unread", [
+    ("✖ tests/a.test.js (41ms)\n", True), (" FAIL  tests/a.test.js [ tests/a.test.js ]\nTypeError: no\n", True), ("Uncaught error from ./tests/a.test.js FAILED\n", True),
+    ("✖ tests/plain.js (41ms)\n", False), ("✖ tests/a.test.js (41ms)\n✖ adds (1ms)\n", False), ("", False)])
+def test_a_file_that_fails_before_its_tests_run_shows_nothing(tmp_path, printed, unread):
+    files = {"tests/a.test.js": 'const app = open();\ntest("adds", () => {});\n', "tests/plain.js": "assert.equal(add(1), 2);\n"}
+    assert finder(tmp_path, files).unread(forge.failed_tests.read(printed)) is unread
+
+
 def test_an_output_that_names_no_test_leaves_it_to_the_command(tmp_path):
-    files = {"check.py": "def check_add():\n    pass\n", "tests/a.sh": "", "tests/b.sh": ""}
+    files = {"check.py": "def check_add():\n    pass\n\n\ndef check_add_many():\n    pass\n", "tests/a.sh": "", "tests/b.sh": ""}
     said = [finder(tmp_path, files, *argv).among([], cited) for argv, cited in [
-        (["python", "check.py"], "check.py"), (["python", "check.py"], "check.py#check_add"), (["python", "check.py", "check_add"], "check.py#check_add"),
+        (["python", "check.py"], "check.py"), (["python", "check.py"], "check.py#check_add"), (["python", "check.py", "check_add"], "check.py#check_add"), (["python", "check.py", "check_add_many"], "check.py#check_add"),
         (["sh", "tests/a.sh"], "tests/a.sh"), (["sh", "tests/a.sh"], "tests/b.sh"), (["sh", "tests/a.sh", "tests/b.sh"], "tests/a.sh"), (["sh", "tests"], "tests/a.sh")]]
-    assert said == [True, False, True, True, False, False, False]
+    assert said == [True, False, True, False, True, False, False, False]
     assert finder(tmp_path, files, "python", "check.py").among([forge.failed_tests.Failed("adds")], "check.py")

@@ -78,6 +78,7 @@ SCRIPTS = TYPED | {".js", ".jsx", ".mjs", ".cjs"}
 ONE_OF = re.compile(rf"(?!(?:{_KEYWORDS}|null|undefined|true|false)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\([^()]*\))?,?")  # A name in a list, such as what a route asks first.
 HOLDS = re.compile(r"\[$|(?<!\bif)(?<!\bfor)(?<!\bwhile)(?<!\bswitch)[\w$)\]>]\s*\($|(?:[=(:,\[?]|=>|&&|\|\||\breturn)\s*\{$")  # What opens a list of values: no import, no parameters.
 DEFINES = re.compile(r"\b(?:function|import|export|enum|constructor)\b[^=]*$")
+CHOICE = re.compile(r"(?<!\?)\?(?![?.])|(?<!:):(?![:\w])|(?<=[\w)\]]):(?!:)")  # The signs of `a ? b : c`, where `:b` may be a symbol of Ruby.
 AT_ONCE = 12  # Lines of a statement that is taken out as one,
 FAR = 200  # and of a part of a page.
 SIGNS = re.compile(r"[(\[{)\]}]|=>|(?<![=!<>])=(?![=>])")
@@ -238,14 +239,18 @@ def _answer(row: str, before: str) -> int | None:
 
 
 def _expression(rows: list[str], index: int, at: int) -> int:
-    """Where the expression that begins there ends, counted from the start of its line: before a bracket, comma or
-    semicolon that is not its own, or where nothing goes on."""
-    depth, above, end = 0, 0, at
+    """Where the expression that begins there ends, counted from the start of its line: before a bracket, comma, semicolon
+    or colon of a condition that is not its own, or where nothing goes on."""
+    depth, asked, above, end = 0, 0, 0, at
     for number in range(index, len(rows)):
         row = rows[number]
         for place in range(at if number == index else 0, len(row)):
             if not depth and row[place] in ")]},;":
                 return end
+            if not depth and (sign := CHOICE.match(row, place)):
+                asked += 1 if sign[0] == "?" else -1
+                if asked < 0:
+                    return end
             depth += (row[place] in "([{") - (row[place] in ")]}")
             if not row[place].isspace():
                 end = above + place + 1

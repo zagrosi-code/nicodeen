@@ -139,7 +139,7 @@ def _broken(name: str, source: Source, lines: set[int]) -> tuple[dict[int, list[
     for line, made in risky.items():
         found[line] = [*made, *(plain for plain in found.get(line, []) if not any(_same(source.text, plain[1], edit) for _, edit in made))]
     if not found:
-        raise ValueError("nothing in these lines can be broken")
+        raise ValueError("no ready-made mistake fits these lines")
     return found, set(risky)
 
 

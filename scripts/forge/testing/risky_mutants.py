@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Iterator
+from functools import lru_cache
 import re
 
 from . import line_mutants as _line_mutants
@@ -14,6 +15,7 @@ from .line_mutants import Mistake
 
 MOST = 3  # On one line.
 FAR = 2_000  # Characters in which a bracket has to close.
+NEAR = 200  # Characters before a call that say what it is for.
 NAMED = 60  # Characters of a condition that is named.
 CHECKED = _line_mutants.SUFFIXES - _line_mutants.QUOTED  # A compiler there refuses a value of another type.
 WORDED = (".py", ".rb")  # Languages that write `and` and `or`.
@@ -24,7 +26,8 @@ ASKS = (r"auth(?!ors?$)\w*|login|logged|permi\w*|roles?|guard\w*|secur\w*|csrf|x
 MARKED = re.compile(rf"{ASKS}|transaction\w*|atomic|passes")  # what may stand above a definition, also that all is kept or nothing;
 WHOSE = re.compile(rf"{ASKS}|users?|me|own\w*|authors?|creator|tenants?|org\w*|teams?|members?|accounts?|customers?|sessions?|tokens?|passw\w*|expir\w*|scopes?|active|verified|"
                    r"confirmed|ban(?:ned)?|block\w*|disabled|public|private|visib\w*|hidden|published|draft|deleted|archived|paid")  # what a condition asks about;
-CHANGES = re.compile(rf"{ASKS}|passw\w*|hash\w*|encrypt\w*|encod\w*|saniti\w*|escap\w*|clean|normali\w*|mask\w*|redact\w*|round|floor|ceil|verif\w*|check|compare|digest")  # and what a value goes through.
+ANSWERS = re.compile(rf"{ASKS}|verif\w*|check|compare")  # what a call is named that says yes, no or what is wrong;
+CHANGES = re.compile(rf"{ANSWERS.pattern}|passw\w*|hash\w*|encrypt\w*|encod\w*|saniti\w*|escap\w*|clean|normali\w*|mask\w*|redact\w*|round|floor|ceil|digest")  # and what a value goes through.
 _MARK = r"^[ \t]*({})([\w.\\]+)"
 _AT = re.compile(_MARK.format("@"), re.MULTILINE)
 MARK = {**dict.fromkeys((*_line_mutants.SCRIPTS, ".py", ".java", ".kt", ".kts", ".scala", ".groovy", ".dart"), _AT), ".cs": re.compile(_MARK.format(r"\["), re.MULTILINE),
@@ -33,19 +36,21 @@ CLASS = re.compile(r"^[ \t]*class\s+\w+\(", re.MULTILINE)
 ROUTE = re.compile(r"\.(?:get|post|put|patch|delete|all|use|head|options|GET|POST|PUT|PATCH|DELETE|Any|Handle)\(\s*([\"'`])[^\"'`\n]*\1\s*,")
 ONE = r"[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?"  # A name or a call.
 NEXT = re.compile(rf"\s*({ONE})\s*,")
+ARRAYS = re.compile(r"(?<![\w.])(?:np|numpy|jnp|cp|torch|tf|mx)$")  # Their `where` picks between two values.
 STEP = re.compile(r"(?:\?\.|\.|->|(?P<static>::))\s*(?P<name>(?P<rows>(?:and_?)?where(?!\w)|filter(?:_by)?)|eq|middleware|(?:route_)?layer|requireauthorization|tofixed)\(", re.IGNORECASE)
 # How a query says which rows it wants: where its conditions begin, and how one of them does.
 _KEY = r"\w+\s*=(?!=)"
 FINDS = {".py": (re.compile(r"(?:(?:objects|manager|query\w*|qs|\))\.a?get|\.(?:filter|exclude|filter_by|get_or_create)|\bget_(?:object|list)_or_404)\("), re.compile(_KEY)),
          ".rb": (re.compile(r"\.(?:find_by!?|where|exists\?)\("), re.compile(r"\w+:\s")), **dict.fromkeys(_line_mutants.SCRIPTS, (re.compile(r"(?<![\w$.])where\s*:\s*\{"), re.compile(r"[\w$\[]")))}
-CALL = re.compile(r"(?P<name>[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)*[!?]?)\(")
+BRACKET = re.compile(r"[(\[{]|([)\]}])")
+CALL = re.compile(r"(?<![\w$.])(?<!::)(?<!->)(?P<name>[A-Za-z_$][\w$]*(?:(?:\.|::|->)[A-Za-z_$][\w$]*)*[!?]?)\(")
 OTHER = re.compile(r"(?:.*(?:\.|::|->))?(?:get|set|require$|new)", re.IGNORECASE)  # Calls that give something else than what they are given.
 INSIDE = re.compile(r"(?:(?!\.|->|::)[^\w$\s]|\b(?:return|await|in|and|or|not|if|elif|elsif|unless|while|until|else|case|when|then|yield|assert|is|echo|puts|print|match))[ \t]*$")  # Before a call that gives a value.
 ALONE = re.compile(r"\s*(?:(?:await|yield|defer|go)\s+)?$")
 DEFINES = re.compile(r"\s*(?:\{|(?::\s*|->\s*)\w[\w<>\[\]|., ]*\{|throws\b)")  # What follows the parameters of a function.
 VALUE = re.compile(r"[A-Za-z_$@][^=<>{}:;\n]*")
 _ENDS = r"=>|(?<![=!<>])=(?![=~>])|(?<!\|)\|(?!\|)|[,;]|\?(?![.?]|->)|\b(?:if|elif|elsif|unless|while|until|guard|for|return|assert|when|else|then|do)\b"  # Between two conditions.
-_SIGNS = r"(?P<open>[(\[{{])|(?P<close>[)\]}}])|(?P<join>{join})|(?P<line>\n)|{ends}|{colon}"
+_SIGNS = r"(?P<open>[(\[{{])|(?P<close>[)\]}}])|(?P<join>{join})|(?P<line>\n\s*)|{ends}|{colon}"
 _WORDS = r"&&|\|\||\b(?:and|or)\b"
 SIGNS = re.compile(_SIGNS.format(join=r"&&|\|\|", ends=_ENDS, colon="(?<!:):(?!:)"))
 OTHER_SIGNS = {".py": re.compile(_SIGNS.format(join=_WORDS, ends=_ENDS, colon=":")), ".rb": re.compile(_SIGNS.format(join=_WORDS, ends=_ENDS, colon=r":(?=\s)")),
@@ -55,14 +60,22 @@ SOMEBODY = re.compile(r"\W*(?:(?:and|or|not)\s+)*[\w$]+\s*(?:(?:[!=]==?|is(?:\s+
 Edit = tuple[int, int, int, str, str]  # Where it is seen, where the edit starts and ends, what stands there instead, and what is then the case.
 
 
+@lru_cache(maxsize=1)
+def _closed(bare: str) -> dict[int, int]:
+    """For each bracket that opens, where it has closed."""
+    held, closed = [], {}
+    for sign in BRACKET.finditer(bare):
+        if not sign[1]:
+            held.append(sign.start())
+        elif held:
+            closed[held.pop()] = sign.end()
+    return closed
+
+
 def _close(bare: str, at: int) -> int | None:
-    """Where the bracket that opens there has closed."""
-    depth = 0
-    for end in range(at, min(len(bare), at + FAR)):
-        depth += (bare[end] in "([{") - (bare[end] in ")]}")
-        if not depth:
-            return end + 1
-    return None
+    """Where the bracket that opens there has closed, unless that is far away."""
+    end = _closed(bare).get(at)
+    return end if end and end - at <= FAR else None
 
 
 def _trimmed(bare: str, start: int, stop: int) -> tuple[int, int]:
@@ -152,7 +165,9 @@ def _rows(text: str, bare: str, suffix: str) -> Iterator[Edit]:
         end = _close(bare, match.end() - 1)
         if not end or match.end() in apart or not match["rows"] and suffix in WORDED or suffix == ".py" and end == match.end() + 1 or match["static"] and suffix != ".php" or match["name"] == "eq" and suffix not in _line_mutants.SCRIPTS:
             continue
-        new = f".{match['name']}()" if suffix == ".py" else ".all" if suffix == ".rb" else "::query()" if match["static"] else ""
+        if suffix == ".py" and ARRAYS.search(bare, max(0, match.start() - 10), match.start()):
+            continue
+        new = f".{match['name']}()" if suffix == ".py" else (".all" if match["name"] == "where" else ".itself") if suffix == ".rb" else "::query()" if match["static"] else ""
         yield match.start("name"), match.start(), end, new, _without(f".{match['name']}")
 
 
@@ -207,9 +222,8 @@ def _refusals(text: str, bare: str, suffix: str) -> Iterator[Edit]:
 def _values(text: str, bare: str, suffix: str) -> Iterator[Edit]:
     """A value that a call would have checked or changed, as it came."""
     for match in CALL.finditer(bare):
-        begin = bare.rfind("\n", 0, match.start()) + 1
-        before = bare[begin:match.start()]
-        if not _says(match["name"], CHANGES) or OTHER.match(match["name"]) or before.strip() and not INSIDE.search(before) or before.strip() in ("@", "[", "#["):
+        before = bare[max(0, match.start() - NEAR):match.start()].rpartition("\n")[2]
+        if not _says(match["name"], CHANGES) or suffix in CHECKED and _says(match["name"], ANSWERS) or OTHER.match(match["name"]) or before.strip() and not INSIDE.search(before) or before.strip() in ("@", "[", "#["):
             continue
         if suffix == ".go" and re.search(r"^func\b|,\s*\w+\s*:?=\s*$", before):  # Where it begins a function or gives two values.
             continue

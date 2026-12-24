@@ -377,21 +377,25 @@ def told(files: _places.Files, behavior: Behavior, saved: dict[str, Any], mistak
     return lines
 
 
-def who(by: list[str] | None) -> str:
-    """Which tests failed where a requirement's own ones did not."""
+def who(by: list[str] | None, cut: list[int] | None = None) -> str:
+    """Which tests failed where a requirement's own ones did not. `cut` holds how many ran and how many there are where the
+    run ended with those."""
     if by is None:
         return "no test that ran fails"
     if not by:
         return "a test fails that the output doesn't name"
     by = [name for name in by if not any(other.startswith(f"{name}/") for other in by)]  # Go names the suite around it as well.
     several = len(by) > 1
-    return f"only {', '.join(f'“{name}”' for name in by[:3])}{' and others' if by[3:] else ''} {'fail' if several else 'fails'}, and the proof does not cite {'them' if several else 'it'}"
+    named = f"{', '.join(f'“{name}”' for name in by[:3])}{' and others' if by[3:] else ''} {'fail' if several else 'fails'}"
+    if cut:
+        return f"{named} and the run ends there, after {cut[0]} of {cut[1]} tests: a cited one may not have had its turn"
+    return f"only {named}, and the proof does not cite {'them' if several else 'it'}"
 
 
 def outcome(files: _places.Files, behavior: Behavior, saved: dict[str, Any], proof: dict[str, Any]) -> tuple[str, list[str]]:
     """What a requirement's tests showed, and what stands between that and `verified`: no gap that its entry accepts."""
     gaps = [one for one in proof["unnoticed"] if (one["code"], one["made"]) not in behavior.gaps]
-    why = [*proof["why"], *(f"{line}: {who(one.get('by'))}" for line, one in zip(told(files, behavior, saved, gaps), gaps))]
+    why = [*proof["why"], *(f"{line}: {who(one.get('by'), one.get('cut'))}" for line, one in zip(told(files, behavior, saved, gaps), gaps))]
     if not proof["noticed"]:
         return "unproven", why or ["its tests noticed no mistake, and accepted gaps prove nothing"]
     return "partly-proven" if why else "verified", why

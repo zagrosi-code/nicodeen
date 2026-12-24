@@ -260,6 +260,28 @@ def test_only_a_check_that_leaves_can_stop_something(forge, suffix, text):
     assert "the check never stops anything" not in [what for what, _ in broken(forge, suffix, text)[1]]
 
 
+def test_nothing_is_tried_that_can_only_crash(forge):
+    """A value of another type, or a call that is not there, would fail whatever the tests ask."""
+    for suffix, line in [(".go", "\tif err := validateOrder(order); err != nil {"), (".go", "\terr := checkOwner(user)"), (".java", "    boolean fine = verifyToken(token);"),
+                         (".py", "picked = np.where(prices > 10, prices, 0)"), (".py", "picked = torch.where(prices > 10)")]:
+        assert forge.risky_mutants.mistakes(line, suffix, {1}) == {}, line
+    [(_, edit)] = forge.risky_mutants.mistakes("    @orders.filter(&:paid).map(&:id)", ".rb", {1})[1]
+    assert edit[2] == ".itself"
+    choice = "return strict\n  ? (row) => row.id === wanted\n  : (row) => row.name;\n"
+    [(start, end, new)] = [edit for what, edit in forge.line_mutants.mistakes(choice, ".js", {2})[2] if what == "it returns null"]
+    assert choice[:start] + new + choice[end:] == "return strict\n  ? (row) => null\n  : (row) => row.name;\n"
+
+
+@pytest.mark.parametrize("piece", ["_", "(", "a.", "a::", "@", " ", "\n", "a(", ".where(", "a && ", "@Auth(", "a = b(", "app.get('/', ", '"'])
+def test_a_long_line_takes_no_long_time(forge, piece):
+    """A picture that a file holds as text is one word for whoever looks for names."""
+    text = f'export const LOGO = "{piece * 20_000}";\nexport const PLAIN = {piece * 20_000}\n'
+    started = time.process_time()
+    for suffix in (".js", ".py", ".rb", ".go"):
+        forge.risky_mutants.mistakes(text, suffix, {1, 2})
+    assert time.process_time() - started < 15  # It takes 2 seconds at most, and minutes where a pattern looks at the rest of the line again and again.
+
+
 def test_lines_where_a_mistake_costs_most_are_tried_first(forge, tmp_path):
     write(tmp_path / "run/shop", {"shop.py": "".join(f"rate{number} = {number} * 2\n" for number in range(40)) + "mine = note.public or note.owner == me\n"})
     place = forge.mutation_workspace.Workspace(tmp_path / "run/shop", tmp_path / "run/shop")
@@ -571,7 +593,7 @@ def test_each_file_that_nothing_is_done_with_says_why(repo):
     why = {row["path"]: row["why"] for row in report["cannot_change"]}
     assert set(why) == set(names) and report["tried"] == 0 and "tests" not in report  # Nothing to try needs no run.
     for name, said in {"made/out.py": "left out of the copy", "old.py": "can't read line 1", "types.d.ts": "only declares types", "style.css": "this kind of file", "data.js": "no text",
-                       "says.py": "nothing in these lines", "strange.py": "unknown encoding", "bytes.py": "encoding declaration", "empty.py": "nothing in these lines"}.items():
+                       "says.py": "no ready-made mistake", "strange.py": "unknown encoding", "bytes.py": "encoding declaration", "empty.py": "no ready-made mistake"}.items():
         assert said in why[name], why[name]
     shown = run_raw("test-gaps", "--target-dir", str(repo), "--file", "style.css", "--pretty", "--", *UNITTEST).stdout
     assert shown.splitlines()[0] == "No mistake was tried." and "  style.css: nicodeen can't make mistakes in this kind of file" in shown

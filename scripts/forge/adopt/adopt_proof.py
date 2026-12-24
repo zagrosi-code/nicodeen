@@ -36,7 +36,7 @@ from . import failed_tests as _failed_tests
 from . import observed as _observed
 from .adopt_mistakes import Late, Prover, Verdict
 from .adopted import Product
-from .failed_tests import Finder
+from .failed_tests import Failed, Finder
 from .observed import Area, Behavior
 
 TROUBLE = (OSError, ValueError, subprocess.SubprocessError, _integrity.IntegrityError)  # What keeps a copy from being made or read.
@@ -49,10 +49,11 @@ SLOW = ("The first run of the tests, which also builds whatever the copy lacks, 
         "or name only the tests of this area.")
 
 
-def _finder(files: _places.Files, target: Path, argv: list[str]) -> Finder:
+def _finder(files: _places.Files, target: Path, area: Area, argv: list[str]) -> Finder:
     def tests() -> list[str]:
         sources = _project_code.Sources(target)
-        return [*sources.tests, *(name for name, text in sources.code.items() if name.endswith(".rs") and "#[test]" in text)]
+        cited = (_places.split(one)[0] for behavior in area.behaviors.values() for one in behavior.proof)
+        return list(dict.fromkeys([*sources.tests, *(name for name, text in sources.code.items() if name.endswith(".rs") and "#[test]" in text), *cited]))
 
     return Finder(files, tests, argv)
 
@@ -80,7 +81,7 @@ def _exits(argv: list[str], code: int) -> str:
     return f"{shlex.join(argv)} {'took too long' if code == STOPPED else f'exits {code}'} on the code as it is"
 
 
-def _due(area: Area, states: dict[str, tuple[_observed.State, list[str]]], product: Product, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
+def _due(area: Area, states: dict[str, tuple[_observed.State, list[str]]], files: _places.Files, product: Product, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
     """The requirements to prove, and why the others are not. Whoever asks for one has checked its sentence; `only` just
     leaves the others out."""
     due, left = [], {}
@@ -92,6 +93,8 @@ def _due(area: Area, states: dict[str, tuple[_observed.State, list[str]]], produ
             left[own] = problem
         elif not behavior.code:
             left[own] = "no code is cited."
+        elif problem := _observed.misplaced(files, behavior):
+            left[own] = problem
         elif asked:
             due.append(own)
         elif state.state == "stale" and not state.rerun:
@@ -121,13 +124,14 @@ class _Record:
         """The requirements that this command has proven and that a run for these ones speaks for."""
         return [own for own, held in saved["requirements"].items() if own in self.area.behaviors and held.get("proof", {}).get("argv") == self.argv and (not self.each or own in names)]
 
-    def fails(self, finder: Finder, names: list[str], code: int, printed: str) -> list[str]:
-        """Mark the requirements that this command proved and that fail now: those whose tests the output names or, when it
-        names no test, all of them. They read so until their code or tests change or the command passes."""
+    def fails(self, finder: Finder, names: list[str], code: int, failed: list[Failed]) -> list[str]:
+        """Mark the requirements whose tests fail now: those that these ones are or, where the output names none, all that
+        this command has proven. They read so until their code or tests change or the command passes."""
         with _adopted.locked(self.target, self.area.folder.name):
-            saved, files, failed = self.load(), _places.Files(self.target), _failed_tests.read(printed)
+            saved, files = self.load(), _places.Files(self.target)
             proven = self._proven(saved, names)
-            failing = [own for own in proven if not failed or any(finder.among(failed, cited) for cited in self.area.behaviors[own].proof)]
+            failing = [own for own in self.area.behaviors if own in saved["requirements"] and (own in proven or own in names)
+                       and any(finder.among(failed, cited) for cited in self.area.behaviors[own].proof)] if failed else proven
             for own in failing:
                 saved["requirements"][own]["failed"] = {"why": _exits(self.argv, code), "met": _observed.met(files, self.area.behaviors[own]), "at": _storage.now_iso()}
             if failing:
@@ -138,7 +142,7 @@ class _Record:
         """Take back that this command fails, and say for which requirements."""
         with _adopted.locked(self.target, self.area.folder.name):
             saved = self.load()
-            failed = [own for own in self._proven(saved, names) if saved["requirements"][own].pop("failed", None)]
+            failed = [own for own in dict.fromkeys([*self._proven(saved, names), *names]) if saved["requirements"].get(own, {}).pop("failed", None)]
             if failed:
                 _observed.save(self.area.folder, self.target, saved)
         return failed
@@ -168,9 +172,9 @@ class _Record:
             _observed.save(self.area.folder, self.target, saved)
         state, why = _observed.outcome(files, behavior, held["code"], proof)
         gaps = [one for one in verdict.unnoticed if (one["code"], one["made"]) not in behavior.gaps]
-        others = [bool(one["by"]) for one in gaps if "by" in one]
+        others = [bool(one["by"]) for one in gaps if "by" in one and "cut" not in one]
         return {**row, "state": state, "why": why, "named": verdict.named, "untried": verdict.untried, "accepted": len(verdict.unnoticed) - len(gaps), "others_notice": any(others),
-                "unnamed": not all(others), "noticed_lines": _observed.told(files, behavior, held["code"], verdict.noticed), **({"failed_with": verdict.tail} if verdict.tail else {})}
+                "unnamed": not all(others), "cut": any("cut" in one for one in gaps), "noticed_lines": _observed.told(files, behavior, held["code"], verdict.noticed), **({"failed_with": verdict.tail} if verdict.tail else {})}
 
 
 def _lacking(target: Path, copy: Path, said: str) -> list[str]:
@@ -192,18 +196,19 @@ def _begin(prover: Prover, record: _Record, names: list[str], budget: float, lim
         tests.begin(budget, prover.about, limits)
     except _sealed.SealError as error:
         streams = [tests.last[name] for name in ("stdout", "stderr")]
-        printed = "\n".join(streams)
-        failed = _failed_tests.read(printed)
+        printed, failed = "\n".join(streams), _failed_tests.read(*streams)
         if error.code == "tests-too-slow":
             raise _sealed.SealError(error.code, SLOW.format(budget=budget, more=max(1800, round(budget * 10, -2))), **error.details) from None
         if not failed and not _mistakes.UNBUILT.search(printed) and _run_counts.problem(_run_counts.read(*streams, root=prover.workspace.copy)):
             raise _sealed.SealError("no-tests-ran", f"{shlex.join(finder.argv)} runs no test. Cite the file whose tests run, or give another command.", **error.details) from None
         if error.code == "tests-fail-already":
-            error.details["failing"] = record.fails(finder, names, error.details["exit_code"], printed)
+            error.details["failing"] = record.fails(finder, names, error.details["exit_code"], failed)
             error.details["copy_notes"] = [*error.details.get("copy_notes", []), *_lacking(record.target, prover.workspace.copy, printed)]
-            if failed and not error.details["failing"] and not any(finder.among(failed, cited) for own in names for cited in record.area.behaviors[own].proof):
+            blamed = [own for own in names if any(finder.among(failed, cited) for cited in record.area.behaviors[own].proof)]
+            if failed and not finder.unread(failed) and not blamed:
                 others = list(dict.fromkeys(_redaction.redact(test.id)[:_mistakes.CODE] for test in failed))
                 raise _sealed.SealError("other-tests-fail", f"{_exits(finder.argv, error.details['exit_code'])}: {_observed.who(others)}. Leave out what fails, or mend it.", **error.details) from None
+            error.details["blamed"] = blamed
         raise
 
 
@@ -215,7 +220,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     record = _Record(target, area, argv, keep, tries)
 
     def waiting_in(files: _places.Files) -> tuple[list[str], dict[str, str]]:
-        return _due(area, _observed.states(area, record.load(), files, product.said), product, asked, only)
+        return _due(area, _observed.states(area, record.load(), files, product.said), files, product, asked, only)
 
     waiting, left = waiting_in(_places.Files(target))
     rows: dict[str, dict[str, Any]] = {}
@@ -233,7 +238,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
         files = _places.Files(workspace.copy)  # What is saved is what the tests met.
         for tested, names in groups.items():
             tests = _gaps._Tests(workspace, _filled(command, tested), env, started + budget, copying + _gaps.SPARE)
-            prover = Prover(workspace, tests, about, files, _finder(files, target, _filled(argv, tested)))
+            prover = Prover(workspace, tests, about, files, _finder(files, target, area, _filled(argv, tested)))
             if rows:
                 if tests.left() < usual * _gaps.ROOM:
                     break
@@ -261,9 +266,11 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
                 if not record.each or error.code not in AS_THEY_ARE:
                     raise
                 told = error.code in ("other-tests-fail", "no-tests-ran")  # These errors name the command.
+                blamed = error.details.get("blamed")
                 for own in [own for own in names if own in waiting]:  # The others have tests of their own.
-                    rows[own] = {"title": area.behaviors[own].title, "tried": 0, "noticed": 0, "state": AS_THEY_ARE[error.code],
-                                 "why": [str(error) if told else _exits(_filled(argv, tested), error.details["exit_code"])], "failed_with": _tail(error.details)}
+                    spared = bool(blamed) and own not in blamed
+                    why = str(error) if told else f"{_exits(_filled(argv, tested), error.details['exit_code'])}{': a test of ' + ', '.join(blamed) + ' fails, and none of its own' if spared else ''}"
+                    rows[own] = {"title": area.behaviors[own].title, "tried": 0, "noticed": 0, "state": "untried" if spared else AS_THEY_ARE[error.code], "why": [why], "failed_with": _tail(error.details)}
                     waiting.remove(own)
                 report |= {"success": False, "hints": list(dict.fromkeys([*report["hints"], *([] if told else [str(error)]), *error.details.get("copy_notes", [])]))}
             finally:
@@ -272,9 +279,10 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
         _check.protect(product.folder, target, area.folder.name, _ways.find(target)[1], [own for own in asked if own in rows])
     ended = time.monotonic()
     each = (ended - begun) / len(rows) if rows else (tries + 2) * usual
-    needed = 100 * math.ceil(1.5 * ((begun or ended) - started + each * len(waiting)) / 100)  # The copy and its first build again, and room for slower ones.
+    needed = max(100 * math.ceil(1.5 * ((begun or ended) - started + each * len(waiting)) / 100),  # The copy and its first build again, and room for slower ones.
+                 budget if rows else 2 * budget)  # Nothing came of this much.
     said = _next(rows, report["left"]) if not waiting else \
-        f"The time was up; one run of these tests takes {usual:.1f} seconds. Run it again in the background with --budget {max(needed, budget):g}, and it goes on with {', '.join(waiting)}."
+        f"The time was up; one run of these tests takes {usual:.1f} seconds. Run it again in the background with --budget {needed:g}, and it goes on with {', '.join(waiting)}."
     return {**report, **about, "waiting": waiting, "seconds": round(ended - started, 1), "each_run": round(usual, 1), "next_action": said}
 
 
@@ -286,6 +294,8 @@ def _next(rows: dict[str, dict[str, Any]], left: dict[str, str]) -> str:
         rest = "adopt check says what comes next." if not left else "write or name a test for what has none, the riskiest first, then prove it." if set(left.values()) == {NO_TEST} else \
             "put right what the lines above say, then prove them."
         return f"Commit the list with its records. Then {rest}" if rows else f"{rest[0].upper()}{rest[1:]}" if left else "Nothing here waits for a proof."
+    if cut := [own for own in open_ if rows[own]["cut"]]:
+        return f"Give a command that goes on after a test fails, as cargo test --no-fail-fast does and others without --bail or -x, and prove {', '.join(cut)} again."
     if unnamed := [own for own in open_ if rows[own]["unnamed"]]:
         return f"Give a command that runs only the tests that {', '.join(unnamed)} cites, so that it is clear which one fails, and prove it again."
     named = any(rows[own]["others_notice"] for own in open_)
@@ -312,7 +322,7 @@ def _headline(own: str, row: dict[str, Any]) -> str:
 def text(payload: dict[str, Any]) -> list[str]:
     """Readable `adopt prove` output."""
     states, waiting = Counter(row["state"] for row in payload.get("requirements", {}).values()), payload.get("waiting", [])
-    status = _wording.plain_status(False) if not payload["success"] else "UNFINISHED" if waiting else "GAPS" if states.keys() - {"verified"} else _wording.plain_status(True)
+    status = _wording.plain_status(False) if not payload["success"] else "UNFINISHED" if waiting else "GAPS" if states.keys() - {"verified"} or payload.get("left") and not states else _wording.plain_status(True)
     counts = ", ".join([f"{count} {state}" for state, count in states.most_common()] + ([f"{len(waiting)} not tried yet"] if waiting else []))
     lines = [f"{_policy.PRODUCT} ADOPT PROVE", f"Status: {status}" + (f": {counts}" if counts else "")]
     if "error" in payload:
@@ -333,6 +343,8 @@ def run(args: Any) -> int:
     try:
         if not argv or not all(argv):
             raise ValueError("Pass the test command after --, such as -- npm test.")
+        if any(_redaction.redact(word) != word for word in argv):
+            raise ValueError("The test command holds a secret, and the list that you commit keeps the command. Set it as a variable before this command, and name that with --keep-env.")
         if not 0 < args.budget <= 86400:
             raise ValueError("Give --budget from 1 to 86400 seconds.")
         if args.each < 1:
