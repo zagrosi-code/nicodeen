@@ -592,6 +592,17 @@ def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
     assert forge.pull_requests.repositories(repo, None) == [("github.com-work", "acme", "app")]
 
 
+def test_the_repository_chosen_in_gh_comes_first(forge, repo):
+    """`gh repo set-default` writes its answer into the checkout's Git settings."""
+    for remote, owner in (("origin", "me"), ("upstream", "acme")):
+        git(repo, "remote", "add", remote, f"https://github.com/{owner}/app")
+    mine, theirs = ("github.com", "me", "app"), ("github.com", "acme", "app")
+    assert forge.pull_requests.repositories(repo, None) == [theirs, mine]
+    for said, place in (("base", mine), ("acme/other", ("github.com", "acme", "other"))):
+        git(repo, "config", "remote.origin.gh-resolved", said)
+        assert forge.pull_requests.repositories(repo, None)[0] == place
+
+
 def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
     monkeypatch.setattr(forge.pull_requests, "_gh", lambda *args: json.dumps({"data": {"repository": None}}))
     assert "that this account can read" in github("queue", code=1)["error"]
