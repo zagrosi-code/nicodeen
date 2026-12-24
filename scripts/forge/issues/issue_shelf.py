@@ -17,7 +17,7 @@ from ..implement import session_links as _session_links
 from . import issue_reader as _issue_reader
 from . import issue_text as _issue_text
 
-STORE = "nicodeen-issues"  # In Git's own folder, which all working trees share and which outlives them.
+STORE = "nicodeen/issues"  # In Git's own folder, beside the states that undo saves: all working trees share it, and it outlives them.
 OWN = ("numbers", "open", "labels", "most", "seen")  # What each working tree has for itself: the list it asked for, and what `issues read` showed in it.
 
 Kept = dict[str, Any]
@@ -64,7 +64,7 @@ def shelf(root: Path, place: _issue_reader.Place) -> Shelf:
     folder = Path(_storage.ignored_folder(str(own.parent), own.name))
     for common in shared:
         with suppress(OSError):
-            common.mkdir(exist_ok=True)
+            common.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryFile(dir=common):
                 folder = common
     return Shelf(folder / ("~".join(place).lower() + ".json"), _tree(root))

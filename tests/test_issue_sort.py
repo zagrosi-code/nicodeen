@@ -236,7 +236,7 @@ def test_all_working_trees_share_what_was_sorted(tracker, issues, sort, repo):
     assert issues("sort")["sorted"] == 1 and "#4" not in issues("sort", text=True)
     git(repo, "worktree", "remove", "--force", str(other))
     issues("list")
-    [shelf] = (repo / ".git/nicodeen-issues").glob("*.json")
+    [shelf] = (repo / ".git/nicodeen/issues").glob("*.json")
     assert list(json.loads(shelf.read_text(encoding="utf-8"))["trees"]) == [str(repo)]
 
 
@@ -252,7 +252,7 @@ def test_where_gits_folder_is_closed_a_tree_keeps_its_own(forge, tracker, issues
     monkeypatch.setattr(forge.issue_shelf.tempfile, "TemporaryFile", closed)
     issues("list")
     assert sort([READY])["sorted"] == 1 and issues("list")["read"] == 0
-    assert (repo / ".nicodeen/issues/github.com~acme~shop.json").exists() and not list((repo / ".git/nicodeen-issues").iterdir()) and git(repo, "status", "--porcelain") == ""
+    assert (repo / ".nicodeen/issues/github.com~acme~shop.json").exists() and not list((repo / ".git/nicodeen/issues").iterdir()) and git(repo, "status", "--porcelain") == ""
 
 
 def test_an_empty_tracker_has_nothing_to_sort(github, issues):

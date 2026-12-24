@@ -138,7 +138,7 @@ TEST_MANIFEST = {
     "test_invoice_contract.py": "a78e5abb2e7f3bc8fcc7304b1303f5dd3febed403840c9c59df69b0575ff9488",
     "test_issue_send.py": "ec9c4c1979fe02bd9c5d7af134ef53b83eff20be51a9ee88e291380c38950209",
     "test_issue_skill.py": "3de8bd38223b70359adc1a59e5d95f671ec369b175450a01ac50fd31d04f0f9d",
-    "test_issue_sort.py": "5413aec2396c4cf46bd35173a89be4194601d24bdaa6c7f49d185660935dc46c",
+    "test_issue_sort.py": "7c3206493098b4f3f2ea5483e27f234f44663c06ecd3a53a0b11500d55166a1e",
     "test_issue_source.py": "341b143e1b79593657be05c472ecf245cbb9f9ae301c6a90c20ae153b1582349",
     "test_issues.py": "8eadc67c76d22f2f6022fc3ad9d878b4c32fd6a01cbffa3b95d234e9fe0d5493",
     "test_journey_review.py": "d7f156fb9f62801aa341b18471ddbefca09f7d4706004bdc89096313988a3420",
