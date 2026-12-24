@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
 from urllib.parse import unquote, urlsplit
 
+from ..core import git_files as _git_files
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core import wording as _wording
@@ -331,7 +332,7 @@ def find(search: Search, out: Path) -> dict[str, Any]:
                 if len(content) > SIZE:
                     search.large += 1
                     continue
-                blob = content if isinstance(content, str) else _undo_store.blob_id(content, search.like)
+                blob = content if isinstance(content, str) else _git_files.blob_id(content, search.like)
                 if isinstance(content, bytes):
                     held.setdefault(blob, content)
                 seen.setdefault(name, []).append((at if 0 <= at < LAST else 0.0, blob, source, place))
@@ -416,7 +417,7 @@ def _present(search: Search, name: str) -> str | None:
     """Git's name for a file's present content."""
     path = search.root / name
     try:
-        return _undo_store.blob_id(path.read_bytes(), search.like) if path.is_file() and path.stat().st_size <= SIZE else None
+        return _git_files.blob_id(path.read_bytes(), search.like) if path.is_file() and path.stat().st_size <= SIZE else None
     except OSError:
         return None
 

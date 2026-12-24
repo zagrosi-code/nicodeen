@@ -564,19 +564,19 @@ def test_docs_name_every_hook_error_code():
 
 
 def test_docs_name_every_rule_and_limit(forge):
-    text, guardrails, limits = ((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8")
+    text, guardrails, limits = (" ".join((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8").split())
                                 for name in ("hooks", "guardrails", "guardrails-limits"))
     assert all(f"`{rule}`" in guardrails for rule in forge.guard_config.RULES)
     for phrase in ("https://github.com/openai/codex/issues/23411", "`write_stdin`",
                    "https://github.com/openai/codex/issues/16732", "only from 0.123",
                    "https://github.com/anthropics/claude-code/issues/17088", "scripts, interpreters", "MCP tools",
-                   "| sh", "`source .env && env`", "copies made by\n  unread programs", "Git configuration the agent changes",
+                   "| sh", "`source .env && env`", "copies made by unread programs", "Git configuration the agent changes",
                    "nicodeen's own `install` put versions there", "can replace the guard by writing there",
                    "can't start `python3` at all", "about 0.3 seconds",
                    "Users, not agents, run `hooks uninstall`",
                    "It never gives full protection", "is unknown", "A recursive read", "check the `push_allow`",
                    "`stash apply` or `pop`", "clean filters", "`hooks install --guardrails`; the guard denies",
-                   "look for in the working\n  folder before `PATH`", "use\n  `--body-file`",
+                   "look for in the working folder before `PATH`", "use `--body-file`",
                    "a locale or terminal one", "A `git commit` message counts as text",
                    "followed by a word only the shell knows", "`read-tree -u`", "as `where` does"):
         assert phrase in limits, phrase
@@ -587,7 +587,7 @@ def test_docs_name_every_rule_and_limit(forge):
                    "when it would discard uncommitted changes to the config", "Commit it, or ignore it in Git",
                    "in nicodeen's own answers", "the hook exits 2 with the cause and the way out"):
         assert phrase in guardrails, phrase
-    updates = text.split("## Trust and updates", 1)[1].split("\n## ", 1)[0]
+    updates = text.split("## Trust and updates", 1)[1].split(" ## ", 1)[0]
     for phrase in ("Installed hooks follow updates", "(`.orphaned_at`)", "`hooks_notice`",
-                   "Run `hooks uninstall` before you remove\n  nicodeen"):
+                   "Run `hooks uninstall` before you remove nicodeen"):
         assert phrase in updates, phrase
