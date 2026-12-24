@@ -64,7 +64,7 @@ class Modules:
         is a guess, and so is a loose one in the src folder of another part."""
         if module.rpartition("/")[2] not in self.names:
             return {}
-        if files := [file for way in self._ways(posixpath.dirname(path)) for file in self.files.get(way + module, ())]:
+        if files := {file for way in self._ways(posixpath.dirname(path)) for file in self.files.get(way + module, ())}:
             return guesses(files)
         files = self.below.get(module, ())
         return guesses(files, "/" not in module and not any(file.endswith("/__init__.py") for file in files))

@@ -156,6 +156,9 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
      [], ["jobs/a.py", "jobs/main.py"]),
     ({"kit/__init__.py": "def load(): return 1\n", "kit/orders.py": "", "main.py": "import kit.orders\nkit.load()\n", "a.py": "import kit.orders\nkit.orders.x\n"},
      ["main.py"], []),
+    # One file is sure, by whichever of the folders above it is found.
+    ({"src/shop/edited.py": "def load(): return 1\n", "src/shop/__init__.py": "", "src/shop/views.py": "from shop.edited import load\n",
+      "src/main.py": "from shop.edited import load\n", "run.py": "import shop.edited\nshop.edited.load()\n"}, ["run.py", "src/main.py", "src/shop/views.py"], []),
     # The file that is started decides which of those above goes first, also where one stands beside the import. The one of another part is not meant.
     ({"b/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "config.py": "LIMIT = 2\n", "a/src/config.py": "LIMIT = 3\n"}, [], ["b/app/views.py"]),
     ({"config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/config.py": "LIMIT = 2\n"}, [], ["b/app/views.py"]),
