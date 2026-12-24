@@ -175,7 +175,7 @@ def _tasks(plans: list[Plan], share: Collection[str]) -> dict[str, Task]:
                 silent.append(section)
             keys = _scheduling.path_keys(plan.target, (name for name in files if not _collisions._owns(share, name)))
             after = [plan.name(name) for name in plan.dependencies.get(section, []) if name not in plan.built]
-            found[plan.name(section)] = Task(plan.name(section), plan, section, after, keys, _collisions.Work(files, text),
+            found[plan.name(section)] = Task(plan.name(section), plan, section, after, keys, _collisions.Work(files, text, plan.target),
                                              WEIGHTS[metrics["effort"]])
         if silent:
             raise ChoiceError({"success": False, "planning_dir": str(plan.folder), "layers": [],
@@ -193,20 +193,12 @@ class OpenWork:
     def __init__(self, plans: list[Plan], *, share: Collection[str] = (), apart: Collection[str] = ()):
         self.share = share
         self.tasks = _tasks(plans, share)
-        self.collisions: list[_collisions.Collision] = []
-        self.guesses: dict[str, dict[str, _collisions.Guess]] = {}
         self.ruled = {plan.name(section): row for plan in plans for section, row in plan.readiness["unproven_sections"].items()}
         self.lost = {plan.name(section): names for plan in plans for section, names in unknown(plan).items()}
         self.needs = {name: list(task.after) for name, task in self.tasks.items()}
         before = {name: self._before(name) for name in self.tasks}
-        nobody = [set(apart)]
-        for target in {task.plan.target for task in self.tasks.values()}:
-            works = {name: task.work for name, task in self.tasks.items() if task.plan.target == target}
-            found = _collisions.find(target, works, before, share=share, apart=apart)
-            self.collisions += found.collisions
-            self.guesses |= found.guesses
-            nobody.append(set(found.nobody))
-        self.nobody = sorted(set.intersection(*nobody)) if self.tasks else []  # Files to keep sections apart that none of them is known to write.
+        self.collisions, self.guesses, nobody = _collisions.find({name: task.work for name, task in self.tasks.items()}, before, share=share, apart=apart)
+        self.nobody = sorted({*nobody})  # Files to keep sections apart that none of them is known to write.
         for item in self.collisions:
             if item.last and item.last not in self._before(first := item.left if item.last == item.right else item.right):
                 self.needs[item.last].append(first)  # Else this order would close a circle: they only never go on at once.

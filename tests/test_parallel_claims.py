@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
@@ -174,6 +175,32 @@ def test_a_plan_that_changed_since_is_named(runtime, hand_out):
     parallel(runtime, worker.repo, "resume", "--section", "one", "--say", "Count the sheep too.")
     page = (worker.folder / PLAN / f"implementation/verification/parallel/{worker.section}-worker.md").read_text(encoding="utf-8")
     assert "It also counts sheep." in page and "The coordinator says: Count the sheep too." in page and "The runs you recorded count no more." in page
+
+
+def test_a_plan_that_names_other_files_since_gives_them_to_its_worker(runtime, hand_out):
+    worker, _ = hand_out("one", "two")
+    worker.build()
+    plan = worker.repo / PLAN / "sections" / f"{worker.section}.md"
+    plan.write_text(plan.read_text().replace("src/one.py", "src/sheep.py"))
+    assert "plan-changed" in worker.report()
+    parallel(runtime, worker.repo, "check", "--section", "one", code=1)
+    parallel(runtime, worker.repo, "resume", "--section", "one")
+    (worker.folder / "src/one.py").rename(worker.folder / "src/sheep.py")
+    worker.owns = ("src/sheep.py", worker.owns[1])
+    worker.verify("--before", git(worker.repo, "rev-parse", "HEAD"))
+    worker.verify()
+    assert worker.report() == {}, "it owns what its section names now"
+    worker.make("src/one.py")
+    worker.verify()
+    assert set(worker.report()) == {"outside:src/one.py"}
+
+
+@pytest.mark.parametrize(("path", "its_own"), (
+    ("web/__snapshots__/login.test.ts.snap", True), ("web/__snapshots__/login.test.tsx.snap", False), ("web/__snapshots__/logins.test.ts.snap", False),
+    ("shop/web/__snapshots__/login.test.ts.snap", False), ("tests/__snapshots__/test_cart.ambr", True), ("tests/__snapshots__/test_cart/total.svg", True),
+    ("tests/__snapshots__/test_carts.ambr", False), ("__snapshots__/top.test.js.snap", True), ("web/login.test.ts.snap", False), ("web/__snapshots__/", False)))
+def test_the_snapshots_of_a_test_belong_to_its_section(runtime, path, its_own):
+    assert runtime.parallel_claims._snapshot(["web/login.test.ts", "tests/test_cart.py", "top.test.js"], path) is its_own
 
 
 def test_marks_of_a_conflict_are_named(runtime, hand_out):
@@ -363,8 +390,10 @@ def test_a_report_of_another_shape_counts_for_nothing(runtime, hand_out):
     worker, = hand_out("one")
     worker.build()
     path = worker.folder / PLAN / f"implementation/verification/parallel/{worker.section}-told.json"
-    for damage in ("[]", "{", '{"status": "merged", "at": "2026-12-23T00:00:00+00:00"}', '{"status": "done", "at": "yesterday"}', '{"status": "done", "at": 3}'):
+    now = runtime.parallel_ledger.now()
+    for damage in ("[]", "{", f'{{"status": "merged", "at": "{now}"}}', '{"status": "done", "at": "yesterday"}', '{"status": "done", "at": 3}',
+                   '{"status": "done", "at": "2026-12-23T00:00:00Z"}'):  # From before the hand-out.
         path.write_text(damage)
         assert parallel(runtime, worker.repo, "check", code=1)["sections"][0]["open"][0]["id"] == "no-report", damage
-    path.write_text('{"status": "done", "at": "2026-12-23T00:00:00Z", "files": 3, "tests": {"a": 1}}')
+    path.write_text(json.dumps({"status": "done", "at": now.replace("+00:00", "Z"), "files": 3, "tests": {"a": 1}}))
     assert parallel(runtime, worker.repo, "check")["success"]

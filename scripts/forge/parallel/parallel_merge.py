@@ -82,7 +82,7 @@ class _Merge:
         """A check that passed in the worktree fails here: because of what came in since its worker saw it, or because of this checkout."""
         shown, end = _wording.pretty_command(argv), "\n".join(said.splitlines()[-15:])
         if self.worker.base != self.before:
-            raise NotIn("together", f"with what came in since it started, `{shown}` fails. That work is in its folder now:\n{end}", theirs=True)
+            raise NotIn("together", f"with what came in since it started, `{shown}` fails:\n{end}", theirs=True)
         raise NotIn("here", f"`{shown}` passes in {self.worker.worktree} and fails in {self.root}, although the files are the same:\n{end}")
 
     # The steps
@@ -249,7 +249,7 @@ class _Merge:
                             end = "\n".join(said.splitlines()[-15:])
                             knew = _provenance.is_ancestor(self.root, other.merge, self.worker.base)  # Then it broke that itself.
                             raise NotIn("breaks" if knew else "together", f"with it, `{_wording.pretty_command(check)}` of {other.section} fails, which came in "
-                                                                          f"since it started. That work is in its folder now:\n{end}", theirs=True)
+                                                                          f"since it started:\n{end}", theirs=True)
 
     def record(self) -> None:
         """Record the section in the coordinator's checkout, with the runs that were captured there."""
@@ -304,13 +304,15 @@ def _brought_in(root: Path, base: str, commit: str) -> str:
     return next((merge for merge in listed if _provenance.is_ancestor(root, commit, merge)), "") if commit != base else ""
 
 
-def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool = True) -> _ledger.Worker:
+def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool = True) -> None:
     """Merge what came in since into a worker's own branch, so that it goes on from there."""
     folder = Path(worker.worktree)
     if not _provenance.is_ancestor(folder, head, "HEAD"):
         with _worktree.without(folder, worker.leave_out):
-            _worktree.run(folder, ["git", "merge", "--no-ff", "--no-edit" if commit else "--no-commit", head])
-    return _ledger.change(run, worker.section, base=head)
+            _, said = _worktree.run(folder, ["git", "merge", "--no-ff", "--no-edit" if commit else "--no-commit", head])
+        if not any(_provenance.is_ancestor(folder, head, side) for side in ("HEAD", "MERGE_HEAD")):
+            raise NotIn("folder", f"What came in since it started does not go into {folder}: {said}")
+    _ledger.change(run, worker.section, base=head)
 
 
 def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], waiver: list[str] | None = None) -> _ledger.Worker:
@@ -323,10 +325,14 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
         step.record()
     except (OSError, ValueError) as exc:
         why = exc if isinstance(exc, NotIn) else NotIn("here", str(exc))
-        left = step.take_back()
-        if why.kind in {"together", "red"} and not left:
-            _follow(run, run.workers[worker.section], step.before)
-        raise _keep(run, worker, NotIn(why.kind, f"{why}\n{left}" if left else str(why), theirs=why.theirs and not left), step.before if step.after else "") from exc
+        says, left = [str(why)], step.take_back()
+        if why.kind in {"together", "red"} and not left and step.before != worker.base:
+            try:
+                _follow(run, run.workers[worker.section], step.before)
+                says.append("What came in since it started is in its folder now.")
+            except (OSError, ValueError) as stuck:
+                left = str(stuck)
+        raise _keep(run, worker, NotIn(why.kind, "\n".join(filter(None, [*says, left])), theirs=why.theirs and not left), step.before if step.after else "") from exc
     return _is_in(run, worker, step.after)  # Its record stands from here on, so nothing takes the merge back any more.
 
 

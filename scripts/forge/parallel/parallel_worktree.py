@@ -156,10 +156,17 @@ def included(root: Path) -> list[str]:
     return [os.fsdecode(name) for name in (ignored or b"").split(b"\0") if name]
 
 
-def settings_changed(root: Path, folder: Path) -> list[str]:
-    """The local settings that a worktree was given and that are other ones now, such as a `.env.test` that got one more line."""
-    return [name for name in included(root) if fnmatch.fnmatch(PurePosixPath(name).name, ".env*") and (folder / name).is_file()
-            and (folder / name).read_bytes() != (root / name).read_bytes()]
+def settings_changed(root: Path, folder: Path, since: float) -> list[str]:
+    """The ignored files that a worktree was given and that somebody changed there since, such as a `.env.test` that got one more line. Data, such as
+    the database that the checks fill, is none of them."""
+    found = []
+    for name in included(root):
+        place = folder / name
+        if not _tool_files.in_tool_folder(name) and place.is_file() and place.stat().st_mtime > since:
+            now = place.read_bytes()
+            if b"\0" not in now[:8192] and not ((root / name).is_file() and now == (root / name).read_bytes()):
+                found.append(name)
+    return found
 
 
 def missed(root: Path, installed: Collection[Install], copied: Collection[str]) -> tuple[list[str], list[str]]:

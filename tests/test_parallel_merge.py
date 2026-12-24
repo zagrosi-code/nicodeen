@@ -16,7 +16,7 @@ import pytest
 from attestation_support import PLAN, commit, forge as load, git, run
 from parallel_support import Hosts, Part, RUNNER, in_process, parallel, plan_repo, records, there, write_files
 from runtime_support import runtime_scope
-from test_parallel_claims import Desk, owns, SECTIONS
+from test_parallel_claims import Desk, owns, SECTIONS, settle
 
 ONE, TWO = SECTIONS["one"], SECTIONS["two"]
 
@@ -142,10 +142,10 @@ def test_both_sides_of_a_clash_go_to_the_worker(runtime, built):
     parallel(runtime, repo, "resume", "--section", "two")
     two.verify()
     assert set(two.report()) == {"conflict:shared.txt"}
-    write_files(two.folder, {"shared.txt": f"first line of {ONE}\nfirst line of {TWO}\n"})
+    write_files(two.folder, {"shared.txt": f"first line of {ONE} and {TWO}\n"})
     two.verify()
     assert two.report() == {}
-    assert merge(runtime, repo)["came_in"] == [TWO] and (repo / "shared.txt").read_text().count("first line") == 2
+    assert merge(runtime, repo)["came_in"] == [TWO] and (repo / "shared.txt").read_text() == f"first line of {ONE} and {TWO}\n"
 
 
 def test_changes_in_this_checkout_are_left_alone(runtime, built):
@@ -180,9 +180,17 @@ def test_what_a_commit_hook_adds_is_held_against_the_section_too(runtime, built)
     assert "it changed made.txt, which its section does not name" in page.read_text(encoding="utf-8")
     one.verify()
     assert set(one.report()) == {"outside:made.txt"}
-    parallel(runtime, one.repo, "check", code=1)
-    parallel(runtime, one.repo, "check", "--section", "one", "--accept", "outside:made.txt", "--reason", "The hook keeps a list of what is there.")
-    assert merge(runtime, one.repo)["came_in"] == [ONE] and (one.repo / "made.txt").is_file()
+    settle(runtime, one, "outside:made.txt")
+    hook.write_text("#!/bin/sh\necho made anew > made.txt && git add made.txt\n")
+    one.make(one.owns[0], text="value = 2\n")
+    one.verify()
+    assert one.report() == {}
+    assert "it changed made.txt" in merge(runtime, one.repo, code=1)["not_in"][ONE], "somebody accepted what stood there before"
+    parallel(runtime, one.repo, "resume", "--section", "one")
+    one.verify()
+    assert set(one.report()) == {"outside:made.txt"}
+    settle(runtime, one, "outside:made.txt")
+    assert merge(runtime, one.repo)["came_in"] == [ONE] and (one.repo / "made.txt").read_text() == "made anew\n"
 
 
 def test_what_a_tool_leaves_does_not_come_in(runtime, built):
@@ -416,23 +424,26 @@ def test_clean_never_drops_work(runtime, tmp_path):
 
 
 def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypatch):
-    """A file that Git ignores does not come in, whether its section names it or its worker did. It stays where it is, and its worktree too."""
+    """A file that Git ignores does not come in, whether its section names it, its worker did, or it was given to the worktree and is another one now.
+    It stays where it is, and its worktree too. The user's own change of one, and data that the checks fill, are no work of a section."""
     Hosts(tmp_path / "bin", monkeypatch)
     in_process(runtime, monkeypatch)
-    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "local.cfg")), TWO: Part(owns("two"))}, ignore="*.cfg\n.env*\n", files={".worktreeinclude": ".env*\n"})
-    write_files(repo, {".env.test": "PORT=1", ".env": "A=1"})
+    given = ".env*\nsettings/\n*.db\n"
+    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "local.cfg")), TWO: Part(owns("two"))}, ignore=f"*.cfg\n{given}", files={".worktreeinclude": given})
+    write_files(repo, {".env.test": "PORT=1", ".env": "A=1", "settings/local.json": "{}", "settings/mine.json": "{}", "test.db": "\0"})
     parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
     one = Desk(runtime, repo, "one")
     one.owns = (*owns("one"), "local.cfg")
-    write_files(repo, {"local.cfg": "mine"})
-    write_files(one.folder, {"local.cfg": "its own", "keys/made.cfg": "made", "keys/other.cfg": "nobody speaks of it", ".env.test": "PORT=1\nMODE=2"})
+    write_files(repo, {"local.cfg": "mine", "settings/mine.json": "[]"})
+    write_files(one.folder, {"local.cfg": "its own", "keys/made.cfg": "made", "keys/other.cfg": "nobody speaks of it", ".env.test": "PORT=1\nMODE=2",
+                             "settings/local.json": "[]", "test.db": "\0\0"})
     one.build()
-    hidden = {"hidden:.env.test", "hidden:keys/made.cfg", "hidden:local.cfg"}
+    hidden = {"hidden:.env.test", "hidden:keys/made.cfg", "hidden:local.cfg", "hidden:settings/local.json"}
     assert set(one.report("--file", "keys/made.cfg")) == hidden
     parallel(runtime, repo, "check", "--section", "one", code=1)
     parallel(runtime, repo, "check", "--section", "one", *(word for name in hidden for word in ("--accept", name)), "--reason", "Everybody has their own.")
     report = merge(runtime, repo, "--section", "one")
-    assert report["came_in"] == [ONE] and any("Git ignores .env.test, keys/made.cfg, local.cfg, which is only there" in note for note in report["notes"]), report["notes"]
+    assert report["came_in"] == [ONE] and any("Git ignores .env.test, keys/made.cfg, local.cfg" in note for note in report["notes"]), report["notes"]
     assert (one.folder / "local.cfg").read_text() == "its own" and (repo / "local.cfg").read_text() == "mine"
 
 

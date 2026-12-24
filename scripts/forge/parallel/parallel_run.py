@@ -160,19 +160,17 @@ def resume(args: argparse.Namespace) -> int:
             now = _view.stage(found, worker)
         opens = [*now.open, *([f"The coordinator says: {args.say}"] if args.say else [])] or ["Go on from what is in your folder."]
         host, headless = (args.host or [""])[0], bool(worker.attempts and worker.attempts[-1].folder)
-        rows, why = [], ""
+        if host:
+            _hosts.installed(host)
+        whose, rows, why = host or build.whose(worker), [], ""
+        given = {"model": _models(args.model or [], [whose]).get(whose), "minutes": args.minutes, "more": [*worker.own.get(whose, {}).get("more", []), *words]}
+        if host or any(given.values()):  # A host that was named for this section keeps it.
+            own = worker.own.get(whose, {}) | {name: value for name, value in given.items() if value}
+            _ledger.change(found, worker.section, own={**worker.own, whose: own})
         if headless or args.launch or host or args.fresh:
-            if host:
-                _hosts.installed(host)
-            whose = host or (worker.attempts[-1].host if headless else build.host(worker))
-            given = {"model": _models(args.model or [], [whose]).get(whose), "minutes": args.minutes, "more": [*worker.own.get(whose, {}).get("more", []), *words]}
-            if host or any(given.values()):  # A host that was named for this section keeps it.
-                own = worker.own.get(whose, {}) | {name: value for name, value in given.items() if value}
-                _ledger.change(found, worker.section, own={**worker.own, whose: own})
-            why = build.send(worker, _worker.ASKED, opens, host=host, fresh=args.fresh or not headless)
+            why = build.send(worker, _worker.ASKED, opens, host=whose, fresh=args.fresh or not headless)
         else:
             build.prepare(worker, opens)
-            whose = worker.attempts[-1].host if worker.attempts else build.host(worker)
             _worker.by_hand(found, worker, whose, _worker.ASKED, build.chosen(worker, whose)["model"])
             rows.append(build.words(worker, whose))
         stages = build.stages()

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from attestation_support import PLAN, forge as load, run
+from attestation_support import PLAN, commit, forge as load, run
 from forge_test_helpers import run_text
 from parallel_support import Part, commit_files, parallel, plan_repo, planned_project, write_files
 from test_project_ledger import AUTH, BILLING
@@ -203,9 +203,33 @@ def test_a_lock_file_above_the_folder_that_the_plan_builds_in(runtime, tmp_path)
     assert report["now"] == [ONE, TWO] and meets(report, apart=False) == {"pnpm-lock.yaml": [ONE, TWO]}
 
 
+def test_units_in_folders_of_their_own_meet_in_the_lock_file_above_both(runtime, tmp_path):
+    repo, project = planned_project(tmp_path)
+    for unit, name in ((AUTH, "auth"), ("03-search", "search")):
+        write_files(repo, {f"apps/{name}/package.json": "{}"})
+        page = project / unit / f"sections/section-01-{name}.md"
+        page.write_text(page.read_text().replace(f"src/{name}.py", "package.json"))
+        run(runtime, "implement-setup", "--sections-dir", str(page.parent), "--target-dir", str(repo / "apps" / name))
+    write_files(repo, {"pnpm-lock.yaml": ""})
+    commit(repo, "a package for each unit")
+    one, other = f"{AUTH}/section-01-auth", "03-search/section-01-search"
+
+    def plan(*words: str) -> dict:
+        code, report = run(runtime, "parallel", "plan", "--project-dir", str(project), "--workers", "4", *words)
+        assert code == 0, report
+        return report
+    why = f"both would write pnpm-lock.yaml ({one}: package.json changes it; {other}: package.json changes it)"
+    assert waits(plan()) == {other: ([one], why.replace(f"{one}: package.json changes it; {other}: ", ""))}
+    for name in ("pnpm-lock.yaml", "../../pnpm-lock.yaml"):
+        report = plan("--share", name)
+        assert not report["waiting"] and meets(report, apart=False) == {"pnpm-lock.yaml": [one, other]}, "it goes by both names"
+        assert "notes" not in plan("--apart", name)
+
+
 def test_a_new_folder_beside_others_meets_what_lists_them(runtime, tmp_path):
     names = ("users", "orders", "bills", "mails")
     files = {f"src/modules/{name}/{part}.ts": "export {};\n" for name in names for part in ("index", "service")}
+    files |= {f"docs/pages/page{number}/text.md": "" for number in range(9)}  # As deep, and beside something else.
     files["src/app.ts"] = "".join(f"import {{ {name} }} from './modules/{name}';\n" for name in names)
     repo = plan_repo(tmp_path, {ONE: Part(("src/modules/teams/index.ts", "src/modules/teams/service.ts")), TWO: Part(("src/modules/plans",)), THREE: Part(("lib/three.ts",))}, files=files)
     report = parallel(runtime, repo, "plan", "--workers", "3")

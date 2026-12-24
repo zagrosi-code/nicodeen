@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Collection, Iterable, Iterator, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
@@ -85,6 +86,12 @@ def told(worker: _ledger.Worker) -> dict[str, Any]:
     return {**texts, **lists, "at": at} if texts["status"] in {DONE, BLOCKED} else {}
 
 
+def answered(worker: _ledger.Worker) -> dict[str, Any]:
+    """What a worker reported since it was sent to work last, or nothing: an older report says nothing of what it was sent for."""
+    said, sent = told(worker), worker.attempts[-1].started_at if worker.attempts else ""
+    return said if said and (not sent or datetime.fromisoformat(said["at"]) >= datetime.fromisoformat(sent)) else {}
+
+
 def compare(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> list[Finding]:
     """Everything in a worker's worktree that its words or its section contradict, without what was settled with a reason."""
     if not said:
@@ -110,14 +117,14 @@ def _branch(worker: _ledger.Worker) -> Iterator[Finding]:
 
 # Its files
 
-def _diff(worker: _ledger.Worker) -> str:
-    """The worktree as it is, and as it would be committed, against the commit it builds on."""
+def _diff(worker: _ledger.Worker, commit: str = "") -> str:
+    """The worktree as it is, and as it would be committed, or a commit of all of it, against the commit it builds on."""
     root = Path(worker.worktree)
-    with _worktree.scratch_index(root, worker.leave_out, "--intent-to-add") as env:
+    with nullcontext(_worktree.environment()) if commit else _worktree.scratch_index(root, worker.leave_out, "--intent-to-add") as env:
         env.pop("GIT_DIFF_OPTS", None)  # It could widen the hunks, which are read one by one.
         ran = _integrity._git(root, "-c", f"core.bigFileThreshold={_change_snapshot.MAX_TEXT}", "diff", "--no-color", "--no-ext-diff", "--no-textconv",
-                              "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", worker.base,
-                              "--", *_worktree.besides(worker.leave_out), env=env)
+                              "--full-index", "--unified=1", "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short",
+                              worker.base, *([commit, "--"] if commit else ["--", *_worktree.besides(worker.leave_out)]), env=env)
     return _integrity._checked(ran, "compare the worktree").stdout.decode("utf-8", "replace")
 
 
@@ -151,7 +158,8 @@ def _reported(worker: _ledger.Worker, said: dict[str, Any]) -> set[str]:
 def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> list[str]:
     """What a section owns, its worker names or its settings got new that Git ignores, so that it does not come in and its worktree alone has it."""
     accepted = {name.partition(":")[2] for name in worker.accepted if name.startswith(f"{HIDDEN}:")}
-    settings = {_from_target(worker, name) for name in _worktree.settings_changed(Path(run.root), Path(worker.worktree))}
+    since = datetime.fromisoformat(worker.ready_at).timestamp() if worker.ready_at else 0.0
+    settings = {_from_target(worker, name) for name in _worktree.settings_changed(Path(run.root), Path(worker.worktree), since)}
     places = {os.path.normpath(os.path.join(worker.target, name)): name for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
     there = "\0".join(filter(os.path.lexists, places)).encode("utf-8", "surrogateescape")
     ignored = _provenance.git_bytes(Path(worker.target), "check-ignore", "-z", "--stdin", check=False, data=there)
@@ -161,17 +169,25 @@ def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -
 def _may_write(run: _ledger.Run, worker: _ledger.Worker, path: str) -> bool:
     """Whether a section may write a file: it owns it or its folder, the hand-out named it, every section may, or it is the snapshot of a test
     that it owns."""
-    place = PurePosixPath(path)
-    return (_collisions._owns([*worker.owned, *run.options.get("share", [])], path) or path in worker.meets
-            or place.parent.name == "__snapshots__" and any(place.name.startswith(PurePosixPath(name).stem) for name in worker.owned))
+    return _collisions._owns([*worker.owned, *run.options.get("share", [])], path) or path in worker.meets or _snapshot(worker.owned, path)
+
+
+def _snapshot(owned: Iterable[str], path: str) -> bool:
+    """Whether a file holds what one of these tests saw, as Jest calls it (`__snapshots__/login.test.ts.snap`) or as Syrupy does
+    (`__snapshots__/test_login.ambr`)."""
+    beside, held, inside = f"/{path}".rpartition("/__snapshots__/")
+    name = PurePosixPath(inside.partition("/")[0])
+    return bool(held) and any(test.parent == PurePosixPath("/", beside) and (name.name.startswith(f"{test.name}.") or name.stem == test.stem)
+                              for test in (PurePosixPath("/", item) for item in owned))
 
 
 def _others_files(run: _ledger.Run, worker: _ledger.Worker) -> list[tuple[str, list[str]]]:
-    """The other sections, of its plan or in other hands, with the files that belong to each."""
-    planning, target = Path(worker.planning), Path(worker.target)
+    """The other sections, of its plan or in other hands, with the files that belong to each, as this one's plan would name them."""
+    planning, target, home = Path(worker.planning), Path(worker.target), worker.home(run.root).as_posix()
     return [*((name, _scope.owned(target, _storage.read_text(planning / "sections" / f"{name}.md"))[0])
               for name in _sections.check_section_progress(planning).get("sections", []) if name != worker.short),
-            *((other.section, other.owned) for other in run.open_workers if other.section != worker.section)]
+            *((other.section, [posixpath.relpath((other.home(run.root) / path).as_posix(), home) for path in other.owned])
+              for other in run.open_workers if other.section != worker.section)]
 
 
 def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Mapping[str, str]) -> list[Finding]:
@@ -198,9 +214,11 @@ def _strangers(run: _ledger.Run, worker: _ledger.Worker, changed: Mapping[str, s
 
 
 def slipped_in(run: _ledger.Run, worker: _ledger.Worker, commit: str) -> list[Finding]:
-    """What a commit of a worker's work holds beyond its section, as a commit hook can add it."""
-    listed = _provenance.git(Path(worker.worktree), "diff", "--name-only", "--no-renames", "-z", worker.base, commit) or ""
-    return _strangers(run, worker, {_from_target(worker, name): "" for name in listed.split("\0") if name})
+    """What a commit of a worker's work holds beyond its section and beyond what somebody accepted, as a commit hook can add it."""
+    try:
+        return _strangers(run, worker, _changed(worker, _diff(worker, commit)))
+    except _integrity.IntegrityError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def _files(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any], changed: Mapping[str, str]) -> Iterator[Finding]:
@@ -346,7 +364,7 @@ def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
 
 def look(run: _ledger.Run, worker: _ledger.Worker) -> list[Finding]:
     """Compare a worker's words with its work, and keep what was found, and its files as they were then."""
-    found = compare(run, worker, told(worker))
+    found = compare(run, worker, answered(worker))
     _ledger.change(run, worker.section, found=[{**item.row(), "of": item.of} for item in found], checked=_ledger.now(),
                    seen=_worktree.snapshot(Path(worker.worktree), worker.leave_out))
     return found

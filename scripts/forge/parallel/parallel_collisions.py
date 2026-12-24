@@ -8,7 +8,7 @@ other where one of them would have to start over. Where each only adds its own l
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from itertools import combinations
 import math
 import os
@@ -38,9 +38,10 @@ TEST = re.compile(r"[._-](?:test|spec|stories|d)\.|^(?:test|conftest)|(?:^|/)(?:
 
 
 class Work(NamedTuple):
-    """What a section says of itself."""
+    """What a section says of itself, and the folder that it builds in."""
     owned: list[str]
     text: str
+    target: Path
 
 
 class Guess(NamedTuple):
@@ -177,7 +178,7 @@ class _Project:
     def _siblings(self, folder: str, ending: str) -> list[str]:
         """What there is of a kind in a folder, without the tests and the files that only name others."""
         depth, folders = len(PurePosixPath(folder).parts) + 1, ending.startswith("/")
-        inside = [place for path in self.tracked if (place := PurePosixPath(path)).is_relative_to(folder) and place.suffix == ending.lstrip("/") or ending == "/"]
+        inside = [place for path in self.tracked if (place := PurePosixPath(path)).is_relative_to(folder) and (ending == "/" or place.suffix == ending.lstrip("/"))]
         found = {PurePosixPath(*place.parts[:depth]) for place in inside if (len(place.parts) > depth) is folders}
         return sorted(str(place) for place in found if not TEST.search(f"{place.name}/" if folders else place.name)
                       and not (not folders and re.match(r"(?:index|__init__|mod)\.", place.name)))
@@ -238,7 +239,7 @@ class _Project:
         return {path: guess for path, guess in found.items() if not _owns(owned, path)}
 
 
-def _named(target: Path, works: dict[str, Work], after: dict[str, set[str]]) -> Iterator[Collision]:
+def _named(target: Path, works: dict[str, Work], after: Mapping[str, Collection[str]]) -> Iterator[Collision]:
     """A section that names a file which only another one makes has to come after it, unless the plan says the reverse."""
     makers = {path: name for name, work in works.items() for path in work.owned if _new(target, path)}
     for name, work in works.items():
@@ -248,19 +249,28 @@ def _named(target: Path, works: dict[str, Work], after: dict[str, set[str]]) -> 
                 yield Collision(maker, name, path, f"{name} names it, and {maker} creates it", last=name)
 
 
-def find(target: Path, works: dict[str, Work], after: dict[str, set[str]], *, share: Collection[str] = (),
-         apart: Collection[str] = ()) -> Found:
-    """Every collision that no section declares, where `after` holds all that each section already waits for. Two sections
-    may write what stands in `share` at once, and never what stands in `apart`."""
+def _both(left: str, right: str, owned: Mapping[str, Collection[str]], guesses: Mapping[str, Mapping[str, Guess]]) -> Iterator[Collision]:
+    """The files that two sections would both write although one of them, at least, does not name them."""
+    for path in sorted({*guesses[left], *guesses[right]}):
+        one, other = (guesses[name].get(path) or (Guess("it owns it") if _owns(owned[name], path) else None) for name in (left, right))
+        if one and other:
+            yield Collision(left, right, path, one.why if one.why == other.why else f"{left}: {one.why}; {right}: {other.why}", one.apart or other.apart)
+
+
+def _as_told(item: Collision, names: Collection[str], share: Collection[str], apart: Collection[str]) -> Collision:
+    """A collision with what the user said of its file, under any of these names."""
+    if any(_owns(share, name) for name in names):
+        return item._replace(apart=False, last=None)
+    return item._replace(apart=item.apart or any(_owns(apart, name) for name in names))
+
+
+def _inside(target: Path, works: dict[str, Work], after: Mapping[str, Collection[str]], share: Collection[str], apart: Collection[str]) -> Found:
+    """The collisions of sections that build in one folder."""
     project = _Project(target)
     guesses = {name: project.guesses(work.owned) for name, work in works.items()}
     found = [*_migrations(target, works), *_named(target, works, after)]
     for left, right in combinations(works, 2):
-        for path in sorted({*guesses[left], *guesses[right]}):
-            one, other = (guesses[name].get(path) or (Guess("it owns it") if _owns(works[name].owned, path) else None) for name in (left, right))
-            if one and other:
-                why = one.why if one.why == other.why else f"{left}: {one.why}; {right}: {other.why}"
-                found.append(Collision(left, right, path, why, one.apart or other.apart))
+        found += _both(left, right, {name: works[name].owned for name in (left, right)}, guesses)
     nobody = []
     for path in apart:  # Whoever asks for that knows that the sections write it which speak of it.
         writers = [name for name, work in works.items() if any(_owns([path], other) for other in (*work.owned, *guesses[name], *_ownership.extract_file_paths(work.text)))
@@ -269,10 +279,31 @@ def find(target: Path, works: dict[str, Work], after: dict[str, set[str]], *, sh
         nobody += [] if writers else [path]
     kept: dict[tuple[str, str, str], Collision] = {}
     for item in found:
-        path = item.path.rstrip("/")
-        if _owns(share, path):
-            item = item._replace(apart=False, last=None)
-        elif _owns(apart, path):
-            item = item._replace(apart=True)
-        kept.setdefault((min(item.left, item.right), max(item.left, item.right), item.path), item)
+        kept.setdefault((min(item.left, item.right), max(item.left, item.right), item.path), _as_told(item, [item.path.rstrip("/")], share, apart))
     return Found(list(kept.values()), guesses, nobody)
+
+
+def _across(works: Mapping[str, Work], guesses: Mapping[str, Mapping[str, Guess]], share: Collection[str], apart: Collection[str]) -> Iterator[Collision]:
+    """The files that sections would both write, each from a folder of its own, such as the lock file of a workspace that holds both."""
+    def place(name: str, path: str) -> str:
+        return posixpath.normpath((works[name].target / path).as_posix())
+
+    owned = {name: [place(name, path) for path in work.owned] for name, work in works.items()}
+    wrote = {name: {place(name, path): guess for path, guess in found.items()} for name, found in guesses.items()}
+    for left, right in combinations(works, 2):
+        homes = [works[name].target for name in (left, right)]
+        for item in _both(left, right, owned, wrote) if homes[0] != homes[1] else ():
+            top = (_provenance.git(homes[0], "rev-parse", "--show-toplevel", check=False) or "").strip()
+            names = [Path(os.path.relpath(item.path, folder)).as_posix() for folder in (top or homes[0], *homes)]
+            yield _as_told(item._replace(path=names[0]), names, share, apart)
+
+
+def find(works: Mapping[str, Work], after: Mapping[str, Collection[str]], *, share: Collection[str] = (), apart: Collection[str] = ()) -> Found:
+    """Every collision that no section declares, where `after` holds all that each section already waits for. Two sections
+    may write what stands in `share` at once, and never what stands in `apart`."""
+    homes = [_inside(target, {name: work for name, work in works.items() if work.target == target}, after, share, apart)
+             for target in dict.fromkeys(work.target for work in works.values())]
+    guesses = {name: paths for home in homes for name, paths in home.guesses.items()}
+    across = list(_across(works, guesses, share, apart))
+    return Found([*(item for home in homes for item in home.collisions), *across], guesses,
+                 [path for path in apart if homes and all(path in home.nobody for home in homes) and not any(_owns([path], item.path) for item in across)])

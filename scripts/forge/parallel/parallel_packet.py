@@ -129,10 +129,11 @@ def base(run: _ledger.Run) -> Path:
     return (root / named).resolve() / what if named else root.parent / f"{root.name}-workers" / what
 
 
-def renew(run: _ledger.Run, worker: _ledger.Worker) -> None:
-    """Give a worker the plan as it is now. What it recorded for the old one shows nothing any more, and goes."""
+def renew(run: _ledger.Run, worker: _ledger.Worker, task: _choice.Task | None, guesses: Mapping[str, _collisions.Guess]) -> None:
+    """Give a worker the plan as it is now, with the files that its section names there. What it recorded for the old one shows nothing any more,
+    and goes."""
     more = _scope.plan_paths(Path(worker.planning), worker.home(run.root), Path(run.root))  # At the end: the others keep their places.
-    _ledger.change(run, worker.section, leave_out=list(dict.fromkeys([*worker.leave_out, *more])))
+    _ledger.change(run, worker.section, leave_out=list(dict.fromkeys([*worker.leave_out, *more])), **(_files(run, task, guesses) if task else {}))
     _worktree.give_plan(Path(run.root), Path(worker.worktree), worker.leave_out, Path(worker.planning), Path(worker.plan))
     _begin(worker, desk(run, worker))
 
@@ -189,6 +190,16 @@ def hand_out(run: _ledger.Run, tasks: Iterable[_choice.Task], guesses: Mapping[s
     return failed
 
 
+def _files(run: _ledger.Run, task: _choice.Task, guesses: Mapping[str, _collisions.Guess]) -> dict[str, Any]:
+    """The files that a section may write: its own, under the numbers that are free now or that it was given before, and those where it meets
+    others."""
+    had, target = run.workers.get(task.name), task.plan.target
+    taken = [path for other in run.open_workers if other is not had and other.home(run.root) == target for path in other.owned]
+    renamed = _collisions.renumbered(target, task.work.owned, taken) | {old: new for old, new in (had.renamed if had else {}).items() if old in task.work.owned}
+    return {"owned": [*(renamed.get(path, path) for path in task.work.owned), *(path for path, guess in guesses.items() if guess.apart)], "renamed": renamed,
+            "meets": {path: guess.why for path, guess in guesses.items() if not guess.apart}}
+
+
 def _place(run: _ledger.Run, task: _choice.Task, root: Path, start: str, guesses: Mapping[str, _collisions.Guess]) -> _ledger.Worker:
     planning, target = task.plan.folder, task.plan.target
     if not target.is_relative_to(root):
@@ -197,12 +208,9 @@ def _place(run: _ledger.Run, task: _choice.Task, root: Path, start: str, guesses
     folder, branch = _worktree.free(base(run) / task.name, f"nicodeen/{run.folder.name.rpartition('-')[0]}/{task.name}", root)
     copy = folder / (planning.relative_to(root) if inside else Path(_worktree.PLANS, planning.name))
     taken = {worker.number for worker in run.open_workers}
-    renamed = _collisions.renumbered(target, task.work.owned, [path for worker in run.open_workers for path in worker.owned if worker.home(run.root) == target])
     worker = _ledger.Worker(
         task.name, str(planning), str(copy), str(folder), str(folder / target.relative_to(root)), branch, start, start,
-        next(number for number in range(1, len(taken) + 2) if number not in taken), _ledger.now(),
-        owned=[*(renamed.get(path, path) for path in task.work.owned), *(path for path, guess in guesses.items() if guess.apart)], renamed=renamed,
-        meets={path: guess.why for path, guess in guesses.items() if not guess.apart},
+        next(number for number in range(1, len(taken) + 2) if number not in taken), _ledger.now(), **_files(run, task, guesses),
         leave_out=_scope.plan_paths(planning, target, root) if inside else [_worktree.PLANS])
     with _ledger.edit(run) as saved:
         saved.workers[task.name] = worker  # First, so that the next command finds what a killed one has begun to make.

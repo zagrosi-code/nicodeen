@@ -86,14 +86,13 @@ def _stage(run: _ledger.Run, worker: _ledger.Worker) -> Stage:
         if tired and trouble["kind"] not in _worker.CAME_IN:
             return Stage(DECIDE, f"it tried again {again}, and still {trouble['says']}", TIRED, (trouble["says"],))
         return Stage(BACK, kind=trouble["kind"], open=(trouble["says"],))
-    said = _claims.told(worker)
-    reported = bool(said.get("at")) and _moment(said["at"]) >= _moment(attempt.started_at)
-    if reported and said["status"] == _claims.BLOCKED:
+    said = _claims.answered(worker)
+    if said and said["status"] == _claims.BLOCKED:
         return Stage(DECIDE, f"it asks: {said['question']}", QUESTION, (f"You asked: {said['question']}",))
-    if not reported and pulse.now == _worker.NONE:
+    if not said and pulse.now == _worker.NONE:
         waited = (datetime.now(UTC) - _moment(attempt.started_at)).total_seconds() > _worker.QUIET_MINUTES * 60
         return Stage(DECIDE if waited else pulse.now, "nothing shows that anybody works on it", SILENT)
-    if not reported and (cut := _cut_short(run, worker, pulse)):
+    if not said and (cut := _cut_short(run, worker, pulse)):
         kind, why = cut
         opens = ("You were interrupted. Go on from what is in your folder.",)
         if kind in {STOPPED, LIMIT}:
@@ -105,8 +104,7 @@ def _stage(run: _ledger.Run, worker: _ledger.Worker) -> Stage:
         return Stage(ENDED, "nobody held its words against its work yet")
     if worker.found:
         opens = tuple(row["says"] for row in worker.found)
-        known = said.get("told", []) if reported else []
-        if all(row["judged"] and row["id"] in known for row in worker.found):
+        if all(row["judged"] and row["id"] in said.get("told", []) for row in worker.found):
             return Stage(DECIDE, "; ".join(opens) + (f". It says: {_wording.brief(said['summary'], 400)}" if said.get("summary") else ""), JUDGED, opens)
         if tired:
             return Stage(DECIDE, f"it tried again {again}, and still {'; '.join(opens)}", TIRED, opens)

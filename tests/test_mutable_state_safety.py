@@ -236,6 +236,7 @@ LOCK_SITES = {
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
     ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
+    ("parallel_ledger.py", "edit"): set(),  # In the Git folder of the repository, outside any plan.
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("review_findings.py", "_state_lock"): {".mutable-state.lock", "code_review/**/*.findings.json.lock"},

@@ -110,6 +110,29 @@ def test_a_clash_that_is_settled_wrongly_does_not_come_in(runtime, desks):
     assert two.report() == {} and merge(runtime, one.repo)["came_in"] == [TWO]
 
 
+def test_what_does_not_go_into_the_workers_folder_is_not_said_to_be_there(runtime, desks, monkeypatch):
+    """Else its worker would be held to a base that it never got, and blamed for what came in."""
+    one, two = desks(TOGETHER)
+    for worker in (one, two):
+        worker.build()
+    write_files(two.folder, {"shared.txt": "two\n"})
+    two.verify()
+    assert one.report() == two.report("--file", "shared.txt") == {}
+    worktree, real = runtime.parallel_worktree, runtime.parallel_worktree.run
+    base = lambda: runtime.parallel_ledger.find(one.repo / PLAN, one.repo).workers[TWO].base  # noqa: E731
+    before = base()
+    with monkeypatch.context() as patch:
+        patch.setattr(worktree, "run", lambda folder, words, **more: (1, "error: the disk is full") if folder == two.folder and words[:2] == ["git", "merge"]
+                      else real(folder, words, **more))
+        report = merge(runtime, one.repo, code=1)
+    assert report["came_in"] == [ONE] and "fails, which came in since" in report["not_in"][TWO], report["not_in"]
+    assert f"does not go into {two.folder}: error: the disk is full" in report["not_in"][TWO] and base() == before
+    decide, = parallel(runtime, one.repo, "status")["decide"]
+    assert decide["section"] == TWO and "try again" in decide["ways"]
+    report = merge(runtime, one.repo, code=1)
+    assert report["not_in"][TWO].endswith("What came in since it started is in its folder now.") and base() == git(one.repo, "rev-parse", "HEAD")
+
+
 # Counts the tests that it finds in the files it is given, as `cargo test` does, and fails when one of them asks for what is not there.
 INLINE = """import pathlib, re, sys
 tests = [found for path in sorted(pathlib.Path(sys.argv[1]).rglob("*")) if path.is_file() for found in re.findall(r"assert (\\w+)", path.read_text())]

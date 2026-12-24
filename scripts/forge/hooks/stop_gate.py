@@ -45,10 +45,10 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
 
     if (planning := _gated_plan(planning)) is None:
         return None, None
-    if held := parallel_marker.held(planning, state.load_implementation_config(planning).get("target_dir", "")):
-        return parallel_marker.unfinished(planning, held), None
     # As status refuses one, in a Debug case's folder too: whatever a record it cannot read holds may be work.
     command_guard.check_records(planning)
+    if held := parallel_marker.held(planning, state.load_implementation_config(planning).get("target_dir", "")):
+        return parallel_marker.unfinished(planning, held), None
     records = planning / "implementation"
     started = _storage.has_record(state.implementation_state_path(planning))
     progress = _storage.progress_path(records)

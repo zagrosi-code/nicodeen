@@ -113,7 +113,7 @@ def test_resume_can_start_over_with_another_host(runtime, repo, hosts):
     hosts.play(one=["hang", "build"])
     launch(runtime, repo)
     half_built(runtime, repo, hosts)
-    refused = parallel(runtime, repo, "resume", "--section", "one", code=1)
+    refused = parallel(runtime, repo, "resume", "--section", "one", "--host", "codex", code=1)
     assert "is being built. Stop it first" in refused["error"]
     assert parallel(runtime, repo, "stop", "--section", "one")["stopped"] == [ONE]
     parallel(runtime, repo, "resume", "--section", "one", "--host", "codex", "--model", "other")

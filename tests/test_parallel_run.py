@@ -356,6 +356,42 @@ def test_agents_started_by_hand_go_on_by_hand(runtime, hosts, tmp_path):
     assert do(runtime, status["next_command"])["start"][0]["section"] == TWO
 
 
+def test_what_is_said_for_an_agent_started_by_hand_stays_with_it(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    parallel(runtime, repo, "start", "--host", "claude", "--host", "codex", "--workers", "1")
+    parallel(runtime, repo, "stop", "--section", "one")
+    for given in (("--model", "small", "--", "--effort", "low"), ()):
+        row, = parallel(runtime, repo, "resume", "--section", "one", *given)["start"]
+        assert row["terminal"].endswith("--model small --effort low"), row
+        parallel(runtime, repo, "stop", "--section", "one")
+
+
+def test_an_old_report_says_nothing_of_what_its_agent_was_sent_back_for(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
+    worker = Desk(runtime, repo, "one")
+    worker.build()
+    assert worker.report() == {}
+    parallel(runtime, repo, "resume", "--section", "one", "--say", "Do it another way.")
+    parallel(runtime, repo, "stop", "--section", "one")
+    assert "it was stopped" in parallel(runtime, repo, "merge", "--section", "one", code=1)["not_in"][ONE] and not records(repo)
+    parallel(runtime, repo, "resume", "--section", "one")
+    assert worker.report() == {} and parallel(runtime, repo, "merge")["came_in"] == [ONE]
+
+
+def test_another_command_changes_how_many_go_on_at_once(runtime, hosts, tmp_path):
+    """The one that builds takes over what a second one was told, although no plan changed."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["wait"], two=["wait"])
+    with building(repo, "--host", "claude", "--workers", "1") as coordinator:
+        until(lambda: hosts.log(ONE))
+        said = build(runtime, repo, "--workers", "2")
+        assert f"(process {coordinator.pid}) builds it" in said["next_action"] and not said["came_in"]
+        until(lambda: hosts.log(TWO))
+        (hosts.folder / "go").touch()
+        assert answer(coordinator)["came_in"] == [ONE, TWO]
+
+
 def test_the_users_own_changes_stop_only_the_next_hand_out(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, {ONE: PARTS[ONE], TWO: Part(PARTS[TWO].owns, after=(ONE,))})
     hosts.play(one=["wait"])

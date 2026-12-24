@@ -45,9 +45,10 @@ def _stamp(path: Path) -> tuple[str, int, int]:
 
 
 def _as_it_is(run: _ledger.Run) -> tuple[tuple, tuple]:
-    """What shows that somebody changed the plans or the branch, and what shows that somebody changed the build."""
+    """What shows that somebody changed what there is to build, how much at once, or the branch, and what shows that somebody changed the build."""
     root, what = Path(run.root), Path(run.what)
-    return ((_provenance.commit_id(root, "HEAD"), _ledger.branch(root), *(_stamp(path) for depth in ("*", "*/*", "*/*/*") for path in sorted(what.glob(depth)))),
+    return ((_provenance.commit_id(root, "HEAD"), _ledger.branch(root), str([run.options.get(name) for name in ("workers", "share", "apart")]),
+             *(_stamp(path) for depth in ("*", "*/*", "*/*/*") for path in sorted(what.glob(depth)))),
             (_stamp(run.folder / _marker.LEDGER), *(Path(worker.worktree).is_dir() for worker in run.open_workers)))
 
 
@@ -186,7 +187,7 @@ class Build(_view.Picture):
         """Write a worker's page again, with what is open on it, and close the books on what it did before."""
         _worker.close(self.run, worker)
         if any(row["id"] == "plan-changed" for row in worker.found) or not Path(worker.plan, "sections").is_dir():  # As git clean leaves it.
-            _packet.renew(self.run, worker)
+            _packet.renew(self.run, worker, self.work.tasks.get(worker.section), self.work.guesses.get(worker.section, {}))
             opens.append(f"The runs you recorded count no more. Record that the check fails without your change with `--before {worker.base[:12]}`.")
         path = _packet.write(self.run, worker, opens)
         with _ledger.edit(self.run) as saved:
@@ -195,10 +196,14 @@ class Build(_view.Picture):
             saved.asked.pop(worker.section, None)
         return path
 
+    def whose(self, worker: _ledger.Worker) -> str:
+        """The host that goes on with a section: the one that had it, unless the build has others now."""
+        return worker.attempts[-1].host if worker.attempts and _view.stays(self.run, worker) else self.host(worker)
+
     def send(self, worker: _ledger.Worker, why: str, opens: list[str], *, host: str = "", fresh: bool = False) -> str:
         """Let an agent go on with a section: the same one in its conversation, or a new one that finds what is there. Why it does not, or nothing."""
         last = worker.attempts[-1].host if worker.attempts else ""
-        host = host or (last if last and _view.stays(self.run, worker) else self.host(worker))
+        host = host or self.whose(worker)
         talk = "" if fresh or host != last else _worker.conversation(self.run, worker)
         path = self.prepare(worker, opens)
         return self.launch(worker, host, why, **({"again": talk, "ask": _hosts.go_on(path, opens)} if talk else {}))

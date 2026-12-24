@@ -109,9 +109,9 @@ def pulse(run: _ledger.Run, worker: _ledger.Worker) -> Pulse:
     attempt, now = worker.attempts[-1], datetime.now(UTC)
     begun = _moment(attempt.started_at)
     if not attempt.folder:  # Somebody else started it, so only what it writes tells, and what they say.
-        changed, said = _changed_at(worker), _claims.told(worker).get("at", "")
-        if said and _moment(said) >= begun:
-            return Pulse(ENDED, _moment(said))
+        changed, said = _changed_at(worker), _claims.answered(worker)
+        if said:
+            return Pulse(ENDED, _moment(said["at"]))
         if attempt.ended_at:
             return Pulse(ENDED, _moment(attempt.ended_at), STOPPED)
         return found if changed and changed > begun and (found := _quiet(now, changed)).now == WORKS else Pulse(NONE, changed)

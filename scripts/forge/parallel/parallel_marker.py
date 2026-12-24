@@ -95,11 +95,14 @@ def held(planning: Path, target: str = "") -> dict[str, Any]:
         return {"with_agents": [mark.section], "next_section": None, "resume": None, "next_command": None,
                 "next_action": f"build {mark.section} and nothing else in this worktree, as {mark.page} says"}
     here = _storage.resolve_path(planning)
-    for own in dict.fromkeys(git_folder(folder) for folder in (Path(target or planning), Path.cwd())):
-        shared = own / (own / "commondir").read_text(encoding="utf-8").strip() if own and (own / "commondir").is_file() else own
-        for path in [shared / BUILDS / place(what) / LEDGER for what in (here, here.parent)] if shared else []:
-            if path.is_file() and (found := _held(path, here)):
-                return found
+    try:
+        for own in dict.fromkeys(git_folder(folder) for folder in (Path(target or planning), Path.cwd())):
+            shared = own / (own / "commondir").read_text(encoding="utf-8").strip() if own and (own / "commondir").is_file() else own
+            for path in [shared / BUILDS / place(what) / LEDGER for what in (here, here.parent)] if shared else []:
+                if path.is_file() and (found := _held(path, here)):
+                    return found
+    except (OSError, ValueError):
+        pass  # As in `read`: whoever asks says what is wrong with a folder that nobody can look into.
     return {}
 
 
