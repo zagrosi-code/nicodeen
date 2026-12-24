@@ -77,11 +77,11 @@ The plan lies outside the project, so that a change can't rewrite its own checks
 ```
 
 - **Checks** run at the same time, each in a copy of the project that can use its installed packages and has a Git
-  repository of its own, with the same commits, branches and index. It lacks remotes, hooks and what Git ignores, such as
-  generated code: give a check that needs them to `integration`. The copies are **not a sandbox**: run only commands you
-  trust, and none that share a port or a database. In a Git worktree that uses the main checkout's Python environment, a
-  package installed from a folder such as `packages/cart/src` is the main checkout's, as for any command there: give the
-  worktree an environment of its own.
+  repository of its own, with the same commits, branches, index and settings for files. It lacks remotes, hooks, what Git
+  ignores, such as generated code, and what a partial clone left at its remote: give a check that needs them to
+  `integration`. The copies are **not a sandbox**: run only commands you trust, and none that share a port or a database.
+  In a Git worktree that uses the main checkout's Python environment, a package installed from the project is the main
+  checkout's: give the worktree an environment of its own.
 - **Workloads** compare the project with `base` as [`performance`](change-review.md#application-performance) does, when
   one of their `files` differs from it: paths, folders or globs, where `*` stays within a folder and `**` spans any
   number. The others are skipped, and the report says so.
@@ -93,8 +93,8 @@ submodule or a link that leads out of it. A failed command is shown with the end
 masked, and a passed one with the number of tests that it says it skipped.
 
 Checks run again every time, unless `"environment"` names what else they depend on, such as `"python 3.12, uv.lock of 23
-December"`. Then a pass counts for an hour, or until the project, its commits, branches or index, the command, a program
-or file it names or an environment variable changes. None is kept for a shell, a version manager such as pyenv, a
-command that hides an outside path in a longer word, a project with packages of its own, such as `node_modules` or an
-active `.venv`, or where a command or variable, such as `PYTHONPATH`, leads to something in the project that Git ignores.
-In a nicodeen build, `implement-verify` still captures the proof.
+December"`. Then a pass counts for an hour, or until the project, its commits, branches, index or settings for files, the
+command, a program or file it names or an environment variable changes. None is kept for a shell, a version manager such
+as pyenv, a command that hides an outside path in a longer word, a project with packages of its own, such as
+`node_modules` or an active `.venv`, or where a command or variable, such as `PYTHONPATH`, leads to something in the
+project that Git ignores. In a nicodeen build, `implement-verify` still captures the proof.

@@ -2,6 +2,7 @@
 import json
 import os
 import platform
+import shutil
 import signal
 import subprocess
 import sys
@@ -313,6 +314,100 @@ assert not subprocess.run(["git", "remote"], capture_output=True).stdout"""})
 
     before = held()
     assert check(checks=[[sys.executable, "tools/spoil.py"]])["success"] and held() == before
+
+
+ANSWERS = """import json, subprocess, sys
+asks = ["branch --show-current", "rev-parse HEAD", "diff-files --name-only", "diff --stat", "diff --check other", "diff --name-only origin/main", "log --format=%s -2"]
+said = [subprocess.run(["git", *ask.split()], capture_output=True, text=True).stdout for ask in asks]
+print(json.dumps(said))
+sys.exit(sys.argv[1:] not in ([], [json.dumps(said)]))"""
+
+
+def test_git_answers_in_a_copy_as_in_the_project(shop, check):
+    """By the project's settings: this file system marks files as executable that are none, and a tab in front is an error here."""
+    git_out(shop, "branch", "other")
+    git_out(shop, "update-ref", "refs/remotes/origin/main", "HEAD")
+    write(shop, {"src/orders.py": "if 1:\n\tpass\n"})
+    commit(shop)
+    (shop / "ui.py").write_text("# edited\n")
+    (shop / "src/forms.py").chmod(0o755)
+    git_out(shop, "config", "core.filemode", "false")
+    git_out(shop, "config", "core.whitespace", "tab-in-indent")
+    ask = [sys.executable, "-c", ANSWERS]
+    for place in ("main", "--detach", "other~0"):  # A branch, no branch where one stands, and no branch at another commit.
+        git_out(shop, "checkout", "-q", place)
+        here = subprocess.run(ask, cwd=shop, capture_output=True, text=True, check=True).stdout.strip()
+        branch, _, differs, stat, spaces, pushed, _ = json.loads(here)
+        assert (branch, differs, stat.count("|"), "tab in indent" in spaces, pushed) == (
+            ("main\n", "ui.py\n", 1, True, "src/orders.py\nui.py\n") if place == "main" else ("", "ui.py\n", 1, place == "--detach", pushed))
+        assert check(checks=[[*ask, here]])["success"], place
+
+
+def test_a_pass_counts_again_only_while_git_would_answer_the_same(shop, check):
+    def reused():
+        return check(checks=[ORDERS], environment="locked")["checks"][0]["reused"]
+
+    assert [reused(), reused()] == [False, True]
+    for words in (["tag", "v1"], ["config", "core.whitespace", "tab-in-indent"], ["checkout", "-q", "--detach"]):
+        git_out(shop, *words)
+        assert not reused(), words
+
+
+@pytest.fixture
+def home(tmp_path_factory, monkeypatch):
+    """A home folder whose settings for Git reach every command, also one that a check starts."""
+    folder = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(folder))
+    monkeypatch.delenv("GIT_CONFIG_GLOBAL", raising=False)
+    return folder
+
+
+def test_the_users_own_settings_for_git_stop_no_check_and_change_no_copy(shop, check, home):
+    write(home, {"hooks/pre-commit": f"#!/bin/sh\necho > '{(home / 'ran').as_posix()}'\n", "template/made": "", ".gitconfig": f"""[core]
+    hooksPath = {(home / "hooks").as_posix()}
+    fsmonitor = false-monitor
+[init]
+    templateDir = {(home / "template").as_posix()}
+[clone]
+    defaultRemoteName = up
+    rejectShallow = true
+[protocol "file"]
+    allow = never
+"""})
+    (home / "hooks/pre-commit").chmod(0o755)
+    (shop / ".git/shallow").write_text(git_out(shop, "rev-parse", "HEAD") + "\n", newline="\n")
+    uses = """import os, subprocess
+def git(*words):
+    return subprocess.run(["git", *words], check=True, capture_output=True, text=True).stdout.strip()
+assert (git("config", "core.fsmonitor"), git("remote"), os.path.exists(".git/made")) == ("false", "", False)
+git("-c", "user.name=T", "-c", "user.email=t@example.org", "commit", "-q", "--allow-empty", "-m", "x")"""
+    report = check(checks=[[sys.executable, "-c", uses]])
+    assert report["success"] and not (home / "ran").exists(), report
+
+
+@pytest.mark.skipif(os.name != "posix", reason="The stand-in for Git is a shell script")
+def test_a_project_of_another_user_whom_git_was_told_to_trust_can_be_checked(shop, check, home, monkeypatch):
+    """As in a container that mounts it. Git has a variable for its own tests that makes each repository look like that."""
+    write(home, {".gitconfig": f"[safe]\n\tdirectory = {shop.resolve()}\n",
+                 "bin/git": f"#!/bin/sh\ncase $(pwd -P) in '{shop.resolve()}'*) export GIT_TEST_ASSUME_DIFFERENT_OWNER=1;; esac\nexec '{shutil.which('git')}' \"$@\"\n"})
+    (home / "bin/git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    assert check(checks=[ORDERS])["success"]
+
+
+def test_a_check_that_needs_what_a_partial_clone_left_at_its_remote_is_no_pass(shop, home, tmp_path_factory):
+    (shop / "src/orders.py").write_text("wrong = 1")
+    commit(shop)
+    git_out(shop, "config", "uploadpack.allowFilter", "true")
+    part, plan = tmp_path_factory.mktemp("clones") / "part", shop.parent / f"{shop.name}.json"
+    git_out(shop, "clone", "-q", "--filter=tree:0", shop.as_uri(), str(part))
+    write(home, {".gitconfig": '[protocol "file"]\n\tallow = never\n'})
+    asks = [[sys.executable, "-c", f"import subprocess; print(subprocess.run({['git', 'diff', '--name-only', *words]}, capture_output=True, text=True).stdout)"]
+            for words in ([], ["HEAD~1"])]
+    plan.write_text(json.dumps({"integration": PASS, "checks": asks}))
+    whole, lacking = workflow(part, "checks", "--plan", str(plan), status=1)["checks"]
+    assert "why" not in whole and lacking["exit"] == 0 and "partial clone" in lacking["why"]
+    assert workflow(shop, "checks", "--plan", str(plan))["success"]
 
 
 def test_a_pass_that_cannot_be_kept_fails_nothing(shop, check):

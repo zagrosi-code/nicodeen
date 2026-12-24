@@ -29,6 +29,10 @@ ELSEWHERE = re.compile(r"(?:(?<![\w.*?)\]}-])|^--?[A-Za-z]+)(?:[A-Za-z]:[\\/]|/(
 STARTERS = {"ash", "bash", "cmd", "csh", "dash", "env", "fish", "ksh", "nu", "powershell", "pwsh", "sh", "tcsh", "zsh",
             "py", "rustup", "rustup-init", "volta-shim"}
 SHIMS = {"corepack", "shims"}
+# What decides whether Git counts a file as changed, and how it tells of it. Git sets some of these itself, as where files lie on a Windows drive.
+LENT = r"^core\.(autocrlf|eol|filemode|ignorecase|precomposeunicode|quotepath|safecrlf|symlinks|whitespace)$"
+PARTIAL = r"^(extensions\.partialclone|remote\..*\.promisor)$"
+LACKING = "Git needed what this partial clone has left at its remote, so a copy can't tell; give this check to integration"
 
 
 def command(value):
@@ -129,15 +133,27 @@ def _ended(argv, ran, timeout, folder):
 
 
 def _lend_git(root, copy):
-    """Let Git answer in a copy as in the project: with its commits, branches and index, but in a repository without remotes and hooks that writes
-    only here. A linter that asks Git for the files would find none otherwise, and pass."""
-    own = copy / ".git"
-    provenance.git(root, "-c", "clone.defaultRemoteName=origin", "-c", "protocol.file.allow=always", "clone", "--quiet", "--mirror", "--shared",
-                   "--template=", "--config", "core.fsmonitor=false", "--", str(root), str(own))  # A monitor would outlive the copy.
+    """Let Git answer in a copy as in the project: with its commits, branches, index and settings for files, but in a repository without remotes and
+    hooks that writes only here. A linter that asks Git for the files would find none otherwise, and pass. Returns a file that Git makes once it
+    looks for something that a partial clone has left at its remote."""
+    own, lacking = copy / ".git", copy.with_name("lacking")
+    lent = (provenance.git(root, "config", "-z", "--get-regexp", LENT, check=False) or "").split("\0")[:-1]
+    # A monitor would outlive the copy.
+    settings = ["core.fsmonitor=false", f"core.hooksPath={own / 'hooks'}", *(setting.replace("\n", "=", 1) for setting in lent)]
+    provenance.git(root, "-c", "clone.defaultRemoteName=origin", "-c", "clone.rejectShallow=false", "-c", "protocol.file.allow=always", "clone",
+                   "--quiet", "--mirror", "--shared", "--template=", "--upload-pack=git -c 'safe.directory=*' upload-pack",
+                   *(f"--config={setting}" for setting in settings), "--", str(root), str(own))
     provenance.git(own, "config", "core.bare", "false")
     provenance.git(own, "config", "--remove-section", "remote.origin")
+    if provenance.git(root, "symbolic-ref", "--quiet", "HEAD", check=False) is None:  # No branch is checked out, but a clone takes one that stands there.
+        provenance.git(own, "update-ref", "--no-deref", "HEAD", provenance.git(root, "rev-parse", "HEAD").strip())
+    if provenance.git(root, "config", "--get-regexp", PARTIAL, check=False):
+        for name, value in (("remote.lacking.promisor", "true"), ("remote.lacking.url", str(lacking)), ("remote.lacking.uploadpack", "touch"),
+                            ("protocol.file.allow", "always")):
+            provenance.git(own, "config", name, value)
     provenance.git_bytes(copy, "update-index", "-z", "--index-info", data=provenance.git_bytes(root, "ls-files", "--stage", "-z"))
     provenance.git(copy, "update-index", "-q", "--refresh", check=False)  # The index knows no file by its time yet. It exits 1 where one differs.
+    return lacking
 
 
 def in_copy(root, snapshot, argv, timeout, stop=None):
@@ -145,10 +161,10 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
     with ThrowawayFolder(prefix="nicodeen-check-") as directory:
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
-        _lend_git(root, copy)
+        lacking = _lend_git(root, copy)
         mutation_workspace.link_packages(root, copy)
         ran = change_snapshot.probe(copy, argv, timeout, project=root, output_limit=run_counts.LIMIT, cancel_event=stop)
-        return _ended(argv, ran, timeout, copy)
+        return _ended(argv, ran, timeout, copy) | ({"why": LACKING} if lacking.exists() else {})
 
 
 def _run_checks(root, snapshot, checks, environment, args):
@@ -158,8 +174,9 @@ def _run_checks(root, snapshot, checks, environment, args):
     inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
                        and not project_copy.SECRET_NAME.search(name) and not project_copy.URL_CREDENTIALS.search(value))
     if environment and not _own_tools(root, snapshot, inherited):
-        # What Git can tell a check: every branch and tag, the commit and branch that are checked out, and what is staged.
-        git = [provenance.git(root, "for-each-ref"), provenance.git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=no")]
+        # What Git can tell a check: every branch and tag, the commit and branch that are checked out, what is staged, and how it compares files.
+        git = [provenance.git(root, "for-each-ref"), provenance.git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=no"),
+               provenance.git(root, "config", "--get-regexp", LENT, check=False)]
         shared = [str(root), snapshot.digest(), git, environment, args.timeout, platform.system(), platform.machine(), inherited]
         keys = {argv: sha256(json.dumps([shared, argv, found]).encode()).hexdigest() for argv in checks if (found := inputs(root, argv))}
     common = Path(provenance.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
