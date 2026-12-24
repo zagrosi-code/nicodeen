@@ -18,7 +18,7 @@ from . import compare_page, compare_report, compare_screen, design_plan, held_pa
 from . import design as _design
 from . import design_look as _look
 from .compare_report import Look, listed
-from .design_versions import OutOfReach, Versions, elsewhere, versions
+from .design_versions import UNKEPT, OutOfReach, Versions, elsewhere, versions
 from .site_pages import Place, shown
 
 SHOWN = {".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm"}  # Files that a page may show.
@@ -99,7 +99,8 @@ def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home:
     names = site_pages.pages([*site_pages.held(folder), *site_pages.held(was)] if both.changed is None else [
         name for name in (*site_pages.kept(folder), *both.changed) if (folder / name).is_relative_to(here)], (folder, was), both.changed or ())
     if not names:
-        raise ValueError(f"Found no page in {folder} that a browser can open by itself. {version_servers.advice(folder)}")
+        built = site_pages.pages(site_pages.held(folder), (folder,))
+        raise ValueError(f"Found no page in {folder} but {listed(built, 3)}, {UNKEPT}" if built else f"Found no page in {folder} that a browser can open by itself. {version_servers.advice(folder)}")
     if left := names[site_pages.MOST:]:
         both.notes.append(f"Not looked at: {listed(left, 5)}. Name pages to look at those alone.")
     return [site_pages.file_place(folder, name, home) for name in names[:site_pages.MOST]]
@@ -176,7 +177,7 @@ def _compare(args) -> int:
         running = not (both.now.folder and both.before.folder)
         if both.guessed and args.meant:
             raise ValueError(f"{both.guessed} A checkout in CI needs the whole history, which actions/checkout gets with fetch-depth: 0.")
-        if both.changed == set():
+        if both.changed == set() and not both.unkept:
             if args.out:
                 compare_page.clear(storage.resolve_path(args.out))
             return _design._print({"success": True, "compared_with": both.named, "changed": [], "notes": both.notes}, 0, lambda data: [

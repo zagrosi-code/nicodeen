@@ -460,6 +460,18 @@ def test_a_file_that_git_does_not_have_is_named_and_never_passed_over(shop, comp
     assert code == 2 and data["error"].startswith("Nothing was compared: team.html loads main.ts, which no browser can run before it is built, so this site needs its server. Add --serve")
 
 
+def test_a_folder_of_a_site_that_git_does_not_have_never_passes_for_one_that_did_not_change(shop, compare):
+    built = SHOP["index.html"].replace("styles.css", "app.css")
+    write(shop, {".gitignore": "dist\npublic/app.css\n", "public/index.html": built, "public/terms.html": SHOP["terms.html"]})
+    commit(shop, "Built")
+    write(shop, {"src/app.scss": "h1 { color: red }", "dist/index.html": built, "dist/app.css": SHOP["styles.css"], "public/app.css": SHOP["styles.css"]})
+    for folder, args in ((shop, ("--root", "dist")), (shop / "dist", ())):
+        code, data = compare(folder, "--before", "HEAD", *args, *WIDE)
+        assert code == 2 and data["error"].startswith(f"Found no page in {(shop / 'dist').resolve()} but index.html, which Git does not keep, so there is no old one to compare with. If it is built, give"), data
+    code, data = compare(shop, "--before", "HEAD", "--root", "public", *WIDE)  # The page is Git's, and its styles are not.
+    assert (code, data["same"], [*data["blocked"]]) == (1, ["terms.html"], ["index.html"]) and data["blocked"]["index.html"].startswith("loads app.css, which Git does not keep, "), data
+
+
 def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     red, blue = (f'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="{ink}"/></svg>' for ink in ("#c00", "#00c"))
     oid = hashlib.sha256(red.encode()).hexdigest()

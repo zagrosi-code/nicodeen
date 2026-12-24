@@ -60,6 +60,7 @@ class Versions:
     notes: list[str] = field(default_factory=list)
     guessed: str = ""  # Why nobody can tell where the branch began, so that its own commits were left out.
     left: version_servers.LeftOut | None = None  # What copies of a project went without.
+    unkept: bool = False  # Whether the folder holds what a page may load and Git ignores, so that nobody knows whether it changed.
     site: str = ""  # The project and its branch.
     restless: set[str] = field(default_factory=set)  # Files that changed while they were looked at.
     absent: set[str] = field(default_factory=set)  # Files that a page asked for and neither version has.
@@ -207,7 +208,7 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
         missing, submodules = _pictures(repo, checkout, places, inside, changed), _submodules(repo, checkout, places, inside, changed)
         if not serve:
             inner = {posixpath.relpath(name, inside): commit for name, commit in submodules.items()}
-            yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing, inner, notes, guessed, site=_called(repo))
+            yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing, inner, notes, guessed, unkept=inside != "." and _unkept(repo, inside), site=_called(repo))
             return
         with version_servers.both(repo, checkout, inside, serve, watch, submodules) as (addresses, told, left):
             yield Versions(*(Version(address=address) for address in addresses), named, missing=missing, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
@@ -218,6 +219,12 @@ def _called(repo: Path) -> str:
     common = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip())
     branch = (provenance.git(repo, "branch", "--show-current", check=False) or "").strip()
     return ", ".join(filter(None, (common.parent.name if common.name == ".git" else repo.name, branch)))
+
+
+def _unkept(repo: Path, inside: str) -> bool:
+    """Whether Git ignores a folder, or what a page may load in it. Its installed packages count for nothing."""
+    names = git_names(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", "--", inside)
+    return any(PurePosixPath(name).name not in INSTALLED if name.endswith("/") else version_servers.BUILT.search(name) for name in names)
 
 
 def _linked(repo: Path, inside: str) -> list[str]:
