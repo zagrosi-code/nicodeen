@@ -40,6 +40,9 @@ class Place:
     defines: Mapping[str, int]
 
 
+INNER = re.compile(r"(?:(?:::|\.)(\w+))+")
+
+
 def defined(line: str) -> tuple[str, bool]:
     """The name that a line defines, or "", and whether it is only a value. `const save = (…) => {` defines a function, and `useEffect(() => {` calls one."""
     marked = MARKED.match(line) if "@" in line else None
@@ -48,6 +51,8 @@ def defined(line: str) -> tuple[str, bool]:
         return "", False
     if name and not value and CALLS.search(line.partition("(")[2]) and line.count("(") > line.count(")"):
         return "", False
+    if name and (inner := INNER.match(line.partition(name)[2])):  # In `class Till::Desk` and `fun String.openTill()` it stands behind what it belongs to.
+        name = inner[1]
     return name, value and not FUNCTION.search(line)
 
 

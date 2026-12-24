@@ -12,8 +12,9 @@ from typing import Any, NamedTuple
 
 from ..testing import mutation_plan as _mutation_plan
 from . import node_scripts as _node_scripts
+from .imports import NEEDED as BROUGHT, script_at, text_of
 from .node_scripts import Call
-from .test_finder import ENDING, MARK, NEEDED as BROUGHT, SCRIPTS, text_of
+from .test_finder import MARK
 
 IMPORTS = re.compile(r"""["'](vitest|@jest/globals|node:test|bun:test|@playwright/test|mocha|ava)["']""")
 RUNNERS = {"@jest/globals": "jest", "@playwright/test": "playwright", "node:test": "node", "bun:test": "bun"}  # The names of those that a test imports by another one.
@@ -133,7 +134,7 @@ def _named(root: Path, names: Collection[str], test: str, text: str) -> str:
             return RUNNERS.get(found[1], found[1])
         path = next((path for brought, took, path in GETS.findall(text) if re.search(r"\b(?:test|it)\b", brought or took)), None)
         whole = path and posixpath.normpath(posixpath.join(posixpath.dirname(test), path))
-        test = next((name for name in (whole, *(f"{ENDING.sub('', whole)}{end}{ending}" for end in ("", "/index") for ending in SCRIPTS)) if name in names), "") if whole else ""
+        test = script_at(names, whole) if whole else ""
         if not test:
             return ""
         text = text_of(root, test)

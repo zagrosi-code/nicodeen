@@ -13,8 +13,8 @@ import sys
 import tomllib
 from typing import Any
 
+from .imports import SCRIPTS, imported, text_of
 from .run_in_node import above, below, command as in_node, inside
-from .test_finder import SCRIPTS, modules_of, text_of
 
 # What a file of Go or Rust has to be built with. A group that is turned down asks for nothing.
 GO_TAGS = re.compile(r"^//(?:go:build| ?\+build)\s+(.+)$", re.MULTILINE)
@@ -91,8 +91,9 @@ class Runner:
         """The modules that a test in Python brings in as far as one of these folders holds them. Where none holds one, that may be made by a build,
         and what it is a part of counts."""
         found: set[str] = set()
-        for modules in (modules for up, modules in modules_of(text) if not up and modules[0].partition(".")[0] not in sys.stdlib_module_names):
-            found |= {name for name in modules if any(self._holds(folder, name) for folder in folders)} or {modules[0].partition(".")[0]}
+        for module, names in ((module, names) for up, module, names in imported(text) if not up and module.partition(".")[0] not in sys.stdlib_module_names):
+            ways = (module, *(f"{module}.{name}" for name in names))
+            found |= {name for name in ways if any(self._holds(folder, name) for folder in folders)} or {module.partition(".")[0]}
         return found
 
     def _start(self, home: str, file: PurePosixPath, text: str, settings: str, by_pytest: bool) -> str:
