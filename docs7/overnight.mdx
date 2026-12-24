@@ -38,8 +38,8 @@ It ends
 
 Say what else it needs, such as “it may run `npm install`”. Then plug the computer in and leave the lid open. Until the
 run ends, work in another copy of the project, but ask, answer and stop here. It goes on when you close the terminal.
-When your plan's usage runs out, it waits, and goes on after the reset if that comes before its end. After a crash or a
-restart, the same command picks it up.
+When your plan's usage runs out, it waits for the reset, if that comes before its end. After a crash or a restart, the
+same command picks it up.
 
 ## Read the report
 
@@ -104,15 +104,15 @@ Money, deleted data and published work can't be assumed. A session can't widen t
 
 A unit is left to you, with what was tried, when the same check fails the same way in two sessions, a check passes and
 then fails on the same files, or a whole session changes nothing that counts. Its unfinished files are set aside, with
-the command that brings them back, and the next unit goes on. A failed check gets one more try at the end if other units
-changed the code since.
+the command that brings them back, and the next unit goes on. A failed check gets one more try if other units changed
+the code since.
 
 ## Keep it safe
 
-Claude Code runs only the commands you agreed to, whatever your own settings allow. A name that says it deploys,
-publishes or deletes data needs its own yes, even after one to `npx`; `npm run ship` says nothing, so know what you
-allow. Files that Git ignores and no tool could make again, such as a local database, are copied first, up to 200 MB, and
-the report names each that changed.
+Claude Code runs only the commands you agreed to, whatever your settings allow. It goes by their names: one that says it
+deploys, publishes or deletes data needs its own yes, even after one to `npx`. An option or `npm run ship` can do that
+unseen, so know what you allow. Files that Git ignores and no tool could make again, such as a local database, are copied
+first, up to 200 MB; the report names each that changed.
 
 A test can still do whatever its code does. For a stricter line, add “in a sandbox”: commands then write only in the
 project and reach no network. Codex always works like that, and the run commits for it.
