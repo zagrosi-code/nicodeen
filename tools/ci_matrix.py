@@ -12,7 +12,7 @@ def jobs(system: str, python: str, *partitions: str):
 def matrix(event: str):
     """Only pull requests take the shorter route. Manual and main runs cover every runtime."""
     if event == "pull_request":
-        yield from jobs("ubuntu", "3.12", "shared-1 team", "shared-2 runtime", "shared-3 platform",
+        yield from jobs("ubuntu", "3.12", "shared-1 team", "shared-2 runtime", "shared-3 shared-7 platform",
                         "shared-4 native posix", "shared-5", "shared-6 project", "portable-1",
                         "portable-2 junctions", "aliases undo", "finish branches checkouts search")
         yield from jobs("windows", "3.12", "platform finish", "shared-6", "junctions", "undo")
@@ -23,13 +23,13 @@ def matrix(event: str):
 
     # Keep the browser jobs separate on Windows. On macOS the page checks fill a runner alone.
     yield from jobs("windows", "3.12", "shared-1", "shared-2", "shared-3", "shared-4 aliases", "shared-5",
-                    "shared-6 junctions search", "portable-1", "portable-2", "runtime platform undo", "team branches", "project finish",
+                    "shared-6 junctions search", "shared-7", "portable-1", "portable-2", "runtime platform undo", "team branches", "project finish",
                     "checkouts")
     yield from jobs("macos", "3.12", "shared-1 shared-6 team checkouts", "shared-2 shared-4 aliases branches search",
-                    "shared-3 portable-1 project", "shared-5", "portable-2 native posix runtime platform junctions undo finish")
+                    "shared-3 shared-7 portable-1 project", "shared-5", "portable-2 native posix runtime platform junctions undo finish")
     for python in ("3.x", "3.11", "3.12"):
         yield from jobs("ubuntu", python, "shared-1 shared-2 shared-6 team runtime platform undo finish",
-                        "shared-3 shared-4 aliases portable-2 junctions native posix search", "shared-5 portable-1 project branches checkouts")
+                        "shared-3 shared-7 shared-4 aliases portable-2 junctions native posix search", "shared-5 portable-1 project branches checkouts")
 
 
 if __name__ == "__main__":
