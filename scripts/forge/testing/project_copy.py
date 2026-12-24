@@ -20,10 +20,15 @@ URL_CREDENTIALS = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 GIT_LOCATION = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
                           "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"})
 # Where a Python imports from. An editable install adds a folder to its path or, with setuptools, a finder that knows each package.
+# Prints =folder, or name=folder for a package that no folder in the project holds by its name.
 IMPORTS = """import os, sys
+for folder in sys.path:
+    print("", folder, sep="=")
 for finder in sys.meta_path:
-    sys.path += map(os.path.dirname, getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).values())
-print(*sys.path, sep="\\n")"""
+    for name, place in getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).items():
+        end = os.sep + name.replace(".", os.sep)
+        held = place.endswith(end) and os.path.realpath(place) != os.path.realpath(".")
+        print("" if held else name, place[:-len(end)] if held else place, sep="=")"""
 COPY_LIMITS = ("The copy holds tracked, untracked and small ignored files, and tracked .env files as Git holds them; "
                ".git, caches, other .env files, ignored folders and virtual environments stay out (run tests through "
                "the target's interpreter path, such as .venv/bin/python -m pytest), and packages in node_modules are linked. "
@@ -150,18 +155,36 @@ def command_in_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
     return program_for_copy([moved(word) if os.path.lexists(word) else path.sub(lambda match: moved(match[0]), word) for word in argv], copy, target)
 
 
+def _imports(target: Path, argv: list[str]) -> set[tuple[str, Path]]:
+    """What the Pythons that a command may use import from: folders, with an empty name, and packages that only a finder leads to."""
+    program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
+    places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
+    imports = set()
+    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
+        said = execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
+        told = (line.partition("=") for line in said.splitlines())
+        imports |= {(name, Path(os.path.realpath(folder))) for name, _, folder in told if os.path.isabs(folder)}
+    return imports
+
+
 def editable_installs(target: Path, argv: list[str], scratch: Path | None = None) -> set[str]:
     """Folders of the project that the Python of a command imports from: an editable install leads there, not to a copy. Those of
     a scratch folder count too: a command that installs its copy leads the project's Python there."""
-    program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
-    places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
-    folders = set()
-    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
-        said = execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
-        folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
-    inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
+    imports = _imports(target, argv)
+    inside = {folder.relative_to(target).as_posix() for name, folder in imports if not name and folder.is_relative_to(target) and folder.is_dir()}
     return ({folder for folder in inside if not tool_files.is_tool_file(folder)}
-            | {str(folder) for folder in folders if scratch and folder.is_relative_to(scratch)})
+            | {str(folder) for _, folder in imports if scratch and folder.is_relative_to(scratch)})
+
+
+def refuse_shared(target: Path, argv: list[str], place: Path) -> None:
+    """Fill a folder for PYTHONPATH with modules that refuse, one for each package of the project that two copies would share, since
+    an editable install leads to it by a name that no folder in a copy has."""
+    for name, folder in _imports(target, argv):
+        if name and folder.is_relative_to(target):
+            module = place.joinpath(*name.split("."), "__init__.py")
+            module.parent.mkdir(parents=True, exist_ok=True)
+            why = f"An editable install finds {name} in {folder}. No folder in a copy has that name, so both sides would run the project's own."
+            module.write_text(f"raise ImportError({why!r})\n", encoding="utf-8")
 
 
 def check_kept_names(keep: list[str]) -> None:

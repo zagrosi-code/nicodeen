@@ -86,12 +86,13 @@ def compare_snapshots(root, args, base, head):
     before, after, packages = [], [], project_copy.editable_installs(root, args.argv[1:])
     with ThrowawayFolder(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
+        project_copy.refuse_shared(root, args.argv[1:], shared := Path(directory) / "shared")
         for snapshot, (folder, _) in zip((base, head), pair):
             snapshot.materialize(folder)
             mutation_workspace.link_packages(root, folder)
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
-                samples.append(_sample(root, folder, args, budgets, packages))
+                samples.append(_sample(root, folder, args, budgets, {*packages, str(shared)}))
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
               "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:

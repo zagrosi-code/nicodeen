@@ -165,6 +165,7 @@ def without_user_excludes(repo: Path) -> None:
 
 # What setuptools installs for a project whose packages don't fill a folder of their own.
 FINDER = """import sys
+from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_file_location
 MAPPING = {{{0!r}: {1!r}}}
 
@@ -172,7 +173,9 @@ MAPPING = {{{0!r}: {1!r}}}
 class Finder:
     @classmethod
     def find_spec(cls, name, path=None, target=None):
-        return spec_from_file_location(name, MAPPING[name] + "/__init__.py") if name in MAPPING else None
+        if name in MAPPING:
+            return spec_from_file_location(name, MAPPING[name] + "/__init__.py")
+        return ModuleSpec(name, None, is_package=True) if any(known.startswith(name + ".") for known in MAPPING) else None
 
 
 def install():
@@ -180,15 +183,15 @@ def install():
 """
 
 
-def install_editable(repo: Path, package: str, *, finder: bool = False) -> tuple[str, Path]:
-    """Give the project a `.venv` with an editable install of one of its packages, a folder in it. Return that environment's
-    Python as a command of the project names it, and the file that leads to the package."""
+def install_editable(repo: Path, folder: str, *, finder: str = "") -> tuple[str, Path]:
+    """Give the project a `.venv` with an editable install of the package in one of its folders, which a finder knows by the name
+    that is given. Return that environment's Python as a command of the project names it, and the file that leads to the package."""
     venv.create(repo / ".venv", symlinks=os.name != "nt")
     installed = [*repo.glob(".venv/lib/python*/site-packages"), repo / ".venv/Lib/site-packages"][0]
-    source = repo / package
+    source = repo / folder
     link, name = installed / f"_{source.name}.pth", f"__editable___{source.name}_1_0_finder"
     if finder:
-        (installed / f"{name}.py").write_text(FINDER.format(source.name, str(source)), encoding="utf-8")
+        (installed / f"{name}.py").write_text(FINDER.format(finder, str(source)), encoding="utf-8")
     link.write_text(f"import {name}; {name}.install()\n" if finder else f"{source.parent}\n", encoding="utf-8")
     return str(Path(".venv", "Scripts", "python.exe") if os.name == "nt" else Path(".venv/bin/python")), link
 

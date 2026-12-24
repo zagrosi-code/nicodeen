@@ -323,7 +323,7 @@ def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
 
 
 def probe(folder, argv, timeout, *, prompt=None, output_limit=child_process.OUTPUT_LIMIT, cancel_event=None, packages=()):
-    """Run a command in a copy. Python finds the copy's own code first, also in `packages`, the folders that editable installs lead to."""
+    """Run a command in a copy. Python finds the copy's own code first, also in `packages`, folders in it or elsewhere."""
     env, _, _ = project_copy.clean_environment(folder, [])
     env = {key: value for key, value in env.items() if not key.startswith("GIT_")}
     env["GIT_CEILING_DIRECTORIES"] = str(folder.parent)

@@ -80,21 +80,39 @@ def test_stable_counts_and_failure_paths(page):
     assert not measure("--max-queries", "2")["success"]
 
 
-@pytest.mark.parametrize("finder", [False, True])
-def test_each_side_runs_its_own_code_of_a_package_that_is_installed_from_the_project(page, finder):
-    """An editable install leads to the project's folder, which holds the changed version alone."""
+@pytest.fixture
+def compare(page):
+    """Compare a package that is installed from a folder of the project before and after a change to it."""
     repo, _, _ = page
-    code = repo / "packages/cart/src/cart/__init__.py"
-    code.parent.mkdir(parents=True)
-    code.write_text("queries = 2\n")
-    (repo / ".gitignore").write_text(".venv\n")
-    git_out(repo, "add", ".")
-    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "cart")
-    python, _ = install_editable(repo, "packages/cart/src/cart", finder=finder)
-    code.write_text("queries = 102\n")
-    uses = "import cart, json; print(json.dumps(dict(workload='cart', result=1, queries=cart.queries)))"
-    run = run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "2", "--", python, "-c", uses)
-    assert json.loads(run.stdout)["counters"]["queries"] == {"before": 2, "after": 102, "limit": 2, "status": "regression"}, run.stdout
+
+    def run(folder, name, finder):
+        code = repo / folder / "__init__.py"
+        code.parent.mkdir(parents=True, exist_ok=True)
+        code.write_text("queries = 2\n")
+        (repo / ".gitignore").write_text(".venv\n")
+        git_out(repo, "add", ".")
+        git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "package")
+        install_editable(repo, "tools/code", finder="tools")  # Not used, so it doesn't matter.
+        python, _ = install_editable(repo, folder, finder=name if finder else "")
+        code.write_text("queries = 102\n")
+        uses = f"import json, logging, {name} as own; logging.getLogger(); print(json.dumps(dict(workload='own', result=1, queries=own.queries)))"
+        return json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "200", "--", python, "-c", uses).stdout)
+    return run
+
+
+@pytest.mark.parametrize("folder, name, finder", [("packages/cart/src/cart", "cart", False), ("packages/cart/cart", "cart", True),
+                                                  ("packages/log/acme/logging", "acme.logging", True)])
+def test_each_side_runs_its_own_code_of_a_package_that_is_installed_from_the_project(compare, folder, name, finder):
+    """An editable install leads to the project's folder, which holds the changed version alone."""
+    report = compare(folder, name, finder)
+    assert report["success"] and report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 200, "status": "passed"}, report
+
+
+@pytest.mark.parametrize("folder, name", [("packages/cart/code", "cart"), (".", "shop")])
+def test_a_package_that_both_sides_would_share_is_refused(compare, folder, name):
+    """A finder leads to it by a name that no folder of a copy has."""
+    report = compare(folder, name, True)
+    assert report["status"] == "error" and f"An editable install finds {name} in " in report["output"], report
 
 
 def test_sqlite_workload_counts_queries_and_reaches_the_human_packet(tmp_path):

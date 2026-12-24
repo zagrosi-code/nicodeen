@@ -51,8 +51,8 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
   a limit for it.
 - Each side runs 3 to 25 times in its own copy, with the packages that the project has installed, in alternating
   order. A package installed from the project itself, as with `pip install -e`, comes from each side's copy if its
-  Python environment is active, in `.venv` or named by the command. Reset fixtures inside the workload and avoid
-  live services.
+  Python environment is active, in `.venv` or named by the command. One whose folder has another name makes the
+  workload fail, as both sides would share it. Reset fixtures inside the workload and avoid live services.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally

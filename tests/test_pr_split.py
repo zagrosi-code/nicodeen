@@ -354,7 +354,7 @@ USES = "import shop.cart; print(f'Ran {shop.cart.price} tests in 0.0s\\n\\nOK')"
 def test_an_editable_install_leads_to_the_step(repo, environment, finder):
     cart = "packages/shop/src/shop/cart.py"
     if finder:
-        install_editable(repo, "packages/shop/src/shop", finder=True)
+        install_editable(repo, "packages/shop/src/shop", finder="shop")
     step(repo, "whole", "main", {cart: "price = 3\n"} | MONEY)
     step(repo, "one", "main", {cart: "price = 2\n"} | MONEY)
     step(repo, "two", "one", {cart: "price = 3\n"})
