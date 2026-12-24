@@ -144,7 +144,7 @@ class _Desk:
             return row | {"problems": [wrong]}
         texts = {key: draft[key] for key in ("title", "body") if key in draft}
         row["problems"] = [f"its {key} {problem}" for key, text in texts.items() for problem in self.gate.unfit(text)]
-        row["body"] = _redaction.redact(draft["body"], note=True) if "body" in draft else None
+        row["body"] = _issue_text.hide(draft["body"]) if "body" in draft else None
         if missing := [number for number in (draft.get("issue"), draft.get("of")) if number is not None and number not in self.issues]:
             row["problems"] += [f"there is no issue #{number}" for number in missing]
             return row
@@ -153,7 +153,7 @@ class _Desk:
         said = "\n".join(texts.values())
         row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(_issue_leads.LINK.sub(" ", CODE.sub(" ", said)))))) else []
         row["notes"] += [f"It names {path[0].rstrip('.,:;)')}: see that this is no folder on somebody's computer."] if (path := _redaction.HOME_PATH.search(said)) else []
-        row["says"] = _redaction.redact(row["says"], note=True)
+        row["says"] = _issue_text.hide(row["says"])
         if row["problems"]:
             row["writes"] = []
         else:

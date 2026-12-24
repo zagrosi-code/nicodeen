@@ -700,6 +700,8 @@ REDACTIONS = {
     "encrypted key headers": ("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,"
                               f"3F17F5316E2BAC89\n\n{KEY_LINE}\n-----END RSA PRIVATE KEY-----\ndone\n", "[REDACTED]\ndone\n"),
     "key marked in words": (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nComment: keys start with -----BEGIN \n\n{KEY_LINE}\n-----END PGP PRIVATE KEY BLOCK-----\ndone\n", "[REDACTED]\ndone\n"),
+    "key marked in a sentence": (f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nComment: made from -----BEGIN PGP PRIVATE KEY BLOCK----- by hand\n\n{KEY_LINE}\n",
+                                 "[REDACTED]\n"),
     "base64 key in kubeconfig": ("    client-key-data: " + fake("LS0tLS1CRUdJTi", "BSU0EgUFJJVkFURSBLRVktLS0tLQ=="),
                                  "    client-key-data: [REDACTED]"),
     "set -x trace": (f"+ PGPASSWORD={SECRETS['password']} psql -h db", "+ PGPASSWORD=[REDACTED] psql -h db"),
@@ -754,6 +756,8 @@ REDACTIONS = {
                           "+ curl -sS -u admin:[REDACTED] https://api.example.com"),
     "no user of a request": (f"+ curl -sS -u :{SECRETS['password']} https://a.test && curl --user =:{SECRETS['password']} https://a.test",
                              "+ curl -sS -u :[REDACTED] https://a.test && curl --user =:[REDACTED] https://a.test"),
+    "users of two requests": (f"curl -u :{SECRETS['password']} https://a.test --next -u admin:{SECRETS['password']} https://b.test",
+                              "curl -u :[REDACTED] https://a.test --next -u admin:[REDACTED] https://b.test"),
     "client with a long name": (f"mysql{'-client' * 9} -uroot -p{SECRETS['password']} shop", f"mysql{'-client' * 9} -uroot -p[REDACTED] shop"),
     "value like a template field": ("DB_PASSWORD=" + fake("<k3Zq9x", "PwLm"), "DB_PASSWORD=[REDACTED]"),
     "fixpoint": ("https://u:'password':'" + fake("ab/cd", "efgh") + "'@host", "https://u:'password':'[REDACTED]'@host"),

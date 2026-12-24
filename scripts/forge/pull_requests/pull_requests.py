@@ -22,7 +22,7 @@ from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 
-REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@|(?P<bare>(?=[\w.-]{2,}:(?!/))))(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
+REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@|(?=[\w.-]{2,}:(?!/)))(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
 SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
@@ -89,11 +89,17 @@ def signed_in(host: str) -> bool:
     return False
 
 
+def _unasked(host: str) -> str | None:
+    """Why the user's `gh` can't be asked about a server, and what would change that."""
+    if shutil.which("gh") is None:
+        return "This needs the GitHub CLI, signed in: https://cli.github.com"
+    return None if signed_in(host) else STRANGE.format(host=host)
+
+
 def _gh(host: str, *args: str, prompt: str | None = None) -> str:
-    if (gh := shutil.which("gh")) is None:
-        raise Refused("This needs the GitHub CLI, signed in: https://cli.github.com")
-    if not signed_in(host):
-        raise Refused(STRANGE.format(host=host))
+    if why := _unasked(host):
+        raise Refused(why)
+    gh = shutil.which("gh")
     result = _child_process.execute([gh, *args], Path(gh).parent, prompt=prompt, timeout=60, output_limit=8 * 1024 * 1024,
                                     env={"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_HOST": host})
     if result["returncode"]:
@@ -130,7 +136,8 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
     if name:
         return [(_home_server(places), parts[0], parts[1])]
     if not places:
-        raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
+        skipped = [_unasked(place[0]) for _, url, _ in addresses(root) if (place := _address(url))]
+        raise ValueError(" ".join(["No remote here points at a GitHub repository; name it with --repo OWNER/NAME.", *skipped[:1]]))
     return places
 
 
@@ -152,12 +159,17 @@ def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[st
     return [place if name == "base" else (place[0], *name.split("/")) for place, name in rows if place and (name == "base" or name.count("/") == 1)]
 
 
-def _place(url: str) -> tuple[str, str, str] | None:
-    """The repository that a remote's address leads to. One like `nas:git/app` may mean any computer, so it counts only where `gh` knows the server."""
+def _address(url: str) -> tuple[str, str, str] | None:
+    """The repository that a remote's address leads to, if that is on a GitHub server."""
     if (match := REMOTE.match(url)) is None:
         return None
-    host = (server_name if url.startswith("http") else _server)(match["host"])
-    return (host, match["owner"], match["name"]) if match["bare"] is None or signed_in(host) else None
+    return (server_name if url.startswith("http") else _server)(match["host"]), match["owner"], match["name"]
+
+
+def _place(url: str) -> tuple[str, str, str] | None:
+    """The same, but an address like `nas:git/app` may mean any computer, so it counts only where `gh` knows the server."""
+    place = _address(url)
+    return place if place and (re.search("@|://", url) or signed_in(place[0])) else None
 
 
 def server_name(host: str) -> str:
@@ -174,10 +186,14 @@ def _server(name: str) -> str:
     return server_name(found[1] if found else name)
 
 
+def addresses(root: Path) -> list[tuple[str, str, str]]:
+    """Each remote with an address of it, and whether that is for `fetch` or `push`."""
+    return re.findall(r"^(\S+)\t(\S+) \((fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE)
+
+
 def _remotes(root: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
     """The GitHub repository of each remote, by its name and `fetch` or `push`."""
-    rows = re.findall(r"^(\S+)\t(\S+) \((fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE)
-    return {(name, way): place for name, url, way in rows if (place := _place(url))}
+    return {(name, way): place for name, url, way in addresses(root) if (place := _place(url))}
 
 
 def _fetched(root: Path) -> dict[str, tuple[str, str, str]]:

@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import hashlib
+from html import unescape
 from itertools import groupby
 import json
 import re
 from typing import Any
+from urllib.parse import unquote
 
 from ..core import markdown_layout as _markdown_layout
 from ..core import redaction as _redaction
@@ -43,7 +45,10 @@ DEFINITION = re.compile(r"\[(?!\^)(?P<label>(?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(?
                         rf"(?:\"{_WITHIN.format(chr(34))}\"|'{_WITHIN.format(chr(39))}'|\({_WITHIN.format('()')}\)))?[ \t]*$", re.MULTILINE)
 FOOTNOTE = re.compile(r"^ {0,3}\[(?P<label>\^[^\]\s]+)\]:")
 LABEL = re.compile(r"(?<!\\)\[((?:[^\[\]\\]|\\.){1,999})\]")
-MARKS = re.compile(r"(?<!\w)_++|(?<!_)_++(?!\w)", re.ASCII)
+# What Markdown writes before a sign and around words, and how a page and an address write one. Stars with no word beside them stay: they may stand for a password.
+ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
+MARKS = re.compile(r"(?<!\w)_++|(?<!_)_++(?!\w)|(?<=\w)[*~]++|(?<![*~])[*~]++(?=\w)", re.ASCII)
+CODED = re.compile(r"&(?:#\d{1,7}|#x[\da-f]{1,6}|[a-z]\w{1,31});|(?:%(?:[2-689a-f][\da-f]|7[\da-e]))+", re.IGNORECASE | re.ASCII)
 QUOTES = str.maketrans(dict.fromkeys("\"\u00ab\u00bb\u201c\u201d\u201e\u201f\u2033\u2036\u275d\u275e\u301d\u301e\u301f\uff02", "'"))
 SPACE = re.compile(r"\s")
 LONG, SHORT, TOLD = 16_000, 3_000, 25_000  # Characters of a part that counts, of any other, and of all together: a host cuts an answer of more than 30,000.
@@ -61,8 +66,17 @@ def headline(text: str, most: int = TITLE) -> str:
 
 
 def readings(text: str) -> tuple[str, ...]:
-    """A text as it is, and without the underscores that Markdown sets around words, as in `_these_`: a pattern takes them for letters."""
-    return tuple(dict.fromkeys((text, MARKS.sub(" ", text))))
+    """A text as it is written, and as a reader has it before them: without Markdown's backslashes, without its marks around words, of which a pattern
+    takes the underscore for a letter, and with the signs that a page or an address writes as codes, such as &#47; and %2F."""
+    plain = MARKS.sub("", ESCAPED.sub(r"\1", text))
+    return tuple(dict.fromkeys((text, CODED.sub(lambda code: unescape(code[0]) if code[0][0] == "&" else unquote(code[0]), plain))))
+
+
+def hide(text: str) -> str:
+    """A text without its secrets, and where only the second reading shows one, that reading without it."""
+    safe = _redaction.redact(text, note=True)
+    read = readings(safe)[-1]
+    return safe if (hidden := _redaction.redact(read, note=True)) == read else hidden
 
 
 def standing(said: dict[str, Any], may_write: dict[str, bool] | None) -> tuple[str, bool]:

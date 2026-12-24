@@ -30,6 +30,7 @@ class GitHub:
         self.unknown = ()  # Fields, and arguments of them, that this server is too old for.
         self.fails = {}  # What a request by this name answers instead: an error.
         self.drops = ()  # What it leaves out of a new issue without a word, as it does for an account that may not write.
+        self.longest = 100  # Comments, or closed issues: an answer about more is longer than what is read of one.
 
     def add(self, name, **facts):
         self.repositories[name.lower()] = repository = Repository(name, **facts)
@@ -92,6 +93,8 @@ class GitHub:
                            | ({"numbers": [int(number) for number in re.findall(r"\bi(\d+): issue\(", query)]} if ": issue(" in query else {})))
         if problem := self.fails.get(name):
             raise ValueError(f"GitHub did not answer: {problem}")
+        if name in ("Thread", "Closed") and int(fields.get("size", 100)) > self.longest:
+            raise self.too_long("GitHub's answer is longer than this command reads.")
         for field in self.unknown:
             if match := re.search(rf"\b{field}\b(:?)", query):
                 raise ValueError("GitHub did not answer: gh: Field " + (f"'closedByPullRequestsReferences' doesn't accept argument '{field}'" if match[1] else f"'{field}' doesn't exist on type 'Issue'"))
@@ -124,7 +127,7 @@ class GitHub:
             return self.about(repository) | {"issueOrPullRequest": pull}
         if number not in repository.issues:
             raise ValueError(f"GitHub did not answer: gh: Could not resolve to an issue or pull request with the number of {number}.")
-        issue, size, start = repository.issues[number], int(fields["size"]), int(fields.get("before", 0))
+        issue, size, start = repository.issues[number], int(fields.get("size", 100)), int(fields.get("before", 0))
         older = issue["comments"][:len(issue["comments"]) - start]
         found = self.listed(issue, query)
         found["comments"] |= {"nodes": older[-size:], "pageInfo": {"hasPreviousPage": len(older) > size, "startCursor": str(start + size)}}
@@ -166,7 +169,7 @@ class GitHub:
 
     def _closed(self, repository, query, fields):
         rows = sorted((issue for issue in repository.issues.values() if issue["state"] == "CLOSED"), key=lambda issue: issue["updatedAt"], reverse=True)
-        return {"issues": {"nodes": rows[:int(fields["size"])]}}
+        return {"issues": {"nodes": rows[:int(fields.get("size", 100))]}}
 
     # What is sent.
 
@@ -211,6 +214,7 @@ def github(forge, monkeypatch):
     github = GitHub()
     github.add("acme/shop", access={})
     github.real, github.refused, github.strange = forge.pull_requests._gh, forge.pull_requests.Refused, forge.pull_requests.STRANGE  # The caller itself, and how it refuses.
+    github.too_long = forge.pull_requests.TooLong
     monkeypatch.setattr(forge.pull_requests, "_gh", github.gh)
     monkeypatch.setattr(forge.pull_requests, "signed_in", lambda host: host == github.host or host in github.others)
     return github

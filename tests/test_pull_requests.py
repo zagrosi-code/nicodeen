@@ -599,10 +599,13 @@ def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
 def test_a_computer_behind_ssh_is_no_github_server(forge, repo, monkeypatch):
     """`nas:git/app.git` may be a backup: without a user in front, as GitHub's own addresses have one, only a server that `gh` knows counts."""
     monkeypatch.setattr(forge.pull_requests, "signed_in", {"github.com", "ghe.acme.com"}.__contains__)
-    monkeypatch.setattr(forge.pull_requests, "_server", lambda name: {"work": "ghe.acme.com"}.get(name, name))
-    git(repo, "remote", "add", "origin", "nas:git/app.git")
-    with pytest.raises(ValueError, match="No remote here"):
-        forge.pull_requests.repositories(repo, None)
+    monkeypatch.setattr(forge.pull_requests, "_server", lambda name: {"work": "ghe.acme.com", "corp": "ghe.example"}.get(name, name))
+    git(repo, "remote", "add", "origin", "corp:acme/app.git")
+    for program, advice in (("/bin/gh", "no sign-in for ghe.example, .*: gh auth login --hostname ghe.example,"), (None, "needs the GitHub CLI")):  # It may be the company's server.
+        monkeypatch.setattr(shutil, "which", lambda name: program)
+        with pytest.raises(ValueError, match=f"No remote here points at a GitHub repository; name it with --repo OWNER/NAME. .*{advice}"):
+            forge.pull_requests.repositories(repo, None)
+    git(repo, "remote", "set-url", "origin", "nas:git/app.git")
     git(repo, "remote", "add", "hub", "https://github.com/acme/app")
     assert forge.pull_requests.repositories(repo, None) == [("github.com", "acme", "app")]
     git(repo, "remote", "set-url", "origin", "work:acme/app.git")

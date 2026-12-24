@@ -20,11 +20,11 @@ from . import issue_text as _issue_text
 COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short text, or eight words of a longer one.
 SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
 WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
-# Names on GitHub are of plain letters, and with these flags `\w` means only such. Right beside one may stand Japanese, which puts no space there, a
-# Russian word cut short by a dot, a dash, or a character as an address writes it, such as %2F for a slash.
-FLAGS, END, SLASH = re.IGNORECASE | re.ASCII, r"(?!\w|-\w)", r"(?:[\\/]|%(?:2F|5C))"
-FREE = r"(?:(?<![\w.-])|(?<=-)(?<![\w.-]-)|(?<=--)(?<![\w.-]--)|(?<=[^\x00-\x7f]\.)|(?<=%[\da-f]{2}))"
-NAME = re.compile(rf"{FREE}(?<!/)(\w[\w.-]*/[\w.-]+)(?:\\?#\d+|@[0-9a-f]{{7,40}}){END}", FLAGS)  # What GitHub makes a link of.
+# Names on GitHub are of plain letters, and with these flags `\w` means only such. Right before one may stand Japanese, which puts no space there, a
+# Russian word cut short by a dot, two dashes or dots, or a dash of its own. What may start in so many places has an end, or a long text takes hours.
+FLAGS, END = re.IGNORECASE | re.ASCII, r"(?!\w|-\w)"
+FREE = r"(?:(?<![\w.-])|(?<=--)|(?<=\.\.)|(?<=(?<![\w.-])-)|(?<=[^\x00-\x7f]\.))"
+NAME = re.compile(rf"{FREE}(?<!/)(\w[\w.-]{{0,99}}+/[\w.-]++)(?:#\d+|@[0-9a-f]{{7,40}}){END}", FLAGS)  # What GitHub makes a link of.
 # An address on a GitHub server that leads to a repository. What can be nothing else has a way of its own before the name, or more after it.
 PORT = r"(?::\d+)?/+"
 PUBLIC = (rf"(?P<sure>(?:api|uploads)\.github\.com{PORT}repos|(?:codeload|(?:docker|maven)\.pkg)\.github\.com|raw\.github(?:usercontent)?\.com(?:{PORT}wiki)?"
@@ -34,7 +34,7 @@ COMPANY = (rf"(?P<sure>(?:api|uploads)\.SERVER{PORT}repos|(?:codeload|docker|mav
            rf"|(?:raw\.SERVER|SERVER{PORT}raw)(?:{PORT}wiki)?)|(?:(?:www|redirect|ssh)\.)?SERVER")
 REPOSITORY = (r"(?::\d+)?[/:]/*(?P<name>(?!(?:api|orgs|users)/)[\w.-]+/[\w.-]*[\w-])"
               r"(?P<inside>/(?:actions|archive|blame|blob|commits?|compare|discussions|issues|milestones?|projects|pulls?|raw|releases|security|tags|tree|wiki)\b)?")
-HOST = re.compile(FREE + r"(?:(?:api|codeload|docker|maven|media|raw|redirect|ssh|uploads|www)\.)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?[/:]/*[\w.-]+/", FLAGS)  # May be one.
+HOST = re.compile(FREE + r"(?=(?:(?:api|codeload|docker|maven|media|raw|redirect|ssh|uploads|www)\.)?([\w-]{1,63}+(?:\.[\w-]{1,63}+){1,9})(?::\d+)?[/:]/*[\w.-]+/)", FLAGS)  # May be one.
 
 
 class Gate:
@@ -46,7 +46,7 @@ class Gate:
         self.kept = _issue_shelf.held_back(root) if self.reach else {}
         self.copies: dict[tuple[str, ...], list[tuple[str, str]]] = {}  # The issues that each run of words gives away.
         for issue, told in self.kept.items():
-            for run in {run for text in told for run in _runs(text)}:
+            for run in {run for text in told for said in _issue_text.readings(text) for run in _runs(said)}:
                 self.copies.setdefault(run, []).append(issue)
         self.known: dict[tuple[str, str], str | None] = {(self.server, name): self.reach for name in self.own}
 
@@ -55,7 +55,7 @@ class Gate:
         said = _issue_text.readings(text)
         for number, line, safe in ((number, *pair) for one in said for number, pair in enumerate(zip(one.splitlines(), _redaction.redact(one, note=True).splitlines()), 1)):
             if line != safe:
-                yield f"looks like a secret in line {number}: {_wording.brief(safe, 160)}"
+                yield f"looks like a secret in line {number}: {_wording.brief(_issue_text.hide(safe), 160)}"
                 break
         if any(map(_names_home, said)):
             yield "names your home folder: write the path from the project's own folder"
@@ -84,8 +84,8 @@ class Gate:
     def _given_away(self, text: str) -> Iterator[str]:
         """How a text names or repeats an issue that not everyone there could read when it was read here: they may by now."""
         for server, repository in dict.fromkeys((server, name.partition("#")[0]) for server, name in self.kept):
-            way = rf"{SLASH}+".join(map(re.escape, repository.split("/")))
-            if repository.lower() not in self.own and re.search(rf"(?:{FREE}|(?<=--)|(?<=\.\.\.)){way}{END}(?!\.(?!(?:git|wiki)\b)\w)", text, FLAGS) and self._closed(server, repository):
+            ways = "|".join(re.escape(name).replace("/", r"[\\/]+") for name in _issue_text.readings(repository))
+            if repository.lower() not in self.own and re.search(rf"{FREE}(?:{ways}){END}(?!\.(?!(?:git|wiki)\b)\w)", text, FLAGS) and self._closed(server, repository):
                 yield f"names {repository}, which not everyone there can read"
         for run in (run for room in COPIED if self.copies for run in _runs(text, room)):
             for server, name in self.copies.get(run, ()):
@@ -104,13 +104,16 @@ class Gate:
 
 
 def _names_home(text: str) -> bool:
-    """Whether a text names the user's own home folder, as any shell, system or option may write it: C:\\Users\\ada, /mnt/c/Users/ada, /var/home/ada,
-    -I/home/ada/include. A project may have a src/home/app of its own, but Users/ada behind other folders, as a web server shows it, is that one too."""
+    """Whether a text names the user's own home folder, as any shell, system, container or option may write it: C:\\Users\\ada, /mnt/c/Users/ada,
+    /host_mnt/Users/ada, /var/home/ada, -I/home/ada/include. A project may have a src/Users/ada of its own, so behind other folders it is that one only
+    where they lead there from the top of the disk, as an editor, a web server or a compiler writes it: vscode://file/Users/ada, /@fs/Users/ada,
+    ../../Users/ada."""
     names = Path(os.path.expanduser("~")).parts[1:]
     names = names[1:] if names[:1] == ("var",) else names
-    way = rf"{SLASH}+".join(map(re.escape, names)) + rf"(?a:{END})"
-    start = r"(?a:(?<![\w.\\/])|(?<![\w.\\/-])-{1,2}\w+)(?:[a-z]:|/[a-z]|/mnt/[a-z]|/var|/System/Volumes/Data)?"
-    found = re.search(rf"{start}{SLASH}+{way}", text, re.IGNORECASE) or names[:1] == ("Users",) and re.search(SLASH + way, text)
+    way = r"[\\/]+" + r"[\\/]+".join(map(re.escape, names)) + rf"(?a:{END})"
+    start = r"(?a:(?<![\w.\\/])|(?<![\w.\\/-])-{1,2}\w+)"
+    disk = r"(?:[a-z]:|(?:/cygdrive|(?:/run/desktop)?/mnt(?:/host)?)?/[a-z]|/host_mnt|[\\/]+wsl(?:\$|\.localhost)[\\/]+[^\\/\s]+|/var|/System/Volumes/Data)?"
+    found = re.search(start + disk + way, text, re.IGNORECASE) or re.search(rf"(?:://(?:file|[\w-]+\+[^\\/\s]+)|/@fs|\.\.[\\/]+\.\.){way}", text)
     return len(names) > 1 and bool(found)  # /root names nobody.
 
 

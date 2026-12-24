@@ -335,20 +335,13 @@ def test_long_comments_are_read_in_smaller_pages(forge, github, issues, monkeypa
     github.issue("acme/shop", 42, "Export", body="As CSV.")
     for number in range(130):
         github.comment("acme/shop", 42, "ada", f"Log {number}")
-    whole = github.gh
-
-    def gh(host, *args, prompt=None):
-        if any(int(word.removeprefix("size=")) > 30 for word in args if word.startswith("size=")):
-            raise forge.pull_requests.TooLong("GitHub's answer is longer than this command reads.")
-        return whole(host, *args, prompt=prompt)
-
-    monkeypatch.setattr(forge.pull_requests, "_gh", gh)
+    github.longest = 30
     report = issues("read", 42, "--full")
     assert [part["text"] for part in report["parts"]] == ["As CSV.", *(f"Log {number}" for number in range(130))] and report["not_read"] == 0
-    assert [asked["size"] for name, asked in github.asked if name == "Thread"] == ["25"] * 6
+    assert [asked["size"] for name, asked in github.asked if name == "Thread"] == ["100", "50", *["25"] * 6]
     monkeypatch.setattr(forge.issue_reader, "LATEST", 60)
-    assert issues("read", 42)["not_read"] == 70 and [asked["size"] for name, asked in github.asked if name == "Thread"][6:] == ["25", "25", "10"]
-    monkeypatch.setattr(forge.pull_requests, "_gh", lambda *args, **options: gh(args[0], "size=31"))  # Not even one of them.
+    assert issues("read", 42)["not_read"] == 70 and [asked["size"] for name, asked in github.asked if name == "Thread"][8:] == ["100", "50", "25", "25", "10"]
+    github.longest = 0  # Not even one of them.
     assert "longer than this command reads" in issues("read", 42, code=1)["error"]
 
 

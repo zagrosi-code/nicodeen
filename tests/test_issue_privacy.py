@@ -14,27 +14,35 @@ SAID = "Our biggest customer Globex loses every invoice that was made before the
 
 
 @pytest.fixture
-def problems(send):
-    """What is wrong with a draft for each of these texts, of which one call takes twenty."""
+def shown(send):
+    """A draft for each of these texts as `issues send` shows it. One call takes twenty."""
     def run(bodies, *args):
         drafts = [OPEN | {"title": f"Issue {number}", "body": body} for number, body in enumerate(bodies)]
-        return [" ".join(draft["problems"]) for start in range(0, len(drafts), 20) for draft in send(drafts[start:start + 20], *args, code=None)["drafts"]]
+        return [draft for start in range(0, len(drafts), 20) for draft in send(drafts[start:start + 20], *args, code=None)["drafts"]]
 
     return run
 
 
+@pytest.fixture
+def problems(shown):
+    """What is wrong with a draft for each of these texts."""
+    return lambda bodies, *args: [" ".join(draft["problems"]) for draft in shown(bodies, *args)]
+
+
 @pytest.mark.parametrize(("home", "own"), [
     ("/Users/ada", ["/Users/ada/shop/orders.py", "C:\\Users\\ada\\shop", "/c/Users/ada/shop", "/mnt/c/Users/ada/shop", "/System/Volumes/Data/Users/ada", "file:///Users/ada/shop",
-                    "~~/Users/ada/shop~~", "../../Users/ada/shop", "http://localhost:5173/@fs/Users/ada/shop/x.ts", "/frame?file=%2FUsers%2Fada%2Fshop", "/Users/ada->shop"]),
-    ("/home/ada", ["/home/ada/shop", "/var/home/ada/shop", "-I/home/ada/shop/include", "--prefix/home/ada", "~~/home/ada~~"]), ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"])])
-def test_a_draft_names_no_folder_of_the_user(send, monkeypatch, home, own):
+                    "~~/Users/ada/shop~~", "../../Users/ada/shop", "http://localhost:5173/@fs/Users/ada/shop/x.ts", "vscode://file/Users/ada/shop/x.py:12", "/frame?file=%2FUsers%2Fada%2Fshop", "/Users/ada->shop",
+                    "\\\\?\\C:\\Users\\ada\\shop", "/cygdrive/c/Users/ada/shop", "/host_mnt/Users/ada/shop", "/run/desktop/mnt/host/c/Users/ada/shop"]),
+    ("/home/ada", ["/home/ada/shop", "/var/home/ada/shop", "-I/home/ada/shop/include", "--prefix/home/ada", "~~/home/ada~~", "../../../home/ada/shop",
+                   "\\\\wsl$\\Ubuntu\\home\\ada\\shop", "//wsl.localhost/Ubuntu/home/ada", "vscode-remote://wsl+ubuntu/home/ada/shop"]),
+    ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"]), ("/Users/Zoë", ["/Users/Zoë/shop", "file:///Users/Zo%C3%AB/shop/x.mjs:3"])])
+def test_a_draft_names_no_folder_of_the_user(shown, monkeypatch, home, own):
     """That of somebody else may be what the issue is about, so it is only pointed at."""
     monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", home, 1))
     own += [f"詳細は{own[0]}です", f"詳細は{home}です"]
     others = ["詳細は/Users/runner/work/shop", "/Users/adam-smith/shop", "/home/ci/shop", "/root/shop", "D:\\Users\\bo\\shop"]
-    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace", "src/users/ada.ts and src/home/ada.tsx"]
-    report = send([OPEN | {"title": f"In {number}", "body": f"See {place}."} for number, place in enumerate([*own, *others, *fine])], code=1)
-    said = [(bool(draft["problems"]), [note for note in draft["notes"] if "somebody's computer" in note]) for draft in report["drafts"]]
+    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace", "src/users/ada.ts and src/home/ada.tsx", "src/Domain/Users/ada.cs", "https://shop.example/Users/ada"]
+    said = [(bool(draft["problems"]), [note for note in draft["notes"] if "somebody's computer" in note]) for draft in shown([f"See {place}." for place in [*own, *others, *fine]])]
     assert all(problem for problem, _ in said[:len(own)]) and not any(problem for problem, _ in said[len(own):])
     assert [notes for _, notes in said[len(own):]] == [[f"It names {place.lstrip('詳細は')}: see that this is no folder on somebody's computer."] for place in others] + [[]] * len(fine)
 
@@ -51,29 +59,38 @@ def test_a_long_draft_is_checked_quickly(send, issues, github):
 
 
 @pytest.mark.parametrize("mark", ["_", "__", "*", "~~"])
-def test_nothing_hides_behind_the_marks_of_markdown(github, issues, problems, monkeypatch, mark):
+def test_nothing_hides_behind_the_marks_of_markdown(github, issues, problems, send, monkeypatch, mark):
     """In italics a name is a link and a word is read as ever, but a pattern takes the underscore beside it for one of its letters."""
     monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", "/Users/ada", 1))
     github.add("acme/ops", visibility="PRIVATE")
-    github.issue("acme/ops", 7, "Invoices", "me", SAID, "OWNER")
-    issues("read", "acme/ops#7")
+    for number, body in ((7, SAID), (8, f"{mark}The office in Berlin closes.{mark}")):
+        github.issue("acme/ops", number, "Invoices", "me", body, "OWNER")
+        issues("read", f"acme/ops#{number}")
     key = "gh" + "p_" + "a1B2" * 9
     own = ["acme/ops#7", "Follow-up of acme/ops#7", f"acme/ops@{'0a1b' * 10}", "https://github.com/acme/ops", "https://github.com/acme/ops.git", "the board of acme/ops", "/Users/ada/shop", "Seen in /Users/ada", key, f"The key is {key}"]
-    said = problems([*(f"It fails.\n\n{mark}{text}{mark}" for text in own), *(SAID.replace(word, f"{mark}{word}{mark}") for word in ("Our", "loses", "loses every"))])
+    said = problems([*(f"It fails.\n\n{mark}{text}{mark}" for text in own), f"acme/{mark}ops{mark}#7", f"{mark}acme{mark}/{mark}ops{mark}", SAID.replace("that", f"{mark}that{mark}"), "As the office in Berlin closes, it fails."])
     assert all(said) and "looks like a secret in line 3" in said[own.index(key)]
+    assert key not in send([OPEN | {"title": f"With {mark}{key}{mark}", "body": f"{mark}{key}{mark}"}], code=1, text=True)
     assert not any(problems([f"See {mark}acme/shop#42{mark} and {mark}snake_case__names{mark} in /srv/{mark}shop{mark}."]))
 
 
-def test_a_private_name_is_found_however_it_is_written(github, issues, problems):
-    github.add("acme/ops", visibility="PRIVATE")
-    github.add("acme/never-read", visibility="PRIVATE")
-    github.issue("acme/ops", 7, "Invoices", "me", SAID, "OWNER")
-    issues("read", "acme/ops#7")
-    own = ["-acme/ops", "this--acme/ops", "...acme/ops", "acme/ops-", "acme/ops->x", "acme/ops.git", "git@github-work:acme/ops.git", "C:\\src\\acme\\ops\\x.py", "https://github.com/search?q=repo%3Aacme%2Fops",
-           "-acme/never-read#7", "acme/never-read#7-", "acme/never-read\\#7", "https://github.com/acme/never-read-", "https://github.com/acme/never-read.git-"]
+def test_a_private_name_is_found_however_it_is_written(github, issues, problems, send):
+    for name in ("acme/ops", "acme/my_ops", "acme/_core", "acme/never-read", "acme/never_read"):
+        github.add(name, visibility="PRIVATE")
+    for name in ("acme/ops", "acme/my_ops", "acme/_core"):
+        github.issue(name, 7, "Invoices", "me", SAID, "OWNER")
+        issues("read", f"{name}#7")
+    own = ["-acme/ops", "this--acme/ops", "...acme/ops", "acme/ops-", "acme/ops->x", "acme/ops.git", "git@github-work:acme/ops.git", "C:\\src\\acme\\ops\\x.py", "https://github.com/search?q=repo%3Aacme%2Fops", "acme/my\\_ops", "_acme/_core_",
+           "-acme/never-read#7", "acme/never-read#7-", "acme/never-read\\#7", "https://github.com/acme/never-read-", "https://github.com/acme/never-read.git-", "---acme/never-read#7", "...acme/never-read#7",
+           "see--github.com/acme/never-read", "https://github.com/acme/never\\_read/issues/7", "https://github.com/acme%2Fnever-read", "https://github.com&#x2F;acme&#47;never-read",
+           "https://github.com/login?return_to=https%3A%2F%2Fgithub.com%2Facme%2Fnever-read%2Fissues%2F7"]
     assert [text for text, how in zip(own, problems([f"See {text} there." for text in own])) if "not everyone there can read" not in how] == []
-    fine = ["acme/ops-tools", "acme/ops.tools", "x-acme/ops", "docs/setup#2-install", "-acme/shop#42", "https://github.com/acme/shop-"]
+    fine = ["acme/ops-tools", "acme/ops.tools", "x-acme/ops", "docs/setup#2-install", "-acme/shop#42", "https://github.com/acme/shop-", ".github/workflows#3",
+            "GOOGLE_APPLICATION_CREDENTIALS=/home/runner/work/_temp/creds.json", "auth_token=config/_local/token.json", "password=********", f"&#{'9' * 5000};"]
     assert not any(problems([f"See {text} there." for text in fine]))
+    token = "a1B2" * 9  # GitHub shows it without the backslash.
+    said = send([OPEN | {"body": f"It fails.\n\nWith gh{'p'}\\_{token} too."}], code=1, text=True)
+    assert "looks like a secret in line 3" in said and token not in said
 
 
 def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, repo):

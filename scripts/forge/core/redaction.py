@@ -24,8 +24,8 @@ _BREAK = r"(?:\r?\n|(?:\\{1,2}r)?\\{1,2}n)"
 _LABEL = r"[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
 _BEGIN = rf"(?:^(?P<prefix>[^\r\n]*?))?-----BEGIN {_LABEL}"
 _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
-# A comment that begins a key itself is no line of the one above.
-_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):(?![^\r\n\\]*-----BEGIN {_LABEL})[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
+# A comment whose line ends as another key begins is no line of the one above.
+_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):(?![^\r\n\\]*-----BEGIN {_LABEL}{_BREAK})[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
 # Unexpanded variables, template fields, empty markers, what a form asks for and the place where a secret is kept are never secrets.
@@ -99,7 +99,7 @@ _SECRETS = [
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]++)\\?[\"']?[^\s\"'\\:$]*:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
+    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]++)\\?[\"']?[^\s\"'\\:$]*:)(?!\[REDACTED\])[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
     (_OPTION, _option),
     (TOKEN, REDACTED),
 ]

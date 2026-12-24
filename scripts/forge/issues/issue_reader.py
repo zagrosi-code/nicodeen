@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-from ..changes import provenance as _provenance
 from ..core import git_files as _git_files
 from ..pull_requests import pull_requests as _pull_requests
 
@@ -189,7 +188,7 @@ def beside(root: Path, place: Place | None = None) -> Iterator[tuple[str, str | 
     """The repositories that this checkout is pulled from or pushed to, but for that one, and whom each reaches: None where nobody can
     tell, as of one that is not on GitHub. A folder of this computer is no such place."""
     found: dict[Place | str, str] = {}
-    for url in re.findall(r"^\S+\t(\S+) \((?:fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE):
+    for _, url, _ in _pull_requests.addresses(root):
         if other := _pull_requests._place(url):
             found[other] = "/".join(other[1:] if other[0] == EVERYONE else other)
         elif server := ELSEWHERE.match(url):
