@@ -8,7 +8,7 @@ from collections.abc import Collection, Iterable, Iterator
 from functools import lru_cache
 from typing import NamedTuple
 
-from .shell_state import Shell, run_program
+from .shell_state import Shell, named_program
 from .wipe_tools import KEPT, Wipe
 
 UNKNOWN = "$"  # Where a variable or a command fills in the rest.
@@ -38,7 +38,7 @@ class Call(NamedTuple):
 
 def tool_name(word: str) -> str:
     """The program a command word runs, without what its installer adds, `python` for `python3.12`; "" for one only the shell knows."""
-    name = run_program(word).removesuffix(".js").removesuffix(".ps1")
+    name = named_program(word).removesuffix(".js").removesuffix(".ps1")
     return "" if UNKNOWN in name else name.rstrip("0123456789.") if name.startswith(("python", "php", "ruby")) else name
 
 

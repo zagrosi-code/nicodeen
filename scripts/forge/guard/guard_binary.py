@@ -9,9 +9,9 @@ from dataclasses import replace
 
 from .guard_config import RULES
 from .guard_context import Context, Finding, quoted, sentence
-from .guard_git import SNIFF, GitCall, git_lines, git_paths, in_standing_folder, index_of, work_tree
-from .guard_git_options import (COMMIT_ALIASES, GIT_RM_ALIASES, GIT_RM_NAMES, commit_pairs, named_object, negatable,
-                                resolved_option, rewriter_parts, settled_options)
+from .guard_git import SNIFF, GitCall, git_lines, git_paths, in_standing_folder, index_of, named_object, work_tree
+from .guard_git_options import (COMMIT_ALIASES, GIT_RM_ALIASES, GIT_RM_NAMES, commit_pairs, negatable, resolved_option,
+                                rewriter_parts, settled_options)
 from .shell_options import option_pairs
 from .shell_state import Shell, single
 from .shell_words import GuardError
@@ -40,7 +40,7 @@ _STAGERS = frozenset({"apply", "update-index", "read-tree", "stash", "checkout",
 
 
 def _sniffed(path: str) -> tuple[int, bool]:
-    """A work-tree file's size and whether Git would call it binary: a NUL byte in its first _SNIFF bytes."""
+    """A work-tree file's size and whether Git would call it binary: a NUL byte in its first SNIFF bytes."""
     info = os.stat(path)
     with open(path, "rb") as handle:
         return info.st_size, b"\0" in handle.read(SNIFF)

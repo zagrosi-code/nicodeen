@@ -1,4 +1,4 @@
-"""One tool call as the guard's rules see it, and how a rule words a finding and what the user could allow."""
+"""One tool call as the guard's rules see it: the call, a finding's wording, and whether two paths name one file."""
 
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ def once(find: Callable[[Context], T]) -> Callable[[Context], T]:
     """For what several rules ask of a call: found the first time, then kept with the context."""
     @wraps(find)
     def kept(context: Context) -> T:
-        if find.__name__ not in context.found:
-            context.found[find.__name__] = find(context)
-        return context.found[find.__name__]
+        if find not in context.found:
+            context.found[find] = find(context)
+        return context.found[find]
 
     return kept
 
@@ -56,7 +56,7 @@ class Context(GitReader):
     def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
         self.config = load_config(target_dir)
         super().__init__(event, target_dir, host)
-        self.found: dict[str, Any] = {}  # What `once` keeps.
+        self.found: dict[Callable[..., Any], Any] = {}  # What `once` keeps.
         self.inodes: dict[str, set[tuple[int, int]]] = {}
         self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
 

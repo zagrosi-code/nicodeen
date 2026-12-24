@@ -16,7 +16,7 @@ from .guard_config import CONFIG_LIMIT
 from .guard_context import Context, acts, quoted
 from .shell_state import Shell, Value
 from .shell_words import GuardError
-from .guard_text import WRITES, cli_words, only_reads, outside_messages
+from .guard_text import WRITES, cli_words, harmless, outside_messages
 
 
 @dataclass
@@ -164,7 +164,7 @@ def _written(context: Context, client: Shell, paths: list[str], names: set[str])
             for target in context.targets(values, shell.cwd) if WRITES.fullmatch(operator) else []:
                 if (target.path is None and named) or (target.path and context.key(target.path) in keys):
                     return True
-        if acts(shell) and not only_reads(context, shell) and any(
+        if acts(shell) and not harmless(context, shell) and any(
                 (word is None and named) or (word and any(name in word for name in names))
                 for word in cli_words(shell)):
             return True

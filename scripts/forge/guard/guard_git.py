@@ -1,6 +1,7 @@
 """Ask Git about the repository a command works in: its work tree, its aliases and settings, what a path matches.
 
-Every question only reads, stops after GIT_TIMEOUT seconds and is asked once per tool call."""
+Every question only reads and stops after GIT_TIMEOUT seconds. Within a tool call each is asked once, except
+`git_head`, whose answer may be large."""
 
 from __future__ import annotations
 
@@ -267,6 +268,21 @@ def in_standing_folder(context: GitReader, call: GitCall) -> GitCall:
     while folder and not os.path.isdir(folder) and (above := context.path.dirname(folder)) != folder:
         folder = above
     return replace(call, cwd=folder)
+
+
+def named_object(context: GitReader, call: GitCall, name: str | None, kind: str = "commit") -> str | None:
+    """The object a revision names, as checkout and switch read it: a revision, or a branch exactly one remote
+    has; None when it names none."""
+    if name is None:
+        raise GuardError("a revision is a value only the shell knows")
+    name, call = "@{-1}" if name == "-" else name, in_standing_folder(context, call)
+    result = context.git(call, "rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{{kind}}}")
+    if not result.returncode:
+        return result.stdout.decode("utf-8", "surrogateescape").strip()
+    if kind == "commit":
+        found = context.git_text(call, "for-each-ref", "--format=%(objectname)", f"refs/remotes/*/{name}").split()
+        return found[0] if len(found) == 1 else None
+    return None
 
 
 def work_tree(context: GitReader, call: GitCall) -> str | None:

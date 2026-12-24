@@ -1,4 +1,4 @@
-"""Read GNU-style options, those of grep-like readers and the start paths of find."""
+"""Read GNU-style options, those of grep-like readers, the start paths of find and the files an `apply_patch` patch names."""
 
 from __future__ import annotations
 

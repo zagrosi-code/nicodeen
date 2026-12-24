@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from .guard_git import GitCall, GitReader, in_standing_folder
+from .guard_git import GitCall
 from .shell_options import option_pairs
 from .shell_state import Value, single
-from .shell_words import GuardError
 
 _PUSH_OPTIONS = ("--all", "--branches", "--mirror", "--tags", "--follow-tags", "--delete", "--dry-run", "--porcelain",
                  "--force", "--force-with-lease", "--force-if-includes", "--prune", "--repo", "--set-upstream",
@@ -134,21 +133,6 @@ def rewriter_parts(call: GitCall) -> tuple[dict[str, list[Value] | None], list[s
     paths = [single(value) for value in call.args[texts.index("--") + 1:]] if "--" in texts else []
     return (settled_options(pairs, REWRITERS[call.command or ""][3]), [single(value) for option, value in pairs
                                                                        if option is None], paths)
-
-
-def named_object(context: GitReader, call: GitCall, name: str | None, kind: str = "commit") -> str | None:
-    """The object a revision names, as checkout and switch read it: a revision, or a branch exactly one remote
-    has; None when it names none."""
-    if name is None:
-        raise GuardError("a revision is a value only the shell knows")
-    name, call = "@{-1}" if name == "-" else name, in_standing_folder(context, call)
-    result = context.git(call, "rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{{kind}}}")
-    if not result.returncode:
-        return result.stdout.decode("utf-8", "surrogateescape").strip()
-    if kind == "commit":
-        found = context.git_text(call, "for-each-ref", "--format=%(objectname)", f"refs/remotes/*/{name}").split()
-        return found[0] if len(found) == 1 else None
-    return None
 
 
 GIT_RM_NAMES = negatable("--cached", "--dry-run", "--force", "--quiet", "--ignore-unmatch", "--sparse",

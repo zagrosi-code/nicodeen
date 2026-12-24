@@ -69,7 +69,7 @@ class Shell:
     def program(self) -> str | None:
         """The command word's basename, lowercased and without `.exe`; None while it is unknown or ambiguous."""
         text = self.text(0) if self.tail is None else self.tail
-        return run_program(text) if text is not None else None
+        return named_program(text) if text is not None else None
 
     def text(self, index: int) -> str | None:
         """The one known value of an argument."""
@@ -157,7 +157,7 @@ class State:
         return joined
 
 
-def run_program(text: str) -> str:
+def named_program(text: str) -> str:
     """A command word as the program it runs: its basename in lowercase, without `.exe`, zsh's `=` prefix, npx's
     `@version` or Homebrew's g prefix of a GNU tool."""
     name = re.split(r"[\\/]", text.lstrip("="))[-1].lower()

@@ -1,4 +1,4 @@
-"""Which commands only read, and what a call's text says once its commit messages are left out."""
+"""Which commands leave every file but their own repository's records alone, and a call's text without its commit messages."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from .guard_context import Context
 from .guard_git_options import commit_pairs
 from .shell_state import Shell
 
+# Commands that read, print or move about, and `mkdir`, which changes no file.
 PLAIN_READERS = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail", "strings", "od", "grep", "egrep",
                            "fgrep", "rg", "jq", "wc", "get-content", "gc", "type", "select-string", "sls", "findstr",
                            "echo", "printf", "ls", "dir", "stat", "test", "[", "file", "diff", "cmp", "cd", "chdir",
@@ -18,8 +19,9 @@ PLAIN_READERS = frozenset({"cat", "bat", "batcat", "less", "more", "head", "tail
                            "where", "which", "get-command", "gcm"})
 # Bash evaluates an array subscript, running any `$(…)` or backquote in it, where these take a name or number.
 _SUBSCRIPTED = frozenset({"[[", "[", "test", "printf", "read", "unset", "wait", "shift"})
-_GIT_READERS = frozenset({"status", "diff", "log", "show", "blame", "add", "commit", "ls-files", "ls-tree",
-                          "check-ignore", "grep", "rev-parse"})
+# Git commands that only read or stage: they change no file of the work tree. Not `difftool`, which runs a program.
+_HARMLESS_GIT = frozenset({"status", "diff", "log", "show", "blame", "add", "commit", "ls-files", "ls-tree",
+                           "check-ignore", "grep", "rev-parse"})
 WRITES = re.compile(r"&?>>?[|&!]?|<>")  # Redirections that write a file: >, >>, >|, >!, >&, &>, &>> and <>.
 _PLAIN_VARIABLES = re.compile(r"LC_\w+|LANG|LANGUAGE|TZ|TERM|COLUMNS|LINES|NO_COLOR|CLICOLOR(?:_FORCE)?|FORCE_COLOR"
                               r"|GREP_COLORS?", re.IGNORECASE)  # Set on a reader, they make it run no program.
@@ -30,7 +32,7 @@ _HEX_CODE = r"\\(?:[xu]\{([0-9A-Fa-f]{1,8})\}|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{
 _CODE_READINGS = (re.compile(_HEX_CODE + r"0([0-7]{0,3}))"), re.compile(_HEX_CODE + r"([0-7]{1,3}))"))
 
 
-def only_reads(context: Context, shell: Shell) -> bool:
+def harmless(context: Context, shell: Shell) -> bool:
     """A plain reader, or Git reading or staging in its own repository, without settings, options or variables that
     run a program or write a file: a variable such as PATH, PAGER or GIT_EXTERNAL_DIFF can make a reader run one, and
     a word holding `$(` can run in an array subscript bash evaluates. Variables that a sourced file may set don't count:
@@ -52,7 +54,7 @@ def only_reads(context: Context, shell: Shell) -> bool:
     if call is None:
         return shell.program in PLAIN_READERS
     moved = {"-c", "--config-env", "--git-dir", "--work-tree"} & set(call.options[::2])
-    return (call.command in _GIT_READERS and not moved
+    return (call.command in _HARMLESS_GIT and not moved
             and not any(text and (text.startswith(("--output", "--ext-diff")) or call.command == "grep" and re.match(r"-\w*O|--op", text))
                         for text in call.texts()))  # `git grep -O` opens what it finds in a program.
 

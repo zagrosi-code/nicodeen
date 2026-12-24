@@ -44,7 +44,7 @@ _SEARCH_GLOBS = frozenset({"-g", "--glob", "--iglob", "--include"})  # rg and gr
 _TAR_VALUES = frozenset({"--file", "--directory", "--exclude", "--exclude-from", "--files-from", "--transform",
                          "--use-compress-program", "--owner", "--group", "--mode", "--mtime", "--newer",
                          "--blocking-factor", "--format", "--label", "--tape-length", "--volno-file", "--strip-components"})
-_GIT_READERS = frozenset({"show", "diff", "log", "blame", "annotate", "cat-file", "grep", "archive", "difftool"})
+_GIT_SHOWS = frozenset({"show", "diff", "log", "blame", "annotate", "cat-file", "grep", "archive", "difftool"})
 _FIND_NAMES = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"})
 _UNDO_VALUES = frozenset({"--path", "--target-dir"})
 _UNDO_NAMES = (*_UNDO_VALUES, "--passed", "--diff", "--help")
@@ -313,7 +313,7 @@ def secret_rule(context: Context) -> Iterator[Finding]:
                     else:
                         unknown = True
             call = context.git_call(shell)
-            if call and call.command in _GIT_READERS:
+            if call and call.command in _GIT_SHOWS:
                 for path in _git_read_paths(call):
                     if call.cwd is None and context.absolute(path, None) is None:
                         unplaced += [path] if _named_secret(path) else []  # Nobody keeps ~/.aws in a repository.

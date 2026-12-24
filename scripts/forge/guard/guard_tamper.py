@@ -15,7 +15,7 @@ from .guard_git import work_tree
 from .guard_git_options import REWRITERS
 from .guard_powershell import ITEM_CHANGERS, PWSH_COPIERS, WINDOWS_CHANGERS, changer_feed, piped_items
 from .shell_state import Shell, Value
-from .guard_text import WRITES, cli_words, only_reads, outside_messages
+from .guard_text import WRITES, cli_words, harmless, outside_messages
 
 _HOOKS_ACTION = r"\bhooks(?:\W+--(?:pretty|full-output))*\W+{}\b"
 # The hooks install options that take a value.
@@ -150,7 +150,7 @@ def _tamper_shell(context: Context) -> Iterator[Finding]:
     rule = RULES[5]
     how = context.how_user(rule, "makes this change")
     texts = outside_messages(context)
-    unsafe = [shell for shell in context.commands if acts(shell) and not only_reads(context, shell)]
+    unsafe = [shell for shell in context.commands if acts(shell) and not harmless(context, shell)]
     # The helper's `hooks <action>` and the words after it, as the shell splits them and its CLI reads them.
     actions = [(line[index + 1], line[index + 2:]) for line in map(cli_words, unsafe)
                for index, word in enumerate(line[:-1]) if word == "hooks"]

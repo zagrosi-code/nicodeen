@@ -10,7 +10,7 @@ from typing import Any
 
 from .shell_globs import CANDIDATES, bash_brackets, brace_words, wild
 from .shell_paths import TEMP_VARIABLES
-from .shell_state import Shell, State, Value, run_program
+from .shell_state import Shell, State, Value, named_program
 from .shell_targets import ShellTargets
 from .shell_words import NAME, Command, GuardError, Word, read_assignment
 
@@ -309,7 +309,7 @@ class ShellExpansion(ShellTargets):
         if len(script) == 1 and len(script[0]) == 1 and isinstance(script[0][0], Command):
             command = script[0][0]
             words = [word.plain() for word in command.words]
-            if len(words) == 1 and words[0] and run_program(words[0]) in ("pwd", "get-location", "gl"):
+            if len(words) == 1 and words[0] and named_program(words[0]) in ("pwd", "get-location", "gl"):
                 return [self._posix(path) for path in state.place[1]] or None
             if (words == ["git", "rev-parse", "--show-toplevel"] and not command.redirects and not command.stdin
                     and state.cwd and not state.opaque
