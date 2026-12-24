@@ -231,6 +231,8 @@ COMMANDS = {
     "a folder for neither": (scripts(test_server="mocha server --recursive", test_client="jest client"), "lib/desk.test.js", None),
     "a word that may be a folder or a value": (scripts(test="jest --globals client", test_server="mocha server"), "client/desk.test.js", None),
     "a runner for one part": (scripts(test="mocha", test_ui="jest"), "ui/desk.test.js", "npx jest ui/desk.test.js"),
+    "a folder after an option that few know": (scripts(test_server="mocha --grape server/", test_client="jest client"), "lib/desk.test.js", None),
+    "settings that no script speaks of": ({"package.json": "{}", "vitest.config.ts": "export default {};\n"}, DESK, "npx vitest run test/desk.test.js"),
     "the usual one of two": (scripts(test="mocha", test_ui="jest"), "lib/desk.test.js", "npx mocha lib/desk.test.js"),
     "two in one script": (scripts(test="jest && mocha"), DESK, None),
     "two that a package only asks for": ({"package.json": '{"devDependencies": {"jest": "30", "vitest": "5"}}'}, DESK, None),
@@ -309,7 +311,7 @@ COMMANDS = {
     "Go without a module": ({}, "desk_test.go", None),
     "Maven by a version of its own": ({"pom.xml": MAVEN, "till/pom.xml": "<project><dependency><artifactId>money</artifactId><version>${project.version}</version></dependency></project>"},
                                       "till/src/test/java/DeskTest.java", "mvn -pl till -am test -Dtest=DeskTest -Dsurefire.failIfNoSpecifiedTests=false"),
-    "Maven and what comes from elsewhere": ({"pom.xml": MAVEN, "core/pom.xml": MAVEN, "till/pom.xml": "<project><parent><artifactId>core</artifactId></parent><dependency><artifactId>junit</artifactId></dependency></project>"},
+    "Maven and what comes from elsewhere": ({"pom.xml": MAVEN, "core/pom.xml": MAVEN, "junit/README.md": "", "till/pom.xml": "<project><parent><artifactId>core</artifactId></parent><dependency><artifactId>junit</artifactId></dependency></project>"},
                                             "till/src/test/java/DeskTest.java", "mvn -pl till test -Dtest=DeskTest"),
     "a folder that no task of Gradle is called after": ({"gradlew": "", "build.gradle": ""}, "src/integration-test/java/DeskIT.java", None),
     "Swift that only Xcode builds": ({"Shop.xcodeproj/project.pbxproj": ""}, "Tests/DeskTests.swift", None),
@@ -369,6 +371,13 @@ ABOUT = {
     "the nearest of those that bring it in": ({f"tests/{folder}/test_filters.py": brings("from shop.utils.filters import PriceFilter", "PriceFilter()") for folder in ("letters", "utils_tests")},
                                               "shop/utils/filters.py", ["tests/utils_tests/test_filters.py"]),
     "the nearest of those that do not": ({f"tests/till/{folder}/test_filters.py": A_TEST[".py"] for folder in ("euro", "pound")}, "shop/till/pound/filters.py", ["tests/till/pound/test_filters.py"]),
+    "one that brings it in and one that lies nearer": ({"tests/till/test_filters.py": A_TEST[".py"], "tests/letters/test_filters.py": brings("import importlib\n\npage = importlib.import_module('shop.till.filters')")},
+                                                       "shop/till/filters.py", ["tests/letters/test_filters.py", "tests/till/test_filters.py"]),
+    "one in all folders but one": ({"tests/old/till/pound/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.pound.filters import PriceFilter", "PriceFilter()")},
+                                   "shop/till/pound/filters.py", ["tests/old/till/pound/test_filters.py"]),
+    "a word of its name in another form": ({"tests/till/test_price_filter.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.price_filters import PriceFilter", "PriceFilter()")},
+                                           "shop/till/price_filters.py", ["tests/till/test_price_filter.py"]),
+    "its only word in another form": ({"tests/test_filter.py": A_TEST[".py"]}, "shop/filters.py", ["tests/test_filter.py"]),
     "that of a file further up": ({"shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"], "tests/mail/tests.py": brings("from shop.mail.forms.filters import PriceFilter", "PriceFilter()")},
                                   "shop/mail/forms/filters.py", ["tests/mail/tests.py"]),
     "that of a file further up, for want of another": ({"shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"]}, "shop/mail/forms/filters.py", ["tests/forms/test_filters.py"]),
@@ -420,6 +429,8 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     {"shop/core/checks.py": "class PriceChecks: ...\n", "shop/mail/checks.py": "class MailChecks: ...\n", "tests/mail_tests/test_checks.py": A_TEST[".py"]},  # The test of a namesake.
     {"shop/till/desks/base.py": "class TillDesk: ...\n", "shop/mail/desks/letters/base.py": "class LetterDesk: ...\n",  # And one that imports it from a folder called alike.
      "tests/mail/tests.py": "from shop.mail.desks.letters.base import LetterDesk\n\n\ndef test_it(): LetterDesk()\n"},
+    {"shop/billing.py": "", "shop/test_mail.py": "from shop import mail\n\n\ndef test_it(): ...\n"},
+    {"shop/mail/base.py": "", "shop/desk/base.py": "", "shop/till/base.py": "", "tests/till/test_base.py": A_TEST[".py"]},  # It belongs to the third.
     {"shop/till/desk/base.py": "", "shop/till/mail/base.py": "", "tests/till/mail/test_base.py": A_TEST[".py"], "tests/desk_money/test_base.py": A_TEST[".py"]},  # One less near than that.
     {"shop/admin/base.py": "class AdminBase: ...\n", "tests/files/test_base.py": A_TEST[".py"], "tests/fields/test_base.py": A_TEST[".py"]},  # Tests of who knows what.
     {"shop/billing.py": "", "tests/test_billing_printer.py": A_TEST[".py"]}, {"shop/till/desk/billing.py": "", "tests/test_billings.py": A_TEST[".py"]},  # Of something that is called alike.

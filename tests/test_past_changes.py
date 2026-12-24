@@ -131,13 +131,16 @@ def test_a_shallow_clone_does_not_take_its_first_commit_for_a_change(shop, tmp_p
     assert ask(tmp_path / "clone", "--keep", "--changes", "1")["written"]  # It holds all that this asks for.
 
 
-def test_what_a_sparse_checkout_leaves_out_is_named_and_keeps_its_ceiling(shop):
+def test_what_a_sparse_checkout_leaves_out_is_named_and_nothing_is_kept_from_there(shop):
     commit(shop, {"desk/orders.py": '"""Orders."""\n' + "ORDER = 1\n" * 5000, "desk/README.md": "# Desk\n"}, "Take orders")
     ask(shop, "--keep")
+    held = (shop / ".nicodeen/agent-ready.json").read_text()
     git(shop, "sparse-checkout", "set", "--no-cone", "/*", "!/desk/")
     assert not (shop / "desk").exists() and "1 file that this sparse checkout leaves out: desk/orders.py" in ask(shop)["not_looked_at"]
+    assert "leaves out 1 file with code" in ask(shop, "--keep", code=1)["error"] and ask(shop, "--check")["success"]
+    git(shop, "sparse-checkout", "disable")
     ask(shop, "--keep")
-    assert json.loads((shop / ".nicodeen/agent-ready.json").read_text())["sizes"] == {"desk/orders.py": 50_014}
+    assert (shop / ".nicodeen/agent-ready.json").read_text() == held and json.loads(held)["sizes"] == {"desk/orders.py": 50_014}
 
 
 def test_a_line_that_brings_something_in_does_not_make_another_file_right(forge, shop):

@@ -81,7 +81,7 @@ class Runner:
         if sign != "manage.py":
             home = self._start(home, file, text)
         front = f"{inside(home)}{'uv run ' if 'uv.lock' in locks else 'poetry run ' if locks else ''}python"
-        settings, unittest = self._settings(project or ".", home), UNITTEST.search(text)
+        settings, unittest = self._settings(project, home), UNITTEST.search(text)
         django = DJANGO.search(text) or re.search(r"(?i)\bdjango\b", settings)
         if "pytest" in settings or PYTEST.search(text) or not django and not unittest and FUNCTIONS.search(text):
             return f"{front} -m pytest {below(home, test)}"

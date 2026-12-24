@@ -1,6 +1,7 @@
 """What keeps a codebase easy to find the way in: ceilings that only fall, and a check that says what broke them."""
 
 import json
+import os
 import re
 import shutil
 
@@ -104,6 +105,18 @@ def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
     assert broken(shop) == [("silent", "shop/another.py"), ("silent", "shop/mute.py")]
     ask(shop, "--keep")
     assert json.loads((shop / FILE).read_text())["silent"] == {".py": 1}
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+def test_a_file_that_is_closed_to_this_user_may_say_nothing(shop):
+    commit(shop, {f"shop/part{number}.py": f'"""Part {number} of the shop and what it sells."""\n' for number in range(12)}, "Sell parts")
+    ask(shop, "--keep")
+    (shop / "shop/version.py").chmod(0)  # The one that says nothing.
+    try:
+        assert ask(shop, "--keep")["ceilings"]["silent"] == {".py": 1}
+    finally:
+        (shop / "shop/version.py").chmod(0o644)
+    assert ask(shop, "--check")["success"]
 
 
 @pytest.mark.parametrize(("spoken", "mute", "held"), [(8, 2, {".go": 2}), (7, 3, {}), (9, 0, {})])

@@ -32,6 +32,7 @@ GIVE = .15  # The share of the kept changes that were found then which may be lo
 CHANCE = 2  # Moving code about loses some changes and brings up others. Where both are as likely, their difference passes so many times the root of their number once in forty.
 PARTIAL = ("This clone holds only a part of the history that past changes come from. In GitHub Actions give actions/checkout fetch-depth: 0; "
            "elsewhere run git fetch --unshallow.")
+SPARSE = "This sparse checkout leaves out {} with code, so what is kept here would fail where those are. Run git sparse-checkout disable first, or --keep in another clone."
 # What to do about each kind, and how a person accepts it all the same.
 ADVICE = {"size": f"Split such a file: agent-ready --split FILE. Where it has to be so big, a person writes its size under sizes in {FILE}.",
           "flood": f"Where such files have to come up, a person adds the name to floods in {FILE}.",
@@ -250,17 +251,20 @@ def keep(root: Path, most: int) -> dict[str, Any]:
     last, kept = replay(root, most=most, pinned=old.pinned if old else ())
     if last.history.shallow and len(last.changes) < most:
         raise ValueError(PARTIAL)
+    if last.sources.outside:
+        raise ValueError(SPARSE.format(_wording.plural(len(last.sources.outside), "file")))
     if old is None:
         places = sorted(fix.path for fix in _obstacles.floods(last.sources, last.changes))
         held, broken, compared = State(_sizes(last), places, _spoken(_silent(last.sources)), *_results(last)), [], None
     else:
         now, compared = _compared(root, old, kept, last), since(kept, old)
         broken = now.broken
-        # What was not read, such as a file that this checkout leaves out, keeps its ceiling.
+        # What was not read, such as a file that is closed to this user, keeps its ceiling.
         sizes = {path: min(size, now.sizes.get(path, size)) for path, size in now.ceilings.items() if path in now.sizes or path not in kept.sources.code}
         # A place that a search no longer sees is known no more, and a new one is not taken for granted, or it could never be told of.
         floods = sorted(set().union(*_known(old, last.sources).values()))
-        counts = {kind: len(mute) for kind, (mute, _) in now.silent.items()}
+        unread = Counter(PurePosixPath(path).suffix for path in kept.sources.unread)  # Each may be one that says nothing.
+        counts = {kind: len(mute) + unread[kind] for kind, (mute, _) in now.silent.items()}
         silent = _spoken(now.silent) | {kind: min(count, counts.get(kind, count)) for kind, count in old.silent.items()}
         # Changes that were lost stay on the list, or small losses would add up from one time to the next.
         renew = all(item["kind"] != "found" for item in broken) and (_faded(old, kept) or kept.score.within >= _then(old, kept))
