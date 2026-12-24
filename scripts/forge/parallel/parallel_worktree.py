@@ -447,6 +447,12 @@ def _tool_folders(folder: Path) -> list[str]:
     return sorted(found)
 
 
+def beside(root: Path, base: Path) -> set[Path]:
+    """The worktrees of a repository below a folder."""
+    listed = (_provenance.git(root, "worktree", "list", "--porcelain") or "").splitlines()
+    return {folder for line in listed if line.startswith("worktree ") and (folder := Path(line.removeprefix("worktree "))).is_relative_to(base)}
+
+
 def remove(root: Path, folder: Path, branch: str, plan: Collection[str]) -> str:
     """Remove a worktree whose work is in; why it stays, or nothing when it is gone."""
     if folder.is_dir():
@@ -460,7 +466,7 @@ def remove(root: Path, folder: Path, branch: str, plan: Collection[str]) -> str:
             git(root, "worktree", "remove", *(["--force"] if any(_submodules(folder)) else []), str(folder))  # Git asks for it with submodules.
         except ValueError as exc:
             return str(exc)
-    elif f"worktree {folder.as_posix()}" in (_provenance.git(root, "worktree", "list", "--porcelain") or "").splitlines():
+    elif folder in beside(root, folder):
         git(root, "worktree", "remove", "--force", str(folder))  # Somebody removed it by hand, and Git still counts it.
     if commit := _provenance.commit_id(root, f"refs/heads/{branch}"):
         if not _provenance.is_ancestor(root, commit, "HEAD"):

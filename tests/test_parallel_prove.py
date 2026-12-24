@@ -52,8 +52,43 @@ sys.exit(bool(missing))
 """
 
 
+def clash(runtime, desks, *given, **files: tuple[str, str, str]) -> tuple[Desk, Desk]:
+    """Two sections that changed the same files, one of them in, and both sides of each clash in the folder of the other."""
+    both = {f"shared/{name}.txt": texts for name, texts in files.items()}
+    one, two = desks(*given, options=("--share", "shared/"), files={name: before for name, (before, _, _) in both.items()})
+    for number, worker in enumerate((one, two), 1):
+        worker.build()
+        write_files(worker.folder, {name: texts[number] for name, texts in both.items()})
+        worker.verify()
+        assert worker.report() == {}
+    assert "it clashes with what came in" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+    parallel(runtime, one.repo, "resume", "--section", "two")
+    return one, two
+
+
+def test_what_a_settled_clash_lost_is_named(runtime, desks):
+    """Its own side alone, both versions of one line, or a line back that the other had taken out: before its merge is committed, and after that."""
+    _, two = clash(runtime, desks, names=("a\nb\nc\n", "b\nc\none\n", "a\nb\nc\ntwo\n"), version=("version = 1\n", "version = 2\n", "version = 3\n"), fine=("", "one\n", "two\n"))
+    write_files(two.folder, {"shared/names.txt": "a\nb\nc\ntwo\n", "shared/version.txt": "version = 2\nversion = 3\n", "shared/fine.txt": "two\none\n"})
+    names = ("shared/names.txt is not what both sides of a merge wanted: it has lines again that what came in had taken out: `a`; "
+             "it lost 1 line of what came in: `one`")
+    for own_commit in (False, True):
+        if own_commit:
+            git(two.folder, "add", "shared")
+            git(two.folder, "commit", "-qm", "settle it")
+        two.verify()
+        found = two.report()
+        assert found.pop("lost:shared/version.txt").endswith("wanted: has both versions of a line that each side changed: lines 2 and 1: `version = 3`")
+        assert found == {"lost:shared/names.txt": names}, found
+    write_files(two.folder, {"shared/names.txt": "b\nc\none\ntwo\n", "shared/version.txt": "version = 3\n"})
+    two.verify()
+    assert two.report() == {"lost:shared/version.txt": "shared/version.txt is not what both sides of a merge wanted: it lost 1 line of what came in: `version = 2`"}, (
+        "only one of them can stay, and somebody has to say so")
+
+
 def test_a_clash_that_is_settled_wrongly_does_not_come_in(runtime, desks):
-    """The one that came second drops the other's line. The other's check runs again, although its work has been in that folder for a while."""
+    """The one that came second drops the other's line, and somebody takes that as meant. The other's check runs again, although its work has been in
+    that folder for a while."""
     one, two = desks(TOGETHER)
     for worker in (one, two):
         worker.build()
@@ -64,7 +99,8 @@ def test_a_clash_that_is_settled_wrongly_does_not_come_in(runtime, desks):
     parallel(runtime, one.repo, "resume", "--section", "two")
     write_files(two.folder, {"shared.txt": "two\n"})
     two.verify()
-    assert two.report() == {}
+    assert list(two.report()) == ["lost:shared.txt"]
+    settle(runtime, two, "lost:shared.txt")
     report = merge(runtime, one.repo, code=1)
     assert "what one wrote in shared.txt" in report["not_in"][TWO] and set(records(one.repo)) == {ONE}
     assert runtime.parallel_ledger.find(one.repo / PLAN, one.repo).workers[TWO].trouble["kind"] == "breaks", "it broke that itself, so its tries count"
@@ -154,7 +190,7 @@ def test_a_checkout_that_makes_no_commit_is_not_the_workers_to_repair(runtime, d
     git(one.repo, "config", "gpg.program", str(one.repo / "no-such-program"))
     report = merge(runtime, one.repo, "--section", "one", code=1)
     assert "Git makes no commit in" in report["not_in"][ONE] and "no-such-program" in report["not_in"][ONE]
-    assert "go on" in report["decide"][0]["ways"] and "send it back" not in report["decide"][0]["ways"]
+    assert "try again" in report["decide"][0]["ways"] and "send it back" not in report["decide"][0]["ways"]
     git(one.repo, "config", "commit.gpgsign", "false")
     assert merge(runtime, one.repo, "--section", "one")["came_in"] == [ONE]
 

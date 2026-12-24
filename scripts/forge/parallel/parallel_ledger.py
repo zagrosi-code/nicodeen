@@ -9,16 +9,20 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 import json
+import math
 import os
 from pathlib import Path
+import sys
 from typing import Any
 
 from ..changes import provenance as _provenance
 from ..checks import mutable_inputs as _mutable_inputs
+from ..core import output as _output
+from ..core import policy as _policy
 from ..core import storage as _storage
 from ..implement import state as _state
 from ..implement import usage as _usage
@@ -26,6 +30,8 @@ from . import parallel_marker as _marker
 
 VERSION = 1
 ALONE = "nicodeen-coordinator.lock"  # In a checkout's own Git folder: whatever plan a command builds, it has the checkout for itself.
+BESIDE = "builder.json"  # Beside the lock of the command that builds: which one that is.
+PATIENCE, LONGEST = 2, 100  # Seconds that a command waits for its turn without a word, and at most: a host may end it after two minutes.
 NUMBER = "NICODEEN_WORKER"  # What a worker's commands find in their environment: its number, for ports and databases of its own.
 
 
@@ -69,7 +75,7 @@ class Worker:
     checked: str = ""
     accepted: dict[str, str] = field(default_factory=dict)  # Mismatches that the coordinator settled, with the reasons.
     settled: dict[str, str] = field(default_factory=dict)  # And with a digest of what each of them was about.
-    asked: str = ""  # The decision about it that the coordinator was told of last.
+    seen: str = ""  # A commit of its files as they were when they were last held against its words, for whoever decides about them.
     commit: str = ""  # Its work, once collected.
     merging: str = ""  # Where the coordinator's branch stood when a merge began that is not over.
     trouble: dict[str, Any] = field(default_factory=dict)  # Why its last merge was taken back.
@@ -111,6 +117,9 @@ class Run:
     branch: str = ""  # Which one of the checkout its sections come into; empty while the checkout is on none.
     options: dict[str, Any] = field(default_factory=dict)
     workers: dict[str, Worker] = field(default_factory=dict)
+    told_at: str = ""  # When somebody said to go on with what had stopped. What ended an agent before that is no reason to wait any more.
+    failed: dict[str, str] = field(default_factory=dict)  # Sections that could not be handed out, and why, until somebody says to try again.
+    asked: dict[str, str] = field(default_factory=dict)  # The decision about each section that somebody was told of last.
     ahead: list[dict[str, Any]] = field(default_factory=list)  # What the last rehearsal of the next merges found.
     spent: list[dict[str, Any]] = field(default_factory=list)  # What hand-outs took that are not in `workers` any more.
 
@@ -120,6 +129,10 @@ class Run:
         project = (Path(self.what) / "project-manifest.md").is_file()
         known = not self.options.get("target_dir") if project else _state.load_implementation_config(Path(self.what)).get("target_dir") == self.target
         return ["--project-dir" if project else "--planning-dir", self.what, *([] if known else ["--target-dir", self.target])]
+
+    def git(self, *words: str) -> str:
+        """A Git command for this checkout, as somebody can type it."""
+        return _output.pretty_command(["git", "-C", Path(self.root).as_posix(), *words])
 
     @property
     def open_workers(self) -> list[Worker]:
@@ -159,7 +172,7 @@ def _load(path: Path) -> Run:
         raise ValueError(f"{path} is of another version of nicodeen: finish that build with it, or remove the file.")
     try:
         workers = {name: Worker.read(row) for name, row in saved["workers"].items()}
-        return Run(path.parent, workers=workers, **{item.name: saved[item.name] for item in fields(Run) if item.name not in {"folder", "workers"}})
+        return Run(path.parent, workers=workers, **{item.name: saved[item.name] for item in fields(Run) if item.name in saved.keys() - {"folder", "workers"}})
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError(f"{path} is damaged: {exc}") from exc
 
@@ -188,16 +201,18 @@ def edit(run: Run) -> Generator[Run]:
         latest = _load(path) if path.is_file() else run
         yield latest
         _save(latest)
-    run.branch, run.options, run.ahead, run.spent = latest.branch, latest.options, latest.ahead, latest.spent
-    run.workers = {name: _renewed(run.workers.get(name), worker) for name, worker in latest.workers.items()}
+    _renew(run, latest)
 
 
-def _renewed(held: Worker | None, latest: Worker) -> Worker:
-    """A worker with its new values, as the object that a caller holds already, so that nobody goes on with old ones."""
-    if held is None:
-        return latest
-    vars(held).update(vars(latest))
-    return held
+def _renew(run: Run, latest: Run) -> None:
+    """Give the objects that a command holds the values that are saved, so that it never goes on with old ones."""
+    for item in fields(Run):
+        if item.name not in {"folder", "workers"}:
+            setattr(run, item.name, getattr(latest, item.name))
+    for name, worker in latest.workers.items():
+        if held := run.workers.get(name):
+            vars(held).update(vars(worker))
+    run.workers = {name: run.workers.get(name, worker) for name, worker in latest.workers.items()}
 
 
 def change(run: Run, section: str, **values: Any) -> Worker:
@@ -212,6 +227,7 @@ def free(run: Run, worker: Worker, spent: dict[str, Any] | None = None) -> None:
     """Let anybody have a section again. What was spent on it still counts."""
     with edit(run) as saved:
         saved.workers.pop(worker.section, None)
+        saved.asked.pop(worker.section, None)
         saved.spent += [spent] if spent else []
 
 
@@ -229,44 +245,70 @@ def branch(root: Path) -> str:
     return (_provenance.git(root, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip()
 
 
-@contextmanager
-def coordinate(args: argparse.Namespace) -> Generator[Run]:
-    """The run that a command names, new if there is none, while no other command coordinates it.
+def take(run: Run, holds: ExitStack) -> bool:
+    """Make this command the one that builds, until `holds` closes; whether it is now, as there is only one. No other command may change the run
+    meanwhile, here and when it lets go: then whoever comes next knows for certain whether somebody goes on."""
+    handle = holds.enter_context((run.folder / _marker.BUILDER).open("a+b"))
+    try:
+        holds.enter_context(_storage.exclusive_lock(handle.fileno(), 0, BlockingIOError))
+    except BlockingIOError:
+        return False
+    _storage.write_json(run.folder / BESIDE, {"pid": os.getpid(), "since": f"{datetime.now():%H:%M}"})
+    return True
 
-    One checkout takes the work of one run at a time: two would merge into each other's checks."""
-    what, target = named(args)
-    refuse_worker(target)
-    folder, root = common_dir(target) / _marker.BUILDS / _marker.place(what), _provenance.repo_root(target)
-    folder.mkdir(parents=True, exist_ok=True)
-    with _alone(folder / _marker.LOCK, what), _alone((_marker.git_folder(root) or folder) / ALONE, what):
-        if other := next((run for run in runs(folder.parent.parent) if run.folder != folder and run.root == str(root) and run.open_workers), None):
+
+def builder(run: Run) -> str:
+    """The command that builds now, as a sentence names it, or nothing."""
+    if not _marker.locked(run.folder / _marker.BUILDER):
+        return ""
+    try:
+        saved = json.loads((run.folder / BESIDE).read_text(encoding="utf-8"))
+        return f"the command that began at {saved['since']} (process {saved['pid']})"
+    except (OSError, ValueError, KeyError, TypeError):
+        return "another command"
+
+
+@contextmanager
+def coordinate(args: argparse.Namespace, run: Run | None = None, seconds: float | None = None) -> Generator[Run]:
+    """The run that a command names, new if there is none, while no other command changes it.
+
+    One checkout takes the work of one run at a time: two would merge into each other's checks. The command that builds for hours passes the run
+    that it holds already. It gets its turns between those of the others, however long theirs take, and finds what they changed."""
+    if run is None:
+        what, target = named(args)
+        refuse_worker(target)
+        folder, root = common_dir(target) / _marker.BUILDS / _marker.place(what), _provenance.repo_root(target)
+        folder.mkdir(parents=True, exist_ok=True)
+        seconds = LONGEST if seconds is None else seconds
+    else:
+        what, target, folder, root = Path(run.what), Path(run.target), run.folder, Path(run.root)
+        seconds = math.inf
+    late = ValueError(f"Another command is still at work on {what.name}, such as a merge with its checks. Do this again once it is over, or in the background.")
+    with _turn(folder / _marker.LOCK, seconds, late), _turn((_marker.git_folder(root) or folder) / ALONE, seconds, late):
+        if other := next((found for found in runs(folder.parent.parent) if found.folder != folder and found.root == str(root)
+                          and (found.open_workers or builder(found))), None):
             raise ValueError(f"{other.what} is being built with several agents in this checkout too: finish it first, or use another checkout.")
-        run = find(what, target) or Run(folder, str(what), str(root), str(target), now())
-        if run.root != str(root) and run.open_workers:
-            raise ValueError(f"{what.name} is being built with several agents from {run.root}: go on there.")
+        latest = _load(path) if (path := folder / _marker.LEDGER).is_file() else Run(folder, str(what), str(root), str(target), now())
+        if latest.root != str(root) and (latest.open_workers or builder(latest)):
+            raise ValueError(f"{what.name} is being built with several agents from {latest.root}: go on there.")
+        if run is None:
+            run = latest
+        else:
+            _renew(run, latest)
         run.root, run.target = str(root), str(target)
         yield run
 
 
 @contextmanager
-def _alone(lock: Path, what: Path) -> Generator[None]:
-    """Hold a lock while a command builds a plan, and say beside it who does, for whoever has to wait."""
-    beside = lock.with_suffix(".json")
-
-    def busy() -> ValueError:
+def _turn(lock: Path, seconds: float, late: Exception) -> Generator[None]:
+    """Hold a lock. A command that has to wait for it says so."""
+    with lock.open("a+b") as handle, ExitStack() as holds:
         try:
-            saved = json.loads(beside.read_text(encoding="utf-8"))
-            who = f"{saved['plan']} with several agents since {saved['since']} (process {saved['pid']})"
-        except (OSError, ValueError, KeyError, TypeError):
-            who = "with several agents here"
-        return ValueError(f"Another command is building {who}. Wait for it, or stop it with parallel stop.")
-
-    with lock.open("a+b") as handle, _storage.exclusive_lock(handle.fileno(), 5, busy):
-        _storage.write_json(beside, {"plan": what.name, "pid": os.getpid(), "since": _storage.now_iso()})
-        try:
-            yield
-        finally:
-            beside.unlink(missing_ok=True)
+            holds.enter_context(_storage.exclusive_lock(handle.fileno(), PATIENCE, BlockingIOError))
+        except BlockingIOError:
+            print(f"{_policy.PRODUCT}: waiting for another command that is at work on this build", file=sys.stderr, flush=True)
+            holds.enter_context(_storage.exclusive_lock(handle.fileno(), seconds, lambda: late))
+        yield
 
 
 def refuse_other_branch(run: Run) -> None:

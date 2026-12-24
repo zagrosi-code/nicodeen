@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -41,6 +43,25 @@ def build(runtime, repo: Path, *args: str, code: int = 0) -> dict:
     return parallel(runtime, repo, "run", *args, code=code)
 
 
+@contextmanager
+def building(repo: Path, *args: str) -> Iterator[subprocess.Popen]:
+    """The command that builds, as a process of its own that can be killed."""
+    words = ["parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), *args]
+    with subprocess.Popen([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as coordinator:
+        try:
+            yield coordinator
+        finally:
+            coordinator.kill()
+
+
+def answer(coordinator: subprocess.Popen) -> dict:
+    return json.loads(coordinator.communicate(timeout=300)[0])
+
+
+def do_git(shown: str) -> str:
+    return subprocess.run(shlex.split(shown), capture_output=True, text=True, check=True).stdout
+
+
 def do(runtime, shown: str, answer: str = "", code: int = 0) -> dict:
     """Run a command as it was shown, with an answer where it asks for one."""
     words = [answer if word.startswith("<") else word for word in shlex.split(shown)]
@@ -56,7 +77,7 @@ def test_run_builds_the_whole_plan(runtime, tmp_path, monkeypatch):
                    "--model", "codex=fast", "--pretty", timeout=900)
     assert done.returncode == 0, done.stdout + done.stderr
     lines = done.stdout.splitlines()
-    assert lines[0].startswith("4 of 4 sections are in: ") and "4k tokens in (90% cached) and 200 out, $0.50 at API prices." in lines[0], lines[0]
+    assert lines[0].startswith("4 of 4 sections are in: ") and lines[0].endswith("4k tokens in (90% cached) and 200 out, at least $0.50 at API prices (no price from Codex)."), lines[0]
     assert [line.split(":")[0].strip() for line in lines[1:5]] == list(PARTS) and all(": in [" in line for line in lines[1:5])
     assert set(records(repo)) == set(PARTS) and [records(repo)[name]["model"] for name in (ONE, TWO)] == ["fake-model-1", "fast"]
     told = [line[6:] for line in done.stderr.splitlines() if line[2:3] == ":"]
@@ -72,19 +93,88 @@ def test_interrupted_run_goes_on(runtime, hosts, tmp_path):
     """The command that builds is killed. Its agents work on, and the same command goes on with what they did."""
     repo = plan_repo(tmp_path, PARTS)
     hosts.play(one=["wait"], two=["wait"])
-    words = ["parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--workers", "2", "--host", "claude"]
-    with subprocess.Popen([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *words], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as coordinator:
-        try:
-            until(lambda: hosts.log(ONE) and hosts.log(TWO))
-            assert "Another command is building feature" in build(runtime, repo, code=1)["error"]
-        finally:
-            coordinator.kill()
+    with building(repo, "--workers", "2", "--host", "claude") as coordinator:
+        until(lambda: hosts.log(ONE) and hosts.log(TWO))
+        assert f"(process {coordinator.pid}) builds it" in parallel(runtime, repo, "status")["next_action"]
     status = parallel(runtime, repo, "status")
     assert [row["now"] for row in status["sections"]] == ["works", "works", "waits", "waits"] and "parallel run" in status["next_command"]
     (hosts.folder / "go").touch()
     until(lambda: all(row["now"] == "ended" for row in parallel(runtime, repo, "status")["sections"][:2]))
     assert build(runtime, repo)["state"] == "in" and set(records(repo)) == set(PARTS)
     assert all(len(hosts.log(name)) == 1 for name in PARTS), "no agent had to start again"
+
+
+def test_a_decision_is_settled_while_the_others_go_on(runtime, hosts, tmp_path):
+    """The command answers as soon as there is something to decide. Once it runs again, other commands get their turns, and it goes on with what they settle."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["ask", "build"], two=["wait"])
+    report = build(runtime, repo, "--host", "claude", "--workers", "2", code=1)
+    assert [item["section"] for item in report["decide"]] == [ONE] and report["next_action"].startswith("run this again at once"), report
+    with building(repo) as coordinator:
+        until(lambda: runtime.parallel_ledger.builder(runtime.parallel_ledger.find(repo / PLAN, repo)))
+        beside = build(runtime, repo, "--tries", "3", code=1)  # The question is still open.
+        assert f"(process {coordinator.pid}) builds it, and goes on with whatever is settled meanwhile" in beside["next_action"] and coordinator.poll() is None
+        do(runtime, report["decide"][0]["ways"]["answer"], "The left one.")
+        until(lambda: ONE in records(repo))
+        assert coordinator.poll() is None and TWO not in records(repo)
+        (hosts.folder / "go").touch()
+        said = answer(coordinator)
+    assert (said["state"], said["came_in"]) == ("in", [ONE, TWO])
+    assert runtime.parallel_ledger.find(repo / PLAN, repo).options["tries"] == 3, "the other command only passed the word"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows lets whoever owns a file read it")
+def test_a_broken_section_keeps_nothing_from_the_others(runtime, hosts, tmp_path):
+    """Nobody can read what one agent left, so nothing tells how its section stands. Whoever repairs that says so with the same command."""
+    repo = plan_repo(tmp_path, {**PAIR, THREE: Part(PARTS[THREE].owns)})
+    hosts.play(one=["closed"])
+    report = build(runtime, repo, "--host", "claude", "--workers", "2", code=1)
+    while set(records(repo)) != {TWO, THREE}:
+        report = build(runtime, repo, code=1)
+    assert [item["section"] for item in report["decide"]] == [ONE] and "secret.bin" in report["decide"][0]["says"], report["decide"]
+    secret = desk(repo, ONE) / "data/secret.bin"
+    secret.chmod(0o600)
+    secret.unlink()
+    hosts.play()
+    assert do(runtime, report["decide"][0]["ways"]["try again"])["state"] == "in"
+
+
+def test_an_agent_that_cleans_its_plan_away_gets_it_back(runtime, hosts, tmp_path):
+    """Git ignores this plan, so that no commit has it, and none of the merges brings one."""
+    repo = plan_repo(tmp_path, PAIR, ignore="planning/\n")
+    hosts.play(one=["cleaned", "build"])
+    assert build(runtime, repo, "--host", "claude", "--workers", "2")["state"] == "in" and len(hosts.log(ONE)) == 2
+    assert not git(repo, "ls-files", "planning") and not git(repo, "status", "--porcelain")
+
+
+def test_a_ruling_is_waited_for_by_name(runtime, hosts, tmp_path):
+    """No agent can have the section, and its dependents neither, until the user ruled."""
+    repo = plan_repo(tmp_path, {**PAIR, THREE: PARTS[THREE]})
+    code, _ = run(runtime, "implement-progress", "--planning-dir", str(repo / PLAN), "--section", ONE, "--stage", "disputed", "--reason",
+                  "REQ-001 contradicts the caller contract.", "--requirement", "REQ-001")
+    assert code == 0
+    report = build(runtime, repo, "--host", "claude", code=1)
+    while TWO not in records(repo):
+        report = build(runtime, repo, code=1)
+    assert report["decide"][0]["says"].startswith(f"it waits for a ruling of the user: {ONE} disputed: REQ-001 contradicts the caller contract.")
+    assert report["next_action"].startswith("settle these, and then go on") and not hosts.log(ONE)
+    do(runtime, next(iter(report["decide"][0]["ways"].values())))
+    assert build(runtime, repo)["state"] == "in" and set(records(repo)) == {ONE, TWO, THREE}
+
+
+@pytest.mark.parametrize(("play", "says"), (("limit", "its host is at a limit: You've hit your usage limit."), ("login", "its host needs you first: Not logged in"),
+                                            ("model", "its host needs you first: There's an issue with the selected model")))
+def test_a_host_that_works_for_nobody_gets_no_more_sections(runtime, hosts, tmp_path, play, says):
+    """The other named host takes them, and the conversation of the one that waits goes on once somebody says so."""
+    repo = plan_repo(tmp_path, {**PAIR, THREE: Part(PARTS[THREE].owns)})
+    hosts.play(one=[play, "build"])
+    report = build(runtime, repo, "--host", "claude", "--host", "codex", "--workers", "2", code=1)
+    assert report["decide"][0]["says"].startswith(says)
+    while set(records(repo)) != {TWO, THREE}:
+        report = build(runtime, repo, code=1)
+    assert [hosts.log(name)[0]["host"] for name in (ONE, TWO, THREE)] == ["claude", "codex", "codex"] and len(hosts.log(ONE)) == 1
+    do(runtime, report["decide"][0]["ways"]["go on"])
+    assert build(runtime, repo)["state"] == "in" and hosts.log(ONE)[1]["host"] == "claude"
 
 
 def test_a_question_is_answered(runtime, hosts, tmp_path):
@@ -113,7 +203,8 @@ def test_one_that_never_gets_there_is_shown(runtime, hosts, tmp_path):
     hosts.play(one=["barred"])
     report = build(runtime, repo, "--host", "claude", "--tries", "1", code=1)
     decide = report["decide"][0]
-    assert decide["says"].startswith("it went back 1 time, and still its section asks for") and len(hosts.log(ONE)) == 2
+    assert decide["says"].startswith("it tried again 1 time, and still its section asks for") and len(hosts.log(ONE)) == 2
+    assert do_git(decide["ways"]["read it"]).splitlines()[-1] == "+test_one", "what it did can be read before that"
     assert decide["says"].endswith(". Its last words: Done. Its host did not allow it Bash(make fixtures)") and "'Bash(make fixtures)'" in decide["ways"]["allow it that"]
     do(runtime, decide["ways"]["allow it that"])
     build(runtime, repo, code=1)
@@ -132,18 +223,42 @@ def test_sections_that_meet_in_a_file_nobody_named(runtime, hosts, tmp_path):
         report = build(runtime, repo, code=1)
     says = [item["says"] for item in report["decide"]]
     assert all("it changed shared.txt, which its section does not name. It says: It works as its section says." in item for item in says), says
-    report = do(runtime, report["decide"][0]["ways"]["let every section write it, and go on"])
+    report = do(runtime, report["decide"][0]["ways"]["let every section write it"])
     assert report["state"] == "in" and sorted((repo / "shared.txt").read_text().splitlines()) == ["src/one.py", "src/two.py"]
     assert sorted(row.get("sent_back", 0) for row in report["sections"]) == [0, 1]
 
 
 def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):
+    """What nobody is at work on goes on with the same command, and with another host if that is named. Then the rest of the build does too."""
     repo = plan_repo(tmp_path, PAIR)
-    hosts.play(one=["limit", "build"])
-    report = build(runtime, repo, "--host", "claude", code=1)
-    assert "its host is at a limit: You've hit your usage limit." in report["decide"][0]["says"]
-    assert set(report["decide"][0]["ways"]) >= {"go on", "go on with Codex"}
-    assert do(runtime, report["decide"][0]["ways"]["go on"])["state"] == "in" and hosts.log(ONE)[1]["again"] is False
+    hosts.play(one=["limit", "limit", "build"])
+    report = build(runtime, repo, "--host", "claude", "--workers", "1", code=1)
+    assert build(runtime, repo, code=1)["decide"][0]["says"] == report["decide"][0]["says"] and not hosts.log(TWO), "its only host works for nobody"
+    assert do(runtime, report["decide"][0]["ways"]["go on with Codex from here on"])["state"] == "in"
+    assert [entry["host"] for entry in (*hosts.log(ONE), *hosts.log(TWO))] == ["claude", "claude", "codex", "codex"]
+
+
+def test_a_conversation_outlives_a_limit(runtime, hosts, tmp_path):
+    """Codex ends a call at its limit without a word. What it built before that is still in the conversation, whose tokens count once."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["lie", "limit", "build"])
+    build(runtime, repo, "--host", "codex", code=1)
+    report = build(runtime, repo)
+    first, second, third = hosts.log(ONE)
+    assert [first["again"], second["again"], third["again"]] == [False, True, True] and second["args"][-2] == third["args"][-2]
+    assert (report["sections"][0]["read"], report["sections"][0]["wrote"]) == (2000, 100), "two of its turns came to an end"
+
+
+def test_words_for_a_host_stay_with_it(runtime, hosts, tmp_path):
+    """Its options and its model reach no other host, and to add some takes none of the hosts away."""
+    repo = plan_repo(tmp_path, PAIR)
+    first = parallel(runtime, repo, "start", "--host", "claude", "--host", "codex", "--model", "codex=fast", "--workers", "2")["start"]
+    said = parallel(runtime, repo, "start", "--host", "claude", "--model", "claude=small", "--", "--effort", "low")
+    assert said["notes"][0] == "What comes after -- is for Claude Code. Claude Code and Codex go on taking turns."
+    assert [row["section"] for row in said["start"]] == [ONE, TWO], "nobody used these lines yet, so it shows them again"
+    ends = [row["terminal"].rpartition("says.")[2] for row in (*first, *said["start"])]
+    assert ends == ["'", "' --model fast", "' --model small --effort low", "' --model fast"], ends
+    assert all(len(worker.attempts) == 1 for worker in runtime.parallel_ledger.find(repo / PLAN, repo).workers.values())
 
 
 def test_an_error_of_the_host_is_tried_again(runtime, hosts, tmp_path):
@@ -166,14 +281,10 @@ def test_a_command_can_answer_before_the_end(runtime, hosts, tmp_path):
 def test_stop_ends_the_command_that_builds(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, PAIR)
     hosts.play(one=["hang", "build"], two=["hang", "build"])
-    words = ["parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--host", "claude", "--workers", "2"]
-    with subprocess.Popen([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as coordinator:
-        try:
-            until(lambda: all((path := desk(repo, name) / PARTS[name].owns[0]).is_file() and path.read_text() == "half\n" for name in PAIR))
-            assert parallel(runtime, repo, "stop")["stopped"] == [ONE, TWO]
-            said = json.loads(coordinator.communicate(timeout=120)[0])
-        finally:
-            coordinator.kill()
+    with building(repo, "--host", "claude", "--workers", "2") as coordinator:
+        until(lambda: all((path := desk(repo, name) / PARTS[name].owns[0]).is_file() and path.read_text() == "half\n" for name in PAIR))
+        assert parallel(runtime, repo, "stop")["stopped"] == [ONE, TWO]
+        said = answer(coordinator)
     assert (said["success"], said["state"]) == (True, "stopped") and "decide" not in said
     assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True]
 
@@ -256,9 +367,9 @@ def test_the_users_own_changes_stop_only_the_next_hand_out(runtime, hosts, tmp_p
     parallel(runtime, repo, "merge")
     (repo / "mine.txt").write_text("changed\n")
     report = build(runtime, repo, code=1)
-    assert report["came_in"] == [] and "it could not start: no commit has your changes to mine.txt" in report["decide"][0]["says"]
+    assert report["came_in"] == [] and "no agent can have it: no commit has your changes to mine.txt" in report["decide"][0]["says"]
     commit(repo, "my change")
-    assert do(runtime, report["decide"][0]["ways"]["try again"])["state"] == "in" and (repo / "mine.txt").read_text() == "changed\n"
+    assert do(runtime, report["next_command"])["state"] == "in" and (repo / "mine.txt").read_text() == "changed\n"
 
 
 def test_units_of_a_project_are_built_together(runtime, hosts, tmp_path):
@@ -281,7 +392,7 @@ def test_every_way_out_of_a_decision_is_a_command(runtime, hosts, tmp_path):
     shown = [way for item in status["decide"] for way in item["ways"].values()] + [status["next_command"]]
     assert len(shown) >= 7, shown
     for command in shown:
-        parser.parse_args(shlex.split(command)[2:])
+        do_git(command) if command.startswith("git ") else parser.parse_args(shlex.split(command)[2:])
 
 
 @pytest.mark.skipif(os.name == "nt", reason="A name with these characters cannot be made on Windows")

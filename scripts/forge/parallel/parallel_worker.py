@@ -27,10 +27,13 @@ from . import parallel_checks as _checks
 from . import parallel_claims as _claims
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
+from . import parallel_marker as _marker
 from . import parallel_packet as _packet
 from . import parallel_worktree as _worktree
 
 JOB, PROMPT, OUTPUT, ERRORS, ALIVE, STOP, PROCESS, EXIT = "job.json", "prompt", "out.jsonl", "err.log", "alive.lock", "stop", "process.json", "exit.json"
+SLEPT = "slept.json"  # How long the computer slept meanwhile, and as a file its last awakening.
+NAP_SECONDS = 60  # A clock is set right by less.
 BEGIN_SECONDS = 20  # For the process that watches an agent to start, on a busy machine.
 END_SECONDS = 5  # For an agent to save its conversation when it is told to end.
 QUIET_MINUTES = 15  # Longer than any one check that a host runs in the foreground.
@@ -59,14 +62,9 @@ def _moment(text: str) -> datetime:
 
 def _held(folder: Path) -> bool:
     """Whether the process that watches an agent, or the agent itself, still lives."""
-    try:
-        with (folder / ALIVE).open("r+b") as handle, _storage.exclusive_lock(handle.fileno(), 0, BlockingIOError):
-            pass
-    except FileNotFoundError:
-        return False
-    except BlockingIOError:
+    if _marker.locked(folder / ALIVE):
         return True
-    if os.name != "nt" or (folder / EXIT).exists():
+    if os.name != "nt" or not (folder / ALIVE).exists() or (folder / EXIT).exists():
         return False
     try:  # An agent does not inherit the lock on Windows, but nobody can rename the file that it still writes.
         os.replace(folder / OUTPUT, folder / f"{OUTPUT}.held")
@@ -94,9 +92,13 @@ def _changed_at(worker: _ledger.Worker) -> datetime | None:
         paths = [root / name for name in _worktree.changed(root)]
     except ValueError:
         return None
-    times = [path.lstat().st_mtime for path in paths if os.path.lexists(path)]
-    for top in (Path(worker.plan) / "implementation", _packet.folder(worker)):
-        times += [path.stat().st_mtime for path in top.rglob("*") if path.is_file()]
+    paths += [path for top in (Path(worker.plan) / "implementation", _packet.folder(worker)) for path in top.rglob("*") if path.is_file()]
+    times = []
+    for path in paths:
+        try:
+            times.append(path.lstat().st_mtime)
+        except OSError:
+            pass  # Its worker removed it, now or as a part of its work.
     return datetime.fromtimestamp(max(times), UTC) if times else None
 
 
@@ -114,7 +116,7 @@ def pulse(run: _ledger.Run, worker: _ledger.Worker) -> Pulse:
             return Pulse(ENDED, _moment(attempt.ended_at), STOPPED)
         return found if changed and changed > begun and (found := _quiet(now, changed)).now == WORKS else Pulse(NONE, changed)
     folder = run.files(worker, attempt)
-    wrote = [path.stat().st_mtime for name in (OUTPUT, ERRORS) if (path := folder / name).is_file()]
+    wrote = [path.stat().st_mtime for name in (OUTPUT, ERRORS, SLEPT) if (path := folder / name).is_file()]
     seen = max([begun, *(datetime.fromtimestamp(moment, UTC) for moment in wrote)])
     if not (folder / EXIT).exists() and (_held(folder) or not (folder / PROCESS).exists() and (now - begun).total_seconds() < BEGIN_SECONDS):
         return _quiet(now, seen)
@@ -137,28 +139,34 @@ def told(run: _ledger.Run, worker: _ledger.Worker, attempt: _ledger.Attempt | No
     return _hosts.read(attempt.host, folder / OUTPUT, folder / ERRORS)
 
 
-def spent(run: _ledger.Run, worker: _ledger.Worker) -> dict[str, Any]:
-    """The time, tokens and cost of all attempts at a section, and the models that worked on it."""
-    if worker.spent:
-        return worker.spent
-    minutes, cost, models = 0.0, None, []
-    tokens = {"read": 0, "cached": 0, "wrote": 0}
-    for attempt in worker.attempts:
-        said, begun = told(run, worker, attempt), _moment(attempt.started_at)
-        closed = _file(run.files(worker, attempt), EXIT) if attempt.folder else {}
-        until = _moment(closed["at"]) if closed else pulse(run, worker).seen if attempt is worker.attempts[-1] else begun
-        minutes += max(0.0, ((until or begun) - begun).total_seconds() / 60)
-        tokens = {name: count + getattr(said, name) for name, count in tokens.items()}
-        cost = cost if said.cost is None else (cost or 0.0) + said.cost
-        models += [name for name in (said.model or attempt.model,) if name and name not in models]
-    return {"minutes": round(minutes, 1), **tokens, "cost": cost, "models": models}
+def minutes(run: _ledger.Run, worker: _ledger.Worker, attempt: _ledger.Attempt) -> float:
+    """How long an attempt took, or takes so far, without the time that the computer slept."""
+    begun, folder = _moment(attempt.started_at), run.files(worker, attempt)
+    closed = _file(folder, EXIT) if attempt.folder else {}
+    said = closed.get("at") or attempt.ended_at
+    until = _moment(said) if said else pulse(run, worker).seen if attempt is worker.attempts[-1] else None
+    slept = _file(folder, SLEPT).get("seconds", 0) if attempt.folder else 0
+    return max(0.0, ((until or begun) - begun).total_seconds() - slept) / 60
+
+
+def conversation(run: _ledger.Run, worker: _ledger.Worker) -> str:
+    """The conversation that a worker's next attempt can go on with, or nothing. It began in an earlier one if the host refused the last."""
+    said = [(told(run, worker, attempt), attempt) for attempt in worker.attempts]
+    last = (said[-1][0].session or said[-1][1].session) if said else ""
+    return last if last and any(found.begun and last in (found.session, attempt.session) for found, attempt in said) else ""
 
 
 # Starting and stopping one
 
-def by_hand(run: _ledger.Run, worker: _ledger.Worker, host: str, why: str) -> None:
+def close(run: _ledger.Run, worker: _ledger.Worker) -> None:
+    """Close the books on an attempt that nobody watches here, before somebody else writes in its folder: its last sign of life ended it."""
+    if worker.attempts and not (last := worker.attempts[-1]).folder and not last.ended_at and (seen := pulse(run, worker).seen):
+        _ledger.change(run, worker.section, attempts=[*worker.attempts[:-1], replace(last, ended_at=seen.isoformat())])
+
+
+def by_hand(run: _ledger.Run, worker: _ledger.Worker, host: str, why: str, model: str) -> None:
     """Note that somebody else starts an agent on a section, such as the agent that coordinates."""
-    _ledger.change(run, worker.section, attempts=[*worker.attempts, _ledger.Attempt(host, why, _ledger.now())])
+    _ledger.change(run, worker.section, attempts=[*worker.attempts, _ledger.Attempt(host, why, _ledger.now(), model=model)])
 
 
 def launch(run: _ledger.Run, worker: _ledger.Worker, *, host: str, why: str, model: str = "", more: Iterable[str] = (),
@@ -180,8 +188,9 @@ def launch(run: _ledger.Run, worker: _ledger.Worker, *, host: str, why: str, mod
     until = time.monotonic() + BEGIN_SECONDS
     while not ((folder / PROCESS).exists() or (folder / EXIT).exists()):
         if time.monotonic() > until:
+            (folder / STOP).touch()  # Else it could still start, beside the one that comes after it.
             said = (folder / ERRORS).read_text(encoding="utf-8", errors="replace").strip()[-500:]
-            raise ValueError(f"The agent for {worker.section} did not start{': ' + said if said else ''}.")
+            raise ValueError(f"its agent did not start{': ' + said if said else ''}")
         time.sleep(0.05)
 
 
@@ -204,41 +213,72 @@ def supervise(args: argparse.Namespace) -> int:
     """The process that watches one agent. It is started by `launch` alone."""
     folder = Path(args.folder)
     job = _storage.load_json(folder / JOB)
-    desk = _worktree.Desk(job["number"], Path(job["root"]), Path(job["worktree"]))
-    begun = time.monotonic()
     with (folder / ALIVE).open("a+b") as alive, _storage.exclusive_lock(alive.fileno(), BEGIN_SECONDS, lambda: ValueError(f"{folder} is watched already.")):
-        why, code = "", None
-        with (folder / PROMPT).open("rb") as prompt, (folder / OUTPUT).open("ab") as output, (folder / ERRORS).open("ab") as errors:
-            options: dict[str, Any] = {"cwd": desk.folder, "env": _hosts.environment(_worktree.environment(desk)), "stdin": prompt, "stdout": output, "stderr": errors}
-            try:
-                if os.name == "nt":
-                    process = subprocess.Popen(job["argv"], creationflags=0x08000000 | 0x200, **options)  # CREATE_NO_WINDOW and a group of its own.
-                else:
-                    process = subprocess.Popen(job["argv"], start_new_session=True, pass_fds=(alive.fileno(),), **options)
-            except OSError as exc:
-                why = f"it could not start: {exc}"
-            else:
-                _storage.write_json(folder / PROCESS, {"id": process.pid})
-                while (code := process.poll()) is None and not why:
-                    time.sleep(0.25)
-                    if (folder / STOP).exists():
-                        why = STOPPED
-                    elif time.monotonic() - begun > job["seconds"]:
-                        why = f"its {job['seconds'] / 60:g} minutes were over"
-                code = _end(process, code)
+        code, why = (None, STOPPED) if (folder / STOP).exists() else _watch(folder, job, alive.fileno())
         _storage.write_json(folder / EXIT, {"code": code, "why": why, "at": _ledger.now()})
     return 0
 
 
+def _watch(folder: Path, job: dict[str, Any], alive: int) -> tuple[int | None, str]:
+    """Run an agent to its end. Return its exit code, and what ended it unless it did that by itself."""
+    desk = _worktree.Desk(job["number"], Path(job["root"]), Path(job["worktree"]))
+    code, why, slept = None, "", 0.0
+    with (folder / PROMPT).open("rb") as prompt, (folder / OUTPUT).open("ab") as output, (folder / ERRORS).open("ab") as errors:
+        options: dict[str, Any] = {"cwd": desk.folder, "env": _hosts.environment(_worktree.environment(desk)), "stdin": prompt, "stdout": output, "stderr": errors}
+        try:
+            if os.name == "nt":
+                process = subprocess.Popen(job["argv"], creationflags=0x08000000 | 0x200, **options)  # CREATE_NO_WINDOW and a group of its own.
+            else:
+                process = subprocess.Popen(job["argv"], start_new_session=True, pass_fds=(alive,), **options)
+        except OSError as exc:
+            return None, f"it could not start: {exc}"
+        try:  # Whatever goes wrong here, such as a full disk, no agent works on with nobody to end it.
+            _storage.write_json(folder / PROCESS, {"id": process.pid})
+            until, apart = time.monotonic() + job["seconds"], time.time() - time.monotonic()
+            while (code := process.poll()) is None and not why:
+                time.sleep(0.25)
+                if (nap := time.time() - time.monotonic() - apart) > NAP_SECONDS:  # The second clock stands still while the computer sleeps, but not on Windows.
+                    slept, apart = slept + nap, apart + nap
+                    _storage.write_json(folder / SLEPT, {"seconds": slept})
+                if (folder / STOP).exists():
+                    why = STOPPED
+                elif time.monotonic() > until:
+                    why = f"its {job['seconds'] / 60:g} minutes were over"
+        finally:
+            code = _end(process, code)
+    return code, why
+
+
+def _below(process: int) -> list[int]:
+    """Every process that one started, directly or not. Codex gives each command that it runs a session of its own, which a signal to the group misses."""
+    listed = _child_process.execute(["ps", "-A", "-o", "pid=,ppid="], Path.cwd(), timeout=END_SECONDS, output_limit=8 << 20)["stdout"]
+    under: dict[int, list[int]] = {}
+    for line in listed.splitlines():
+        child, parent = map(int, line.split())
+        under.setdefault(parent, []).append(child)
+    found, left = [], [process]
+    while left:
+        left += (more := under.get(left.pop(), []))
+        found += more
+    return found
+
+
 def _end(process: subprocess.Popen, code: int | None) -> int | None:
     """End an agent with everything it started, and let it save its conversation first."""
+    below = []
     if code is None and os.name != "nt":
+        below = _below(process.pid)
         try:
             os.killpg(process.pid, signal.SIGTERM)
             process.wait(END_SECONDS)
         except (OSError, subprocess.TimeoutExpired):
             pass
     _child_process._terminate(process)
+    for other in below:
+        try:
+            os.kill(other, signal.SIGKILL)
+        except OSError:
+            pass  # It ended with the agent.
     return process.poll()
 
 
@@ -250,11 +290,9 @@ def stop(run: _ledger.Run, worker: _ledger.Worker) -> str:
         _ledger.change(run, worker.section, attempts=[*worker.attempts[:-1], replace(attempt, ended_at=_ledger.now())])
         return ""
     folder = run.files(worker, attempt)
-    if (folder / EXIT).exists() or not _held(folder):
-        return ""
-    (folder / STOP).touch()
+    (folder / STOP).touch()  # Whoever watches it reads this also before it starts the agent.
     until = time.monotonic() + END_SECONDS + BEGIN_SECONDS
-    while not (folder / EXIT).exists():
+    while pulse(run, worker).at_work:
         if time.monotonic() > until:
             return f"what watched it is gone, but the agent still works, as process {_file(folder, PROCESS).get('id')}: end that one"
         time.sleep(0.05)

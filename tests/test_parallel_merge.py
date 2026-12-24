@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import random
+import shlex
 import shutil
 import sys
 import uuid
@@ -13,7 +14,7 @@ import uuid
 import pytest
 
 from attestation_support import PLAN, commit, forge as load, git, run
-from parallel_support import Hosts, Part, in_process, parallel, plan_repo, records, there, write_files
+from parallel_support import Hosts, Part, RUNNER, in_process, parallel, plan_repo, records, there, write_files
 from runtime_support import runtime_scope
 from test_parallel_claims import Desk, owns, SECTIONS
 
@@ -67,6 +68,36 @@ def test_merged_section_is_recorded_here(runtime, built):
     assert not (repo.parent / "repo-workers").exists() and not git(repo, "branch", "--list", "nicodeen/*")
     status = parallel(runtime, repo, "status")
     assert [row["now"] for row in status["sections"]] == ["in", "in"] and "full test command" in status["next_action"]
+
+
+def test_a_plan_at_the_root_whose_code_has_a_folder(runtime, tmp_path, monkeypatch):
+    """The plan lies among everything else, a page has brackets in its path, and the lock file is above the folder that the plan builds in."""
+    Hosts(tmp_path / "bin", monkeypatch)
+    in_process(runtime, monkeypatch)
+    files = ("src/one.py", "[id]/page.tsx", "tests/test_page.py")
+    repo = plan_repo(tmp_path, {ONE: Part(files), TWO: Part(owns("two"), after=(ONE,))}, files={"app/check.py": RUNNER, "package-lock.json": "{}\n"}, ignore="installed\n")
+    for path in (repo / PLAN).iterdir():
+        path.rename(repo / path.name)
+    commit(repo, "the plan at the root")
+    where = ("--planning-dir", str(repo), "--target-dir", str(repo / "app"))
+    code, report = run(runtime, "parallel", "start", *where, "--host", "claude", "--workers", "1", "--setup", shlex.join([sys.executable, "-c", "open('installed', 'a').write('x')"]))
+    assert code == 0, report
+    folder = Path(report["start"][0]["worktree"])
+    for made in ({files[2]: ""}, {files[0]: "", files[1]: "", "../package-lock.json": '{"more": 1}\n'}):  # The test first, and it fails.
+        write_files(folder / "app", made)
+        run(runtime, "implement-verify", "--planning-dir", str(folder), "--target-dir", str(folder / "app"), "--section", ONE, "--", *there(*files))
+    said = run(runtime, "parallel", "report", "--planning-dir", str(folder), "--status", "done", "--summary", "It shows a page.",
+               *(word for name in (*files, "../package-lock.json") for word in ("--file", name)))[1]
+    assert [row["id"] for row in said["open"]] == ["outside:../package-lock.json"], said
+    code, said = run(runtime, "parallel", "check", *where, "--section", "one", "--accept", "outside:../package-lock.json", "--reason", "The page needs that package.")
+    assert code == 0, said
+    code, said = run(runtime, "parallel", "merge", *where)
+    assert (code, said["came_in"]) == (0, [ONE]), said
+    assert (repo / "package-lock.json").read_text() == '{"more": 1}\n' and (repo / "app/[id]/page.tsx").is_file() and not folder.exists()
+    assert (repo / "installed").read_text() == "x", "the new package is installed here too"
+    assert git(repo, "status", "--porcelain", "--untracked-files=no").split() == [] and git(repo, "show", "--stat", "--format=", "HEAD~0^2").count("|") == 4
+    state = json.loads((repo / "implementation/zagrosi_implement_state.json").read_text())["completed_sections"][ONE]
+    assert state["files_changed"] == ["[id]/page.tsx", "src/one.py"] and state["test_files"] == ["tests/test_page.py"]
 
 
 def test_failed_check_backs_the_merge_out(runtime, built):
@@ -204,7 +235,7 @@ def test_the_same_words_in_another_folder_are_another_check(runtime, built, monk
 def test_usage_that_cannot_be_kept_takes_nothing_back(runtime, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(runtime.usage, "_add", lambda *args: (_ for _ in ()).throw(KeyError("plans")))
     repo = plan_repo(tmp_path, {ONE: Part(owns("one"))})
-    runtime.parallel_hosts.link("claude", str(uuid.uuid4()), repo / PLAN)
+    runtime.parallel_cost.link("claude", str(uuid.uuid4()), repo / PLAN)
     assert "usage link skipped" in capsys.readouterr().err
 
 
@@ -283,6 +314,8 @@ def test_a_section_that_is_given_up_takes_its_unproven_merge_along(runtime, buil
     assert said["not_in"] == {ONE: f"{one.folder} stays, because it has commits that are not merged"}
     assert git(one.repo, "rev-parse", "HEAD") == before and not (one.repo / one.owns[0]).exists() and (one.folder / one.owns[0]).is_file()
     assert run(runtime, "parallel", "status", "--planning-dir", str(one.repo / PLAN), "--target-dir", str(one.repo))[1]["headline"].startswith("0 of 2 sections are in, 2 not")
+    left = parallel(runtime, one.repo, "clean")["not_in"][str(one.folder)]
+    assert "was given up" in left and shlex.split(left.rpartition(": ")[2])[-3:] == ["worktree", "remove", one.folder.as_posix()]
 
 
 @pytest.mark.parametrize("after", (False, True))

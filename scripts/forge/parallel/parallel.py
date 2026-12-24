@@ -60,8 +60,8 @@ def _add_choice(parser: argparse.ArgumentParser) -> None:
                         help="Never let two sections that would write this file or folder go on at once; repeat for more.")
 
 
-def _add_host(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--host", action="append", choices=_hosts.HOSTS, help="Which agent builds; repeat to let several take turns. Defaults to this one.")
+def _add_host(parser: argparse.ArgumentParser, who: str = "Which agent builds; repeat to let several take turns. Defaults to this one.") -> None:
+    parser.add_argument("--host", action="append", choices=_hosts.HOSTS, help=who)
     parser.add_argument("--model", action="append", metavar="[HOST=]MODEL", help="The model that builds; with several hosts, one for each, as codex=NAME.")
     parser.add_argument("--minutes", type=_minutes, help="How long one attempt at a section may take. Defaults to 90.")
     parser.add_argument("more", nargs=argparse.REMAINDER, help="Options for the host itself, after --.")
@@ -97,7 +97,7 @@ def add_commands(sub, invoke_command) -> None:
         _add_choice(found)
 
     found = add("run", "parallel_run", "Build with several agents at once until everything is in or somebody has to decide.")
-    found.add_argument("--wait", type=_minutes, metavar="MINUTES", help="Answer after this time at the latest; the agents go on, and the same command does too.")
+    found.add_argument("--wait", type=_minutes, metavar="MINUTES", help="Answer once this time is over, after the step at hand. The agents go on, and so does the same command.")
     found.add_argument("--tries", type=_count, help="How often a worker goes on by itself before somebody has to look. Defaults to 2.")
     _add_hand_out(found)
 
@@ -126,7 +126,7 @@ def add_commands(sub, invoke_command) -> None:
     found.add_argument("--say", metavar="TEXT", help="What to tell its agent.")
     found.add_argument("--fresh", action="store_true", help="Start a new conversation. What was built stays.")
     found.add_argument("--launch", action="store_true", help="Start it headless, although somebody else started it before.")
-    _add_host(found)
+    _add_host(found, "Which agent goes on with it. Defaults to the one that had it.")
 
     found = add("stop", "parallel_run", "End the agents and keep what they did.")
     _add_section(found, "End this one alone.")
@@ -190,9 +190,9 @@ def _plan_text(report: dict[str, Any]) -> list[str]:
     lines = []
     if report["now"]:
         lines += [f"Can start now ({len(report['now'])} of {_output.plural(report['workers'], 'worker')}):", *(f"  {name}" for name in report["now"])]
-    if report["waiting"]:
-        lines += ["Wait:", *(f"  {item['section']}: {_choice.Wait(item['section'], item['for'], item['why']).text}" for item in report["waiting"])]
-    lines += [f"  {unit}: {why}" for unit, why in report.get("other_units", {}).items()]
+    waits = [*(f"  {item['section']}: {_choice.Wait(item['section'], item['for'], item['why']).text}" for item in report["waiting"]),
+             *(f"  {unit}: {why}" for unit, why in report.get("other_units", {}).items())]
+    lines += ["Wait:", *waits] if waits else []
     meet: dict[str, list[str]] = {}
     for item in report["collisions"]:
         if not item["apart"]:

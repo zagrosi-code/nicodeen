@@ -55,6 +55,13 @@ def say(words: str) -> None:
     HOST.event_said(words)
 
 
+def turns(session: str) -> int:
+    """How often a conversation was taken up so far, this time included."""
+    with Path(__file__).with_name(f"{session}.turns").open("ab") as counted:
+        counted.write(b"x")
+        return counted.tell()
+
+
 class Claude:
     def __init__(self, args: list[str]):
         flag = "--resume" if "--resume" in args else "--session-id"
@@ -71,8 +78,13 @@ class Claude:
         self.event(type="assistant", message={"id": str(time.time_ns()), "content": [{"type": "text", "text": words}],
                                               "usage": {"input_tokens": 10, "cache_read_input_tokens": 90, "output_tokens": 5}})
 
+    def event_refused(self, words: str, kind: str) -> None:
+        self.event(type="assistant", error=kind, message={"id": str(time.time_ns()), "content": [{"type": "text", "text": words}],
+                                                          "usage": {"input_tokens": 0, "output_tokens": 0}})
+
     def end(self, error: str = "") -> None:
-        self.event(type="result", subtype="success", is_error=bool(error), result=error or "Done.", total_cost_usd=0.25,
+        """Its price is that of the whole conversation, and its tokens are those of this call."""
+        self.event(type="result", subtype="success", is_error=bool(error), result=error or "Done.", total_cost_usd=0.25 * turns(self.session),
                    usage={"input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 50}, permission_denials=self.denied)
 
 
@@ -90,11 +102,16 @@ class Codex:
     def event_said(self, words: str) -> None:
         self.event(type="item.completed", item={"type": "agent_message", "text": words})
 
+    def event_refused(self, words: str, kind: str) -> None:
+        """It says so only at the end."""
+
     def end(self, error: str = "") -> None:
+        """Its tokens are those of the whole conversation, and it names no price."""
         if error:
             self.event(type="turn.failed", error={"message": error})
         else:
-            self.event(type="turn.completed", usage={"input_tokens": 1000, "cached_input_tokens": 900, "output_tokens": 50})
+            so_far = turns(self.session)
+            self.event(type="turn.completed", usage={"input_tokens": 1000 * so_far, "cached_input_tokens": 900 * so_far, "output_tokens": 50 * so_far})
 
 
 # What an attempt can do
@@ -168,19 +185,59 @@ def outside(section: Section) -> None:
 
 
 def settle(section: Section) -> dict:
-    """Keep both sides of every clash."""
+    """Keep both sides of every clash, and put back what an earlier attempt lost."""
     for path in section.folder.rglob("*.txt"):
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         path.write_text("".join(line for line in lines if not re.match("[<=>]{7}", line)), encoding="utf-8")
-    return build(section, files=[])
+    answer = build(section, files=[])
+    lost = [(item["id"].partition(":")[2], re.findall(r"`(.+?)`", item["says"])) for item in answer.get("open", []) if item["id"].startswith("lost:")]
+    for name, lines in lost:
+        with (section.folder / name).open("a", encoding="utf-8") as file:
+            file.writelines(f"{line}\n" for line in lines)
+    return build(section, files=[]) if lost else answer
+
+
+def refused(words: str, kind: str) -> str:
+    """The host does not even begin."""
+    HOST.event_refused(words, kind)
+    return words
 
 
 def limit(section: Section) -> str:
-    return "You've hit your usage limit. It resets at 5pm."
+    return refused("You've hit your usage limit. It resets at 5pm.", "rate_limit")
+
+
+def login(section: Section) -> str:
+    return refused("Not logged in \u00b7 Please run /login", "authentication_failed")
+
+
+def model(section: Section) -> str:
+    return refused("There's an issue with the selected model (sonet). It may not exist or you may not have access to it.", "model_not_found")
 
 
 def broken(section: Section) -> str:
     return "API Error: 500"
+
+
+def cleaned(section: Section) -> None:
+    """Clean its folder in a way that takes the copy of the plan along, which no commit has."""
+    build(section)
+    subprocess.run(["git", "clean", "-fdxq"], cwd=section.folder, check=True)
+
+
+def closed(section: Section) -> None:
+    """Leave a file that nobody may read, as a container that runs as another user does."""
+    section.write("data/secret.bin", text="secret")
+    (section.folder / "data/secret.bin").chmod(0)
+    build(section)
+
+
+def outlive(section: Section) -> None:
+    """Start a program in a session of its own, as a host does with a command that it runs, and wait for the end."""
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({LONGEST})"], start_new_session=True)
+    Path(__file__).with_name("child").write_text(str(child.pid))
+    section.write(section.owns[0], text="half\n")
+    time.sleep(LONGEST)
 
 
 def main() -> None:

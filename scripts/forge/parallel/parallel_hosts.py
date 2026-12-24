@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Iterator
 from functools import lru_cache
 import json
@@ -9,15 +10,12 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sys
 from typing import Any, NamedTuple
 
 from .. import CLI_PATH
 from ..core import markdown as _markdown
 from ..core import output as _output
-from ..core import policy as _policy
 from ..core.command_args import INTERPRETER
-from ..implement import usage as _usage
 from ..install import hosts as _hosts
 
 CLAUDE, CODEX, GEMINI = HOSTS = ("claude", "codex", "gemini")
@@ -27,7 +25,12 @@ OWN = re.compile(r"(?:CLAUDE|ANTHROPIC_|CODEX_|GEMINI_CLI|AI_AGENT$)")
 KEPT = re.compile(r"ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|CUSTOM_HEADERS|SMALL_FAST_MODEL_AWS_REGION|(?:BEDROCK|VERTEX|FOUNDRY|AWS)_\w+)"
                   r"|CLAUDE_CONFIG_DIR|CLAUDE_CODE_(?:OAUTH_TOKEN|CLIENT_CERT|CLIENT_KEY|CLIENT_KEY_PASSPHRASE|(?:USE|SKIP)_\w+)"
                   r"|CODEX_(?:HOME|API_KEY|CA_CERTIFICATE|SQLITE_HOME)")
-LIMIT = re.compile(r"\b(?:usage|session|rate|weekly|5-hour) limit\b|\bhit your (?:\w+ )?limit\b|\bquota\b|\btoo many requests\b|\b429\b", re.IGNORECASE)
+LIMIT = re.compile(r"(?<!not your )\b(?:usage|session|rate|weekly|5-hour|spend|spending) limit\b|\bhit your [^.\n]{0,40}\b(?:limit|budget)\b|\bquota\b|\btoo many requests\b"
+                   r"|\b429\b|\bout of (?:\w+ )?(?:usage|credits)\b|\busage credits (?:required|ran out)\b|\bcredit balance\b|\bspend cap\b", re.IGNORECASE)
+ACCOUNT = re.compile(r"\bnot (?:logged|signed) in\b|/login\b|\b(?:log|sign) in again\b|\blogin expired\b|\b(?:invalid|incorrect) api key\b|\bapi key not valid\b|\b401\b"
+                     r"|\bset an auth method\b|\bselected model\b|\bmodel is not supported\b", re.IGNORECASE)
+# What Claude Code calls the same (https://code.claude.com/docs/en/agent-sdk/typescript, SDKAssistantMessageError).
+ACCOUNT_FAULTS = {"authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error", "model_not_found", "cloud_credential_error"}
 ALONE = ("Agent", "Task", "Workflow", "SendMessage", "CronCreate", "ScheduleWakeup", "RemoteTrigger")  # Claude Code's ways to start others, or itself later.
 
 
@@ -42,13 +45,18 @@ class Told(NamedTuple):
     cost: float | None = None
     said: str = ""  # Its last words.
     error: str = ""
+    fault: str = ""  # The host's own name for the kind of error.
     refused: tuple[str, ...] = ()  # What its permissions did not allow, as the rules that would.
     over: bool = False
 
     @property
-    def limited(self) -> bool:
-        """Whether the account ran out, which is no fault of the worker."""
-        return bool(self.error and LIMIT.search(self.error))
+    def barred(self) -> str:
+        """Why the host works for nobody now, which is no fault of the worker, or nothing."""
+        if not self.error:
+            return ""
+        if self.fault == "rate_limit" or LIMIT.search(self.error):
+            return f"its host is at a limit: {self.error}"
+        return f"its host needs you first: {self.error}" if self.fault in ACCOUNT_FAULTS or ACCOUNT.search(self.error) else ""
 
 
 def prompt(page: Path) -> str:
@@ -80,10 +88,11 @@ def others(host: str) -> list[str]:
     return [name for name in HOSTS if name != host and shutil.which(name)]
 
 
-def by_hand(host: str, folder: Path, page: Path) -> dict[str, str]:
+def by_hand(host: str, folder: Path, page: Path, model: str, more: Iterable[str]) -> dict[str, str]:
     """The exact lines that start a worker: for an agent that starts others itself, and for a person at a terminal."""
     ask = prompt(page)
     line = {CLAUDE: ["claude", ask], CODEX: ["codex", "-C", str(folder), ask], GEMINI: ["gemini", "-i", ask]}[host]
+    line += [*(["--model", model] if model else []), *more]  # After the words to it, as one of these options may take every word that follows.
     go = f"cd {'/d ' if os.name == 'nt' else ''}{_output.pretty_command([str(folder)])} && "
     return {"agent": ask, "terminal": ("" if host == CODEX else go) + _output.pretty_command(line)}
 
@@ -139,6 +148,12 @@ def _counts(usage: Any, *names: str) -> int:
     return sum(value for name in names if isinstance(usage, dict) and isinstance(value := usage.get(name), int))
 
 
+def _used(usage: Any) -> Counter[str]:
+    """The tokens of a request or a call of Claude Code, by the names that a `Told` has for them."""
+    cached = _counts(usage, "cache_read_input_tokens")
+    return Counter(read=_counts(usage, "input_tokens", "cache_creation_input_tokens") + cached, cached=cached, wrote=_counts(usage, "output_tokens"))
+
+
 def _rule(denied: dict[str, Any]) -> str:
     """The rule that allows what Claude Code refused."""
     given = denied.get("tool_input")
@@ -146,25 +161,27 @@ def _rule(denied: dict[str, Any]) -> str:
 
 
 def _claude(events: Iterable[dict[str, Any]]) -> Told:
-    seen: dict[str, dict[str, Any]] = {}
+    counted: Counter[str] = Counter()  # Of the turns that ended. One call can have several, each with a result of its own.
+    seen: dict[str, Counter[str]] = {}  # Of each request since.
     told, words = Told(), ""
     for event in events:
         told = told._replace(session=event.get("session_id") or told.session, model=(event.get("subtype") == "init" and event.get("model")) or told.model)
         message = event.get("message")
         if event.get("type") == "assistant" and isinstance(message, dict):
-            seen[str(message.get("id"))] = message.get("usage") or {}
+            seen[str(message.get("id"))] = _used(message.get("usage"))
             texts = [part["text"] for part in message.get("content") or [] if isinstance(part, dict) and isinstance(part.get("text"), str)]
             words = "\n".join(texts) or words
-            told = told._replace(over=False, begun=True)
+            told = told._replace(over=False, begun=told.begun or not event.get("error"), fault=str(event.get("error") or ""))
         elif event.get("type") == "result":
-            seen = {"all": event.get("usage") or {}}
-            said, failed = str(event.get("result") or ""), event.get("is_error") or event.get("subtype") != "success"
+            counted += +_used(event.get("usage")) or sum(seen.values(), Counter())
+            seen = {}
+            failed = event.get("is_error") or event.get("subtype") != "success"
+            said = str(event.get("result") or "") or "; ".join(map(str, event.get("errors") or []))
             refused = tuple(dict.fromkeys(_rule(row) for row in event.get("permission_denials") or [] if isinstance(row, dict)))
             told = told._replace(over=True, cost=event.get("total_cost_usd"), error=(said or str(event.get("subtype"))) if failed else "", refused=refused)
             words = said or words
-    cached = sum(_counts(usage, "cache_read_input_tokens") for usage in seen.values())
-    read = sum(_counts(usage, "input_tokens", "cache_creation_input_tokens") for usage in seen.values()) + cached
-    return told._replace(read=read, cached=cached, wrote=sum(_counts(usage, "output_tokens") for usage in seen.values()), said=words)
+    used = sum(seen.values(), counted)
+    return told._replace(said=words, read=used["read"], cached=used["cached"], wrote=used["wrote"])
 
 
 def _codex(events: Iterable[dict[str, Any]]) -> Told:
@@ -176,9 +193,8 @@ def _codex(events: Iterable[dict[str, Any]]) -> Told:
         elif kind == "item.completed" and isinstance(item, dict) and item.get("type") != "error":  # Those are warnings.
             told = told._replace(begun=True, said=str(item.get("text") or "") if item.get("type") == "agent_message" else told.said)
         elif kind == "turn.completed":
-            usage = event.get("usage")
-            told = told._replace(over=True, error="", read=told.read + _counts(usage, "input_tokens"), cached=told.cached + _counts(usage, "cached_input_tokens"),
-                                 wrote=told.wrote + _counts(usage, "output_tokens"))
+            usage = event.get("usage")  # Of the whole conversation so far, also of what was said before it was taken up again.
+            told = told._replace(over=True, error="", read=_counts(usage, "input_tokens"), cached=_counts(usage, "cached_input_tokens"), wrote=_counts(usage, "output_tokens"))
         elif kind in {"turn.failed", "error"}:
             error = event.get("error")
             told = told._replace(over=told.over or kind == "turn.failed", error=str((error.get("message") if isinstance(error, dict) else event.get("message")) or kind))
@@ -220,12 +236,3 @@ def _read(host: str, output: Path, errors: Path, _now: tuple) -> Told:
         last = errors.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
         told = told._replace(error=" ".join(last)[-400:])
     return told
-
-
-def link(host: str, session: str, planning: Path) -> None:
-    """Count a worker's tokens in the usage of the plan it builds. What keeps that from working keeps nothing else from it."""
-    try:
-        if host in _usage.SESSION_VARIABLES and _usage.SESSION_RE.fullmatch(session) and (store := _usage._store(planning, None)):
-            _usage._add(store, planning, (host, session))
-    except _usage.DATA_ERRORS as exc:
-        print(f"{_policy.PRODUCT}: usage link skipped: {exc}", file=sys.stderr)

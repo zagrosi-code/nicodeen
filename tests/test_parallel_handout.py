@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager, ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import sys
 
@@ -144,7 +147,8 @@ def test_the_word_of_whoever_started_an_agent_ends_it(runtime, hosts, tmp_path):
     start(runtime, repo, "--workers", "2")
     for section in (ONE, TWO):
         write_files(desk(repo, section), {PARTS[section].owns[0]: "half\n"})
-    assert "is being built. Stop it first" in parallel(runtime, repo, "resume", "--section", "one", code=1)["error"]
+    assert parallel(runtime, repo, "resume", "--section", "one")["notes"] == [f"{ONE} is being built already."]
+    assert "is being built. Stop it first" in parallel(runtime, repo, "resume", "--section", "one", "--say", "Do it another way.", code=1)["error"]
     said = parallel(runtime, repo, "stop", "--section", "one")
     assert said["stopped"] == [ONE] and "End it there too" in said["notes"][0]
     decide, = parallel(runtime, repo, "status")["decide"]
@@ -160,7 +164,8 @@ def test_the_word_of_whoever_started_an_agent_ends_it(runtime, hosts, tmp_path):
     assert (decide["section"], decide["says"]) == (TWO, "nothing shows that anybody works on it")
     said = parallel(runtime, repo, "stop", "--give-up", "--section", "two")
     assert said["not_in"] == {TWO: f"{desk(repo, TWO)} stays, because it has changes that are not committed: src/two.py"}
-    assert list(ledger(repo)["workers"]) == [ONE] and [row["section"] for row in start(runtime, repo, "--workers", "3")["start"]] == [TWO]
+    assert list(ledger(repo)["workers"]) == [ONE]
+    assert [(row["section"], "handed_out_at" in row) for row in start(runtime, repo, "--workers", "3")["start"]] == [(ONE, True), (TWO, False)]
 
 
 def test_workers_hand_out_nothing(runtime, hosts, tmp_path, monkeypatch):
@@ -245,23 +250,47 @@ def test_a_coordinator_that_forgot_is_told_of_its_agents(runtime, hosts, tmp_pat
     assert run(runtime, "status", "--path", str(repo / PLAN))[1]["next_action"] == before["next_action"], "it was given up"
 
 
-def test_one_command_coordinates_at_a_time(runtime, hosts, tmp_path):
-    """The lock is held by the process, so that nothing is left to clear after one that was killed."""
+@contextmanager
+def at_work(runtime, monkeypatch, lock: Path) -> Generator[None]:
+    """Another command holds this lock, and nobody waits for it long. It is the process that holds one, so that nothing is left to clear after
+    a command that was killed."""
+    with monkeypatch.context() as patch, lock.open("a+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
+        patch.setattr(runtime.parallel_ledger, "PATIENCE", 0)
+        patch.setattr(runtime.parallel_ledger, "LONGEST", 0)
+        yield
+
+
+def test_one_command_changes_a_build_at_a_time(runtime, hosts, tmp_path, monkeypatch, capsys):
     repo = plan_repo(tmp_path, PARTS)
     start(runtime, repo, "--workers", "1")
     build = runtime.parallel_ledger.find(repo / PLAN, repo)
-    with runtime.parallel_ledger._alone(build.folder / "coordinator.lock", repo / PLAN):
-        said = parallel(runtime, repo, "merge", code=1)["error"]
-        assert "Another command is building feature with several agents since" in said and f"(process {os.getpid()})" in said
-        assert parallel(runtime, repo, "status")["next_action"] == "A command builds it now: wait for that."
-    assert start(runtime, repo, "--workers", "1", code=1)["not_in"][TWO] == "every worker is busy", "its agent may have just begun"
-    assert start(runtime, repo, "--workers", "2")["start"][0]["section"] == TWO
+    with at_work(runtime, monkeypatch, build.folder / "coordinator.lock"):
+        assert "Another command is still at work on feature, such as a merge" in parallel(runtime, repo, "merge", code=1)["error"]
+        assert "waiting for another command that is at work on this build" in capsys.readouterr().err
+        assert parallel(runtime, repo, "status")["next_action"].startswith("another command changes it now")
+    again = start(runtime, repo, "--workers", "1")
+    assert [row["section"] for row in again["start"]] == [ONE] and again["not_in"][TWO] == "every worker is busy", "its agent may have just begun"
+    text = run_text("parallel", "start", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--pretty")
+    assert re.search(rf"{ONE}, in .+\. It was handed out at \d\d:\d\d, so start an agent on it only if nobody did:", text)
+    assert [row["section"] for row in start(runtime, repo, "--workers", "2")["start"]] == [ONE, TWO]
 
 
-def test_one_checkout_takes_one_build(runtime, hosts, tmp_path):
+def test_one_command_builds_and_the_others_get_their_turns(runtime, hosts, tmp_path):
+    repo, ledger = plan_repo(tmp_path, PARTS), runtime.parallel_ledger
+    start(runtime, repo, "--workers", "1")
+    build = ledger.find(repo / PLAN, repo)
+    with ExitStack() as holds, ExitStack() as others:
+        assert ledger.take(build, holds) and not ledger.take(build, others)
+        said = parallel(runtime, repo, "status")["next_action"]
+        assert said.startswith("the command that began at ") and f"(process {os.getpid()}) builds it, and goes on with whatever is settled meanwhile" in said
+        assert parallel(runtime, repo, "resume", "--section", "one")["start"][0]["section"] == ONE
+    assert not ledger.builder(build)
+
+
+def test_one_checkout_takes_one_build(runtime, hosts, tmp_path, monkeypatch):
     repo = plan_repo(tmp_path, PARTS)
-    with (repo / ".git/nicodeen-coordinator.lock").open("a+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
-        assert "Another command is building with several agents here" in start(runtime, repo, code=1)["error"], "also before it hands anything out"
+    with at_work(runtime, monkeypatch, repo / ".git/nicodeen-coordinator.lock"):
+        assert "Another command is still at work on feature" in start(runtime, repo, code=1)["error"], "also before it hands anything out"
     start(runtime, repo, "--workers", "1")
     other = repo / "planning/other"
     (repo / PLAN).rename(other)
@@ -280,7 +309,7 @@ def test_a_build_stays_on_its_branch(runtime, hosts, tmp_path):
         said = parallel(runtime, repo, action, code=1)["error"]
         assert said == f"feature is being built into the branch {branch}, and this checkout is on other: go back with git switch {branch}."
     git(repo, "branch", "-q", "-m", branch, "renamed")
-    assert start(runtime, repo, "--workers", "2")["start"][0]["section"] == TWO
+    assert [row["section"] for row in start(runtime, repo, "--workers", "2")["start"]] == [ONE, TWO]
     git(repo, "commit", "-q", "--amend", "-m", "another history")
     assert f"{ONE}, {TWO} builds on commits that other does not have" in parallel(runtime, repo, "merge", code=1)["error"]
     assert parallel(runtime, repo, "stop", "--give-up")["success"] and not ledger(repo)["workers"]
@@ -322,9 +351,13 @@ def test_plan_and_code_in_places_of_their_own(runtime, hosts, tmp_path, monkeypa
     away.parent.mkdir()
     (repo / PLAN).rename(away)
     commit(repo, "move both")
-    code, report = run(runtime, "parallel", "start", "--planning-dir", str(away), "--target-dir", str(repo / "app"), "--host", "claude", "--worktrees", "tmp/work", "--workers", "1")
+    where = ("--planning-dir", str(away), "--target-dir", str(repo / "app"))
+    shown = run(runtime, "parallel", "status", *where)[1]["next_command"]
+    code, report = run(runtime, "parallel", "start", *where, "--host", "claude", "--worktrees", "tmp/work", "--workers", "1")
     folder = repo / "tmp/work/feature" / ONE
     assert code == 0 and report["start"][0]["worktree"] == str(folder)
+    for line in (shown, report["next_command"]):  # Wherever somebody runs them.
+        assert shlex.split(line)[4:8] == list(where), line
     assert not git(repo, "status", "--porcelain"), "Git does not list the worktrees"
     copy = folder / ".nicodeen/plans/feature"
     assert (copy / f"implementation/verification/parallel/{ONE}-worker.md").is_file()

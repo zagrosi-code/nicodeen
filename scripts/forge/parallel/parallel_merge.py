@@ -26,7 +26,7 @@ from ..pull_requests import pr_conflicts as _pr_conflicts
 from . import parallel_checks as _checks
 from . import parallel_claims as _claims
 from . import parallel_collisions as _collisions
-from . import parallel_hosts as _hosts
+from . import parallel_cost as _cost
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
 from . import parallel_packet as _packet
@@ -255,7 +255,7 @@ class _Merge:
         worker, planning = self.worker, self.planning
         files = [path.relative_to(self.target).as_posix() for path in (self.root / name for name in self.changed) if path.is_relative_to(self.target)]
         tests = [name for name in files if _markdown.is_test_path(name)]
-        spent = _worker.spent(self.run, worker)
+        spent = _cost.spent(self.run, worker)
         notes = "; ".join(f"{name}: {reason}" for name, reason in worker.accepted.items())
         waiver = self.waiver
         if _checks.inspected(worker.plan, worker.short):
@@ -331,9 +331,9 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
 
 def _is_in(run: _ledger.Run, worker: _ledger.Worker, merge: str) -> _ledger.Worker:
     """Note that a section came in, and count its agents' tokens in the usage of the plan."""
-    worker = _ledger.change(run, worker.section, merge=merge, recorded_at=_ledger.now(), merging="", trouble={}, found=[], asked="", spent=_worker.spent(run, worker))
+    worker = _ledger.change(run, worker.section, merge=merge, recorded_at=_ledger.now(), merging="", trouble={}, found=[], spent=_cost.spent(run, worker))
     for attempt in worker.attempts:
-        _hosts.link(attempt.host, _worker.told(run, worker, attempt).session, Path(worker.planning))
+        _cost.link(attempt.host, _worker.told(run, worker, attempt).session, Path(worker.planning))
     return worker
 
 
@@ -403,14 +403,17 @@ def give_up(run: _ledger.Run, worker: _ledger.Worker) -> str:
     if why := _remove(run, worker):
         says.append(f"{folder if folder.is_dir() else worker.branch} stays, because {why}")
         _marker.clear(folder)
-    _ledger.free(run, worker, _worker.spent(run, worker))
+    _ledger.free(run, worker, _cost.spent(run, worker))
     return "; ".join(says)
 
 
 def clean(args: argparse.Namespace) -> int:
-    """Remove the worktrees of sections that are in. Nothing that is nowhere else goes."""
+    """Remove the worktrees of sections that are in, and name those of sections that were given up. Nothing that is nowhere else goes."""
     with _ledger.coordinate(args) as run:
         kept, removed = {}, []
+        for folder in sorted(_worktree.beside(Path(run.root), _packet.base(run)) - {Path(worker.worktree) for worker in run.workers.values()}):
+            remove = run.git("worktree", "remove", folder.as_posix())
+            kept[str(folder)] = f"its section was given up, and what it has is yours to look at. This removes it: {remove}"
         for worker in [worker for worker in run.workers.values() if not worker.cleaned_at]:
             if why := sweep(run, worker):
                 kept[worker.section] = f"{worker.worktree} stays, because {why}"

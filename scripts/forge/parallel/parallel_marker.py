@@ -16,7 +16,9 @@ from ..core import storage as _storage
 from ..core.command_args import command
 
 BUILDS, LEDGER = "nicodeen-parallel", "run.json"  # In the Git folder that all worktrees share: a folder for each build, with its ledger.
-LOCK = "coordinator.lock"  # Beside the ledger: the command that works on the build holds it as long as it lives.
+# Beside the ledger: the command that builds until everything is in holds the first one as long as it lives, and any command the second one while
+# it changes something.
+BUILDER, LOCK = "builder.lock", "coordinator.lock"
 FILE = "nicodeen-worker.json"  # In a worker's own Git folder: it is never committed, and it goes when the worktree does.
 
 
@@ -68,15 +70,20 @@ def clear(worktree: Path) -> None:
         (place / FILE).unlink(missing_ok=True)
 
 
-def busy(build: Path) -> bool:
-    """Whether a command works on a build now."""
+def locked(path: Path) -> bool:
+    """Whether a program that still lives holds a lock."""
     try:
-        with (build / LOCK).open("r+b") as handle, _storage.exclusive_lock(handle.fileno(), 0, BlockingIOError):
+        with path.open("r+b") as handle, _storage.exclusive_lock(handle.fileno(), 0, BlockingIOError):
             return False
     except FileNotFoundError:
         return False
     except BlockingIOError:
         return True
+
+
+def busy(build: Path) -> bool:
+    """Whether a command works on a build now."""
+    return locked(build / BUILDER) or locked(build / LOCK)
 
 
 def held(planning: Path, target: str = "") -> dict[str, Any]:

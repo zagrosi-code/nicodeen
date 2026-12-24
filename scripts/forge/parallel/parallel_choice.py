@@ -7,7 +7,7 @@ neither needs the other and no file, declared or guessed, belongs to both.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 import os
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -212,6 +212,7 @@ class OpenWork:
                 self.needs[item.last].append(first)  # Else this order would close a circle: they only never go on at once.
         self._apart: dict[frozenset[str], str] = {}
         self.chains = self._chains()
+        self.circle = [name for name in self.tasks if name in self._before(name)]  # Sections that wait for each other, so that none ever starts.
 
     def _before(self, name: str) -> set[str]:
         """Everything a task waits for, directly or not."""
@@ -246,9 +247,10 @@ class OpenWork:
         return next((item.why if item.last else f"both would write {item.path} ({item.why})" for item in self.collisions
                      if item.apart and {item.left, item.right} == {left.name, right.name}), "")
 
-    def now(self, workers: int, *, running: Collection[str] = (), held: Collection[str] = ()) -> tuple[list[str], list[Wait]]:
+    def now(self, workers: int, *, running: Collection[str] = (), held: Collection[str] = (),
+            failed: Mapping[str, str] | None = None) -> tuple[list[str], list[Wait]]:
         """What can start beside what is running, with a reason for each section that cannot. `held` sections were handed
-        out and are not merged yet, although nobody works on them: their files are still taken."""
+        out and are not merged yet, although nobody works on them: their files are still taken. `failed` ones could not be handed out."""
         taken = [name for name in (*running, *held) if name in self.tasks]
         order = list(self.tasks)
         start: list[str] = []
@@ -259,11 +261,13 @@ class OpenWork:
             needed = list(dict.fromkeys(other for other in self.needs[name] if other in self.tasks))
             guessed = [item.why for item in self.collisions if item.last == name and {item.left, item.right} & set(needed) - set(self.tasks[name].after)]
             if name in self.ruled:
-                waits[name] = Wait(name, [], f"it is {self.ruled[name].get('stage', 'blocked')} and waits for a ruling")
+                waits[name] = Wait(name, [], f"it is {self.ruled[name]['outcome']} and waits for a ruling")
             elif name in self.lost:
                 waits[name] = Wait(name, [], f"it depends on {listed(self.lost[name])}, which the plan does not have")
             elif needed:
                 waits[name] = Wait(name, needed, "; ".join(guessed) or BUILDS_ON)
+            elif failed and name in failed:
+                waits[name] = Wait(name, [], f"it could not be handed out: {failed[name]}")
             elif beside := next(((other, why) for other in (*taken, *start) if (why := self.apart(name, other))), None):
                 waits[name] = Wait(name, [beside[0]], beside[1])
             elif len(start) + len(running) >= workers:

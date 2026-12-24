@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Collection, Iterable, Iterator, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 import hashlib
 import os
@@ -23,8 +24,11 @@ from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core.command_args import command
+from ..core.throwaway import ThrowawayFolder
 from ..plan import sections as _sections
 from ..project import journeys as _journeys
+from ..pull_requests import merge_case as _merge_case
+from ..pull_requests import pr_conflicts as _pr_conflicts
 from . import parallel_checks as _checks
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
@@ -84,7 +88,7 @@ def compare(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> l
     try:
         text = _diff(worker)
         changed = _changed(worker, text)
-        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, list(changed)), *_change(worker, text, changed)]
+        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, list(changed)), *_change(worker, text, changed), *_lost(worker)]
     except _integrity.IntegrityError as exc:
         raise ValueError(str(exc)) from exc
     return sorted((item for item in dict.fromkeys(found) if not item.settled(worker)), key=lambda item: item.judged)
@@ -306,14 +310,41 @@ def _change(worker: _ledger.Worker, text: str, changed: Mapping[str, str]) -> It
                       _digest(sorted(item.text for item in items)))
 
 
+def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
+    """What others brought in and is gone again, or stands twice, since a worker has their work in its branch: it can settle a clash with its own
+    side alone."""
+    root, base, others = Path(worker.worktree), worker.base, "what came in"
+    merges = (_provenance.git(root, "log", "--merges", "--first-parent", "--format=%H %P", f"{base}..HEAD") or "").splitlines()
+    merge = next((commit for commit, _, *came in map(str.split, merges) if base in came), None)
+    if not merge and _provenance.commit_id(root, "MERGE_HEAD") != base:
+        return
+    with ThrowawayFolder(prefix="nicodeen-") as own:
+        git = _merge_case.Git(root, own)
+        case = _merge_case.find(git, commit=merge)
+        case = replace(case, result=None, sides=(("its own side", case.sides[0][1]), (others, case.sides[1][1])))  # Against the files as they are now.
+        sides = [_pr_conflicts._changes(git, case.start, side, "--") for _, side in case.sides]
+        found = _pr_conflicts._judged(git, case, _pr_conflicts._try(git, case), sides, _pr_conflicts._on_disk(git, case, sides), None)["findings"]
+    lost: dict[str, list[str]] = {}
+    for item in found:
+        said = [f"it lost {_output.plural(side['lost'], 'line')} of {others}: {_markdown.some([f'`{line.strip()}`' for line in side['gone']], 3)}"
+                for side in item.get("sides", ()) if side["name"] == others and side["gone"]]
+        said += [f"it has lines again that {others} had taken out: {_markdown.some([f'`{line.strip()}`' for line in side['back']], 3)}"
+                 for side in item.get("sides", ()) if side["name"] == others and side["back"]]
+        if item["kind"] in {"twice", "both"} or others in item.get("text", ""):
+            said += [item["text"] + "".join(f": `{line}`" for line in item["quoted"][:1])]
+        if said and item["kind"] != "joined" and not _collisions._owns(worker.leave_out, item["path"]):
+            lost.setdefault(item["path"], []).extend(said)
+    for path, says in lost.items():
+        yield Finding("lost", _from_target(worker, path), f"{path} is not what both sides of a merge wanted: {'; '.join(says)}", True, _digest(sorted(says)))
+
+
 # The commands
 
 def look(run: _ledger.Run, worker: _ledger.Worker) -> list[Finding]:
-    """Compare a worker's words with its work, and keep what was found."""
+    """Compare a worker's words with its work, and keep what was found, and its files as they were then."""
     found = compare(run, worker, told(worker))
-    with _ledger.edit(run) as saved:
-        saved.workers[worker.section].found = [{**item.row(), "of": item.of} for item in found]
-        saved.workers[worker.section].checked = _ledger.now()
+    _ledger.change(run, worker.section, found=[{**item.row(), "of": item.of} for item in found], checked=_ledger.now(),
+                   seen=_worktree.snapshot(Path(worker.worktree), worker.leave_out))
     return found
 
 
@@ -360,15 +391,19 @@ def check(args: argparse.Namespace) -> int:
     """Hold what the workers say against what they did, or settle a mismatch with a reason."""
     with _ledger.coordinate(args) as run:
         chosen = [run.worker(args.section)] if args.section else run.open_workers
+        if args.section and not chosen[0].open:
+            raise ValueError(f"{chosen[0].section} is in already.")
         if args.accept:
             if not args.section:
                 raise ValueError("Say with --section whose mismatch this is.")
+            if not chosen[0].found:  # Its worker was told, and nobody here looked yet.
+                look(run, chosen[0])
             accept(run, chosen[0], args.accept, args.reason or "")
         else:
             for worker in chosen:
                 look(run, worker)
         rows = [{"section": worker.section, "open": [{key: value for key, value in row.items() if key != "of"} for row in worker.found]}
-                for worker in chosen if worker.open]
+                for worker in chosen]
         good = not any(row["open"] for row in rows)
         return _output.print_json({"success": good, "sections": rows}, 0 if good else 1, text=_check_text)
 
