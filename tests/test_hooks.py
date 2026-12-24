@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from attestation_support import CHECK, PLAN, new_repository
-from forge_test_helpers import MANUAL_WAIVER, run_cmd, run_raw
+from forge_test_helpers import MANUAL_WAIVER, git_out, run_cmd, run_raw
 from runtime_support import load_runtime
 from test_compact_plan import SECTION, invoke, make_plan
 from test_compatibility_workflows import record
@@ -258,23 +258,27 @@ def listings(monkeypatch):
 
 def test_a_prompt_does_not_wait_for_the_project_to_be_read(forge, tmp_path, capsys, monkeypatch, listings):
     """The scope hook runs at each prompt, where reading a very large project would take longer than a person waits."""
+    hashed, sha256 = [], forge.mutable_inputs._sha256
+    monkeypatch.setattr(forge.mutable_inputs, "_sha256", lambda stream: hashed.append(stream) or sha256(stream))
+
     def run(*args):
         code, out, _ = cli(forge, capsys, *args)
         assert code == 0, out
-        listings.clear()
 
     def scope(planning) -> str | None:
+        listings.clear()
+        hashed.clear()
         code, answer, error = run_hook(forge, capsys, monkeypatch, "scope", {"hook_event_name": "UserPromptSubmit"}, planning)
-        assert code == 0 and not listings, (error, listings)
+        assert code == 0 and not listings and not hashed, (error, listings, hashed)
         return answer and answer["hookSpecificOutput"]["additionalContext"].partition(" (run ")[0]
 
     sections = new_repository(tmp_path / "sections")
+    (sections / "src").mkdir()
+    (sections / "src/labels.py").write_text("changed = True\n", encoding="utf-8")
     run("implement-setup", "--sections-dir", str(sections / PLAN / "sections"), "--target-dir", str(sections))
     run("implement-progress", "--planning-dir", str(sections / PLAN), "--section", SECTION, "--stage", "started")
-    assert scope(sections / PLAN) == f"nicodeen scope: {SECTION} owns src/labels.py, tests/test_labels.py"
-    whole = finished(forge, tmp_path / "whole")
-    listings.clear()
-    assert scope(whole / PLAN) is None
+    assert hashed and scope(sections / PLAN) == f"nicodeen scope: {SECTION} owns src/labels.py, tests/test_labels.py"
+    assert scope(finished(forge, tmp_path / "whole") / PLAN) is None
 
     direct = ("direct", "--planning-dir", str(sections / "small"), "--stage")
     run(*direct, "start", "--request", "Trim label edges.", "--target-dir", str(sections))
@@ -289,8 +293,8 @@ def test_a_prompt_does_not_wait_for_the_project_to_be_read(forge, tmp_path, caps
     assert scope(lean / ".planning") == "nicodeen scope: section-01-trim owns src/labels.py, tests/test_labels.py"
 
 
-@pytest.mark.parametrize("pace", [None, 60, 9, 5])
-def test_hooks_answer_before_the_host_gives_up_on_them(forge, tmp_path, capsys, monkeypatch, listings, pace):
+@pytest.mark.parametrize("slow", ["git", "names", "contents"])
+def test_hooks_answer_before_the_host_gives_up_on_them(forge, tmp_path, capsys, monkeypatch, listings, slow):
     """A host ends a hook after its limit and goes on: a stop would pass unchecked, and a resumed session lack its brief.
     What a late one found is no next step: a finished run would seem to need its whole test run again."""
     repo, stop, compact = finished(forge, tmp_path / "whole"), {"hook_event_name": "Stop"}, {"hook_event_name": "SessionStart", "source": "compact"}
@@ -309,31 +313,31 @@ def test_hooks_answer_before_the_host_gives_up_on_them(forge, tmp_path, capsys, 
     assert len(listings) == 1 and 0 < listings[0] <= forge.hook_table.HOOKS["stop"][3] - 10  # The project is read once.
 
     (lean := tmp_path / "lean").mkdir()
+    git_out(lean, "init", "-q")
     (write_workspace(lean) / ".planning/plan.md").write_text(STATE_FIRST, encoding="utf-8")
     code, out, _ = cli(forge, capsys, "plan-setup", "--file", str(lean / ".planning/spec.md"), "--target-dir", str(lean), "--state-first")
     assert code == 0, out
-    passed = 0.0
+    module, name = {"git": (subprocess, "run"), "names": (forge.git_listing, "look_up_entry"), "contents": (forge.mutable_inputs, "_sha256")}[slow]
+    passed, work = 0.0, getattr(module, name)
 
-    def look() -> float:
+    def slowly(*args, **options):
         nonlocal passed
-        passed += pace or 0
-        return passed
+        passed += options.get("timeout", 60)
+        if slow == "git":
+            raise subprocess.TimeoutExpired(args[0], options["timeout"])
+        return work(*args, **options)
 
-    def ended(argv, *args, **options):
-        nonlocal passed
-        passed += options["timeout"]
-        raise subprocess.TimeoutExpired(argv, options["timeout"])
-
-    # The time is over before Git is asked for the files, while they are looked up or while they are read; or Git still lists them.
-    monkeypatch.setattr(forge.answer_time, "time", SimpleNamespace(monotonic=look))
-    if pace is None:
-        monkeypatch.setattr(subprocess, "run", ended)
+    monkeypatch.setattr(forge.answer_time, "time", SimpleNamespace(monotonic=lambda: passed))
+    monkeypatch.setattr(module, name, slowly)
     late = "reading the project took longer than the {} seconds that a hook has for it"
-    see = forge.wording.shell_command(forge.command_args.command("status", "--path", str(repo / PLAN)))
+
+    def see(planning) -> str:
+        return forge.wording.shell_command(forge.command_args.command("status", "--path", str(planning)))
+
     assert run_hook(forge, capsys, monkeypatch, "stop", stop, repo / PLAN)[1] == {
-        "decision": "block", "reason": f"nicodeen cannot check whether run {repo / PLAN} is finished: {late.format(50)}. See what is left: {see}"}
+        "decision": "block", "reason": f"nicodeen cannot check whether run {repo / PLAN} is finished: {late.format(50)}. See what is left: {see(repo / PLAN)}"}
     for planning in (repo / PLAN, lean / ".planning"):
-        assert f"- Next action: run the status command below, as {late.format(20)}\n" in brief(planning)
+        assert f"- Next action: {late.format(20)}, so run {see(planning)}\n" in brief(planning)
     assert "- Section: section-01-trim\n" in brief(lean / ".planning")
 
 

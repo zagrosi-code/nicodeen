@@ -285,12 +285,10 @@ def test_a_green_without_its_start_time_pairs_with_no_red(ws, capsys):
 
 
 def test_a_green_reads_stale_once_its_tree_changes(ws, capsys):
-    """A direct caller gets the freshness check by default; `check_fresh=False` is the opt-out that skips hashing."""
     red_then_green(ws, capsys)
     assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) == "paired"
     (ws[2] / "check.py").write_text((ws[2] / "check.py").read_text() + "# reviewed\n")
     assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2]) == "stale"
-    assert ws[0].red_runs.green_pairing(ws[1], SECTION, ws[2], check_fresh=False) == "paired"
 
 
 def test_a_journey_red_is_rerun_as_that_journey(ws, capsys):

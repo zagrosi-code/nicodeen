@@ -221,19 +221,21 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
                     brief = _resume.resume_brief(planning_dir, pending[0], target_dir=target)
                     details["resume"] = brief
                     next_action = brief["next_action"] if brief else "recheck pending completion state"
+                elif not check_fresh:
+                    next_action = "read the next action with status"
                 elif readiness["next_section"] and implementation_state.exists():
                     from . import needed_proof as _needed_proof
 
                     section = readiness["next_section"]
-                    brief = _resume.resume_brief(planning_dir, section, target_dir=target, check_fresh=check_fresh)
+                    brief = _resume.resume_brief(planning_dir, section, target_dir=target)
                     details["resume"] = brief
                     unread = _state.unreadable_contract(planning_dir, section, target)
                     next_action = (f"restore an unreadable record. {unread}" if unread else
                                    brief["next_action"] if brief else
-                                   _needed_proof.start_action(planning_dir, section, target, check_fresh))
+                                   _needed_proof.start_action(planning_dir, section, target))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"
-                elif not readiness["remaining_sections"] and check_fresh:
+                elif not readiness["remaining_sections"]:
                     details.update(_actions.implementation_commands(planning_dir, target_dir=target))
                     next_action = details["next_action"]
     elif project_state.exists():

@@ -12,6 +12,7 @@ from itertools import takewhile
 from pathlib import Path, PureWindowsPath
 import stat
 import subprocess
+from typing import BinaryIO
 
 from ..changes import git_listing
 from ..core import answer_time, policy, session, storage
@@ -381,9 +382,18 @@ def _code_observation(path: Path, name: str, inside: Callable[[Path], bool]) -> 
         with os.fdopen(descriptor, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise ValueError(f"Observed code path is not a regular file: {name}")
-            return hashlib.file_digest(handle, "sha256").hexdigest()
+            return _sha256(handle)
     except (FileNotFoundError, NotADirectoryError):  # A file may have taken the place of its folder.
         return None
+
+
+def _sha256(stream: BinaryIO) -> str:
+    """The hash of a file, read in parts: one may be larger than memory, or take longer than a hook has."""
+    found = hashlib.sha256()
+    while part := stream.read(1 << 18):
+        answer_time.check()
+        found.update(part)
+    return found.hexdigest()
 
 
 def _inside(target_dir: Path) -> Callable[[Path], bool]:
@@ -431,7 +441,7 @@ def regular_tree_observations(target_dir: Path, paths, *, allow_missing: bool = 
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError(f"Compatibility inputs must be regular files: {path}")
             inodes.add((info.st_dev, info.st_ino))
-            return {"mode": stat.S_IMODE(info.st_mode), "content": hashlib.file_digest(handle, "sha256").hexdigest()}
+            return {"mode": stat.S_IMODE(info.st_mode), "content": _sha256(handle)}
 
     observations = {}
     for name in paths:
@@ -616,7 +626,6 @@ def source_identities(target_dir: Path, paths: dict[Path, list[str]], observed: 
     """Hash observed files; bind links and directories without reading outside the target."""
     identities, inside = {}, _inside(target_dir)
     for name in observed:
-        answer_time.check()
         path = target_dir / name
         mode = _mode(path, follow_symlinks=False)
         linked_mode = _mode(path) if stat.S_ISLNK(mode) else None

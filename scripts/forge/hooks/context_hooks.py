@@ -45,7 +45,7 @@ def answer(hook: str, event: dict[str, Any], planning: Path | None) -> dict[str,
     # The scope line, given at each prompt, shows no next action, so it need not read the project for one.
     view = run_view(_storage.absolute_path_no_follow(planning), check_fresh=hook == "compact")
     if view and hook == "compact" and (late := _answer_time.over()):
-        view["next_action"] = f"run the status command below, as {late}"
+        view["next_action"] = f"{late}, so run {status_command(view['planning_dir'])}"
     text = (brief_text(view) if hook == "compact" else scope_line(view)) if view else None
     return {"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}} if text else None
 
