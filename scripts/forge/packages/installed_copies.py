@@ -65,9 +65,14 @@ def _versions(lock: _rows.Lock) -> dict[Name, set[str]]:
 
 
 def moved(project: _projects.Project, before: _projects.Project | None) -> dict[str, set[Name]]:
-    """For each lockfile that counts, the packages that it holds in other versions than before; without a before, all of them."""
+    """For each lockfile that counts, the packages that it holds in other versions than before, or gives to a manifest in another one; without a before, all of them."""
     old = {lock.file: _versions(lock) for lock in before.locks} if before else {}
-    return {lock.file: {name for name, versions in _versions(lock).items() if versions != old.get(lock.file, {}).get(name)} for lock in project.locks}
+    found = {lock.file: {name for name, versions in _versions(lock).items() if versions != old.get(lock.file, {}).get(name)} for lock in project.locks}
+    chosen = before.chosen() if before else {}
+    for key, now in project.chosen().items() if before else ():
+        for held in now.values() if chosen.get(key, now).keys() != now.keys() else ():
+            found[held.file].add((held.ecosystem, held.name))
+    return found
 
 
 def _npm_copies(project: _projects.Project, lock: _rows.Lock, names: Iterable[Name]) -> Iterator[Copies]:

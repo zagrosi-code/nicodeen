@@ -9,14 +9,18 @@ from __future__ import annotations
 import hashlib
 import re
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 NPM_NAME = re.compile(r"(?:@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*")
 PYTHON_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 LONGEST_NAME = 214  # npm's own limit; no name on PyPI comes near it.
 PUBLIC = {"npm": {"registry.npmjs.org", "registry.yarnpkg.com"}, "pypi": {"pypi.org", "pypi.python.org", "files.pythonhosted.org"}}
-NESTED = "nested overrides"  # Those for the dependencies of one package, which say nothing about what the project itself asks for.
-PINS = {"overrides", NESTED, "constraint-dependencies", "override-dependencies", "constraints"}  # What a project forces upon packages, whoever asks for them.
+# Open to everyone, so a name that comes from here is no secret; but these are not npm or PyPI, which cannot answer for it.
+OPEN = {"download.pytorch.org", "download-r2.pytorch.org", "test.pypi.org", "pypi.nvidia.com", "data.pyg.org", "npm.jsr.io"}
+TABLES = {"overrides", "resolutions", "pnpm.overrides"}  # Where a package.json may keep them. Each of npm, yarn, pnpm and bun reads its own.
+NESTED = {f"nested {table}" for table in TABLES}  # Those for the dependencies of one package, which say nothing about what the project itself asks for.
+REPLACING = {*TABLES, "override-dependencies"}  # What stands in for whatever range a package is asked for with.
+PINS = {*REPLACING, *NESTED, "constraint-dependencies", "constraints"}  # What a project forces upon packages, whoever asks for them.
 ARCHIVE = re.compile(r"\.(?:tgz|tar(?:\.\w+)?|tbz2?|zip|whl|egg)(?:[#?].*)?$", re.IGNORECASE)
 
 
@@ -40,6 +44,7 @@ class Wanted(NamedTuple):
     spec: str = ""  # What the file says, where that is more than the range: `npm:react@^18`.
     mark: str = ""  # Of its address, where it has one.
     extra: str = ""  # The extra of Poetry's that brings an optional package in.
+    extras: tuple[str, ...] = ()  # Those of the package itself that are asked for: `standard` in `uvicorn[standard]`.
 
 
 class Held(NamedTuple):
@@ -52,6 +57,10 @@ class Held(NamedTuple):
     origin: str = ""  # The host that supplied it; empty where the lockfile does not say.
     local: str = ""
     mark: str = ""  # Of its address, where no registry supplies it.
+    sums: tuple[str, ...] = ()  # The checksums of its archives, each behind the name of its algorithm.
+    place: str = ""  # A sign of where a registry that is not public stands at its host, which may have those of many owners.
+    hosts: tuple[str, ...] = ()  # Where the files of a private index for Python lie.
+    bundled: bool = False  # Another package brings this copy inside its own archive.
 
 
 class Question(NamedTuple):
@@ -67,6 +76,7 @@ class Question(NamedTuple):
     local: str = ""
     file: str = ""
     note: str = ""  # What changed about it, where that is not its version.
+    again: bool = False  # The project had this very version, and the lockfile lists more files of it than before.
 
 
 class Lock(NamedTuple):
@@ -82,6 +92,8 @@ class Lock(NamedTuple):
     whole: bool = True  # False for a requirements file that somebody wrote by hand: it says nothing about what comes along.
     installs: bool = True  # False for a file of constraints, which only says which versions others may take.
     odd: tuple[str, ...] = ()  # Entries that nobody can take apart.
+    peers: bool = True  # Whether its tool adds the peers that somebody asks for by itself.
+    lists: frozenset[str] = frozenset()  # The groups that PDM wrote it for, as far as it says so.
 
 
 def valid(ecosystem: str, name: str) -> bool:
@@ -97,7 +109,19 @@ def python_name(name: str) -> str:
 
 def mark(address: object) -> str:
     """A sign by which two addresses are told apart, since the address itself may hold a password and is never kept."""
-    return hashlib.sha256(re.sub(r"(?<=//)[^/@]*@", "", address).encode()).hexdigest()[:16] if isinstance(address, str) and address else ""
+    return hashlib.sha256(re.sub(r"(?<=//)[^/?#\\@]*@", "", address).encode()).hexdigest()[:16] if isinstance(address, str) and address else ""
+
+
+def place(address: str, path: str | None = None) -> str:
+    """A sign of where a registry stands, however its address is spelled: without a password, a usual port or a slash at the end."""
+    parts = urlsplit(address)
+    host = re.sub(r":(?:80|443)?$", "", parts.netloc.rpartition("@")[2]).lower()
+    return mark(f"//{host}{unquote(parts.path) if path is None else path}".rstrip("/"))
+
+
+def algorithm(checksum: str) -> str:
+    """What made a checksum, as it says in front: `sha512-...`, `sha256:...` or `10c0/...`."""
+    return re.split("[-:/]", checksum, maxsplit=1)[0]
 
 
 def supplier(address: object) -> tuple[str, str]:
@@ -110,7 +134,7 @@ def supplier(address: object) -> tuple[str, str]:
         return "", "git"
     if scheme in ("http", "https"):
         try:
-            host = urlsplit(address).hostname
+            host = urlsplit(address).hostname if "\\" not in address else None  # Every tool ends the host there, and Python does not.
         except ValueError:
             host = None
         return (host, "") if host else ("", "url")

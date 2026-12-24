@@ -31,9 +31,9 @@ def demands(bench: _verdicts.Judge, facts: _facts.Facts, version: str) -> Demand
     if facts.ecosystem == "npm":
         return {peer: [wanted] for peer, wanted in facts.releases[version].peers}
     _, lines, why = bench.library.page(facts.name, version)
-    found = defaultdict(list)
+    found, lowest = defaultdict(list), next(iter(bench.floors["pypi"][0]), "")
     for line in lines:
-        if (row := _python.requirement(line, "", "")) and not row.local and "extra" not in row.marker:
+        if (row := _python.requirement(line, "", "")) and not row.local and "extra" not in row.marker and _python.ever(row.marker, lowest):
             found[row.name].append(row.range)
     return None if why else dict(found)
 

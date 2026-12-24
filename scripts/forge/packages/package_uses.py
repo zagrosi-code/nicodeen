@@ -33,8 +33,7 @@ LOOK_BACK, LOOK_ON = 2_000, 500  # Characters before a module's name, which is w
 MODULES, NAMES, FILES, LINES = 30, 40, 6, 12
 CALLED = re.compile(r"(?:\b(?:const|let|var)\s+(?P<taken>\{[^{}]*\}|[\w$]+)\s*=\s*(?:await\s+)?)?\b(?P<call>require|import|mock|doMock|requireActual|importActual|resolve)\s*\($")
 THEN = re.compile(r"\s*\)\s*\.\s*then\s*\(\s*(?:async\s+)?\(?\s*(\{[^{}]*\}|[\w$]+)")
-COMMAND_FILES = re.compile(r"(?:^|/)(?:Makefile|[jJ]ustfile|Procfile|(?:.*\.)?Dockerfile(?:\..*)?|tox\.ini|noxfile\.py|\.pre-commit-config\.yaml|lefthook\.ya?ml|\.gitlab-ci\.yml|[^/]+\.sh)$"
-                           r"|^\.github/(?:workflows|actions)/.+\.ya?ml$|(?:^|/)\.husky/[^/_]+$")
+COMMAND_FILES = re.compile(rf"{_files.RUNS}|(?:^|/)(?:noxfile\.py|\.pre-commit-config\.yaml|lefthook\.ya?ml|\.gitlab-ci\.yml)$|^\.github/(?:workflows|actions)/.+\.ya?ml$")
 SETTINGS = re.compile(r"(?:^|/)(?:[^/]*config[^/]*|\.[^/]+rc(?:\.[a-z]+)?)$")
 PYTHON_SETTINGS = re.compile(r"(?:^|/)[^/]*(?:settings|config)[^/]*(?:/.*)?\.py$")  # Where frameworks are told by name what to load.
 OBJECTS = "calls on what the package made are not listed, such as `client.query()` on a client of it: search for those that the notes name"

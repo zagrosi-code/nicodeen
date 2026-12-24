@@ -119,8 +119,25 @@ def test_other_python_files(project):
         ("hatchling", ">=1.20", "build-system", "pyproject.toml"), ("mine", ">=1", "packages", "Pipfile"), ("numpy", "<2", "constraint-dependencies", "pyproject.toml"),
         ("orjson", ">=3", "extras_require.fast", "setup.cfg"), ("pytest", "", "dev-dependencies.test", "pyproject.toml"), ("ruff", "", "dev-dependencies", "pyproject.toml"),
         ("six", "", "install_requires", "setup.cfg")]
-    assert {(row.name, row.version, row.origin) for row in found.held} == {("flask", "3.0.0", "pypi.org"), ("mine", "1.2", "pypi.acme.dev"), ("black", "24.1.0", "")}
+    assert {(row.name, row.version, row.origin) for row in found.held} == {("flask", "3.0.0", "pypi.org"), ("mine", "1.2", "pypi.acme.dev"), ("black", "24.1.0", "pypi.org")}
     assert [gap for gap in found.gaps if "setup.py" in gap] and "evil" not in repr(found)
+
+
+@pytest.mark.parametrize("text,counts", [
+    ("from setuptools import setup\nsetup(\n    name='other',\n    install_requires=['evil'],\n)\n", True), ("import setuptools\nif __name__ == '__main__':\n    setuptools.setup(name='other', install_requires=DEPS)\n", True),
+    ("raise SystemExit(setup (name='other', install_requires=DEPS))\n", True), ("from setuptools import setup as make\nmake(name='other', install_requires=DEPS)\n", True),
+    ("class Setup:\n    install_requires: list\n    # what a call to setup() was given\n    def read(self, name='other'): ...\n", False),
+    ("def setup(app, name='other'):\n    app.add_config_value('install_requires', None, '')\n", False), ("async def setup(bot):\n    bot.add_cog(Cog(name='other', extras_require={}))\n", False)])
+def test_a_module_that_is_only_called_setup(project, text, counts):
+    """PDM, Sphinx extensions and bots have a setup.py that sets up something else than a package."""
+    found = project({"src/shop/models/setup.py": text})
+    assert bool([gap for gap in found.gaps if "names its packages in code" in gap]) == counts == (("pypi", "other") in found.names)
+
+
+def test_node_itself_is_no_package(project):
+    """pnpm fetches the Node, Deno or Bun that a project names this way from those who make it."""
+    found = project({"package.json": json.dumps({"devDependencies": {"node": "runtime:^24.0.0", "bun": "runtime:1.5.0", "helper": "^1.0.0"}, "dependencies": {"deno": "^2.0.0"}})})
+    assert {(row.name, row.range) for row in found.wanted} == {("helper", "^1.0.0"), ("deno", "^2.0.0")}
 
 
 @pytest.mark.parametrize("spec,row", [
@@ -150,14 +167,14 @@ def test_a_row_knows_what_pins_or_softens_it(project):
         "dependencies": {"a": "1"}, "overrides": {"b": "2.0.1", "c": {"d": "1"}}, "pnpm": {"overrides": {"e@<2": "2"}}, "resolutions": {"**/f": "3"},
         "peerDependencies": {"g": "4"}, "peerDependenciesMeta": {"g": {"optional": True}}})})
     assert asked(found) == [("a", "1", "dependencies", "package.json"), ("b", "2.0.1", "overrides", "package.json"), ("d", "1", "nested overrides", "package.json"),
-                            ("e", "2", "overrides", "package.json"), ("f", "3", "overrides", "package.json"), ("g", "4", "peerDependencies", "package.json")]
+                            ("e", "2", "pnpm.overrides", "package.json"), ("f", "3", "resolutions", "package.json"), ("g", "4", "peerDependencies", "package.json")]
 
 
 def test_an_override_knows_what_it_replaces(project):
     found = project({"package.json": json.dumps({"resolutions": {"@a/b": "1", "**/@a/c": "1", "x/@a/d": "1", "y@npm:^2": "2.1"}, "overrides": {"z": {".": "3", "w": "4"}, "$t": "$t", "k": "$k"}}),
                      "pnpm-workspace.yaml": "catalogs:\n  old:\n    v: ^5\noverrides:\n  v@<5: catalog:old\n  '@a/e@1>u': '6'\n  gone: '-'\n"})
     assert {(row.name, row.range, row.kind, row.only, row.catalog, row.listed) for row in found.wanted} == {
-        ("@a/b", "1", "overrides", "", "", ""), ("@a/c", "1", "overrides", "", "", ""), ("@a/d", "1", "nested overrides", "", "", ""), ("y", "2.1", "overrides", "^2", "", ""),
+        ("@a/b", "1", "resolutions", "", "", ""), ("@a/c", "1", "resolutions", "", "", ""), ("@a/d", "1", "nested resolutions", "", "", ""), ("y", "2.1", "resolutions", "^2", "", ""),
         ("z", "3", "overrides", "", "", ""), ("w", "4", "nested overrides", "", "", ""), ("v", "^5", "overrides", "<5", "pnpm-workspace.yaml", "old"),
         ("u", "6", "nested overrides", "", "", "")}
 

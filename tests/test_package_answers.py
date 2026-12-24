@@ -99,17 +99,19 @@ def test_a_private_name_is_never_sent(client, server):
 
 
 def test_whether_npm_shows_a_package_is_asked_without_its_page(client, server):
-    server.plan = {"/@acme%2Fui": [(200, {}, b"")], "/@acme%2Fsecret": [(404, {}, b"")]}
+    server.plan = {"/@acme%2Fui": [(200, {}, b"")], "/@acme%2Fsecret": [(404, {"Content-Type": "application/json; charset=utf-8"}, b"")]}
     asking = client()
-    assert [asking.shows(name).data is not None for name in ("@acme/ui", "@acme/secret")] == [True, False] and [seen[0] for seen in server.seen] == ["HEAD", "HEAD"]
+    assert [asking.shows(name) for name in ("@acme/ui", "@acme/secret")] == [({}, "", False), (None, "", True)] and [seen[0] for seen in server.seen] == ["HEAD", "HEAD"]
+    assert not asking.unanswered  # That npm does not show a name is an answer, so the next run is not told to ask again.
 
 
 def test_whether_npm_shows_a_package_may_stay_unknown(client, server):
     """An npm that fails has not said that a package is private, and the question counts as one without an answer."""
-    server.plan = {"/@acme%2Fui": [(503, {}, b"")] * 9}
-    asking = client()
-    answer = asking.shows("@acme/ui")
-    assert answer.data is None and not answer.missing and "503" in answer.why and asking.unanswered
+    server.plan = {"/@acme%2Fui": [(503, {}, b"")] * 9, "/@acme%2Fkit": [(404, {"Content-Type": "text/html"}, b"")]}  # The second one may be a hotel's sign-in page.
+    for name, code in (("@acme/ui", "503"), ("@acme/kit", "404")):
+        asking = client()
+        answer = asking.shows(name)
+        assert answer.data is None and not answer.missing and code in answer.why and asking.unanswered
 
 
 GOOD = (200, {}, b'{"ok": 1}')

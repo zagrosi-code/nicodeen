@@ -116,7 +116,7 @@ class Client:
         except urllib.error.HTTPError as exc:
             self.failed[place] = 0
             with exc:
-                if exc.code == 404 and self._says_missing(exc, wait):
+                if exc.code == 404 and self._says_missing(exc, wait, bare=bare):
                     return Answer(missing=True), False
             return Answer(why=f"{host} answered {exc.code}"), exc.code == 429 or exc.code >= 500
         except (OSError, http.client.HTTPException) as exc:
@@ -147,8 +147,10 @@ class Client:
             raise ValueError("holds no map")
         return data
 
-    def _says_missing(self, response: Any, wait: float) -> bool:
-        """Whether the registry itself says so. A proxy or a hotel's sign-in page also answers 404, but not in JSON."""
+    def _says_missing(self, response: Any, wait: float, *, bare: bool) -> bool:
+        """Whether the registry itself says so. A proxy or a hotel's sign-in page also answers 404, but not in JSON. With `bare` there is nothing but its name to go by."""
+        if bare:
+            return response.headers.get_content_type() == "application/json"
         try:
             return bool(self._read(response, time.monotonic() + wait))
         except (OSError, ValueError, RecursionError, zlib.error, http.client.HTTPException):

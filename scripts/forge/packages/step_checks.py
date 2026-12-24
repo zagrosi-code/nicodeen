@@ -67,7 +67,8 @@ def _run(root: Path, command: str, timeout: float) -> dict[str, Any]:
 
 def _packages(project: _projects.Project) -> str:
     """A sign of everything that a project asks for and holds, by which a second look tells whether anything moved."""
-    rows = sorted([*{(row.file, row.kind, row.name, row.range, row.mark) for row in project.wanted}, *{(row.file, row.name, row.version, row.origin, row.mark) for row in project.held}])
+    asked = {(row.file, row.kind, row.name, row.range, row.mark) for row in project.wanted}
+    rows = [*sorted(asked), *sorted({(row.file, row.name, row.version, row.origin, row.place, row.mark, row.sums) for row in project.held})]
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
@@ -163,8 +164,9 @@ def end(root: Path, timeout: float | None = None) -> dict[str, Any]:
         raise ValueError(f"The step that began at {_day(start['begun'])} stands on commit {start['commit'][:12]}, which is not part of this branch. Go back to its branch, or begin a step here.")
     change, before = _since(project, [head, start["commit"]])  # A step that was committed already is compared with the commit it began at.
     old, seen = _copies.behind(project, _copies.moved(project, before) if before else {})
+    disagree, unlike = _locked.disagreeing(project, before)
     report: dict[str, Any] = {"success": False, "began": {"at": _day(start["begun"]), "commit": (start["commit"] or "")[:12], "folder": str(root)},
-                              "disagree": _locked.disagreeing(project, before), "not_installed": old, **_listed(change, project), "gaps": [*change.open, *change.gaps]}
+                              "disagree": disagree, "not_installed": old, **_listed(change, project), "gaps": [*change.open, *change.gaps, *unlike]}
     if old or report["disagree"]:
         return {**report, "checks": []}  # The checks would run with other packages than the lockfile names.
     if any(row.version and not row.local for row in change.questions) and not seen:

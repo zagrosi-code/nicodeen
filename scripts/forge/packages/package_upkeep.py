@@ -54,7 +54,7 @@ def _asked_for(bench: _verdicts.Judge, names: Collection[Name]) -> list[_rows.Qu
     questions: dict[Name, _rows.Question] = {}
     for row in bench.project.wanted:
         name = (row.ecosystem, row.name)
-        if row.local or row.kind == _rows.NESTED or name in questions or names and name not in names or not bench.project.needed(row):
+        if row.local or row.kind in _rows.NESTED or name in questions or names and name not in names or not bench.project.needed(row):
             continue
         held = bench.has(*name)
         if row.kind in _rows.PINS and (not held or name in bench.asked):
@@ -65,7 +65,10 @@ def _asked_for(bench: _verdicts.Judge, names: Collection[Name]) -> list[_rows.Qu
 
 
 def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question], names: Collection[Name]) -> tuple[list[_rows.Question], list[str]]:
-    """What else the lockfiles hold with a flaw that matters, or of some names alone, and what could not be asked about it. One question to OSV covers them all."""
+    """What else the lockfiles hold with a flaw that matters, or of some names alone, and what could not be asked about it. One question to OSV covers them all.
+
+    A project may ask for a package in several versions, and only the oldest one has a question so far.
+    """
     known = {(question.ecosystem, question.name, question.version) for question in asked}
     rows = sorted({(row.ecosystem, row.name, row.version) for row in bench.project.held if not row.local and (not names or (row.ecosystem, row.name) in names)} - known)
     public = [row for row in rows if bench.sources.judge(*row[:2]).word == "public"]
@@ -74,7 +77,8 @@ def _brought_in(bench: _verdicts.Judge, asked: Collection[_rows.Question], names
     private = sorted({row[1] for row in rows} - {row[1] for row in public})
     for why, left in [*unasked.items(), *([("no public registry supplies them", private)] if private else [])]:
         gaps.append(f"known vulnerabilities of {_wording.plural(len(left), 'package')} that came along were not asked for ({why}): {_wording.some(left, 6)}")
-    return [_rows.Question(*row[:2], version=row[2], direct=False) for row, flaws in sorted(found.items()) if any(flaw.malware or flaw.weight != "low" for flaw in flaws.flaws)], gaps
+    return [_rows.Question(*row[:2], version=row[2], direct=row[2] in bench.has(*row[:2])) for row, flaws in sorted(found.items())
+            if any(flaw.malware or flaw.weight != "low" for flaw in flaws.flaws)], gaps
 
 
 def _all_behind(bench: _verdicts.Judge, known: Iterable[_verdicts.Verdict]) -> tuple[dict[Name, Behind], dict[Name, str]]:
@@ -111,7 +115,8 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
     behind, unsure = _all_behind(bench, known)
     for verdict in known:
         _given_up(bench, verdict)
-    urgent = [verdict for verdict in sorted(mine, key=_worst_first) if any(reason.kind in _verdicts.URGENT for reason in verdict.reasons)]
+    direct, others = [*mine, *(verdict for verdict in others if verdict.question.direct)], [verdict for verdict in others if not verdict.question.direct]
+    urgent = [verdict for verdict in sorted(direct, key=_worst_first) if any(reason.kind in _verdicts.URGENT for reason in verdict.reasons)]
     faulty = {(verdict.question.ecosystem, verdict.question.name) for verdict in urgent}
     beyond = {(verdict.question.ecosystem, verdict.question.name): _steps.beyond(bench, verdict.facts, behind[verdict.question[:2]].near) for verdict in known if verdict.facts}
     ahead = {name: row.near for name, row in behind.items() if row.near != row.has}
@@ -180,7 +185,7 @@ def _given_up(bench: _verdicts.Judge, verdict: _verdicts.Verdict) -> None:
     """Add what the publisher says against a version, and the one to move to instead."""
     if verdict.facts and (release := verdict.facts.releases.get(verdict.version)):
         bench.given_up(verdict, verdict.facts, release)
-        if any(reason.kind in _verdicts.URGENT for reason in verdict.reasons):
+        if any(reason.kind in _verdicts.URGENT - {"status"} for reason in verdict.reasons):  # No version of a package that is given up is any better.
             verdict.instead = verdict.instead or bench.instead(verdict, verdict.facts)
 
 

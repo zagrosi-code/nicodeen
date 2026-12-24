@@ -23,7 +23,11 @@ REQUIREMENTS = re.compile(r"(?:.*[-_.])?(?:requirements|constraints)(?:[-_.].*)?
 LISTS = {"requirements", "reqs", "constraints"}  # Folders of such files under any name, as in `requirements/base.txt`.
 SETTINGS = {"pnpm-workspace.yaml", ".yarnrc.yml", "lerna.json"}
 INDEXES = {".npmrc", ".yarnrc", "bunfig.toml", ".bunfig.toml", "uv.toml", "pdm.toml", "poetry.toml", "pip.conf", "pip.ini"}  # Files that only say which registries are asked.
-BESIDE = {"tox.ini", "noxfile.py", ".pre-commit-config.yaml"}  # Files that install packages of their own.
+BESIDE = {"tox.ini", "tox.toml", "noxfile.py", ".pre-commit-config.yaml"}  # Files that install packages of their own.
+# Files that run commands, and all those that may hold one. A command may install packages of its own.
+RUNS = r"\.(?:sh|bash|zsh|ps1|cmd|bat|mk)$|(?:^|/)(?:Makefile|[jJ]ustfile|Procfile|Jenkinsfile|(?:[^/]*\.)?(?:Docker|Container)file(?:\.[^/]*)?|tox\.ini|\.husky/[^/_]+)$"
+COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:devcontainer\.json|package\.json|pyproject\.toml|tox\.toml)$")
+OF_YARN = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/.+\.[cm]?js$")  # Code that a project keeps and that yarn runs at each command.
 RUNTIMES = {".nvmrc": "npm", ".node-version": "npm", ".python-version": "pypi"}
 # Folders that stand in for other projects: what they ask for is no part of this one.
 FIXTURES = {"fixtures", "__fixtures__", "testdata", "__testdata__"}
@@ -46,6 +50,7 @@ class Files(NamedTuple):
     nested: list[str]
     closed: list[str]
     skipped: frozenset[str] = frozenset()  # Files that a sparse checkout left out.
+    loose: frozenset[str] = frozenset()  # Files that may hold commands and that Git does not know yet.
 
 
 def above(folder: str) -> list[str]:
@@ -98,9 +103,19 @@ def archive(file: str) -> str:
     return "pypi" if name.endswith(".whl") else "npm" if name.endswith((".tgz", ".zip") if folder.endswith(".yarn/cache") or "-npm-" in name else ".tgz") else ""
 
 
+def commands(file: str) -> bool:
+    """Whether a file may hold commands."""
+    return COMMANDS.search(file) is not None
+
+
+def of_others(file: str) -> bool:
+    """Whether a file lies in a folder of examples, tests or copies of other projects."""
+    return bool({*FIXTURES, *MODELS, *TESTS} & set(posixpath.dirname(file).lower().split("/")))
+
+
 def _matters(file: str) -> bool:
     name = posixpath.basename(file)
-    return bool(manifest(file) or lockfile(file) or name in SETTINGS | INDEXES | BESIDE or name in RUNTIMES or other(file) or patched(file) or archive(file))
+    return bool(manifest(file) or lockfile(file) or name in SETTINGS | INDEXES | BESIDE or name in RUNTIMES or other(file) or patched(file) or archive(file) or OF_YARN.search(file))
 
 
 def _ignored(file: str, *, tracked: bool) -> bool:
@@ -109,7 +124,7 @@ def _ignored(file: str, *, tracked: bool) -> bool:
     return _evidence.evidence_path_ignored(Path(*(part for part in parts if part not in BUILT)) if tracked else Path(file))
 
 
-def _walked(root: Path, closed: list[str]) -> Iterable[str]:
+def walked(root: Path, closed: list[str]) -> Iterable[str]:
     """Every file below a folder that Git says nothing about."""
     for place, folders, names in _storage.walk(root, closed=lambda error: closed.append(f"{error.filename} could not be opened, so nothing in it was read")):
         inside = Path(place).relative_to(root)
@@ -139,10 +154,11 @@ def on_disk(root: Path) -> Files:
     nested = sorted({file for _, mode, file in rows if mode == "160000"})
     names = {file for _, mode, file in rows if mode != "160000" and _matters(file) and not _ignored(file, tracked=True)}
     skipped = frozenset(file for tag, _, file in rows if tag == "S" and file in names)
-    names |= {file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and _matters(file) and not _ignored(file, tracked=False)}
+    unknown = [file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and (_matters(file) or commands(file)) and not _ignored(file, tracked=False)]
+    names.update(filter(_matters, unknown))
     if not rows and not loose:
-        names = {file for file in _walked(root, closed) if _matters(file)}
-    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped)
+        names = {file for file in walked(root, closed) if _matters(file)}
+    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped, frozenset(filter(commands, unknown)))
 
 
 def in_commit(root: Path, commit: str) -> Files:

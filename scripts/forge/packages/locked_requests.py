@@ -1,4 +1,8 @@
-"""Whether a lockfile is as its tool would write it for what the manifests ask, or lags behind them."""
+"""Whether a lockfile answers what the manifests ask for, as far as the files themselves prove it.
+
+Only the package manager knows for certain. So a step is held up by a request of its own that the lockfile plainly does not answer. What
+did not fit before the step either, or what the tool may have left out on purpose, is named and holds nothing up.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +13,8 @@ from . import package_rows as _rows
 from . import version_ranges as _ranges
 
 FOLLOWS, DIFFERS, LACKS = "follows", "differs", "lacks"  # LACKS: it holds nothing of that name, which can be right too.
-OVERRIDES = {"overrides", "override-dependencies"}
+UNSAFE = {"pip", "setuptools", "distribute"}  # What pip-compile leaves out of its list, unless somebody tells it otherwise.
+Sign = tuple[str, ...]
 
 
 class Answers:
@@ -18,13 +23,9 @@ class Answers:
     def __init__(self, project: _one.Project) -> None:
         self.project = project
         self.forced: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # By lockfile and name, the overrides that decide about it.
-        self.lists: set[tuple[str, str, str]] = set()  # By lockfile, file and kind, the lists of which it holds anything.
         for row in project.wanted:
-            lock = project.lock_of(row)
-            if lock and row.kind in OVERRIDES:
+            if row.kind in _rows.REPLACING and (lock := project.lock_of(row)):
                 self.forced[lock.file, row.alias or row.name].append(row)
-            elif lock and project.versions(lock, row.name):
-                self.lists.add((lock.file, row.file, row.kind))
 
     def of(self, row: _rows.Wanted) -> str:
         """What the lockfile says to a row that no address answers: FOLLOWS, DIFFERS or LACKS."""
@@ -34,14 +35,14 @@ class Answers:
         return self._of_override(row, lock) if row.kind in _rows.PINS else self._of_request(row, lock)
 
     def _of_override(self, row: _rows.Wanted, lock: _rows.Lock) -> str:
-        """An override or a constraint brings nothing in by itself: the lockfile follows it where it holds nothing that it speaks of."""
+        """An override or a constraint brings nothing in by itself: the lockfile follows it where it holds nothing that it speaks of, or one version that fits.
+
+        Others may lie beside that one, since an override for a single package or for another system can have a different answer.
+        """
         mine = [version for version in self.project.versions(lock, row.alias or row.name) if not row.only or _ranges.allows(row.grammar, row.only, version) is not False]
-        fitting = [version for version in mine if _ranges.allows(row.grammar, row.range, version) is not False]
-        if row.kind == _rows.NESTED:  # Whether it speaks of any of them hangs on what asks for them.
-            return FOLLOWS if not mine or fitting or row.alias and self.project.versions(lock, row.name) else DIFFERS
         if row.alias or row.local:  # Something else takes the place of all of them.
-            return DIFFERS if mine else FOLLOWS
-        return FOLLOWS if len(fitting) == len(mine) else DIFFERS
+            return FOLLOWS if not mine or row.alias and self.project.versions(lock, row.name) else DIFFERS
+        return FOLLOWS if not mine or any(_ranges.allows(row.grammar, row.range, version) is not False for version in mine) else DIFFERS
 
     def _of_request(self, row: _rows.Wanted, lock: _rows.Lock) -> str:
         forced, held = self.forced.get((lock.file, row.alias or row.name), []), self.project.installed(row)
@@ -54,28 +55,26 @@ class Answers:
             return FOLLOWS
         return DIFFERS if self.project.versions(lock, row.name) else LACKS
 
-    def may_lack(self, row: _rows.Wanted) -> bool:
-        """Whether a lockfile that holds nothing of a row can still be as its tool wrote it: for another system, optional, or in a list that it leaves out."""
-        lock = self.project.lock_of(row)
-        whole_list = lock is not None and lock.tool in ("pdm", "pip") and row.kind not in ("dependencies", "requirements") and (lock.file, row.file, row.kind) not in self.lists
-        return bool(row.marker or row.optional or row.kind == "peerDependencies" or whole_list)
-
-    def lagging(self) -> list[str]:
-        """Where a lockfile does not hold what a manifest asks for, as after an edit that was not locked."""
-        found = []
+    def unanswered(self) -> dict[Sign, tuple[str, bool]]:
+        """The requests that a lockfile does not answer: what it holds instead, and whether its tool would never leave it so."""
+        found: dict[Sign, tuple[str, bool]] = {}
         for row in self.project.wanted:
             lock = self.project.lock_of(row)
-            if lock is None or not lock.whole or row.local or row.kind in ("peerDependencies", _rows.NESTED, "constraints"):
+            if lock is None or not lock.whole or row.local or row.kind in {"peerDependencies", "constraints", *_rows.NESTED} or not self.project.needed(row):
                 continue
             answer = self.of(row)
-            if answer == FOLLOWS or answer == LACKS and self.may_lack(row):
+            if answer == FOLLOWS:
                 continue
-            held = self.project.installed(row)
+            held, forces = self.project.installed(row), row.kind in _rows.REPLACING
             versions = [held.version] if held else _ranges.newest_first(row.ecosystem, self.project.versions(lock, row.alias or row.name))
-            fits = held and _ranges.allows(row.grammar, row.range, held.version) is not False
-            wants = f"{row.file} {'puts' if row.kind in OVERRIDES else 'asks for'} {row.name}{' ' * bool(row.range)}{row.range}"
-            wants += f" in the place of {row.alias}" if row.kind in OVERRIDES and row.alias else " in the place of every other version" if row.kind in OVERRIDES else ""
-            found.append(f"{wants}, and {lock.file} {'has no entry for that range' if fits and row.kind not in _rows.PINS else 'holds ' + (' and '.join(versions) or 'none')}")
+            fits = held and row.kind not in _rows.PINS and _ranges.allows(row.grammar, row.range, held.version) is not False
+            wants = f"{row.file} {'puts' if forces else 'asks for'} {row.name}{' ' * bool(row.range)}{row.range}"
+            wants += (f" in the place of {row.alias}" if row.alias else " in the place of every other version") if forces else ""
+            # Written for one system, or without the lists that nobody named, a lockfile rightly lacks the rest.
+            left_out = lock.tool in ("pdm", "pip") and row.kind not in ("dependencies", "requirements") or lock.tool == "pip" and row.name in UNSAFE
+            found[row.file, row.kind, row.alias or row.name, row.range, row.spec, row.marker, row.only] = (
+                f"{wants}, and {lock.file} {'has no entry for that range' if fits else 'holds ' + (' and '.join(versions) or 'none')}",
+                not (row.marker or row.optional and answer == LACKS or left_out))
         return found
 
     def held_back(self, before: _one.Project) -> list[str]:
@@ -90,7 +89,13 @@ class Answers:
         return found
 
 
-def disagreeing(project: _one.Project, before: _one.Project | None) -> list[str]:
-    """Why the lockfiles of a project do not hold what its manifests ask for, after a step from `before`."""
+def disagreeing(project: _one.Project, before: _one.Project | None) -> tuple[list[str], list[str]]:
+    """What a step from `before` asks for and its lockfile plainly does not hold, and in whole sentences what else does not fit."""
     answers = Answers(project)
-    return [*answers.lagging(), *(answers.held_back(before) if before else [])]
+    now, was = answers.unanswered(), Answers(before).unanswered() if before else {}
+    new, old = ([row for sign, row in now.items() if (sign in was) == known] for known in (False, True))
+    named = [f"{text}. That can be right: only the tool that wrote {text.rpartition(', and ')[2].split()[0]} can tell" for text, certain in new if not certain]
+    if stuck := [text for text, certain in old if certain]:
+        more = f", and {len(stuck) - 1} more request{'s' * (len(stuck) > 2)} like it" if len(stuck) > 1 else ""
+        named.append(f"{stuck[0]}{more}. That was so before this step, which says nothing about it")
+    return [*(text for text, certain in new if certain), *(answers.held_back(before) if before else [])], named

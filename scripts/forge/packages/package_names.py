@@ -39,9 +39,12 @@ def _known(ecosystem: str) -> Known:
             scope = word
         else:
             scoped.add(f"{scope}/{word}")
-    # The more popular of two that look the same stands first in the list, so it is the last one written here.
-    return Known(frozenset(listed), frozenset(scoped), frozenset(scopes), {_joined(name): name for name in reversed(listed)},
-                 {_bare(ecosystem, name): name for name in reversed(listed)})
+    joined: dict[str, str] = {}
+    bare: dict[str, str] = {}
+    for name in listed:  # The most downloaded one comes first, and of several that look alike it is the one that counts.
+        joined.setdefault(_joined(name), name)
+        bare.setdefault(_bare(ecosystem, name), name)
+    return Known(frozenset(listed), frozenset(scoped), frozenset(scopes), joined, bare)
 
 
 def listed(ecosystem: str, name: str) -> bool:

@@ -67,6 +67,17 @@ def test_a_flawed_copy_of_a_package_that_the_project_asks_for_too(desk):
     assert report["fix_first"] == [] and [(row["package"], row["has"]) for row in report["came_along"]["packages"]] == [("npm:helper", "1.0.3")] and report["current"] == 1
 
 
+def test_a_flawed_version_that_a_member_of_the_workspace_asks_for(desk):
+    """The lockfile holds the mended version too, for somebody else."""
+    root, web = {"workspaces": ["packages/*"], "dependencies": {"helper": "^1.1.0"}}, {"name": "web", "dependencies": {"helper": "^1.0.0"}}
+    lock = npm_lock(root, {"helper": "1.1.0"})
+    lock["packages"] |= {"packages/web": web, "node_modules/web": {"resolved": "packages/web", "link": True},
+                         "packages/web/node_modules/helper": {"version": "1.0.3", "resolved": "https://registry.npmjs.org/helper/-/helper-1.0.3.tgz"}}
+    desk.write({"package.json": root, "packages/web/package.json": web, "package-lock.json": lock})
+    report = desk("outdated", answers=made(records=flaw("helper", mended="1.1.0")))
+    assert [(row["package"], row["has"]) for row in report["fix_first"]] == [("npm:helper", "1.0.3")] and report["came_along"] == {}, report
+
+
 def test_the_catalogue_is_dated_and_holds_stable_versions(behind, forge):
     versions = {**KEPT, "2.0.0": ("2026-01-01", {"deprecated": "Use 2.0.1"}), "2.1.0-rc.1": "2026-01-02", "2.0.1": "2026-01-03"}
     report = behind("outdated", "helper", "--catalog", str(behind.root / "catalog.json"), answers=behind.answers | made(versions=versions))

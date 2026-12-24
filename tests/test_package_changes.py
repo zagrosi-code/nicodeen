@@ -127,7 +127,7 @@ def entry(name, version, **rest):
 
 
 @pytest.mark.parametrize("address,words", [
-    ("https://evil.example/helper/-/helper-1.0.3.tgz", "evil.example supplies it now, and the usual registry did before"),
+    ("https://evil.example/helper/-/helper-1.0.3.tgz", "evil.example supplies it now, and registry.npmjs.org did before"),
     ("https://registry.npmjs.org/evil/-/evil-1.0.0.tgz", "leads to the archive of another package or version"),
     ("git+ssh://git@github.com/evil/helper.git#abc", "comes from a Git repository"), ("https://evil.example/any.tgz", "comes from a plain address")])
 def test_a_package_that_changes_its_supplier_alone(repo, address, words):
@@ -231,7 +231,9 @@ def test_a_base_that_cannot_be_read_is_told(repo):
     git(repo.root, "add", "-A")
     git(repo.root, "commit", "-qm", "text")
     blob = git(repo.root, "rev-parse", "HEAD:bun.lock").strip()
-    (repo.root / ".git/objects" / blob[:2] / blob[2:]).unlink()  # As in a clone that left the files of older commits out.
+    stored = repo.root / ".git/objects" / blob[:2] / blob[2:]
+    stored.chmod(0o600)  # Git writes it read-only, and Windows then keeps it.
+    stored.unlink()  # As in a clone that left the files of older commits out.
     repo.write({"bun.lock": {"lockfileVersion": 1, "workspaces": {"": MANIFEST}, "packages": {"react": ["react@18.3.1", "", {}, "x"]}}})
     report = repo("check", "--changed", "--base", "HEAD")
     assert any(gap.startswith("bun.lock could not be read as it was before") for gap in report.get("gaps", ())), report

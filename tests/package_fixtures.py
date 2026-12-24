@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
+from test_undo import git
+
 HERE = Path(__file__).parent / "fixtures/packages"
 SAVED = json.loads((HERE / "answers.json").read_text(encoding="utf-8"))
 NOW = datetime.datetime(2026, 12, 24, 12, tzinfo=datetime.timezone.utc)
@@ -64,6 +66,28 @@ def uv_lock(**versions):
     """A uv.lock with these versions."""
     rows = "".join(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ registry = "https://pypi.org/simple" }}\n' for name, version in versions.items())
     return f'version = 1\nrequires-python = ">=3.11"\n{rows}\n[[package]]\nname = "shop"\nversion = "1.0"\nsource = {{ virtual = "." }}\n'
+
+
+def said(report):
+    """Every package with its verdict, and all that the report says in words."""
+    return {row["package"]: row["verdict"] for row in report["packages"]}, " | ".join([*(reason for row in report["packages"] for reason in row["reasons"]), *report["gaps"]])
+
+
+def step_of(desk):
+    """What `packages check --changed` says of the way from one set of files to another; `gone` names those that the change deletes."""
+    def compare(before, after, *args, gone=(), **rest):
+        if not (desk.root / ".git").exists():
+            git(desk.root, "init", "-q", "-b", "main")
+        desk.write(before)
+        git(desk.root, "add", "-A")
+        git(desk.root, "commit", "-q", "--allow-empty", "-m", "before")
+        for name in gone:
+            (desk.root / name).unlink()
+        desk.write(after)
+        return desk("check", *args, "--changed", "--base", "HEAD", **rest)
+
+    compare.desk = desk
+    return compare
 
 
 def edits(step):

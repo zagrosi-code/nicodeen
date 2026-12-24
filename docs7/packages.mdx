@@ -114,7 +114,8 @@ python3 "$helper" packages outdated --pretty
 python3 "$helper" packages upgrade next --to 15 --pretty
 ```
 
-`--changed` checks what your branch added or moved, as a reviewer would want. It ends with exit code 0
-only when every package is fine, so a CI job can use it; let `actions/checkout` fetch the whole history
-there (`fetch-depth: 0`), since it compares with the point where the branch began. For a push to `main`
-itself, add `--base HEAD^`. Answers are kept for six hours, with their date shown; `--fresh` asks again.
+`--changed` checks what your branch added or moved, as a reviewer would want: what was true of the
+version before too, such as its licence, is only noted. It ends with exit code 0 only when every package
+is fine, so a CI job can use it; let `actions/checkout` fetch the whole history there (`fetch-depth: 0`),
+since it compares with the point where the branch began. For a push to `main` itself, add `--base HEAD^`.
+Answers are kept for six hours, with their date shown; `--fresh` asks again.

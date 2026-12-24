@@ -21,6 +21,10 @@ def forge():
 
 @pytest.fixture
 def judge(forge, tmp_path):
+    return asking_of(forge, tmp_path)
+
+
+def asking_of(forge, tmp_path):
     """Where names come from, with settings in the project (plain names), the home folder (`~/`) or the machine (`/`).
 
     With `at`, the project stands in that folder of the home folder, as most do.
@@ -359,7 +363,8 @@ def test_outside_the_project_a_private_registry_wins_whichever_file_names_it(jud
 
 
 def test_the_index_of_a_virtual_environment_wins_over_the_users_own(judge):
-    files = {"~/.config/pip/pip.conf": "[global]\nindex-url = https://pypi.org/simple\n", "~/envs/shop/pip.conf": f"[global]\nindex-url = {INDEX}\n"}
+    own = "pip.ini" if os.name == "nt" else "pip.conf"
+    files = {"~/.config/pip/pip.conf": "[global]\nindex-url = https://pypi.org/simple\n", f"~/envs/shop/{own}": f"[global]\nindex-url = {INDEX}\n"}
     for variable in ("VIRTUAL_ENV", "CONDA_PREFIX"):
         assert judge(files, "pypi:requests", at="work/shop", env={variable: str(judge.home / "envs/shop")}) == {"pypi:requests": "private"}
 

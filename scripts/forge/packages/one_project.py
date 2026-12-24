@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,7 @@ from . import package_files as _files
 from . import package_rows as _rows
 from . import python_manifests as _python
 from . import version_ranges as _ranges
+from . import waiting_times as _waiting
 from . import workspace_folders as _workspaces
 
 UNLOCKED = re.compile(rf"{_npm.CONFIG}|{_python.UNLOCKED.pattern}")  # Kinds that no lockfile answers for.
@@ -35,7 +38,9 @@ class Project:
     # For `npm` and `pypi`, the versions of Node or Python that each manifest supports.
     runtimes: dict[str, dict[str, str]] = field(default_factory=lambda: {"npm": {}, "pypi": {}})
     licences: list[str] = field(default_factory=list)
-    managers: dict[str, str] = field(default_factory=dict)
+    waits: list[_waiting.Wait] = field(default_factory=list)  # How long it waits with new releases.
+    managers: dict[str, str] = field(default_factory=dict)  # By folder, the package manager that its package.json names,
+    running: list[_rows.Wanted] = field(default_factory=list)  # and what is fetched to run it.
     names: set[tuple[str, str]] = field(default_factory=set)  # What the project calls its own packages, without those of its examples.
     called: dict[tuple[str, str], set[str]] = field(default_factory=lambda: defaultdict(set))  # For every such name, the folders whose manifests give it.
     workspaces: dict[tuple[str, str], _workspaces.Takes] = field(default_factory=dict)  # By ecosystem and folder, which folders below belong to it.
@@ -48,6 +53,7 @@ class Project:
     unread: dict[str, str] = field(default_factory=dict)  # The gaps of files that could not be read at all.
     odd: dict[str, dict[str, frozenset[str]]] = field(default_factory=dict)  # Those of files with entries that nobody could take apart, each gap with a sign of every one.
     lost: list[tuple[str, str]] = field(default_factory=list)  # By ecosystem, files that may name an index and were not read.
+    remote: list[str] = field(default_factory=list)  # Requirements files that take in another one from an address, which was not read either.
     hidden: list[str] = field(default_factory=list)  # Lockfiles that Git ignores, so no commit has them.
     files: _files.Files = _files.Files([], [], [])
     aside: list[str] = field(default_factory=list)  # Manifests and lockfiles that stand for other projects.
@@ -72,10 +78,14 @@ class Project:
             raise ValueError(f"is larger than {limit // 1024 // 1024} MB")
         return data
 
-    @property
-    def missing(self) -> list[str]:
-        """The gaps about its manifests and lockfiles."""
-        return [*self.unread.values(), *(text for gaps in self.odd.values() for text in gaps)]
+    def missing(self, beside: Collection[str] | None = None) -> list[str]:
+        """The gaps about its manifests and lockfiles. With the files that some packages stand in, only those that say what is around them: in its own folder, in theirs and above.
+
+        Without any package, a single entry that nobody could take apart leaves nothing open. A file that nobody could read does.
+        """
+        gaps = [*self.unread.items(), *((file, text) for file, texts in (self.odd.items() if beside is None or beside else ()) for text in texts)]
+        places = {posixpath.dirname(file) for file, _ in gaps} if beside is None else {place for file in (posixpath.join(self.near, "x"), *beside) for place in above(posixpath.dirname(file))}
+        return [text for file, text in gaps if posixpath.dirname(file) in places]
 
     @property
     def held(self) -> list[_rows.Held]:
@@ -99,10 +109,20 @@ class Project:
                        sources={folder: table for folder, table in self.sources.items() if posixpath.join(folder, "pyproject.toml") not in self.lent},
                        _around=None, _folders=None, _pythons=None, _index={}, _answering={})
 
+    @functools.cached_property
+    def rest(self) -> tuple[Path, list[str]]:
+        """The top of the repository that this folder is a part of, and the files that lie elsewhere in it."""
+        root = self.root.resolve()
+        try:
+            top = _provenance.repo_root(root)
+        except ValueError:  # Without Git, nobody can tell what else belongs to it.
+            return root, []
+        return top, [file for file in _files.on_disk(top).names if not (top / file).is_relative_to(root)] if top != root else []
+
     def around(self) -> dict[tuple[str, str], str]:
-        """The names of the packages in manifests of examples, of tests and of the repositories inside this one, and where each of them stands."""
+        """The names of the packages in manifests that are not read here: those of examples and tests, of the repositories inside this one and of the rest of its own."""
         if self._around is None:
-            self._around = _own.around(self.root, [*self.aside, *sorted(self.lent)], self.files.nested)
+            self._around = _own.around(self.root, [*self.aside, *sorted(self.lent)], self.files.nested, self.rest)
         return self._around
 
     def lock_in(self, ecosystem: str, folder: str) -> _rows.Lock | None:
@@ -172,7 +192,7 @@ class Project:
 
         The manifest that says it nearest above the row counts. A `.python-version` does not: it only says what the developers use.
         """
-        if not row.marker or re.search(r"\bor\b", row.marker):
+        if not row.marker:
             return True
         if self._pythons is None:
             stated: dict[str, list[str]] = defaultdict(list)
@@ -181,18 +201,14 @@ class Project:
                     stated[posixpath.dirname(file)].append(wanted)
             self._pythons = dict(stated)
         near = next((self._pythons[place] for place in above(posixpath.dirname(row.file)) if place in self._pythons), [])
-        first = next(reversed(_ranges.newest_first("pypi", {low for wanted in near if (low := _ranges.lowest("poetry", wanted))})), "")
-        if not first:
-            return True
-        bounds = re.findall(r"""\bpython_(full_)?version\s*(<=?)\s*["']([\d.]+)["']""", row.marker)
-        return all(_ranges.allows("pypi", sign + bound, first if whole else ".".join(first.split(".")[:2])) is not False for whole, sign, bound in bounds)
+        return _python.ever(row.marker, next(reversed(_ranges.newest_first("pypi", {low for wanted in near if (low := _ranges.lowest("poetry", wanted))})), ""))
 
     def versions(self, lock: _rows.Lock, name: str) -> dict[str, _rows.Held]:
-        """What a lockfile holds of one package from a registry, by version."""
+        """What a lockfile holds of one package from a registry, by version. A copy in the archive of another package is that one's own matter."""
         if lock.file not in self._index:
             index: dict[str, dict[str, _rows.Held]] = defaultdict(dict)
             for held in lock.held:
-                if not held.local:
+                if not held.local and not held.bundled:
                     index[held.name][held.version] = held
             self._index[lock.file] = dict(index)  # Whole at once, since several threads ask.
         return self._index[lock.file].get(name, {})
@@ -209,6 +225,14 @@ class Project:
             return versions[chosen]
         fitting = [version for version in _ranges.newest_first(row.ecosystem, versions) if _ranges.allows(row.grammar, row.range, version)]
         return versions[fitting[0]] if fitting else next(iter(versions.values())) if len(versions) == 1 else None
+
+    def chosen(self) -> dict[tuple[str, ...], dict[str, _rows.Held]]:
+        """For each manifest and each package that it asks for, what the lockfiles chose, by version."""
+        found: dict[tuple[str, ...], dict[str, _rows.Held]] = defaultdict(dict)
+        for row in self.wanted:
+            if row.kind not in _rows.PINS and (held := self.installed(row)):
+                found[row.file, row.ecosystem, row.name, row.alias][held.version] = held
+        return found
 
 
 def entry(row: _rows.Wanted) -> tuple[str, str]:

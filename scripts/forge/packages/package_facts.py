@@ -87,6 +87,13 @@ def said(text: object, limit: int = 160) -> str:
     return plain if len(plain) <= limit else plain[: limit - 1].rstrip() + "…"
 
 
+def quoted(text: object, limit: int = 80) -> str:
+    """The same in quotation marks, so that nobody takes it for this tool's own words."""
+    return f'"{said(text, limit)}"'
+
+
+# How a summary begins that gives its package up. PyPI's sklearn and dotenv say it nowhere else.
+GIVEN_UP = re.compile(r"\W*(?:this (?:package|library|project|module) (?:is|has been) (?:now )?)?deprecated\b", re.IGNORECASE)
 PIECE = r"[\w.~-]{1,100}"  # Of the path to a repository.
 
 
@@ -301,13 +308,15 @@ class Library:
                 self.save(f"shown {name}", {})
         return self.shown[name]
 
-    def facts(self, ecosystem: str, name: str, version: str = "") -> Facts:
-        """What the registry says about a name. A saved answer that does not know the version in question is asked for again."""
+    def facts(self, ecosystem: str, name: str, version: str = "", wanted: str = "", grammar: str = "") -> Facts:
+        """What the registry says about a name. A saved answer that lacks the version in question, or any for the range or the tag in `wanted`, is asked for again."""
         key, version = f"{ecosystem} {name}", _ranges.public(version)
         if saved := self.saved(key):
             facts = _unpacked(saved["facts"])
             facts.asked = saved["asked"]
-            if not version or _ranges.spelled(ecosystem, version, facts.releases) in facts.releases or version in facts.removed or key in self.told:
+            has = not version or _ranges.spelled(ecosystem, version, facts.releases) in facts.releases or version in facts.removed
+            fits = wanted in ("", *facts.tags) or any(_ranges.allows(grammar or ecosystem, wanted, number) for number in facts.releases)
+            if has and fits or key in self.told:
                 return facts
         about = [(ecosystem, name)]
         if ecosystem == "npm":

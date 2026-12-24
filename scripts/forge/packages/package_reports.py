@@ -6,15 +6,19 @@ from collections.abc import Iterable
 from typing import Any
 
 from ..core import wording as _wording
+from . import package_facts as _facts
+from . import package_licences as _licences
+from . import package_names as _names
 from . import package_verdicts as _verdicts
 
 SHOWN = 60
+ALIKE, NAMED = 3, 12  # From so many packages with the same answer on, they share one line, which names so many of them.
 AFTER_CHECK = {
     _verdicts.STOP: "Do not install what says stop. Tell the user why, and offer the version under `instead` or another package.",
     _verdicts.LOOK: "Settle each reason before you install: read the script, open the repository, or ask the user.",
     _verdicts.UNKNOWN: "Tell the user what was not checked, and why: that does not mean fine. Where only a company's mirror stands in the way, "
                        "`packages check NAME --public` looks a name up, once the user says that it is no secret.",
-    _verdicts.FINE: "Write exactly these versions into the manifest and the lockfile, run `packages check --changed` on what comes along, and only then install.",
+    _verdicts.FINE: "Let the package manager lock exactly these versions without installing them, run `packages check --changed` on what comes along, and only then install.",
 }
 NOT_ALL = "Tell the user as well what was not checked, and why: that does not mean fine."
 AFTER_UPGRADE = ("Read the notes from the version in use up to the first step, and look there for what the project uses. Ask the user first where a step changes what people see. Then run "
@@ -26,6 +30,8 @@ AFTER_RENEWAL = (f"Others brought this package in, and their ranges decide how f
 COPIES = "Other packages brought in copies of it with known faults, which the project's own request does not move."
 FORCED = "What the project's own overrides hold is the user's decision."
 STUCK = "No newer version is one to move to, and something speaks against the one in use: tell the user, and look for another package or do without it."
+HASTE = ("Something speaks against the version in use, and against what is newer only that it came out so short a while ago. Tell the user both, who may wait and run this again. "
+         "Where the fault cannot wait, read what that release changed, and plan it now with")
 WAITS = "What is newer is none to move to yet, as the reason beside it says: look again later."
 AFTER_OUTDATED = {
     "offline": "Some look-ups got no answer, so this list is not whole. Run it again: it goes on from the answers that it has.",
@@ -37,6 +43,42 @@ AFTER_OUTDATED = {
     "one_at_a_time": "Take the others one at a time with `packages upgrade NAME`.",
     "runtime": "Tell the user what waits for a newer Node or Python: only they can raise that.",
 }
+
+
+def row(verdict: _verdicts.Verdict) -> dict[str, Any]:
+    """The verdict as the command prints it."""
+    question, facts = verdict.question, verdict.facts
+    line: dict[str, Any] = {"package": f"{question.ecosystem}:{question.name}", "version": verdict.version or question.version or None, "verdict": verdict.word,
+                            "reasons": [reason.text for reason in sorted(verdict.reasons, key=lambda reason: -_verdicts.ORDER.index(reason.word))]}
+    if before := [number for number in question.before if number != question.version]:
+        line["before"] = before
+    if not question.direct:
+        line["came_along"] = True
+    if verdict.instead:
+        line["instead"] = verdict.instead
+    if verdict.similar:
+        line["similar"] = verdict.similar
+    release = facts.releases.get(verdict.version) if facts else None
+    if facts and release and question.direct:
+        dates = [row.at for row in facts.releases.values() if row.at]
+        licence = _facts.said(verdict.licence, 80) if _licences.plain(verdict.licence) or not verdict.licence else _facts.quoted(verdict.licence)
+        line["facts"] = {"published": _verdicts.day(release.at), "first_published": _verdicts.day(min(dates, default="")), "last_published": _verdicts.day(max(dates, default="")),
+                         "versions": len(facts.releases), "well_known": _names.known(facts.ecosystem, facts.name), "licence": licence, "repository": verdict.proven or facts.repository,
+                         "repository_is": "proven by the registry's build record" if verdict.proven else "claimed by the publisher" if facts.repository else "not stated",
+                         "needs": f"{_verdicts.ENGINES[facts.ecosystem]} {_verdicts.shown_range(facts.ecosystem, release.engine)}" if release.engine else "",
+                         "peers": {peer: _verdicts.shown_range(facts.ecosystem, wanted) for peer, wanted in release.peers if peer not in release.soft}}
+    if verdict.notes and question.direct:
+        line["notes"] = verdict.notes
+    if verdict.flaws:
+        line["vulnerabilities"] = [{"id": flaw.id, "weight": "malware" if flaw.malware else flaw.weight or "not stated", "mended_in": flaw.mended(question.ecosystem, verdict.version) or None}
+                                   for flaw in verdict.flaws]
+    words = {"summary": facts.summary if facts and question.direct else "", "deprecated": release.deprecated if release else "", "withdrawn": release.yanked if release else "",
+             "status": facts.status if facts else "", "vulnerability": verdict.flaws[0].summary if verdict.flaws else ""}
+    if any(words.values()):
+        line["publisher_says"] = {key: text for key, text in words.items() if text}
+    if facts and facts.asked:
+        line["asked"] = facts.asked
+    return line
 
 
 def after_step(when: str, report: dict[str, Any]) -> str:
@@ -82,11 +124,11 @@ def after_renewal(along: dict[str, Any]) -> str:
 
 def nothing_newer(report: dict[str, Any]) -> str:
     """What to say where a package has no step to take."""
-    along = report.get("came_along") or {}
+    along, name, ripening = report.get("came_along") or {}, report["package"].partition(":")[2], report["ripening"]
     if report["in_use"]:
-        lines = [STUCK]
+        lines = [f"{HASTE} `packages upgrade {name} --to {ripening[-1]}`." if ripening else STUCK]
     else:
-        lines = [f"{report['package'].partition(':')[2]} {report['now']} is the newest version to move to today, so the project's own request needs no step."]
+        lines = [f"{name} {report['now']} is the newest version to move to today, so the project's own request needs no step."]
         lines += [WAITS] if report["left_out"] else []
     return " ".join([*lines, *([COPIES, after_renewal(along)] if along else [])])
 
@@ -114,18 +156,28 @@ def _told(report: dict[str, Any]) -> list[str]:
     return [f"The registries answered on {_when(report['asked'])} UTC."] if report["asked"] else []
 
 
+def _package(row: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """What is said about one package: its name with its versions, the reasons or the facts, and the lines below."""
+    name = row["package"] + (f" {row['version']}" if row["version"] else "") + (f" (was {', '.join(row['before'])})" if row.get("before") else "")
+    facts = row.get("facts") or {}
+    origin = ("built from " if facts.get("repository_is", "").startswith("proven") else "its publisher names ") + facts["repository"] if facts.get("repository") else ""
+    fine = list(filter(None, [f"published {facts['published']}", facts["licence"], origin, "no known vulnerability" * ("vulnerabilities" not in row)])) if facts else []
+    below = [f"instead: {row['instead']}"] if row.get("instead") else []
+    below += [f'its publisher says ({key}): "{text}"' for key, text in row.get("publisher_says", {}).items() if key in ("deprecated", "withdrawn", "status")]
+    return name, "; ".join([reason.removeprefix(f"{row['version']} ") for reason in row["reasons"]] or fine), [*below, *row.get("notes", [])]
+
+
 def check(report: dict[str, Any]) -> list[str]:
-    lines = []
+    alike: dict[tuple[str, str, tuple[str, ...]], list[str]] = {}  # By what is said, the packages that it is said about.
     for row in report["packages"]:
-        name = row["package"] + (f" {row['version']}" if row["version"] else "") + (f" (was {', '.join(row['before'])})" if row.get("before") else "")
-        name += ", which came along" if row.get("came_along") else ""
-        facts = row.get("facts") or {}
-        origin = ("built from " if facts.get("repository_is", "").startswith("proven") else "its publisher names ") + facts["repository"] if facts.get("repository") else ""
-        fine = list(filter(None, [f"published {facts['published']}", facts["licence"], origin, "no known vulnerability" * ("vulnerabilities" not in row)])) if facts else []
-        lines.append(f"{row['verdict']}: {name}: " + "; ".join([reason.removeprefix(f"{row['version']} ") for reason in row["reasons"]] or fine))
-        lines += [f"  instead: {row['instead']}"] if row.get("instead") else []
-        lines += [f'  its publisher says ({key}): "{text}"' for key, text in row.get("publisher_says", {}).items() if key in ("deprecated", "withdrawn", "status")]
-        lines += [f"  {note}" for note in row.get("notes", [])]
+        name, said, below = _package(row)
+        alike.setdefault((row["verdict"], said, tuple(below)), []).append(name + ", which came along" * row.get("came_along", False))
+    lines = []
+    for (word, said, below), names in alike.items():
+        if len(names) < ALIKE:
+            lines += [line for name in names for line in (f"{word}: {name}: {said}", *(f"  {text}" for text in below))]
+        else:
+            lines += [f"{word}, {len(names)} packages: {said}", *(f"  {text}" for text in below), f"  {_wording.some([name.partition(', which')[0] for name in names], NAMED)}"]
     if more := report["not_shown"]:
         lines.append(f"{_wording.plural(more, 'package')} more, which came along: fine." if more <= report["counts"].get(_verdicts.FINE, 0) and len(report["packages"]) < SHOWN
                      else f"{_wording.plural(more, 'package')} more. In all: {', '.join(f'{count} {word}' for word, count in report['counts'].items())}.")

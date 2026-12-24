@@ -47,8 +47,7 @@ MANAGERS = {
     "pdm": Manager("pdm lock --update-reuse", "pdm update --no-sync{groups} {names}", "pdm sync{groups}", "pdm list --tree --reverse {names}"),
     "pipenv": Manager("", "pipenv upgrade --lock-only{groups} {names}", "pipenv sync{groups}", "pipenv graph --reverse"),
 }
-DECIDING = _rows.PINS - {_rows.NESTED}  # The pins that have a say about what the project itself asks for.
-REPLACING = {"overrides", "override-dependencies"}  # Those that stand in for whatever range a package is asked for with.
+DECIDING = _rows.PINS - _rows.NESTED  # The pins that have a say about what the project itself asks for.
 CLAUSE = re.compile(r"(\^|~=|~>?|===|==|!=|<=|>=|<|>|=)?(\s*)v?([0-9][^\s,|]*)")
 
 
@@ -118,12 +117,23 @@ def manager(project: _projects.Project, lock: _rows.Lock | None, row: _rows.Want
     return name, MANAGERS.get(name)
 
 
-def _shut(row: _rows.Wanted, version: str, beyond: Beyond, tool: str) -> bool:
-    """Whether a range has to be edited for a version: it refuses it, or it would lead on to a newer one. uv is told the version, so there it may."""
+def _forked(project: _projects.Project, lock: _rows.Lock | None, row: _rows.Wanted, version: str) -> bool:
+    """Whether a Python lockfile holds a newer version of the same package too, for another system or Python: told one version, its tool would take that one back."""
+    return lock is not None and row.ecosystem == "pypi" and _ranges.newest_first("pypi", {version, *project.versions(lock, row.name)})[0] != version
+
+
+def _told(project: _projects.Project, row: _rows.Wanted, version: str) -> bool:
+    """Whether the command for a row says to which version it moves, as it does for uv."""
+    lock = project.lock_of(row)
+    return manager(project, lock, row)[0] == "uv" and not _forked(project, lock, row, version)
+
+
+def _shut(row: _rows.Wanted, version: str, beyond: Beyond, *, told: bool) -> bool:
+    """Whether a range has to be edited for a version: it refuses it, or it would lead on to a newer one, which it may where the command is told the version."""
     allowed = _ranges.allows(row.grammar, row.range, version)
     if allowed is None:  # A tag, which leads wherever its publisher says.
         return beyond.tags.get(row.range.strip()) != version
-    return not allowed or tool != "uv" and row.kind != "peerDependencies" and any(_ranges.allows(row.grammar, row.range, other) for other in beyond.newer)
+    return not allowed or not told and row.kind != "peerDependencies" and any(_ranges.allows(row.grammar, row.range, other) for other in beyond.newer)
 
 
 def _within(project: _projects.Project, folder: str, command: str) -> str:
@@ -150,9 +160,10 @@ class _Group:
         """Move what one entry asks for: by a command where its range allows that, else by an edit. `crowded` says that such a command would move another copy too."""
         name, peer, held, commands = row.alias or row.name, row.kind == "peerDependencies", self.project.installed(row), self.commands
         self.moved.append(row)
+        told = _told(self.project, row, version)
         only_edits = bool(self.lock and commands and (crowded or not commands.renew) and not peer)
-        if only_edits or _shut(row, version, beyond, self.tool):
-            newer = () if self.tool == "uv" else beyond.newer
+        if only_edits or _shut(row, version, beyond, told=told):
+            newer = () if told else beyond.newer
             wide, to = raised(row, version), raised(row, version, {*newer, held.version} if only_edits and held else newer)
             edit = {"file": row.catalog or row.file, "kind": f"catalog {row.listed}".strip() if row.catalog else row.kind, "name": name, "from": row.spec or row.range}
             one = tuple(edit.values())
@@ -166,8 +177,10 @@ class _Group:
             stays = any(_ranges.allows(row.grammar, to, each) is not False for each in old)
             if not stays and not (commands and not commands.lock or self.tool == "pip" and self.lock.whole):
                 return
-        place = self.peers if peer else self.names
-        place[row.name if row.ecosystem == "pypi" else name] = version, "" if row.kind in _rows.PINS else _lists.option(self.tool, _lists.listed(row))
+        place, key = self.peers if peer else self.names, row.name if row.ecosystem == "pypi" else name
+        option = "" if row.kind in _rows.PINS else _lists.for_row(row, self.lock, self.tool)
+        # The main list needs no option, and there a tool finds the package whatever other lists name it too.
+        place[key] = "" if _forked(self.project, self.lock, row, version) else version, "" if place.get(key, ("", option))[1] == "" else option
 
     def _renewed(self) -> dict[str, tuple[str, str]]:
         """What a command has to name."""
@@ -231,7 +244,7 @@ def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], bey
     todo: list[tuple[_rows.Lock | None, _rows.Wanted]] = []
     for row in rows:
         name = row.ecosystem, row.name
-        if row.kind == _rows.NESTED or row.kind in DECIDING and name in asked:
+        if row.kind in _rows.NESTED or row.kind in DECIDING and name in asked:
             continue
         lock, held, version, room = project.lock_of(row), project.installed(row), wanted[name], beyond.get(name, NOTHING)
         if row.kind not in DECIDING:
@@ -267,7 +280,7 @@ def _decides(project: _projects.Project, pin: _rows.Wanted, lock: _rows.Lock | N
     """Whether a pin moves in the place of what a manifest asks for: an override whose list of versions moves or that takes the version as it is, or the line of a constraints file that is the lock."""
     if not _in_force(pin, version) or project.lock_of(pin) is not lock:
         return False
-    return bool(pin.catalog or _ranges.allows(pin.grammar, pin.range, version)) if pin.kind in REPLACING else _locks_itself(project, pin)
+    return bool(pin.catalog or _ranges.allows(pin.grammar, pin.range, version)) if pin.kind in _rows.REPLACING else _locks_itself(project, pin)
 
 
 def _locks_itself(project: _projects.Project, pin: _rows.Wanted) -> bool:
@@ -294,7 +307,7 @@ def renewals(project: _projects.Project, names: Collection[tuple[str, str]]) -> 
 
 def _in_force(pin: _rows.Wanted, version: str) -> bool:
     """Whether an override has a say about requests for this version: `uuid@<=13.0.1` has none about 13.0.2, nor has one for the dependencies of a single package."""
-    return pin.kind != _rows.NESTED and (not pin.only or not version or _ranges.allows(pin.grammar, pin.only, version) is not False)
+    return pin.kind not in _rows.NESTED and (not pin.only or not version or _ranges.allows(pin.grammar, pin.only, version) is not False)
 
 
 def pins(project: _projects.Project, ecosystem: str, name: str, version: str = "", beyond: Beyond = NOTHING) -> list[dict[str, str]]:
@@ -302,12 +315,12 @@ def pins(project: _projects.Project, ecosystem: str, name: str, version: str = "
     rows = [row for row in project.wanted if (row.ecosystem, row.name) == (ecosystem, name) and not row.local]
     asked = any(row.kind not in _rows.PINS for row in rows)  # Where nothing else names it, the override itself would have to move.
     return [_pin(row) for row in rows if row.kind in DECIDING and not row.catalog
-            and (not version or (_in_force(row, version) or not asked) and not _locks_itself(project, row) and _shut(row, version, beyond, manager(project, project.lock_of(row), row)[0]))]
+            and (not version or (_in_force(row, version) or not asked) and not _locks_itself(project, row) and _shut(row, version, beyond, told=_told(project, row, version)))]
 
 
 def nested(project: _projects.Project, ecosystem: str, name: str, has: str, version: str) -> list[dict[str, str]]:
     """The overrides for the dependencies of single packages that may be what keeps a copy at the version it has, away from this one."""
-    return [_pin(row) for row in project.wanted if version and (row.ecosystem, row.name, row.kind) == (ecosystem, name, _rows.NESTED) and not row.local
+    return [_pin(row) for row in project.wanted if version and (row.ecosystem, row.name) == (ecosystem, name) and row.kind in _rows.NESTED and not row.local
             and _ranges.allows(row.grammar, row.range, has) is not False and _ranges.allows(row.grammar, row.range, version) is False]
 
 

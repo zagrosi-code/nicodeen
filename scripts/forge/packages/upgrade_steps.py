@@ -16,6 +16,7 @@ from ..core import wording as _wording
 from . import manager_commands as _managers
 from . import package_facts as _facts
 from . import package_flaws as _flaws
+from . import package_licences as _licences
 from . import package_neighbours as _neighbours
 from . import package_rows as _rows
 from . import package_verdicts as _verdicts
@@ -34,10 +35,11 @@ class Stop(NamedTuple):
 
 @dataclass
 class Way:
-    """The stops from one version to another; `left_out` says why the way does not end at the very newest."""
+    """The stops from one version to another; `left_out` says why the way passes over the newest ones, and `ripening` has those that only their age speaks against."""
 
     stops: list[Stop] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)
+    ripening: list[str] = field(default_factory=list)
 
 
 def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: str, to: str = "") -> Way:
@@ -51,8 +53,12 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
     good = [number for number in ahead if bench.good(facts, number, found)]
     last = to or next(iter(good), "")
     result = Way()
-    if ahead and ahead[0] != last:
-        result.left_out.append(f"{ahead[0]} is newer than {last or now}, but not yet a version to move to: {unfit(bench, facts, found, ahead[0])}")
+    near = [number for number in ahead if _ranges.line(ecosystem, number) == _ranges.line(ecosystem, now)]
+    tops = {**dict.fromkeys(ahead[:1], last or now), **dict.fromkeys([number for number in near[:1] if number != ahead[0]], last if last in near else now)}
+    for number, than in tops.items():  # The newest of all, and the newest that promises not to break anything.
+        if number != last and number not in good:
+            result.left_out.append(f"{number} is newer than {than}, but not yet a version to move to: {unfit(bench, facts, found, number)}")
+            result.ripening += [number] if bench.sound(facts, number, found) else []
     lines: dict[str, list[str]] = defaultdict(list)
     for number in reversed(ahead[ahead.index(last):] if last in ahead else []):
         lines[_ranges.line(ecosystem, number)].insert(0, number)
@@ -72,7 +78,7 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
 
 def _passable(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, numbers: Iterable[str]) -> str:
     """The newest of these against which nothing speaks but a known hole, which a later stop mends; nothing where there is none."""
-    return next((number for number in numbers if (release := facts.releases[number]) and not release.deprecated and bench.stood(release) and bench.runs(facts.ecosystem, release)
+    return next((number for number in numbers if (release := facts.releases[number]) and not release.deprecated and not bench.young(facts, number) and bench.runs(facts.ecosystem, release)
                  and not _bad(found, facts.ecosystem, number)), "")
 
 
@@ -86,11 +92,9 @@ def unfit(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, numb
     release = facts.releases[number]
     if release.deprecated:
         return "its publisher advises against it"
-    if release.at and bench.now.isoformat() > release.at and not bench.stood(release):
-        return "it came out less than a day ago"
-    if flaws := _flaws.in_version(found, facts.ecosystem, number):
+    if flaws := [flaw for flaw in _flaws.in_version(found, facts.ecosystem, number) if flaw.malware or flaw.weight != "low"]:
         return "OSV lists it as malware" if any(flaw.malware for flaw in flaws) else "it has a known vulnerability"
-    return f"it needs {_verdicts.ENGINES[facts.ecosystem]} {release.engine}" if release.engine else "the registry does not say when it came out"
+    return bench.young(facts, number) if bench.runs(facts.ecosystem, release) else f"it needs {_verdicts.ENGINES[facts.ecosystem]} {release.engine}"
 
 
 def beyond(bench: _verdicts.Judge, facts: _facts.Facts, version: str) -> _managers.Beyond:
@@ -125,8 +129,8 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
     rows = []
     for stop, along, before, after in zip(route.stops, beside, verdicts, verdicts[1:], strict=False):
         reasons = [reason.text for reason in after.reasons if reason not in before.reasons and reason.kind != "peer"]  # `needs` says that with a version to move to.
-        if before.licence and after.licence and not _verdicts.same_licence(before.licence, after.licence):
-            reasons.append(f"its licence changes from {_verdicts.quoted(before.licence)} to {_verdicts.quoted(after.licence)}")
+        if before.licence and after.licence and not _licences.same(before.licence, after.licence):
+            reasons.append(f"its licence changes from {_facts.quoted(before.licence)} to {_facts.quoted(after.licence)}")
         against = {other: theirs[other, version] for other, version in along.items()}
         reasons += [f"{other} {verdict.question.version} belongs to this step, but {'stays where it is' if verdict.word == _verdicts.STOP else 'look at it too'}: {reason.text}"
                     for other, verdict in against.items() for reason in verdict.reasons if reason.kind != "peer"]
@@ -164,12 +168,17 @@ def _judge_ready(bench: _verdicts.Judge, ecosystem: str, entries: Iterable[dict[
             entry["when"] += f", though OSV lists {about.flaws[0].id} for it" if about.flaws else f", though OSV was not asked about it: {about.why}"
 
 
+def _asked_for(ecosystem: str, to: str) -> str:
+    """The range that `--to` means."""
+    return to if ecosystem == "npm" or to[:1] in "<>=~!" else f"=={to}.*"
+
+
 def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, to: str) -> str:
     """The version that `15.5.29`, `15`, `5.2` or a range asks for: the newest good one of those that fit. PyPI may have a release 5.2 as well; `==5.2` means that one."""
     ecosystem = facts.ecosystem
     if to in facts.releases and (ecosystem == "npm" or not re.fullmatch(r"\d+(?:\.\d+)?", to)):
         return to
-    wanted = to if ecosystem == "npm" or to[:1] in "<>=~!" else f"=={to}.*"
+    wanted = _asked_for(ecosystem, to)
     fitting = [number for number in _ranges.newest_first(ecosystem, facts.releases) if _ranges.allows(ecosystem, wanted, number) and not _ranges.early(ecosystem, number)]
     if not fitting:
         raise ValueError(f"{_verdicts.REGISTRIES[ecosystem]} has no version of {facts.name} for {to}. The newest is {facts.latest or 'not stated'}.")
@@ -181,14 +190,14 @@ def _bad(found: _flaws.Found, ecosystem: str, number: str) -> bool:
     return any(flaw.malware for flaw in _flaws.in_version(found, ecosystem, number))
 
 
-def known(bench: _verdicts.Judge, ecosystem: str, name: str, version: str = "") -> _facts.Facts:
+def known(bench: _verdicts.Judge, ecosystem: str, name: str, version: str = "", wanted: str = "") -> _facts.Facts:
     """What the registry says about a package that is to move; ValueError with the reason where it says nothing."""
     source, registry = bench.sources.judge(ecosystem, name), _verdicts.REGISTRIES[ecosystem]
     if source.word != "public":
         raise ValueError(f"{name} was not looked up, because {source.reason}. Ask the registry that supplies it which versions there are.")
     if version != _ranges.public(version):
         raise ValueError(f"This project has {name} {version}, a build that {registry} does not have. Ask the index that supplies it which versions there are.")
-    facts = bench.library.facts(ecosystem, name, version)
+    facts = bench.library.facts(ecosystem, name, version, wanted)
     if facts.why:
         raise ValueError(f"{registry} gave no answer about {name}: {facts.why}")
     if facts.missing or facts.gone:
@@ -206,7 +215,7 @@ def plan(bench: _verdicts.Judge, ecosystem: str, name: str, to: str = "") -> dic
         raise ValueError(f"{name} comes from no registry ({asked[0].file}), so nobody can say which versions of it there are." if asked
                          else f"No manifest and no lockfile of this project names {name}. Before you add it, run `packages check {name}`.")
     held = bench.has(ecosystem, name)
-    facts = known(bench, ecosystem, name, held[-1] if held else "")
+    facts = known(bench, ecosystem, name, held[-1] if held else "", _asked_for(ecosystem, to) if to else "")
     found = _flaws.of(bench.library, ecosystem, name, now=True)
     if found.why:
         gaps.append(f"known vulnerabilities could not be asked for: {found.why}")
@@ -222,4 +231,4 @@ def plan(bench: _verdicts.Judge, ecosystem: str, name: str, to: str = "") -> dic
     done = steps(bench, facts, found, now, route)
     return {"package": f"{ecosystem}:{name}", "now": now, "target": route.stops[-1].version if route.stops else now, "in_use": done["in_use"], "asked_by": [
         {"file": row.file, "kind": row.kind, "range": row.range, "has": here.version if (here := project.installed(row)) else None} for row in rows],
-        "steps": done["steps"], "left_out": route.left_out, "notes": _facts.notes(facts), "gaps": [*gaps, *done["gaps"]], "asked": facts.asked}
+        "steps": done["steps"], "left_out": route.left_out, "ripening": route.ripening, "notes": _facts.notes(facts), "gaps": [*gaps, *done["gaps"]], "asked": facts.asked}

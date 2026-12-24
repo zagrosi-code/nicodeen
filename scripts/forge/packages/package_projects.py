@@ -22,10 +22,13 @@ from . import package_files as _files
 from . import package_locks as _locks
 from . import package_rows as _rows
 from . import python_manifests as _python
+from . import setup_scripts as _setup
+from . import waiting_times as _waiting
 from . import workspace_folders as _workspaces
 from .one_project import Project, above, pinned
 
 LARGEST = 4 * 1024 * 1024
+LEGACY = re.compile(r"(?m)^\s*legacy-peer-deps\s*=\s*[\"']?true\b")  # With this line, npm leaves peers to whoever asks for them.
 
 
 class _Reading:
@@ -40,9 +43,18 @@ class _Reading:
         self.settings: list[str] = []  # Files with lists of versions, such as pnpm-workspace.yaml.
         self.required: set[str] = set()  # Requirements files that others take in with `-r`,
         self.constraints: set[str] = set()  # and those that they take in with `-c`.
+        self.modern: set[str] = set()  # The folders whose pnpm is so new that it no longer looks into package.json.
 
     def text(self, file: str) -> str:
         return _locks.decoded(self.found.data(file, LARGEST))
+
+    def beside(self, file: str, name: str) -> str:
+        """The text of a file in the same folder; nothing where none is there, or none that can be read, which whoever reads it for itself will say."""
+        other = posixpath.join(posixpath.dirname(file), name)
+        try:
+            return self.text(other) if other in self.files else ""
+        except (OSError, ValueError):
+            return ""
 
     def table(self, file: str) -> dict[str, Any]:
         """A JSON, TOML or YAML file as a map; an empty one, and a gap, where it cannot be read as one."""
@@ -107,6 +119,8 @@ class _Reading:
                 self.found.runtimes["npm"][file] = engines["node"]
             if isinstance(manager, str):
                 self.found.managers[folder] = manager.partition("@")[0]
+                self.modern |= {folder} if re.match(r"pnpm@\d{2}", manager) and not manager.startswith("pnpm@10") else set()
+            self.found.running += _npm.managers(file, content)
             self.own(file, "npm", content.get("name"), licence.get("type") if isinstance(licence, dict) else licence)
         self.found.patched |= {("npm", patched): file for file in self.found.files.names if (patched := _files.patched(file))}
 
@@ -153,6 +167,8 @@ class _Reading:
         in_setup = name in ("setup.cfg", "setup.py")
         try:
             text = self.text(file)
+            if name == "setup.py" and not _setup.SETUP.search(text):
+                return
             if in_setup:
                 for ecosystem, called in _own.told(file, text):
                     self.own(file, ecosystem, called)
@@ -164,8 +180,10 @@ class _Reading:
             self.unread(file, _reason(exc))
             self.found.lost += [("pypi", file)] * (not in_setup)
             return
-        if name == "setup.py" and _python.IN_CODE.search(text):
-            self.strange(file, {_rows.mark(text)}, "names its packages in code, which was not run")
+        if name == "setup.py" and _setup.LISTS.search(text):
+            self.strange(file, {_setup.sign(text)}, "names its packages in code, which was not run")
+        if name == "setup.py" and not _setup.names(text)[1]:
+            self.found.gaps.append(f"what {file} calls its own package is known only once its code runs, so nobody here keeps that name from the registries")
         if read is None:
             return
         self.found.requirements[file] = read._replace(settings=[])  # Those may hold passwords, and `package_settings` reads them itself.
@@ -176,9 +194,14 @@ class _Reading:
                 (self.constraints if only else self.required).add(other)
 
     def take_in(self, file: str, include: str, waiting: list[str]) -> str:
-        """The requirements file that another one names, which is read then too; nothing for one outside the project."""
+        """The requirements file that another one names, which is read then too; nothing for one outside the repository."""
         other = posixpath.normpath(posixpath.join(posixpath.dirname(file), include))
-        if posixpath.isabs(include) or other.startswith("..") or "\\" in include or ":" in include:
+        if "://" in include:
+            self.strange(file, {_rows.mark(include)}, "takes in a file from an address, which was not read")
+            self.found.remote.append(file)
+            return ""
+        depth = len(self.found.root.resolve().relative_to(self.found.rest[0]).parts) if other.startswith("..") else 0  # Below the top of its repository.
+        if posixpath.isabs(include) or other.split("/").count("..") > depth or "\\" in include or ":" in include:
             self.strange(file, {_rows.mark(include)}, "takes in a file outside the project, which was not read")
             self.found.lost.append(("pypi", file))
             return ""
@@ -201,13 +224,13 @@ class _Reading:
                 chosen[posixpath.dirname(lock.file)] |= {(row.name, row.version) for row in lock.held}
         for file, read in self.found.requirements.items():
             only = self.constrains(file)
-            pins = [_rows.Held("pypi", row.name, version, file) for row in read.rows if (version := pinned(row))]
+            pins = [_rows.Held("pypi", row.name, version, file, sums=sums) for row, sums in zip(read.rows, read.sums, strict=True) if (version := pinned(row))]
             copied = bool(pins) and len(pins) == len(read.rows) and any({(row.name, row.version) for row in pins} <= chosen[place] for place in above(posixpath.dirname(file)) if place in chosen)
             written = not only and (copied or any(source in self.files for source in self.found.sources_of(file)))
             if read.written or written:
                 pins += [_rows.Held("pypi", row.name, "", file, "", row.local, row.mark) for row in read.rows if row.local]
             if pins:
-                self.found.locks.append(_rows.Lock(file, "pip", "pypi", pins, {}, whole=read.written or read.hashed or written, installs=not only))
+                self.found.locks.append(_rows.Lock(file, "pip", "pypi", pins, {}, whole=read.written or any(read.sums) or written, installs=not only))
             # Where another file says what is asked for, a line that pins nothing is one that somebody added to this one.
             self.found.wanted += [row._replace(kind="constraints") if only else row for row in read.rows if not written or not row.local and not pinned(row)]
 
@@ -233,8 +256,12 @@ class _Reading:
             except (OSError, ValueError) as exc:
                 self.unread(file, _reason(exc))
                 continue
+            if lock.tool == "npm":
+                lock = lock._replace(peers=not LEGACY.search(self.beside(file, ".npmrc")))
             self.found.parsed[file] = lock
-            self.strange(file, lock.odd, "package")
+            # For what its own system does not need, Pipenv chooses no version and repeats what the Pipfile says.
+            asked = {row.name for row in self.found.wanted if row.file == posixpath.join(posixpath.dirname(file), "Pipfile")} if lock.tool == "pipenv" else set()
+            self.strange(file, [name for name in lock.odd if name not in asked], "package")
             beside[posixpath.dirname(file), lock.ecosystem].append(lock)
         for (folder, _), locks in beside.items():
             used = next((lock for lock in locks if lock.tool == self.found.managers.get(folder)), locks[0])
@@ -258,6 +285,29 @@ class _Reading:
 
         found.wanted = [row._replace(local="workspace") if not row.local and ours(row) else row for row in found.wanted]
 
+    def passed_over(self) -> None:
+        """Leave out the overrides that the project's package manager never reads: those in the way of another one, and those of a workspace's members."""
+        def read(row: _rows.Wanted) -> bool:
+            table, lock = row.kind.removeprefix("nested "), self.found.lock_of(row)
+            if table not in _rows.TABLES or posixpath.basename(row.file) != "package.json" or lock is None:
+                return True
+            folder = posixpath.dirname(row.file)
+            return folder == posixpath.dirname(lock.file) and folder not in self.modern and table in _npm.FORCING[lock.tool]
+
+        self.found.wanted = [row for row in self.found.wanted if read(row)]
+
+    def waits(self) -> None:
+        """What the project says about the age of new releases. Whoever reads such a file for more says that it cannot be read."""
+        for file in sorted(posixpath.join(folder, name) for folder in self.found.folders for name in _waiting.PLACES):
+            if file not in self.files and not _files.there(self.found.root / file):
+                continue
+            try:
+                found = dict(_waiting.read(file, self.text(file)))
+            except (OSError, ValueError, RecursionError):
+                continue
+            self.found.waits += [wait for wait in found.values() if wait]
+            self.strange(file, [key for key, wait in found.items() if not wait], "says how long to wait with new releases in a way that is not understood here")
+
     def run(self) -> Project:
         manifests, lockfiles = self.counting()
         packages = [file for file in manifests if _files.manifest(file) == "npm"]
@@ -269,6 +319,9 @@ class _Reading:
         self.lockfiles(manifests, lockfiles)
         self.requirements()
         self.siblings()
+        self.passed_over()
+        if not self.found.commit:
+            self.waits()
         for name, ecosystem in _files.RUNTIMES.items():
             if name in self.files and not self.found.runtimes[ecosystem]:
                 try:

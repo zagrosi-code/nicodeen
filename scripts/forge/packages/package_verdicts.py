@@ -8,20 +8,21 @@ from __future__ import annotations
 
 import datetime
 import posixpath
-import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from . import package_facts as _facts
 from . import package_flaws as _flaws
+from . import package_licences as _licences
 from . import package_locks as _locks
 from . import package_names as _names
 from . import package_projects as _projects
 from . import package_rows as _rows
 from . import package_sources as _sources
 from . import version_ranges as _ranges
+from . import waiting_times as _waiting
 
 FINE, UNKNOWN, LOOK, STOP = "fine", "not checked", "look first", "stop"
 ORDER = (FINE, UNKNOWN, LOOK, STOP)
@@ -30,26 +31,20 @@ NEW = datetime.timedelta(days=90)
 MONTH = datetime.timedelta(days=30)
 SETTLED, VERSIONS = datetime.timedelta(days=365), 10  # A history that nobody can make up afterwards.
 STALE = datetime.timedelta(days=730)
+RESOLVERS = {"uv", "poetry", "pdm"}  # They hold no version that a supported Python cannot run, or mark for which Python it is.
 REGISTRIES = {"npm": "npm", "pypi": "PyPI"}
 ENGINES = {"npm": "Node", "pypi": "Python"}
-SHARED_ALIKE = re.compile(r"\bA?GPL|GNU (?:Affero )?General Public", re.IGNORECASE)
-RESTRICTED = re.compile(r"\b(?:BUSL|BSL[- ]1\.1|SSPL|Elastic[- ]|PolyForm|CC-BY-NC|Commons.Clause|Business Source|Proprietary|Commercial)", re.IGNORECASE)
-# A text names open licences where it holds one of OPEN and no word but these. Any other text is none that this file can weigh, and is quoted.
-OPEN = frozenset("""afl agpl apache artistic blueoak boost bsd bsl cc cddl cnri curl ecl eclipse epl eupl expat gnu gpl hpnd isc iscl lgpl libpng mit mozilla mpl mulanpsl ncsa ofl openssl
-    perl postgresql psf python ruby tcl unicode unlicense upl w3c wtfpl x11 zlib zope zpl""".split())
-FILLING = frozenset("""a academic affero and attribution blue by c clause clear cmu common community compatible creative dedication development dfs disclaimer distribution domain educational
-    european exception font foundation free freebsd gcc general historical illinois later lbnl lesser library licence license licensed llvm model modern modified mulan netbsd new no notice oak of
-    only open or org osi patent permission permissive public revised rfn sa sell sil simplified software source the union universal university unported v variant version with x zero""".split())
-FAMILIES = {"agpl": "agpl|affero", "lgpl": "lgpl|lesser", "gpl": "gpl|general public", "mpl": "mpl|mozilla", "apache": "apache", "bsd": "bsd", "mit": r"\bmit\b", "isc": r"\bisc\b",
-            "psf": "psf|python software"}
 URGENT = {"malware", "vulnerable", "withdrawn", "gone", "missing", "absent", "deprecated", "status"}  # Reasons to leave a version that is in use.
-OF_THE_VERSION = {"absent", "withdrawn", "malware", "vulnerable", "fresh", "new script", "deprecated", "engine", "peer"}  # Another version could be free of these.
+# What speaks against a package, and not against what one version of it brings: where the project had such a version already, that is no news.
+LASTING = {"licence", "peer", "engine", "repository", "new", "name", "stale"}
+OF_THE_VERSION = {"absent", "withdrawn", "malware", "vulnerable", "fresh", "waiting", "new script", "unproven", "deprecated", "engine", "peer"}  # Another version could be free of these.
 
 
 class Reason(NamedTuple):
     word: str  # The verdict that it stands for.
     kind: str
     text: str
+    about: str = ""  # The other package that it is about, for a demand on one.
 
 
 @dataclass
@@ -72,8 +67,8 @@ class Verdict:
     def word(self) -> str:
         return max((reason.word for reason in self.reasons), key=ORDER.index, default=FINE)
 
-    def add(self, word: str, kind: str, text: str) -> None:
-        self.reasons.append(Reason(word, kind, text))
+    def add(self, word: str, kind: str, text: str, about: str = "") -> None:
+        self.reasons.append(Reason(word, kind, text, about))
 
 
 class Unmet(NamedTuple):
@@ -85,41 +80,18 @@ class Unmet(NamedTuple):
     file: str
 
 
-def _day(at: str) -> str:
+def day(at: str) -> str:
     return at[:10]
-
-
-def quoted(text: str, limit: int = 80) -> str:
-    """A publisher's own words, so that nobody takes them for this tool's."""
-    return f'"{_facts.said(text, limit)}"'
 
 
 def shown_range(ecosystem: str, text: str) -> str:
     """A range that a publisher wrote, bare where it is one, else in quotes."""
-    return _facts.said(text, 80) if _ranges.readable(ecosystem, text) else quoted(text)
-
-
-def plain(licence: str) -> bool:
-    """Whether a text is made of nothing but the names of open licences."""
-    words = set(re.findall(r"x11|w3c|[a-z]+", re.sub(r"v\d", " ", licence.lower())))  # `GPLv3+` is the GPL.
-    return bool(words & OPEN or {"public", "domain"} <= words) and words <= OPEN | FILLING and re.fullmatch(r"[A-Za-z0-9 ().,+/&-]*", licence) is not None
+    return _facts.said(text, 80) if _ranges.readable(ecosystem, text) else _facts.quoted(text)
 
 
 def _labelled(question: _rows.Question) -> bool:
     """Whether it is about a build such as `2.1.0+cu121`: no public registry takes one, so another index has to supply it."""
     return question.version != _ranges.public(question.version)
-
-
-def _licences(text: str) -> list[str]:
-    """The licences to choose from in `(MIT OR GPL-3.0-only)`."""
-    return [part.strip(" ()") for part in re.split(r"\s+OR\s+", text)]
-
-
-def same_licence(one: str, other: str) -> bool:
-    """Whether two texts name the same licences: PyPI says `BSD License` of an old version and `BSD-3-Clause` of a new one."""
-    def families(text: str) -> set[str]:
-        return {next((name for name, pattern in FAMILIES.items() if re.search(pattern, part, re.IGNORECASE)), part.lower()) for part in _licences(text)}
-    return families(one) == families(other)
 
 
 class Judge:
@@ -128,12 +100,16 @@ class Judge:
     def __init__(self, project: _projects.Project, sources: _sources.Sources, library: _facts.Library) -> None:
         self.project, self.sources, self.library = project, sources, library
         self.now = library.client.now
+        self.moved: set[str] = set()  # The names in the questions of the moment.
+        self.resolved = {lock.file for lock in (*project.locks, *project.unused) if lock.tool in RESOLVERS}
         self.held = {(row.ecosystem, row.name) for row in project.held}
         self.asked: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # By ecosystem and name, the rows that ask for it themselves.
         self.forced: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # The same for overrides and constraints.
         for row in project.wanted:
-            if row.kind != _rows.NESTED:
+            if row.kind not in _rows.NESTED:
                 (self.forced if row.kind in _rows.PINS else self.asked)[row.ecosystem, row.name].append(row)
+        # The names that a package manager took from some registry without writing down which one, with the lockfile that has them.
+        self.unsaid = {(row.ecosystem, row.name): row.file for lock in (*project.locks, *project.unused) for row in lock.held if not row.origin and not row.local and (lock.tool != "pip" or row.sums)}
         self.floors = {"npm": self._floor("npm", "npm"), "pypi": self._floor("pypi", "poetry")}  # Poetry's grammar holds Python's own.
 
     def _floor(self, ecosystem: str, grammar: str) -> tuple[list[str], str]:
@@ -172,12 +148,14 @@ class Judge:
         avoid = [number for number, release in facts.releases.items() if release.deprecated or release.yanked]
         # Python's tools pass over versions that need another Python; npm and its kin take the newest and at most warn.
         unfit = [number for number, release in facts.releases.items() if facts.ecosystem == "pypi" and not self.runs("pypi", release)]
-        return _ranges.pick(question.grammar or facts.ecosystem, wanted, facts.releases, latest=facts.latest, avoid=avoid, unfit=unfit) or _projects.pinned(question)
+        young = [number for number in facts.releases if self.refused(facts, number)]
+        picked = (_ranges.pick(question.grammar or facts.ecosystem, wanted, facts.releases, latest=facts.latest, avoid=avoid, unfit=others) for others in ([*unfit, *young], unfit))
+        return next(filter(None, picked), None) or _projects.pinned(question)
 
     def answers(self, questions: Iterable[_rows.Question]) -> list[Verdict]:
         """A verdict for every question. What several need is asked for once, and many names at a time."""
         found = [Verdict(self._exact(question)) for question in questions]
-        asking = []
+        self.moved, asking = {verdict.question.name for verdict in found}, []
         for verdict in found:
             question = verdict.question
             if question.note:
@@ -190,9 +168,10 @@ class Judge:
                 verdict.also = source.also
                 asking.append(verdict)
             else:
-                verdict.add(UNKNOWN, "private", f"it was not looked up, because {source.reason}")
+                files = f"its lockfile lists files of {question.version} that it did not list before, and " * question.again
+                verdict.add(UNKNOWN, "private", f"{files}it was not looked up, because {source.reason}")
         client = self.library.client
-        known = client.each(lambda verdict: self.library.facts(*verdict.question[:2], verdict.question.version), asking)
+        known = client.each(lambda verdict: self.library.facts(*verdict.question[:2], verdict.question.version, verdict.question.range, verdict.question.grammar), asking)
         for verdict, facts in zip(asking, known, strict=True):
             verdict.facts = facts
             verdict.version = self.version(verdict.question, facts) if facts.releases and not facts.gone else _ranges.public(verdict.question.version)
@@ -229,10 +208,12 @@ class Judge:
             judged = f"so only its {verdict.version} was judged" if verdict.version in facts.releases else "nor any other of that version"
             verdict.add(UNKNOWN, "build", f"{question.version} is a build that {registry} does not have, {judged}")
         if flaws is None and (facts.missing or facts.gone) and not self.library.shut(question.ecosystem, question.name):  # OSV keeps the records of malware that the registries took away.
-            found = _flaws.of(self.library, question.ecosystem, question.name)
+            found = _flaws.of(self.library, question.ecosystem, question.name, now=True)
             flaws = _flaws.Found(tuple(flaw for flaw in found.flaws if flaw.malware), found.why)
         self._flawed(verdict, flaws)
-        if any(reason.kind in OF_THE_VERSION for reason in verdict.reasons) and not facts.gone:
+        if question.again:  # All but its files is as it was before.
+            verdict.reasons = [reason for reason in verdict.reasons if reason.kind in ("fresh", "network")]
+        if any(reason.kind in OF_THE_VERSION for reason in verdict.reasons) and not facts.gone and not verdict.similar:  # Of a name in doubt no other version is better.
             verdict.instead = self.instead(verdict, facts)
 
     def _absent(self, verdict: Verdict, facts: _facts.Facts, registry: str) -> None:
@@ -243,8 +224,11 @@ class Judge:
         elif verdict.also:
             verdict.add(UNKNOWN, "elsewhere", f"{registry} has {'no package of this name' if facts.missing else 'no such version'}, and {verdict.also}, which may have it, was not asked")
         elif facts.missing:
-            members = ", or only members of its scope can see it" if question.name.startswith("@") else ""
-            verdict.add(UNKNOWN if question.version and members or _labelled(question) else STOP, "missing", f"{registry} has no package of this name{members}")
+            held = self.unsaid.get(question[:2], "")
+            perhaps = ", or only members of its scope can see it" if question.name.startswith("@") else (
+                f", and {held}, which holds it, does not say which registry had it: a private one may supply it" if held else "")
+            kept = question.version and perhaps or _labelled(question)  # What somebody wrote by hand proves no other registry.
+            verdict.add(*((UNKNOWN, "elsewhere") if kept else (STOP, "missing")), f"{registry} has no package of this name{perhaps}")
         else:
             newest = f"; the newest version is {facts.latest}" if facts.latest else ""
             floor, _ = self.floors[question.ecosystem]
@@ -269,6 +253,7 @@ class Judge:
             verdict.add(UNKNOWN, "network", f"not known: {gap}")
         self._dates(verdict, facts, release, registry, settled)
         self._scripts(verdict, facts, release, famous, settled)
+        self._unproven(verdict, facts, release)
         if release.yanked:
             verdict.add(STOP, "withdrawn", f"its publisher withdrew {version}")
         if not settled and (close := _names.lookalike(question.ecosystem, question.name)):
@@ -279,6 +264,20 @@ class Judge:
             self._origin(verdict, facts, famous, settled)
             self._licence(verdict, facts, release)
             self._fits(verdict, release)
+        if question.before and any(reason.kind in LASTING for reason in verdict.reasons):
+            self._had_before(verdict, facts, registry)
+
+    def _had_before(self, verdict: Verdict, facts: _facts.Facts, registry: str) -> None:
+        """Make notes of the lasting reasons that the version until now had too. Another package that moved as well may only now break a demand on it."""
+        ecosystem, last = facts.ecosystem, verdict.question.before[-1]
+        number = _ranges.spelled(ecosystem, _ranges.public(last), facts.releases)
+        old = Verdict(verdict.question._replace(version=number, before=()), number, facts=facts)
+        if release := facts.releases.get(number):
+            self._release(old, facts, release, registry)
+        had = {(reason.kind, reason.text.removeprefix(f"{number} ")) for reason in old.reasons if reason.about not in self.moved}
+        known = [reason for reason in verdict.reasons if reason.kind in LASTING and (reason.kind, reason.text.removeprefix(f"{verdict.version} ")) in had]
+        verdict.reasons = [reason for reason in verdict.reasons if reason not in known]
+        verdict.notes += [f"{last} had this too: {reason.text}" for reason in known]
 
     def _dates(self, verdict: Verdict, facts: _facts.Facts, release: _facts.Release, registry: str, settled: bool) -> None:
         dates = [row.at for row in facts.releases.values() if row.at]
@@ -287,10 +286,12 @@ class Judge:
             return
         newest = release.last or release.at
         if self._age(newest) < FRESH:
-            what = f"{verdict.version} came out" if self._age(release.at) < FRESH else f"a file was added to {verdict.version}, which is from {_day(release.at)},"
+            what = f"{verdict.version} came out" if self._age(release.at) < FRESH else f"a file was added to {verdict.version}, which is from {day(release.at)},"
             verdict.add(LOOK, "fresh", f"{what} less than a day ago ({newest[:16].replace('T', ' ')} UTC), and bad releases of good packages are mostly found within a day")
+        if why := self.refused(facts, verdict.version):
+            verdict.add(LOOK, "waiting", f"an install here passes over {verdict.version}, unless the user makes it an exception: {why}")
         if not settled and self._age(min(dates)) < NEW:
-            verdict.add(LOOK, "new", f"it is new: its first version is from {_day(min(dates))}")
+            verdict.add(LOOK, "new", f"it is new: its first version is from {day(min(dates))}")
 
     def _scripts(self, verdict: Verdict, facts: _facts.Facts, release: _facts.Release, famous: bool, settled: bool) -> None:
         """Code that runs on installing, before anybody has looked at it."""
@@ -310,6 +311,12 @@ class Judge:
         else:
             verdict.notes.append(f"runs {names} when it is installed")
 
+    def _unproven(self, verdict: Verdict, facts: _facts.Facts, release: _facts.Release) -> None:
+        """Whether a young version came without the build record that those before it had: a thief with a stolen token cannot get one."""
+        before = self._older(facts, verdict.version, release)
+        if not release.proof and before and facts.releases[before[0]].proof and self._age(release.at) < NEW:
+            verdict.add(LOOK, "unproven", f"{verdict.version} was published without a build record, which {before[0]} had: see whether its repository has that release")
+
     def _older(self, facts: _facts.Facts, version: str, release: _facts.Release) -> list[str]:
         """The version below this one that had stood for a month when it came out: a thief may publish several within an hour."""
         at, since = _ranges.parse(facts.ecosystem, version), self._age(release.at) + MONTH if release.at else None
@@ -326,12 +333,14 @@ class Judge:
             verdict.add(LOOK, "deprecated", "its publisher gave it up (deprecated)" if whole else f"its publisher advises against {verdict.version} (deprecated)")
         if facts.status:
             verdict.add(LOOK, "status", f"{REGISTRIES[facts.ecosystem]} marks it as {facts.status.partition(':')[0]}")
+        elif not release.deprecated and _facts.GIVEN_UP.match(facts.summary):
+            verdict.add(LOOK, "status", f"its publisher gives it up in its own summary: {_facts.quoted(facts.summary)}")
 
     def _kept_up(self, verdict: Verdict, facts: _facts.Facts, release: _facts.Release, famous: bool) -> None:
         self.given_up(verdict, facts, release)
         dates = [row.at for row in facts.releases.values()]
         if not famous and all(dates) and self._age(max(dates)) > STALE:
-            verdict.add(LOOK, "stale", f"its last release is from {_day(max(dates))}")
+            verdict.add(LOOK, "stale", f"its last release is from {day(max(dates))}")
 
     def _origin(self, verdict: Verdict, facts: _facts.Facts, famous: bool, settled: bool) -> None:
         """Whether the repository that it links is its own."""
@@ -355,29 +364,19 @@ class Judge:
         text, why = release.licence, ""
         if facts.ecosystem == "pypi" and verdict.version != facts.latest:
             text, _, why = self.library.page(facts.name, verdict.version)
-        verdict.licence, choices = text, _licences(text)
+        verdict.licence = text
         if why:
             verdict.add(UNKNOWN, "network", f"not known: its licence ({why})")
-        elif text.upper() in ("", "NONE", "UNKNOWN", "N/A"):
-            verdict.add(LOOK, "licence", "it states no licence")
-        elif text.upper() == "UNLICENSED":
-            verdict.add(LOOK, "licence", "its publisher allows nobody to use it (UNLICENSED)")
-        elif text.upper().startswith("SEE LICENSE"):
-            verdict.add(LOOK, "licence", "its licence is one of its own: read it")
-        elif all(RESTRICTED.search(choice) for choice in choices):
-            verdict.add(LOOK, "licence", f"its licence, {quoted(text)}, limits what it may be used for")
-        elif not (free := [choice for choice in choices if plain(choice) and not RESTRICTED.search(choice)]):
-            verdict.add(LOOK, "licence", f"its licence, {quoted(text)}, is none of the open ones that are known here: read it")
-        elif all(SHARED_ALIKE.search(choice) and "exception" not in choice.lower() for choice in free) and not any(map(SHARED_ALIKE.search, self.project.licences)):
-            verdict.add(LOOK, "licence", f"its licence, {quoted(text)}, can oblige you to publish your own code")
+        elif reason := _licences.against(text, self.project.licences):
+            verdict.add(LOOK, "licence", reason)
 
     def _fits(self, verdict: Verdict, release: _facts.Release) -> None:
         ecosystem, name = verdict.question[:2]
-        if not self.runs(ecosystem, release):
+        if not self.runs(ecosystem, release) and verdict.question.file not in self.resolved:
             verdict.add(LOOK, "engine", f"{verdict.version} needs {ENGINES[ecosystem]} {release.engine}, and this project supports {self.floors[ecosystem][1]}")
         for peer, wanted, has, file in self.unmet(ecosystem, name, {peer: [wanted] for peer, wanted in release.peers}, release.soft):
             if has:
-                verdict.add(LOOK, "peer", f"it needs {peer} {shown_range(ecosystem, wanted)}, and this project has {has} ({file})")
+                verdict.add(LOOK, "peer", f"it needs {peer} {shown_range(ecosystem, wanted)}, and this project has {has} ({file})", peer)
             else:
                 verdict.notes.append(f"needs {peer} {shown_range(ecosystem, wanted)} beside it, which this project does not have")
 
@@ -412,15 +411,27 @@ class Judge:
                 found.append(Unmet(other, wanted, "", ""))
         return found
 
-    def stood(self, release: _facts.Release) -> bool:
-        """Whether a version has been out for a day, the time in which most bad ones are found."""
-        return bool(release.at) and self._age(release.last or release.at) >= FRESH
+    def refused(self, facts: _facts.Facts, number: str) -> str:
+        """Why the project's own settings keep a version back, which came out a short while ago; nothing where they do not."""
+        key, release = (facts.ecosystem, facts.name), facts.releases[number]
+        return _waiting.refuses(self.project.waits, key, number, release.last or release.at, self.now, self.sources.installs(key)) if self.project.waits and release.at else ""
 
-    def good(self, facts: _facts.Facts, number: str, found: _flaws.Found) -> bool:
-        """Whether a version is one to move to: finished, a day old, in use, for this project's Node or Python, without a flaw that matters."""
+    def young(self, facts: _facts.Facts, number: str) -> str:
+        """Why a version is too young to move to: most bad ones are found within a day, and the project may wait longer. Nothing where it is old enough."""
+        release = facts.releases[number]
+        if not release.at:
+            return "the registry does not say when it came out"
+        return "it came out less than a day ago" if self._age(release.last or release.at) < FRESH else self.refused(facts, number)
+
+    def sound(self, facts: _facts.Facts, number: str, found: _flaws.Found) -> bool:
+        """Whether nothing but its age can speak against a version: it is finished, in use, for this project's Node or Python, and has no flaw that matters."""
         release = facts.releases[number]
         return (not _ranges.early(facts.ecosystem, number) and not release.deprecated and not release.yanked and self.runs(facts.ecosystem, release)
-                and self.stood(release) and not any(flaw.malware or flaw.weight != "low" for flaw in _flaws.in_version(found, facts.ecosystem, number)))
+                and not any(flaw.malware or flaw.weight != "low" for flaw in _flaws.in_version(found, facts.ecosystem, number)))
+
+    def good(self, facts: _facts.Facts, number: str, found: _flaws.Found) -> bool:
+        """Whether a version is one to move to."""
+        return not self.young(facts, number) and self.sound(facts, number, found)
 
     def _flawed(self, verdict: Verdict, found: _flaws.Found | None) -> None:
         if found is None:
@@ -447,52 +458,16 @@ class Judge:
     def instead(self, verdict: Verdict, facts: _facts.Facts) -> str:
         """Another version without this one's faults: the newest that the range allows, else the newest of the same line, else that of the next line up."""
         ecosystem, question = facts.ecosystem, verdict.question
-        found = _flaws.of(self.library, ecosystem, question.name)
-        quiet = any(reason.kind == "new script" for reason in verdict.reasons)
-
+        found = _flaws.of(self.library, ecosystem, question.name, now=True)
+        kinds = {reason.kind for reason in verdict.reasons}
+        quiet, proven = "new script" in kinds, "unproven" in kinds
         latest, has = _ranges.parse(ecosystem, facts.latest), _ranges.parse(ecosystem, verdict.version)
         top = latest if latest and not (has and has > latest) else None  # What stands above the version that its publisher calls the newest is not for everybody.
         ordered = [number for number in _ranges.newest_first(ecosystem, facts.releases) if number != verdict.version and self.good(facts, number, found)
                    and not (top and (other := _ranges.parse(ecosystem, number)) and other > top)
-                   and not (quiet and facts.releases[number].scripts) and not any(flaw.hits(ecosystem, number) for flaw in verdict.flaws)]
+                   and not (quiet and facts.releases[number].scripts or proven and not facts.releases[number].proof) and not any(flaw.hits(ecosystem, number) for flaw in verdict.flaws)]
         inside = [number for number in ordered if _ranges.allows(question.grammar or ecosystem, question.range, number)] if question.range and question.range not in facts.tags else []
         at = _ranges.parse(ecosystem, verdict.version) if verdict.version else None
         above = [number for number in ordered if at and (other := _ranges.parse(ecosystem, number)) and other > at]
         near = [[number for number in above if _ranges.line(ecosystem, number) == _ranges.line(ecosystem, version)] for version in (verdict.version, *above[-1:])]
         return next((numbers[0] for numbers in (inside, *near, ordered) if numbers), "") if not found.why else ""
-
-
-def row(verdict: Verdict) -> dict[str, Any]:
-    """The verdict as the command prints it."""
-    question, facts = verdict.question, verdict.facts
-    line: dict[str, Any] = {"package": f"{question.ecosystem}:{question.name}", "version": verdict.version or None, "verdict": verdict.word,
-                            "reasons": [reason.text for reason in sorted(verdict.reasons, key=lambda reason: -ORDER.index(reason.word))]}
-    if question.before:
-        line["before"] = list(question.before)
-    if not question.direct:
-        line["came_along"] = True
-    if verdict.instead:
-        line["instead"] = verdict.instead
-    if verdict.similar:
-        line["similar"] = verdict.similar
-    release = facts.releases.get(verdict.version) if facts else None
-    if facts and release and question.direct:
-        dates = [row.at for row in facts.releases.values() if row.at]
-        licence = _facts.said(verdict.licence, 80) if plain(verdict.licence) or not verdict.licence else quoted(verdict.licence)
-        line["facts"] = {"published": _day(release.at), "first_published": _day(min(dates, default="")), "last_published": _day(max(dates, default="")), "versions": len(facts.releases),
-                         "well_known": _names.known(facts.ecosystem, facts.name), "licence": licence, "repository": verdict.proven or facts.repository,
-                         "repository_is": "proven by the registry's build record" if verdict.proven else "claimed by the publisher" if facts.repository else "not stated",
-                         "needs": f"{ENGINES[facts.ecosystem]} {shown_range(facts.ecosystem, release.engine)}" if release.engine else "",
-                         "peers": {peer: shown_range(facts.ecosystem, wanted) for peer, wanted in release.peers if peer not in release.soft}}
-    if verdict.notes and question.direct:
-        line["notes"] = verdict.notes
-    if verdict.flaws:
-        line["vulnerabilities"] = [{"id": flaw.id, "weight": "malware" if flaw.malware else flaw.weight or "not stated", "mended_in": flaw.mended(question.ecosystem, verdict.version) or None}
-                                   for flaw in verdict.flaws]
-    words = {"summary": facts.summary if facts and question.direct else "", "deprecated": release.deprecated if release else "", "withdrawn": release.yanked if release else "",
-             "status": facts.status if facts else "", "vulnerability": verdict.flaws[0].summary if verdict.flaws else ""}
-    if any(words.values()):
-        line["publisher_says"] = {key: text for key, text in words.items() if text}
-    if facts and facts.asked:
-        line["asked"] = facts.asked
-    return line

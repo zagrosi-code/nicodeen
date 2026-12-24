@@ -48,7 +48,7 @@ def test_well_known_packages_are_fine(desk):
 
 def test_what_is_fine_is_written_down_and_checked_whole_before_the_install(desk):
     order = desk("check", "helper", answers=made())["next_action"]
-    places = [order.index(words) for words in ("Write exactly these versions", "`packages check --changed`", "only then install")]
+    places = [order.index(words) for words in ("lock exactly these versions", "`packages check --changed`", "only then install")]
     assert places == sorted(places)
 
 
@@ -134,10 +134,46 @@ def test_a_script_that_only_the_last_days_brought_is_new(desk):
     assert "1.1.2 runs a script when it is installed (preinstall), which 1.0.10 did not" in row["why"] and row["instead"] == "1.0.10"
 
 
+BUILT = {"dist": {"attestations": {"url": "https://registry.npmjs.org/-/npm/v1/attestations/x", "provenance": {"predicateType": "https://slsa.dev/provenance/v1"}}}}
+IN_THE_OPEN = {**OLD, "1.0.10": (OLD["1.0.10"], BUILT)}
+
+
+@pytest.mark.parametrize("versions,verdict,instead", [
+    ({**IN_THE_OPEN, "1.1.0": "2026-11-20"}, "look first", "1.0.10"), ({**IN_THE_OPEN, "1.1.0": ("2026-11-20", BUILT)}, "fine", None),
+    ({**IN_THE_OPEN, "1.1.0": "2026-08-01"}, "fine", None),  # Nobody found anything in it for months.
+    ({**OLD, "1.1.0": "2026-11-20"}, "fine", None), ({**OLD, "1.0.11": ("2026-12-10", BUILT), "1.1.0": "2026-12-12"}, "fine", None),  # One that was built in the open once is no habit yet.
+    ({**IN_THE_OPEN, "1.1.0": "2026-12-20", "1.1.1": "2026-12-21"}, "look first", "1.0.10")])  # A thief's second version is measured against what stood before the first.
+def test_a_version_that_was_not_built_in_the_open_like_those_before_it(desk, versions, verdict, instead):
+    """With a stolen token anybody can publish, but not with a record of a build in the project's own repository."""
+    row = desk.check("helper", answers=made(versions=versions))
+    newest = list(versions)[-1]
+    assert (row["verdict"], row.get("instead")) == (verdict, instead), row
+    assert (f"{newest} was published without a build record, which 1.0.10 had: see whether its repository has that release" in row["reasons"]) == (verdict != "fine")
+
+
+def test_a_lost_build_record_counts_for_python_too(python):
+    file = {"filename": "helper-1.1.whl", "provenance": "https://pypi.org/integrity/helper/1.1/helper-1.1.whl/provenance"}
+    row = python.check("helper", answers=made_for_python("helper", {**AGES, "1.1": "2026-10-01", "1.2": "2026-12-01"}) | {"simple helper": {"files": [file]}})
+    assert row["verdict"] == "look first" and "1.2 was published without a build record, which 1.1 had" in row["why"] and row["instead"] == "1.1", row
+
+
 def test_a_name_close_to_a_well_known_one(desk):
     row = desk.check("cros-env", answers=made("cros-env", {"1.0.1": ("2026-08-01", {"repository": "kentcdodds/cross-env"})}))
     assert row["similar"] == "cross-env" and "differs from the well-known cross-env only by" in row["why"]
     assert "the repository that it links, github.com/kentcdodds/cross-env, is that of cross-env" in row["why"]
+
+
+@pytest.mark.parametrize("name,meant", [
+    ("npm:reactt", "react"), ("npm:postcsss", "postcss"), ("npm:semve", "semver"), ("npm:node-fetchh", "node-fetch"), ("npm:@bable/core", "@babel/core"),
+    ("pypi:flaks", "flask"), ("pypi:fastap", "fastapi"), ("pypi:pytes", "pytest")])
+def test_of_several_names_that_look_alike_the_best_known_is_meant(desk, name, meant):
+    ecosystem, _, bare = name.partition(":")
+    assert desk.check(name, answers={f"{ecosystem} {bare}": None, **({f"simple {bare}": None} if ecosystem == "pypi" else {})})["similar"] == meant
+
+
+def test_no_other_version_of_a_name_that_was_not_meant_is_offered(desk):
+    row = desk.check("reactt@^18", answers=made("reactt", {"1.0.0": "2026-08-01", "1.0.1": "2026-09-01"}))
+    assert row["verdict"] == "stop" and row["similar"] == "react" and "instead" not in row
 
 
 def test_peers_that_the_project_has_in_another_version(desk):
@@ -152,6 +188,25 @@ def test_vulnerabilities_by_weight(desk):
         assert row["verdict"] == verdict and "which nothing mends yet" in row["why"], row
     row = desk.check("helper@1.0.3", "--fresh", answers=made(records=flaw("helper", "1.0.0", "1.0.4")))
     assert row["instead"] == "1.1.0" and "mended in 1.0.4" in row["why"]
+
+
+def test_a_summary_that_begins_with_deprecated(python):
+    """PyPI's sklearn and dotenv say it nowhere else. The package Deprecated only speaks of a decorator."""
+    dates = {f"1.{number}": "2020-01-01" for number in range(12)}
+    row = python.check("helper", answers=made_for_python("helper", dates, summary="[Deprecated] helper package, use gadget instead", project_urls={"Source": "https://github.com/acme/helper"}))
+    assert row["verdict"] == "look first" and 'its publisher gives it up in its own summary: "[Deprecated] helper package, use gadget instead"' in row["why"]
+    row = python.check("helper", "--fresh", answers=made_for_python("helper", dates, summary="Python @deprecated decorator", project_urls={"Source": "https://github.com/acme/helper"}))
+    assert "summary" not in row["why"]
+
+
+def test_a_name_that_cannot_be_read_leaves_the_others_answered(desk):
+    report = desk("check", "helper", "my lib!", answers=made())
+    assert [row["package"] for row in report["packages"]] == ["npm:helper"] and report["gaps"][0].startswith("my lib! names no package") and report["verdict"] == "not checked"
+    assert "error" in desk("check", "my lib!")
+
+
+def test_a_range_behind_an_at_sign(python):
+    assert python.check("helper@>=1,<2", answers=made_for_python("helper", {"1.0": "2020-01-01", "2.0": "2021-01-01"}))["version"] == "1.0"
 
 
 def test_python_reasons(python):
@@ -323,6 +378,12 @@ def test_a_pin_spelled_unlike_the_registry_is_the_same_version(python, pin, rele
     assert (row["verdict"], row["version"]) == ("fine", released), row
 
 
+def test_a_flaw_whose_record_spells_the_version_in_full(python):
+    """PyPI has pydantic 2.0, and OSV's record says that it begins at 2.0.0."""
+    row = python.check("helper==2.0", answers=made_for_python("helper", {"1.0": "2020-01-01", "2.0": "2023-06-30", "2.4.0": "2023-09-22"}, flaw("helper", "2.0.0", "2.4.0", ecosystem="PyPI")))
+    assert row["verdict"] == "stop" and "mended in 2.4.0" in row["why"] and row["instead"] == "2.4.0"
+
+
 def test_a_mended_version_that_is_written_short(desk):
     """Records name `9.0` where npm has 9.0.0, or nothing yet."""
     row = desk.check("helper@1.0.3", answers=made(records=flaw("helper", "0", "9.0")))
@@ -357,7 +418,9 @@ def test_an_npm_that_fails_has_not_called_a_package_private(desk):
 
 @pytest.mark.parametrize("licence,why", [
     ("BSL-1.1", "limits what it may be used for"), ("Business Source License 1.1", "limits what it may be used for"), ("MIT AND BUSL-1.1", "limits what it may be used for"),
-    ("GPL-3.0-only OR BUSL-1.1", "can oblige you to publish"), ("GPL-3.0-only OR SSPL-1.0", "can oblige you to publish"), ("BUSL-1.1 OR MIT", ""), ("BSL-1.0", "")])
+    ("GPL-3.0-only OR BUSL-1.1", "can oblige you to publish"), ("GPL-3.0-only OR SSPL-1.0", "can oblige you to publish"), ("BUSL-1.1 OR MIT", ""), ("BSL-1.0", ""),
+    ("(MIT OR Apache-2.0) AND GPL-3.0-only", "can oblige you to publish"), ("(MIT OR Apache-2.0) AND BUSL-1.1", "limits what it may be used for"),
+    ("GPL-2.0-only AND Apache-2.0 WITH LLVM-exception", "can oblige you to publish"), ("(MIT AND BUSL-1.1) OR (Zlib AND BSD-3-Clause)", ""), ("GPL-3.0-only OR (MIT AND Custom)", "can oblige you to publish")])
 def test_a_choice_of_licences_is_as_good_as_the_best_open_one(desk, licence, why):
     """A restricted licence beside a share-alike one leaves the share-alike one, whose duty has to be told."""
     row = desk.check("helper", answers=made(versions={**OLD, "1.1.0": ("2026-11-20", {"license": licence})}))

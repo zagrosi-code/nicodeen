@@ -92,7 +92,7 @@ def test_commands_name_the_folder_as_seen_from_the_shell(desk, monkeypatch):
     """An agent's shell stays where the last command went, and a target may lie elsewhere."""
     manifest = {"dependencies": {"helper": "^1.0.0"}}
     desk.write({"web/package.json": manifest, "web/package-lock.json": npm_lock(manifest, {"helper": "1.0.0"}), "docs/a.md": ""})
-    for here, target, place in (("", "", "web"), ("", "web", "web"), ("web", "web", ""), ("web", "", ""), ("docs", "", str(desk.root / "web"))):
+    for here, target, place in (("", "", "web"), ("", "web", "web"), ("web", "web", ""), ("web", "", ""), ("docs", "", (desk.root / "web").as_posix())):
         monkeypatch.chdir(desk.root / here)
         move, = desk("upgrade", "helper", folder=target, answers=made())["steps"][0]["do"]
         for command, plain in ((move["run"][0], "npm update helper --package-lock-only --ignore-scripts"), (move["then_install"], "npm ci")):
@@ -140,3 +140,38 @@ def test_one_question_for_each_package_where_a_tool_takes_no_more(forge, desk, t
     ecosystem = "pypi" if tool in ("uv", "poetry") else "npm"
     names = {(ecosystem, name) for name in (["is-odd", "left-pad"] if ecosystem == "npm" else [command.rpartition(" ")[2] for command in commands])}
     assert forge.manager_commands.why(forge.package_projects.read(desk.root), names) == commands
+
+
+def environment(**versions):
+    """The records of a virtual environment, as `.venv` keeps them."""
+    return {f".venv/lib/python3.12/site-packages/{name}-{version}.dist-info/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n" for name, version in versions.items()}
+
+
+@pytest.mark.parametrize("groups,run,install", [
+    ('["default"]', "pdm update --no-sync helper", "pdm sync"), ('["default", "more"]', "pdm update --no-sync helper", "pdm sync -G more"), ("", "pdm update --no-sync helper", "pdm sync -G more")])
+def test_pdm_hears_of_no_list_that_its_lockfile_was_not_written_for(desk, groups, run, install):
+    """It stops at such a name. The main list needs none, also where another one asks for more of the same package."""
+    metadata = f"\n[metadata]\ngroups = {groups}\n" if groups else ""
+    desk.write({"pyproject.toml": PYTHON % '"helper>=1"' + '[project.optional-dependencies]\nmore = ["helper[x]"]\n', "pdm.lock": f'[[package]]\nname = "helper"\nversion = "1.0"\n{metadata}', **environment(helper="1.0")})
+    move, = desk("upgrade", "helper", answers=made_for_python("helper", {"1.0": "2020-01-01", "1.5": "2026-01-01"}))["steps"][0]["do"]
+    assert (move["run"], move["then_install"]) == ([run], install)
+
+
+@pytest.mark.parametrize("there,install", [({}, "uv sync --locked --inexact"), ({"redis": "5.0"}, "uv sync --locked --inexact --extra all --extra redis")])
+def test_a_list_that_takes_in_others_is_in_use_with_them(desk, there, install):
+    """The project itself is always installed, so `shop[redis]` in a list says nothing by itself."""
+    lists = '[project.optional-dependencies]\nredis = ["redis>=5"]\nall = ["shop[redis]"]\n'
+    desk.write({"pyproject.toml": PYTHON % '"helper>=1"' + lists, "uv.lock": uv_lock(helper="1.0", redis="5.0"), **environment(helper="1.0", shop="1.0", **there)})
+    answers = made_for_python("helper", {"1.0": "2020-01-01", "1.5": "2026-01-01"}) | made_for_python("redis", {"5.0": "2020-01-01"})
+    move, = desk("upgrade", "helper", answers=answers)["steps"][0]["do"]
+    assert move["then_install"] == install
+
+
+def test_uv_is_told_no_version_that_would_take_another_python_back(forge, desk):
+    """Tried with uv 0.11: `--upgrade-package numpy==2.0.2` moves the versions for every Python there, or finds none for them."""
+    asks = PYTHON.replace("3.11", "3.9") % "\"numpy>=1.24,<2; python_version < '3.10'\", \"numpy>=2; python_version >= '3.10'\""
+    lock = "version = 1\n" + "".join(f'[[package]]\nname = "numpy"\nversion = "{version}"\nsource = {{ registry = "https://pypi.org/simple" }}\n' for version in ("1.26.4", "2.3.5"))
+    desk.write({"pyproject.toml": asks, "uv.lock": lock})
+    newer = forge.manager_commands.Beyond(["2.3.5", "2.1.0"], {})
+    move, = forge.manager_commands.moves(forge.package_projects.read(desk.root), {("pypi", "numpy"): "2.0.2"}, {("pypi", "numpy"): newer})
+    assert [edit["to"] for edit in move["edit"]] == [">=2.0.2,<2.1"] and move["run"] == ["uv lock --upgrade-package numpy"]

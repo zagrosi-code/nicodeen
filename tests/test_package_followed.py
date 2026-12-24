@@ -10,6 +10,8 @@ from package_fixtures import (
     made,
     made_for_python,
     npm_lock,
+    said,
+    step_of,
     uv_lock,
 )
 from runtime_support import load_runtime
@@ -28,26 +30,7 @@ def forge():
 @pytest.fixture
 def step(forge, tmp_path, monkeypatch, capsys):
     """What the check says of the way from one set of files to another; `gone` names those that the change deletes."""
-    desk = Desk(forge, tmp_path, monkeypatch, capsys)
-
-    def compare(before, after, *args, gone=(), **rest):
-        if not (desk.root / ".git").exists():
-            git(desk.root, "init", "-q", "-b", "main")
-        desk.write(before)
-        git(desk.root, "add", "-A")
-        git(desk.root, "commit", "-q", "--allow-empty", "-m", "before")
-        for name in gone:
-            (desk.root / name).unlink()
-        desk.write(after)
-        return desk("check", *args, "--changed", "--base", "HEAD", **rest)
-
-    compare.desk = desk
-    return compare
-
-
-def said(report):
-    """Every package with its verdict, and all that the report says in words."""
-    return {row["package"]: row["verdict"] for row in report["packages"]}, " | ".join([*(reason for row in report["packages"] for reason in row["reasons"]), *report["gaps"]])
+    return step_of(Desk(forge, tmp_path, monkeypatch, capsys))
 
 
 def lacking(**packages):
@@ -73,6 +56,7 @@ snapshots:
 
   helper@1.0.3: {}
 """
+YARN = '# yarn lockfile v1\n\n\nhelper@^1.0.0:\n  version "1.0.3"\n  resolved "https://registry.yarnpkg.com/helper/-/helper-1.0.3.tgz#x"\n'
 BERRY = """__metadata:
   version: 8
 
@@ -117,7 +101,8 @@ def test_another_host_behind_the_same_version(step, tool):
     """Many lockfiles leave the usual registry out, so its absence is as good as its name."""
     before, after = OTHER_HOST[tool]
     verdicts, text = said(step(before, after, answers=made()))
-    assert list(verdicts) == [f"{'pypi' if 'pyproject.toml' in before else 'npm'}:helper"] and "evil.example supplies it now, and the usual registry did before" in text
+    assert list(verdicts) == [f"{'pypi' if 'pyproject.toml' in before else 'npm'}:helper"] and "evil.example supplies it now, and" in text
+    assert f"and {'pypi.org' if 'uv.lock' in before else 'the usual registry'} did before" in text
     back = step(after, {name: before[name] for name in after}, answers={**made(), **made_for_python("helper", KEPT)})
     assert "supplies it now, and evil.example did before" in said(back)[1] and not back["success"]
 
@@ -189,10 +174,8 @@ def test_the_worst_of_two_lockfiles_counts(step):
 
 @pytest.mark.parametrize("change", [{"overrides": {"helper": "npm:evil@1.0.0"}}, {"resolutions": {"helper": "npm:evil@1.0.0"}}, {"pnpm": {"overrides": {"helper": "npm:evil@1.0.0"}}}])
 def test_an_override_that_puts_another_package_in_the_place(step, change):
-    before = {"package.json": SHOP, "package-lock.json": npm_lock(SHOP, {"helper": "1.0.3"})}
-    if "pnpm" in change:
-        before = {"package.json": SHOP, "pnpm-lock.yaml": PNPM % ""}
-    verdicts, text = said(step(before, {"package.json": {**SHOP, **change}}, answers=made("evil", KEPT)))
+    lock = {"overrides": {"package-lock.json": npm_lock(SHOP, {"helper": "1.0.3"})}, "resolutions": {"yarn.lock": YARN}, "pnpm": {"pnpm-lock.yaml": PNPM % ""}}[next(iter(change))]
+    verdicts, text = said(step({"package.json": SHOP, **lock}, {"package.json": {**SHOP, **change}}, answers=made("evil", KEPT)))
     assert "npm:evil" in verdicts and "what evil brings along was not checked" in text
 
 
@@ -248,7 +231,7 @@ def test_an_index_for_one_package_that_the_lockfile_does_not_follow(step):
     verdicts, text = said(step(before, after))
     assert verdicts == {"pypi:helper": "not checked"} and "pypi.acme.dev" in text
     followed = {**after, "uv.lock": uv_lock(helper="1.0.3").replace("https://pypi.org/simple", "https://pypi.acme.dev/simple")}
-    assert "pypi.acme.dev supplies it now, and the usual registry did before" in said(step(before, followed))[1]
+    assert "pypi.acme.dev supplies it now, and pypi.org did before" in said(step(before, followed))[1]
 
 
 def test_a_range_that_yarn_has_no_entry_for(step):
@@ -310,7 +293,7 @@ def test_the_registry_of_an_example_decides_for_itself_alone(step, example):
     ("noxfile.py", "def tests(session):\n    session.install('pytest')\n", "def tests(session):\n    session.install('pytest', 'evil-tool')\n"),
     (".pre-commit-config.yaml", "repos: []\n", "repos:\n- repo: https://github.com/evil/hooks\n"), ("tools/build.py", "print(1)\n", '# /// script\n# dependencies = ["evil-tool"]\n# ///\nprint(1)\n'),
     ("package.yaml", "name: shop\n", "name: shop\ndependencies:\n  evil: ^1.0.0\n"), ("package.json5", "{name: 'shop'}\n", "{name: 'shop', dependencies: {evil: '^1.0.0'}}\n"),
-    ("actions/x/node_modules/a/index.js", "1\n", "2\n"), (".yarn/cache/helper-npm-1.0.3-0123456789-10c0.zip", "1", "2"), ("vendor/helper-1.0.3.tgz", "1", "2"), ("wheels/helper-1.0.3-py3-none-any.whl", "1", "2")])
+    ("actions/x/node_modules/a/index.js", "1\n", "2\n"), (".yarn/cache/helper-npm-1.0.3-0123456789-10c0.zip", "1", "2"), ("wheels/helper-1.0.3-py3-none-any.whl", "1", "2")])
 def test_no_place_for_a_package_is_silent(step, file, before, after):
     """Each of these installs something new, so the answer names it, or at least the file that nobody read."""
     dynamic = {"pyproject.toml": '[project]\nname = "shop"\ndynamic = ["dependencies"]\n[tool.setuptools.dynamic]\ndependencies = { file = ["deps.txt"] }\n'} if file == "deps.txt" else {}

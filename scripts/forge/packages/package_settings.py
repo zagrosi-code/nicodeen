@@ -43,6 +43,7 @@ class Setting(NamedTuple):
     where: str
     tools: frozenset[str] = NOBODY  # The package managers that go by this line whatever a farther file says.
     folder: str | None = None  # Of the project, where the line stands in one.
+    place: str = ""  # A sign of the address, as in the rows of a lockfile.
 
 
 class Line(NamedTuple):
@@ -72,17 +73,20 @@ def filled(text: str, env: Mapping[str, str]) -> str | None:
     return None if missing or "$" in found else found
 
 
-def _host(address: object, env: Mapping[str, str]) -> str:
-    """The host of an address, with its variables filled in; UNREAD where none can be told."""
-    text = filled(address.strip().strip("\"'"), env) if isinstance(address, str) else None
+def _stands(address: object, env: Mapping[str, str]) -> tuple[str, str]:
+    """The host of an address, with its variables filled in, and a sign of the place there; UNREAD where no host can be told. A password may well be such a variable."""
+    said = re.sub(r"(?<=//)[^/?#\\@]*@", "", address.strip().strip("\"'")) if isinstance(address, str) else ""
+    text = filled(said, env) or ""
+    text = text if "//" in text else f"//{text}"
     try:
-        return urlsplit(text if "//" in text else f"//{text}").hostname or UNREAD if text else UNREAD
+        host = urlsplit(text).hostname if "\\" not in text else None  # Every tool ends the host there, and Python does not.
+        return (host, _rows.place(text)) if host else (UNREAD, _rows.mark(said))
     except ValueError:
-        return UNREAD
+        return UNREAD, _rows.mark(said)
 
 
 # npm's own files. bun lets them overrule its bunfig.toml, and yarn 1 its .yarnrc, so a public registry in one of those two settles nothing.
-NPMRC, PNPM, YARN = frozenset({"npm", "pnpm", "yarn 1", "bun"}), frozenset({"pnpm"}), frozenset({"yarn"})
+NPMRC, PNPM, YARN = frozenset({"npm", "pnpm", "yarn 1", "bun", "rush"}), frozenset({"pnpm"}), frozenset({"yarn"})
 UV, PDM = frozenset({"uv"}), frozenset({"pdm"})
 
 
@@ -188,7 +192,7 @@ def _sources(listed: object) -> Iterator[tuple[str, object, str]]:
 
 def _poetry_sources(listed: object) -> Lines:
     """A `primary` source, which is what one without a priority is, takes PyPI's place, unless PyPI is listed as well."""
-    sources = [(name, address, priority, _host(address, {}) in _rows.PUBLIC["pypi"]) for name, address, priority in _sources(listed)]
+    sources = [(name, address, priority, _stands(address, {})[0] in _rows.PUBLIC["pypi"]) for name, address, priority in _sources(listed)]
     listed_too = any(public and priority != "explicit" for _, _, priority, public in sources)
     for name, address, priority, public in sources:
         yield Line("pypi", NAMED + name, address)
@@ -196,11 +200,11 @@ def _poetry_sources(listed: object) -> Lines:
             yield Line("pypi", DEFAULT if priority in ("primary", "default") and not listed_too else EXTRA, address)
 
 
-def _pdm_sources(listed: object) -> Lines:
-    """Only the source that is called `pypi` takes PyPI's place."""
+def _pdm_sources(listed: object, first: str = "pypi", tools: frozenset[str] = PDM) -> Lines:
+    """Only the source that has the name of the `first` takes PyPI's place."""
     for name, address, _ in _sources(listed):
         yield Line("pypi", NAMED + name, address)
-        yield Line("pypi", DEFAULT if name == "pypi" else EXTRA, address, PDM)
+        yield Line("pypi", DEFAULT if name == first else EXTRA, address, tools)
 
 
 def _pdm(text: str) -> Lines:
@@ -225,13 +229,25 @@ def _pyproject(text: str) -> Lines:
     yield from _uv(tool.get("uv") or {})
     yield from _poetry_sources((tool.get("poetry") or {}).get("source"))
     yield from _pdm_sources((tool.get("pdm") or {}).get("source"))
-    for environment_of_hatch in ((tool.get("hatch") or {}).get("envs") or {}).values():
+    yield from _pdm_sources((tool.get("rye") or {}).get("sources"), "default", NOBODY)
+    yield from _hatch(tool.get("hatch") or {})
+
+
+def _hatch(table: dict[str, Any]) -> Lines:
+    """The variables that Hatch sets in its environments, for whichever tool installs there."""
+    for environment_of_hatch in (table.get("envs") or {}).values():
         for name, value in (environment_of_hatch.get("env-vars") or {}).items():
             yield from (line._replace(tools=NOBODY) for line in _variable(name, value))
 
 
+def _hatch_toml(text: str) -> Lines:
+    yield from _hatch(tomllib.loads(text))
+
+
 def _requirements(text: str) -> Lines:
-    for key, value in _python.requirements("", text).settings:
+    """The lines with options, and the command in the first lines with which pip-compile wrote the file: it may leave the index out below."""
+    written = [(match[1], match[2]) for match in re.finditer(r"(?m)^#.*?\s--((?:extra-)?index-url|find-links)[= ](\S+)", text)]
+    for key, value in [*_python.requirements("", text).settings, *written]:
         yield from _pip_setting(key, value)
 
 
@@ -252,7 +268,8 @@ PIP_FILE, UV_FILE, PDM_FILE, POETRY_FILE = (("pypi", reader) for reader in (_pip
 FILES: dict[str, Reader] = {
     ".npmrc": NPM_FILE, ".yarnrc": YARN_1, ".yarnrc.yml": YARN_FILE, "pnpm-workspace.yaml": PNPM_FILE, "bunfig.toml": BUN_FILE, ".bunfig.toml": BUN_FILE,
     **{f"{folder}{name}": PIP_FILE for folder in ("", ".venv/", "venv/") for name in ("pip.conf", "pip.ini")},
-    "uv.toml": UV_FILE, "pdm.toml": PDM_FILE, "poetry.toml": POETRY_FILE, "pyproject.toml": ("pypi", _pyproject), "Pipfile": ("pypi", _pipfile)}
+    "uv.toml": UV_FILE, "pdm.toml": PDM_FILE, "poetry.toml": POETRY_FILE, "pyproject.toml": ("pypi", _pyproject), "Pipfile": ("pypi", _pipfile),
+    "hatch.toml": ("pypi", _hatch_toml)}
 # In the home folder. Those below `.config` also stand in $XDG_CONFIG_HOME.
 HOME: dict[str, Reader] = {
     ".npmrc": NPM_FILE, ".config/.npmrc": NPM_FILE, ".yarnrc": YARN_1, ".yarnrc.yml": YARN_FILE, ".yarn/config": YARN_1, ".config/yarn/config": YARN_1,
@@ -298,8 +315,8 @@ def _setting(line: Line, env: Mapping[str, str], where: str, folder: str | None 
     key = filled(line.key, env) if line.key.startswith("@") else line.key
     if key is None or not isinstance(key, str):
         return Setting(line.ecosystem, LOST, UNREAD, where)
-    host = (filled(str(line.address), env) or UNREAD) if key in (ALL, ELSEWHERE) else _host(line.address, env)
-    return Setting(line.ecosystem, key, host, where, line.tools, folder)
+    host, place = (filled(str(line.address), env) or UNREAD, "") if key in (ALL, ELSEWHERE) else _stands(line.address, env)
+    return Setting(line.ecosystem, key, host, where, line.tools, folder, place)
 
 
 def _said(data: bytes, shown: str, kind: Reader, env: Mapping[str, str], folder: str | None) -> list[Setting]:
@@ -329,6 +346,12 @@ def read_file(path: Path, shown: str, kind: Reader, env: Mapping[str, str], fold
     return _said(data, shown, kind, env, folder)
 
 
+def reader(file: str) -> Reader | None:
+    """What reads a file, by its name alone."""
+    name = posixpath.basename(file)
+    return FILES.get(name) or (("pypi", _requirements) if name not in _files.MANIFESTS and _files.manifest(file) else None)
+
+
 def of_file(project: _projects.Project, file: str) -> list[Setting]:
     """What one file says about registries, as the project or its commit has it. No variable is filled in; nothing where there is no such file."""
     kind = ("pypi", _requirements) if file in project.requirements else FILES.get(posixpath.basename(file))
@@ -350,10 +373,12 @@ def environment(env: Mapping[str, str]) -> list[Setting]:
 def of_the_project(project: _projects.Project, env: Mapping[str, str]) -> list[Setting]:
     """What the files of the project say, each line with the folder that it stands in."""
     found = []
-    for folder in sorted({above for inside in project.folders for above in _projects.above(inside)}):
+    others = {posixpath.dirname(file) for file in project.files.names if posixpath.basename(file) in FILES and not _files.of_others(file)}  # Such as one beside a Dockerfile.
+    for folder in sorted({above for inside in project.folders for above in _projects.above(inside)} | others):
         for name, kind in FILES.items():
             file = posixpath.join(folder, name)
             found += read_file(project.root / file, file, kind, env, folder)
     for file in project.requirements:
         found += read_file(project.root / file, file, ("pypi", _requirements), env, posixpath.dirname(file))
+    found += [Setting("pypi", EXTRA, UNREAD, file) for file in project.remote]
     return found + [Setting(ecosystem, LOST, UNREAD, file) for ecosystem, file in project.lost]

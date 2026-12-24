@@ -262,6 +262,14 @@ def test_what_an_upgrade_newly_brings_in_is_looked_up_before_the_command(desk, d
     assert "nobody says what helper 1.5 asks for, so what it brings in was not looked up" in desk("upgrade", "helper", "--fresh", text=True, answers=answers)
 
 
+def test_what_no_supported_python_needs_does_not_come_along(desk):
+    desk.write({"pyproject.toml": PYTHON % '"helper>=1"', "uv.lock": uv_lock(helper="1.0")})
+    needs = ['dataclasses (>=0.7,<0.9) ; python_version >= "3.6" and python_version < "3.7"', 'gadget-one; python_version == "3.8"', 'gadget-two; python_version < "3.12"']
+    answers = made_for_python("helper", {"1.0": "2020-01-01", "1.5": ("2026-01-01", needs)}) | without_wheel(made_for_python("gadget-two", {"1.0": "2020-01-01"}), "gadget-two")
+    found = desk("upgrade", "helper", answers=answers)["steps"][0]["look_first"]
+    assert len(found) == 1 and found[0].startswith("gadget-two 1.0 would come along") and "dataclasses" not in desk.sent and "gadget-one" not in desk.sent
+
+
 def test_a_plan_looks_up_only_so_many_new_packages(forge, desk, monkeypatch):
     monkeypatch.setattr(forge.package_neighbours, "MOST", 2)
     desk.write({"pyproject.toml": PYTHON % '"helper>=1"', "uv.lock": uv_lock(helper="1.0")})

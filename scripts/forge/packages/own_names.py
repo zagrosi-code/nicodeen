@@ -11,6 +11,7 @@ from . import package_files as _files
 from . import package_locks as _locks
 from . import package_rows as _rows
 from . import python_manifests as _python
+from . import setup_scripts as _setup
 
 LARGEST = 1024 * 1024
 Name = tuple[str, str]  # Ecosystem and name.
@@ -21,7 +22,7 @@ def told(file: str, text: str) -> Iterator[Name]:
     kind = posixpath.basename(file)
     ecosystem = _files.MANIFESTS.get(kind, "")
     if kind.startswith("setup."):
-        names = _python.setup_names(kind, text)
+        names = _setup.names(text)[0] if kind == "setup.py" else [_python.setup_name(text)]
     else:
         data = _files.parsed(file, text)
         names = [data.get("name") if ecosystem == "npm" else _python.called(data)[0]]
@@ -30,14 +31,15 @@ def told(file: str, text: str) -> Iterator[Name]:
             yield ecosystem, _rows.python_name(name) if ecosystem == "pypi" else name
 
 
-def around(root: Path, aside: Iterable[str], nested: Iterable[str]) -> dict[Name, str]:
-    """The names in manifests of tests and examples and of the repositories inside this one, and where each of them stands."""
-    files = [*aside, *(f"{folder}/{file}" for folder in nested for file in _files.on_disk(root / folder).names)]
+def around(root: Path, aside: Iterable[str], nested: Iterable[str], rest: tuple[Path, list[str]]) -> dict[Name, str]:
+    """The names in manifests of tests and examples, of the repositories inside this one and of the one that it is a part of, and where each of them stands."""
+    files = [(root, file) for file in (*aside, *(f"{folder}/{file}" for folder in nested for file in _files.on_disk(root / folder).names))]
+    files += [(rest[0], file) for file in rest[1]]
     found: dict[Name, str] = {}
-    for file in files:
+    for place, file in files:
         if posixpath.basename(file) in _files.MANIFESTS:
             try:
-                found |= dict.fromkeys(told(file, _locks.decoded(_storage.read_no_follow(str(root / file), LARGEST))), file)
+                found |= dict.fromkeys(told(file, _locks.decoded(_storage.read_no_follow(str(place / file), LARGEST))), file)
             except (OSError, ValueError, RecursionError):
                 continue  # What cannot be read gives no name away.
     return found

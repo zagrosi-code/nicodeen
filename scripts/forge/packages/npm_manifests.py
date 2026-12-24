@@ -15,6 +15,9 @@ CONFIG = "configDependencies"  # pnpm installs these before everything else, and
 FILES = re.compile(r"(?:file|link|portal):|\.{0,2}/|~/|[A-Za-z]:[\\/]")
 HOSTED = re.compile(r"git[+:@]|(?:github|gitlab|bitbucket|gist):|[^/\s@:]+/[^/\s]+$|(?:https?|ssh)://[^#\s]+\.git(?:#|$)")
 OTHER_REGISTRY = re.compile(r"[a-z][a-z0-9+.-]*:", re.I)
+RUNTIMES = {"node", "deno", "bun"}  # What pnpm fetches from its makers for `"node": "runtime:^24"`. That is no package.
+# The tables of the root's package.json that each tool goes by. From its version 11 on, pnpm goes by pnpm-workspace.yaml alone.
+FORCING = {"npm": {"overrides"}, "yarn": {"resolutions"}, "bun": {"overrides", "resolutions"}, "pnpm": {"resolutions", "pnpm.overrides"}, "rush": set()}
 
 
 def catalogs(*sources: object) -> dict[str, dict[str, Any]]:
@@ -65,16 +68,16 @@ def _pinned(key: str) -> tuple[str, str, bool]:
 def _overrides(data: dict[str, Any]) -> Iterator[tuple[str, str, str, str]]:
     """Every pin of `overrides` and `resolutions`, nested ones too: its kind, its name, what it forces, and which ranges it replaces."""
     pnpm = data.get("pnpm")
-    waiting = [(data.get("overrides"), False), (data.get("resolutions"), False), (pnpm.get("overrides") if isinstance(pnpm, dict) else None, False)]
+    waiting = [("overrides", data.get("overrides"), False), ("resolutions", data.get("resolutions"), False), ("pnpm.overrides", pnpm.get("overrides") if isinstance(pnpm, dict) else None, False)]
     while waiting:
-        level, below = waiting.pop(0)
+        table, level, below = waiting.pop(0)
         for key, value in level.items() if isinstance(level, dict) else ():
             name, only, nested = _pinned(key) if len(key) < 1_000 else ("", "", False)
             if isinstance(value, dict):
-                waiting += [({key: value["."]}, below)] if "." in value else []
-                waiting.append(({inner: spec for inner, spec in value.items() if inner != "."}, True))
+                waiting += [(table, {key: value["."]}, below)] if "." in value else []
+                waiting.append((table, {inner: spec for inner, spec in value.items() if inner != "."}, True))
             elif isinstance(value, str) and not value.startswith("$") and value != "-":  # `$react` repeats what the project asks for itself, and `-` takes a package out.
-                yield _rows.NESTED if nested or below else "overrides", name, value, only
+                yield f"nested {table}" if nested or below else table, name, value, only
 
 
 def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]], listed: str = "") -> list[_rows.Wanted]:
@@ -87,7 +90,7 @@ def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]], list
         if kind == CONFIG:  # `1.2.3+sha512-...`, or a map that holds the same.
             spec = spec.get("integrity") if isinstance(spec, dict) else spec
             spec = spec.partition("+")[0] if isinstance(spec, str) else spec
-        if not isinstance(spec, str) or not _rows.valid("npm", alias):
+        if not isinstance(spec, str) or not _rows.valid("npm", alias) or alias in RUNTIMES and spec.strip().startswith("runtime:"):
             continue
         name, wanted, local = entry(alias, spec, lists)
         if not _rows.valid("npm", name):
@@ -102,6 +105,21 @@ def rows(file: str, data: dict[str, Any], lists: dict[str, dict[str, Any]], list
                                   catalog=listed if from_list else "", listed=spec.strip()[8:].strip() if from_list else "", only=only,
                                   spec=text if not local and text != wanted else "", mark=_rows.mark(text) if local else ""))
     return found
+
+
+def managers(file: str, data: dict[str, Any]) -> Iterator[_rows.Wanted]:
+    """The package manager that a package.json pins, as the package of npm that corepack, or pnpm itself, fetches it from."""
+    engines = data.get("devEngines")
+    others = engines.get("packageManager") if isinstance(engines, dict) else None
+    told = [text.partition("@")[::2]] if isinstance(text := data.get("packageManager"), str) else [
+        (item.get("name"), item.get("version")) for item in (others if isinstance(others, list) else [others]) if isinstance(item, dict)]
+    for name, version in told:
+        if name not in ("npm", "pnpm", "yarn", "bun") or not isinstance(version, str) or not version:
+            continue
+        wanted, address = version.partition("+")[0].strip(), "://" in version
+        old = name != "yarn" or _ranges.allows("npm", "<2", _ranges.lowest("npm", wanted) or "2.0.0")  # From its version 2 on, yarn is another package.
+        yield _rows.Wanted("npm", name if old else "@yarnpkg/cli-dist", "" if address else wanted, "npm", file, "packageManager", local="url" if address else "",
+                           mark=_rows.mark(version) if address else "")
 
 
 def patches(data: dict[str, Any]) -> Iterator[str]:

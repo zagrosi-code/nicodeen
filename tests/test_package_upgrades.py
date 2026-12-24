@@ -127,7 +127,7 @@ def test_a_step_that_brings_a_script_or_another_licence_says_so(desk):
 
 
 def test_the_same_licence_in_other_words_is_no_change(forge):
-    same = forge.package_verdicts.same_licence
+    same = forge.package_licences.same
     assert same("BSD License", "BSD-3-Clause") and same("MIT License", "MIT") and same("Apache Software License", "Apache-2.0") and same("(MIT OR Apache-2.0)", "Apache 2.0 OR MIT")
     assert not same("MIT", "BUSL-1.1") and not same("Apache-2.0", "AGPL-3.0-only") and not same("LGPL-3.0", "GPL-3.0") and same("GNU Lesser General Public License v3", "LGPL-3.0-only")
 
@@ -191,7 +191,7 @@ def test_without_a_network_nothing_is_planned(shop):
 def test_a_python_package_has_its_holders_and_needs(desk):
     desk.write({"pyproject.toml": PYTHON % '"helper>=1,<2", "client~=1.0", "base>=1"', "uv.lock": uv_lock(helper="1.0", client="1.0", base="1.0")})
     answers = (made_for_python("helper", {"1.0": ("2020-01-01", ["base>=1"]), "2.0": ("2026-01-01", ["base>=2", 'other>=9; extra == "x"'])})
-               | made_for_python("client", {"1.0": ("2020-01-01", ["helper<2"]), "1.5": ("2026-02-01", ['helper<2; python_version < "3.9"', "helper>=2"])})
+               | made_for_python("client", {"1.0": ("2020-01-01", ["helper<2"]), "1.5": ("2026-02-01", ['helper<2; python_version < "3.12"', "helper>=2"])})
                | made_for_python("base", {"1.0": "2020-01-01", "2.0": "2025-01-01"}))
     step, = desk("upgrade", "helper", answers=answers)["steps"]
     assert step["holders"] == [{"package": "pypi:client", "has": "1.0", "range": "<2", "ready": "1.5", "when": "before this step"}]
@@ -217,13 +217,13 @@ def test_saved_answers_of_another_shape_are_asked_for_again(shop, forge, monkeyp
 
 
 def test_saved_flaws_with_other_fields_are_asked_for_again(desk, forge, monkeypatch):
-    answers = made(records=flaw("helper", "0", "1.1.0"))
-    desk.check("helper@1.0.3", answers=answers)
-    desk.check("helper@1.0.3", answers=answers)
-    assert desk.asked == ["osv, many at once"] or "osv npm helper" not in desk.asked[1:]
+    manifest = {"name": "shop", "dependencies": {"helper": "^1.0.0", "gadget": "^1.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "1.0.3", "gadget": "1.0.3"})})
+    answers = {**made(records=flaw("helper", "1.1.0")), **made("gadget")}
+    asked = [desk("outdated", answers=answers) and desk.asked.count("osv npm helper") for _ in range(2)]
     monkeypatch.setattr(forge.package_flaws.Flaw, "_fields", (*forge.package_flaws.Flaw._fields, "more"))
-    desk.check("helper@1.0.3", answers=answers)
-    assert desk.asked.count("osv npm helper") == 2  # Once for the version, once for all that is known.
+    desk("outdated", answers=answers)
+    assert (*asked, desk.asked.count("osv npm helper")) == (1, 0, 1)
 
 
 def test_the_newest_version_needs_no_step(desk):

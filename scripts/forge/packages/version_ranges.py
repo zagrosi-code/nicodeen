@@ -11,6 +11,7 @@ import functools
 import operator
 import re
 from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 # Longer text is no version or range that a person wrote, and a limit keeps every pattern below quick.
@@ -33,16 +34,17 @@ POETRY_CLAUSE = re.compile(r"(\^|~=|~|===|==|!=|<=|>=|<|>|=)?(\S+)")
 POETRY_SPACED = re.compile(r"(\^|~=|~|===|==|!=|<=|>=|<|>|=)\s+")
 
 
-class Version(NamedTuple):
-    """One version, ordered by `key`; `tail` is npm's build or Python's local label, which most comparisons leave out."""
+@dataclass(frozen=True, order=True, slots=True)
+class Version:
+    """One version, compared by `key` and then by `tail`, npm's build or Python's local label. So 2.0 and 2.0.0 are the same one on PyPI."""
 
     key: tuple
-    release: tuple[int, ...]
-    early: bool = False
-    post: bool = False
-    epoch: int = 0
+    release: tuple[int, ...] = field(compare=False)
+    early: bool = field(default=False, compare=False)
+    post: bool = field(default=False, compare=False)
+    epoch: int = field(default=0, compare=False)
     tail: tuple = ()
-    text: str = ""
+    text: str = field(default="", compare=False)
 
 
 class Clause(NamedTuple):
@@ -158,7 +160,7 @@ def _python_clauses(sign: str, text: str) -> list[Clause] | None:
         return [Clause(sign, bound, prefix)]
     if len(bound.release) < 2:
         return None
-    return [Clause(">=", bound), Clause("==", bound._replace(release=bound.release[:-1]), True)]
+    return [Clause(">=", bound), Clause("==", replace(bound, release=bound.release[:-1]), True)]
 
 
 def _pypi_range(text: str) -> list[list[Clause]] | None:
@@ -248,14 +250,14 @@ def early(ecosystem: str, version: str) -> bool:
 
 def newest_first(ecosystem: str, versions: Iterable[str]) -> list[str]:
     """The versions in order, without what is no version."""
-    known = [(parsed.key, parsed.tail, text) for text in versions if (parsed := parse(ecosystem, text))]
-    return [text for *_, text in sorted(known, reverse=True)]
+    known = [(parsed, text) for text in versions if (parsed := parse(ecosystem, text))]
+    return [text for _, text in sorted(known, reverse=True)]
 
 
 def spelled(ecosystem: str, version: str, versions: Collection[str]) -> str:
     """The same version as a registry writes it, since pip takes `3.0` for PyPI's 3.0.0; the text itself where it has none like it."""
     at = None if version in versions else parse(ecosystem, version)
-    return next((text for text in versions if at and (other := parse(ecosystem, text)) and other[:1] + other[5:6] == at[:1] + at[5:6]), version)
+    return next((text for text in versions if at and parse(ecosystem, text) == at), version)
 
 
 def public(version: str) -> str:

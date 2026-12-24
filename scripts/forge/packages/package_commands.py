@@ -52,8 +52,8 @@ def question(text: str, project: _projects.Project, ecosystem: str | None) -> _r
         if _ranges.readable("npm", wanted) or re.fullmatch(r"[A-Za-z][\w.-]*", wanted):
             return _rows.Question("npm", npm[1], wanted, "npm")
     if known == "pypi":
-        if npm and npm[2] and _rows.valid("pypi", npm[1]):  # `requests@2.31`, as uv takes it.
-            wanted = "" if npm[2] == "latest" else f"=={npm[2]}"
+        if npm and npm[2] and _rows.valid("pypi", npm[1]):  # `requests@2.31`, as uv takes it, or `requests@>=2.31`.
+            wanted = "" if npm[2] == "latest" else npm[2] if _ranges.readable("pypi", npm[2]) else f"=={npm[2]}"
             if _ranges.readable("pypi", wanted):
                 return _rows.Question("pypi", _rows.python_name(npm[1]), wanted, "pypi")
         python = python or _python.requirement(text, "", "")
@@ -99,7 +99,7 @@ def _changed(project: _projects.Project, args: argparse.Namespace) -> tuple[_cha
 def _worst(verdicts: list[_verdicts.Verdict]) -> list[_verdicts.Verdict]:
     """One verdict for each version of a package, the worst first. Several lockfiles may bring in the same one, each from another version."""
     kept: dict[tuple[str, ...], _verdicts.Verdict] = {}
-    for verdict in sorted(verdicts, key=lambda verdict: (-_verdicts.ORDER.index(verdict.word), not verdict.question.direct, verdict.question)):
+    for verdict in sorted(verdicts, key=lambda verdict: (-_verdicts.ORDER.index(verdict.word), not verdict.question.direct, verdict.question.again, verdict.question)):
         first = kept.setdefault((*verdict.question[:2], verdict.version or verdict.question.range, verdict.question.local), verdict)
         first.reasons += [reason for reason in verdict.reasons if reason not in first.reasons]
     return list(kept.values())
@@ -117,24 +117,32 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if not args.names and not args.changed:
         raise ValueError("Name a package, such as `packages check react`, or add --changed to check what this branch brought in.")
     project = _projects.whole(root, everything=args.changed)
-    typed = [question(name, project, args.ecosystem) for name in args.names]
+    typed, unread = [], []
+    for name in args.names:
+        try:
+            typed.append(question(name, project, args.ecosystem))
+        except ValueError as exc:
+            if len(args.names) == 1:
+                raise
+            unread.append(str(exc).removesuffix("."))
     questions = list(dict.fromkeys(row for asked in typed for row in _here(asked, project)))
     change, base = _changed(project, args) if args.changed else (_changes.Change([], [], []), None)
     questions += change.questions
     bench = _judge(project, args, [asked[:2] for asked in typed])
     verdicts = _worst(bench.answers(questions))
-    hidden = [*change.open, *_unlisted(bench, change, verdicts)]
+    hidden = [*unread, *change.open, *_unlisted(bench, change, verdicts)]
     bench.library.tidy()
     # What may hide a package that the change brought in keeps the whole from being fine.
     worst = max([verdict.word for verdict in verdicts] + [_verdicts.UNKNOWN] * bool(hidden), key=_verdicts.ORDER.index, default=_verdicts.FINE)
-    shown = [verdict for verdict in verdicts if verdict.word != _verdicts.FINE or verdict.question.direct]
+    shown = [verdict for verdict in verdicts if verdict.word != _verdicts.FINE or verdict.question.direct and not verdict.question.again]
     dates = sorted(verdict.facts.asked for verdict in verdicts if verdict.facts and verdict.facts.asked)
     told = any(reason.kind == "network" for verdict in verdicts for reason in verdict.reasons)
     # Whether a package fits this project cannot be told without the files that nobody could read.
-    gaps = list(dict.fromkeys([*hidden, *project.missing, *change.gaps, *([] if told else bench.library.client.gaps())]))
+    missing = project.missing(None if args.names else [verdict.question.file for verdict in verdicts])
+    gaps = list(dict.fromkeys([*hidden, *missing, *change.gaps, *([] if told else bench.library.client.gaps())]))
     unasked = bool(hidden) or any(verdict.word == _verdicts.UNKNOWN for verdict in verdicts)
     return {**({"compared_with": base} if args.changed else {}), **_place(project, root), "success": worst == _verdicts.FINE, "verdict": worst,
-            "counts": dict(Counter(verdict.word for verdict in verdicts)), "packages": [_verdicts.row(verdict) for verdict in shown[:_reports.SHOWN]],
+            "counts": dict(Counter(verdict.word for verdict in verdicts)), "packages": [_reports.row(verdict) for verdict in shown[:_reports.SHOWN]],
             "not_shown": len(verdicts) - len(shown[:_reports.SHOWN]), "gaps": gaps, "asked": {"first": dates[0], "last": dates[-1]} if dates else None,
             "next_action": _reports.after_check(worst, named=bool(args.names), count=len(verdicts), unasked=unasked, whole=not gaps)}
 
@@ -153,7 +161,7 @@ def upgrade(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     project = _projects.whole(root)
     name = _known(project, args.name, args.ecosystem)
     bench = _judge(project, args, [name])
-    rows = [row for row in project.wanted if (row.ecosystem, row.name) == name and row.kind != _rows.NESTED]
+    rows = [row for row in project.wanted if (row.ecosystem, row.name) == name and row.kind not in _rows.NESTED]
     if not rows and any((row.ecosystem, row.name) == name and not row.local for row in project.held):
         if args.to:
             raise ValueError(f"{name[1]} came along with other packages, whose ranges decide its version. Upgrade what brings it in, or ask the user about an override.")
