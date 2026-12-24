@@ -12,7 +12,7 @@ import re
 
 from ..changes import leftover_comments as _leftover_comments
 from ..pull_requests import merge_loss as _merge_loss
-from .request_words import NAME, stems
+from .request_words import NAME, spellings, stem, stems
 
 JOINED = 5  # Letters past which a word is also looked for in two parts, such as `rate_limit` for `ratelimit`.
 MOST = 50  # Mentions of one word that count; a file that repeats it further says no more.
@@ -48,41 +48,39 @@ def count(text: str, wanted: Collection[str]) -> Counter[str]:
     """How often a text says each of the `wanted` stems."""
     said: Counter[str] = Counter()
     for name, times in Counter(NAME.findall(text)).items():
-        for stem in stems(name):
-            if stem in wanted:
-                said[stem] += times
+        for word in stems(name):
+            if word in wanted:
+                said[word] += times
     return said
 
 
 @functools.lru_cache(maxsize=None)
 def _stem(word: bytes) -> str:
-    return "".join(_leftover_comments._words(word.decode()))
+    return stem(word.decode().lower())
 
 
 def counted(data: bytes, wanted: Iterable[str]) -> dict[str, int]:
     """What `count` comes to for a file with a few words, many times faster: only the names around each are looked at."""
     lower, joined = data.lower(), None
-    said = {}
-    for stem in wanted:
-        key = stem.encode()
-        if not stem.isascii():
-            times = count(data.decode("utf-8", "replace"), {stem})[stem]
-        else:
-            times, at = 0, lower.find(key)
+    said: Counter[str] = Counter()
+    for asked in wanted:
+        if not asked.isascii():
+            said[asked] = count(data.decode("utf-8", "replace"), {asked})[asked]
+            continue
+        for key in map(str.encode, spellings(asked)):
+            at = lower.find(key)
             while at >= 0:
                 # A word begins after what is no letter, and in the middle of a name with a capital.
                 before, first = data[at - 1:at] if at else b"", data[at:at + 1]
                 if not before.isalpha() if first.islower() else not before.isupper() or data[at + 1:at + 2].islower():
                     if word := WORD.match(data, at):
                         after = WORD.match(data, word.end())
-                        times += _stem(word[0]) == stem or bool(after) and _stem((word[0] + after[0]).lower()) == stem
+                        said[asked] += _stem(word[0]) == asked or bool(after) and _stem(word[0] + after[0]) == asked
                 at = lower.find(key, at + len(key))
-            if len(stem) > JOINED:
+            if len(asked) > JOINED:
                 joined = lower.replace(b"_", b"") if joined is None else joined
-                times += max(0, joined.count(key) - lower.count(key))
-        if times:
-            said[stem] = times
-    return said
+                said[asked] += max(0, joined.count(key) - lower.count(key))
+    return +said
 
 
 def place(path: str, text: str, wanted: Collection[str], *, closely: bool = False) -> Place:
@@ -92,14 +90,14 @@ def place(path: str, text: str, wanted: Collection[str], *, closely: bool = Fals
     if said and closely:
         for line in text.split("\n"):
             if name := defined(line)[0]:
-                defines.update(stem for stem in stems(name) if stem in wanted)
+                defines.update(word for word in stems(name) if word in wanted)
     return Place(path, len(text.encode()), said, named(path), defines)
 
 
 @functools.lru_cache(maxsize=None)
 def named(path: str) -> frozenset[str]:
     """The words in a file's path, without its ending."""
-    return frozenset(stem for name in NAME.findall(path.rpartition(".")[0]) for stem in stems(name))
+    return frozenset(word for name in NAME.findall(path.rpartition(".")[0]) for word in stems(name))
 
 
 Key = tuple[float | str, ...]

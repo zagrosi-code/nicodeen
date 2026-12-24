@@ -5,8 +5,9 @@ from __future__ import annotations
 import ast
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
+import heapq
 from itertools import accumulate
 import math
 from pathlib import PurePosixPath
@@ -17,21 +18,36 @@ from ..changes import changed_file as _changed_file
 from ..changes import leftover_comments as _leftover_comments
 from ..pull_requests import merge_loss as _merge_loss
 from .code_search import defined
-from .request_words import COMMON, stems
+from .request_words import COMMON, stem, stems
 
 PART = 30_000  # Bytes that a part may hold, so that it stays readable at once with its imports and what it will still grow by.
 FEW = 2  # Definitions below which there is nothing to sort.
 NAMESAKES = 4  # Definitions of one name that a use of it may mean.
+OFTEN = 50  # Definitions past which a word in their names sets none of them apart.
 NESTED = .6  # The share of a file in one class from which that class is what has to split.
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
 OPENS = re.compile(r"\s*(?:[\w@]+\s+)*(?!(?:if|for|while|switch|catch|return|await|new|super|function|import)\b)([A-Za-z_$#][\w$]*)\s*(?:<[^()]*>)?\($")  # Parameters on lines of their own.
 # What a class or an object holds in JavaScript: `private save = (…) => {`, `title: string;`, `run: async () => {`.
 MEMBER = re.compile(r"\s*(?:(?:private|public|protected|static|readonly|override|declare|accessor)\s+)*([A-Za-z_$#][\w$]*)\s*[?!]?\s*(?:=(?![=>])|:(?!:))")
 SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"})
-HOLDS = re.compile(r"(?:\w+\s+)*(?:impl(?:<[^{]*?>)?\s+(?:[\w:<>', ]+\s+for\s+)?|namespace\s+|extension\s+|record\s+|object\s+|actor\s+|mod\s+)([A-Za-z_][\w.]*)")
+HOLDS = re.compile(r"(?:\w+\s+)*(?:impl(?:<[^{]*?>)?\s+(?:[\w:<>', ]+\s+for\s+)?|namespace\s+|extension\s+|record\s+|object\s+|actor\s+|mod\s+|macro_rules!\s*)([A-Za-z_][\w.]*)")
 # What holds definitions that could stand elsewhere: a class or the like, or an object. Those inside a function share what it holds.
 ENTERED = re.compile(r"\b(?:class|struct|interface|trait|impl|namespace|module|object|extension|actor|record|enum|protocol|mod)\b(?!.*=>)|(?:[=(:,]|\bdefault|\breturn)\s*\{\s*$")
-DECORATES = re.compile(r"\s*(?:@\w|#?\[|--\s)")
+DECORATES = re.compile(r"\s*(?:@\w|#?\[|--\s|template\s*<)")
+# The head of a definition is read up to its body, and the brackets in it are passed over.
+HEAD = re.compile(r"[A-Za-z_$][\w$]*|::|->|=>|[=!]=|[^\s\w]")
+MARKED = re.compile(r"\s*(?:@[\w.:]+(?:\([^()]*\))?\s*)*")  # Annotations on the line of what they are for.
+OPENING, CLOSING = frozenset("([{<"), frozenset(")]}>")
+# Words before a bracket or a body that are no name.
+NO_NAMES = frozenset("""if else for foreach while do switch case catch try finally return throw await yield new delete super base import using lock fixed when guard defer repeat
+    public private protected internal static final const readonly abstract override virtual sealed async inline extern unsafe default operator required""".split())
+NO_DEFINITION = re.compile(r"\s*(?:#\s*(?:if|else|elif|end|ifdef|ifndef|endif|region|endregion|pragma|undef|include|import|nullable|warning|error|line)"
+                           r"|use|using|import|include|export|package|friend)\b")
+APART = frozenset({"private", "protected", "public"})  # What Rails writes above definitions that it moves further in.
+# Lines that go on with the statement above them, or close it, though they stand no further in.
+GOES_ON = re.compile(r"\s*(?:[)\]}{.,;:?|&+*/=<>-]|(?:end|else|elif|elsif|catch|except|finally|rescue|ensure|when|where|then|do|in)\b)")
+BY_WORD = frozenset({".rb", ".ex", ".exs", ".lua"})  # Languages that close a body with a word rather than a bracket.
+OUTDENTED = re.compile(r"\s*(?:[#;,]|(?:public|private|protected|signals|slots)\b[^;{(]*:\s*$)")  # What may stand further out than the class it is in.
 # Strings in Rust may go on over many lines and hold code. What else may hold a quote is there to be passed over.
 RUST = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\[^\n']{1,10}|[^'\\\n])'|(?P<text>\bb?r(?P<marks>#*)".*?"(?P=marks)|"(?:\\.|[^"\\])*")""", re.DOTALL)
 
@@ -66,7 +82,7 @@ class Part:
 @dataclass
 class Plan:
     parts: list[Part]
-    rest: Part  # What stands above and below the definitions, or outside the class they are in, and stays where it is.
+    rest: Part  # What stands above, below and between the definitions, or outside the class they are in, and stays where it is.
     inside: str  # The class that holds nearly all of the file, or "".
     shared: list[str]  # What most parts use, and so belongs in a place of its own or stays.
     kept: float  # The share of all uses that stay within a part.
@@ -88,27 +104,27 @@ class Plan:
 
 
 def _python(text: str) -> Iterator[tuple[int, int, str]]:
-    """Each definition of a Python file with its depth and line."""
+    """Each statement of a Python file, or of a class in it, with its line, its indentation and the name it defines, or ""."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         tree = ast.parse(text)
-    bodies = [(0, tree.body)]
+    bodies = [tree.body]
     while bodies:
-        depth, body = bodies.pop()
-        for node in body:
+        for node in bodies.pop():
+            first, name = node.lineno, ""
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                yield min([node.lineno, *(item.lineno for item in node.decorator_list)]) - 1, depth, node.name
+                first, name = min([node.lineno, *(item.lineno for item in node.decorator_list)]), node.name
                 if isinstance(node, ast.ClassDef):
-                    bodies.append((depth + 1, node.body))
+                    bodies.append(node.body)
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 target = node.targets[0] if isinstance(node, ast.Assign) else node.target
                 target = target.elts[0] if isinstance(target, ast.Tuple) and target.elts else target
-                if isinstance(target, ast.Name):
-                    yield node.lineno - 1, depth, target.id
+                name = target.id if isinstance(target, ast.Name) else ""
+            yield first - 1, node.col_offset, name
 
 
 def _others(bare: list[str], quoted: set[int], script: bool) -> Iterator[tuple[int, int, str]]:
-    """The same for a language that is read by its lines: a definition begins on its line, and its indentation is its depth."""
+    """The definitions in a language that is read by its lines, in the same way."""
     for number, line in enumerate(bare):
         if number + 1 in quoted or not line.strip():
             continue
@@ -120,31 +136,143 @@ def _others(bare: list[str], quoted: set[int], script: bool) -> Iterator[tuple[i
             yield number, len(line) - len(line.lstrip()), name
 
 
+def _balance(line: str) -> int:
+    """How many more brackets a line opens than it closes."""
+    return sum(map(line.count, "([{")) - sum(map(line.count, ")]}"))
+
+
+def _even(bare: list[str]) -> Iterator[str]:
+    """The lines of a Ruby file with those further in below a `private` moved back to where the definitions above it stand."""
+    at, step = -1, 0
+    for line in bare:
+        inward = len(line) - len(line.lstrip())
+        if line.strip() in APART:
+            at, step = inward, 0
+        elif line.strip() and inward < at:
+            at, step = -1, 0
+        elif line.strip() and at >= 0:
+            step = step or inward - at
+        yield line[min(step, inward):]
+
+
+def _called(statement: str, member: bool) -> str:
+    """The name that a definition gives whose first line alone does not tell, such as a method with its parameters on many lines, or "".
+
+    Outside of a class it needs a body, or a value of many lines as in `app.use = function (…) {`, because a call looks the same otherwise.
+    """
+    name = last = ""
+    depth = dots = 0
+    if NO_DEFINITION.match(statement):
+        return ""
+    for found in HEAD.finditer(statement, MARKED.match(statement).end()):
+        token = found[0]
+        if not depth:
+            if token in {"{", "=>", "=", ";"}:
+                member = member or token in {"{", "=>"} and bool(name) or token == "=" and dots > 0 and last != "exports" and "\n" in statement.strip()
+                break
+            if token == "(":
+                name = name or last
+            elif NAME.fullmatch(token) and not name:
+                last = "" if token in NO_NAMES else token.lstrip("$")
+            dots += token == "."
+        depth += (token in OPENING) - (token in CLOSING)
+    return (name or last) if member else ""
+
+
+def _statements(bare: list[str], quoted: set[int], named: Mapping[int, str], span: range, depth: int, by_word: bool) -> Iterator[tuple[int, str]]:
+    """What stands as far in as the `named` definitions, with its line and its name, or "" where the line does not tell it."""
+    held, body = 0, False
+    for number in span:
+        line = bare[number]
+        if number in named:
+            yield number, named[number]
+            held, body = 0, False
+        elif held <= 0 and line.strip() and number + 1 not in quoted:
+            if len(line) - len(line.lstrip()) > depth:
+                body = by_word
+            elif GOES_ON.match(line):
+                body = False
+            elif not body:
+                yield number, ""
+        held = max(0, held + _balance(line))
+
+
+def _closes(bare: list[str], quoted: set[int], first: int, last: int, depth: int) -> int:
+    """The line after the last one of a class whose members stand so far in, from the `first` of them on."""
+    held = 0
+    for number in range(first, last):
+        line = bare[number]
+        if held <= 0 and line.strip() and number + 1 not in quoted and len(line) - len(line.lstrip()) < depth and not OUTDENTED.match(line):
+            return number
+        held = max(0, held + _balance(line))
+    return last
+
+
+def _goes_with(statement: str, name: str, names: Collection[str]) -> bool:
+    """Whether a statement below a definition only exports it, or sets something on it as in `Desk.title = "Desk"`. Of the `names` defined there it holds no other."""
+    return bool(re.match(rf"\s*(?:export\b|(?:module\.)?exports\b|{re.escape(name)}\.[\w.]+\s*=(?!=))", statement)) and {*NAME.findall(statement)} & {*names} == {name}
+
+
+def _cut(items: list[tuple[int, str]], bare: list[str], notes: Mapping[int, _changed_file.Note], start: int, end: int) -> Iterator[tuple[Block, int]]:
+    """The definitions among the statements of a level, each from the comments above it to the next statement that is not a part of it, with its own line."""
+    names = {name for _, name in items if name}
+    tops = [*(above(bare, notes, first, start) for first, _ in items), end]
+    at = 0
+    while at < len(items):
+        first, name = items[at]
+        after = at + 1
+        while name and after < len(items) and not items[after][1] and _goes_with("\n".join(bare[items[after][0]:tops[after + 1]]), name, names):
+            after += 1
+        if name:
+            yield Block(name, tops[at], tops[after]), first
+        at = after
+
+
+def _first(bare: list[str], quoted: set[int], line: int, last: int, by_word: bool) -> int:
+    """The line of the first member of the class on a line, or `last` where it has none."""
+    opened = line if by_word else next((at for at in range(line, last) if "{" in bare[at]), last)
+    return next((at for at in range(opened + 1, last) if bare[at].strip() and at + 1 not in quoted and not GOES_ON.match(bare[at]) and not OUTDENTED.match(bare[at])), last)
+
+
 def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
     """The definitions that share a file or the one class that fills it, the file's bare code, and that class."""
     suffix = PurePosixPath(path).suffix.lower()
-    lines = text.split("\n")
     if suffix == ".rs":
         text = RUST.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["text"] else found[0], text)
     bare, notes, quoted = _changed_file.lex_lines(text.split("\n"), suffix)
+    bare = [*_even(bare)] if suffix == ".rb" else bare
+    parsed, by_word = suffix in _changed_file.PYTHON, suffix in BY_WORD
     try:
-        found = sorted(_python(text)) if suffix in _changed_file.PYTHON else [*_others(bare, quoted, suffix in SCRIPT)]
+        found = sorted(_python(text)) if parsed else [*_others(bare, quoted, suffix in SCRIPT)]
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        found = [*_others(bare, quoted, False)]
-    start, end, inside = 0, len(lines), ""
-    while True:
-        here = [item for item in found if start <= item[0] < end]
-        if not here:
-            return [], bare, inside
-        level = min(depth for _, depth, _ in here)
-        level_ = [(first, name) for first, depth, name in here if depth == level]
-        starts = [above(bare, notes, first, start) for first, _ in level_]
-        spans = [Block(name, first, last) for (_, name), first, last in zip(level_, starts, [*starts[1:], end])]
-        widest, line = max(zip(spans, (first for first, _ in level_)), key=lambda item: item[0].last - item[0].first)
-        deeper = [first for first, depth, _ in here if depth > level and line < first < widest.last]
-        if widest.last - widest.first <= NESTED * (end - start) or len(deeper) < FEW or not ENTERED.search(bare[line]):
-            return spans, bare, inside
-        start, end, inside = deeper[0], widest.last, widest.name
+        found, parsed = [*_others(bare, quoted, False)], False
+
+    def cut(level: int, start: int, begins: int, end: int, member: bool) -> list[tuple[Block, int]]:
+        items = [(first, name) for first, depth, name in found if begins <= first < end and depth == level]
+        if not parsed:
+            items = [*_statements(bare, quoted, dict(items), range(begins, end), level, by_word)]
+        if not parsed and not by_word:
+            ends = [*(first for first, _ in items[1:]), end]
+            items = [(first, name or _called("\n".join(bare[first:last]), member)) for (first, name), last in zip(items, ends)]
+        return [*_cut(items, bare, notes, start, end)]
+
+    start, end, inside = 0, len(bare), ""
+    level = min((depth for _, depth, name in found if name), default=0)
+    chosen = here = cut(level, start, start, end, False)
+    while here:
+        widest, line = max(here, key=lambda item: item[0].last - item[0].first)
+        if widest.last - widest.first <= NESTED * (end - start) or not ENTERED.search(bare[line]):
+            break
+        deeper = [(first, depth) for first, depth, name in found if line < first < widest.last and depth > level and (name or parsed)]
+        first = deeper[0][0] if parsed and deeper else _first(bare, quoted, line, widest.last, by_word)
+        if first == widest.last:
+            break
+        level = min([len(bare[first]) - len(bare[first].lstrip()), *(depth for _, depth in deeper)])
+        start, end = line + 1, _closes(bare, quoted, first, widest.last, level)
+        here = cut(level, start, first, end, True)
+        if len(here) >= FEW:  # Else it may be a namespace around the class.
+            chosen, inside = here, widest.name
+    return [block for block, _ in chosen], bare, inside
 
 
 def above(bare: list[str], notes: Mapping[int, _changed_file.Note], first: int, start: int) -> int:
@@ -155,7 +283,7 @@ def above(bare: list[str], notes: Mapping[int, _changed_file.Note], first: int, 
             if not note.whole:
                 break
         else:
-            while (depth := depth + sum(map(bare[at].count, ")]}")) - sum(map(bare[at].count, "([{"))) > 0 and at > start:
+            while (depth := depth - _balance(bare[at])) > 0 and at > start:
                 at -= 1
             if depth or not DECORATES.match(bare[at]):
                 break
@@ -171,9 +299,8 @@ def _uses(found: list[Block], bare: list[str]) -> tuple[Counter[tuple[int, int]]
     uses: Counter[tuple[int, int]] = Counter()
     for index, block in enumerate(found):
         for name, times in Counter(NAME.findall("\n".join(bare[block.first:block.last]))).items():
-            for owner in owners.get(name, ())[:NAMESAKES]:
-                if owner != index and index not in owners[name]:
-                    uses[index, owner] += times
+            for owner in owners.get(name, ())[:NAMESAKES] if name != block.name else ():
+                uses[index, owner] += times
     users = Counter(owner for _, owner in uses)
     return uses, {owner for owner, times in users.items() if times >= max(6, .2 * len(found))}
 
@@ -182,49 +309,74 @@ def _grouped(found: list[Block], sizes: list[int], uses: Counter[tuple[int, int]
     """Join the two groups that hang together most, again and again, while the result stays small enough."""
     users = Counter(owner for _, owner in uses)
     ties: dict[int, dict[int, float]] = defaultdict(lambda: defaultdict(float))
-    words = [{stem for stem in stems(block.name) if stem not in COMMON} for block in found]
-    spread = Counter(stem for said in words for stem in said)
+    said = [{word for word in stems(block.name) if word not in COMMON} for block in found]
+    holds: dict[str, list[int]] = defaultdict(list)  # The definitions that have a word in their names.
+    for index, words in enumerate(said):
+        for word in words:
+            holds[word].append(index)
     for one, other in uses:
         if one not in shared and other not in shared:
             weight = 1 / math.log2(1 + users[other])
             ties[one][other] += weight
             ties[other][one] += weight
     groups = {index: [index] for index in range(len(found))}
-    size = dict(enumerate(sizes))
+    home, size = [*groups], dict(enumerate(sizes))  # The group that each definition is in.
 
     def join(one: int, other: int) -> None:
+        for member in groups[other]:
+            home[member] = one
         groups[one] += groups.pop(other)
         size[one] += size.pop(other)
+        said[one] |= said[other]
         for third, weight in ties.pop(other, {}).items():
             ties[third].pop(other, None)
             if third != one:
                 ties[one][third] += weight
                 ties[third][one] = ties[one][third]
 
-    while pairs := [(-weight / math.sqrt(len(groups[one]) * len(groups[other])), one, other) for one, row in ties.items()
-                    for other, weight in row.items() if one < other and size[one] + size[other] <= most]:
-        _, one, other = min(pairs)
-        join(one, other)
+    def pull(one: int, other: int) -> tuple[float, int, int]:
+        return -ties[one][other] / math.sqrt(len(groups[one]) * len(groups[other])), one, other
+
+    pairs = [pull(one, other) for one, row in ties.items() for other in row if one < other]
+    heapq.heapify(pairs)
+    while pairs:
+        pair = _, one, other = heapq.heappop(pairs)
+        # A pair that was joined with others since is there again with what holds it now, and one that is too big never fits again.
+        if one in groups and other in groups and size[one] + size[other] <= most and pair == pull(one, other):
+            join(one, other)
+            for third in ties[one]:
+                heapq.heappush(pairs, pull(min(one, third), max(one, third)))
+
+    def fits(one: int, other: int) -> bool:
+        return one != other and size[one] + size[other] <= most
+
     # What nothing ties goes by its name, and else to what stands next to it.
     for index in sorted(groups, key=lambda index: (size[index], index)):
         if size[index] >= most / 5:
             continue
-        said = set().union(*(words[member] for member in groups[index]))
-        others = [other for other in groups if other != index and size[other] + size[index] <= most]
-        if not others:
-            continue
-        alike = {other: math.fsum(1 / spread[stem] for stem in said & set().union(*(words[member] for member in groups[other]))) for other in others}
-        join(max(others, key=lambda other: (alike[other], -min(abs(member - index) for member in groups[other]), -other)), index)
+        alike: dict[int, float] = defaultdict(float)
+        near: dict[int, int] = {}  # How far away the next definition is that shares a word.
+        for word in sorted(word for word in said[index] if len(holds[word]) <= OFTEN):
+            for other in {home[at] for at in holds[word]}:
+                alike[other] += fits(index, other) / len(holds[word])
+            for at in holds[word]:
+                near[home[at]] = min(abs(at - index), near.get(home[at], len(home)))
+        beside = ([home[at] for at in (index - step, index + step) if 0 <= at < len(home) and fits(index, home[at])] for step in range(1, len(home)))
+        best = max(alike, key=lambda other: (alike[other], -near[other], -other)) if any(alike.values()) else min(next(filter(None, beside), []), default=None)
+        if best is not None:
+            join(best, index)
     return [sorted(group) for group in groups.values()]
 
 
-def _about(group: list[int], found: list[Block]) -> list[str]:
-    """The words that set the names in a group apart."""
-    everywhere = Counter(stem for block in found for stem in set(stems(block.name)))
-    here = Counter(stem for index in group for stem in set(stems(found[index].name)) if stem not in COMMON)
-    ranked = sorted(here, key=lambda stem: (-here[stem] * math.log(1 + len(found) / everywhere[stem]), stem))
-    spelled = [Counter(word.lower() for index in group for word in _leftover_comments.WORD.findall(found[index].name) if stem in stems(word)).most_common(1) for stem in ranked]
-    return list(dict.fromkeys(word[0][0] for word in spelled if word))[:3]
+def _about(group: list[int], found: list[Block], everywhere: Counter[str]) -> list[str]:
+    """The words that set the names in a group apart from those `everywhere` in the file."""
+    here = Counter(word for index in group for word in {*stems(found[index].name)} - COMMON)
+    spelled: dict[str, Counter[str]] = defaultdict(Counter)
+    for index in group:
+        for part in _leftover_comments.WORD.findall(found[index].name):
+            spelled[stem(part.lower())][part.lower()] += 1
+    ranked = sorted(here.keys() & spelled.keys(), key=lambda word: (-here[word] * math.log(1 + len(found) / everywhere[word]), word))
+    return list(dict.fromkeys(spelled[word].most_common(1)[0][0] for word in ranked[:3]))
 
 
 def plan(path: str, text: str, most: int = PART) -> Plan | None:
@@ -239,7 +391,8 @@ def plan(path: str, text: str, most: int = PART) -> Plan | None:
     if sum(sum(len(texts[index].encode()) for index in group) >= most / 5 for group in groups) < 2:
         return None
     home = {index: number for number, group in enumerate(groups) for index in group}
-    parts = [Part(_about(group, found), [found[index] for index in group], "".join(texts[index] for index in group)) for group in groups]
+    everywhere = Counter(word for block in found for word in {*stems(block.name)})
+    parts = [Part(_about(group, found, everywhere), [found[index] for index in group], "".join(texts[index] for index in group)) for group in groups]
     inner = 0
     for (user, owner), times in uses.items():
         if home[user] == home[owner]:
@@ -249,6 +402,7 @@ def plan(path: str, text: str, most: int = PART) -> Plan | None:
             row[home[owner]] = row.get(home[owner], 0) + times
     counted = inner + sum(sum(part.uses.values()) for part in parts)
     begins = [*accumulate((len(line.encode()) + 1 for line in lines), initial=0)]
-    around = [Block("", first, last) for first, last in ((0, found[0].first), (found[-1].last, len(lines))) if first < last]
+    edges = [0, *(edge for block in found for edge in (block.first, block.last)), len(lines)]
+    around = [Block("", first, last) for first, last in zip(edges[::2], edges[1::2]) if first < last]
     rest = Part([], around, "".join("\n".join(lines[block.first:block.last]) + "\n" for block in around))
     return Plan(parts, rest, inside, [found[index].name for index in sorted(shared)], inner / counted if counted else 1., begins)

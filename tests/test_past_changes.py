@@ -29,6 +29,32 @@ def test_words_that_a_change_brought_itself_do_not_count(forge, shop):  # noqa: 
     assert "none of its words" in ask(shop)["measure"]["failed"][0]["why"]
 
 
+def test_words_that_stood_there_before_a_change_do_count(forge, shop):  # noqa: F811
+    commit(shop, {"shop/tax.py": "due = invoice.total\n", "shop/till.py": "def close_the_till(till):\n    return till.coins + till.notes\n"}, "Begin with taxes")
+    commit(shop, {"shop/tax.py": "due = round(invoice.total)\n"}, "Round invoice total")
+    # One line comes from another file as it is, and one is new here.
+    commit(shop, {"shop/tax.py": "due = round(invoice.total)\n\n\ndef coins_of(till):\n    return till.coins + till.notes\n", "shop/till.py": "def close_the_till(till):\n    return coins_of(till)\n"}, "Count coins of the till beside taxes")
+    done = changes(forge, shop)
+    assert done["Round invoice total"].own["shop/tax.py"].said == {"round": 1}
+    moved = done["Count coins of the till beside taxes"]
+    assert moved.own["shop/tax.py"].said == {"coin": 1, "till": 1} and moved.own["shop/tax.py"].defines == {"coin": 1}
+    # What the till lost and got again stood there before.
+    assert not moved.own["shop/till.py"].said
+    assert ask(shop)["measure"]["search"]["within"] == 4
+
+
+@pytest.mark.skipif(os.name != "posix", reason="only a POSIX name may hold any byte")
+def test_files_and_names_that_are_not_utf_8(forge, shop):  # noqa: F811
+    text = "# coding: latin-1\n# Preis je Stück\ndef price(parcel):\n    return parcel.weight  # für Größe\n".encode("latin-1")
+    (shop / "shop/prices.py").write_bytes(text)
+    commit(shop, {}, "Weigh parcels")
+    (shop / "shop/prices.py").write_bytes(text.replace(b"parcel.weight", b"parcel.weight * parcel.height"))
+    commit(shop, {}, "Height of parcels counts as well")
+    assert forge.own_code.read(shop).code["shop/prices.py"].encode() == (shop / "shop/prices.py").read_bytes().replace(b"\xfc", b"?").replace(b"\xf6", b"?").replace(b"\xdf", b"?")
+    change = changes(forge, shop)["Height of parcels counts as well"]
+    assert change.right.keys() == {"shop/prices.py"} and change.own["shop/prices.py"].said == {"height": 1, "parcel": 1}
+
+
 def test_the_new_name_of_a_file_does_not_count_either(forge, shop):  # noqa: F811
     text = (shop / "shop/stock.py").read_text()
     git(shop, "mv", "shop/stock.py", "shop/warehouse.py")
@@ -109,6 +135,23 @@ def test_a_line_that_brings_something_in_does_not_make_another_file_right(forge,
 def test_code_is_followed_to_where_it_went(forge, shop):  # noqa: F811
     commit(shop, {"shop/invoices.py": INVOICES.split("def remind")[0], "shop/letters.py": "def remind" + (shop / "shop/invoices.py").read_text().split("def remind")[1]}, "Move the reminders out")
     assert changes(forge, shop)["Remind customers of overdue invoices"].right.keys() == {"shop/letters.py"}
+
+
+@pytest.mark.parametrize("longest", [20_000, 0])
+def test_ignore_rules_are_weighed_as_rg_weighs_them(forge, shop, monkeypatch, longest):  # noqa: F811
+    monkeypatch.setattr(forge.own_code, "ARGUMENTS", longest)
+    write(shop, {".gitignore": "shop/*.py\napi/\n", ".ignore": "Mail.py\n", "api/a.py": "", "api/v[1]/b.py": "", "api/v[1]/deep/b.py": "", "api/v[1]/c.py": "", "api/v[1]/d.py": "",
+                 "api/v[1]/.ignore": "# Only some.\n/c.py\nb.py\n", "Mail.py": "", "shop/Mail.py": ""})
+    git(shop, "add", "-fA")
+    # Git tracks these, and `rg --files` leaves them out. Where a rule lies in the folder of another, it starts from there, and letters have to match.
+    assert forge.own_code._hidden(shop, names := forge.own_code._listed(shop).names) == {name for name in names if name.startswith("api/") or name.startswith("shop/")} | {"Mail.py"}
+    write(shop, {".gitignore": "shop/*.py\n"})
+    ours = {"api/v[1]/b.py", "api/v[1]/deep/b.py", "api/v[1]/c.py", "Mail.py"}
+    assert forge.own_code._hidden(shop, names) == {name for name in names if name.startswith("shop/")} | ours
+    if longest:  # What one lets in again counts over what one of the files before hides.
+        write(shop, {".rgignore": "!b.py\n!shop/stock.py \n", "new/b.py": "", "new/Mail.py": "", "new/e.py": ""})
+        names = forge.own_code._listed(shop).names
+        assert forge.own_code._hidden(shop, names) == {name for name in names if name.startswith("shop/") and name != "shop/stock.py"} | {"api/v[1]/c.py", "Mail.py", "new/Mail.py"}
 
 
 def test_what_an_ignore_rule_hides_counts_as_not_found(shop):  # noqa: F811

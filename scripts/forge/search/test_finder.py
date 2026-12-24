@@ -16,8 +16,8 @@ from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..review import doc_check as _doc_check
 from .code_search import defined
-from .own_code import GREP
-from .request_words import stems
+from .own_code import ARGUMENTS, GREP
+from .request_words import stem, stems
 
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
@@ -37,8 +37,9 @@ JVM = (".java", ".kt", ".groovy")  # Where a test may be called TestInvoice; els
 KIN = {ending: kin for kin in ((".py", ".pyi"), (*SCRIPTS, ".vue", ".svelte"), (*JVM, ".kts", ".scala"), (".cs", ".fs", ".vb"), (".swift", ".m", ".mm"), (".go",), (".rb",),
                                (".php",), (".ex", ".exs"), (".dart",)) for ending in kin}
 C = (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx")
-# What a file with tests holds, and one that only helps them does not.
-HOLDS = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bunittest\b|\bdoctest\b|\bQUnit\b|@test\b|@\w*Test\b|@Property\b"
+# What a file with tests holds, and one that only helps them does not. In Python no test is made by a call.
+IN_PYTHON = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\bunittest\b|\bdoctest\b")
+HOLDS = re.compile(IN_PYTHON.pattern + r"|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bQUnit\b|@test\b|@\w*Test\b|@Property\b"
                    r"|(?<![\w.])(?:it|test|describe|context|suite|scenario|specify|feature|property|should|Deno\.test|QUnit\.\w+)(?:\.\w+)*(?:\s*[(`]|\s+[\"'])"
                    r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\("
                    r"|\[(?:\w*Fact|\w*Theory|\w*Test\w*)\b|#\[(?:[\w:]*\btest|rstest|cfg\(test|Test)|\bproptest!")
@@ -47,7 +48,6 @@ TYPE = re.compile(r"\b(abstract[ \t]+(?:\w+[ \t]+)*?)?(class|struct|interface|en
 TAKEN_ON = ("interface", "trait", "module", "protocol")
 MANY = 12  # Tests from which a name they use says nothing about any of them.
 PARTICULAR = 20  # Names of a file that are looked for at first.
-PATTERN = 20_000  # Characters of names that one search takes: Windows allows 32,767 for a command, and a longer pattern may be too large.
 
 
 def _bare(path: str) -> str:
@@ -66,7 +66,7 @@ def key(path: str) -> str:
 @functools.lru_cache(maxsize=None)
 def said(path: str) -> tuple[str, ...]:
     """The words of that name without their endings."""
-    return tuple(stem for word in re.findall(rf"\d+|{_leftover_comments.WORD.pattern}", _bare(path)) for stem in _leftover_comments._words(word) or (word,))
+    return tuple(stem(word.lower()) for word in re.findall(rf"\d+|{_leftover_comments.WORD.pattern}", _bare(path)))
 
 
 def _near(source: str, test: str, form: bool = False) -> int:
@@ -75,7 +75,7 @@ def _near(source: str, test: str, form: bool = False) -> int:
     one, other = PurePosixPath(source).parent.parts, PurePosixPath(test).parent.parts
     if other and one and other[0] != one[0] and not _recognize_tests.is_test_path(f"{other[0]}/x") or _package(test) and not {*filter(None, _package(source).split("/"))} <= {*other}:
         return -1
-    said, own = {stem for part in other for stem in stems(part)}, {part for part in one if part not in ROOTS}
+    said, own = {word for part in other for word in stems(part)}, {part for part in one if part not in ROOTS}
     near = sum(2 if part in other else not said.isdisjoint(stems(part)) for part in own)
     return near if near >= 2 * len(own) - 2 or not (form or PurePosixPath(source).stem in SHARED) else -1
 
@@ -139,6 +139,10 @@ class Tests:
                 found[fits].append(test)
         return found
 
+    def tries(self, path: str) -> bool:
+        """Whether a file that is called like a test holds one. Code may be called so as well, such as `self_test.py`."""
+        return _recognize_tests.is_test_path(path) and bool(self._holding([path], 1))
+
     def unsure(self, path: str, text: str) -> bool:
         """Whether a file without a test may have one all the same: many tests use it, the name of one holds all words of its own, or none of the
         names it defines would tell. An import does, unless the package passes them on."""
@@ -169,7 +173,7 @@ class Tests:
         """The first of these files that hold tests, and do not just help some; with a `source` and the `types` it defines, only those that could
         have brought it in."""
         texts = ((test, text_of(self.root, test, self.gaps)) for test in tests)
-        return list(islice((test for test, text in texts if HOLDS.search(text) and (not source or _brings(text, test, source, types))), most))
+        return list(islice((test for test, text in texts if (IN_PYTHON if test.endswith(".py") else HOLDS).search(text) and (not source or _brings(text, test, source, types))), most))
 
     def _by_name(self, path: str, names: Collection[str], most: int, form: bool = False) -> list[str]:
         """The tests named after a file, and by its `form` also those that say its one word in another, such as `test_invoices.py` for `invoice.py`."""
@@ -200,13 +204,13 @@ class Tests:
         for name in sorted(names):
             if len(name) >= room:
                 batches.append([])
-                room = PATTERN
+                room = ARGUMENTS
             batches[-1].append(name)
             room -= len(name) + 1
 
         def grep(*way: str) -> bytes | None:
             try:
-                return _provenance.git_bytes(self.root, *GREP, *way, "--", *marks)
+                return _provenance.git_bytes(self.root, *GREP, "--untracked", *way, "--", *marks)
             except ValueError as exc:
                 if "Perl" in str(exc):
                     return None

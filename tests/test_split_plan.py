@@ -1,6 +1,7 @@
 """Where a file that is too big to read at once would split, in every language that is read by its lines."""
 
 import json
+import time
 
 import pytest
 
@@ -99,6 +100,40 @@ def test_the_comments_and_decorators_of_a_definition_go_with_it(forge):
     text = "import os\n\n\n" + "\n\n".join(front.format(kind) + rows(150) for kind in KINDS)
     plan = forge.split_plan.plan("till.py", text)
     assert [part.text.startswith(front.format(kind)) for part, kind in zip(plan.parts, KINDS, strict=True)] == [True] * 3 and plan.rest.text == "import os\n\n\n"
+
+
+# What opens a file, a definition with its comments whose first line does not say it all, one of its lines, and what stands below the last definition.
+WHOLE = {
+    "till.py": ('class Till:\n    """Takes the money."""\n\n', "    # About the NAME.\n    @cached\n    def NAME(self, total):\nLINES        return total\n", "        total += 1  #",
+                "\n\nif __name__ == '__main__':\n    Till().letter(0)\n"),
+    "till.ts": ("import { Order } from './order';\n\nexport class Till {\n", "  // About the NAME.\n  async NAME({ total, most }: { total: number; most: number }): Promise<number> {\nLINES    return total;\n  }\n",
+                "    total += 1; //", "}\n\nnew Till().letter({ total: 0, most: 1 });\n"),
+    "till.js": ("'use strict';\n\n", "// About the NAME.\nexports.NAME = function (total) {\nLINES  return total;\n};\n", "  total += 1; //", "\nif (require.main === module) {\n  exports.letter(0);\n}\n"),
+    "till.c": ("#include <stdio.h>\n\n", "/* About the NAME. */\nstatic int NAME(int total,\n\t\tint most)\n{\nLINES\treturn total;\n}\n", "\ttotal += 1; //", '\nMODULE_LICENSE("GPL");\n'),
+    "Till.java": ("package shop;\n\npublic class Till {\n\n", "    /** About the NAME. */\n    @Override\n    Map<String, Integer> NAME(@Nullable Order order,\n            int total) throws IOException {\nLINES        return of(total);\n    }\n",
+                  "        total += 1; //", "}\n"),
+    "Till.cs": ("namespace Shop\n{\n    public class Till\n        : Desk,\n          IOpen\n    {\n",
+                '        /// <summary>About the NAME.</summary>\n        [HttpGet("NAME")]\n        public (int Paid, int Due) NAME(\n            int total,\n            int most)\n        {\nLINES            return (total, most);\n        }\n',
+                "            total += 1; //", "    }\n}\n"),
+    "till.rb": ("module Shop\n  class Till\n    include Money\n\n    private\n\n", "      # About the NAME.\n      def NAME(total)\nLINES        total\n      end\n", "        total += 1 #", "  end\nend\n"),
+}
+
+
+@pytest.mark.parametrize("path", WHOLE)
+def test_a_group_holds_whole_definitions_and_nothing_else(forge, path):
+    opens, definition, line, ends = WHOLE[path]
+    made = [definition.replace("LINES", rows(200, f"{line} keeps this as long as real code is")).replace("NAME", kind) for kind in KINDS]
+    plan = forge.split_plan.plan(path, opens + "\n".join(made) + ends)
+    assert names(plan) == [[kind] for kind in KINDS]
+    assert [part.text.strip("\n") for part in plan.parts] == [text.strip("\n") for text in made]
+    assert plan.rest.text.split() == (opens + ends).split()
+
+
+def test_a_long_flat_file_is_planned_in_no_time(forge):
+    text = "".join(f"KEY_{number} = 'what the key of number {number} stands for'\n" for number in range(6000))
+    began = time.process_time()
+    assert len(forge.split_plan.plan("codes.py", text).parts) > 10
+    assert time.process_time() - began < 5  # It takes a tenth of a second. Weighing every pair of groups anew at each step took minutes.
 
 
 def test_rust_tests_are_a_part_and_code_in_a_string_is_none(forge):

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 import math
+import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -15,11 +16,13 @@ from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
 from . import obstacles as _obstacles
+from . import own_code as _own_code
+from . import past_changes as _past_changes
 from . import purpose as _purpose
 from .code_search import defined
 from .own_code import Sources
 from .past_changes import History
-from .replay import ONE_READ, Replay, replay
+from .replay import ONE_READ, Replay, judged, replay
 
 FILE = f"{_policy.STATE_DIRS[0]}/agent-ready.json"
 VERSION = 1  # Of the file and of the measure behind it: a search that ranks otherwise finds other changes.
@@ -55,10 +58,6 @@ class State:
         """The changes that were kept, unless another version of the measure judged them."""
         return {*self.found, *self.missed} if self.version == VERSION else set()
 
-    def holds(self, path: str) -> bool:
-        """Whether a tool's file lies in a place that was known."""
-        return any(path.startswith(name) if name.endswith("/") else path.endswith(name[1:]) if name.startswith("*") else path == name for name in self.floods)
-
 
 def load(root: Path) -> State | None:
     if not _storage.has_record(path := root / FILE):
@@ -75,6 +74,14 @@ def load(root: Path) -> State | None:
 def _sizes(done: Replay) -> dict[str, int]:
     return {place.path: place.size for place in done.search.places
             if place.size > ONE_READ and place.path not in done.sources.made and PurePosixPath(place.path).suffix in _integrity.CODE_SUFFIXES}
+
+
+def _on_disk(file: Path) -> int:
+    """The size of a file that was too long to read, or closed."""
+    try:
+        return file.lstat().st_size
+    except OSError:
+        return 0
 
 
 def _silent(sources: Sources) -> dict[str, tuple[list[str], int]]:
@@ -126,17 +133,38 @@ class _Compared:
     sizes: dict[str, int]  # Today's, and the ceilings by today's names.
     ceilings: dict[str, int]
     silent: dict[str, tuple[list[str], int]]
-    broken: list[dict[str, str]]
+    broken: list[dict[str, Any]]
 
 
-def _compared(root: Path, old: State, done: Replay) -> _Compared:
+def _known(old: State, sources: Sources) -> dict[str, set[str]]:
+    """For each file of a tool that a search brings up, the places that were known in which it lies: folders, endings and the file itself."""
+    places, endings = {*old.floods}, [name for name in old.floods if name.startswith("*")]
+    return {path: places & {path, *(f"{folder}/" for folder in PurePosixPath(path).parents)} | {name for name in endings if path.endswith(name[1:])} for path in sources.made}
+
+
+def _unknown(old: State, sources: Sources) -> set[str]:
+    return {path for path, places in _known(old, sources).items() if not places}
+
+
+def _worse(then: int, now: int, lost: int) -> bool:
+    """Whether fewer of the kept changes are found by more than a project loses as it grows, and by more than chance."""
+    won = now - (then - lost)
+    return then - now > GIVE * then and then - now >= CHANCE * math.sqrt(lost + won)
+
+
+def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
+    """The kept changes `done` again, and the `last` ones, which tell whether what a tool wrote since comes up in searches."""
     sizes, silent = _sizes(done), _silent(done.sources)
     ceilings = _moved(old, sorted(sizes), done)
+    sizes |= {path: _on_disk(root / os.fsdecode(done.sources.names[path])) for path in ceilings if path in done.sources.unread}
     broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (f"it was kept at {ceilings[path]:,} and may pass that by {SLACK:.0%}" if path in ceilings else f"one read shows {ONE_READ:,}")}
               for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
-    for fix in _obstacles.worth(done, _obstacles.floods(done.sources, done.changes)):
-        if new := sorted(path for path in fix.hides if not old.holds(path)):
-            broken.append({"kind": "flood", "path": fix.path, "text": f"{_wording.plural(len(new), 'file')} that a tool wrote or that came from elsewhere, and searches bring up: put this into .ignore, or keep it out of Git"})
+    unknown = _unknown(old, last.sources)
+    for fix in _obstacles.worth(root, last, _obstacles.floods(last.sources, last.changes)) if unknown else ():
+        if new := fix.hides & unknown:
+            ways = _obstacles.hiding(fix)
+            broken.append({"kind": "flood", "path": fix.path, "text": f"{_wording.plural(len(new), 'file')} that a tool wrote or that came from elsewhere, and searches bring up{_obstacles.unsigned(fix)}. "
+                           f"Put {ways['line']} into .ignore" + (f" ({ways['but']} leaves one of those in searches)" if "but" in ways else "") + ", or keep what a tool wrote out of Git"} | ways)
     for kind, most in old.silent.items():
         mute = silent.get(kind, ([], 0))[0]
         if len(mute) > most:
@@ -144,8 +172,7 @@ def _compared(root: Path, old: State, done: Replay) -> _Compared:
                        for path in _newest(root, mute, done.history)[:len(mute) - most]]
     then, still = _then(old, done), done.score.within
     lost = [change.subject for change, found in zip(done.changes, done.found) if change.sha in old.found and not found.within]
-    won = still - (then - len(lost))
-    if then - still > GIVE * then and then - still >= CHANCE * math.sqrt(len(lost) + won):
+    if _worse(then, still, len(lost)):
         broken.append({"kind": "found", "path": "", "text": f"searches find {still} of {len(done.changes)} kept changes in time; it was {then}. Lost, for example: {_wording.some(lost, 3)}"})
     return _Compared(sizes, ceilings, silent, broken)
 
@@ -166,21 +193,22 @@ def _faded(old: State, done: Replay) -> bool:
     return len(done.changes) * 2 < len({*old.found, *old.missed}) or not done.changes
 
 
-def _report(held: State, broken: list[dict[str, str]], compared: dict[str, int] | None) -> dict[str, Any]:
+def _report(held: State, broken: list[dict[str, Any]], compared: dict[str, int] | None) -> dict[str, Any]:
     return {"success": not broken, "file": FILE, "ceilings": {"sizes": len(held.sizes), "floods": len(held.floods), "silent": held.silent}, "since_kept": compared, "broken": broken}
 
 
-def check(root: Path) -> dict[str, Any]:
+def check(root: Path, most: int) -> dict[str, Any]:
     old = load(root)
     if old is None:
         raise ValueError(f"There is no {FILE} to check against. Write it once with agent-ready --keep, and commit it.")
-    _, done = replay(root, most=0, pinned=old.pinned)
+    sources, history = _own_code.read(root), _past_changes.read(root)
+    last, done = judged(root, sources, history, most=most if _unknown(old, sources) else 0, pinned=old.pinned)
     if done.history.shallow and old.pinned - {commit.sha[:12] for commit in done.history.commits}:
         raise ValueError(PARTIAL)
     count = len({*old.found, *old.missed})
     note = (f"Only {len(done.changes)} of {_wording.plural(count, 'kept change')} can still be compared: run agent-ready --keep, which takes newer ones." if count else
-            "No past change was kept, so only sizes, generated files and first lines are held: run agent-ready --keep once some can be replayed.")
-    return _report(old, _compared(root, old, done).broken, since(done, old)) | {"note": note if _faded(old, done) else ""}
+            "No past change was kept, so sizes and first lines are held, but not how code is found: run agent-ready --keep once some can be replayed.")
+    return _report(old, _compared(root, old, done, last).broken, since(done, old)) | {"note": note if _faded(old, done) else ""}
 
 
 def keep(root: Path, most: int) -> dict[str, Any]:
@@ -189,28 +217,28 @@ def keep(root: Path, most: int) -> dict[str, Any]:
     last, kept = replay(root, most=most, pinned=old.pinned if old else ())
     if last.history.shallow and len(last.changes) < most:
         raise ValueError(PARTIAL)
-    today = sorted(fix.path for fix in _obstacles.floods(last.sources, last.changes))
     if old is None:
-        held, broken, compared = State(_sizes(last), today, _spoken(_silent(last.sources)), *_results(last)), [], None
+        places = sorted(fix.path for fix in _obstacles.floods(last.sources, last.changes))
+        held, broken, compared = State(_sizes(last), places, _spoken(_silent(last.sources)), *_results(last)), [], None
     else:
-        now, compared = _compared(root, old, kept), since(kept, old)
+        now, compared = _compared(root, old, kept, last), since(kept, old)
         broken = now.broken
         # What was not read, such as a file that this checkout leaves out, keeps its ceiling.
         sizes = {path: min(size, now.sizes.get(path, size)) for path, size in now.ceilings.items() if path in now.sizes or path not in kept.sources.code}
-        over = {item["path"] for item in broken if item["kind"] == "flood"}
-        floods = [name for name in old.floods if any(State(floods=[name]).holds(path) for path in last.sources.names)]
+        # A place that a search no longer sees is known no more, and a new one is not taken for granted, or it could never be told of.
+        floods = sorted(set().union(*_known(old, last.sources).values()))
         counts = {kind: len(mute) for kind, (mute, _) in now.silent.items()}
         silent = _spoken(now.silent) | {kind: min(count, counts.get(kind, count)) for kind, count in old.silent.items()}
         # Changes that were lost stay on the list, or small losses would add up from one time to the next.
         renew = all(item["kind"] != "found" for item in broken) and (_faded(old, kept) or kept.score.within >= _then(old, kept))
-        held = State(dict(sorted(sizes.items())), sorted({*floods, *today} - over), dict(sorted(silent.items())), *(_results(last) if renew else (old.found, old.missed)))
+        held = State(dict(sorted(sizes.items())), floods, dict(sorted(silent.items())), *(_results(last) if renew else (old.found, old.missed)))
     _storage.write_json(root / FILE, held.as_dict())
     return _report(held, broken, compared) | {"success": True, "written": True}
 
 
 def text(report: dict[str, Any]) -> list[str]:
     held, written = report["ceilings"], "written" in report
-    lines = [f"Wrote {report['file']}: commit it." if written else "Nothing got harder to find." if report["success"] else "This makes the code harder to find:"]
+    lines = [f"Wrote {report['file']}: commit it." if written else "Nothing is past its ceiling." if report["success"] else "This makes the code harder to find:"]
     lines += ["These are above what was kept, and that was not raised:"] if written and report["broken"] else []
     lines += [f"  [{item['kind']}] {item['path']}{': ' if item['path'] else ''}{item['text']}" for item in report["broken"]]
     lines += [advice for kind, advice in ADVICE.items() if any(item["kind"] == kind for item in report["broken"])]

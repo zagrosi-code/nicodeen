@@ -5,17 +5,18 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import math
 from pathlib import Path
 import re
 from typing import NamedTuple
 
 from ..changes import diffs as _diffs
+from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from .code_search import Place, named, place
-from .own_code import CODE, Sources
-from .request_words import asked
+from .own_code import CODE, NO_TEXT, Sources
+from .request_words import COMMON, asked
 
 COMMITS = 3000  # How far back to read; some thousand hold the few hundred changes that can be judged.
 FILES = 8  # A change to more code files than this asks for several places at once.
@@ -71,7 +72,7 @@ class Change:
     subject: str
     words: tuple[str, ...]
     right: dict[str, int]  # Each file it edited, and how many bytes into it the middle one of its lines stands.
-    own: dict[str, Place]  # What it brought to a file itself, which nobody could have searched for.
+    own: dict[str, Place]  # What it brought to a file itself, which nobody could have searched for. What it only rewrote or moved was there.
     absent: frozenset[str]  # Files it created, which were not there to be found.
     age: int  # How many commits are newer.
 
@@ -154,12 +155,21 @@ def _asking(history: History, sources: Sources, most: int, pinned: Collection[st
     return found, others
 
 
-Lines = Counter[str]  # Lines without the spaces around them, by how often they were written.
+Lines = Counter[str]  # Lines without the spaces around them, by how often they come.
 Standing = dict[str, dict[str, list[int]]]  # Where a line stands today: in each file, the bytes at which it starts.
 
 
-def _wrote(root: Path, commits: Iterable[Commit]) -> dict[str, dict[str, Lines]]:
-    """The lines each commit wrote to each code file."""
+class Edit(NamedTuple):
+    """The lines that a commit wrote to a file, and those it took out."""
+    wrote: Lines
+    took: Lines
+
+
+NOTHING = Edit(Counter(), Counter())
+
+
+def _edits(root: Path, commits: Iterable[Commit]) -> dict[str, dict[str, Edit]]:
+    """What each commit did to each code file."""
     if not (shas := "\n".join(commit.sha for commit in commits)):
         return {}
     endings = (f":(icase)*{ending}" for ending in sorted(CODE))
@@ -169,18 +179,17 @@ def _wrote(root: Path, commits: Iterable[Commit]) -> dict[str, dict[str, Lines]]
         if not _provenance.git(root, "config", "--get-regexp", r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$", check=False):
             raise
         raise ValueError("This partial clone lacks the older versions of files that past changes are read from. Fetch them once: git fetch --refetch --no-filter") from exc
-    wrote: dict[str, dict[str, Lines]] = {}
+    edits: dict[str, dict[str, Edit]] = {}
     parts = re.split(rb"(?m)^\x1e([0-9a-f]{40,64})$", raw)[1:]
     for sha, body in zip(parts[::2], parts[1::2]):
-        files, lines = wrote.setdefault(sha.decode(), {}), None
-        for line in body.split(b"\n"):
-            if line.startswith(b"+++ "):
-                name = line[4:].rstrip(b"\t\r")
-                name = _diffs.git_name(name.decode("utf-8", "surrogateescape")) if name.startswith(b'"') else _diffs._decoded(name)
-                lines = files.setdefault(name[2:], Counter()) if name.startswith("b/") else None
-            elif line.startswith(b"+") and lines is not None and (bare := line[1:].strip()):
-                lines[bare.decode("utf-8", "replace")] += 1
-    return wrote
+        files = edits.setdefault(sha.decode(), {})
+        for change in _integrity.parse_diff(body.decode("utf-8", "surrogateescape")):
+            name = _diffs._decoded(change.path.encode("utf-8", "surrogateescape")) if NO_TEXT.search(change.path) else change.path
+            edit = files.setdefault(name, Edit(Counter(), Counter()))
+            for hunk in change.hunks:
+                for lines, side in ((edit.wrote, hunk.added), (edit.took, hunk.removed)):
+                    lines.update(NO_TEXT.sub("?", bare) for _, line in side if (bare := line.strip()))
+    return edits
 
 
 def telling(line: str) -> bool:
@@ -188,13 +197,13 @@ def telling(line: str) -> bool:
     return len(line) >= 12 and len(re.findall(r"\w{2,}", line)) >= 2 and not BRINGS.match(line)
 
 
-def _standing(sources: Sources, asking: Iterable[_Asking], wrote: Mapping[str, Mapping[str, Lines]]) -> Standing:
+def _standing(sources: Sources, asking: Iterable[_Asking], edits: Mapping[str, Mapping[str, Edit]]) -> Standing:
     """Where the lines that these changes wrote stand today: those that tell something anywhere, and the others in the same file."""
     anywhere: set[str] = set()
     inside: dict[str, set[str]] = defaultdict(set)
     for item in asking:
         for file in item.files:
-            for line in wrote.get(item.commit.sha, {}).get(file.new, ()):
+            for line in edits.get(item.commit.sha, {}).get(file.new, NOTHING).wrote:
                 (anywhere if telling(line) else inside[file.now]).add(line)
     found: Standing = defaultdict(dict)
     for path, text in sources.code.items():
@@ -212,15 +221,15 @@ def requests(root: Path, sources: Sources, history: History, *, most: int, pinne
     out. What a change is asked for with is its subject, unless `said` holds something else."""
     # Some lines are gone by now, and their changes with them, so look at more than are needed.
     asking, others = _asking(history, sources, most * 2, pinned, said)
-    wrote = _wrote(root, (item.commit for item in asking))
-    standing = _standing(sources, asking, wrote)
+    edits = _edits(root, (item.commit for item in asking))
+    standing = _standing(sources, asking, edits)
     newest: list[Change] = []
     kept: list[Change] = []
     for item in asking:
         wanted = item.newest and len(newest) < most
         if not wanted and item.commit.sha[:12] not in pinned:
             continue
-        change = _change(item, sources, wrote.get(item.commit.sha, {}), standing)
+        change = _change(item, sources, edits.get(item.commit.sha, {}), standing)
         if change is None:
             others += [(item.age, "what it wrote is gone, or a tool wrote it")] if wanted else []
             continue
@@ -232,25 +241,35 @@ def requests(root: Path, sources: Sources, history: History, *, most: int, pinne
     return newest, kept, Counter(why for age, why in others if age < oldest)
 
 
-def _change(item: _Asking, sources: Sources, wrote: Mapping[str, Lines], standing: Standing) -> Change | None:
+def _says(lines: Lines, words: Collection[str]) -> tuple[Counter[str], Counter[str]]:
+    """How often these lines say each of the words, and how often in the name of what they define."""
+    found = place("", "\n".join(lines.elements()), words, closely=True)
+    return Counter(found.said), Counter(found.defines)
+
+
+def _change(item: _Asking, sources: Sources, edits: Mapping[str, Edit], standing: Standing) -> Change | None:
     """The change as a request, or None where nothing of what it did to code that was there before can be looked for."""
     right: dict[str, int] = {}
-    brought: dict[str, Lines] = defaultdict(Counter)
+    brought: dict[str, tuple[Counter[str], Counter[str]]] = defaultdict(lambda: (Counter(), Counter()))
     called: dict[str, frozenset[str]] = defaultdict(frozenset)
+    taken = Counter(line for path, edit in edits.items() if sources.written(path) for line in edit.took.elements() if telling(line))
     for file in item.files:
-        lines = wrote.get(file.new, Counter())
-        homes = _right(file.now, lines, standing)
+        edit = edits.get(file.new, NOTHING)
+        homes = _right(file.now, edit.wrote, standing)
+        # Without the lines that came from another file as they are, and the words that stood in the lines it took out here.
+        wrote = edit.wrote - (taken - edit.took)
+        new = [now - before for now, before in zip(_says(wrote, item.words), _says(edit.took, item.words))]
         if file.status in "MR":
             right |= {file.now: 0} if file.now in sources.buried else {path: at for path, at in homes.items() if path not in sources.made}
         if file.status in "RC":
             called[file.now] |= named(file.new) - named(file.old)
         for path in dict.fromkeys([file.now, *homes]):
-            for line, times in lines.items():
-                if at := standing.get(line, {}).get(path):
-                    brought[path][line] += min(times, len(at))
+            here = Counter({line: min(times, len(at)) for line, times in wrote.items() if (at := standing.get(line, {}).get(path))})
+            for own, now, most in zip(brought[path], _says(here, item.words), new):
+                own.update(now & most)
     if not right:
         return None
-    own = {path: replace(place("", "\n".join(brought[path].elements()), item.words, closely=True), named=called[path]) for path in dict.fromkeys([*brought, *called])}
+    own = {path: Place("", 0, brought[path][0], called[path], brought[path][1]) for path in dict.fromkeys([*brought, *called])}
     absent = frozenset(file.now for file in item.files if file.status in "AC") - right.keys()
     return Change(item.commit.sha[:12], item.subject, item.words, right, own, absent, item.age)
 
@@ -298,6 +317,8 @@ class Past:
         shared: Counter[int] = Counter()
         whole = 0.
         for word in words:
+            if word in COMMON:  # `asked` left it out of what the changes are known by.
+                continue
             weight = self.rarity(word)
             whole += weight
             ages = self.by_word.get(word, ())

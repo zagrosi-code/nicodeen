@@ -19,8 +19,15 @@ def where(root, *words, code=0):
 def test_where_names_the_place_its_role_and_its_tests(shop):  # noqa: F811
     first = where(shop, "overdue", "invoice", "reminders")["places"][0]
     assert (first["path"], first["line"], first["role"]) == ("shop/invoices.py", 8, "Invoices: what a customer owes and when to say so.")
-    assert first["tests"] == ["tests/test_invoices.py"] and first["run"] == "python -m pytest tests/test_invoices.py"
+    assert first["tests"] == ["tests/test_invoices.py"] and first["run_first"] == "python -m pytest tests/test_invoices.py"
     assert any("Remind customers of overdue invoices" in why for why in first["why"])
+
+
+def test_the_command_runs_the_first_test_and_the_others_are_named(shop):  # noqa: F811
+    commit(shop, {f"tests/test_{name}.py": "from shop.mail import send\n\n\ndef test_it(): send(1, 2)\n" for name in ("letters", "parcels")}, "Test what is sent")
+    assert "    test it with: python -m pytest tests/test_letters.py; also tests/test_parcels.py\n" in run_raw("where", "letters", "customers", "--target-dir", str(shop), "--pretty").stdout
+    commit(shop, {"shop/mail.php": "<?php\nfunction letters() {}\n", "tests/MailTest.php": "<?php\nclass MailTest { function it() { letters(); } }\n"}, "Write letters in PHP")
+    assert "    tests: tests/MailTest.php\n" in run_raw("where", "letters", "--target-dir", str(shop), "--pretty").stdout  # Nothing says what runs it.
 
 
 def test_what_older_changes_were_called_finds_code_that_never_says_it(shop):  # noqa: F811
@@ -42,6 +49,11 @@ def test_where_leaves_out_what_a_tool_wrote_and_names_other_files_called_so(shop
     # A shop calls its sellers vendors.
     assert {place["path"] for place in report["places"]} == {"shop/invoices.py", "shop/new_invoice.py", "shop/staged.py", "shop/vendors/invoice.py"} and report["also"] == ["docs/invoices.md"]
     assert [place["path"] for place in where(shop, "invoice", "--limit", "1")["places"]] == ["shop/invoices.py"]
+
+
+def test_code_that_is_called_like_a_test_is_named(shop):  # noqa: F811
+    commit(shop, {"shop/invoice_self_test.py": "def run_checks(invoice): ...\n", "shop/invoice_test.py": "def test_it(): ...\n", "tests/invoice_rows.json": "[]\n"}, "Check invoices at the till")
+    assert where(shop, "invoice")["also"] == ["shop/invoice_self_test.py"]
 
 
 def test_a_word_is_not_found_inside_another(shop):  # noqa: F811
@@ -72,6 +84,12 @@ def test_where_opens_a_file_at_the_definition(shop, path, text, line, role):  # 
     assert (found["path"], found["line"], found["role"]) == (path, line, role)
 
 
+def test_another_form_of_a_word_finds_the_same(shop):  # noqa: F811
+    commit(shop, {"shop/category.py": "def shelf_of(thing): ...\n", "shop/notes.py": "def pin(paper): ...\n", "shop/other.py": "if not shop:\n    pass\n"}, "Sort what is sold")
+    assert [place["path"] for place in where(shop, "categories")["places"]] == ["shop/category.py"]
+    assert [place["path"] for place in where(shop, "note")["places"]] == ["shop/notes.py"]
+
+
 def test_words_in_another_script(shop):  # noqa: F811
     commit(shop, {"shop/letters.py": "TEXTS = {}\n\n\ndef letter(bill):\n    return f'Ваш счёт: {bill}'\n"}, "Write to customers abroad")
     assert [(place["path"], place["line"]) for place in where(shop, "счёт")["places"]] == [("shop/letters.py", 4)]
@@ -82,11 +100,23 @@ def test_where_says_from_where_its_paths_start(shop):  # noqa: F811
     assert "shop/invoices.py:" in below and f"These paths start at {shop}." in below and "These paths" not in from_root
 
 
-@pytest.mark.parametrize("text", ["getRateLimit rate_limit RATE_LIMIT ratelimit RateLimiter unlimited limits", "syntax tax taxes TAXES preTax HTMLTax tax2 _tax", "Billed BILLS rebill billing"])
+@pytest.mark.parametrize("text", ["getRateLimit rate_limit RATE_LIMIT ratelimit RateLimiter unlimited limits", "syntax tax taxes TAXES preTax HTMLTax tax2 _tax", "Billed BILLS rebill billing",
+                                  "if not notes: noteBook = noted + NOTING - annotate", "CategoryList categories subcategory CATEGORIES category_of copying copies copied copy"])
 def test_the_fast_count_comes_to_the_same_as_the_exact_one(forge, text):  # noqa: F811
     search = forge.code_search
-    for word in ("ratelimit", "rate", "limit", "tax", "bill", "html"):
+    for word in map(forge.request_words.stem, ("ratelimit", "rate", "limit", "tax", "bill", "html", "note", "not", "category", "copy")):
         assert search.counted(text.encode(), [word]) == dict(search.count(text, {word}))
+
+
+@pytest.mark.parametrize("forms", ["category categories", "note notes noted noting", "not", "theme themes", "them", "run runs running", "move moved moving", "cache caches cached caching", "status statuses",
+                                   "retry retries retried retrying", "setting settings", "set sets", "cancel cancelled canceling", "install installed installs", "embed embedded embedding", "queue queued queueing",
+                                   "guide guided", "guid guids", "state states", "stat stats", "id ids", "api apis", "string strings", "diff diffs diffing", "add added adding", "box boxes boxed", "key keys"])
+def test_the_forms_of_a_word_meet_and_other_words_do_not(forge, forms):  # noqa: F811
+    stem, spellings = forge.request_words.stem, forge.request_words.spellings
+    [one] = {*map(stem, forms.split())}
+    assert all(form.startswith(spellings(one)) for form in forms.split())
+    others = {"note", "not", "theme", "them", "set", "setting", "guide", "guid", "state", "stat", "category", "string", "str", "diff"} - {*forms.split()}
+    assert one not in {*map(stem, others)}
 
 
 def test_where_names_only_what_can_be_opened(shop):  # noqa: F811
@@ -123,9 +153,10 @@ def test_what_this_user_cannot_open_is_named(shop):  # noqa: F811
 
 def test_where_says_when_nothing_holds_the_words(shop):  # noqa: F811
     assert where(shop, "helicopter")["places"] == []
-    assert "No code here says helicopter" in run_raw("where", "helicopter", "--target-dir", str(shop), "--pretty").stdout
-    # A common word is looked for only when there is no other.
-    assert where(shop, "send", "the", "letters")["words"] == ["send", "letters"] and where(shop, "version")["places"][0]["path"] == "shop/version.py"
+    assert "No code here says helicopter" in (told := run_raw("where", "helicopter", "--target-dir", str(shop), "--pretty").stdout) and "1 file taken for no code by the ending: .md" in told
+    # A common word is looked for only when there is hardly any other.
+    assert where(shop, "add", "the", "tariff", "letters")["words"] == ["tariff", "letters"] and where(shop, "the", "letter", "version")["words"] == ["letter", "version"]
+    assert where(shop, "version")["places"][0]["path"] == "shop/version.py"
     assert "Give the words" in where(shop, "…", code=1)["error"]
 
 
@@ -145,4 +176,5 @@ def test_git_without_a_fast_search_or_out_of_time(forge, shop, monkeypatch, caps
     assert (report["places"][0]["tests"], bool(report["gaps"])) == ((["tests/test_flows.py"], False) if same else ([], True))
     assert forge.entrypoint.main(["agent-ready", "--target-dir", str(shop)]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert ([item["path"] for item in report["tests"]["none_found"]], report["not_looked_at"]) == ((["shop/stock.py"], []) if same else ([], ["the tests that use a file's names: Git did not finish the search"]))
+    gaps = [gap for gap in report["not_looked_at"] if "no code" not in gap]
+    assert ([item["path"] for item in report["tests"]["none_found"]], gaps) == ((["shop/stock.py"], []) if same else ([], ["the tests that use a file's names: Git did not finish the search"]))

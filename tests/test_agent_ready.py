@@ -69,7 +69,7 @@ def ask(root, *args, code=0):
 def test_past_changes_are_replayed_as_searches(shop):
     report = ask(shop)
     measure = report["measure"]
-    assert (measure["changes"], measure["search"]["within"], measure["search"]["first"]) == (3, 2, 2)
+    assert (measure["changes"], measure["search"]["within"], measure["search"]["first"], measure["where"]["within"]) == (3, 2, 2, 2)
     # Its words stand in the lines that the change itself brought, which nobody could have searched for.
     assert [(item["asked"], item["files"]) for item in measure["failed"]] == [("Give wholesalers a faster thingamajig", ["shop/mail.py"])]
     assert "none of its words" in measure["failed"][0]["why"]
@@ -80,7 +80,7 @@ def test_past_changes_are_replayed_as_searches(shop):
 
 def test_what_floods_a_search_comes_first(shop):
     words = "remind customers of overdue invoices, reserve only free items\n"
-    write(shop, {f"shop/static/vendor/editor{number}.js": f"// {words}" + "var a = 1;\n" * 5000 for number in range(3)})
+    write(shop, {f"shop/static/vendor/editor{number}.js": f"// {words}" * 9 + "var a = 1;\n" * 5000 for number in range(3)})
     git(shop, "add", "-A")
     git(shop, "commit", "-qm", "Add the editor")
     before = ask(shop)
@@ -121,13 +121,24 @@ def test_a_file_too_big_for_one_read_is_listed_when_a_split_would_help(shop):
     assert late.startswith("its lines stand ") and late.endswith("into shop/desk.py")
 
 
-def test_a_fix_is_listed_when_it_finds_more_or_saves_much(forge):
+def test_big_files_that_no_split_would_help_are_named_with_the_reason(shop):
+    kinds = ["receipt", "shelf", "parcel", "voucher"]
+    commit(shop, {"shop/desk.py": big(kinds), "shop/rates.py": '"""Rates."""\nRATES = {\n' + "".join(f"    {number}: 'a rate that customers pay',\n" for number in range(1500)) + "}\n"}, "Open the desk")
+    for path, word in (("shop/desk.py", "voucher"), ("shop/rates.py", "rates")):
+        text = (shop / path).read_text()
+        commit(shop, {path: text.replace("}\n", "    'x': 'a rate for friends',\n}\n") if word == "rates" else text.replace(f"    return {word}_4(total)", f"    total = whole(total)\n    return {word}_4(total)")},
+               f"Lower what {word} cost our customers")
+    report = ask(shop)
+    assert (report["obstacles"], report["big_but_fine"], report["big_without_seam"]) == ([], ["shop/desk.py"], ["shop/rates.py"])
+
+
+def test_a_fix_is_listed_when_it_finds_more_or_saves_much(forge, tmp_path):
     def fix(path, saves, finds, helps=9):
         return forge.obstacles.Fix("flood", path, frozenset({path}), forge.code_search.Search([]), saves=saves, finds=finds, helps=helps)
 
     done = SimpleNamespace(search=None, changes=[], spent=1000)
     fixes = [fix("saves little", 40, 0), fix("finds one more", 20, 1), fix("saves much", 60, 0), fix("saves nearly nothing", 5, 3), fix("helps one odd commit", 90, 1, helps=1)]
-    assert [item.path for item in forge.obstacles.worth(done, fixes)] == ["saves much", "finds one more"]
+    assert [item.path for item in forge.obstacles.worth(tmp_path, done, fixes)] == ["saves much", "finds one more"]
 
 
 def test_code_that_moved_since_is_found_where_it_is_now(shop):
@@ -149,6 +160,13 @@ def test_it_reads_what_agents_are_told(forge, shop):
     assert forge.agent_ready._instructions(shop, {"AGENTS.md"})["long"] == []
 
 
+def test_instructions_that_git_ignores_are_read_as_well(shop):
+    commit(shop, {".gitignore": "CLAUDE.md\n"}, "Let everybody have their own")
+    write(shop, {"CLAUDE.md": "Read [the guide](missing.md).\n"})
+    told = ask(shop)["instructions"]
+    assert told["files"] == ["CLAUDE.md"] and [(item["path"], item["kind"]) for item in told["wrong"]] == [("CLAUDE.md", "broken-link")]
+
+
 def test_files_changed_often_without_a_test_are_named(shop):
     tests = ask(shop)["tests"]
     assert [item["path"] for item in tests["none_found"]] == ["shop/mail.py", "shop/stock.py"]
@@ -156,6 +174,22 @@ def test_files_changed_often_without_a_test_are_named(shop):
     # A test that holds the file's name may be about it, and so may one that uses a name which the package passes on.
     commit(shop, {"tests/test_phone_and_mail.py": "def test_it(): ...\n", "shop/__init__.py": "from .stock import reserve\n"}, "Test the phone")
     assert ask(shop)["tests"]["none_found"] == []
+
+
+def test_tests_are_missing_only_where_that_is_sure(shop, forge):
+    def told(tests):
+        return next((line for line in forge.agent_ready._notes({"tests": {"command": None, "example": None} | tests, "instructions": {"files": ["AGENTS.md"], "wrong": [], "long": [
+            {"path": "AGENTS.md", "lines": 300}], "more_long": 2}}) if "o test was found" in line), "")
+
+    ten = [{"path": f"shop/{number}.py", "changes": 2} for number in range(8)]
+    assert told({"looked_up": 10, "none_found": ten, "more_none_found": 2}) == "No test was found for any of the 10 files that changes touch most."
+    assert told({"looked_up": 12, "none_found": ten, "more_none_found": 2}).endswith("shop/7.py (2 changes) and 2 more")
+    assert told({"looked_up": 1, "none_found": ten[:1], "more_none_found": 0}) == "Changed often, and no test was found by name or use: shop/0.py (2 changes)"
+    # One of the other two may have a test, and that can't be told.
+    assert told({"looked_up": 3, "none_found": ten[:1], "more_none_found": 0}) == "Changed often, and no test was found by name or use: shop/0.py (2 changes)"
+    commit(shop, {"tests/test_invoices.py": "def test_it(): ...\n", "tests/test_stock_of_mail.py": "def test_it(): ...\n"}, "Test by other means")
+    tests = ask(shop)["tests"]
+    assert (tests["looked_up"], tests["none_found"], tests["more_none_found"]) == (3, [], 0)
 
 
 def test_a_partial_clone_says_what_to_fetch(shop, tmp_path):
@@ -177,11 +211,29 @@ def test_the_words_somebody_would_search_for(forge, subject, meets, misses):
     ("a.go", "// Code generated by protoc-gen-go. DO NOT EDIT.\npackage a\n", True), ("A.cs", "\ufeff// <auto-generated />\nclass A {}\n", True), ("a_pb2.py", "# Generated by the protocol buffer compiler.\n", True),
     ("a.ts", "/* This file was automatically generated by the schema tool. */\n", True), ("dist/a.js", "var a;\n", True), ("vendor/a.php", "<?php\n", True), ("a.min.js", "var a;\n", True),
     ("a.js", "var a=1;" * 2000, True), ("docs/a.html", '<html><head><meta name="generator" content="x"></head></html>', True),
+    ("a.go", "// Command gen_api writes api.go, which is generated: do not edit it by hand.\npackage a\n", False), ("a.h", "// NOTE: This header is machine generated from the schema, do not modify it.\n", True),
+    ("a.py", "class Order:\n    # Generated by the server when it is paid.\n    # Auto-generated.\n    number = 0\n", False), ("a.py", "# Generated by Django 4.2 on 2024-01-01\n", True),
     ("a.rb", "# Dom ids are generated for each record\nclass A\nend\n", False), ("a.py", '"""Tell generated files from others."""\nMARK = "generated by"\n', False),
+    ("docs/conf.py", "# Note that not all possible configuration values are present in this\n# autogenerated file.\nproject = 'shop'\n", False),
     ("vendors.py", "def vendors(): ...\n", False), ("shop/vendors/orders.py", "def order(): ...\n", False), ("migrations/0001_a.py", "class Migration: ...\n", False)])
 def test_files_that_a_tool_wrote_are_told_from_others(forge, path, text, made):
     sources = forge.own_code.Sources({path}, forge.own_code._lent([path, "vendor/composer/installed.php", "vendor/a/composer.json"]))
-    assert sources.add(path, forge.own_code._plain(text.encode())) is not made
+    assert sources.add(path, forge.own_code.plain(text.encode())) is not made
+
+
+@pytest.mark.parametrize(("names", "lent"), [
+    (["vendors/models.py", "vendors/static/vendors/style.css"], ("vendors/static/vendors/",)), (["shop/static/vendor/x.js"], ("shop/static/vendor/",)), (["a/vendor/b/vendor/x.php", "a/vendor/b/vendor/autoload.php"], ("a/vendor/b/vendor/",)),
+    # What an app of that name shows on its own pages says nothing about the app.
+    (["apps/vendor/views.py", "apps/vendor/public/favicon.ico", "apps/vendor/static/js/jquery.min.js", "apps/vendor/static/js/LICENSE"], ()),
+    (["vendor/assets/javascripts/x.js", "go/vendor/github.com/a/LICENSE", "php/vendor/autoload.php", "x/vendor/modules.txt", "y/vendor/pkg/package.json", "z/vendor/a.min.js"],
+     ("go/vendor/", "php/vendor/", "vendor/", "x/vendor/", "y/vendor/", "z/vendor/")), (["vendor/orders.py", "vendors.py", "myvendor/LICENSE"], ())])
+def test_what_comes_from_elsewhere_is_told_by_what_lies_with_it(forge, names, lent):
+    assert forge.own_code._lent(names) == lent
+
+
+def test_endings_that_are_not_known_as_code_are_named(shop):
+    write(shop, {"shop/desk.zig": "const std = 1;\n", "shop/till.qqq": "till\n", "Makefile": "all:\n"})
+    assert ask(shop)["not_looked_at"] == ["3 files taken for no code by the ending: no ending, .md, .qqq"]
 
 
 def test_floods_are_named_by_folder_or_ending(forge):
@@ -200,25 +252,51 @@ def test_what_people_wrote_among_generated_files_is_named(shop):
     assert flood["but"] == "/site/*, !site/theme.js"
 
 
+def test_a_folder_of_a_tool_may_hold_settings_and_tests_of_people(shop):
+    code = "# Code generated by a tool. DO NOT EDIT.\n" + "# remind customers of overdue invoices, reserve only free items\n" * 1200
+    commit(shop, {f"api/{number}.py": code for number in range(3)} | {"api/routes.json": '{"routes": ["invoice"]}\n', "api/tests/test_api.py": "def test_routes(): ...\n", "api/tests/test_1.py": code,
+                                                                      "api/logo.png": "\0"}, "Bring the interface")
+    flood = ask(shop)["obstacles"][0]
+    assert flood["path"] == "api/" and flood["others"] == ["api/routes.json", "api/tests/test_api.py"] and "api/routes.json" in flood["why"]
+    assert flood["but"] == "/api/*, !api/routes.json"
+
+
+def test_no_more_is_promised_than_the_fixes_that_are_listed(shop):
+    kinds = ("amber", "beech", "coral", "daisy", "elm", "fern", "garnet", "hazel", "indigo")
+    commit(shop, {f"shop/{kind}.py": f"# {kind} rounding counting\n" for kind in kinds}
+           | {f"{kind}/{number}.py": "# Code generated by a tool. DO NOT EDIT.\n" + f"# {kind} rounding counting\n" * 1900 for kind in kinds for number in range(3)}, "Open departments")
+    for step in ("rounding", "counting"):
+        for kind in kinds:
+            commit(shop, {f"shop/{kind}.py": (shop / f"shop/{kind}.py").read_text() + f"{kind}_{step}_done = 1\n"}, f"{kind} {step}")
+    report = ask(shop)
+    found, promised = report["measure"]["search"]["within"], report["measure"]["with_fixes"]["within"]
+    assert len(report["obstacles"]) == 8 and report["more_obstacles"] == 1 and promised == found + 16
+    write(shop, {".ignore": "\n".join(item["line"] for item in report["obstacles"]) + "\n"})
+    after = ask(shop)
+    assert after["measure"]["search"]["within"] == promised and len(after["obstacles"]) == 1 and not after["more_obstacles"]
+
+
 def test_a_file_far_down_can_stay_in_searches(shop, forge):
-    write(shop, {".gitignore": forge.agent_ready._but("site/", "site/js/own/theme.js").replace(", ", "\n")})  # Which Git reads as rg does.
+    write(shop, {".gitignore": forge.obstacles._but("site/", "site/js/own/theme.js").replace(", ", "\n")})  # Which Git reads as rg does.
     assert git(shop, "check-ignore", "--no-index", "site/js/own/theme.js", "site/1.html", "site/js/a.js", "site/js/own/b.js").split() == ["site/1.html", "site/js/a.js", "site/js/own/b.js"]
+    write(shop, {".gitignore": forge.obstacles._but("*.Designer.cs", "shop/Main.Designer.cs").replace(", ", "\n")})
+    assert git(shop, "check-ignore", "--no-index", "shop/Main.Designer.cs", "shop/One.Designer.cs", "Two.Designer.cs").split() == ["shop/One.Designer.cs", "Two.Designer.cs"]
 
 
 def test_issue_titles_are_searched_as_well(forge, shop, monkeypatch, capsys):
-    asked = []
+    asked = []  # The title of the second one says nothing that the code says, unlike the subject of its commit.
 
     def gh(host, *args):
         asked.append(args)
         query = next(word for word in args if word.startswith("query="))
-        titles = dict(zip(re.findall(r"(c[0-9a-f]{12}): object", query), ["A thing nobody can name", "Items are reserved twice", "Customers forget overdue invoices"]))
+        titles = dict(zip(re.findall(r"(c[0-9a-f]{12}): object", query), ["A thing nobody can name", "Two people got the last lamp", "Customers forget overdue invoices"]))
         return json.dumps({"data": {"repository": {name: {"associatedPullRequests": {"nodes": [{"closingIssuesReferences": {"nodes": [{"title": title}]}}]}} for name, title in titles.items()}}})
 
     monkeypatch.setattr(forge.pull_requests, "_gh", gh)
     git(shop, "remote", "add", "origin", "https://github.com/acme/shop")
     assert forge.entrypoint.main(["agent-ready", "--target-dir", str(shop), "--issues"]) == 0
     issues = json.loads(capsys.readouterr().out)["measure"]["issues"]
-    assert (issues["changes"], issues["within"], issues["by_commit"]["within"]) == (3, 2, 2) and issues["answer"].startswith("3 of these changes closed an issue")
+    assert (issues["changes"], issues["within"], issues["by_commit"]["within"]) == (3, 1, 2) and issues["answer"].startswith("3 of these changes closed an issue")
     assert len(asked) == 1 and "mutation" not in asked[0][-1]
 
 

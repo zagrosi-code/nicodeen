@@ -28,7 +28,7 @@ from . import split_plan as _split_plan
 from . import test_finder as _test_finder
 from .code_search import Place, Search
 from .own_code import Sources
-from .request_words import COMMON, SAID, stems
+from .request_words import COMMON, JOINING, SAID, stems
 from .search_cli import THEN
 
 NAMED = 3  # Definitions, tests and other files named with a place.
@@ -39,9 +39,12 @@ SUBJECT = 100  # Characters of its subject that are shown.
 
 
 def looked_for(words: str) -> dict[str, str]:
-    """The words as the names in code hold them, each with how it was typed. Common ones count only where there are no others."""
+    """The words as the names in code hold them, each with how it was typed. Common ones count only where there are hardly any others: in
+    `sync release version` all three say what is meant."""
     found = {stem: name for name in SAID.findall(words) for stem in stems(name)}
-    return {stem: name for stem, name in found.items() if stem not in COMMON} or found
+    telling = [stem for stem in found if stem not in COMMON]
+    telling = telling if len(telling) > 1 else [stem for stem in found if stem not in JOINING]
+    return {stem: found[stem] for stem in telling} or found
 
 
 def _stretches(path: str, text: str) -> Iterator[tuple[int, str, int, list[str]]]:
@@ -83,15 +86,15 @@ def _defines(path: str, text: str, named: Iterable[str]) -> list[str]:
     return list(dict.fromkeys([*named, *sorted(names, key=names.__getitem__)]))
 
 
-def _also(root: Path, sources: Sources, words: Mapping[str, str]) -> list[str]:
-    """Other files that are named so, such as documents and settings."""
+def _also(root: Path, sources: Sources, finder: _test_finder.Tests, words: Mapping[str, str]) -> list[str]:
+    """Other files that are named so: documents, settings, and code that is called like a test."""
     found = []
-    for path in sources.names - sources.hidden:
-        if not (_own_code.is_code(path) or _recognize_tests.is_test_path(path) or _own_code.TRIES.search(path)):
+    for path in sources.names.keys() - sources.hidden:
+        if not (_own_code.is_code(path) or _recognize_tests.is_test_path(f"{PurePosixPath(path).parent}/x") or _own_code.TRIES.search(path)):
             named = _code_search.named(PurePosixPath(path).name)
             if held := sum(word in named for word in words):
                 found.append((-held, path.count("/"), path))
-    return list(islice((path for *_, path in sorted(found) if os.path.isfile(root / path)), NAMED))
+    return list(islice((path for *_, path in sorted(found) if os.path.isfile(root / path) and not finder.tries(path)), NAMED))
 
 
 def _search(sources: Sources, rough: Search, words: Mapping[str, str], before: Mapping[str, float]) -> tuple[Search, list[Place]]:
@@ -134,11 +137,11 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         if not role and (defines := _defines(place.path, text, named)):
             role = f"It defines {_wording.some(defines, NAMED + 1)}."
         tests = covered[place.path]
-        places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": tests, "run": runner(tests[0]) if tests else None})
+        places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": tests, "run_first": runner(tests[0]) if tests else None})
     return {"success": True, "root": str(root), "words": list(dict.fromkeys(words.values())), "places": places,
             "then": [{"path": place.path, "line": _start(place.path, sources.code[place.path], weights)[0]} for place in then],
-            "more": max(0, len(rough.places) - len(first) - len(then)), "also": _also(root, sources, words),
-            "gaps": _leftovers.few(sorted(finder.gaps) + sources.not_read, NAMED)}
+            "more": max(0, len(rough.places) - len(first) - len(then)), "also": _also(root, sources, finder, words),
+            "gaps": _leftovers.few(sorted(finder.gaps) + sources.not_read, NAMED) + ([] if places else sources.no_code)}
 
 
 def _text(report: dict[str, Any]) -> list[str]:
@@ -147,7 +150,8 @@ def _text(report: dict[str, Any]) -> list[str]:
     lines = []
     for place in report["places"]:
         lines += [f"{place['path']}:{place['line']}  {place['role']}".rstrip(), f"    {'; '.join(place['why'])}"]
-        lines += [f"    tests: {', '.join(place['tests'])}" + (f" ({place['run']})" if place["run"] else "")] if place["tests"] else []
+        first, others = place["run_first"], place["tests"][1:]  # The command holds the first one's path or its name.
+        lines += [f"    test it with: {first}" + (f"; also {', '.join(others)}" if others else "") if first else f"    tests: {', '.join(place['tests'])}"] if place["tests"] else []
     if not lines:
         lines = [f"No code here says {', '.join(report['words'])}. Try the words its names would use."]
     lines += ["After those: " + ", ".join(f"{place['path']}:{place['line']}" for place in report["then"])] if report["then"] else []

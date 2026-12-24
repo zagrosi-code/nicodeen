@@ -85,9 +85,9 @@ did the big files that, by the report, a split would hardly have helped.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty where --target-dir "{target_dir}" overdue invoice reminder
 ```
 
-It names the five places to open first, each with its line, what the file is for, its tests, the command that runs them
-and why it came up. Give it words that names in the code would hold. The report's second line says how many past changes
-it finds, next to plain search.
+It names the five places to open first, each with its line, what the file is for, why it came up, its tests and the
+command that runs the first of them. Give it words that names in the code would hold. The report's second line says how
+many past changes it finds, next to plain search.
 
 ## Keep it so
 

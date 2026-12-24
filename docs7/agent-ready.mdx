@@ -21,11 +21,11 @@ the words of the commit's subject and opens the results in order, until the line
 in one of them come up. This is Alamofire, a Swift library that keeps its generated documentation in Git:
 
 ```text
-For 50 of the last 243 changes that can be replayed, searching for the words of the request brings up the lines to change within 100 KB of reading, about 40,000 tokens; for 109 a file to change is among the first ten.
-With nicodeen's where command it is 166; with the fixes below plain search gets to 155.
+For 58 of the last 242 changes that can be replayed, searching for the words of the request brings up the lines to change within 100 KB of reading, about 40,000 tokens; for 112 a file to change is among the first ten.
+With nicodeen's where command it is 167; with the fixes below plain search gets to 158.
 
 What held the searches up, by the reading a fix saves
-  53.1%  docs/ (336 files, 17.6 MB): a tool wrote them, or they come from elsewhere; no sign of that in … Helps 162 changes, finds 105 more.
+  54.2%  docs/ (336 files, 17.6 MB): a tool wrote them, or they come from elsewhere; no sign of that in … Helps 159 changes, finds 100 more.
 ```
 
 Each fix in the list was replayed too, so you see what it would have saved before you make it. The newest
@@ -35,7 +35,7 @@ second run says the same.
 What the number means:
 
 - **Compare a project with itself.** Of the open-source projects we tried, most libraries came out between
-  60 and 86%, large applications between 17 and 45%.
+  64 and 87%, applications between 19 and 55%.
 - **Commits are kinder than people.** Their subjects use the code's own words more often than a request
   does. Words that a change itself brought in don't count. With issues on GitHub, say “use the issue
   titles too”.
@@ -74,12 +74,12 @@ Use nicodeen to find where retries are decided, and which tests cover that.
 ```
 
 Your agent then runs `where` with a few words. It names the places to open first, with what each is for
-and the command that runs its tests:
+and the command that runs a test of it:
 
 ```text
 Source/Features/RetryPolicy.swift:29  A retry policy that retries requests using an exponential backoff for allowed HTTP methods …
     defines RetryPolicy, retryPolicy, ConnectionLostRetryPolicy and 3 more; changed for: Add @Sendable to RetryPolicy.retry's completion (#3994)
-    tests: Tests/RetryPolicyTests.swift (swift test --filter 'RetryPolicyTestCase|ConnectionLostRetryPolicyTestCase')
+    test it with: swift test --filter 'RetryPolicyTestCase|ConnectionLostRetryPolicyTestCase'
 ```
 
 It goes by names, definitions and what earlier changes with such words touched. On all sixteen open-source
@@ -109,7 +109,7 @@ Use nicodeen to fail our CI when code gets harder for agents to find.
 - a big file grows by more than 5%, or a new one passes 40,000 bytes, the most that Claude Code, Codex and
   Gemini CLI all show whole;
 - new generated files turn up in searches;
-- a new file doesn't say what it is for, in a language where at least 80% of your files do;
+- a new file doesn't say what it is for, in a language where at least 80% of ten or more files do;
 - searches find clearly fewer of the kept changes.
 
 If a file has to grow, raise its number yourself.

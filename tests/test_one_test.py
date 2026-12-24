@@ -33,7 +33,8 @@ PROJECTS = {
     "a longer name": ({"gradlew": "", "core/build.gradle": "", "core/src/main/java/BillingDesk.java": "", "core/src/main/java/BillingDeskQueue.java": "",
                        "core/src/test/java/BillingDeskPrinterTests.java": "", "core/src/test/java/BillingDeskQueueSizeTests.java": ""},
                       "core/src/test/java/BillingDeskPrinterTests.java", "./gradlew :core:test --tests '*BillingDeskPrinterTests'"),
-    "another form of its one word": ({"lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": ""}, "spec/billing/invoices_spec.rb", "bundle exec rspec spec/billing/invoices_spec.rb"),
+    "another form of its one word": ({"Gemfile": "", "lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": ""}, "spec/billing/invoices_spec.rb",
+                                     "bundle exec rspec spec/billing/invoices_spec.rb"),
     "a test that uses its names": ({"uv.lock": "", "shop/billing.py": "def send_reminder(): ...\ndef overdue_total(): ...\n",
                                     "tests/test_flows.py": "from shop.billing import overdue_total, send_reminder\n\n\ndef test_it(): send_reminder(overdue_total())\n",
                                     "tests/test_other.py": ""}, "tests/test_flows.py", "uv run python -m pytest tests/test_flows.py"),
@@ -70,6 +71,28 @@ PROJECTS = {
     "a browser": ({"web/package.json": "{}", "web/playwright.config.ts": "", "web/src/billing.ts": "", "web/e2e/billing.spec.ts": 'import { test } from "@playwright/test";\ntest("works", () => {});\n'},
                   "web/e2e/billing.spec.ts", "cd web && npx playwright test e2e/billing.spec.ts"),
     "Node's own": ({"package.json": '{"scripts": {"test": "node --test"}}', "lib/billing.mjs": "", "test/billing.test.mjs": ""}, "test/billing.test.mjs", "node --test test/billing.test.mjs"),
+    "Node's own with what loads TypeScript": ({"package.json": '{"scripts": {"test": "NODE_ENV=test node --import tsx --test-reporter=spec --test \\"test/*.test.ts\\""}}', "lib/billing.ts": "",
+                                               "test/billing.test.ts": "import { test } from 'node:test';\ntest('works', () => {});\n"},
+                                              "test/billing.test.ts", "NODE_ENV=test node --import tsx --test test/billing.test.ts"),
+    "Bun with what it imports first": ({"package.json": '{"scripts": {"test": "tsc && bun test --preload ./test/setup.ts src"}}', "src/billing.ts": "", "src/billing.test.ts": ""}, "src/billing.test.ts",
+                                       "bun test --preload ./test/setup.ts src/billing.test.ts"),
+    # Options that a test needs come with the script, unless that names the files itself or does more than this.
+    "Jest with settings in its script": ({"package.json": '{"scripts": {"test": "jest --config test/jest.json --ci"}}', "lib/billing.js": "", "test/billing.test.js": ""}, "test/billing.test.js",
+                                         "npm run test -- test/billing.test.js"),
+    "Vitest with a time zone": ({"package.json": '{"scripts": {"test": "yarn test:unit", "test:unit": "TZ=UTC vitest --coverage"}}', "yarn.lock": "", "lib/billing.js": "", "lib/billing.test.js": ""},
+                                "lib/billing.test.js", "yarn run test:unit --run lib/billing.test.js"),
+    "a script around Jest": ({"package.json": '{"scripts": {"test": "scripts/run-jest.sh --headless --"}}', "pnpm-lock.yaml": "", "lib/[id]/billing.js": "", "lib/[id]/billing.test.js": ""},
+                             "lib/[id]/billing.test.js", "pnpm run test --runTestsByPath 'lib/[id]/billing.test.js'"),
+    "options that only report": ({"package.json": '{"scripts": {"test": "eslint . && jest test --coverage --maxWorkers 2 --runInBand"}}', "lib/billing.js": "", "test/billing.test.js": ""},
+                                 "test/billing.test.js", "npx jest test/billing.test.js"),
+    "a rule for its files": ({"package.json": '{"scripts": {"lint": "eslint --rule jest/no-focus --plugin eslint-plugin-jest", "test": "yarn unit", "unit": "jest"}}', "lib/billing.js": "", "test/billing.test.js": ""},
+                             "test/billing.test.js", "npx jest test/billing.test.js"),
+    "Mocha with what loads TypeScript": ({"package.json": '{"scripts": {"test": "mocha --require tsx/cjs"}}', "lib/billing.ts": "", "test/billing.test.ts": ""}, "test/billing.test.ts",
+                                         "npm run test -- test/billing.test.ts"),
+    "Mocha, which reads what a build writes": ({"package.json": '{"scripts": {"test": "node ../node_modules/mocha/bin/mocha"}}', "lib/billing.ts": "", "test/billing.test.ts": ""}, "test/billing.test.ts", None),
+    "settings next to the files": ({"package.json": '{"scripts": {"test": "jest --config test/jest.json test"}}', "lib/billing.js": "", "test/billing.test.js": ""}, "test/billing.test.js", None),
+    "settings in one command of several": ({"package.json": '{"scripts": {"test": "eslint . && jest --config test/jest.json"}}', "lib/billing.js": "", "test/billing.test.js": ""},
+                                           "test/billing.test.js", None),
     "Mocha": ({"package.json": '{"devDependencies": {"mocha": "11"}}', "lib/billing.js": "", "test/billing.js": ""}, "test/billing.js", "npx mocha test/billing.js"),
     "Mocha with settings that only a script gives": ({"package.json": '{"scripts": {"test": "mocha --ui tdd test"}}', "lib/billing.js": "", "test/billing.js": ""}, "test/billing.js", None),
     "Mocha and TypeScript": ({"package.json": '{"devDependencies": {"mocha": "11"}}', "lib/billing.ts": "", "test/billing.test.ts": ""}, "test/billing.test.ts", None),
@@ -83,6 +106,8 @@ PROJECTS = {
               "test/billing_test.js", "npx jest test/billing_test.js"),
     "Go": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "", "till/mail_test.go": ""}, "till/billing_test.go", "go test ./till"),
     "a Go package": ({"till/go.mod": "module till\n", "till/billing.go": "", "till/mail_test.go": "", "mail_test.go": ""}, "till/mail_test.go", "cd till && go test ."),
+    "Go with a tag": ({"go.mod": "module shop\n", "till/billing.go": "", "till/billing_test.go": "//go:build integration && !windows && go1.22\n\npackage till\n\nfunc TestIt(t *testing.T) {}\n"},
+                      "till/billing_test.go", "go test -tags integration ./till"),
     "Maven": ({"pom.xml": MAVEN, "mvnw": "", "src/main/java/shop/Billing.java": "", "src/test/java/shop/BillingTest.java": ""}, "src/test/java/shop/BillingTest.java", "./mvnw test -Dtest=BillingTest"),
     "Maven in a folder": ({"backend/pom.xml": MAVEN, "backend/mvnw": "", "backend/till/pom.xml": MAVEN, "backend/till/src/main/java/Billing.java": "", "backend/till/src/test/java/BillingTest.java": ""},
                           "backend/till/src/test/java/BillingTest.java", "cd backend && ./mvnw -pl till test -Dtest=BillingTest"),
@@ -92,14 +117,18 @@ PROJECTS = {
                                   "core/src/dockerTest/java/BillingTests.java", "./gradlew :core:dockerTest --tests '*BillingTests'"),
     "Android": ({"gradlew": "", "app/build.gradle": "plugins { id 'com.android.application' }\n", "app/src/main/java/Billing.java": "", "app/src/test/java/BillingTest.java": ""},
                 "app/src/test/java/BillingTest.java", None),
-    "RSpec": ({"lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", "bundle exec rspec spec/billing_spec.rb"),
+    "RSpec": ({"Gemfile": "", "lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", "bundle exec rspec spec/billing_spec.rb"),
+    "RSpec without Bundler": ({".rspec": "", "lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", "rspec spec/billing_spec.rb"),
+    "RSpec by the name alone": ({"lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", None),
+    "Minitest": ({"Gemfile": "", "lib/billing.rb": "", "test/billing_test.rb": "def test_it; end\n"}, "test/billing_test.rb", "bundle exec ruby -Itest test/billing_test.rb"),
     "Rails": ({"bin/rails": "", "app/models/billing.rb": "", "test/models/billing_test.rb": ""}, "test/models/billing_test.rb", "bin/rails test test/models/billing_test.rb"),
-    "a trait, which no test names": ({"src/Billing/SendsReminders.php": "<?php\n\ntrait SendsReminders\n{\n    public function sendReminder() {}\n\n    public function overdueTotal() {}\n}\n",
+    "a trait, which no test names": ({"composer.json": "{}", "src/Billing/SendsReminders.php": "<?php\n\ntrait SendsReminders\n{\n    public function sendReminder() {}\n\n    public function overdueTotal() {}\n}\n",
                                       "tests/CustomerTest.php": "<?php\n\npublic function testIt() { $this->customer->sendReminder($this->customer->overdueTotal()); }\n"},
                                      "tests/CustomerTest.php", "vendor/bin/phpunit tests/CustomerTest.php"),
     "a gem in a repository of several": ({"till/bin/test": "", "till/lib/till/billing.rb": "", "till/test/cases/billing_test.rb": "def test_it; end\n"},
                                          "till/test/cases/billing_test.rb", "cd till && bin/test test/cases/billing_test.rb"),
-    "PHPUnit": ({"src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", "vendor/bin/phpunit tests/BillingTest.php"),
+    "PHPUnit": ({"phpunit.xml": "", "src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", "vendor/bin/phpunit tests/BillingTest.php"),
+    "PHP without a sign of PHPUnit": ({"src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", None),
     ".NET": ({"src/Shop/Billing.cs": "", "tests/Shop.Tests/Shop.Tests.csproj": "", "tests/Shop.Tests/Till/BillingTests.cs": ""}, "tests/Shop.Tests/Till/BillingTests.cs",
              "dotnet test tests/Shop.Tests --filter FullyQualifiedName~BillingTests"),
     "a part of a class": ({"src/Shop/Billing.Totals.cs": "", "tests/Shop.Tests/Shop.Tests.csproj": "", "tests/Shop.Tests/BillingTests.cs": ""}, "tests/Shop.Tests/BillingTests.cs",
@@ -110,10 +139,16 @@ PROJECTS = {
                          "cargo test --manifest-path crates/till/Cargo.toml --test billing"),
     "Rust, all tests in one target": ({"Cargo.toml": '[package]\nautotests = false\n\n[[test]]\nname = "all"\npath = "tests/main.rs"\n', "src/billing.rs": "", "tests/billing.rs": ""},
                                       "tests/billing.rs", "cargo test --test all billing::"),
+    "Rust, for one feature": ({"Cargo.toml": "", "src/billing.rs": "", "tests/billing.rs": "#![cfg(feature = \"mail\")]\n\n#[test]\nfn works() {}\n"}, "tests/billing.rs",
+                              "cargo test --features mail --test billing"),
+    # Such a file is brought in by an attribute, under a name that it does not tell.
+    "Rust, in a file that is called like no module": ({"Cargo.toml": '[package]\nautotests = false\n\n[[test]]\nname = "all"\npath = "tests/main.rs"\n', "src/billing desk.rs": "", "tests/billing desk.rs": ""},
+                                                      "tests/billing desk.rs", None),
+    "Rust, in itself and called like no module": ({"Cargo.toml": "", "src/billing-desk.rs": "#[cfg(test)]\nmod tests {}\n"}, "src/billing-desk.rs", None),
     "Swift": ({"Package.swift": "", "Sources/Shop/Billing.swift": "", "Tests/ShopTests/BillingTests.swift": ""}, "Tests/ShopTests/BillingTests.swift", "swift test --filter BillingTests"),
     "a class with another name than its file": ({"Package.swift": "", "Sources/Shop/Billing.swift": "", "Tests/ShopTests/BillingTests.swift": "final class BillingTestCase: XCTestCase {\n    func testIt() {}\n}\n"},
                                                 "Tests/ShopTests/BillingTests.swift", "swift test --filter BillingTestCase"),
-    "Mix": ({"lib/shop/billing.ex": "", "test/shop/billing_test.exs": ""}, "test/shop/billing_test.exs", "mix test test/shop/billing_test.exs"),
+    "Mix": ({"mix.exs": "", "lib/shop/billing.ex": "", "test/shop/billing_test.exs": ""}, "test/shop/billing_test.exs", "mix test test/shop/billing_test.exs"),
 }
 
 
@@ -140,6 +175,7 @@ def test_the_tests_of_a_file_and_how_to_run_only_them(forge, tmp_path, name):
     {"src/index.ts": "export const start = 1;\n", "src/mail.test.ts": "import { send } from './mail';\nit('works', send);\n"},  # A test beside it that is about its neighbour.
     {"src/billing.ts": "export const sendReminder = () => 1;\nexport const overdueTotal = 2;\n", "tests/mail.test.ts": A_TEST[".ts"],  # Help for them, though it says "test(".
      "tests/helpers/api.ts": "import { overdueTotal, sendReminder } from '../../src/billing';\nexport const late = /days/.test(`${overdueTotal}`) && test(sendReminder());\n"},
+    {"shop/billing.py": "", "shop/billing_test.py": '"""`shop billing-test`: whether the till answers."""\nassert True\n'},  # A command that tests something else.
     {"src/billing.rs": "pub fn send_reminder() {}\npub struct OverdueTotal;\n", "tests/flows.test.ts": "it('works', () => send_reminder(new OverdueTotal()));\n"},  # The same names in two languages.
     {"Sources/Queue.swift": "final class Queue {}\n", "Tests/QueueTests.swift": "/// Waits for `Queue` on the calling test's task.\nextension Queue {}\n"},  # Prose about tests.
     {"src/main/java/shop/Utils.java": "", "src/test/java/shop/TestUtils.java": "class TestUtils {}\n"}, {"src/Case.php": "", "tests/TestCase.php": "public function testCase() {}\n"},  # Help for tests.
@@ -163,11 +199,17 @@ def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
     assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_flows.py"]}
 
 
+def test_a_test_counts_before_git_knows_it(forge, tmp_path):
+    files = project(tmp_path, {"shop/billing.py": "def send_reminder(): ...\n"}) | {"tests/test_flows.py": "from shop.billing import send_reminder\n\n\ndef test_it(): send_reminder()\n"}
+    write(tmp_path, files)
+    assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_flows.py"]}
+
+
 def test_more_names_than_one_command_takes_are_searched_in_turns(forge, tmp_path, monkeypatch):
     names = [f"send_reminder_{number}" for number in range(4)]
     files = project(tmp_path, {f"shop/{name}/desk.py": f"def {name}(): ...\ndef print_{name}(): ...\n" for name in names}
                     | {f"tests/test_flow_{at}.py": f"from shop.{name}.desk import {name}, print_{name}\n\n\ndef test_it(): {name}(print_{name}())\n" for at, name in enumerate(names)})
-    monkeypatch.setattr(forge.test_finder, "PATTERN", 40)
+    monkeypatch.setattr(forge.test_finder, "ARGUMENTS", 40)
     sources = {path: text for path, text in files.items() if path.startswith("shop/")}
     assert forge.test_finder.Tests(tmp_path, files).of(sources) == {f"shop/{name}/desk.py": [f"tests/test_flow_{at}.py"] for at, name in enumerate(names)}
 
