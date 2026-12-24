@@ -5,20 +5,25 @@ them apart."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections import Counter
+from collections.abc import Callable, Collection
+import contextlib
+import functools
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..changes import provenance as _provenance
 from ..core import markdown as _markdown
 from ..core import markdown_layout as _markdown_layout
+from ..core import plan_blocks as _plan_blocks
+from ..core import policy as _policy
 from ..core import storage as _storage
 from ..plan import decisions as _decisions
 from ..plan import evidence as _evidence
 from ..project import brief as _brief
 from ..project import projects as _projects
 from ..project import rule_sources as _rule_sources
+from ..security import scanned_code as _scanned_code
 from . import code_places as _places
 from . import observed as _observed
 from .observed import Area
@@ -27,6 +32,7 @@ from .way import Way, reach
 MANIFEST = "project-manifest.md"
 DEFAULT = "docs/product"
 BEGIN = "begin with adopt survey, then adopt area NAME --covers GLOB."
+OLDER = 30  # Commits of a file that are looked through for the code as it was recorded.
 
 
 class Product(NamedTuple):
@@ -39,6 +45,8 @@ class Product(NamedTuple):
     said: dict[str, str]  # The sentence for each requirement.
     planned: set[str]  # Requirements that a planned unit owns.
     listed: dict[str, set[str]]  # Those that the manifest's row of each area names.
+    lost: list[str]  # Folders with the list of an area that no row of the manifest names as one.
+    doubled: list[str]  # Requirements that the brief states more than once.
 
     @property
     def boundaries(self) -> dict[str, list[str]]:
@@ -55,11 +63,57 @@ class Kept(NamedTuple):
         return self.commit if {_places.split(one)[0] for one in cited} <= self.files else None
 
 
+class _Past(_places.Files):
+    """The project's files as they stand in a commit."""
+
+    def __init__(self, root: Path, commit: str) -> None:
+        super().__init__(root)
+        self.commit = commit
+
+    def written(self, name: str) -> str:
+        if (raw := _provenance.git_bytes(self.root, "show", f"{self.commit}:./{name}", check=False)) is None:
+            raise _places.Gone(f"{name} is not there.")
+        return _scanned_code.decoded(raw)
+
+
+class History:
+    """What Git tells of code that has changed since it was recorded."""
+
+    def __init__(self, target: Path) -> None:
+        self.target = target
+        self._past: dict[str, _Past] = {}
+
+    def last(self, saved: dict[str, dict[str, Any]], recorded: str | None) -> str | None:
+        """The newest commit that holds all of these places as they were saved. The one that was `recorded` may be older,
+        or be gone since a branch was squashed."""
+        files = sorted({_places.split(cited)[0] for cited in saved})
+        listed = (_provenance.git(self.target, "log", "--format=%H", f"--max-count={OLDER}", "--", *files, check=False) or "").split()
+        for commit in dict.fromkeys([*listed, *([recorded] if recorded else [])]):
+            past = self._past.setdefault(commit, _Past(self.target, commit))
+            if all(_places.compare(past, cited, held).state in ("same", "moved") for cited, held in saved.items()):
+                return commit
+        return None
+
+
 def sentences(planning_dir: Path) -> dict[str, str]:
     """What the brief says of each requirement it states."""
-    text = _storage.read_text(source) if (source := _projects.requirement_source(planning_dir)) else ""
-    rows = _brief.wordings(_brief.passages(text), _markdown.requirement_ids(text))["requirements"]
-    return {own: " ".join(said for _, said in row["wording"]) for own, row in rows.items() if row["stated"]}
+    return _said(_storage.read_text(source)) if (source := _projects.requirement_source(planning_dir)) else {}
+
+
+@functools.lru_cache(maxsize=4)
+def _said(brief: str) -> dict[str, str]:  # A project's ledger asks for each of its areas.
+    found = _brief.passages(brief)
+    said: dict[str, list[str]] = {own: [] for passage in found for own in sorted(passage.ids)}
+    for passage in found:
+        for own in (passage.ids | passage.named) & said.keys():
+            said[own].append(" ".join(passage.text.split()))
+    return {own: " ".join(texts) for own, texts in said.items()}
+
+
+def _doubled(brief: str) -> list[str]:
+    """Requirements that two lines of the brief state, as two branches leave them that word the same one."""
+    opened = [_brief.LABEL.match(_brief.MARKS.sub("", passage.text)) for passage in _brief.passages(brief) if passage.text[:1] != "|"]
+    return [own for own, count in Counter(own for found in opened if found for own in _markdown.requirement_ids(found[1])).items() if count > 1]
 
 
 def commit(target: Path) -> str | None:
@@ -98,8 +152,45 @@ def manifests(target: Path) -> list[Path]:
 
 
 def folders(target: Path) -> list[Path]:
-    """Every folder in the project whose manifest names areas to adopt."""
-    return [folder for folder in manifests(target) if any(map(_projects.adopts, rows(folder)))]
+    """Every folder in the project whose manifest names areas to adopt, or that holds the record of one."""
+    found = {target / name.parent.parent for name in _evidence.evidence_files(target) if name.name == _observed.RECORD}
+    for folder in manifests(target):
+        with contextlib.suppress(ValueError):  # Any file can have this name; whoever reads the list is told of it.
+            found |= {folder} if any(map(_projects.adopts, rows(folder))) else set()
+    return sorted(found)
+
+
+def lost(folder: Path, known: Collection[str]) -> list[str]:
+    """The folders beside the manifest with the list of an area that is none of the `known` ones."""
+    return [path.name for path in _storage.entries(folder) if path.name not in known and path.is_dir() and _projects.SPLIT_TOKEN_RE.fullmatch(path.name)
+            and _storage.has_record(path / "spec.md") and _observed.is_observed(_storage.read_text(path / "spec.md"))]
+
+
+def misnumbered(folder: Path) -> list[str]:
+    """What is wrong with the manifest's list of areas and units. Two branches that each add one give both the same number."""
+    splits, errors = _plan_blocks.parse_numbered_manifest(_storage.read_text(folder / MANIFEST), "SPLIT_MANIFEST", _policy.SPLIT_RE)
+    twice = next((split for at, split in enumerate(splits) if split[:2] in {other[:2] for other in splits[:at]}), None)
+    if not twice:
+        return [f"{MANIFEST}: {error}." for error in errors]
+    free = f"{len(splits):02d}{twice[2:]}"
+    return [f"{MANIFEST} has the number of {twice} twice: make it {free}, its folder and everywhere in that file, move its line and its row to the end, then run adopt record --area {free}."]
+
+
+def astray(name: str) -> str:
+    """What to do about one of those."""
+    return f"{name} holds a list of what the code does, and no row of {MANIFEST} has it as an area. adopt area {name[3:]} puts it back."
+
+
+def code_of(folder: Path, target: Path) -> Path:
+    """Where the code of a list stands: a package may have its own, which is also read from the top of its repository."""
+    for record in sorted(folder.glob(f"*/{_observed.RECORD}")):
+        with contextlib.suppress(ValueError):  # The check says what is wrong with it.
+            saved = _observed.load(record.parent)
+            own = _observed.target_of(record.parent, saved)
+            cited = {_places.split(one)[0] for held in saved["requirements"].values() for one in held["code"]}
+            here, there = (sum((root / file).is_file() for file in cited) for root in (target, own))
+            return own if there and there >= here else target
+    return target
 
 
 def find_folder(target: Path, given: str | None) -> Path:
@@ -117,6 +208,8 @@ def find_folder(target: Path, given: str | None) -> Path:
 
 def read(target: Path, given: str | None) -> Product:
     folder = find_folder(target, given)
+    if not _storage.has_record(folder / MANIFEST):
+        raise ValueError(f"{folder} holds the list of an area, but no {MANIFEST}: restore it from Git.")
     areas, waiting, planned, listed = {}, {}, set(), {}
     for row in rows(folder):
         name, spec, ids = split_name(row), folder / split_name(row) / "spec.md", set(_markdown.requirement_ids(row["requirements"]))
@@ -127,7 +220,8 @@ def read(target: Path, given: str | None) -> Product:
         else:
             waiting[name] = _observed.spans(row["boundary"])
     source = _projects.requirement_source(folder)
-    return Product(folder, target, areas, waiting, source.name if source else "requirements.md", sentences(folder), planned, listed)
+    return Product(folder, code_of(folder, target), areas, waiting, source.name if source else "requirements.md", sentences(folder), planned, listed,
+                   lost(folder, areas), _doubled(_storage.read_text(source)) if source else [])
 
 
 def owner(way: Way, boundaries: dict[str, list[str]]) -> str | None:
@@ -145,6 +239,8 @@ def area(product: Product, name: str | None, asked: list[str], odd: bool = False
         name = next((split for split in product.areas if all(split in held for held in homes.values())), None)
         if not name:
             raise ValueError(f"One run takes one area, and these stand in several: {', '.join(f'{own} in {held[0]}' for own, held in homes.items())}.")
+    if name in product.lost:
+        raise ValueError(astray(name))
     if name not in product.areas:
         raise ValueError(f"{f'{name} is no adopted area. Name' if name else 'Name'} one with --area: {', '.join(product.areas) or 'there is none yet'}.")
     if unknown := [own for own, held in homes.items() if name not in held]:
@@ -152,7 +248,7 @@ def area(product: Product, name: str | None, asked: list[str], odd: bool = False
     return product.areas[name]
 
 
-def locked(target: Path, name: str) -> AbstractContextManager[None]:
+def locked(target: Path, name: str) -> contextlib.AbstractContextManager[None]:
     """Hold a file that several agents may write at once: the manifest, or the record of one area."""
     return _storage.file_lock(Path(_storage.ignored_folder(str(target / ".nicodeen"), "adopt")) / name)
 
@@ -174,7 +270,7 @@ def _edit(folder: Path, target: Path, change: Callable[[list[str], list[str], sl
         lines = text.split("\n")
         for header, _, span in _decisions.tables(_markdown_layout.markdown_visible_lines(text)[0]):
             names = _decisions.header_names(header)
-            if {"split", "next command"} <= set(names):
+            if all(own & set(names) for own in _projects.MANIFEST_COLUMNS.values()):
                 change(lines, names, slice(span.start + 2, span.stop))
                 break
         else:
@@ -183,34 +279,45 @@ def _edit(folder: Path, target: Path, change: Callable[[list[str], list[str], sl
             _storage.write_bytes(folder / MANIFEST, "\n".join(lines).encode())
 
 
-COLUMNS = {"requirements": ("req", "reqs", "requirement", "requirements"), "boundary": ("owns boundary", "owns", "boundary", "owned boundary")}
+def _column(names: list[str], column: str) -> int:
+    return next(index for index, own in enumerate(names) if own in _projects.MANIFEST_COLUMNS[column])
+
+
+def _split(line: str, at: int) -> str:
+    """The area or unit of a row, whose name stands in this column."""
+    return next(iter(_projects.SPLIT_TOKEN_RE.findall("".join(line.strip().strip("|").split("|")[at:at + 1]))), "")
 
 
 def set_cell(folder: Path, target: Path, name: str, column: str, value: str) -> None:
     """Write one cell of an area's row."""
     def change(lines: list[str], names: list[str], held: slice) -> None:
-        at = next(index for index, own in enumerate(names) if own in COLUMNS[column])
+        at = _column(names, column)
         for number in range(held.start, held.stop):
             cells = lines[number].strip().strip("|").split("|")
-            if len(cells) == len(names) and name in _projects.SPLIT_TOKEN_RE.findall(cells[0]) and cells[at].strip() != value:
+            if len(cells) == len(names) and _split(lines[number], _column(names, "split")) == name and cells[at].strip() != value:
                 cells[at] = f" {value} "
                 lines[number] = f"|{'|'.join(cells)}|"
 
     _edit(folder, target, change)
 
 
-def add_row(folder: Path, target: Path, make: Callable[[int], list[str]]) -> str:
-    """Add an area after the others; `make` is given its number and returns its cells. Returns its name."""
+def add_row(folder: Path, target: Path, make: Callable[[int], dict[str, str]]) -> str:
+    """Add an area in the order of the numbers; `make` is given the next one and returns what stands in which column.
+    Returns its name."""
     added = []
 
     def change(lines: list[str], names: list[str], held: slice) -> None:
-        cells = make(held.stop - held.start + 1)
-        added.append(cells[0])
-        lines.insert(held.stop, f"| {' | '.join(cells)} |")
+        known = [*(_split(line, _column(names, "split")) for line in lines[held]), *(path.name for path in _storage.entries(folder) if _policy.SPLIT_RE.match(path.name))]
+        cells = make(max((int(split[:2]) for split in known if split), default=0) + 1)
+        added.append(cells["split"])
+        row = f"| {' | '.join(next((cells[column] for column, own in _projects.MANIFEST_COLUMNS.items() if name in own), '') for name in names)} |"
+        lines.insert(next((number for number in range(held.start, held.stop) if _split(lines[number], _column(names, "split")) > added[0]), held.stop), row)
         end = next((number for number, line in enumerate(lines) if line.strip().startswith("END_MANIFEST")), None)
         if end is None:
             raise ValueError(f"{folder / MANIFEST} has no SPLIT_MANIFEST block.")
-        lines.insert(end, cells[0])
+        begin = next(number for number in range(end, -1, -1) if number == 0 or "SPLIT_MANIFEST" in lines[number]) + 1
+        if added[0] not in map(str.strip, lines[begin:end]):
+            lines.insert(next((number for number in range(begin, end) if lines[number].strip() > added[0]), end), added[0])
 
     _edit(folder, target, change)
     return added[0]

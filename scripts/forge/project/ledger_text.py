@@ -23,6 +23,8 @@ def status_text(payload: dict[str, Any]) -> list[str]:
         state_text = unit["state"] + (" (final suite passed)" if unit.get("finished") else " (adopted)" if unit.get("adopted") else "")
         if unit.get("adopted") and unit["state"] == "done":  # Its list is, whatever is proven.
             state_text = f"listed, {verified[unit['unit']]} of {len(unit['requirements'])} verified (adopted)"
+        if unit.get("odd"):
+            state_text += f", odd behavior waits for the user in {wording.plural(unit['odd'], 'row')}"
         lines.append(f"Unit {unit['unit']} · {state_text} · {', '.join(unit['requirements']) or 'no requirements'}{after}")
     for row in ledger["requirements"]:
         errors = [error for entry in row["sections"]

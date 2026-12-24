@@ -30,6 +30,10 @@ TOPICS = {
                  r"safe (?:\w+ ){0,2}(?:launch|ship|release|publish|customers|users)|ready (?:to|for) (?:\w+ ){0,2}(?:launch|production|customers|users)|before (?:\w+ ){0,2}launch\w*",
                  ["security-scan"],
                  "Use nicodeen to check this app for security holes before launch: try every route as a stranger and as another customer."),
+    "adopt": (r"(?:(?:tak(?:es?|ing)|took) over|adopt\w*|inherit\w*|onboard\w*|(?:use|using|start\w*|does)(?: (?:nicodeen|it|work|working))* (?:with|on|in|for)(?= (?:\w+ )?(?:existing|legacy|old))) "
+              r"(?:(?:an?|the|this|that|my|our|existing|legacy|old|whole|big|large|unfamiliar) ){0,4}(?:code ?bases?|code|projects?|apps?|applications?|products?|repos?|repositor\w+)|brownfield",
+              ["adopt survey", "adopt area", "adopt check", "adopt prove", "adopt structure"],
+              "Use nicodeen to take over this codebase: list what it does today, prove the riskiest part with tests, and keep later work from breaking it."),
     "guardrails": (r"guard\w*|protect\w*|safety|safe|secrets?|dangerous|destructive|hooks?|force[- ]?push\w*|rm -rf|"
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
@@ -39,10 +43,6 @@ TOPICS = {
                      r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",
                      ["pr ready", "pr status", "pr queue", "leftovers"],
                      "Use nicodeen to get this branch ready for review and draft a description I can stand behind."),
-    "adopt": (r"tak(?:e|ing) over (?!from|where)|(?:adopt\w*|inherit\w*|legacy|brownfield|onboard\w*|(?:use|with|on|for) (?:an? )?existing) (?:\w+ ){0,3}(?:code ?bases?|projects?|apps?|applications?|repos?|repositor\w+)|"
-              r"what (?:does )?(?:\w+ ){0,3}(?:code ?base|app|product|project) (?:does|do) (?:today|now)|never planned",
-              ["adopt survey", "adopt area", "adopt check", "adopt prove", "adopt structure"],
-              "Use nicodeen to take over this codebase: list what it does today, prove the riskiest part with tests, and keep later work from breaking it."),
     "explain": (r"explain (?!how to)|understand\w*|walk me through|(?:code(?:base)?|project|repo\w*) tour|tour of|how (?:does|do) (?!i\b|we\b|you\b)|what (?:does|did) (?:\w+ ){1,5}(?:do|change)",
                 ["review-diff", "why", "codebase-evidence", "doc-check"],
                 "Use nicodeen to explain what this change does, in plain words, with the lines that show it."),

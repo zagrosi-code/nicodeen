@@ -6,6 +6,7 @@ for the agent to read and for the user to correct."""
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 import difflib
 import glob
 from pathlib import Path
@@ -78,7 +79,14 @@ def _folder(target: Path, given: str | None) -> Path:
     adopted = _adopted.folders(target) or _adopted.manifests(target)
     if len(adopted) > 1:
         raise ValueError(f"Name one with --planning-dir: {', '.join(map(str, adopted))}.")
-    return adopted[0] if adopted else target / _adopted.DEFAULT
+    return adopted[0] if adopted else _folder(target, str(target / _adopted.DEFAULT))  # Its `docs` may be a link that leads elsewhere.
+
+
+def _shared(target: Path, folder: Path) -> None:
+    """Refuse a folder that Git ignores: the list would be on this computer alone."""
+    kept = [(folder / name).relative_to(_repository(target)).as_posix() for name in ("requirements.md", _adopted.MANIFEST, "01-area/spec.md", f"01-area/{_observed.RECORD}")]
+    if _adopted.in_git(target) and (hidden := _provenance.git(_repository(target), "check-ignore", "--", *kept, check=False)):
+        raise ValueError(f"Git ignores {hidden.splitlines()[0].replace('01-area', 'AREA')}, so nobody else would get the list. Take that out of .gitignore, or name another folder with --planning-dir.")
 
 
 def _repository(target: Path) -> Path:
@@ -141,6 +149,10 @@ def _command(split: str, base: str) -> str:
     return f"Use ${skill} on {split} in {base}" if _hosts.detect_host() == "codex" else f"/{skill} {split} in {base}"
 
 
+def _row(split: str, boundary: str, base: str, has: Iterable[str] = ()) -> dict[str, str]:
+    return {"split": split, "requirements": ", ".join(has) or "none yet", "dependencies": "none", "boundary": boundary, "command": _command(split, base)}
+
+
 def _spec(folder: Path, target: Path, split: str, source: str, boundary: str) -> None:
     commit = _adopted.commit(target)
     _storage.write_bytes(folder / split / "spec.md", SPEC.format(split=split, source=source, boundary=boundary, commit=commit[:12] if commit else _observed.WITHOUT_GIT).encode(), new_mode=0o644)
@@ -156,15 +168,20 @@ def _known(folder: Path, target: Path, split: str, ways: list[str]) -> None:
 def area(target: Path, given: str | None, names: list[str], covers: list[str], later: bool) -> dict[str, Any]:
     """Add areas, or begin the list of one that waits."""
     asked = _asked(names, covers)
-    project, ways, _ = _ways.find(target)
     folder = _folder(target, given)
+    target = _adopted.code_of(folder, target)
+    _shared(target, folder)
+    project, ways, _ = _ways.find(target)
     rows = {_adopted.split_name(row): row for row in _adopted.rows(folder)} if _storage.has_record(folder / _adopted.MANIFEST) else {}
-    there = {split[3:]: split for split in rows}
+    lost = {split[3:]: split for split in _adopted.lost(folder, [split for split, row in rows.items() if _projects.adopts(row)])}  # Their rows are gone or damaged, their lists are not.
+    there = {split[3:]: split for split in rows if split not in lost.values()}
     held = {split: _observed.spans(row["boundary"]) for split, row in rows.items() if _projects.adopts(row)}
     taken = {token: split for split, tokens in held.items() if split[3:] not in asked for token in tokens}
     for own, tokens in asked.items():
         if own in there and there[own] not in held:
             raise ValueError(f"{there[own]} is a unit that was planned here: give the area another name.")
+        if not tokens and own in lost:
+            tokens = _observed.read(folder / lost[own]).boundary
         if not tokens and own not in there:
             raise ValueError("Say what belongs to it, as in --covers '/api/cart' --covers 'src/cart/**' --covers 'table Cart*'.")
         asked[own] = _covers(tokens, ways, project.sources.names)
@@ -179,8 +196,12 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
     splits = []
     for own, tokens in asked.items():
         boundary = ", ".join(f"`{token}`" for token in tokens)
-        if not (split := there.get(own)):
-            split = _adopted.add_row(folder, target, lambda number: [f"{number:02d}-{own}", "none yet", "none", boundary, _command(f"{number:02d}-{own}", base)])
+        if own in lost and lost[own] in rows:
+            split = lost[own]
+            for column, value in (("boundary", boundary), ("command", _command(split, base))):
+                _adopted.set_cell(folder, target, split, column, value)
+        elif not (split := there.get(own)):
+            split = _adopted.add_row(folder, target, lambda number: _row(lost[own], boundary, base, _observed.read(folder / lost[own]).behaviors) if own in lost else _row(f"{number:02d}-{own}", boundary, base))
         elif tokens:
             _adopted.set_cell(folder, target, split, "boundary", boundary)
         held[split] = tokens or held[split]
@@ -200,7 +221,7 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
         if begun:
             _known(folder, target, split, [way.label for way in ways if (owned[way] or beside.get(way.own)) == split])
         elsewhere = Counter(owned[way] for way in ways if owned[way] != split and any(owns(token, way) for token in held[split]))
-        areas.append({"area": split, "begun": begun, "covers": held[split], "covered": before.get(split) if before.get(split) != held[split] else None,
+        areas.append({"area": split, "begun": begun, "has": len(_observed.read(folder / split).behaviors) if begun else 0, "covers": held[split], "covered": before.get(split) if before.get(split) != held[split] else None,
                       "list": [_survey.listed(one) for one in rated if owned[one.way] == split], "elsewhere": dict(elsewhere)})
     nowhere = [way.name for way in ways if owned[way] is None]
     return {"success": True, "status": "begun" if any(one["begun"] for one in areas) else "noted", "folder": str(folder), "brief": str(folder / source), "areas": areas,
@@ -209,6 +230,8 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
 
 def _next(areas: list[dict[str, Any]], source: str) -> str:
     if begun := next((one["area"] for one in areas if one["begun"]), None):
+        if any(one["area"] == begun and one["has"] for one in areas):
+            return f"See what that changed with adopt check --area {begun}."
         return (f"Read the code behind these. Then give each behavior its sentence in {source} and an entry under What it does in {begun}/spec.md, "
                 f"and run adopt record --area {begun}.")
     return f"Take over the first with adopt area {areas[0]['area']}."
@@ -227,7 +250,7 @@ def text(payload: dict[str, Any]) -> list[str]:
         lines += map(_survey.line, one["list"]) if one["begun"] else ()
         lines += [f"  {_wording.plural(count, 'more way')} in that it covers {'belongs' if count == 1 else 'belong'} to {other}, which names {'it' if count == 1 else 'them'} more closely." for other, count in one["elsewhere"].items()]
     if payload["in_no_area"]["ways"]:
-        lines.append(f"In no area: {_wording.plural(payload['in_no_area']['ways'], 'way')} in, such as {', '.join(payload['in_no_area']['examples'])}")
+        lines.append(f"In no area: {_wording.plural(payload['in_no_area']['ways'], 'way')} in, such as {', '.join(payload['in_no_area']['examples'])}. To widen an area, run this again with all that it shall cover.")
     return _wording.printable_lines([*lines, f"Next: {payload['next_action']}"])
 
 

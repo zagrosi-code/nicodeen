@@ -68,7 +68,7 @@ def _unit_commands(project_dir: Path, split: str, unit: Unit) -> dict[str, list[
     if unit.adopted:
         from ..adopt import adopt_ledger
 
-        commands["status"] = adopt_ledger.check_command(project_dir / split, unit.adopted)
+        commands["status"] = adopt_ledger.check_command(project_dir, unit.adopted, split)
     elif unit.state not in {"missing", "unplanned"}:
         commands["status"] = command("status", "--path", str(project_dir / split))
     if any(is_rerunnable(entry) for entry in unit.sections.values()):
@@ -81,7 +81,7 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
     row = {"unit": split, "state": unit.state, "requirements": sorted(owned.requirements.get(split, ())),
            "depends_on": owned.dependencies.get(split, []), "commands": _unit_commands(project_dir, split, unit)}
     if split in owned.adopted:
-        row.update({"adopted": True, **({"state": "waiting", "adopt_command": owned.commands[split]} if unit.state == "missing" else {})})
+        row.update({"adopted": True, "odd": unit.odd, **({"state": "waiting", "adopt_command": owned.commands[split]} if unit.state == "missing" else {})})
     if unit.state == "unplanned" and (plan := owned.commands.get(split, "").replace("`", "").strip()):
         row["plan_command"] = plan
     if unit.state == "untracked":
@@ -89,6 +89,14 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
     if unit.error:
         row["error"] = unit.error
     return row
+
+
+def _recheck(project_dir: Path, units: list[tuple[str, Unit, dict[str, Any]]]) -> list[str] | None:
+    """What compares the adopted areas with the code, new ways in as well, which reading their records can't show."""
+    from ..adopt import adopt_ledger
+
+    target = next((unit.adopted for _, unit, _ in units if unit.adopted), None)
+    return adopt_ledger.check_command(project_dir, target) if target else None
 
 
 def project_ledger(project_dir: Path) -> dict[str, Any]:
@@ -135,7 +143,7 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         action, argv = (settle_action(project_dir, [change for change in changes if change.split not in unread])
                         or next(iter(held), None) or rework_action(project_dir, started, changes) or evidence_action(project_dir, units)
                         or rework_action(project_dir, turn, changes)
-                        or unsaved_action(project_dir, rows, unsaved) or unit_action(rows, requirements, unchecked))
+                        or unsaved_action(project_dir, rows, unsaved) or unit_action(rows, requirements, unchecked, _recheck(project_dir, units)))
     loose = [_change(change) for change in changes if change.id is None]
     return {"mode": MODE,
             "ledger": {"requirements": requirements, "units": rows,

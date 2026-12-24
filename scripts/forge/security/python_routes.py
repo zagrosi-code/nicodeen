@@ -70,7 +70,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if written["kind"] == "class":
                     yield from _per_method(sources, name, first[0], address, Answer(whole, file=name), scope.asks)
                 else:
-                    yield Door(_verbs(text[one.start("open"):code.end(one.start("open"))], ROUTED[one["verb"]]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", None, sent)
+                    yield Door(_verbs(text[one.start("open"):code.end(one.start("open"))], ROUTED[one["verb"]]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", None, sent, opening=one.start("open"))
         group = []
     for match in ADDED.finditer(bare):
         opening = match.start("open")
@@ -85,7 +85,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks)
             else:
                 yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
-                           f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing)
+                           f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
     for match in DJANGO.finditer(bare) if DJANGO_FILE.search(bare) else ():
         spans = code.parts(match.start("open"))
         if len(spans) < 2 or not re.match(r"[rRfF]?[\"']", text[slice(*spans[0])]):
@@ -95,4 +95,4 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         if view and (not any(PLAIN_VIEW.match(word.partition(".")[0]) for word in view) or CHECK.search(bare, *spans[1])):
             path = text[slice(*spans[0])].lstrip("rRfF").strip("\"'")
             yield Door("ALL", "/" + path.lstrip("^/"), name, sources.line(name, match.start()), f"{text[slice(*spans[1])]}\n{behind.text}", behind.front,
-                       behind.missing if not CHECK.search(bare, *spans[1]) else None, ("id",) if match["set"] else ())  # A set answers for one record as well.
+                       behind.missing if not CHECK.search(bare, *spans[1]) else None, ("id",) if match["set"] else (), opening=match.start("open"))  # A set answers for one record as well.

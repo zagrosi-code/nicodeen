@@ -202,6 +202,39 @@ def test_a_name_finds_its_code(tmp_path, file, text, name, first, last):
     assert (lines[place.first - 1], lines[place.last - 1]) == (first, last)
 
 
+QUERY = "\n  DELETE FROM carts\n   WHERE age > 10;\n"
+
+
+@pytest.mark.parametrize("file,held,name,rest", [
+    ("a.py", f'QUERY = """{QUERY}"""', "QUERY", "\nrest = 1\n"), ("a.ts", f"export const QUERY = `{QUERY}`;", "QUERY", "\nconst rest = 1;\n"), ("a.ts", f"export const QUERY = sql`{QUERY}`", "QUERY", "\nconst rest = 1\n"),
+    ("a.go", f"package a\n\nconst query = `{QUERY}`", "query", "\n\nconst rest = 1\n"), ("a.kt", f'const val QUERY = """{QUERY}"""', "QUERY", "\nval rest = 1\n"), ("a.swift", f'let query = """{QUERY}  """', "query", "\nlet rest = 1\n"),
+    ("a.rb", f"QUERY = <<~SQL{QUERY}SQL", "QUERY", "\nREST = 1\n"), ("a.php", f"<?php\nconst QUERY = <<<SQL{QUERY}  SQL;", "QUERY", "\nconst REST = 1;\n"), ("a.sh", f"QUERY='{QUERY}'", "QUERY", "\nREST=1\n"),
+    ("a.kt", "class Cart {\n  val total: Int\n    get() = items.sumOf { it.price }", "total", "\n  val rest = 1\n}\n"),
+    ("a.rb", 'class Cart\n  def limit=(value)\n    raise "max" if value > 10\n    @limit = value\n  end', "limit=", "\n\n  def rest\n  end\nend\n"),
+    ("a.rb", 'CHECK = lambda do |cart|\n  if cart.count > 10\n    raise "full"\n  end\nend', "CHECK", "\nREST = 1\n"),
+    ("a.ts", "export const isFull = (cart: Cart): boolean =>\n  cart.items.reduce((sum, item) => sum + item.count, 0) >\n  10;", "isFull", "\nconst rest = 1;\n"),
+    ("a.ts", 'export const actions = {\n  add: wrap<Cart, Item>(async (cart, item) => {\n    if (cart.count > 10) throw new Error("full");\n  }),', "add", "\n  drop: 1,\n};\n"),
+    ("a.lua", 'local M = {}\nM.add = function(cart, item)\n  if cart.count > 10 then error("full") end\nend', "add", "\nreturn M\n"),
+    ("a.ex", "defmodule Cart do\n  def full?(cart),\n    do: cart.count > 10", "full?", "\n\n  def rest, do: 1\nend\n"),
+    ("a.cpp", "Cart::Cart(int max) : max_{max}, count_(0) {\n  if (max > 10) throw 1;\n}", "Cart", "\nint rest = 1;\n"),
+    ("a.scala", "object Cart:\n  def add(cart: Cart, item: Item): Cart =\n    if cart.count > 10 then\n      throw Full()\n    log(item)\n    cart.copy(item)", "add", "\n\n  val rest = 1\n"),
+    ("a.sql", "CREATE TRIGGER hold AFTER INSERT ON items\nBEGIN\n  UPDATE stock SET held = CASE WHEN held > 0 THEN 1 END;\n  DELETE FROM offers;\nEND;", "hold", "\ncreate table rest (id int);\n")])
+def test_a_definition_goes_on_to_its_end(tmp_path, file, held, name, rest):
+    write(tmp_path, {file: f"{held}{rest}"})
+    assert places.find(places.Files(tmp_path), f"{file}#{name}").last == held.count("\n") + 1
+
+
+@pytest.mark.parametrize("file,text,name,line", [
+    ("a.rb", "class Cart\n  def receipt\n    total = items.map { |item| line(item) }\n    total.join\n  end\n\n  def total\n    items.sum(&:price)\n  end\nend\n", "Cart.total", 7),
+    ("a.ts", "export function receipt(cart) {\n  const total = { items: cart.items };\n  return total;\n}\n\nexport const total = (items) => items.length;\n", "total", 6),
+    ("a.ts", "export const schema = {\n  limit: { type: 1 },\n};\nexport const limit = 10;\n", "limit", 4),
+    ("a.go", "package a\n\nfunc a() {\n\tlimit := map[string]int{}\n}\n\nconst limit = 10\n", "limit", 7),
+    ("a.kt", "class Cart {\n  fun receipt() {\n    val total = items.map { it.name }\n  }\n\n  fun total() = items.sumOf(Item::price)\n}\n", "total", 6)])
+def test_a_name_means_the_outermost_that_has_it(tmp_path, file, text, name, line):
+    write(tmp_path, {file: text})
+    assert places.find(places.Files(tmp_path), f"{file}#{name}").first == line
+
+
 @pytest.mark.parametrize("cited,error", [
     ("gone.ts#add", "gone.ts is not there."), ("a.ts#nothing", "a.ts defines no nothing."), ("a.py#total", "a.py defines total 2 times (lines 24, 28): cite the lines, as in path#L10-L42."),
     ("a.go#Add", "a.go defines Add 2 times (lines 7, 12): cite a.go#Cart.Add or a.go#Order.Add."), ("b.rs#add", "b.rs defines add 2 times (lines 2, 6): cite b.rs#Store.add or b.rs#tests.add."), ("../a.ts#add", "../a.ts is no path from the project's top."), ("/etc/hosts", "/etc/hosts is no path from the project's top."),
@@ -237,11 +270,34 @@ def sha(tmp_path, file, text, name="add"):
      ["def add(a):\n    if a:\n        log(a, 1)\n        return a\n", "@cache\ndef add(a):\n    if a:\n        log(a, 1)\n    return a\n"]),
     ("a.py", "def add(a):\n    return (a,)\n", ["def add(a):\n    return (a, )\n"], ["def add(a):\n    return (a)\n"]),
     ("a.py", "def add(a):\n    return f(a)\n", ["def add(a):\n    return f(\n        a,\n    )\n"], ["def add(a):\n    return f(a, a)\n"]),
-    ("a.go", "package a\n\nfunc add(a int) int {\n\treturn a\n}\n", ["package a\n\n// Add.\nfunc add(\n\ta int,\n) int {\n\treturn a // same\n}\n"], ["package a\n\nfunc add(a int) int {\n\treturn a + 1\n}\n"])])
+    ("a.go", "package a\n\nfunc add(a int) int {\n\treturn a\n}\n", ["package a\n\n// Add.\nfunc add(\n\ta int,\n) int {\n\treturn a // same\n}\n"], ["package a\n\nfunc add(a int) int {\n\treturn a + 1\n}\n"]),
+    ("a.py", 'def add():\n    run(\n        """\n        age > 30\n        """\n    )\n', ['def add():\n    """Say what."""\n    # Why.\n    run("""\n        age > 30\n        """)\n'], ['def add():\n    run(\n        """\n        age > 0\n        """\n    )\n']),
+    ("a.ts", "export const add = (href, host) => /^https?:\\/\\//.test(href) && !href.includes(host);\n", [], ["export const add = (href, host) => /^https?:\\/\\//.test(href);\n"]),
+    ("a.rb", "def add(name)\n  name !~ /[#%]/ && name !~ %r{#x} && !banned?(name)\nend\n", [], ["def add(name)\n  name !~ /[#%]/ && name !~ %r{#x}\nend\n", "def add(name)\n  name !~ /[#%]/\nend\n"]),
+    ("a.tsx", "function add() {\n  try { go(); } catch {}\n  return <div><b>{total}</b>{left}</div>;\n}\n",
+     ["function add() {\n  try { go(); } catch {/* never */}\n  return <div>{/* sum */}<b>{total}</b>{/* rest */}{left}</div>;\n}\n", "function add() {\n  try { go(); } catch {}\n  return <div>\n    {/* sum\n        of all */}\n    <b>{total}</b>{left}</div>;\n}\n"], []),
+    ("a.py", "@guarded\n@app.delete('/cart')\ndef add():\n    pass\n", ["@guarded\n# Called by the kiosk.\n\n@app.delete('/cart')\ndef add():\n    pass\n"], ["# Called by the kiosk.\n@app.delete('/cart')\ndef add():\n    pass\n"]),
+    ("A.java", "class Cart {\n  @Guarded(1)\n  // Called by the kiosk.\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n", ["class Cart {\n  @Guarded(1)\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n"], ["class Cart {\n  // Called by the kiosk.\n  @Delete\n  int add() {\n    return 1;\n  }\n}\n"]),
+    ("A.cs", 'class Cart {\n  [Authorize(Roles = "Admin")]\n  [HttpDelete]\n  int add() {\n    return 1;\n  }\n}\n', [], ["class Cart {\n  [HttpDelete]\n  int add() {\n    return 1;\n  }\n}\n"]),
+])
 def test_only_a_change_to_what_runs_counts(tmp_path, file, text, same, other):
     first = sha(tmp_path, file, text)
     assert [sha(tmp_path, file, one) for one in same] == [first] * len(same)
     assert first not in [sha(tmp_path, file, one) for one in other]
+
+
+@pytest.mark.parametrize("file, text, noted, other", [
+    ("order.blade.php", "<p>Order #{{ $order->number }}: {{ $order->total - $order->discount }}</p>\n", "{{-- What is left --}}\n<p>Order #{{ $order->number }}: {{ $order->total - $order->discount }}</p>\n", "<p>Order #{{ $order->number }}: {{ $order->total }}</p>\n"),
+    ("page.php", "<p>#1 <?= $total // in cents\n?></p>\n", "<!-- Sum --><p>#1 <?= $total # cents\n?></p>\n", "<p>#1 <?= $sum // in cents\n?></p>\n"),
+    ("a.erb", "<b><%= total %></b>\n", "<b><%# sum %><%= total %></b>\n", "<b><%= sum %></b>\n"), ("a.html", "<b>{{ total // 2 }}</b>\n", "{# half #}<b>{{ total // 2 }}</b>\n", "<b>{{ total // 3 }}</b>\n"),
+    ("a.graphql", "type Query {\n  cart: Cart\n}\n", '"""What there is."""\ntype Query {\n  cart: Cart # one\n}\n', "type Query {\n  cart: [Cart]\n}\n"),
+    ("a.lua", "return a - b\n", "--[[ Less.\n]]\nreturn a - b -- less\n", "return a - c\n"), ("a.hs", "add a b = a + b\n", "{- Sum. -}\nadd a b = a + b -- sum\n", "add a b = a - b\n"), ("a.R", "a <- 1\n", "# One\na <- 1\n", "a <- 2\n")])
+def test_every_language_has_its_own_comments(tmp_path, file, text, noted, other):
+    hashes = []
+    for one in (text, noted, other):
+        write(tmp_path, {file: one})
+        hashes.append(places.find(places.Files(tmp_path), file).sha)
+    assert hashes[0] == hashes[1] != hashes[2]
 
 
 def test_a_hash_stays_the_same_from_one_release_to_the_next(tmp_path):
@@ -252,7 +308,7 @@ def test_a_hash_stays_the_same_from_one_release_to_the_next(tmp_path):
 def test_what_became_of_saved_code_is_said(tmp_path):
     write(tmp_path, {"src/a.ts": TS})
     files = places.Files(tmp_path)
-    saved = {cited: places.find(files, cited).saved() for cited in ("src/a.ts#addItem", "src/a.ts#L23-L30", "src/a.ts#total")}
+    saved = {cited: places.saved(files, cited) for cited in ("src/a.ts#addItem", "src/a.ts#L23-L30", "src/a.ts#total")}
 
     def seen(cited):
         return places.compare(places.Files(tmp_path), cited, saved[cited])
@@ -266,17 +322,49 @@ def test_what_became_of_saved_code_is_said(tmp_path):
     assert [seen(cited)[:2] for cited in saved] == [("gone", "src/a.ts is not there.")] * 3
 
 
-def test_a_line_that_stands_more_than_once_moved_to_the_nearest_one(tmp_path):
-    text = "def add(a, b):\n    if a:\n        return None\n    return a + b\n\n\ndef take(a, b):\n    if b:\n        return None\n    return a - b\n"
-    write(tmp_path, {"sums.py": text})
-    saved = places.find(places.Files(tmp_path), "sums.py#L9").saved()
-    write(tmp_path, {"sums.py": f"import math\n\n{text}"})
-    assert places.compare(places.Files(tmp_path), "sums.py#L9", saved)[:2] == ("moved", "now sums.py#L11")
+TWINS = "def add(a, b):\n    if a:\n        return None\n    return a + b\n\n\ndef take(a, b):\n    if b:\n        return None\n    return a - b\n"
+
+
+@pytest.mark.parametrize("cited, now, seen", [
+    ("sums.py#L9", f"import math\n\n{TWINS}", ("moved", "now sums.py#L11")),
+    ("sums.py#L9", TWINS.replace("    if a:", "\n" * 6 + "    if a:"), ("moved", "now sums.py#L15")),  # Its twin stands on its old line now.
+    ("sums.py#L3", TWINS.replace("        return None", "        return 0", 1), ("changed", "")),  # Its twin says still what it said.
+    ("sums.py#L3", f"\n{TWINS.replace('        return None', '        return 0', 1)}", ("changed", "")),
+    ("sums.py#L3", TWINS.replace("        return None\n    return a - b", "        return 0"), ("same", "")),
+    ("sums.py#L4", f"\n{TWINS}\n\ndef more(a, b):\n    return a + b\n", ("changed", "")),  # Which of the two it was, nobody can say.
+    ("sums.py#L10", f"{TWINS}\n\ndef less(a, b):\n    return a - b\n", ("same", ""))])
+def test_a_line_is_told_from_another_that_says_the_same(tmp_path, cited, now, seen):
+    write(tmp_path, {"sums.py": TWINS})
+    saved = places.saved(places.Files(tmp_path), cited)
+    write(tmp_path, {"sums.py": now})
+    assert places.compare(places.Files(tmp_path), cited, saved)[:2] == seen
+
+
+@pytest.mark.parametrize("file, text, now, moved", [
+    ("a.ts", "f();\nconst total = add(one, two);\nsave(total);\ng();\n", "f();\nconst total = add(\n  one,\n  two, // both\n);\n\nsave(total);\ng();\n", "a.ts#L2-L7"),
+    ("a.py", "f()\nif total(one, two):\n    save(total)\ng()\n", "f()\nif total(\n    one,\n    two,\n):\n    save(total)\ng()\n", "a.py#L2-L6"),
+    ("a.rs", "f();\nlet total = one\n    .add(two)\n    .save();\ng();\n", "f();\n\nlet total = one.add(two).save();\ng();\n", "a.rs#L3")])
+def test_lines_that_are_laid_out_in_another_way_have_only_moved(tmp_path, file, text, now, moved):
+    write(tmp_path, {file: text})
+    cited = f"{file}#L2-L{text.count(chr(10)) - 1}"
+    saved = places.saved(places.Files(tmp_path), cited)
+    write(tmp_path, {file: now})
+    assert places.compare(places.Files(tmp_path), cited, saved)[:2] == ("moved", f"now {moved}")
+
+
+def test_a_name_that_finds_other_code_now_is_told(tmp_path):
+    held = "class Cart:\n    def add(self, count):\n        return count < 11\n"
+    write(tmp_path, {"cart.py": held})
+    kept = places.saved(places.Files(tmp_path), "cart.py#add")
+    write(tmp_path, {"cart.py": f"def add(item):\n    return Cart().add(1)\n\n\n{held}"})
+    seen = places.compare(places.Files(tmp_path), "cart.py#add", kept)
+    assert (seen.state, seen.why) == ("taken", "cart.py#add finds other code now, on line 1: what was recorded is cart.py#Cart.add")
+    assert places.compare(places.Files(tmp_path), "cart.py#Cart.add", kept).state == "same"
 
 
 def test_code_that_moved_to_another_file_is_found_again(tmp_path):
     write(tmp_path, {"src/a.ts": TS})
-    saved = {cited: places.find(places.Files(tmp_path), cited).saved() for cited in ("src/a.ts#addItem", "src/a.ts#L23-L30")}
+    saved = {cited: places.saved(places.Files(tmp_path), cited) for cited in ("src/a.ts#addItem", "src/a.ts#L23-L30")}
     (tmp_path / "src/a.ts").unlink()
     write(tmp_path, {"lib/a.ts": "const first = 1;\n" + TS, "lib/b.ts": "export const addItem = 1;\n"})
     names = ["lib/a.ts", "lib/b.ts"]

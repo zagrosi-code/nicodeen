@@ -117,7 +117,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 continue
             behind = sources.follow(name, code, rest)
             text = "\n".join(filter(None, (asks, call, behind.text)))
-            yield from (Door(verb, join_address(scope.prefix, one), name, sources.line(name, where), text, behind.front, behind.missing) for verb, one in places)
+            yield from (Door(verb, join_address(scope.prefix, one), name, sources.line(name, where), text, behind.front, behind.missing, opening=opening) for verb, one in places)
 
 
 def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:

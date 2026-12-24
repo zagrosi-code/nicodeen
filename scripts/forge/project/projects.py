@@ -137,7 +137,7 @@ def resolve_project_input(args: argparse.Namespace, *, materialize_chat: bool = 
         if existing_file:
             input_file = existing_file
             warnings = ("Existing project session found; reusing its initial requirements file.",)
-        elif _storage.has_record(planning_dir / "project-manifest.md") and (known := requirement_source(planning_dir)):
+        elif _storage.has_record(planning_dir / "project-manifest.md") and read_manifest(planning_dir, []).ownership.adopted and (known := requirement_source(planning_dir)):
             input_file = known
             warnings = (f"This folder holds a project already: add the new requirements to {known.name}, and units for them to its manifest.",)
         else:
@@ -253,25 +253,27 @@ def lint_interview(args: argparse.Namespace) -> int:
     return _quality.emit_quality("interview", findings, args, extras)
 
 
+MANIFEST_COLUMNS = {
+    "split": {"split", "unit"},
+    "requirements": {"req", "reqs", "requirement", "requirements"},
+    "dependencies": {"depends on", "dependencies", "dependency"},
+    "boundary": {"owns boundary", "owns", "boundary", "owned boundary"},
+    "command": {"next command", "command"},
+}
+
+
 def project_manifest_rows(text: str) -> list[dict[str, str]] | None:
-    aliases = {
-        "split": {"split", "unit"},
-        "requirements": {"req", "reqs", "requirement", "requirements"},
-        "dependencies": {"depends on", "dependencies", "dependency"},
-        "boundary": {"owns boundary", "owns", "boundary", "owned boundary"},
-        "command": {"next command", "command"},
-    }
     for table in _markdown.markdown_tables(text):
         if not table:
             continue
         normalized = [re.sub(r"[^a-z]+", " ", cell.lower()).strip() for cell in table[0]]
         indexes: dict[str, int] = {}
-        for name, choices in aliases.items():
+        for name, choices in MANIFEST_COLUMNS.items():
             match = next((index for index, value in enumerate(normalized) if value in choices), None)
             if match is None:
                 break
             indexes[name] = match
-        if len(indexes) != len(aliases):
+        if len(indexes) != len(MANIFEST_COLUMNS):
             continue
         return [
             {name: row[index].strip() if index < len(row) else "" for name, index in indexes.items()}

@@ -45,7 +45,7 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if not given:
                     continue  # `web::delete().to(handler)`
                 behind = sources.follow(name, code, given)
-                yield Door(verb, path, name, sources.line(name, spans[0][0]), f"{text[found.start():close]}\n{behind.text}", behind.front, behind.missing)
+                yield Door(verb, path, name, sources.line(name, spans[0][0]), f"{text[found.start():close]}\n{behind.text}", behind.front, behind.missing, opening=found.start("open"))
     for match in RUST_ATTRIBUTE.finditer(bare):
         given = text[match.start("open"):code.end(match.start("open"))]
         if path := re.search(r"\"([^\"]*)\"", given):

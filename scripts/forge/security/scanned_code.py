@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from bisect import bisect_right
@@ -12,6 +13,7 @@ from typing import NamedTuple
 from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
 
+LARGEST = 1024 * 1024  # Bytes of a file that is read.
 BODY_CHARS = 20_000
 UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)\|")
@@ -37,7 +39,7 @@ class Code:
     def __init__(self, raw: str, suffix: str) -> None:
         self.text = _line_mutants.code(raw, suffix, strings=True)
         self.bare = _line_mutants.code(raw, suffix)
-        self.python = suffix == ".py"
+        self.suffix, self.python = suffix, suffix == ".py"
         self.closing: dict[int, int] = {}
         opened: list[re.Match[str]] = []
         for bracket in _BRACKET.finditer(self.bare):
@@ -56,6 +58,15 @@ class Code:
     def start(self, line: int) -> int:
         """Where a line, counted from 1, begins."""
         return self._starts[line - 1]
+
+    @functools.cached_property
+    def _long(self) -> list[tuple[int, int]]:
+        return _line_mutants.long_strings(self.text, self.suffix)
+
+    def string_end(self, at: int) -> int | None:
+        """Where the string ends that holds this place and goes over several lines."""
+        number = bisect_right(self._long, (at, 0)) - 1
+        return self._long[number][1] if number >= 0 and at < self._long[number][1] else None
 
     def end(self, opening: int) -> int:
         return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
@@ -110,6 +121,9 @@ class Code:
                 return self.text[start:step.start()]
             if step[0] == ";":
                 return self.text[start:step.end()]
+            if step.start() not in self.closing:
+                at = step.end()
+                continue
             at = self.end(step.start()) + 1
             if at < limit and not _GOES_ON[self.bare[at - 1]].match(self.bare, at):
                 break
@@ -129,16 +143,26 @@ class Code:
         return self.text[first:at]
 
 
+def decoded(raw: bytes) -> str:
+    """The text in a file's bytes, "" when they are more than 1 MiB or no text."""
+    wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
+    if len(raw) > LARGEST or not wide and b"\0" in raw[:8000]:
+        return ""
+    try:
+        text = raw.decode("utf-16" if wide else "utf-8-sig")
+    except UnicodeError:
+        text = raw.decode("utf-16" if wide else "latin-1", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def written(path: Path) -> str:
     """The text of a file, "" when it is larger than 1 MiB or no text."""
     if text := _evidence.optional_text(path):
         return text.removeprefix("\ufeff") if "\0" not in text[:8000] else ""
     try:
-        raw = path.read_bytes() if path.stat().st_size <= 1024 * 1024 else b""
+        return decoded(path.read_bytes() if path.stat().st_size <= LARGEST else b"")
     except OSError:
         return ""
-    wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
-    return raw.decode("utf-16" if wide else "latin-1", "replace") if wide or b"\0" not in raw[:8000] else ""
 
 
 def short_code(text: str) -> str:
@@ -175,16 +199,18 @@ def hashed(*texts: str) -> str:
 
 
 def first_mark(code: Code, start: int) -> int:
-    """Where the decorators or attributes above a definition begin."""
-    first = code.text.rfind("\n", 0, start) + 1
-    while first:
-        above = code.bare.rfind("\n", 0, first - 1) + 1
-        line = code.bare[above:first].strip()
-        opening = next((opening for opening, close in code.closing.items() if above <= close < first and opening < above), None) if line[:1] in (")", "]") else None
+    """Where the decorators or attributes above a definition begin, whatever comments stand between them."""
+    first = at = code.text.rfind("\n", 0, start) + 1
+    while at:
+        above = code.bare.rfind("\n", 0, at - 1) + 1
+        line = code.bare[above:at].strip()
+        opening = next((opening for opening, close in code.closing.items() if above <= close < at and opening < above), None) if line[:1] in (")", "]") else None
         above = code.bare.rfind("\n", 0, opening) + 1 if opening is not None else above
-        if not code.bare[above:first].lstrip().startswith(("@", "#[")):
+        if code.bare[above:at].lstrip().startswith(("@", "#[", "[") if code.suffix == ".cs" else ("@", "#[")):
+            first = above
+        elif line:
             break
-        first = above
+        at = above
     return min(first, start) if code.bare[first:start].strip() else start
 
 

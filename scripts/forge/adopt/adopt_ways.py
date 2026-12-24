@@ -22,6 +22,7 @@ from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security import security_data as _data
 from ..security import unread_routes as _unread_routes
+from . import code_places as _places
 from . import way_commands as _commands
 from . import way_patterns as _patterns
 from .way import ASIDE, Project, Way, kebab
@@ -41,6 +42,9 @@ MOUNTED = re.compile(r"\.(?:include_router|register_blueprint)\s*(?P<router>\()|
 INCLUDED = re.compile(r"\binclude\(\s*[\"'](?P<module>[\w.]+)[\"']")
 APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?P<app>\w+)\.urls\b")  # What a Django app configuration hands out.
 PLAIN_VIEW = re.compile(r"(?:\w+\.)*(?:TemplateView|RedirectView)\b")  # Django's own, which need no code and are no door to guard.
+ADDRESS = re.compile(r"[rRfFbB]{0,2}[\"'`]")
+WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # What a function that is written there is handed to: `wrap(async (req) => …)`.
+ON_ERROR = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+(?:\s*:[^,()]+)?(?:\s*,\s*\w+(?:\s*:[^,()]+)?){3}\s*\)")  # Express calls a function of four only when something failed.
 COVERED = {"GraphQL fields": ("query", "mutation"), "gRPC services": ("rpc",), "Messages over a socket": ("message",)}
 
 
@@ -108,30 +112,37 @@ def _mounts(project: Project) -> dict[str, list[str]]:
     return {file: under(file) for file in found}
 
 
-def _call(project: Project, door: _caller_checks.Door) -> str:
-    """The entry of Django's table that names a route, by which tests ask for it."""
-    code = project.sources.read(door.file)
-    entry = _python_routes.DJANGO.search(code.bare, code.start(door.line)) if door.file.endswith(".py") and door.method == "ALL" else None
-    return code.text[entry.start():code.end(entry.start("open")) + 1] if entry and code.line(entry.start()) == door.line else ""
+def _given(code: _scanned_code.Code, door: _caller_checks.Door) -> list[tuple[int, int]]:
+    """What the call that gives a route its address names besides, the function that answers last."""
+    if door.opening is None:  # `export const POST = withUser(addItem)`
+        line = code.start(door.line)
+        after = code.bare.find("\n", line) % (len(code.bare) + 1)
+        return next((code.parts(start) for start, end in sorted(code.closing.items(), reverse=True) if code.bare[start] == "(" and start < after and end > line), [])
+    spans = code.parts(door.opening)
+    if len(spans) == 1 and code.bare[spans[0][0]] == "{":  # `fastify.route({ method, url, preHandler, handler })`
+        entries = code.entries(spans[0][0])
+        return [entries[name] for name in (*_script_routes.FASTIFY_FIRST, "handler") if name in entries]
+    if code.python and _python_routes.DJANGO_FILE.search(code.bare) and _python_routes.DJANGO.search(code.bare, code.start(door.line), door.opening + 1):
+        return spans[1:2]  # What follows the view is its name.
+    spans = [(start, end) for start, end in spans if not ADDRESS.match(code.text, start, end) and not (code.python and _python_routes.HANDLER_NAME.match(code.bare[start:end]))]
+    if door.file.endswith(".go") and "labstack/echo" in code.text:
+        return spans[1:] + spans[:1]  # Echo names what comes first last.
+    return spans[:-1] if len(spans) > 1 and ON_ERROR.match(code.bare, *spans[-1]) else spans
 
 
-def _behind(project: Project, door: _caller_checks.Door) -> tuple[str, str]:
-    """Where the function or class stands that a route only names, when that is another file, and its code."""
+def _behind(project: Project, door: _caller_checks.Door) -> tuple[str, str, str]:
+    """Where the function or class stands that a route only names, when that is another file, its code, and all that the route names."""
     code = project.sources.read(door.file)
-    line = code.start(door.line)
-    after = code.bare.find("\n", line) % (len(code.bare) + 1)
-    calls = sorted(start for start, end in code.closing.items() if code.bare[start] == "(" and start < after and end > line)
-    here = [start for start in calls if start >= line and len(code.parts(start)) > 1]
-    own = next((start for start in here if door.path.strip("/") in code.text[slice(*code.parts(start)[0])]), here[0] if here else None)  # One line can hold several.
-    spans = code.parts(own if here else calls[-1]) if calls else []
-    if here and door.file.endswith(".py") and any(entry.start("open") == own for entry in _python_routes.DJANGO.finditer(code.bare, line, own + 1)):
-        spans = spans[:2]  # What follows the view is its name.
-    if not spans or _scanned_code.INLINE.search(code.bare, *spans[-1]):
-        return "", ""
-    place = _place_of(project, door.file, code.bare[slice(*spans[-1])])
+    spans = _given(code, door)
+    inline = [bool(_scanned_code.INLINE.search(code.bare, *span)) for span in spans]
+    leads = ", ".join(f"{WRAPS.match(code.bare, *span)[0]}…" if written else _places.plain(code, *span) for span, written in zip(spans, inline))
+    decorates = door.opening is not None and code.bare[code.bare.rfind("\n", 0, door.opening) + 1:door.opening].lstrip().startswith("@")  # What answers stands right below.
+    place = None if not spans or inline[-1] or decorates else _place_of(project, door.file, code.bare[slice(*spans[-1])])
+    if door.opening is None:
+        leads = ""
     if not place or place[0] == door.file:
-        return "", ""
-    return f"{place[0]}:{project.sources.line(*place)}", project.sources.read(place[0]).block(place[1])
+        return "", "", leads
+    return f"{place[0]}:{project.sources.line(*place)}", project.sources.read(place[0]).block(place[1]), leads
 
 
 def _place_of(project: Project, file: str, text: str, further: bool = True) -> tuple[str, int] | None:
@@ -169,7 +180,8 @@ def _routes(project: Project) -> Iterator[Way]:
     for door in project.doors:
         if APP_URLS.match(door.text):
             continue  # It only hangs another file's routes under an address.
-        text = f"{door.text}\n{door.front}\n{_call(project, door)}"
+        code = project.sources.read(door.file)
+        text = f"{door.text}\n{door.front}\n{code.text[door.opening:code.end(door.opening)] if door.opening is not None else ''}"  # Django's tests ask by the name that stands there.
         if "rocedure" in door.method:
             yield Way("procedure", f"procedure {door.path}", door.file, door.line, text)
         elif not door.method.replace("|", "").isupper():
@@ -180,9 +192,9 @@ def _routes(project: Project) -> Iterator[Way]:
             kind = "webhook" if WEBHOOK.search(door.path) else "route"
             method = {"LOADER": "GET", "LOAD": "GET", "ACTION": "POST", "ACTIONS": "POST"}.get(door.method, door.method)
             own = door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}"
-            behind, held = _behind(project, door)
+            behind, held, leads = _behind(project, door)
             for path in [_under(prefix, own) for prefix in mounts.get(door.file, ())] or [own]:
-                yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind)
+                yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind, leads)
 
 
 def _pages(project: Project) -> Iterator[Way]:

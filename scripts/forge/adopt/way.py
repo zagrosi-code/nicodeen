@@ -19,13 +19,15 @@ MANIFESTS = re.compile(r"(?:^|/)(?:package\.json|pyproject\.toml|setup\.(?:py|cf
 
 
 class Way(NamedTuple):
-    """One way in: its kind, what the project calls it, where it stands, the code behind it as far as it was found, and where that is when it stands elsewhere."""
+    """One way in: its kind, what the project calls it, where it stands, the code behind it as far as it was found, where that is when it stands elsewhere, and
+    what a route names besides its address: `requireUser, addItem`."""
     kind: str
     name: str
     file: str
     line: int
     text: str = ""
     behind: str = ""
+    leads: str = ""
 
     @property
     def label(self) -> str:
@@ -45,8 +47,8 @@ def reach(token: str, way: Way) -> tuple[bool, int] | None:
     """How closely part of a boundary covers a way in, or None where it does not. A glob is for the way's name when it holds
     a space, for its address when it begins with a slash, and otherwise for its file or the one with its code, which says less."""
     token = token.strip().strip("`")
-    if " " in token:
-        return (True, len(token)) if token == way.label or fnmatch.fnmatchcase(way.label, token) else None  # `page /[slug]` is no glob.
+    if " " in token:  # `page /[slug]` is no glob, and `command db` covers `command db reset`.
+        return (True, len(token)) if token == way.label or fnmatch.fnmatchcase(way.label, token) or way.kind == "command" and way.label.startswith(f"{token} ") else None
     if token.startswith("/"):
         wanted, own = token.strip("/"), way.own.strip("/")
         covers = own == wanted.removesuffix("**").rstrip("/") or wanted and _rule_globs.glob_match(wanted, own)

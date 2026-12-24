@@ -6,10 +6,13 @@ one that is gone, or a sentence that guesses. What is only unproven or in no are
 from __future__ import annotations
 
 from collections import Counter
+import contextlib
 import difflib
 from pathlib import Path
 from typing import Any
 
+from ..changes import provenance as _provenance
+from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
@@ -40,17 +43,27 @@ def _told(way: Way) -> str:
     return f"{way.name} ({way.behind or f'{way.file}:{way.line}'})"
 
 
-def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], dict[str, int], list[Way]]:
-    """For each area what its list misses or names in vain; how many ways in wait in the others; and those in none."""
+def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, int], list[Way]]:
+    """For each area what its list misses or names in vain, and which code behind it nobody cites; how many ways in wait
+    in the others; and those in none."""
     findings: dict[str, list[str]] = {name: [] for name in product.areas}
-    known = {name: _known(area) for name, area in product.areas.items()}
+    notes: dict[str, list[str]] = {name: [] for name in product.areas}
+    kept = {name: _saved(area) for name, area in product.areas.items()}
+    known = {name: saved["ways"] for name, saved in kept.items()}
     listed: set[Way] = set()
     lost: list[tuple[str, str, str]] = []
     for name, area in product.areas.items():
+        begin: dict[str, list[str]] = {}  # The ways in that requirements name, by the file that holds the code of each.
         for behavior in area.behaviors.values():
             for one in behavior.ways:
                 found = _named(area, one, ways)
                 listed.update(found)
+                for way in found if len(found) == 1 and found[0].kind != "table" else ():
+                    begin.setdefault(way.behind.partition(":")[0] or way.file, []).append(way.label)
+                    led = kept[name]["requirements"].get(behavior.id, {}).get("leads", {}).get(one, way.leads)
+                    if led != way.leads:
+                        findings[name].append(f"{behavior.id} may no longer be true: {one} led to {_observed.span(led)} and leads to {_observed.span(way.leads or 'nothing')} now "
+                                              f"({way.file}:{way.line}). If its sentence still holds, run adopt record --req {behavior.id}.")
                 if not found and behavior.ways[one]:
                     if not (product.target / behavior.ways[one]).is_file():
                         findings[name].append(f"{behavior.id} names {one} in {behavior.ways[one]}, which is not there.")
@@ -63,6 +76,11 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
             listed.update(found)
             if not found:
                 lost.append((name, "Left out", one))
+        cited = {_split(one) for behavior in area.behaviors.values() for one in behavior.code}
+        for file, labels in begin.items():
+            if file not in cited:
+                labels = list(dict.fromkeys(labels))
+                notes[name].append(f"No requirement cites {file}, where {_listing(labels)} {'begins' if len(labels) == 1 else 'begin'}: a break there goes unnoticed. Cite the line that calls the rest.")
     boundaries = product.boundaries
     addresses = {label.partition(" ")[2]: name for name, labels in known.items() for label in labels if " /" in label}
     new: dict[str | None, list[Way]] = {}
@@ -75,7 +93,7 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
         open_ = [way for way in new.get(name, []) if way.label in known[name]]
         findings[name] += [f"New way in: {_told(way)}. Name it in a requirement, or under Left out with a reason." for way in new.get(name, []) if way not in open_]
         if open_:
-            findings[name].append(f"{_wording.plural(len(open_), 'way')} in with no requirement yet: {', '.join(way.label for way in open_[:LISTED])}{f' and {len(open_) - LISTED} more' if len(open_) > LISTED else ''}. "
+            findings[name].append(f"{_wording.plural(len(open_), 'way')} in with no requirement yet: {_listing([way.label for way in open_], LISTED)}. "
                                   "Name each in one, or under Left out with a reason.")
     for name, own, one in lost:
         if one in known[name]:
@@ -85,7 +103,11 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
             close = difflib.get_close_matches(one, [way.label for way in ways], 1, 0.6)
             findings[name].append(f"{own} names {one}, which adopt survey does not list." + (f" It has {close[0]}." if close else "")
                                   + ("" if own == "Left out" else " If it is a way in all the same, add its file, as in `z` (`templates/bash.txt`)."))
-    return findings, {name: len(new.get(name, [])) for name in product.waiting}, new.get(None, [])
+    return findings, notes, {name: len(new.get(name, [])) for name in product.waiting}, new.get(None, [])
+
+
+def _listing(names: list[str], shown: int = SHOWN) -> str:
+    return ", ".join(names[:shown]) + (f" and {len(names) - shown} more" if len(names) > shown else "")
 
 
 def _split(cited: str) -> str:
@@ -95,13 +117,45 @@ def _split(cited: str) -> str:
         return ""
 
 
-def _follow(state: State, saved: dict[str, Any] | None) -> str:
-    """The command that shows what changed in a stale requirement's code."""
-    commit = (saved or {}).get("commit")
-    return f" See it with git diff {commit[:9]} -- {' '.join(state.changed)}." if commit and state.changed and not state.rerun else ""
+def _follow(history: _adopted.History | None, state: State, saved: dict[str, Any]) -> str:
+    """The command that shows what changed in the code behind an entry."""
+    if not history or not state.changed:
+        return ""
+    if commit := history.last({cited: saved["code"][cited] for cited in state.changed}, saved.get("commit")):
+        return f" See it with git diff {commit[:9]} -- {' '.join(state.files)}."
+    return " No commit here holds it as it was recorded."
 
 
-def _area(product: Product, name: str, files: _places.Files, names: set[str], coverage: list[str]) -> dict[str, Any]:
+def _hidden(target: Path, cited: set[str]) -> list[str]:
+    """Those of these files that stand there, but that Git ignores or knows by another spelling: other checkouts lack them."""
+    there = sorted(file for file in cited if (target / file).is_file())
+    if there and _adopted.in_git(target):
+        known = (_provenance.git(target, "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *there, check=False) or "").split("\0")
+    else:
+        known = [file for file in there if any(path.name == Path(file).name for path in _storage.entries((target / file).parent))]
+    return [file for file in there if file not in known]
+
+
+def _guarded(product: Product, name: str, area: Area, saved: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """What is wrong with the rule that guards an area, and what to tell of it."""
+    path = _rule_path(product.target, name)
+    shown = path.relative_to(product.target).as_posix()
+    if not path.exists():
+        guards = any(behavior.code for own, behavior in area.behaviors.items() if own in saved["requirements"])
+        return [], [f"{shown} is not there, so no later plan or review is told to keep what {name} does. adopt record --area {name} writes it."] if guards else []
+    gone = sorted(set(_markdown.requirement_ids(_storage.read_text(path))) - area.behaviors.keys())
+    return [f"{shown} still guards {', '.join(gone)}, which {name} has no entry for. adopt record --area {name} puts that right."] if gone else [], []
+
+
+def _orphans(target: Path) -> list[str]:
+    """The rules that guard an area which no list has any more."""
+    rules = _storage.entries(_rule_path(target, "").parent, _rule_path(target, "*").name)
+    known = {path.name for folder in _adopted.folders(target) for path in _storage.entries(folder)} if rules else set()
+    return [f"{rule.relative_to(target).as_posix()} guards an area that no list has any more: delete it."
+            for rule in rules if (own := rule.stem.removeprefix("observed-")) not in known and f"**OBSERVED-{own}** MUST: " in _storage.read_text(rule)]
+
+
+def _area(product: Product, name: str, files: _places.Files, names: set[str], history: _adopted.History | None, coverage: tuple[list[str], list[str]]) -> dict[str, Any]:
     area = product.areas[name]
     findings, notes, rows, unbound = [*area.findings], [], {}, {}
     try:
@@ -112,6 +166,8 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
         behavior, held = area.behaviors[own], saved["requirements"].get(own)
         rows[own] = {"title": behavior.title, "state": state.state, "why": state.why, "rerun": state.rerun}
         unclear = _unclear(files, own, [*(behavior.code if state.state == "pending" else ()), *behavior.proof])
+        if problem := _observed.misplaced(files, behavior):
+            unclear.append(f"{own}: {problem}")
         findings += (wrong := [*filter(None, [_observed.wording(own, product.said.get(own), product.brief)]), *unclear])
         if state.state == "pending" and not wrong and behavior.code:
             unbound.setdefault(state.why[0], []).append(own)
@@ -120,23 +176,26 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
         elif state.state == "stale" and not state.rerun:
             lost = [there for cited in behavior.code if held and cited in held["code"] and _places.compare(files, cited, held["code"][cited]).state == "gone"
                     and (there := _places.elsewhere(files, sorted(names), cited, held["code"][cited]))]
-            findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{_follow(state, held)}")
+            findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{_follow(history, state, held)}")
         elif state.state == "failing":
             findings.append(f"{own} fails its own tests: {state.why[0]}")
-        findings += [f"{own} cites {file}, which Git ignores or spells differently." for file in sorted(set(map(_split, [*behavior.code, *behavior.proof]))) if file not in names and (product.target / file).is_file()]
+        findings += [f"{own} cites {file}, which Git ignores or spells differently." for file in _hidden(product.target, set(map(_split, [*behavior.code, *behavior.proof])) - names)]
+        if own in product.doubled:
+            findings.append(f"{own} has two sentences in {product.brief}: keep the one that says what happens.")
         notes += [f"{own}: {one}; correct the spec." for one in moved]
         if behavior.gaps:
             notes.append(f"{own} accepts {_wording.plural(len(behavior.gaps), 'gap')} in its tests: {'; '.join(dict.fromkeys(behavior.gaps.values()))}")
-    wrong, told = _odd(product, area, saved, files, unbound)
-    findings, notes = findings + wrong, notes + told
+    for wrong, told in (_odd(product, area, saved, files, history, unbound), _guarded(product, name, area, saved)):
+        findings, notes = findings + wrong, notes + told
+    notes += coverage[1]
     findings += [f"{', '.join(owns)}: {why}. Run adopt record --area {name}." for why, owns in unbound.items()]
     if not unbound and product.listed[name] != area.behaviors.keys():
         findings.append(f"The row of {name} in {_adopted.MANIFEST} names other requirements than its spec: adopt record --area {name} puts that right.")
     met = [held["proof"] for own, row in rows.items() if row["state"] in ("verified", "partly-proven") and (held := saved["requirements"][own])]
-    return {"area": name, "requirements": rows, "mistakes": {field: sum(proof[field] for proof in met) for field in ("noticed", "tried", "possible")}, "findings": findings + coverage, "notes": notes}
+    return {"area": name, "requirements": rows, "mistakes": {field: sum(proof[field] for proof in met) for field in ("noticed", "tried", "possible")}, "findings": findings + coverage[0], "notes": notes}
 
 
-def _odd(product: Product, area: Area, saved: dict[str, Any], files: _places.Files, unbound: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+def _odd(product: Product, area: Area, saved: dict[str, Any], files: _places.Files, history: _adopted.History | None, unbound: dict[str, list[str]]) -> tuple[list[str], list[str]]:
     """What is wrong with the rows of odd behavior, and what to tell of them. Those to record join `unbound`."""
     findings, notes, waiting = [], [], _observed.odd_states(area, saved, files)
     for odd in area.odd:
@@ -150,7 +209,7 @@ def _odd(product: Product, area: Area, saved: dict[str, Any], files: _places.Fil
             if odd.code and not unclear:
                 unbound.setdefault(state.why[0], []).append(odd.id)
         elif state:
-            notes.append(f"{odd.id} may no longer happen: {'; '.join(state.why)}. If it still does, run adopt record --req {odd.id}. If not, take its row out.")
+            notes.append(f"{odd.id} may no longer happen: {'; '.join(state.why)}.{_follow(history, state, saved['odd'][odd.id])} If it still does, run adopt record --req {odd.id}. If not, take its row out.")
         notes += [f"{odd.id}: {one}; correct the spec." for one in moved]
         notes.append(f"{odd.id} waits for the user: {odd.what} Keep, fix or drop?")
     return findings, notes
@@ -166,12 +225,12 @@ def _unclear(files: _places.Files, own: str, cited: list[str]) -> list[str]:
     return found
 
 
-def _known(area: Area) -> list[str]:
-    """The ways in that an area had when its list was begun."""
+def _saved(area: Area) -> dict[str, Any]:
+    """The record of an area, or an empty one where it can't be read."""
     try:
-        return _observed.load(area.folder)["ways"]
+        return _observed.load(area.folder)
     except ValueError:
-        return []  # The area's own findings say why.
+        return {"ways": [], "requirements": {}}  # The area's own findings say why.
 
 
 def _listed(area: Area, ways: list[Way]) -> set[str]:
@@ -183,18 +242,23 @@ def _listed(area: Area, ways: list[Way]) -> set[str]:
 def check(target: Path, given: str | None = None, only: str | None = None) -> dict[str, Any]:
     """What the list says that the code does not, and the reverse."""
     if not given and only is None and not _adopted.folders(target):
-        return {"success": True, "status": "not-started", "next_action": f"Nothing of this codebase is taken over yet: {_adopted.BEGIN}"}
+        left = _orphans(target)
+        return {"success": not left, "status": "findings" if left else "not-started", "areas": [], "findings": left, "waiting": {}, "in_no_area": {"ways": 0, "examples": []}, "gaps": [],
+                "next_action": f"Nothing of this codebase is taken over {'any more' if left else 'yet'}: {_adopted.BEGIN}"}
     product = _adopted.read(target, given)
+    target = product.target
     if only is not None:
         _adopted.area(product, only, [])
     project, ways, gaps = _ways.find(target)
-    coverage, waiting, nowhere = _coverage(product, ways)
-    files, names = _places.Files(target), set(project.sources.names)
-    areas = [_area(product, name, files, names, coverage[name]) for name in product.areas if only in (None, name)]
+    missed, notes, waiting, nowhere = _coverage(product, ways)
+    files, names, history = _places.Files(target), set(project.sources.names), _adopted.History(target) if _adopted.in_git(target) else None
+    areas = [_area(product, name, files, names, history, (missed[name], notes[name])) for name in product.areas if only in (None, name)]
     owners = Counter(own for area in product.areas.values() for own in area.behaviors)
     findings = [f"{own} has an entry in {count} areas." for own, count in owners.items() if count > 1]
     if only is None:
-        findings += [f"{own} stands in {product.brief}, but no area and no planned unit has it." for own in product.said if own not in owners and own not in product.planned]
+        strayed = {own for name in product.lost for own in _observed.read(product.folder / name).behaviors}
+        findings += [f"{own} stands in {product.brief}, but no area and no planned unit has it." for own in product.said if own not in {*owners, *product.planned, *strayed}]
+        findings += [_adopted.astray(name) for name in product.lost] + _adopted.misnumbered(product.folder) + _orphans(target)
         broken, unread = _structure.broken(target, project)
         findings, gaps = findings + broken, gaps + unread
     clean = not findings and not any(area["findings"] for area in areas)
@@ -209,18 +273,24 @@ def _next(areas: list[dict[str, Any]], waiting: dict[str, int], nowhere: list[Wa
         return f"Put right what each line with ! names, in the area's spec.md or in {brief}.{changed}"
     if untried := next((area["area"] for area in areas if any(row["rerun"] for row in area["requirements"].values())), None):
         return f"Show that its tests notice a break: adopt prove --area {untried} -- TEST COMMAND."
+    onward = f"take over the next area with adopt area {next(iter(waiting))}." if waiting else ""
+    after = f" After that, {onward}" if onward else ""
     if states["unproven"]:
-        return "Write or name tests for what is unproven, the riskiest first, then run adopt prove."
+        return f"Write or name tests for what is unproven, the riskiest first, then run adopt prove.{after}"
     if states["partly-proven"]:
-        return "Write a test for each line above that a sentence is about, then run adopt prove with --req and its ID."
-    if waiting:
-        return f"Take over the next area with adopt area {next(iter(waiting))}."
+        return f"Write a test for each line above that a sentence is about, then run adopt prove with --req and its ID.{after}"
+    if onward:
+        return onward.capitalize()
     return "Give the ways in that are in no area one with adopt area." if nowhere else "Every way in is listed and every listed behavior is proven."
+
+
+def _rule_path(target: Path, name: str) -> Path:
+    return target / _rule_sources.OWN_RULE_FOLDER / f"observed-{name}.md"
 
 
 def _rule(product: Product, name: str, area: Area, saved: dict[str, Any]) -> Path | None:
     """The rule by which later plans, builds and reviews meet this area: keep what it does, or ask."""
-    path = product.target / _rule_sources.OWN_RULE_FOLDER / f"observed-{name}.md"
+    path = _rule_path(product.target, name)
     held = {own: area.behaviors[own] for own in saved["requirements"] if own in area.behaviors}
     paths = sorted({_places.split(cited)[0] for behavior in held.values() for cited in behavior.code})
     if not paths:
@@ -235,20 +305,34 @@ def _rule(product: Product, name: str, area: Area, saved: dict[str, Any]) -> Pat
     return _adopted.write_rule(
         product.target, path.stem, paths, f"What {name} does today", "Written by `adopt record`; do not edit.",
         f"- **OBSERVED-{name}** MUST: Keep what these files do today, as `{source}` words it: {told}{f'; and {left} more' if left else ''}. "
-        "Change one only when the user says so: reword it there, then run `adopt record` and `adopt prove` for it.")
+        "Change one only when the user says so: reword it there, change its test and the code, then run `adopt prove --req` with its ID.")
 
 
-def protect(product: Product, area: Area, saved: dict[str, Any]) -> Path | None:
-    """What follows from a recorded area: its row in the manifest names its requirements, and a rule guards their code."""
-    _adopted.set_cell(product.folder, product.target, area.folder.name, "requirements", ", ".join(area.behaviors) or "none yet")
-    return _rule(product, area.folder.name, area, saved)
+def protect(folder: Path, target: Path, name: str, ways: list[Way], again: list[str]) -> Path | None:
+    """What follows once requirements are recorded: where their ways in lead is kept with them, the area's row in the
+    manifest names them, and a rule guards their code. The area is read again, as another agent may have changed it. Where a
+    way led when it was recorded stands until its requirement is named `again`."""
+    product = _adopted.read(target, str(folder))
+    area = _adopted.area(product, name, [])
+    with _adopted.locked(target, name):
+        saved = _observed.load(area.folder)
+        for own, held in saved["requirements"].items():
+            behavior = area.behaviors.get(own)
+            now = {one: found[0].leads for one in (behavior.ways if behavior else ()) if len(found := _named(area, one, ways)) == 1 and found[0].leads}
+            before = held.pop("leads", {})
+            if leads := {one: to if own in again else before.get(one, to) for one, to in now.items()}:
+                held["leads"] = leads
+        _observed.save(area.folder, target, saved)
+        _adopted.set_cell(folder, target, name, "requirements", ", ".join(area.behaviors) or "none yet")
+        return _rule(product, name, area, saved)
 
 
 def record(target: Path, given: str | None, name: str | None, again: list[str]) -> dict[str, Any]:
     """Bind the requirements and the odd rows of an area to the code they cite: new ones, and those that are named."""
     product = _adopted.read(target, given)
-    area = _adopted.area(product, name, again, odd=True)
-    name, kept, bound, listed = area.folder.name, _adopted.kept(target), [], _listed(area, _ways.find(target)[1])
+    target, area = product.target, _adopted.area(product, name, again, odd=True)
+    ways = _ways.find(target)[1]
+    name, kept, bound, listed = area.folder.name, _adopted.kept(target), [], _listed(area, ways)
     with _adopted.locked(target, name):
         saved, files = _observed.load(area.folder), _places.Files(target)
         saved["ways"] = sorted(listed.union(saved["ways"]))
@@ -265,12 +349,13 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
         waiting, code = _observed.odd_states(area, saved, files), {odd.id: odd.code for odd in area.odd}
         odd = {own: held for own, held in saved.pop("odd", {}).items() if own in waiting}
         for own, (state, _) in waiting.items():
-            if (own in again or state and state.state == "pending") and code[own] and not _unclear(files, own, code[own]):
-                odd[own] = {"code": _observed.placed(files, code[own]), "commit": kept.of(code[own])}
-                bound.append(own)
+            if (own in again or state and state.state == "pending") and code[own]:
+                with contextlib.suppress(ValueError):  # The check says why.
+                    odd[own] = {"code": _observed.placed(files, code[own], odd.get(own, {}).get("code")), "commit": kept.of(code[own])}
+                    bound.append(own)
         _observed.save(area.folder, target, {**saved, **({"odd": odd} if odd else {})})
-    rule = protect(product, area, saved)
-    return {**check(target, given, name), "recorded": bound, "not_recorded": [own for own in (*area.behaviors, *waiting) if own not in {**saved["requirements"], **odd} or own in again and own not in bound],
+    rule = protect(product.folder, target, name, ways, bound and again)
+    return {**check(target, str(product.folder), name), "recorded": bound, "not_recorded": [own for own in (*area.behaviors, *waiting) if own not in {**saved["requirements"], **odd} or own in again and own not in bound],
             "rule": rule.relative_to(target).as_posix() if rule else None}
 
 

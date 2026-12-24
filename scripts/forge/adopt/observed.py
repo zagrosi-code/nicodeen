@@ -29,6 +29,7 @@ PLACES = {str: {"lines": [int], "size": int, "sha": str}}
 SHAPE = {"version": int, "target": str, "ways": [str], "requirements": {str: {"sentence": str, "code": PLACES}}}
 ODD_ROWS = {str: {"code": PLACES}}
 PARTS = {"failed": {"why": str, "met": {str: str}},  # What a requirement may have besides.
+         "leads": {str: str},  # What its routes name besides their address.
          "proof": {"argv": [str], "tests": PLACES, "breaks": [[str]], "why": [str], "noticed": int, "tried": int, "possible": int,
                    "unnoticed": [{"cited": str, "sha": str, "at": int, "code": str, "made": str}]}}
 WITHOUT_GIT = "without Git"
@@ -85,8 +86,13 @@ class State(NamedTuple):
     """How a requirement stands, and why it is not `verified`."""
     state: str  # `verified`, `partly-proven`, `unproven`, `failing`, `stale` or `pending`.
     why: list[str]
-    changed: Sequence[str] = ()  # The files that hold what changed.
+    changed: Sequence[str] = ()  # The citations of what changed, as they were saved.
     rerun: bool = False  # Its code is as it was: running its tests again is enough.
+
+    @property
+    def files(self) -> list[str]:
+        """Where that stands."""
+        return sorted({_places.split(cited)[0] for cited in self.changed})
 
 
 NEW = State("pending", ["not recorded yet"])
@@ -257,17 +263,39 @@ def target_of(folder: Path, saved: dict[str, Any]) -> Path:
     return next((parent for parent in folder.resolve().parents if (parent / ".git").exists()), folder.parent)
 
 
-def placed(files: _places.Files, cited: list[str]) -> dict[str, Any]:
-    """Where the code of these citations stands now."""
-    return {one: _places.find(files, one).saved() for one in cited}
+def placed(files: _places.Files, cited: list[str], saved: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Where the code of these citations stands now. Refused where one was `saved` for code that is still there, though its
+    name finds other code now: only its reader knows which is meant."""
+    found = {one: _places.saved(files, one) for one in cited}
+    known = {held["sha"] for held in found.values()}
+    for one, held in (saved or {}).items():
+        if one in found and held["sha"] not in known and (seen := _places.compare(files, one, held)).state == "taken":
+            raise ValueError(f"{seen.why}. Cite that.")
+    return found
 
 
 def bound(files: _places.Files, behavior: Behavior, sentence: str, commit: str | None, saved: dict[str, Any] | None) -> dict[str, Any]:
     """What to save of a requirement: its sentence and code as they are now, and its proof while neither has changed."""
-    code = placed(files, behavior.code)
     kept = saved or {"sentence": "", "code": {}}
+    code = placed(files, behavior.code, kept["code"])
     same = kept["sentence"] == hashed(sentence) and {one["sha"] for one in kept["code"].values()} == {one["sha"] for one in code.values()}
-    return {"sentence": hashed(sentence), "code": code, "commit": kept["commit"] if same else commit, **{field: kept[field] for field in ("proof", "failed") if same and field in kept}}
+    return {"sentence": hashed(sentence), "code": code, "commit": kept["commit"] if same else commit, **{field: kept[field] for field in ("proof", "failed") if same and field in kept},
+            **({"leads": kept["leads"]} if "leads" in kept else {})}
+
+
+def misplaced(files: _places.Files, behavior: Behavior) -> str | None:
+    """What keeps a break that an entry names from being tried, or None."""
+    held = {}
+    for cited in behavior.code if behavior.breaks else ():
+        with contextlib.suppress(ValueError):  # The check says what is wrong with it.
+            place = _places.find(files, cited)
+            held[cited] = "\n".join(files.written(place.file).split("\n")[place.first - 1:place.last])
+    for old, _ in behavior.breaks:
+        if not any(old in text for text in held.values()):
+            return f"its break {span(old)} stands nowhere in the code that it cites. Quote that as it is now."
+        if several := next((cited for cited, text in held.items() if text.count(old) > 1), None):
+            return f"its break {span(old)} stands more than once in {several}. Quote more of the line."
+    return None
 
 
 def met(files: _places.Files, behavior: Behavior) -> dict[str, str]:
@@ -283,14 +311,14 @@ class _Seen(NamedTuple):
     """What became of citations since they were saved."""
     changed: list[str]  # Code that says something else now, in words,
     dropped: list[str]  # and such code that is no longer cited.
-    files: list[str]  # Where these stand.
+    lost: list[str]  # Their citations, as they were saved.
     edited: bool  # Whether the entry cites other code than was saved, all of it as it was.
     moved: list[str]  # Citations whose code only stands on other lines.
 
 
 def _compared(files: _places.Files, cited: list[str], saved: dict[str, Any], since: str) -> _Seen:
     known, now = {held["sha"] for held in saved.values()}, set()
-    changed, held_in, moved, lost = [], [], [], {}
+    changed, altered, moved, lost, taken = [], [], [], {}, {}
     edited = False
     for one in dict.fromkeys([*cited, *saved]):
         if one not in saved:
@@ -304,16 +332,26 @@ def _compared(files: _places.Files, cited: list[str], saved: dict[str, Any], sin
         if one not in cited:
             lost[one] = seen.state in ("changed", "gone")
             continue
+        if seen.state == "taken":
+            taken[one] = seen
+            continue
         if seen.place:
             now.add(seen.place.sha)
         if seen.state == "moved":
             moved.append(f"{one} is {seen.why}")
         elif seen.state != "same":
-            changed.append(f"{seen.why.rstrip('.')}, but was recorded" if seen.why else f"{one} changed{since}")
-            held_in.append(_places.split(one)[0])
+            gone = f"{seen.why.partition('. Near it')[0].rstrip('.')} any more"
+            changed.append(gone if seen.state == "gone" else seen.why.rstrip(".") or f"{one} changed{since}")
+            altered.append(one)
+    for one, seen in taken.items():
+        if seen.place.sha in now:
+            edited = True  # Its entry cites what was saved by a closer name, and the other code as well.
+        else:
+            changed.append(f"{seen.why}. Cite that")
+            altered.append(one)
     lost = {one: differs for one, differs in lost.items() if saved[one]["sha"] not in now}  # The others stand under another citation.
     dropped = [one for one, differs in lost.items() if differs]
-    return _Seen(changed, [f"{one} is no longer cited, and its code changed{since}" for one in dropped], sorted({*held_in, *(_places.split(one)[0] for one in dropped)}), edited or bool(lost), moved)
+    return _Seen(changed, [f"{one} is no longer cited, and its code changed{since}" for one in dropped], [*altered, *dropped], edited or bool(lost), moved)
 
 
 def span(text: str) -> str:
@@ -359,15 +397,11 @@ def outcome(files: _places.Files, behavior: Behavior, saved: dict[str, Any], pro
     return "partly-proven" if why else "verified", why
 
 
-def _since(saved: dict[str, Any]) -> str:
-    return f" since {saved['commit'][:9]}" if saved.get("commit") else " since it was recorded"
-
-
 def _code(files: _places.Files, cited: list[str], saved: dict[str, Any], reworded: Sequence[str] = ()) -> tuple[State | None, list[str]]:
     """How the code of an entry stands, None where all of it is as it was saved, and the citations that only stand on other lines now."""
-    code = _compared(files, cited, saved["code"], _since(saved))
+    code = _compared(files, cited, saved["code"], "")
     if changed := [*reworded, *code.changed, *code.dropped]:
-        return State("stale", changed, code.files), code.moved
+        return State("stale", changed, code.lost), code.moved
     return State("pending", ["its entry cites other code now"]) if code.edited else None, code.moved
 
 
@@ -377,7 +411,7 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
         return NEW, []
     if (failed := saved.get("failed")) and failed["met"] == met(files, behavior):
         return State("failing", [failed["why"]], rerun=True), []
-    code, moved = _code(files, behavior.code, saved, [f"its sentence changed{_since(saved)}"] if hashed(sentence or "") != saved["sentence"] else [])
+    code, moved = _code(files, behavior.code, saved, ["its sentence changed"] if hashed(sentence or "") != saved["sentence"] else [])
     if code:
         return code, moved
     proof = saved.get("proof")
@@ -388,7 +422,7 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
     tests = _compared(files, behavior.proof, proof["tests"], " since they last met broken code")
     moved += tests.moved
     if tests.changed:
-        return State("stale", tests.changed, tests.files, True), moved
+        return State("stale", tests.changed, tests.lost, True), moved
     if tests.edited:
         return State("unproven", ["it names other tests now, which have not met broken code yet"], rerun=True), moved
     if proof["breaks"] != [list(one) for one in behavior.breaks]:

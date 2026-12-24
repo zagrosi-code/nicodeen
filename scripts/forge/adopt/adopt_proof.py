@@ -29,6 +29,7 @@ from ..testing import project_copy as _project_copy
 from ..testing import sealed as _sealed
 from . import adopt_check as _check
 from . import adopt_mistakes as _mistakes
+from . import adopt_ways as _ways
 from . import adopted as _adopted
 from . import code_places as _places
 from . import failed_tests as _failed_tests
@@ -148,7 +149,7 @@ class _Record:
         tries = max(self.tries, before.get("proof", {}).get("each", 0))  # Fewer than last time could miss what was found then.
         try:
             held = _observed.bound(files, behavior, sentence, self.kept.of(behavior.code), before)
-            tests = {cited: _places.find(files, cited).saved() for cited in behavior.proof}
+            tests = _observed.placed(files, behavior.proof)
             verdict = prover.judge(behavior, tries)
         except _sealed.SealError:
             raise
@@ -210,7 +211,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
           tries: int = _mistakes.EACH) -> dict[str, Any]:
     started = time.monotonic()
     product = _adopted.read(target, given)
-    area = _adopted.area(product, name, asked)
+    target, area = product.target, _adopted.area(product, name, asked)
     record = _Record(target, area, argv, keep, tries)
 
     def waiting_in(files: _places.Files) -> tuple[list[str], dict[str, str]]:
@@ -268,7 +269,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
             finally:
                 usual = max(usual, tests.usual)
     if any(row["state"] in _observed.RAN for row in rows.values()):
-        _check.protect(product, area, record.load())
+        _check.protect(product.folder, target, area.folder.name, _ways.find(target)[1], [own for own in asked if own in rows])
     ended = time.monotonic()
     each = (ended - begun) / len(rows) if rows else (tries + 2) * usual
     needed = 100 * math.ceil(1.5 * ((begun or ended) - started + each * len(waiting)) / 100)  # The copy and its first build again, and room for slower ones.

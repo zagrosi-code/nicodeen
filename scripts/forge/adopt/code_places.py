@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 import contextlib
+import functools
 import hashlib
+from itertools import accumulate, pairwise
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -24,13 +26,20 @@ LINES = re.compile(r"L(\d+)(?:-L?(\d+))?")
 ENDED = frozenset({".rb", ".rake", ".ex", ".exs", ".lua", ".cr", ".jl"})  # A block closes there with `end`.
 UNMARKED = frozenset({".kt", ".kts", ".scala", ".swift"})  # A statement ends there with its line.
 LAID_OUT = frozenset({".py", ".yml", ".yaml", ".pug", ".haml", ".slim", ".sass", ".coffee", ".nim", ".fs", ".hs"})  # Indentation has a meaning there.
-BRACES = _line_mutants.SCRIPTS | {".java", ".cs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".dart", ".php", ".groovy", ".sh", ".bash"}
+MEMBERED = frozenset({".cc", ".cpp", ".cxx", ".h", ".hpp"})  # A constructor sets its members there before its body.
+BRACES = _line_mutants.SCRIPTS | MEMBERED | {".java", ".cs", ".c", ".dart", ".php", ".groovy", ".sh", ".bash"}
 VALUES = r"const|let|var|val|static|type"
 KINDS = (r"function\s*\*?|def|defp|defmacrop?|defmodule|fn|fun|func(?:\s*\([^)\n]*\))?|sub|class|struct|enum|interface|trait|module|mod|namespace|object|record|protocol|extension|actor"
          rf"|model|message|service|rpc|{VALUES}")
 MADE = r"(?i:create\s+(?:or\s+replace\s+)?(?:unique\s+|temp(?:orary)?\s+|materialized\s+)*(?:table|view|function|procedure|trigger|policy|index|type)\s+(?:if\s+not\s+exists\s+)?)"
 SQL_END = re.compile(r"(?:[^;$]|\$(\w*)\$[\s\S]*?\$\1\$|\$)*;?")
+SQL_BLOCK = re.compile(r"\b(?:(?P<ends>END)(?:\s+(?:(?P<inner>IF|LOOP|WHILE|REPEAT|FOR)|CASE)\b)?|BEGIN|CASE)\b", re.IGNORECASE)
+MEMBERS = re.compile(r"\s*(?:noexcept\b\s*)?:(?!:)")
+MEMBER = re.compile(r"[\s,:]*[\w:<>]+\s*(?=[({])")
 STOP = re.compile(r"[;\n()\[\]{}]")
+ENTRY = re.compile(r"""\.\.\.|(?:(?:async|get|set|static)\s+|\*\s*)*(?:[\w$]+|"[^"]*"|'[^']*'|\[[^\]]*\])\s*(?:[:(=]|$)""")  # How an entry of an object begins.
+MIDDLE = re.compile(r"\s*(?:else|elsif|elif|when|rescue|ensure|catch|then)\b")  # A line of a block that stands no further to the right than its first,
+CLOSES = re.compile(r"\s*(?:end\b|[)\]}\"'`])")  # and its last.
 CALLING = "return|await|throw|new|else|case|yield|in|of|typeof|delete"  # What follows one of these is a call.
 BODY = re.compile(r"\s*(?![?&|,.+*/%]|-(?!>))[^;{}()=]*(?:\{|=>)")  # What follows the parameters of a method.
 TITLE = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\\n]){6,200})\1""")  # What a test may be called.
@@ -41,7 +50,7 @@ LONE = re.compile(r"(?:(?<![\w\])])|\b(?:return|yield|in|not|and|or|is|if|else|a
 
 
 class Place(NamedTuple):
-    """Code that a citation names: its lines, how many of them hold code, and what tells it from any other."""
+    """Code that a citation names: its lines, how much of it is no layout, and what tells it from any other."""
     cited: str
     file: str
     first: int
@@ -54,12 +63,10 @@ class Place(NamedTuple):
         """The citation that names it by its lines."""
         return f"{self.file}#L{self.first}" + (f"-L{self.last}" if self.last > self.first else "")
 
-    def saved(self) -> dict[str, Any]:
-        return {"lines": [self.first, self.last], "size": self.size, "sha": self.sha}
-
 
 class Seen(NamedTuple):
-    """What became of saved code: `same`, `moved` within its file, `changed` or `gone`."""
+    """What became of saved code: `same`, `moved` within its file, `changed` or `gone`, or `taken`: it stands as it was, but
+    its name finds other code now."""
     state: str
     why: str = ""
     place: Place | None = None
@@ -76,16 +83,20 @@ class Files:
         self.root = root
         self._read: dict[str, _scanned_code.Code] = {}
 
+    def written(self, name: str) -> str:
+        """A file as it is written, comments and all."""
+        if not os.path.isfile(self.root / name):
+            raise Gone(f"{name} is not there.")
+        if not _storage.holds(self.root, _storage.real_path(self.root / name)):
+            raise ValueError(f"{name} leads out of the project.")
+        return _scanned_code.written(self.root / name)
+
     def read(self, name: str) -> _scanned_code.Code:
         if name not in self._read:
             path = PurePosixPath(name)
             if path.is_absolute() or ".." in path.parts or "\\" in name or re.match(r"[A-Za-z]:", name):
                 raise ValueError(f"{name} is no path from the project's top.")
-            if not os.path.isfile(self.root / name):
-                raise Gone(f"{name} is not there.")
-            if not _storage.holds(self.root, _storage.real_path(self.root / name)):
-                raise ValueError(f"{name} leads out of the project.")
-            self._read[name] = _scanned_code.Code(_scanned_code.written(self.root / name), path.suffix.lower())
+            self._read[name] = _scanned_code.Code(self.written(name), path.suffix.lower())
         return self._read[name]
 
 
@@ -128,24 +139,68 @@ def _statement(code: _scanned_code.Code, start: int) -> int:
             return stop.start()
         elif stop[0] == ";":
             return stop.end()
+        elif after := code.string_end(stop.start()):
+            at = after
         elif _line_mutants.RUNS_ON.search(code.bare[start:stop.start()].rstrip()) or CARRIED.match(code.bare[stop.end():stop.end() + 200].lstrip()):
             at = stop.end()
         else:
-            return stop.start()
+            return _below(code, start, stop.start())
     return len(code.bare)
+
+
+def _margin(line: str) -> int:
+    return len(line.expandtabs()) - len(line.expandtabs().lstrip())
+
+
+def _below(code: _scanned_code.Code, start: int, end: int) -> int:
+    """The end of the lines below that stand further to the right than the one that begins here, and of the one that closes them."""
+    margin, last, at = _margin(code.bare[code.bare.rfind("\n", 0, start) + 1:end]), end, end
+    while at < len(code.bare):
+        line, at = at + 1, _line_end(code, at + 1)
+        if not (row := code.bare[line:at]).strip():
+            continue
+        further = _margin(row) > margin or last > end and bool(MIDDLE.match(row))
+        if further or last > end and CLOSES.match(row):
+            last = at
+        if not further:
+            break
+    return last
 
 
 def _to_end(code: _scanned_code.Code, line: int) -> int:
     """Where the block ends that opens on this line and closes with `end` below it."""
     after = _line_end(code, line)
+    while after < len(code.bare) and re.search(r"[,(]\s*$", code.bare[line:after]):
+        after = _line_end(code, after + 1)
     opened = code.bare[line:after]
-    if re.search(r"\bend\s*$|\bdo:|\bdef\s+[\w.]+[?!]?(?:\([^)]*\))?\s*=", opened):
-        return after
+    if re.search(r"\bend\s*$|\bdo:|\bdef\s+[\w.]+[?!]?(?:\([^)]*\)\s*|\s+)=", opened):
+        return _below(code, line, after)
     if (brace := opened.rfind("{")) >= 0 and not re.search(r"\bdo\s*(?:\|[^|]*\|)?\s*$|^\s*(?:def|class|module)\b", opened):  # Ruby's `it("adds") { … }`
         return _line_end(code, code.end(line + brace))
     margin = re.escape(opened[:len(opened) - len(opened.lstrip(" \t"))])
     closed = re.compile(rf"^{margin}end\b[^\n]*", re.MULTILINE).search(code.bare, after)
     return closed.end() if closed else after
+
+
+def _sql_end(code: _scanned_code.Code, start: int) -> int:
+    """Where a statement of SQL ends: at its semicolon, or at the one behind the END of its block."""
+    end, depth = SQL_END.match(code.bare, start).end(), 0
+    if "$" not in code.bare[start:end] and re.search(r"\bBEGIN\b", code.bare[start:end], re.IGNORECASE):
+        for word in SQL_BLOCK.finditer(code.bare, start):
+            depth += 0 if word["inner"] else -1 if word["ends"] else 1
+            if not depth:
+                return SQL_END.match(code.bare, word.end()).end()
+    return end
+
+
+def _past(code: _scanned_code.Code, opening: int) -> int:
+    """Where the parameters end that open here and, in C++, the members that a constructor sets before its body."""
+    at = code.end(opening) + 1
+    if code.suffix in MEMBERED and (begun := MEMBERS.match(code.bare, at)):
+        at = begun.end()
+        while member := MEMBER.match(code.bare, at):
+            at = code.end(member.end()) + 1
+    return at
 
 
 def _line_end(code: _scanned_code.Code, at: int) -> int:
@@ -157,25 +212,32 @@ def _span(code: _scanned_code.Code, match: re.Match[str], suffix: str, how: str)
     line = code.bare.rfind("\n", 0, match.start("own")) + 1
     kind = match.groupdict().get("kind") or ""
     if how == "sql":
-        return match.start(), SQL_END.match(code.bare, match.start()).end()
+        return match.start(), _sql_end(code, match.start())
     if suffix in ENDED:
         return line, _statement(code, line) if how == "statement" else _to_end(code, line)
     if how == "entry":
         opening = max((start for start, end in code.closing.items() if start < match.start("own") <= end and code.bare[start] == "{"), default=None)
-        spans = code.parts(opening) if opening is not None else []
-        return next(((start, end) for start, end in spans if start <= match.start("own") < end), (line, _statement(code, line)))
+        parts = code.parts(opening) if opening is not None else []
+        if (at := next((number for number, (start, end) in enumerate(parts) if start <= match.start("own") < end), None)) is None:
+            return line, _statement(code, line)
+        last = at
+        while last + 1 < len(parts) and not ENTRY.match(code.bare, *parts[last + 1]):  # A comma between `<` and `>` parts nothing.
+            last += 1
+        return parts[at][0], parts[last][1]
     begin = match.start() if kind and not code.python else line
     start = _scanned_code.first_mark(code, begin)
     if how == "statement" or suffix in UNMARKED or re.fullmatch(VALUES, kind) and suffix != ".rs":
         return start, _statement(code, match.start("own"))
     end = begin + len(code.block(begin))
+    if how == "method" and suffix in MEMBERED:
+        end = code.end(code.bare.find("{", _past(code, match.end() - 1))) + 1
     while "{" not in code.bare[begin:end] and (more := re.compile(rf"\s*(?={HEAD})").match(code.bare, end)):
         end = more.end() + len(code.block(more.end()))
     return start, max(end, match.end("own"))
 
 
 def _depth(code: _scanned_code.Code, at: int) -> int:
-    if code.python:
+    if code.suffix in ENDED | LAID_OUT:
         line = code.bare.rfind("\n", 0, at) + 1
         return len(re.match(r"[ \t]*", code.bare[line:])[0])
     return sum(start < at < end for start, end in code.closing.items() if code.bare[start] == "{")
@@ -189,7 +251,7 @@ def _spans(code: _scanned_code.Code, suffix: str, name: str) -> list[tuple[int, 
     for pattern, how in _patterns(own, suffix):
         for match in re.compile(pattern, re.MULTILINE).finditer(code.text):
             at = match.start("own")
-            if at in found or code.bare[match.start()] != code.text[match.start()] or how == "method" and not BODY.match(code.bare, code.end(match.end() - 1) + 1):
+            if at in found or code.bare[match.start()] != code.text[match.start()] or how == "method" and not BODY.match(code.bare, _past(code, match.end() - 1)):
                 continue  # Named already, written in a string, or only called.
             before = code.text[code.text.rfind("\n", 0, at) + 1:at]
             if not holder or any(start < at < end for start, end in inside) or re.search(rf"\b{re.escape(holder.rpartition('.')[2])}\b", before):
@@ -212,6 +274,12 @@ def _absent(code: _scanned_code.Code, file: str, name: str) -> str:
             + (f" Near it: “{max(near, key=len)}”." if near else ""))
 
 
+def _held(code: _scanned_code.Code, file: str, name: str) -> dict[str, tuple[int, int]]:
+    """Where a name is defined once inside a class or the like, by the citation that says so."""
+    holders = dict.fromkeys(match[1] or match[2] for match in HOLDER.finditer(code.bare))
+    return {f"{file}#{holder}.{name}": spans[0] for holder in holders if len(spans := _spans(code, code.suffix, f"{holder}.{name}")) == 1}
+
+
 def _defined(code: _scanned_code.Code, file: str, name: str) -> tuple[int, int]:
     """The one definition of a name that a person means by it."""
     suffix = PurePosixPath(file).suffix.lower()
@@ -221,14 +289,13 @@ def _defined(code: _scanned_code.Code, file: str, name: str) -> tuple[int, int]:
     if suffix in (".ex", ".exs") and len(spans) > 1:
         return spans[0][0], max(end for _, end in spans)  # The clauses of one function.
     if len(spans) > 1:
-        spans = [span for span in spans if "{" in code.bare[slice(*span)] or code.python] or spans  # A signature alone says less than its body.
         spans = [span for span in spans if not any(other != span and other[0] <= span[0] and span[1] <= other[1] for other in spans)]
         least = min(_depth(code, start) for start, _ in spans)
         spans = [span for span in spans if _depth(code, span[0]) == least]
+        spans = [span for span in spans if "{" in code.bare[slice(*span)] or code.python] or spans  # A signature alone says less than its body.
     if len(spans) > 1:
         lines = ", ".join(str(code.line(start)) for start, _ in spans[:5])
-        holders = [f"{file}#{holder}.{name}" for holder in dict.fromkeys(match[1] or match[2] for match in HOLDER.finditer(code.bare)) if len(_spans(code, suffix, f"{holder}.{name}")) == 1]
-        raise ValueError(f"{file} defines {name} {len(spans)} times (lines {lines}): cite {' or '.join(holders[:4]) or 'the lines, as in path#L10-L42'}.")
+        raise ValueError(f"{file} defines {name} {len(spans)} times (lines {lines}): cite {' or '.join(list(_held(code, file, name))[:4]) or 'the lines, as in path#L10-L42'}.")
     if spans[0][1] - spans[0][0] >= _scanned_code.BODY_CHARS:
         raise ValueError(f"{name} in {file} is too long to say where a behavior lives: cite the part that does it.")
     return spans[0]
@@ -263,12 +330,22 @@ def _hashed(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def _size(bare: str) -> int:
+    """How many characters of code are no layout: blanks, line ends and the commas that formatters add."""
+    return len(bare) - sum(map(bare.count, " \t\r\f\v\n,"))
+
+
+@functools.lru_cache(maxsize=16)
+def _sizes(bare: str) -> tuple[int, ...]:
+    """The size of a file's code up to each of its line ends."""
+    return tuple(accumulate(map(_size, bare.split("\n")), initial=0))
+
+
 def _place(code: _scanned_code.Code, cited: str, file: str, start: int, end: int) -> Place:
     laid_out = PurePosixPath(file).suffix.lower() in LAID_OUT
-    size = sum(bool(line.strip()) for line in code.bare[start:end].split("\n"))
-    if not size:
-        raise ValueError(f"{cited} holds no code.")
     held = code.bare[start:end]
+    if not (size := _size(held)):
+        raise ValueError(f"{cited} holds no code.")
     return Place(cited, file, code.line(end - len(held.lstrip())), code.line(start + len(held.rstrip()) - 1), size, _hashed(plain(code, start, end, laid_out)))
 
 
@@ -294,19 +371,28 @@ def find(files: Files, cited: str) -> Place:
     return _place(code, cited, file, code.start(first), _line_end(code, code.start(last)))
 
 
-def _shifted(code: _scanned_code.Code, cited: str, file: str, saved: dict[str, Any]) -> Place | None:
-    """The same code on other lines of its file, the nearest to where it stood."""
-    held = [number for number, line in enumerate(code.bare.split("\n"), 1) if line.strip()]
-    for first, last in sorted(zip(held, held[saved["size"] - 1:]), key=lambda lines: abs(lines[0] - saved["lines"][0])):
-        place = _place(code, cited, file, code.start(first), _line_end(code, code.start(last)))
-        if place.sha == saved["sha"]:
-            return place
-    return None
+def _alike(code: _scanned_code.Code, cited: str, file: str, size: int, sha: str) -> list[Place]:
+    """All lines of a file that say this, however they are laid out there."""
+    sizes = _sizes(code.bare)
+    ends = {after: line for line, (before, after) in enumerate(pairwise(sizes), 1) if after > before}
+    spans = [(line, ends[before + size]) for line, (before, after) in enumerate(pairwise(sizes), 1) if after > before and before + size in ends]
+    places = [_place(code, cited, file, code.start(first), _line_end(code, code.start(last))) for first, last in spans]
+    return [place for place in places if place.sha == sha]
+
+
+def saved(files: Files, cited: str) -> dict[str, Any]:
+    """What to keep of the code that a citation names, so that `compare` can tell what became of it."""
+    place = find(files, cited)
+    kept = {"lines": [place.first, place.last], "size": place.size, "sha": place.sha}
+    if LINES.fullmatch(split(cited)[1]) and len(alike := _alike(files.read(place.file), cited, place.file, place.size, place.sha)) > 1:
+        kept["alike"] = [next((number for number, one in enumerate(alike, 1) if one.first >= place.first), 1), len(alike)]  # Which it is of the lines that say the same.
+    return kept
 
 
 def compare(files: Files, cited: str, saved: dict[str, Any]) -> Seen:
     """What became of the code that was saved for a citation."""
     file, name = split(cited)
+    number, count = saved.get("alike", (1, 1))
     try:
         place = find(files, cited)
     except Gone as error:
@@ -315,12 +401,18 @@ def compare(files: Files, cited: str, saved: dict[str, Any]) -> Seen:
     except ValueError as error:
         place, reason, state = None, str(error), "changed"
     else:
-        if place.sha == saved["sha"]:
-            return Seen("same", place=place)
-        state, reason = "changed", ""
-    with contextlib.suppress(ValueError):  # Without the file, nothing moved in it.
-        if LINES.fullmatch(name) and (moved := _shifted(files.read(file), cited, file, saved)):
-            return Seen("moved", f"now {moved.by_lines}", moved)
+        state, reason = "same" if place.sha == saved["sha"] else "changed", ""
+    if LINES.fullmatch(name) and (state != "same" or count > 1):
+        with contextlib.suppress(ValueError):  # Without the file, nothing moved in it.
+            alike = _alike(files.read(file), cited, file, saved["size"], saved["sha"])
+            if len(alike) == count and (own := alike[number - 1]) != place:  # With one more or less, nobody can say which of them it is.
+                return Seen("moved", f"now {own.by_lines}", own)
+    elif state == "changed" and place and name:
+        code = files.read(file)
+        for at in _spans(code, code.suffix, name):
+            if (own := _place(code, cited, file, *at)).sha == saved["sha"]:
+                closer = next((one for one, span in _held(code, file, name).items() if span == at), own.by_lines)
+                return Seen("taken", f"{cited} finds other code now, on line {place.first}: what was recorded is {closer}", own)
     return Seen(state, reason, place)
 
 
@@ -333,8 +425,8 @@ def elsewhere(files: Files, names: Iterable[str], cited: str, saved: dict[str, A
             continue
         with contextlib.suppress(ValueError):  # It can't be read, or does not define that name once.
             if LINES.fullmatch(name):
-                if PurePosixPath(other).name == PurePosixPath(file).name and (moved := _shifted(files.read(other), cited, other, saved)):
-                    return moved.by_lines
+                if PurePosixPath(other).name == PurePosixPath(file).name and (moved := _alike(files.read(other), cited, other, saved["size"], saved["sha"])):
+                    return moved[0].by_lines
             elif name and re.search(rf"\b{re.escape(name.rpartition('.')[2])}(?![\w$])", (code := files.read(other)).text) and _place(code, cited, other, *_defined(code, other, name)).sha == saved["sha"]:
                 return f"{other}#{name}"
     return None

@@ -125,11 +125,11 @@ def unsaved_action(project_dir: Path, units: list[dict[str, Any]],
 
 
 def unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
-                unchecked: list[str]) -> tuple[str, list[str] | None]:
+                unchecked: list[str], recheck: list[str] | None = None) -> tuple[str, list[str] | None]:
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
     unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
     prove each requirement; `unchecked` names done units' sections whose records hashed no files. An area that waits to
-    be taken over comes after every unit to build."""
+    be taken over comes after every unit to build, and `recheck` compares those that were with the code."""
     waiting = min((unit for unit in units if unit["state"] != "done" and not unit.get("finished")),
                   key=lambda unit: unit["state"] == "waiting", default=None)
     if waiting is None:
@@ -154,12 +154,15 @@ def unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
             notes.append(f"{', '.join(unchecked)} hashed no files, so the ledger cannot see that evidence change: "
                          f"record {it} again with --file for each file {rests} on")
         if unproven := sum(row["state"] in {"unproven", "partly-proven"} for row in requirements):
-            notes.append(f"{wording.plural(unproven, 'requirement')} of adopted areas {'is' if unproven == 1 else 'are'} not fully proven: "
-                         "adopt check names what no test notices")
-        return ("; ".join([head, *notes]) if notes else f"{head} and no recorded evidence changed"), None
+            notes.append(f"{wording.plural(unproven, 'requirement')} of adopted areas {'is' if unproven == 1 else 'are'} not fully proven")
+        if recheck:
+            notes.append(f"adopt check names {'what no test notices and ' if unproven else ''}any way in that is new, gone or leads elsewhere")
+        return ("; ".join([head, *notes]) if notes else f"{head} and no recorded evidence changed"), recheck
     split, unit_state = waiting["unit"], waiting["state"]
     if unit_state == "waiting":
-        return f"take over the next area, {split}: {waiting['adopt_command']}", None
+        weak = list(dict.fromkeys(row["unit"] for row in requirements if row["state"] in {"unproven", "partly-proven"}))
+        first = f"write or name tests for what adopt check calls unproven in {', '.join(weak)}, then " if weak else ""
+        return f"{first}take over the next area, {split}: {waiting['adopt_command']}", recheck if weak else None
     if unit_state == "missing":
         return f"write {split}/spec.md: the project's unit specs are unfinished", None
     if unit_state == "unplanned":

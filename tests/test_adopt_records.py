@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 
 import pytest
 
-from adopt_support import BRIEF, CART, ENTRIES, adopt, adopted_shop, edit, forge, helper, shop, shown
+from adopt_support import BRIEF, CART, ENTRIES, SHOP, adopt, adopted_shop, commit, edit, forge, git, helper, shop, shown
+from forge_test_helpers import SCRIPT
 from test_undo import write
 
-SPEC, PRODUCT = "docs/product/01-cart/spec.md", "docs/product/requirements.md"
+SPEC, PRODUCT, MANIFEST, RULE = "docs/product/01-cart/spec.md", "docs/product/requirements.md", "docs/product/project-manifest.md", ".nicodeen/rules/observed-01-cart.md"
 
 
 @pytest.fixture
@@ -83,7 +85,9 @@ def test_the_full_name_of_a_way_in_is_for_that_one_alone(tmp_path, cover, kept):
 
 def test_nothing_taken_over_yet_is_no_failure(tmp_path):
     shop(tmp_path)
-    assert adopt(tmp_path, "check") == (0, {"success": True, "status": "not-started", "next_action": "Nothing of this codebase is taken over yet: begin with adopt survey, then adopt area NAME --covers GLOB."})
+    code, report = adopt(tmp_path, "check")
+    assert (code, report["status"], report["areas"], report["findings"]) == (0, "not-started", [], [])
+    assert report["next_action"] == "Nothing of this codebase is taken over yet: begin with adopt survey, then adopt area NAME --covers GLOB."
     assert "Status" not in shown(tmp_path, "check")
     for named in (("--planning-dir", "docs/product"), ("--area", "01-cart")):  # Whoever names it expects it to be there.
         code, report = adopt(tmp_path, "check", *named)
@@ -125,7 +129,7 @@ def test_changed_code_makes_its_requirement_stale(root):
     since = json.loads((root / "docs/product/01-cart/observed.json").read_text(encoding="utf-8"))["requirements"]["REQ-CART-01"]["commit"]
     edit(root, "src/cart.ts", "count > 10", "count > 100")
     assert states(root) == {"REQ-CART-01": "stale", "REQ-CART-02": "unproven"}
-    assert found(root) == [f"REQ-CART-01 may no longer be true: src/cart.ts#addItem changed since {since[:9]}. See it with git diff {since[:9]} -- src/cart.ts."]
+    assert found(root) == [f"REQ-CART-01 may no longer be true: src/cart.ts#addItem changed. See it with git diff {since[:9]} -- src/cart.ts."]
     code, report = adopt(root, "record", "--area", "01-cart")  # Nobody said that they looked at it.
     assert code == 1 and report["recorded"] == []
     edit(root, PRODUCT, "at most ten", "at most a hundred")
@@ -139,10 +143,10 @@ def test_comments_layout_and_other_code_change_nothing(root):
 
 
 @pytest.mark.parametrize("change,finding", [
-    (lambda root: edit(root, PRODUCT, "at most ten", "at most nine"), "its sentence changed since"),
-    (lambda root: edit(root, "src/cart.ts", "function addItem", "function putItem"), "src/cart.ts defines no addItem, but was recorded"),
-    (lambda root: (edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/app.ts#L6`"), edit(root, "src/cart.ts", "deleteAll", "delete")), "src/cart.ts#emptyCart is no longer cited, and its code changed since"),
-    (lambda root: (root / "src/cart.ts").unlink(), "src/cart.ts is not there, but was recorded")])
+    (lambda root: edit(root, PRODUCT, "at most ten", "at most nine"), "its sentence changed."),
+    (lambda root: edit(root, "src/cart.ts", "function addItem", "function putItem"), "src/cart.ts defines no addItem any more"),
+    (lambda root: (edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/app.ts#L6`"), edit(root, "src/cart.ts", "deleteAll", "delete")), "src/cart.ts#emptyCart is no longer cited, and its code changed."),
+    (lambda root: (root / "src/cart.ts").unlink(), "src/cart.ts is not there any more")])
 def test_whatever_a_requirement_rests_on_counts(root, change, finding):
     change(root)
     assert any("may no longer be true" in one and finding in one for one in found(root)), found(root)
@@ -293,11 +297,11 @@ def test_an_odd_row_follows_its_code_until_the_user_rules(root):
     assert told() == (["ODD-CART-01: src/cart.ts#L5 is now src/cart.ts#L7; correct the spec.", waits], [])
     edit(root, "src/cart.ts", "count > 10", "count > 20")
     [again, _], findings = told()
-    assert again.startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 changed since ") and again.endswith(". If it still does, run adopt record --req ODD-CART-01. If not, take its row out.") and findings == []
+    assert again.startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 changed. See it with git diff ") and again.endswith(". If it still does, run adopt record --req ODD-CART-01. If not, take its row out.") and findings == []
     adopt(root, "record", "--area", "01-cart")  # Only whoever names the row has looked again.
     assert told()[0][0] == again
     edit(root, SPEC, "`src/cart.ts#L5`", "`src/cart.ts#L7`")
-    assert told()[0][0].startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 is no longer cited, and its code changed since ")
+    assert told()[0][0].startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 is no longer cited, and its code changed. See it with git diff ")
     assert adopt(root, "record", "--req", "ODD-CART-01")[1]["recorded"] == ["ODD-CART-01"] and told() == ([waits], [])
     edit(root, SPEC, "| `src/cart.ts#L7` | open | |", "| `src/cart.ts#L7` | keep: REQ-CART-01 | that is on purpose |")
     write(root, {"src/cart.ts": CART})
@@ -331,6 +335,215 @@ def test_a_record_of_another_release_is_refused_not_overwritten(root, old, new):
     assert "is no record this release of nicodeen can read" in found(root)[0]
     code, report = adopt(root, "record", "--area", "01-cart")
     assert code == 1 and "is no record this release" in report["error"] and path.read_text(encoding="utf-8") == text
+
+
+def rule(root):
+    return (root / RULE).read_text(encoding="utf-8")
+
+
+def third(root):
+    """Give the area another requirement, as another agent may while a long run goes on."""
+    write(root, {PRODUCT: (root / PRODUCT).read_text(encoding="utf-8") + "- REQ-CART-03: Whoever asks for the health of the shop gets an empty answer.\n"})
+    edit(root, SPEC, "\n## Left out\n", "\n### REQ-CART-03 Say that it runs\n\n- Ways in: `GET /health`\n- Code: `src/app.ts#L6`\n- Proof: none: no test calls it yet\n\n## Left out\n")
+
+
+@pytest.mark.parametrize("old,new,told", [
+    ('"/cart", addItem', '"/cart", requireUser, addItem', "POST /cart led to `addItem` and leads to `requireUser, addItem` now (src/app.ts:4)"),
+    ('"/cart", addItem', '"/cart", emptyCart', "POST /cart led to `addItem` and leads to `emptyCart` now (src/app.ts:4)")])
+def test_a_route_that_leads_elsewhere_is_told(root, old, new, told):
+    edit(root, "src/app.ts", old, new)
+    told = [f"REQ-CART-01 may no longer be true: {told}. If its sentence still holds, run adopt record --req REQ-CART-01."]
+    assert found(root) == told
+    assert adopt(root, "record", "--area", "01-cart")[1]["recorded"] == [] and found(root) == told  # Nobody said that they looked at it.
+    assert adopt(root, "record", "--req", "REQ-CART-01")[0] == 0 and found(root) == []
+
+
+def test_a_route_that_is_only_laid_out_anew_leads_where_it_led(root):
+    edit(root, "src/app.ts", 'app.post("/cart", addItem);', '// Adds.\napp.post(\n  "/cart",\n  addItem, // The handler.\n);')
+    assert found(root) == []
+
+
+def test_a_name_that_finds_other_code_is_not_recorded_by_mistake(root):
+    """A name means the outermost that has it, so a new function can take the name of a method."""
+    held = f"{CART}\nexport class Cart {{\n  total(items) {{\n    return items.length * 2;\n  }}\n}}\n"
+    write(root, {"src/cart.ts": held})
+    edit(root, SPEC, "- Code: `src/cart.ts#emptyCart`", "- Code: `src/cart.ts#emptyCart`, `src/cart.ts#total`")
+    assert adopt(root, "record", "--req", "REQ-CART-02")[0] == 0
+    commit(root, "record the total")
+    write(root, {"src/cart.ts": f"{held}\nexport function total(cart) {{\n  return cart.total([]);\n}}\n"})
+    told = "REQ-CART-02 may no longer be true: src/cart.ts#total finds other code now, on line 21: what was recorded is src/cart.ts#Cart.total. Cite that. See it with git diff "
+    assert [one[:len(told)] for one in found(root)] == [told]
+    assert adopt(root, "record", "--req", "REQ-CART-02")[1]["not_recorded"] == ["REQ-CART-02"] and [one[:len(told)] for one in found(root)] == [told]
+    edit(root, SPEC, "`src/cart.ts#total`", "`src/cart.ts#Cart.total`")
+    assert found(root) == []  # The same code by a closer name, so nobody has to look again.
+    edit(root, "src/cart.ts", "items.length * 2", "items.length * 3")
+    assert "REQ-CART-02 may no longer be true: " in found(root)[0]
+
+
+@pytest.mark.parametrize("old,new", [
+    ("/nicodeen:adopt 01-cart in docs/product |", " |"), ("/nicodeen:adopt 01-cart in docs/product |", "done |"),
+    ("| 01-cart | REQ-CART-01, REQ-CART-02 | none | `/cart`, `src/cart.ts` | /nicodeen:adopt 01-cart in docs/product |\n", "")])
+def test_an_area_whose_row_is_lost_is_missed_and_put_back(root, old, new):
+    manifest = (root / MANIFEST).read_text(encoding="utf-8")
+    edit(root, MANIFEST, old, new)
+    astray = "01-cart holds a list of what the code does, and no row of project-manifest.md has it as an area. adopt area cart puts it back."
+    code, report = adopt(root, "check")
+    assert code == 1 and report["findings"] == [astray]
+    assert adopt(root, "record", "--area", "01-cart")[1]["error"] == astray
+    assert adopt(root, "area", "health", "--covers", "/health", "--later")[1]["areas"][0]["area"] == "02-health"  # The number stays taken.
+    code, back = adopt(root, "area", "cart")
+    assert code == 0 and back["next_action"] == "See what that changed with adopt check --area 01-cart."
+    row = "| 02-health | none yet | none | `/health` | /nicodeen:adopt 02-health in docs/product |\n"
+    assert (root / MANIFEST).read_text(encoding="utf-8").replace("\n02-health", "").replace(row, "") == manifest and adopt(root, "check")[0] == 0
+
+
+def test_the_table_of_the_manifest_may_have_other_columns(root):
+    text = (root / MANIFEST).read_text(encoding="utf-8")
+    [header, line, row] = [line for line in text.splitlines() if line.startswith("|")]
+    other = "| Goal | Unit | Reqs | Boundary | Dependencies | Command |\n|---|---|---|---|---|---|\n| Sell | 01-cart | REQ-CART-01 | `/cart`, `src/cart.ts` | none | /nicodeen:adopt 01-cart in docs/product |"
+    write(root, {MANIFEST: text.replace("\n".join((header, line, row)), other)})
+    assert adopt(root, "area", "health", "--covers", "/health")[0] == 0 and adopt(root, "record", "--area", "01-cart")[0] == 0
+    assert [line for line in (root / MANIFEST).read_text(encoding="utf-8").splitlines() if "-" in line and line.startswith("| ")] == [
+        "| Sell | 01-cart | REQ-CART-01, REQ-CART-02 | `/cart`, `src/cart.ts` | none | /nicodeen:adopt 01-cart in docs/product |",
+        "|  | 02-health | none yet | `/health` | none | /nicodeen:adopt 02-health in docs/product |"]
+
+
+def test_two_areas_with_one_number_are_told_apart(root):
+    """As two branches leave them that each took over an area."""
+    adopt(root, "area", "health", "--covers", "/health", "--later")
+    adopt(root, "area", "store", "--covers", "src/app.ts", "--later")
+    text = (root / MANIFEST).read_text(encoding="utf-8")
+    write(root, {MANIFEST: text.replace("03-store", "02-store")})
+    assert found(root) == ["project-manifest.md has the number of 02-store twice: make it 03-store, its folder and everywhere in that file, move its line and its row to the end, then run adopt record --area 03-store."]
+    write(root, {MANIFEST: text})
+    assert found(root) == []
+
+
+@pytest.mark.parametrize("ignored,named", [("docs/\n", "docs/product/requirements.md"), ("*.json\n", "docs/product/AREA/observed.json"), ("docs/*/project-manifest.md\n", "docs/product/project-manifest.md")])
+def test_a_list_that_git_ignores_is_refused(tmp_path, ignored, named):
+    shop(tmp_path)
+    write(tmp_path, {".gitignore": ignored})
+    code, refused = adopt(tmp_path, "area", "cart", "--covers", "/cart")
+    assert code == 1 and refused["error"] == f"Git ignores {named}, so nobody else would get the list. Take that out of .gitignore, or name another folder with --planning-dir."
+    assert not (tmp_path / "docs").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows asks for a right to make links")
+def test_a_list_never_leaves_the_repository_by_a_link(tmp_path, tmp_path_factory):
+    shop(tmp_path)
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    (tmp_path / "docs").symlink_to(elsewhere)
+    code, refused = adopt(tmp_path, "area", "cart", "--covers", "/cart")
+    assert code == 1 and refused["error"].endswith("lies outside this repository: the list belongs to the code.") and not list(elsewhere.iterdir())
+
+
+def test_a_rule_that_is_not_there_or_guards_too_much_is_told(root):
+    text = rule(root)
+    (root / RULE).unlink()
+    code, report = adopt(root, "check")
+    assert (code, report["areas"][0]["notes"]) == (0, [f"{RULE} is not there, so no later plan or review is told to keep what 01-cart does. adopt record --area 01-cart writes it."])
+    adopt(root, "record", "--area", "01-cart")
+    assert rule(root) == text and adopt(root, "check")[1]["areas"][0]["notes"] == []
+    write(root, {PRODUCT: BRIEF.replace("- REQ-CART-02: Emptying the cart deletes every item in it, whoever put it there.\n", "")})
+    edit(root, SPEC, ENTRIES[ENTRIES.index("### REQ-CART-02"):], "")
+    edit(root, SPEC, "## Left out\n", "## Left out\n\n- `DELETE /cart`: goes away next week\n")
+    assert found(root) == [f"{RULE} still guards REQ-CART-02, which 01-cart has no entry for. adopt record --area 01-cart puts that right.",
+                           "The row of 01-cart in project-manifest.md names other requirements than its spec: adopt record --area 01-cart puts that right."]
+    assert adopt(root, "record", "--area", "01-cart")[0] == 0 and "REQ-CART-02" not in rule(root)
+
+
+def test_the_rule_of_an_area_that_was_taken_out_is_told(root):
+    shutil.rmtree(root / "docs/product")
+    write(root, {".nicodeen/rules/observed-01-weather.md": "---\npaths: [src/**]\n---\n- **WEATHER-01** MUST: Look out of the window.\n"})  # Someone's own.
+    code, report = adopt(root, "check")
+    assert (code, report["status"], report["findings"]) == (1, "findings", [f"{RULE} guards an area that no list has any more: delete it."])
+    (root / RULE).unlink()
+    assert adopt(root, "check")[0] == 0
+
+
+def test_a_sentence_that_stands_twice_is_told(root):
+    write(root, {PRODUCT: BRIEF + "- REQ-CART-01: Whoever posts a product gets it into the cart, however many there are.\n"})
+    assert "REQ-CART-01 has two sentences in requirements.md: keep the one that says what happens." in found(root)
+    write(root, {PRODUCT: BRIEF.replace("the answer 201.", "the answer 201.\n  - REQ-CART-02 says how it goes again.") + "\nREQ-CART-01 holds for the kiosk too.\n"})
+    assert not [one for one in found(root) if "two sentences" in one]
+
+
+def test_the_list_of_a_package_reads_the_same_from_the_top_of_its_repository(tmp_path):
+    write(tmp_path, {**{f"packages/shop/{name}": text for name, text in SHOP.items()}, "package.json": '{"private": true, "workspaces": ["packages/*"]}', "packages/blog/src/app.ts": 'app.get("/posts", list);\n'})
+    git(tmp_path, "init", "-q")
+    package = tmp_path / "packages/shop"
+    assert adopt(package, "area", "cart", "--covers", "/cart", "--covers", "src/cart.ts")[0] == 0
+    write(package, {PRODUCT: BRIEF})
+    edit(package, SPEC, "\n## Left out\n", f"{ENTRIES}\n## Left out\n")
+    assert adopt(package, "record", "--area", "01-cart")[0] == 0
+    kept = (package / "docs/product/01-cart/observed.json").read_text(encoding="utf-8")
+    assert found(tmp_path) == found(package) == [] and adopt(tmp_path, "record", "--area", "01-cart")[0] == 0
+    assert (package / "docs/product/01-cart/observed.json").read_text(encoding="utf-8") == kept and not (tmp_path / ".nicodeen").exists()
+
+
+def test_code_that_git_keeps_counts_wherever_it_stands(root):
+    """The survey leaves out folders such as `build`; what an entry cites there counts all the same."""
+    write(root, {"src/build/run.ts": "export function run(minutes) {\n  return minutes > 10 ? 400 : 201;\n}\n"})
+    edit(root, SPEC, "- Code: `src/cart.ts#emptyCart`", "- Code: `src/cart.ts#emptyCart`, `src/build/run.ts#run`")
+    adopt(root, "record", "--req", "REQ-CART-02")
+    assert found(root) == []
+    write(root, {".gitignore": "build/\n"})
+    assert found(root) == ["REQ-CART-02 cites src/build/run.ts, which Git ignores or spells differently."]
+
+
+def test_a_requirement_recorded_while_another_is_proven_stays(root):
+    """The run takes the list as it is when it ends, not as it was when it began."""
+    asks = f"""from pathlib import Path
+import subprocess, sys
+root, done = Path({str(root)!r}), Path({str(root)!r}, "done")
+if not done.exists():
+    done.touch()
+    subprocess.run([sys.executable, "-B", {str(SCRIPT)!r}, "adopt", "record", "--target-dir", str(root), "--area", "01-cart"], check=True, capture_output=True)
+sys.exit("count > 10" not in Path("src/cart.ts").read_text(encoding="utf-8"))
+"""
+    write(root, {"check.py": asks})
+    edit(root, SPEC, "- Proof: `tests/cart.test.ts#adds a product`,\n  `tests/cart.test.ts#refuses more than ten`", "- Proof: `check.py`")
+    adopt(root, "record", "--area", "01-cart")
+    before = forge.adopt_proof._begin
+
+    def begin(*args):
+        third(root)
+        return before(*args)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(forge.adopt_proof, "_begin", begin)
+        code, report = adopt(root, "prove", "--req", "REQ-CART-01", "--", sys.executable, "check.py")
+    assert code == 0 and (root / "done").exists(), report
+    assert "REQ-CART-03" in rule(root) and "| 01-cart | REQ-CART-01, REQ-CART-02, REQ-CART-03 |" in (root / MANIFEST).read_text(encoding="utf-8")
+    assert states(root)["REQ-CART-03"] == "unproven"
+
+
+def test_a_change_says_which_commit_to_compare_with(root):
+    """The one that holds the code as it was recorded, though the branch it was recorded on is gone."""
+    write(root, {"src/cart.ts": CART + "\nexport const NAME = 'cart';\n"})
+    kept = commit(root, "name the cart")
+    entry = json.loads((root / "docs/product/01-cart/observed.json").read_text(encoding="utf-8"))
+    for held in entry["requirements"].values():
+        held["commit"] = "0" * 40  # As a squashed branch leaves it.
+    write(root, {"docs/product/01-cart/observed.json": json.dumps(entry)})
+    commit(root, "record")
+    edit(root, "src/cart.ts", "count > 10", "count > 20")
+    commit(root, "allow more")
+    [told] = found(root)
+    since = told.partition("git diff ")[2].partition(" ")[0]
+    assert "count > 10" in git(root, "show", f"{since}:src/cart.ts") and kept
+    shutil.rmtree(root / ".git")
+    git(root, "init", "-q")
+    assert found(root) == ["REQ-CART-01 may no longer be true: src/cart.ts#addItem changed. No commit here holds it as it was recorded."]
+
+
+def test_code_that_nobody_cites_is_noted_where_a_way_begins(root):
+    edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/app.ts#L5`")
+    adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-02")
+    edit(root, SPEC, "- Code: `src/cart.ts#addItem`", "- Code: `src/app.ts#L4`")
+    adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-01")
+    code, report = adopt(root, "check")
+    assert (code, report["areas"][0]["notes"]) == (0, ["No requirement cites src/cart.ts, where POST /cart, DELETE /cart begin: a break there goes unnoticed. Cite the line that calls the rest."])
 
 
 def test_the_list_works_from_another_checkout_and_without_git(root, tmp_path_factory):

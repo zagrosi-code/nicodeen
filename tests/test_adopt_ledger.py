@@ -82,7 +82,8 @@ def test_the_ledger_shows_an_adopted_area(root):
     assert unit["commands"]["status"][2:] == ["adopt", "check", "--target-dir", str(root), "--planning-dir", str(root / PRODUCT), "--area", "01-cart"]
     assert (first["state"], first["sections"][0]["status"]) == ("verified", "recorded") and first["sections"][0]["recorded_at"]
     assert (second["state"], second["sections"][0]["why"]) == ("unproven", ["no test calls it yet"])
-    assert view["next_action"] == "project complete: every unit is done; 1 requirement of adopted areas is not fully proven: adopt check names what no test notices"
+    assert view["next_action"] == "project complete: every unit is done; 1 requirement of adopted areas is not fully proven; adopt check names what no test notices and any way in that is new, gone or leads elsewhere"
+    assert view["next_command"].endswith(f"adopt check --target-dir {root} --planning-dir {root / PRODUCT}")
     lines = helper("status", "--path", str(root / PRODUCT), "--pretty")[1].splitlines()
     assert lines[1:4] == ["Unit 01-cart · listed, 1 of 2 verified (adopted) · REQ-CART-01, REQ-CART-02", "REQ-CART-01 · 01-cart · verified", "REQ-CART-02 · 01-cart · unproven · no test calls it yet"]
 
@@ -100,7 +101,7 @@ def test_an_area_that_waits_comes_after_the_units_to_build(root):
     assert adopt(root, "area", "health", "--covers", "/health", "--later")[0] == 0
     view = ledger(root)
     assert [(unit["unit"], unit["state"]) for unit in view["ledger"]["units"]] == [("01-cart", "done"), ("02-health", "waiting")]
-    assert view["next_action"] == "take over the next area, 02-health: /nicodeen:adopt 02-health in docs/product"
+    assert view["next_action"] == "write or name tests for what adopt check calls unproven in 01-cart, then take over the next area, 02-health: /nicodeen:adopt 02-health in docs/product"
     assert ask("project-create-dirs", "--planning-dir", root / PRODUCT)[1]["missing_specs"] == [] and not (root / PRODUCT / "02-health").exists()
     planned(root)
     write(root, {MANIFEST: (root / MANIFEST).read_text(encoding="utf-8").replace("02-gift", "03-gift")})
@@ -120,6 +121,28 @@ def test_changed_code_leads_to_reading_it_not_to_a_rerun(root):
     assert code == 1 and refused["error"].startswith("No rerun can settle it: read what changed behind 01-cart's REQ-CART-01")
     code, idle = ask("project-reverify", "--planning-dir", root / PRODUCT, "--unit", "01-cart")
     assert code == 0 and idle["next_action"].startswith("nothing to re-verify: no requirement of 01-cart waits for its tests alone; next, read what changed")
+
+
+def test_changed_code_that_no_test_covers_is_recorded_again(root):
+    edit(root, "src/cart.ts", "status(204)", "status(200)")
+    assert ledger(root)["next_action"] == ("read what changed behind 01-cart's REQ-CART-02 in src/cart.ts: where the sentence still holds, record it again with adopt record --req; "
+                                           "where it doesn't, ask the user which of the two is right")
+    edit(root, "src/cart.ts", "count > 10)", "count > 20)")
+    assert ledger(root)["next_action"] == ("read what changed behind 01-cart's REQ-CART-01, REQ-CART-02 in src/cart.ts: where the sentence still holds, prove it again with adopt prove --req "
+                                           "(adopt record --req for REQ-CART-02, which no test covers); where it doesn't, ask the user which of the two is right")
+
+
+def test_odd_behavior_waits_in_the_status_too(root):
+    edit(root, SPEC, "|---|---|---|---|---|\n", "|---|---|---|---|---|\n| ODD-CART-01 | Anyone can empty the cart. | `src/cart.ts#emptyCart` | open | |\n| ODD-CART-02 | Ten are allowed. | `src/cart.ts#L5` | drop: REQ-CART-01 | \"Leave it.\" |\n")
+    assert ledger(root)["ledger"]["units"][0]["odd"] == 1
+    assert helper("status", "--path", str(root / PRODUCT), "--pretty")[1].splitlines()[1] == "Unit 01-cart · listed, 0 of 2 verified (adopted), odd behavior waits for the user in 1 row · REQ-CART-01, REQ-CART-02"
+
+
+def test_a_damaged_row_never_makes_a_plan_of_an_area(root):
+    edit(root, MANIFEST, "/nicodeen:adopt 01-cart in docs/product |", "done |")
+    view = ledger(root)
+    assert view["ledger"]["units"][0]["state"] == "unreadable"
+    assert view["next_action"] == "repair unit 01-cart's records: 01-cart holds a list of what the code does, and no row of project-manifest.md has it as an area. adopt area cart puts it back."
 
 
 def test_changed_tests_run_again_once_their_command_is_approved(root):
@@ -180,7 +203,7 @@ def test_the_brief_says_changed_only_for_what_is_planned(root):
     edit(root, SENTENCES, "A gift card pays for a cart.", "A gift card pays for half of a cart.")
     view = ledger(root)
     assert rows(view) == {"REQ-CART-01": "stale", "REQ-CART-02": "unproven", "REQ-GIFT-01": "changed"}
-    assert view["ledger"]["requirements"][0]["sections"][0]["why"][0].startswith("its sentence changed since ")
+    assert view["ledger"]["requirements"][0]["sections"][0]["why"] == ["its sentence changed"]
     assert view["next_action"].startswith("requirements.md#L5 changed REQ-GIFT-01: update 02-gift/spec.md, then settle that with project-settle ")
 
 
@@ -253,6 +276,32 @@ def test_a_list_that_cannot_be_read_is_not_the_maps_fault(root):
     write(root, {f"{PRODUCT}/01-cart/observed.json": "[]"})
     code, found = ask("features", "lookup", "cart", "--target-dir", root)
     assert (code, found["status"]) == (1, "unavailable") and found["error"].startswith(f"{root / PRODUCT / '01-cart/observed.json'} is no record this release of nicodeen can read")
+
+
+def test_a_manifest_that_is_no_text_leaves_the_lookup_alone(root):
+    (root / "other").mkdir()
+    (root / "other/project-manifest.md").write_bytes(b"\xff\xfe| Split |")
+    assert ask("features", "lookup", "REQ-CART-01", "--target-dir", root)[1]["status"] == "matched"
+
+
+@pytest.mark.parametrize("adopted", [True, False])
+def test_a_new_brief_for_a_project_without_a_session_is_kept(tmp_path, adopted):
+    """The one of an adopted codebase holds what its code does, so new wishes join it there."""
+    root = adopted_shop(tmp_path)
+    if not adopted:
+        write(root, {MANIFEST: (root / MANIFEST).read_text(encoding="utf-8").replace("/nicodeen:adopt 01-cart in docs/product", "/nicodeen:plan @docs/product/01-cart/spec.md")})
+    before = (root / SENTENCES).read_text(encoding="utf-8")
+    code, setup = ask("project-setup", "--brief", "Coupons: a code takes ten percent off a cart.", "--planning-dir", root / PRODUCT)
+    kept = [path.name for path in (root / PRODUCT).glob("*.md") if "Coupons" in path.read_text(encoding="utf-8")]
+    assert code == 0 and bool(kept) is not adopted and (not adopted or (root / SENTENCES).read_text(encoding="utf-8") == before), setup
+
+
+@pytest.mark.parametrize("question,topic", [
+    ("How do I take over this codebase and protect it with tests?", "adopt"), ("Can I use nicodeen on an existing project?", "adopt"), ("We inherited an app, how do I start?", "adopt"),
+    ("How do I write tests for an existing app?", "write-tests"), ("Review a pull request on an existing repo", "review"), ("Debug a failing test in a legacy app", "debug"),
+    ("Resume work on an existing project", "resume"), ("What does the app do now?", "explain"), ("Build a feature for an existing app", "build"), ("take over where Bob left off", "resume")])
+def test_help_tells_taking_over_from_work_on_an_existing_app(tmp_path, question, topic):
+    assert ask("help", "--question", question, "--target-dir", tmp_path)[1]["topic"] == topic
 
 
 def test_the_feature_map_and_an_area_are_one_feature(root):

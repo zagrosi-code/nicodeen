@@ -56,4 +56,4 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 written, _, address = one.rpartition(" ")  # Go's own server: "DELETE /orders/{id}".
                 call = "\n".join(filter(None, (asks, text[at:code.end(opening) + 1], behind.text)))
                 for verb in [written] if written in VERBS else verbs or [verb.upper() for verb in named] or [GO_DOORS[link]]:
-                    yield Door(verb, join_address(under, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing)
+                    yield Door(verb, join_address(under, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing, opening=opening)

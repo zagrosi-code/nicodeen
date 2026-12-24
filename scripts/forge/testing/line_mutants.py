@@ -5,6 +5,7 @@ One that does not compile fails the tests and so counts as noticed. That can hid
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
+import functools
 import re
 
 # Languages in which '…' is a string. Elsewhere it holds one letter, and in Rust 'a names a lifetime.
@@ -15,14 +16,25 @@ LONGEST = 400  # Characters of a line; longer ones are generated or data.
 Mistake = tuple[str, tuple[int, int, str]]  # What is then the case, and where in the text it starts, where it ends and what stands there instead.
 
 _MARKUP = frozenset({".html", ".vue", ".svelte", ".astro"})
+_TEMPLATES = (".html", ".htm", ".jinja", ".jinja2", ".j2", ".twig", ".njk", ".liquid", ".erb", ".ejs", ".eex", ".heex", ".hbs", ".handlebars", ".cshtml", ".razor", ".jsp", ".tmpl")
+_RUBY, _SHELL = (".rb", ".rake", ".ru", ".gemspec", ".cr"), (".sh", ".bash", ".zsh")
 _SLASHES = r"/\*[\s\S]*?\*/|(?<!:)//[^\n]*"
-_COMMENT = {".rb": r"#(?!\{)[^\n]*|^=begin[\s\S]*?^=end", ".php": r"/\*[\s\S]*?\*/|(?://|#(?!\[))[^\n]*", ".sql": r"/\*[\s\S]*?\*/|--[^\n]*",
+_JSX = r"(?:^[ \t]*|(?<=[^=]>)|(?<=\}))\{\s*/\*(?:(?!\*/)[\s\S])*\*/\s*\}"  # Between two tags; behind a condition or an arrow, the braces are an empty block.
+_COMMENT = {**dict.fromkeys(_RUBY, r"#(?!\{)[^\n]*|^=begin[\s\S]*?^=end"), ".php": r"/\*[\s\S]*?\*/|(?://|#(?!\[))[^\n]*", ".sql": r"/\*[\s\S]*?\*/|--[^\n]*",
             ".py": r"""#[^\n]*|^[ \t]*[rRuU]?(?:\"{3}[\s\S]*?\"{3}|'{3}[\s\S]*?'{3})(?=[ \t]*(?:#|$))""",  # A string that stands alone says what the code is for.
-            **dict.fromkeys(_MARKUP, rf"<!--[\s\S]*?-->|{_SLASHES}"), **dict.fromkeys((".toml", ".yml", ".yaml", ".txt", ".sh", ".bash", ".zsh", ".ps1", ".tf", ".ex", ".exs", ""), r"(?<!\S)#[^\n]*")}  # No suffix: Makefile, Gemfile.
+            **dict.fromkeys((".js", ".jsx", ".tsx"), rf"{_JSX}|{_SLASHES}"), **dict.fromkeys(_MARKUP, rf"<!--[\s\S]*?-->|{_SLASHES}"),
+            **dict.fromkeys(_TEMPLATES, r"<!--[\s\S]*?-->|<%(?:#|!?--)[\s\S]*?%>|\{\{!?--[\s\S]*?--\}\}|\{#[\s\S]*?#\}|@\*[\s\S]*?\*@|/\*[\s\S]*?\*/|(?:^|(?<=[;,){}]))[ \t]*//[^\n]*"),
+            **dict.fromkeys((".graphql", ".graphqls", ".gql"), r'#[^\n]*|"""[\s\S]*?"""'), ".lua": r"--\[\[[\s\S]*?\]\]|--[^\n]*", **dict.fromkeys((".hs", ".elm"), r"\{-[\s\S]*?-\}|(?<!\S)--[^\n]*"),
+            **dict.fromkeys((*_SHELL, ".toml", ".yml", ".yaml", ".txt", ".ps1", ".tf", ".ex", ".exs", ".r", ".jl", ".nim", ".nix", ".pl", ".pm", ".fish", ".env", ".conf", ".cmake", ".mk", ".dockerfile", ""),
+                            r"(?<!\S)#[^\n]*")}  # No suffix: Makefile, Gemfile.
 _STRING = r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|'
 _WORD = r"'(?:\\.|[^'\\\n])*'"
 _LETTER = r"'(?:\\[^'\n]{1,8}|[^'\\\n])'"
-_PATTERN = r"|(?:(?<=[=(,:\[!&|?{};\n])[ \t]*|(?<=return ))/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/"
+_PATTERN = r"|(?:(?<=[=(,:\[!&|?{};\n~])[ \t]*|(?<==>)[ \t]*|(?<=\breturn )|(?<=\bif )|(?<=\bunless )|(?<=\bwhen )|(?<=\band )|(?<=\bor ))/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/"
+_PERCENT = r"|(?<![\w)\]])%[rqQwWiI](?:\{[^{}\n]*\}|\[[^\[\]\n]*\]|\([^()\n]*\)|(?P<mark>[|!/])[^\n]*?(?P=mark))"  # Ruby's %r{…} and %w[…]
+_TAGGED = {**dict.fromkeys(_RUBY, r"<<(?:[~-][\"'`]?|[\"'`]|(?=[A-Z]))(?P<tag>\w+)"), ".php": r"<<<[ \t]*[\"']?(?P<tag>\w+)",
+           **dict.fromkeys(_SHELL, r"(?<!<)<<-?[ \t]*[\"'\\]?(?P<tag>[A-Za-z_]\w*)")}  # A text that runs from the next line to the one with its tag.
+_TEMPLATE = re.compile(r"\s*(?:<[A-Za-z!]|@[a-z]|\{\{|\{!!)")  # How a page begins that holds no `<?php`, such as Laravel's.
 
 _KEYWORDS = ("await|case|catch|class|const|constructor|def|do|else|elsif|for|fn|foreach|fun|func|function|guard|if|import|let|lock|match|new|package|private|"
              "protected|public|require|return|static|super|switch|synchronized|unless|until|use|using|val|var|when|while")
@@ -77,18 +89,47 @@ def _blank(text: str) -> str:
     return re.sub(r"[^\n]", " ", text)
 
 
-def code(text: str, suffix: str, strings: bool = False) -> str:
-    """The text with comments blanked and, unless `strings` stay, the inside of strings covered, every character in its place."""
+@functools.cache
+def _marks(suffix: str) -> re.Pattern[str]:
+    """The comments and the strings of a language."""
     quoted = _LETTER if suffix in SUFFIXES - QUOTED else rf"'{{3}}[\s\S]*?'{{3}}|{_WORD}" if suffix == ".py" else _WORD
-    pattern = re.compile(rf"(?P<comment>{_COMMENT.get(suffix, _SLASHES)})|{_STRING}{quoted}{_PATTERN if suffix in QUOTED else ''}", re.MULTILINE)
+    tagged = rf"|{_TAGGED[suffix]}[^\n]*\n[\s\S]*?^[ \t]*(?P=tag)\b" if suffix in _TAGGED else "|(?P<tag>(?!))"
+    return re.compile(rf"(?P<comment>{_COMMENT.get(suffix, _SLASHES)})|{_STRING}{quoted}{_PATTERN if suffix in QUOTED or suffix in _RUBY else ''}{_PERCENT if suffix in _RUBY else ''}{tagged}", re.MULTILINE)
+
+
+def _covered(text: str, suffix: str, strings: bool) -> str:
+    at = depth = 0
 
     def cover(match: re.Match[str]) -> str:
+        nonlocal at, depth
         found = match[0]
-        if match["comment"] is not None:
+        if suffix == ".py":
+            between, at = text[at:match.start()], match.end()
+            depth += sum(map(between.count, "([{")) - sum(map(between.count, ")]}"))
+        if match["comment"] is not None and (suffix != ".py" or found.lstrip()[:1] == "#" or depth <= 0 and not between.rstrip().endswith("\\")):
             return _blank(found)
-        return found if strings else found[0] + re.sub(r"[^\n]", "_", found[1:-1]) + found[-1]
+        if strings:
+            return found
+        begin = found.index("\n") if match["tag"] else len(found) - len(found.lstrip()) + 1  # A text in brackets is an argument, however it stands there.
+        return found[:begin] + re.sub(r"[^\n]", "_", found[begin:-1]) + ("_" if match["tag"] else found[-1])
 
-    return pattern.sub(cover, text)
+    return _marks(suffix).sub(cover, text)
+
+
+def code(text: str, suffix: str, strings: bool = False) -> str:
+    """The text with comments blanked and, unless `strings` stay, the inside of strings covered, every character in its place."""
+    if suffix != ".php" or "<?" not in text and not _TEMPLATE.match(text):
+        return _covered(text, suffix, strings)
+    pieces, at = [], 0  # A page around pieces of code
+    for match in PARTS[".php"].finditer(text):
+        pieces += _covered(text[at:match.start()], ".html", strings), _covered(match[0], suffix, strings)
+        at = match.end()
+    return "".join([*pieces, _covered(text[at:], ".html", strings)])
+
+
+def long_strings(text: str, suffix: str) -> list[tuple[int, int]]:
+    """Where strings begin and end that go over several lines, in a text without its comments."""
+    return [match.span() for match in _marks(suffix).finditer(text) if "\n" in match[0]]
 
 
 def _declared(text: str, start: int) -> int:
