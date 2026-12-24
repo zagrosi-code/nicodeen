@@ -694,6 +694,7 @@
   "tests/test_interview.py",
   "tests/test_invoice_contract.py",
   "tests/test_journey_review.py",
+  "tests/test_large_projects.py",
   "tests/test_leftovers.py",
   "tests/test_lessons.py",
   "tests/test_lessons_store.py",
