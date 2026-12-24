@@ -9,9 +9,9 @@ import re
 import shlex
 from typing import Any
 
-from . import context as _context
-from . import markdown as _markdown
-from . import verification as _verification
+from ..checks import verification as _verification
+from ..core import markdown as _markdown
+from ..plan import context as _context
 
 WORDS = 4000  # Of the plan, in one worker's file.
 # `Command: pytest tests/test_a.py`, also as **Test command:** or in a list.

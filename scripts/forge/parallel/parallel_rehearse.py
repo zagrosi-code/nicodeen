@@ -7,10 +7,10 @@ import os
 from pathlib import Path
 from typing import NamedTuple
 
+from ..changes import provenance as _provenance
+from ..pull_requests import rehearsal as _rehearsal
 from . import parallel_ledger as _ledger
 from . import parallel_worktree as _worktree
-from . import provenance as _provenance
-from . import rehearsal as _rehearsal
 
 
 class Clash(NamedTuple):

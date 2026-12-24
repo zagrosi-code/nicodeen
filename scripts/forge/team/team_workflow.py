@@ -236,7 +236,8 @@ def _check_dependencies(row: dict, declared: dict | None) -> None:
 
 def guard(planning: Path, target: Path, section: str | list[str] | None = None, *, required_paths=()) -> dict | None:
     """Return None for solo work; configured work needs a fresh matching claim."""
-    from . import parallel_marker, team, team_plans
+    from ..parallel import parallel_marker
+    from . import team, team_plans
 
     if parallel_marker.read(target):
         return None  # A parallel worker's coordinator holds the claim.

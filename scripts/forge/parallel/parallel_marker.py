@@ -9,10 +9,10 @@ import os
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import output as _output
-from . import policy as _policy
-from . import storage as _storage
-from .command_args import command
+from ..core import output as _output
+from ..core import policy as _policy
+from ..core import storage as _storage
+from ..core.command_args import command
 
 BUILDS, LEDGER = "nicodeen-parallel", "run.json"  # In the Git folder that all worktrees share: a folder for each build, with its ledger.
 LOCK = "coordinator.lock"  # Beside the ledger: the command that works on the build holds it as long as it lives.

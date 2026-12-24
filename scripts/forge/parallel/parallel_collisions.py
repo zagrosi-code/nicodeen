@@ -16,9 +16,9 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import NamedTuple
 
-from . import merge_leads as _merge_leads
-from . import ownership as _ownership
-from . import provenance as _provenance
+from ..changes import provenance as _provenance
+from ..plan import ownership as _ownership
+from ..pull_requests import merge_leads as _merge_leads
 
 # A manifest and the lock files its tool rewrites, looked for in the manifest's folder and then in those above it.
 LOCKS = {"package.json": ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"),

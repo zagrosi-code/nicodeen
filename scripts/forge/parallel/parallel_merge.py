@@ -12,10 +12,16 @@ from pathlib import Path
 import time
 from typing import Any
 
-from . import compatibility as _compatibility
-from . import journeys as _journeys
-from . import markdown as _markdown
-from . import output as _output
+from ..changes import provenance as _provenance
+from ..checks import compatibility as _compatibility
+from ..checks import red_runs as _red_runs
+from ..checks import verification as _verification
+from ..core import markdown as _markdown
+from ..core import output as _output
+from ..core import policy as _policy
+from ..implement import state as _state
+from ..project import journeys as _journeys
+from ..pull_requests import pr_conflicts as _pr_conflicts
 from . import parallel_checks as _checks
 from . import parallel_claims as _claims
 from . import parallel_collisions as _collisions
@@ -25,12 +31,6 @@ from . import parallel_marker as _marker
 from . import parallel_packet as _packet
 from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
-from . import policy as _policy
-from . import pr_conflicts as _pr_conflicts
-from . import provenance as _provenance
-from . import red_runs as _red_runs
-from . import state as _state
-from . import verification as _verification
 
 SECONDS = 540  # For one check, as implement-verify takes it.
 DEFERRED = ["--review-status", _policy.DEFERRED_REVIEW]  # How a section is recorded whose review waits for the one of the whole change.

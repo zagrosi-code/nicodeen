@@ -51,7 +51,7 @@ CEILINGS = {
     "review_packet": 800,
     "rule_sources": 650,
     "rules": 950,
-    "scheduling": 600,
+    "scheduling": 550,
     "sealed": 900,
     "security_doors": 1_050,
     "state": 550,

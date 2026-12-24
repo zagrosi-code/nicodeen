@@ -9,8 +9,10 @@ import sys
 import time
 from typing import Any
 
-from . import markdown as _markdown
-from . import output as _output
+from ..core import markdown as _markdown
+from ..core import output as _output
+from ..core.command_args import command
+from ..team import team_workflow as _team_workflow
 from . import parallel_choice as _choice
 from . import parallel_claims as _claims
 from . import parallel_hosts as _hosts
@@ -22,8 +24,6 @@ from . import parallel_rehearse as _rehearse
 from . import parallel_view as _view
 from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
-from . import team_workflow as _team_workflow
-from .command_args import command
 
 STOP = "stop"  # In a run's folder: ends the command that builds it.
 STOP_SECONDS = 30  # For that command to end. A merge or a hand-out takes it longer.

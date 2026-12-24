@@ -12,16 +12,16 @@ import os
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import compatibility as _compatibility
-from . import ledger as _ledger
-from . import models as _models
-from . import mutable_inputs as _mutable_inputs
+from ..checks import compatibility as _compatibility
+from ..checks import mutable_inputs as _mutable_inputs
+from ..core import models as _models
+from ..core import storage as _storage
+from ..implement import scheduling as _scheduling
+from ..implement import state as _state
+from ..plan import sections as _sections
+from ..project import ledger as _ledger
+from ..project import projects as _projects
 from . import parallel_collisions as _collisions
-from . import projects as _projects
-from . import scheduling as _scheduling
-from . import sections as _sections
-from . import state as _state
-from . import storage as _storage
 
 WEIGHTS = {"small": 1.0, "medium": 2.0, "large": 3.0}
 SHARE = 0.3  # What handing out, checking and merging a section takes of the coordinator, beside building a small one.

@@ -20,15 +20,15 @@ import time
 from typing import Any, NamedTuple
 import uuid
 
-from . import CLI_PATH
-from . import child_process as _child_process
+from .. import CLI_PATH
+from ..core import child_process as _child_process
+from ..core import storage as _storage
 from . import parallel_checks as _checks
 from . import parallel_claims as _claims
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
 from . import parallel_packet as _packet
 from . import parallel_worktree as _worktree
-from . import storage as _storage
 
 JOB, PROMPT, OUTPUT, ERRORS, ALIVE, STOP, PROCESS, EXIT = "job.json", "prompt", "out.jsonl", "err.log", "alive.lock", "stop", "process.json", "exit.json"
 BEGIN_SECONDS = 20  # For the process that watches an agent to start, on a busy machine.

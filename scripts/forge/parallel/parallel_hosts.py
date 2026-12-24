@@ -12,13 +12,13 @@ import shutil
 import sys
 from typing import Any, NamedTuple
 
-from . import CLI_PATH
-from . import hosts as _hosts
-from . import markdown as _markdown
-from . import output as _output
-from . import policy as _policy
-from . import usage as _usage
-from .command_args import INTERPRETER
+from .. import CLI_PATH
+from ..core import markdown as _markdown
+from ..core import output as _output
+from ..core import policy as _policy
+from ..core.command_args import INTERPRETER
+from ..implement import usage as _usage
+from ..install import hosts as _hosts
 
 CLAUDE, CODEX, GEMINI = HOSTS = ("claude", "codex", "gemini")
 NAMES = {CLAUDE: "Claude Code", CODEX: "Codex", GEMINI: "Gemini CLI"}

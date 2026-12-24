@@ -7,14 +7,14 @@ from importlib import import_module
 from pathlib import PurePosixPath
 from typing import Any
 
-from . import models as _models
-from . import output as _output
+from ..checks import red_runs as _red_runs
+from ..core import models as _models
+from ..core import output as _output
+from ..core import policy as _policy
+from ..core import storage as _storage
+from ..core.command_args import command
 from . import parallel_choice as _choice
 from . import parallel_hosts as _hosts
-from . import policy as _policy
-from . import red_runs as _red_runs
-from . import storage as _storage
-from .command_args import command
 
 HOLDS = "What a worker says is held against its files and its recorded runs."
 
@@ -41,7 +41,7 @@ def _path(value: str) -> str:
 
 def _add(actions, name: str, act: tuple[str, str], text: str, invoke_command) -> argparse.ArgumentParser:
     parser = actions.add_parser(name, help=text, description=text)
-    parser.set_defaults(func=invoke_command, handler=("parallel", "act"), act=act)
+    parser.set_defaults(func=invoke_command, handler=("parallel.parallel", "act"), act=act)
     return parser
 
 
@@ -91,7 +91,7 @@ def add_commands(sub, invoke_command) -> None:
 
     say = "Say which sections can be built at the same time, what the others wait for, and whether it pays."
     old = sub.add_parser("parallel-plan", help=_policy.COMMAND_SUMMARIES.get("parallel-plan", say), description=say)
-    old.set_defaults(func=invoke_command, handler=("parallel", "act"), act=("parallel", "plan"))
+    old.set_defaults(func=invoke_command, handler=("parallel.parallel", "act"), act=("parallel", "plan"))
     _add_plan(old)
     for found in (add("plan", "parallel", say), old):
         _add_choice(found)
@@ -145,7 +145,7 @@ def add_commands(sub, invoke_command) -> None:
 
     found = actions.add_parser("supervise")  # Started by the other commands alone, so it has no help.
     found.add_argument("--folder", required=True)
-    found.set_defaults(func=invoke_command, handler=("parallel_worker", "supervise"))
+    found.set_defaults(func=invoke_command, handler=("parallel.parallel_worker", "supervise"))
 
 
 def act(args: argparse.Namespace) -> int:

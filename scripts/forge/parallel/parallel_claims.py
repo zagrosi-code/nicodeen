@@ -10,24 +10,24 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any, NamedTuple
 
-from . import change_snapshot as _change_snapshot
-from . import compatibility as _compatibility
-from . import integrity as _integrity
-from . import journeys as _journeys
-from . import leftovers as _leftovers
-from . import markdown as _markdown
-from . import mutable_inputs as _mutable_inputs
-from . import output as _output
+from ..changes import change_snapshot as _change_snapshot
+from ..changes import integrity as _integrity
+from ..changes import leftovers as _leftovers
+from ..changes import provenance as _provenance
+from ..checks import compatibility as _compatibility
+from ..checks import mutable_inputs as _mutable_inputs
+from ..checks import red_runs as _red_runs
+from ..core import markdown as _markdown
+from ..core import output as _output
+from ..core import storage as _storage
+from ..core.command_args import command
+from ..plan import sections as _sections
+from ..project import journeys as _journeys
 from . import parallel_checks as _checks
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
 from . import parallel_packet as _packet
 from . import parallel_worktree as _worktree
-from . import provenance as _provenance
-from . import red_runs as _red_runs
-from . import sections as _sections
-from . import storage as _storage
-from .command_args import command
 
 DONE, BLOCKED = "done", "blocked"
 OUTSIDE, THEIRS, HIDDEN = "outside", "theirs", "hidden"  # A file that no section names, one that another section does, and one that Git ignores.

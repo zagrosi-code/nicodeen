@@ -12,16 +12,16 @@ import shutil
 import tempfile
 from typing import NamedTuple
 
-from . import child_process as _child_process
-from . import diffs as _diffs
-from . import git_listing as _git_listing
-from . import mutable_inputs as _mutable_inputs
-from . import output as _output
+from ..changes import diffs as _diffs
+from ..changes import git_listing as _git_listing
+from ..changes import provenance as _provenance
+from ..checks import mutable_inputs as _mutable_inputs
+from ..core import child_process as _child_process
+from ..core import output as _output
+from ..core import policy as _policy
+from ..core import storage as _storage
+from ..team.team_git import _REPOSITORY_ENV
 from . import parallel_ledger as _ledger
-from . import policy as _policy
-from . import provenance as _provenance
-from . import storage as _storage
-from .team_git import _REPOSITORY_ENV
 
 INCLUDE = ".worktreeinclude"  # The ignored files that every new worktree gets, in the words of a .gitignore. Claude Code reads it too.
 PLANS = f"{_policy.STATE_DIRS[0]}/plans"  # Where a worktree keeps a plan that lives outside the repository.

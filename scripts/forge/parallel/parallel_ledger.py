@@ -18,12 +18,12 @@ from pathlib import Path
 import re
 from typing import Any
 
-from . import mutable_inputs as _mutable_inputs
+from ..changes import provenance as _provenance
+from ..checks import mutable_inputs as _mutable_inputs
+from ..core import storage as _storage
+from ..implement import state as _state
+from ..implement import usage as _usage
 from . import parallel_marker as _marker
-from . import provenance as _provenance
-from . import state as _state
-from . import storage as _storage
-from . import usage as _usage
 
 VERSION = 1
 ALONE = "nicodeen-coordinator.lock"  # In a checkout's own Git folder: whatever plan a command builds, it has the checkout for itself.
