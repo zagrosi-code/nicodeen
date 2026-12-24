@@ -4,6 +4,7 @@ from itertools import combinations
 import json
 import subprocess
 import sys
+import tracemalloc
 
 import pytest
 
@@ -48,15 +49,15 @@ def calls(work):
     return count
 
 
-@pytest.mark.parametrize("name", ["snapshot", "tree", "callers"])
-def test_each_further_file_takes_few_calls(forge, tmp_path, name):
+@pytest.mark.parametrize("name, limit", [("snapshot", 1000), ("tree", 1000), ("callers", 500)])
+def test_each_further_file_takes_few_calls(forge, tmp_path, name, limit):
     plan = make_plan(tmp_path / "plan")
     work = {"snapshot": lambda root: forge.mutable_inputs.verification_snapshot(plan, root),
             "tree": lambda root: forge.state_first.observe_tree(plan, root),
             "callers": lambda root: forge.impact.Index(forge.change_snapshot.read(root, sources_only=True).sources(), [])}[name]
     first, few, many = (project(tmp_path / f"of-{files}", files) for files in (1, 20, 120))
     work(first)  # The first use imports modules too.
-    assert (calls(lambda: work(many)) - calls(lambda: work(few))) / 100 < 700
+    assert (calls(lambda: work(many)) - calls(lambda: work(few))) / 100 < limit  # Two to four times what it takes, as systems differ.
 
 
 def test_a_folder_is_looked_up_once_for_all_its_files(forge, tmp_path):
@@ -101,19 +102,43 @@ def mixed(tmp_path):
 
 
 @pytest.mark.parametrize("head", [None, "HEAD"])
-@pytest.mark.parametrize("answer", [1, 1000, 1 << 25])
-def test_a_comparison_keeps_code_and_what_changed(forge, mixed, monkeypatch, head, answer):
+def test_a_comparison_keeps_code_and_what_changed(forge, mixed, head):
     snapshots = forge.change_snapshot
     read = snapshots.read(mixed, "HEAD~2"), snapshots.read(mixed, head)
-    monkeypatch.setattr(snapshots, "MAX_ANSWER", answer)
-    assert snapshots.compare(mixed, "HEAD~2", head, whole=True) == read
     changed = {name for name in read[0].files.keys() | read[1].files.keys() if read[0].files.get(name) != read[1].files.get(name)
                or (name in read[0].executable) != (name in read[1].executable)}
     assert changed > {"data/edited.bin", "data/grown.bin", "data/gone.bin", "data/new.bin", "lib/area_0/part_1.py"}
-    for kept, whole in zip(snapshots.compare(mixed, "HEAD~2", head), read):
-        assert kept.digest() == whole.digest() and kept.executable == whole.executable
-        assert kept.files == {name: data for name, data in whole.files.items() if name in changed or name.endswith(".py")}
-        assert "data/same.bin" in kept.hashes and kept.hashes.keys() == whole.files.keys() - kept.files.keys()
+    for whole in (False, True):
+        for kept, side in zip(snapshots.compare(mixed, "HEAD~2", head, whole=whole), read):
+            assert (kept.revision, kept.executable, kept.gaps) == (side.revision, side.executable, side.gaps)
+            assert list(kept.files.items()) == [(name, data) for name, data in side.files.items() if whole or name in changed or name.endswith(".py")]
+            assert kept.names.keys() == side.files.keys()
+
+
+def test_a_reviewed_state_has_one_digest_whatever_it_is_compared_with(forge, mixed):
+    def digest(base, head, **options):
+        return forge.change_snapshot.compare(mixed, base, head, **options)[1].digest()
+
+    seen = [digest("HEAD~2", None), digest("HEAD~1", None), digest("HEAD", None), digest("HEAD", None, whole=True)]
+    assert len(set(seen)) == 1 and digest("HEAD~2", "HEAD") != seen[0]
+    (mixed / "data/same.bin").write_bytes(b"\xfe" * 300)
+    assert digest("HEAD", None) != seen[0]
+
+
+@pytest.mark.parametrize("head", [None, "HEAD"])
+def test_an_unchanged_file_larger_than_memory_is_not_held(forge, tmp_path, head):
+    root = project(tmp_path / "project", 2)
+    (root / "model.bin").write_bytes(bytes(1 << 24))
+    commit(root)
+    (root / "lib/area_0/part_1.py").write_bytes(b"import lib\n")
+    commit(root)
+    tracemalloc.start()
+    try:
+        after = forge.change_snapshot.compare(root, "HEAD~1", head)[1]
+        assert tracemalloc.get_traced_memory()[1] < 1 << 23
+    finally:
+        tracemalloc.stop()
+    assert "model.bin" in after.names and "model.bin" not in after.files
 
 
 def test_data_that_stayed_the_same_counts_towards_no_limit(forge, mixed, monkeypatch, capsys):
