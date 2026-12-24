@@ -473,7 +473,7 @@ RUNTIME_MANIFEST = {
     "forge/search/issue_titles.py": "7a1a76951addcbfb908d2d11e4de7b4e1c6c1121366ae9d3b0ca03aa01f72b16",
     "forge/search/moved_files.py": "1d056ff29be341ad772258beb36b8eec6921545eec5ba14466046290ea5b3058",
     "forge/search/obstacles.py": "75b0b59dd91aba0fe8dcfde5f101f4ceb93d02720a1e2169da7dcf94345bfa3c",
-    "forge/search/own_code.py": "cbcb45367cc98c22659d2af8b9c3be4ec9600e8594c1ae50af4c558d2c50da16",
+    "forge/search/own_code.py": "7c068fd1834609921bfce89878cacbf106104d4d177595544f6bc26065503d5c",
     "forge/search/packages.py": "a4a9facf97f9169dc42a99319cf90faf044b03c9be30cd5bf6ed53bfccfd6b06",
     "forge/search/past_changes.py": "26e5a419fd375d02ec1680cbe73bf258e673c31903ce68e3b3f2f1848fbebd8c",
     "forge/search/purpose.py": "374b12afba8713c5655d3ce12e1fb44dbe1e03ad054f6dd4345937f91108351b",

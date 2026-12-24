@@ -16,6 +16,7 @@ import stat
 
 from ..changes import change_snapshot as _change_snapshot
 from ..changes import diffs as _diffs
+from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
@@ -79,7 +80,7 @@ WRITER = re.compile(rb"this\s(?:script|tool|program)\b|(?:(?:re)?generates?|writ
 PAGE = re.compile(rb"<meta name=.generator|<!--[^>]{0,60}\bgenerated (?:by|on|with|from)\b|\b(?:jazzy|doxygen|javadoc|typedoc|jsdoc|rustdoc)\b", re.IGNORECASE)
 # Code that people write: templates, since a search by words brings those up as well, and languages that nicodeen knows by their names alone. What
 # only says how to build a project, such as `pom.xml` and `build.gradle`, is left out in all of them.
-CODE = _finish_check.WRITTEN | {f".{ending}" for ending in """html htm erb haml slim twig ejs hbs cshtml razor jsp astro graphql xaml jinja jinja2 j2 liquid mustache pug
+CODE = _integrity.CODE_SUFFIXES | _finish_check.WRITTEN | {f".{ending}" for ending in """html htm erb haml slim twig ejs hbs cshtml razor jsp astro graphql xaml jinja jinja2 j2 liquid mustache pug
     adb ads asm bat bzl cl cljc cljs cls cmd coffee cr cu cuh cxxm cppm d elm f f03 f08 f90 f95 fish for fsi fsx gd gleam glsl hcl hh hlsl hrl hs hx hxx ino ipp ixx jl jsonnet
     lean lhs lisp lsp metal ml mli mojo move nim nix odin pas pl pm ps1 psm1 purs r re rego res rkt s scm sol star styl sv tcl tf thrift trigger v vala vb vhd vhdl vy wgsl zig""".split()}
 # Tests and what they need, besides what is named so.
