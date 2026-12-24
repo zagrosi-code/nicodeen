@@ -215,7 +215,7 @@ class _Desk:
         says = f"open “{draft['title']}”" + (f", labelled {', '.join(labels)}" if labels else "") + (f", assigned to {', '.join(people)}" if people else "")
         body = {"title": draft["title"], "body": draft["body"]} | ({"labels": labels} if labels else {}) | ({"assignees": people} if people else {})
         return {"says": says, "writes": [("POST", "issues", body)], "already": there["url"] if there else None,
-                "notes": [f"It reads like {name}." for name in self.alike(draft["title"], draft["body"])] if not there else []}
+                "notes": [] if there else [f"It notifies those who watch {self.about['nameWithOwner']}.", *(f"It reads like {name}." for name in self.alike(draft["title"], draft["body"]))]}
 
     def _comment(self, draft: dict[str, Any], problems: list[str]) -> dict[str, Any]:
         issue = self.issues[draft["issue"]]

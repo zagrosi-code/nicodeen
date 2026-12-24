@@ -18,7 +18,7 @@ def answer(find: Callable[[], dict[str, Any]], text: Callable[[dict[str, Any]], 
     try:
         report = find()
     except (KeyError, TypeError, AttributeError) as exc:
-        report = {"success": False, "error": f"GitHub's answer was not what this version of nicodeen reads ({type(exc).__name__}: {exc})."}
+        report = {"success": False, "error": f"This version of nicodeen cannot read GitHub's answer, or what .nicodeen/issues/ kept of an earlier one ({type(exc).__name__}: {exc})."}
         text = _error
     except (OSError, ValueError) as exc:
         report, text = {"success": False, "error": str(exc)}, _error

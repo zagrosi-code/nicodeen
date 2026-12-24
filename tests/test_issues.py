@@ -79,7 +79,7 @@ def test_letters_that_need_a_joiner_keep_it(forge):
 
 def test_an_answer_of_another_form_is_no_crash(github, issues):
     github.issue("acme/shop", 42, "Export", createdAt=None)
-    assert "not what this version" in issues("read", 42, code=1)["error"]
+    assert "This version of nicodeen cannot read GitHub's answer" in issues("read", 42, code=1)["error"]
 
 
 @pytest.mark.parametrize("permission", ["ADMIN", "READ"])

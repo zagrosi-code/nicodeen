@@ -140,7 +140,7 @@ TEST_MANIFEST = {
     "test_issue_skill.py": "b9466d6b559a517bb8945e5db96f133c4f6117b75d9169743c2c1738d786b6e8",
     "test_issue_sort.py": "be4c452aeed53f13f4310c2c2fb1cbd51a84cd117bf141469075195474ec4cc8",
     "test_issue_source.py": "c09ba8374a59e65b038816ed581837b03ed112f5757f47566b102170dd23fb15",
-    "test_issues.py": "ecdbf89af34d681e6dae34d950692f64f5b6c449a9a545f8b92a6a0d36bf1217",
+    "test_issues.py": "9d81783fe3e927bec53f85e438ab3818b10184f9dbe0e013efa3b7ec9f1f4517",
     "test_journey_review.py": "d7f156fb9f62801aa341b18471ddbefca09f7d4706004bdc89096313988a3420",
     "test_leftovers.py": "5f08717741ea6c7e5fd0f77025f50942cf39b8e33efdb5a4dfcb6aba0d4f2abf",
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
