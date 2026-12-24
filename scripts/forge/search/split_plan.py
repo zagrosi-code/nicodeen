@@ -143,16 +143,17 @@ def _balance(line: str) -> int:
 
 def _even(bare: list[str]) -> Iterator[str]:
     """The lines of a Ruby file with those further in below a `private` moved back to where the definitions above it stand."""
-    at, step = -1, 0
+    at = step = None
     for line in bare:
         inward = len(line) - len(line.lstrip())
         if line.strip() in APART:
-            at, step = inward, 0
-        elif line.strip() and inward < at:
-            at, step = -1, 0
-        elif line.strip() and at >= 0:
-            step = step or inward - at
-        yield line[min(step, inward):]
+            at, step = inward, None
+        elif line.strip() and at is not None:
+            if inward < at:
+                at = step = None
+            elif step is None:  # The first definition below it tells. Most people write none further in.
+                step = inward - at
+        yield line[min(step or 0, inward):]
 
 
 def _called(statement: str, member: bool) -> str:

@@ -112,6 +112,7 @@ WHOLE = {
                 '        /// <summary>About the NAME.</summary>\n        [HttpGet("NAME")]\n        public (int Paid, int Due) NAME(\n            int total,\n            int most)\n        {\nLINES            return (total, most);\n        }\n',
                 "            total += 1; //", "    }\n}\n"),
     "till.rb": ("module Shop\n  class Till\n    include Money\n\n    private\n\n", "      # About the NAME.\n      def NAME(total)\nLINES        total\n      end\n", "        total += 1 #", "  end\nend\n"),
+    "desk.rb": ("class Desk\n  include Money\n\n  private\n\n", "  # About the NAME.\n  def NAME(total)\nLINES    total\n  end\n", "    total += 1 #", "end\n"),
 }
 
 
