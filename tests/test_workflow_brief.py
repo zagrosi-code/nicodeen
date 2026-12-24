@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from forge_test_helpers import git_out, load_zagrosi_module, run_cmd, run_raw
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 NOTE = "## Goal\nCancel an order by its number.\n\n## Decided\nThe owner keeps `load_order` in src/orders.py as it is.\n\n## Next\nRun the tests."
 LESSON = "## {}\napplies_when: {}\nretire_when: orders are gone\n"
@@ -251,6 +252,21 @@ def test_impact_names_the_same_users_and_what_was_not_read(shop):
         assert missing in impact["gaps"] and missing in report["gaps"]
 
 
+@BOUND_BY_PERMISSIONS
+def test_what_is_closed_to_this_user_may_hide_a_user(shop, module):
+    """A script without an ending may start either language, and Git says nothing of files that it holds in a folder which it ignores."""
+    write(shop, {"app.js": "exports.start = 1;\n", "bin/www": "#!/usr/bin/env node\nrequire('../app');\n", "data/App.vue": "<script>import '../app'</script>\n",
+                 "data/www": "", "data/a.txt": ""})
+    commit(shop)
+    (shop / ".git/info/exclude").write_text("data\n")
+    with unreadable(shop / "bin/www", shop / "data"):
+        impact = json.loads(run_raw("impact", "--target-dir", str(shop), "--file", "app.js", "--symbol", "start").stdout)
+        assert module._as_listed(shop, "Data/a.txt", {"data/a.txt": "data/a.txt"}) == "Data/a.txt"
+        missing = "Their imports are not read, so search them: bin/www, data/App.vue, data/www."
+        assert brief(shop, "app.js")["gaps"] == ["No import that could be read leads to it, but not every one could, so search for its name: app.js.", missing]
+    assert missing in impact["gaps"]
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need POSIX")
 def test_a_link_to_a_pipe_is_not_waited_for(shop, tmp_path_factory):
     os.mkfifo(pipe := tmp_path_factory.mktemp("elsewhere") / "pipe")
@@ -414,6 +430,19 @@ def test_the_brief_shows_notes_of_other_checkouts_and_the_lessons_that_match(sho
     assert (note["branch"], note["names"]) == ("cancel", ["src/orders.py"]) and note["path"].startswith(str(peer.resolve()))
     assert (note["goal"], note["decided"]) == ("Cancel an order by its number.", "The owner keeps `load_order` in src/orders.py as it is.")
     assert report["lessons"] == [{"title": "Cancel twice in a test of `src/orders.py`", "source": ".nicodeen/lessons.md:1"}]
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_closed_checkout_hides_only_its_own_notes(shop):
+    peers = {name: shop.parent / f"{shop.name}-{name}" for name in ("open", "shut")}
+    (shop.parent / f"{shop.name}.md").write_text(NOTE)
+    for name, peer in peers.items():
+        git_out(shop, "worktree", "add", "-qb", name, str(peer))
+        assert run_raw("handover", "save", "--target-dir", str(peer), "--note", str(shop.parent / f"{shop.name}.md")).returncode == 0
+    with unreadable(peers["shut"]):
+        report = brief(shop, "src/orders.py")
+    assert [note["branch"] for note in report["notes"]] == ["open"]
+    assert report["gaps"] == [f"These notes of earlier sessions cannot be read: [Errno 13] Permission denied: '{peers['shut'].resolve()}/.nicodeen/handover'"]
 
 
 def test_without_an_accepted_branch_there_are_no_examples(shop):

@@ -150,12 +150,12 @@ def _folded(name: str) -> str:
 def _as_listed(root: Path, path: str, names: dict[str, str]) -> str:
     """The name that Git has for a file, which a Mac or Windows also opens as Orders.py when it is orders.py."""
     name = names.get(_folded(path), path)
-    return name if name != path and (root / path).exists() and (root / name).exists() and (root / name).samefile(root / path) else path
+    return name if name != path and all(os.path.exists(root / one) for one in (path, name)) and (root / name).samefile(root / path) else path
 
 
 def _notes(root: Path, files: list[str], most: int | None, gaps: list[str]) -> tuple[list[dict[str, Any]], int]:
     try:
-        return handover.told(root, files, most)
+        return handover.told(root, files, most, gaps)
     except (OSError, ValueError) as exc:
         gaps.append(f"The notes of earlier sessions cannot be read: {exc}")
         return [], 0

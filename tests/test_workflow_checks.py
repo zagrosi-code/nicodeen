@@ -12,11 +12,13 @@ from pathlib import Path
 import pytest
 
 from forge_test_helpers import SCRIPT, git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, unreadable
 from test_verification_symlinks import symlink
 from test_workflow_brief import shop as shop, workflow, write
 
 PASS = [sys.executable, "-c", "pass"]
 ORDERS = [sys.executable, "-c", "import src.orders"]
+MEASURE = [sys.executable, "-c", """print('{"workload": "x", "result": 1, "queries": 0}')"""]
 
 
 @pytest.fixture
@@ -205,9 +207,8 @@ def test_the_files_of_a_workload_match_as_rules_do(shop, check):
     write(shop, {"app/[id]/page.tsx": "", "src/deep/er/x.py": ""})
     commit(shop)
     write(shop, {"app/[id]/page.tsx": "// changed", "src/orders.py": "# changed", "src/deep/er/x.py": "# changed"})
-    measure = [sys.executable, "-c", """print('{"workload": "x", "result": 1, "queries": 0}')"""]
     globs = ["src/**/*.py", "src/*.py", "src", "app/[id]/page.tsx", "**/page.tsx", "src/forms.py", "src/*/x.py"]
-    rows = check(base="HEAD", workloads=[{"files": [glob], "argv": measure, "budgets": {"queries": 1}} for glob in globs], status=1)["workloads"]
+    rows = check(base="HEAD", workloads=[{"files": [glob], "argv": MEASURE, "budgets": {"queries": 1}} for glob in globs], status=1)["workloads"]
     assert [row["status"] for row in rows] == ["passed"] * 5 + ["skipped", "error"]
     assert rows[5]["why"] == "nothing differs from HEAD in 1 matching file" and "src/*/x.py" in rows[6]["why"]
 
@@ -217,8 +218,7 @@ def test_a_workload_runs_for_a_link_among_its_files_and_for_what_the_link_leads_
     symlink(shop / "src/prices.json", "../old.json", directory=False)
     symlink(shop / "src/shared", "../shared")
     commit(shop)
-    measure = [sys.executable, "-c", """print('{"workload": "x", "result": 1, "queries": 0}')"""]
-    workloads = [{"files": [glob], "argv": measure, "budgets": {"queries": 1}} for glob in ("src/**", "src/*.json", "src/shared")]
+    workloads = [{"files": [glob], "argv": MEASURE, "budgets": {"queries": 1}} for glob in ("src/**", "src/*.json", "src/shared")]
 
     def ran():
         rows = check(base="HEAD", workloads=workloads)["workloads"]
@@ -409,6 +409,32 @@ def test_a_pass_is_not_kept_where_a_variable_leads_to_what_git_ignores(shop, che
         assert check(**plan)["success"] and check(**plan)["checks"][0]["reused"] == reused, folder
         write(shop, {f"{folder}/tool.py": "raise SystemExit(1)"})
         assert not check(**plan, status=1)["checks"][0]["reused"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_place_that_is_closed_to_this_user_stops_no_check(shop, check, monkeypatch, tmp_path_factory):
+    folder, plan = tmp_path_factory.mktemp("closed"), {"checks": [ORDERS], "environment": "locked", "base": "HEAD",
+                                                       "workloads": [{"files": ["ui.py"], "argv": MEASURE, "budgets": {"queries": 1}}]}
+    (shop / "ui.py").write_text("# changed")
+    with closed_places(monkeypatch, shop, folder):
+        for reused in (False, True):
+            report = check(**plan)
+            assert report["checks"][0]["reused"] is reused and report["workloads"][0]["status"] == "passed", report
+        (shop / "node_modules").symlink_to(folder / "in/node_modules")
+        assert not check(**plan)["checks"][0]["reused"]  # Nobody can tell what is installed there.
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_pass_is_not_kept_for_a_program_that_may_be_run_but_not_read(shop, monkeypatch, tmp_path_factory):
+    """As sudo on a Mac. A link beside it that leads to a closed folder, as one to root's own rustup, tells nothing about it."""
+    inputs, place, closed = load_zagrosi_module().workflow_checks.inputs, tmp_path_factory.mktemp("installed"), tmp_path_factory.mktemp("closed")
+    write_program(place, "lint-tools", "")
+    (place / "rustup").symlink_to(closed / "in/rustup")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(place), os.environ["PATH"]]))
+    with unreadable(closed):
+        assert inputs(shop, ["lint-tools"]) and inputs(shop, ["lint-tools", str(closed / "in/words.txt")]) is None
+        with unreadable(place / "lint-tools", mode=0o111):
+            assert inputs(shop, ["lint-tools"]) is None
 
 
 def test_preserving_a_tools_timestamp_does_not_preserve_its_result(shop, check):

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from forge_test_helpers import ROOT, git_out, install_editable, load_zagrosi_module, run_raw, write_program
-from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
+from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, link_to_itself, unreadable
 
 
 def test_windows_snapshot_paths_on_every_python_version(monkeypatch):
@@ -79,6 +79,13 @@ def test_each_side_of_a_check_runs_its_own_code(project, monkeypatch):
     (project / ".gitignore").write_text(".venv\norders.db\n")
     (project / "orders.db").touch()
     assert "Git ignores orders.db, so each copy used the project's own." in review(project, "--", *kept)["gaps"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_place_that_is_closed_to_this_user_stops_no_review(project, monkeypatch, tmp_path_factory):
+    with closed_places(monkeypatch, project, tmp_path_factory.mktemp("closed")):
+        found = review(project, "--", sys.executable, "-c", "pass")["reproduction"]
+    assert (found["before"], found["after"]) == (0, 0), found
 
 
 def test_pr_review_uses_remote_head_without_creating_local_refs(project, tmp_path):

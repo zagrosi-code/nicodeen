@@ -119,6 +119,16 @@ def copy_project(target: Path, planning: Path | None, destination: Path) -> list
     return notes
 
 
+def may_be(path: str | os.PathLike[str]) -> bool:
+    """Whether something is at a path, or may be, as in a folder that is closed to this user. Where a path can lead anywhere, look with os.path:
+    before Python 3.14, Path.exists and its like raise below such a folder, and for a name that is too long."""
+    try:
+        os.lstat(path)
+    except OSError as exc:
+        return isinstance(exc, PermissionError)
+    return True
+
+
 def _in_copy(path: str, copy: Path, target: Path) -> str:
     """A path into the target as one into the copy, unless only the target has what it leads to, such as .venv or a build."""
     real = Path(os.path.realpath(path))
@@ -128,16 +138,16 @@ def _in_copy(path: str, copy: Path, target: Path) -> str:
     top = next((folder for folder in (Path(path), *Path(path).parents) if os.path.realpath(folder) == str(target)), None)
     ways = [*([Path(path).relative_to(top)] if top else []), real.relative_to(target)]
     for way in ways:
-        if (copy / way).exists() or _held(target, target / way):
+        if os.path.exists(copy / way) or _held(target, target / way):
             return str(copy / way)
-    return path if real.exists() else str(copy / ways[0])
+    return path if may_be(real) else str(copy / ways[0])
 
 
 def _installed(target: Path, path: Path) -> bool:
     """Whether a place in the target belongs to packages or to a Python environment that is installed there, by whichever name."""
     folders = [folder for folder in (path, *path.parents) if folder.is_relative_to(target)]
     return (tool_files.is_tool_file(path.relative_to(target).as_posix())
-            or any((folder / sign).exists() for folder in folders for sign in ("pyvenv.cfg", "conda-meta")))
+            or any(os.path.exists(folder / sign) for folder in folders for sign in ("pyvenv.cfg", "conda-meta")))
 
 
 def _held(target: Path, path: Path) -> bool:
@@ -152,7 +162,7 @@ def program_for_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
     program = Path(argv[0])
     if os.name == "nt" and len(program.parts) == 1 and (found := shutil.which(argv[0])):
         return [_in_copy(found, copy, target), *argv[1:]]
-    if (not program.is_absolute() and len(program.parts) > 1 and not (copy / program).exists() and (target / program).exists()
+    if (not program.is_absolute() and len(program.parts) > 1 and not (copy / program).exists() and may_be(target / program)
             and not _held(target, target / program)):
         return [str(target / program), *argv[1:]]
     return argv
@@ -196,7 +206,7 @@ def _places(text: str, target: Path) -> Iterator[Path]:
         whole = os.path.isabs(part) and os.path.lexists(part)
         for path in [part] if whole else [found[2] for found in _paths(target).finditer(part)]:
             real = Path(os.path.realpath(path))
-            if top := next((folder for folder in (real, *real.parents) if folder.exists() and folder.samefile(target)), None):
+            if top := next((folder for folder in (real, *real.parents) if os.path.exists(folder) and folder.samefile(target)), None):
                 yield target / real.relative_to(top)
             elif target.is_relative_to(real) and re.search(rf"(?<![\w.-]){_spelled(target.relative_to(real))}[\\/]", text):
                 yield target  # As in `cd /home/me && python3 shop/run.py`.
@@ -229,7 +239,7 @@ def _imports(target: Path, argv: list[str]) -> set[tuple[str, Path]]:
 
 
 def _editable(target: Path, imports: set[tuple[str, Path]]) -> set[str]:
-    inside = {folder.relative_to(target).as_posix() for name, folder in imports if not name and folder.is_relative_to(target) and folder.is_dir()}
+    inside = {folder.relative_to(target).as_posix() for name, folder in imports if not name and folder.is_relative_to(target) and os.path.isdir(folder)}
     return {folder for folder in inside if not tool_files.is_tool_file(folder)}
 
 
@@ -263,7 +273,7 @@ def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[
     for name, text in [*(("The command", word) for word in [*started, *words]), *(item for item in env.items() if item[0] not in HOMES)]:
         for led in _places(text, target):
             inside = led.relative_to(target).as_posix()
-            if not led.exists() or _installed(target, led) or led.is_relative_to(scratch):
+            if not may_be(led) or _installed(target, led) or led.is_relative_to(scratch):
                 continue
             if _held(target, led):
                 raise ValueError(f"{name} leads to {led}, so each copy would use the project's own. Commands start in the top folder of their copy: "

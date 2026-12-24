@@ -74,7 +74,7 @@ def _read(root, args):
 def _own_tools(root, snapshot, inherited):
     """Whether commands can reach what no snapshot holds: a package that is installed in the project, or whatever else a variable leads to there."""
     packages = {Path(), *(folder for name in snapshot.listed if name.rpartition("/")[2] == "package.json" for folder in Path(name).parents)}
-    return (any((root / folder / "node_modules").is_dir() for folder in packages)
+    return (any(os.path.lexists(root / folder / "node_modules") for folder in packages)
             or project_copy.leads_beyond_git(root, (value for _, value in inherited)))
 
 
@@ -82,7 +82,7 @@ def _starts_others(program):
     """Whether a program's content cannot say what will run, as it starts another one."""
     real, rustup = program.resolve(), program.with_name("rustup" + program.suffix)
     return bool({program.stem.lower(), real.stem.lower()} & STARTERS or {*program.parts, *real.parts} & SHIMS
-                or rustup.is_file() and rustup.samefile(program)  # One file can be cargo and rustc too.
+                or os.path.isfile(rustup) and rustup.samefile(program)  # One file can be cargo and rustc too.
                 # On macOS one file is python3, git and make, and starts what a setting picked. The one that is test, id and sort on Linux starts nothing.
                 or platform.system() == "Darwin" and program.stat().st_nlink > 5)
 
@@ -92,16 +92,19 @@ def inputs(root, argv):
     would notice a change to the rest."""
     programs = project_copy.programs(argv)
     named = [Path(path) for path in dict.fromkeys([*programs, *filter(os.path.isabs, argv[1:])])]
-    if (not all(map(os.path.isabs, programs)) or not all(map(Path.is_file, named)) or any(map(_starts_others, named))
+    if (not all(map(os.path.isabs, programs)) or not all(map(os.path.isfile, named)) or any(map(_starts_others, named))
             or any(ELSEWHERE.search(word) for word in argv if not os.path.isabs(word))):
         return None
     if (any(storage.holds(root, place) for path in map(Path, programs) for place in (path.parent, path.resolve()))
             or project_copy.leads_beyond_git(root, argv)):
         return None  # What it does depends on the files beside it, as with .venv/bin/python or a script in a folder that Git ignores.
     found = []
-    for path in named:
-        with path.open("rb") as stream:
-            found.append([str(path.resolve()), file_digest(stream, "sha256").hexdigest()])
+    try:
+        for path in named:
+            with path.open("rb") as stream:
+                found.append([str(path.resolve()), file_digest(stream, "sha256").hexdigest()])
+    except OSError:  # Such as sudo on a Mac, which may be run but not read.
+        return None
     return found
 
 

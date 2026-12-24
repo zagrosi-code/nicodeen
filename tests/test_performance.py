@@ -5,6 +5,7 @@ import sys
 
 import pytest
 from forge_test_helpers import git_out, install_editable, load_zagrosi_module, run_raw, write_program
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 
 @pytest.fixture
@@ -209,6 +210,21 @@ def test_a_build_of_the_project_is_no_program_to_compare(cost):
     note = "Git ignores {}build/fresh.py, so each copy used the project's own."
     assert run(*data)["note"] == note.format("")
     assert note.format("build, ") in run(*data, path="build", pretty=["--pretty"])  # PATH and NODE_PATH lead there too.
+
+
+@BOUND_BY_PERMISSIONS
+def test_what_git_ignores_is_told_also_in_a_closed_folder(cost, monkeypatch):
+    """Such as the data of a local database, which belongs to another user."""
+    repo, run = cost
+    (repo / ".git/info/exclude").write_text(".venv\n")
+    python, _ = install_editable(repo, "build/libs/kit", finder="kit")  # Not used, so it may be out of reach.
+    monkeypatch.setenv("PGDATA", str(repo / "build/data"))
+    monkeypatch.setenv("LAST", f"{repo}/bin/cost {'x' * 300}")  # Too long for a name.
+    (repo / "build").mkdir()
+    with unreadable(repo / "build"):
+        report = run(python, "-c", "import json, os; print(json.dumps(dict(workload='own', result=os.environ['PGDATA'], queries=2)))")
+        assert report["success"] and report["note"] == "Git ignores build/data, so each copy used the project's own.", report
+        assert "Permission denied" in run("build/tool")["output"]
 
 
 def test_sqlite_workload_counts_queries_and_reaches_the_human_packet(tmp_path):

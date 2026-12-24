@@ -186,11 +186,17 @@ def passed_then(checked: dict[str, Any], here: bool = True) -> str:
                                                                  ". Run it again: nothing shows that it still does.")
 
 
-def told(root: Path, files: Collection[str], most: int) -> tuple[list[dict[str, Any]], int]:
+def told(root: Path, files: Collection[str], most: int, gaps: list[str]) -> tuple[list[dict[str, Any]], int]:
     """What the notes of all the repository's checkouts say was decided, those that name one of these files first and then the newest,
-    and how many notes there are."""
+    and how many notes there are. A checkout whose notes are closed to this user is named in `gaps`."""
     named = re.compile("|".join(rf"(?<![\w./-]){re.escape(name)}(?![\w/-])" for name in files))
-    found = [(place, note, _parts(Path(note["path"]))) for place in _checkouts(root) for note in notes(place)]
+    found = []
+    for place in _checkouts(root):
+        try:
+            _storage.entries(place / _policy.STATE_DIRS[0] / FOLDER)  # Unlike Path.glob, it says why it cannot list a folder.
+            found += [(place, note, _parts(Path(note["path"]))) for note in notes(place)]
+        except PermissionError as exc:
+            gaps.append(f"These notes of earlier sessions cannot be read: {exc}")
     found.sort(key=lambda item: (bool(named.search(item[2][0])), item[1]["saved"]), reverse=True)
     rows = []
     for place, note, (text, saved) in found[:most]:

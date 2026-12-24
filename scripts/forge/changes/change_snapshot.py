@@ -65,16 +65,18 @@ def is_source(path):
 
 def unread(root: Path, names: Collection[str]) -> dict[bool, list[str]]:
     """The files on disk that import Python, or else JavaScript, and are not read for it."""
-    firsts = {}
+    firsts, closed = {}, set()
     for name in names:
         if "." not in name.rpartition("/")[2]:
             try:
                 if stat.S_ISREG(os.lstat(root / name).st_mode):  # Not a link, which can lead to a pipe that never answers.
                     with open(root / name, "rb") as stream:
                         firsts[name] = stream.readline(200)
-            except OSError:  # Gone, a submodule or closed to this user, who then can't run it either.
+            except PermissionError:
+                closed.add(name)  # It may import either.
+            except OSError:  # Gone, or a submodule.
                 continue
-    return {python: sorted(name for name in names if name.endswith(kinds) or STARTS[python].match(firsts.get(name, b"")))
+    return {python: sorted(name for name in names if name.endswith(kinds) or name in closed or STARTS[python].match(firsts.get(name, b"")))
             for python, kinds in UNREAD.items()}
 
 
@@ -261,7 +263,7 @@ def _listed(root: Path, revision: str | None, *, only: Callable[[Path], bool] | 
                 side.gaps.append(f"Skipped {name}, a name that not every system can have.")
             continue
         if only and not only(path):
-            if revision is not None or os.path.lexists(f"{root}/{name}"):  # Git still lists a file that was deleted and not staged.
+            if revision is not None or project_copy.may_be(f"{root}/{name}"):  # Git still lists a file that was deleted and not staged.
                 side.listed.add(name)
             continue
         if revision is None:

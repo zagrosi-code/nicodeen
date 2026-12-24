@@ -274,7 +274,7 @@ def test_a_check_of_another_checkout_speaks_of_the_files_there(repo, monkeypatch
     monkeypatch.setattr(runtime.handover._finish_check, "proof", lambda target: {"commands": ["npm test"], "passed": "2026-12-23 09:00"})
     for root in (repo, peer):
         runtime.handover.save(root, NOTE)
-    said = {row["branch"]: runtime.workflow_brief._note(row)[-1] for row in runtime.handover.told(repo, ["src/orders.js"], 5)[0]}
+    said = {row["branch"]: runtime.workflow_brief._note(row)[-1] for row in runtime.handover.told(repo, ["src/orders.js"], 5, [])[0]}
     assert said == {"main": "  npm test passed then, on the files as they are now.", "side": "  npm test passed then, on the files as they are there now."}
 
 

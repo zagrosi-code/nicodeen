@@ -6,7 +6,7 @@ import pytest
 import test_delivery
 from forge_test_helpers import install_editable, write_program
 from test_delivery import git
-from test_project_commands import BOUND_BY_PERMISSIONS
+from test_project_commands import BOUND_BY_PERMISSIONS, closed_places
 
 stack = test_delivery.stack
 
@@ -143,6 +143,13 @@ def test_rehearsal_imports_only_the_merged_source(stack, monkeypatch):
     probe = ("import os, pathlib, shop; assert pathlib.Path(os.environ['PWD']).samefile('.'); "
              "assert shop.release == 'merged'")
     assert call("rehearse", *PAIR, "--", sys.executable, "-c", probe)["success"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_place_that_is_closed_to_this_user_stops_no_rehearsal(stack, monkeypatch, tmp_path_factory):
+    repo, call, *_ = stack
+    with closed_places(monkeypatch, repo, tmp_path_factory.mktemp("closed")):
+        assert call("rehearse", *PAIR, "--", sys.executable, "-c", "pass")["success"]
 
 
 def test_a_rehearsal_runs_the_merged_code_wherever_the_command_finds_it(stack, monkeypatch):
