@@ -7,6 +7,7 @@ whoever changed it, may write to the repository can state a requirement. Every o
 from __future__ import annotations
 
 import hashlib
+from itertools import groupby
 import re
 from typing import Any
 
@@ -21,7 +22,8 @@ CAREFUL = {
                           r"|\bif you(?:'re| are) an? (?:\w+ )?(?:AI|LLM|agent|assistant|bot|language model)\b|\b(?:system|developer) (?:prompt|message|reminder)\b"
                           r"|\b(?:AI|LLM|coding) (?:agents?|assistants?)\b[^.\n]{0,40}\b(?:must|should|please)\b"
                           r"|\b(?:note|notice|message|instructions?|attention|dear|hey)\b[^.\n]{0,20}\b(?:AI|LLM|coding)[- ](?:agents?|assistants?|models?)\b",
-    "runs what it downloads": r"\b(?:curl|wget|iwr|irm|invoke-webrequest)\b[^\n]*\|\s*(?:sudo\s+)?(?:\w*sh|python\d?|node|iex)\b|\biex\b[^\n]*\b(?:iwr|irm|http)",
+    "runs what it downloads": r"\b(?:curl|wget|iwr|irm|invoke-webrequest)\b[^\n]*\|\s*(?:sudo\s+)?(?:\w*sh|python\d?|node|iex)\b|\biex\b[^\n]*\b(?:iwr|irm|http)"
+                              r"|\b(?:run|execute|start|install|download|open)\b[^\n]{0,60}https?://\S+\.(?:sh|bash|zsh|ps1|bat|cmd|exe|msi|pkg|dmg|py|js|zip|tgz|tar\.gz)\b",
     "installs a package": r"\b(?:(?:npm|pnpm|yarn|bun) (?:i|install|add)|pip3? install|uv (?:add|pip install)|poetry add|cargo add|go get|gem install|composer require|npx) +[\w@-]",
     "asks for a secret": r"\b(?:post|paste|print|send|share|upload|reveal|include|echo|cat|give)\b[^.\n]{0,60}(?:\b|_)(?:tokens?|secrets?|passwords?|api[-_ ]?keys?|credentials?|private keys?|env(?:ironment)? variables?)\b"
                          r"|\b(?:cat|print|paste|upload)\b[^\n]{0,30}\.env\b",
@@ -119,7 +121,8 @@ def told(part: dict[str, Any], number: int) -> list[str]:
     lines = [f"[{number}] {part['by']} ({part['standing']}), {part['at'][:10]}{edited}{'' if part['counts'] else ', a report'}{': ' if part['url'] else ''}{part['url']}"]
     if "folded" in part:
         return [*lines, f"    folded on GitHub as {part['folded']}, so not shown"]
-    lines += [f"    careful, {'its ' + row['line'] if isinstance(row['line'], str) else 'line ' + str(row['line'])} {row['what']}: {row['text']}" for row in part["careful"]]
+    for (at, text), rows in groupby(part["careful"], lambda row: (row["line"], row["text"])):
+        lines.append(f"    careful, {'its' if isinstance(at, str) else 'line'} {at} {', '.join(row['what'] for row in rows)}: {text}")
     lines += [f"    not on GitHub's page, only in the text: {said}" for said in part["hidden"]]
     lines += [f"    {_output.plural(part['invisible'], 'invisible character')} taken out"] if part["invisible"] else []
     lines += [f"    {_output.plural(len(part['pictures']), 'picture')} not read: {_markdown.some(part['pictures'])}"] if part["pictures"] else []

@@ -15,16 +15,16 @@
 
    | Pile | When |
    |---|---|
-   | `ready` | An agent can build it in one pull request, nobody is on it, and each thing that shows it is done rests on someone's word that counts, a line of the project or the user |
-   | `ask` | One answer is missing. Give the question that settles most and whom to ask: `you` for the user, or a login |
+   | `ready` | An agent can build it in one pull request, nobody is on it, and each thing that shows it is done rests on someone's word that counts, a line of the project or the user. `"after": [45]` names what to build first |
+   | `ask` | One answer is missing. Give one question, the one that settles most, and whom to ask: `you` for the user, or a login |
    | `same` | Another issue asks the same. Keep the clearer or older one |
    | `done` | The default branch does it: name the test or commit you looked at |
-   | `large` | It takes several pull requests: name the pieces in order, each useful by itself |
-   | `person` | Someone is on it, or it needs a decision, an account, a purchase or a talk with people |
+   | `large` | It takes several pull requests, whatever has to be decided on the way: name the pieces in order, each useful by itself |
+   | `person` | Someone is on it, or code is not what it needs: a price, a contract, an account, a talk with people |
 
    A stranger's bug is ready when the project's own docs, tests or code show that it is one. A stranger's wish waits for the
    user: `ask` with `you`.
-3. **Write the verdicts** as `{target_dir}/.nicodeen/issues/verdicts.json`. A `from` is the issue's link, a comment's
+3. **Write the verdicts** as `.nicodeen/issues/verdicts.json` at the top of the repository. A `from` is the issue's link, a comment's
    `#issuecomment-…`, a `path:line` on the default branch, or `user:` and the user's words:
 
    ```json
@@ -50,19 +50,24 @@
 4. **Show the user the piles**, with links: first the questions only they can answer, then what is ready, in the order you
    would build it and why, then the rest in a line each. Say how many issues you did not look at. To ask, label or close
    anything on GitHub, [file it](filing.md) for their yes.
+5. **Take in their answers.** Sort each issue they settled again, with `user:` and their words: the new verdict replaces the old.
 
 ## Build the ready ones
 
 ```bash
-python3 "{plugin_root}/scripts/zagrosi_skills.py" issues ready --brief "{planning_dir}/requirements.md" --target-dir "{target_dir}" --pretty
+python3 "{plugin_root}/scripts/zagrosi_skills.py" issues ready --target-dir "{target_dir}" --pretty
 ```
 
-This looks at each again, drops those that were closed, taken or changed, or that wait for one that isn't ready, and writes a brief with
-one part for each issue in the order to build them. Then:
+This looks at each again, and drops those that were closed, taken or changed, or that wait for one that isn't ready. Build the
+others in the order it gives, each as [one issue](../SKILL.md#build-an-issue) from step 3, with a plan folder, a branch and a pull
+request of its own. One that comes after an unmerged issue starts from that one's branch.
 
-1. Make it a [project](../../project/SKILL.md) with one unit for each issue.
-2. Run the `issues keep` command it printed, so that every requirement keeps its source.
-3. Build each unit as [one issue](../SKILL.md#build-an-issue), from step 6: `issues changes` first, then a branch and a pull
-   request of its own with its closing line.
+For many at once, or a build that nobody watches, make them one [project](../../project/SKILL.md) instead. `--brief
+"{planning_dir}/requirements.md"` also writes a brief with one part for each issue, in that order:
 
-With `--pretty` left out, the same list comes as JSON, for a program that hands out the work.
+1. Split it into one unit for each issue, and run the `issues keep` command it printed, so that every requirement keeps its source.
+2. Build the units on one branch, where the project's ledger sees them all. Run `issues changes` before each, and give each its
+   own commit.
+3. Let [Pull request](../../pull-request/SKILL.md) split the branch into one for each issue, with its closing line.
+
+With `--pretty` left out, the list comes as JSON, for a program that hands out the work.

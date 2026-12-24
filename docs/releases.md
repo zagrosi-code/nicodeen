@@ -4,11 +4,11 @@
 
 Say “use nicodeen to build issue 42”, “to go through our open issues” or “to file what is left as issues”. The new [guide](https://zagrosi-code-nicodeen.docs7.io/issues) shows all three.
 
-- **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, to a pull request that closes the issue. Every requirement keeps the comment it came from. When someone edits that later, or adds a comment, you hear what changed and which requirements rest on it before more is built.
+- **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, and drafts the pull request that closes the issue. Every requirement keeps the comment it came from. When that is edited later, or someone who can write adds a word, the work stops until you have seen what changed and which requirements rest on it.
 - **Sort the open ones** into six piles: ready to build, needs an answer first, the same as another, already done, too large for one piece of work, and not work for an agent. Each verdict comes with what shows it, such as the commit or the question to ask. A second look reads only the issues that moved, and `issues ready --brief FILE` turns the ready ones into a brief, one unit of work for each issue.
 - **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted.
 - Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Lines that ask for a token, run a download or speak to an agent are pointed out, and so is text that GitHub's page hides.
-- What a private repository says goes to no public one: a draft that names it or repeats it is refused.
+- A draft for a public place is refused when it names a private repository you read here or copies the words of its issues, and when your checkout itself is private.
 - Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise. If `gh` is missing or signed out, you hear what to run.
 
 ## 0.11.4 — readers keep their place when a phone turns

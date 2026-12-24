@@ -142,7 +142,8 @@ class GitHub:
         numbers = [int(number) for number in re.findall(r"\bi(\d+): issue\(", query)]
         if gone := [number for number in numbers if number not in repository.issues]:
             raise ValueError("GitHub did not answer: gh: " + " ".join(f"Could not resolve to an Issue with the number of {number}." for number in gone))
-        return {f"i{number}": self.listed(repository.issues[number], 5) for number in numbers}
+        last = re.search(r"comments\(last: (\d+)\)", query)
+        return {f"i{number}": self.listed(repository.issues[number], int(last[1]) if last else 0) for number in numbers}
 
     _marks = _issues
 

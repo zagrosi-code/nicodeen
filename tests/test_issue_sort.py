@@ -65,7 +65,7 @@ def test_a_large_tracker_names_its_cap(github, issues, forge, monkeypatch):
     assert "120 of 250 open issues, those updated last" in text and "--max 250" in text
     assert [name for name, _ in github.asked if name == "Numbers"] == ["Numbers"] * 2
     assert [asked["numbers"][0] for name, asked in github.asked if name == "Issues"] == [250, 225, 200, 175, 150]
-    assert 20_000 < len(text) < 30_000 and "acme/shop#250 " in text and "acme/shop#131 " not in text and "issues sort --from" in text
+    assert 20_000 < len(text) < 30_000 and "acme/shop#250 " in text and "acme/shop#131 " not in text and "issues sort" in text and "--from VERDICTS.json" in text
     assert "125 of 125 open issues labelled bug" in issues("list", "--label", "bug", text=True)
     # A batch whose answer is too long is asked for in halves.
     github.issue("acme/shop", 251, "Long", "ada", "")
@@ -109,7 +109,9 @@ def test_leads_are_only_found_where_they_are(tracker, issues, repo):
 
 
 @pytest.mark.parametrize("verdict, why", [
-    ({**READY, "issue": 99}, "is not on the list"), ({"issue": 1, "pile": "later"}, "ready, ask, same, done, large or person"), ({**READY, "gaol": "x"}, "gaol"),
+    ({**READY, "issue": 99}, "is not on the list"), ({"issue": 1, "pile": "later"}, "ready, ask, same, done, large or person"),
+    ({"issue": 1, "pile": ["ready"]}, "ready, ask, same, done, large or person"), ({**READY, "after": [1]}, "other listed issues"), ({**READY, "after": [99]}, "other listed issues"), ({**READY, "after": 2}, "other listed issues"),
+    ({**READY, "gaol": "x"}, "gaol"),
     ({**READY, "done_when": []}, "done_when"), ({**READY, "goal": " "}, "goal"),
     ({**READY, "issue": 2, "done_when": [{"text": "t", "from": "https://github.com/acme/shop/issues/2"}]}, "a report, by mallory (no write access)"),
     ({**READY, "done_when": [{"text": "t", "from": "https://github.com/acme/shop/issues/1#issuecomment-5"}]}, "no such comment"),
@@ -125,6 +127,12 @@ def test_a_verdict_needs_what_shows_it(tracker, issues, sort, verdict, why):
     report = sort([verdict], code=1)
     assert why in report["refused"][0]["why"] and report["sorted"] == 0
     assert f"Not kept, #{verdict['issue']}: " in sort([verdict], code=1, text=True)
+
+
+def test_a_test_is_known_by_its_whole_name(tracker, issues, sort):
+    issues("list")
+    [row] = sort([{"issue": 4, "pile": "done", "shown_by": "tests/test_orders.py::test_an_empty_order"}], code=1)["refused"]
+    assert "holds no test_an_empty_order" in row["why"]
 
 
 def test_a_ready_issue_is_nobody_elses(tracker, issues, sort):
@@ -159,19 +167,105 @@ def test_a_requirement_may_rest_on_a_comment_that_the_list_left_out(tracker, iss
     done_when = [{"text": "column 0 is there", "from": "#issuecomment-101"}, {"text": "column 7 is there", "from": f"{ADA}#issuecomment-108"}]
     [row] = sort([{**READY, "done_when": done_when}])["piles"]["ready"]
     assert [item["from"] for item in row["done_when"]] == [f"{ADA}#issuecomment-101", f"{ADA}#issuecomment-108"]
+    issue = tracker.repositories["acme/shop"].issues[1]
+    tracker.edit(issue, issue["comments"][0], body="No column 0, please.")
+    assert issues("ready")["dropped"] == [{"issue": 1, "why": "it changed since it was sorted"}]
+
+
+def test_a_brief_of_private_issues_stays_out_of_public_places(github, issues, sort, repo):
+    ops = github.add("acme/ops", visibility="PRIVATE", access={})
+    issue = github.issue("acme/ops", 7, "Leak", "me", "Customer Jones sees others' orders.", "OWNER")
+    issues("list", "--repo", "acme/ops")
+    sort([{"issue": 7, "pile": "ready", "goal": "Hide them", "done_when": [{"text": "Jones sees none", "from": issue["url"]}]}], "--repo", "acme/ops")
+    brief = repo / "docs/plan/requirements.md"
+    error = issues("ready", "--brief", brief, "--repo", "acme/ops", code=1)["error"]
+    assert "acme/ops is private" in error and "acme/shop" in error and not brief.exists()
+    write(repo, {".gitignore": "docs/plan/\n"})
+    assert issues("ready", "--brief", brief, "--repo", "acme/ops")["brief"] == str(brief)
+    assert ops.issues.keys() == {7}
+
+
+def test_a_fork_looks_at_its_parents_branch(github, issues, sort, repo):
+    git(repo, "remote", "set-url", "origin", "https://github.com/me/shop.git")
+    git(repo, "remote", "add", "upstream", "https://github.com/acme/shop.git")
+    github.add("me/shop", parent={"nameWithOwner": "acme/shop"})
+    github.issue("acme/shop", 1, "Export orders as CSV", "ada")
+    old = git(repo, "rev-parse", "HEAD")
+    write(repo, {"tests/test_export.py": "def test_export():\n    assert True\n"})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: export orders (acme/shop#1)")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "reset", "-q", "--hard", old)  # The fork's own main is behind.
+    for remote in ("origin", "upstream"):
+        issues("list")
+        report = sort([{"issue": 1, "pile": "done", "shown_by": "tests/test_export.py::test_export"}], code=0 if remote == "origin" else 1)
+        git(repo, "update-ref", "refs/remotes/origin/main", git(repo, "rev-parse", "refs/remotes/upstream/main"))
+        git(repo, "update-ref", "refs/remotes/upstream/main", old)
+    assert "no test on the default branch" in report["refused"][0]["why"]  # What only the fork has is not done there.
+
+
+def test_a_reopened_issue_is_free_again(tracker, issues, sort):
+    tracker.repositories["acme/shop"].issues[1]["pulls"] = [tracker.pull("acme/shop", 50, "MERGED")]
+    assert "#50 (merged) closed it" in issues("list", text=True)
+    sort([READY])
+    assert [row["issue"] for row in issues("ready")["ready"]] == [1]
+
+
+def test_an_empty_tracker_has_nothing_to_sort(github, issues):
+    text = issues("list", text=True)
+    assert "0 of 0 open issues" in text and "Next" not in text
+    assert issues("sort")["sorted"] == 0 and issues("ready")["ready"] == []
+
+
+def test_a_reading_cut_short_goes_on_from_there(forge, github, issues, monkeypatch):
+    for number in range(1, 81):
+        github.issue("acme/shop", number, f"Issue {number}", "ada")
+    asked = []
+
+    def slow(*args, **how):  # The third batch meets a limit.
+        asked.append("query Issues" in " ".join(args))
+        if sum(asked) == 3 and asked[-1]:
+            raise ValueError("GitHub did not answer: API rate limit exceeded")
+        return github.gh(*args, **how)
+
+    monkeypatch.setattr(forge.pull_requests, "_gh", slow)
+    assert "rate limit" in issues("list", code=1)["error"]
+    assert issues("list")["read"] == 30
+
+
+def test_no_query_is_longer_than_a_command_may_be(forge, github, monkeypatch):
+    for number in range(1, 201):
+        github.issue("acme/shop", number, f"Issue {number}", "ada")
+    longest = []
+
+    def measure(*args, **how):
+        longest.append(sum(len(word) + 3 for word in args))
+        return github.gh(*args, **how)
+
+    monkeypatch.setattr(forge.pull_requests, "_gh", measure)
+    found = forge.issue_reader.several(("github.com", "acme", "shop"), "Marks", forge.issue_list.LIGHT, list(range(1, 201)))
+    assert len(found) == 200 and max(longest) < 32_000  # Windows takes 32,767 characters.
+
+
+def test_ready_keeps_to_the_listed_label(tracker, issues, sort):
+    tracker.repositories["acme/shop"].issues[4]["labels"] = ["export"]
+    issues("list")
+    sort([READY, {"issue": 4, "pile": "ready", "goal": "Refuse them", "done_when": [{"text": "t", "from": "https://github.com/acme/shop/issues/4"}]}])
+    issues("list", "--label", "export")
+    assert [row["issue"] for row in issues("ready")["ready"]] == [4]
 
 
 def test_six_piles_and_what_is_left(tracker, issues, sort):
     issues("list")
     assert sort(VERDICTS[:1])["unsorted"] == [6, 5, 4, 3, 2]
     text = sort(VERDICTS[1:5], text=True)  # The piles are for the end: with each batch they would only cost.
-    assert "5 sorted, 1 to go. Ready to build: 1. Needs an answer first: 1." in text and "Which browser" not in text and "issues list --pretty" in text
+    assert "5 sorted, 1 to go. Ready to build: 1. Needs an answer first: 1." in text and "Which browser" not in text and "issues list" in text
     text = issues("sort", text=True)
     assert "Not sorted yet: #6" in text
     text = sort(VERDICTS[5:], text=True)
     order = [text.index(pile) for pile in ("Ready to build", "Needs an answer first", "The same as another", "Already done", "Too large for one piece of work", "Not work for an agent")]
     assert order == sorted(order) and "Not sorted yet" not in text
-    for said in ("#1 “Export orders as CSV”", "the file has one line for each order", "from mallory: Which browser is it?", "is the same as #2", "tests/test_orders.py::test_an_empty_order_is_refused",
+    for said in ("#1 “Export orders as CSV”", "the file has one line for each order", "to ask mallory: Which browser is it?", "is the same as #2", "tests/test_orders.py::test_an_empty_order_is_refused",
                  "1. refunds", "prices are the owner's to set"):
         assert said in text
     assert issues("list")["issues"] == [] and tracker.sent == []
@@ -188,6 +282,23 @@ def test_a_verdict_falls_when_the_issue_changes(tracker, issues, sort):
     tracker.comment("acme/shop", 2, "mallory", "Firefox.")
     tracker.edit(shop.issues[5], shop.issues[5], body="- [x] all")
     assert [row["number"] for row in issues("list")["issues"]] == [5, 2]
+
+
+def test_what_the_agent_found_out_about_the_order_counts(tracker, issues, sort, repo):
+    issues("list")
+    said = [{"issue": number, "pile": "ready", "goal": f"Goal {number}", "done_when": [{"text": "t", "from": f"https://github.com/acme/shop/issues/{number}"}]} for number in (1, 4, 5)]
+    sort([said[0] | {"after": [5]}, said[1] | {"after": [6]}, said[2]])
+    assert "#1 “Export orders as CSV”: Goal 1 (after #5)" in issues("sort", text=True)
+    report = issues("ready")
+    assert [(row["issue"], row["after"]) for row in report["ready"]] == [(5, []), (1, [5])] and report["dropped"] == [{"issue": 4, "why": "it waits for #6, which is open and not ready"}]
+    six = tracker.repositories["acme/shop"].issues[6]
+    tracker.edit(six, six, state="CLOSED", stateReason="COMPLETED")
+    assert [(row["issue"], row["after"]) for row in issues("ready")["ready"]] == [(4, []), (5, []), (1, [5])]
+
+
+def test_a_question_may_come_with_a_word_on_why(tracker, issues, sort):
+    issues("list")
+    assert sort([{"issue": 2, "pile": "ask", "question": "Do you want this? Nothing here shows a page.", "whom": "you"}])["sorted"] == 1
 
 
 def test_two_issues_cannot_be_the_same_as_each_other(tracker, issues, sort):
@@ -219,9 +330,22 @@ def test_ready_issues_become_a_brief(forge, tracker, issues, sort, repo):
     # The brief names its sources the way `keep` checks them.
     assert report["next_command"].endswith(forge.output.pretty_command(["--confirmed", "REQ-2-2", "yes, a mail as well"]))
     kept = issues("keep", "--planning-dir", brief.parent, "--confirmed", "REQ-2-2", "yes, a mail as well")["requirements"]
-    assert kept["REQ-2-1"]["shown_by"] == "README.md:3" and kept["REQ-2-2"]["confirmed"] == "yes, a mail as well" and kept["REQ-1-1"]["parts"] == [ADA]
+    assert kept["REQ-2-1"]["shown_by"] == {"at": "README.md:3", "says": "An empty order is refused."} and kept["REQ-2-2"]["confirmed"] == "yes, a mail as well" and kept["REQ-1-1"]["parts"] == [ADA]
     write(repo, {"docs/plan/requirements.md": text.replace("README.md:3", "README.md:33")})
     assert "README.md:33" in issues("keep", "--planning-dir", brief.parent, "--confirmed", "REQ-2-2", "yes, a mail as well", code=1)["error"]
+
+
+def test_what_somebody_took_or_removed_is_no_longer_ready(tracker, issues, sort):
+    issues("list")
+    said = [{"issue": number, "pile": "ready", "goal": f"Goal {number}", "done_when": [{"text": "t", "from": f"https://github.com/acme/shop/issues/{number}"}]} for number in (1, 4, 5)]
+    sort(said)
+    shop = tracker.repositories["acme/shop"]
+    tracker.edit(shop.issues[1], shop.issues[1], assignees=["bo"])
+    shop.issues[4]["pulls"] = [tracker.pull("acme/shop", 50)]
+    del shop.issues[5]
+    report = issues("ready")
+    assert report["ready"] == [] and {row["issue"]: row["why"] for row in report["dropped"]} == {
+        1: "it is assigned to bo", 4: "#50 (open) would close it", 5: "it is gone from GitHub"}
 
 
 def test_nothing_listed_yet_says_what_to_run(github, issues):

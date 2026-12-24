@@ -7,12 +7,13 @@
    ```
 
    It lists blocked sections, unsolved bugs, what a review put off, known limits, open questions and unfinished lines, each
-   with its place. Keep what somebody would want done, look at the code again, since some may be settled by now, and join what
-   belongs together. A limit that was chosen on purpose is no issue.
+   with its place. [Help](../../help/SKILL.md) names the plans saved here; without one, start from what you know of this
+   session. Add problems you met outside the task. Keep what somebody would want done, look at the code again, since some may
+   be settled by now, and join what belongs together. A limit that was chosen on purpose is no issue.
 2. **Know what is there.** Run `issues list` first, so that a draft which reads like an open issue says so. Follow the
    repository's `CONTRIBUTING.md` and issue templates. If they ban text written by AI, give the user facts instead of
    drafts.
-3. **Write the drafts** as `{target_dir}/.nicodeen/issues/drafts.json`. A body says what happens, where (`path:line`), how
+3. **Write the drafts** as `.nicodeen/issues/drafts.json` at the top of the repository. A body says what happens, where (`path:line`), how
    to see it and what would show that it is done, for a reader who knows nothing of this session or its plan. Leave
    out paths of this computer and anything from a private repository:
 

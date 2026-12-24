@@ -50,16 +50,16 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
-| Undo an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
+| Undo an agent's changes, find lost files | [Undo](../undo/SKILL.md) |
 | Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
-| Build, sort or file GitHub issues | [Issues](../issues/SKILL.md) |
+| Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
-Load a phase by its skill (`nicodeen:plan`) where the host can; otherwise follow its `SKILL.md`.
+Load a phase as a skill (`nicodeen:plan`), else follow its `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Its ledger
 gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing

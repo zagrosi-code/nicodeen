@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..core import command_args as _command_args
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
@@ -125,17 +124,16 @@ def listed(root: Path, repository: str | None, labels: list[str], most: int) -> 
             break
         shown.append(issue)
     leads = _issue_leads.leads(root, about, kept, shown)
-    command = _command_args.command("issues", "sort", *(("--from", "VERDICTS.json") if shown else ()), *(("--repo", repository) if repository else ()), "--pretty")
+    command = _issue_command.following(root, repository, "sort", *(("--from", "VERDICTS.json") if shown else ()), "--pretty")
     return {"success": True, "repository": about["nameWithOwner"], "private": about["visibility"] != "PUBLIC", "open": page["totalCount"], "listed": len(rows), "labels": labels,
             "read": read, "unsorted": len(unsorted), "issues": [issue | {"leads": leads[issue["number"]]} for issue in shown], "behind": _issue_leads.behind(root, about),
-            "note": _issue_text.NOTE, "next_action": "sort these, then list again" if shown else "show the user the piles", "next_command": _output.pretty_command(command)}
+            "note": _issue_text.NOTE, "next_action": "sort these, then list again" if shown else "show the user the piles", "next_command": command}
 
 
-def again(kept: dict[str, Any], repository: str | None) -> str:
+def again(root: Path, repository: str | None, kept: dict[str, Any]) -> str:
     """The command that lists the same issues once more."""
-    words = [*(word for label in kept["labels"] for word in ("--label", label)), *(("--max", str(kept["most"])) if kept["most"] != MOST else ()),
-             *(("--repo", repository) if repository else ())]
-    return _output.pretty_command(_command_args.command("issues", "list", *words, "--pretty"))
+    words = [*(word for label in kept["labels"] for word in ("--label", label)), *(("--max", str(kept["most"])) if kept["most"] != MOST else ())]
+    return _issue_command.following(root, repository, "list", *words, "--pretty")
 
 
 def waiting(kept: dict[str, Any]) -> list[int]:
@@ -157,6 +155,7 @@ def _text(report: dict[str, Any]) -> Iterator[str]:
         yield report["behind"]
     if report["issues"]:
         yield report["note"]
+        yield "Where somebody is assigned, a pull request would close it or another issue blocks it, an issue says so."
     for issue in report["issues"]:
         yield from _told(issue)
     yield ""

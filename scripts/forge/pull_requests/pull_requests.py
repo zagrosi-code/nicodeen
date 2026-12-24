@@ -128,7 +128,16 @@ def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[st
 
 def _place(url: str) -> tuple[str, str, str] | None:
     match = REMOTE.match(url)
-    return (match["host"], match["owner"], match["name"]) if match else None
+    return (match["host"] if url.startswith("http") else _server(match["host"]), match["owner"], match["name"]) if match else None
+
+
+def _server(name: str) -> str:
+    """The server behind a name in the user's SSH settings, where people with two accounts give each a name of its own."""
+    if name == "github.com" or (ssh := shutil.which("ssh")) is None:
+        return name
+    said = _child_process.execute([ssh, "-G", "--", name], Path(ssh).parent, timeout=10).get("stdout") or ""
+    found = re.search(r"^hostname (\S+)", said, re.MULTILINE)
+    return "github.com" if found and found[1] == "ssh.github.com" else found[1] if found else name
 
 
 def _remotes(root: Path) -> dict[tuple[str, str], tuple[str, str, str]]:

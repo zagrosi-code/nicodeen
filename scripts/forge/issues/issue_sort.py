@@ -13,7 +13,6 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import command_args as _command_args
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
@@ -26,6 +25,7 @@ from . import issue_shelf as _issue_shelf
 PILES = {"ready": "Ready to build", "ask": "Needs an answer first", "same": "The same as another", "done": "Already done", "large": "Too large for one piece of work",
          "person": "Not work for an agent"}
 SAYS = {"ready": ("goal", "done_when"), "ask": ("question", "whom"), "same": ("as",), "done": ("shown_by",), "large": ("split",), "person": ("why",)}
+MAY = {"ready": {"after"}}  # What a verdict may say besides: the issues to build first.
 USER = "user:"  # What a source starts with that is the user's own word.
 UNLISTED = "Nothing is listed yet: run `issues list` first."
 
@@ -64,10 +64,10 @@ def sort(root: Path, repository: str | None, source: str | None) -> dict[str, An
         issue = kept["issues"][str(verdict["issue"])]
         if verdict["issue"] in kept["numbers"]:
             piles[verdict["pile"]].append({key: value for key, value in verdict.items() if key not in ("said", "comments")} | {
-                "title": issue["title"], "url": issue["url"], "by": issue["parts"][0]["by"], "blocked_by": issue["blocked_by"]})
+                "title": issue["title"], "url": issue["url"], "by": issue["parts"][0]["by"], "after": _first(kept, verdict)})
     report = {"success": not refused, "repository": about["nameWithOwner"], "scope": _issue_list.scope(len(kept["numbers"]), kept["open"], kept["labels"]),
               "links": f"https://{'/'.join(place)}/issues/NUMBER", "sorted": sum(map(len, piles.values())), "unsorted": _issue_list.waiting(kept), "refused": refused, "piles": piles}
-    return report | ({"next_action": "sort the others", "next_command": _issue_list.again(kept, repository)} if report["unsorted"] else {})
+    return report | ({"next_action": "sort the others", "next_command": _issue_list.again(root, repository, kept)} if report["unsorted"] else {})
 
 
 class _Judge:
@@ -92,9 +92,9 @@ class _Judge:
         number, pile = verdict.get("issue"), verdict.get("pile")
         if not isinstance(number, int) or (issue := self.issues.get(str(number))) is None:
             raise ValueError("it is not on the list: `issues list` first")
-        if pile not in PILES:
+        if not isinstance(pile, str) or pile not in PILES:
             raise ValueError("its pile must be ready, ask, same, done, large or person")
-        if wrong := verdict.keys() ^ {"issue", "pile", *SAYS[pile]}:
+        if wrong := verdict.keys() - MAY.get(pile, set()) ^ {"issue", "pile", *SAYS[pile]}:
             raise ValueError(f"{pile} takes {' and '.join(SAYS[pile])}; missing or unknown: {', '.join(sorted(wrong))}")
         checks: dict[str, Callable[[], dict[str, Any]]] = {
             "ready": lambda: self._ready(verdict, issue), "ask": lambda: self._ask(verdict), "same": lambda: self._same(verdict, others), "done": lambda: self._done(verdict),
@@ -105,6 +105,9 @@ class _Judge:
         _line(verdict["goal"], "goal")
         if busy := taken(issue):
             raise ValueError(f"{busy}, so somebody is on it: sort it as person")
+        after = verdict.get("after", [])
+        if not isinstance(after, list) or not all(type(first) is int and first != issue["number"] and str(first) in self.issues for first in after):
+            raise ValueError("after takes the numbers of other listed issues, those to build first")
         items = verdict["done_when"]
         if not isinstance(items, list) or not items or not all(isinstance(item, dict) and item.keys() == {"text", "from"} for item in items):
             raise ValueError("done_when must be a list of what shows that it is done, each with its text and where that comes from")
@@ -129,7 +132,7 @@ class _Judge:
 
     def _ask(self, verdict: dict[str, Any]) -> dict[str, Any]:
         question = _line(verdict["question"], "question")
-        if question.count("?") != 1 or not question.endswith("?"):
+        if question.count("?") != 1:
             raise ValueError("ask takes one question, the one whose answer is needed first")
         return {"whom": _line(verdict["whom"], "whom")}
 
@@ -174,6 +177,13 @@ def _line(value: Any, name: str) -> str:
     return value
 
 
+def _first(kept: dict[str, Any], verdict: dict[str, Any]) -> list[str]:
+    """The open issues to build before this one: those that GitHub says block it, and those the verdict names."""
+    issues = kept["issues"]
+    named = (f"#{number}" for number in verdict.get("after", ()) if issues.get(str(number), {"state": "gone"})["state"] == "open")
+    return list(dict.fromkeys([*issues[str(verdict["issue"])]["blocked_by"], *named]))
+
+
 def taken(issue: dict[str, Any]) -> str | None:
     """Who else is on it already."""
     if issue["pulls"]:
@@ -191,7 +201,8 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
     if not (kept := _issue_shelf.load(path))["numbers"]:
         raise ValueError(UNLISTED)
     verdicts = {verdict["issue"]: verdict for verdict in kept["verdicts"] if verdict["pile"] == "ready"}
-    found = _issue_reader.several(place, "Marks", _issue_list.LIGHT, list(verdicts))
+    numbers = dict.fromkeys(number for verdict in verdicts.values() for number in (verdict["issue"], *verdict.get("after", ())))
+    found = _issue_reader.several(place, "Marks", _issue_list.LIGHT, list(numbers))
     kept, _ = _issue_list.refresh(path, place, about, list(found.values()))
     still = {verdict["issue"] for verdict in kept["verdicts"]}
     dropped = {}
@@ -200,10 +211,10 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
         if why := ("it is gone from GitHub" if number not in found else f"it is {issue['state']}" if issue["state"] != "open" else
                    "it changed since it was sorted" if number not in still else taken(issue)):
             dropped[number] = why
-    rows = _ordered({number: kept["issues"][str(number)] for number in verdicts if number not in dropped}, dropped)
+    rows = _ordered({number: _first(kept, verdict) for number, verdict in verdicts.items() if number not in dropped}, dropped)
     report = {"success": True, "repository": about["nameWithOwner"], "ready": [
-        {"issue": issue["number"], "name": issue["name"], "url": issue["url"], "goal": verdicts[issue["number"]]["goal"], "after": after,
-         "done_when": [{"id": f"REQ-{issue['number']}-{at}", **item} for at, item in enumerate(verdicts[issue["number"]]["done_when"], 1)]} for issue, after in rows],
+        {"issue": number, "name": kept["issues"][str(number)]["name"], "url": kept["issues"][str(number)]["url"], "goal": verdicts[number]["goal"], "after": after,
+         "done_when": [{"id": f"REQ-{number}-{at}", **item} for at, item in enumerate(verdicts[number]["done_when"], 1)]} for number, after in rows.items()],
         "dropped": [{"issue": number, "why": why} for number, why in dropped.items()]}
     if brief and rows:
         brief.parent.mkdir(parents=True, exist_ok=True)
@@ -212,24 +223,19 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
         said = [word for row in report["ready"] for item in row["done_when"] if item["from"].startswith(USER)
                 for word in ("--confirmed", item["id"], item["from"].removeprefix(USER).strip())]
         report |= {"brief": str(brief), "next_action": "make this brief a project, one unit for each issue, and tie it to its issues",
-                   "next_command": _output.pretty_command(_command_args.command("issues", "keep", "--planning-dir", str(brief.parent), *said))}
+                   "next_command": _issue_command.following(root, None, "keep", "--planning-dir", str(brief.parent), *said)}
     return report
 
 
-def _ordered(issues: dict[int, dict[str, Any]], dropped: dict[int, str]) -> list[tuple[dict[str, Any], list[int]]]:
+def _ordered(first: dict[int, list[str]], dropped: dict[int, str]) -> dict[int, list[int]]:
     """These issues with those each waits for, which come first. One that waits for an issue that is not here is dropped."""
-    names = {f"#{number}": number for number in issues}
-    left, rows = dict(issues), []
-    while left:
-        done = {issue["number"] for issue, _ in rows}
-        free = next((number for number, issue in left.items() if all(names.get(name) in done for name in issue["blocked_by"])), None)
-        if free is None:
-            break
-        issue = left.pop(free)
-        rows.append((issue, [names[name] for name in issue["blocked_by"]]))
-    for number, issue in left.items():
-        waits = [name for name in issue["blocked_by"] if names.get(name) not in {row["number"] for row, _ in rows}]
-        dropped[number] = f"it waits for {', '.join(waits)}, which {'is' if len(waits) == 1 else 'are'} open and not ready"
+    names = {f"#{number}": number for number in first}
+    left, rows = dict(first), {}
+    while (free := next((number for number, waits in left.items() if all(names.get(name) in rows for name in waits)), None)) is not None:
+        rows[free] = [names[name] for name in left.pop(free)]
+    for number, waits in left.items():
+        missing = [name for name in waits if names.get(name) not in rows]
+        dropped[number] = f"it waits for {', '.join(missing)}, which {'is' if len(missing) == 1 else 'are'} open and not ready"
     return rows
 
 
@@ -283,9 +289,9 @@ def _sort_text(report: dict[str, Any]) -> Iterator[str]:
 def _verdict(row: dict[str, Any]) -> str:
     match row["pile"]:
         case "ready":
-            return f": {row['goal']}" + (f" (waits for {', '.join(row['blocked_by'])})" if row["blocked_by"] else "")
+            return f": {row['goal']}" + (f" (after {', '.join(row['after'])})" if row["after"] else "")
         case "ask":
-            return f", from {row['whom']}: {row['question']}"
+            return f", to ask {row['whom']}: {row['question']}"
         case "same":
             return f" is the same as #{row['as']}"
         case "done":

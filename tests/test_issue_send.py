@@ -1,7 +1,7 @@
 """What a build left open, and the only command that writes to GitHub: it shows first, and sends what was approved, once."""
 
+import io
 import json
-from pathlib import Path
 import sys
 import time
 
@@ -81,7 +81,7 @@ def test_what_a_build_left_open_is_listed_with_its_place(github, issues, repo):
     [undone] = [text for text in found if "page by page" in text]
     assert found[undone] == ("Unfinished line", "src/orders.py:2") and not any(text == "None" for text in found)
     text = issues("left", "--planning-dir", plan, text=True)
-    assert "docs/plan/spec.md:13" in text and "issues send --from" in text and github.asked == []
+    assert "docs/plan/spec.md:13" in text and "issues send" in text and "--from DRAFTS.json" in text and github.asked == []
 
 
 def test_blocked_work_and_an_open_bug_are_left_too(forge, issues, repo, capsys):
@@ -96,6 +96,16 @@ def test_blocked_work_and_an_open_bug_are_left_too(forge, issues, repo, capsys):
     assert any(row["kind"] == "Unsolved bug" and "Totals are off by one cent" in row["text"] and row["where"] == "docs/plan/implementation/debug.json" for row in report["left"])
 
 
+def test_what_could_not_be_looked_through_is_said(forge, issues, repo, monkeypatch):
+    plan = make_plan(repo / "docs/plan")
+
+    def broken(root):
+        raise ValueError("fatal: bad object")
+
+    monkeypatch.setattr(forge.leftovers, "scan", broken)
+    assert "Unfinished lines were not looked for: fatal: bad object" in issues("left", "--planning-dir", plan, text=True)
+
+
 def test_nothing_left_says_so(issues, repo):
     plan = make_plan(repo / "docs/plan")
     assert issues("left", "--planning-dir", plan)["left"] == [] and "left nothing open" in issues("left", "--planning-dir", plan, text=True)
@@ -107,7 +117,7 @@ def test_nothing_left_says_so(issues, repo):
 def test_nothing_is_sent_without_the_digest(github, issues, send, repo):
     report = send([OPEN])
     [draft] = report["drafts"]
-    assert github.sent == [] and report["sent"] is False and report["public"] is True and draft["code"] in report["next_command"]
+    assert github.sent == [] and report["sent"] is False and report["visibility"] == "PUBLIC" and "--approve CODES" in report["next_command"] and f"--target-dir {repo}" in report["next_command"]
     text = send([OPEN], text=True)
     assert "Nothing has been sent" in text and "anyone can read" in text and "| 1. Cancel an order." in text and "labelled bug" in text and github.sent == []
     refused = send([OPEN], "--approve", "0123456789", code=1)
@@ -119,6 +129,24 @@ def test_nothing_is_sent_without_the_digest(github, issues, send, repo):
     again = send([OPEN], "--approve", draft["code"])
     assert len(github.sent) == 1 and again["drafts"][0]["already"] == "https://github.com/acme/shop/issues/1"
     assert send([OPEN | {"body": "Something else"}], "--approve", draft["code"], code=1) and len(github.sent) == 1
+
+
+def test_one_yes_sends_once(forge, github, issues, send, repo):
+    [draft] = send([OPEN], approve=True)["drafts"]
+    github.repositories["acme/shop"].issues[1].update(state="CLOSED", stateReason="NOT_PLANNED")  # So that no open issue has its title.
+    text = send([OPEN], "--approve", draft["code"], text=True)
+    assert "Sent before: https://github.com/acme/shop/issues/1" in text and len(github.sent) == 1
+    [again] = send([OPEN])["drafts"]
+    assert again["code"] != draft["code"] and send([OPEN], "--approve", again["code"])["sent"] is True and len(github.sent) == 2
+    # The same draft twice in a file has one code, so one yes would send both.
+    report = send([OPEN | {"title": "Twice"}, OPEN | {"title": "Twice"}], code=1)
+    assert "the same as draft 1" in report["drafts"][1]["problems"][0]
+    # Another run that is at it already sends it, and this one does not.
+    two = OPEN | {"title": "Two at once"}
+    [row] = send([two])["drafts"]
+    forge.issue_shelf.change(repo / ".nicodeen/issues/github.com~acme~shop.json", lambda kept: kept["sent"].update({row["code"]: ""}))
+    text = send([two], "--approve", row["code"], text=True)
+    assert "GitHub's answer never came" in text and len(github.sent) == 2
 
 
 def test_only_what_was_approved_is_sent(github, send, no_waiting):
@@ -150,8 +178,27 @@ def test_a_failure_stops_and_the_rest_can_follow(github, send):
     report = send(drafts, approve=True, code=1)
     assert len(github.sent) == 2 and report["drafts"][0]["url"] and "may have arrived" in report["error"] and "network" in report["error"]
     github.fails.clear()
-    report = send(drafts, "--approve", *(draft["code"] for draft in report["drafts"]))
-    assert [method for method, *_ in github.sent] == ["POST", "POST", "POST", "PATCH"] and report["drafts"][0]["already"]
+    codes = [draft["code"] for draft in report["drafts"]]
+    report = send(drafts, "--approve", *codes)
+    assert [method for method, *_ in github.sent] == ["POST", "POST", "PATCH"] and report["drafts"][0]["already"]  # Nobody knows whether the comment arrived, so it takes a new yes.
+    assert send(drafts, "--approve", report["drafts"][1]["code"])["sent"] is True and github.sent[-1][2] == {"body": "Which browser?"}
+    # What GitHub refused has not arrived: the same yes still holds.
+    late = OPEN | {"title": "Later"}
+    github.fails["repos/acme/shop/issues"] = "gh: Validation Failed (HTTP 422)"
+    report = send([late], approve=True, code=1)
+    assert "HTTP 422" in report["error"] and "may have arrived" not in report["error"]
+    github.fails.clear()
+    assert send([late], "--approve", report["drafts"][0]["code"])["sent"] is True
+
+
+def test_a_label_that_is_off_already_does_not_stop_the_rest(github, send):
+    issue = github.issue("acme/shop", 7, "Export does nothing", "mallory", labels=["bug", "export"])
+    draft, last = {"do": "label", "issue": 7, "remove": ["bug", "export"]}, "repos/acme/shop/issues/7/labels/export"
+    github.fails[last] = "gh: You have exceeded a secondary rate limit (HTTP 403)"
+    [row] = send([draft], approve=True, code=1)["drafts"]
+    github.fails.clear()
+    assert send([draft], "--approve", row["code"])["sent"] is True and issue["labels"] == []
+    assert [path for _, path, _ in github.sent].count(last) == 2 and len(github.sent) == 3
 
 
 # What may not be sent.
@@ -172,6 +219,7 @@ def test_a_failure_stops_and_the_rest_can_follow(github, send):
     ({"do": "assign", "issue": 7, "to": []}, "lists of names"),
     ({"do": "label", "issue": 7}, "lists of names"),
     ({"do": "label", "issue": "7", "add": ["bug"]}, "number of an issue"),
+    ({"do": ["open"], "title": "A list", "body": "No word."}, "open, comment, label, assign or close"),
 ])
 def test_a_draft_that_cannot_be_sent_is_refused(github, send, draft, why):
     github.issue("acme/shop", 7, "Export does nothing", "mallory")
@@ -181,10 +229,11 @@ def test_a_draft_that_cannot_be_sent_is_refused(github, send, draft, why):
     assert send([OPEN, draft], "--approve", report["drafts"][0]["code"], code=1) and github.sent == []
 
 
-def test_a_draft_names_no_folder_of_this_computer(send, monkeypatch, tmp_path):
-    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home/ada")
-    report = send([OPEN | {"body": f"See {tmp_path / 'home/ada/shop/orders.py'}"}], code=1)
-    assert "home folder" in report["drafts"][0]["problems"][0]
+def test_a_draft_names_no_folder_of_this_computer(send):
+    homes = ["/Users/ada/shop/orders.py", "/home/ada/shop", "C:\\Users\\ada\\shop", "/mnt/c/Users/ada/shop", "/root/shop"]
+    drafts = [OPEN | {"title": f"In {number}", "body": f"See {home}."} for number, home in enumerate(homes)]
+    report = send([*drafts, OPEN | {"body": "See app/root.tsx and the route /users/42."}], code=1)
+    assert all("home folder" in draft["problems"][0] for draft in report["drafts"][:-1]) and report["drafts"][-1]["problems"] == []
 
 
 def test_who_is_told_is_named(send):
@@ -193,10 +242,28 @@ def test_who_is_told_is_named(send):
     assert "It notifies @mallory, @acme/shop-team." in text
 
 
+def test_who_follows_an_issue_is_told_too(github, send):
+    github.issue("acme/shop", 7, "Export does nothing", "mallory")
+    github.issue("acme/shop", 8, "Ours", "me")
+    text = send([{"do": "comment", "issue": 7, "body": "Which browser?"}, {"do": "close", "issue": 8, "as": "completed"}], text=True)
+    assert "It notifies those who follow #7, such as mallory, who opened it." in text and "It notifies those who follow #8.\n" in text
+
+
 def test_few_at_a_time(send):
     drafts = [OPEN | {"title": f"Issue {number}"} for number in range(26)]
     assert "25" in send(drafts, code=1)["error"]
     assert "list" in send({"do": "open"}, code=1)["error"]
+
+
+def test_a_file_that_is_no_json_is_named(github, issues, repo):
+    write(repo, {"drafts.json": "[{'do': 'open'}]"})
+    assert "drafts.json is not valid JSON" in issues("send", "--from", repo / "drafts.json", code=1)["error"]
+
+
+def test_standard_input_is_read_as_utf_8(issues, monkeypatch):
+    raw = io.BytesIO(json.dumps([OPEN | {"title": "Café"}], ensure_ascii=False).encode())
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(raw, encoding="cp1252"))  # What Windows reads it as.
+    assert "“Café”" in issues("send", "--from", "-")["drafts"][0]["says"]
 
 
 @pytest.mark.parametrize(("facts", "drafts", "why"), [
@@ -216,13 +283,38 @@ def test_what_this_account_may_not_do_is_said_first(github, send, facts, drafts,
 def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, repo):
     github.add("acme/tools")
     github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
-    assert send([OPEN])["public"] is False
+    [seen] = send([OPEN])["drafts"]
+    assert "acme/shop is private: those who can open it can read" in send([OPEN], text=True)
+    github.repositories["acme/shop"].facts["visibility"] = "INTERNAL"
+    assert "acme/shop is internal: everyone in its enterprise can read" in send([OPEN], text=True)
+    # A yes for one place is none for another, nor for the same place once others can read it.
+    for place, visibility in (("acme/shop", "PUBLIC"), ("acme/other", "PRIVATE")):
+        github.add(place, visibility=visibility)
+        assert seen["code"] in send([OPEN], "--repo", place, "--approve", seen["code"], code=1)["error"] and github.sent == []
+    github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
     error = send([OPEN], "--repo", "acme/tools", code=1)["error"]
     assert "acme/shop" in error and "private" in error and "acme/tools" in error
+    # Neither does it from one that is not on GitHub, which may be private; an address on this computer is no place at all.
+    git(repo, "remote", "set-url", "origin", "git@gitlab.example:acme/web/shop.git")
+    assert "a repository at gitlab.example" in send([OPEN], "--repo", "acme/tools", code=1)["error"]
+    git(repo, "remote", "set-url", "origin", str(repo.parent / "backup.git"))
+    assert send([OPEN | {"labels": []}], "--repo", "acme/tools")["visibility"] == "PUBLIC"
+    git(repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
     # One that cannot be read may be private.
     github.repositories["acme/shop"].facts["visibility"] = "PUBLIC"
     git(repo, "remote", "add", "old", "https://github.com/acme/gone.git")
     assert "acme/gone" in send([OPEN], code=1)["error"] and github.sent == []
+
+
+def test_a_repository_is_named_only_where_it_is_public(github, send):
+    github.add("acme/ops", visibility="PRIVATE")
+    github.add("acme/ops-docs")
+    bodies = ["Waits for acme/ops#7.", "Waits for https://github.com/acme/ops/pull/7.", "See acme/gone#1.", "See acme/ops-docs#1, acme/shop#2 and https://gitlab.example/acme/ops/issues/3."]
+    report = send([OPEN | {"title": f"Issue {number}", "body": body} for number, body in enumerate(bodies)], code=1)
+    named = [" ".join(draft["problems"]) for draft in report["drafts"]]
+    assert "names acme/ops, which is private or cannot be read" in named[0] and "acme/ops" in named[1] and "acme/gone" in named[2] and named[3] == ""
+    github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
+    assert send([OPEN | {"body": bodies[0]}])["drafts"][0]["problems"] == []
 
 
 @pytest.mark.parametrize("how", ["read", "list", "keep"])
@@ -240,3 +332,4 @@ def test_words_of_a_private_issue_stay_there(github, issues, send, repo, how):
     problems = send([OPEN | {"body": f"Reported like this: {said.lower()}"}, OPEN | {"title": "Other", "body": "See acme/tracker#5."}], code=1)["drafts"]
     assert "acme/tracker#5" in problems[0]["problems"][0] and "private" in problems[0]["problems"][0] and "acme/tracker" in problems[1]["problems"][0]
     assert send([OPEN | {"body": said}], "--repo", "acme/tracker")["drafts"][0]["problems"] == [] and tracker.issues.keys() == {5}
+    assert send([OPEN | {"body": "See the package acme/tracker-client."}])["drafts"][0]["problems"] == []  # Another name that starts alike.

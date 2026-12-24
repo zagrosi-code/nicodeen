@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 import json
 from pathlib import Path
 import re
 from typing import Any
 
+from ..changes import provenance as _provenance
 from ..pull_requests import pull_requests as _pull_requests
 
 Place = tuple[str, str, str]  # Host, owner and name.
 REFERENCE = re.compile(r"(?:https?://(?P<host>[\w.-]+)/(?P<path>[\w.-]+/[\w.-]+)/(?:issues|pull)/|(?:(?P<name>[\w.-]+/[\w.-]+(?:/[\w.-]+)?)?#)?)(?P<number>\d+)(?:[?#/]\S*)?")
+ELSEWHERE = re.compile(r"(?!file:)(?:\w[\w+.-]*://(?:[^/@]*@)?([^/:]+)|(?:[^/@:]*@)?([^/:@]{2,}):)")  # The server in an address; one letter is a drive.
 GONE = re.compile(r"an Issue with the number of (\d+)")
 WRITES = ("ADMIN", "MAINTAIN", "WRITE")
 PAGES = 5  # Of a hundred comments each: the newest ones of a longer thread.
@@ -116,6 +118,18 @@ def private(place: Place) -> bool | None:
         return _pull_requests._query(place, PLACE)["visibility"] != "PUBLIC"
     except ValueError:
         return None
+
+
+def beside(root: Path, place: Place | None = None) -> Iterator[tuple[str, bool | None]]:
+    """The repositories that this checkout is pulled from or pushed to, but for that one, and whether each is private: None where nobody can
+    tell, as of one that is not on GitHub. A folder of this computer is no such place."""
+    found: dict[Place | str, str] = {}
+    for url in re.findall(r"^\S+\t(\S+) \((?:fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE):
+        if other := _pull_requests._place(url):
+            found[other] = "/".join(other[1:])
+        elif server := ELSEWHERE.match(url):
+            found[server[0]] = f"a repository at {server[1] or server[2]}"
+    return ((name, private(other) if isinstance(other, tuple) else None) for other, name in found.items() if other != place)
 
 
 def writers(place: Place, about: dict[str, Any], said: Iterable[dict[str, Any]]) -> dict[str, bool]:

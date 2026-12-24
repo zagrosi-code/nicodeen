@@ -82,7 +82,7 @@ def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -
     if issues := _issue_record.note(planning_dir):
         payload["issues"] = issues
         if issues["changed"]:
-            payload |= {"next_action": "tell the user what changed in the issues, before more is built",
+            payload |= {"next_action": "ask the user about what changed in the issues, before more is built",
                         "next_command": issues["next_command"]}
     return payload
 

@@ -56,6 +56,11 @@ def test_help_leads_to_it(question, tmp_path):
     assert report["topic"] == "issues" and "issues read" in report["commands"] and "issues" in report["skills"]
 
 
+@pytest.mark.parametrize("question", ["How do I check this change for new issues?", "Can you fix these issues in the tests?"])
+def test_help_keeps_issues_of_another_kind_apart(question, tmp_path):
+    assert run_cmd("help", "--target-dir", str(tmp_path), "--question", question)["topic"] != "issues"
+
+
 def test_the_guide_shows_what_the_commands_say(forge, github, issues, repo):
     """The guide's example, played on a stand-in GitHub, gives the answers printed there."""
     github.repositories["acme/shop"].access |= {"ada": "ADMIN"}

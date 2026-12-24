@@ -1,7 +1,7 @@
 """Show drafts for GitHub issues exactly as they would be sent, and send those the user approved, once. Nothing else here writes.
 
-A draft's code is made from the place and from everything that would be sent, so an approval holds for what was shown and for
-nothing else. What stands on GitHub already is not sent again, which also settles a write whose answer never came.
+A draft's code is made from the place and the whole draft, so an approval holds for what was shown and for nothing else.
+What stands on GitHub already is not sent again, which also settles a write whose answer never came.
 """
 
 from __future__ import annotations
@@ -15,9 +15,7 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from ..core import command_args as _command_args
 from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..pull_requests import pull_requests as _pull_requests
@@ -35,6 +33,7 @@ SORTS = ("ADMIN", "MAINTAIN", "WRITE", "TRIAGE")  # Who may label, assign and cl
 FIELDS = {"open": ({"title", "body"}, {"labels", "assignees"}), "comment": ({"issue", "body"}, set()), "label": ({"issue"}, {"add", "remove"}),
           "assign": ({"issue", "to"}, set()), "close": ({"issue", "as"}, {"of"})}
 REASONS = ("completed", "not planned", "duplicate")
+READERS = {"PUBLIC": "public: anyone can read", "INTERNAL": "internal: everyone in its enterprise can read", "PRIVATE": "private: those who can open it can read"}
 CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
 WHO = re.compile(r"(?<![\w/.@-])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
@@ -66,13 +65,12 @@ def send(root: Path, repository: str | None, source: str, approved: list[str] | 
                          "the user can write it on GitHub.")
     desk = _Desk(root, place, about, drafts)
     rows = [desk.look(draft) for draft in drafts]
-    report = {"success": True, "repository": name, "public": public, "sent": False, "drafts": rows}
+    report = {"success": True, "repository": name, "visibility": about["visibility"], "sent": False, "drafts": rows}
     if any(row["problems"] for row in rows):
         return report | {"success": False, "error": "Nothing can be sent until these drafts are put right"}
     if approved is None:
-        waiting = [row["code"] for row in rows if not row["already"]]
-        command = _command_args.command("issues", "send", "--from", source, *(("--repo", repository) if repository else ()), "--approve", *waiting)
-        return report | ({"next_action": "show the user all of this, and send the drafts they say yes to, by their codes", "next_command": _output.pretty_command(command)} if waiting else {})
+        return report | ({"next_action": "show the user all of this, and send the drafts they say yes to, by their codes",
+                          "next_command": _issue_command.following(root, repository, "send", "--from", source, "--approve", "CODES")} if not all(row["already"] for row in rows) else {})
     if unknown := [code for code in approved if code not in {row["code"] for row in rows}]:
         raise ValueError(f"No draft has the code {', '.join(unknown)}: what {source} says now is not what was shown. Nothing was sent. Leave out --approve, and show the user the drafts again.")
     return report | _deliver(place, [row for row in rows if row["code"] in approved])
@@ -139,7 +137,7 @@ class _Desk:
         if row["problems"]:
             row["writes"] = []
         else:
-            row["code"] = _issue_text.digest(json.dumps([self.place, self.about["visibility"], row["writes"]]))[:10]
+            row["code"] = _issue_text.digest(json.dumps([self.place, self.about["visibility"], draft], sort_keys=True))[:10]
         return row
 
     def _unfit(self, text: str) -> Iterator[str]:
@@ -179,16 +177,15 @@ class _Desk:
     def _comment(self, draft: dict[str, Any], problems: list[str]) -> dict[str, Any]:
         issue = self.issues[draft["issue"]]
         there = next((said["url"] for said in issue["comments"]["nodes"] if said["viewerDidAuthor"] and _plain(said["body"]) == _plain(draft["body"])), None)
-        return {"says": f"comment on {_named(issue)}", "writes": [("POST", f"issues/{issue['number']}/comments", {"body": draft["body"]})], "already": there}
+        return {"says": f"comment on {_named(issue)}", "writes": [("POST", f"issues/{issue['number']}/comments", {"body": draft["body"]})], "already": there, "notes": [_followed(issue)]}
 
     def _label(self, draft: dict[str, Any], problems: list[str]) -> dict[str, Any]:
         issue, has = self._sorted(draft, problems, "label"), {label["name"].lower() for label in self.issues[draft["issue"]]["labels"]["nodes"]}
         add, remove = _names(draft.get("add")), _names(draft.get("remove"))
-        path = f"issues/{issue['number']}/labels"
+        path, missing = f"issues/{issue['number']}/labels", [label for label in add if label.lower() not in has]
         says = " and ".join([*([f"add {', '.join(add)}"] if add else []), *([f"take off {', '.join(remove)}"] if remove else [])])
-        writes = [*([("POST", path, {"labels": add})] if add else []), *(("DELETE", f"{path}/{quote(label, safe='')}", None) for label in remove)]
-        there = all(label.lower() in has for label in add) and not any(label.lower() in has for label in remove)
-        return {"says": f"label {_named(issue)}: {says}", "writes": writes, "already": issue["url"] if there else None}
+        writes = [*([("POST", path, {"labels": missing})] if missing else []), *(("DELETE", f"{path}/{quote(label, safe='')}", None) for label in remove if label.lower() in has)]
+        return {"says": f"label {_named(issue)}: {says}", "writes": writes, "already": None if writes else issue["url"]}
 
     def _assign(self, draft: dict[str, Any], problems: list[str]) -> dict[str, Any]:
         issue, people = self._sorted(draft, problems, "assign"), _names(draft["to"])
@@ -202,7 +199,8 @@ class _Desk:
         if reason == "duplicate":
             other = self.issues[draft["of"]]
             body["duplicate_issue_id"], how = other["databaseId"], f"as a duplicate of {_named(other)}"
-        return {"says": f"close {_named(issue)} {how}", "writes": [("PATCH", f"issues/{issue['number']}", body)], "already": issue["url"] if issue["state"] == "CLOSED" else None}
+        return {"says": f"close {_named(issue)} {how}", "writes": [("PATCH", f"issues/{issue['number']}", body)], "already": issue["url"] if issue["state"] == "CLOSED" else None,
+                "notes": [_followed(issue)]}
 
     def _sorted(self, draft: dict[str, Any], problems: list[str], what: str) -> dict[str, Any]:
         """The issue a draft is about, for what only those who sort issues, or its author when closing, may do."""
@@ -214,7 +212,7 @@ class _Desk:
 
 def _shape(draft: dict[str, Any]) -> str | None:
     """What is wrong with a draft before GitHub is looked at."""
-    if (do := draft.get("do")) not in FIELDS:
+    if not isinstance(do := draft.get("do"), str) or do not in FIELDS:
         return "its `do` must be open, comment, label, assign or close"
     needs, may = FIELDS[do]
     needs = needs | ({"of"} if draft.get("as") == "duplicate" else set())
@@ -242,6 +240,12 @@ def _named(issue: dict[str, Any]) -> str:
     return f"#{issue['number']} “{_markdown.brief(issue['title'], 100)}”"
 
 
+def _followed(issue: dict[str, Any]) -> str:
+    """Who hears of it."""
+    opened = None if issue["viewerDidAuthor"] else _issue_reader.login(issue["author"])
+    return f"It notifies those who follow #{issue['number']}" + (f", such as {opened}, who opened it." if opened else ".")
+
+
 def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
@@ -257,11 +261,11 @@ def _runs(text: str, size: int) -> Iterator[tuple[str, ...]]:
 
 def _secret_here(root: Path, place: _issue_reader.Place) -> str | None:
     """A repository of this checkout that is not known to be public."""
-    return next(("/".join(other[1:]) for other in dict.fromkeys(_pull_requests._remotes(root).values()) if other != place and _issue_reader.private(other) is not False), None)
+    return next((name for name, private in _issue_reader.beside(root, place) if private is not False), None)
 
 
 def _text(report: dict[str, Any]) -> Iterator[str]:
-    yield f"{report['repository']} is " + ("public: anyone can read what is sent there." if report["public"] else "private.") + ("" if report["sent"] else " Nothing has been sent.")
+    yield f"{report['repository']} is {READERS[report['visibility']]} what is sent there." + ("" if report["sent"] else " Nothing has been sent.")
     for number, row in enumerate(report["drafts"], 1):
         yield ""
         yield f"{number}. [{row['code'] or 'not ready'}] {row['says']}"

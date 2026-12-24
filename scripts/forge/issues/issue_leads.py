@@ -28,11 +28,13 @@ def trunk(root: Path) -> str | None:
     return _mutation._first_ref(root, _provenance.DEFAULT_REFS)
 
 
-def in_project(root: Path, where: str) -> bool:
-    """Whether `path:line` is a line of the default branch that says something."""
+def in_project(root: Path, where: str) -> str:
+    """What `path:line` says on the default branch; nothing where that is no line or an empty one."""
     path, _, line = where.rpartition(":")
-    said = _provenance.git(root, "show", f"{trunk(root)}:{path}", check=False) if path and line.isdecimal() else None
-    return said is not None and bool("".join(said.splitlines()[int(line) - 1:int(line)]).strip())
+    if not path or not line.isdecimal():
+        return ""
+    said = _provenance.git(root, "show", f"{trunk(root)}:{path}", check=False) or ""
+    return "".join(said.splitlines()[int(line) - 1:int(line)]).strip()
 
 
 def behind(root: Path, about: dict[str, Any]) -> str | None:

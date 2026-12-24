@@ -1,6 +1,7 @@
 """A pull request before review and after: what the text claims, what the project asks, and what GitHub says blocks it."""
 
 import json
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -566,6 +567,29 @@ def test_repositories_come_from_remotes(forge, repo, url, place):
     for name in ("acme", "acme/..", "a/b/c/d", "acme/app;rm"):
         with pytest.raises(ValueError, match="OWNER/NAME"):
             forge.pull_requests.repositories(repo, name)
+
+
+def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
+    """People with two accounts give each a name of its own there, as in `git@github.com-work:acme/app.git`."""
+    asked, execute = [], forge.child_process.execute
+
+    def ssh(args, *rest, **options):
+        if Path(args[0]).stem != "ssh":
+            return execute(args, *rest, **options)
+        asked.append(args[-1])
+        return {"returncode": 0, "stderr": "", "stdout": "user git\nhostname " + {"github.com-work": "github.com", "work": "ssh.github.com"}.get(args[-1], args[-1]) + "\nport 22\n"}
+
+    monkeypatch.setattr(forge.child_process, "execute", ssh)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    for url, host in (("git@github.com-work:acme/app.git", "github.com"), ("ssh://git@work/acme/app", "github.com"), ("git@ghe.acme.com:acme/app.git", "ghe.acme.com"),
+                      ("git@github.com:acme/app.git", "github.com"), ("https://ghe.acme.com/acme/app", "ghe.acme.com")):
+        git(repo, "remote", "add", "origin", url)
+        assert forge.pull_requests.repositories(repo, None) == [(host, "acme", "app")]
+        git(repo, "remote", "remove", "origin")
+    assert set(asked) == {"github.com-work", "work", "ghe.acme.com"}
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    git(repo, "remote", "add", "origin", "git@github.com-work:acme/app.git")
+    assert forge.pull_requests.repositories(repo, None) == [("github.com-work", "acme", "app")]
 
 
 def test_github_that_does_not_answer(forge, github, repo, monkeypatch):

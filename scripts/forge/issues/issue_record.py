@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +32,7 @@ def save(folder: Path, record: dict[str, Any]) -> None:
 
 
 def note(planning_dir: Path) -> dict[str, Any] | None:
-    """What `status` says of the issues behind a plan: when they were last compared, and any change nobody has settled."""
+    """What `status` says of the issues behind a plan, and any change there that nobody has settled."""
     if (folder := holder(planning_dir)) is None:
         return None
     command = _output.pretty_command(_command_args.command("issues", "changes", "--planning-dir", str(folder), "--pretty"))
@@ -44,5 +43,4 @@ def note(planning_dir: Path) -> dict[str, Any] | None:
     names = ", ".join(issue["name"] for issue in record["issues"])
     if changed := record["changed"]:
         return {"changed": True, "says": [f"Changed on GitHub since this was planned from {names}:", *(f"  {row}" for row in changed["says"])], "next_command": command}
-    return {"changed": False, "says": [f"Planned from {names}, last compared with GitHub {_output.when(datetime.fromisoformat(record['compared_at']))}. "
-                                       f"Before building more: {command}"]}
+    return {"changed": False, "says": [f"Planned from {names}. Before building more: {command}"]}

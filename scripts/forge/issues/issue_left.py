@@ -10,9 +10,7 @@ from typing import Any
 
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import command_args as _command_args
 from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import storage as _storage
 from ..implement import debugging as _debugging
 from ..implement import state as _state
@@ -41,6 +39,7 @@ def run(args: argparse.Namespace) -> int:
 def left(root: Path, folder: Path, repository: str | None) -> dict[str, Any]:
     if not folder.is_dir():
         raise ValueError(f"There is no folder {folder}.")
+    asked = root
     try:
         root = _provenance.repo_root(root)
         undone = [item for item in _leftovers.scan(root)["findings"] if item["kind"] == "placeholder"]
@@ -50,9 +49,8 @@ def left(root: Path, folder: Path, repository: str | None) -> dict[str, Any]:
             *(("Unfinished line", root / item["path"], item["line"], item["text"]) for item in undone)]
     found = list({text: {"kind": kind, "where": _place(root, path) + (f":{at}" if isinstance(at, int) else f" ({at})" if at else ""), "text": text}
                   for kind, path, at, text in reversed(rows)}.values())[::-1]
-    command = _command_args.command("issues", "send", "--from", "DRAFTS.json", *(("--repo", repository) if repository else ()))
     return {"success": True, "left": found[:MOST], "more": max(0, len(found) - MOST), "next_action": "write those worth an issue as drafts, and show them to the user",
-            "next_command": _output.pretty_command(command)}
+            "next_command": _issue_command.following(asked, repository, "send", "--from", "DRAFTS.json")}
 
 
 def _place(root: Path, path: Path) -> str:

@@ -46,8 +46,8 @@ def read(root: Path, reference: str, repository: str | None, full: bool) -> dict
 
 def _read_text(report: dict[str, Any]) -> Iterator[str]:
     yield f"{report['repository']}#{report['number']} {report['title']} ({report['state']}, {'private' if report['private'] else 'public'}) {report['url']}"
-    if facts := _issue_text.facts(report):
-        yield facts
+    free = not report["assigned"] and not report["pulls"]
+    yield f"{_issue_text.facts(report)} {'Nobody is assigned, and no pull request would close it.' if free else ''}".strip()
     yield report["note"]
     yield "Only a part whose author can write states a requirement. A report does once the user confirms it."
     if report["not_read"]:
