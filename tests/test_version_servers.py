@@ -95,7 +95,7 @@ def test_a_page_that_misses_a_file_git_ignores_is_not_compared(shop, compare):
     write(shop, {"index.html": page.replace("<h1>", "<h1 style='color:#c00'>")})
     code, data = compare(shop, "--before", "HEAD", "--serve", f'"{sys.executable}" serve.py {{port}} here', *WIDE)
     assert (code, says(data)) == (0, [(["/"], "h1 “Shop of Ada”: color #000000 → #cc0000")])
-    assert "Neither copy has static/app.css, which a page asks for, as Git ignores them. What they show was not compared." in data["notes"]
+    assert data["notes"] == ["Left out of both copies, as Git ignores it, and so not compared: static/app.css."]
 
 
 @pytest.mark.parametrize("asked, found", [
@@ -113,6 +113,18 @@ def test_a_command_that_is_asked_to_end_stops_what_it_started_elsewhere(tmp_path
         while not (started := [*tmp_path.glob("at-*")]) and time.monotonic() < deadline:
             time.sleep(0.02)
     assert started and not _runs(int(started[0].name.removeprefix("at-")))
+
+
+def test_a_submodule_whose_old_commit_is_elsewhere_is_the_same_in_both_copies_and_named(tmp_path):
+    shop, copies = write(tmp_path / "shop", {"index.html": PAGE}), [tmp_path / "now", tmp_path / "before"]
+    theme = write(shop / "theme", {"theme.css": "h1{color:#246}"})
+    for repo in (theme, shop):
+        git_out(repo, "init", "-q", "-b", "main")
+        commit(repo)
+    here = [(copy / "theme/theme.css") for copy in copies]
+    assert SERVERS._copied(shop, *copies, {"theme": ""})[0] == [] and [file.is_file() for file in here] == [True, False]  # The old version has its own already.
+    (note,) = SERVERS._copied(shop, *copies, {"theme": "a1b2c3"})[0]
+    assert note.startswith("theme changed, but the commit that it was at is not here.") and note.endswith("Fetch it with `git -C theme fetch origin a1b2c3`.") and all(file.is_file() for file in here)
 
 
 def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_copy(tmp_path):

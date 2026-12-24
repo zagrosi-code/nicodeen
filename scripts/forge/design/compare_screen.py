@@ -9,12 +9,11 @@ from typing import Any, NamedTuple
 
 from . import browser as _browser
 from . import design_look as _look
-from . import design_plan, element_match
+from . import design_plan, element_match, scroll_driven
 from .compare_elements import Change, Fact, Moment, held_by, merged, under
 from .compare_pixels import FILMS, SPOKEN, Box, Pictures, beside, holders, meets
 from .compare_visit import Kin, Row, Stop, Visit, clean, visit
 from .compare_words import names, says
-from .scroll_driven import sweep
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
 # Facts that may differ between two visits to one version, and the properties by which scripts move and fade things.
@@ -78,6 +77,11 @@ class Gone(NamedTuple):
     answered: int = 0  # What the server said, if that is why.
     trouble: bool = False  # Whether nobody answers there, or the page keeps the browser from working.
 
+    @property
+    def failed(self) -> bool:
+        """Whether that is the browser's or a server's trouble, and says nothing of the page."""
+        return self.trouble or self.answered >= 500
+
     def __str__(self) -> str:
         return f"{self.verb}: {self.reason}"
 
@@ -93,23 +97,24 @@ class Apart:
     beyond: set[int] = field(default_factory=set)  # The changes that lie where no picture was taken.
 
     @classmethod
-    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, files: Collection[str] | None = None) -> Apart:
-        """Compare two visits. `files` are the changed ones that the new page asked for, where that is known."""
+    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, files: Collection[str] | None = None, look: scroll_driven.Look = lambda *_: None) -> Apart:
+        """Compare two visits. `files` are the changed ones that the new page asked for, where that is known. `look` visits either version again."""
         found = cls(old, new, pairs)
         plain = all(file.lower().endswith(PLAIN) for file in files or ())  # A picture may have been replaced where none of ours shows it.
         if plain and [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin:
             return found
-        moments = [Moment(old, new, pairs, old.at(stop), new.at(stop)) for stop in range(len(new.stops))]
-        turns = [(0, list(Moment(old, new, pairs, old.rows, new.rows).changes()))]
+        same = plain and files is not None and old.scripts == new.scripts
+        moments = [Moment(old, new, pairs, old.at(stop), new.at(stop), same) for stop in range(len(new.stops))]
+        turns = [(0, list(Moment(old, new, pairs, old.rows, new.rows, same).changes()))]
         turns += [(stop + 1, list(moment.changes())) for stop, (moment, was, now) in enumerate(zip(moments, old.stops, new.stops)) if was.rows or now.rows]
         shifted = old.height != new.height or any(was.top != now.top for was, now in zip(old.stops, new.stops))
         if shifted:
-            sweep(old, new, moments, turns)
+            scroll_driven.sweep(old, new, moments, turns, pictures.size.height, look)
         found.changes = merged(changes for _, changes in turns)
         found.seen = pictures.visible(old, new, moments, found.changes, files)
         found.beyond = pictures.beyond(old, new, moments, found.changes, found.seen)
         # A film that the scroll winds is at another picture then, too, unless a script or a picture may have changed.
-        if shifted and plain and files is not None and old.scripts == new.scripts:
+        if shifted and same:
             own = [change for change in found.changes if change.kind == "own"]
             films = [change for change in own if change.facts == [Fact("picture", "", "")] and new.kin[change.now].tag in FILMS]
             for change in films if len(films) < len(own) else ():
@@ -208,8 +213,9 @@ def _reach(browser: _browser.Browser, look: Callable[..., Visit], site: str, **m
     except _browser.BrowserError as exc:
         browser.call("Browser.getVersion", seconds=10)
         if isinstance(exc, _browser.Unreachable):
-            return Gone("be opened", clean(str(exc)).partition(": ")[2], trouble=True)
-        return Gone("be read", f"the page did not answer in time ({exc})" if isinstance(exc, _browser.Unanswered) else clean(str(exc)), trouble=True)
+            return Gone("be opened", clean(str(exc).partition(": ")[2]), trouble=True)
+        waited = str(exc).rpartition(" within ")[2].rstrip(".") if isinstance(exc, _browser.Unanswered) else ""
+        return Gone("be read", f"it did not answer within {waited}" if waited else clean(str(exc)), trouble=True)
     return seen if seen.status < 400 else Gone("be opened", f"the server answers {seen.status}", seen.status)
 
 
@@ -222,25 +228,26 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     if isinstance(now, Gone):
         was = reach(old)
         if isinstance(was, Gone):
-            failed = now.trouble or now.answered >= 500
-            return Screen("unread" if failed else "absent", f"cannot {now.verb} in either version: {now.reason}", failed=failed)
+            why = next((one for one in (now, was) if one.failed), now)
+            return Screen("unread" if why.failed else "absent", f"cannot {why.verb} in either version: {why.reason}", failed=why.failed)
         return Screen("lost", f"can no longer {now}", failed=now.trouble and now.verb == "be opened", fits=was.fits)
     changed, as_lit = files(), light is not None and _face(now) == light[1]
     if changed == []:
-        return Screen(looked=False, faces=((), _face(now)), fits=now.fits)
+        return None if as_lit else Screen(looked=False, faces=((), _face(now)), fits=now.fits)
     # Where only styles and pages changed, the elements tell of a look for the dark. A picture further down may have one of its own.
     if as_lit and changed and all(file.lower().endswith(PLAIN) for file in changed) and _face(reach(old, places=lambda _: [now.stops[0].top])) == light[0][:2]:
         return None
     was = reach(old, places=lambda seen: beside(seen, now, element_match.match(seen, now), [stop.top for stop in now.stops]))
     if isinstance(was, Gone):
-        if was.trouble:
+        if was.failed or was.answered not in (0, 404, 410):  # It may well have been there.
             return Screen("unread", f"cannot be compared, as the old version cannot {was}", failed=True, fits=now.fits)
-        shown = reach(new, places=lambda _: [now.stops[0].top], fine=[0]) if sharp else None
-        return Screen("new", f"could not {was}", shots=[Shot(b"", shown.stops[0].fine, [])] if isinstance(shown, Visit) else [], faces=((), _face(now)), fits=now.fits, missed=now.missed)
+        shown = reach(new, places=lambda _: [now.stops[0].top], fine=[0]) if sharp or now.problems else now
+        seen = [now, *([shown] if isinstance(shown, Visit) else [])]
+        return Screen("new", f"could not {was}", trouble=_trouble([], seen, size), shots=[Shot(b"", seen[-1].stops[0].fine, [])] if sharp else [], faces=((), _face(now)), fits=now.fits, missed=now.missed)
     if as_lit and _face(was) == light[0]:
         return None
     pictures = Pictures(browser, size)
-    apart = Apart.between(pictures, was, now, element_match.match(was, now), changed)
+    apart = Apart.between(pictures, was, now, element_match.match(was, now), changed, lambda side, tops: reach((old, new)[side], places=lambda _: tops))
     own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
     stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart, changed is None)
     at, ends = [*range(len(now.stops))] if doubt else stops, apart.ends(size, sharp - len(stops))
@@ -278,9 +285,9 @@ def _doubt(apart: Apart, served: bool) -> bool:
 
 
 def _trouble(before: list[Visit], after: list[Visit], size: _look.View) -> list[str]:
-    """What is wrong on every visit now, and was on none before."""
-    was, now = before[0], after[0]
-    found = [f"runs {now.width - size.width} px past the edge of its screen"] if now.width > size.width + 1 >= was.width else []
+    """What is wrong on every visit now, and was on none before. A page that is new has none."""
+    now, edge = after[0], size.width + 1
+    found = [f"runs {now.width - size.width} px past the edge of its screen"] if now.width > edge and all(was.width <= edge for was in before[:1]) else []
     return found + [f"logs {note}" for said, note in now.problems.items() if all(said in seen.problems for seen in after) and not any(said in seen.problems for seen in before)]
 
 

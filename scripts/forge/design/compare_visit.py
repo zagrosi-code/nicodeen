@@ -16,7 +16,7 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "e90d95502c0d6a9bcfde95eb968cdda6136c40d4c53b33f66f297d9963f0d4c9"
+SEEN, SEEN_SHA256 = "design_seen.js", "3934efec0eaaf75a2ee826cd3e27d53b8e79c73c36711206d713d079fdcdc75d"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 QUERY = re.compile(r"""((?:https?:/)?/[^\s?#"']*)\?[^\s)"']+""")
 PLACE = re.compile(r":\d+(?::\d+)?\b")  # Of a line in a script.
@@ -57,6 +57,8 @@ class Row(NamedTuple):
     w: float
     h: float
     lines: int
+    laid: str  # Where its own words lie in its box: the same for the same places.
+    sums: str  # The lengths that stand on the element itself, where a script puts those it works out, and not in a style sheet.
     look: tuple[str, ...]
     words: str
 
@@ -110,16 +112,18 @@ class Visit:
         return {**self.rows, **self.stops[stop].rows}
 
     def driven(self) -> dict[int, set[str]]:
-        """What the scroll drives: the properties of each element that are not the same at every stop, `words`, and `there` for what comes and goes."""
-        names, found = [name for part in self.names for name in part], defaultdict(set)
+        """What the scroll drives: the properties of each element that are not the same at every stop, `words`, `there` for what comes and goes, and `new` for what was not on the page before."""
+        names, found, known = [name for part in self.names for name in part], defaultdict(set), dict(self.rows)
         for stop in self.stops:
             for at, row in stop.rows.items():
-                first = self.rows.get(at)
-                if first is None or bool(first.see) != bool(row.see):
+                first = known.setdefault(at, row)
+                if at not in self.rows:
+                    found[at].add("new")
+                if bool(first.see) != bool(row.see):
                     found[at].add("there")
-                if first and first.words != row.words:
+                if first.words != row.words:
                     found[at].add("words")
-                if first and first.look != row.look:
+                if first.look != row.look:
                     found[at] |= {name for name, before, now in zip(names, first.look, row.look) if before != now}
         return found
 

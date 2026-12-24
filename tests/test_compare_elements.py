@@ -1,7 +1,7 @@
 """What `design compare` says of one change to a page: each fault is planted alone, and nothing but it may be told."""
 import pytest
 
-from design_support import FORGE, LAPTOP, PHONE, held, server  # noqa: F401
+from design_support import FORGE, LAPTOP, MAP, PHONE, held, plain, server, site  # noqa: F401
 
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Team</title><link rel=stylesheet href=styles.css>
 <header class=bar><a class=brand href=#>Harbour</a><button class="button primary">Invite</button></header>
@@ -15,7 +15,6 @@ STYLE = """:root{--brand:#1f6feb;--line:#dfe3ea}*{box-sizing:border-box;margin:0
 .button{width:96px;height:40px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit}.primary{background:var(--brand);color:#fff}.lead{margin:0 0 24px}
 .people{list-style:none;margin:0 0 32px}.person{display:flex;justify-content:space-between;align-items:center;height:64px;border-top:1px solid var(--line)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:0 0 32px}.card{padding:20px;border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 3px #0001}canvas{max-width:100%;display:block}"""
-MAP = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#cde"/><circle cx="60" cy="50" r="20" fill="#246"/></svg>'
 FILES = {"index.html": PAGE, "styles.css": STYLE, "map.svg": MAP}
 SOURCES = {"page": "index.html", "style": "styles.css", "map": "map.svg"}
 
@@ -148,11 +147,6 @@ def test_a_drawing_over_a_photograph_shows_another_part_of_it_once_it_moved(site
     assert "svg: drawn differently, moved down 10 px" in site(pinned, new)[0] and not any("drawn" in line for line in site(pinned, {**new, "index.html": pinned["index.html"]})[0])
 
 
-def plain(body, style=""):
-    """A small page."""
-    return {"index.html": f"<!doctype html><meta charset=utf-8><title>Till</title><link rel=stylesheet href=styles.css><h1>Till</h1>{body}", "styles.css": f"*{{box-sizing:border-box;margin:0}}body{{font:16px/24px sans-serif}}{style}", "map.svg": MAP}
-
-
 PARTS = "".join(f"<section>Part {n}</section>" for n in range(5))
 SPRITE = "<svg hidden><symbol id=cart viewBox='0 0 24 24'><path d='M3 4h3l3 11h9'/></symbol></svg><p>Cart <svg width=24 height=24 fill=none stroke=currentColor><use href='#cart'/></svg></p>"
 ROWS = "<ul><li>Bread</li><li>Milk and honey</li><li>Salt</li></ul>"
@@ -216,34 +210,6 @@ def test_a_file_that_is_missing_now_is_told_without_what_its_address_asks_for(si
     assert site(FILES, {**FILES, **add("@media(max-width:600px){h1{font-size:24px}}")}, PHONE)[0] == ["h1 “Team”: font-size 32px → 24px"]
 
 
-SCENE = """<!doctype html><meta charset=utf-8><title>Dive</title><link rel=stylesheet href=styles.css><header class=bar><b id=depth>0 m</b><i class=far></i></header><h1>Down</h1>
-<section class=scene><div class=held><img src=map.svg width=200 height=100 alt="The harbour"><p>One</p><p>Two</p><p>Three</p><div class=late hidden>Deep</div></div></section><p class=end>There</p>
-<script>const scene = document.querySelector(".scene"), draw = () => { const run = scene.offsetHeight - innerHeight, share = Math.min(1, Math.max(0, (scrollY - scene.offsetTop) / run)); depth.textContent = Math.round(share * 4000) + " m";
-  document.querySelector("img").style.transform = `translateX(${share * 700}px)`; document.querySelectorAll(".held p").forEach((one, i) => { one.style.opacity = share * 3 > i ? 1 : .2; }); document.querySelector(".late").hidden = share < .5; document.querySelector(".far").style.width = `${scrollY / (document.documentElement.scrollHeight - innerHeight) * 1000}px`; }; addEventListener("scroll", draw); draw();</script>"""
-SEA = "*{box-sizing:border-box;margin:0}body{font:16px/24px sans-serif}.bar{position:fixed;inset:0 0 auto;background:#fff}h1{padding:80px 24px 24px;font-size:40px;line-height:48px}.scene{height:3000px}.held{position:sticky;top:0;height:100vh;padding:200px 24px}.end{height:600px}.far{display:block;height:4px;background:#246}.late::before{content:'So ';color:#246}"
-
-
-def test_what_scrolling_drives_is_no_change_when_the_page_above_it_grew(site):
-    old = {"index.html": SCENE, "styles.css": SEA, "map.svg": MAP}
-    assert site(old, {**old, "styles.css": SEA + "/* What comes into the page on the way is known in both. */"}) == ([], [], [])
-    own, followed, _ = site(old, {**old, "styles.css": SEA.replace("line-height:48px", "line-height:85px")})
-    assert own == ["h1 “Down”: line-height 48px → 85px, 152 → 189 px tall"]
-    assert followed == ["What scrolling drives is at another point of its run: i.far", "Other elements moved 37 px down", "The page is 37 px taller"]
-    # A scene that runs another way is a change, whatever the scroll does.
-    own, _, _ = site(old, {**old, "index.html": SCENE.replace("share * 700", "share * 300")})
-    assert own and all(line.startswith("img “The harbour”: transform ") for line in own)
-
-
-def test_a_new_look_of_what_scrolling_drives_is_told_though_the_page_grew(site):
-    bar = "<header>Shop</header>{}<div class=tall></div><script>addEventListener('scroll', () => document.querySelector('header').classList.toggle('scrolled', scrollY > 10))</script>"
-    style = "header{position:fixed;inset:0 0 auto;padding:20px;background:#eee}header.scrolled{background:%s;color:%s}.tall{height:2400px;padding-top:80px}.news{padding-top:80px}"
-    old, new = plain(bar.format(""), style % ("#fff", "#111")), plain(bar.format("<p class=news>Open again</p>"), style % ("#111", "#fff"))
-    own, followed, _ = site(old, new)
-    assert sorted(own) == ["header “Shop”: background-color #ffffff → #111111, color #111111 → #ffffff", "p.news “Open again”: new"], own
-    assert "Other elements moved 104 px down" in followed
-    assert site(old, {**new, "styles.css": old["styles.css"]})[0] == ["p.news “Open again”: new"]
-
-
 @pytest.mark.parametrize("before, now, same", [
     ("matrix(0.12345, 0, 0, 1, 0, 0)", "matrix(0.12352, 0, 0, 1, 0, 0)", True), ("12.301px", "12.312px", True), ("12.3px", "12.4px", False),
     ("0.5", "0.51", False), ("12px solid", "12px dashed", False)])
@@ -279,6 +245,15 @@ def test_two_addresses_that_differ_by_a_key_alone_are_told_without_it():
     fact, told = FORGE.compare_elements.Fact, FORGE.compare_words.fact
     assert told(fact("background-image", 'url("/map?key=one")', 'url("/map?key=two")')) == "background-image another value → a new one"
     assert told(fact("words", "/map.png?key=one", "/map.png?key=two"), "img") == "shows another map.png"
+    assert told(fact("words", "See /report?key=one", "See /report?key=two"), "p") == "says another “See /report”"
+
+
+def test_long_words_are_told_by_the_part_that_differs():
+    fact, told = FORGE.compare_elements.Fact, FORGE.compare_words.fact
+    words = "The harbour opens at six in the morning on every day of the week but Sunday."
+    assert told(fact("words", words, words.replace("Sunday", "Monday"))) == "“… Sunday.” → “… Monday.”"
+    assert told(fact("words", words, f"{words} Bring a rope.")) == "“…” → “… Bring a rope.”"
+    assert told(fact("words", words, words.replace("harbour", "port"))) == "“The harbour opens at six in the morning on ever…” → “The port opens at six in the morning on every d…”"
 
 
 def test_a_fault_that_was_there_is_none_of_this_change_wherever_its_line_is_now(site):
@@ -348,22 +323,6 @@ def test_a_step_that_can_be_taken_once_gives_an_answer_that_says_so(held, tmp_pa
     assert [(change.name, change.facts[0].now) for change in got.changes] == [("h1", "Ada Brook")] and len(got.shots) == 1
     told = FORGE.compare_report.rest(FORGE.compare_report.answer([FORGE.compare_report.Look("/", 1440, False, got, None, None, False)], "before", notes=[]))
     assert told[0].startswith("Looked at once only, so some of it may be different on each visit: on the second it could not be reached: ")
-
-
-@pytest.fixture
-def site(held, tmp_path):
-    """Compares two versions of a page at one width: what changed, what only followed, and what is wrong."""
-    def compare(old, new, size=LAPTOP, **how):
-        for side, files in (("old", old), ("new", new)):
-            (tmp_path / side).mkdir(exist_ok=True)
-            for name, body in files.items():
-                (tmp_path / side / name).write_text(body, encoding="utf-8")
-        with FORGE.design._site(tmp_path / "old") as before, FORGE.design._site(tmp_path / "new") as now:
-            got = FORGE.compare_screen.compare(held, f"{before}/index.html", f"{now}/index.html", size, how, 1_800_000_000_000, whole=True, files=lambda: [name for name in new if old.get(name) != new[name]] or None)
-        data = FORGE.compare_report.answer([FORGE.compare_report.Look("index.html", size.width, False, got, ["styles.css"], "index.html", False)], "before", notes=[])
-        compare.got = got
-        return [f"{change['element']}: {change['says']}" for change in data["changes"]], data["followed"], [row["says"] for row in data["wrong"]]
-    return compare
 
 
 def test_a_page_that_shows_its_own_address_shows_another_one_in_each_version(site):

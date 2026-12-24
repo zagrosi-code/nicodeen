@@ -35,16 +35,21 @@ def _colour(found: re.Match[str]) -> str:
     return f"{solid} at {alpha[0]:.0%}" if alpha and alpha[0] < 1 else solid
 
 
+def _parted(before: str, now: str, nothing: str) -> list[str]:
+    """Two long texts without what they have in common at either end, which may leave `nothing`."""
+    parts = [PART.findall(text) for text in (before, now)]
+    start = next((at for at, (a, b) in enumerate(zip(*parts)) if a != b), min(map(len, parts)))
+    end = next((at for at, (a, b) in enumerate(zip(*(part[start:][::-1] for part in parts))) if a != b), min(len(part) - start for part in parts))
+    return [f"{'… ' if start else ''}{''.join(part[start:len(part) - end]).strip() or nothing}{' …' if end else ''}" for part in parts]
+
+
 def values(before: str, now: str) -> tuple[str, str]:
     """Two values of a property as a person writes them, long ones without what they have in common."""
     pair = [COLOUR.sub(_colour, text) for text in (before, now)]
     short = [LONG.sub(lambda found: f"{round(float(found[0]), 2 if abs(float(found[0])) >= 1 else 3):g}", text) for text in pair]
     pair = pair if short[0] == short[1] else short
     if min(map(len, pair)) > 40:
-        parts = [PART.findall(text) for text in pair]
-        start = next((at for at, (a, b) in enumerate(zip(*parts)) if a != b), min(map(len, parts)))
-        end = next((at for at, (a, b) in enumerate(zip(*(part[start:][::-1] for part in parts))) if a != b), min(len(part) - start for part in parts))
-        pair = [f"{'… ' if start else ''}{''.join(part[start:len(part) - end]).strip() or 'nothing'}{' …' if end else ''}" for part in parts]
+        pair = _parted(*pair, "nothing")
     return cut(pair[0], 72), cut(pair[1], 72)
 
 
@@ -67,6 +72,10 @@ def fact(one: Fact, tag: str = "") -> str:
         before, now = (cut(PurePosixPath(server_path(address)).name or address, 60) for address in (before, now))
         return f"shows {now or 'nothing'}, was {before or 'nothing'}" if before != now else f"shows another {now}"
     if one.name == "words":
+        if before == now:  # They differ by a key, or by what else an answer leaves out.
+            return f"says another “{cut(now)}”"
+        if cut(before) == cut(now):
+            before, now = map(str.strip, _parted(before, now, ""))
         return f"“{cut(before)}” → “{cut(now)}”" if before and now else f"says “{cut(now)}”" if now else f"no longer says “{cut(before)}”"
     before, now = values(before, now)
     if before == now:  # Cut before the part that differs.

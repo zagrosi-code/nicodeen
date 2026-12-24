@@ -1,0 +1,133 @@
+"""What another change makes an element do, by the room that is left or the words beside it, is no change of its own. What nobody else explains is."""
+from design_support import LAPTOP, MAP, held, plain, site  # noqa: F401
+
+LONG = "The harbour opens at six in the morning on every day of the week, and boats that come later wait at the outer quay until somebody has the time to take them in. "
+APP = ".app{display:flex}.side{%swidth:%dpx;flex:none;background:#eef}main{flex:1;min-width:0;padding:20px}"
+# What people put into the room that a menu leaves: words at either end and in the middle, marks before and after them, lines under them, cards, fields and pictures.
+ROOM = f"""<h2>Today</h2><h2 class=end>Late</h2><h2 class=mid>Noon</h2><p>See <a href=#x>the map of the quay</a> and <em>come early</em>, or ask</p><p class=mid>See <a href=#x>the map</a>, or ask</p><p>{LONG * 2}</p>
+<ul><li>Ropes and what else a boat is tied up with</li></ul><p class=mark>Anchor</p><p class=dot>Messages</p><p class=line>Orders</p><p class="line short">Stock</p><button>Take in the boat that waits</button><div class=row>Boats<b>12</b></div>
+<div class=cards>{"".join(f"<div><h3>Boat {name}</h3><p>Came in from the outer quay</p></div>" for name in ("Ada", "Ben", "Cleo"))}</div><input value="Quay 7"><img src=map.svg alt=Map><p class=cut>{LONG * 2}</p>"""
+LOOKS = """.end{text-align:right}.mid{text-align:center}.mark::before{content:"* ";font-size:28px}.dot,.line{position:relative}.dot::after{content:"";position:absolute;right:8px;top:6px;width:12px;height:12px;background:#c33}
+.line::after{content:"";position:absolute;left:0;bottom:0;width:100%;height:2px;background:#246}.short::after{left:50%;width:60%;transform:translateX(-50%)}button{display:flex;width:100%;justify-content:center;font:inherit}
+.row{display:flex;justify-content:space-between}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.cards div{border:1px solid #ccc;padding:16px}input{width:100%;font:inherit}img{width:50%;display:block}.cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}"""
+
+
+def app(room, looks, wide, first=True):
+    return plain(f"<div class=app><aside class=side>Menu</aside><main>{room}</main></div>", APP % ("" if first else "order:2;", wide) + looks)
+
+
+def test_what_fills_the_room_beside_a_wider_menu_did_not_change(site):
+    for first in (True, False):
+        own, followed, wrong = site(app(ROOM, LOOKS, 200, first), app(ROOM, LOOKS, 240, first))
+        assert own[1:] == [] and own[0].startswith("aside.side “Menu”: width 200px → 240px") and not wrong, own
+        assert any(line.startswith("Other elements moved") for line in followed)
+    own, _, _ = site(app(ROOM, LOOKS, 200), app(ROOM, LOOKS.replace("height:2px", "height:4px"), 240))
+    assert len(own) == 3 and all("height 2px → 4px" in line for line in own[1:]), own
+
+
+# Drawn by a script for the room it finds, as chart libraries do: a drawing in a frame of its own, a canvas, and pieces of the page laid over them.
+CHART = """<div class=chart><div class=frame><svg role=img aria-label=Orders></svg><b class=tip>Most</b></div></div><canvas></canvas><div class=pins></div>
+<script>const frame = document.querySelector(".frame"), svg = document.querySelector("svg"), canvas = document.querySelector("canvas"), tip = document.querySelector(".tip"), rows = [3, 7, 4, 9, 12];
+  new ResizeObserver(() => { const wide = document.querySelector(".chart").clientWidth, step = wide / rows.length; frame.style.width = svg.style.width = canvas.style.width = `${wide}px`; canvas.width = wide; canvas.height = 80; canvas.getContext("2d").fillRect(0, 0, wide / 3, 60);
+    svg.innerHTML = `<path fill=none stroke=#246 d="M${rows.map((row, i) => `${i * step} ${100 - row * 6}`).join("L")}"/>`; tip.style.transform = `translate(${4 * step}px, 8px)`;
+    document.querySelector(".pins").innerHTML = rows.map((row, i) => `<i style="left:${i * step}px;width:${step - 4}px;height:${row * 5}px"></i>`).join(""); }).observe(document.querySelector(".chart"));</script>"""
+DRAWN = "svg,canvas{display:block;height:100px}.frame,.pins{position:relative;height:100px}.tip,.pins i{position:absolute}.tip{top:0;left:0}.pins i{bottom:0;background:#6a9}"
+
+
+def test_a_chart_that_a_script_draws_for_the_room_it_has_did_not_change_by_itself(site):
+    old, new = app(CHART, DRAWN, 200), app(CHART, DRAWN, 240)
+    own, followed, _ = site(old, new)
+    assert own == ["aside.side “Menu”: width 200px → 240px, 200 → 240 px wide"] and any(line.startswith("svg “Orders”") for line in followed), (own, followed)
+    # Another script may draw it differently for any reason.
+    own, _, _ = site(old, {**new, "index.html": new["index.html"].replace("100 - row * 6", "100 - row * 5")})
+    assert own[1:] == ["svg “Orders”: drawn differently, 1,200 → 1,160 px wide", "canvas: drawn differently, 1,200 → 1,160 px wide"], own
+
+
+def test_numbers_that_a_page_keeps_for_its_chart_changed_even_where_the_room_did_too(site):
+    """The script is the same, so that only the numbers tell."""
+    chart = """<div class=chart data-rows="{0}"><svg></svg></div><canvas data-rows="1,2"></canvas><script type=application/json>[{1}]</script>
+<script>const chart = document.querySelector(".chart"), wide = chart.clientWidth, rows = [...chart.dataset.rows.split(","), ...JSON.parse(document.querySelector("[type='application/json']").text)]; chart.firstChild.style.width = `${{wide}}px`;
+  chart.firstChild.innerHTML = `<path fill=none stroke=#246 d="M${{rows.map((row, i) => `${{i * wide / rows.length}} ${{90 - row * 6}}`).join("L")}}"/>`;</script>"""
+    old = app(chart.format("3,7", "4,9"), DRAWN, 200)
+    for numbers in (("3,2", "4,9"), ("3,7", "4,1")):
+        own, _, _ = site(old, app(chart.format(*numbers), DRAWN, 240))
+        assert len(own) == 2 and any(line.startswith("svg: drawn differently") for line in own), own
+
+
+def test_a_length_that_somebody_wrote_is_told_even_where_it_fits_the_room(site):
+    page = "<main><div class=card>Boats</div><div class=fluid><h2>Boats</h2><p>Today</p></div></main>"
+    looks = "main{max-width:%dpx}.card{padding:%dpx}.card::before{content:'';display:block;width:%dpx;height:4px;background:#246}.fluid{container-type:inline-size}.fluid h2{font-size:4.3cqi;line-height:1.2}.fluid p{padding:3.3cqi}"
+    own, _, _ = site(plain(page, looks % (1000, 20, 20)), plain(page, looks % (800, 16, 16)))
+    assert len(own) == 3 and all(any(part in line for line in own) for part in ("max-width 1000px → 800px", "padding 20px → 16px", "width 20px → 16px")), own
+
+
+def test_what_makes_its_holder_grow_is_no_part_of_the_room_there(site):
+    boxes = "<div class=tight><div class=item>Rope</div></div><div class=tight><div class=item>Knot</div></div>"
+    looks = ".tight{display:inline-block;border:1px solid #ccc}.item{width:%dpx;background:#cde}"
+    assert site(plain(boxes, looks % 100), plain(boxes, looks % 120))[0] == ["2 × div.tight > div.item (such as “Rope” and “Knot”): width 100px → 120px, 20 px wider"]
+    popup, looks = "<div class=popup><div class=item>Rope</div></div>", ".popup{position:absolute;top:60px;left:300px;border:1px solid #333}.item{width:%dpx;background:#fea}"
+    own, _, _ = site(app(popup, looks % 200, 200), app(popup, looks % 240, 240))
+    assert own == ["2 × aside and div (such as “Menu” and “Rope”): width 200px → 240px, 40 px wider"]
+
+
+def test_words_that_make_way_for_others_did_not_change(site):
+    page = f"<p>Total: <b>@</b> boats came in today, as the wind was fair</p><nav>Home · Prices · <a>@</a> · Help</nav><p class=arrow>Go to <i>@</i></p><div class=float>@</div><div><div><p>{LONG * 3}</p></div></div>"
+    looks = "nav{text-align:center}.arrow::after{content:' >'}.float{float:left;padding:20px;background:#cde}"
+    own, _, _ = site(plain(page.replace("@", "12"), looks), plain(page.replace("@", "twelve hundred"), looks))
+    assert len(own) == 1 and own[0].startswith("4 × elements (such as “twelve hundred”): “12” → “twelve hundred”"), own
+    parts, looks = f"<div class=two><h2>@</h2><p>{LONG}</p><p>{LONG}</p></div>", ".two{columns:2;width:700px}"
+    own, _, _ = site(plain(parts.replace("@", "Quay"), looks), plain(parts.replace("@", "Quay seven, the one behind the old customs house at the northern end"), looks))
+    assert len(own) == 1 and own[0].startswith("h2 "), own
+
+
+def test_words_that_break_elsewhere_for_no_other_reason_are_told(site):
+    page = "<p>One two@ three four</p><p id=last>%s</p>"
+    for now, said in (("Fine", []), ("Well", ["#last “Well”: “Fine” → “Well”, moved up 24 px"])):  # Whether or not something else changed as well.
+        own, _, _ = site(plain(page.replace("@", "<br>") % "Fine"), plain(page.replace("@", "") % now))
+        assert own == ["p “One two three four”: 48 → 24 px tall", *said], own
+    own, _, _ = site(plain(page.replace("@", "") % "Fine"), plain(page.replace("@", "") % "Fine", "p::first-letter{font-size:40px;line-height:48px}#last::first-letter{font-size:16px;line-height:24px}"))
+    assert len(own) == 1 and own[0].startswith("p “One two three four”: 24 → "), own
+
+
+def test_parts_of_a_drawing_that_are_put_away_are_not_compared(site):
+    drawing = '<svg width=200 height=100 aria-label=Route><rect width=60 height=60 fill="#246"/><path d="M0 0L{0} 90" stroke="#c33" visibility="{1}"/><g display="{2}"><circle r="{0}"/></g></svg>'
+    page = lambda *how: plain(drawing.format(*how))
+    assert site(page(40, "hidden", "none"), page(70, "hidden", "none")) == ([], [], [])
+    assert site(page(40, "hidden", "none"), page(40, "visible", "none"))[0] == ["svg “Route”: drawn differently"]
+
+
+NAMES = ["Ada", "Ben", "Cleo", "Dora", "Finn"]
+
+
+def rows(names, chosen="Cleo", hidden=""):
+    """The same names in rows of every kind that gives some a look by their place there."""
+    def each(tag, inside="{}"):
+        return "".join(f"<{tag}{' aria-current=page' if name == chosen else ''}{' hidden' if name == hidden else ''}>{inside.format(name)}</{tag}>" for name in names)
+    return f"<table>{each('tr', '<td>{}<td>Quay')}</table><ul class=line>{each('li')}</ul><ul class=mark>{each('li')}</ul><div>{each('button')}</div><ul class=more>{each('li', '{} <button>Add</button>')}</ul>"
+
+
+BY_PLACE = """td{padding:8px}tr:nth-child(even) td{background:#eef}[aria-current]{outline:2px solid #c33}li{list-style:none;padding:8px;position:relative}.line li:not(:last-child){border-bottom:1px solid #ccc}
+.mark li:not(:first-child)::before{content:"";position:absolute;left:0;top:0;width:100%;height:1px;background:#ccc}div button{border:1px solid #999;border-radius:0}div button:first-child{border-radius:8px 0 0 8px}div button:last-child{border-radius:0 8px 8px 0}
+.more button{visibility:hidden}.more li:last-child button{visibility:visible}"""
+
+
+def test_what_looks_different_by_its_place_in_a_row_follows_what_came_or_went_there(site):
+    few, more = plain(rows(NAMES), BY_PLACE), plain(rows(["Eve", *NAMES, "Gwen"]), BY_PLACE)
+    for old, new, said in ((few, more, "new"), (more, few, "gone")):
+        own, followed, _ = site(old, new)
+        assert own and all(line.endswith(f": {said}") for line in own), own
+        assert sum("background-color" in line for line in followed) == 2 and any(line.startswith("Different with it as well: ") for line in followed), followed
+    own, _, _ = site(few, plain(rows(["Eve", *NAMES], chosen="Dora"), BY_PLACE))
+    assert sum("outline" in line for line in own) == 2, own  # Another one was chosen, too.
+    own, _, _ = site(few, plain(rows(["Eve", *NAMES], hidden="Eve"), BY_PLACE))
+    assert sum("background-color" in line for line in own) == 2, own  # Nobody sees why.
+
+
+def test_a_menu_that_a_script_keeps_beside_its_button_went_along(site):
+    page = """<button>More</button><div class=menu><p>Edit</p><p>Remove</p></div>
+<script>const box = document.querySelector("button").getBoundingClientRect(); document.querySelector(".menu").style.transform = `translate(${box.left}px, ${box.bottom + 4}px)`;</script>"""
+    looks = ".menu{position:fixed;left:0;top:0;width:160px;border:1px solid #333}"
+    own, followed, _ = site(app(page, looks, 200), app(page, looks, 240))
+    assert own == ["aside.side “Menu”: width 200px → 240px, 200 → 240 px wide"] and "Other elements moved 40 px to the right" in followed, (own, followed)
+    own, _, _ = site(app(page, looks, 200), app(page.replace("+ 4", "+ 9"), looks, 240))
+    assert len(own) == 2 and own[1].startswith("div.menu “Edit”: transform translate("), own

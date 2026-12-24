@@ -17,6 +17,7 @@ from forge_test_helpers import load_zagrosi_module
 
 FORGE = load_zagrosi_module()
 PHONE, TABLET, LAPTOP = FORGE.design_look.VIEWS
+MAP = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#cde"/><circle cx="60" cy="50" r="20" fill="#246"/></svg>'
 
 
 def _running(*flags):
@@ -102,14 +103,35 @@ def compare(held, monkeypatch):
     return comparing(monkeypatch, held)
 
 
+def plain(body, style=""):
+    """A small page."""
+    return {"index.html": f"<!doctype html><meta charset=utf-8><title>Till</title><link rel=stylesheet href=styles.css><h1>Till</h1>{body}", "styles.css": f"*{{box-sizing:border-box;margin:0}}body{{font:16px/24px sans-serif}}{style}", "map.svg": MAP}
+
+
+@pytest.fixture
+def site(held, tmp_path):
+    """Compares two versions of a page at one width: what changed, what only followed, and what is wrong."""
+    def compare(old, new, size=LAPTOP, **how):
+        for side, files in (("old", old), ("new", new)):
+            (tmp_path / side).mkdir(exist_ok=True)
+            for name, body in files.items():
+                (tmp_path / side / name).write_text(body, encoding="utf-8")
+        with FORGE.design._site(tmp_path / "old") as before, FORGE.design._site(tmp_path / "new") as now:
+            got = FORGE.compare_screen.compare(held, f"{before}/index.html", f"{now}/index.html", size, how, 1_800_000_000_000, whole=True, files=lambda: [name for name in new if old.get(name) != new[name]] or None)
+        data = FORGE.compare_report.answer([FORGE.compare_report.Look("index.html", size.width, False, got, ["styles.css"], "index.html", False)], "before", notes=[])
+        compare.got = got
+        return [f"{change['element']}: {change['says']}" for change in data["changes"]], data["followed"], [row["says"] for row in data["wrong"]]
+    return compare
+
+
 @contextmanager
 def server(answers):
-    """A server that gives what `answers` returns for a path: nothing for what it doesn't know, and None where it fails."""
+    """A server that gives what `answers` returns for a path: nothing for what it doesn't know, or the number of another refusal."""
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             words = answers(self.path)
-            body = (words or "").encode()
-            self.send_response(500 if words is None else 200 if words else 404)
+            body = b"" if isinstance(words, int) else words.encode()
+            self.send_response(words if isinstance(words, int) else 200 if words else 404)
             self.send_header("Content-Type", "text/html" if self.path == "/" or body.startswith(b"<!doctype html>") else "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

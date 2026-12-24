@@ -24,7 +24,8 @@ Both copies talk to the services the project's settings name. If those hold real
    it needs is not built or has no old version here. Do what the line says, and compare again.
 2. **Outside the pages that were edited:** screens that changed though nobody touched them. For each, decide whether the user asked for it. If not, narrow the
    change to where it was meant, and compare again. If you can't tell, show it to them.
-3. **As a result:** what only moved because something else grew. It needs no work, unless it left the first screen.
+3. **As a result:** what moved, wrapped, took the room that is left or got the look of its new place in a row because of something else. It needs no
+   work, unless it left the first screen.
 4. **Different on each visit, so not compared:** say so to the user. It is unchecked, not unchanged. After **Looked at once only**, for steps that work a
    single time, nobody knows what differs by itself.
 5. **out of sight** after a change: it is in something closed, such as a menu, or beyond an edge. To see it, compare a state of `design.json` that opens it.
@@ -35,8 +36,9 @@ Both copies talk to the services the project's settings name. If those hold real
 the whole history (`fetch-depth: 0`). Code 2 means that a name or an option was wrong, 126 that the browser or the server failed: neither says anything
 about the screens.
 
-Hover, focus, print styles and motion are not compared, nor is Safari, nor what changed on other sites: both versions get the same files from there. For how a
-changed screen looks, use `design look` and `design check`.
+Hover, focus, print styles and motion are not compared, nor is Safari, nor what changed on other sites: both versions get the same files from there. What a
+script places by its own sums, such as cards packed into columns, may count as changed when something beside it grew; if that is all, name it in `--meant`
+too. For how a changed screen looks, use `design look` and `design check`.
 
 ## Show it
 

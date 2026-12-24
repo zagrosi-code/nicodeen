@@ -1,0 +1,96 @@
+"""What scrolling drives on a page is at another point of its run once the page is longer, and only a change of its own is told."""
+from design_support import LAPTOP, MAP, PHONE, TABLET, held, plain, site  # noqa: F401
+
+SCENE = """<!doctype html><meta charset=utf-8><title>Dive</title><link rel=stylesheet href=styles.css><header class=bar><b id=depth>0 m</b><i class=far></i></header><h1>Down</h1>
+<section class=scene><div class=held><img src=map.svg width=200 height=100 alt="The harbour"><p>One</p><p>Two</p><p>Three</p><div class=late hidden>Deep</div></div></section><p class=end>There</p>
+<script>const scene = document.querySelector(".scene"), draw = () => { const run = scene.offsetHeight - innerHeight, share = Math.min(1, Math.max(0, (scrollY - scene.offsetTop) / run)); depth.textContent = Math.round(share * 4000) + " m";
+  document.querySelector("img").style.transform = `translateX(${share * 700}px)`; document.querySelectorAll(".held p").forEach((one, i) => { one.style.opacity = share * 3 > i ? 1 : .2; }); document.querySelector(".late").hidden = share < .5; document.querySelector(".far").style.width = `${scrollY / (document.documentElement.scrollHeight - innerHeight) * 1000}px`; }; addEventListener("scroll", draw); draw();</script>"""
+SEA = "*{box-sizing:border-box;margin:0}body{font:16px/24px sans-serif}.bar{position:fixed;inset:0 0 auto;background:#fff}h1{padding:80px 24px 24px;font-size:40px;line-height:48px}.scene{height:3000px}.held{position:sticky;top:0;height:100vh;padding:200px 24px}.end{height:600px}.far{display:block;height:4px;background:#246}.late::before{content:'So ';color:#246}"
+
+
+def test_what_scrolling_drives_is_no_change_when_the_page_above_it_grew(site):
+    old = {"index.html": SCENE, "styles.css": SEA, "map.svg": MAP}
+    assert site(old, {**old, "styles.css": SEA + "/* What comes into the page on the way is known in both. */"}) == ([], [], [])
+    own, followed, _ = site(old, {**old, "styles.css": SEA.replace("line-height:48px", "line-height:85px")})
+    assert own == ["h1 “Down”: line-height 48px → 85px, 152 → 189 px tall"]
+    assert followed == ["What scrolling drives is at another point of its run: i.far", "Other elements moved 37 px down", "The page is 37 px taller"]
+    # A scene that runs another way is a change, whatever the scroll does.
+    own, _, _ = site(old, {**old, "index.html": SCENE.replace("share * 700", "share * 300")})
+    assert own and all(line.startswith("img “The harbour”: transform ") for line in own)
+
+
+def test_a_new_look_of_what_scrolling_drives_is_told_though_the_page_grew(site):
+    bar = "<header>Shop</header>{}<div class=tall></div><script>addEventListener('scroll', () => document.querySelector('header').classList.toggle('scrolled', scrollY > 10))</script>"
+    style = "header{position:fixed;inset:0 0 auto;padding:20px;background:#eee}header.scrolled{background:%s;color:%s}.tall{height:2400px;padding-top:80px}.news{padding-top:80px}"
+    old, new = plain(bar.format(""), style % ("#fff", "#111")), plain(bar.format("<p class=news>Open again</p>"), style % ("#111", "#fff"))
+    own, followed, _ = site(old, new)
+    assert sorted(own) == ["header “Shop”: color #111111 → #ffffff, background-color #ffffff → #111111", "p.news “Open again”: new"], own
+    assert "Other elements moved 104 px down" in followed
+    assert site(old, {**new, "styles.css": old["styles.css"]})[0] == ["p.news “Open again”: new"]
+
+
+# A menu that marks the part in the middle of the screen, and stays in sight.
+SPY = """<nav><a>Price</a><a>Team</a><a>Help</a></nav><div class=intro>Intro</div><section>Price</section><section>Team</section><section>Help</section>
+<script>const spy = () => { const at = [...document.querySelectorAll("section")].findLastIndex(part => part.getBoundingClientRect().top < innerHeight / 2); document.querySelectorAll("a").forEach((one, i) => one.classList.toggle("on", i === at)); };
+  addEventListener("scroll", spy); spy();</script>"""
+PARTS = "nav{position:sticky;top:0;height:50px;background:#fff}a{color:#777}a.on{color:%s}.intro{height:%dpx}section{height:900px}"
+# Cards that light up while they are in sight, and only then.
+CARDS = """<div class=hero>Boats</div><main>{}</main><script>const eye = new IntersectionObserver(found => found.forEach(one => one.target.classList.toggle("on", one.isIntersecting)));
+  document.querySelectorAll("article").forEach(card => eye.observe(card));</script>"""
+LIT = "article{height:220px;margin:20px;background:#dde;opacity:0;transform:translateY(12px)}article.on{opacity:1;transform:none}.hero{height:%dpx}"
+
+
+def cards(*names):
+    return CARDS.format("".join(f"<article id={name.lower()}>{name}</article>" for name in names))
+
+
+FLEET = ("Ada", "Ben", "Cleo", "Dora", "Finn", "Gwen", "Hal")
+
+
+def test_a_mark_that_moves_with_the_reader_has_a_new_colour_though_it_lies_between_the_old_ones(site):
+    own, _, _ = site(plain(SPY, PARTS % ("#000", 700)), plain(SPY, PARTS % ("#444", 760)))
+    assert own == ["3 × a (such as “Price”, “Team” and “Help”): color #000000 → #444444", "div.intro “Intro”: height 700px → 760px, 700 → 760 px tall"]
+    own, followed, _ = site(plain(SPY, PARTS % ("#000", 700)), plain(SPY, PARTS % ("#000", 1500)))
+    assert own == ["div.intro “Intro”: height 700px → 1500px, 700 → 1,500 px tall"], own
+
+
+def test_a_bar_tells_a_new_look_from_another_point_of_its_run_on_a_page_of_two_screens(site):
+    page = "<header>Quay</header><div class=intro></div><script>addEventListener('scroll', () => { %s })</script>"
+    switched, run = page % "document.querySelector('header').classList.toggle('on', scrollY > 40)", page % "document.querySelector('header').style.opacity = 1 - scrollY / 1000"
+    style = "header{position:sticky;top:0;height:60px}header.on{background:rgba(20,40,200,%s)}.intro{height:%dpx}"
+    assert site(plain(switched, style % (.9, 1300)), plain(switched, style % (.3, 1360)))[0] == [
+        "div.intro: height 1300px → 1360px, 1,300 → 1,360 px tall", "header “Quay”: background-color #1428c8 at 90% → #1428c8 at 30%"]
+    own, followed, _ = site(plain(run, style % (1, 1300)), plain(run, style % (1, 1360)))
+    assert own == ["div.intro: height 1300px → 1360px, 1,300 → 1,360 px tall"] and followed[0] == "What scrolling drives is at another point of its run: header"
+
+
+def test_a_card_that_slid_out_of_the_first_screen_was_not_hidden(site):
+    own, followed, _ = site(plain(cards(*FLEET), LIT % 400), plain(cards(*FLEET), LIT % 460), TABLET)
+    assert own == ["div.hero “Boats”: height 400px → 460px, 400 → 460 px tall"] and followed[0] == "What scrolling drives is at another point of its run: #finn"
+
+
+def test_a_card_that_came_or_that_never_lights_up_is_told_among_those_that_do(site):
+    old = plain(cards(*FLEET), LIT % 400)
+    own, _, _ = site(old, plain(cards(*FLEET[:5], "Eve", *FLEET[5:]), LIT % 400))
+    assert own == ["#eve “Eve”: new"]
+    own, _, _ = site(old, {**old, "index.html": plain(cards(*FLEET), "")["index.html"].replace("(card => eye", "(card => card.id !== 'finn' && eye"), "styles.css": old["styles.css"].replace("400px", "430px")})
+    assert own == ["div.hero “Boats”: height 400px → 430px, 400 → 430 px tall", "#finn “Finn”: hidden now, opacity 1 → 0, transform none → translate(0px, 12px)"]
+
+
+def test_a_mark_on_the_first_screen_goes_by_what_lies_there(site):
+    page, short = SPY.replace("<script>", "<footer></footer><script>"), PARTS.replace("900px", "200px") + "footer{height:1500px}"
+    for size, before, now in ((LAPTOP, 150, 330), (PHONE, 900, 1080)):  # A phone shows 2,120 px of a page that was not made for it.
+        own, followed, _ = site(plain(page, short % ("#000", before)), plain(page, short % ("#000", now)), size)
+        assert own == [f"div.intro “Intro”: height {before}px → {now}px, {before:,} → {now:,} px tall"] and followed[0].startswith("What scrolling drives is at another point of its run: a")
+
+
+def test_what_runs_with_its_own_place_on_the_screen_is_read_at_the_same_place(site):
+    # The first picture runs from the start, the second only while it is near, and keeps where that left it. The gauge comes into sight on the way.
+    page = """{}<div class=hero><img id=one src=map.svg alt=Buoy></div><div class=gap></div><div class=hero><img id=two src=map.svg alt=Boat></div><div class=gap></div><aside><i></i></aside><script>const near = box => box.top < innerHeight && box.bottom > 0,
+      run = () => {{ for (const one of document.querySelectorAll("img")) {{ const box = one.parentNode.getBoundingClientRect(); if (one.id === "one" || near(box)) one.style.transform = `translateY(${{((box.top + box.height / 2 - innerHeight / 2) * -.09).toFixed(2)}}px)`; }}
+        const all = document.documentElement.scrollHeight - innerHeight; document.querySelector("aside").style.cssText = `opacity:${{scrollY > 300 ? 1 : 0}};--run:${{scrollY / all}}`; }}; addEventListener("scroll", run); run();</script>"""
+    style = ".hero{height:500px;padding:100px}img{display:block;width:400px;height:200px}.gap{height:1100px}aside{position:fixed;right:20px;top:200px;width:9px;height:176px;background:#ccc}i::after{content:'';position:absolute;right:0;width:20px;height:2px;background:#246;top:calc(var(--run)*176px)}.news{height:64px;background:%s}"
+    own, _, _ = site(plain(page.format(""), style % "#7a7a7a"), plain(page.format("<div class=news>Open today</div>"), style % "#7a7a7a"))
+    assert own == ["div.news “Open today”: new"], own
+    own, _, _ = site(plain(page.format("<div class=news>Open today</div>"), style % "#7a7a7a"), plain(page.format("<div class=news>Open today</div>").replace("* -.09", "* -.2"), style % "#7a7a7a"))
+    assert len(own) == 2 and all("transform translateY(" in line or "transform translate(" in line for line in own), own

@@ -63,6 +63,7 @@ class LeftOut:
     repo: Path
     folders: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
+    asked: set[str] = field(default_factory=set)  # Those of its files that a page asked for in vain and can do without.
 
     def __str__(self) -> str:
         """What to add when a server or a page in the copies fails."""
@@ -76,21 +77,21 @@ class LeftOut:
 
 
 @contextmanager
-def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind.Watch) -> Iterator[tuple[list[str], list[str], LeftOut]]:
+def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind.Watch, submodules: dict[str, str]) -> Iterator[tuple[list[str], list[str], LeftOut]]:
     """The addresses of the command's two servers, one in the old version's checkout and one in another that holds the files as they are now, what a reader
-    should know of the copies, and what neither has."""
+    should know of the copies, and what neither has. `submodules` are those that changed, and the commit they were at if that is not in the old version."""
     installed_browser.confined()
     with rehearsal.scratch(repo, dict(os.environ), within=beside(repo)) as (now, setup):
         watch.over(str(now.parent))
         if provenance.commit_id(repo, "HEAD"):
             rehearsal._git(now, setup, "read-tree", "HEAD")  # A build may ask Git which commit this is.
-        notes, left = _copied(repo, now, before)
+        notes, left = _copied(repo, now, before, submodules)
         print(f"Starting {wording.printable_text(command)} in a copy of each version. That may take some minutes.", file=sys.stderr, flush=True)
         with _Server(command, before / inside, before.parent / "before.log", watch) as first, _Server(command, now / inside, now.parent / "now.log", watch) as second:
             yield _addresses(left, first, second), notes, left
 
 
-def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], LeftOut]:
+def _copied(repo: Path, now: Path, before: Path, submodules: dict[str, str]) -> tuple[list[str], LeftOut]:
     """Copy the files as they are into `now`, and give both copies what a server needs and Git doesn't keep. Gives notes on that, and what was left out."""
     def names(*options: str) -> list[str]:
         return list(dict.fromkeys(site_pages.git_names(repo, "ls-files", *options, "--exclude-standard", "-z")))
@@ -103,8 +104,10 @@ def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], LeftOut]:
                 _packages(repo, source, copy / name)
         elif source.is_dir() and not storage.linked(source):
             if not name.endswith("/"):  # A repository in this one. Git knows its commit, and the files are here only as they are now.
-                notes.append(f"{name} is a submodule, so both versions got it as it is now.")
-                for copy in (before, now):
+                if commit := submodules.get(name):
+                    notes.append(f"{name} changed, but the commit that it was at is not here. Both versions got it as it is now, so what that did was not compared. "
+                                 f"Fetch it with `git -C {name} fetch origin {commit}`.")
+                for copy in (now,) if submodules.get(name) == "" else (before, now):
                     shutil.copytree(source, copy / name, symlinks=True, ignore=shutil.ignore_patterns(".git", *INSTALLED), dirs_exist_ok=True)
         elif os.path.lexists(source):
             (now / name).parent.mkdir(parents=True, exist_ok=True)
@@ -127,13 +130,18 @@ def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], LeftOut]:
                 (copy / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, copy / name)
                 (copy / name).chmod(0o600)  # It may hold secrets, and goes with the copy.
-    if moved := sorted(name for name in names("--cached") if Path(name).name in LOCKS and not _alike(repo / name, before / name)):
+    if moved := sorted(name for name in names("--cached") if Path(name).name in LOCKS and not alike(repo / name, before / name)):
         notes.append(f"{', '.join(moved)} changed, and both versions ran with the packages that are installed now.")
     return notes, left
 
 
-def _alike(one: Path, other: Path) -> bool:
-    return one.is_file() == other.is_file() and (not one.is_file() or one.read_bytes().splitlines() == other.read_bytes().splitlines())  # Git on Windows changes how lines end.
+def alike(one: Path, other: Path) -> bool:
+    """Whether two files, or none, say the same."""
+    try:
+        here, there = one.read_bytes(), other.read_bytes()
+    except OSError:  # One of them is not there.
+        return one.exists() == other.exists()
+    return here == there or here.replace(b"\r\n", b"\n") == there.replace(b"\r\n", b"\n")  # Git on Windows changes how lines end.
 
 
 def _packages(repo: Path, source: Path, target: Path) -> None:

@@ -18,7 +18,7 @@ HEAD = "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport con
 SHOP = {
     "index.html": f"{HEAD}<h1>Shop</h1><button class=button>Buy</button><p><a href=team.html>Team</a> <a href=/logout>Log out</a></p>",
     "team.html": f"{HEAD}<h1>Team</h1><button class=button>Invite</button> <button class=button>Ask</button>",
-    "terms.html": "<!doctype html><html lang=en><meta charset=utf-8><title>Terms</title><h1>Terms</h1><p>Plain words.</p>",
+    "terms.html": "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Terms</title><h1>Terms</h1><p>Plain words.</p>",
     "styles.css": "body{margin:24px;font:16px/24px sans-serif}h1{font-size:32px;line-height:40px}.button{width:120px;height:40px;background:#1f6feb;color:#fff}",
     "notes.md": "Not a page.",
 }
@@ -127,6 +127,7 @@ def test_folders_and_addresses_give_the_answer_that_git_gives(tmp_path, compare)
     old, new = write(tmp_path / "old", SHOP), write(tmp_path / "new", {**SHOP, **TALLER, "index.html.bak": SHOP["index.html"]})
     code, folders = compare(tmp_path, "--before", "old", "--after", "new", *WIDE)
     assert code == 0 and folders["changed"] == ["index.html", "team.html"] and folders["through"] == {"index.html": ["styles.css"], "team.html": ["styles.css"]}
+    assert compare(tmp_path, "team.html", "--before", "old", "--after", "new", *WIDE)[1]["changed"] == ["team.html"]
     (new / "terms.html").unlink()
     code, gone = compare(tmp_path, "--before", "old", "--after", "new", *WIDE)
     assert (code, gone["lost"], gone["new"]) == (1, ["terms.html"], [])
@@ -142,7 +143,7 @@ def test_folders_and_addresses_give_the_answer_that_git_gives(tmp_path, compare)
 
 def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_change(compare, tmp_path):
     def answers(path):
-        return None if path == "/broken" else "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a>" if path == "/" else ""
+        return 500 if path == "/broken" else "<!doctype html><title>Shop</title><h1>Shop</h1><a href=/broken>Broken</a><a href=/old>Old</a>" if path == "/" else ""
 
     with server(answers) as address:
         both = ("--before", address, "--after", address, *WIDE)
@@ -154,6 +155,36 @@ def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_cha
         for page, wanted in (("/broken", 126), ("/old", 2)):
             code, data = compare(tmp_path, page, *both)
             assert code == wanted and data["error"].startswith(f"Nothing was compared: {page} cannot be opened in either version: the server answers "), data
+    code, data = compare(tmp_path, "/list?page=2", *both)
+    assert (code, data["error"]) == (126, "Nothing was compared: /list?page=2 cannot be opened in either version: net::ERR_CONNECTION_REFUSED. Is its server running?")
+
+
+def test_an_old_page_that_its_server_refused_is_no_new_one(compare, tmp_path):
+    page = "<!doctype html><title>Shop</title><h1>Shop</h1>"
+    old = {"/": page, "/prices": 500, "/orders": 403}
+    with server(lambda path: old.get(path, "")) as before, server(lambda _: page) as after:
+        code, data = compare(tmp_path, *old, "/help", "--before", before, "--after", after, "--meant", "/help", *WIDE)
+        assert (code, data["same"], data["new"], data["blocked"]) == (1, ["/"], ["/help"], {name: f"cannot be compared, as the old version cannot be opened: the server answers {old[name]}" for name in ("/prices", "/orders")})
+
+
+def test_a_key_in_the_address_of_a_page_is_written_nowhere(compare, tmp_path):
+    keys = ["k7" * 12, "m4" * 12]
+
+    def answers(words):
+        links = "".join(f"<a href='/invite?token={key}'>Come in</a>" for key in keys)
+        return lambda path: f"<!doctype html><title>Shop</title><h1>Shop</h1>{links}" if path == "/" else f"<!doctype html><title>Come in</title><h1>{words}</h1>"
+
+    with server(answers("Welcome")) as before, server(answers("Come aboard")) as after:
+        code, data = compare(tmp_path, "--before", before, "--after", after, "--out", "report", *WIDE)
+    assert (code, data["changed"]) == (0, ["/invite?token=…", "/invite?token=… (2)"])
+    written = json.dumps(data) + "".join(f"{file.name} {file.read_bytes().decode(errors='replace')}" for file in (tmp_path / "report").iterdir())
+    assert "invite-token-2-now.png" in written and not any(key in written for key in keys)
+
+
+def test_a_new_page_that_was_meant_still_fails_for_what_is_wrong_with_it(shop, compare):
+    write(shop, {"help.html": SHOP["terms.html"].replace("Terms", "Help") + "<div style=width:900px>Wide</div><script>console.error('No answers')</script>"})
+    code, data = compare(shop, "help.html", "--meant", "help.html", *WIDE)
+    assert (code, data["new"], data["stray"]) == (1, ["help.html"], []) and [row["says"].split(" at ")[0] for row in data["wrong"]] == ["runs 108 px past the edge of its screen", "logs Console: No answers"], data
 
 
 def test_a_page_that_nobody_can_read_leaves_the_answer_for_the_others(shop, compare, monkeypatch):
@@ -175,7 +206,7 @@ def test_a_page_that_nobody_can_read_leaves_the_answer_for_the_others(shop, comp
         return compare(shop, *args, *WIDE)
 
     write(shop, TALLER)
-    slow = "the page did not answer in time (Runtime.evaluate did not finish within 60 seconds.)"
+    slow = "it did not answer within 60 seconds"
     for which, state, why in ((("now", "before"), "unread", f"cannot be read in either version: {slow}"), (("now",), "lost", f"can no longer be read: {slow}"),
                               (("before",), "unread", f"cannot be compared, as the old version cannot be read: {slow}")):
         code, data = answer(which)
@@ -243,7 +274,17 @@ def test_what_only_the_dark_shows_further_down_is_told(shop, compare):
     assert code == 0 and says(data) == [(["terms.html"], "img “Map”: drawn differently in the dark at 800 px")]
 
 
-def test_a_repository_in_the_project_counts_as_it_is_until_it_is_at_another_commit(shop, compare):
+def test_a_file_that_only_the_dark_look_loads_is_no_file_that_no_screen_loads(shop, compare):
+    sign = "<svg xmlns='http://www.w3.org/2000/svg' width='90' height='30'><rect width='90' height='30' fill='%s'/></svg>"
+    write(shop, {"day.svg": sign % "#246", "night.svg": sign % "#9cf", "terms.html": SHOP["terms.html"] + "<picture><source srcset=night.svg media='(prefers-color-scheme:dark)'><img src=day.svg alt=Logo></picture>"})
+    commit(shop, "Logo")
+    write(shop, {"night.svg": sign % "#fc9"})
+    code, data = compare(shop, "--before", "HEAD", "--meant", "nothing", *WIDE)
+    assert code == 1 and says(data) == [(["terms.html"], "img “Logo”: drawn differently in the dark at 800 px")]
+    assert data["notes"] == [] and data["looked_at"]["index.html"]["at"] == ["800 px"]  # It has no look for the dark.
+
+
+def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, tmp_path):
     theme = write(shop / "theme", {"theme.css": "h1{color:#246}"})
     git_out(theme, "init", "-q", "-b", "main")
     commit(theme)
@@ -252,10 +293,18 @@ def test_a_repository_in_the_project_counts_as_it_is_until_it_is_at_another_comm
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css").replace("<h1>Team", "<h1>Our team")})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
     assert code == 0 and says(data) == [(["team.html"], "h1 “Our team”: “Team” → “Our team”")]
+    was = git_out(theme, "rev-parse", "HEAD").strip()
     write(theme, {"theme.css": "h1{color:#c00}"})
+    for step in (lambda: None, lambda: commit(theme)):  # Edited, and then at another commit.
+        step()
+        code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
+        assert code == 0 and says(data) == [(["team.html"], "h1 “Our team”: “Team” → “Our team”, color #224466 → #cc0000")], data
+    (theme / ".git").rename(tmp_path / "elsewhere")
+    git_out(theme, "init", "-q", "-b", "main")
     commit(theme)
     code, data = compare(shop, "--before", "HEAD", *WIDE)
-    assert (code, data["same"]) == (1, ["index.html", "terms.html"]) and data["blocked"]["team.html"].startswith("loads theme/theme.css from theme, a repository of its own that is at another commit")
+    assert (code, data["same"], data["blocked"]) == (1, ["index.html", "terms.html"], {
+        "team.html": f"loads theme/theme.css, and the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
 
 
 def test_a_folder_within_a_site_takes_its_styles_from_above(shop, compare):
@@ -351,6 +400,8 @@ def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     write(shop, {"sign.svg": blue})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
     assert code == 2 and data["error"] == "Nothing was compared: terms.html loads sign.svg, whose old version is out of reach: Git LFS has it elsewhere. Fetch it with `git lfs fetch --all`."
+    code, data = compare(shop, "--before", "HEAD", "index.html", "terms.html", *WIDE)
+    assert (code, data["same"], [*data["blocked"]], data["notes"]) == (1, ["index.html"], ["terms.html"], [])
     write(shop, {f".git/lfs/objects/{oid[:2]}/{oid[2:4]}/{oid}": red})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
     assert code == 0 and says(data) == [(["terms.html"], "img “Sign”: drawn differently")]

@@ -7,7 +7,7 @@
     OWN =
       "background-color background-image border border-radius outline box-shadow opacity filter backdrop-filter mix-blend-mode clip-path mask-image rotate scale " +
       "text-decoration text-overflow object-fit object-position display position float flex-direction flex-wrap flex-grow flex-shrink order justify-content align-items align-content " +
-      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count picture rows cols title options",
+      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count column-width picture rows cols title options",
     // As they are written, for a share of the page or `auto` says more than the pixels it comes to.
     WRITTEN = "transform translate padding margin inset width height min-width min-height max-width max-height flex-basis row-gap column-gap grid-template-columns grid-template-rows",
     SIDES = ["top", "right", "bottom", "left"],
@@ -62,22 +62,41 @@
       // An id is another one after the next build, and what lies behind it is among the parts.
       ...[...part.attributes].filter(({ name }) => !MUTE.test(name) && !INK.includes(name)).map(({ name, value }) => `${name}=${name.endsWith("href") ? value.replace(/^#.*|^[^#]*(?=#)/, "") : value}`)].join();
   };
+  // Whether a part is put away for now. What others draw with is never in sight itself.
+  const away = (part, el) => {
+    if (part.closest("defs, symbol, clipPath, mask, marker, pattern, linearGradient, radialGradient, filter")) return false;
+    if (getComputedStyle(part).visibility !== "visible") return true;
+    for (let one = part; one && one !== el; one = one.parentElement) if (getComputedStyle(one).display === "none") return true;
+    return false;
+  };
   const picture = el => {
     if (el.localName === "svg") {
-      const all = parts(el), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(source).filter(href => !/^(#|data:|$)/.test(href));
+      const every = parts(el), all = every.length > 4000 ? every : every.filter(part => !away(part, el)), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(source).filter(href => !/^(#|data:|$)/.test(href));
       return [digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...(all.length > 4000 ? [el.innerHTML] : all.map(part => ink(part, around)))].join("\n")), ...new Set(files.map(whole))].join(" ");
     }
     const [w, h] = { img: [el.naturalWidth, el.naturalHeight], video: [el.videoWidth, el.videoHeight], canvas: [el.width, el.height] }[el.localName] ?? [];
     return w === undefined ? "" : `${w} × ${h}`;
   };
-  const lines = el => {
-    const range = document.createRange(), tops = [];
+  // On how many lines an element's own words stand, and where in its box.
+  const lines = (el, box) => {
+    const range = document.createRange(), tops = [], places = [];
     for (const node of el.childNodes)
       if (node.nodeType === 3 && node.data.trim()) {
         range.selectNodeContents(node);
-        for (const r of range.getClientRects()) if (r.width && !tops.some(top => Math.abs(top - r.top) < r.height / 2)) tops.push(r.top);
+        for (const r of range.getClientRects()) if (r.width) {
+          if (!tops.some(top => Math.abs(top - r.top) < r.height / 2)) tops.push(r.top);
+          places.push(...[r.left - box.left, r.top - box.top, r.width].map(one => Math.round(one * 10)));
+        }
       }
-    return tops.length;
+    return [tops.length, digest(places.join())];
+  };
+
+  // The lengths that stand on an element itself, where a script puts those it works out.
+  const sums = el => {
+    const own = el.style, drawing = el.localName === "svg", has = name => own.getPropertyValue(name) || (drawing && el.hasAttribute(name));
+    if (!own?.length && !drawing) return "";
+    if ([...own].some(name => name.startsWith("--"))) return names[2].join(" ");
+    return names[2].filter(name => (name === "inset" ? SIDES : name === "padding" || name === "margin" ? SIDES.map(side => `${name}-${side}`) : [name]).some(has)).join(" ");
   };
 
   // Everything that decides how an element looks, but what is the same without effect, such as the colour of no border, is left out.
@@ -100,7 +119,12 @@
       title: () => (el === root ? clean(document.title) : ""),
       options: () => (el?.localName === "select" ? cut([...el.options].map(one => clean(one.label)).join(", ")) : ""),
     };
-    const written = name => { try { return map?.get(name)?.toString() ?? get(name); } catch { return get(name); } };
+    // What comes before or after an element gives away only what its lengths come to, and how far it is moved without a unit.
+    const written = name => {
+      let value;
+      try { value = map?.get(name)?.toString(); } catch { /* A length that cannot be written down as it is. */ }
+      return value ?? get(name).replace(/^(matrix\((?:[^,]+, ){4})([^,]+), ([^)]+)\)$/, "$1$2px, $3px)");
+    };
     const length = name =>
       name === "inset" ? (get("position") === "static" ? "" : shorthand(SIDES.map(written)))
         : name === "padding" || name === "margin" ? shorthand(SIDES.map(side => written(`${name}-${side}`))) : written(name);
@@ -139,12 +163,12 @@
           : left[2] - left[0] > 0.5 && left[3] - left[1] > 0.5 && r.right + scrollX > 0 && r.bottom + scrollY > 0 ? 2 : 1,
         [x, y] = pin ? [0, 0] : held.inner ? [reader.scrollLeft + scrollX, reader.scrollTop + scrollY] : [scrollX, scrollY], said = words(el),
         where = [round(r.left + x), round(r.top + y), round(r.width), round(r.height)];
-      tell(at, up, [see, pin ? 1 : 0, ...where, said && see && !drawn(el) ? lines(el) : 0, look(s, el.computedStyleMap(), el), said],
+      tell(at, up, [see, pin ? 1 : 0, ...where, ...(said && see && !drawn(el) ? lines(el, r) : [0, ""]), sums(el), look(s, el.computedStyleMap(), el), said],
         () => [el.localName, el.getAttribute("id") ?? "", el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
           fits(el)]);
       if (shows && !drawn(el)) for (const part of ["::before", "::after"]) {
         const own = getComputedStyle(el, part), content = own.content;
-        if (content !== "none" && content !== "normal" && own.display !== "none") tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, look(own), cut(here(clean(content.replace(/^"([^]*)"$/, "$1"))))], () => [part, "", "", "", "", fits(el)]);
+        if (content !== "none" && content !== "normal" && own.display !== "none") tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, "", "", look(own), cut(here(clean(content.replace(/^"([^]*)"$/, "$1"))))], () => [part, "", "", "", "", fits(el)]);
       }
     }
     const own = { pin, clip: insides, placed: place !== "static" || s.transform !== "none" ? insides : held.placed, inner: held.inner || (el === reader && reader !== scroller), shows, waits };
@@ -152,7 +176,9 @@
     if (el.shadowRoot) for (const kid of kids(el.shadowRoot)) read(kid, at, own);
     for (const kid of kids(el)) read(kid, at, own);
   })(root, -1, { pin: false, clip: null, placed: null, inner: false, shows: true, waits: false });
-  const scripts = [...document.scripts].filter(one => !one.src && !/json|template|text\/(?!javascript)/.test(one.type)).map(one => one.text);
+  // What the page's own scripts draw comes from them, or from the numbers that the page keeps for them: as JSON, or beside the drawing.
+  const scripts = [...document.scripts].filter(one => !one.src && !/ld\+json|map|rules|template|text\/(?!javascript)/.test(one.type)).map(one => one.text);
+  for (const one of document.querySelectorAll("svg, canvas")) for (let el = one, far = 0; el && far < 3; el = el.parentElement, far++) scripts.push(...Object.values(el.dataset));
   return { names, looks, kin, rows, scripts: digest(scripts.join("\n")), width: scroller.scrollWidth, height: Math.round(reader === scroller ? scroller.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight), top: reader === scroller ? scrollY : reader.scrollTop,
     scale: visualViewport.scale }; // A phone shrinks a page that is wider than its screen.
 }

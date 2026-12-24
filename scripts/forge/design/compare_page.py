@@ -88,7 +88,7 @@ def _content(looks: list[Look], data: dict[str, Any], site: str) -> dict[str, An
     return {"title": title, "site": site.split(",")[0], "lines": [", ".join(filter(None, (site, f"{today.day} {today:%B %Y}"))), f"Compared with {data['compared_with']}.", *more],
             "before": data["compared_with"].split(",")[0], "screens": screens, "rest": _report.rest(data),
             "wrong": [*({"screen": row["screen"], "says": row["says"], "text": f"{row['screen']} {row['says']}{' ' + row['at'] if row['at'] else ''}"} for row in data["wrong"]),
-                      *({"screen": screen, "says": why, "text": f"{screen} {why.rstrip('.')}, so it was not compared"} for screen, why in data["blocked"].items())]}
+                      *({"screen": screen, "says": why, "text": f"Not compared: {screen} {why}"} for screen, why in data["blocked"].items())]}
 
 
 def _fence(words: str, least: int = 1) -> str:

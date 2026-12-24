@@ -29,7 +29,7 @@ FILMS = {"canvas", "video", "iframe", "object", "embed"}  # What draws by means 
 ADDRESS = re.compile(r'url\("([^"]*)"\)')
 SPOKEN = {"title", "options"}  # What an element says where no picture shows it: in the browser's tab, or once a list is opened.
 # Properties that say how an element is laid out, which shows by where it and its neighbours lie, or not at all.
-LAYOUT = PUSHES | {"flex-direction", "flex-wrap", "justify-content", "align-items", "align-content", "justify-items", "grid-auto-flow", "overflow", "z-index", "box-sizing", "aspect-ratio", "column-count", "padding",
+LAYOUT = PUSHES | {"flex-direction", "flex-wrap", "justify-content", "align-items", "align-content", "justify-items", "grid-auto-flow", "overflow", "z-index", "box-sizing", "aspect-ratio", "column-count", "column-width", "padding",
                    "width", "height", "min-width", "min-height", "max-width", "max-height", "row-gap", "column-gap", "grid-template-columns", "grid-template-rows"}
 
 Box = tuple[float, float, float, float]
@@ -196,7 +196,7 @@ class Pictures:
                 if count:
                     seen.setdefault(index, set()).add(stop)
             told = {change.now: index for index, change in enumerate(changes) if change.kind == "own"}
-            altered = {change.now for change in changes if change.kind == "own" and not THROUGH.isdisjoint(fact.name for fact in change.facts)}
+            altered = {change.now for change in changes if change.kind in ("own", "then") and not THROUGH.isdisjoint(fact.name for fact in change.facts)}
             counts = dict(zip(drawn, got["counts"][len(asked):]))
             apart = [at for at, count in counts.items() if abs(count) >= LEAST]
             films = [now.box(moment.news[at]) for at in apart if new.kin[at].tag in FILMS]
@@ -218,6 +218,10 @@ class Pictures:
         if not any(change.kind == "own" for change in changes):  # There is nothing that a picture could follow.
             for change in changes:
                 change.kind = "own" if change.facts == [Fact("picture", "", "")] else change.kind
+            grown = {change.now: index for index, change in enumerate(changes) if change.size and change.now is not None}
+            if not any(change.kind == "own" for change in changes) and (inner := [at for at in new.kin if at in grown and grown.keys().isdisjoint(moments[0].below[at])]):
+                changes[index := grown[inner[0]]].kind = "own"  # What no element tells of made it grow, such as its first letter.
+                seen.setdefault(index, {stop for stop, moment in enumerate(moments) if self._sight(moment, stop, inner[0])})
         return seen
 
     def _pushed(self, moments: list[Moment], changes: list[Change], seen: dict[int, set[int]], dark: list[int]) -> None:
@@ -311,22 +315,32 @@ class Pictures:
         return bool(row and row.see == 2 and meets(moment.new.stops[stop].box(row), self.size))
 
     def _strayed(self, moment: Moment, was: Stop, now: Stop) -> tuple[list[tuple[int, Box]], list[tuple[int, Box]]]:
-        """The elements that lie elsewhere on the screen than before, with their boxes in either picture. What went along inside another goes without saying."""
+        """The elements that lie elsewhere on the screen than before, or their words do, with their boxes in either picture. What went along inside another goes without saying."""
         found: tuple[list[tuple[int, Box]], ...] = [], []
         away: dict[int, tuple[tuple[float, float], Box]] = {}  # How far, and where it draws now.
         for at, kin in moment.new.kin.items():
-            if not (rows := moment.drawn(at)) or moment.size(at):
+            if not (rows := moment.drawn(at)):
                 continue
             before, after = was.box(rows[0]), now.box(rows[1])
-            far = round(after[0] - before[0], 2), round(after[1] - before[1], 2)
-            if any(far):
-                room = max(_room(row.look, moment.names) for row in rows)
+            far, room = (round(after[0] - before[0], 2), round(after[1] - before[1], 2)), max(_room(row.look, moment.names) for row in rows)
+            if moment.size(at) or not any(far):
+                if self._reset(moment, at, rows, any(far)):
+                    for side, box in zip(found, (before, after)):
+                        side.append((at, _wider(box, room)))
+            else:
                 away[at] = far, _wider(after, room)
                 if kin.up not in away or away[kin.up][0] != far or not _within(away[at][1], away[kin.up][1]):
                     for side, box in zip(found, (before, after)):
                         if meets(wide := _wider(box, room), self.size):
                             side.append((at, wide))
         return found
+
+    def _reset(self, moment: Moment, at: int, rows: tuple[Row, Row], moved: bool) -> bool:
+        """Whether the words of an element that has another size, or that is where it was, lie elsewhere for a reason that is told of another. Nobody says where those before and after it lie."""
+        resized = moment.size(at) is not None
+        if moment.new.kin[at].tag.startswith("::"):
+            return moment.paints(moment.new, rows[1], at) and (resized or rows[1].look[moment.names.index("position")] in ("static", "relative") and moment.prompted(at))
+        return bool(rows[1].words) and (moved or rows[0].laid != rows[1].laid) and (resized or moment.prompted(at))
 
     def _at(self, moment: Moment, stop: Stop, x: float, y: float) -> int:
         """The smallest element around a point."""

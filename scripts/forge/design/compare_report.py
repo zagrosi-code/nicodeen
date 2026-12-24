@@ -168,7 +168,8 @@ def followed(looks: list[Look]) -> list[str]:
 
     said = [f"{group.subject}: {', '.join(group.what)}{on(look for look, _ in group.found)}" for group in groups]
     if len(said) > FOLLOWED:
-        said[FOLLOWED - 1:] = [f"{wording.plural(len(said) - FOLLOWED + 1, 'more element')} took another size"]
+        rest = {(look.screen, told.name) for group in groups[FOLLOWED - 1:] for look, told in group.found}
+        said[FOLLOWED - 1:] = [f"Different with it as well: {wording.plural(len(rest), 'more element')}"]
     for name, start in (("scroll", "What scrolling drives is at another point of its run"), ("picture", "Drawn differently with it")):
         if went[name]:
             said.append(f"{start}: {listed(dict.fromkeys(name for group in went[name] for name in group.names), 4)}{on(look for group in went[name] for look, _ in group.found)}")
