@@ -120,10 +120,43 @@ def test_a_rule_that_can_no_longer_be_checked_says_so(tmp_path):
     adopt(root, "structure", "--confirm", "ARCH-knex-in-src-db", "--confirm", "ARCH-src-db-below")
     edit(root, ".nicodeen/rules/arch-src-db-below.md", "uses nothing from the rest of", "keeps away from the rest of")
     edit(root, ".nicodeen/rules/arch-knex-in-src-db.md", "`src/db/**` uses", "`src/store/**` uses")
-    payload = adopt(root, "check")[1]
-    assert "ARCH-knex-in-src-db is about src/store/**, which is gone. Word it again, or remove .nicodeen/rules/arch-knex-in-src-db.md if the user drops it." in payload["findings"]
-    assert payload["gaps"][-1] == "ARCH-src-db-below in .nicodeen/rules/arch-src-db-below.md, which is worded in its own way, so that only a review can hold the code to it"
-    assert "keeps away from the rest of" in shown(root, "structure")
+    code, payload = adopt(root, "check")
+    assert code == 1 and [one for one in payload["findings"] if "ARCH-" in one] == [
+        "ARCH-knex-in-src-db is about src/store/**, which is gone. Word it again, or remove .nicodeen/rules/arch-knex-in-src-db.md if the user drops it.",
+        "ARCH-src-db-below can't be checked as .nicodeen/rules/arch-src-db-below.md words it. Give its first sentence the form that adopt structure wrote, with what may go against it at the end: ..., apart from `src/a.ts`, `src/b/**`. "
+        "Or take ARCH- off its ID, and only reviews hold the code to it."]
+    printed = shown(root, "structure")
+    assert "keeps away from the rest of" in printed and "Can't be checked as it is worded" in printed
+    edit(root, ".nicodeen/rules/arch-src-db-below.md", "**ARCH-src-db-below**", "**DB-BELOW**")
+    assert not [one for one in adopt(root, "check")[1]["findings"] if "arch-src-db-below" in one]
+
+
+@pytest.mark.parametrize("ending,through", [
+    (", apart from `src/api/report.ts`", True), (" except `src/api/report.ts`", True), (" (except for `src/api/report.ts`)", True), (", other than `src/api/report.ts` and `src/main.ts`", True),
+    (", except in `src/main.ts`, `src/api/report.ts`, and `src/old/**`, which go next year", True), (", but not `src/api/report.ts`", True), (" excluding `src/main.ts`", False), ("", False)])
+def test_what_may_go_against_a_line_is_read_however_a_person_puts_it(tmp_path, ending, through):
+    root = adopted_shop(tmp_path)
+    layered(root)
+    adopt(root, "structure", "--confirm", "ARCH-knex-in-src-db")
+    edit(root, ".nicodeen/rules/arch-knex-in-src-db.md", "uses `knex`, apart from `src/api/report.ts`.", f"uses `knex`{ending}.")
+    findings = [one for one in adopt(root, "check")[1]["findings"] if "ARCH-" in one]
+    assert (not findings) if through else len(findings) == 1 and findings[0].startswith("ARCH-knex-in-src-db is broken in src/api/report.ts:1.")
+
+
+def test_a_modules_own_file_beside_its_folder_is_part_of_it(tmp_path):
+    """As `src/db.rs` is for `src/db/`: what it uses and who uses it counts for the folder."""
+    write(tmp_path, {"Cargo.toml": RUST, "src/main.rs": "mod cmd;\nmod db;\nmod import;\n", "src/db.rs": "mod dir;\nuse serde_json::Value;\n", "src/db/dir.rs": "use serde_json::Value;\n",
+                     "src/import.rs": "mod z;\nuse crate::db::Db;\n", "src/import/z.rs": "use crate::db::Db;\n", "src/import/fasd.rs": "use crate::db::dir::Dir;\n", "src/cmd.rs": "mod add;\nuse crate::db::Db;\n", "src/cmd/add.rs": "use crate::db::Db;\n"})
+    found = lines(tmp_path, "--all")
+    assert {own: (row["says"], row["support"], row["breaks"]) for own, row in found.items()} == {
+        "ARCH-serde-json-in-src-db": ("Only `src/db/**` uses `serde_json`.", "2 files there; 5 files elsewhere go through them", []),
+        "ARCH-src-db-below": ("`src/db/**` uses nothing from the rest of `src/**`.", "5 files elsewhere use `src/db/**`", [])}
+    adopt(tmp_path, "structure", "--confirm", "ARCH-src-db-below")
+    assert "ARCH-src-db-below" in helper("rules", "select", "--target-dir", str(tmp_path), "--touched", "src/db.rs")[1]
+    write(tmp_path, {"src/db/dir.rs": "use crate::import::Importer;\n", "src/db.rs": "mod dir;\nuse crate::cmd::add::run;\n"})
+    assert adopt(tmp_path, "structure")[1]["confirmed"][0]["breaks"] == ["src/db.rs:2 uses src/cmd/add.rs", "src/db/dir.rs:1 uses src/import.rs"]
+    rule = tmp_path / ".nicodeen/rules/arch-src-db-below.md"
+    assert "at its end: ..., apart from `src/a.ts`, `src/b/**`." in rule.read_text(encoding="utf-8")
 
 
 def test_folders_kept_apart(tmp_path):

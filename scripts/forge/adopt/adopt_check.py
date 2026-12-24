@@ -259,8 +259,7 @@ def check(target: Path, given: str | None = None, only: str | None = None) -> di
         strayed = {own for name in product.lost for own in _observed.read(product.folder / name).behaviors}
         findings += [f"{own} stands in {product.brief}, but no area and no planned unit has it." for own in product.said if own not in {*owners, *product.planned, *strayed}]
         findings += [_adopted.astray(name) for name in product.lost] + _adopted.misnumbered(product.folder) + _orphans(target)
-        broken, unread = _structure.broken(target, project)
-        findings, gaps = findings + broken, gaps + unread
+        findings += _structure.broken(target, project)
     clean = not findings and not any(area["findings"] for area in areas)
     return {"success": clean, "status": "clean" if clean else "findings", "folder": str(product.folder), "areas": areas, "findings": findings, "waiting": waiting,
             "in_no_area": {"ways": len(nowhere), "examples": [way.name for way in nowhere[:SHOWN]]}, "gaps": gaps, "next_action": _next(areas, waiting, nowhere, clean, product.brief)}

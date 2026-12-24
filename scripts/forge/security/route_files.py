@@ -44,8 +44,8 @@ ROUTE_CALL = re.compile(r"\.\s*(?:get|post|put|patch|delete|GET|POST|PUT|PATCH|D
 
 def place_address(path: str, dots: bool) -> str:
     """The address that a file's place stands for, without the folders that only group files. With `dots`, as in Remix, a dot parts folders as well
-    unless it stands in brackets, and a folder's own page stands in `route`."""
-    parts = [re.sub(r"[\[\]]", "", part.removesuffix("_")) for part in re.split(r"[/.](?![^\[]*\])", path.removesuffix("/route"))] if dots else path.split("/")
+    unless it stands in brackets, a folder's own page stands in `route`, and `users+` is the folder `users`."""
+    parts = [re.sub(r"[\[\]]", "", part.removesuffix("+").removesuffix("_")) for part in re.split(r"[/.](?![^\[]*\])", path.removesuffix("/route"))] if dots else path.split("/")
     return "/" + "/".join(part for part in parts if part and not re.fullmatch(r"\(.*\)|@\w+|index|_\w*", part))
 
 

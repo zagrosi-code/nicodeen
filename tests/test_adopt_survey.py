@@ -154,6 +154,14 @@ DECLARED = {
         **{f"app/{name}": "export default function Page() { return null }\n" for name in ("routes/home.tsx", "routes/unused.tsx", "auth/frame.tsx", "orders/frame.tsx", "orders/all.tsx", "orders/one.tsx")},
         "app/auth/login.tsx": "export async function action({ request }) { return signIn(request) }\nexport default function Login() { return null }\n", "app/pay.ts": "export async function action({ request }) { return paid(request) }\n"},
         ["page /", "page /login", "POST /login", "page /orders", "page /orders/:id", "POST /api/hooks/pay"]),
+    "remix folders": ({"package.json": '{"dependencies": {"@remix-run/react": "^2.9.0"}}', **{f"app/routes/{name}.tsx": "export default function Page() { return null }" for name in ("about/route", "about/header", "blog/index", "blog/list", "cards/card", "faq")}},
+                      ["page /about", "page /blog", "page /faq"]),
+    "remix folders of the first kind": ({"package.json": '{"dependencies": {"@remix-run/react": "^1.9.0"}}', **{f"app/routes/{name}.tsx": "export default function Page() { return null }" for name in ("orders/$id", "orders/index")}}, ["page /orders/$id", "page /orders"]),
+    "remix folders with a plus": ({"package.json": '{"dependencies": {"@remix-run/react": "^2.9.0", "remix-flat-routes": "0.6"}}', **{f"app/routes/{name}.tsx": "export default function Page() { return null }" for name in ("_auth+/login", "users+/_layout", "users+/index", "users+/$name_+/notes")}},
+                                  ["page /login", "page /users", "page /users/$name/notes"]),
+    "react router's pages in folders": ({"package.json": '{"dependencies": {"@react-router/dev": "7", "react-router-auto-routes": "1"}}', "app/routes.ts": "import { type RouteConfig } from '@react-router/dev/routes'\nimport { autoRoutes } from 'react-router-auto-routes'\nexport default autoRoutes() satisfies RouteConfig\n",
+                                         **{f"app/routes/{name}.tsx": "export default function Page() { return null }" for name in ("_auth/_layout", "_auth/login", "_auth/login.server", "users/$name/+shared/card", "users/$name/index", "robots[.]txt")}},
+                                        ["page /login", "page /users/$name", "page /robots.txt"]),
     "solid start": ({"package.json": '{"dependencies": {"@solidjs/start": "1"}}', "src/routes/index.tsx": "export default function Home() {}", "src/routes/orders/[id].tsx": "export default function Order() {}"}, ["page /", "page /orders/[id]"]),
 }
 

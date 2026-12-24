@@ -23,7 +23,10 @@ PAGES = tuple((re.compile(files), re.compile(needs), dots) for files, needs, dot
     (r"(?:^|/)app/(?P<path>(?!_layout|\+)(?:[^/]+/)*(?!_layout|\+)[^/]+?)\.[jt]sx$", r"\"expo-router\"", False)))
 NEXT = re.compile(r"^(?P<app>(?:.*/)?app)/(?:.*/)?page\.[jt]sx?$")
 SHOWS = re.compile(r"\bexport\s+default\b|\bas\s+default\b|\bexport\s*\{\s*default\b|\bmodule\.exports\b")  # A file beside the pages that hands nothing out is none.
-FRAME = re.compile(r"(?:^|[./])_(?!index\b)[^./]*(?:/route)?$")  # Remix's `_auth.tsx` stands around the pages below it and has no address.
+FLAT = re.compile(r"@react-router/fs-routes|\"@remix-run/(?:react|dev|node|serve)\"\s*:\s*\"[~^]?2(?![\s\S]*(?:v1-route-convention|remix-flat-routes))")  # Here a folder holds one page, `route.tsx` or `index.tsx`.
+FOLDERS = re.compile(r"\bfrom\s*[\"'](?:@[\w.-]+/)?[\w.-]*routes[\w.-]*[\"']")  # A list that takes its pages from their folder, as `flatRoutes` and `autoRoutes` do.
+# Remix's `_auth.tsx` stands around the pages below it and has no address; `+shared` and `login.server.tsx` only help others.
+FRAME = re.compile(r"(?:^|[./])_(?!index\b)[^./]*(?:/route)?$|(?:^|[./])\+|\.(?:server|client)$")
 ROUTERS = re.compile(r"react-router|vue-router|@angular/router|@solidjs/router")
 
 TAG = re.compile(r"<(?P<close>/)?\w*Route\b")
@@ -60,20 +63,23 @@ def _placed(project: Project) -> Iterator[Way]:
             text = sources.code.get(name, "")
             if re.search(r"\.[jt]sx?$", name) and text and not SHOWS.search(text) or "expo" in needs.pattern and any(name.startswith(f"{app}/") for app in nexts):
                 continue
-            if dots and _beside(sources.code, name, found):
+            if dots and _beside(project, name, found):
                 continue
             yield Way("page", f"page {_route_files.place_address(found['path'] or '', dots)}", name, 1, text[:_scanned_code.BODY_CHARS])
             break
 
 
-def _beside(code: dict[str, str], name: str, found: re.Match[str]) -> bool:
+def _beside(project: Project, name: str, found: re.Match[str]) -> bool:
     """Whether a file in `app/routes` is no page of its own: React Router's list says which are, it stands around other pages, as `orders.tsx` does
-    around `orders._index.tsx`, or it only helps the `route.tsx` of its folder."""
-    base = name[:found.end("path")]
-    folder = base.rpartition("/")[0]
-    lists = next((code[f"{base[:-len(found['path']) - 1]}{end}"] for end in (".ts", ".js") if f"{base[:-len(found['path']) - 1]}{end}" in code), "flatRoutes")
-    others = [f"{base.removesuffix('/route')}._index", f"{base.removesuffix('/route')}._index/route", *([f"{folder}/route"] if "/" in found["path"] and not base.endswith("/route") else [])]
-    return "flatRoutes" not in lists or bool(FRAME.search(found["path"])) or any(f"{other}{end}" in code for other in others for end in (".tsx", ".jsx"))
+    around `orders._index.tsx`, or it only helps the page of its folder."""
+    code, path, base = project.sources.code, found["path"], name[:found.end("path")]
+    routes, own = base[:-len(path) - 1], base.removesuffix("/route")
+    lists = code.get(f"{routes}.ts", code.get(f"{routes}.js"))
+    if lists is not None and not FOLDERS.search(lists) or FRAME.search(path) or any(f"{own}._index{end}" in code for end in (".tsx", ".jsx", "/route.tsx", "/route.jsx")):
+        return True
+    if "/" in path and FLAT.search(lists or project.above(name)):
+        return not re.fullmatch(r"[^/]+/(?:route|index)", path)
+    return own == base and any(f"{base.rpartition('/')[0]}/route{end}" in code for end in (".tsx", ".jsx"))
 
 
 def _listed(project: Project) -> Iterator[Way]:
