@@ -161,7 +161,7 @@ class _Server:
         return self
 
     def __exit__(self, *_: object) -> None:
-        child_process._terminate(self.process)
+        child_process.stop(self.process)
 
     def said(self) -> str:
         return COLOURS.sub("", self.log.read_text(encoding="utf-8", errors="replace"))

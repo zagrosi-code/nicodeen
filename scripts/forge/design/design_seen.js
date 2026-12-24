@@ -1,13 +1,13 @@
 // Lists what a page shows, so that two versions of it can be compared. compare_visit.py runs it and pins this file by its digest.
-// The first call in a page gives every element. Later ones give those in sight that are new or no longer as they were then.
-(meant = []) => {
+// The first call in a page gives every element. Later ones give those in sight that are new or no longer as they were then. `base` is what the site's address has after its host.
+(meant = [], base = "") => {
   const INHERITED =
       "color font-family font-size font-weight font-style font-stretch font-variant font-feature-settings font-variation-settings line-height letter-spacing word-spacing " +
       "text-transform text-align text-indent text-shadow white-space word-break overflow-wrap hyphens list-style-type",
     OWN =
       "background-color background-image border border-radius outline box-shadow opacity filter backdrop-filter mix-blend-mode clip-path mask-image rotate scale " +
       "text-decoration text-overflow object-fit object-position display position float flex-direction flex-wrap flex-grow flex-shrink order justify-content align-items align-content " +
-      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count picture rows cols",
+      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count picture rows cols title options",
     // As they are written, for a share of the page or `auto` says more than the pixels it comes to.
     WRITTEN = "transform translate padding margin inset width height min-width min-height max-width max-height flex-basis row-gap column-gap grid-template-columns grid-template-rows",
     SIDES = ["top", "right", "bottom", "left"],
@@ -34,7 +34,7 @@
     fits = el => meant.reduce((bits, one, index) => el.closest(one) ? bits + 2 ** index : bits, 0);
   const digest = text => { let sum = 0; for (let i = 0; i < text.length; i++) sum = (Math.imul(sum, 31) + text.charCodeAt(i)) | 0; return `${text.length} ${(sum >>> 0).toString(36)}`; };
   const cut = text => (text.length <= 600 ? text : `${text.slice(0, 600)}… ${digest(location.port ? text.replaceAll(location.host, "") : text)}`);
-  const here = address => String(address ?? "").replaceAll(location.origin, "").replace(/blob:[^"') ]*/g, "blob:"); // Two versions may lie at two addresses.
+  const here = address => String(address ?? "").replaceAll(location.origin + base, "").replaceAll(location.origin, "").replace(/blob:[^"') ]*/g, "blob:"); // Two versions may lie at two addresses.
   const round = value => Math.round(value * 100) / 100;
   const shorthand = ([t, r, b, l]) => (r === l ? (t === b ? (t === r ? t : `${t} ${r}`) : `${t} ${r} ${b}`) : `${t} ${r} ${b} ${l}`);
   const drawn = el => DRAWN.includes(el.localName);
@@ -50,8 +50,10 @@
         : el.localName === "svg" ? [...el.querySelectorAll("text")].map(one => one.textContent).join(" ")
           : drawn(el) ? here(el.currentSrc || el.src || el.data) : [...el.childNodes].map(node => (node.nodeType === 3 ? node.data : " ")).join("")));
   // What an element draws by its own account: the parts of a drawing with their ink, but not what they take from the text around it, or the size of a picture before anything stretches it.
-  const parts = (el, known = new Set([el])) => [...el.querySelectorAll("*")].flatMap(part => {
-    const other = part.localName === "use" && document.getElementById((part.getAttribute("href") ?? part.getAttribute("xlink:href") ?? "").replace("#", ""));
+  // A part that holds a piece of page is read as one.
+  const source = part => part.getAttribute("href") ?? part.getAttribute("xlink:href") ?? "", whole = href => { try { return here(new URL(href, document.baseURI)); } catch { return href; } };
+  const parts = (el, known = new Set([el])) => [...el.querySelectorAll("*")].filter(part => !part.closest("foreignObject")).flatMap(part => {
+    const other = part.localName === "use" && document.getElementById(source(part).replace("#", ""));
     return other && !known.has(other) ? [part, ...parts(other, known.add(other))] : [part];
   });
   const ink = (part, around) => {
@@ -62,8 +64,8 @@
   };
   const picture = el => {
     if (el.localName === "svg") {
-      const all = parts(el), around = getComputedStyle(el);
-      return digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...(all.length > 4000 ? [el.innerHTML] : all.map(part => ink(part, around)))].join("\n"));
+      const all = parts(el), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(source).filter(href => !/^(#|data:|$)/.test(href));
+      return [digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...(all.length > 4000 ? [el.innerHTML] : all.map(part => ink(part, around)))].join("\n")), ...new Set(files.map(whole))].join(" ");
     }
     const [w, h] = { img: [el.naturalWidth, el.naturalHeight], video: [el.videoWidth, el.videoHeight], canvas: [el.width, el.height] }[el.localName] ?? [];
     return w === undefined ? "" : `${w} × ${h}`;
@@ -95,6 +97,8 @@
       picture: () => (el && drawn(el) ? picture(el) : ""),
       rows: () => String(el?.localName === "textarea" ? el.rows : el?.localName === "select" ? el.size : ""),
       cols: () => String(el?.localName === "textarea" ? el.cols : el?.localName === "input" ? el.size : ""),
+      title: () => (el === root ? clean(document.title) : ""),
+      options: () => (el?.localName === "select" ? cut([...el.options].map(one => clean(one.label)).join(", ")) : ""),
     };
     const written = name => { try { return map?.get(name)?.toString() ?? get(name); } catch { return get(name); } };
     const length = name =>
@@ -143,8 +147,8 @@
         if (content !== "none" && content !== "normal" && own.display !== "none") tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, look(own), cut(here(clean(content.replace(/^"([^]*)"$/, "$1"))))], () => [part, "", "", "", "", fits(el)]);
       }
     }
-    if (drawn(el)) return;
     const own = { pin, clip: insides, placed: place !== "static" || s.transform !== "none" ? insides : held.placed, inner: held.inner || (el === reader && reader !== scroller), shows, waits };
+    if (drawn(el)) { for (const piece of el.localName === "svg" ? el.querySelectorAll("foreignObject") : []) if (piece.parentNode.closest("svg") === el) read(piece, at, own); return; }
     if (el.shadowRoot) for (const kid of kids(el.shadowRoot)) read(kid, at, own);
     for (const kid of kids(el)) read(kid, at, own);
   })(root, -1, { pin: false, clip: null, placed: null, inner: false, shows: true, waits: false });

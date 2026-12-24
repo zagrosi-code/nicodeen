@@ -234,6 +234,7 @@
   "scripts/forge/design/installed_browser.py",
   "scripts/forge/design/outside_files.py",
   "scripts/forge/design/page_script.py",
+  "scripts/forge/design/scroll_driven.py",
   "scripts/forge/design/site_pages.py",
   "scripts/forge/design/typefaces.py",
   "scripts/forge/design/version_servers.py",

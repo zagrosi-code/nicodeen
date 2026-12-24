@@ -110,10 +110,12 @@ def pages(names: Iterable[str], folders: Sequence[Path], changed: Collection[str
     return sorted(filter(page, {*names}), key=lambda name: (name not in changed, name.count("/"), not name.endswith("index.html"), name))
 
 
-def _linked(url: str, browser: _browser.Browser) -> list[str]:
+def _linked(site: str, path: str, browser: _browser.Browser) -> list[str]:
+    """Where a page's links lead in the same version. One may lie below a path of its own, beside the other."""
+    base = urlsplit(site).path
     try:
-        with _look.shown(browser, url, _look.VIEWS[-1], {}, settle=False) as page:
-            return page.evaluate(LINKS)
+        with _look.shown(browser, f"{site}{path}", _look.VIEWS[-1], {}, settle=False) as page:
+            return [link[len(base):] or "/" for link in page.evaluate(LINKS) if link == base or link.startswith(f"{base}/")]
     except _browser.BrowserError:  # The comparison itself says what is wrong with it.
         return []
 
@@ -123,7 +125,7 @@ def linked(share: Callable[..., list[Any]], sites: Iterable[str]) -> tuple[list[
     sites, found, more, near = list(sites), ["/"], set(), Counter()
     level = found
     while level:
-        links = share([partial(_linked, f"{site}{path}") for path in level for site in sites])
+        links = share([partial(_linked, site, path) for path in level for site in sites])
         level = []
         for path in dict.fromkeys(link for links_there in links for link in links_there):
             folder = path.split("?")[0] if "?" in path else path.rstrip("/").rpartition("/")[0]

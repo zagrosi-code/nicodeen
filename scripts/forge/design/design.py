@@ -33,16 +33,15 @@ class _Files(SimpleHTTPRequestHandler):
         if urlsplit(f"//{self.headers.get('Host', '')}").hostname not in (None, "127.0.0.1", "localhost"):  # Another site could call this port by a name of its own, and read the folder.
             self.send_error(404)
             return None
-        home = self.server.within
         asked = Path(self.translate_path(self.path))
         try:
             if asked.is_dir():
                 asked = next(asked / name for name in ("index.html", "index.htm") if (asked / name).is_file())
             # Neither the name asked for nor the file a link leads to may be hidden or lie outside.
-            parts = [*asked.relative_to(self.directory).parts, *asked.resolve().relative_to(home).parts]
+            parts = [*asked.relative_to(self.directory).parts, *self._real(asked).parts]
         except (OSError, ValueError, StopIteration):
             parts = [".outside"]
-        if any(part.startswith(".") and part != ".well-known" for part in parts):
+        if any(part.startswith(".") and part not in (".well-known", ".pnpm") for part in parts):
             self.send_error(404)
             return None
         self.server.serves(asked)
@@ -60,6 +59,18 @@ class _Files(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
         return asked.open("rb")
+
+    def _real(self, asked: Path) -> Path:
+        """Where a file lies in the site, whatever links lead there. A worktree often borrows the packages of another checkout by a link."""
+        real = asked.resolve()
+        for packages in (folder.resolve() for folder in asked.parents if folder.name == "node_modules" and folder.is_relative_to(self.directory)):
+            if packages.name == "node_modules" and real.is_relative_to(packages):
+                return real.relative_to(packages)
+        return real.relative_to(self.server.within)
+
+    def send_error(self, code: int, *_: Any) -> None:
+        """The same words for the same number: a page's console tells of a missing file as before, whatever is missing beside it."""
+        super().send_error(code)
 
     def copyfile(self, source: BinaryIO, outputfile: BinaryIO) -> None:
         """Only GET needs the body. An open-ended range can be the whole film."""

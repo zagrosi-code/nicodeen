@@ -11,16 +11,25 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # On Windows, closing the t
 WATCH = """import os, shutil, signal, subprocess, sys, time
 said = sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\\n")
 if said[-1] != "done":
-    for word in said:
-        if word.isdigit():
+    started = [word for word in said if word.isdigit()]
+    def signalled(sign):  # How many of the groups are still there to hear it.
+        heard = 0
+        for word in started:
             try:
-                if os.name == "nt":
-                    system = os.environ.get("SystemRoot", "C:/Windows")
-                    subprocess.run([os.path.join(system, "System32", "taskkill.exe"), "/T", "/F", "/PID", word], capture_output=True)
-                else:
-                    os.killpg(int(word), signal.SIGKILL)
+                os.killpg(int(word), sign)
+                heard += 1
             except OSError:
                 pass
+        return heard
+    if os.name == "nt":
+        for word in started:
+            subprocess.run([os.path.join(os.environ.get("SystemRoot", "C:/Windows"), "System32", "taskkill.exe"), "/T", "/F", "/PID", word], capture_output=True)
+    elif signalled(signal.SIGTERM):  # A program that is asked can stop what it started outside its group.
+        for _ in range(30):
+            time.sleep(.1)
+            if not signalled(0):
+                break
+        signalled(signal.SIGKILL)
     folders = [word for word in said if os.path.isabs(word)]
     for _ in range(20):  # Windows lets go of a stopped program's files a moment later.
         for folder in folders:

@@ -21,7 +21,7 @@ PAINTS = {"background-color": "rgba(0, 0, 0, 0)", "background-image": "none", "b
 
 
 class Fact(NamedTuple):
-    name: str  # A CSS property, or `words`, `lines`, `place`, `picture`, `scroll` or `there`.
+    name: str  # A CSS property, or `words`, `title`, `options`, `lines`, `place`, `picture`, `file`, `scroll` or `there`.
     before: str
     now: str
 
@@ -45,6 +45,14 @@ def _scaled(before: str, now: str, ratios: Iterable[float] | None) -> bool:
     if ratios is None:
         return all(abs(b - a) <= abs(a) * 0.3 for a, b in pairs)
     return any(ratio != 1 and all(abs(a * ratio - b) <= max(0.6, abs(b) * 0.01) for a, b in pairs) for ratio in ratios)
+
+
+def _by_a_hair(before: str, now: str) -> bool:
+    """Whether two values differ by less than anyone can see, as shares of the height of a page do."""
+    if NUMBER.sub("", before) != NUMBER.sub("", now):
+        return False
+    pairs = zip(NUMBER.finditer(before), NUMBER.finditer(now))
+    return all(abs(float(a[0]) - float(b[0])) < (LITTLE if before.startswith("px", a.end()) else 0.0002) for a, b in pairs)
 
 
 def near(before: str, now: str) -> bool:
@@ -104,7 +112,7 @@ class Moment:
         old, new = self.olds[self.pairs[at]], self.news[at]
         found = [Fact("words", old.words, new.words)] if old.words != new.words else []
         for name, (before, now) in looks.items():
-            if name in self.inherited and given.get(name) == (before, now) or name == "inset" and not (before and now):
+            if name in self.inherited and given.get(name) == (before, now) or name == "inset" and not (before and now) or _by_a_hair(before, now):
                 continue
             if at != self.root and _scaled(before, now, grown if name == "font-size" else (grown[0], self._ratio(at))):
                 continue
@@ -197,7 +205,7 @@ def merged(moments: Iterable[Iterable[Change]]) -> list[Change]:
     found: dict[tuple[int | None, int | None], Change] = {}
     for turn, changes in enumerate(moments):
         for one in changes:
-            facts = [fact for fact in one.facts if not turn or fact.name in ("words", "there", "lines") or not near(fact.before, fact.now)]
+            facts = [fact for fact in one.facts if not turn or fact.name in ("words", "there", "lines", "scroll") or not near(fact.before, fact.now)]
             known = found.get((one.now, one.was))
             if known is None:
                 if not turn or facts or one.kind != "own":
@@ -205,4 +213,7 @@ def merged(moments: Iterable[Iterable[Change]]) -> list[Change]:
             elif new := [fact for fact in facts if fact.name not in {fact.name for fact in known.facts}]:
                 known.facts += new
                 known.kind = "own" if one.kind == "own" else known.kind
+    for change in found.values():
+        if change.kind == "own":  # What it does of its own accord says more than that the scroll moves it too.
+            change.facts = [fact for fact in change.facts if fact.name != "scroll"]
     return list(found.values())

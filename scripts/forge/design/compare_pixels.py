@@ -26,6 +26,8 @@ THROUGH = {"background-color", "background-image", "opacity", "filter", "backdro
 PUSHES = {"margin", "display", "position", "inset", "float", "order", "flex-grow", "flex-shrink", "flex-basis", "align-self", "justify-self", "grid-area", "vertical-align"}
 
 FILMS = {"canvas", "video", "iframe", "object", "embed"}  # What draws by means that a page's elements do not tell of.
+ADDRESS = re.compile(r'url\("([^"]*)"\)')
+SPOKEN = {"title", "options"}  # What an element says where no picture shows it: in the browser's tab, or once a list is opened.
 # Properties that say how an element is laid out, which shows by where it and its neighbours lie, or not at all.
 LAYOUT = PUSHES | {"flex-direction", "flex-wrap", "justify-content", "align-items", "align-content", "justify-items", "grid-auto-flow", "overflow", "z-index", "box-sizing", "aspect-ratio", "column-count", "padding",
                    "width", "height", "min-width", "min-height", "max-width", "max-height", "row-gap", "column-gap", "grid-template-columns", "grid-template-rows"}
@@ -111,6 +113,21 @@ def _edges(old: Box, new: Box, room: Room) -> Iterator[Box]:
             yield (start, top - along, thick, bottom - top + 2 * along) if upright else (left - along, start, right - left + 2 * along, thick)
 
 
+def _shown(seen: Visit, names: tuple[str, ...], files: Collection[str] | None) -> dict[int, set[str]]:
+    """The files that each element shows: its picture, those that a drawing takes in, or the one behind it. Of the changed files each goes by its own name, any other by its place on the server."""
+    behind, picture = [names.index(name) for name in ("background-image", "mask-image")], names.index("picture")
+    ours = [(f"/{file.lstrip('/')}".casefold(), file) for file in files or ()]
+    found: dict[int, set[str]] = {}
+    for rows in (seen.rows, *(stop.rows for stop in seen.stops)):
+        for at, row in rows.items():
+            tag = seen.kin[at].tag
+            addresses = [row.words] if tag in FILMS | {"img"} else row.look[picture].split(" ")[2:] if tag == "svg" else ADDRESS.findall(" ".join([*(row.look[one] for one in behind), row.words if tag[0] == ":" else ""]))
+            for path in map(server_path, addresses):
+                if path.strip("/"):
+                    found.setdefault(at, set()).update([file for name, file in ours if name.endswith(path.casefold())] or [path])
+    return found
+
+
 class Pictures:
     """Compares the pictures of two visits."""
 
@@ -125,10 +142,13 @@ class Pictures:
         seen: dict[int, set[int]] = {}
         dark: list[int] = []  # Stops that differ though no change is seen in them.
         grounds = {at for at, kin in new.kin.items() if kin.tag in ("html", "body")}
+        shows = {at: files is None or not found.isdisjoint(files) for at, found in _shown(new, moments[0].names, files).items()}  # Whether such a file changed, for all that show one.
+        unread = {at for at, changed in shows.items() if changed and files is not None}  # Those whose file did, until they were compared.
         for stop, (was, now) in enumerate(zip(old.stops, new.stops)):
-            if was.picture == now.picture:
-                continue
             moment = moments[stop]
+            if was.picture == now.picture:
+                unread -= {at for at in unread if self._sight(moment, stop, at)}
+                continue
             places, asked, expected = [], [], []
             others: tuple[list[tuple[int | None, Box]], ...] = [], []  # The boxes of what changed or moved, in either picture, each with its element.
             for index, change in enumerate(changes):
@@ -163,13 +183,14 @@ class Pictures:
                 side += strayed
             drawn = []
             for at in moment.news if was.scale == now.scale else ():
-                if moment.new.kin[at].tag in DRAWN and (rows := moment.drawn(at)) and rows[0].see == rows[1].see == 2 and not moment.size(at):
+                if (moment.new.kin[at].tag in DRAWN or shows.get(at)) and (rows := moment.drawn(at)) and rows[0].see == rows[1].see == 2 and not moment.size(at):
                     before, after = was.box(rows[0]), now.box(rows[1])
                     if meets(before, self.size) and meets(after, self.size):
                         around = {at, *holders(moment.new, at)}
                         anew = _between(before, after) or rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows))
                         places.append([*before[:2], *after, 0, int(anew), [[box for owner, box in side if owner not in around] for side in others]])
                         drawn.append(at)
+            unread.difference_update(drawn)
             got = self._apart(was.picture, now.picture, places, expected)
             for index, count in zip(asked, got["counts"]):
                 if count:
@@ -182,7 +203,7 @@ class Pictures:
             spots = [((left + right) / 2, (top + bottom) / 2) for left, top, right, bottom, _ in got["spots"]]
             # Words that lie over a film look different with it.
             for at in dict.fromkeys([*apart, *(self._at(moment, now, *spot) for spot in spots if not any(_around(film, *spot) for film in films))]):
-                kind = "then" if self._follows(moment, at, counts.get(at, 0) < 0, altered, files) else "own"
+                kind = "then" if self._follows(moment, at, counts.get(at, 0) < 0, altered, None if files is None else shows.get(at, False)) else "own"
                 if at not in told:
                     told[at] = len(changes)
                     changes.append(Change(kind, at, moment.pairs.get(at), [Fact("picture", "", "")]))
@@ -192,6 +213,11 @@ class Pictures:
             if got["all"] >= LEAST and not any(stop in stops for stops in seen.values()):
                 dark.append(stop)
         self._pushed(moments, changes, seen, dark)
+        own = {change.now for change in changes if change.kind == "own"}
+        changes += [Change("own", at, moments[0].pairs[at], [Fact("file", "", "")]) for at in new.kin if at in unread - own and at in moments[0].pairs]
+        if not any(change.kind == "own" for change in changes):  # There is nothing that a picture could follow.
+            for change in changes:
+                change.kind = "own" if change.facts == [Fact("picture", "", "")] else change.kind
         return seen
 
     def _pushed(self, moments: list[Moment], changes: list[Change], seen: dict[int, set[int]], dark: list[int]) -> None:
@@ -239,17 +265,15 @@ class Pictures:
                 up = kin[up].up
         return lambda at: any(kin[one].up in emptied or any(other != one and other in grown for other in moment.below[kin[one].up]) for one in (at, *holders(moment.new, at)))
 
-    def _follows(self, moment: Moment, at: int, shone: bool, altered: set[int | None], files: Collection[str] | None) -> bool:
-        """Whether a picture looks different only with what holds it or shines through it, or in the ink that a drawing takes from there. By its own account it is the same."""
+    def _follows(self, moment: Moment, at: int, shone: bool, altered: set[int | None], replaced: bool | None) -> bool:
+        """Whether a picture looks different only with what holds it or shines through it, or in the ink that a drawing takes from there. By its own account it is the same.
+        `replaced` says whether its file changed, where that is known."""
         tag = moment.new.kin[at].tag
         if tag in ("svg", "canvas") and moment.looks(at).keys() - {"picture"}:
             return True
-        address = server_path(moment.news[at].words) if tag in FILMS | {"img"} else ""
-        # A drawing in the page may take its parts from a file.
-        source = [file for file in files or () if tag == "svg" and file.lower().endswith(".svg") or address and f"/{file}".endswith(address)]
-        if tag in ("svg", "img") and files is not None and not source:
+        if tag in ("svg", "img") and replaced is False:
             return True
-        return (shone or not altered.isdisjoint(holders(moment.new, at))) and (tag == "svg" or not source)
+        return not replaced and (shone or not altered.isdisjoint(holders(moment.new, at)))
 
     def _touch(self, moment: Moment, at: int, up: int) -> bool:
         """Whether an element begins or ends where what holds it does."""
@@ -272,15 +296,15 @@ class Pictures:
 
         def shows(change: Change) -> bool:
             """Whether it would be seen in a picture, going by what the page says of itself."""
-            facts, moment = {fact.name for fact in change.facts} - LAYOUT, moments[0]
+            facts, moment = {fact.name for fact in change.facts} - LAYOUT - SPOKEN, moments[0]
             if change.size or facts & {"there", "words"} or change.now is None:
                 return True
             if moment.shift(change.now) != moment.shift(new.kin[change.now].up) or not moment.inherited.issuperset(facts):
                 return True
             return any(row.words and not facts.isdisjoint(moment.looks(at)) for at in under(change.now, moment.below) if (row := moment.news.get(at)))
 
-        return {index for index, change in enumerate(changes) if change.kind == "own" and index not in seen and shows(change)
-                and not covered(new, moments[0].news, change.now) and not covered(old, moments[0].olds, change.was)}
+        return {index for index, change in enumerate(changes) if change.kind == "own" and index not in seen and (change.facts == [Fact("file", "", "")] or shows(change)
+                and not covered(new, moments[0].news, change.now) and not covered(old, moments[0].olds, change.was))}
 
     def _sight(self, moment: Moment, stop: int, at: int | None) -> bool:
         row = moment.news.get(-1 if at is None else at)

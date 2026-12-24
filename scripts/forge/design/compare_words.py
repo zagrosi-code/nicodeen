@@ -58,6 +58,8 @@ def fact(one: Fact, tag: str = "") -> str:
         return {"new": "new", "shown": "shown now", "gone": "gone", "hidden": "hidden now"}[one.now or one.before]
     if one.name == "picture":
         return "drawn differently"
+    if one.name == "file":
+        return "another file under the same name"
     if one.name == "lines":
         return f"{one.now} lines, was {one.before}" if one.now != "1" else f"1 line, was {one.before}"
     if one.name == "words" and tag in DRAWN - FIELDS - {"svg"}:
@@ -68,6 +70,8 @@ def fact(one: Fact, tag: str = "") -> str:
     before, now = values(one.before, one.now)
     if before == now:  # Cut before the part that differs.
         before, now = "another value", "a new one"
+    elif one.name in ("title", "options"):
+        before, now = f"“{before}”", f"“{now}”"
     return f"{one.name} {before} → {now}"
 
 
