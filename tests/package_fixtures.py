@@ -1,14 +1,77 @@
-"""Small projects that npm, pnpm, yarn, bun, uv and Poetry locked themselves, and answers that the registries gave."""
+"""Projects that real package managers locked, and answers that npm, PyPI and OSV really gave, for the tests of `forge/packages`.
 
+The answers are from 2026-12-24, cut to a few versions and without the names of people. Vulnerability records come from OSV, mostly
+from the GitHub Advisory Database (CC BY 4.0). A `.project` file holds a whole folder, so that no tool takes its parts for this
+repository's own manifests.
+"""
+
+import datetime
+import json
+import re
 from pathlib import Path
+from urllib.parse import unquote
 
-FIXTURES = Path(__file__).parent / "fixtures/packages"
+HERE = Path(__file__).parent / "fixtures/packages"
+SAVED = json.loads((HERE / "answers.json").read_text(encoding="utf-8"))
+NOW = datetime.datetime(2026, 12, 24, 12, tzinfo=datetime.timezone.utc)
 
 
-def files_of(tool: str) -> dict[str, str]:
-    """The files of one project; it is kept as one text, so that no tool takes them for manifests of this repository."""
-    files = {}
-    for part in (FIXTURES / f"{tool}.project").read_text(encoding="utf-8").split("==== ")[1:]:
-        name, _, text = part.partition("\n")
-        files[name] = text
-    return files
+def files_of(tool):
+    """The files of the small workspace as one package manager left them."""
+    parts = re.split(r"(?m)^==== (.+)\n", (HERE / f"{tool}.project").read_text(encoding="utf-8"))
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def npm_answer(name, versions, **rest):
+    """An answer of npm's for a made-up package: `versions` maps each one to its date, or to its date and its manifest."""
+    rows = {number: (row, {}) if isinstance(row, str) else row for number, row in versions.items()}
+    return {"name": name, "dist-tags": {"latest": list(rows)[-1]}, "time": {"created": rows[next(iter(rows))][0], **{number: f"{at}T10:00:00.000Z" for number, (at, _) in rows.items()}},
+            "versions": {number: {"name": name, "version": number, "license": "MIT", "repository": f"acme/{name.rpartition('/')[2]}", "dist": {}, **entry} for number, (_, entry) in rows.items()}, **rest}
+
+
+def flaw(name, first="0", mended=None, *, weight="HIGH", ecosystem="npm", known="GHSA-aaaa-bbbb-cccc", **rest):
+    """An answer of OSV's with one record."""
+    events = [{"introduced": first}, *([{"fixed": mended}] if mended else [])]
+    return {"vulns": [{"id": known, "summary": "A made-up flaw", "database_specific": {"severity": weight, "cwe_ids": []},
+                       "affected": [{"package": {"name": name, "ecosystem": ecosystem}, "ranges": [{"type": "SEMVER", "events": events}]}], **rest}]}
+
+
+class Registry:
+    """npm, PyPI and OSV as they answered, or as a test wants them: None for a name that is not there, a text for why there is no
+    answer. A question that no answer is saved for fails the test."""
+
+    def __init__(self, forge, answers=None, *, public=lambda _ecosystem, _name: True, now=NOW, offline=False):
+        self.answers, self.offline, self.asked = {**SAVED["answers"], **(answers or {})}, offline, []
+        self.answer = forge.registry_client.Answer
+        self.hits = {key: ids for key, ids in SAVED["hits"].items() if f"osv {key.rpartition(' ')[0]}" not in (answers or {})}
+        self.flaw_of, self.names = forge.package_flaws._flaw, {"npm": "npm", "PyPI": "pypi"}
+        self.client = forge.registry_client.Client(public, pause=0, now=now)
+        self.client._once = self._once
+
+    def _once(self, place, path, body, _accept, _wait):
+        if place == "osv":
+            keys = [f"osv {self.names[query['package']['ecosystem']]} {query['package']['name']}" for query in (body.get("queries") or [body])]
+        elif match := re.fullmatch(r"/-/npm/v1/attestations/(.+)", path):
+            keys = [f"proof npm {unquote(match[1])}"]
+        elif place == "pypi" and (match := re.fullmatch(r"/(pypi|simple)/([^/]+)(?:/([^/]+))?/(?:json)?", path)):
+            keys = [" ".join(filter(None, match.groups()))]
+        else:
+            keys = [f"proof https://pypi.org{path}" if place == "pypi" else f"npm {unquote(path[1:])}"]
+        self.asked += keys if len(keys) == 1 else ["osv, many at once"]
+        if self.offline:
+            return self.answer(why=f"{place} could not be reached"), False
+        if path == "/v1/querybatch":
+            found = [self._hits(key, query["version"]) for key, query in zip(keys, body["queries"], strict=True)]
+            why = next((self.answers[key] for key in keys if isinstance(self.answers.get(key), str)), "")
+            return self.answer({"results": [{"vulns": [{"id": known} for known in ids]} if ids else {} for ids in found]} if not why else None, why), False
+        data = self.answers.get(keys[0], {} if place == "osv" else self)
+        assert data is not self, f"no answer is saved for {keys[0]!r}"
+        return (self.answer(missing=True) if data is None else self.answer(why=data) if isinstance(data, str) else self.answer(data)), False
+
+    def _hits(self, key, version):
+        """What OSV said about this version; for a record that a test made up, what its own spans say."""
+        _, ecosystem, name = key.split(" ")
+        if key in SAVED["answers"] and self.answers[key] is SAVED["answers"][key]:
+            return self.hits.get(f"{ecosystem} {name} {version}", [])
+        records = [self.flaw_of(ecosystem, name, record) for record in (self.answers.get(key) or {"vulns": []})["vulns"]] if not isinstance(self.answers.get(key), str) else []
+        return [record.id for record in records if record and record.hits(ecosystem, version)]
