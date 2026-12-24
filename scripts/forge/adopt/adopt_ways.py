@@ -36,6 +36,7 @@ TYPE = re.compile(r"\btype\s+(?P<name>\w+)\b[^{}]*(?P<open>\{)")
 ROOTS = re.compile(r"\bschema\b[^{}=]*\{(?P<roots>[^{}]*)\}")  # `schema { query: Root }`
 FIELDS = re.compile(rf"\btype\s+(?:Query|Mutation|Subscription)\b|{ROOTS.pattern}")
 SAID = re.compile(r"\"\"\"[\s\S]*?\"\"\"|\"(?:[^\"\\\n]|\\.)*\"|#[^\n]*")  # What a schema only tells its reader.
+SCHEMA_WORD = re.compile(r"\b(?:type|schema)\b")
 SCHEMA = 8 << 20  # A schema that a tool wrote can be long.
 STAR = re.compile(r"\bexport\s*\*\s*(?:as\s+(?P<name>\w+)\s+)?from\s*[\"'](?P<module>[^\"']+)[\"']")
 PUBLIC = {".go": re.compile(r"^(?:func|type)\s+(?P<name>[A-Z]\w*)", re.MULTILINE),
@@ -213,7 +214,7 @@ def _fields(project: Project) -> Iterator[Way]:
         script = re.search(r"\.[jt]s$", name)
         if not script and not re.search(r"\.(?:graphqls?|gql)$", name) or name in project.sources.tests or script and name not in project.sources.code:
             continue
-        if not (FIELDS if script else TYPE).search(raw := project.sources.text(name) if script else _scanned_code.written(project.sources.root / name, SCHEMA)):
+        if not (FIELDS if script else SCHEMA_WORD).search(raw := project.sources.text(name) if script else _scanned_code.written(project.sources.root / name, SCHEMA)):
             continue
         plain = project.sources.read(name).bare if script else "_" * len(raw)  # TypeScript has a `type Query = {` of its own, outside its strings.
         code = _scanned_code.Code(SAID.sub(lambda match: match[0] if plain[match.start()] != "_" else re.sub(r"[^\n]", " ", match[0]), raw).replace("`", " "), ".go")

@@ -42,9 +42,9 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     text, bare, scopes = code.text, code.bare, rust_scopes(code)
     for match in RUST_ROUTE.finditer(bare):
         spans = code.parts(match.start("open"))
-        if not spans or text[spans[0][0]] != '"' and not (len(spans) > 1 and RUST_FIRST.match(bare, *spans[1])):
+        own = "".join(addresses(code, *spans[0], True)[:1]) if spans else ""
+        if not spans or text[spans[0][0]] != '"' and not (RUST_FIRST.match(bare, *spans[1]) if len(spans) > 1 else own.startswith("/")):
             continue
-        own = "".join(addresses(code, *spans[0], True)[:1])
         paths = [""]
         for some in (some for (start, end), some in scopes.items() if start < match.start() < end):
             paths = [join_address(path, prefix) for path in paths for prefix in dict.fromkeys(some)]

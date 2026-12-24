@@ -100,6 +100,16 @@ def listed(report):
      "DELETE /api/post, GET /me asks, PUT /api/post"),
     ({"src/app.ts": 'const app = new OpenAPIHono();\nconst list = createRoute({ method: "get", path: "/users", request: {} });\napp.openapi(list, (c) => c.json(1));\n'}, "GET /users"),
     ({"server.js": 'const orders = new Router({ prefix: "/orders" });\norders.del("/:id", async (ctx) => { ctx.body = 1; });\n'}, "DELETE /orders/:id"),
+    ({"server.js": 'const router = new Router();\nrouter.get("order", "/orders/:id", requireUser, async (ctx) => { ctx.body = 1; });\n'}, "GET /orders/:id asks"),
+    ({"src/app.ts": 'import { Hono } from "hono";\nconst app = new Hono();\napp.get("/orders", (c) => c.json(1)).post(requireUser, (c) => c.json(2)).delete("/orders/:id", (c) => c.json(3));\n'}, "DELETE /orders/:id, GET /orders, POST /orders asks"),
+    ({"server.js": 'const list = (request) => 1;\nserver.route([\n  { method: "GET", path: "/a", handler: list },\n  {\n    method: "POST",\n    // Pays an order.\n    path: "/b",\n    options: { cors: true, handler: list },\n  },\n  { url: "/c", method: "PUT", handler: list },\n]);\n'}, "GET /a, POST /b, PUT /c"),
+    ({"docs.js": 'export const calls = [\n  { method: "GET", path: "/v1/orders", description: "Lists orders" },\n  { method: "POST", path: "/v1/orders", options: { body: true } },\n];\n'}, ""),
+    ({"vercel.json": "{}", "api/index.js": 'const app = require("../server");\napp.use((req, res, next) => next());\nmodule.exports = app;\n', "api/ping.js": "module.exports = (req, res) => res.end();\n"}, "ALL /api/ping"),
+    ({"package.json": '{"dependencies": {"next": "16"}}', "app/api/a/route.ts": "export function GET() {}\n", "app/api/_lib/route.ts": "export function GET() {}\n"}, "GET /api/a"),
+    ({"main.py": 'ORDERS = "/orders"\nrouter = APIRouter(prefix="/shop")\n\n\ndef listed():\n    return []\n\n\nrouter.add_api_route("", listed)\nrouter.add_api_route(ORDERS, listed, methods=["POST"])\n'}, "GET /shop, POST /shop/orders"),
+    ({"main.go": 'package main\n\nfunc main() {\n\tapp := fiber.New()\n\tapp.All("/a", list)\n\tapp.Add(fiber.MethodPost, "/b", list)\n\tapp.Put(join("a", "b"), list)\n}\n'}, "ALL /a, POST /b, PUT ${join(\"a\", \"b\")}"),
+    ({"go.mod": "module shop\n", "server.go": "package shop\n\ntype Server struct {\n\tengine *gin.Engine\n}\n", "orders.go": 'package shop\n\nfunc (s *Server) orders() {\n\ts.engine.GET("/orders", list)\n}\n'}, "GET /orders"),
+    ({"src/main.rs": 'const ORDERS: &str = "/orders";\n\nfn app() -> Router {\n    trace!(GET "/logged");\n    Router::new().route(ORDERS, get(list)).route("/a", get(list))\n}\n\nfn old() -> App {\n    App::new().service(web::resource(ORDERS).route(web::post().to(add)))\n}\n'}, "GET /a, GET /orders, POST /orders"),
     ({"src/a.controller.ts": 'import { Get } from "@nestjs/common";\n@Controller({ path: "a", version: "1" })\n@UseGuards(AuthGuard("jwt"))\nexport class A {\n  @Public()\n  @Get("open")\n  open() { return 1; }\n  @Delete()\n'
       '  @ApiOperation({ summary: "}" })\n  wipe() { return 2; }\n}\n', "src/b.ts": '@Resolver()\nexport class B {\n  @Query(() => [Message])\n  all() { return 1; }\n}\n@WebSocketGateway()\nexport class C {\n'
       '  @SubscribeMessage("wipe")\n  wipe() { return 1; }\n}\n'}, "DELETE /a asks, GET /a/open, Query all, message wipe"),
@@ -594,16 +604,19 @@ def test_a_server_in_a_comment_is_none(scan, file, text):
     ("main.go", 'func routes() {\n\tr := chi.NewRouter()\n\tr.Get("/a", list)\n\tr.PathGroup("/npm/*", func(g *web.Group) {\n\t\tg.MatchPath("GET", "/<name>", show)\n\t})\n\tr.Announce("SUBSCRIBE", "/a", tell)\n}\n', "PathGroup, Announce"),
     ("main.py", 'app = FastAPI()\n\n\n@app.get("/a")\ndef a():\n    pass\n\n\n@mcp.custom_route("/health", methods=["GET"])\ndef health(request):\n    pass\n\n\napp.add_api_route(prefix + "/late", a)\n', "custom_route, add_api_route"),
     ("urls.py", "urlpatterns = [\n    path(settings.HOOK, shop.hook),\n]\n", "path"),
+    ("main.go", 'func (r *systemRouter) initRoutes() {\n\tr.routes = []router.Route{\n\t\trouter.NewGetRoute("/version", r.getVersion),\n\t\trouter.NewPostRoute("/auth", r.postAuth),\n\t}\n}\n', "NewGetRoute, NewPostRoute"),
+    ("main.rs", 'fn app() -> OpenApiRouter {\n    OpenApiRouter::new().routes(routes!(list, add)).route("/a", get(list))\n}\n', "routes!"),
+    ("app.js", 'const fastify = require("fastify")();\nfastify.get("/a", (req, reply) => reply.send(1));\nfastify.route(orders);\n', "route"),
     ("main.rs", 'fn app() -> Router {\n    Router::new().route("/a", get(list)).route("/made", made()).route(PATH, get(list))\n}\n\n#[head("/b")]\nasync fn b() {}\n', "route, head")])
 def test_calls_that_add_a_route_in_an_unknown_way_are_named(scan, file, text, calls):
     assert f"Not every route could be read in {file} (see {calls}): list them by hand." in scan({file: text})["gaps"]
 
 
 @pytest.mark.parametrize("file,text", [
-    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.options("/a", cors());\napp.use("/api", limit, log);\napp.use("/files", express.static("public"));\napp.set("/x", 1);\nconst found = path.join("/a", name);\nfetchAll("/a", 1);\n'),
+    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.options("/a", cors());\napp.use("/api", limit, log);\napp.use("/files", express.static("public"));\napp.set("/x", 1);\nconst found = path.join("/a", name);\nfetchAll("/a", 1);\nrouter.push("/a", undefined);\nres.redirect("/a", 302);\napp.emit("/a", 1);\n'),
     ("web.go", 'func routes(m *web.Router) {\n\tm.Combo("/a", mayRead).Get(list).Post(add)\n}\n'), ("views.py", 'from flask_appbuilder import expose\n\n\nclass Orders(BaseView):\n    @expose("/a")\n    def a(self):\n        pass\n'),
     ("main.go", 'func routes() {\n\thttp.HandleFunc("/a", list)\n\thttp.Handle("/files/", http.StripPrefix("/files/", files))\n\tr, err := http.NewRequest("GET", "/a", nil)\n\tr.Group("/b", func() {\n\t\tr.Get("/c", list)\n\t})\n\tfmt.Sprintf("/a/%d", 1)\n}\n'),
-    ("main.py", 'app = FastAPI()\n\n\n@app.get("/a")\n@app.post("/b", status_code=201)\n@limits("/a")\ndef a():\n    pass\n\n\nadmin.add_view(Orders, "a/b")\napp.add_api_route("/late", a)\n'),
+    ("main.py", 'app = FastAPI()\n\n\n@app.get("/a")\n@app.post("/b", status_code=201)\n@limits("/a")\n@cached("/tmp/a", 60)\ndef a():\n    pass\n\n\nadmin.add_view(Orders, "a/b")\napp.add_api_route("/late", a)\n'),
     ("urls.py", 'urlpatterns = [\n    path("a/", views.a),\n    path(settings.ADMIN, admin.site.urls),\n    path(settings.SHOP, include("shop.urls")),\n]\n'),
     ("main.rs", 'fn app() -> Router {\n    Router::new().route("/a", get(list)).nest("/b", b())\n}\n\nfn way(map: Map) {\n    map.route(from);\n}\n')])
 def test_calls_that_add_no_route_are_not_named(scan, file, text):

@@ -16,6 +16,8 @@ DECLARED = {
     "next page": ({"package.json": NEXT, "app/(shop)/orders/[id]/page.tsx": '"use client";\nexport default function Page() { return null }'}, ["page /orders/[id]"]),
     "next pages folder": ({"package.json": NEXT, "pages/about.tsx": "export default () => null", "pages/_app.tsx": "export default () => null"}, ["page /about"]),
     "a component folder is no address": ({"package.json": '{"dependencies": {"react": "19"}}', "src/pages/Home.tsx": "export default () => null"}, []),
+    "a private folder is no page": ({"package.json": NEXT, "app/orders/page.tsx": "export default () => null", "app/_parts/page.tsx": "export default () => null", "app/orders/_lib/route.ts": "export function GET() {}"}, ["page /orders"]),
+    "astro's drafts are no pages": ({"package.json": '{"dependencies": {"astro": "6"}}', "src/pages/blog/first.md": "# Hi", "src/pages/blog/_next.md": "# Soon", "src/pages/_parts/head.astro": "<b/>"}, ["page /blog/first"]),
     "svelte page and its data": ({"src/routes/cart/+page.svelte": "<h1>Cart</h1>", "src/routes/cart/+page.server.ts": "export const load = async () => ({})\nexport const actions = { pay: async () => {} }"},
                                  ["page /cart", "POST /cart"]),
     "nuxt": ({"package.json": '{"dependencies": {"nuxt": "4"}}', "pages/cart/index.vue": "<template/>"}, ["page /cart"]),
@@ -37,6 +39,7 @@ DECLARED = {
     "setup.cfg program": ({"setup.cfg": "[options.entry_points]\nconsole_scripts =\n    shopctl = shop.cli:main\n"}, ["command shopctl"]),
     "click": ({"cli.py": 'import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\n@db.command()\ndef migrate_all(): ...\n@cli.command("send-mail")\n@click.option("--to")\ndef send(to): ...'},
               ["command db migrate-all", "command send-mail"]),
+    "click, where a function is given to a group": ({"cli.py": 'import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\ndef purge_all(): ...\ndef clean_up(): ...\ndb.command("purge")(purge_all)\ncli.command()(clean_up)\n'}, ["command db purge", "command clean-up"]),
     "typer": ({"cli.py": "import typer\napp = typer.Typer()\n@app.command()\ndef clean_up(): ..."}, ["command clean-up"]),
     "django command": ({"shop/management/commands/close_orders.py": "class Command(BaseCommand):\n    pass"}, ["command close_orders"]),
     "cobra": ({"go.mod": "module x\nrequire github.com/spf13/cobra v1.9.0", "cmd/add.go": 'var add = &cobra.Command{\n\tUse:   "add [name]",\n\tShort: "Add",\n}'}, ["command add"]),
@@ -60,6 +63,8 @@ DECLARED = {
     "another tool's task is none": ({"tasks.py": "from invoke import task\n@task\ndef build(c): ..."}, []),
     "apscheduler": ({"jobs.py": 'from apscheduler import Scheduler\nscheduler.add_job(close_orders, "interval", hours=1)'}, ["schedule close_orders"]),
     "node-cron": ({"jobs.ts": 'cron.schedule("0 4 * * *", purge)'}, ["schedule 0 4 * * *"]),
+    "cron jobs from options and with a default": ({"jobs.ts": 'new CronJob({ onTick: purge, cronTime: "0 5 * * *" });\ncron.schedule(process.env.CLOSE_AT || "0 6 * * *", close);\n'}, ["schedule 0 5 * * *", "schedule 0 6 * * *"]),
+    "airflow": ({"requirements.txt": "apache-airflow==3", "dags/orders.py": 'from airflow import DAG\nwith DAG(\n    schedule="@daily",\n    default_args=dict(owner=team("shop")),\n    dag_id="close_orders",\n):\n    pass\nwith DAG("sync"):\n    pass\n'}, ["schedule close_orders", "schedule sync"]),
     "nest schedule": ({"package.json": '{"dependencies": {"@nestjs/schedule": "6"}}', "a.service.ts": 'class A {\n  @Cron(CronExpression.EVERY_HOUR)\n  async closeOrders() {}\n}'}, ["schedule closeOrders"]),
     "convex crons": ({"convex/crons.ts": 'crons.daily("clear carts", { hourUTC: 3 }, internal.carts.clear)'}, ["schedule clear carts"]),
     "robfig cron": ({"go.mod": "module x\nrequire github.com/robfig/cron/v3 v3.0.1", "main.go": 'package main\nfunc main() { c.AddFunc("@daily", clean) }'}, ["command x", "schedule @daily"]),
@@ -74,17 +79,22 @@ DECLARED = {
     "bullmq": ({"package.json": '{"dependencies": {"bullmq": "6"}}', "w.ts": 'import { Worker } from "bullmq";\nconst NAME = "receipts";\nnew Worker(NAME, run);\nnew Worker("mail", run)'}, ["queue receipts", "queue mail"]),
     "a browser's worker is none": ({"w.ts": 'new Worker("./worker.js", { type: "module" })'}, []),
     "kafka": ({"package.json": '{"dependencies": {"kafkajs": "3"}}', "c.ts": 'await consumer.subscribe({ topic: "orders", fromBeginning: true })'}, ["queue orders"]),
+    "kafka, several topics in one call": ({"package.json": '{"dependencies": {"kafkajs": "3"}}', "c.ts": 'await consumer.subscribe({ topics: ["orders", "refunds"] })', "requirements.txt": "kafka-python==3", "c.py": 'from kafka import KafkaConsumer\nconsumer = KafkaConsumer()\nconsumer.subscribe(["mails", "lines"])\n',
+                                           "C.java": 'class C { @KafkaListener(topics = {"stock", "prices"}) void on(String m) {} }'}, ["queue orders", "queue refunds", "queue mails", "queue lines", "queue stock", "queue prices"]),
     "kafka listener": ({"C.java": 'class C { @KafkaListener(topics = "orders", groupId = "a") void on(String m) {} }'}, ["queue orders"]),
     "socket.io": ({"package.json": '{"dependencies": {"socket.io": "5"}}', "s.ts": 'socket.on("disconnect", x); socket.on("move", y)'}, ["message move"]),
     "grpc": ({"a.proto": "service Orders {\n  rpc Get (Id) returns (Order);\n}\nservice Users {\n  rpc Get (Id) returns (User);\n}"}, ["rpc Orders.Get", "rpc Users.Get"]),
     "graphql": ({"schema.graphql": '"""Ask."""\ntype Query {\n  orders(first: Int, after: ID): [Order!]!\n  me: User\n}\nextend type Mutation {\n  pay(id: ID!): Order\n}\ntype Order {\n  id: ID!\n}'},
                 ["query orders", "query me", "mutation pay"]),
+    "graphql, whose roots have names of their own": ({"api/schema.graphql": "schema {\n  query: Root\n  mutation: Changes\n}\n", "api/orders.graphql": 'type Root {\n  "Every order { also old ones"\n  orders: [Order] # not { lines\n}\ntype Changes {\n  """Pays: all of it."""\n  pay(id: ID!): Order\n}\ntype Order {\n  id: ID!\n}\n'},
+                                                     ["query orders", "mutation pay"]),
     "webhook": ({"app/api/webhooks/stripe/route.ts": "export async function POST() {}"}, ["POST /api/webhooks/stripe"]),
     "prisma": ({"prisma/schema.prisma": "model Order {\n  id Int @id\n}", "prisma/migrations/1/migration.sql": 'CREATE TABLE "Order" (id int);'}, ["table Order"]),
     "drizzle": ({"package.json": '{"dependencies": {"drizzle-orm": "1"}}', "db.ts": 'export const orders = pgTable("orders", {})'}, ["table orders"]),
     "mongoose": ({"package.json": '{"dependencies": {"mongoose": "9"}}', "m.js": 'const Order = mongoose.model("Order", schema)'}, ["table Order"]),
     "typeorm": ({"package.json": '{"dependencies": {"typeorm": "1"}}', "o.ts": '@Entity("orders")\nexport class Order {}\n@Entity()\nexport class Line {}'}, ["table orders", "table Line"]),
     "django": ({"shop/abstract.py": "class AbstractOrder(models.Model):\n    class Meta:\n        abstract = True", "shop/models.py": "class Order(AbstractOrder):\n    pass\nclass Form(ModelForm):\n    pass"}, ["table Order"]),
+    "django models in files of any name": ({"shop/base.py": "from django.db import models\nclass Named(models.Model):\n    class Meta:\n        abstract = True\n", "shop/orders.py": "from shop.base import Named\nclass Order(Named):\n    pass\nclass Basket(dict):\n    pass\n"}, ["table Order"]),
     "a django table made from another package's class": ({"shop/models.py": 'class Category(MP_Node):\n    name = models.CharField("Name", max_length=255)\nclass OwnedMixin(object):\n    owner = models.ForeignKey(User)\nclass Page(TemplateView):\n    name = "x"'},
                                                         ["table Category"]),
     "django pages without code": ({"shop/urls.py": 'urlpatterns = [\n    path("", RedirectView.as_view(url="/shop/"), name="home"),\n    path("faq/", TemplateView.as_view(template_name="faq.html")),\n]'}, ["GET /", "GET /faq/"]),
@@ -93,6 +103,9 @@ DECLARED = {
     "gin files": ({"go.mod": "module x\nrequire github.com/gin-gonic/gin v1.11.0", "r/r.go": 'package r\nfunc run() { g.StaticFS("/image", files) }'}, ["GET /image/*"]),
     "axum files": ({"Cargo.toml": '[dependencies]\naxum = "0.9"', "src/web.rs": 'fn app() { Router::new().nest_service("/assets", ServeDir::new("assets")) }'}, ["GET /assets/*"]),
     "sqlalchemy": ({"m.py": 'class Order(Base):\n    __tablename__ = "orders"'}, ["table orders"]),
+    "sqlalchemy, in its other words": ({"m.py": 'import sqlalchemy\nfrom flask_sqlalchemy import SQLAlchemy\nclass Line(Base):\n    __tablename__ = ("lines")\naudit = Table("audit", Base.metadata, Column("id"))\ntags = db.Table("tags", db.Column("id"))\n'}, ["table lines", "table audit", "table tags"]),
+    "sequelize": ({"package.json": '{"dependencies": {"sequelize": "7"}}', "m.js": 'Order.init({}, { sequelize, modelName: "Order" });\n', "migrations/1.js": 'module.exports = { up: (queryInterface) => queryInterface.createTable("audit", {}) }; // sequelize\n'}, ["table Order", "table audit"]),
+    "typeorm's steps": ({"package.json": '{"dependencies": {"typeorm": "1"}}', "1.ts": 'import { Table } from "typeorm";\nawait runner.createTable(new Table({ columns: [], name: "orders" }));\n'}, ["table orders"]),
     "gorm": ({"go.mod": "module x\nrequire gorm.io/gorm v1.30.0", "m/o.go": 'package m\ntype Order struct {\n\tID uint `gorm:"primary_key"`\n}\ntype Plain struct {\n\tID uint\n}', "main.go": "package main\nfunc main() {}"}, ["command x", "table Order"]),
     "diesel": ({"Cargo.toml": '[dependencies]\ndiesel = "2"', "src/schema.rs": "diesel::table! {\n    orders (id) {\n        id -> Integer,\n    }\n}"}, ["table orders"]),
     "rails schema": ({"db/schema.rb": 'create_table "orders", force: :cascade do |t|\nend'}, ["table orders"]),
@@ -453,7 +466,9 @@ def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
     ("bot.js", 'const { Client } = require("discord.js");', "Handlers of a bot"), ("bot.py", "from telegram.ext import Application", "Handlers of a bot"),
     ("cache.go", 'package shop\nfunc hear() {\n\trdb.Subscribe(r.Context(), "cache")\n}', "Messages that another library may hand over"), ("bus.go", "package shop\nfunc hear() {\n\tevents.Subscribe(ch)\n}", None),
     ("sweep.go", "package shop\nfunc sweep() {\n\ttick := time.NewTicker(5 * time.Minute)\n}", "Jobs that a timer repeats"),
-    ("board.js", 'app.use("/admin/queues", requireAdmin, serverAdapter.getRouter());', "Addresses below which a library answers"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
+    ("board.js", 'app.use("/admin/queues", requireAdmin, serverAdapter.getRouter());', "Addresses below which a library answers"),
+    ("board.js", 'app.use(\n  "/admin/queues",\n  mayRead("jobs"),\n  serverAdapter.getRouter(),\n);', "Addresses below which a library answers"), ("next.config.js", 'module.exports = { basePath: "/shop" };', "Addresses that all pages have in front"),
+    ("cli.js", 'require("yargs").commandDir("commands").argv;', "Commands that yargs takes from a folder"), ("models.py", "from peewee import Model", "Tables of an ORM that is not read"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
     ("icons.ts", 'export const icons = { discord, telegram };\nconst help = "ask us on discord";', None)])
 def test_what_a_project_uses_is_told_and_not_what_it_mentions(tmp_path, name, text, said):
     write(tmp_path, {name: text, "app.js": "app.get('/orders', list);"})
@@ -477,6 +492,29 @@ def test_what_cannot_be_read_is_said(tmp_path):
     assert gaps[2].endswith("read what each argument does in run.sh.")
     write(tmp_path, {"r.go": 'package r\nfunc run() {\n\tg.GET("/health", health)\n\tplugins.Start(db, g.Group("/plugin/:id"), log)\n}\n'})
     assert "Routes that are added to a group elsewhere are not in this list: read what is hung below it in r.go." in forge.adopt_ways.find(tmp_path)[2]
+
+
+def test_commands_that_only_the_running_program_adds_are_told(tmp_path):
+    write(tmp_path, {"cli.py": "import click\nfrom parts import groups\n@click.group()\ndef cli(): ...\nfor one in groups:\n    cli.add_command(one)\n@click.group(cls=LazyGroup, lazy_subcommands={'pay': 'shop.pay'})\ndef more(): ...\n@click.command()\ndef pack(): ...\n"})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.name for way in ways] == ["command pack"]
+    assert "Which commands cli.py:8, cli.py:6 adds is only known when it runs: they show here without the group in front of them." in gaps
+
+
+def test_tables_that_only_alembics_steps_make_are_told(tmp_path):
+    """What a later step drops, renames or a model stands for is no gap, and what a step's way back makes is none either."""
+    steps = {"1": '    op.create_table("orders", sa.Column("id"))\n    op.create_table("audit", sa.Column("id"))\n    op.create_table("old", sa.Column("id"))\n    op.create_table("mails", sa.Column("id"))\n', "2": '    op.drop_table("old")\n    op.rename_table("mails", "letters")\n'}
+    write(tmp_path, {"shop/models.py": 'class Order(Base):\n    __tablename__ = "orders"\n', **{f"migrations/versions/{name}_step.py": f'from alembic import op\ndef upgrade():\n{text}def downgrade():\n    op.create_table("back")\n' for name, text in steps.items()}})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.name for way in ways] == ["table orders"]
+    assert "Tables that Alembic's steps make, and for which no model stands in the code, are not in this list: audit, letters." in gaps
+
+
+def test_a_plugin_whose_routes_are_not_read_is_named(tmp_path):
+    write(tmp_path, {"package.json": '{"private": true, "dependencies": {"fastify": "5"}}', "app.js": "const fastify = require('fastify')();\nfastify.register(require('./orders'), { prefix: '/orders' });\nfastify.get('/status', status);\n",
+                     "orders.js": "module.exports = async (f) => {\n  f.get('/', list);\n};\n"})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.name for way in ways] == ["GET /status"] and "Routes that are added to a group elsewhere are not in this list: read what is hung below it in orders.js." in gaps
 
 
 SHOP = {
