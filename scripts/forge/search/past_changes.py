@@ -18,6 +18,7 @@ from .code_search import Place, named, place
 from .own_code import CODE, NO_TEXT, Sources
 from .request_words import COMMON, asked
 
+PARTIAL = "This partial clone lacks the older versions of files that past changes are read from. Fetch them once: git fetch --refetch --no-filter"
 COMMITS = 3000  # How far back to read; some thousand hold the few hundred changes that can be judged.
 FILES = 8  # A change to more code files than this asks for several places at once.
 SWEEP = 20  # Files past which a commit says little about any of them.
@@ -81,7 +82,20 @@ class Change:
 class History:
     commits: list[Commit]  # The newest first, without merges, since those repeat what their branches say.
     shallow: bool
-    moved: dict[str, str]  # What a file is called now that had this name once.
+    waiting: dict[str, str]  # What a file is called now that has another name in the last commit.
+
+    def renamed(self, since: Collection[str] | None = None) -> dict[str, str]:
+        """What the files are called now that had another name before these commits, or before all that were read."""
+        names = dict(self.waiting)
+        for commit in self.commits:  # Several files may have had a name in turn: the one that had it first counts, and comes last.
+            if since is None or commit.sha in since:
+                names |= {file.old: file.now for file in commit.files if file.status == "R"}
+        return names
+
+
+def _partial(root: Path) -> bool:
+    """Whether this clone leaves out what older commits hold until someone asks for it, which nothing here does."""
+    return bool(_provenance.git(root, "config", "--get-regexp", r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$", check=False))
 
 
 def read(root: Path, most: int = COMMITS) -> History:
@@ -91,10 +105,16 @@ def read(root: Path, most: int = COMMITS) -> History:
     try:
         raw = _provenance.git_bytes(root, *LOG, "-M", *listing)
     except ValueError:  # A partial clone lacks what older files held, but still knows those that moved as they were.
-        raw = _provenance.git_bytes(root, *LOG, "-M100%", *listing)
+        try:
+            raw = _provenance.git_bytes(root, *LOG, "-M100%", *listing)
+        except ValueError as exc:
+            if _partial(root):  # Not even the names of the files are there.
+                raise ValueError(PARTIAL) from exc
+            raise
     shallow = (_provenance.git(root, "rev-parse", "--is-shallow-repository") or "").strip() == "true"
     waiting = _provenance.git_bytes(root, "diff", "-M", "--name-status", "-z", "--diff-filter=R", "HEAD", "--").split(b"\0")
-    today = {_diffs._decoded(old): _diffs._decoded(new) for old, new in zip(waiting[1::3], waiting[2::3])}  # So far only moves that are not committed.
+    moves = {_diffs._decoded(old): _diffs._decoded(new) for old, new in zip(waiting[1::3], waiting[2::3])}
+    today = dict(moves)
     commits: list[Commit] = []
     parts = COMMIT.split(raw)[1:]
     for sha, parents, author, subject, rest in zip(*(parts[at::5] for at in range(5))):
@@ -109,7 +129,7 @@ def read(root: Path, most: int = COMMITS) -> History:
                 moved[old] = today.get(new, new)
         today |= moved
         commits.append(Commit(sha.decode(), author.decode("utf-8", "replace"), subject.decode("utf-8", "replace"), tuple(files)))
-    return History(commits, shallow, today)
+    return History(commits, shallow, moves)
 
 
 def _bookkeeping(commits: Iterable[Commit], sources: Sources) -> set[str]:
@@ -176,9 +196,9 @@ def _edits(root: Path, commits: Iterable[Commit]) -> dict[str, dict[str, Edit]]:
     try:
         raw = _provenance.git_bytes(root, *LOG, "--no-walk=unsorted", "--stdin", *PATCH, "--format=%x1e%H", "--", *endings, data=shas.encode())
     except ValueError as exc:
-        if not _provenance.git(root, "config", "--get-regexp", r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$", check=False):
-            raise
-        raise ValueError("This partial clone lacks the older versions of files that past changes are read from. Fetch them once: git fetch --refetch --no-filter") from exc
+        if _partial(root):
+            raise ValueError(PARTIAL) from exc
+        raise
     edits: dict[str, dict[str, Edit]] = {}
     parts = re.split(rb"(?m)^\x1e([0-9a-f]{40,64})$", raw)[1:]
     for sha, body in zip(parts[::2], parts[1::2]):

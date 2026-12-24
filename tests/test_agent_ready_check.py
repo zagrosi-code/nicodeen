@@ -81,6 +81,66 @@ def test_a_short_file_left_in_its_place_does_not_keep_the_ceiling(shop):
     assert broken(shop) == [("size", "shop/orders.py")]
 
 
+DESK, MAIL = '"""The desk."""\n' + "DESK = 1\n" * 5000, '"""The mail."""\n' + "MAIL = 1\n" * 9000
+
+
+@pytest.fixture
+def two(shop):
+    """A shop with two long files under ceilings that are committed."""
+    commit(shop, {"shop/desk.py": DESK, "shop/new_desk.py": MAIL}, "Write a desk, and a new one")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    return shop
+
+
+@pytest.mark.parametrize("told", ["not at all", "in one commit", "in two"])
+@pytest.mark.parametrize("old", ["set aside", "gone"])
+def test_a_file_that_takes_the_name_of_another_brings_its_ceiling(two, told, old):
+    if old == "gone":
+        (two / "shop/desk.py").unlink()
+    else:
+        (two / "shop/desk.py").rename(two / "shop/old_desk.py")
+    if told == "in two":
+        commit(two, {}, "Clear the desk")
+    (two / "shop/new_desk.py").rename(two / "shop/desk.py")
+    if told != "not at all":
+        commit(two, {}, "Take the new desk")
+    assert ask(two, "--check")["success"]
+    write(two, {"shop/desk.py": MAIL + "MAIL = 1\n" * 600})
+    assert broken(two) == [("size", "shop/desk.py")]
+    ask(two, "--keep")
+    assert json.loads((two / FILE).read_text())["sizes"] == {"shop/desk.py": len(MAIL)} | ({"shop/old_desk.py": len(DESK)} if old == "set aside" else {})
+
+
+def test_a_file_that_grew_is_no_other_one(two):
+    write(two, {"shop/desk.py": DESK + "DESK = 1\n" * 5000})
+    assert broken(two) == [("size", "shop/desk.py")]
+    commit(two, {}, "Fill the desk")
+    assert broken(two) == [("size", "shop/desk.py")]
+    # Nor is one that says something else now, whether the other one is still there or not.
+    write(two, {"shop/desk.py": '"""Trips."""\n' + "TRIP = 1\n" * 9000})
+    assert broken(two) == [("size", "shop/desk.py")]
+    (two / "shop/new_desk.py").unlink()
+    assert broken(two) == [("size", "shop/desk.py")]
+
+
+def test_names_that_files_had_before_do_not_lead_astray(shop):
+    commit(shop, {"shop/desk.py": DESK}, "Write a desk")
+    git(shop, "mv", "shop/desk.py", "shop/old_desk.py")
+    git(shop, "commit", "-qm", "Set the desk aside")
+    commit(shop, {"shop/desk.py": MAIL}, "Write another")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    git(shop, "mv", "shop/desk.py", "shop/till.py")
+    git(shop, "commit", "-qm", "Call it a till")
+    assert ask(shop, "--check")["success"]
+    git(shop, "mv", "shop/old_desk.py", "shop/desk.py")
+    git(shop, "commit", "-qm", "Take the old desk again")
+    assert ask(shop, "--check")["success"]
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/desk.py": len(DESK), "shop/till.py": len(MAIL)}
+
+
 def test_a_ceiling_goes_to_no_file_that_has_one_or_was_not_read(forge, shop, monkeypatch):
     commit(shop, {"shop/orders.py": orders(6000), "shop/calls.py": orders(5000)}, "Take orders")
     ask(shop, "--keep")
