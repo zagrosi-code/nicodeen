@@ -4,11 +4,13 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import time
 
 import pytest
 
 from forge_test_helpers import ROOT, run_raw
-from search_support import ask, commit, forge, shop
+from search_support import STOCK, ask, commit, forge, shop
 from test_undo import git, write
 
 FILE = ".nicodeen/agent-ready.json"
@@ -252,6 +254,48 @@ def test_the_new_one_of_two_files_is_told(shop):
     assert broken(shop) == [("size", "shop/mail.py")]
 
 
+def test_a_new_file_takes_no_ceiling_from_one_that_moved(two):
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    ask(two, "--keep")  # No commit knows what the till holds.
+    write(two, {"shop/answers.py": '"""Answers."""\n' + "ANSWER = 1\n" * 4000})
+    assert broken(two) == [("size", "shop/answers.py")]
+    ask(two, "--keep")
+    assert json.loads((two / FILE).read_text())["sizes"] == {"shop/new_desk.py": len(MAIL), "shop/till.py": len(DESK)}
+    (two / "shop/answers.py").unlink()
+    (two / "shop/new_desk.py").rename(two / "shop/answers.py")  # Nor does one that is known by what it says, and that grew to the size of the till.
+    write(two, {"shop/answers.py": MAIL + "MAIL = 1\n" * 600, "shop/till.py": '"""The till."""\n' + "DESK = 1\n" * 9500})
+    ask(two, "--keep")
+    assert [item["path"] for item in ask(two, "--check", code=1)["broken"]] == ["shop/answers.py", "shop/till.py"]
+
+
+def test_a_file_that_grew_a_little_before_it_was_kept_again_moves_with_its_ceiling(shop):
+    held = {f"shop/{name}.py": f'"""The {name}."""\n' + f"{name.upper()} = 1\n" * 5000 for name in ("client", "desk", "mail", "new_client")}
+    commit(shop, held, "Write clients, a desk and mail")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    commit(shop, {path: held[path] + "MORE = 1\n" * 100 for path in ("shop/desk.py", "shop/mail.py")}, "Do a little more at the desk")
+    for old, new in (("client", "old_client"), ("new_client", "client")):
+        git(shop, "mv", f"shop/{old}.py", f"shop/{new}.py")
+        git(shop, "commit", "-qm", "Take the new client")
+    git(shop, "rm", "-q", "shop/old_client.py")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep what is left")
+    git(shop, "mv", "shop/desk.py", "shop/till.py")
+    assert ask(shop, "--check")["success"]  # The client did not change, and once another file was called so.
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["sizes"] == {f"shop/{new}.py": len(held[f"shop/{old}.py"]) for old, new in (("new_client", "client"), ("mail", "mail"), ("desk", "till"))}
+
+
+def test_many_files_that_share_most_lines_are_told_apart_in_no_time(forge):
+    shared = [f"result_{number} = look_up({number})\n" for number in range(1000)]
+    held = {f"shop/table{number}.py": "".join([*shared, *(f"value_{number}_{line} = 1\n" for line in range(100))]) for number in range(250)}
+    began = time.process_time()
+    found = forge.moved_files._alike(held, {path.replace("shop/", "desk/"): text for path, text in held.items()} | {"licence.py": "".join(shared)})
+    assert time.process_time() - began < 10  # It takes half a second. Going through all that hold a line, for each line of each file, took a minute.
+    assert {path.replace("desk/", "shop/"): names for path, names in found.items() if path != "licence.py"} == {path: {path: 1.0} for path in held}
+    assert len(found["licence.py"]) == 250  # It has no line of its own, by which it could be told.
+
+
 def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
     commit(shop, {f"shop/part{number}.py": f'"""Part {number} of the shop and what it sells."""\n' for number in range(12)}, "Sell parts")
     assert ask(shop, "--keep")["ceilings"]["silent"] == {".py": 1}  # The version.
@@ -334,6 +378,25 @@ def test_the_file_that_fell_silent_is_named(shop):
     assert broken(shop) == [("silent", "shop/part7.py")]
 
 
+@pytest.mark.parametrize("told", [True, False])
+def test_a_silent_file_may_change_its_language(shop, told):
+    said = "// Sells what a customer asks for.\nexport function sell() {}\n"
+    commit(shop, {f"web/part{number}.{kind}": said for number in range(12) for kind in ("js", "ts")} | {"web/cart.js": "export function total() {}\n", "web/desk.ts": "export function open() {}\n"}, "Build the web shop")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    git(shop, "mv", "web/cart.js", "web/cart.ts")
+    if told:
+        git(shop, "commit", "-qm", "Give the cart types")
+    assert ask(shop, "--check")["success"]
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["silent"] == {".js": 0, ".ts": 2}
+    commit(shop, {}, "Keep that")
+    commit(shop, {"web/desk.ts": "export function open() { return 1 }\n"}, "Open the desk")
+    assert ask(shop, "--check")["success"]
+    write(shop, {"web/till.ts": "export function pay() {}\n"})
+    assert broken(shop) == [("silent", "web/till.ts")]
+
+
 def test_what_a_tool_writes_does_not_creep_in(shop):
     chunk = "// remind customers of overdue invoices, reserve only free items\n" * 9 + "var a=1;" * 9000
     commit(shop, {"desk/dist/chunk0.js": chunk}, "Build the desk")
@@ -352,6 +415,29 @@ def test_what_a_tool_writes_does_not_creep_in(shop):
     assert broken(shop) == [("flood", "desk/dist/chunk0.js")]
 
 
+@pytest.mark.parametrize("told", ["not yet", "after the ceilings", "before them"])
+def test_what_a_tool_wrote_may_move(shop, told):
+    chunk = "// remind customers of overdue invoices, reserve only free items\n" * 9 + "var a=1;" * 9000
+    client = "# Code generated by a tool. DO NOT EDIT.\n" + "# remind customers of overdue invoices, reserve only free items\n" * 1200
+    commit(shop, {f"desk/dist/chunk{number}.js": chunk for number in range(3)} | {"api/client.py": client, "api/till.py": "OPEN = 1\n"}, "Build the desk")
+    assert ask(shop, "--keep")["ceilings"]["floods"] == 2
+    if told == "after the ceilings":
+        commit(shop, {}, "Keep it so")
+    git(shop, "mv", "desk", "counter")
+    git(shop, "mv", "api/client.py", "shop/client.py")
+    if told != "not yet":
+        git(shop, "commit", "-qm", "Call the desk a counter")
+    if told == "before them":
+        commit(shop, {}, "Keep it so")
+    assert ask(shop, "--check")["success"]
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["floods"] == ["counter/dist/", "shop/client.py"]
+    commit(shop, {}, "Keep that")
+    assert ask(shop, "--check")["success"]
+    write(shop, {"counter/dist/chunk3.js": chunk, "shop/server.py": client})  # The folder was the tool's, and the shop is not.
+    assert broken(shop) == [("flood", "shop/server.py")]
+
+
 def test_keeping_again_takes_no_new_place_for_granted(shop):
     ask(shop, "--keep")
     commit(shop, {f"api/client{number}.py": "# Code generated by a tool. DO NOT EDIT.\nzebra = 1\n" for number in range(3)}, "Bring the interface")
@@ -362,6 +448,7 @@ def test_keeping_again_takes_no_new_place_for_granted(shop):
     commit(shop, {f"api/client{number}.py": code for number in range(3)} | {"api/routes.json": '{"routes": ["invoice"]}\n'}, "Bring more of the interface")
     [flood] = ask(shop, "--check", code=1)["broken"]
     assert (flood["path"], flood["line"], flood["others"], flood["but"]) == ("api/", "/api/", ["api/routes.json"], "/api/*, !api/routes.json")
+    assert "files that came in before it" in run_raw("agent-ready", "--target-dir", str(shop), "--check", "--pretty").stdout
     assert "Put /api/ into .ignore (/api/*, !api/routes.json leaves one of those in searches)" in flood["text"]
 
 
@@ -384,6 +471,15 @@ def test_sizes_are_those_on_disk(shop):
     write(shop, {"shop/orders.py": orders(1_700_000)})  # Too long to be read to its end.
     [grown] = ask(shop, "--check", code=1)["broken"]
     assert grown["path"] == "shop/orders.py" and grown["text"].startswith("17,000,014 bytes; it was kept at 50,014")
+
+
+def test_programs_are_held_whatever_their_ending_looks_like(shop):
+    long = "x = 1\n" * 8000
+    write(shop, {f"shop/{name}": long for name in ("ORDERS.PY", "orders.html", "orders.css", "orders.sql", "orders.pl", "test_orders.py")})
+    (shop / "shop/trips.py").write_bytes(long.encode("utf-16"))
+    kept = ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/ORDERS.PY": 48_000} and kept["not_looked_at"] == ["shop/trips.py: not text"]
+    assert ask(shop, "--check")["not_looked_at"] == kept["not_looked_at"]
 
 
 @pytest.mark.parametrize(("module", "limit", "why"), [
@@ -451,8 +547,7 @@ def test_changes_that_can_no_longer_be_found_fail_the_check(shop):
     assert [item["kind"] for item in report["broken"]] == ["found"] and "find 4 of 9 kept changes in time; it was 8" in report["broken"][0]["text"]
     # Four lost and two that were not found before may be chance.
     held = json.loads((shop / FILE).read_text())
-    found = held["found"].split()
-    write(shop, {FILE: json.dumps(held | {"found": " ".join(found[2:]), "missed": " ".join([held["missed"], *found[:2]])})})
+    write(shop, {FILE: json.dumps(held | {"found": held["found"][2:], "missed": [*held["missed"], *held["found"][:2]]})})
     report = ask(shop, "--check")
     assert report["success"] and report["since_kept"] == {"changes": 9, "then": 6, "now": 4}
 
@@ -463,6 +558,32 @@ def test_changes_that_can_no_longer_be_found_fail_the_check(shop):
     (0, 0, 0, False), (3, 3, 1, False), (3, 4, 0, False)])
 def test_more_must_be_lost_than_by_growth_or_chance(forge, then, now, lost, worse):
     assert forge.ceilings._worse(then, now, lost) is worse
+
+
+@pytest.mark.parametrize("side", ["--ours", "--theirs"])
+def test_what_two_branches_kept_comes_together(two, side):
+    git(two, "switch", "-qc", "other")
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    commit(two, {"shop/stock.py": STOCK.replace("item.free", "item.free_on_the_shelf")}, "Reserve what stands on the shelf")
+    ask(two, "--keep")
+    commit(two, {}, "Keep the till")
+    git(two, "switch", "-q", "main")
+    commit(two, {"shop/desk.py": DESK[:-900], "shop/mail.py": (two / "shop/mail.py").read_text() + "stamp = 1\n"}, "Put stamps on letters to customers")
+    ask(two, "--keep")
+    commit(two, {}, "Keep a smaller desk")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(two, "merge", "-q", "other")
+    for args in ([], ["--check"], ["--keep"]):
+        assert f"{FILE} holds a merge conflict" in ask(two, *args, code=1)["error"]
+    git(two, "checkout", side, FILE)
+    ask(two, "--keep")
+    git(two, "add", "-A")
+    git(two, "commit", "-qm", "Bring both together")
+    held = json.loads((two / FILE).read_text())
+    assert ask(two, "--check")["success"] and held["sizes"] == {"shop/new_desk.py": len(MAIL), "shop/till.py": len(DESK) - 900}
+    # Each change on a line of its own and in one order, so that Git brings most of them together by itself.
+    lines = (two / FILE).read_text().split("\n")
+    assert held["found"] == sorted(held["found"]) and [sum(sha in line for line in lines) for sha in held["found"]] == [1] * len(held["found"])
 
 
 def test_a_check_that_cannot_compare_says_why(shop, tmp_path):
@@ -477,10 +598,11 @@ def test_a_check_that_cannot_compare_says_why(shop, tmp_path):
     assert report["success"] and "--keep" in report["note"] and report["since_kept"] is None
     ask(shop, "--keep")
     assert json.loads(file.read_text()) == held
-    for wrong in ({"sizes": 3}, {"sizes": {"shop/mail.py": "big"}}, {"silent": {".py": True}}, {"floods": [1]}, {"found": ["a"]}, {"version": "1"}):
+    for wrong in ({"sizes": 3}, {"sizes": {"shop/mail.py": "big"}}, {"sizes": {"shop/mail.py": -1}}, {"sizes": {"shop/mail.py": 10 ** 400}}, {"silent": {".py": True}},
+                  {"floods": [1]}, {"found": "a"}, {"missed": [1]}, {"version": "1"}):
         file.write_text(json.dumps(held | wrong))
         assert FILE in ask(shop, "--check", code=1)["error"]
-    file.write_text(json.dumps(held | {"found": "", "missed": ""}))
+    file.write_text(json.dumps(held | {"found": [], "missed": []}))
     assert "No past change was kept" in ask(shop, "--check")["note"]
 
 

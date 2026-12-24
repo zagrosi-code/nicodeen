@@ -32,6 +32,7 @@ from .search_cli import THEN
 
 NAMED = 3  # Definitions, tests and other files named with a place.
 STRETCH = 120  # Lines without a definition after which another stretch of code begins.
+LONGEST = 200  # Letters past which what was typed is a key or packed data and no name.
 CLOSELY = 100  # Files whose definitions are read to rank them; the others are too far down to reach the top.
 ALIKE = .3  # How much of the words an older change has to share to be a reason.
 SUBJECT = 100  # Characters of its subject that are shown.
@@ -40,7 +41,7 @@ SUBJECT = 100  # Characters of its subject that are shown.
 def looked_for(words: str) -> dict[str, str]:
     """The words as the names in code hold them, each with how it was typed. Common ones count only where there are hardly any others: in
     `sync release version` all three say what is meant."""
-    found = {stem: name for name in SAID.findall(words) for stem in stems(name)}
+    found = {stem: name for name in SAID.findall(words) if len(name) <= LONGEST for stem in stems(name)}
     telling = [stem for stem in found if stem not in COMMON]
     telling = telling if len(telling) > 1 else [stem for stem in found if stem not in JOINING]
     return {stem: found[stem] for stem in telling} or found
@@ -150,7 +151,7 @@ def _text(report: dict[str, Any]) -> list[str]:
         lines += [f"{place['path']}:{place['line']}  {place['role']}".rstrip(), f"    {'; '.join(place['why'])}"]
         lines += [f"    tests: {', '.join(place['tests'])}"] if place["tests"] else []
     if not lines:
-        lines = [f"No code here says {', '.join(report['words'])}. Try the words its names would use."]
+        lines = [f"Found no code that says {', '.join(report['words'])}. Try the words its names would use."]
     lines += ["After those: " + ", ".join(f"{place['path']}:{place['line']}" for place in report["then"])] if report["then"] else []
     lines += [f"About {_wording.plural(report['more'], 'more file')} with some of these words"] if report["more"] else []
     lines += [f"Also named so: {', '.join(report['also'])}"] if report["also"] else []

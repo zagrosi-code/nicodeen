@@ -14,6 +14,7 @@ from .replay import Replay
 
 SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 HALF = .5  # The share of their lines from which on two files are one. Git, too, then calls one of them the other after a move.
+CROWD = 20  # Files past which a line that all of them hold, such as one of a licence, doesn't tell which of them another one is.
 
 
 def look(root: Path, commit: str | None, names: Collection[str]) -> _change_snapshot.Look:
@@ -36,7 +37,7 @@ def since(root: Path, commit: str | None) -> set[str]:
 
 def _back_then(root: Path, file: str, sizes: Mapping[str, int], history: History) -> tuple[dict[str, str], dict[str, str]]:
     """What the files held whose `sizes` a file keeps, and what those are called today, as far as Git knows. That one may have been committed with
-    a move, after one or not at all. So the last state counts in which the most of its files stood, and the most of them at just those sizes."""
+    a move, after one or not at all. So the last state counts in which the most of its files stood, and the most of them as long as they may be."""
     last = _provenance.commit_id(root, "HEAD")
     committed = held(look(root, last, {file})).get(file) == _own_code.text_of(_own_code.plain((root / file).read_bytes()))
     at = when_written(root, file) if committed else last
@@ -45,7 +46,7 @@ def _back_then(root: Path, file: str, sizes: Mapping[str, int], history: History
     here = {name: len(first.texts.get(name, b"")) for name in first.names}
 
     def fits() -> tuple[int, int]:
-        return len(here), sum(size == sizes[name] for name, size in here.items())
+        return len(here), sum(sizes[name] <= size <= sizes[name] * (1 + SLACK) for name, size in here.items())
 
     best, apart, there = fits(), {*passed}, at
     if best < (len(sizes), len(sizes)):
@@ -77,11 +78,10 @@ def _alike(was: Mapping[str, str], today: Mapping[str, str]) -> dict[str, dict[s
             holding[line].append(name)
     found = {}
     for path, text in today.items():
-        lines, common = _lines(text), Counter()
-        for line, times in lines.items():
-            for name in holding.get(line, ()):
-                common[name] += min(times, then[name][line])
-        shares = {name: count / max(lines.total(), then[name].total()) for name, count in sorted(common.items())}
+        lines = _lines(text)
+        telling = [line for line in lines if len(holding.get(line, ())) <= CROWD]
+        near = sorted({name for line in telling or lines for name in holding.get(line, ())})
+        shares = {name: (lines & then[name]).total() / max(lines.total(), then[name].total()) for name in near}
         found[path] = {name: share for name, share in sorted(shares.items(), key=lambda one: -one[1]) if share >= HALF}
     return found
 
@@ -121,12 +121,12 @@ def names_then(root: Path, file: str, sizes: Mapping[str, int], now: Mapping[str
     ways, likely = {}, {}
     for path in dict.fromkeys([*now, *(path for path in own if sources.there(path) and path not in code)]):
         mine, size, like = own.get(path), now.get(path, 0), alike.get(path, {})
-        near = [name for name in sizes if (name not in was or path not in code) and abs(size - sizes[name]) <= SLACK * sizes[name]]
+        near = [name for name in sizes if not like and (name not in was or path not in code) and abs(size - sizes[name]) <= SLACK * sizes[name]]
         likely[path] = [name for name in dict.fromkeys([*([mine] if mine in like or path not in code else []), *like, mine, *near]) if name]
         # What still says the most of what it said under its name is no other file, however long it got.
         ways[path] = [name for name in likely[path] if size <= sizes[name] * (1 + SLACK) and (name == mine or mine not in like or size <= sizes[mine] * (1 + SLACK))]
     share = {path: max(alike[path].values(), default=0) if path in alike else 1 for path in ways}
-    order = sorted(ways, key=lambda path: (-share[path], alike.get(path, {}).get(own.get(path), 0) < share[path], path))
+    order = sorted(ways, key=lambda path: (-share[path], alike.get(path, {}).get(own.get(path), 0) < share[path], path not in sizes, path))
     has = _dealt({path: ways[path] for path in order})
     for path in order:  # What is past them all is held to the one that it would have had.
         if path not in has and (name := next((name for name in likely[path] if name not in has.values()), None)):

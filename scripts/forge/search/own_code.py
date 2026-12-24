@@ -87,7 +87,8 @@ CODE = _integrity.CODE_SUFFIXES | _finish_check.WRITTEN | {f".{ending}" for endi
 TRIES = re.compile(r"\.e2e\.\w+$|(?:^|/)(?:e2e|playwright|cypress|testdata|__(?:mocks|fixtures|snapshots)__)/")
 PACKED = 500  # Bytes a line holds on average in a file that was minified.
 ARGUMENTS = 20_000  # Characters of rules or names that one command takes: Windows allows 32,767, and Git finds a longer pattern too large.
-GREP = ("grep", "-zI", "--full-name", "--no-color", "--no-line-number", "--no-column", "--no-recurse-submodules")  # A user may have set any of this otherwise.
+# A user may have set any of this otherwise.
+GREP = ("-c", "core.attributesFile=/dev/null", "grep", "-z", "--full-name", "--no-color", "--no-line-number", "--no-column", "--no-recurse-submodules")
 LONGEST = 16 << 20  # Bytes past which a file is not read. Code that people wrote comes to a few megabytes.
 LINK, BINARY = "a link or a submodule", "not text"  # What is no code of the project whatever its name, as `change_snapshot.look` says it.
 NO_TEXT = re.compile("[\udc80-\udcff]")  # The bytes that are no UTF-8, as Python hands them on.
@@ -152,11 +153,11 @@ def unclaimed(root: Path, sources: Sources, folder: str) -> list[str]:
         name for name in rest if name not in sources.code and (data := _read(root, sources.names[name])[0]) is not None and not _made(name, data)]
 
 
-def unseen(root: Path, sources: Sources, endings: Collection[str], least: int) -> dict[str, int]:
-    """The files with such an ending and of more than `least` bytes that were not read, or not to their end, and that people wrote as far as can be
-    told; each with its size."""
+def unseen(root: Path, sources: Sources, least: int) -> dict[str, int]:
+    """The programs of more than `least` bytes that were not read, or not to their end, and that people wrote as far as can be told; each with its
+    size."""
     found = {}
-    for path in (path for path in sources.skipped if PurePosixPath(path).suffix in endings and sources.written(path)):
+    for path in (path for path in sources.skipped if is_program(path) and sources.written(path)):
         name = sources.names[path]
         try:
             size = (root / os.fsdecode(name)).stat().st_size
@@ -166,6 +167,12 @@ def unseen(root: Path, sources: Sources, endings: Collection[str], least: int) -
         if why != BINARY and (data is None or not _made(path, data)):
             found[path] = size
     return found
+
+
+def is_program(path: str) -> bool:
+    """Whether this is in a language whose definitions are read here, unlike a page, a style sheet or a query, so that a file can be split and can
+    say what it is for."""
+    return PurePosixPath(path).suffix.lower() in _integrity.CODE_SUFFIXES
 
 
 def is_code(path: str) -> bool:
@@ -329,7 +336,8 @@ def holding(root: Path, words: Collection[str], known: Callable[[], Iterable[str
     with ThreadPoolExecutor() as pool:
         listing = pool.submit(_listed, root)
         committed = pool.submit(_provenance.git_bytes, root, "ls-tree", "-rlz", "HEAD", check=False)
-        held = pool.submit(_provenance.git_bytes, root, *GREP, "-liF", *(part for word in sorted(spelled) for part in ("-e", word)), check=False)
+        # By its attributes Git may take code for something else than text. More words than a command can take come on its input.
+        held = pool.submit(_provenance.git_bytes, root, *GREP, "-aliF", "-f", "-", data="\n".join(sorted(spelled)).encode(), check=False)
         hidden = pool.submit(lambda: _hidden(root, listing.result().names))
     sizes = {_diffs._decoded(name): int(meta.split()[3]) for meta, _, name in (row.partition(b"\t") for row in (committed.result() or b"").split(b"\0")[:-1])
              if meta.startswith(b"100")}

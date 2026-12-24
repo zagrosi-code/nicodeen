@@ -11,7 +11,6 @@ import posixpath
 import re
 from typing import Any
 
-from ..changes import integrity as _integrity
 from ..core import wording as _wording
 from . import own_code as _own_code
 from . import split_plan as _split_plan
@@ -159,7 +158,7 @@ def worth(root: Path, done: Replay, fixes: Sequence[Fix]) -> list[Fix]:
 @dataclass
 class Obstacles:
     """The fixes worth making, and of the other files that are too big for one read: those that a split would hardly make easier to find, those
-    whose definitions show no seam, and those that were not tried because searches read less of them."""
+    in which no groups of definitions were found, and those that were not tried because searches read less of them."""
     fixes: list[Fix]
     fine: list[str]
     whole: list[str]
@@ -169,7 +168,7 @@ class Obstacles:
 def find(root: Path, done: Replay) -> Obstacles:
     sources, flooded = done.sources, floods(done.sources, done.changes)
     theirs = sources.made.union(*(fix.others for fix in flooded))
-    big = [path for path in done.read if done.search.by_path[path].size > ONE_READ and path not in theirs and PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES]
+    big = [path for path in done.read if done.search.by_path[path].size > ONE_READ and path not in theirs and _own_code.is_program(path)]
     big.sort(key=lambda path: (-done.read[path], path))
     wanted = {word for change in done.changes for word in change.words}
     splits = {path: split(path, sources.code[path], wanted) for path in big[:PLANNED]}

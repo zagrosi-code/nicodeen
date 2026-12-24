@@ -274,11 +274,11 @@ class Tests:
 
         def grep(*way: str) -> bytes | None:
             try:
-                return _provenance.git_bytes(self.root, *GREP, "--untracked", *way, "--", *marks)
+                return _provenance.git_bytes(self.root, *GREP, "-I", "--untracked", *way, "--", *marks)
             except ValueError as exc:
                 if "Perl" in str(exc):
                     return None
-                if str(exc) != "git grep failed.":  # Where it finds nothing, it says nothing.
+                if str(exc) != f"git {GREP[0]} failed.":  # Where it finds nothing, it says nothing.
                     self.gaps.add("the tests that bring a file in: Git did not finish the search")
                 return b""
 

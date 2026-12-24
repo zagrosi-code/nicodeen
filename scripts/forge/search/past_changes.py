@@ -25,9 +25,10 @@ SWEEP = 20  # Files past which a commit says little about any of them.
 KEPT_BY_ALL, ALONE = .6, .25  # A file that only keeps books, such as a list of hashes, is touched by this share of all changes and rarely alone.
 SPREAD = 3  # Files past which a line says nothing about where it went.
 # A user may have set any of this otherwise.
-LOG = ("-c", "core.quotePath=false", "-c", "diff.renameLimit=2000", "log", "--no-ext-diff", "--no-textconv", "--no-color", "--encoding=UTF-8")
+LOG = ("-c", "core.quotePath=false", "-c", "diff.renameLimit=2000", "-c", "log.showRoot=true", "-c", "core.attributesFile=/dev/null",
+       "log", "-O/dev/null", "--no-ext-diff", "--no-textconv", "--no-color", "--encoding=UTF-8")
 PATCH = ("-M", "-p", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", "--diff-algorithm=default", "--indent-heuristic")
-COMMIT = re.compile(rb"\x1e([0-9a-f]{40,64})\x1f([0-9a-f ]*)\x1f([^\x1f]*)\x1f([^\x1d]*)\x1d")
+COMMIT = re.compile(rb"\x1e([0-9a-f]{40,64})\x1f([0-9a-f ]*)\x1f([^\x1f\n]*)\x1f([^\n]*)\n")
 BOT = re.compile(r"\[bot\]|\b(?:dependabot|renovate|github-actions|greenkeeper|snyk)\b|[-_ ]bot$|^bot[-_ ]", re.IGNORECASE)
 # Subjects that ask for no place in the code: releases, merges, reverts, other people's versions, work on something else than code, and answers
 # to a review. An application may release stock, merge contacts or show comments, so one such word alone is not enough.
@@ -93,6 +94,13 @@ class History:
                 names |= {file.old: file.now for file in commit.files if file.status == "R"}
         return names
 
+    def earlier(self) -> dict[str, set[str]]:
+        """The names that files had before the one that each has now."""
+        names: dict[str, set[str]] = defaultdict(set)
+        for old, now in (*self.waiting.items(), *((file.old, file.now) for commit in self.commits for file in commit.files if file.status == "R")):
+            names[now].add(old)
+        return names
+
 
 def _partial(root: Path) -> bool:
     """Whether this clone leaves out what older commits hold until someone asks for it, which nothing here does."""
@@ -102,7 +110,7 @@ def _partial(root: Path) -> bool:
 def read(root: Path, most: int = COMMITS) -> History:
     if _provenance.commit_id(root, "HEAD") is None:  # Nothing is committed yet.
         return History([], False, {})
-    listing = ("-z", "--no-merges", f"-{most}", "--raw", "--no-abbrev", "--format=%x1e%H%x1f%P%x1f%an%x1f%s%x1d", "HEAD", "--")
+    listing = ("-z", "--no-merges", f"-{most}", "--raw", "--no-abbrev", "--format=%x1e%H%x1f%P%x1f%an%x1f%s%n", "HEAD", "--")
     try:
         raw = _provenance.git_bytes(root, *LOG, "-M", *listing)
     except ValueError:  # A partial clone lacks what older files held, but still knows those that moved as they were.
@@ -253,7 +261,7 @@ def requests(root: Path, sources: Sources, history: History, *, most: int, pinne
             continue
         change = _change(item, sources, edits.get(item.commit.sha, {}), standing)
         if change is None:
-            others += [(item.age, "what it wrote is gone, or a tool wrote it")] if wanted else []
+            others += [(item.age, "none of what it wrote is found in code that people write")] if wanted else []
             continue
         if wanted:
             newest.append(change)

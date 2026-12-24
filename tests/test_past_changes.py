@@ -109,15 +109,23 @@ def test_a_history_with_a_hole_is_no_partial_clone(shop, lost):
     assert "partial clone" not in ask(shop, code=1)["error"]
 
 
-def test_a_user_may_have_set_git_to_print_otherwise(shop):
+def test_a_user_may_have_set_git_to_print_otherwise(forge, shop, tmp_path):
     commit(shop, {"shop/größe.py": "def size(parcel):\n    return parcel.width\n"}, "Measure parcels")
     commit(shop, {"shop/größe.py": "def size(parcel):\n    return parcel.width * parcel.height\n"}, "Use the height of parcels as well")
-    before = ask(shop)["measure"]
-    assert before["changes"] == 4
-    for name, value in (("color.ui", "always"), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("core.quotePath", "true"), ("diff.algorithm", "histogram"), ("diff.renames", "false"),
+    before = ask(shop)["measure"], forge.past_changes.read(shop)
+    assert before[0]["changes"] == 4
+    write(tmp_path, {"attributes": "*.py -diff\n", "order": "shop/version.py\nshop/stock.py\n"})
+    for name, value in (("core.attributesFile", str(tmp_path / "attributes")), ("diff.orderFile", str(tmp_path / "order")), ("log.showRoot", "false"),
+                        ("color.ui", "always"), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("core.quotePath", "true"), ("diff.algorithm", "histogram"), ("diff.renames", "false"),
                         ("log.showSignature", "true"), ("diff.context", "9"), ("grep.lineNumber", "true")):
         git(shop, "config", name, value)
-    assert ask(shop)["measure"] == before
+    assert (ask(shop)["measure"], forge.past_changes.read(shop)) == before
+
+
+def test_a_subject_may_hold_any_sign(forge, shop):
+    subject = "Split a barcode at \x1d, \x1e and \x1f as its standard says"
+    commit(shop, {"shop/stock.py": (shop / "shop/stock.py").read_text() + "\n\ndef parts(barcode):\n    return barcode.split(SEPARATOR)\n"}, subject)
+    assert forge.past_changes.read(shop).commits[0].subject == subject and ask(shop)["measure"]["changes"] == 4
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows allows no such name")

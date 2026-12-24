@@ -48,7 +48,7 @@ def _why(done: Replay, change: Change) -> str:
     if change.right.keys() <= done.sources.buried:
         return f"an ignore rule hides {_wording.some([*change.right], 2)} from rg"
     if change.right.keys().isdisjoint(place.path for _, place in ranked):
-        return f"none of its words stood in {_wording.some([*change.right], 2)} before"
+        return f"none of its words stand in {_wording.some([*change.right], 2)}, but for those it brought"
     _, seen = opened((place for _, place in ranked), change)
     wrong = sorted(seen.keys() - change.right.keys(), key=lambda path: (-seen[path], path))
     before = sum(seen[path] for path in wrong)
@@ -154,7 +154,7 @@ def split(root: Path, name: str) -> dict[str, Any]:
 
 def _split_text(report: dict[str, Any]) -> list[str]:
     if not report["parts"]:
-        return [f"{report['path']}: its definitions show no seam along which it would split."]
+        return [f"{report['path']}: no groups of definitions were found along which it would split."]
     inside = f" inside {report['inside']}" if report["inside"] else ""
     lines = [f"{report['path']}, {size(report['bytes'])}: {len(report['parts'])} groups{inside}, and {report['kept']}% of the uses between its definitions stay within one."]
     for number, part in enumerate(report["parts"], 1):
@@ -191,10 +191,10 @@ def _text(report: dict[str, Any]) -> list[str]:
         what = f"{_wording.plural(item['files'], 'file')}, " if item["files"] > 1 else ""
         lines.append(f"  {item['saves']}%  {item['path']} ({what}{size(item['bytes'])}): {item['why']}. Helps {_wording.plural(item['helps'], 'change')}, finds {item['finds']} more.")
         lines += [f"    To leave one of those in searches, write these lines instead: {item['but']}"] if "but" in item else []
-    lines += [f"  and {_wording.plural(report['more_obstacles'], 'more fix')} that would save less: run this again once these are made"] if report["more_obstacles"] else []
+    lines += [f"  and {report['more_obstacles']} more that would save less: run this again once these are made"] if report["more_obstacles"] else []
     lines += [f"  {HIDE.format(', '.join(hidden))}"] if (hidden := [item["line"] for item in report["obstacles"] if "line" in item]) else []
     lines += [f"  {SPLIT.format('FILE')}"] if any(item["kind"] == "big" for item in report["obstacles"]) else []
-    for held, why in (("big_but_fine", "splitting them would hardly have helped"), ("big_without_seam", "their definitions show no seam along which to split them")):
+    for held, why in (("big_but_fine", "splitting them would hardly have helped"), ("big_without_seam", "no groups of definitions were found along which to split them")):
         lines += [f"  Too big for one read as well, but {why}: {_wording.some(report[held], SHOWN)}"] if report[held] else []
     if measured["failed"]:
         lines += ["", f"Found late or not at all ({len(measured['failed']) + measured['more_failed']}, the newest {len(measured['failed'])})" if measured["more_failed"] else "Found late or not at all",
@@ -225,7 +225,7 @@ def _more(count: int) -> str:
 def run(args: argparse.Namespace) -> int:
     try:
         root = _provenance.repo_root(_storage.resolve_path(args.target_dir))
-        if args.split:
+        if args.split is not None:
             report = split(root, args.split)
         elif args.keep or args.check:
             report = (_ceilings.keep if args.keep else _ceilings.check)(root, args.changes)

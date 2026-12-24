@@ -279,7 +279,8 @@ def test_what_does_not_tell_that_a_test_is_about_a_file(forge, tmp_path, source,
 
 def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
     files = project(tmp_path, {"shop/billing.py": "def send_reminder(): ...\n", "tests/test_flows.py": "from shop.billing import send_reminder\n\n\ndef test_it(): send_reminder()\n"})
-    for name, value in (("color.ui", "always"), ("color.grep", "always"), ("grep.lineNumber", "true"), ("grep.column", "true"), ("submodule.recurse", "true")):
+    write(tmp_path, {"attributes": "*.py -diff\n"})
+    for name, value in (("core.attributesFile", str(tmp_path / "attributes")), ("color.ui", "always"), ("color.grep", "always"), ("grep.lineNumber", "true"), ("grep.column", "true"), ("submodule.recurse", "true")):
         git(tmp_path, "config", name, value)
     assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_flows.py"]}
 

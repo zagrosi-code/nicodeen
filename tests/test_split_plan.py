@@ -192,5 +192,5 @@ def test_a_file_without_seams_gets_no_plan(tmp_path, text):
     write(root, {"big.py": text})
     git(root, "init", "-q")
     report = split(root, "big.py")
-    assert report["success"] and report["parts"] == [] and "no seam" in run_raw("agent-ready", "--target-dir", str(root), "--split", "big.py", "--pretty").stdout
-    assert "missing.py" in split(root, "missing.py", code=1)["error"]
+    assert report["success"] and report["parts"] == [] and "no groups of definitions were found" in run_raw("agent-ready", "--target-dir", str(root), "--split", "big.py", "--pretty").stdout
+    assert "missing.py" in split(root, "missing.py", code=1)["error"] and "directory" in split(root, "", code=1)["error"]

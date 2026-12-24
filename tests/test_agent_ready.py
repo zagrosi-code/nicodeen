@@ -60,7 +60,7 @@ What held the searches up, by the reading a fix saves
   Put shop/static/vendor/ into .ignore, which rg reads, and nothing else changes. What a build can write again may leave Git instead.
 
 Found late or not at all
-  COMMIT Give wholesalers a faster thingamajig: none of its words stood in shop/mail.py before
+  COMMIT Give wholesalers a faster thingamajig: none of its words stand in shop/mail.py, but for those it brought
   COMMIT fix(warehouse): reserve only free items (#12): {flood}
   COMMIT Remind customers of overdue invoices: {flood}
 
@@ -166,7 +166,7 @@ def test_code_that_moved_since_is_found_where_it_is_now(shop):
     assert report["measure"]["search"]["within"] == 2
     commit(shop, {"shop/billing/reminders.py": '"""Gone."""\n'}, "Drop the reminders")
     report = ask(shop)
-    assert report["measure"]["changes"] == 2 and report["measure"]["left_out"]["what it wrote is gone, or a tool wrote it"] == 1
+    assert report["measure"]["changes"] == 2 and report["measure"]["left_out"]["none of what it wrote is found in code that people write"] == 1
 
 
 def test_it_reads_what_agents_are_told(forge, shop):
@@ -309,6 +309,7 @@ def test_no_more_is_promised_than_the_fixes_that_are_listed(shop):
     report = ask(shop)
     found, promised = report["measure"]["search"]["within"], report["measure"]["with_fixes"]["within"]
     assert len(report["obstacles"]) == 8 and report["more_obstacles"] == 1 and promised == found + 16
+    assert "  and 1 more that would save less: " in run_raw("agent-ready", "--target-dir", str(shop), "--pretty").stdout
     write(shop, {".ignore": "\n".join(item["line"] for item in report["obstacles"]) + "\n"})
     after = ask(shop)
     assert after["measure"]["search"]["within"] == promised and len(after["obstacles"]) == 1 and not after["more_obstacles"]

@@ -64,6 +64,19 @@ def test_a_word_is_not_found_inside_another(shop):
     assert ([place["path"] for place in report["places"]], report["then"], report["more"]) == (["shop/rates.py"], [], 0)
 
 
+def test_code_that_git_takes_for_no_text_is_searched_too(shop):
+    write(shop, {".gitattributes": "shop/*.py -diff\n"})
+    assert [place["path"] for place in where(shop, "address")["places"]] == ["shop/mail.py"]
+
+
+def test_a_key_among_the_words_does_no_harm(shop):
+    known = where(shop, "overdue", "invoice")
+    for length in (190, 5000):  # As long as a name may be, which has many spellings, and longer than any is.
+        found = where(shop, "overdue", "x" * length, "invoice")
+        assert found["places"][0] == known["places"][0] and len(found["words"]) == (3 if length < 200 else 2)
+    assert "Give the words" in where(shop, "x" * 5000, code=1)["error"]
+
+
 def test_a_file_that_only_its_name_tells_of(shop):
     commit(shop, {"shop/refunds.py": "def back(money): ...\n"}, "Give money back")
     [found] = where(shop, "refunds")["places"]
@@ -218,7 +231,7 @@ def test_what_this_user_cannot_open_is_named(forge, shop):
 
 def test_where_says_when_nothing_holds_the_words(shop):
     assert where(shop, "helicopter")["places"] == []
-    assert "No code here says helicopter" in (told := run_raw("where", "helicopter", "--target-dir", str(shop), "--pretty").stdout) and "1 file taken for no code by the ending: .md" in told
+    assert "Found no code that says helicopter" in (told := run_raw("where", "helicopter", "--target-dir", str(shop), "--pretty").stdout) and "1 file taken for no code by the ending: .md" in told
     # A common word is looked for only when there is hardly any other.
     assert where(shop, "add", "the", "tariff", "letters")["words"] == ["tariff", "letters"] and where(shop, "the", "letter", "version")["words"] == ["letter", "version"]
     assert where(shop, "version")["places"][0]["path"] == "shop/version.py"
