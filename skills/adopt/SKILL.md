@@ -43,16 +43,16 @@ only reads code. It lists pages, routes, commands, jobs, queues, webhooks, table
 suggested areas, riskiest first: money, lost data, sign-in, changed often, named by no test.
 
 Read the README and turn the suggestions into 5 to 12 areas named as the product's people would, such as “checkout”, never
-“middleware”. Show them, each with its risk, and ask what is wrong or missing. Note them all, then begin only the first,
-or the one the user picks:
+“middleware”. Show them with their risks and ask what is wrong or missing. Note them all, then begin only the first, or
+the one the user picks:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" adopt area 'cart=/api/cart,src/cart/**,table Cart*' 'sign-in=/login' --later --target-dir "{target_dir}" --pretty
 python3 "{plugin_root}/scripts/zagrosi_skills.py" adopt area cart --target-dir "{target_dir}" --pretty
 ```
 
-An address covers all below it. `docs/product/requirements.md` holds the sentences, `01-cart/spec.md` where each one
-lives; an existing nicodeen project folder takes both.
+An address covers all below it, a command its subcommands. `docs/product/requirements.md` holds the sentences,
+`01-cart/spec.md` where each one lives; an existing nicodeen project folder takes both.
 
 ## 2. Write down what it does
 
@@ -62,8 +62,8 @@ requirement for each thing that people would miss, about 5 to 15 an area, in [th
 > - REQ-CART-01: A guest can hold ten of one product; asking for more answers `400` and leaves the cart as it was.
 
 - **Write what you read or saw happen.** If the code leaves a doubt, try it in a local copy with made-up data, or ask.
-- **What looks wrong is no requirement,** even if a test expects it. List it under Odd behavior. Don't fix it on the way.
-- **Cite the lines that decide it,** wherever they are, not the whole file around them.
+- **What looks wrong is no requirement,** even if a test expects it. List it under Odd behavior. Don't fix it yet.
+- **Cite the lines that decide it,** and the one that calls them, not the whole file.
 - **Name the test that would fail,** if you find one. Otherwise write `Proof: none` and why.
 - What isn't worth a sentence goes under Left out, with the reason.
 

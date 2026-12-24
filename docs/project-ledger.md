@@ -38,7 +38,7 @@ A requirement takes the first state that applies. Before its unit is building, t
 
 ## Adopted areas
 
-An area of an [adopted codebase](https://zagrosi-code-nicodeen.docs7.io/adopt) is a unit with `adopted: true` whose sections are its requirements, with [their own states](../skills/adopt/references/area-format.md#what-the-states-mean). It is `waiting` until its list begins, and `done` once every requirement is recorded. `project-reverify --section` takes a requirement's ID; changed code needs a reader instead, as `next_action` says.
+An [adopted](https://zagrosi-code-nicodeen.docs7.io/adopt) area is a unit with `adopted: true` whose sections are its requirements, with [their own states](../skills/adopt/references/prove.md#what-the-states-mean). It is `waiting` until its list begins and `done` once that is recorded, proven or not; `next_action` says what is left. `project-reverify --section` takes a requirement; changed code needs a reader instead.
 
 ## Changed requirements
 

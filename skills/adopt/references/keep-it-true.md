@@ -16,8 +16,10 @@ change over. It only reads, takes seconds, and fails when the list and the code 
 | `New way in`, `no requirement yet` | Give it a requirement, or a line under Left out |
 | `Gone` | The way in has a new name, was removed on purpose, or got lost. Correct the entry, take it out with the user's yes, or bring it back |
 | `which adopt survey does not list` | Take the name from the survey or, for a way in that it misses, add its file |
-| `ARCH-…` | The code left a rule that the user confirmed. Put the code right or, if they accept it, name the place in the rule's sentence after “apart from” |
+| `ARCH-…` | The code left a rule that the user confirmed. Put the code right or, if they accept it, end the rule's first sentence with the place: ``…, apart from `src/db/a.ts`.`` In Rust, Ruby, PHP and scripts, `db.rs` beside `db/` counts as part of `db/**` |
 | `correct the spec` | The lines moved and still say the same. Update the numbers, or cite a name |
+
+What isn't here says itself what to do, such as a list that lost its row in the manifest.
 
 **Never record a requirement again just to silence the check.** `--req` says that you read the change and that its sentence
 is still true. A behavior that changed without anyone asking for it is a regression: tell the user, and fix the code instead
@@ -31,7 +33,8 @@ again with `--req`, the riskiest first.
 The area's rule, `OBSERVED-01-cart`, reaches every plan and review that touches its code. A request that changes a listed
 behavior is a reason to ask, unless the user already named that behavior: quote the sentence, say what it would become.
 
-**A small change:** reword the sentence, change the test and see it fail, change the code, then `adopt prove --req ID`.
+**A small change:** reword the sentence and its `Break`, change the test and see it fail, change the code, then
+`adopt prove --req ID`.
 
 **Something larger** is a unit of the same project, with a spec, a plan and evidence like any other:
 

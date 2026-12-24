@@ -14,7 +14,7 @@ still runs the area's tests:
 | Vitest, Jest, node, RSpec, PHPUnit | `npx vitest run "{tests}"`, `npm test -- "{tests}"` |
 | pytest | `.venv/bin/python -m pytest -q "{tests}"`, for Django with `--no-migrations` |
 | `manage.py`, Go | `python manage.py test "{tests}"`, `go test "{tests}"` |
-| cargo, Maven, Gradle, sbt, dotnet, swift | No `{tests}`, since they take no files. Name the tests: `cargo test cart` |
+| cargo, Maven, Gradle, sbt, dotnet, swift | No `{tests}`, since they take no files. Name the tests: `cargo test --no-fail-fast cart` |
 
 Leave `{tests}` as it is. It stands for the files that a requirement cites (packages for Go, modules for `manage.py`), so a
 test file that is broken holds up only its own requirements.
@@ -38,7 +38,8 @@ test file that is broken holds up only its own requirements.
 | `only “holds ten” fails, and the proof does not cite it` | Cite that test too, if it is about this behavior |
 | `a test fails that the output doesn't name` | Its report hides the names, or something fell over before any test ran. The output is below |
 | `was not tried: no ready-made mistake fits these lines` | Say what to break with a `Break`: SQL, templates, settings and one name in a list need one |
-| ``The break `old` -> `new` was not tried: it doesn't compile``, `…: it stops the whole run` | Correct your `Break` |
+| ``The break `old` -> `new` was not tried: it doesn't compile``, `…: the tests don't load with it`, `…: it stops the whole run` | Correct your `Break` |
+| `the run ends there` | The command stops at the first failure. Give it the option to go on, or leave out `--bail` and `-x` |
 | `passes with cart.test.ts broken, so it doesn't run it` | Give the command that runs that file |
 | `the code or the sentence changed` | [Read what changed](keep-it-true.md#settle-what-check-lists) first |
 | `The time was up` | Run it again with the budget it names |

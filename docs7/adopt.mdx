@@ -26,7 +26,9 @@ isn't worth it.
    or drop; until then it isn't on the list.
 5. **It proves the list.** In a copy, it breaks the code behind each sentence, one small mistake at a
    time, and sees whether your tests notice. Then it writes the tests that are missing.
-6. **It guards the list.** Plans and reviews that touch this code keep what it does, or ask you.
+6. **It asks about structure,** such as “only `src/db` uses the database”. What you confirm becomes a
+   rule.
+7. **It guards the list.** Plans and reviews that touch this code keep what it does, or ask you.
 
 ## What you get
 
@@ -38,7 +40,7 @@ The sentences stand in `docs/product/requirements.md`:
 ```
 
 `01-cart/spec.md` beside it says where each one lives and which tests prove it. This shop had a passing
-test for adding a product. Here is what it was worth:
+test for adding a product. Here is what it was worth, with two of the five it missed:
 
 ```text
 REQ-CART-01 Put a product in the cart: partly-proven, its tests noticed 2 of 7 mistakes (8 possible)
@@ -54,7 +56,7 @@ One more test, and it says `verified, its tests noticed 8 of 8 mistakes`.
 Weeks later someone doubles the limit and adds a route. `adopt check` fails:
 
 ```text
-! REQ-CART-01 may no longer be true: src/cart.js#MOST changed since f66d8d98f. See it with git diff f66d8d98f -- src/cart.js.
+! REQ-CART-01 may no longer be true: src/cart.js#MOST changed. See it with git diff f66d8d98f -- src/cart.js.
 ! New way in: GET /cart/export (src/app.js:11). Name it in a requirement, or under Left out with a reason.
 ```
 
@@ -68,11 +70,11 @@ lines, new comments and another layout don't count as changes. [Let CI ask](/ci)
 - Use nicodeen to let a cart hold twenty of one product. You see the sentence that this changes first.
 - Use nicodeen to check whether our list of behavior is still true.
 
-A larger change becomes a unit in the [same project](/large-projects), with a plan and evidence of its
-own. To name the skill yourself, type `/nicodeen:adopt` in Claude Code or `$nicodeen:adopt` in Codex.
+A larger change becomes a unit in the [same project](/large-projects), with its own plan and evidence.
+To name the skill yourself, type `/nicodeen:adopt` in Claude Code or `$nicodeen:adopt` in Codex.
 
 Commit `docs/product` and `.nicodeen/rules`, so your team and CI are held to the same list. Several
-people or agents can take over different areas at once.
+people or agents can take over areas at once.
 
 ## Run it yourself
 
@@ -83,7 +85,6 @@ python3 "$helper" adopt check --pretty
 python3 "$helper" adopt prove --area 01-cart --pretty -- npm test -- "{tests}"
 ```
 
-`survey` lists the ways in, `check` compares the list with the code, and `prove` breaks code in a copy.
 Leave `{tests}` as it is: it stands for the test files that a behavior names. A run ends after 100
 seconds unless `--budget` gives it more; the next goes on from there.
 

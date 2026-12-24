@@ -39,15 +39,16 @@ It stands under “What it does”:
 
 | Line | Holds |
 |---|---|
-| Ways in | Names from the `adopt survey` list. One that the survey misses comes with its file: `` `z` (`templates/bash.txt`) ``. A behavior that nobody calls from outside goes without this line |
+| Ways in | Names as `adopt survey` prints them. One that the survey misses comes with its file: `` `z` (`templates/bash.txt`) ``. A behavior that nobody calls from outside goes without this line |
 | Code | Where it is decided: `file#name`, `file#Class.method`, `file#L10-L14`, or a file of up to 400 lines |
-| Proof | The tests that would fail: `file#title`, with the test's own title and not those of the groups around it, `file#Class.test_name`, or a whole file. Otherwise `none: ` and the reason |
+| Proof | The tests that would fail: `file#title`, with the test's own title and not those of the groups around it, `file#Class.test_name`, or a whole file. A name that stands twice in a file comes with what holds it, as in `mod.rs#tests.remove`. Otherwise `none: ` and the reason |
 | Break | Optional. A mistake to try, as `` `count > 10` -> `count > 1000` ``, or `-> nothing` to delete it |
 | Gap | Optional. A break that [no test has to notice](prove.md#accept-a-gap), and why |
 
 **Cite what decides the sentence, and no more.** `adopt prove` breaks the cited lines, so one that has nothing to do with
-the sentence counts against its proof. For a rule about a whole block, such as “nothing is kept if a step fails”, cite the
-line that makes it so and give the `Break`.
+the sentence counts against its proof. The line where the way in calls the rest belongs to it, such as the route's handler:
+without that call, the tested function does nothing for anyone. For a rule about a whole block, such as “nothing is kept if a
+step fails”, cite the line that makes it so and give the `Break`.
 
 **“Only”, “nothing else” and “nobody” speak of every way in**, those of other areas too. Cite the line that decides for all
 of them, such as the guard of a group of routes, and name a test that asks each: a route that someone moves past the guard
