@@ -14,6 +14,7 @@ from ..changes import provenance as _provenance
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core import wording as _wording
+from . import locked_demands as _demands
 from . import package_changes as _changes
 from . import package_facts as _facts
 from . import package_neighbours as _neighbours
@@ -81,8 +82,8 @@ def _place(project: _projects.Project, root: Path) -> dict[str, Any]:
     return {"project": str(project.root)} if project.root != root else {}
 
 
-def _changed(project: _projects.Project, args: argparse.Namespace) -> tuple[_changes.Change, str]:
-    """What this branch brought in, and what it was compared with."""
+def _changed(project: _projects.Project, args: argparse.Namespace) -> tuple[_changes.Change, _projects.Project, str]:
+    """What this branch brought in, the project before that, and what it was compared with."""
     start = _change_range.start_of(project.root, args.base)
     before = _projects.read(project.root, start.commit, everything=True, near=project.near, now=project)
     change = _changes.compare(project, before, args.ecosystem or "")
@@ -93,7 +94,7 @@ def _changed(project: _projects.Project, args: argparse.Namespace) -> tuple[_cha
             note, missing = "", [f"{note} In CI, fetch the whole history first (`fetch-depth: 0` for actions/checkout)"]
         elif start.ref and branch in ("", start.ref.split("/", 1)[-1]) and not change.questions and not before.changed:
             missing = [f"this is {start.ref} itself with nothing uncommitted, so there was nothing to compare: name the commit before the push, such as `--base HEAD^`"]
-    return change._replace(open=[*missing, *change.open], gaps=[*([note] if note else []), *change.gaps]), start.ref or start.commit[:12]
+    return change._replace(open=[*missing, *change.open], gaps=[*([note] if note else []), *change.gaps]), before, start.ref or start.commit[:12]
 
 
 def _worst(verdicts: list[_verdicts.Verdict]) -> list[_verdicts.Verdict]:
@@ -126,10 +127,11 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
                 raise
             unread.append(str(exc).removesuffix("."))
     questions = list(dict.fromkeys(row for asked in typed for row in _here(asked, project)))
-    change, base = _changed(project, args) if args.changed else (_changes.Change([], [], []), None)
+    change, before, base = _changed(project, args) if args.changed else (_changes.Change([], [], []), project, None)
     questions += change.questions
     bench = _judge(project, args, [asked[:2] for asked in typed])
     verdicts = _worst(bench.answers(questions))
+    _demands.tell(project, verdicts, _demands.broken(project, before))
     hidden = [*unread, *change.open, *_unlisted(bench, change, verdicts)]
     bench.library.tidy()
     # What may hide a package that the change brought in keeps the whole from being fine.
@@ -169,15 +171,17 @@ def upgrade(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         bench.library.tidy()
         return {"success": not bench.library.client.unanswered and not any(row["verdict"] == _verdicts.UNKNOWN for row in found["packages"]), "package": ":".join(name),
                 **_place(project, root), "came_along": found, "gaps": [*project.gaps, *bench.library.client.gaps()], "next_action": _reports.after_renewal(found)}
-    report = _steps.plan(bench, *name, args.to or "")
+    report: dict[str, Any] = _steps.plan(bench, *name, args.to or "")
     if along := _upkeep.brought_in(bench, name):
         report["came_along"] = along
     bench.library.tidy()
     report = {"success": not bench.library.client.unanswered, **_place(project, root), **report, "gaps": [*report["gaps"], *bench.library.client.gaps()]}
     if not report["steps"]:
-        return {**report, "next_action": _reports.nothing_newer(report)}
-    release = bench.library.facts(*name).releases.get(report["now"])
-    report["uses"] = _uses.uses(project.root, rows, release.bins if release else ())
+        return {**report, "next_action": _reports.nothing_newer(report, args.to or "")}
+    moving = [name[1], *sorted({other for step in report["steps"] for other in step.get("along", ()) if not other.startswith("@types/")})]
+    asked = [[row for row in project.wanted if (row.ecosystem, row.name) == (name[0], other) and row.kind not in _rows.NESTED] for other in moving]
+    brings = [bench.library.facts(name[0], other).releases.get((bench.has(name[0], other) or [report["now"]])[-1]) for other in moving]
+    report["uses"] = _uses.uses(project.root, [(rows, release.bins if release else ()) for rows, release in zip(asked, brings, strict=True)])
     return {**report, "next_action": _reports.after_upgrade(report)}
 
 

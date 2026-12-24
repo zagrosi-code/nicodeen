@@ -177,19 +177,26 @@ def _searched(root: Path, gaps: list[str]) -> list[Path]:
     return [path for path in tracked if not _evidence.evidence_path_ignored(path) and _files.there(root / path)]
 
 
-def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ()) -> dict[str, Any]:
-    """Every use of a package in the files of a project. `rows` are what its manifests ask for, `commands` those that the package brings."""
-    ecosystem, name = rows[0][:2]
-    found, (scope, _, short) = _Found(), name.rpartition("/")
-    copies = _copies.of_python(root, [row.file for row in rows]).get(name, []) if ecosystem == "pypi" else []
-    modules = tuple(dict.fromkeys(row.alias or name for row in rows)) if ecosystem == "npm" else python_modules(name, copies)
-    # `node` is no command of `@types/node`: what a package in a scope can be called by, only its list of commands says.
-    words = sorted({name, *commands} if ecosystem == "npm" else {name, *(module for module in modules if "." not in module)})
-    called = re.compile(rf"(?:^|[\s;&|(\"'`=/])(?:{'|'.join(map(re.escape, words))})(?=$|[\s;&|)\"'`])")
-    titles = sorted({scope.removeprefix("@"), *commands} if scope else {name, *words})
-    own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, titles))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$"
-                     + (r"|(?:^|/)tsconfig[^/]*\.json$" if name == "typescript" else ""))
-    unread = 0
+def uses(root: Path, asked: Sequence[tuple[Sequence[_rows.Wanted], Iterable[str]]]) -> dict[str, Any]:
+    """Every use of some packages of one ecosystem in the files of a project. Each comes with what the manifests ask for and with the commands that it brings."""
+    ecosystem, found, unread = asked[0][0][0].ecosystem, _Found(), 0
+    modules: list[str] = []
+    guessed: list[str] = []  # Names to import that no virtual environment told.
+    words, titles, names = set(), set(), {rows[0].name for rows, _ in asked}
+    installed = _copies.of_python(root, [row.file for rows, _ in asked for row in rows]) if ecosystem == "pypi" else {}
+    for rows, commands in asked:
+        name, scope = rows[0].name, rows[0].name.rpartition("/")[0]
+        mine = [row.alias or name for row in rows] if ecosystem == "npm" else python_modules(name, installed.get(name, []))
+        guessed += mine if ecosystem == "pypi" and name not in installed else []
+        modules += [module for module in dict.fromkeys(mine) if module not in modules]
+        # `node` is no command of `@types/node`: what a package in a scope can be called by, only its list of commands says.
+        called_by = {name, *commands} if ecosystem == "npm" else {name, *(module for module in mine if "." not in module)}
+        words |= called_by
+        titles |= {scope.removeprefix("@"), *commands} if scope else called_by
+    called = re.compile(rf"(?:^|[\s;&|(\"'`=/])(?:{'|'.join(map(re.escape, sorted(words)))})(?=$|[\s;&|)\"'`])")
+    own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, sorted(titles)))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$"
+                     + (r"|(?:^|/)tsconfig[^/]*\.json$" if "typescript" in names else ""))
+    table = re.compile(rf"(?m)^\[+tool\.[\"']?({'|'.join(re.escape(name.rpartition('/')[2]) for name in sorted(names))})[\"'.\]]")
     for path in _searched(root, found.gaps):
         file, base = path.as_posix(), path.name
         code = file.endswith((*SCRIPTS, *STYLES)) if ecosystem == "npm" else base.endswith(".py")
@@ -211,7 +218,7 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
                     bare, read = _line_mutants.code(text, posixpath.splitext(file)[1], strings=True), _style if file.endswith(STYLES) else _script
                     found.take(file, (pair for module in modules for pair in read(bare, module)))
                 else:
-                    found.take(file, _python(text, modules, bool(PYTHON_SETTINGS.search(file))))
+                    found.take(file, _python(text, tuple(modules), bool(PYTHON_SETTINGS.search(file))))
             except (SyntaxError, ValueError, RecursionError):
                 unread += 1
         if base == "package.json":
@@ -221,14 +228,14 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
                                if called.search(line) and not re.match(r"\s*(?:#|-?\s*name:)", line)]
         elif SETTINGS.search(file) and any(re.search(rf"""["']{re.escape(module)}(?:/[^"']*)?["']""", text) for module in modules):
             found.settings.append(file)
-        elif base == "pyproject.toml" and re.search(rf"(?m)^\[+tool\.[\"']?{re.escape(short)}[\"'.\]]", text):
-            found.settings.append(f"{file} [tool.{short}]")
+        elif base == "pyproject.toml":
+            found.settings += [f"{file} [tool.{name}]" for name in dict.fromkeys(table.findall(text))]
     if found.files:
         found.gaps.append(OBJECTS)
     if unread:
         found.gaps.append(f"{_wording.plural(unread, 'file')} could not be read")
-    if not found.files and ecosystem == "pypi" and not copies:
-        found.gaps.append(f"no import of {' or '.join(modules)} was found; the name to import may be another one than the package's")
+    if not found.files and guessed:
+        found.gaps.append(f"no import of {' or '.join(guessed)} was found; the name to import may be another one than the package's")
     return found.report()
 
 

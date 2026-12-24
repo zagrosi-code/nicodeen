@@ -72,19 +72,18 @@ Start on a branch, with a clean tree and the locked packages installed.
    over many files or sessions gets [a plan](../plan/SKILL.md) with a section for each step.
 3. **Read the notes** of every version you pass: the official migration guide, then the releases. Hold each breaking
    change against what the project uses, and name the lines it touches or write “not used here”. Steps whose notes
-   touch nothing here can go as one.
+   touch nothing here can go as one: the edits and command of the first, with the versions of the last.
 4. **Ask the user** where a step changes what people see, needs a newer Node, Python or browser, changes a licence or
    gives a package up.
-5. **Move** what holds the step back, and settle what it says would come along: locking in Python may run setup
-   code. Then make the edit and run the command it prints, in the folder you planned from. The package manager writes
-   the lockfile, never you. `--force`, `--legacy-peer-deps` and overrides hide a conflict: only with the user's word.
+5. **Move.** What has to go first is a step of its own. Settle what would come along: locking in Python may run
+   setup code. Then make the edits and run the command, in the folder you planned from. The package manager writes the
+   lockfile, never you. `--force`, `--legacy-peer-deps` and overrides hide a conflict: only with the user's word.
    Run `packages check --changed --base HEAD` on this step alone, install, and mend the code. A codemod is a package
    too: check it first, and read its diff.
 6. **Compare.** `packages step end` runs the same checks and tells what the step broke from what failed before. Mend
-   the code, never the check. If the cause stays hidden, go through a version in between with `--to`. List new
-   deprecation warnings instead of silencing them.
+   the code, never the check. List new deprecation warnings instead of silencing them.
 7. **Commit** the manifest, the lockfile and the code of this step together, by the project's own rules, and plan
-   again. The checks you just ran are the start of the next step.
+   again. These checks are the start of the next step.
 
 In an app, compare the main screens before and after: tests rarely see a style that moved.
 

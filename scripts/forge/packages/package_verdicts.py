@@ -21,10 +21,12 @@ from . import package_names as _names
 from . import package_projects as _projects
 from . import package_rows as _rows
 from . import package_sources as _sources
+from . import supported_runtimes as _runtimes
 from . import version_ranges as _ranges
 from . import waiting_times as _waiting
 
 FINE, UNKNOWN, LOOK, STOP = "fine", "not checked", "look first", "stop"
+NEEDS = "it needs"  # Another Node or Python than the project states, which only its people can raise.
 ORDER = (FINE, UNKNOWN, LOOK, STOP)
 FRESH = datetime.timedelta(days=1)  # Most malicious releases of good packages are found and taken away within a day.
 NEW = datetime.timedelta(days=90)
@@ -33,7 +35,6 @@ SETTLED, VERSIONS = datetime.timedelta(days=365), 10  # A history that nobody ca
 STALE = datetime.timedelta(days=730)
 RESOLVERS = {"uv", "poetry", "pdm"}  # They hold no version that a supported Python cannot run, or mark for which Python it is.
 REGISTRIES = {"npm": "npm", "pypi": "PyPI"}
-ENGINES = {"npm": "Node", "pypi": "Python"}
 URGENT = {"malware", "vulnerable", "withdrawn", "gone", "missing", "absent", "deprecated", "status"}  # Reasons to leave a version that is in use.
 # What speaks against a package, and not against what one version of it brings: where the project had such a version already, that is no news.
 LASTING = {"licence", "peer", "engine", "repository", "new", "name", "stale"}
@@ -72,12 +73,13 @@ class Verdict:
 
 
 class Unmet(NamedTuple):
-    """A demand of one package on another that the project does not meet: `has` is what the code beside `file` gets, or nothing."""
+    """A demand of one package on another that the project does not meet: `has` is what the code beside `file` gets, or nothing. `tool` leaves it to the project to add it."""
 
     name: str
     wanted: str
     has: str
     file: str
+    tool: str = ""
 
 
 def day(at: str) -> str:
@@ -102,7 +104,6 @@ class Judge:
         self.now = library.client.now
         self.moved: set[str] = set()  # The names in the questions of the moment.
         self.resolved = {lock.file for lock in (*project.locks, *project.unused) if lock.tool in RESOLVERS}
-        self.held = {(row.ecosystem, row.name) for row in project.held}
         self.asked: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # By ecosystem and name, the rows that ask for it themselves.
         self.forced: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)  # The same for overrides and constraints.
         for row in project.wanted:
@@ -110,28 +111,10 @@ class Judge:
                 (self.forced if row.kind in _rows.PINS else self.asked)[row.ecosystem, row.name].append(row)
         # The names that a package manager took from some registry without writing down which one, with the lockfile that has them.
         self.unsaid = {(row.ecosystem, row.name): row.file for lock in (*project.locks, *project.unused) for row in lock.held if not row.origin and not row.local and (lock.tool != "pip" or row.sums)}
-        self.floors = {"npm": self._floor("npm", "npm"), "pypi": self._floor("pypi", "poetry")}  # Poetry's grammar holds Python's own.
-
-    def _floor(self, ecosystem: str, grammar: str) -> tuple[list[str], str]:
-        """The oldest Node or Python that the project supports, as versions to try, and the words that say so; the topmost files decide."""
-        stated = self.project.runtimes[ecosystem]
-        top = min((file.count("/") for file in stated), default=0)
-        lowest = {low: (wanted, file) for file, wanted in stated.items() if file.count("/") == top and _ranges.readable(grammar, wanted) and (low := _ranges.lowest(grammar, wanted))}
-        oldest = next(reversed(_ranges.newest_first(ecosystem, lowest)), "")
-        if oldest in ("", "0", "0.0.0"):
-            return [], ""
-        wanted, file = lowest[oldest]
-        # Who writes `>=20` runs the newest 20, so a package for Node 20.9 fits. Python's tools take the range at its word.
-        last = f"{oldest.partition('.')[0]}.999.999"
-        return [oldest, *([last] if ecosystem == "npm" and _ranges.allows(grammar, wanted, last) else [])], f"{wanted} ({file})"
+        self.runtimes = _runtimes.Runtimes(project)
 
     def _age(self, at: str) -> datetime.timedelta:
         return self.now - datetime.datetime.fromisoformat(at)
-
-    def runs(self, ecosystem: str, release: _facts.Release) -> bool:
-        """Whether a version works with the oldest Node or Python of the project; True where either is not stated."""
-        floor, _ = self.floors[ecosystem]
-        return not floor or any(_ranges.allows(ecosystem, release.engine, version) is not False for version in floor)
 
     def settled(self, facts: _facts.Facts) -> bool:
         """Whether a package is well known or has a history that took years to make."""
@@ -147,7 +130,7 @@ class Judge:
         wanted = facts.tags.get(question.range) or question.range
         avoid = [number for number, release in facts.releases.items() if release.deprecated or release.yanked]
         # Python's tools pass over versions that need another Python; npm and its kin take the newest and at most warn.
-        unfit = [number for number, release in facts.releases.items() if facts.ecosystem == "pypi" and not self.runs("pypi", release)]
+        unfit = [number for number in facts.releases if facts.ecosystem == "pypi" and not self.runtimes.runs(facts, number)]
         young = [number for number in facts.releases if self.refused(facts, number)]
         picked = (_ranges.pick(question.grammar or facts.ecosystem, wanted, facts.releases, latest=facts.latest, avoid=avoid, unfit=others) for others in ([*unfit, *young], unfit))
         return next(filter(None, picked), None) or _projects.pinned(question)
@@ -231,8 +214,8 @@ class Judge:
             verdict.add(*((UNKNOWN, "elsewhere") if kept else (STOP, "missing")), f"{registry} has no package of this name{perhaps}")
         else:
             newest = f"; the newest version is {facts.latest}" if facts.latest else ""
-            floor, _ = self.floors[question.ecosystem]
-            needs = f" that runs on Python {floor[0]}" if question.ecosystem == "pypi" and floor else ""
+            oldest = self.runtimes.oldest["pypi"]
+            needs = f" that runs on Python {oldest[0]}" if question.ecosystem == "pypi" and oldest else ""
             verdict.add(STOP, "absent", f"{registry} has no version for {question.range or 'any range'}{needs}{newest}")
         if close := _names.lookalike(question.ecosystem, question.name):
             verdict.similar = close[0]
@@ -263,7 +246,7 @@ class Judge:
             self._kept_up(verdict, facts, release, famous)
             self._origin(verdict, facts, famous, settled)
             self._licence(verdict, facts, release)
-            self._fits(verdict, release)
+            self._fits(verdict, facts, release)
         if question.before and any(reason.kind in LASTING for reason in verdict.reasons):
             self._had_before(verdict, facts, registry)
 
@@ -370,22 +353,29 @@ class Judge:
         elif reason := _licences.against(text, self.project.licences):
             verdict.add(LOOK, "licence", reason)
 
-    def _fits(self, verdict: Verdict, release: _facts.Release) -> None:
+    def _fits(self, verdict: Verdict, facts: _facts.Facts, release: _facts.Release) -> None:
         ecosystem, name = verdict.question[:2]
-        if not self.runs(ecosystem, release) and verdict.question.file not in self.resolved:
-            verdict.add(LOOK, "engine", f"{verdict.version} needs {ENGINES[ecosystem]} {release.engine}, and this project supports {self.floors[ecosystem][1]}")
-        for peer, wanted, has, file in self.unmet(ecosystem, name, {peer: [wanted] for peer, wanted in release.peers}, release.soft):
-            if has:
-                verdict.add(LOOK, "peer", f"it needs {peer} {shown_range(ecosystem, wanted)}, and this project has {has} ({file})", peer)
+        if not self.runtimes.runs(facts, verdict.version) and verdict.question.file not in self.resolved:
+            supports = f"{_runtimes.ENGINES[ecosystem]} {release.engine}, and this project supports {self.runtimes.said[ecosystem]}"
+            if name == _facts.NODE_TYPES:  # Many a project takes newer ones on purpose.
+                verdict.notes.append(f"describes the functions of {supports}")
             else:
-                verdict.notes.append(f"needs {peer} {shown_range(ecosystem, wanted)} beside it, which this project does not have")
+                verdict.add(LOOK, "engine", f"{verdict.version} needs {supports}")
+        for peer, wanted, has, file, tool in self.unmet(ecosystem, name, {peer: [wanted] for peer, wanted in release.peers}, release.soft):
+            asks = f"needs {peer} {shown_range(ecosystem, wanted)}"
+            if has:
+                verdict.add(LOOK, "peer", f"it {asks}, and this project has {has} ({file})", peer)
+            elif tool:
+                verdict.add(LOOK, "peer", f"it {asks} beside it, which this project does not have, and {tool} leaves it to you to add it", peer)
+            else:
+                verdict.notes.append(f"{asks} beside it, which this project does not have")
 
     def has(self, ecosystem: str, name: str) -> list[str]:
         """The versions of a package that the project's own files ask for, or else only force upon others, and that its lockfiles chose, the newest first."""
         rows = self.asked.get((ecosystem, name)) or self.forced.get((ecosystem, name), ())
         return _ranges.newest_first(ecosystem, {row.version for asked in rows if (row := self.project.installed(asked))})
 
-    def _beside(self, asking: _rows.Wanted, name: str) -> str:
+    def beside(self, asking: _rows.Wanted, name: str) -> str:
         """The version of another package that a manifest, or else one above it, gets by asking for it; nothing where none does."""
         places = _projects.above(posixpath.dirname(asking.file))
         rows = [row for row in self.asked.get((asking.ecosystem, name), ()) if posixpath.dirname(row.file) in places]
@@ -395,21 +385,29 @@ class Judge:
     def unmet(self, ecosystem: str, name: str, demands: Mapping[str, Iterable[str]], soft: Collection[str] = ()) -> list[Unmet]:
         """Those of a package's demands on others that one of the manifests which ask for it breaks; for a package that none asks for yet, those that every manifest breaks.
 
-        One that is nowhere in the project is named as well, unless it is in `soft`: some of npm's kin leave it to the project to add it.
+        One that nobody supplies is named as well, unless it is in `soft`: some of npm's kin leave it to the project to add it.
         """
         def of(asked: str) -> list[_rows.Wanted]:
             return [row for row in self.asked.get((ecosystem, asked), ()) if row.kind != "peerDependencies" and not row.local]
 
         mine, found = of(name), []
+        locks = [lock for row in mine if (lock := self.project.lock_of(row))] or [lock for lock in self.project.locks if lock.ecosystem == "npm"]
+        locks.sort(key=lambda lock: lock.peers)  # Those come first whose tool adds no peer by itself.
         for other, ranges in demands.items():
             wanted = " or ".join(dict.fromkeys(ranges))
-            here = [(self._beside(row, other), row.file) for row in mine or of(other)]
-            wrong = [(version, file) for version, file in here if version and not any(_ranges.allows(ecosystem, text, version) is not False for text in ranges)]
+            here = [(self.beside(row, other), row.file) for row in mine or of(other)]
+            wrong = [(version, file) for version, file in here if version and not _ranges.suits(ecosystem, ranges, version)]
             if wrong and other != name and (mine or len(wrong) == len(here)):
                 found.append(Unmet(other, wanted, *wrong[0]))
-            elif ecosystem == "npm" and other not in soft and self.project.locks and (ecosystem, other) not in self.held | self.asked.keys():
-                found.append(Unmet(other, wanted, "", ""))
+            elif ecosystem == "npm" and other not in soft and (ecosystem, other) not in self.asked and (lock := next((lock for lock in locks if not self._supplied(lock, name, other, ranges)), None)):
+                found.append(Unmet(other, wanted, "", "", "" if lock.peers else lock.tool))
         return found
+
+    def _supplied(self, lock: _rows.Lock, name: str, other: str, ranges: Iterable[str]) -> bool:
+        """Whether a lockfile holds a peer that suits a package, though no manifest asks for it, and will go on to: not where that package itself is all that brought it in so far."""
+        askers = {ask.by for ask in lock.asks if ask.name == other and not ask.beside}
+        held = [row for row in lock.held if row.name == other and not row.bundled]
+        return askers != {name} and any(row.local or _ranges.suits("npm", ranges, row.version) for row in held)
 
     def refused(self, facts: _facts.Facts, number: str) -> str:
         """Why the project's own settings keep a version back, which came out a short while ago; nothing where they do not."""
@@ -423,15 +421,24 @@ class Judge:
             return "the registry does not say when it came out"
         return "it came out less than a day ago" if self._age(release.last or release.at) < FRESH else self.refused(facts, number)
 
-    def sound(self, facts: _facts.Facts, number: str, found: _flaws.Found) -> bool:
+    def sound(self, facts: _facts.Facts, number: str, found: _flaws.Found, has: str = "") -> bool:
         """Whether nothing but its age can speak against a version: it is finished, in use, for this project's Node or Python, and has no flaw that matters."""
         release = facts.releases[number]
-        return (not _ranges.early(facts.ecosystem, number) and not release.deprecated and not release.yanked and self.runs(facts.ecosystem, release)
+        return (not _ranges.early(facts.ecosystem, number) and not release.deprecated and not release.yanked and self.runtimes.runs(facts, number, has)
                 and not any(flaw.malware or flaw.weight != "low" for flaw in _flaws.in_version(found, facts.ecosystem, number)))
 
-    def good(self, facts: _facts.Facts, number: str, found: _flaws.Found) -> bool:
-        """Whether a version is one to move to."""
-        return not self.young(facts, number) and self.sound(facts, number, found)
+    def good(self, facts: _facts.Facts, number: str, found: _flaws.Found, has: str = "") -> bool:
+        """Whether a version is one to move to, from `has`."""
+        return not self.young(facts, number) and self.sound(facts, number, found, has)
+
+    def unfit(self, facts: _facts.Facts, number: str, found: _flaws.Found, has: str = "") -> str:
+        """Why a version is none to move to, from `has`."""
+        release = facts.releases[number]
+        if release.deprecated:
+            return "its publisher advises against it"
+        if flaws := [flaw for flaw in _flaws.in_version(found, facts.ecosystem, number) if flaw.malware or flaw.weight != "low"]:
+            return "OSV lists it as malware" if any(flaw.malware for flaw in flaws) else "it has a known vulnerability"
+        return self.young(facts, number) if self.runtimes.runs(facts, number, has) else f"{NEEDS} {_runtimes.ENGINES[facts.ecosystem]} {release.engine}"
 
     def _flawed(self, verdict: Verdict, found: _flaws.Found | None) -> None:
         if found is None:

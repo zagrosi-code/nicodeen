@@ -31,6 +31,7 @@ FOREIGN = "another package"  # The address of an entry leads to an archive of so
 # Rush copies its lockfiles into its `temp` folder, and the folders that they name are seen from there.
 RUSH = re.compile(r"((?:.*/)?common)/config/(?:rush|subspaces(/[^/]+))")
 BOMS = {codecs.BOM_UTF32_LE: "utf-32", codecs.BOM_UTF32_BE: "utf-32", codecs.BOM_UTF16_LE: "utf-16", codecs.BOM_UTF16_BE: "utf-16"}
+ASKING = ("dependencies", "optionalDependencies", "peerDependencies")
 PACKED = re.compile(r"\.(?:whl|zip|tgz|tbz2?|tar\.\w+)$")
 # Where pnpm fetches Node, Deno and Bun from for a project that asks it to. They are no packages.
 RUNTIMES = re.compile(r"https://(?:(?:unofficial-builds\.)?nodejs\.org/download|github\.com/(?:denoland/deno|oven-sh/bun)/releases/download)(?:/[\w-][\w.-]*)+")
@@ -75,6 +76,7 @@ class _Found:
     odd: list[str] = field(default_factory=list)  # Entries that nobody can take apart.
     peers: bool = True  # Whether the tool adds peers by itself.
     lists: frozenset[str] = frozenset()  # The groups that PDM names.
+    asks: list[_rows.Asked] = field(default_factory=list)
 
     def at(self, folder: str) -> str:
         """A folder that the lockfile names, seen from the project's own folder."""
@@ -101,6 +103,14 @@ class _Found:
                           () if local == "git" else _sums(seal), place, bundled=bundled)  # A commit is what it is, and each tool packs it in its own way.
         self.held.append(held)
         return held
+
+    def ask(self, row: _rows.Held | None, entry: object) -> None:
+        """Keep what a package of npm's kin asks of others."""
+        for key, listed in _maps(entry) if row and not row.local else ():
+            for alias, wanted in listed.items() if key in ASKING else ():
+                name, text, elsewhere = _manifests.entry(alias, wanted, {}) if isinstance(wanted, str) else ("", "", "unreadable")
+                if row and not elsewhere:
+                    self.asks.append(_rows.Asked(row.name, row.version, name, text, key == "peerDependencies"))
 
     def python(self, name: str, version: object, origin: str, local: str, *address: object, seal: object = "", place: str = "", hosts: tuple[str, ...] = ()) -> None:
         text = version if isinstance(version, str) and not local else ""
@@ -150,6 +160,7 @@ def _package_lock(found: _Found, text: str) -> None:
         bundled = entry.get("inBundle") is True and not (isinstance(outer, dict) and outer.get("inBundle"))
         row = found.npm(name, "", local="workspace") if entry.get("link") else found.npm(
             name, entry.get("version"), entry.get("resolved"), seal=entry.get("integrity"), bundled=bundled)
+        found.ask(row, entry)
         if row and not row.local and "node_modules/" not in folder:
             found.picks[found.at(folder), alias] = row.version
     old = _Found(found.file) if found.held else found  # npm 6 goes by this part, and npm 7 and 8 write both.
@@ -216,7 +227,8 @@ def _pnpm(found: _Found, text: str) -> None:
             address, local = json.dumps(resolution, sort_keys=True, default=str), "url"
         elif _ranges.parse("npm", version) and (said not in ("", version) or name and called not in ("", name)):  # pnpm takes these before those in the key.
             address, local = f"{called or name}@{said or version} {address}", FOREIGN
-        found.npm(name or called, version, address, local, resolution.get("integrity") or entry.get("integrity"))
+        row = found.npm(name or called, version, address, local, resolution.get("integrity") or entry.get("integrity"))
+        found.ask(row, {"peerDependencies": entry.get("peerDependencies")})  # Of the others it keeps the version that it chose.
     found.peers = _table_of(data, "settings").get("autoInstallPeers") != "false"
     lists = _yaml_catalogs(data)
     projects = [*_maps(data.get("importers")), *_maps(data.get("projects"))]  # A file may hold a part in each format.
@@ -250,12 +262,14 @@ def _yarn_classic(found: _Found, text: str) -> None:
         if hexed := re.search(r"#([0-9a-f]{40})$", said.get("resolved", "")):  # The one checksum of old lockfiles, which npm writes in another way.
             said["integrity"] = f"{said.get('integrity', '')} sha1-{base64.b64encode(bytes.fromhex(hexed[1])).decode()}"
         specs = [quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|([^",\s][^",]*)', re.sub(r":\s*(?:#.*)?$", "", head))]
+        row = None
         for alias, wanted in map(_split, specs):
             name, _, local = _manifests.entry(alias, wanted, {})
             local = local if local in ("file", "archive") else ""
             row = found.npm(name, said.get("version"), said.get("resolved") or (wanted if local else None), local, said.get("integrity"))
             if row and not row.local:
                 found.picks[alias, wanted.removeprefix("npm:") or "*"] = row.version
+        found.ask(row, {"dependencies": dict(re.findall(r'^    "?([^"\s]+)"? +"?([^"\n]+?)"?\s*$', body, re.M))})
 
 
 def _yarn(found: _Found, text: str) -> None:
@@ -279,6 +293,7 @@ def _yarn(found: _Found, text: str) -> None:
         local = {"npm": ""}.get(kind, _word(reference) or "url") if reference else ""
         version = place.partition("::")[0] if kind == "npm" else entry.get("version") if reference else None
         row = found.npm(name or key, version, unquote(address[1]) if address else reference if local else None, local, seal if "/" in seal or not seal else f"{way}/{seal}")
+        found.ask(row, entry)
         if row is None or row.local:
             continue
         for spec in key.split(", "):
@@ -300,6 +315,7 @@ def _bun(found: _Found, text: str) -> None:
         row = found.npm(name, version, address, seal=entry[-1] if isinstance(entry[-1], str) else "")
         if not row or row.local:
             continue
+        found.ask(row, next((part for part in entry[1:] if isinstance(part, dict)), None))
         parent, _, alias = key.rpartition("/")
         if parent.startswith("@") and "/" not in parent and parent not in folders:
             parent, alias = "", key  # `@types/ms` is one name.
@@ -433,4 +449,4 @@ def read_lock(file: str, data: bytes) -> _rows.Lock:
     old = name == "yarn.lock" and not berry and (bool(found.held) or b"yarn lockfile v1" in data) or name == "poetry.lock" and re.match(rb"[^\n]*by Poetry 1\.", data) is not None
     tool, ecosystem = LOCKFILES[name]
     return _rows.Lock(file, "rush" if RUSH.fullmatch(posixpath.dirname(file)) else tool, ecosystem, list(dict.fromkeys(found.held)), found.picks, old, frozenset(found.members),
-                      odd=tuple(dict.fromkeys(found.odd)), peers=found.peers, lists=found.lists)
+                      odd=tuple(dict.fromkeys(found.odd)), peers=found.peers, lists=found.lists, asks=tuple(dict.fromkeys(found.asks)))

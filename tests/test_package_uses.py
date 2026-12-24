@@ -25,7 +25,7 @@ def uses(forge, desk):
     """What the project on the desk uses of a package."""
     def search(ecosystem, name, commands=(), file=""):
         row = forge.package_rows.Wanted(ecosystem, name, "", ecosystem, file or {"npm": "package.json", "pypi": "pyproject.toml"}[ecosystem], "dependencies")
-        return forge.package_uses.uses(desk.root, [row], commands)
+        return forge.package_uses.uses(desk.root, [([row], commands)])
     return search
 
 

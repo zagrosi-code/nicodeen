@@ -55,7 +55,8 @@ def test_the_second_plan_does_not_go_where_the_first_would_not(desk, newest, rec
     asking(desk, {"helper": "^2.0.0"}, {"helper": "2.0.0"}, **more)
     report = desk("upgrade", "helper", answers=made("helper", {**TWO, "2.1.0": newest}, records))
     assert report["steps"] == [] and report["target"] == "2.0.0" and report["left_out"] == [f"2.1.0 is newer than 2.0.0, but not yet a version to move to: {why}"]
-    assert "look again later" in report["next_action"] and "Commit" not in report["next_action"]
+    waits, raises = "look again later" in report["next_action"], "only they can raise that" in report["next_action"]
+    assert (waits, raises) == ("Node" not in why, "Node" in why) and "Commit" not in report["next_action"]  # No waiting brings a newer Node.
 
 
 def test_a_line_without_a_good_version_gets_no_stop(desk):
@@ -119,13 +120,17 @@ def test_what_moves_along_has_needs_of_its_own(desk):
     answers = beside(desk, "mate", {"1.0.0": ("2020-01-01", {}), "2.0.0": ("2026-01-01", {"peerDependencies": {"base": "^2"}})}, more={"base": "1.0.0"})
     base = {"1.0.0": "2020-01-01", "2.0.0": "2025-01-01"}
     step, = desk("upgrade", "helper", answers=answers | made("base", base))["steps"]
-    assert step["along"] == {"mate": "2.0.0"} and [(row["package"], row["for"], row["ready"]) for row in step["needs"]] == [("npm:base", "mate", "2.0.0")]
+    assert step["along"] == {"mate": "2.0.0", "base": "2.0.0"} and [(row["package"], row["for"], row["ready"]) for row in step["needs"]] == [("npm:base", "mate", "2.0.0")]
+    assert [name for name, _, _ in edits(step)] == ["helper", "mate", "base"]
     assert "  mate, which moves along, needs npm:base ^2" in desk("upgrade", "helper", text=True, answers=answers | made("base", base))
     # What the plan names for others to move to is looked up as well.
-    step, = desk("upgrade", "helper", "--fresh", answers=answers | made("base", base, flaw("base", "2.0.0")))["steps"]
-    assert step["needs"][0]["ready"] == "2.0.0" and "OSV lists GHSA-aaaa-bbbb-cccc for it" in step["needs"][0]["when"]
-    step, = desk("upgrade", "helper", "--fresh", answers=answers | made("base", base, flaw("base", "2.0.0", known="MAL-2026-1")))["steps"]
-    assert step["needs"][0]["ready"] is None and "malware" in step["needs"][0]["when"]
+    for records, why in ((flaw("base", "2.0.0"), "it has a known vulnerability"), (flaw("base", "2.0.0", known="MAL-2026-1"), "OSV lists it as malware")):
+        row, = desk("upgrade", "helper", "--fresh", answers=answers | made("base", base, records))["held_back"]
+        assert [(need["package"], need["ready"], need["when"]) for need in row["held_by"]] == [("npm:base", None, f"2.0.0 fits, but {why}")]
+    step, = desk("upgrade", "helper", "--fresh", answers=answers | made("base", base, flaw("base")))["steps"]  # The version in use has that one as well.
+    assert step["needs"][0]["ready"] == "2.0.0" and any("base 2.0.0 belongs to this step, but look at it too: 2.0.0 still has a known vulnerability" in reason for reason in step["look_first"])
+    report = desk("upgrade", "helper", "--fresh", answers=answers | made("base", base) | {"osv npm base": "OSV answered 503"})
+    assert not report["success"] and any("known vulnerabilities of base, which may have to move too, could not be asked for" in gap for gap in report["gaps"])
 
 
 @pytest.mark.parametrize("at,entry,records,moves,said", [

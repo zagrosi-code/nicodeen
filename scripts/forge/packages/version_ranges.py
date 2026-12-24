@@ -237,6 +237,16 @@ def allows(ecosystem: str, text: str, version: str) -> bool | None:
     return any(all(_python_holds(clause, parsed) for clause in group) for group in groups)
 
 
+def suits(ecosystem: str, ranges: Iterable[str], version: str) -> bool:
+    """Whether a package that asks for another one in any of these ranges works with this version of it; one that cannot be read holds nobody back.
+
+    A pre-release counts as the version that it leads to as well: somebody chose it, and the tools differ about what then still fits.
+    """
+    parsed = parse(ecosystem, version)
+    whole = f"{parsed.epoch}!" * bool(parsed.epoch) + ".".join(map(str, parsed.release)) if parsed and parsed.early else version
+    return any(allows(ecosystem, text, each) is not False for text in ranges for each in (version, whole))
+
+
 def readable(ecosystem: str, text: str) -> bool:
     """Whether a text is a range at all, and no tag, address or path."""
     return _range(ecosystem, text) is not None

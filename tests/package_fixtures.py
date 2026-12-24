@@ -49,9 +49,10 @@ def made_for_python(name, versions, records=None, **info):
             **{f"pypi {name} {number}": {"info": {"name": name, "version": number, "requires_dist": needs, **page}} for number, (_, needs) in rows.items()}}
 
 
-def npm_lock(manifest, packages):
-    """A package-lock.json with these versions."""
-    rows = {f"node_modules/{name}": {"version": version, "resolved": f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{version}.tgz"} for name, version in packages.items()}
+def npm_lock(manifest, packages, asks=None):
+    """A package-lock.json with these versions; `asks` holds what some of them ask of others, such as `{"jsdom": {"dependencies": {"parse5": "^7"}}}`."""
+    rows = {f"node_modules/{name}": {"version": version, "resolved": f"https://registry.npmjs.org/{name}/-/{name.rpartition('/')[2]}-{version}.tgz", **(asks or {}).get(name, {})}
+            for name, version in packages.items()}
     return {"lockfileVersion": 3, "packages": {"": manifest, **rows}}
 
 

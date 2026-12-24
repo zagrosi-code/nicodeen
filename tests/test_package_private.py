@@ -44,6 +44,14 @@ def test_a_settings_file_of_an_example_without_a_manifest(judge, folder):
     assert judge({**OF_PIP, f"{folder}/pip.conf": f"[global]\nindex-url = {INDEX}\n"}, "pypi:gadget") == {"pypi:gadget": "public"}
 
 
+@pytest.mark.parametrize("address,word", [
+    ("https://npm.acme.dev\\@registry.npmjs.org/", "private"), ("https://registry.npmjs.org\\@npm.acme.dev/", "private"),
+    ("https://bot:${NOT_SET_ANYWHERE}@registry.npmjs.org/", "public"), ("https://bot:${NOT_SET_ANYWHERE}@npm.acme.dev/", "private")])
+def test_where_the_host_of_an_address_begins_and_ends(judge, address, word):
+    """npm ends it at a backslash, where Python takes what stands before that for a user's name. A password that this shell lacks changes no host."""
+    assert judge({"package.json": "{}", ".npmrc": f"registry={address}\n"}, "gadget") == {"gadget": word}
+
+
 def repository(root):
     git(root, "init", "-q")
     git(root, "add", "-A")

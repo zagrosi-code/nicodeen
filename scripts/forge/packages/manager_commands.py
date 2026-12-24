@@ -11,6 +11,7 @@ import itertools
 import posixpath
 import re
 import shlex
+import types
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -31,6 +32,7 @@ class Manager(NamedTuple):
     why: str  # Names what brings a package in.
     alone: bool = False  # Whether `why` takes one name at a time.
     clear: str = ""  # Takes packages off the disk that the lockfile gave up; empty where `install` does.
+    fills: bool = False  # Whether `lock` puts the packages on the disk as well.
 
 
 MANAGERS = {
@@ -39,10 +41,10 @@ MANAGERS = {
     "pnpm": Manager("pnpm install --lockfile-only --ignore-scripts", "pnpm update -r {names} --lockfile-only --ignore-scripts --no-save",
                     "pnpm install --frozen-lockfile", "pnpm why -r {names}"),
     "yarn": Manager("yarn install --mode=update-lockfile", "yarn up -R {names} --mode=update-lockfile", "yarn install --immutable", "yarn why {names}", True),
-    "yarn 1": Manager("yarn install --ignore-scripts", "", "yarn install --frozen-lockfile", "yarn why {names}", True),
+    "yarn 1": Manager("yarn install --ignore-scripts", "", "yarn install --frozen-lockfile", "yarn why {names}", True, fills=True),
     "bun": Manager("bun install --lockfile-only --ignore-scripts", "", "bun install --frozen-lockfile", "bun why {names}", True,
                    "rm -rf node_modules && bun install --frozen-lockfile"),
-    "rush": Manager("rush update", "", "rush install", "rush-pnpm why -r {names}"),  # The first installs too. From Rush's documentation, not tried.
+    "rush": Manager("rush update", "", "rush install", "rush-pnpm why -r {names}", fills=True),  # From Rush's documentation, not tried.
     "uv": Manager("", "uv lock {exact}", "uv sync --locked --inexact{groups}", "uv tree --invert --package {names}", True, "uv pip uninstall {names}"),
     "poetry": Manager("poetry lock", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True,
                       "poetry run python -m pip uninstall -y {names}"),
@@ -188,6 +190,11 @@ class _Group:
         # The main list needs no option, and there a tool finds the package whatever other lists name it too.
         place[key] = "" if _forked(self.project, self.lock, row, version) else version, "" if place.get(key, ("", option))[1] == "" else option
 
+    def ask(self, row: _rows.Wanted, name: str, version: str) -> None:
+        """Let the manifest of an entry ask for one more package, which has to stand beside the one of that entry; most tools add it by themselves."""
+        if self.lock and not self.lock.peers:
+            self.edits[row.file, name] = {"file": row.file, "kind": row.kind, "name": name, "from": "", "to": f"^{version}", "new": "beside " + row.name}
+
     def _renewed(self) -> dict[str, tuple[str, str]]:
         """What a command has to name."""
         own = {row.name if row.ecosystem == "pypi" else row.alias or row.name for row in self.moved if row.kind != "peerDependencies"}
@@ -227,7 +234,8 @@ class _Group:
         place = "" if self.tool == "pip" else self.folder
         run, install = [_within(self.project, place, command) for command in run], _within(self.project, place, install) if install else ""
         others = self._others(renewed) if run and commands and commands.renew else []
-        found = {"lockfile": self.lock.file if self.lock else "", "edit": list(self.edits.values()), "run": run, "renews_too": others, "by_hand": by_hand, "then_install": install}
+        found = {"lockfile": self.lock.file if self.lock else "", "edit": list(self.edits.values()), "run": run, "renews_too": others,
+                 "installs_too": bool(run and commands and commands.fills), "by_hand": by_hand, "then_install": install}
         return {key: value for key, value in found.items() if value}
 
 
@@ -238,8 +246,12 @@ def _asking(project: _projects.Project, file: str) -> list[str]:
     return [found for other, taken in project.takes.items() if file in taken for found in _asking(project, other)]
 
 
-def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], beyond: Mapping[tuple[str, str], Beyond]) -> list[dict[str, Any]]:
-    """What to edit and what to run, for each lockfile, so that these packages get to these versions and no further."""
+def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], beyond: Mapping[tuple[str, str], Beyond],
+          added: Mapping[tuple[str, str], tuple[str, str]] = types.MappingProxyType({})) -> list[dict[str, Any]]:
+    """What to edit and what to run, for each lockfile, so that these packages get to these versions and no further.
+
+    `added` holds those that a manifest has to ask for newly: the version, and the package beside which it stands.
+    """
     rows = [row for row in project.wanted if (row.ecosystem, row.name) in wanted and not row.local]
     asked = {(row.ecosystem, row.name) for row in rows if row.kind not in _rows.PINS}
     deciding: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)
@@ -266,6 +278,9 @@ def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], bey
         version, room = wanted[name], beyond.get(name, NOTHING)
         group = groups.setdefault(lock.file if lock else posixpath.dirname(row.file) + "/", _Group(project, lock, row))
         group.add(row, version, room, crowded=lock is not None and (lock.file, row.name) in crowded)
+        for (_, other), (number, place) in added.items():
+            if place == row.name and row.kind not in _rows.PINS | {"peerDependencies"}:
+                group.ask(row, other, number)
         for pin in deciding[name]:  # Whoever asks for this package to move has its own overrides edited too, else nothing moves.
             if pin is not row and _refuses(project, pin, lock, version):
                 group.add(pin, version, room)

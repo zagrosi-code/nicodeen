@@ -9,6 +9,7 @@ from collections.abc import Collection, Iterable
 from typing import Any, NamedTuple
 
 from ..core import wording as _wording
+from . import locked_demands as _demands
 from . import manager_commands as _managers
 from . import package_facts as _facts
 from . import package_files as _files
@@ -29,7 +30,7 @@ class Behind(NamedTuple):
     has: str
     near: str
     newest: str
-    lines: int  # That begin after the one it has.
+    lines: int  # That begin after the one it has, up to the newest.
     home: str  # The repository that its publisher names.
     waits: str  # A newer version than all of these, which is none to move to yet.
     why: str
@@ -41,12 +42,12 @@ def _behind(bench: _verdicts.Judge, facts: _facts.Facts, has: str, found: _flaws
     ahead = [number for number in _ranges.newest_first(ecosystem, facts.releases)
              if at and (parsed := _ranges.parse(ecosystem, number)) and parsed > at and (not latest or parsed <= latest)
              and not _ranges.early(ecosystem, number) and not facts.releases[number].yanked]
-    good = [number for number in ahead if bench.good(facts, number, found)]
+    good = [number for number in ahead if bench.good(facts, number, found, has)]
     line, newest = _ranges.line(ecosystem, has), good[0] if good else has
     near = next((number for number in good if _ranges.line(ecosystem, number) == line), has)
     waits = ahead[0] if ahead and ahead[0] != newest else ""
-    return Behind((ecosystem, facts.name), has, near, newest, len({_ranges.line(ecosystem, number) for number in good} - {line}), facts.repository,
-                  waits, _steps.unfit(bench, facts, found, waits) if waits else "")
+    lines = {_ranges.line(ecosystem, number) for number in ahead[ahead.index(newest):]} - {line} if _ranges.line(ecosystem, newest) != line else ()
+    return Behind((ecosystem, facts.name), has, near, newest, len(lines), facts.repository, waits, bench.unfit(facts, waits, found, has) if waits else "")
 
 
 def _asked_for(bench: _verdicts.Judge, names: Collection[Name]) -> list[_rows.Question]:
@@ -124,7 +125,10 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
     patched = {name: project.patched[name] for name in ahead if name in project.patched}
     near = {name: version for name, version in ahead.items() if name not in forced and name not in patched}
     pairs = [(verdict.facts, verdict.version) for verdict in known if verdict.facts]
-    asks = bench.library.client.each(lambda pair: _neighbours.demands(bench, *pair), pairs) if any(row.lines for row in behind.values()) else []
+    asks = bench.library.client.each(lambda pair: _neighbours.demands(bench, *pair), pairs) if near or any(row.lines for row in behind.values()) else []
+    apart = _neighbours.settle(bench, {verdict.question[:2]: verdict.facts for verdict in known if verdict.facts}, {name: row.has for name, row in behind.items()},
+                               dict(zip(behind, asks, strict=False)), near)
+    near = {name: version for name, version in near.items() if name not in apart}
     loose = sorted(verdict.question.name for verdict in known if not verdict.question.version)
     if loose:
         gaps.append(f"no lockfile says which version of {_wording.plural(len(loose), 'package')} is in use, so what an install takes today was judged: {_wording.some(loose, 6)}")
@@ -137,7 +141,7 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
     news = _neighbours.brings(bench, [(verdict.facts, near[verdict.question[:2]]) for verdict in known if verdict.facts and verdict.question[:2] in near])
     report = {
         "success": not bench.library.client.unanswered and bool(known or not asked), "compared": len(known),
-        "fix_first": [_urgent(verdict, behind, forced, patched) for verdict in urgent],
+        "fix_first": [_urgent(verdict, behind, forced, patched, apart) for verdict in urgent],
         "came_along": came_along(bench, [verdict for verdict in others if verdict.reasons]),
         "together": {"packages": [{"package": ":".join(name), "has": behind[name].has, "to": version} for name, version in sorted(near.items())],
                      **({"look_first": news} if news else {}), "do": _managers.moves(project, near, beyond)} if near else {},
@@ -145,7 +149,9 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
         "patched": [{"package": ":".join(name), "has": behind[name].has, "newer": ahead[name], "by": file} for name, file in sorted(patched.items()) if name not in forced],
         "one_at_a_time": [{"package": ":".join(row.name), "has": row.has, "newest": row.newest, "lines": row.lines, **({"held_by": holders} if holders else {})}
                           for row, holders in sorted(far, key=lambda pair: (bool(pair[1]), pair[0].lines, pair[0].name))],
-        "waiting": [{"package": ":".join(row.name), "has": row.has, "newest": row.waits, "why": row.why} for row in sorted(behind.values()) if row.waits],
+        "waiting": sorted([{"package": ":".join(row.name), "has": row.has, "newest": row.waits, "why": row.why} for row in behind.values() if row.waits]
+                          + [{"package": ":".join(name), "has": behind[name].has, "newest": behind[name].near, "why": why} for name, why in apart.items()],
+                          key=lambda row: row["package"]),
         "current": sum(row.newest == row.has and not row.waits and name not in faulty and name not in unsure and name[1] not in loose for name, row in behind.items()),
         "not_checked": unknown, "gaps": gaps}
     return report, known
@@ -157,18 +163,36 @@ def came_along(bench: _verdicts.Judge, verdicts: Collection[_verdicts.Verdict]) 
         return {}
     held: dict[Name, list[dict[str, str]]] = {}  # By the overrides that decide about every copy.
     forced: dict[Name, list[dict[str, str]]] = {}
-    rows = []
+    rows, moving = [], set()
     for verdict in sorted(verdicts, key=_worst_first):
         name = (verdict.question.ecosystem, verdict.question.name)
         everywhere = held.setdefault(name, _managers.pins(bench.project, *name, verdict.instead))
         pins = [*everywhere, *_managers.nested(bench.project, *name, verdict.version, verdict.instead)]
         if pins:
             forced.setdefault(name, []).extend(pin for pin in pins if pin not in forced[name])
-        rows.append(_urgent(verdict, {}, {name} if pins else (), {}))
+        better, waits = _better(bench, verdict)
+        holders, stuck = _demands.holding(bench.project, name[1], verdict.version, better) if name[0] == "npm" and better and not pins else ([], False)
+        rows.append({**_urgent(verdict, {}, {name} if pins else (), {}), **({"waits": waits} if waits else {}),
+                     **({"held_by": [{"package": f"{ask.by} {ask.version}".rstrip(), "range": _verdicts.shown_range("npm", ask.range)} for ask in holders]} if holders else {})})
+        if better is None or better and not stuck:
+            moving.add(name)
     free = {name for name, pins in held.items() if not pins}
-    news = _neighbours.brings(bench, [(verdict.facts, verdict.instead) for verdict in verdicts if verdict.facts and verdict.instead and verdict.question[:2] in free])
+    news = _neighbours.brings(bench, [(verdict.facts, verdict.instead) for verdict in verdicts if verdict.facts and verdict.instead and verdict.question[:2] in free & moving])
     return {"packages": rows, "forced": [{"package": ":".join(name), "by": pins} for name, pins in sorted(forced.items())], **({"look_first": news} if news else {}),
-            "do": _managers.renewals(bench.project, free), "brought_in_by": _managers.why(bench.project, free)}
+            "do": _managers.renewals(bench.project, free & moving), "brought_in_by": _managers.why(bench.project, free)}
+
+
+def _better(bench: _verdicts.Judge, verdict: _verdicts.Verdict) -> tuple[list[str] | None, str]:
+    """The versions above a copy that are good to move to and lack its faults, or else what speaks against the newest one. None where nobody knows which versions there are."""
+    facts, ecosystem = verdict.facts, verdict.question.ecosystem
+    at = _ranges.parse(ecosystem, verdict.version)
+    if facts is None or at is None:
+        return None, ""
+    found = _flaws.of(bench.library, ecosystem, facts.name) if verdict.flaws else _flaws.Found()
+    above = [number for number in _ranges.newest_first(ecosystem, facts.releases) if (parsed := _ranges.parse(ecosystem, number)) and parsed > at
+             and not _ranges.early(ecosystem, number) and not facts.releases[number].yanked]
+    good = [number for number in above if bench.good(facts, number, found, verdict.version) and not any(flaw.hits(ecosystem, number) for flaw in verdict.flaws)]
+    return good, f"{above[0]} is out, but {bench.unfit(facts, above[0], found, verdict.version)}" if above and not good else ""
 
 
 def brought_in(bench: _verdicts.Judge, name: Name) -> dict[str, Any]:
@@ -198,17 +222,17 @@ def _held_by(behind: dict[Name, Behind], asks: Iterable[_neighbours.Demands | No
     ecosystem, name = row.name
     return [other.name[1] for other, asked in zip(behind.values(), asks, strict=True)
             if asked and other.name[0] == ecosystem and not (other.home and (other.home, other.has) == (row.home, row.has))
-            and name in asked and not any(_ranges.allows(ecosystem, wanted, row.newest) is not False for wanted in asked[name])]
+            and name in asked and not _ranges.suits(ecosystem, asked[name], row.newest)]
 
 
-def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind], forced: Collection[Name], patched: Collection[Name]) -> dict[str, Any]:
+def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind], forced: Collection[Name], patched: Collection[Name], apart: Collection[Name] = ()) -> dict[str, Any]:
     name = (verdict.question.ecosystem, verdict.question.name)
     line = {"package": ":".join(name), "has": verdict.version or None, "verdict": verdict.word, "why": [reason.text for reason in verdict.reasons if reason.word != _verdicts.UNKNOWN],
             "mended_by": verdict.instead or None}
     if verdict.instead and name in forced:
         line["how"] = "held by an override"
     elif verdict.instead and name in behind:
-        line["how"] = "one at a time" if verdict.instead != behind[name].near else "with its patch" if name in patched else "together"
+        line["how"] = "one at a time" if verdict.instead != behind[name].near or name in apart else "with its patch" if name in patched else "together"
     return line
 
 

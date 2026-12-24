@@ -79,6 +79,16 @@ class Question(NamedTuple):
     again: bool = False  # The project had this very version, and the lockfile lists more files of it than before.
 
 
+class Asked(NamedTuple):
+    """What a package in a lockfile of npm's kin asks of another one, with the range that its publisher wrote."""
+
+    by: str
+    version: str  # Of the package that asks.
+    name: str
+    range: str
+    beside: bool  # Whether the project has to have it: a peer.
+
+
 class Lock(NamedTuple):
     """One lockfile; `picks` leads from a folder and a name, or a name and a range, to the version chosen there."""
 
@@ -94,6 +104,7 @@ class Lock(NamedTuple):
     odd: tuple[str, ...] = ()  # Entries that nobody can take apart.
     peers: bool = True  # Whether its tool adds the peers that somebody asks for by itself.
     lists: frozenset[str] = frozenset()  # The groups that PDM wrote it for, as far as it says so.
+    asks: tuple[Asked, ...] = ()  # As far as the file has the ranges: pnpm keeps those of peers alone, yarn 1 those of all others, and Python's tools have none here.
 
 
 def valid(ecosystem: str, name: str) -> bool:

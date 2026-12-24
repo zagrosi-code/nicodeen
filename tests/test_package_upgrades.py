@@ -203,7 +203,7 @@ def test_a_python_package_has_its_holders_and_needs(desk):
 def test_what_to_do_next_installs_last(shop):
     """Whatever a lockfile brings is checked before it lands on the disk, from the second step on as well."""
     order = shop("upgrade", "next", answers=AUTH)["next_action"]
-    places = [order.index(words) for words in ("Ask the user first", "`packages step begin`", "make the edit and run the command", "`packages check --changed --base HEAD`", "install, mend the code", "`packages step end`", "Commit")]
+    places = [order.index(words) for words in ("Ask the user first", "`packages step begin`", "make the edits and run the command", "`packages check --changed --base HEAD`", "install, mend the code", "`packages step end`", "Commit")]
     assert places == sorted(places)
 
 
@@ -305,7 +305,7 @@ def test_a_peer_that_is_missing_or_differs_between_workspaces(desk):
     answers = made("base", {"1.0.0": "2020-01-01", "2.5.0": "2025-06-01"}) | made("@acme/dom", {"9.0.0": "2020-01-01", "10.1.0": "2025-01-01"}) | made(versions=versions)
     step, = desk("upgrade", "helper", answers=answers)["steps"]
     assert [(need["package"], need["has"], need["ready"]) for need in step["needs"]] == [("npm:@acme/dom", None, None), ("npm:base", "1.0.0", "2.5.0")]
-    assert step["needs"][0]["when"] == "add it together with this step"
+    assert "the package manager should add it by itself" in step["needs"][0]["when"]
 
 
 def test_an_alias_and_a_patched_entry_keep_their_form(desk):
@@ -326,5 +326,5 @@ def test_a_long_peer_range_still_holds_a_package_back(desk):
     manifest = {"dependencies": {"helper": "~5.9.0", "client": "^1.0.0"}}
     desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "5.9.0", "client": "1.0.0"})})
     answers = made(versions={"5.9.0": "2025-01-01", "6.0.0": "2026-01-01"}) | made("client", {"1.0.0": ("2025-01-01", {"peerDependencies": {"helper": parts}})})
-    step, = desk("upgrade", "helper", answers=answers)["steps"]
-    assert len(parts) > 80 and [(row["package"], row["ready"]) for row in step["holders"]] == [("npm:client", None)]
+    row, = desk("upgrade", "helper", answers=answers)["held_back"]
+    assert len(parts) > 80 and [(holder["package"], holder["ready"]) for holder in row["held_by"]] == [("npm:client", None)]

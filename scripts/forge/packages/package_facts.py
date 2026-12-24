@@ -32,6 +32,7 @@ CODE_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "git.
 SIMPLE = "application/vnd.pypi.simple.v1+json"
 NPM_PROOFS = "/-/npm/v1/attestations/"  # The name and the version follow.
 HIDDEN = "OSV hears only names that npm shows to everybody, and npm did not say so of this one"
+NODE_TYPES = "@types/node"  # Its versions are named after the Node whose functions they describe.
 LONGEST_LICENCE = 400  # Characters. PyTorch names eight licences, and one that was cut could not be weighed.
 
 
@@ -146,9 +147,10 @@ def _npm_release(entry: dict[str, Any], at: str) -> Release:
     bins = list(commands) if isinstance(commands, dict) else [str(entry.get("name", "")).rpartition("/")[2]] if isinstance(commands, str) else []
     deprecated = entry.get("deprecated")
     proof = isinstance(dist, dict) and isinstance(dist.get("attestations"), dict)
+    described = f">={str(entry.get('version')).partition('.')[0]}" if entry.get("name") == NODE_TYPES else ""
     return Release(
         at, said(deprecated) or ("no reason given" if deprecated else ""), "", "", tuple(script for script in SCRIPTS if script in scripts),
-        said(_texts(entry.get("engines")).get("node"), 80), tuple(sorted(peers.items())),
+        said(_texts(entry.get("engines")).get("node"), 80) or described, tuple(sorted(peers.items())),
         _licence(entry.get("license") or entry.get("licenses")), NPM_PROOFS if proof else "", soft=tuple(sorted(optional & set(peers))),
         bins=tuple(sorted(name for name in bins if re.fullmatch(r"[\w.-]{1,80}", name))[:20]))
 
