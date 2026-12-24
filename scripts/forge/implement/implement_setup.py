@@ -96,7 +96,7 @@ def _set_up(args: argparse.Namespace) -> int:
                                    "section": selected, "ready_sections": readiness["ready_sections"]}, 1)
 
     from ..changes import git_listing, integrity
-    from ..project import rule_sources, rules
+    from ..project import rule_gate, rule_sources
     from ..testing import sealed
 
     config = {
@@ -114,7 +114,7 @@ def _set_up(args: argparse.Namespace) -> int:
     # as saved.
     resumed = config_path.exists()
     if resumed:
-        config.update({key: saved[key] for key in ("base_commit", "base_tree", integrity.CHANGE_TREE, rules.CONFIG_KEY)
+        config.update({key: saved[key] for key in ("base_commit", "base_tree", integrity.CHANGE_TREE, rule_gate.CONFIG_KEY)
                        if saved.get(key)})
     elif repo.get("head"):
         config["base_commit"] = repo["head"]
@@ -134,7 +134,7 @@ def _set_up(args: argparse.Namespace) -> int:
     elif repo.get("available"):
         warnings.append("No commit to record as base_commit; Finish's integrity scan will need --base.")
     if not resumed:
-        config[rules.CONFIG_KEY] = 1
+        config[rule_gate.CONFIG_KEY] = 1
     if repo.get("is_protected_branch"):
         warnings.append(f"Current git branch is protected-looking: {repo.get('branch')}")
     if repo.get("available") and not repo.get("working_tree_clean"):

@@ -128,7 +128,7 @@ def _add_lessons(sub: argparse._SubParsersAction) -> None:
     lessons = sub.add_parser("lessons", help="Load the lessons a change needs, or add one.").add_subparsers(
         dest="lessons_action", required=True)
     addition = lessons.add_parser("add", description="Write one lesson, once it is known to load and is not said already.")
-    addition.set_defaults(handler=("project.rules", "add_lesson_command"))
+    addition.set_defaults(handler=("project.lesson_commands", "add_lesson_command"))
     addition.add_argument("--target-dir", help="The project folder that keeps the lessons; the current folder by default.")
     addition.add_argument("--title", required=True, help="The rule in one sentence.")
     addition.add_argument("--applies-when", required=True, help="The work this matters for.")
@@ -141,7 +141,7 @@ def _add_lessons(sub: argparse._SubParsersAction) -> None:
     selection = lessons.add_parser(
         "select", description="Print, as JSON, the lessons that apply to the touched files and words, MUST and "
                               f"MUST NOT ones first, within {_rule_limits.LESSON_BUDGET:,} bytes of lesson text.")
-    selection.set_defaults(handler=("project.rules", "lessons_command"))
+    selection.set_defaults(handler=("project.lesson_commands", "lessons_command"))
     selection.add_argument("--target-dir",
                            help="The project folder that keeps the lessons; the current folder by default.")
     selection.add_argument("--touched", action="append", default=[], help="A touched path; repeatable.")

@@ -39,7 +39,6 @@ CEILINGS = {
     "review_map": 900,
     "review_packet": 800,
     "rule_sources": 650,
-    "rules": 900,
     "scheduling": 600,
     "sealed": 900,
     "state": 550,
@@ -60,8 +59,9 @@ CYCLES = [
     "direct example_rounds features flights gates group_evidence integrity journeys ledger ledger_steps ledger_text "
     "moved_commands mutable_inputs mutation_builtin mutation_gate mutation_plan mutation_score mutation_stryker "
     "own_change planning_contract project_copy projects proof_inputs provenance reanchor red_runs resume "
-    "review_findings review_map rules scheduling scoring sealed session_links state state_first status team_plans "
-    "team_workflow traceability unit_evidence usage validation verification verification_allowance wrong_versions",
+    "review_findings review_map rule_gate rule_scope rule_verdicts scheduling scoring sealed session_links state "
+    "state_first status team_plans team_workflow traceability unit_evidence usage validation verification "
+    "verification_allowance wrong_versions",
 ]
 # The loader in scripts/zagrosi_skills.py sets these on the package, so they name no module.
 LOADER_NAMES = {"CLI_PATH", "MODULE_NAMES", "verify_sources", "exact_handoff_cli_shape", "selects_handoff"}

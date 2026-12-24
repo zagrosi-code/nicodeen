@@ -25,6 +25,7 @@ from . import scoring as _scoring
 from . import traceability as _traceability
 from . import validation as _validation
 
+
 def project_preflight_report(project_input: _models.ProjectInput, args: argparse.Namespace) -> dict[str, Any]:
     mode = _gates.effective_flight_mode(args)
     if mode == "off":
@@ -305,7 +306,7 @@ def _implement_postflight_report(
     planning_dir: Path, args: argparse.Namespace, *, candidate_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from ..changes import integrity
-    from ..project import lessons, rules
+    from ..project import lessons, rule_gate
     from ..checks import mutable_inputs, verification
 
     mode = _gates.effective_flight_mode(args)
@@ -403,7 +404,7 @@ def _implement_postflight_report(
                                        differential.gate(planning_dir, target_dir)) if gate)
         if (lessons_report := lessons.check(target_dir)) is not None:
             gates.append(_gates.direct_gate("lessons", lessons_report["success"], lessons_report))
-        rules_report = rules.gate_report(planning_dir, target_dir)
+        rules_report = rule_gate.gate_report(planning_dir, target_dir)
         gates.append(_gates.direct_gate("rules", rules_report["success"], rules_report))
         # A passing gate keeps only its state, so these gates' warnings, such as a skipped source or a lesson
         # waiting for the next run, are reported beside them.

@@ -19,8 +19,9 @@ from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..project import rule_limits as _rule_limits
+from ..project import rule_matching as _rule_matching
+from ..project import rule_scope as _rule_scope
 from ..project import rule_sources as _rule_sources
-from ..project import rules as _rules
 from . import hook_calls as _hook_calls
 from . import helper_allowlist as _helper_allowlist
 from . import hook_table as _hook_table
@@ -119,8 +120,8 @@ def _files(paths: list[str], cwd: Path, target: Path) -> list[str]:
     found: list[str] = []
     for raw in paths:
         try:
-            relative = _rules.scope(None, target, None, "", [os.path.realpath(os.path.join(cwd, raw))]).touched[0]
-        except (_rules.RuleError, ValueError) as exc:  # ValueError: a name the system cannot hold, such as NUL.
+            relative = _rule_scope.scope(None, target, None, "", [os.path.realpath(os.path.join(cwd, raw))]).touched[0]
+        except (_rule_scope.RuleError, ValueError) as exc:  # ValueError: a name the system cannot hold, such as NUL.
             _debug(f"{raw!r}: skipped: {exc}")
             continue
         if not relative.isprintable():
@@ -141,14 +142,14 @@ def _digest(value: Any) -> str:
 
 def _key(rule: dict[str, Any]) -> str:
     """A rule as the record knows it: every field a brief shows, so an edited or id-less rule is a rule of its own."""
-    return _digest([rule["id"], rule["level"], rule["source"], rule["line"], _rules.one_line(rule)])
+    return _digest([rule["id"], rule["level"], rule["source"], rule["line"], _rule_matching.one_line(rule)])
 
 
 def _rule_line(rule: dict[str, Any], quoted: bool) -> str:
-    head = f"- {_rules.label(rule)}:"
+    head = f"- {_rule_matching.label(rule)}:"
     if quoted:
         return f"{head} quoted above."
-    return f"{head} {_rules.one_line(rule)[:TEXT_LIMIT]}"
+    return f"{head} {_rule_matching.one_line(rule)[:TEXT_LIMIT]}"
 
 
 def _select_command(target: Path, touched: str) -> str:
@@ -353,7 +354,7 @@ def answer(event: dict[str, Any], *, host: str | None, target: str, session_limi
         _debug(f"rule source skipped: {warning}")
     picked = []
     for relative in files:
-        selected, omitted = _rules.select(rules, [relative], "", _rule_limits.DEFAULT_LIMIT)
+        selected, omitted = _rule_matching.select(rules, [relative], "", _rule_limits.DEFAULT_LIMIT)
         if selected:
             picked.append((relative, selected, omitted))
         else:

@@ -702,10 +702,10 @@ def test_plan_review_checks_selected_rules() -> None:
     assert review.index(" rules check ") < review.index("Finish with `Verdict: pass.`")
     # Only a checked result passes, every input the check refuses is named, and only the user rules on a conflict.
     rules = forge.rules
-    for rule in (*(f"`{verdict}`" for verdict in rules.VERDICTS), f"`{rules.NO_RULES}`",
+    for rule in (*(f"`{verdict}`" for verdict in forge.rule_verdicts.VERDICTS), f"`{forge.rule_verdicts.NO_RULES}`",
                  "give it the same `--words` and `--limit` as `rules select`",
                  "outside the target or in `{planning_dir}/implementation/code_review/`",
-                 f"at least {rules.MIN_EVIDENCE} characters of one plan line that follows the rule",
+                 f"at least {forge.rule_verdicts.MIN_EVIDENCE} characters of one plan line that follows the rule",
                  "a line that only repeats or cites the rule does not count", "the bare `DEC-*` id",
                  "`REQ-*`, is `Decided by: user`, names the rule id and quotes",
                  "a standing delegation or another agent's message never rules",
@@ -733,9 +733,9 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
         assert args.handler == ("project.rules", f"{args.rules_action}_command"), args
         assert (args.planning_dir, args.target_dir, args.words) == ("{planning_dir}", "{target_dir}", "{key words}")
     # The verdicts file and the rulings log are the ones the check reads, beside the record it writes.
-    verdicts, log = (f"{{planning_dir}}/{path.as_posix()}" for path in (forge.rules.VERDICTS_PATH, forge.rules.RULINGS_LOG))
+    verdicts, log = (f"{{planning_dir}}/{path.as_posix()}" for path in (forge.rule_verdicts.VERDICTS_PATH, forge.rule_verdicts.RULINGS_LOG))
     assert parsed[1].verdicts == verdicts and f"`{log}`" in review
-    assert forge.rules.VERDICTS_PATH.parent == forge.rules.RULINGS_LOG.parent == forge.rules.RECORD.parent
+    assert forge.rule_verdicts.VERDICTS_PATH.parent == forge.rule_verdicts.RULINGS_LOG.parent == forge.rules.RECORD.parent
     assert f"`{forge.rules.RECORD.name}` beside that file" in review
     assert review.index("Give the reviewer") < review.index("`rules select ") < review.index("## Fix once")
     rulings = review.split("## Rulings", 1)[1].split("## Learn", 1)[0]
@@ -755,7 +755,7 @@ def test_finish_checks_selected_rules_and_learn_scopes_lessons(tmp_path: Path) -
                  "quotes their words", "a standing delegation or another agent's message never rules",
                  "The final postflight's `rules` gate"):
         assert rule in review, rule
-    assert forge.rules.FALLBACK.startswith("The change cannot be read")
+    assert forge.rule_scope.FALLBACK.startswith("The change cannot be read")
     learn_text = text.split("## Learn", 1)[1].split("## Review map", 1)[0]
     learn = " ".join(learn_text.split())
     # The form shows the rule lines in the order the lessons gate reads them, above the advisory fields, and parses
@@ -827,7 +827,7 @@ def test_lessons_load_through_lessons_select() -> None:
     lines = [line for path in (*ROOT.glob("skills/**/*.md"), *ROOT.glob("docs/*.md"))
              for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(prefix)]
     parsed = [parser.parse_args(shlex.split(line)[2:]) for line in lines]
-    assert parsed and all(args.handler == ("project.rules", "lessons_command") for args in parsed), lines
+    assert parsed and all(args.handler == ("project.lesson_commands", "lessons_command") for args in parsed), lines
     for args in parsed:
         assert args.target_dir == "{target_dir}" and args.touched == ["{path}"] and args.words == ["{key words}"], args
     research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())
