@@ -55,6 +55,19 @@ def test_files_and_names_that_are_not_utf_8(forge, shop):
     assert change.right.keys() == {"shop/prices.py"} and change.own["shop/prices.py"].said == {"height": 1, "parcel": 1}
 
 
+def test_where_a_change_stands_is_counted_in_bytes(forge, shop):
+    text = '"""Größen von Päckchen."""\n\n\ndef size(parcel):\n    return parcel.width\n'
+    commit(shop, {"shop/sizes.py": text}, "Measure parcels")
+    commit(shop, {"shop/sizes.py": (text := text.replace("parcel.width", "parcel.width * parcel.height"))}, "Use the height of parcels as well")
+    assert changes(forge, shop)["Use the height of parcels as well"].right == {"shop/sizes.py": text.encode().index(b"    return")}
+
+
+def test_only_as_many_changes_as_asked_for_are_looked_at(shop):
+    measure = ask(shop, "--changes", "1")["measure"]
+    assert (measure["changes"], measure["failed"][0]["asked"]) == (1, "Give wholesalers a faster thingamajig")
+    assert measure["left_out"] == {"edits no code that was there before": 1, "made by a bot": 1, "a release, a merge or housekeeping": 1}  # Those that are newer than it.
+
+
 def test_the_new_name_of_a_file_does_not_count_either(forge, shop):
     text = (shop / "shop/stock.py").read_text()
     git(shop, "mv", "shop/stock.py", "shop/warehouse.py")
@@ -115,6 +128,7 @@ def test_a_shallow_clone_does_not_take_its_first_commit_for_a_change(shop, tmp_p
     report = ask(tmp_path / "clone")
     assert report["measure"]["changes"] == 1 and any("shallow clone" in gap for gap in report["not_looked_at"])
     assert "fetch-depth: 0" in ask(tmp_path / "clone", "--keep", code=1)["error"]
+    assert ask(tmp_path / "clone", "--keep", "--changes", "1")["written"]  # It holds all that this asks for.
 
 
 def test_what_a_sparse_checkout_leaves_out_is_named_and_keeps_its_ceiling(shop):

@@ -77,14 +77,18 @@ def test_a_file_that_only_its_name_tells_of(shop):
     ("shop/rates.swift", "import Foundation\n\nfinal class Tariff {\n    let rows = 1\n}\n\nextension Desk {\n    // A tariff, any tariff: tariff, tariff.\n    static func tariff() -> Tariff { Tariff() }\n}\n",
      3, "It defines Tariff, tariff."),
     # Such a line calls a function; the other one makes one.
-    ("shop/rates.tsx", "const Desk = () => {\n  useEffect(() => {\n    tariff();\n  }, []);\n};\n", 1, "It defines Desk.")])
+    ("shop/rates.tsx", "const Desk = () => {\n  useEffect(() => {\n    tariff();\n  }, []);\n};\n", 1, "It defines Desk."),
+    # What others can use is named first.
+    ("shop/rates.py", "def _cents(a): ...\n\n\ndef foreign(tariff): ...\n", 4, "It defines foreign, _cents."),
+    # A line at the very top, before any definition.
+    ("shop/rates.py", "tariff = 1\nfees = 2\n", 1, "")])
 def test_where_opens_a_file_at_the_definition(shop, path, text, line, role):
     commit(shop, {path: text}, "Sell abroad")
     [found] = where(shop, "tariff")["places"]
     assert (found["path"], found["line"], found["role"]) == (path, line, role)
 
 
-def test_a_definition_counts_for_more_than_a_mention_and_what_a_change_brought_for_nothing(forge):
+def test_a_definition_counts_for_more_than_a_mention_and_what_a_change_brought_for_nothing(forge, shop):
     search = forge.code_search
     calls, makes = (search.place(path, text, {"tariff"}, closely=True) for path, text in (("calls.py", "tariff(1, 2, 3)\n"), ("makes.py", "def tariff():...\n")))
     both = search.Search([calls, makes])
@@ -98,6 +102,9 @@ def test_a_definition_counts_for_more_than_a_mention_and_what_a_change_brought_f
     ranked = twice.guided(["tariff"], {}, {"makes.py": makes})
     assert [place.path for _, place in ranked] == ["calls.py", "makes.py"]
     assert found({"makes.py": makes}) == [["calls.py"], ["calls.py"]]
+    commit(shop, {"shop/calls.py": "tariff(1, 2, 3)\n", "shop/makes.py": "def tariff():...\n"}, "Sell abroad")
+    assert [place["path"] for place in where(shop, "tariff")["places"]] == ["shop/makes.py", "shop/calls.py"]
+    assert "After those: shop/calls.py:1\n" in run_raw("where", "tariff", "--limit", "1", "--target-dir", str(shop), "--pretty").stdout
 
 
 def test_another_form_of_a_word_finds_the_same(shop):
