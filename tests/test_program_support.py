@@ -38,7 +38,7 @@ def program(tmp_path):
 
 
 @pytest.mark.parametrize("body", [
-    pytest.param("print(sys.argv[1:], os.getcwd(), __file__)\nprint(repr(sys.stdin.buffer.read()))", id="arguments-folder-input"),
+    pytest.param("print(ascii(sys.argv[1:]), os.getcwd(), __file__)\nprint(repr(sys.stdin.buffer.read()))", id="arguments-folder-input"),
     pytest.param("print([(s.encoding, s.errors, s.isatty(), s.line_buffering) for s in (sys.stdin, sys.stdout, sys.stderr)])", id="streams"),
     pytest.param("print('naïve → \\udcff'.encode('utf-8', 'replace').decode(), file=sys.stderr)\nprint('→', file=sys.stderr)", id="any-character"),
     pytest.param("print('first', flush=True)\nsubprocess.run([sys.executable, '-c', 'import sys; print(2); print(3, file=sys.stderr)'])\nprint('last')",

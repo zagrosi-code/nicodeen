@@ -157,7 +157,7 @@ TEST_MANIFEST = {
     "test_pr_split.py": "3dd3dc9ac50e597700b920093668a069750e93ab837c12833698dba8e8e5c74d",
     "test_pretty_workflows.py": "9041199eb48f89721544b51d1977c1f1e06f8199a885b1046daa7f1e921b6244",
     "test_prevention.py": "4165980132473ff46d4bbbe6b1acac2903dbf3b6b6f1abc2089773d419192eb7",
-    "test_program_support.py": "072a54270031e96d52ca4c7afa0152f1e736ed1baee3f46403641c5dee55a4cb",
+    "test_program_support.py": "0c42bf5b40d26437ac23e99d859552d9f77a9ad8bed1ad0742db49d18d82befa",
     "test_project_commands.py": "7800ecc86d7e64077d7d268e0f9bfd0a5226cd324eb272b9fb3693386d36a8ed",
     "test_project_contracts.py": "4e3e147ff5ef51c0eec3fc3661d154f29bc264570d6ec3214f47ebd407dbec9c",
     "test_project_ledger.py": "8c5e52563054415afe571ae46107a593f71a5688a813b13a24cde1831a5186fb",
