@@ -19,8 +19,14 @@ from .scanned_code import Code
 
 ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z, ]+[\"'`]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
 # These hang up routes or files, stand in front of them, answer a browser that asks about another origin, or use an address for something else.
-NO_ROUTE = re.compile(r"(?i:use|with|group|route|mount|register|party|pathprefix|basepath|host|param|set|options|on|guard|static\w*|stripprefix|newrequest\w*|request|inject|render)$")
-HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\burlpatterns\b|\bRoute\(|\bweb\."), ".rs": re.compile(r"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/")}
+NO_ROUTE = re.compile(r"(?i:use|with|group|route|mount|register|party|pathprefix|basepath|host|param|set|options|on|guard|static\w*|stripprefix|newrequest\w*|request|inject|render"
+                      r"|emit|log|redirect|publish|trigger|send\w*|navigate|push|replace|fetch|join|resolve)$")
+BARE = re.compile(r"(?i:\w*route|get|post|put|patch|delete|head|websocket\w*|expose|endpoint)$")  # What adds a route where no router stands in front: `@route("/orders")`.
+HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app)\s*\.\s*route\s*(?P<open>\()(?=\s*[A-Za-z_$][\w$.]*\s*\))")  # `server.route(orders)`, whatever that holds
+GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
+RUST_LISTED = re.compile(r"\.\s*routes\s*\(\s*(?:\w+::)*(?P<what>routes!)")
+HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\burlpatterns\b|\bRoute\(|\bweb\."), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
+         ".go": re.compile(rf"{GO_NEW.pattern}\s*\"/"), **dict.fromkeys(JS, re.compile(r"\.route\((?=\s*[A-Za-z_$][\w$.]*\s*\))"))}
 RUST_MARK = re.compile(r"^[ \t]*#\[(?:\w+::)*(?P<verb>\w+)(?P<open>\()\s*\"", re.MULTILINE)
 Read = Callable[[int, int], bool]  # Whether a route was read between these two places.
 Call = tuple[int, str]
@@ -58,7 +64,7 @@ def _python(code: Code, read: Read) -> Iterator[Call]:
             continue
         known = {one["on"] for one in group if read(one.start("open"), one.end())}
         for one in group:  # `@limits("/orders")` below `@app.get("/orders")` adds nothing, and `@app.head("/orders")` does.
-            if (not known or one["on"] in known) and not NO_ROUTE.match(one["verb"]) and not read(one.start("open"), one.end()):
+            if (not known or one["on"] in known) and (one["on"] or BARE.match(one["verb"])) and not NO_ROUTE.match(one["verb"]) and not read(one.start("open"), one.end()):
                 yield one.start("verb"), one["verb"]
         group = []
     for call in ADDED.finditer(code.bare):
@@ -78,9 +84,19 @@ def _rust(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
         links = [code.end(opened) for _, _, opened in code.links(code.end(opening) + 1)] if "resource" in call[0] else []
         if (openings or ADDRESS.match(code.text, call.end())) and (links or len(code.parts(opening)) > 1) and not read(opening, max(links, default=code.end(opening))):
             yield call.start(), "resource" if "resource" in call[0] else "route"
+    for call in RUST_LISTED.finditer(code.bare):
+        yield call.start("what"), call["what"]
     for mark in RUST_MARK.finditer(code.bare):
         if code.text.startswith("/", mark.end()) and not NO_ROUTE.match(mark["verb"]) and not read(mark.start("open"), mark.end()):
             yield mark.start("verb"), mark["verb"]
+
+
+def _handed(code: Code, read: Read, listed: bool) -> Iterator[Call]:
+    """The routes that a call takes from elsewhere, unless what is `listed` so was read, and those of Go that a function makes."""
+    for call in GO_NEW.finditer(code.bare) if code.suffix == ".go" else () if listed else HANDED.finditer(code.bare):
+        opening = call.start("open")
+        if (code.suffix != ".go" or ADDRESS.match(code.text, opening + 1)) and not next(code.links(code.end(opening) + 1), None) and not read(opening, code.end(opening)):
+            yield call.start(), re.split(r"\W", call[0].rstrip("( \n\t"))[-1]
 
 
 def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
@@ -89,6 +105,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
     by_file: dict[str, list[Door]] = {}
     for door in doors:
         by_file.setdefault(door.file, []).append(door)
+    listed = any(door.opening is not None and sources.read(door.file).bare[door.opening] == "{" for door in doors)  # `[{ method, path, handler }, …]`
     for name in sources.code:
         suffix = PurePosixPath(name).suffix.lower()
         own = by_file.get(name, [])
@@ -102,7 +119,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
             at = bisect_left(openings, start)
             return at < len(openings) and openings[at] <= end or bool(lines) and not lines.isdisjoint(range(code.line(start), code.line(end) + 1))
 
-        calls = _chained(code, openings, read) if suffix == ".go" or suffix in JS else _python(code, read) if suffix == ".py" else _rust(code, openings, read)
+        calls = [*_chained(code, openings, read), *_handed(code, read, listed)] if suffix == ".go" or suffix in JS else _python(code, read) if suffix == ".py" else _rust(code, openings, read)
         if some := list(dict.fromkeys(called for _, called in sorted(set(calls)))):
             found[name] = some
     return found

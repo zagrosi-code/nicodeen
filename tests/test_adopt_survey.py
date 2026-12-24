@@ -28,7 +28,7 @@ DECLARED = {
     "commander": ({"package.json": '{"dependencies": {"commander": "14"}}', "cli.js": 'program.command("deploy <site>").action(deploy)'}, ["command deploy"]),
     "yargs": ({"package.json": '{"dependencies": {"yargs": "18"}}', "cli.js": 'yargs.command(["serve", "s"], "Start", {}, run)'}, ["command serve"]),
     "a database's command is none": ({"db.js": 'await client.command("PING")'}, []),
-    "oclif": ({"src/commands/app/create.ts": "export default class Create extends Command {}"}, ["command app/create"]),
+    "oclif": ({"src/commands/app/create.ts": "export default class Create extends Command {}"}, ["command app create"]),
     "npm program": ({"package.json": '{"name": "@acme/shop-cli", "bin": "cli.js"}', "cli.js": "run()"}, ["command shop-cli"]),
     "argparse": ({"tool.py": 'sub.add_parser("import", help="x")\nsub.add_parser("export")'}, ["command import", "command export"]),
     "python script": ({"tools/report.py": 'import argparse\nparser = argparse.ArgumentParser()\nif __name__ == "__main__":\n    main()'}, ["command report"]),
@@ -311,7 +311,7 @@ HUNG = {
                     '    path("teams/", include([path("", teams), path("<int:pk>/", team)])),\n    path("users/", include([path("<int:pk>/", user)])),\n]\n'},
         ["GET /admin/", "ALL /api/orders", "ALL /teams/", "ALL /teams/<int:pk>/", "ALL /users/<int:pk>/"]),
     "go, where functions are given a group": (
-        {"go.mod": "module x\nrequire github.com/gin-gonic/gin v1.11.0\n", "main.go": 'package main\nfunc main() {\n\tr := gin.Default()\n\tv1 := r.Group("/api")\n\troutes.Users(v1)\n\troutes.Orders(v1.Group("/orders"), db)\n}\n',
+        {"go.mod": "module x\nrequire github.com/gin-gonic/gin v1.11.0\n", "main.go": 'package main\nimport "x/routes"\nfunc main() {\n\tr := gin.Default()\n\tv1 := r.Group("/api")\n\troutes.Users(v1)\n\troutes.Orders(v1.Group("/orders"), db)\n}\n',
          "routes/routes.go": 'package routes\nfunc Users(rg *gin.RouterGroup) {\n\trg.GET("/users", list)\n}\nfunc Orders(g *gin.RouterGroup, db *DB) {\n\tg.POST("/:id/pay", pay)\n}\n'},
         ["command x", "GET /api/users", "POST /api/orders/:id/pay"]),
     "go, where a function makes a router": (
@@ -369,7 +369,7 @@ def test_a_router_that_nothing_hangs_up_is_told(tmp_path):
                      "examples/b.js": "const router = express.Router();\nrouter.get('/demo', demo);\nmodule.exports = router;\n"})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [way.name for way in ways] == ["GET /list"]
-    assert "The addresses in a.js may lack what stands in front of them: no call was found that hangs up their routers." in gaps
+    assert "1 of 1 route may lack the beginning of the address, as what hangs up the router was not followed to where the program starts: a.js:2." in gaps
 
 
 # What a route leads to: the place of the code that answers, where that is another file, and all that the route names.

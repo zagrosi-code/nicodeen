@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 import re
 
+from ..security import constants as _constants
 from ..security import go_names as _go_names
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
@@ -26,6 +27,8 @@ CLICK = re.compile(r"\b(?:click|typer|flask|asyncclick|cloup)\b", re.IGNORECASE)
 GROUPED = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)group\b(?P<open>\()?[^\n]*\n(?:[ \t]*(?:@[^\n]*|\)[^\n]*|[^\n@]*=[^\n]*,?)\n)*?\s*(?:async\s+)?def\s+(?P<own>\w+)", re.MULTILINE)
 APP = re.compile(r"^[ \t]*(?P<own>\w+)\s*(?::[^=\n]{1,80})?=\s*(?:\w+\.)*(?P<maker>Typer|AppGroup)(?P<open>\()", re.MULTILINE)
 ADDS = re.compile(r"(?<![\w.])(?P<on>(?:\w+\.)*\w+)\.(?:add_typer|add_command)(?P<open>\()")
+
+LAZY = re.compile(r"\bcls\s*=\s*[\w.]*Lazy|\blazy_\w+\s*=")
 
 GO_COMMAND = re.compile(r"(?<![\w.])(?:(?P<held>\w+(?:\.\w+)*)\s*(?::?=|\*?(?:cobra|cli)\.Command\s*=)\s*)?(?:&?\b(?:cobra\.Command|cli\.(?:Command|App))|(?P<list>\[\]\*?cli\.Command))\s*(?P<open>\{)")
 GO_ADDS = re.compile(r"(?<![\w.])(?P<on>\w+(?:\.\w+)*)\.AddCommand(?P<open>\()")
@@ -99,7 +102,8 @@ def scripted(project: Project) -> Iterator[Way]:
         parent = held.get(project.origin(file, on)) if parent is None else parent
         if number is not None and parent is not None and number != parent:
             above.setdefault(number, parent)
-    yield from _named(ways, {number: parent for number, parent in above.items() if parent not in roots})
+    alone = {parent for parent in above.values() if parent in roots and ".action(" not in ways[parent][1].text}  # What it does stands in its commands.
+    yield from (way for number, way in enumerate(_named(ways, {number: parent for number, parent in above.items() if parent not in roots})) if number not in alone)
 
 
 def _named(ways: list[tuple[str, Way]], above: dict[int, int]) -> Iterator[Way]:
@@ -119,12 +123,14 @@ class Clicked:
         self.project = project
         self.held: dict[tuple[str, str], tuple[tuple[str, str] | None, str]] = {}  # What each belongs to, and what it is called there.
         self.names: dict[tuple[str, str], str] = {}
+        self.lost: list[str] = []  # Where a group is added that only the running program knows.
         adds = []
         for name, text in project.sources.code.items():
             if not name.endswith(".py") or not (CLICK.search(text)) or not (GROUPED.search(text) or APP.search(text) or ADDS.search(text)):
                 continue
             code = project.sources.read(name)
             for match in GROUPED.finditer(code.bare):
+                self.lost += [f"{name}:{code.line(match.start('own'))}"] if LAZY.search(match[0]) else []
                 on = match["on"].rstrip(".").rpartition(".")[2]
                 own = self.names[name, match["own"]] = match["open"] and first_name(code, match.start("open")) or kebab(match["own"])
                 if on and not CLICK.fullmatch(on):
@@ -137,6 +143,8 @@ class Clicked:
         for name, code, match in adds:
             if not (spans := code.parts(match.start("open"))) or not (child := self._key(name, code.text[slice(*spans[0])])):
                 continue
+            if (_constants.in_force(code, child[1], spans[0][0]) or ("",))[0] == "bound":  # `for one in groups: cli.add_command(one)`
+                self.lost.append(f"{name}:{code.line(match.start())}")
             own = first_name(code, match.start("open"), 1) or self.names.get(child, "")
             self.held.setdefault(child, (self._key(name, match["on"]), own))
 

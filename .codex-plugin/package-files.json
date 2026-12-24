@@ -146,6 +146,7 @@
   "scripts/forge/adopt/way_mounts.py",
   "scripts/forge/adopt/way_pages.py",
   "scripts/forge/adopt/way_patterns.py",
+  "scripts/forge/adopt/way_routers.py",
   "scripts/forge/adopt/way_tables.py",
   "scripts/forge/changes/__init__.py",
   "scripts/forge/changes/change_range.py",

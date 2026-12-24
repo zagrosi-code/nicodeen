@@ -20,8 +20,8 @@ MADE = re.compile(rf"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]+)?=\s*(?:await\s+)?)?(?
 # A file whose place is its address: what it hands out that answers there, and what must stand in it. An empty name means the whole file.
 VERBS = {verb: verb for verb in ("GET", "POST", "PUT", "PATCH", "DELETE")}
 FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for place, prefix, answers, needs in (
-    (r"(?:^|/)app/(?:(?P<path>.*)/)?route\.[jt]sx?$", "", VERBS, ""),
-    (r"(?:^|/)app/(?:(?P<path>.*)/)?page\.[jt]sx?$", "", {"default": "GET"}, r"\A(?![\s\S]*[\"']use client[\"'])[\s\S]*(?:\bdefault\s+async\b|\basync\s+function\s+[A-Z]|\b[A-Z]\w*\s*(?::[^=\n]+)?=\s*async\b)"),
+    (r"(?:^|/)app/(?:(?P<path>(?!_|.*/_).*)/)?route\.[jt]sx?$", "", VERBS, ""),
+    (r"(?:^|/)app/(?:(?P<path>(?!_|.*/_).*)/)?page\.[jt]sx?$", "", {"default": "GET"}, r"\A(?![\s\S]*[\"']use client[\"'])[\s\S]*(?:\bdefault\s+async\b|\basync\s+function\s+[A-Z]|\b[A-Z]\w*\s*(?::[^=\n]+)?=\s*async\b)"),
     (r"(?:^|/)pages/(?P<path>api/.+?)\.[jt]sx?$", "", {"default": "ALL"}, ""), (r"(?:^|/)pages/(?P<path>(?!api/).+?)\.[jt]sx?$", "", {"getServerSideProps": "GET"}, ""),
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+server\.[jt]s$", "", {**VERBS, "fallback": "ALL"}, ""),
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page\.server\.[jt]s$", "", {"actions": "ACTIONS", "load": "LOAD"}, ""),
@@ -33,7 +33,8 @@ FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for 
     (r"(?:^|/)supabase/functions/(?P<path>[^_/][^/]*)/index\.ts$", "", {"": "ALL"}, r"\bserve\s*\(|\bexport\s+default\b"),
     (r"(?:^|/)netlify/(?:edge-)?functions/(?P<path>.+?)\.[cm]?[jt]s$", "/.netlify/functions", {"default": "ALL", "handler": "ALL"}, ""),
     (r"(?:^|/)functions/(?P<path>.+?)\.[jt]s$", "", {"onRequest": "ALL", **{f"onRequest{verb.title()}": verb for verb in VERBS}}, r"\bcontext\b"),
-    (r"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/.+?)\.[cm]?[jt]s$", "", {"default": "ALL", **VERBS}, r"\b(?:_?req|request|VercelRequest)\b")))
+    (r"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/.+?)\.[cm]?[jt]s$", "", {"default": "ALL", **VERBS},
+     r"\A(?![\s\S]*\bmodule\.exports\s*=\s*(?:async\s+)?(?:function\b\s*\w*\s*)?\(?\s*(?:app|router|server|fastify)\b)[\s\S]*\b(?:_?req|request|VercelRequest)\b")))
 OWN_TEST = re.compile(r"[._](?:test|spec)s?\.\w+$|(?:^|/)__(?:tests|mocks)__/")
 PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:\w*(?:Router|Blueprint)|FastAPI|Flask|Quart|Sanic|NinjaAPI|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
 GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Group|Party|PathPrefix)|NewRouter|NewServeMux|NewMux|Default|New)(?P<open>\()"

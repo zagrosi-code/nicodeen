@@ -59,7 +59,7 @@ def _above(name: str) -> Iterator[str]:
     yield from ("" if folder == PurePosixPath(".") else folder.as_posix() for folder in PurePosixPath(name).parents)
 
 
-def _matched(path: str, given: Mapping[str, object]) -> Iterator[tuple[object, str]]:
+def _matched(path: str, given: Mapping[str, Any]) -> Iterator[tuple[Any, str]]:
     """What `{"@app/*": …}` gives a path, the closest pattern first, each with what its star stands for."""
     for pattern in sorted(given, key=lambda pattern: -len(pattern.partition("*")[0])):
         front, star, back = pattern.partition("*")

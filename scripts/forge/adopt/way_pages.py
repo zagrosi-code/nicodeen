@@ -13,11 +13,11 @@ from .way import Project, Way
 
 # Files whose place is the address of a page, what the project has to use for that to hold, and whether a dot in a name parts folders.
 PAGES = tuple((re.compile(files), re.compile(needs), dots) for files, needs, dots in (
-    (r"(?:^|/)app/(?:(?P<path>.*)/)?page\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", False),
+    (r"(?:^|/)app/(?:(?P<path>(?!_|.*/_).*)/)?page\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", False),
     (r"(?:^|/)pages/(?P<path>(?!api/|_\w+\.).+?)\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", False),
     (r"(?:^|/)pages/(?P<path>.+?)\.vue$", r"\"nuxt3?\"", False),
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page\.(?:svelte|md)$", r"", False),
-    (r"(?:^|/)src/pages/(?P<path>.+?)\.(?:astro|mdx?)$", r"\"astro\"", False),
+    (r"(?:^|/)src/pages/(?P<path>(?!_|.*/_).+?)\.(?:astro|mdx?)$", r"\"astro\"", False),
     (r"(?:^|/)app/routes/(?P<path>.+)\.[jt]sx$", r"@remix-run/|@react-router/", True),
     (r"(?:^|/)src/routes/(?P<path>.+)\.[jt]sx$", r"\"(?:@solidjs/|solid-)start\"", False),
     (r"(?:^|/)app/(?P<path>(?!_layout|\+)(?:[^/]+/)*(?!_layout|\+)[^/]+?)\.[jt]sx$", r"\"expo-router\"", False)))

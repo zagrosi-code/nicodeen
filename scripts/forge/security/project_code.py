@@ -41,6 +41,8 @@ LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
 RECEIVERS = SELF | {"bind", "call", "as_view", "default"}  # Parts of a name that name no code of the project.
 MADE_ANSWER = re.compile(r"[)}]\s*\.\s*(\w+)\s*$")
+VALUE = re.compile(r"[ \t]*\w+\s*(?::[^=\n]+)?=(?!=)\s*(?:(?P<viewed>[\w.]+)\.as_view\()?")
+STEP = re.compile(r"[(\[{\n]")
 
 
 def without_rust_tests(text: str) -> str:
@@ -151,11 +153,19 @@ class Sources:
         """What a function or class named here does, with the decorators above it, or nothing where it is not clear which one is meant."""
         return self._answer(self.place(word, near, at))
 
-    def _answer(self, place: tuple[str, int] | None) -> Answer:
+    def _answer(self, place: tuple[str, int] | None, further: bool = True) -> Answer:
         if not place:
             return Answer()
         code = self.read(place[0])
-        return Answer(code.block(first_mark(code, place[1])), file=place[0])
+        start = first_mark(code, place[1])
+        if not code.python or not (value := VALUE.match(code.bare, start)):
+            return Answer(code.block(start), file=place[0])
+        if further and value["viewed"] and (viewed := self._answer(self.place(value["viewed"], place[0]), False)).text:
+            return viewed  # `orders = Orders.as_view("orders")`
+        at = value.end("viewed") if value["viewed"] else value.end()
+        while (step := STEP.search(code.bare, at)) and step[0] != "\n":
+            at = code.end(step.start()) + 1
+        return Answer(code.text[start:step.start() if step else len(code.text)], file=place[0])
 
     def in_front(self, text: str, near: str) -> str:
         """What the decorators and dependencies of a Python function do, which its own code only names."""

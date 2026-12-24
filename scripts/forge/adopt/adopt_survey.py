@@ -214,7 +214,7 @@ def listed(one: Rated) -> dict[str, Any]:
 
 def line(one: dict[str, Any]) -> str:
     """One way in: its name, where it stands, where its code is, and what a break there would cost."""
-    return f"{one['name']}  {one['file']}:{one['line']}" + (f" → {one['behind']}" if "behind" in one else "") + (f"  [{'; '.join(one['why'])}]" if one["why"] else "")
+    return f"{one['name']}{' (its address may begin earlier)' if 'unsure' in one else ''}  {one['file']}:{one['line']}" + (f" → {one['behind']}" if "behind" in one else "") + (f"  [{'; '.join(one['why'])}]" if one["why"] else "")
 
 
 def survey(root: Path, named: list[str] | None = None, paths: list[str] | None = None, every: bool = False) -> dict[str, Any]:
@@ -233,7 +233,8 @@ def survey(root: Path, named: list[str] | None = None, paths: list[str] | None =
                  else "No way in matches. Name one of these areas, or a file, address or name.")
         return {"success": False, "status": "unknown", "error": error, "areas": [] if files else choices}
     counts = Counter(one.way.kind for one in rated)
-    return {"success": True, "status": "surveyed", "ways": len(rated), "kinds": {kind: counts[kind] for kind in _ways.KINDS if counts[kind]}, "areas": _grouped(rated),
+    unsure = sum(one.way.unsure for one in rated)
+    return {"success": True, "status": "surveyed", "ways": len(rated), **({"unsure": unsure} if unsure else {}), "kinds": {kind: counts[kind] for kind in _ways.KINDS if counts[kind]}, "areas": _grouped(rated),
             **({"list": [listed(one) for one in rated]} if whole else {}), "gaps": gaps}
 
 
@@ -243,7 +244,7 @@ def text(payload: dict[str, Any]) -> list[str]:
     if not payload["success"]:
         return [*lines, payload["error"], *map(str, payload.get("areas", []))]
     kinds = ", ".join(_plural(count, kind) for kind, count in payload["kinds"].items())
-    lines.append(f"{_plural(payload['ways'], 'way')} in: {kinds or 'none'}")
+    lines.append(f"{_plural(payload['ways'], 'way')} in: {kinds or 'none'}" + (f"; the address of {payload['unsure']} was not read to its beginning" if "unsure" in payload else ""))
     if "list" in payload:
         lines += map(line, payload["list"])
     else:

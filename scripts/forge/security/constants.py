@@ -152,6 +152,31 @@ def _text(code: Code, end: int) -> str | None:
     return _literal(code, given.end()) if (given := ASSIGNED.match(code.bare, end)) and given["how"] in (None, ":") else None
 
 
+def _reach(code: Code, how: str, start: int, end: int) -> Block:
+    """From where to where a name stands for what it is given here: in the block around that, and where a function takes it, in that function."""
+    opening = next(code.around(start), None)
+    if how == "bound" and code.suffix not in INDENTED:
+        if opening is not None and code.bare[opening] == "(" and _takes(code, opening):
+            first, body = opening, BODY.match(code.bare, code.closing[opening] + 1)
+        else:
+            first, body = start, re.compile(r"\s*(?P<sign>=>)").match(code.bare, end)
+        if body and code.bare[body.start("sign")] == "{":
+            return first, code.end(body.start("sign"))
+        if body:
+            inside = body.end() + len(re.match(r"\s*", code.bare[body.end():body.end() + 200])[0])
+            return first, code.end(inside) if code.bare[inside:inside + 1] == "{" else inside + len(code.block(inside))
+    if how == "bound" and opening is not None and code.python and _takes(code, opening):
+        first = code.bare.rfind("\n", 0, opening) + 1
+        return first, _below(code, first, len(code.bare[first:]) - len(code.bare[first:].lstrip()))
+    return block_around(code, start)[:2]
+
+
+def in_force(code: Code, name: str, at: int) -> tuple[str, int, int] | None:
+    """How and where a file gives a name what it stands for at a place: the closest block around the place decides, and in it what stands last before the place."""
+    held = [(max(first, 0), start <= at, start, (how, start, end)) for how, start, end in _given(code, name) if how != "member" for first, last in [_reach(code, how, start, end)] if first <= at < last]
+    return max(held)[3] if held else None
+
+
 def _reaches(code: Code, start: int, at: int | None) -> bool:
     """Whether what a name is given at one place still stands for it at another, or at the file's top."""
     first, last, _ = block_around(code, start)

@@ -29,6 +29,7 @@ UNDO = re.compile(r"(?:^|[/._-])(?:down|rollbacks?|revert|undo)(?=[/._-])|(?:^|/
 SORTS = re.compile(r"migrat\w*|versions?|deploy|up|sql|ddl|schemas?|tables|init|[vV]?\d[\w.-]*|mysql|mariadb|pg|postgres\w*|sqlite\d?|mssql|sqlserver|oracle|cockroach\w*", re.IGNORECASE)
 TEXT = re.compile(r"'[^'\n]*'")  # What a column says by default may itself read like SQL.
 EMBEDDED = re.compile(r"\bcreate\s+table\b", re.IGNORECASE)
+STEPPED = re.compile(r"\bop\.(?P<how>create|drop|rename)_table\(\s*[\"'](?P<name>\w+)[\"'](?:\s*,\s*[\"'](?P<new>\w+)[\"'])?")
 MOVES = re.compile(r"(?:^|/)(?:migrat\w*|alembic)/")  # Folders of steps, each of which speaks of tables that others made.
 
 
@@ -41,18 +42,28 @@ def spellings(name: str) -> set[str]:
 def models(project: Project) -> Iterator[Way]:
     """The classes that Django keeps a table for, also through other classes of the project."""
     classes = []
+    places: dict[tuple[str, int], tuple[list[str], bool]] = {}  # What each class is made from and whether it is a model by itself.
     for name, text in project.sources.code.items():
         if name.endswith(".py"):
             for match in CLASS.finditer(text):
                 bases = [base.strip() for base in match["bases"].split(",")]
                 own = any(MODEL.search(base) for base in bases) or "models." in text and not match["name"].endswith("Mixin") and bool(KEEPS.search(project.sources.read(name).block(match.start())))
                 classes.append((match["name"], bases, name, match.start(), own))
+                places[name, project.sources.line(name, match.start("name"))] = bases, own
     kept = {name for name, _, _, _, own in classes if own}
     while more := {name for name, bases, _, _, _ in classes if name not in kept and any(base.rpartition(".")[2] in kept for base in bases)}:
         kept |= more
+
+    def follows(base: str, file: str, steps: int = 5) -> bool:
+        """Whether a class that this file takes from another one of the project is a model there."""
+        place = project.sources.place(base, file) if steps else None
+        above, own = places.get((place[0], project.sources.line(*place)), ([], False)) if place else ([], False)
+        return own or any(follows(one, place[0], steps - 1) for one in above)
+
     for name, bases, file, at, own in classes:
         code = project.sources.read(file)
-        if (own or KEPT_IN.search(file) and any(base.rpartition(".")[2] in kept - {name} for base in bases)) and not UNKEPT.search(block := code.block(at)):
+        named = [base for base in bases if base.rpartition(".")[2] in kept - {name}] if not own else []
+        if (own or named and (KEPT_IN.search(file) or any(follows(base, file) for base in named))) and not UNKEPT.search(block := code.block(at)):
             yield Way("table", f"table {name}", file, code.line(at), block)
 
 
@@ -115,6 +126,20 @@ def _own(name: str) -> str:
 def tables(project: Project) -> Iterator[Way]:
     yield from models(project)
     yield from written(project)
+
+
+def only_in_steps(project: Project, ways: list[Way]) -> list[str]:
+    """The tables that all steps of Alembic leave and none of these ways in stands for."""
+    left: Counter[str] = Counter()
+    for name in project.names:
+        if name.endswith(".py") and MOVES.search(name) and STEPPED.search(project.sources.text(name)):
+            text = project.text(name)
+            back = re.search(r"^def downgrade\b", text, re.MULTILINE)
+            for step in STEPPED.finditer(text, 0, back.start() if back else len(text)):
+                left[step["name"]] += 1 if step["how"] == "create" else -1
+                left[step["new"] or ""] += step["how"] == "rename"
+    listed = {spelling for way in ways if way.kind == "table" for spelling in spellings(way.label.removeprefix("table "))}
+    return sorted(name for name, times in left.items() if name and times > 0 and not listed & spellings(name))
 
 
 def without_doubles(ways: list[Way]) -> list[Way]:

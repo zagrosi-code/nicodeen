@@ -151,14 +151,21 @@ class Code:
     def before(self, opening: int) -> tuple[str, int, list[int]]:
         """On what a call stands, also further along a chain: the name in front, where that begins, and where the arguments open of the calls between."""
         at, between = opening, []
-        while found := _CALLED.search(self.bare, max(0, at - 200), at):
-            if found["on"] != ")":
-                return found["on"], found.start("on"), between
-            if (opened := self.opening.get(found.start("on"))) is None:
+        while front := self._front(at):
+            if front[0] != ")":
+                return *front, between
+            if front[1] < 0:
                 break
-            at = opened
+            at = front[1]
             between.append(at)
         return "", at, between
+
+    @functools.cache
+    def _front(self, opening: int) -> tuple[str, int] | None:
+        """The name in front of a call and where that begins, or a bracket and where the arguments of the call before it open, -1 where they don't."""
+        if not (found := _CALLED.search(self.bare, max(0, opening - 200), opening)):
+            return None
+        return (found["on"], found.start("on")) if found["on"] != ")" else (")", self.opening.get(found.start("on"), -1))
 
     def flat(self, start: int, end: int) -> str:
         """This part with the inside of its brackets blanked."""
@@ -242,6 +249,8 @@ class Scope(NamedTuple):
     name: str
     prefix: str = ""
     asks: str = ""
+    on: str = ""  # In Go: what the router is called on which it stands,
+    made: bool = True  # and whether the file makes that one itself.
 
 
 class Answer(NamedTuple):
@@ -265,7 +274,7 @@ def first_mark(code: Code, start: int) -> int:
         line = code.bare[above:at].rstrip()
         if line.endswith((")", "]")):  # What ends here may have begun further up.
             above = code.bare.rfind("\n", 0, code.opening.get(above + len(line) - 1, above)) + 1
-        if code.bare[above:at].lstrip().startswith(("@", "#[", "//go:", "[") if code.suffix == ".cs" else ("@", "#[", "//go:")):
+        if code.bare[above:at].lstrip().startswith(("@", "#[", "//go:", "[") if code.suffix == ".cs" else ("@", "#[", "//go:")) and not (code.suffix == ".rs" and not line.endswith("]")):
             first = above
         elif line.strip():
             break

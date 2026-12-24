@@ -21,6 +21,7 @@ MOUNT = re.compile(r"\.\s*(?:use|route)\s*(?P<open>\()")
 ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
 LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
+HANDLED = re.compile(r"\bhandler\b")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
 
 # What a browser calls by name.
@@ -76,7 +77,9 @@ def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     """The entries of a list such as `[{ method: "GET", path: "/orders", handler }, …]`, wherever the list is handed to the server."""
     for match in LISTED.finditer(code.bare):
         span = match.start("open"), code.end(match.start("open")) + 1
-        if {"method", "path", "handler"} <= (keys := set(code.entries(span[0]))) or {"method", "path"} <= keys and keys & {"options", "config"}:
+        entries = code.entries(span[0])
+        within = code.text[slice(*(entries.get("options") or entries.get("config") or (0, 0)))]  # A site that shows what an API takes lists methods and paths as well, and nothing that answers.
+        if "method" in entries and entries.keys() & {"path", "url"} and ("handler" in entries or HANDLED.search(within if within[:1] in ("", "{") else sources.definition(within, name).text)):
             places, rest = _entry(code, span)
             behind = sources.follow(name, code, rest) if rest[-1] != span else Answer()
             yield from (Door(verb, one, name, sources.line(name, span[0]), f"{code.text[slice(*span)]}\n{behind.text}", behind.front, behind.missing, opening=span[0]) for verb, one in places)
@@ -101,8 +104,10 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         if not CLIENTS.match(on) or on in made:
             sure = 2 if on in made else 1 if ROUTERS.match(on) or on in handed else 0
             chains.extend((sure, scope, match.end()) for scope in mounted.get(on) or [made.get(on, Scope(0, 0, on))])
+    hono = "hono" in code.text.lower()
     for sure, scope, start in chains:
         path: list[str] | None = None
+        last: list[str] = []  # Where a method names no address, Hono takes the one before: `.get("/orders", list).post(add)`.
         asks = scope.asks
         links = list(code.links(start))
         for link, at, opening in links:
@@ -118,8 +123,13 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                     asks += call
                     continue
                 places, rest, where = [(METHODS[link], one) for one in path], spans, at
+            elif link in METHODS and last and not addresses(code, *first, False):
+                places, rest, where = [(METHODS[link], one) for one in last], spans, at
             elif link in METHODS and rest:
+                if len(rest) > 1 and shape in "\"'`" and code.text[first[0] + 1] != "/" and re.match(r"[\"'`]/", code.text[rest[0][0]:rest[0][1]]):  # Koa's `router.get("order", "/orders/:id", show)`
+                    first, rest, where = rest[0], rest[1:], rest[0][0]
                 places = [(METHODS[link], one) for one in addresses(code, *first, sure == 2 or bool(ASKED.match(code.bare, rest[-1][0])))]
+                last = [one for _, one in places] if hono else []
             elif link == "on" and len(spans) > 2:
                 verbs = re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*first)])
                 places, rest = [(verb, one) for verb in verbs if verb.isupper() for one in addresses(code, *spans[1], True)], spans[2:]

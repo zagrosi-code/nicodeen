@@ -16,6 +16,7 @@ DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P
 ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
 ADDED = re.compile(r"\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
 HTTP_METHODS = re.compile(r"\bmethods?\s*=\s*(?:[\[({][^\])}]*|[\"']\w+)")
+OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
 HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_slashes)\s*=")
 CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
 DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
@@ -90,12 +91,12 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     for match in ADDED.finditer(bare):
         opening = match.start("open")
         spans = code.parts(opening)
-        paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])]
+        paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])] or [span for span in spans[:1] if OTHER_PATH.match(text[slice(*span)]) and len(spans) > 1]
         asks = scope_at(scopes, bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip().rstrip("."), match.start())
         rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)])]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
         listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)]))
-        for path in (path for span in paths for path in addresses(code, *span, False)):
+        for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:

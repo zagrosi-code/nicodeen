@@ -26,8 +26,8 @@ VENDORED = re.compile(r"(?:^|/)(?:third_party|node_modules)/|^vendor/|/vendor/[\
 
 
 class Way(NamedTuple):
-    """One way in: its kind, what the project calls it, where it stands, the code behind it as far as it was found, where that is when it stands elsewhere, and
-    what a route names besides its address: `requireUser, addItem`."""
+    """One way in: its kind, what the project calls it, where it stands, the code behind it as far as it was found, where that is when it stands elsewhere,
+    what a route names besides its address, `requireUser, addItem`, and whether that address may lack its beginning."""
     kind: str
     name: str
     file: str
@@ -35,6 +35,7 @@ class Way(NamedTuple):
     text: str = ""
     behind: str = ""
     leads: str = ""
+    unsure: bool = False
 
     @property
     def label(self) -> str:
@@ -47,7 +48,7 @@ class Way(NamedTuple):
         return re.sub(r" \(\d+\)$", "", self.label.partition(" ")[2])
 
     def as_dict(self) -> dict[str, Any]:
-        return {"kind": self.kind, "name": self.name, "file": self.file, "line": self.line, **({"behind": self.behind} if self.behind else {})}
+        return {"kind": self.kind, "name": self.name, "file": self.file, "line": self.line, **({"behind": self.behind} if self.behind else {}), **({"unsure": True} if self.unsure else {})}
 
 
 def reach(token: str, way: Way) -> tuple[bool, int] | None:
@@ -109,6 +110,10 @@ def first_name(code: _scanned_code.Code, opening: int, skip: int = 0) -> str:
     return first_name(code, start) if code.bare[start:end][:1] == "[" else called(code, start, end)
 
 
+def some(places: list[str]) -> str:
+    return ", ".join(places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
+
+
 def kebab(name: str) -> str:
     return re.sub(r"(?<=[a-z\d])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
@@ -136,7 +141,8 @@ class Project:
 
     def known(self, path: str, file: str, at: int) -> str:
         """An address that a file gives at some place, with the texts of the names in it, such as `API` and `settings.api`, that the code proves."""
-        return re.sub(r"^/{2,}", "/", HOLDS.sub(lambda match: match[0] if (text := self._text(match[1], file, at)) is None else text, path))
+        told = HOLDS.sub(lambda match: match[0] if (text := self._text(match[1], file, at)) is None else text, path)
+        return re.sub(r"^/{2,}" if told == path else r"(?<!:)/{2,}", "/", told)
 
     def named(self, way: Way) -> Way:
         """This way in with the texts that other files give the names in its own: `queue ${QUEUES.MAILS}`."""

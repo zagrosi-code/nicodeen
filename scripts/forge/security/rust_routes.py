@@ -14,6 +14,7 @@ from .scanned_code import Code
 # Axum's and Actix's calls, and the attributes of Actix and Rocket.
 RUST_ROUTE = re.compile(r"(?:\.route(?:_service)?|\bweb::resource)(?P<open>\()")
 RUST_VERB = re.compile(r"\b(?P<verb>get|post|put|patch|delete|any|to)(?:_service)?(?P<open>\()")
+RUST_FIRST = re.compile(r"(?:\w+::)*(?:get|post|put|patch|delete|any)(?:_service)?\(")  # `.route(ORDERS, get(list))`
 RUST_PREFIX = re.compile(r"\.nest(?P<nest>\()|\bweb::scope(?P<scope>\()")
 RUST_ATTRIBUTE = re.compile(r"^[ \t]*#\[(?:\w+::)?(?P<verb>get|post|put|patch|delete|route)(?P<open>\()", re.MULTILINE)
 
@@ -41,12 +42,13 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     text, bare, scopes = code.text, code.bare, rust_scopes(code)
     for match in RUST_ROUTE.finditer(bare):
         spans = code.parts(match.start("open"))
-        if not spans or text[spans[0][0]] != '"':
+        if not spans or text[spans[0][0]] != '"' and not (len(spans) > 1 and RUST_FIRST.match(bare, *spans[1])):
             continue
+        own = "".join(addresses(code, *spans[0], True)[:1])
         paths = [""]
         for some in (some for (start, end), some in scopes.items() if start < match.start() < end):
             paths = [join_address(path, prefix) for path in paths for prefix in dict.fromkeys(some)]
-        paths = [join_address(path, text[slice(*spans[0])].strip('"')) for path in paths]
+        paths = [join_address(path, own) for path in paths]
         # `web::resource("/x")` names its handlers in the calls that follow it.
         for start, end in spans[1:2] or [(at, code.end(opening) + 1) for link, at, opening in code.links(code.end(match.start("open")) + 1) if link in ("to", "route")]:
             at, verb = start, "ALL"
@@ -63,6 +65,8 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         within = code.end(next(code.around(match.start("verb")), len(bare)))
         said = text[match.start("verb"):min(within, after.start()) if after else within]
         flat = code.flat(match.end(), match.start("verb") + len(said)).rstrip(" \t\n,;")
+        if not flat:
+            continue  # `log!(GET "/orders")` names nothing that answers.
         at = match.end() + max(flat.rfind(",") + 1, flat.rfind("=>") + 2)
         behind = sources.follow(name, code, [(entry.end() if (entry := RUST_ENTRY.match(bare, at)) else at, match.end() + len(flat))])
         yield Door(match["verb"], text[match.end("open"):match.end() - 1], name, sources.line(name, match.start("verb")), f"{said}\n{behind.text}", behind.front, behind.missing)

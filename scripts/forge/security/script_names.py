@@ -6,7 +6,7 @@ checks says nothing about the one that is meant. What can't be followed has no p
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 import functools
 import re
 
@@ -28,6 +28,8 @@ NAMED = re.compile(r"(?:await\s+)?(?:new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*\??\
 RETURNED = re.compile(r"(?:\breturn\s*\(?|=>\s*\()\s*(?P<open>\{)")
 GIVEN = re.compile(r"[^=\n;{}()]*=(?![=>])\s*")
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
+_WRITTEN = r"\b(?:private|public|protected|readonly)\s+$|(?:^|\n)[ \t]+$"  # What stands in front of a name whose type is told.
+ALONE, MEMBER = re.compile(rf"(?:^|[^\w$.])$|{_WRITTEN}"), re.compile(rf"\b(?:this|self)\s*\.\s*$|{_WRITTEN}")
 
 
 class ScriptNames:
@@ -137,15 +139,21 @@ class ScriptNames:
                 found += self._inside(file, at, rest, steps) if rest else [(file, at)]
         if found:
             return found
-        for start, own in self._pulled(code, name):
+        for start, own in self._pulled(file).get(name, ()):
             found += self._value(file, start, None, [own, *rest], steps)
         if rest and not found:
-            word, front = re.escape(name), r"\b(?:this|self)\s*\.\s*" if member else r"(?<![\w$.])"
-            if made := re.search(rf"\b(?:this|self)\s*\.\s*{word}\s*(?::[^=\n]+)?=(?!=)\s*", code.bare) if member else None:
+            if made := re.search(rf"\b(?:this|self)\s*\.\s*{re.escape(name)}\s*(?::[^=\n]+)?=(?!=)\s*", code.bare) if member else None:
                 return self._value(file, made.end(), None, rest, steps)
-            if typed := re.search(rf"(?:{front}|\b(?:private|public|protected|readonly)\s+|^[ \t]+){word}\s*[?!]?\s*:\s*(?P<kind>[A-Z][\w$]*)", code.bare, re.MULTILINE):
-                return [place for other, at in self.places([typed["kind"]], file, steps=steps) for place in self._inside(other, at, rest, steps)]
+            if kind := self._typed(file, name, member):
+                return [place for other, at in self.places([kind], file, steps=steps) for place in self._inside(other, at, rest, steps)]
         return found
+
+    @functools.cache
+    def _typed(self, file: str, name: str, member: bool) -> str:
+        """The type that a file writes behind a name: `orders: OrderService`, and of a `member` also `private readonly orders: OrderService`."""
+        bare, front = self.read(file).bare, MEMBER if member else ALONE
+        found = (typed for typed in re.finditer(rf"{re.escape(name)}\s*[?!]?\s*:\s*(?P<kind>[A-Z][\w$]*)", bare) if front.search(bare, max(0, typed.start() - 100), typed.start()))
+        return typed["kind"] if (typed := next(found, None)) else ""
 
     def _written(self, file: str, code: Code, name: str, member: bool) -> list[int]:
         """Where a file writes a function, class or value of this name, in a class where that is asked for and outside of any where not."""
@@ -159,15 +167,16 @@ class ScriptNames:
         """Whether a function stands in a class or an object, so that its name alone does not reach it."""
         return _constants.block_around(code, at)[2].startswith("class") if code.python else code.bare[at] in " \t"
 
-    @staticmethod
-    def _pulled(code: Code, name: str) -> Iterator[tuple[int, str]]:
-        """Out of what a script takes a name, `const { remove: name } = makeOrders(db)`, and what it is called there."""
+    @functools.cache
+    def _pulled(self, file: str) -> Mapping[str, list[tuple[int, str]]]:
+        """Out of what a script takes each name, `const { remove: name } = makeOrders(db)`, and what it is called there."""
+        code, found = self.read(file), defaultdict(list)
         for match in PULLED.finditer(code.bare):
             close = code.end(match.start("open"))
             given = GIVEN.match(code.bare, close + 1)
             for one in IMPORTED.finditer(code.bare, match.end(), close) if given else ():
-                if (one["alias"] or one["name"]) == name:
-                    yield given.end(), one["name"]
+                found[one["alias"] or one["name"]].append((given.end(), one["name"]))
+        return found
 
     def _value(self, file: str, start: int, end: int | None, rest: list[str], steps: int) -> list[Place]:
         """What an expression stands for, or what it has under the names that follow it."""

@@ -9,8 +9,8 @@ import re
 from ..security import python_routes as _python_routes
 from ..security import scanned_code as _scanned_code
 from . import way_patterns as _patterns
-from .way import Project, Way, called, kebab, name_part
-from .way_groups import Clicked
+from .way import ASIDE, Project, Way, called, first_name, kebab, name_part, some
+from .way_groups import CLICK, Clicked
 
 SCRIPT = re.compile(r"\bArgumentParser\(")
 STARTED = re.compile(r"^if\s+__name__\s*==\s*[\"']__main__[\"']", re.MULTILINE)
@@ -26,15 +26,23 @@ ARM = re.compile(r"\b(?P<enum>\w+)::(?P<name>[A-Z]\w*)\b\s*(?:\{[^{}]*\}|\([^()]
 STEP = re.compile(r"[(\[{,\n}]")
 ALONE = re.compile(r"(?:^|/)(?:management/commands|src/bin)/|(?:^|/)cmd/[^/]+/main\.go$|\.rake$|(?:^|/)Rakefile$")  # Programs of their own, no part of another.
 GIVEN = re.compile(r"[a-zA-Z]{0,2}[\"']")
+MADE = re.compile(r"(?<![\w.@])(?:\w+\.)*(?P<on>\w+)\.command\s*(?P<open>\()")
+FUNCTION = re.compile(r"\s*\(\s*(?:\w+\.)*(?P<own>\w+)\s*\)")
 
 
 def decorated(project: Project) -> Iterator[Way]:
     """Python functions that a decorator turns into a command or a job."""
     names, clicked = "|".join(_patterns.DECORATED), Clicked(project)
+    if lost := [place for place in clicked.lost if not ASIDE.search(place)]:
+        project.gaps.append(f"Which commands {some(lost)} adds is only known when it runs: they show here without the group in front of them.")
     for name, text in project.sources.code.items():
-        if not name.endswith(".py") or not re.search(rf"^[ \t]*@(?:\w+\.)*(?:{names})\b", text, re.MULTILINE):
+        if not name.endswith(".py") or not re.search(rf"^[ \t]*@(?:\w+\.)*(?:{names})\b", text, re.MULTILINE) and not (CLICK.search(text) and MADE.search(text)):
             continue
         code = project.sources.read(name)
+        for made in MADE.finditer(code.bare) if CLICK.search(text) else ():  # `app.command("purge")(purge_orders)`
+            if given := FUNCTION.match(code.bare, code.end(made.start("open")) + 1):
+                own = first_name(code, made.start("open")) or kebab(given["own"])
+                yield Way("command", f"command {clicked.name(name, made['on'], '', own)}", name, code.line(made.start()), code.block(made.start()))
         seen = set()
         for mark in _python_routes.DECORATOR.finditer(code.bare):
             kind, needs = _patterns.DECORATED.get(mark["verb"], (None, None))
@@ -63,10 +71,10 @@ def programs(project: Project, parts: list[str]) -> Iterator[Way]:
     installed: dict[str, list[Way]] = {}
     for folder, way in _installed(project):
         installed.setdefault(folder, []).append(way)
-    for folder, some in installed.items():
+    for folder, own in installed.items():
         within = "" if folder == "." else f"{folder}/"
-        if len(some) > 1 or bare or not any(file.startswith(within) for file in parts):
-            yield from some
+        if len(own) > 1 or bare or not any(file.startswith(within) for file in parts):
+            yield from own
     for name, text in project.sources.code.items():
         if name.endswith(".py") and SCRIPT.search(text) and STARTED.search(text) and ".add_parser(" not in text:
             path = PurePosixPath(name)

@@ -27,12 +27,15 @@ from . import way_mounts as _mounts
 from . import way_pages as _pages
 from . import way_patterns as _patterns
 from . import way_tables as _tables
-from .way import ASIDE, Project, Way, by_constant, kebab
+from .way import ASIDE, Project, Way, by_constant, called, kebab, some
 
 # Every kind, in the order a person would tell them: what is seen, what is called, what runs by itself, what is kept.
 KINDS = ("page", "screen", "route", "webhook", "action", "procedure", "query", "mutation", "subscription", "rpc", "message", "command", "schedule", "job", "queue", "export", "table")
 WEBHOOK = re.compile(r"web_?-?hooks?\b|(?:^|/)hooks?/", re.IGNORECASE)
-FIELDS = re.compile(r"\btype\s+(?P<kind>Query|Mutation|Subscription)\b[^{]*(?P<open>\{)|\bextend\s+type\s+(?P<more>Query|Mutation|Subscription)\b[^{]*(?P<opened>\{)")
+TYPE = re.compile(r"\btype\s+(?P<name>\w+)\b[^{}]*(?P<open>\{)")
+ROOTS = re.compile(r"\bschema\b[^{}=]*\{(?P<roots>[^{}]*)\}")  # `schema { query: Root }`
+FIELDS = re.compile(rf"\btype\s+(?:Query|Mutation|Subscription)\b|{ROOTS.pattern}")
+SAID = re.compile(r"\"\"\"[\s\S]*?\"\"\"|\"(?:[^\"\\\n]|\\.)*\"|#[^\n]*")  # What a schema only tells its reader.
 SCHEMA = 8 << 20  # A schema that a tool wrote can be long.
 STAR = re.compile(r"\bexport\s*\*\s*(?:as\s+(?P<name>\w+)\s+)?from\s*[\"'](?P<module>[^\"']+)[\"']")
 PUBLIC = {".go": re.compile(r"^(?:func|type)\s+(?P<name>[A-Z]\w*)", re.MULTILINE),
@@ -85,7 +88,7 @@ def _place_of(project: Project, file: str, text: str, further: bool = True) -> t
     """Where the function or class stands that this part of a file names, also through one name that the file gives it."""
     words = {match[0]: bool(re.match(r"\s*\(", text[match.end():])) for match in _project_code.WORD.finditer(text) if match[0] not in _project_code.NO_NAME}
     code = project.sources.read(file)
-    for word in reversed([word for word, called in words.items() if not called] or list(words)):  # `wrap(handler)` is about the one it does not call.
+    for word in reversed([word for word, calls in words.items() if not calls] or list(words)):  # `wrap(handler)` is about the one it does not call.
         parts = [part for part in re.split(r"\.|::", word) if part not in _project_code.RECEIVERS]
         if place := project.sources.place(word, file):
             return place
@@ -118,10 +121,12 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
 def _routes(project: Project) -> Iterator[Way]:
     mounts = _mounts.Mounts(project)
     yield from _plain(project, mounts)
-    if files := [file for file in mounts.unhung(project.doors) if not ASIDE.search(file)]:
-        project.gaps.append(f"The addresses in {_some(files)} may lack what stands in front of them: no call was found that hangs up their routers.")
+    if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.lost) if not ASIDE.search(file)]:
+        project.gaps.append(f"What is hung up at {some(lost)} was not found: its routes are not in this list, or without the address in front of them.")
+    if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart]):
+        project.gaps.append(f"What {some(apart)} takes out of the prefix {mounts.nest.prefix} shows with it in this list.")
     if files := [file for file in mounts.elsewhere(project.doors) if not ASIDE.search(file)]:
-        project.gaps.append(f"Routes that are added to a group elsewhere are not in this list: read what is hung below it in {_some(files)}.")
+        project.gaps.append(f"Routes that are added to a group elsewhere are not in this list: read what is hung below it in {some(files)}.")
     shown: set[tuple[str, str, str]] = set()
     for door in project.doors:
         if APP_URLS.match(door.text):
@@ -140,12 +145,20 @@ def _routes(project: Project) -> Iterator[Way]:
             kind = "webhook" if WEBHOOK.search(door.path) else "route"
             method = {"LOADER": "GET", "LOAD": "GET", "ACTION": "POST", "ACTIONS": "POST"}.get(door.method, door.method)
             behind, held, leads = _behind(project, door)
+            unsure = not mounts.whole(door)
             for path in mounts.addresses(door):
                 same = door.file, f"{method} {path}", door.text
                 if door.text and "${" not in path and same in shown:
                     continue  # `@app.get("")` and `@app.get("/")` above one function.
                 shown.add(same)
-                yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind, leads)
+                yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind, leads, unsure)
+
+
+def _listed(code: _scanned_code.Code, match: re.Match[str]) -> list[str]:
+    """The queues of a call that listens to several, `subscribe(["orders", "refunds"])`, or "" for the one that it names."""
+    at = match.start("held" if "held" in match.re.groupindex else "name")
+    opened = re.compile(r"[\[{]\s*[\"'`]?$").search(code.bare, max(0, at - 100), at)
+    return [f"queue {own}" for span in code.parts(opened.start()) if (own := called(code, *span))] if opened else [""]
 
 
 def _declared(project: Project) -> Iterator[Way]:
@@ -173,40 +186,45 @@ def _declared(project: Project) -> Iterator[Way]:
                     own = by_constant(code, held, match.start("held")) if code else f"${{{held}}}"
                 if not own and row.kind != "route":
                     continue
-                called = f"{row.kind} {own}"
+                shown = f"{row.kind} {own}"
                 if row.kind == "route":  # Everything in a folder.
-                    called = f"GET /{own.removesuffix('*').strip('/')}/*".replace("//", "/")
+                    shown = f"GET /{own.removesuffix('*').strip('/')}/*".replace("//", "/")
                 elif row.kind == "rpc" and (services := SERVICE.findall(text, 0, match.start())):
-                    called = f"rpc {services[-1]}.{own}"
+                    shown = f"rpc {services[-1]}.{own}"
                 elif row.kind == "command" and code:
                     while around and around[-1][0] < match.start():
                         around.pop()
+                    own = own.removesuffix("/index").replace("/", " ") if "name" in placed.groupdict() else own  # `src/commands/orders/list.ts`
                     own = f"{around[-1][1] if around else ''} {kebab(own) if 'cmd:' in match[0] else own}".strip()
-                    called = f"command {own}"
+                    shown = f"command {own}"
                     if opened := re.compile(r"[({]").search(code.bare, match.start(), match.end()):
                         around.append((code.end(opened.start()), own))
-                yield Way(row.kind, called, name, text.count("\n", 0, match.start()) + 1, code.block(match.start()) if code else match[0])
+                for one in _listed(code, match) if row.kind == "queue" and code else [shown]:
+                    yield Way(row.kind, one or shown, name, text.count("\n", 0, match.start()) + 1, code.block(match.start()) if code else match[0])
     if unsure := [file for file in unsure if not ASIDE.search(file)]:
-        project.gaps.append(f"What may wait for messages in {_some(unsure)} is not in this list: those files don't name the library whose call that is.")
+        project.gaps.append(f"What may wait for messages in {some(unsure)} is not in this list: those files don't name the library whose call that is.")
 
 
 def _fields(project: Project) -> Iterator[Way]:
     """What a GraphQL schema lets a caller ask for and change."""
+    kinds = {kind.title(): kind for kind in ("query", "mutation", "subscription")}
+    schemas = []
     for name in project.names:
         script = re.search(r"\.[jt]s$", name)
         if not script and not re.search(r"\.(?:graphqls?|gql)$", name) or name in project.sources.tests or script and name not in project.sources.code:
             continue
-        if not FIELDS.search(raw := project.sources.text(name) if script else _scanned_code.written(project.sources.root / name, SCHEMA)):
+        if not (FIELDS if script else TYPE).search(raw := project.sources.text(name) if script else _scanned_code.written(project.sources.root / name, SCHEMA)):
             continue
-        plain = project.sources.read(name).bare if script else ""
-        code = _scanned_code.Code(re.sub(r"#[^\n]*|\"\"\"[\s\S]*?\"\"\"", lambda match: re.sub(r"[^\n]", " ", match[0]), raw).replace("`", " "), ".go")
-        for match in FIELDS.finditer(code.text):
-            if script and plain[match.start()] != "_":  # TypeScript has a `type Query = {` of its own.
+        plain = project.sources.read(name).bare if script else "_" * len(raw)  # TypeScript has a `type Query = {` of its own, outside its strings.
+        code = _scanned_code.Code(SAID.sub(lambda match: match[0] if plain[match.start()] != "_" else re.sub(r"[^\n]", " ", match[0]), raw).replace("`", " "), ".go")
+        schemas.append((name, code, plain))
+        kinds |= {root: kind for said in ROOTS.finditer(code.text) if plain[said.start()] == "_" for kind, root in re.findall(r"\b(query|mutation|subscription)\s*:\s*(\w+)", said["roots"])}
+    for name, code, plain in schemas:
+        for match in TYPE.finditer(code.text):
+            if plain[match.start()] != "_" or not (kind := kinds.get(match["name"])):
                 continue
-            opening = match.start("open") if match["open"] else match.start("opened")
-            inside = code.flat(opening + 1, code.end(opening))
-            for field in re.finditer(r"(?:^|\n|,)\s*(\w+)\s*(?:\(\s*\))?\s*:", inside):
-                kind = (match["kind"] or match["more"]).lower()
+            opening = match.start("open")
+            for field in re.finditer(r"(?:^|\n|,)\s*(\w+)\s*(?:\(\s*\))?\s*:", code.flat(opening + 1, code.end(opening))):
                 yield Way(kind, f"{kind} {field[1]}", name, code.line(opening + 1 + field.start(1)))
 
 
@@ -271,10 +289,6 @@ def _line_of(project: Project, file: str, own: str) -> int:
     return project.sources.line(file, found.start()) if found else 1
 
 
-def _some(files: list[str]) -> str:
-    return ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
-
-
 def _once(ways: list[Way]) -> list[Way]:
     """Each way in once, under a name that no other has: where one file uses the same twice, a number tells them apart, and where several do, each says its file."""
     pages = {way.file for way in ways if way.kind == "page"}
@@ -312,7 +326,12 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
             if not (gap.startswith("No route was found") and "listens" not in gap) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
     for what, files, content, how in _patterns.GAPS:
         if held := [name for name, text in project.sources.code.items() if files.search(name) and content.search(text) and not ASIDE.search(name)]:
-            gaps.append(f"{what} are not in this list: {how} in {_some(held)}.")
+            gaps.append(f"{what} are not in this list: {how} in {some(held)}.")
+    if unsure := [f"{way.file}:{way.line}" for way in ways if way.unsure]:
+        gaps.append(f"{len(unsure)} of {_wording.plural(sum(way.kind in ('route', 'webhook') for way in ways), 'route')} may lack the beginning of the address, as what hangs up the router was not followed "
+                    f"to where the program starts: {some(unsure)}.")
+    if left := _tables.only_in_steps(project, ways):
+        gaps.append(f"Tables that Alembic's steps make, and for which no model stands in the code, are not in this list: {some(left)}.")
     gaps += project.gaps
     if aside and len(aside) < len(found):
         folders = sorted({ASIDE.search(way.file)[0].strip("/") for way in aside})

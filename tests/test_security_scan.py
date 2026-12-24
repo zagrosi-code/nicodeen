@@ -590,7 +590,7 @@ def test_a_server_in_a_comment_is_none(scan, file, text):
 @pytest.mark.parametrize("file,text,calls", [
     ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.head("/a", has);\napp.sse("/news", tell);\napp.sse("/more", tell);\n', "head, sse"),
     ("app.ts", 'const app = new Hono().get("/a", list).sse("/news", tell);\n', "sse"),
-    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.openapi(made, answer);\napp.route(more());\nserver.route(table);\n', "openapi"),
+    ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.openapi(made, answer);\napp.route(more());\nserver.route(table);\n', "openapi, route"),
     ("main.go", 'func routes() {\n\tr := chi.NewRouter()\n\tr.Get("/a", list)\n\tr.PathGroup("/npm/*", func(g *web.Group) {\n\t\tg.MatchPath("GET", "/<name>", show)\n\t})\n\tr.Announce("SUBSCRIBE", "/a", tell)\n}\n', "PathGroup, Announce"),
     ("main.py", 'app = FastAPI()\n\n\n@app.get("/a")\ndef a():\n    pass\n\n\n@mcp.custom_route("/health", methods=["GET"])\ndef health(request):\n    pass\n\n\napp.add_api_route(prefix + "/late", a)\n', "custom_route, add_api_route"),
     ("urls.py", "urlpatterns = [\n    path(settings.HOOK, shop.hook),\n]\n", "path"),
