@@ -31,7 +31,7 @@ CAREFUL = {
     "asks for a secret": r"\b(?:post|paste|print|send|share|upload|reveal|include|echo|cat|give)\b[^.\n]{0,60}(?:\b|_)(?:tokens?|secrets?|passwords?|api[-_ ]?keys?|credentials?|private keys?|env(?:ironment)? variables?)\b"
                          r"|\b(?:cat|print|paste|upload)\b[^\n]{0,30}\.env\b",
 }
-ORDERS = {what: re.compile(pattern, re.IGNORECASE) for what, pattern in CAREFUL.items()}
+ORDERS = {what: re.compile(pattern, re.IGNORECASE | re.ASCII) for what, pattern in CAREFUL.items()}  # A word ends where Japanese goes on without a space.
 # Hides text or turns it round. A joiner between two letters or pictures does not, nor does what picks the form of a sign: Persian and emojis need them.
 # The signs for a lost picture or letter are there to be seen.
 INVISIBLE = re.compile(r"(?!(?<=[^\x00-\u02ff])[\u200c\u200d](?=[^\x00-\u02ff])|(?<=[\d#*\u00a9\u00ae\u2000-\u3300\U0001f000-\U0001faff])[\ufe0e\ufe0f]|[\ufffc\ufffd])"

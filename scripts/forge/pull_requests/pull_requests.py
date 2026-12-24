@@ -28,6 +28,8 @@ TOLD = 60_000  # Characters of all comments and reviews that the text report pri
 LOG = 3000  # Characters of a failing job's log.
 SIGNED_OUT = 4  # What `gh` exits with then.
 REFUSAL = re.compile(r"\(HTTP 4\d\d\)")  # How it says that GitHub took nothing.
+REMOTES = ("upstream", "github", "origin")  # Those that it goes by, the first of them that there is.
+ALIAS = re.compile(r".+\.(?:github\.(?:com|localhost)|[^.]+\.ghe\.com)")  # What it takes for the server at its end, as docs.github.com for github.com.
 TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 STRANGE = ("The GitHub CLI has no sign-in for {host}, so nothing was sent there. Only if that is the user's own GitHub server, ask them to run: "
            "gh auth login --hostname {host}, or to set GH_HOST to it where the environment holds its token.")
@@ -78,8 +80,13 @@ def signed_in(host: str) -> bool:
     the environment holds is no sign of it: `gh` sends that to whatever server it is asked for, also to one in a stranger's link."""
     if host == "github.com" or host == server_name(os.environ.get("GH_HOST", "")):
         return True
-    gh = shutil.which("gh")
-    return gh is not None and _child_process.execute([gh, "auth", "token", "--hostname", host], Path(gh).parent, env=dict.fromkeys(TOKENS, ""))["returncode"] == 0
+    if ALIAS.fullmatch(host) or (gh := shutil.which("gh")) is None:
+        return False
+    for word in ("token", "status"):  # Before 2.17 it had only the second, which takes longer.
+        said = _child_process.execute([gh, "auth", word, "--hostname", host], Path(gh).parent, env=dict.fromkeys(TOKENS, ""))
+        if said["returncode"] == 0 or "no oauth token" in (said.get("stderr") or ""):
+            return said["returncode"] == 0
+    return False
 
 
 def _gh(host: str, *args: str, prompt: str | None = None) -> str:
@@ -112,19 +119,25 @@ def _query(repository: tuple[str, str, str], query: str, **variables: str | int)
 
 
 def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
-    """The repository named, or those the remotes point at: a fork's parent comes first."""
+    """The repository named, or those the remotes point at, in the order that `gh` takes them."""
     parts = name.split("/") if name else []
     if name and (len(parts) not in (2, 3) or not all(re.fullmatch(r"[\w.-]+", part) and part.strip(".") for part in parts)):
         raise ValueError("Name the repository as OWNER/NAME.")
     if len(parts) == 3:
         return [(server_name(parts[0]), parts[1], parts[2])]
     found = _fetched(root)
-    places = list(dict.fromkeys([*_chosen(root, found), *(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
+    places = list(dict.fromkeys([*origins(root, found), *found.values()]))
     if name:
         return [(_home_server(places), parts[0], parts[1])]
     if not places:
         raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
     return places
+
+
+def origins(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Where this checkout comes from: what the user chose in `gh`, then the remotes that it goes by, or else the only one. Any other may be a contributor's."""
+    named, places = {name.lower(): place for name, place in found.items()}, set(found.values())
+    return [*_chosen(root, found), *(named[name] for name in REMOTES if name in named)] or (list(places) if len(places) == 1 else [])
 
 
 def _home_server(places: list[tuple[str, str, str]]) -> str:

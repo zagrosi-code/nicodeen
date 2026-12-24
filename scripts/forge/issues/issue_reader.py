@@ -64,33 +64,33 @@ def home(root: Path, name: str | None) -> tuple[Place, dict[str, Any]]:
     this checkout is one of it, whose commits name its issues by their bare numbers, and `ours` that it belongs to this project."""
     place = _pull_requests.repositories(root, name)[0]
     about = look(root, place)
-    ours = name is None or _ours(root, place[0], {place[1], about["nameWithOwner"].partition("/")[0]})
     if about["parent"] and not about["hasIssuesEnabled"]:
         place = (place[0], *about["parent"]["nameWithOwner"].split("/"))
         about = look(root, place)
     if not about["hasIssuesEnabled"]:
         raise ValueError(f"Issues are turned off in {about['name']}. Name the repository that keeps them with --repo OWNER/NAME.")
-    return place, about | {"here": name is None or about["remote"] is not None, "ours": ours}
+    return place, about | {"here": name is None or about["remote"] is not None, "ours": _ours(root, place, about)}
 
 
 def _same(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
     return "/".join(one).lower() == "/".join(other).lower()
 
 
-def _ours(root: Path, server: str, owners: set[str]) -> bool:
-    """Whether a repository has the owner of the one that this checkout comes from, or of the one that was forked from. In any other, its owner has no
-    say in this project: everyone can make a repository of their own, and a remote by another name may be a contributor's. `owners` holds the one
-    asked for, and the one it has by now."""
-    if not (remotes := _pull_requests._fetched(root)):
-        return False
-    first = [_pull_requests.repositories(root, None)[0], *(remotes[name] for name in ("upstream", "origin") if name in remotes)]
-    own, theirs = [place for place in dict.fromkeys(first) if place[0] == server], {owner.lower() for owner in owners}
-    if any(owner.lower() in theirs for _, owner, _ in own):
+def _owner(about: dict[str, Any]) -> str:
+    return about["nameWithOwner"].partition("/")[0]
+
+
+def _ours(root: Path, place: Place, about: dict[str, Any]) -> bool:
+    """Whether this checkout comes from a repository, or from another of the same owner, or from a fork of either. In any other, its owner has no say in
+    this project: everyone can make a repository of their own. Owners are compared by the names that they have now: a remote may still lead to them by
+    one that they gave up, which anybody can take."""
+    own = [other for other in dict.fromkeys(_pull_requests.origins(root, _pull_requests._fetched(root))) if other[0] == place[0]]
+    if any(_same(other, place) for other in own):
         return True
-    for place in own:
-        with suppress(ValueError):  # A remote that is not on GitHub has no parent there.
-            about = _pull_requests._query(place, PLACE)
-            if any(one["nameWithOwner"].partition("/")[0].lower() in theirs for one in (about, about["parent"]) if one):
+    for other in own:
+        with suppress(ValueError):  # One that this account cannot read has no owner to compare.
+            source = _pull_requests._query(other, PLACE)
+            if _owner(about) in (_owner(one) for one in (source, source["parent"]) if one):
                 return True
     return False
 
@@ -198,7 +198,7 @@ def writers(place: Place, about: dict[str, Any], said: Iterable[dict[str, Any]])
     editors = {row["editor"]["login"] for row in rows if person(row["editor"]) and login(row["editor"]) != login(row["author"])}
     if not authors and not editors:
         return {}
-    known = {name: True for name in (*authors, *editors) if name.lower() == place[1].lower()}
+    known = {name: True for name in (*authors, *editors) if name == _owner(about)}
     if about["viewerPermission"] in WRITES:
         with suppress(ValueError):  # A token may lack the right to read them.
             return _access(place, sorted(editors | {name for name, relation in authors.items() if relation in RELATIONS})) | known

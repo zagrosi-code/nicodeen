@@ -15,7 +15,7 @@ from ..core import wording as _wording
 WORD = re.compile(r"[^\W_]{3,}")
 LINK = re.compile(r"https?://\S+")
 # Where a question ends, in any script that marks it, but not a link's `?page=2`.
-QUESTION = re.compile("[?]+(?![?\\w])|[\uff1f\u061f\u037e\u055e\u1367]+", re.ASCII)
+QUESTION = re.compile("(?<![?])[?]++(?!\\w)|[\uff1f\u061f\u037e\u055e\u1367]+", re.ASCII)
 COMMON = frozenset("""all also and any are but can does doing for from get gets had has have how into its just not now off one only our out should some
   than that the their them then there these they this use used using was were what when where which while will with without would you your""".split())
 BOX = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\]\s", re.MULTILINE)
@@ -90,7 +90,7 @@ def _commits(root: Path, about: dict[str, Any], issues: list[dict[str, Any]]) ->
     if not issues or (branch := about["trunk"]) is None:
         return {}
     own = r"(?<![\w/#])#(\d+)\b|" if about["here"] else ""  # A bare number is one of this repository's own.
-    pattern = re.compile(rf"{own}\b(?i:{re.escape(about['nameWithOwner'])})(?:#|/issues/)(\d+)\b")
+    pattern = re.compile(rf"{own}\b(?i:{re.escape(about['nameWithOwner'])})(?:#|/issues/)(\d+)\b", re.ASCII)
     log = _provenance.git(root, "log", branch, f"--since={min(issue['created_at'] for issue in issues)}", "-E", "--grep=(#|/issues/)[0-9]+",
                           "--format=%h%x1f%s%x1f%b%x1e", check=False) or ""
     label = (_provenance.git(root, "rev-parse", "--abbrev-ref", branch, check=False) or "").strip() or about["defaultBranchRef"]["name"]

@@ -40,7 +40,7 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
     shelf = _issue_shelf.shelf(root, place)
     before = shelf.load()
     older = {verdict["issue"]: verdict["older"] for verdict in before["verdicts"] if verdict.get("older")}
-    moved = [row["number"] for row in rows if before["issues"].get(str(row["number"]), {}).get("mark") != _mark(row)]
+    moved = [row["number"] for row in rows if before["issues"].get(str(row["number"]), {}).get("mark") != _mark(row, about)]
     for start in range(0, len(moved), BATCH):  # Each batch is kept at once, so that a run that GitHub stops goes on from there.
         read = _read(place, about, moved[start:start + BATCH])
         fallen = [number for number in read if number in older and older[number].items() - {
@@ -73,8 +73,8 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
     return shelf.change(put), len(moved)
 
 
-def _mark(row: dict[str, Any]) -> list[Any]:
-    return [row["updatedAt"], row["comments"]["totalCount"]]
+def _mark(row: dict[str, Any], about: dict[str, Any]) -> list[Any]:
+    return [row["updatedAt"], row["comments"]["totalCount"], about["ours"]]  # The last decides who has a say.
 
 
 def _read(place: _issue_reader.Place, about: dict[str, Any], numbers: list[int]) -> dict[int, dict[str, Any]]:
@@ -84,7 +84,7 @@ def _read(place: _issue_reader.Place, about: dict[str, Any], numbers: list[int])
     for number, issue in found.items():
         body, *comments = _issue_text.parts(issue | {"comments": issue["comments"]["nodes"]}, may_write)
         rows[number] = {
-            "number": number, "name": f"{about['name']}#{number}", "title": _issue_text.headline(issue["title"]), "url": issue["url"], "mark": _mark(issue),
+            "number": number, "name": f"{about['name']}#{number}", "title": _issue_text.headline(issue["title"]), "url": issue["url"], "mark": _mark(issue, about),
             "created_at": issue["createdAt"], "comments": issue["comments"]["totalCount"], "reactions": issue["reactions"]["totalCount"],
             "labels": [_wording.brief(label["name"], 60) for label in issue["labels"]["nodes"]], "boxes": _issue_leads.boxes(issue["body"]), **_issue_reader.around(issue),
             "parts": [_issue_text.cut(body, BODY), *(_issue_text.cut(comment, COUNTS if comment["counts"] else REPORT) for comment in comments)]}

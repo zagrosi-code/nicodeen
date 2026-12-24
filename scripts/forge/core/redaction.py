@@ -14,7 +14,7 @@ HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u1
 _PART = r"[^\\/\s\"'`<>|:;]"
 # A path in a home folder: /Users/NAME/..., /home/NAME/..., /root/..., C:\Users\NAME\... or WSL's /mnt/c/Users/NAME/...
 # Case counts outside drive paths, so routes such as /users/42 stay whole; so do paths in URLs, after a host.
-HOME_PATH = re.compile(rf"(?<![\w.\\/~-])(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home/{_PART}+|/root(?![\w.-])"
+HOME_PATH = re.compile(rf"(?a:(?<![\w.\\/~-]))(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home/{_PART}+|/root(?a:(?![\w.-]))"
                        rf"|[A-Za-z]:[\\/](?i:users)[\\/]{_PART}+)(?P<rest>(?:[\\/]{_PART}*)*)")
 # Keys print with real or escaped line breaks (`\n`, or `\\n` for JSON inside JSON), on one line with spaces as
 # `echo $KEY` does, sometimes behind a line prefix such as pytest's `E   + ` or a container name, and the tail
@@ -24,7 +24,8 @@ _BREAK = r"(?:\r?\n|(?:\\{1,2}r)?\\{1,2}n)"
 _LABEL = r"[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
 _BEGIN = rf"(?:^(?P<prefix>[^\r\n]*?))?-----BEGIN {_LABEL}"
 _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
-_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
+# A comment that begins a key itself is no line of the one above.
+_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):(?![^\r\n\\]*-----BEGIN )[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
              rf"(?={_BREAK}|\Z))")
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
 # Unexpanded variables, template fields, empty markers, what a form asks for and the place where a secret is kept are never secrets.
@@ -53,7 +54,7 @@ TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}
 # Up to that option, a quoted argument and a line that ends in a backslash belong to the command.
 _GAP = r"(?:\.exe)?\\?[\"']?[ \t](?>\"[^\"\r\n]{0,400}\"|'[^'\r\n]{0,400}'|\\\r?\n|[^\r\n;|&]){0,400}?(?<=\s)"
 _OPTION = re.compile(
-    rf"((?:\b(?:mysql|mariadb)[\w-]*{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
+    rf"((?:\b(?:mysql|mariadb)[\w-]{{0,40}}+{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
     rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
     r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
     r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
@@ -61,7 +62,7 @@ _OPTION = re.compile(
 
 # A key without its start: base64 lines behind one repeated prefix, up to its last line.
 _FOOTER = re.compile(rf"-----END {_LABEL}")
-_FOOTED_KEY = re.compile(rf"^(?P<prefix>[^\r\n]{{0,64}}?[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}", re.MULTILINE)
+_FOOTED_KEY = re.compile(rf"^(?P<prefix>(?:[^\r\n]{{0,63}}?[^ \t\r\n])??[ \t]*+)(?>[A-Za-z0-9+/=]++[ \t]*+{_BREAK}(?P=prefix))+-----END {_LABEL}", re.MULTILINE)
 _KEY_LINES = 1000  # More than the longest key has.
 
 
@@ -97,22 +98,23 @@ _SECRETS = [
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
     (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]+)\\?[\"']?[^\s\"'\\:$]+:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
+    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]++)\\?[\"']?[^\s\"'\\:$]+:)[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
     (_OPTION, _option),
     (TOKEN, REDACTED),
 ]
-# `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters.
-_NAME = r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]*(?: (?i:key))?)(?P<close>\\?[\"'])?"
+# `name=value`, `"name": "value"` and `name: value` pairs; the name decides, and values need 8+ characters. No name is longer than 200:
+# without an end, a long `--a--a--a` would be read again from every place in it where a name may start.
+_NAME = r"(?<![\w./])(?<![\w.]-)(?P<name>[A-Za-z_][\w.-]{0,200}+(?: (?i:key))?)(?P<close>\\?[\"'])?"
 _ASSIGNMENT = re.compile(_NAME + r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*", re.ASCII)
 # In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
 _NOTED = re.compile(_NAME + r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
                     r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*", re.ASCII)
 _WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
-_MIXED = re.compile(r"\d[^\d]*[A-Za-z][^\d]*\d")
+_MIXED = re.compile(r"\d[^\dA-Za-z]*+[A-Za-z][^\d]*+\d")
 _CHOSEN = re.compile(r"(?i)pass|pwd|secret")  # What a person may think up. A service puts digits into its keys and tokens.
 _QUOTED = re.compile(r"(?P<quote>[\"'])(?P<value>(?:(?!(?P=quote))[^\\\r\n]|\\[^\r\n])*)")
 _ESCAPED = re.compile(r"\\(?P<quote>[\"'])(?P<value>(?:[^\\\r\n]|\\(?!(?P=quote)))*)")
-_BARE = re.compile(r"(?:[^\s\"'`\\&;,]|[&;,](?![A-Za-z_][\w.-]*=))+", re.ASCII)
+_BARE = re.compile(r"(?:[^\s\"'`\\&;,]++|[&;,](?![A-Za-z_][\w.-]*=))+", re.ASCII)
 _OWN_LINE = re.compile(r"[ \t]*(?:(?:-|export)[ \t]+)?")
 _LINE_VALUE_END = re.compile(r"(?<![ \t])[ \t]++(?:#|\(|[A-Za-z_][\w.-]*=)", re.ASCII)
 _PATH = re.compile(r"(?:~|\.\.?)?(?:/[\w.@+-]+)+/?")
@@ -133,7 +135,8 @@ _FILE_SUFFIXES = {"c", "cfg", "conf", "cpp", "cs", "css", "env", "go", "h", "htm
                   "xml", "yaml", "yml"}
 # File locations such as `auth.py:42` or `config/sa.json`, and attribute chains such as `user.auth_token`.
 _LOCATION = re.compile(rf"(?:[\w.@+-]*/)*[\w.@+-]+\.(?:{'|'.join(sorted(_FILE_SUFFIXES))})(?::\d+)*", re.ASCII)
-_ATTRIBUTES = re.compile(r"(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*)(?:\.(?:[a-z_][a-z0-9_]*|[A-Z_][A-Z0-9_]*))+")
+_WORD = r"(?>[a-z_][a-z0-9_]*+(?=\.|\Z)|[A-Z_][A-Z0-9_]*+)"  # Read in one way only: `_` alone fits both.
+_ATTRIBUTES = re.compile(rf"{_WORD}(?:\.{_WORD})+")
 # The tail limit can cut a secret's name off; a first word that still holds a long value or a token goes too.
 _CUT_PAIR = re.compile(r"[\w.-]*(?:=\\?[\"']?|\\?[\"'][ \t]*:[ \t]*\\?[\"'])(?P<value>[^\s\"'\\=][^\s\"'\\]{7,})", re.ASCII)
 _CUT_TOKEN = re.compile(r"(?:(?=\S*[A-Za-z])(?=\S*[0-9])[A-Za-z0-9_+/-]{20,}=*|[\w-]*\.eyJ[\w-]{5,}\.[\w-]*)(?=\s|\Z)",

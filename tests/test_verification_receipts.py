@@ -674,6 +674,7 @@ def test_redaction_leaves_ordinary_output_alone_and_is_idempotent(workspace):
         "BYPASS=enabled-for-ci pass=3",
         "ERROR    app.auth:auth.py:42 login failed",
         ">       token = user.auth_token",
+        ">       token = _SETTINGS.auth_token",
         "GOOGLE_APPLICATION_CREDENTIALS=config/sa.json",
         "    key_test.go:15: want -----BEGIN RSA PRIVATE KEY-----",
         "FAIL",
@@ -863,6 +864,16 @@ def test_redaction_stays_fast_on_adversarial_output(workspace):
         redact(blob, cut=True)
         redact(blob, note=True)
     assert time.perf_counter() - started < 2
+
+
+def test_redaction_stays_fast_on_what_anyone_may_post(workspace):
+    """An issue holds 65,536 characters, and a few that fit a pattern in two ways each were enough to keep it busy for ever."""
+    for text in ("token=" + "_." * 40 + "-", "--a" * 20_000, "mysql-" * 10_000, "curl --user" + "=" * 60_000, "password is 7" + "a" * 60_000, "a:_credential" * 5000,
+                 ("Comment: -----BEGIN " + "PRIVATE KEY-----\n") * 1700, (" " * 60 + "A\n") * 1000 + "-----END " + "PRIVATE KEY-----"):
+        started = time.process_time()
+        for note in (False, True):
+            workspace[0].redaction.redact(text, note=note)
+        assert time.process_time() - started < 3, text[:40]
 
 
 def test_redaction_stays_fast_on_a_long_list(workspace):

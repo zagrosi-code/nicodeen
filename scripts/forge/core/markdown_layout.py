@@ -22,6 +22,8 @@ ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t](.*))?")
 
 LINE_BREAK = re.compile(r"[\r\n]")
 
+DEEPEST = 100  # Lists in one another, beyond which a marker is plain text: GitHub, too, reads no more of them on a line.
+
 
 def markdown_fence_opening(line: str) -> tuple[str, int, str] | None:
     match = re.fullmatch(r" {0,3}(`{3,}|~{3,})([^\r\n]*)", line.rstrip("\r\n"))
@@ -113,15 +115,15 @@ def _continued(expanded: str, containers: Sequence[int]) -> tuple[int, str]:
     return len(containers), expanded
 
 
-def opened_containers(content: str) -> tuple[list[int], str]:
+def opened_containers(content: str, room: int = DEEPEST) -> tuple[list[int], str]:
     """The containers whose markers start the tab-expanded `content`, outermost first, and its text inside them: a
-    block quote's marker, or a list item's indented less than four columns."""
+    block quote's marker, or a list item's indented less than four columns while fewer than `room` are open."""
     opened: list[int] = []
     while True:
         if marker := QUOTE_MARKER.match(content):
             opened.append(0)
             content = content[marker.end():]
-        elif line_indent(content) < 4 and (column := list_item_content(content)) is not None:
+        elif len(opened) < room and line_indent(content) < 4 and (column := list_item_content(content)) is not None:
             opened.append(column)
             content = content[column:]
         else:
@@ -131,7 +133,7 @@ def opened_containers(content: str) -> tuple[list[int], str]:
 def _starts_block(content: str) -> bool:
     """Whether the text `content` starts a block, which ends a paragraph instead of continuing it lazily."""
     return not content.strip() or line_indent(content) < 4 and bool(
-        opened_containers(content)[0] or THEMATIC_BREAK.fullmatch(content) or markdown_fence_opening(content)
+        opened_containers(content, 1)[0] or THEMATIC_BREAK.fullmatch(content) or markdown_fence_opening(content)
         or atx_heading(content) or content.lstrip(" ").startswith("<!--"))
 
 
@@ -200,7 +202,7 @@ def _layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str,
             if depth == len(containers) and last == "text" and SETEXT_UNDERLINE.fullmatch(content):
                 kind = "heading"
             else:
-                new, content = opened_containers(content)
+                new, content = opened_containers(content, DEEPEST - depth)
                 containers = [*containers[:depth], *new]
                 if not content.strip():
                     kind = "blank"

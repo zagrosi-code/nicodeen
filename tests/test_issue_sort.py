@@ -82,6 +82,11 @@ def test_a_large_tracker_names_its_cap(github, issues, forge, monkeypatch):
     assert issues("list", "--max", 5)["read"] == 2
 
 
+def test_a_commit_in_any_script_is_a_lead(tracker, issues, repo):
+    git(repo, "commit", "--allow-empty", "-qm", "空の注文#2を拒否する")
+    assert any(lead.endswith("on main names it: 空の注文#2を拒否する") for row in issues("list")["issues"] if row["number"] == 2 for lead in row["leads"])
+
+
 def test_each_issue_comes_with_leads(tracker, issues, repo):
     shop = tracker.repositories["acme/shop"]
     shop.issues[1].update(pulls=[tracker.pull("acme/shop", 50), tracker.pull("acme/shop", 49, "CLOSED")], assignees=["bo"])

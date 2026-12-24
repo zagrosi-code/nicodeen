@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -597,10 +598,10 @@ def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
 
 def test_the_repository_chosen_in_gh_comes_first(forge, repo):
     """`gh repo set-default` writes its answer into the checkout's Git settings."""
-    for remote, owner in (("origin", "me"), ("upstream", "acme")):
+    for remote, owner in (("bo", "bo"), ("origin", "me"), ("GitHub", "we"), ("upstream", "acme")):
         git(repo, "remote", "add", remote, f"https://github.com/{owner}/app")
-    mine, theirs = ("github.com", "me", "app"), ("github.com", "acme", "app")
-    assert forge.pull_requests.repositories(repo, None) == [theirs, mine]
+    mine = ("github.com", "me", "app")
+    assert [owner for _, owner, _ in forge.pull_requests.repositories(repo, None)] == ["acme", "we", "me", "bo"]
     for said, place in (("base", mine), ("acme/other", ("github.com", "acme", "other"))):
         git(repo, "config", "remote.origin.gh-resolved", said)
         assert forge.pull_requests.repositories(repo, None)[0] == place
@@ -637,12 +638,16 @@ def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
 
 def test_only_servers_that_gh_knows_are_asked(forge, monkeypatch):
     """`gh` sends a token from the environment to whatever server it is asked for, and a link in an issue may name any."""
-    asked = []
+    asked, old = [], []
 
     def execute(args, *rest, env, **options):
-        if args[1:3] == ["auth", "token"]:
-            held = {**os.environ, **env}
-            return {"returncode": 0 if args[-1] == "ghe.acme.com" or any(held.get(name) for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")) else 1, "stdout": ""}
+        if args[1] == "auth":
+            held, host = {**os.environ, **env}, re.sub(r".+[.](github[.]com|acme[.]ghe[.]com)", r"\1", args[-1])  # `gh` takes a name before these for the server itself.
+            known = host in ("github.com", "ghe.acme.com", "acme.ghe.com") or any(held.get(name) for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"))
+            if old and args[2] == "token":
+                return {"returncode": 1, "stderr": 'unknown command "token" for "gh auth"'}
+            assert old or args[2] == "token"  # The other asks the server too.
+            return {"returncode": 0 if known else 1, "stderr": "" if known else f"no oauth token found for {host}"}
         asked.append(env["GH_HOST"])
         return {"returncode": 0, "stdout": "{}"}
 
@@ -650,12 +655,15 @@ def test_only_servers_that_gh_knows_are_asked(forge, monkeypatch):
     monkeypatch.setattr(forge.child_process, "execute", execute)
     monkeypatch.setenv("GH_ENTERPRISE_TOKEN", "made up")
     monkeypatch.setenv("GH_HOST", "GHE.example")
-    forge.pull_requests.signed_in.cache_clear()
-    for host in ("github.com", "ghe.acme.com", "ghe.example"):
-        forge.pull_requests._gh(host, "api")
-    with pytest.raises(forge.pull_requests.Refused, match="no sign-in for evil.example, so nothing was sent there. Only if that is the user's own GitHub server"):
-        forge.pull_requests._gh("evil.example", "api")
-    assert asked == ["github.com", "ghe.acme.com", "ghe.example"]
+    for version in ("2.106", "2.4"):  # Before 2.17 it had no `auth token`.
+        old += [version] if version == "2.4" else []
+        forge.pull_requests.signed_in.cache_clear()
+        for host in ("github.com", "ghe.acme.com", "ghe.example"):
+            forge.pull_requests._gh(host, "api")
+        for host in ("evil.example", "docs.github.com", "api.acme.ghe.com"):
+            with pytest.raises(forge.pull_requests.Refused, match=f"no sign-in for {host}, so nothing was sent there. Only if that is the user's own GitHub server"):
+                forge.pull_requests._gh(host, "api")
+    assert asked == ["github.com", "ghe.acme.com", "ghe.example"] * 2
 
 
 def test_the_queries_are_valid_graphql_reads(forge):

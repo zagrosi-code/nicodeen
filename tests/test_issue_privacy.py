@@ -29,12 +29,13 @@ def problems(send):
 def test_a_draft_names_no_folder_of_the_user(send, monkeypatch, home, own):
     """That of somebody else may be what the issue is about, so it is only pointed at."""
     monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", home, 1))
-    others = ["/Users/runner/work/shop", "/Users/adam-smith/shop", "/home/ci/shop", "/root/shop", "D:\\Users\\bo\\shop"]
+    own += [f"詳細は{own[0]}です", f"詳細は{home}です"]
+    others = ["詳細は/Users/runner/work/shop", "/Users/adam-smith/shop", "/home/ci/shop", "/root/shop", "D:\\Users\\bo\\shop"]
     fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace"]
     report = send([OPEN | {"title": f"In {number}", "body": f"See {place}."} for number, place in enumerate([*own, *others, *fine])], code=1)
     said = [(bool(draft["problems"]), [note for note in draft["notes"] if "somebody's computer" in note]) for draft in report["drafts"]]
     assert all(problem for problem, _ in said[:len(own)]) and not any(problem for problem, _ in said[len(own):])
-    assert [notes for _, notes in said[len(own):]] == [[f"It names {place}: see that this is no folder on somebody's computer."] for place in others] + [[]] * len(fine)
+    assert [notes for _, notes in said[len(own):]] == [[f"It names {place.lstrip('詳細は')}: see that this is no folder on somebody's computer."] for place in others] + [[]] * len(fine)
 
 
 def test_a_long_draft_is_checked_quickly(send, issues, github):
@@ -44,7 +45,7 @@ def test_a_long_draft_is_checked_quickly(send, issues, github):
     issues("read", 7)
     github.repositories["acme/shop"].facts["visibility"] = "PUBLIC"
     began = time.process_time()
-    send([OPEN | {"title": f"Text {number}", "body": (piece * 65_536)[:65_536]} for number, piece in enumerate(["/", "\\", "a/a", "github.com/", "a.", "@"])], code=None)
+    send([OPEN | {"title": f"Text {number}", "body": (piece * 65_536)[:65_536]} for number, piece in enumerate(["/", "\\", "a/a", "github.com/", "a.", "@", "raw.githubusercontent.com--", ".a-"])], code=None)
     assert time.process_time() - began < 10
 
 
@@ -82,10 +83,12 @@ PRIVATE = ["acme/ops#7", "acme/ops@" + "0a1b" * 10, "https://github.com/acme/ops
            "https://github.com//acme/ops/issues/7", "ssh://git@ssh.github.com:443/acme/ops.git", "https://raw.githubusercontent.com/acme/ops/main/README.md", "https://github.dev/acme/ops",
            "https://api.github.com/repos/acme/ops/issues/7", "https://codeload.github.com/acme/ops/zip/main", "gh:acme/ops#7", "[it](https://github.com/acme/ops)", "github.com/acme/ops.",
            "https://patch-diff.githubusercontent.com/raw/acme/ops/pull/7.diff", "https://media.githubusercontent.com/media/acme/ops/main/x.bin", "https://maven.pkg.github.com/acme/ops",
-           "https://docker.pkg.github.com/acme/ops/app", "https://raw.github.com/acme/ops/main/x", "https://github.com/acme/ops.wiki.git", "https://github.com/acme/ops.wiki",
+           "https://docker.pkg.github.com/acme/ops/app", "https://raw.github.com/acme/ops/main/x", "https://raw.githubusercontent.com/wiki/acme/ops/Home.md",
+           "https://github.com/acme/ops.wiki.git", "https://github.com/acme/ops.wiki",
            "https://vscode.dev/github/acme/ops", "https://codespaces.new/acme/ops"]
 OPENLY = ["acme/ops-docs#1", "acme/shop#2", "https://github.com/acme/ops-docs", "https://gitlab.example/acme/ops/issues/3", "https://github.com/orgs/acme/discussions/1", "https://github.com/acme",
-          "https://github.com/features/actions", "https://docs.github.com/en/issues", "https://notgithub.com/acme/ops", "https://github.com/acme/ops-docs/issues/7", "src/orders.py:12", "the acme/ops team",
+          "https://github.com/features/actions", "https://docs.github.com/en/issues", "https://notgithub.com/acme/ops", "https://github.com/acme/ops-docs/issues/7", "https://raw.githubusercontent.com/wiki/acme/ops-docs/Home.md",
+          "src/orders.py:12", "the acme/ops team",
           *(f"https://api.github.com/{path}" for path in ("search/issues?q=x", "user/repos", "app/installations", "gists/public", "repositories/123/issues", "orgs/acme/issues"))]
 
 
@@ -100,6 +103,17 @@ def test_a_repository_is_named_only_where_it_is_public(github, problems):
         True, True, False]
     github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
     assert problems(PRIVATE) == [""] * len(PRIVATE)
+
+
+def test_a_name_is_seen_beside_letters_of_any_script(github, company, issues, problems):
+    """Some put no space between two words."""
+    github.add("acme/ops", visibility="PRIVATE")
+    names = ["acme/ops#7", "https://github.com/acme/ops", "github.com/acme/ops/issues/7", "https://ghe.example/acme/shop/issues/5", "acme/ops"]
+    said = [form.format(name) for name in names for form in ("詳しくは{}を参照", "请看{}的说明", "см.{}и")]
+    assert ["names acme/" in problem for problem in problems(said)] == [True] * 12 + [False] * 3  # The last may be two words, until something was read there.
+    github.issue("acme/ops", 7, "Invoices", "me", "", "OWNER")
+    issues("read", "acme/ops#7")
+    assert all("names acme/" in problem for problem in problems(said))
 
 
 @pytest.mark.parametrize("how", ["read", "list", "changes", "another tree", "hidden"])
@@ -136,11 +150,12 @@ def test_a_private_repository_may_have_a_public_namesake(company, issues, proble
 
 
 def test_a_link_to_the_companys_server_is_seen_before_anything_was_read_there(company, problems):
-    """Each of these leads to acme/shop there, but for the last three. `gh` does not know the server of the last."""
+    """Each of these leads to acme/shop there, but for the last six. `gh` does not know the server of the last."""
     links = ["https://ghe.example/acme/shop", "ghe.example/acme/shop/pull/7", "git@ghe.example:acme/shop.git", "ssh://git@ghe.example/acme/shop.git", "https://GHE.example:8443/acme/shop/issues/5",
              "https://ghe.example/api/v3/repos/acme/shop/issues", "https://api.ghe.example/repos/acme/shop", "https://ghe.example/raw/acme/shop/main/x", "https://codeload.ghe.example/acme/shop/zip/main",
-             "https://ghe.example/api/v3/search/issues", "https://ghe.example/orgs/acme/projects/3", "https://git.example/acme/shop/issues/5"]
-    assert ["names acme/shop, which not everyone there can read" in said for said in problems([f"See {link}." for link in links])] == [True] * 9 + [False] * 3
+             "https://raw.ghe.example/wiki/acme/shop/Home.md", "https://ghe.example/raw/wiki/acme/shop/Home.md", "https://ghe.example/api/v3/search/issues", "https://ghe.example/api/v3/issues",
+             "https://ghe.example/api/graphql", "https://ghe.example/orgs/acme/projects/3", "https://ghe.example/users/ada/projects/1", "https://git.example/acme/shop/issues/5"]
+    assert problems([f"See {link}." for link in links]) == ["its body names acme/shop, which not everyone there can read"] * 11 + [""] * 6
 
 
 def test_what_is_public_on_a_companys_server_is_not_for_everyone(github, company, issues, problems, send, repo):
