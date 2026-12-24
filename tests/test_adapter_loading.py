@@ -1,19 +1,17 @@
 """Project-specific privileged policy loads only for its integration."""
 
 import json
-import sys
 
 from forge_test_helpers import SCRIPT, save_run
-from runtime_support import load_runtime
+from runtime_support import load_runtime, loaded_modules
 
 
 def test_ordinary_status_does_not_load_privileged_adapter(tmp_path, capsys):
     runtime = load_runtime(SCRIPT)
     assert runtime.entrypoint.main(["status", "--path", str(save_run(tmp_path))]) == 0
     assert json.loads(capsys.readouterr().out)["success"]
-    prefix = runtime.package.__name__ + "."
-    loaded = {name.removeprefix(prefix) for name in sys.modules if name.startswith(prefix)}
-    assert not loaded & {"unit12_adapter", "handoff", "handoff_host"}
+    loaded = loaded_modules(runtime.package)
+    assert "status" in loaded and not loaded & {"unit12_adapter", "handoff", "handoff_host"}
     assert "HANDOFF_ROOT" not in vars(runtime.detached_contract)
 
 

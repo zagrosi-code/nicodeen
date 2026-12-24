@@ -361,7 +361,7 @@ def plan_run_locks(runtime, repo, evidence, monkeypatch, capsys):
 
 
 def test_every_plan_lock_is_listed(runtime, tmp_path, monkeypatch, capsys):
-    modules = sorted((ROOT / "scripts/forge").glob("*.py"))
+    modules = sorted((ROOT / "scripts/forge").rglob("*.py"))
     sites = set().union(*(lock_sites(module) for module in modules if module.name != "storage.py"))
     assert sites == LOCK_SITES.keys()
     assert {".gitignore", *set().union(*LOCK_SITES.values())} == set(runtime.storage.PLAN_IGNORE_RULES)
