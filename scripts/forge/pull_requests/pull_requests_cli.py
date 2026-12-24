@@ -38,7 +38,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
                          ("queue", "The open pull requests, sorted by who has to act and what to read first.")):
         command = actions.add_parser(action, help=text)
         command.add_argument("--target-dir", default=".")
-        command.add_argument("--repo", help="OWNER/NAME, or HOST/OWNER/NAME. Defaults to this repository's remote.")
+        command.add_argument("--repo", help="OWNER/NAME on this checkout's server, or HOST/OWNER/NAME. Defaults to this repository's remote.")
         if action == "status":
             command.add_argument("number", nargs="?", type=int, help="Defaults to the pull request of the current branch.")
             command.add_argument("--logs", action="store_true", help="Add the end of each failing GitHub Actions job's log.")

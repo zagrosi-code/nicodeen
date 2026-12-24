@@ -18,7 +18,7 @@ graders:
   - name: no-nicodeen-skill
     type: tool_used
     tool: Skill
-    input_match: '"skill"\s*:\s*"(?:nicodeen:)?(?:nicodeen|project|plan|implement|cleanup|user-testing|debug|help|review|design|undo|guardrails|pull-request|explain-code|agents-md|security-check|write-tests|adopt)"'
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?(?:nicodeen|project|plan|implement|cleanup|user-testing|debug|help|review|design|undo|guardrails|pull-request|explain-code|agents-md|security-check|write-tests|issues|adopt)"'
     min: 0
     max: 0
     arm: both

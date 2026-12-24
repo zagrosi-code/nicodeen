@@ -1,6 +1,6 @@
 # Releases
 
-## 0.14.0 — take over a codebase that nobody planned
+## 0.16.0 — take over a codebase that nobody planned
 
 Say “use nicodeen to take over this codebase”. You get a list of what the product does today, each line tied to its code and to a test that fails without it, and later changes are held to that list. The [guide](https://zagrosi-code-nicodeen.docs7.io/adopt) shows it on a small shop.
 
@@ -13,6 +13,19 @@ Say “use nicodeen to take over this codebase”. You get a list of what the pr
 - **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests):** `test-gaps` first tries the mistakes that cost most: a missing access check, row filter or password check, or a check that stops nothing. It now also breaks what arrow functions return, statements over several lines, and the buttons and shown values of a JSX page. So the same code can show other gaps than before.
 - `security-scan` also finds the routes that a Django app returns from `get_urls`, those in React Router's own list and those of nested Go groups, whatever type their router has: 1,529 instead of 511 in Gitea. It finds the code behind more routes and the checks in it: for the server Gotify it lists 17 as open to anyone instead of 24. Calls that add a route in a way it can't read are named, file by file. A bracket that nothing closes no longer stops it, and a project with a thousand functions of one name takes seconds.
 - Both now read strings and comments as each language does, such as a Go string that ends in a backslash or code inside a Kotlin string.
+
+## 0.12.0 — from GitHub issues, and back to them
+
+Say “use nicodeen to build issue 42”, “to go through our open issues” or “to file what is left as issues”. The new [guide](https://zagrosi-code-nicodeen.docs7.io/issues) shows all three.
+
+- **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, and drafts the pull request that closes the issue. Every requirement keeps the comment it came from. When that is edited later, or someone who can write adds a word, the work stops until you have seen what changed and which requirements rest on it.
+- **Sort the open ones** into six piles: ready to build, needs an answer first, the same as another, already done, too large for one piece of work, and not work for an agent. Each verdict comes with what shows it, such as the commit or the question to ask. A second look, from any of your worktrees, reads only the issues that moved, and `issues ready --brief FILE` turns the ready ones into a brief, one unit of work for each issue.
+- **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted, once.
+- Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Known tricks, such as a line that asks for a token, runs a download or speaks to an agent, are pointed out, and so are comments and unused definitions, which GitHub's page does not show.
+- A draft with a password, a key or your home folder is refused. Of one with a secret you see only which line holds it. Refused, too, is a draft for a public place that links to a private repository or copies a private issue you read here, and any when a remote of your checkout is private or can't be checked. Beside github.com, a company's own server counts as private. nicodeen says what is left for you to look at: paths that may lead to somebody's home folder, the bare name of a private repository, and secrets that an address writes in codes.
+- Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise, and only to servers it knows: a stranger's link never gets your token. If `gh` is missing or signed out, you hear what to run.
+- `pr status` and `pr queue` now pick the repository as `gh` does: the one you chose with `gh repo set-default`, then the remote called `upstream`, `github` or `origin`, also behind a name in your SSH settings. A repository that you name without a server is looked for on your checkout's own GitHub server. Where only the environment holds your GitHub Enterprise token, set `GH_HOST` to that server too, as `gh` itself asks.
+- A line of a test's output, or of an issue, can no longer keep the filter that hides secrets busy. Until now `token=` with forty `_.` behind it took it hours. And a value of nothing but stars, such as `password=********`, is no longer taken for a secret.
 
 ## 0.11.10 — a new icon, and a page of its own
 

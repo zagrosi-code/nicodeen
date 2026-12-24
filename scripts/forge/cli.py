@@ -32,6 +32,7 @@ from .hooks import hooks_cli
 from .implement import implement_cli
 from .implement import session_links as _session_links
 from .install import install_cli
+from .issues import issues_cli
 from .plan import plan_cli
 from .project import project_cli
 from .pull_requests import pull_requests_cli
@@ -44,8 +45,8 @@ from .undo import undo_cli
 from .undo import undo_marks as _undo_marks
 
 # In the order `--help` lists their commands.
-FOLDERS = (project_cli, adopt_cli, plan_cli, implement_cli, detached_cli, testing_cli, checks_cli, changes_cli, review_cli, pull_requests_cli,
-           delivery_cli, team_cli, design_cli, security_cli, undo_cli, hooks_cli, install_cli)
+FOLDERS = (project_cli, adopt_cli, plan_cli, implement_cli, detached_cli, testing_cli, checks_cli, changes_cli, review_cli,
+           pull_requests_cli, issues_cli, delivery_cli, team_cli, design_cli, security_cli, undo_cli, hooks_cli, install_cli)
 
 
 def invoke_command(args: argparse.Namespace) -> int:

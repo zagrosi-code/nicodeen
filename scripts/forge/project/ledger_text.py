@@ -16,7 +16,7 @@ SHOWN = 2  # Reasons why an adopted requirement is not verified, in --pretty.
 def status_text(payload: dict[str, Any]) -> list[str]:
     """`status --pretty` for a project: one line per unit and per requirement, then the next action."""
     ledger = payload["ledger"]
-    lines = [f"Project ledger · {payload['planning_dir']}"]
+    lines = [f"Project ledger · {payload['planning_dir']}", *(payload.get("issues") or {}).get("says", [])]
     verified = Counter(row["unit"] for row in ledger["requirements"] if row["state"] == "verified")
     for unit in ledger["units"]:
         after = f" · after {', '.join(unit['depends_on'])}" if unit["depends_on"] else ""

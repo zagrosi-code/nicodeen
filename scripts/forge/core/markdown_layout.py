@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Sequence
+from functools import lru_cache
 from typing import NamedTuple
 
 # CommonMark's line endings: a lone carriage return ends a line too.
@@ -21,6 +23,8 @@ SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t](.*))?")
 
 LINE_BREAK = re.compile(r"[\r\n]")
+
+DEEPEST = 100  # Lists in one another, beyond which a marker is plain text: GitHub, too, reads no more of them on a line.
 
 
 def markdown_fence_opening(line: str) -> tuple[str, int, str] | None:
@@ -74,8 +78,29 @@ def code_span_end(text: str, run: str, position: int, next_line: int, containers
     if close.start() < next_line:  # closes on the opener's own line, so no later line can end the paragraph
         return close.end()
     line_end = LINE_BREAK.search(text, close.end())
-    rows = text[next_line:line_end.start() if line_end else len(text)].splitlines()
-    return None if any(_ends_span(row.expandtabs(4), containers) for row in rows) else close.end()
+    last = line_end.start() if line_end else len(text)
+    for line, starts in _ending_lines(text).items():
+        at = bisect_left(starts, next_line)
+        if at < len(starts) and starts[at] < last and _ends_span(line, containers):
+            return None
+    return close.end()
+
+
+@lru_cache(maxsize=1)
+def _ending_lines(text: str) -> dict[str, list[int]]:
+    """Where the lines of `text` start that `_ends_span` finds inside some containers. Inside which, only the spaces and
+    quote markers in front of a line decide, and whether nothing, a block or an underline follows them: lines alike in
+    that go by one of their kind, so that many code spans that never close do not read the whole text for each."""
+    found: dict[str, list[int]] = {}
+    start = 0
+    for row, whole in zip(text.splitlines(), text.splitlines(keepends=True)):
+        expanded = row.expandtabs(4)
+        said = expanded.lstrip(" >")
+        kind = "" if not said.strip() else "#" if _ends_span(said, (0,)) else "=" if _ends_span(said, ()) else None
+        if kind is not None:
+            found.setdefault(expanded[:len(expanded) - len(said)] + kind, []).append(start)
+        start += len(whole)
+    return found
 
 
 def line_indent(line: str) -> int:
@@ -113,15 +138,15 @@ def _continued(expanded: str, containers: Sequence[int]) -> tuple[int, str]:
     return len(containers), expanded
 
 
-def opened_containers(content: str) -> tuple[list[int], str]:
+def opened_containers(content: str, room: int = DEEPEST) -> tuple[list[int], str]:
     """The containers whose markers start the tab-expanded `content`, outermost first, and its text inside them: a
-    block quote's marker, or a list item's indented less than four columns."""
+    block quote's marker, or a list item's indented less than four columns while fewer than `room` are open."""
     opened: list[int] = []
     while True:
         if marker := QUOTE_MARKER.match(content):
             opened.append(0)
             content = content[marker.end():]
-        elif line_indent(content) < 4 and (column := list_item_content(content)) is not None:
+        elif len(opened) < room and line_indent(content) < 4 and (column := list_item_content(content)) is not None:
             opened.append(column)
             content = content[column:]
         else:
@@ -131,7 +156,7 @@ def opened_containers(content: str) -> tuple[list[int], str]:
 def _starts_block(content: str) -> bool:
     """Whether the text `content` starts a block, which ends a paragraph instead of continuing it lazily."""
     return not content.strip() or line_indent(content) < 4 and bool(
-        opened_containers(content)[0] or THEMATIC_BREAK.fullmatch(content) or markdown_fence_opening(content)
+        opened_containers(content, 1)[0] or THEMATIC_BREAK.fullmatch(content) or markdown_fence_opening(content)
         or atx_heading(content) or content.lstrip(" ").startswith("<!--"))
 
 
@@ -200,7 +225,7 @@ def _layout(text: str) -> tuple[list[tuple[int, int]], set[int], list[tuple[str,
             if depth == len(containers) and last == "text" and SETEXT_UNDERLINE.fullmatch(content):
                 kind = "heading"
             else:
-                new, content = opened_containers(content)
+                new, content = opened_containers(content, DEEPEST - depth)
                 containers = [*containers[:depth], *new]
                 if not content.strip():
                     kind = "blank"

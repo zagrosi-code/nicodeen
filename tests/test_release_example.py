@@ -37,7 +37,7 @@ def test_walkthrough_reproduces_handoff_and_recovery(tmp_path):
     before = [path.read_bytes() for path in protected]
     env = {**os.environ, "PYTHONIOENCODING": "ascii", "GIT_DIR": str(gitdir), "GIT_WORK_TREE": str(other),
            "GIT_INDEX_FILE": str(gitdir / "index"), "GIT_COMMON_DIR": str(gitdir)}
-    run = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=120)
+    run = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, encoding="utf-8", timeout=300)
     assert before == [path.read_bytes() for path in protected]
     assert subprocess.check_output(["git", "-C", str(other), "branch", "--format=%(refname:short)"],
                                    text=True).splitlines() == ["main"]

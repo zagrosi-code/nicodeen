@@ -5,8 +5,8 @@ How to change this repository. Codex reads this file directly, Claude Code throu
 
 ## Layout
 
-- `skills/`: the eighteen skills, each with a `SKILL.md`, a Codex listing in
-  `agents/openai.yaml` and usually a `references/` folder.
+- `skills/`: each skill's `SKILL.md`, its Codex listing in `agents/openai.yaml` and
+  usually a `references/` folder.
 - `agents/`: Claude Code's subagents.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with
   [its modules](#modules) in `scripts/forge/`. It uses only the Python 3.11
@@ -34,13 +34,14 @@ its `__init__.py`:
 - `guard`: commands an agent may not run
 - `hooks`: host hooks, rule briefs, the finish check
 - `undo`: saved states and lost files
-- `project`, `plan`, `implement`: the phases, as in the skills
+- `project`, `plan`, `implement`: the skills' phases
 - `adopt`: code that nicodeen never planned
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
 - `changes`: what changed in Git, by whom and why
 - `review`: diffs, findings, packets, providers
 - `pull_requests`: readiness, splits, merges
+- `issues`: GitHub issues read, sorted, filed
 - `delivery`: stacks, attestations, outcomes
 - `team`: shared work on a board in Git
 - `design`: pages in a real browser
