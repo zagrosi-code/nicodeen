@@ -34,7 +34,8 @@ _AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?au
 
 def _authorization(match: re.Match) -> str:
     credential = match["credential"]
-    if (credential == REDACTED or len(credential) < 8 or _PLACEHOLDER.fullmatch(credential)
+    masked = credential.startswith(REDACTED) and not any(map(str.isalnum, credential[len(REDACTED):]))  # A dot, a bracket or a mark may follow.
+    if (masked or len(credential) < 8 or _PLACEHOLDER.fullmatch(credential)
             or (match["separator"] == ":" and not match["scheme"] and credential.isalpha() and credential.islower())):
         return match[0]
     return match[0][:match.start("credential") - match.start()] + REDACTED

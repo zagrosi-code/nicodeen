@@ -729,6 +729,8 @@ REDACTIONS = {
     "authorization without scheme": ("> Authorization: " + fake("lin_api_", "0123456789abcdef"), "> Authorization: [REDACTED]"),
     "authorization custom scheme": ("Authorization: Api-Key " + fake("0123456789", "abcdef0123"),
                                     "Authorization: Api-Key [REDACTED]"),
+    "authorization masked before": ("`Authorization: Bearer [REDACTED]` and (authorization: Basic [REDACTED]) fail, so does Authorization: [REDACTED].",) * 2,
+    "authorization behind a mask": ("Authorization: Bearer [REDACTED]" + fake("abc123", "def456", "ghi789"), "Authorization: Bearer [REDACTED]"),
     "basic auth": ("authorization: Basic " + fake("Y2k6", "aHVudGVyMg=="), "authorization: Basic [REDACTED]"),
     "bearer outside authorization": (f'curl -H "X-Api: Bearer {SECRETS["bearer"]}"', 'curl -H "X-Api: Bearer [REDACTED]"'),
     "brackets in a password": ("DB_PASSWORD=" + fake("k3(Zq]9{", "xPw8LmN2"), "DB_PASSWORD=[REDACTED]"),

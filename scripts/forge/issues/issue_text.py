@@ -66,8 +66,8 @@ def headline(text: str, most: int = TITLE) -> str:
 
 def plain(text: str) -> str:
     """A text as a reader of GitHub's page has it, line by line: without Markdown's backslashes, without its marks around words, of which a pattern
-    takes the underscore for a letter, and with the signs that it writes by a code, such as &#47;."""
-    return CODED.sub(lambda code: SPACE.sub(" ", unescape(code[0])), MARKS.sub(lambda mark: mark[1] or "", text))
+    takes the underscore for a letter, and with the signs that it writes by a code, such as &#47;, but for those that nobody sees."""
+    return CODED.sub(lambda code: INVISIBLE.sub("", SPACE.sub(" ", unescape(code[0]))), MARKS.sub(lambda mark: mark[1] or "", text))
 
 
 def standing(said: dict[str, Any], may_write: dict[str, bool] | None) -> tuple[str, bool]:
