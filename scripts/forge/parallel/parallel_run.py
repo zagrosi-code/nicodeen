@@ -67,11 +67,13 @@ def _keep(run: _ledger.Run, args: argparse.Namespace) -> list[str]:
     if "model" in given:
         given["model"] = run.options.get("model", {}) | _models(given["model"], hosts)
     with _ledger.edit(run) as saved:
+        new = {name: given.pop(name, []) for name in ("share", "apart")}
+        old = {name: saved.options.get(name, []) for name in new}
         for name, other in (("share", "apart"), ("apart", "share")):  # Each command adds to these. What it says of a file goes before what one said earlier.
-            if new := given.pop(name, []):
-                saved.options[name] = list(dict.fromkeys([*saved.options.get(name, []), *new]))
-                said = _collisions.said(Path(run.target), new, earlier := saved.options.get(other, []))
-                saved.options[other] = [path for path in earlier if not any(_collisions._closest(said.share, form) for form in said.apart[path])]
+            if new[name] or old[name]:
+                said = _collisions.said(Path(run.target), new[other], old[name])
+                stays = [path for path in old[name] if not any(_collisions._closest(said.share, form) for form in said.apart[path])]
+                saved.options[name] = list(dict.fromkeys([*stays, *new[name]]))
         saved.options |= given
         for worker in saved.open_workers if "host" in given else []:
             worker.given_to = ""

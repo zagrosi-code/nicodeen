@@ -156,6 +156,7 @@ def test_a_file_that_two_sections_declare_can_be_shared(runtime, tmp_path):
     assert now("web/") == ([ONE], ["both own docs"])
     assert now("web/", "docs/a.md") == now(str(repo / "web"), str(repo / "docs/a.md")) == ([ONE, TWO], [])
     assert now("web", "docs/a.md", "--apart", "docs") == now("web", "docs/a.md")
+    assert now(".", "--apart", "docs") == now("web"), "a dot is the folder of everything"
     assert now("web", "docs/a.md", "--apart", str(repo / "web/routes.py")) == ([ONE], ["both own web/routes.py"]), "the closest word counts"
     report = parallel(runtime, repo, "plan", "--share", "web/routes.py", "--apart", "web/routes.py", code=1)
     assert report["error"] == "Say either --share or --apart of web/routes.py, not both."

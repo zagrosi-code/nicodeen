@@ -255,18 +255,21 @@ def test_a_section_stays_with_the_host_it_was_given_to(runtime, hosts, tmp_path)
 def test_the_last_word_about_a_file_counts(runtime, hosts, tmp_path):
     repo = plan_repo(tmp_path, PAIR, files={"shared.txt": "", "other.txt": ""})
     saved = lambda: [runtime.parallel_ledger.find(repo / PLAN, repo).options[name] for name in ("share", "apart")]  # noqa: E731
+    shared = (repo / "shared.txt").as_posix()
     parallel(runtime, repo, "start", "--host", "claude", "--share", "shared.txt", "--share", "other.txt")
     parallel(runtime, repo, "start", "--apart", "shared.txt")
     assert saved() == [["other.txt"], ["shared.txt"]]
     assert "Say either --share or --apart of other.txt, not both." == parallel(runtime, repo, "start", "--share", "other.txt", "--apart", "other.txt", code=1)["error"]
     parallel(runtime, repo, "start", "--share", "./shared.txt")
     assert saved() == [["other.txt", "shared.txt"], []]
-    parallel(runtime, repo, "start", "--apart", str(repo / "shared.txt"), "--share", "web")
-    assert saved() == [["other.txt", "web"], [str(repo / "shared.txt")]], "by whichever name it goes"
+    parallel(runtime, repo, "start", "--apart", shared, "--share", "web")
+    assert saved() == [["other.txt", "web"], [shared]], "by whichever name it goes"
     parallel(runtime, repo, "start", "--apart", "web/menu.txt")
-    assert saved() == [["other.txt", "web"], [str(repo / "shared.txt"), "web/menu.txt"]], "what is said of a folder still holds for its other files"
+    assert saved() == [["other.txt", "web"], [shared, "web/menu.txt"]], "what is said of a folder still holds for its other files"
     parallel(runtime, repo, "start", "--share", "web")
-    assert saved() == [["other.txt", "web"], [str(repo / "shared.txt")]]
+    assert saved() == [["other.txt", "web"], [shared]]
+    parallel(runtime, repo, "start", "--apart", "web", "--share", "web/menu.txt")
+    assert saved() == [["other.txt", "web/menu.txt"], [shared, "web"]], "both words of one command count, each for what it names"
 
 
 def test_a_plan_that_somebody_changes_beside_the_builder(runtime, hosts, tmp_path, monkeypatch):

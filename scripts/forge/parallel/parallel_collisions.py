@@ -91,8 +91,9 @@ def _owns(owned: Iterable[str], path: str) -> bool:
 
 
 def _closest(said: Mapping[str, list[str]], path: str) -> int:
-    """How long the name is that comes closest to a file among those that somebody gave: its own or that of a folder it is in. Or 0."""
-    return max((len(name) for names in said.values() for name in names if _owns([name], path)), default=0)
+    """How long the name is that comes closest to a file among those that somebody gave: its own or that of a folder it is in, of which `.` is the
+    farthest. Or 0."""
+    return max((len(name) + (name != ".") for names in said.values() for name in names if name == "." or _owns([name], path)), default=0)
 
 
 def said(target: Path, share: Collection[str], apart: Collection[str] = ()) -> Said:

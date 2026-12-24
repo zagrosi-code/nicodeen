@@ -8,10 +8,11 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import time
 
 import pytest
 
-from attestation_support import PLAN, commit, forge as load, git
+from attestation_support import PLAN, commit, forge as load, git, new_repository
 from parallel_support import Hosts, Part, in_process, parallel, plan_repo, records, there, write_files
 from runtime_support import runtime_scope
 from test_parallel_claims import Desk, owns, SECTIONS, settle
@@ -298,6 +299,7 @@ def test_a_submodule_comes_along(runtime, desks, tmp_path, monkeypatch):
 # Sections that write to one file
 
 BASE = "a: 1\nb: 2\n"
+VIEW, CASES = "def a():\n    x()\n\n\n", "switch (x) {\n  case a:\n    go();\n    break;\n"
 
 
 @pytest.mark.parametrize(("ours", "theirs", "both"), (
@@ -361,6 +363,49 @@ COMPOSE, CSS, LIST = "services:\n  web:\n    image: web\n", ".a {\n  color: red;
     (".md", "- a\n", "\n## B\n\n- b\n", "- c\n", "", "no way"),
     (".md", "| a |\n", "Below it.\n", "| c |\n", "", "no way"),
     (".md", "a\n", "```\nb\n```\n", "c\n", "", "no way"),
+    # What one side puts above a line that was there speaks of that one alone, or takes it in.
+    (".py", VIEW, "@login_required\n", "def b():\n    y()\n\n\n", "def z():\n    w()\n", "two first"),
+    (".py", VIEW, "@marks(\n    slow,\n)\n", "def b():\n    y()\n\n\n", "def z():\n    w()\n", "two first"),
+    (".py", f"{VIEW}@login_required\n", "def b():\n    y()\n\n\n@login_required\n", "def c():\n    v()\n\n\n@login_required\n", "def z():\n    w()\n", "both ways"),
+    (".java", "  void a() {\n  }\n\n", "  @Transactional(readOnly = true)\n", "  void b() {\n  }\n\n", "  void z() {\n  }\n}\n", "two first"),
+    (".rs", "fn a() {}\n\n", "#[cfg(test)]\n", "fn b() {}\n\n", "fn z() {}\n", "two first"),
+    (".cs", "  void A() {\n  }\n\n", "  [Authorize]\n", "  void B() {\n  }\n\n", "  void Z() {\n  }\n}\n", "two first"),
+    (".go", "func A() {\n}\n\n", "// Z ends it.\n", "func B() {\n}\n\n", "func Z() {\n}\n", "two first"),
+    (".rb", "def a\nend\n\n", "private\n\n", "def b\nend\n\n", "def z\nend\n", "two first"),
+    (".yml", "a: b\n", "# Billing reads this one.\n", "c: d\n", "e: f\n", "two first"),
+    (".yml", "a:\n", "  b:\n", "  c:\n", "    d: e\n", "no way"),
+    (".yml", "volumes:\n", "  b:\n", "  c:\n", "  d:\n", "both ways"),
+    (".js", CASES, "  case y:\n", "  case b:\n    v();\n    break;\n", "  case z:\n    w();\n}\n", "two first"),
+    (".js", CASES, "  case y:\n    u();\n", "  case b:\n    v();\n    break;\n", "  case z:\n    w();\n}\n", "two first"),
+    (".go", "switch x {\n  case a:\n    go()\n", "  case y:\n    u()\n", "  case b:\n    v()\n", "  case z:\n    w()\n}\n", "both ways"),
+    (".c", "int a;\n", "#ifdef SSL\n", "int b;\n", "int z;\n", "no way"),
+    (".c", "int a;\n", "#ifdef SSL\nint b;\n#endif\n", "#ifdef TLS\nint c;\n#endif\n", "int z;\n", "both ways"),
+    (".c", "int n[] = {\nA,\n", "#ifdef SSL\nB\n#endif\n", "C,\n", "};\n", "two first"),
+    ("", "A = b\n", "ifdef CI\n", "C = d\n", "E = f\n", "no way"),
+    (".html", "<nav>\n", "{% if admin %}\n", "<a href='b'>b</a>\n", "<a href='z'>z</a>\n</nav>\n", "no way"),
+    (".html", "<nav>\n", "{% if admin %}<a href='a'>a</a>{% endif %}\n", "<a href='b'>b</a>\n", "<a href='z'>z</a>\n</nav>\n", "both ways"),
+    (".html", "<ul>\n", "<li>b<b>c</b></li>\n", "<li>\n  d\n</li>\n", "<li>e</li>\n</ul>\n", "both ways"),
+    (".html", "<nav>\n", "<!--\n", "<a href='b'>b</a>\n", "<a href='z'>z</a>\n</nav>\n", "no way"),
+    (".tsx", "<nav>\n", "<Show when={() => admin}>\n", "<Link to='b' />\n", "<Link to='z' />\n</nav>\n", "no way"),
+    (".rb", "def a\nend\n\n", "if ENV['CI']\n", "def b\nend\n\n", "def z\nend\n", "no way"),
+    (".rb", "  it 'a' do\n    x\n  end\n", "\n  it 'b' do\n    y\n  end\n", "\n  it 'c' do\n    z\n  end\n", "end\n", "both ways"),
+    # What works only at one place, or changes what comes after it.
+    (".css", "@import 'a.css';\n", "\n.b {\n  color: red;\n}\n", "@import 'c.css';\n", "", "two first"),
+    (".sh", "", "set -e\n", "#!/bin/bash\n", "run a\n", "two first"),
+    (".tsx", "", "import b from 'b';\n", "'use client';\n", "import a from 'a';\n", "two first"),
+    (".py", "class A:\n    x()\n", "\n\nif __name__ == 'main':\n    y()\n", "\n\nclass C:\n    z()\n", "", "two first"),
+    (".rs", "match x {\n", "    _ => a(),\n", "    B => b(),\n", "}\n", "two first"),
+    (".cpp", "struct A {\n  void a();\n", "  private:\n  B b;\n", "  void c();\n", "};\n", "two first"),
+    ("", "COPY a a\n", "USER app\n", "RUN get b\n", "", "two first"),
+    # One key twice, of which the last would count, and what a line ends with although a remark follows it.
+    (".json", "{\n", "  'Sign in': 'a',\n", "  'Sign in': 'b',\n", "  'z': 'z'\n}\n", "no way"),
+    (".json", "{\n", "  '@acme/ui': 'a',\n", "  '@acme/ui': 'b',\n", "  'z': 'z'\n}\n", "no way"),
+    (".yml", "paths:\n", "  /users/{id}:\n    get: a\n", "  /users/{id}:\n    get: b\n", "", "no way"),
+    (".py", "N = [\n    -a,  # left\n", "    -b\n", "    -c\n", "]\n", "no way"),
+    (".js", "module.exports = {\n", "  a: b\n", "  c: d\n", "}\n", "no way"),
+    (".js", "function f() {\n", "  const a = b\n", "  (async () => c())()\n", "}\n", "two first"),
+    (".js", "app\n", "  .use(a)\n", "  .use(b)\n", "  .listen()\n", "both ways"),
+    (".js", "a()\n", "b()\n", ".then(c)\n", "", "two first"),
 ))
 def test_lines_stand_together_only_where_they_plainly_belong(runtime, suffix, before, one, two, after, joins):
     """Else the lines of one side get into the block, the table or the chapter that the other one began, and nobody hears of it."""
@@ -368,6 +413,27 @@ def test_lines_stand_together_only_where_they_plainly_belong(runtime, suffix, be
     base, both = (before + after).replace("'", '"').encode(), [(before + texts + after).replace("'", '"').encode() for texts in (one + two, two + one)]
     got = [runtime.parallel_join._both(base, *sides, env, suffix) for sides in ((first, second), (second, first))]
     assert got == {"both ways": both, "two first": [None, both[1]], "no way": [None, None]}[joins]
+
+
+@pytest.mark.parametrize("last", ("e", "e,"))
+def test_two_clashes_with_blank_lines_between_them_are_one_list(runtime, last):
+    """The mark that ends the first clash is no line of it."""
+    texts = [f"n = [\n  a,\n{first}\n{then}]\n".encode() for first, then in (("", ""), ("  b,\n", f"  {last}\n"), ("  c,\n", f"  {last.replace('e', 'f')}\n"))]
+    both = runtime.parallel_join._both(*texts, runtime.parallel_worktree.environment(), ".js")
+    assert both == (None if last == "e" else b"n = [\n  a,\n  b,\n  c,\n\n  e,\n  f,\n]\n")
+
+
+def test_a_file_is_compared_as_the_merge_compares_it(runtime, monkeypatch):
+    """A line that one side moved is no line that it added, unless Git is too old to say so here."""
+    join, env, real = runtime.parallel_join, runtime.parallel_worktree.environment(), subprocess.run
+    said = real(["git", "merge-file", "-h"], capture_output=True, text=True)
+    if "diff-algorithm" in said.stdout + said.stderr:
+        assert join._both(b"b\nb\nz\n", b"z\nb\nb\n", b"a\nb\nb\nz\n", env, ".txt") is None
+
+    def older(words: list[str], **more):
+        return subprocess.CompletedProcess(words, 129, b"", b"error: unknown option") if any("algorithm" in word for word in words) else real(words, **more)
+    monkeypatch.setattr(join.subprocess, "run", older)
+    assert join._both(b"a\n", b"a\nb\n", b"a\nc\n", env, ".txt") == b"a\nb\nc\n"
 
 
 def test_sections_that_add_lines_at_one_place_both_come_in(runtime, desks):
@@ -406,12 +472,16 @@ def settled(runtime, two: Desk, text: str) -> None:
     assert two.report() == {} and merge(runtime, two.repo)["came_in"] == [TWO] and (two.repo / "shared.txt").read_text() == text
 
 
-@pytest.mark.parametrize("repairs", (False, True), ids=("refuses", "repairs and refuses"))
-def test_lines_that_a_hook_does_not_take_together_go_to_the_agent(runtime, desks, tmp_path, repairs):
-    """Each side is sorted, and one after the other they are not."""
-    one, two = lists(runtime, desks, "zeta", "beta")
-    write_files(tmp_path, {"sorts.py": "import pathlib, sys\nplace = pathlib.Path('shared.txt')\nlines = place.read_text().splitlines(True)\n"
-                                       "if lines != sorted(lines):\n" + "    place.write_text(''.join(sorted(lines)))\n" * repairs + "    sys.exit('not sorted')\n"})
+@pytest.mark.parametrize("writes", ({}, {"shared.txt": "alpha\nbeta\nzeta\n", "docs/list.txt": "one, two\n", "legacy.txt": "made anew\n"}), ids=("refuses", "repairs and refuses"))
+def test_lines_that_a_hook_does_not_take_together_go_to_the_agent(runtime, desks, tmp_path, writes):
+    """Each side is sorted, and one after the other they are not. What the hook writes is taken back and kept: into the file that clashed, into one that
+    no section touched, and where this section took one away."""
+    one, two = lists(runtime, desks, "zeta", "beta", **{"docs/list.txt": "one\n", "legacy.txt": "old\n"})
+    (two.folder / "legacy.txt").unlink()
+    two.verify()
+    settle(runtime, two, *two.report("--file", "legacy.txt"))
+    write_files(tmp_path, {"sorts.py": "import pathlib, sys\nlines = pathlib.Path('shared.txt').read_text().splitlines(True)\nif lines != sorted(lines):\n"
+                                       + "".join(f"    pathlib.Path({name!r}).write_text({words!r})\n" for name, words in writes.items()) + "    sys.exit('not sorted')\n"})
     hook = one.repo / ".git/hooks/pre-commit"
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{(tmp_path / "sorts.py").as_posix()}"\n')
@@ -420,11 +490,84 @@ def test_lines_that_a_hook_does_not_take_together_go_to_the_agent(runtime, desks
     assert "it clashes with what came in" in report["not_in"][TWO]
     assert report["not_in"][TWO].endswith("Git does not commit the lines of one side after those of the other:\nnot sorted")
     assert (one.repo / "shared.txt").read_text() == "alpha\nzeta\n" and "<<<<<<<" in (two.folder / "shared.txt").read_text()
-    if repairs:
-        note, = report["notes"]
-        assert "shared.txt changed in " in note and subprocess.run(shlex.split(note.partition("is kept: ")[2]), capture_output=True, text=True, check=True
-                                                                   ).stdout == "alpha\nbeta\nzeta\n"
+    assert (one.repo / "docs/list.txt").read_text() == "one\n" and (one.repo / "legacy.txt").read_text() == "old\n"
+    kept = {note.partition(" changed in ")[0]: shlex.split(note.partition("is kept: ")[2]) for note in report.get("notes", [])}
+    assert {name: subprocess.run(command, capture_output=True, text=True, check=True).stdout for name, command in kept.items()} == writes
     settled(runtime, two, "alpha\nbeta\nzeta\n")
+
+
+def test_a_merge_that_a_full_disk_stopped_is_taken_back_by_the_next_command(runtime, desks, monkeypatch):
+    one, _ = lists(runtime, desks, "one", "two")
+
+    def full(*args) -> None:
+        raise OSError(28, "No space left on device")
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.parallel_join, "_both", full)
+        patch.setattr(runtime.parallel_merge._Merge, "undo", full)
+        assert "No space left on device" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+    assert (one.repo / ".git/MERGE_HEAD").exists()
+    assert merge(runtime, one.repo)["came_in"] == [TWO] and (one.repo / "shared.txt").read_text() == "alpha\none\ntwo\n"
+
+
+def test_who_settled_a_clash_shows_in_the_checkout(runtime, tmp_path):
+    """Also when `join` ended before its commit."""
+    join, env, repo = runtime.parallel_join, runtime.parallel_worktree.environment(), new_repository(tmp_path / "repo")
+    for branch, files in {"base": {"shared.txt": "alpha\n", "other.txt": "one\n"}, "beside": {"new.txt": "new\n"}, "theirs": {"shared.txt": "alpha\ntwo\n"},
+                          "ours": {"shared.txt": "alpha\none\n"}}.items():
+        git(repo, "checkout", "-q", "-b", branch, *([] if branch == "base" else ["base"]))
+        write_files(repo, files)
+        commit(repo, branch)
+    git(repo, "checkout", "-q", "--detach")
+
+    def by_hand(*steps: tuple[str, ...], **files: str) -> bool:
+        """After a merge that stopped, and what somebody did then."""
+        git(repo, "reset", "-q", "--hard", "ours")
+        assert subprocess.run(["git", "merge", "--no-ff", "theirs"], cwd=repo, env=env, capture_output=True).returncode == 1
+        time.sleep(0.02)
+        write_files(repo, {f"{name}.txt": text for name, text in files.items()})
+        for step in steps:
+            git(repo, *step)
+        return join.by_hand(repo, env, runtime.parallel_worktree.changed(repo, untracked=False))
+    both = "alpha\none\ntwo\n"
+    assert not by_hand() and not by_hand(("add", "shared.txt"), shared=both)
+    assert by_hand(shared="alpha\none, two\n") and by_hand(("add", "shared.txt"), shared="alpha\none, two\n") and by_hand(("rm", "-qf", "shared.txt"))
+    assert by_hand(other="two\n"), "and they began with another file"
+    for text, itself in ((both, True), ("alpha\none, two\n", False)):
+        by_hand(("commit", "-qam", "settled"), shared=text)
+        assert join.by_itself(repo, env, "HEAD") is itself
+    git(repo, "merge", "-q", "--no-ff", "--no-edit", "beside")
+    assert join.by_itself(repo, env, "HEAD")
+
+
+@pytest.mark.parametrize("done", ("written", "committed"))
+def test_a_clash_that_somebody_settles_in_the_checkout_stays_theirs(runtime, desks, monkeypatch, done):
+    """The command ended while Git had a clash there, and they do what `git status` asks for."""
+    one, _ = lists(runtime, desks, "one", "two")
+    with monkeypatch.context() as patch:
+        die_at(patch, runtime.parallel_join, "join", after=False, when=lambda folder, env: True)
+        with pytest.raises(Killed):
+            merge(runtime, one.repo)
+    time.sleep(0.02)
+    write_files(one.repo, {"shared.txt": "alpha\none and two, put with care\n"})
+    if done == "written":
+        assert "a merge is in progress" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+        assert (one.repo / "shared.txt").read_text() == "alpha\none and two, put with care\n"
+    git(one.repo, "commit", "-qa", "--no-edit")
+    theirs = git(one.repo, "rev-parse", "HEAD")
+    assert merge(runtime, one.repo)["came_in"] == [TWO] and records(one.repo)[TWO]["commit"] == theirs
+
+
+def test_a_clash_the_other_way_round_is_told_to_the_agent(runtime, desks):
+    """In the checkout both sides go together, and a check fails there. In its folder its own lines come first, and there they do not."""
+    one, two = desks(PACKAGES, files={"conf.toml": "[a]\nx = 'p'\n"}, options=("--share", "conf.toml"))
+    for worker, more in ((one, "z = 'r'\n"), (two, "\n[b]\ny = 'q'\n")):
+        worker.build()
+        worker.write(**{"conf.toml": f"[a]\nx = 'p'\n{more}"})
+        worker.verify()
+        assert worker.report() == {}
+    report = merge(runtime, one.repo, code=1)
+    assert report["came_in"] == [ONE] and "two does not go with one" in report["not_in"][TWO]
+    assert "it clashes with what came in since it started" in report["not_in"][TWO] and "<<<<<<<" in (two.folder / "conf.toml").read_text()
 
 
 def test_a_clash_that_the_project_settles_in_its_own_way_goes_to_the_agent(runtime, desks):

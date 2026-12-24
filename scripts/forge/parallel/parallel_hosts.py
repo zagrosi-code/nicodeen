@@ -34,6 +34,7 @@ ACCOUNT = re.compile(r"\bnot (?:logged|signed) in\b|/login\b|\b(?:log|sign) in a
 # What Claude Code calls the same (https://code.claude.com/docs/en/agent-sdk/typescript, SDKAssistantMessageError).
 ACCOUNT_FAULTS = {"authentication_failed", "oauth_org_not_allowed", "account_on_hold", "billing_error", "model_not_found", "cloud_credential_error"}
 TASKS = {"gradle", "gradlew", "make", "mvn"}  # Every word after one of these is another thing that it does.
+INTERPRETERS = {"bash", "bun", "deno", "node", "perl", "php", "python", "ruby", "sh", "zsh"}
 ALONE = ("Agent", "Task", "Workflow", "SendMessage", "CronCreate", "ScheduleWakeup", "RemoteTrigger")  # Claude Code's ways to start others, or itself later.
 
 
@@ -107,12 +108,14 @@ def by_hand(host: str, folder: Path, page: Path, model: str, more: Iterable[str]
 
 def _runner(check: list[str]) -> list[str]:
     """A check up to the words that run its tests, which the names of others can follow. Nothing where these are not known, as in `npm run check`, or where
-    what follows is one more thing to do, as in `make test deploy`."""
+    what follows is one more thing to do, as in `make test deploy`, or a program of its own, as in `uv run --with pytest python check.py`."""
     def runs(words: list[str]) -> bool:
         return _recognize_tests.is_test_command(shlex.join(words))
 
-    found = next((check[:end] for start in range(len(check)) if runs(check[start:]) for end in range(start + 1, len(check) + 1) if runs(check[start:end])), [])
-    return [] if any(_recognize_tests.program_name(word) in TASKS for word in found) else found
+    starts = [at for at in range(len(check)) if not at or not check[at - 1].startswith("-") or check[at - 1] == "-m"]  # And no value of an option.
+    found = next((check[:end] for start in starts if runs(check[start:]) for end in range(start + 1, len(check) + 1) if runs(check[start:end])), [])
+    names = [_recognize_tests.program_name(word) for word in check[:len(found) + 1]]
+    return [] if not TASKS.isdisjoint(names[:len(found)]) or not INTERPRETERS.isdisjoint(names[len(found):]) else found
 
 
 def _allowed(checks: Iterable[list[str]]) -> tuple[list[str], list[str]]:

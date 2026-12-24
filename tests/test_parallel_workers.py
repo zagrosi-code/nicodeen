@@ -406,6 +406,16 @@ def test_each_host_may_write_in_its_worktree_alone(runtime, hosts, monkeypatch):
     assert allowed == [rule.replace("Bash", "run_shell_command").replace(" *)", ")") for rule in (helper, *free)], "and not every Python program"
 
 
+@pytest.mark.parametrize(("check", "free"), (
+    ("uv run --with pytest --with pytest-xdist python -m pytest -q tests", "uv run --with pytest --with pytest-xdist python -m pytest"),
+    ("uvx --with pytest-cov pytest tests/a.py", "uvx --with pytest-cov pytest"), ("python3 -m coverage run -m pytest tests", "python3 -m coverage run -m pytest"),
+    ("docker compose exec web pytest tests", "docker compose exec web pytest"), ("conda run -n env pytest tests", "conda run -n env pytest"),
+    ("uv run --with pytest python tools/run_tests.py", ""), ("npx -p jest node scripts/check.js", ""), ("uvx --with pytest python run.py", ""),
+    ("python3 -m coverage run --source pytest run.py", ""), ("docker run -v .:/w pytest sh /w/run.sh", ""), ("npm run check", ""), ("make test deploy", "")))
+def test_an_agent_may_put_other_tests_into_a_check_and_no_other_program(runtime, check, free):
+    assert " ".join(runtime.parallel_hosts._runner(check.split())) == free
+
+
 def test_options_for_a_host_need_one_host(runtime, repo, hosts):
     both = ("--host", "claude", "--host", "codex")
     assert "Say whose model fast is" in parallel(runtime, repo, "start", *both, "--model", "fast", code=1)["error"]

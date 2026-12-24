@@ -52,12 +52,17 @@ WORD = re.compile(r"\b(?!(?:true|false|none|null|nil|undefined|yes|no|on|off)\b|
 # Languages whose assertions `integrity` knows, and what else makes a test fail there.
 CODE = {".c", ".cc", ".cjs", ".cpp", ".cs", ".cts", ".dart", ".ex", ".exs", ".go", ".java", ".js", ".jsx", ".kt", ".mjs", ".mts", ".php", ".py", ".rb", ".rs",
         ".scala", ".swift", ".ts", ".tsx"}
-FAILS = re.compile(r"(?i:(?<!def )(?<!fn )(?<!fun )(?<!func )(?<!void )\b(?!_*test)\w*"  # In any name but that of the test itself.
-                   r"(?:approve|assert|check(?!out|box)|compare|ensure|equal|expect|fail|find(?:all)?by|forall|golden|match|must|no_?err|panic|raise|refute|reject"
-                   r"|scenario|should|snapshot|status_?code|throw|unwrap|validat|verif|wait_?for|warn|wont))"
+FAILS = re.compile(r"(?i:(?<!class )(?<!def )(?<!fn )(?<!fun )(?<!func )(?<!void )(?<!\bre\.)\b(?!_*test)\w*"  # In any name but that of the test itself.
+                   r"(?:approve|assert|check(?!out|box)|compare|ensure|equal|expect(?!ed(?:\b|_))|fail|(?:find|get)(?:all)?by(?:alt|disp|label|place|role|test|text|title)"
+                   r"|forall|golden|match|must|no_?err|panic|raise|refute|reject|scenario|should|snapshot|status_?code|throw|unwrap|validat|verif|wait_?(?:for|until)"
+                   r"|warns\(|wont))"
                    r"|\bt\.(?:deep|false|is|like|not|ok|regex|same|strict|true|truthy|falsy)\w*\("  # AVA's and tap's.
-                   r"|\b(?:BOOST_TEST|TEST_(?:ASSERT|CHECK|FAIL))|\bcontextLoads|\bcy\.contains|\bdoctest|\btestscript|\bawait(?:Item|Complete)|\?;$")
-SWIFT = re.compile(r"\s*#(?:expect|require)\(")  # They look like comments.
+                   r"|\b(?:BOOST_TEST|TEST_(?:ASSERT|CHECK|FAIL))|\bcontextLoads|\b(?:cy|page|suite)\.\w|\bdoctest|\btestscript|\btrybuild"
+                   r"|\bawait(?:Item|Complete)|\?;$|\b_?exit\(|\beq_\(|==>|->(?:.*\bResult\b|(?:dontS|s)ee)|^\s*\{:\w.*\s=\s|@Test\(.*\bexpected\b")
+# What names a check and makes none: what a file takes from others, and what a test says it can throw.
+TAKEN = re.compile(r"^[ \t]*(?:import\b\s*[\w{*][^;'\"()=]*?\bfrom\s*['\"].*|(?:import|use|#\s*include)\b.*|using\s+(?!\().*|from\s+[\w.]+\s+import\s*(?:\([^)]*\)|.*)"
+                   r"|require(?:_relative)?\s*[\"'(].*|(?:const|let|var)\s[^=\n]*=\s*(?:await\s+import|require)\(.*)|\bthrows\b(?=\s+\w|\s*(?:\{|->))", re.MULTILINE)
+LIKE_COMMENTS = re.compile(r"\s*(?:#(?:expect|require)\(|%\w*\{.*\s=\s)")  # Checks of Swift Testing and ExUnit.
 
 
 class Finding(NamedTuple):
@@ -152,15 +157,16 @@ def only_there(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any], *
     everything of that kind that somebody can have made there."""
     accepted = {name.partition(":")[2] for name in worker.accepted if name.startswith(f"{HIDDEN}:")}
     since = datetime.fromisoformat(worker.ready_at).timestamp() if worker.ready_at else 0.0
-    settings = {_from_target(worker, name) for name in _ignored.settings_changed(Path(run.root), Path(worker.worktree), since)}
+    top, given = Path(worker.worktree), _ignored.included(Path(run.root))
+    settings = {_from_target(worker, name) for name in _ignored.settings_changed(Path(run.root), top, since)}
     places = {os.path.normpath(os.path.join(worker.target, name)): name for name in sorted({*worker.owned, *_reported(worker, said), *accepted, *settings})}
     there = [place for place in places if os.path.lexists(place)]
-    hidden, top = {*_ignored.among(Path(worker.target), there)}, Path(worker.worktree)
+    hidden = {*_ignored.among(Path(worker.target), there)}
     folders = [f":(literal,top){Path(os.path.relpath(place, top)).as_posix()}" for place in there if os.path.isdir(place) and place not in hidden]
     inside = map(partial(_from_target, worker), _ignored.by_hand(top, _worktree.besides(worker.leave_out) if everywhere else folders))
     named = [places[place] for place in there if place in hidden]
-    # What the coordinator's checkout has too, a tool makes in every checkout.
-    return [*named, *(name for name in inside if name not in named and _ignored.lacks(worker.home(run.root) / name, Path(worker.target, name)))]
+    known = {*(Path(worker.target, name) for name in named), *(top / name for name in given if _ignored.data(top / name))}  # The checks fill such data.
+    return [*named, *(name for name in inside if name not in named and _ignored.is_work(worker.home(run.root) / name, Path(worker.target, name), since, known))]
 
 
 def _own(worker: _ledger.Worker, path: str) -> bool:
@@ -333,9 +339,9 @@ def _checks_nothing(path: Path) -> bool:
     """Whether a file has tests in it, and none that can fail."""
     if not path.is_file() or path.suffix not in CODE or path.stem == "conftest" or not _recognize_tests.is_test_path(path.name):
         return False
-    text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    text = TAKEN.sub("", path.read_text(encoding="utf-8", errors="replace")).splitlines()
     lines = [line for line in text if not _integrity.COMMENT.match(line)]
-    return any(map(_integrity.TEST.search, lines)) and not any(map(SWIFT.match, text)) and not any(
+    return any(_integrity.TEST.search(line) or line.lstrip().startswith("def test_") for line in lines) and not any(map(LIKE_COMMENTS.match, text)) and not any(
         _integrity._context(line, match.start()) == "code" for line in lines for kind in (_integrity.ASSERTION, FAILS) for match in kind.finditer(line))
 
 

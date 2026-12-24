@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import filecmp
 import os
 from pathlib import Path
 
@@ -11,6 +10,7 @@ from ..core import output as _output
 from ..core import wording as _wording
 from . import parallel_claims as _claims
 from . import parallel_cost as _cost
+from . import parallel_ignored as _ignored
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
 from . import parallel_merge as _merge
@@ -19,19 +19,12 @@ from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
 
 
-def _here_too(run: _ledger.Run, worker: _ledger.Worker, name: str) -> bool:
-    """Whether the coordinator's checkout holds a file, or all those of a folder, just as a worktree does."""
-    here, there = worker.home(run.root) / name, Path(worker.target) / name
-    files = [path.relative_to(there) for path in there.rglob("*") if not path.is_dir()] if there.is_dir() else [Path()]
-    return all((here / file).is_file() and (there / file).is_file() and filecmp.cmp(here / file, there / file, shallow=False) for file in files)
-
-
 def _remove(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Remove a section's worktree and branch; what only they have, so that they stay, or nothing."""
     folder = Path(worker.worktree)
     alone = _claims.only_there(run, worker, _packet.told(worker), everywhere=True) if _worktree.is_checkout(folder) else []
-    if hidden := [name for name in alone if not _here_too(run, worker, name)]:
-        return f"Git ignores {_wording.some(hidden)}, which {'is' if len(hidden) == 1 else 'are'} only there"
+    if hidden := [name for name in alone if _ignored.is_only(worker.home(run.root) / name, Path(worker.target) / name)]:
+        return f"Git ignores {_wording.some(hidden)}, which this checkout lacks or has in another version"
     return _worktree.remove(Path(run.root), folder, worker.branch, worker.leave_out)
 
 

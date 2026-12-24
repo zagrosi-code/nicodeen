@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection
 from contextlib import suppress
 from functools import cached_property, partial
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -143,7 +144,7 @@ class _Merge:
             clashes, refused = bool(_provenance.git(root, "diff", "--name-only", "--diff-filter=U")), ""
             try:
                 both = _join.join(root, _worktree.environment())
-            except ValueError as exc:  # Such as a hook that refuses the commit. Its worker can do what that asks for.
+            except (OSError, ValueError) as exc:  # Such as a hook that refuses the commit. Its worker can do what that asks for.
                 both, refused = [], f"\nGit does not commit the lines of one side after those of the other:\n{_worktree._end(str(exc))}"
             if not both:
                 self.undo()
@@ -153,25 +154,32 @@ class _Merge:
         self._submodules()
 
     def undo(self) -> None:
-        """Take back a merge that has no commit yet. Git alone would refuse to where one of its files changed since, as a hook or a command that ended
-        too early leaves it."""
+        """Take back a merge that has no commit yet, with what a hook did to the checkout meanwhile. Git alone would refuse to where one of the files of
+        the merge changed since, or one that it took away is there again."""
         def names(*words: str) -> set[str]:
             return {name for name in (_provenance.git(self.root, "diff", "--name-only", "--no-renames", "-z", *words) or "").split("\0") if name}
 
         if not _provenance.commit_id(self.root, "MERGE_HEAD"):
             return
         _worktree.run(self.root, ["git", "update-index", "-q", "--refresh"])
-        if changed := sorted((names("--diff-filter=u") & names("--cached", "HEAD")) - names("--diff-filter=U")):
-            for name in changed:
+        gone = [f":(literal,top){name}" for name in names("--cached", "--diff-filter=D", "HEAD") if os.path.lexists(self.root / name)]
+        for name in (_provenance.git(self.root, "ls-files", "--others", "-z", "--", *gone) or "").split("\0")[:-1] if gone else []:
+            if self._aside(name, "Git merged there"):
+                (self.root / name).unlink()
+        changed = (names("--diff-filter=u") - names("--diff-filter=U")) & {*_worktree.changed(self.root, self.plan, untracked=False)}
+        if again := sorted(name for name in changed if (self.root / name).is_symlink() or not (self.root / name).is_dir()):
+            for name in again:
                 self._aside(name, "Git merged there")
-            _worktree.git(self.root, "checkout-index", "--force", "--index", "--", *changed)
+            _worktree.git(self.root, "checkout-index", "--force", "--index", "--", *again)
         _worktree.git(self.root, "merge", "--abort")
 
-    def _aside(self, name: str, when: str) -> None:
-        """Keep what a file holds that is about to go, and tell where."""
-        if (self.root / name).is_file() and not (self.root / name).is_symlink():
-            held = (_provenance.git(self.root, "hash-object", "-w", "--", name) or "").strip()
-            self.tell(f"{name} changed in {self.root} while {when}. What it held then is kept: {self.run.git('show', held[:12])}")
+    def _aside(self, name: str, when: str) -> bool:
+        """Keep what a file holds that is about to go, and tell where. Whether there is one."""
+        if not (self.root / name).is_file() or (self.root / name).is_symlink():
+            return False
+        held = _worktree.git(self.root, "hash-object", "-w", "--", name).strip()
+        self.tell(f"{name} changed in {self.root} while {when}. What it held then is kept: {self.run.git('show', held[:12])}")
+        return True
 
     def _submodules(self) -> None:
         """Move the submodules that came in to where the section has them, or, once its merge is taken back, to where they were."""
@@ -403,10 +411,14 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
         if why.kind in {"together", "red"} and step.since != worker.base:
             try:
                 _follow(run, run.workers[worker.section], step.since)
-                says.append("What came in since it started is in its folder now.")
+                clash = _provenance.git(Path(worker.worktree), "diff", "--name-only", "--diff-filter=U")
+                says.append(step._clash(step.since) if clash else "What came in since it started is in its folder now.")
             except (OSError, ValueError) as stuck:
                 left = "\n".join(filter(None, [left, str(stuck)]))
-        raise _keep(run, worker, NotIn(why.kind, "\n".join(filter(None, [*says, left])), theirs=why.theirs and not left), step.since if step.after and step.ours else "") from exc
+        now = run.workers[worker.section]  # A merge that could not be taken back is still to be.
+        stopped = now.merging if now.commit and _provenance.commit_id(step.root, "MERGE_HEAD") == now.commit else ""
+        raise _keep(run, worker, NotIn(why.kind, "\n".join(filter(None, [*says, left])), theirs=why.theirs and not left),
+                    step.since if step.after and step.ours else stopped) from exc
     return _is_in(run, worker, step.after)  # Its record stands from here on, so nothing takes the merge back any more.
 
 
@@ -446,10 +458,16 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     if there:  # Nothing proved it yet, and the next section must not come in on top of it.
         if not step.ours or _provenance.commit_id(root, "HEAD") != step.after:
             return ""
+        if not _join.by_itself(root, _worktree.environment(), step.after):  # Nobody takes back what somebody settled. It has to show here that it works.
+            _ledger.change(run, worker.section, merging="")
+            return ""
         if not (stays := step.take_back()):
             _ledger.change(run, worker.section, merging="")
         return stays or "a command ended before anything showed that it works here, so its merge was taken back"
     if worker.commit and _provenance.commit_id(root, "MERGE_HEAD") == worker.commit:
+        if _join.by_hand(root, _worktree.environment(), _worktree.changed(root, step.plan, untracked=False)):
+            _ledger.change(run, worker.section, merging="")
+            return ""
         step.undo()
     _worktree.put_back(folder, worker.leave_out)
     if worker.base != head and _provenance.commit_id(folder, "MERGE_HEAD") == head:

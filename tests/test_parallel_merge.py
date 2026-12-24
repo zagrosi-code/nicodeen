@@ -445,11 +445,39 @@ def test_clean_never_drops_work(runtime, tmp_path):
             assert here <= {path.read_text() for path in root.glob("file*.txt")} | {git(root, "log", "--all", f"-S{text.strip()}", "--format=%h", "--") and text for text in here}
 
 
-@pytest.mark.parametrize(("name", "made"), (
-    ("src/one.o", True), ("web/build/", True), ("cmake-build-debug/", True), ("shop.egg-info/", True), ("test-results/", True), (".cache/", True),
-    ("seed.db", False), ("notes/", False), ("catalogs/", False), ("rebuild/", False), ("build/notes.txt", False)))
-def test_what_tools_leave_is_known_by_its_name(runtime, name, made):
-    assert bool(runtime.parallel_ignored.BUILT.search(name)) is made
+@pytest.mark.parametrize(("name", "holds", "made"), (
+    ("web/build/", "", True), ("cmake-build-debug/", "", True), ("shop.egg-info/", "", True), ("test-results/", "", True), ("TestResults/", "", True), (".cache/", "", True),
+    (".next/", "", True), ("tmp/screenshots/", "", True), (".eslintcache", "[]", True), (".coverage.host.123.abc", "a", True), ("coverage.xml", "<a/>", True),
+    ("src/one.o", "\0", True), ("bin/shop", "\0", True), ("shop", "\x7fELF\0", True), ("env/", "pyvenv.cfg", True), ("env/", "shop.yml", False),
+    ("assets/cube.obj", "v 0 0 0\n", False), ("results/", "", False), (".notes/", "", False), ("seed.db", "\0", False), ("notes/", "", False),
+    ("catalogs/", "", False), ("rebuild/", "", False), ("build/notes.txt", "a", False)))
+def test_what_tools_leave_is_known(runtime, tmp_path, name, holds, made):
+    """By its name, unless what it holds says something else."""
+    write_files(tmp_path, {name + (holds or "a.txt") if name.endswith("/") else name: holds})
+    assert runtime.parallel_ignored.made(tmp_path, name) is made
+
+
+def test_another_version_of_an_ignored_file_keeps_its_worktree(runtime, tmp_path, monkeypatch):
+    """The checkout has an older one by that name. One that is new there as well is what the checks write in every checkout."""
+    Hosts(tmp_path / "bin", monkeypatch)
+    in_process(runtime, monkeypatch)
+    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "fixtures")), TWO: Part(owns("two"))}, ignore="*.db\n.env.local\n",
+                     check=lambda *owned: there(*(name for name in owned if name != "fixtures")))
+    write_files(repo, {"fixtures/seed.db": "three customers", ".env.local": "PORT=1", "counts.db": "1"})
+    parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
+    one = Desk(runtime, repo, "one")
+    one.owns = owns("one")
+    write_files(one.folder, {"fixtures/seed.db": "forty customers", ".env.local": "PORT=1\nMAIL=shop", "counts.db": "2", "fixtures/a.txt": "a"})
+    write_files(repo, {"counts.db": "3"})
+    one.build()
+    assert set(one.report("--file", "fixtures")) == {"hidden:fixtures/seed.db"}
+    parallel(runtime, repo, "check", "--section", "one", "--accept", "hidden:fixtures/seed.db", "--reason", "Everybody has their own.")
+    report = merge(runtime, repo, "--section", "one")
+    assert report["came_in"] == [ONE] and any("Git ignores fixtures/seed.db, .env.local, which this checkout lacks or has in another version" in note
+                                              for note in report["notes"]), report["notes"]
+    assert (one.folder / "fixtures/seed.db").read_text() == "forty customers"
+    write_files(repo, {name: (one.folder / name).read_text() for name in (".env.local", "fixtures/seed.db")})
+    assert parallel(runtime, repo, "clean")["removed"] == [ONE]
 
 
 def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypatch):
@@ -479,11 +507,11 @@ def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypat
     assert report["came_in"] == [ONE] and any("Git ignores .env.test, drafts/named, fixtures/seed.cfg, keys/made.cfg" in note for note in report["notes"]), report["notes"]
     assert (one.folder / "local.cfg").read_text() == "its own" and (repo / "local.cfg").read_text() == "mine"
     write_files(repo, {name: (one.folder / name).read_text() for name in ("local.cfg", "keys/made.cfg", ".env.test", "settings/local.json", "fixtures/seed.cfg", "drafts/named/a.txt")})
-    assert parallel(runtime, repo, "clean")["not_in"][ONE].endswith("stays, because Git ignores drafts, keys/other.cfg, which are only there")
+    assert parallel(runtime, repo, "clean")["not_in"][ONE].endswith("stays, because Git ignores drafts, keys/other.cfg, which this checkout lacks or has in another version")
     write_files(repo, {name: (one.folder / name).read_text() for name in ("keys/other.cfg", "drafts/a.txt")})
     assert parallel(runtime, repo, "clean")["removed"] == [ONE] and not one.folder.exists(), "this checkout has them just as they are there"
     write_files(two.folder, {"seed.cfg": "half a day of it"})
-    assert parallel(runtime, repo, "stop", "--give-up", "--section", "two")["not_in"] == {TWO: f"{two.folder} stays, because Git ignores seed.cfg, which is only there"}
+    assert parallel(runtime, repo, "stop", "--give-up", "--section", "two")["not_in"] == {TWO: f"{two.folder} stays, because Git ignores seed.cfg, which this checkout lacks or has in another version"}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="A symbolic link needs a privilege on Windows")

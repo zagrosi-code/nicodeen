@@ -264,6 +264,21 @@ def test_what_a_section_takes_out_of_a_file_of_many_is_named(runtime, hand_out):
     ("tests/cart.rs", "#[test]\nfn adds() -> Result<()> {\n    add(1, 2)?;\n    Ok(())\n}\n", False),
     ("src/test/java/ShopTests.java", "@Test\nvoid contextLoads() {\n}\n", False),  # It fails where the application does not start.
     ("src/test/java/ShopTests.java", "@Test\nvoid checksTheCart() {\n    cart.add(1);\n}\n", True),  # Its name promises, and it does not.
+    ("src/test/java/ShopTests.java", "import static org.junit.Assert.assertEquals;\n@Test\nvoid adds() throws Exception {\n    cart.add(1);\n}\n", True),
+    ("web/cart.test.ts", "import {\n  expect,\n  test,\n} from 'vitest';\ntest('adds', () => {\n  cart.add(1);\n});\n", True),
+    ("web/cart.test.js", "const assert = require('assert');\ntest('adds', () => {\n  cart.add(1);\n});\n", True),
+    ("web/cart.test.js", "test('rejects', t => {\n  t.throws(() => cart.add(-1));\n});\n", False),
+    ("cart_test.go", "func TestAdd(t *testing.T) {\n\trequire.NoError(t, Add(1, 2))\n}\n", False),
+    ("web/cart.test.tsx", "test('greets', () => {\n  render(<Cart />);\n  screen.getByText('Hello');\n});\n", False),
+    ("web/cart.cy.ts", "it('saves', () => {\n  cy.get('button').click();\n});\n", False),
+    ("test/cart_test.exs", "test \"is up\" do\n  {:ok, _} = get(\"/\")\nend\n", False),
+    ("test/cart_test.exs", "test \"is up\" do\n  %{status: 200} = get(\"/\")\nend\n", False),
+    ("test/cart_test.rb", "class CartTest < Minitest::Test\n  def test_adds\n    add(1, 2)\n  end\nend\n", True),
+    ("src/test/java/AssertTest.java", "class AssertTest {\n  @Test\n  void finds() {\n    carts.findById(1);\n  }\n}\n", True),
+    ("src/test/java/AssertTest.java", "class AssertTest {\n  @Test(expected = Missing.class)\n  public void finds() {\n    carts.findById(1);\n  }\n}\n", False),
+    ("tests/test_a.py", "def test_a():\n    expected = 3\n    re.match('a', add(1, 2))\n", True),
+    ("tests/test_a.py", "def test_a():\n    with pytest.warns(UserWarning):\n        add(1, 2)\n", False),
+    ("tests/test_a.py", "def test_a():\n    if add(1, 2) != 3:\n        sys.exit(1)\n", False),
 ))
 def test_a_test_that_cannot_fail(runtime, tmp_path, name, text, empty):
     write_files(tmp_path, {name: text})
