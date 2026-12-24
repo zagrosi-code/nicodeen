@@ -130,6 +130,31 @@ def test_the_end_of_a_comment_that_never_ends_is_looked_for_once(monkeypatch):
         assert [found.span() for found in settings.finditer(text)] == [(1, len(text))]
 
 
+def test_a_long_file_is_gone_through_once():
+    """Neither the lines before each value nor the names found so far are looked at again for the next one."""
+    class Text(str):
+        passed = 0
+
+        def count(self, part, start=0, end=None):
+            Text.passed += (len(self) if end is None else end) - start
+            return super().count(part, start, end)
+
+    class Name(str):
+        asked = 0
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            Name.asked += 1
+            return super().__eq__(other)
+
+    module, text = load_zagrosi_module(), Text("`" + "\n${money.shown}" * 500 + "`")
+    assert [*module.module_names.inserted(text)] == [("money.shown", line) for line in range(1, 501)] and Text.passed <= len(text)
+    uses, files = sorted(f"m{number}" for number in range(500)), {"a.ts": "export const m1 = 1;\n", "b.ts": "import * as a from './a';\n"}
+    files["b.ts"] += "".join(f"a.{name};\n" for name in uses)
+    assert module.impact.Index(files, []).importers("a.ts", map(Name, uses)) == [{"path": "b.ts", "line": 2, "uses": uses, "confidence": "static"}]
+    assert Name.asked < 20 * len(uses)
+
+
 def test_consumer_compilation_detects_removal_missed_by_library_check(tmp_path):
     compiler = ROOT / "tools/node_modules/typescript/bin/tsc"
     if not compiler.exists() or not shutil.which("node"):

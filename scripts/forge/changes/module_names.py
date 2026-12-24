@@ -6,8 +6,9 @@ import re
 import sys
 import warnings
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from functools import cache
+from itertools import chain
 from operator import itemgetter
 
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -68,6 +69,15 @@ def scan(text: str, start: int = 0, end: int = sys.maxsize) -> Iterator[re.Match
         yield found
 
 
+def numbered(text: str, matches: Iterable[re.Match[str]]) -> Iterator[tuple[re.Match[str], int]]:
+    """Each match in a text with the number of line breaks before it, counted on from the last one."""
+    above = previous = 0
+    for found in matches:
+        above += text.count("\n", previous, found.start())
+        previous = found.start()
+        yield found, above
+
+
 def items(spec: str) -> Iterator[tuple[str, str]]:
     """Each name of an import or export with the name it goes by here, or by for others."""
     default, opening, names = spec.partition("{")
@@ -108,10 +118,10 @@ def _more(text: str, start: int) -> Iterator[str]:
 
 def inserted(text: str) -> Iterator[tuple[str, int]]:
     """Each member that the values in a template name, as `${money.shown(sum)}` does, with the line breaks before it."""
-    for value in _VALUE.finditer(text):
-        for found in scan(text, value.start() + 2, value.end()):
-            if found["namespace"]:
-                yield f"{found['namespace']}.{found['member']}", text.count("\n", 0, found.start())
+    values = (scan(text, value.start() + 2, value.end()) for value in _VALUE.finditer(text))
+    for found, above in numbered(text, chain.from_iterable(values)):
+        if found["namespace"]:
+            yield f"{found['namespace']}.{found['member']}", above
 
 
 def exported(source: str) -> list[str]:

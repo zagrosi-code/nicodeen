@@ -127,7 +127,7 @@ TEST_MANIFEST = {
     "test_hooks.py": "798d94a45a46818bb02579f5bcc5b40807016e169ea394b656cacead1d9570c1",
     "test_host_aware_commands.py": "1652b7e3325c2012d1f3d7f212d0c59e0bb15903854bbca240245b335a0a91e8",
     "test_host_detection.py": "ddedd474438c997bd5b3307a0763f4745c61a668f2e5c923d39cc8964fc916f0",
-    "test_impact.py": "d326fc44fbfb0680b700d641577215ccf1ce01ec714a4a440a9578e456160733",
+    "test_impact.py": "b66973670e357fdead9e292dae03fe3434fe4f23482f62b8a7e36c1b4ec542da",
     "test_implementation_drift.py": "e694d45c8815ea6a1d9223e5bd0d7f910b3ddc10336c5a584406f2ff2812ec62",
     "test_implementation_phase_reuse.py": "683a54edaa051d952276a84038e013fd3f1f1855b4445dddd81644e66c0a968e",
     "test_install_config_safety.py": "36590afa78055dc5d151346bedf486acecde17537e4c77da103b1e36dc69fb65",

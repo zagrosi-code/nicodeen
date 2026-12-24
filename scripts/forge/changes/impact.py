@@ -165,7 +165,6 @@ class Index:
     def _typescript(self, path, source):
         aliases = defaultdict(list)
         links, members = [], {}
-        line, previous = 1, 0
 
         def link(module, line, name, local, kind, exports=(), uncertain=False, whole=False):
             module = module.rpartition("!")[2].partition("?")[0]  # The rest is for the bundler.
@@ -180,15 +179,14 @@ class Index:
                     self._any(path, line, posixpath.join(posixpath.dirname(path), text) if text else None)
                 self.beginnings.extend((Link(path, line, "*", "*", "dynamic", uncertain=True), place) for place in places or ())
 
-        for match in module_names.scan(source):
-            line += source.count("\n", previous, match.start())
-            previous = match.start()
+        for match, above in module_names.numbered(source, module_names.scan(source)):
+            line = 1 + above
             if match["namespace"]:
                 members.setdefault(match["namespace"] + "." + match["member"], line)
             elif loaded := match["url"] or match["whole"] and match["dynamic"]:
                 link(loaded, line, "*", "*", "dynamic", uncertain=True, whole=bool(match["url"]))
             elif match["load"]:
-                if source[previous - 1:previous] != ".":  # Not a method of that name.
+                if source[match.start() - 1:match.start()] != ".":  # Not a method of that name.
                     loads([match["dynamic"] or ""])
             elif match["listed"]:
                 for text in re.findall(module_names.QUOTED, match["listed"]):
@@ -210,8 +208,7 @@ class Index:
                     else:
                         links.append((line, module, name, local, exporting))
             elif match[0].startswith(("/**", "///")):
-                for found in module_names.NOTED.finditer(match[0]):
-                    below = match[0].count("\n", 0, found.start())
+                for found, below in module_names.numbered(match[0], module_names.NOTED.finditer(match[0])):
                     self._link(dict.fromkeys(self.scripts.found(path, found["module"]), True), Link(path, line + below, "*", "*", "dynamic", uncertain=True))
             elif match[0].startswith("`"):
                 for name, below in module_names.inserted(match[0]):
@@ -297,7 +294,7 @@ class Index:
             for found in self.analyze(path, name, by_name=False)["callers"]:
                 row = rows.setdefault(found["path"], {"path": found["path"], "line": found["line"], "uses": [], "confidence": found["confidence"]})
                 row["line"] = min(row["line"], found["line"])
-                row["uses"] += [name] if name not in row["uses"] else []
+                row["uses"] += [name] if name not in row["uses"][-1:] else []  # In order, so no earlier one is the same.
                 if found["confidence"] == "static":
                     row["confidence"] = "static"
         for link, unsure in direct:
