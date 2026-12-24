@@ -358,6 +358,8 @@
   "scripts/forge/project/project_setup.py",
   "scripts/forge/project/projects.py",
   "scripts/forge/project/rule_gate.py",
+  "scripts/forge/project/rule_globs.py",
+  "scripts/forge/project/rule_header.py",
   "scripts/forge/project/rule_limits.py",
   "scripts/forge/project/rule_matching.py",
   "scripts/forge/project/rule_scope.py",

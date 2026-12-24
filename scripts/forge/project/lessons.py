@@ -20,9 +20,9 @@ from ..core import markdown_layout as _markdown_layout
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
-from . import rule_limits as _rule_limits
+from . import rule_globs as _rule_globs
 from . import rule_sources as _rule_sources
-from .rule_limits import LESSON_BYTES, LESSON_ENTRIES
+from .rule_limits import LESSON_BYTES, LESSON_ENTRIES, LEVELS
 
 # DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore the store's files.
 PATHS = tuple(f"{state}/lessons.md" for state in _policy.STATE_DIRS)
@@ -244,13 +244,13 @@ def _fields(title: str, lines: list[str], title_line: int) -> tuple[dict[str, st
                        "starting with a letter or digit.")
     if value := fields.get("level"):
         level = " ".join(value.upper().split())
-        if level not in _rule_limits.LEVELS:
+        if level not in LEVELS:
             defects.append(f"Lesson '{title}' has level {value!r}; use MUST, MUST NOT, SHOULD or SHOULD NOT.")
         elif "id" not in fields:
             defects.append(f"Lesson '{title}' has a level but no id.")
         fields["level"] = level
     for pattern in _patterns(fields):
-        if problem := _rule_sources.pattern_problem(pattern):
+        if problem := _rule_globs.pattern_problem(pattern):
             defects.append(f"Lesson '{title}' has paths entry {pattern!r}, which {problem}.")
     return fields, defects, warnings
 

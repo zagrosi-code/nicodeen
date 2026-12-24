@@ -182,19 +182,19 @@ def test_a_fence_that_never_closes_in_lessons_warns(forge, tmp_path):
     ("a/[x]/*", ["a/[x]/b"], ["a/x/b"]),
 ])
 def test_globs_stay_within_segments_and_literals_cover_subtrees(forge, pattern, matches, misses):
-    assert [forge.rule_sources.glob_match(pattern, path) for path in [*matches, *misses]] == (
+    assert [forge.rule_globs.glob_match(pattern, path) for path in [*matches, *misses]] == (
         [True] * len(matches) + [False] * len(misses))
 
 
 def test_globs_never_backtrack_exponentially(forge):
     # Anyone who can edit a rule source writes these patterns, so a hostile one must still answer at once.
     start = time.monotonic()
-    assert not forge.rule_sources.glob_match("a/" + "*" * 30 + "z", "a/" + "b" * 40)
-    assert not forge.rule_sources.glob_match("*a" * 30 + "b", "a" * 60)
-    assert not forge.rule_sources.glob_match("**/*/" * 12 + "z", "/".join(["d"] * 40))
+    assert not forge.rule_globs.glob_match("a/" + "*" * 30 + "z", "a/" + "b" * 40)
+    assert not forge.rule_globs.glob_match("*a" * 30 + "b", "a" * 60)
+    assert not forge.rule_globs.glob_match("**/*/" * 12 + "z", "/".join(["d"] * 40))
     # A rule file may hold 256 KiB, so whether an exclude covers a folder is settled once per pattern, not once per
     # way its segments line up.
-    assert not forge.rule_sources.glob_reaches("**/" * 60_000 + "x", "src", folder=True, every=True)
+    assert not forge.rule_globs.glob_reaches("**/" * 60_000 + "x", "src", folder=True, every=True)
     assert time.monotonic() - start < 2
 
 
@@ -350,7 +350,7 @@ def test_rule_file_headers_keep_quoted_hashes_and_start_comments_only_after_a_sp
 
 
 def test_rule_file_headers_keep_escaped_quotes_inside_quoted_values(forge, tmp_path):
-    parsed = forge.rule_sources.parse_yaml('description: "Use \\"foo\\" # note"  # a comment\n'
+    parsed = forge.rule_header.parse_yaml('description: "Use \\"foo\\" # note"  # a comment\n'
                                            "summary: 'it''s # here'\n"
                                            'tags: ["a \\", b", \'c\'\'d, e\', "f\\\\"]\n'
                                            'escaped: "a\\\\" # c\n'
@@ -975,14 +975,14 @@ def test_touched_paths_resolve_inside_the_target_and_folders_warn(forge, capsys,
     ("**/*/*", "src", True, False),  # covers src only by lining up two ways, which no single way shows
 ])
 def test_a_folder_is_reached_by_globs_that_can_match_a_path_under_it(forge, pattern, folder, some, every):
-    reaches = forge.rule_sources.glob_reaches
+    reaches = forge.rule_globs.glob_reaches
     assert (reaches(pattern, folder, folder=True, every=False), reaches(pattern, folder, folder=True, every=True)) == (
         some, every)
     # Every file under the folder matches a pattern that reaches all of them, and none matches one that reaches none.
-    under = [forge.rule_sources.glob_match(pattern, f"{folder}/{rest}") for rest in ("a", ".b.py", "x/y", "x/y/z.txt")]
+    under = [forge.rule_globs.glob_match(pattern, f"{folder}/{rest}") for rest in ("a", ".b.py", "x/y", "x/y/z.txt")]
     assert (not every or all(under)) and (some or not any(under))
     # A file keeps exact matching, whichever kind of pattern asks.
-    exact = forge.rule_sources.glob_match(pattern, folder)
+    exact = forge.rule_globs.glob_match(pattern, folder)
     assert (reaches(pattern, folder, folder=False, every=False) is exact
             and reaches(pattern, folder, folder=False, every=True) is exact)
 

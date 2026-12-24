@@ -11,6 +11,7 @@ from typing import Any
 
 from ..core import markdown_layout as _markdown_layout
 from ..core import storage as _storage
+from . import rule_header as _rule_header
 from . import rule_sources as _rule_sources
 from .rule_matching import select
 from .rule_scope import RuleError, Scope, resolved_path
@@ -56,7 +57,7 @@ def _quotable(planning_dir: Path, target_dir: Path, stage: str, current: Scope) 
                 continue
             try:
                 lines.extend(_rule_sources.read_source(target_dir, relative).split("\n"))
-            except _rule_sources.SourceError:
+            except _rule_header.SourceError:
                 continue
     return {side: "\n".join(" ".join(line.split()) for line in lines) for side, lines in sides.items()}, where
 

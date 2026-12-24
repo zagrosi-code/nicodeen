@@ -7,6 +7,7 @@ from typing import Any
 
 from ..core import wording as _wording
 from . import lessons as _lessons
+from . import rule_globs as _rule_globs
 from . import rule_sources as _rule_sources
 
 LEVEL_RANK = {"MUST NOT": 0, "MUST": 1, "SHOULD NOT": 2, "SHOULD": 3}
@@ -81,10 +82,10 @@ def _path_match(root: str, paths: list[str], touched: list[str], folders: set[st
     excludes = [rooted(pattern[1:]) for pattern in paths if pattern.startswith("!")]
     for file in touched:
         folder = file in folders
-        if any(_rule_sources.glob_reaches(pattern, file, folder=folder, every=True) for pattern in excludes):
+        if any(_rule_globs.glob_reaches(pattern, file, folder=folder, every=True) for pattern in excludes):
             continue
         covering = [(_literal_depth(full), pattern) for full, pattern in includes
-                    if _rule_sources.glob_reaches(full, file, folder=folder, every=False)]
+                    if _rule_globs.glob_reaches(full, file, folder=folder, every=False)]
         if covering:
             depth, pattern = max(covering, key=lambda item: item[0])
             return {"by": "path", "pattern": pattern, "file": file, "depth": depth}

@@ -38,7 +38,6 @@ CEILINGS = {
     "review_findings": 700,
     "review_map": 900,
     "review_packet": 800,
-    "rule_sources": 650,
     "scheduling": 600,
     "sealed": 900,
     "state": 550,
