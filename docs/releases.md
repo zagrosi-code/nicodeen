@@ -13,6 +13,27 @@ Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, b
 - `design check` also visits a page as somebody on a slow phone who scrolls before it has settled, flicks back and turns the phone. So it finds words that lie on top of each other for just a moment.
 - For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies on your own computer, and [two new trials](../examples/evals/README.md#follow-up-and-design-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
 
+## 0.11.10 — a new icon, and a page of its own
+
+- nicodeen has a page at [nicodeen.zagrosi.com](https://nicodeen.zagrosi.com), where a machine takes a sentence through a real run as you scroll. The README, the menu of the guides, npm and the plugin's entry in Claude Code and Codex lead there.
+- The icon is a pack from that machine, in place of the pixel art.
+
+## 0.11.9 — a second less at every command on Windows
+
+- On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.14 seconds instead of 1.12, and `--help` in 0.12 instead of 1.08.
+- Four hooks also load less on every system. On GitHub's Linux machines the permission hook answers in 0.10 seconds instead of 0.21, and the hook that saves your files before a risky shell command lets a harmless one pass in 0.09 instead of 0.16.
+- The guard's no now also counts where the agent's app leaves the hook's input open. Python ended with an error after it, and Codex lets a call through when its hook ends with an error.
+- Every file is still checked before anything runs, and one that was changed is still refused. Update as usual: installed hooks use the new version by themselves.
+
+## 0.11.8 — the README shows the machine at work
+
+- The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.
+
+## 0.11.7 — a scene that is jumped past is drawn to its end
+
+- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
+
 ## 0.11.6 — very large projects
 
 - The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. `implement-verify` takes 18 seconds of processor time instead of 61 on a project of 50,000 files, and 73 instead of 212 with 200,000. `review-diff` and `impact` do between a third and four fifths of theirs.
