@@ -120,6 +120,10 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
       "web/main.js": "import { load } from '~/api/edited';\n"}, ["web/main.js"], []),
     ({"web/edited.js": "export const load = 1;\n", "web/package.json": '{"imports": {"#kit": {"browser": "./other.js", "default": "./edited.js"}}}',
       "web/main.js": "import { load } from '#kit';\n"}, ["web/main.js"], []),
+    # What only declares the types is no second script. One with another ending is, for an import that names none.
+    ({"web/edited.js": "export const load = 1;\n", "web/edited.d.ts": "export const load: number;\n", "web/edited.mjs": "export const load = 2;\n",
+      "a.ts": "import { load } from './web/edited.js';\n", "b.ts": "import { load } from './web/edited';\n", "c.ts": "import { load } from './web/edited.mjs';\n"},
+     ["a.ts"], ["b.ts"]),
     # A bundler's query, a text in backticks, an address, and a path that only the run completes.
     ({"web/edited.ts": "export const load = 1;\n", "a.ts": "import Work from './web/edited?worker&inline';\n", "b.ts": "const late = () => import(`./web/edited`);\n",
       "c.ts": "new Worker(new URL('./web/edited.ts', import.meta.url));\n", "d.js": "const file = require.resolve('./web/edited');\n"},

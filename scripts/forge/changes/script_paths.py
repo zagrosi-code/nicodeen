@@ -9,9 +9,12 @@ from collections.abc import Iterator
 from typing import Any
 
 from .module_names import ASIDE, COMMENT
-from .python_paths import guesses
 
 TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# What an import may mean that has an ending: the file itself or, where it names the script as compiled, the source of it.
+WRITTEN = {**{end: (end,) for end in TS_SUFFIXES}, ".js": (".js", ".jsx", ".ts", ".tsx", ".d.ts"), ".jsx": (".jsx", ".tsx", ".d.ts"),
+           ".mjs": (".mjs", ".mts", ".d.mts"), ".cjs": (".cjs", ".cts", ".d.cts")}
+DECLARES = re.compile(r"\.d\.[cm]?ts$")
 SETTINGS = re.compile(r"(?:^|/)(?:package|[jt]sconfig(?:[.-][\w.-]+)?)\.json$")
 # Node's own modules. A project may well have a folder that is called like one, so below them only these are Node's too.
 NODE = frozenset("assert assert/strict async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns dns/promises domain "
@@ -136,22 +139,18 @@ class Scripts:
             yield posixpath.join(package_root, "src", subpath)
 
     def found(self, path: str, module: str) -> dict[str, bool]:
-        """The files that an import may mean, each with whether that is a guess."""
+        """The files that an import may mean, each with whether that is a guess. What only declares the types of a script is no second one."""
         place = posixpath.dirname(path), module
         if place in self.known:
             return self.known[place]
         matches = set()
-        for candidate in self._bases(*place):
-            stem = posixpath.normpath(candidate)
-            if stem in self.files and stem.endswith(TS_SUFFIXES):
-                matches.add(stem)
-            if stem.endswith((".js", ".jsx", ".mjs", ".cjs")):
-                stem = posixpath.splitext(stem)[0]
-            for suffix in (*TS_SUFFIXES, ".d.ts"):
-                for name in (stem + suffix, posixpath.normpath(stem + "/index" + suffix)):
-                    if name in self.files:
-                        matches.add(name)
-        self.known[place] = guesses(matches)
+        for candidate in map(posixpath.normpath, self._bases(*place)):
+            stem, end = posixpath.splitext(candidate)
+            ends = (*TS_SUFFIXES, ".d.ts")
+            names = [*((stem + one for one in WRITTEN[end]) if end in WRITTEN else (candidate + one for one in ends)),
+                     *(posixpath.normpath(f"{candidate}/index{one}") for one in ends)]
+            matches.update(name for name in names if name in self.files)
+        self.known[place] = dict.fromkeys(matches, sum(not DECLARES.search(name) for name in matches) > 1)
         return self.known[place]
 
     def below(self, path: str, beginning: str) -> list[str] | None:
