@@ -353,6 +353,52 @@ def test_the_tests_of_a_file_and_how_to_run_only_them(forge, tmp_path, name):
     assert (found, forge.run_one_test.Runner(tmp_path, files)(test)) == ([str(path)], command)
 
 
+def brings(line, use=""):
+    return f"{line}\n\n\ndef test_it(): {use or '...'}\n"
+
+
+PAGE = "import importlib\n\n\n@pytest.fixture(params=['page1', 'page2'])\ndef page(request): return importlib.import_module(f\"docs.FOLDER.{request.param}\")\n\n\ndef test_it(page): page.price()\n"
+# Files, one of them that several tests could be about, and those that are, the likeliest first.
+ABOUT = {
+    "one that only has the same name": ({"tests/letters/test_filters.py": A_TEST[".py"], "tests/test_back_office.py": brings("from shop.admin.filters import PriceFilter", "PriceFilter()")},
+                                        "shop/admin/filters.py", ["tests/test_back_office.py"]),
+    "one in folders called alike": ({"tests/admin_docs/test_filters.py": A_TEST[".py"], "tests/old/test_filters_mixin.py": brings("from shop.admindocs.filters import PriceFilter", "PriceFilter()")},
+                                    "shop/admindocs/filters.py", ["tests/admin_docs/test_filters.py"]),
+    "one in a folder whose name only begins alike": ({"tests/db_functions/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.db.till.filters import PriceFilter", "PriceFilter()")},
+                                                     "shop/db/till/filters.py", ["tests/tests.py"]),
+    "the nearest of those that bring it in": ({f"tests/{folder}/test_filters.py": brings("from shop.utils.filters import PriceFilter", "PriceFilter()") for folder in ("letters", "utils_tests")},
+                                              "shop/utils/filters.py", ["tests/utils_tests/test_filters.py"]),
+    "the nearest of those that do not": ({f"tests/till/{folder}/test_filters.py": A_TEST[".py"] for folder in ("euro", "pound")}, "shop/till/pound/filters.py", ["tests/till/pound/test_filters.py"]),
+    "that of a file further up": ({"shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"], "tests/mail/tests.py": brings("from shop.mail.forms.filters import PriceFilter", "PriceFilter()")},
+                                  "shop/mail/forms/filters.py", ["tests/mail/tests.py"]),
+    "that of a file further up, for want of another": ({"shop/forms/filters.py": "", "tests/forms/test_filters.py": A_TEST[".py"]}, "shop/mail/forms/filters.py", ["tests/forms/test_filters.py"]),
+    "a folder of tests with its name": ({"shop/till/filters.py": "", "tests/filters_tests/tests.py": brings("from shop.middleware.filters import PriceFilter", "PriceFilter()"),
+                                         "tests/till/test_filters.py": brings("import shop.till.filters")}, "shop/middleware/filters.py", ["tests/filters_tests/tests.py"]),
+    "a name by way of the package": ({"tests/filters/tests.py": brings("from shop.models import (\n    PriceFilter,\n)", "PriceFilter()"), "tests/money/tests.py": brings("from shop.models import PriceFilter", "PriceFilter()"),
+                                      "tests/letters/test_filters.py": brings("from shop.letters import PriceFilter", "PriceFilter()")}, "shop/models/filters.py", ["tests/filters/tests.py"]),
+    "a name that something else has": ({"tests/letters_tests/test_filters.py": brings("import logging\n\nlog = logging.getLogger('shop.till.filters')"), "tests/tests.py": brings("from shop.checks.till.filters import PriceFilter", "PriceFilter()")},
+                                       "shop/checks/till/filters.py", ["tests/tests.py"]),
+    "a module that a fixture brings in": ({"tests/test_cookies/test_page1.py": PAGE.replace("FOLDER", "cookies"), "tests/test_body/test_page1.py": PAGE.replace("FOLDER", "body")}, "docs/cookies/page1.py", ["tests/test_cookies/test_page1.py"]),
+    "a package by its scope": ({"packages/api/flows.test.ts": "import { PriceFilter } from '@shop/lib/filters';\nit('works', () => PriceFilter());\n", "packages/lib/package.json": "{}"},
+                               "packages/lib/filters.ts", ["packages/api/flows.test.ts"]),
+    "a name brought in from the root": ({"src/index.ts": "", "test/till/filters.test.ts": "import {\n  PriceFilter,\n} from '../../src';\nit('works', () => PriceFilter());\n",
+                                         "test/money.test.ts": "import { PriceFilter } from '../src/ui/filters';\nit('works', () => PriceFilter());\n"}, "src/ui/filters.ts", ["test/till/filters.test.ts"]),
+    "the one for the whole after that for the part": ({"tests/Integration/Mail/PriceFilterTest.php": A_TEST[".php"], "tests/Mail/PriceFilterTest.php": "public function testIt() { new PriceFilter(); }\n"},
+                                                      "src/Mail/PriceFilter.php", ["tests/Mail/PriceFilterTest.php", "tests/Integration/Mail/PriceFilterTest.php"]),
+    "a name that goes on": ({"tests/Mail/PriceFilterRuleTest.php": A_TEST[".php"], "tests/Mail/MoneyTest.php": "public function testIt() { new PriceFilter(); }\n"}, "src/Mail/PriceFilter.php", ["tests/Mail/MoneyTest.php"]),
+    "a namesake of another package": ({"src/Letters/Mail/PriceFilter.php": "", "tests/MoneyTest.php": "use Shop\\Letters\\Mail\\PriceFilter;\npublic function testIt() {}\n"}, "src/Till/Mail/PriceFilter.php", []),
+    "an annotation": ({"src/test/java/shop/MoneyTest.java": "class MoneyTest {\n    @PriceFilter @Test void works() {}\n}\n"}, "src/main/java/shop/PriceFilter.java", ["src/test/java/shop/MoneyTest.java"]),
+}
+DEFINES = {".py": "class PriceFilter: ...\n\n\ndef price(): ...\n", ".ts": "export function PriceFilter() {}\n", ".php": "class PriceFilter {}\n", ".java": "public @interface PriceFilter {}\n"}
+
+
+@pytest.mark.parametrize("name", ABOUT)
+def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
+    files, source, tests = ABOUT[name]
+    files = project(tmp_path, files | {source: DEFINES[PurePosixPath(source).suffix]})
+    assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]})[source] == tests
+
+
 @pytest.mark.parametrize("files", [
     {"shop/billing.py": "def run_it(): ...\n", "tests/test_mail.py": "def test_it(): run_it()\n"},  # One name that any file might have.
     {"shop/billing.py": "def send_reminder(): ...\ndef overdue_total(): ...\n", "tests/helpers.py": "from shop.billing import *\nsend_reminder(overdue_total())\n"},  # Not a test.
@@ -365,6 +411,8 @@ def test_the_tests_of_a_file_and_how_to_run_only_them(forge, tmp_path, name):
     {"src/index.ts": "export const start = 1;\n", "src/mail.test.ts": "import { send } from './mail';\nit('works', send);\n"},  # A test beside it that is about its neighbour.
     {"src/billing.ts": "export const sendReminder = () => 1;\nexport const overdueTotal = 2;\n", "tests/mail.test.ts": A_TEST[".ts"],  # Help for them, though it says "test(".
      "tests/helpers/api.ts": "import { overdueTotal, sendReminder } from '../../src/billing';\nexport const late = /days/.test(`${overdueTotal}`) && test(sendReminder());\n"},
+    {"src/billing.ts": "export const sendReminder = () => 1;\nexport const overdueTotal = 2;\n", "test/mail.test.ts": A_TEST[".ts"],  # Though it holds what a test does.
+     "test/lib/shop-test-utils.ts": "import { overdueTotal, sendReminder } from '../../src/billing';\nexport const each = (run) => describe(`${overdueTotal}`, () => run(sendReminder()));\n"},
     {"shop/billing.py": "", "shop/billing_test.py": '"""`shop billing-test`: whether the till answers."""\nassert True\n'},  # A command that tests something else.
     {"src/billing.rs": "pub fn send_reminder() {}\npub struct OverdueTotal;\n", "tests/flows.test.ts": "it('works', () => send_reminder(new OverdueTotal()));\n"},  # The same names in two languages.
     {"Sources/Queue.swift": "final class Queue {}\n", "Tests/QueueTests.swift": "/// Waits for `Queue` on the calling test's task.\nextension Queue {}\n"},  # Prose about tests.
@@ -372,6 +420,7 @@ def test_the_tests_of_a_file_and_how_to_run_only_them(forge, tmp_path, name):
     {"shop/core/checks.py": "class PriceChecks: ...\n", "shop/mail/checks.py": "class MailChecks: ...\n", "tests/mail_tests/test_checks.py": A_TEST[".py"]},  # The test of a namesake.
     {"shop/till/desks/base.py": "class TillDesk: ...\n", "shop/mail/desks/letters/base.py": "class LetterDesk: ...\n",  # And one that imports it from a folder called alike.
      "tests/mail/tests.py": "from shop.mail.desks.letters.base import LetterDesk\n\n\ndef test_it(): LetterDesk()\n"},
+    {"shop/till/desk/base.py": "", "shop/till/mail/base.py": "", "tests/till/mail/test_base.py": A_TEST[".py"], "tests/desk_money/test_base.py": A_TEST[".py"]},  # One less near than that.
     {"shop/admin/base.py": "class AdminBase: ...\n", "tests/files/test_base.py": A_TEST[".py"], "tests/fields/test_base.py": A_TEST[".py"]},  # Tests of who knows what.
     {"shop/billing.py": "", "tests/test_billing_printer.py": A_TEST[".py"]}, {"shop/till/desk/billing.py": "", "tests/test_billings.py": A_TEST[".py"]},  # Of something that is called alike.
     {"web/src/billing.ts": "", "tests/test_billing.py": "from shop.till import billing\n" + A_TEST[".py"]},  # Of something in another language.
