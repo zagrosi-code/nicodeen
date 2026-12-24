@@ -156,8 +156,8 @@ def test_every_test_module_runs_once_on_each_platform():
     condition, selectors = steps[POSIX_STEP]
     assert (condition, sorted(selectors)) == (POSIX_CONDITION, sorted(POSIX_ONLY)), (
         "macOS and Linux run POSIX-only modules in their step")
-    expected = {("ubuntu-latest", "3.11"): 3, ("ubuntu-latest", "3.12"): 3, ("ubuntu-latest", "3.x"): 3,
-                ("macos-latest", "3.12"): 5, ("windows-latest", "3.12"): 12}
+    expected = {("ubuntu-latest", "3.11"): 4, ("ubuntu-latest", "3.12"): 4, ("ubuntu-latest", "3.x"): 4,
+                ("macos-latest", "3.12"): 5, ("windows-latest", "3.12"): 13}
     assert matrix_rows("workflow_dispatch") == matrix_rows("push"), "Manual runs must use the release matrix"
     selected = scheduled_modules(steps, matrix_rows("push"), expected)
     excused = {"Linux": set(), "macOS": {*LINUX_ONLY}, "Windows": {*LINUX_ONLY, *POSIX_ONLY, NATIVE}}
@@ -192,7 +192,7 @@ def test_pr_covers_every_module_and_platform_smokes():
     platform = Counter(f"tests/test_{name}.py" for name in (
         "providers", "automatic_updates", "stable_update", "helper_termination",
         "lock_files", "install_config_safety", "repository_paths", "native_host_selection", "design_kit",
-        "undo", "lost_files", "finish_check", "hook_calls", "handover"))
+        "undo", "lost_files", "finish_check", "hook_calls", "handover", "parallel_workers"))
     windows = Counter(f"tests/test_{name}.py" for name in (
         "attestation_records", "verification_history", "rule_briefs", "workflow_efficiency"))
     aliases = Counter(f"tests/test_{name}.py" for name in (

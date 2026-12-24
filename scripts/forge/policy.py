@@ -685,7 +685,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "parallel", "phase": "implement",
-        "summary": "Build with several agents at once",
+        "summary": "Build with agents",
         "aliases": [], "examples": ["parallel plan --planning-dir planning/01-auth", "parallel run --planning-dir planning/01-auth --workers 4"],
     },
     {

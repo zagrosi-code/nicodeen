@@ -1,0 +1,225 @@
+"""How each host runs a worker, started by hand or unattended, and what its output tells about session, tokens and errors."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from functools import lru_cache
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+from typing import Any, NamedTuple
+
+from . import CLI_PATH
+from . import hosts as _hosts
+from . import markdown as _markdown
+from . import output as _output
+from . import usage as _usage
+from .command_args import INTERPRETER
+
+CLAUDE, CODEX, GEMINI = HOSTS = ("claude", "codex", "gemini")
+NAMES = {CLAUDE: "Claude Code", CODEX: "Codex", GEMINI: "Gemini CLI"}
+# What a host tells the commands it runs about itself. A worker that inherits it would take itself for its coordinator's session.
+OWN = re.compile(r"(?:CLAUDE|ANTHROPIC_|CODEX_|GEMINI_CLI|AI_AGENT$)")
+KEPT = re.compile(r"ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|CUSTOM_HEADERS|SMALL_FAST_MODEL_AWS_REGION|(?:BEDROCK|VERTEX|FOUNDRY|AWS)_\w+)"
+                  r"|CLAUDE_CONFIG_DIR|CLAUDE_CODE_(?:OAUTH_TOKEN|CLIENT_CERT|CLIENT_KEY|CLIENT_KEY_PASSPHRASE|(?:USE|SKIP)_\w+)"
+                  r"|CODEX_(?:HOME|API_KEY|CA_CERTIFICATE|SQLITE_HOME)")
+LIMIT = re.compile(r"\b(?:usage|session|rate|weekly|5-hour) limit\b|\bhit your (?:\w+ )?limit\b|\bquota\b|\btoo many requests\b|\b429\b", re.IGNORECASE)
+ALONE = ("Agent", "Task", "Workflow", "SendMessage", "CronCreate", "ScheduleWakeup", "RemoteTrigger")  # Claude Code's ways to start others, or itself later.
+
+
+class Told(NamedTuple):
+    """What a host's output says about one worker."""
+    session: str = ""
+    begun: bool = False  # It did something, so that there is a conversation to go on with.
+    model: str = ""
+    read: int = 0  # Tokens that went in, those from a cache included, and that came out.
+    cached: int = 0
+    wrote: int = 0
+    cost: float | None = None
+    said: str = ""  # Its last words.
+    error: str = ""
+    refused: tuple[str, ...] = ()  # What its permissions did not allow, as the rules that would.
+    over: bool = False
+
+    @property
+    def limited(self) -> bool:
+        """Whether the account ran out, which is no fault of the worker."""
+        return bool(self.error and LIMIT.search(self.error))
+
+
+def prompt(page: Path) -> str:
+    return f"Read {page} and do exactly what it says."
+
+
+def go_on(page: Path, unsettled: Iterable[str]) -> str:
+    """What an agent hears that has read its page already."""
+    return "\n".join(["Your section is not in yet. Settle this in your folder, and report again:", "", *(f"- {item}" for item in unsettled), "",
+                      f"Everything else in {page} still holds."])
+
+
+def default() -> str:
+    """The host this command runs in."""
+    if (host := _hosts.detect_host()) in HOSTS:
+        return host
+    raise ValueError(f"Say with --host which host builds: {', '.join(HOSTS)}.")
+
+
+def installed(host: str) -> str:
+    """The host's program."""
+    if not (program := shutil.which(host)):
+        raise ValueError(f"{NAMES[host]} is not installed here: `{host}` is not found.")
+    return program
+
+
+def others(host: str) -> list[str]:
+    """The hosts that are installed here beside one of them."""
+    return [name for name in HOSTS if name != host and shutil.which(name)]
+
+
+def by_hand(host: str, folder: Path, page: Path) -> dict[str, str]:
+    """The exact lines that start a worker: for an agent that starts others itself, and for a person at a terminal."""
+    ask = prompt(page)
+    line = {CLAUDE: ["claude", ask], CODEX: ["codex", "-C", str(folder), ask], GEMINI: ["gemini", "-i", ask]}[host]
+    go = f"cd {'/d ' if os.name == 'nt' else ''}{_output.pretty_command([str(folder)])} && "
+    return {"agent": ask, "terminal": ("" if host == CODEX else go) + _output.pretty_command(line)}
+
+
+def _allowed(checks: Iterable[list[str]]) -> list[str]:
+    """What Claude Code may run without asking: nicodeen's helper, and the section's checks with other arguments."""
+    rules = [f'Bash({INTERPRETER} "{CLI_PATH}" *)']
+    for check in checks:
+        words = check
+        while words and (words[0] == "env" or _markdown.ENV_ASSIGNMENT.fullmatch(words[0])):
+            words = words[1:]
+        runner = next((index for index, word in enumerate(words) if _markdown.is_test_command(_output.pretty_command(words[index:]))), 0)
+        until = next((index for index in range(runner + 1, len(words) + 1) if _markdown.is_test_command(_output.pretty_command(words[:index]))), 2)
+        rules += [f"Bash({_output.pretty_command(check)})", f"Bash({_output.pretty_command(words)})", f"Bash({_output.pretty_command(words[:until])} *)"]
+    return list(dict.fromkeys(rules))
+
+
+def unattended(host: str, *, session: str, again: bool, model: str | None, checks: Iterable[list[str]], more: Iterable[str]) -> list[str]:
+    """The command that runs a worker with nobody watching. It reads its prompt from stdin, and may write in its worktree alone."""
+    chosen = ["--model", model] if model else []
+    if host == CLAUDE:
+        argv = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+                "--allowedTools", *_allowed(checks), "--disallowedTools", *ALONE, "--resume" if again else "--session-id", session, *chosen, *more]
+    elif host == CODEX:
+        argv = ["codex", "exec", *(["resume"] if again else []), "--json", "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never"',
+                "-c", "agents.enabled=false", *chosen, *more, *([session] if again else []), "-"]
+    else:
+        argv = ["gemini", "--output-format", "stream-json", "--approval-mode", "auto_edit", "--skip-trust", "--allowed-tools",
+                f"run_shell_command({INTERPRETER})", "--resume" if again else "--session-id", session, *chosen, *more, "--prompt", ""]
+    return [installed(host), *argv[1:]]
+
+
+def environment(inherited: dict[str, str]) -> dict[str, str]:
+    return {key: value for key, value in inherited.items() if not OWN.match(key) or KEPT.fullmatch(key)}
+
+
+def _events(path: Path) -> Iterator[dict[str, Any]]:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue  # A line that is still being written, or a warning in between.
+                if isinstance(event, dict):
+                    yield event
+    except FileNotFoundError:
+        return
+
+
+def _counts(usage: Any, *names: str) -> int:
+    return sum(value for name in names if isinstance(usage, dict) and isinstance(value := usage.get(name), int))
+
+
+def _rule(denied: dict[str, Any]) -> str:
+    """The rule that allows what Claude Code refused."""
+    given = denied.get("tool_input")
+    return f"Bash({given['command']})" if isinstance(given, dict) and given.get("command") else str(denied.get("tool_name"))
+
+
+def _claude(events: Iterable[dict[str, Any]]) -> Told:
+    seen: dict[str, dict[str, Any]] = {}
+    told, words = Told(), ""
+    for event in events:
+        told = told._replace(session=event.get("session_id") or told.session, model=(event.get("subtype") == "init" and event.get("model")) or told.model)
+        message = event.get("message")
+        if event.get("type") == "assistant" and isinstance(message, dict):
+            seen[str(message.get("id"))] = message.get("usage") or {}
+            texts = [part["text"] for part in message.get("content") or [] if isinstance(part, dict) and isinstance(part.get("text"), str)]
+            words = "\n".join(texts) or words
+            told = told._replace(over=False, begun=True)
+        elif event.get("type") == "result":
+            seen = {"all": event.get("usage") or {}}
+            said, failed = str(event.get("result") or ""), event.get("is_error") or event.get("subtype") != "success"
+            refused = tuple(dict.fromkeys(_rule(row) for row in event.get("permission_denials") or [] if isinstance(row, dict)))
+            told = told._replace(over=True, cost=event.get("total_cost_usd"), error=(said or str(event.get("subtype"))) if failed else "", refused=refused)
+            words = said or words
+    cached = sum(_counts(usage, "cache_read_input_tokens") for usage in seen.values())
+    read = sum(_counts(usage, "input_tokens", "cache_creation_input_tokens") for usage in seen.values()) + cached
+    return told._replace(read=read, cached=cached, wrote=sum(_counts(usage, "output_tokens") for usage in seen.values()), said=words)
+
+
+def _codex(events: Iterable[dict[str, Any]]) -> Told:
+    told = Told()
+    for event in events:
+        kind, item = event.get("type"), event.get("item")
+        if kind == "thread.started":
+            told = told._replace(session=str(event.get("thread_id") or ""))
+        elif kind == "item.completed" and isinstance(item, dict) and item.get("type") != "error":  # Those are warnings.
+            told = told._replace(begun=True, said=str(item.get("text") or "") if item.get("type") == "agent_message" else told.said)
+        elif kind == "turn.completed":
+            usage = event.get("usage")
+            told = told._replace(over=True, error="", read=told.read + _counts(usage, "input_tokens"), cached=told.cached + _counts(usage, "cached_input_tokens"),
+                                 wrote=told.wrote + _counts(usage, "output_tokens"))
+        elif kind in {"turn.failed", "error"}:
+            error = event.get("error")
+            told = told._replace(over=told.over or kind == "turn.failed", error=str((error.get("message") if isinstance(error, dict) else event.get("message")) or kind))
+    return told
+
+
+def _gemini(events: Iterable[dict[str, Any]]) -> Told:
+    told = Told()
+    for event in events:
+        kind = event.get("type")
+        if kind == "init":
+            told = told._replace(session=str(event.get("session_id") or ""), model=str(event.get("model") or ""))
+        elif kind == "message" and event.get("role") == "assistant":
+            told = told._replace(begun=True, said=(told.said if event.get("delta") else "") + str(event.get("content") or ""))
+        elif kind == "result":
+            stats, error = event.get("stats"), event.get("error")
+            told = told._replace(over=True, read=_counts(stats, "input_tokens"), cached=_counts(stats, "cached"), wrote=_counts(stats, "output_tokens"),
+                                 error=str((error.get("message") if isinstance(error, dict) else error) or "") if event.get("status") != "success" else "")
+    return told
+
+
+def read(host: str, output: Path, errors: Path) -> Told:
+    """What one worker's output says so far. Where the host never came to a word, what it wrote as errors counts."""
+    return _read(host, output, errors, tuple((stat.st_size, stat.st_mtime_ns) if (stat := _stat(path)) else None for path in (output, errors)))
+
+
+def _stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=256)
+def _read(host: str, output: Path, errors: Path, _now: tuple) -> Told:
+    """Read once for each state of the files: a build looks at every worker each second."""
+    told = {CLAUDE: _claude, CODEX: _codex, GEMINI: _gemini}[host](_events(output))
+    if not told.over and not told.error and not told.begun and errors.is_file():
+        last = errors.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
+        told = told._replace(error=" ".join(last)[-400:])
+    return told
+
+
+def link(host: str, session: str, planning: Path) -> None:
+    """Count a worker's tokens in the usage of the plan it builds."""
+    if host in _usage.SESSION_VARIABLES and _usage.SESSION_RE.fullmatch(session) and (store := _usage._store(planning, None)):
+        _usage._add(store, planning, (host, session))

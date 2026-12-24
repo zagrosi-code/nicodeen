@@ -1,0 +1,267 @@
+"""A whole plan built by several agents at once, with pretended hosts: what the user gets, decides and sees."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+import pytest
+
+from attestation_support import PLAN, commit, forge as load, git, run
+from forge_test_helpers import ROOT, run_raw
+from parallel_support import Hosts, Part, desk, in_process, parallel, plan_repo, planned_project, records, until, write_files
+from runtime_support import runtime_scope
+from test_project_ledger import AUTH, BILLING
+
+ONE, TWO, THREE, FOUR = "section-01-one", "section-02-two", "section-03-three", "section-04-four"
+PARTS = {ONE: Part(("src/one.py", "tests/test_one.py")), TWO: Part(("src/two.py", "tests/test_two.py")),
+         THREE: Part(("src/three.py", "tests/test_three.py"), after=(ONE,)), FOUR: Part(("src/four.py", "tests/test_four.py"), after=(TWO, THREE))}
+PAIR = {name: PARTS[name] for name in (ONE, TWO)}
+
+
+@pytest.fixture(scope="module")
+def runtime():
+    with runtime_scope():
+        yield load()
+
+
+@pytest.fixture
+def hosts(runtime, tmp_path, monkeypatch):
+    in_process(runtime, monkeypatch)
+    return Hosts(tmp_path / "bin", monkeypatch)
+
+
+def build(runtime, repo: Path, *args: str, code: int = 0) -> dict:
+    return parallel(runtime, repo, "run", *args, code=code)
+
+
+def do(runtime, shown: str, answer: str = "", code: int = 0) -> dict:
+    """Run a command as it was shown, with an answer where it asks for one."""
+    words = [answer if word.startswith("<") else word for word in shlex.split(shown)]
+    got, said = run(runtime, *words[2:])
+    assert got == code, said
+    return said
+
+
+def test_run_builds_the_whole_plan(runtime, tmp_path, monkeypatch):
+    """Two agents of two hosts build four sections that wait for each other, through the real commands."""
+    hosts, repo = Hosts(tmp_path / "bin", monkeypatch), plan_repo(tmp_path, PARTS)
+    done = run_raw("parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--workers", "2", "--host", "claude", "--host", "codex",
+                   "--model", "codex=fast", "--pretty", timeout=900)
+    assert done.returncode == 0, done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[0].startswith("4 of 4 sections are in: ") and "4k tokens in (90% cached) and 200 out, $0.50 at API prices." in lines[0], lines[0]
+    assert [line.split(":")[0].strip() for line in lines[1:5]] == list(PARTS) and all(": in [" in line for line in lines[1:5])
+    assert set(records(repo)) == set(PARTS) and [records(repo)[name]["model"] for name in (ONE, TWO)] == ["fake-model-1", "fast"]
+    told = [line[6:] for line in done.stderr.splitlines() if line[2:3] == ":"]
+    assert told.index(f"{ONE} came in as {records(repo)[ONE]['commit'][:9]}") < told.index(f"handing out {THREE}"), told
+    assert not (repo.parent / "repo-workers").exists() and not git(repo, "branch", "--list", "nicodeen/*") and not git(repo, "status", "--porcelain", "-uno")
+    assert [hosts.log(name)[0]["host"] for name in PARTS] == ["claude", "codex", "claude", "codex"]
+    assert {hosts.log(name)[0]["worker"] for name in PARTS} == {"1", "2"} and all(len(hosts.log(name)) == 1 for name in PARTS)
+    status = parallel(runtime, repo, "status")
+    assert do(runtime, status["next_command"])["outcome"] == "passed", "what comes next is the check of the whole plan"
+
+
+def test_interrupted_run_goes_on(runtime, hosts, tmp_path):
+    """The command that builds is killed. Its agents work on, and the same command goes on with what they did."""
+    repo = plan_repo(tmp_path, PARTS)
+    hosts.play(one=["wait"], two=["wait"])
+    words = ["parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--workers", "2", "--host", "claude"]
+    with subprocess.Popen([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *words], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as coordinator:
+        try:
+            until(lambda: hosts.log(ONE) and hosts.log(TWO))
+            assert "Another command is building feature" in build(runtime, repo, code=1)["error"]
+        finally:
+            coordinator.kill()
+    status = parallel(runtime, repo, "status")
+    assert [row["now"] for row in status["sections"]] == ["works", "works", "waits", "waits"] and "parallel run" in status["next_command"]
+    (hosts.folder / "go").touch()
+    until(lambda: all(row["now"] == "ended" for row in parallel(runtime, repo, "status")["sections"][:2]))
+    assert build(runtime, repo)["state"] == "in" and set(records(repo)) == set(PARTS)
+    assert all(len(hosts.log(name)) == 1 for name in PARTS), "no agent had to start again"
+
+
+def test_a_question_is_answered(runtime, hosts, tmp_path):
+    """The other section goes on meanwhile, and the answer reaches the agent that asked."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["ask", "build"])
+    report = build(runtime, repo, "--host", "claude", code=1)
+    assert report["decide"][0]["says"] == "it asks: Which one is right?"
+    assert build(runtime, repo, code=1)["headline"].startswith("1 of 2 sections is in, 1 handed out")
+    do(runtime, report["decide"][0]["ways"]["answer"], "The left one.")
+    assert build(runtime, repo)["state"] == "in"
+    asked = hosts.log(ONE)[1]
+    assert asked["again"] and "You asked: Which one is right?" in asked["asked"] and "The coordinator says: The left one." in asked["asked"]
+
+
+def test_a_lie_is_sent_back(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["lie", "build"])
+    report = build(runtime, repo, "--host", "claude")
+    first = report["sections"][0]
+    assert first["sent_back"] == 1 and "no recorded run shows it" in hosts.log(ONE)[1]["asked"] and set(records(repo)) == set(PAIR)
+
+
+def test_one_that_never_gets_there_is_shown(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["barred"])
+    report = build(runtime, repo, "--host", "claude", "--tries", "1", code=1)
+    decide = report["decide"][0]
+    assert decide["says"].startswith("it went back 1 time, and still its section asks for") and len(hosts.log(ONE)) == 2
+    assert decide["says"].endswith(". Its last words: Done. Its host did not allow it Bash(make fixtures)") and "'Bash(make fixtures)'" in decide["ways"]["allow it that"]
+    do(runtime, decide["ways"]["allow it that"])
+    build(runtime, repo, code=1)
+    assert ["Bash(make fixtures)" in entry["args"] for entry in hosts.log(ONE)] == [False, False, True, True], "it keeps what it was allowed"
+    hosts.play(one=["build"])
+    do(runtime, decide["ways"]["give it to a new agent"])
+    assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True, True, True, False]
+
+
+def test_sections_that_meet_in_a_file_nobody_named(runtime, hosts, tmp_path):
+    """One answer settles the file for every section, and the one that comes second settles the clash."""
+    repo = plan_repo(tmp_path, PAIR, files={"shared.txt": ""})
+    hosts.play(one=["outside", "settle"], two=["outside", "settle"])
+    report = build(runtime, repo, "--host", "codex", "--workers", "2", code=1)
+    while len(report["decide"]) < 2:  # The first one is told at once.
+        report = build(runtime, repo, code=1)
+    says = [item["says"] for item in report["decide"]]
+    assert all("it changed shared.txt, which its section does not name. It says: It works as its section says." in item for item in says), says
+    report = do(runtime, report["decide"][0]["ways"]["let every section write it, and go on"])
+    assert report["state"] == "in" and sorted((repo / "shared.txt").read_text().splitlines()) == ["src/one.py", "src/two.py"]
+    assert sorted(row.get("sent_back", 0) for row in report["sections"]) == [0, 1]
+
+
+def test_a_limit_waits_for_somebody(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["limit", "build"])
+    report = build(runtime, repo, "--host", "claude", code=1)
+    assert "its host is at a limit: You've hit your usage limit." in report["decide"][0]["says"]
+    assert set(report["decide"][0]["ways"]) >= {"go on", "go on with Codex"}
+    assert do(runtime, report["decide"][0]["ways"]["go on"])["state"] == "in" and hosts.log(ONE)[1]["again"] is False
+
+
+def test_an_error_of_the_host_is_tried_again(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["broken", "build"], two=["silent", "build"])
+    report = build(runtime, repo, "--host", "claude")
+    assert report["state"] == "in" and report["notes"][0].startswith("One at a time: there is too little to build")
+    assert len(hosts.log(ONE)) == 2 and "it ended without a report" in hosts.log(TWO)[1]["asked"]
+
+
+def test_a_command_can_answer_before_the_end(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["wait"], two=["wait"])
+    report = build(runtime, repo, "--host", "claude", "--workers", "2", "--wait", "0")
+    assert (report["success"], report["state"]) == (True, "works") and [row["now"] for row in report["sections"]] == ["works", "works"]
+    (hosts.folder / "go").touch()
+    assert build(runtime, repo)["state"] == "in" and len(hosts.log(ONE)) == 1
+
+
+def test_stop_ends_the_command_that_builds(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["hang", "build"], two=["hang", "build"])
+    words = ["parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--host", "claude", "--workers", "2"]
+    with subprocess.Popen([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as coordinator:
+        try:
+            until(lambda: all((path := desk(repo, name) / PARTS[name].owns[0]).is_file() and path.read_text() == "half\n" for name in PAIR))
+            assert parallel(runtime, repo, "stop")["stopped"] == [ONE, TWO]
+            said = json.loads(coordinator.communicate(timeout=120)[0])
+        finally:
+            coordinator.kill()
+    assert (said["success"], said["state"]) == (True, "stopped") and "decide" not in said
+    assert build(runtime, repo)["state"] == "in" and [entry["again"] for entry in hosts.log(ONE)] == [False, True]
+
+
+def test_sections_can_be_given_up(runtime, hosts, tmp_path):
+    """They are free again, and what an agent wrote stays in its worktree."""
+    repo = plan_repo(tmp_path, PAIR)
+    hosts.play(one=["hang", "build"], two=["wait", "build"])
+    build(runtime, repo, "--host", "claude", "--workers", "2", "--wait", "0")
+    half = desk(repo, ONE)
+    until(lambda: (half / "src/one.py").is_file() and (half / "src/one.py").read_text() == "half\n" and hosts.log(TWO))
+    said = parallel(runtime, repo, "stop", "--give-up")
+    assert said["stopped"] == [ONE, TWO] and said["not_in"] == {ONE: f"{half} stays, because it has changes that are not committed: src/one.py, tests/test_one.py"}
+    assert not half.with_name(TWO).exists() and git(repo, "branch", "--list", "nicodeen/*", "--format=%(refname:short)") == f"nicodeen/feature/{ONE}"
+    assert "with_agents" not in run(runtime, "status", "--path", str(repo / PLAN))[1] and runtime.parallel_marker.read(half) is None
+    assert re.match(r"0 of 2 sections are in, 2 not handed out: .*tokens in", parallel(runtime, repo, "status")["headline"]), "what they took still counts"
+    assert build(runtime, repo)["state"] == "in" and (half / "src/one.py").read_text() == "half\n"
+    assert [entry["again"] for entry in hosts.log(ONE)] == [False, False] and not half.with_name(TWO).exists()
+
+
+def test_the_users_own_changes_stop_only_the_next_hand_out(runtime, hosts, tmp_path):
+    repo = plan_repo(tmp_path, {ONE: PARTS[ONE], TWO: Part(PARTS[TWO].owns, after=(ONE,))})
+    hosts.play(one=["wait"])
+    build(runtime, repo, "--host", "claude", "--wait", "0")
+    write_files(repo, {"mine.txt": "mine\n"})
+    commit(repo, "my own commit")
+    (hosts.folder / "go").touch()
+    until(lambda: parallel(runtime, repo, "status")["sections"][0]["now"] == "ended")
+    parallel(runtime, repo, "merge")
+    (repo / "mine.txt").write_text("changed\n")
+    report = build(runtime, repo, code=1)
+    assert report["came_in"] == [] and "it could not start: no commit has your changes to mine.txt" in report["decide"][0]["says"]
+    commit(repo, "my change")
+    assert do(runtime, report["decide"][0]["ways"]["try again"])["state"] == "in" and (repo / "mine.txt").read_text() == "changed\n"
+
+
+def test_units_of_a_project_are_built_together(runtime, hosts, tmp_path):
+    """The units that can go on are built at once, and the first one to finish is named."""
+    repo, project = planned_project(tmp_path)
+    where = ("--project-dir", str(project), "--target-dir", str(repo))
+    code, report = run(runtime, "parallel", "run", *where, "--host", "claude", "--workers", "4")
+    assert code == 0 and report["headline"].startswith("4 of 4 sections are in")
+    assert f"{AUTH}/section-01-auth" in [row["section"] for row in report["sections"]] and str(project / AUTH) in report["next_command"]
+    assert BILLING in str(run(runtime, "parallel", "status", *where)[1]["other_units"])
+
+
+def test_every_way_out_of_a_decision_is_a_command(runtime, hosts, tmp_path):
+    """What the output shows can be run as it stands."""
+    repo = plan_repo(tmp_path, {**PAIR, THREE: Part(PARTS[THREE].owns)}, files={"shared.txt": ""})
+    hosts.play(one=["outside"], two=["ask"], three=["limit"])
+    while len(build(runtime, repo, "--host", "claude", "--workers", "3", code=1)["decide"]) < 3:
+        pass  # It answers as soon as there is something new to decide.
+    status, parser = parallel(runtime, repo, "status"), runtime.cli.build_parser()
+    shown = [way for item in status["decide"] for way in item["ways"].values()] + [status["next_command"]]
+    assert len(shown) >= 7, shown
+    for command in shown:
+        parser.parse_args(shlex.split(command)[2:])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="A name with these characters cannot be made on Windows")
+def test_a_plan_with_an_odd_name(runtime, hosts, tmp_path):
+    """Spaces and quotes in the paths reach the agents, the commands and the branches whole."""
+    folder = tmp_path / "it's a \"place\" $HOME"
+    folder.mkdir()
+    repo = plan_repo(folder, PAIR)
+    odd = repo / "planning/my plan (new)"
+    (repo / PLAN).rename(odd)
+    commit(repo, "rename the plan")
+    code, report = run(runtime, "parallel", "run", "--planning-dir", str(odd), "--target-dir", str(repo), "--host", "claude", "--host", "codex")
+    assert code == 0 and report["state"] == "in" and all(len(hosts.log(name)) == 1 for name in PAIR), report
+
+
+def test_help_names_the_parallel_commands(runtime, tmp_path):
+    code, found = run(runtime, "help", "--target-dir", str(tmp_path), "--question", "Can four agents build this plan at once?")
+    assert code == 0 and found["topic"] == "parallel" and {"parallel plan", "parallel run", "parallel status"} <= set(found["commands"]), found
+
+
+@pytest.mark.parametrize("page", ["docs7/parallel.mdx", "skills/implement/references/parallel.md"])
+def test_every_shown_command_parses(runtime, page, capsys):
+    """Commands and options as the guide and the agent's reference write them, also in the middle of a sentence."""
+    text = (ROOT / page).read_text(encoding="utf-8")
+    shown = [line.removesuffix(" --pretty") for line in re.findall(r'^python3 "[^"]+" (parallel .+)$', text, re.MULTILINE)]
+    inline = [f"{command} --planning-dir plan" for command in re.findall(r"`(parallel [a-z]+(?: -[^`]+)?)`", text)]
+    assert len(shown) >= 3 and {line.split()[1] for line in [*shown, *inline]} >= {"plan", "run", "status", "start", "merge", "stop"}
+    parser = runtime.cli.build_parser()
+    for command in [*shown, *inline]:
+        parser.parse_args([*shlex.split(command), *(["--section", "one"] if command.startswith("parallel resume --pl") else [])])
+    for option in re.findall(r"`(--[a-z-]+ [^`]+)`", text):
+        parser.parse_args(["parallel", "run", "--planning-dir", "plan", *shlex.split(option)])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["parallel", "run", "--help"])
+    assert set(re.findall(r"`(--[a-z-]+)`", text)) <= set(re.findall(r"--[a-z-]+", capsys.readouterr().out))

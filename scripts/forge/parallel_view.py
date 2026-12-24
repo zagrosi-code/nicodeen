@@ -1,0 +1,299 @@
+"""The picture of a parallel build: where each section stands and why, what waits for a decision, and what it took."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from . import actions as _actions
+from . import markdown as _markdown
+from . import mutable_inputs as _mutable_inputs
+from . import output as _output
+from . import parallel_choice as _choice
+from . import parallel_claims as _claims
+from . import parallel_hosts as _hosts
+from . import parallel_ledger as _ledger
+from . import parallel_marker as _marker
+from . import parallel_rehearse as _rehearse
+from . import parallel_worker as _worker
+from . import state as _state
+from .command_args import command
+
+IN, MAKING, NEW, ENDED, BACK, AGAIN, READY, DECIDE = "in", "being set up", "handed out", "ended", "goes back", "goes on", "ready", "yours to decide"
+AT_WORK = {_worker.WORKS, _worker.QUIET}
+TRIES = 2  # How often a worker goes on by itself before somebody has to look.
+QUESTION, JUDGED, TIRED, REVIEW, LIMIT, STOPPED, TROUBLE, SILENT, OPEN = "question", "judged", "tries", "review", "limit", "stopped", "trouble", "silent", "open"
+
+
+class Stage(NamedTuple):
+    """Where a section stands, and what comes next for it."""
+    now: str
+    says: str = ""
+    kind: str = ""  # Which decision it waits for, or why it goes back.
+    open: tuple[str, ...] = ()  # What its worker has to settle.
+
+
+def _moment(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+def _tried(worker: _ledger.Worker) -> int:
+    """How often it went on by itself since somebody last had a say in it."""
+    count = 0
+    for attempt in reversed(worker.attempts):
+        if attempt.why not in {_worker.AGAIN, _worker.BACK}:
+            break
+        count += 1
+    return count
+
+
+def stage(run: _ledger.Run, worker: _ledger.Worker, begun: datetime | None = None) -> Stage:
+    """Where a section stands. `begun` is when somebody told the build to go on: what stopped a worker before that is over."""
+    found = _stage(run, worker, begun)
+    if (found.now in {BACK, AGAIN} or found.kind == STOPPED) and not worker.attempts[-1].folder:  # Only whoever started its agent can send it back.
+        return found._replace(now=DECIDE, says=found.says or "; ".join(found.open), kind=OPEN)
+    return found
+
+
+def _stage(run: _ledger.Run, worker: _ledger.Worker, begun: datetime | None) -> Stage:
+    if worker.recorded_at:
+        return Stage(IN)
+    if not worker.ready_at:
+        return Stage(MAKING)
+    if not worker.attempts:
+        return Stage(NEW, "nobody started it yet")
+    pulse, attempt = _worker.pulse(run, worker), worker.attempts[-1]
+    if pulse.now == _worker.QUIET and pulse.seen:
+        return Stage(pulse.now, f"no sign of life for {(datetime.now(UTC) - pulse.seen).total_seconds() // 60:.0f} minutes", pulse.now)
+    if pulse.now == _worker.WORKS:
+        return Stage(pulse.now)
+    tries = run.options.get("tries", TRIES)
+    tired = _tried(worker) >= tries
+    if trouble := worker.trouble:
+        if trouble["theirs"]:
+            if tired and trouble["kind"] not in _worker.CAME_IN:
+                return Stage(DECIDE, f"it went back {_output.plural(tries, 'time')}, and still {trouble['says']}", TIRED, (trouble["says"],))
+            return Stage(BACK, kind=trouble["kind"], open=(trouble["says"],))
+        if begun is None or _moment(trouble["at"]) > begun:
+            return Stage(DECIDE, trouble["says"], TROUBLE)
+    said = _claims.told(worker)
+    reported = bool(said.get("at")) and _moment(said["at"]) >= _moment(attempt.started_at)
+    if reported and said["status"] == _claims.BLOCKED:
+        return Stage(DECIDE, f"it asks: {said['question']}", QUESTION, (f"You asked: {said['question']}",))
+    if not reported and pulse.now == _worker.NONE:
+        waited = (datetime.now(UTC) - _moment(attempt.started_at)).total_seconds() > _worker.QUIET_MINUTES * 60
+        return Stage(DECIDE if waited else pulse.now, "nothing shows that anybody works on it", SILENT)
+    if not reported and (cut := _cut_short(run, worker, pulse)):
+        kind, why = cut
+        opens = ("You were interrupted. Go on from what is in your folder.",)
+        if kind in {STOPPED, LIMIT}:
+            ended = pulse.seen or _moment(attempt.started_at)
+            return Stage(AGAIN, why, kind, opens) if begun and ended < begun else Stage(DECIDE, why, kind, opens)
+        return Stage(DECIDE, f"it went on by itself {_output.plural(tries, 'time')}, and ended again: {why}", TIRED, opens) if tired else Stage(AGAIN, why, kind, opens)
+    if not worker.checked or pulse.seen and _moment(worker.checked) < pulse.seen:
+        return Stage(ENDED, "nobody held its words against its work yet")
+    if worker.found:
+        opens = tuple(row["says"] for row in worker.found)
+        known = said.get("told", []) if reported else []
+        if all(row["judged"] and row["id"] in known for row in worker.found):
+            return Stage(DECIDE, "; ".join(opens) + (f". It says: {_markdown.brief(said['summary'], 400)}" if said.get("summary") else ""), JUDGED, opens)
+        if tired:
+            return Stage(DECIDE, f"it went back {_output.plural(tries, 'time')}, and still {'; '.join(opens)}", TIRED, opens)
+        return Stage(BACK, open=opens)
+    if not _state.review_deferrable(Path(worker.planning)):
+        return Stage(DECIDE, "nothing is open, and the depth of its plan asks for a review before it comes in", REVIEW)
+    return Stage(READY)
+
+
+def _cut_short(run: _ledger.Run, worker: _ledger.Worker, pulse: _worker.Pulse) -> tuple[str, str] | None:
+    """What kept a worker from finishing, and in words; None when it ended by itself."""
+    said = _worker.told(run, worker)
+    if pulse.why == _worker.STOPPED:
+        return STOPPED, pulse.why
+    if said.limited:
+        return LIMIT, f"its host is at a limit: {said.error}"
+    if pulse.now == _worker.DEAD:
+        return pulse.now, "its agent is gone without a word" + (f": {said.error}" if said.error else "")
+    return (pulse.now, pulse.why or f"its host reports {said.error}") if pulse.why or said.error else None
+
+
+def _besides(run: _ledger.Run, worker: _ledger.Worker, stage: Stage) -> str:
+    """What the output of its host adds to a decision."""
+    last = _worker.told(run, worker)
+    return (f". Its last words: {_markdown.brief(last.said, 300).rstrip('.')}" if stage.kind == TIRED and last.said else "") + (
+        f". Its host did not allow it {_markdown.some([_markdown.brief(rule, 120) for rule in last.refused])}" if last.refused else "")
+
+
+def ways(run: _ledger.Run, worker: _ledger.Worker, stage: Stage) -> dict[str, str]:
+    """What settles a decision about a section, and the command for each."""
+    def say(action: str, *words: str) -> str:
+        return _output.shell_command(command("parallel", action, *run.flags, "--section", worker.section, *words))
+
+    refused = [rule for rule in _worker.told(run, worker).refused if rule == _markdown.brief(rule, 200)]
+    back = {"send it back": say("resume", "--say", "<what to do>"), **({"allow it that": say("resume", "--", "--allowedTools", *refused)} if refused else {})}
+    again, launch = {"go on": go_on(run)}, {"start an agent on it": say("resume", "--launch")}
+    if stage.kind == JUDGED:
+        shared = [row["id"].partition(":")[2] for row in worker.found if row["id"].startswith(f"{_claims.OUTSIDE}:")]
+        accept = say("check", *(word for row in worker.found for word in ("--accept", row["id"])), "--reason", "<why it is meant>")
+        return {"accept it": accept, **({"let every section write it, and go on": go_on(run, *(word for path in shared for word in ("--share", path)))}
+                                        if len(shared) == len(worker.found) else {}), **back}
+    return {QUESTION: {"answer": say("resume", "--say", "<the answer>")}, TIRED: {**back, "give it to a new agent": say("resume", "--fresh")},
+            REVIEW: {"read it": f"git -C {_output.pretty_command([worker.worktree])} diff {worker.base[:12]}",
+                     "bring it in": say("merge", "--review-status", "pass", "--review-model", "<model>"), **back},
+            LIMIT: {**again, **{f"go on with {_hosts.NAMES[host]}": say("resume", "--host", host) for host in _hosts.others(worker.attempts[-1].host)}},
+            STOPPED: again, TROUBLE: again, SILENT: {"get the words that start one": say("resume"), **launch},
+            OPEN: {"send it back": say("resume"), **launch}, _worker.QUIET: {"end it": say("stop")}}.get(stage.kind, {})
+
+
+def go_on(run: _ledger.Run, *words: str) -> str:
+    """The command that goes on with a build. Agents that somebody starts by hand get no headless ones beside them."""
+    return _output.shell_command(command("parallel", "run" if run.headless else "start" if words else "merge", *run.flags, *words))
+
+
+class Picture:
+    """A build as it stands: its ledger, the plans it builds, and which sections of them can go on."""
+
+    def __init__(self, run: _ledger.Run, args: argparse.Namespace):
+        self.run, self.args = run, args
+        self.begun: datetime | None = None
+        self.read()
+
+    def read(self) -> None:
+        """Read the plans again: a section that came in changes what can start."""
+        self.plans, self.others = _choice.plans(self.args)
+        self.work = _choice.OpenWork(self.plans, share=self.run.options.get("share", []), apart=self.run.options.get("apart", []))
+
+    @property
+    def workers(self) -> int:
+        """How many work at once: as many as somebody said, else as many as it pays to have."""
+        return self.run.options.get("workers") or self.work.pays(None).enough
+
+    def stages(self) -> dict[str, Stage]:
+        return {worker.section: stage(self.run, worker, self.begun) for worker in self.run.open_workers}
+
+    def next(self, stages: dict[str, Stage]) -> tuple[list[str], list[_choice.Wait]]:
+        """What can be handed out beside what is, and why the rest waits."""
+        at_work = [name for name, found in stages.items() if found.now in AT_WORK]
+        return self.work.now(self.workers, running=at_work, held=[name for name in stages if name not in at_work])
+
+    def decisions(self, stages: dict[str, Stage]) -> list[dict[str, Any]]:
+        return [{"section": name, "says": found.says + _besides(self.run, self.run.workers[name], found), "ways": ways(self.run, self.run.workers[name], found)}
+                for name, found in stages.items() if found.now in {DECIDE, _worker.QUIET}]
+
+    def headline(self, stages: dict[str, Stage]) -> str:
+        built = len({plan.name(section) for plan in self.plans for section in plan.built} | self.run.workers.keys() - stages.keys())
+        working = sum(found.now in AT_WORK for found in stages.values())
+        others = len(self.work.tasks) - len(stages)
+        parts = [f"{built} of {_output.plural(built + len(self.work.tasks), 'section')} {'is' if built == 1 else 'are'} in",
+                 *([f"{working} being built"] if working else []), *([f"{len(stages) - working} handed out"] if len(stages) > working else []),
+                 *([f"{others} not handed out"] if others else [])]
+        return ", ".join(parts) + took([*self.run.spent, *(_worker.spent(self.run, worker) for worker in self.run.workers.values())]) + "."
+
+    def rows(self, stages: dict[str, Stage]) -> list[dict[str, Any]]:
+        """Each section that was handed out or waits, in the order of the plan."""
+        waits = {item.section: item.text for item in self.next(stages)[1]}
+        handed = [_row(self.run, worker, stages.get(name, Stage(IN))) for name, worker in self.run.workers.items()]
+        return [*handed, *({"section": name, "now": "waits" if name in waits else "can start", "says": waits.get(name, "")}
+                           for name in self.work.tasks if name not in stages)]
+
+    def after(self, stages: dict[str, Stage]) -> dict[str, str]:
+        """What comes next for the whole build."""
+        if self.work.tasks:
+            return {"next_command": go_on(self.run)}
+        waiting = [Path(self.run.what) / unit for unit, why in self.others.items() if why == _choice.FINISH]
+        for folder in [*(plan.folder for plan in self.plans), *waiting][:1]:
+            finish = _actions.implementation_commands(folder, target_dir=_mutable_inputs.target_directory(folder))
+            return {"next_action": finish["next_action"],
+                    "next_command": _output.shell_command(finish["commands"].get("verify_integration") or finish["commands"]["postflight"])}
+        return {"next_action": "; ".join(f"{unit} {why}" for unit, why in self.others.items()) or "every unit is built"}
+
+
+def _row(run: _ledger.Run, worker: _ledger.Worker, found: Stage) -> dict[str, Any]:
+    spent = _worker.spent(run, worker)
+    back = sum(attempt.why in {_worker.BACK, _worker.MERGED} for attempt in worker.attempts)
+    hosts = list(dict.fromkeys(attempt.host for attempt in worker.attempts if attempt.host))
+    row = {"section": worker.section, "now": found.now, "says": found.says, "hosts": hosts, **spent, "sent_back": back, "start": worker.start[:9],
+           "merge": worker.merge[:9], "accepted": worker.accepted, "worktree": "" if worker.cleaned_at else worker.worktree}
+    if found.now in AT_WORK and (seen := _worker.pulse(run, worker).seen):
+        row["seconds_since_a_sign_of_life"] = round((datetime.now(UTC) - seen).total_seconds())
+    return {key: value for key, value in row.items() if value not in ("", 0, 0.0, None, [], {})}
+
+
+def _amount(count: int) -> str:
+    return f"{count / 1e6:.1f}M" if count >= 1e6 else f"{count / 1e3:.0f}k" if count >= 1e3 else str(count)
+
+
+def took(spent: list[dict[str, Any]]) -> str:
+    """Time, tokens and cost of some work, as the end of a sentence."""
+    total = {name: sum(item[name] or 0 for item in spent) for name in ("minutes", "read", "cached", "wrote", "cost")}
+    parts = [f"{total['minutes']:.0f} agent minutes"] if total["minutes"] >= 1 else []
+    if total["read"]:
+        parts.append(f"{_amount(total['read'])} tokens in ({100 * total['cached'] // total['read']}% cached) and {_amount(total['wrote'])} out")
+    if total["cost"]:
+        parts.append(f"${total['cost']:.2f} at API prices")
+    return ": " + ", ".join(parts) if parts else ""
+
+
+def line(row: dict[str, Any]) -> str:
+    """One section in one line."""
+    who = "/".join(row.get("hosts", [])) + (f" ({', '.join(row['models'])})" if row.get("models") else "")
+    facts = [who, took([{"cost": None, "read": 0, "cached": 0, "wrote": 0, "minutes": 0, **row}]).removeprefix(": ")]
+    if "merge" in row:
+        facts.append(f"{row['start']} to {row['merge']}")
+    if "sent_back" in row:
+        facts.append(f"sent back {_output.plural(row['sent_back'], 'time')}")
+    if "seconds_since_a_sign_of_life" in row:
+        facts.append(f"last sign of life {row['seconds_since_a_sign_of_life']} seconds ago")
+    facts += [f"accepted {name}: {why}" for name, why in row.get("accepted", {}).items()]
+    return f"  {row['section']}: {row['now']}" + (f", {row['says']}" if row.get("says") else "") + (f" [{'; '.join(filter(None, facts))}]" if any(facts) else "")
+
+
+def clash_text(clash: dict[str, Any]) -> str:
+    return f"Ahead: {clash['section']} will clash in {_choice.listed(clash['paths'])} with {_choice.listed(clash['others'] or ['what came in'])}."
+
+
+def text(answer: dict[str, Any]) -> list[str]:
+    """What a command says about a build, in lines."""
+    if "error" in answer:
+        return [answer["error"]]
+    lines = [answer["headline"]] if "headline" in answer else []
+    lines += [f"  {name}: came in" for name in answer.get("came_in", []) if not answer.get("sections")]
+    lines += [f"  {name}: stopped" for name in answer.get("stopped", [])]
+    told = {item["section"] for item in answer.get("decide", [])}  # Why is said there.
+    lines += [line({**row, "says": ""} if row["section"] in told else row) for row in answer.get("sections", [])]
+    lines += [f"  {name}: {why}" for name, why in answer.get("not_in", {}).items()]
+    lines += map(clash_text, answer.get("ahead", []))
+    if answer.get("decide"):
+        lines.append("Yours to decide:")
+        for item in answer["decide"]:
+            lines += [f"  {item['section']}: {item['says']}", *(f"    To {to}: {way}" for to, way in item["ways"].items())]
+    for item in answer.get("start", []):
+        lines += [f"{item['section']}, in {item['worktree']}:", *([f"  {item['terminal']}"] if "terminal" in item else []), *([f"  or tell an agent: {item['agent']}"] if "agent" in item else [])]
+    lines += answer.get("notes", [])
+    if "next_action" in answer:
+        lines.append(f"Next: {answer['next_action']}")
+    if "next_command" in answer:
+        lines.append(f"{'' if 'next_action' in answer else 'Next: '}{answer['next_command']}")
+    return lines
+
+
+def status(args: argparse.Namespace) -> int:
+    """Show a build as it is now. Nothing changes."""
+    what, target = _ledger.named(args)
+    run = _ledger.find(what, target)
+    if run is None:
+        flag = "--project-dir" if args.project_dir else "--planning-dir"
+        return _output.print_json({"success": True, "headline": f"No section of {what.name} is handed out yet.", "sections": [],
+                                   "next_command": _output.shell_command(command("parallel", "plan", flag, str(what)))}, text=text)
+    picture = Picture(run, args)
+    stages = picture.stages()
+    if args.ahead:
+        clashes = _rehearse.ahead(run, run.open_workers)
+        with _ledger.edit(run) as saved:
+            saved.ahead = [clash._asdict() for clash in clashes]
+    ahead = [clash for clash in run.ahead if clash["section"] in stages]
+    then = {"next_action": "A command builds it now: wait for that."} if _marker.busy(run.folder) else picture.after(stages)
+    return _output.print_json({"success": True, "headline": picture.headline(stages), "sections": picture.rows(stages), "decide": picture.decisions(stages),
+                               **({"ahead": ahead} if ahead else {}), **({"other_units": picture.others} if picture.others else {}), **then}, text=text)

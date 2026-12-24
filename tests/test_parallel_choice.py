@@ -6,11 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from attestation_support import PLAN, commit, forge as load, run
+from attestation_support import PLAN, forge as load, run
 from forge_test_helpers import run_text
-from parallel_support import Part, commit_files, parallel, plan_repo, write_files, write_sections
-from test_compact_plan import make_plan
-from test_project_ledger import AUTH, BILLING, UNITS, project_repo
+from parallel_support import Part, commit_files, parallel, plan_repo, planned_project, write_files
+from test_project_ledger import AUTH, BILLING
 
 ONE, TWO, THREE, FOUR = "section-01-one", "section-02-two", "section-03-three", "section-04-four"
 
@@ -129,15 +128,7 @@ def test_a_section_that_names_a_new_file_of_another_one_comes_after_it(runtime, 
 
 
 def test_ready_units_of_a_project_are_taken_together(runtime, tmp_path):
-    units = (*UNITS, ("03-search", "REQ-003", "none", "src/search.py"), ("04-mail", "REQ-004", "none", "src/mail.py"))
-    source = "# Requirements\n\nREQ-001: Sign users in.\nREQ-002: Bill signed-in users.\nREQ-003: Search.\nREQ-004: Mail.\n"
-    repo, project = project_repo(tmp_path, units, source)
-    for unit, number, name in ((AUTH, 1, "auth"), ("03-search", 3, "search")):
-        make_plan(project / unit)
-        write_sections(project / unit, {f"section-01-{name}": Part((f"src/{name}.py",)), f"section-02-{name}s": Part((f"src/{name}s.py",))})
-        for path in (project / unit).rglob("*.md"):
-            path.write_text(path.read_text().replace("REQ-001", f"REQ-00{number}"))
-    commit(repo, "plans")
+    repo, project = planned_project(tmp_path)
     code, report = run(runtime, "parallel", "plan", "--project-dir", str(project), "--target-dir", str(repo), "--workers", "4")
     assert code == 0, report
     assert report["now"] == [f"{AUTH}/section-01-auth", f"{AUTH}/section-02-auths", "03-search/section-01-search", "03-search/section-02-searchs"]

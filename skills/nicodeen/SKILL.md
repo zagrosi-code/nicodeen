@@ -44,7 +44,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
-| Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
+| Admitted plan or interrupted implementation, also with [several agents](../implement/references/parallel.md) | [Implement](../implement/SKILL.md) |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove an agent's leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
@@ -62,8 +62,8 @@ Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it;
 `SKILL.md`.
 
 Resume a project with `status --path "{project_dir}"`, the folder of its `project-manifest.md`. Its ledger
-gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes failing
-and stale evidence first, after any changed requirement. `project-reverify` first lists a unit's recorded checks:
+gives each `REQ-*` its unit, state and evidence; follow the `next_action` each call returns, which takes changed
+requirements first, then failing and stale evidence. `project-reverify` first lists a unit's recorded checks:
 approve only test commands the unit's plan or journeys name, asking the user about any other, by running its
 `next_command` with a host timeout above `--timeout` times its checks, or in the background. Debug a failing rerun
 in that unit's folder.
@@ -78,7 +78,7 @@ keep the default route unless the user opts in.
 
 A request to build covers planning and implementation; don't ask again at each phase. A
 plan, audit, or review-only request stops there. Ask only about decisions that
-materially affect the result. The user's authorization governs commits and publishing.
+affect the result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 

@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+import json
+import os
 from pathlib import Path
 import shlex
+import shutil
 import sys
+import threading
+import time
 from typing import NamedTuple
 
 from attestation_support import PLAN, commit, git, new_repository, run
 from forge_test_helpers import declare_test_command
-from test_compact_plan import SECTION
+from test_compact_plan import SECTION, make_plan
+from test_project_ledger import AUTH, UNITS, project_repo
 
 CHECK = "check.py"  # The sample project's test runner.
 RUNNER = """import pathlib, sys
@@ -65,11 +71,82 @@ def plan_repo(tmp_path: Path, parts: Mapping[str, Part], *, files: Mapping[str, 
     return repo
 
 
+def planned_project(tmp_path: Path) -> tuple[Path, Path]:
+    """A repository with a project of four units: two with a plan, one that waits for the first, and one without a plan."""
+    units = (*UNITS, ("03-search", "REQ-003", "none", "src/search.py"), ("04-mail", "REQ-004", "none", "src/mail.py"))
+    source = "# Requirements\n\nREQ-001: Sign users in.\nREQ-002: Bill signed-in users.\nREQ-003: Search.\nREQ-004: Mail.\n"
+    repo, project = project_repo(tmp_path, units, source)
+    write_files(repo, {CHECK: RUNNER})
+    for unit, number, name in ((AUTH, 1, "auth"), ("03-search", 3, "search")):
+        make_plan(project / unit)
+        write_sections(project / unit, {f"section-01-{name}": Part((f"src/{name}.py",)), f"section-02-{name}s": Part((f"src/{name}s.py",))})
+        for path in (project / unit).rglob("*.md"):
+            path.write_text(path.read_text().replace("REQ-001", f"REQ-00{number}"))
+    commit(repo, "plans")
+    return repo, project
+
+
 def parallel(runtime, repo: Path, action: str, *args: str, code: int = 0) -> dict:
     """What a `parallel` command says about the plan of a repository."""
     got, payload = run(runtime, "parallel", action, "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), *args)
     assert got == code, str(payload)[:3000]
     return payload
+
+
+def in_process(runtime, monkeypatch) -> None:
+    """Let the coordinator run nicodeen's own commands here instead of in a new Python each time, which is most of the wait."""
+    one_at_a_time = threading.RLock()
+
+    def helper(*args: str, folder: Path, desk=None, seconds: float = 0) -> tuple[int, dict]:
+        with one_at_a_time:
+            return run(runtime, *args)
+    monkeypatch.setattr(runtime.parallel_packet, "helper", helper)
+
+
+def records(repo: Path) -> dict:
+    """The sections that the coordinator's checkout holds a record of."""
+    path = repo / PLAN / "implementation/zagrosi_implement_state.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("completed_sections", {}) if path.is_file() else {}
+
+
+class Hosts:
+    """A folder on PATH whose `claude` and `codex` are the pretended host of parallel_host.py."""
+
+    def __init__(self, folder: Path, monkeypatch):
+        self.folder = folder
+        folder.mkdir()
+        script = shutil.copy(Path(__file__).with_name("parallel_host.py"), folder / "host.py")
+        for name in ("claude", "codex"):
+            if os.name == "nt":
+                (folder / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" {name} %*\n', encoding="utf-8")
+            else:
+                (folder / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" {name} "$@"\n', encoding="utf-8")
+                (folder / name).chmod(0o755)
+        self.play()
+        monkeypatch.setenv("PATH", str(folder), prepend=os.pathsep)
+
+    def play(self, **plays: list[str]) -> None:
+        """What each attempt at a section does, by the last word of its name; see parallel_host.py."""
+        (self.folder / "play.json").write_text(json.dumps(plays), encoding="utf-8")
+
+    def log(self, section: str) -> list[dict]:
+        """How the host was started for a section, attempt by attempt."""
+        path = self.folder / f"{section}.log"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
+
+
+def desk(repo: Path, section: str) -> Path:
+    """The worktree that a section was handed out in."""
+    return repo.parent / "repo-workers/feature" / section
+
+
+def until(what, seconds: float = 180):
+    """Wait for something to be so, and return it. On a busy machine an agent takes a minute to start."""
+    end = time.monotonic() + seconds
+    while not (found := what()):
+        assert time.monotonic() < end, "it did not happen in time"
+        time.sleep(0.05)
+    return found
 
 
 def commit_files(repo: Path, files: Iterable[Mapping[str, str]]) -> None:

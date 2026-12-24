@@ -1,0 +1,120 @@
+---
+title: Build one plan with several Claude Code or Codex agents in parallel, each in its own Git worktree
+sidebarTitle: Build with several agents
+description: Say "build this plan with four agents at once". nicodeen hands out the parts that don't meet in a file, gives each agent a Git worktree, checks what it says against its diff and its recorded test runs, and merges what holds.
+---
+
+Several agents build a plan faster than one, until two of them rewrite the same file, a third reports tests
+that never ran, and you sort out the merge. nicodeen hands out the parts, checks every claim and brings the
+work together on your branch.
+
+```text
+Use nicodeen to build this plan with four agents at once.
+```
+
+## Say what you need
+
+- Use nicodeen to say which parts of @planning/shop can be built at once, and whether it pays.
+- Use nicodeen to build @planning/shop with two Claude Code and two Codex agents.
+- Use nicodeen to show what each agent is doing, what waits and what it took so far.
+- Use nicodeen to stop the agents and keep their work.
+
+You need a finished [plan](/build#get-only-the-plan-first), or a [project](/large-projects) whose units have
+one. Commit your changes on the branch that the work should land on. Each agent is a session of its own on
+your subscription or API key, so four of them reach a usage limit about four times as soon.
+
+## What runs at once
+
+Two parts go on together when neither builds on the other and they write different files. nicodeen also looks
+at files that plans rarely name: a lock file behind `package.json`, the next number of a migration, the file
+that lists every route, an `index.ts` that exports everything, and whatever always changed together in your
+Git history:
+
+```text
+Can start now (4 of 4 workers):
+  section-01-money
+  section-04-shipping
+  section-05-tax
+  section-09-report
+Wait:
+  section-02-catalog: after section-01-money
+  section-07-cart: after section-02-catalog
+Worth it: about 1.6 times as fast as one worker; 3 would do as well as 4.
+```
+
+Where it would be no faster, as with a short plan, it says so.
+
+## What it checks
+
+Each agent gets a worktree beside your project, with the packages installed, and one page with its part of
+the plan. What it says at the end counts for nothing by itself:
+
+| It says | nicodeen looks at |
+| --- | --- |
+| I changed these files | Its diff, and which of those files belong to its part |
+| The tests pass | The runs nicodeen recorded: failing before the change, passing after the last edit |
+| It is done | Stand-ins for real work, weakened or deleted tests, open conflicts |
+
+What doesn't hold goes back to the agent. What holds is merged, one part at a time, and its tests run again on
+the merged result, with those of the parts that came in meanwhile. If one fails, the merge is taken back.
+
+## What you decide
+
+The build stops for a question, a file outside a part, an agent that fails twice or a usage limit. The other
+agents go on meanwhile, and each decision comes with the commands that settle it:
+
+```text
+2 of 9 sections are in, 3 being built, 1 handed out, 3 not handed out
+Yours to decide:
+  section-03-coupons: it changed shopkit/__main__.py, which its section does not name. It says:
+  a command exists only as an entry in COMMANDS there.
+    To accept it: …
+    To let every section write it, and go on: …
+    To send it back: …
+```
+
+Your agent answers what the plan and the code can answer, and asks you the rest. When two parts clash in a
+file, the later one gets both sides in its folder and settles it so that both keep what they wanted.
+
+## When something stops
+
+Say “Use nicodeen to go on with the parallel build”. A closed terminal, a restart or a compacted conversation
+loses nothing. An agent that died goes on in its own conversation, or a new one takes over its files. A
+worktree is removed once its work is in, and stays while it holds anything that is nowhere else.
+
+## Run the commands yourself
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" parallel plan --planning-dir planning/shop --workers 4 --pretty
+python3 "$helper" parallel run --planning-dir planning/shop --workers 4 --host claude --host codex --pretty
+python3 "$helper" parallel status --planning-dir planning/shop --pretty
+```
+
+`run` starts the agents without a window, and ends when everything is in or something is yours to decide. Run
+it again to go on. To watch agents in terminals of your own, use `start`, which prints a line for each, and
+`merge` once they report:
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" parallel start --planning-dir planning/shop --workers 2 --pretty
+python3 "$helper" parallel merge --planning-dir planning/shop --pretty
+python3 "$helper" parallel stop --planning-dir planning/shop --pretty
+```
+
+| Option of `run` and `start` | What it does |
+| --- | --- |
+| `--model claude=NAME` | Picks the model for a host |
+| `--share PATH`, `--apart PATH` | Lets parts that write this file go on together, or never |
+| `--setup "make deps"` | Prepares each worktree with your command, not the usual install |
+| `-- --allowedTools "Bash(make *)"` | Hands what follows `--` to the host, here a permission for Claude Code |
+
+A new worktree has no ignored files. List those the tests need, such as `.env.test`, in a `.worktreeinclude`
+file at the root of the project.
+
+## What the agents may do alone
+
+They edit files in their own worktree, and run nicodeen and the checks of their part. Claude Code refuses them
+other commands, and Codex keeps them in its sandbox. They push nothing and start no agents of their own.
+
+Several people on one repository use a [team board](/team) instead.

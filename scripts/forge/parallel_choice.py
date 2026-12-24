@@ -6,6 +6,7 @@ neither needs the other and no file, declared or guessed, belongs to both.
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Collection, Iterable
 import os
 from pathlib import Path
@@ -26,6 +27,7 @@ WEIGHTS = {"small": 1.0, "medium": 2.0, "large": 3.0}
 SHARE = 0.3  # What handing out, checking and merging a section takes of the coordinator, beside building a small one.
 WORTH = 1.3  # Times as fast; with less, one worker after the other is simpler.
 BUILDS_ON = "it builds on them"
+FINISH = "is built and waits for its final checks"
 
 
 class ChoiceError(ValueError):
@@ -66,6 +68,12 @@ class Wait(NamedTuple):
     section: str
     on: list[str]
     why: str
+
+    @property
+    def text(self) -> str:
+        if not self.on:
+            return self.why
+        return f"after {listed(self.on)}" + ("" if self.why == BUILDS_ON else f": {self.why}")
 
 
 class Pay(NamedTuple):
@@ -113,7 +121,7 @@ def units(project: Path, target: Path | None) -> tuple[list[Plan], dict[str, str
         elif unit.state in {"missing", "unplanned"}:
             others[split] = "has no plan yet"
         elif unit.state == "finishing":
-            others[split] = "is built and waits for its final checks"
+            others[split] = FINISH
         elif unit.state not in {"planning", "building"}:
             others[split] = unit.error or f"is {unit.state}"
         else:
@@ -122,6 +130,14 @@ def units(project: Path, target: Path | None) -> tuple[list[Plan], dict[str, str
             except ChoiceError:
                 others[split] = "has a plan that is not admitted yet"
     return plans, others
+
+
+def plans(args: argparse.Namespace) -> tuple[list[Plan], dict[str, str]]:
+    """What a command names: its plan, or the units of its project that can be built now and why each other one cannot."""
+    target = Path(args.target_dir) if args.target_dir else None
+    if args.project_dir:
+        return units(_storage.resolve_path(args.project_dir), target)
+    return [read(_storage.resolve_path(args.planning_dir), target)], {}
 
 
 def listed(names: Iterable[str]) -> str:

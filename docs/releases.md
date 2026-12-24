@@ -1,5 +1,18 @@
 # Releases
 
+## 0.11.1 — build one plan with several agents at once
+
+Say “use nicodeen to build this plan with four agents at once”. Each agent gets a part of the plan and a Git worktree of its own, nicodeen holds what it says against what it did, and only what passes its checks on the merged result lands on your branch. [How it works](https://zagrosi-code-nicodeen.docs7.io/parallel).
+
+- **What runs at once:** `parallel plan` names the parts that can start now, why each other part waits, and whether several agents would be faster at all. Parts that would write the same file wait for each other, also when no plan names that file: a lock file, the next migration number, a list of routes, a file that exports everything, or what your Git history always changed together.
+- **Building:** `parallel run --workers 4` makes the worktrees, installs the packages, starts Claude Code, Codex or Gemini CLI without a window, and merges one part after the other. Two hosts can share a plan: `--host claude --host codex`. Without `--workers`, it takes as many agents as pay.
+- **Claims:** an agent's report counts for nothing by itself. A test run that nicodeen didn't record, a file outside the agent's part, a weakened test, a stand-in for real work or an open conflict sends the part back, with the reason. After two tries it is yours to decide, with the command for each way out.
+- **Merging:** each part's tests run again on the merged result, together with those of the parts that came in meanwhile. If one fails, the merge is taken back. When two parts clash in a file, the later agent gets both sides and settles it.
+- **Interruptions:** close the terminal, restart the computer or kill an agent: the same command goes on, and what an agent wrote is still there. A worktree goes only once its work is in.
+- **The picture:** `parallel status` says in a few lines what runs, what waits for what, what came in, and the minutes, tokens and cost of each part.
+- To watch the agents yourself, `parallel start` prints the line that starts each one, and `parallel merge` brings in what they report.
+- `parallel-plan` works as before.
+
 ## 0.11.0 — say what you need, and seven new skills
 
 Say “use nicodeen to …” and it picks the skill. The [guides](https://zagrosi-code-nicodeen.docs7.io/) now start with sentences to say, with the commands beside them, and there is [one page for agents](https://zagrosi-code-nicodeen.docs7.io/agents).

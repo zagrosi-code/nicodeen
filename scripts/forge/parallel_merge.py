@@ -1,0 +1,365 @@
+"""Bring a worker's section into the coordinator's branch: merge it, show there that it works, and record it.
+
+Whatever fails on the way takes the merge back, and says whether its worker can repair that.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Collection
+import os
+from pathlib import Path
+import time
+from typing import Any
+
+from . import compatibility as _compatibility
+from . import journeys as _journeys
+from . import markdown as _markdown
+from . import output as _output
+from . import parallel_claims as _claims
+from . import parallel_collisions as _collisions
+from . import parallel_hosts as _hosts
+from . import parallel_ledger as _ledger
+from . import parallel_marker as _marker
+from . import parallel_packet as _packet
+from . import parallel_worker as _worker
+from . import parallel_worktree as _worktree
+from . import policy as _policy
+from . import pr_conflicts as _pr_conflicts
+from . import provenance as _provenance
+from . import red_runs as _red_runs
+from . import state as _state
+from . import verification as _verification
+
+SECONDS = 540  # For one check, as implement-verify takes it.
+DEFERRED = ["--review-status", _policy.DEFERRED_REVIEW]  # How a section is recorded whose review waits for the one of the whole change.
+
+
+class NotIn(ValueError):
+    """Why a section is not in. `theirs` when its worker can repair that; else the coordinator has to."""
+
+    def __init__(self, kind: str, says: str, *, theirs: bool = False):
+        super().__init__(says)
+        self.kind, self.theirs = kind, theirs
+
+
+class _Merge:
+    """One section on its way in."""
+
+    def __init__(self, run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], waiver: list[str] | None):
+        self.run, self.worker, self.review = run, worker, review
+        self.root, self.target, self.planning = Path(run.root), worker.home(run.root), Path(worker.planning)
+        self.said = _claims.told(worker)
+        self.waiver = waiver or (self.said["waiver"] if len(self.said.get("waiver", [])) == 2 else None)
+        self.plan = _worktree.plan_paths(self.planning, self.target, self.root)
+        self.seconds = float(run.options.get("timeout") or SECONDS)
+        self.before = self.after = ""
+        self.files: list[str] = []
+        self.ran: list[list[str]] = []
+
+    def here(self, argv: list[str]) -> list[str]:
+        """A command from the worktree as it runs in this checkout."""
+        return [word.replace(self.worker.worktree, str(self.root)) for word in argv]
+
+    def capture(self, *words: str) -> dict[str, Any]:
+        """Record a run of this section in the coordinator's checkout."""
+        return _packet.helper("implement-verify", "--planning-dir", str(self.planning), "--target-dir", str(self.target), "--section", self.worker.short,
+                              "--timeout", str(self.seconds), *words, folder=self.target, seconds=self.seconds + 180)[1]
+
+    def passes(self, *words: str) -> None:
+        """Record a run that has to pass."""
+        answer = self.capture(*words)
+        if not answer["success"]:
+            argv = list(words[words.index("--") + 1:])
+            self.fails(argv, "\n".join(filter(None, (answer.get("stdout_tail"), answer.get("stderr_tail")))) if "outcome" in answer else str(answer.get("error")))
+
+    def fails(self, argv: list[str], said: str) -> None:
+        """A check that passed in the worktree fails here: because of what came in since, or because of this checkout."""
+        shown, end = _output.pretty_command(argv), "\n".join(said.splitlines()[-15:])
+        if self.worker.base != self.before:
+            raise NotIn("together", f"with what came in since it started, `{shown}` fails. That work is in its folder now:\n{end}", theirs=True)
+        raise NotIn("here", f"`{shown}` passes in {self.worker.worktree} and fails in {self.root}, although the files are the same:\n{end}")
+
+    # The steps
+
+    def set_up(self) -> None:
+        """What the plan notes of a section before its source changes: where it starts, and how its callers behaved."""
+        if answer := _helped(self.target, "implement-setup", "--sections-dir", str(self.planning / "sections"), "--target-dir", str(self.target),
+                             "--section", self.worker.short, "--flight", "off"):
+            raise NotIn("plan", f"its plan cannot be set up in {self.root}: {answer}")
+        pair = _compatibility.status(self.planning, self.target, self.worker.short)
+        if pair["stage"] == "baseline":
+            self.passes("--stage", "baseline", "--", *self.callers())
+
+    def callers(self) -> list[str]:
+        """The check of its callers, as its worker ran it."""
+        pair = _compatibility.status(Path(self.worker.plan), Path(self.worker.target), self.worker.short)
+        if not pair.get("command"):
+            raise NotIn("callers", f"the check of its callers is not recorded in its worktree: {pair['error'] or pair['stage']}", theirs=True)
+        return self.here(pair["command"])
+
+    def merge(self) -> None:
+        """Commit what the worker left on its branch, and merge that, unless a command that ended too early or the user did."""
+        worker, root = self.worker, self.root
+        self.before = head = _provenance.commit_id(root, "HEAD") or ""
+        if _provenance.commit_id(root, "MERGE_HEAD"):
+            raise NotIn("checkout", f"a merge is in progress in {root}: finish it, or take it back with git merge --abort")
+        if left := _worktree.changed(root, self.plan, untracked=False):
+            raise NotIn("checkout", f"{root} has changes that no commit has, so nothing can be merged there: {_markdown.some(left)}. Commit them or set them aside")
+        if worker.commit and self._merged(worker.commit):
+            return
+        self.set_up()
+        try:
+            commit = _worktree.collect(Path(worker.worktree), worker.branch, worker.leave_out, worker.base,
+                                       _markdown.brief(self.said.get("message", ""), 100) or f"Build {worker.section}")
+        except ValueError as exc:
+            raise NotIn("commit", f"its files cannot be committed: {exc}", theirs=True) from exc
+        self.worker = worker = _ledger.change(self.run, worker.section, commit=commit, merging=head)
+        if self._merged(commit):
+            return
+        code, said = _worktree.run(root, ["git", "merge", "--no-ff", "--no-edit", worker.branch])
+        if code and _provenance.git(root, "diff", "--name-only", "--diff-filter=U"):
+            _worktree.git(root, "merge", "--abort")
+            raise NotIn("conflict", self._clash(head), theirs=True)
+        if code:
+            _worktree.run(root, ["git", "merge", "--abort"])
+            raise NotIn("checkout", f"Git does not merge it into {root}: {said}")
+        self._merged(commit)
+
+    def _merged(self, commit: str) -> bool:
+        """Whether the worker's commit is in this branch, and since which merge."""
+        if not (merge := _brought_in(self.root, self.worker.base, commit)):
+            return False
+        self.before, self.after = _provenance.commit_id(self.root, f"{merge}^1") or "", merge
+        listed = _provenance.git(self.target, "diff", "--name-only", "--no-renames", "--relative", "-z", self.before, self.after) or ""
+        self.files = [name for name in listed.split("\0") if name]
+        return True
+
+    def _clash(self, head: str) -> str:
+        """Put a clash into the worktree, where its worker can settle it, and say what each side wanted."""
+        folder, base = Path(self.worker.worktree), self.worker.base
+        _follow(self.run, self.worker, head, commit=False)
+        paths = [f":(literal,top){name}" for name in (_provenance.git(folder, "diff", "--name-only", "--diff-filter=U", "-z") or "").split("\0") if name]
+        others = [other.section for other in self.run.workers.values() if other.merge and not _provenance.is_ancestor(self.root, other.merge, base)
+                  and paths and _provenance.git(self.root, "diff", "--name-only", f"{other.merge}^1", other.merge, "--", *paths)]
+        try:
+            wanted = "\n".join(line for line in _pr_conflicts._text(_pr_conflicts.check(folder))[2:] if not line.startswith("Next: "))
+        except (OSError, ValueError) as exc:
+            wanted = f"git diff shows both sides ({exc})."
+        return (f"it clashes with what came in since it started{' (' + _markdown.some(others) + ')' if others else ''}. Both sides are in its folder now. Settle each "
+                f"clash so that both keep what they wanted, take the marks out, and record the checks passing again:\n{wanted.strip()}")
+
+    def install(self) -> None:
+        """Bring this checkout's packages up to a lock file that came in."""
+        locks = {lock for names in _collisions.LOCKS.values() for lock in names}
+        if not any(Path(name).name in locks for name in self.files):
+            return
+        for item in _packet.set_up_commands(self.run):
+            code, said = _worktree.run(self.root / item.folder, item.command, seconds=_worktree.SET_UP_SECONDS)
+            if code:
+                raise NotIn("here", f"{item.shown} fails in {self.root} after the merge: {said[-600:]}")
+
+    def _put(self, commit: str) -> None:
+        """Give the section's own source, but not its tests, the state it had at a commit."""
+        source = [name for name in self.files if not _markdown.is_test_path(name)]
+        if source:
+            _worktree.git(self.target, "checkout", "-q", "--no-overlay", commit, "--", *(f":(literal){name}" for name in source))
+
+    def fails_first(self, main: list[str]) -> None:
+        """Record that a check fails here with the section's tests alone, so that the pass after it shows what its change does."""
+        self._put(self.before)
+        try:
+            answer = self.capture("--", *main)
+            failed = _red_runs.current_red(self.planning, self.worker.short, self.target) is not None
+        finally:
+            time.sleep(1.05 - time.time() % 1)  # Compiled files count as new for the whole second in which their source was written.
+            self._put("HEAD")
+        if self.waiver and not failed or failed:
+            return
+        shown = _output.pretty_command(main)
+        raise NotIn("red", f"`{shown}` {'passes' if answer.get('outcome') == 'passed' else 'shows nothing (' + str(answer.get('error')) + ')'} "
+                           "even without its change, so it tests nothing of it", theirs=True)
+
+    def prove(self) -> None:
+        """Run every check of the section on the merged result, the one that failed first last: its run is the one that is recorded."""
+        inspected = _packet.inspected(self.worker.plan, self.worker.short)
+        checks = [] if inspected else [self.here(runs[-1]["command"]) if (runs := _claims.runs_of(self.worker, check)) else check
+                                       for check in _packet.checks(self.worker.plan, self.worker.short)]
+        if checks:
+            reds = [run["command"] for run in _red_runs._receipts(Path(self.worker.plan), self.worker.short) if _red_runs.red_problem(run) is None]
+            main = next((check for check in checks if any(self.here(red) == check for red in reversed(reds))), checks[-1])
+            if not self.waiver or self.waiver[0] == "refactor":
+                self.fails_first(main)
+            checks = [check for check in checks if check != main]
+        for check in checks:
+            self.passes("--", *check)
+        for name, case in _journeys.for_section(self.planning, self.worker.short).items():
+            self.passes("--journey", name, "--", *case["argv"])
+        if _compatibility.status(self.planning, self.target, self.worker.short)["stage"] == "candidate":
+            self.passes("--stage", "candidate", "--", *self.callers())
+        if not inspected:
+            self.passes("--", *main)
+            self.ran = [*checks, main]
+        self._others()
+
+    def _others(self) -> None:
+        """Run the checks of the sections that came in since this one started: no run has seen them together yet."""
+        ran = list(self.ran)
+        for other in self.run.workers.values():
+            if other.merge and other.section != self.worker.section and not _provenance.is_ancestor(self.root, other.merge, self.worker.base):
+                for check in other.proved:
+                    if check not in ran:
+                        ran.append(check)
+                        code, said = _worktree.run(other.home(self.run.root), check, seconds=self.seconds)
+                        if code:
+                            end = "\n".join(said.splitlines()[-15:])
+                            raise NotIn("together", f"with it, `{_output.pretty_command(check)}` of {other.section} fails, which came in since it started. "
+                                                    f"That work is in its folder now:\n{end}", theirs=True)
+
+    def record(self) -> None:
+        worker, planning = self.worker, self.planning
+        tests = [name for name in self.files if _markdown.is_test_path(name)]
+        spent = _worker.spent(self.run, worker)
+        notes = "; ".join(f"{name}: {reason}" for name, reason in worker.accepted.items())
+        waiver = self.waiver
+        if _packet.inspected(worker.plan, worker.short):
+            evidence = ["--verification-source", "inspection", "--verification-outcome", "passed", "--verification", self.said.get("summary", "")]
+            waiver = waiver or ["manual", "Its section asks for an inspection."]
+        else:
+            evidence = ["--verification-receipt", str(_verification.receipt_path(planning, worker.short))]
+        pending = worker.short in _state.load_implementation_state(planning).get("pending_sections", {})
+        if answer := _helped(self.target, "implement-record-section", "--sections-dir", str(planning / "sections"), "--section", worker.short, "--target-dir",
+                             str(self.target), "--commit", self.after, "--flight", "strict" if pending else "off", *evidence, *self.review,
+                             *(part for model in spent["models"] or ["host default"] for part in ("--model", model)),
+                             *(part for name in self.files if name not in tests for part in ("--file", name)),
+                             *(part for name in tests for part in ("--test-file", name)),
+                             *(["--notes", f"Accepted: {notes}"] if notes else []), *(["--red-waiver", *waiver] if waiver else [])):
+            raise NotIn("record", f"its record is refused: {answer}")
+        _ledger.change(self.run, worker.section, merge=self.after, recorded_at=_ledger.now(), merging="", trouble={}, found=[], asked="", proved=self.ran,
+                       spent=spent)
+        for attempt in worker.attempts:
+            _hosts.link(attempt.host, _worker.told(self.run, worker, attempt).session, planning)
+
+    def take_back(self) -> str:
+        """Undo the merge while nothing builds on it; why it stays, or nothing."""
+        if not self.after or _provenance.commit_id(self.root, "HEAD") != self.after:
+            return "" if not self.after else f"The merge {self.after[:9]} is still in {self.root}, where other commits follow it"
+        code, said = _worktree.run(self.root, ["git", "reset", "--keep", self.before])
+        return f"The merge {self.after[:9]} is still in {self.root}, because Git does not take it back: {said}" if code else ""
+
+
+def _helped(folder: Path, *args: str) -> str:
+    """Why one of nicodeen's commands refused, or nothing."""
+    code, answer = _packet.helper(*args, folder=folder)
+    findings = "; ".join(item["message"] for item in answer.get("findings") or [] if isinstance(item, dict) and "message" in item)
+    return (f"{answer.get('error') or answer.get('next_action') or 'it gave no reason'}" + (f" {findings}" if findings else "")) if code else ""
+
+
+def _brought_in(root: Path, base: str, commit: str) -> str:
+    """The first commit of this branch, after a worker's base, that holds a commit of its own, or nothing."""
+    listed = (_provenance.git(root, "rev-list", "--first-parent", "--reverse", f"{base}..HEAD") or "").split()
+    return next((merge for merge in listed if _provenance.is_ancestor(root, commit, merge)), "") if commit != base else ""
+
+
+def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool = True) -> _ledger.Worker:
+    """Merge what came in since into a worker's own branch, so that it goes on from there."""
+    folder = Path(worker.worktree)
+    if not _provenance.is_ancestor(folder, head, "HEAD"):
+        with _worktree.without(folder, worker.leave_out):
+            _worktree.run(folder, ["git", "merge", "--no-ff", "--no-edit" if commit else "--no-commit", head])
+    return _ledger.change(run, worker.section, base=head)
+
+
+def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], waiver: list[str] | None = None) -> _ledger.Worker:
+    """Merge a section, prove it on the merged result and record it. Else take the merge back, and keep and raise the reason."""
+    step = _Merge(run, worker, review, waiver)
+    try:
+        step.merge()
+        step.install()
+        step.prove()
+        step.record()
+        return run.workers[worker.section]
+    except (OSError, ValueError) as exc:
+        why = exc if isinstance(exc, NotIn) else NotIn("here", str(exc))
+        stays = step.take_back()
+        if why.kind in {"together", "red"} and not stays:
+            _follow(run, run.workers[worker.section], step.before)
+        raise _keep(run, worker, NotIn(why.kind, f"{why}\n{stays}" if stays else str(why), theirs=why.theirs and not stays), step.before if stays else "") from exc
+
+
+def _keep(run: _ledger.Run, worker: _ledger.Worker, why: NotIn, merging: str = "") -> NotIn:
+    """Note why a section is not in, for whoever has to settle it."""
+    _ledger.change(run, worker.section, merging=merging, trouble={"kind": why.kind, "says": str(why), "theirs": why.theirs, "at": _ledger.now()})
+    return why
+
+
+def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
+    """Put right what a command left that ended in the middle of a merge, and what somebody did by hand; what that was, or nothing."""
+    root, folder, planning, head = Path(run.root), Path(worker.worktree), Path(worker.planning), worker.merging
+    merge = _brought_in(root, worker.base, worker.commit) if worker.commit else ""
+    if merge and (left := _worktree.changed(root, _worktree.plan_paths(planning, worker.home(run.root), root), untracked=False)):
+        if not _provenance.git(root, "diff", "--name-only", f"{merge}^1", "--", *(f":(literal,top){name}" for name in left)):
+            _worktree.git(root, "checkout", "-q", "--no-overlay", "HEAD", "--", *(f":(literal,top){name}" for name in left))  # As `_put` left them.
+    if worker.short in _state.load_implementation_state(planning).get("completed_sections", []):
+        _ledger.change(run, worker.section, merge=merge, recorded_at=_ledger.now(), merging="", trouble={}, found=[], asked="", spent=_worker.spent(run, worker))
+        return "it is recorded already"
+    if not head:
+        return ""
+    if worker.commit and _provenance.commit_id(root, "MERGE_HEAD") == worker.commit:
+        _worktree.git(root, "merge", "--abort")
+    _worktree.put_back(folder, worker.leave_out)
+    if worker.base != head and _provenance.commit_id(folder, "MERGE_HEAD") == head:
+        return str(_keep(run, worker, NotIn("conflict", _Merge(run, worker, DEFERRED, None)._clash(head), theirs=True)))
+    if worker.base != head and _provenance.is_ancestor(folder, head, "HEAD"):
+        _ledger.change(run, worker.section, base=head)
+    return ""
+
+
+def _remove(run: _ledger.Run, worker: _ledger.Worker) -> str:
+    """Remove a section's worktree and branch; what only they have, so that they stay, or nothing."""
+    folder, target = Path(worker.worktree), Path(worker.target)
+    hidden = [name for name in worker.owned if (target / name).is_file() and _provenance.git(target, "check-ignore", "-q", "--", name, check=False) is not None]
+    if hidden and _worktree.is_checkout(folder):
+        return f"Git ignores {_markdown.some(hidden)}, which is only there"
+    return _worktree.remove(Path(run.root), folder, worker.branch, worker.leave_out)
+
+
+def sweep(run: _ledger.Run, worker: _ledger.Worker) -> str:
+    """Clean up after a section that is in; why its worktree stays, or nothing."""
+    if worker.open:
+        return "it is not in yet"
+    if not (why := _remove(run, worker)):
+        _ledger.change(run, worker.section, cleaned_at=_ledger.now())
+        for attempt in worker.attempts:
+            if attempt.folder:
+                for name in (_worker.OUTPUT, _worker.ERRORS, _worker.PROMPT):
+                    try:
+                        os.unlink(run.files(worker, attempt) / name)
+                    except OSError:
+                        pass
+    return why
+
+
+def give_up(run: _ledger.Run, worker: _ledger.Worker) -> str:
+    """Free a section, so that anybody can build it, and take back a merge that nothing proved. Where its work stays, or nothing."""
+    step, folder, says = _Merge(run, worker, DEFERRED, None), Path(worker.worktree), []
+    if worker.commit and step._merged(worker.commit) and (stays := step.take_back()):
+        says.append(stays)
+    if why := _remove(run, worker):
+        says.append(f"{folder if folder.is_dir() else worker.branch} stays, because {why}")
+        _marker.clear(folder)
+    _ledger.free(run, worker, _worker.spent(run, worker))
+    return "; ".join(says)
+
+
+def clean(args: argparse.Namespace) -> int:
+    """Remove the worktrees of sections that are in. Nothing that is nowhere else goes."""
+    with _ledger.coordinate(args) as run:
+        kept, removed = {}, []
+        for worker in [worker for worker in run.workers.values() if not worker.cleaned_at]:
+            if why := sweep(run, worker):
+                kept[worker.section] = f"{worker.worktree} stays, because {why}"
+            else:
+                removed.append(worker.section)
+        return _output.print_json({"success": True, "removed": removed, "not_in": kept}, text=lambda answer: [
+            *(f"  {name}: removed" for name in removed), *(f"  {name}: {why}" for name, why in kept.items())] or ["No worktree is left."])

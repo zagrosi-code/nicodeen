@@ -1,0 +1,340 @@
+"""Bringing sections together: merged, proved and recorded in the coordinator's checkout, or not at all, and no work is ever lost."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import random
+import shutil
+
+import pytest
+
+from attestation_support import PLAN, commit, forge as load, git, run
+from parallel_support import Hosts, Part, in_process, parallel, plan_repo, records, there, write_files
+from runtime_support import runtime_scope
+from test_parallel_claims import Desk, owns, SECTIONS
+
+ONE, TWO = SECTIONS["one"], SECTIONS["two"]
+
+
+@pytest.fixture(scope="module")
+def runtime():
+    with runtime_scope():
+        yield load()
+
+
+@pytest.fixture
+def built(runtime, tmp_path, monkeypatch):
+    """Sections that were handed out, built as they should be and reported."""
+    def built(*names: str, after: dict[str, str] | None = None, also: dict[str, str] | None = None, options: tuple[str, ...] = ()) -> list[Desk]:
+        Hosts(tmp_path / "bin", monkeypatch)
+        in_process(runtime, monkeypatch)
+        parts = {SECTIONS[name]: Part(owns(name)) for name in names}
+        if len(names) == 1:  # A plan of one section always asks for a review.
+            parts[TWO] = Part(owns("two"), after=tuple(parts))
+        repo = plan_repo(tmp_path, parts, files={"shared.txt": "first line\n"})
+        parallel(runtime, repo, "start", "--host", "claude", "--workers", str(len(names)), "--share", "shared.txt", *options)
+        desks = [Desk(runtime, repo, name) for name in names]
+        for worker in desks:
+            write_files(worker.folder, also or {})
+            worker.build()
+            assert worker.report("--message", f"feat: add {worker.owns[0]}") == {}
+        return desks
+    return built
+
+
+def merge(runtime, repo: Path, *args: str, code: int = 0) -> dict:
+    return parallel(runtime, repo, "merge", *args, code=code)
+
+
+def test_merged_section_is_recorded_here(runtime, built):
+    """The record rests on runs in this checkout: the check fails without the change and passes with it."""
+    one, two = built("one", "two")
+    repo, before = one.repo, git(one.repo, "rev-parse", "HEAD")
+    report = merge(runtime, repo)
+    assert report["came_in"] == [ONE, TWO] and report["headline"].startswith("2 of 2 sections are in")
+    assert set(records(repo)) == {ONE, TWO}
+    record = records(repo)[ONE]
+    assert record["files_changed"] == [one.owns[0]] and record["test_files"] == [one.owns[1]] and record["review_status"] == "deferred"
+    assert record["commit"] == git(repo, "rev-parse", "HEAD~1") and git(repo, "rev-parse", "HEAD~2") == before
+    assert git(repo, "log", "-1", "--format=%s|%an", "HEAD~1^2") == f"feat: add {one.owns[0]}|nicodeen tests"
+    outcomes = [kept["outcome"] for kept in runtime.red_runs._receipts(repo / PLAN, ONE) if kept["command"] == there(*one.owns)]
+    assert outcomes[-2:] == ["failed", "passed"], "both runs were captured in this checkout"
+    assert git(repo, "show", "--stat", "--format=", "HEAD~1^2").count("|") == 2, "nothing of the plan is committed"
+    assert not (repo.parent / "repo-workers").exists() and not git(repo, "branch", "--list", "nicodeen/*")
+    status = parallel(runtime, repo, "status")
+    assert [row["now"] for row in status["sections"]] == ["in", "in"] and "full test command" in status["next_action"]
+
+
+def test_failed_check_backs_the_merge_out(runtime, built):
+    """Two sections that pass alone and fail together: the second one goes back, with the first one's work in its folder."""
+    one, two = built("one", "two")
+    repo = one.repo
+    (two.folder / "check.py").write_text((two.folder / "check.py").read_text().replace("missing = [", "missing = ['src/one.py'] if pathlib.Path('src/one.py').is_file() else [", 1))
+    two.verify()
+    two.report("--file", "check.py")
+    parallel(runtime, repo, "check", "--section", "two", code=1)
+    parallel(runtime, repo, "check", "--section", "two", "--accept", "outside:check.py", "--reason", "The runner needs it for this.")
+    merge(runtime, repo, "--section", "one")
+    came = git(repo, "rev-parse", "HEAD")
+    report = merge(runtime, repo, "--section", "two", code=1)
+    assert "with what came in since it started" in report["not_in"][TWO] and "missing: src/one.py" in report["not_in"][TWO]
+    assert git(repo, "rev-parse", "HEAD") == came and not git(repo, "status", "--porcelain", "--untracked-files=no") and set(records(repo)) == {ONE}
+    assert (two.folder / "src/one.py").is_file() and git(two.folder, "merge-base", "HEAD", came) == came
+    ways = report["decide"][0]["ways"]
+    assert "parallel resume" in ways["send it back"], "an agent that somebody started by hand is sent back by hand"
+    git(two.folder, "checkout", came, "--", "check.py")
+    parallel(runtime, repo, "resume", "--section", "two")
+    assert "Still open" in (two.folder / PLAN / f"implementation/verification/parallel/{TWO}-worker.md").read_text()
+    two.verify()
+    assert two.report() == {}
+    assert merge(runtime, repo)["came_in"] == [TWO] and set(records(repo)) == {ONE, TWO}
+
+
+def test_both_sides_of_a_clash_go_to_the_worker(runtime, built):
+    one, two = built("one", "two")
+    repo = one.repo
+    for worker in (one, two):
+        write_files(worker.folder, {"shared.txt": f"first line of {worker.section}\n"})
+        worker.verify()
+        assert worker.report("--file", "shared.txt") == {}
+    ahead = parallel(runtime, repo, "status", "--ahead")["ahead"]
+    assert ahead == [{"section": TWO, "others": [ONE], "paths": ["shared.txt"]}]
+    report = merge(runtime, repo, code=1)
+    assert report["came_in"] == [ONE] and f"it clashes with what came in since it started ({ONE})" in report["not_in"][TWO]
+    assert f"first line of {ONE}" in report["not_in"][TWO] and f"first line of {TWO}" in report["not_in"][TWO], "it says what each side wanted"
+    assert not git(repo, "status", "--porcelain", "--untracked-files=no") and not (repo / ".git/MERGE_HEAD").exists()
+    assert "<<<<<<<" in (two.folder / "shared.txt").read_text()
+    parallel(runtime, repo, "resume", "--section", "two")
+    two.verify()
+    assert set(two.report()) == {"conflict:shared.txt"}
+    write_files(two.folder, {"shared.txt": f"first line of {ONE}\nfirst line of {TWO}\n"})
+    two.verify()
+    assert two.report() == {}
+    assert merge(runtime, repo)["came_in"] == [TWO] and (repo / "shared.txt").read_text().count("first line") == 2
+
+
+def test_a_check_that_tests_nothing_goes_back(runtime, built, monkeypatch):
+    """A test that passes without the change shows nothing of it, although the worker recorded a failing run."""
+    one, = built("one")
+    monkeypatch.setattr(runtime.parallel_merge._Merge, "_put", lambda self, commit: None)
+    report = merge(runtime, one.repo, code=1)
+    assert "passes even without its change" in report["not_in"][ONE] and not records(one.repo) and git(one.repo, "log", "--format=%s", "-1") == "plan several sections"
+
+
+def test_changes_in_this_checkout_are_left_alone(runtime, built):
+    one, = built("one")
+    (one.repo / "source.py").write_text("value = 7\n")
+    report = merge(runtime, one.repo, code=1)
+    assert "has changes that no commit has" in report["not_in"][ONE] and (one.repo / "source.py").read_text() == "value = 7\n"
+    git(one.repo, "checkout", "source.py")
+    assert merge(runtime, one.repo)["came_in"] == [ONE]
+
+
+def test_a_commit_hook_that_formats_is_obeyed(runtime, built):
+    one, = built("one")
+    hook = one.repo / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nif ! grep -q formatted src/one.py; then echo '# formatted' >> src/one.py; exit 1; fi\n")
+    hook.chmod(0o755)
+    assert merge(runtime, one.repo)["came_in"] == [ONE] and "# formatted" in (one.repo / "src/one.py").read_text()
+
+
+class Killed(BaseException):
+    """The coordinator's process ends here."""
+
+
+def die_at(monkeypatch, module, name: str, *, after: bool, when=lambda *args: True) -> None:
+    """End the command before or right after it calls a function, once."""
+    real, done = getattr(module, name), []
+
+    def dying(*args, **more):
+        if done or not when(*args):
+            return real(*args, **more)
+        done.append(True)
+        if after:
+            real(*args, **more)
+        raise Killed
+    monkeypatch.setattr(module, name, dying)
+
+
+POINTS = {
+    "before the work is committed": ("parallel_worktree", "collect", False, None),
+    "after the work is committed": ("parallel_worktree", "collect", True, None),
+    "before the merge": ("parallel_worktree", "run", False, lambda folder, words, **more: words[1:2] == ["merge"]),
+    "after the merge": ("parallel_worktree", "run", True, lambda folder, words, **more: words[1:2] == ["merge"]),
+    "while its source is put back": ("parallel_worktree", "git", True, lambda folder, *words, **more: words[0] == "checkout"),
+    "after the failing run": ("red_runs", "current_red", True, None),
+    "before the record": ("parallel_packet", "helper", False, lambda *words, **more: words[0] == "implement-record-section"),
+    "after the record": ("parallel_packet", "helper", True, lambda *words, **more: words[0] == "implement-record-section"),
+    "before its worktree goes": ("parallel_worktree", "remove", False, None),
+}
+
+
+@pytest.mark.parametrize("point", POINTS)
+def test_an_interrupted_merge_goes_on(runtime, built, monkeypatch, point):
+    module, name, after, when = POINTS[point]
+    one, = built("one")
+    with monkeypatch.context() as patch:
+        die_at(patch, getattr(runtime, module), name, after=after, when=when or (lambda *args, **more: True))
+        if name == "current_red":  # What puts the source back in the end does not run in a process that is gone.
+            patch.setattr(runtime.parallel_merge.time, "sleep", lambda seconds: (_ for _ in ()).throw(Killed()))
+        with pytest.raises(Killed):
+            merge(runtime, one.repo)
+    merge(runtime, one.repo)
+    parallel(runtime, one.repo, "clean")
+    assert set(records(one.repo)) == {ONE} and [row["now"] for row in parallel(runtime, one.repo, "status")["sections"]] == ["in", "can start"]
+    assert git(one.repo, "log", "--format=%s", "--first-parent").splitlines()[:2] == ["Merge branch 'nicodeen/feature/section-01-one'", "plan several sections"]
+    assert not git(one.repo, "status", "--porcelain", "--untracked-files=no") and not one.folder.exists()
+    assert not list((one.repo.parent / "repo-workers").rglob("*")) and not git(one.repo, "branch", "--list", "nicodeen/*")
+
+
+def test_a_section_that_is_given_up_takes_its_unproven_merge_along(runtime, built, monkeypatch):
+    """No check ran on it in this branch. The work itself stays in the worktree."""
+    module, name, after, when = POINTS["after the merge"]
+    one, = built("one")
+    before = git(one.repo, "rev-parse", "HEAD")
+    with monkeypatch.context() as patch:
+        die_at(patch, getattr(runtime, module), name, after=after, when=when)
+        with pytest.raises(Killed):
+            merge(runtime, one.repo)
+    assert git(one.repo, "rev-parse", "HEAD~1") == before
+    said = parallel(runtime, one.repo, "stop", "--give-up", "--section", "one")
+    assert said["not_in"] == {ONE: f"{one.folder} stays, because it has commits that are not merged"}
+    assert git(one.repo, "rev-parse", "HEAD") == before and not (one.repo / one.owns[0]).exists() and (one.folder / one.owns[0]).is_file()
+    assert run(runtime, "parallel", "status", "--planning-dir", str(one.repo / PLAN), "--target-dir", str(one.repo))[1]["headline"].startswith("0 of 2 sections are in, 2 not")
+
+
+@pytest.mark.parametrize("after", (False, True))
+def test_an_interrupted_clash_is_put_in_front_of_the_worker(runtime, built, monkeypatch, after):
+    one, two = built("one", "two")
+    for worker in (one, two):
+        write_files(worker.folder, {"shared.txt": f"first line of {worker.section}\n"})
+        worker.verify()
+        worker.report("--file", "shared.txt")
+    merge(runtime, one.repo, "--section", "one")
+    with monkeypatch.context() as patch:
+        folder = two.folder.resolve()
+        die_at(patch, runtime.parallel_worktree, "run", after=after, when=lambda place, words, **more: Path(place).resolve() == folder and words[1:2] == ["merge"])
+        with pytest.raises(Killed):
+            merge(runtime, one.repo, "--section", "two")
+    assert (two.folder / PLAN / "sections").is_dir()
+    report = merge(runtime, one.repo, code=1)
+    assert "it clashes with what came in" in report["not_in"][TWO] and (two.folder / PLAN / f"implementation/verification/{TWO}.json").is_file()
+    assert "<<<<<<<" in (two.folder / "shared.txt").read_text() and not list(two.folder.parent.glob("*.plan"))
+
+
+def test_what_somebody_merged_or_recorded_by_hand_counts(runtime, built):
+    one, two = built("one", "two")
+    repo = one.repo
+    git(one.folder, "add", "--", *one.owns)
+    git(one.folder, "commit", "-q", "-m", "by hand")
+    git(repo, "merge", "-q", "--no-ff", "-m", "mine", "nicodeen/feature/section-01-one")
+    commit(repo, "something on top")
+    assert merge(runtime, repo, "--section", "one")["came_in"] == [ONE]
+    assert records(repo)[ONE]["commit"] == git(repo, "rev-parse", "HEAD~1") and git(repo, "log", "-1", "--format=%s") == "something on top"
+    flags = ("--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--section", TWO)
+    for name in reversed(two.owns):  # Its test first, and that fails.
+        write_files(repo, {name: "value = 1\n"})
+        run(runtime, "implement-verify", *flags, "--", *there(*two.owns))
+    code, said = run(runtime, "implement-record-section", "--sections-dir", str(repo / PLAN / "sections"), "--section", TWO, "--target-dir", str(repo),
+                     "--review-status", "deferred", "--verification-receipt", str(repo / PLAN / f"implementation/verification/{TWO}.json"), "--flight", "off",
+                     "--file", two.owns[0], "--test-file", two.owns[1])
+    assert code == 0, said
+    commit(repo, "by hand")
+    report = merge(runtime, repo)
+    assert [row["now"] for row in parallel(runtime, repo, "status")["sections"]] == ["in", "in"], report
+    assert "has commits that are not merged" in str(parallel(runtime, repo, "clean")["not_in"]) or "not committed" in str(parallel(runtime, repo, "clean")["not_in"])
+    assert two.folder.is_dir(), "its worker's own work is nowhere else"
+
+
+def test_a_review_is_asked_for_where_the_plan_does(runtime, built, monkeypatch):
+    one, = built("one")
+    monkeypatch.setattr(runtime.state, "review_deferrable", lambda planning: False)
+    report = merge(runtime, one.repo, code=1)
+    ways = report["decide"][0]["ways"]
+    assert "asks for a review" in report["not_in"][ONE] and "diff" in ways["read it"] and "--review-status pass" in ways["bring it in"]
+    monkeypatch.undo()
+    assert merge(runtime, one.repo, "--section", "one", "--review-status", "pass", "--review-model", "test-model")["came_in"] == [ONE]
+    assert records(one.repo)[ONE]["review_status"] == "pass"
+
+
+# Cleaning up
+
+def test_clean_never_drops_work(runtime, tmp_path):
+    """Random histories of one worktree. The files whose words are nowhere else are known, and none of them is ever gone."""
+    worktree, seed = runtime.parallel_worktree, 20261223
+    root = plan_repo(tmp_path, {ONE: Part(owns("one"))}, ignore="*.log\n")
+    git(root, "config", "advice.detachedHead", "false")
+    for number in range(24):
+        chance = random.Random(seed + number)
+        folder, branch = tmp_path / "work" / str(number), f"work/{number}"
+        git(root, "worktree", "add", "-q", "-b", branch, str(folder))
+        written: set[str] = set()
+        for step in range(chance.randint(1, 7)):
+            action = chance.choice(("write", "write", "commit", "commit", "merge", "stash", "detach", "plan", "stage"))
+            if action in {"write", "stage"}:
+                text = f"{number}-{step}\n"
+                written.add(text)
+                write_files(folder, {f"file{chance.randint(0, 2)}.txt": text})
+                if action == "stage":
+                    git(folder, "add", "-A", "--", ":/", f":(exclude,top){PLAN}")
+            elif action == "commit" and git(folder, "status", "--porcelain", "--", ":/", f":(exclude,top){PLAN}"):
+                git(folder, "add", "-A", "--", ":/", f":(exclude,top){PLAN}")
+                git(folder, "commit", "-q", "-m", f"{number}-{step}")
+            elif action == "merge":
+                git(root, "merge", "-q", "--no-ff", "-X", "theirs", "-m", f"merge {number}-{step}", git(folder, "rev-parse", "HEAD"))
+            elif action == "detach":
+                git(folder, "checkout", "-q", "--detach")
+            elif action == "plan":
+                write_files(folder, {f"{PLAN}/implementation/verification/x.json": "{}"})
+        here = {path.read_text() for path in folder.glob("file*.txt")}
+        kept = {text for text in written if text in here or git(root, "log", "--all", f"-S{text.strip()}", "--format=%H", "--", "file0.txt", "file1.txt", "file2.txt")
+                or git(folder, "log", "HEAD", f"-S{text.strip()}", "--format=%H", "--", ".")}
+        why = worktree.remove(root, folder, branch, [PLAN])
+        assert bool(why) is folder.exists(), (number, why)
+        left = {path.read_text() for path in folder.glob("file*.txt")} if folder.exists() else set()
+        for text in kept:
+            found = text in left or git(root, "log", "--all", f"-S{text.strip()}", "--format=%H", "--", "file0.txt", "file1.txt", "file2.txt") or (
+                folder.exists() and git(folder, "log", "HEAD", f"-S{text.strip()}", "--format=%H", "--", "."))
+            assert found, (number, text, why)
+        if not why:
+            assert here <= {path.read_text() for path in root.glob("file*.txt")} | {git(root, "log", "--all", f"-S{text.strip()}", "--format=%h", "--") and text for text in here}
+
+
+def test_a_file_that_only_the_worktree_has_keeps_it(runtime, tmp_path, monkeypatch):
+    """A file of the section that Git ignores does not come in, so it stays where it is, and its worktree too."""
+    Hosts(tmp_path / "bin", monkeypatch)
+    in_process(runtime, monkeypatch)
+    repo = plan_repo(tmp_path, {ONE: Part((*owns("one"), "local.cfg")), TWO: Part(owns("two"))}, ignore="*.cfg\n")
+    parallel(runtime, repo, "start", "--host", "claude", "--workers", "1")
+    one = Desk(runtime, repo, "one")
+    one.owns = (*owns("one"), "local.cfg")
+    write_files(repo, {"local.cfg": "mine"})
+    write_files(one.folder, {"local.cfg": "its own"})
+    one.build()
+    assert set(one.report()) == {"hidden:local.cfg"}
+    parallel(runtime, repo, "check", "--section", "one", code=1)
+    parallel(runtime, repo, "check", "--section", "one", "--accept", "hidden:local.cfg", "--reason", "Everybody has a file of their own.")
+    report = merge(runtime, repo, "--section", "one")
+    assert report["came_in"] == [ONE] and any("Git ignores local.cfg, which is only there" in note for note in report["notes"])
+    assert (one.folder / "local.cfg").read_text() == "its own" and (repo / "local.cfg").read_text() == "mine"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="A symbolic link needs a privilege on Windows")
+def test_the_plan_stands_aside_as_it_is(runtime, tmp_path):
+    """Folders, files and links of the plan come back as they were, also after a command that ended in between."""
+    folder = tmp_path / "work"
+    write_files(folder, {"plan/a/b.md": "words", "single.md": "one"})
+    (folder / "plan/link").symlink_to("a/b.md")
+    git(tmp_path, "init", "-q", str(folder))
+    plan = ["plan", "single.md"]
+    with runtime.parallel_worktree.without(folder, plan):
+        assert not (folder / "plan").exists() and not (folder / "single.md").exists()
+    assert (folder / "plan/link").read_text() == "words" and (folder / "single.md").read_text() == "one"
+    aside = tmp_path / "work.plan"
+    aside.mkdir()
+    shutil.move(folder / "plan", aside / "0")
+    write_files(folder, {"plan/half": ""})
+    runtime.parallel_worktree.put_back(folder, plan)
+    assert (folder / "plan/a/b.md").is_file() and not (folder / "plan/half").exists() and not aside.exists()

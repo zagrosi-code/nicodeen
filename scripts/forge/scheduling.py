@@ -45,7 +45,7 @@ def next_section(args: argparse.Namespace) -> int:
 
         return _detached_progress.detached_next_section(args)
     planning_dir = _storage.resolve_path(args.planning_dir)
-    from . import compatibility, direct, state_first
+    from . import compatibility, direct, parallel_marker, state_first
     from .status import with_usage
 
     try:
@@ -56,6 +56,8 @@ def next_section(args: argparse.Namespace) -> int:
             return _output.print_json(with_usage(state_first.status_payload(planning_dir), planning_dir))
         compatibility.progress_events(planning_dir)  # Unreadable progress fails here: it may name disputed sections.
         target = _mutable_inputs.target_directory(planning_dir, getattr(args, "target_dir", None))
+        if held := parallel_marker.held(planning_dir, str(target)):
+            return _output.print_json({"success": True, "planning_dir": str(planning_dir), **held})
         profile = _actions.implementation_profile(planning_dir, getattr(args, "profile", None))
         readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target, profile=profile)
         payload = {"planning_dir": str(planning_dir), **readiness}

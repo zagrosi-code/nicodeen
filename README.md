@@ -24,21 +24,22 @@ pull requests ready. It works in Claude Code, Codex and
 
 | Use nicodeen to… | You get | Skill |
 |---|---|---|
-| add CSV export to the reports page | A plan, tests written first, the code, a fresh review | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/build) |
+| add CSV export to the reports page | A plan, tests first, the code, a fresh review | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/build) |
 | find out why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
-| review this pull request | What breaks, and the caller it breaks; no edits | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
+| review this pull request | What breaks, and which caller; no edits | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
 | write the tests my cart is missing | The lines no test guards, then those tests | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
-| undo your last turn | Your files back, once undo is on; lost ones found without it | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
-| keep agents from losing my files | Risky commands refused, each turn saved, no “done” while tests fail | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
+| undo your last turn | Your files back; lost ones found too | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
+| keep agents from losing my files | Risky commands refused, each turn saved | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
 | try this app as a new customer | Where people get stuck; confirmed bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
-| design our landing page | A page that tells your story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
+| design our landing page | A page with a story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
 | get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
+| build this plan with four agents at once | Parts in parallel, each checked, then merged | [`implement`](https://zagrosi-code-nicodeen.docs7.io/parallel) |
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
-| carry on where we left off | The saved plan or note, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
+| carry on where we left off | The saved plan, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
 Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
 
@@ -99,8 +100,7 @@ for one-line fixes.
   [attestations](docs/attestations.md) and a [page for whoever approves](docs/review-packet.md).
 - **Depth** is `lean` unless you ask for `standard`, `deep` or, for small changes,
   [Direct](skills/implement/references/direct.md). Checks never weaken.
-- **Other models** can review: ask for “independent Codex and Claude reviews, one writer”
-  ([setup](https://zagrosi-code-nicodeen.docs7.io/models)).
+- **Other models** can review: ask for “[Codex and Claude reviews](https://zagrosi-code-nicodeen.docs7.io/models)”.
 - **Teams** share plans and reserve work with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
 
 ## For agents

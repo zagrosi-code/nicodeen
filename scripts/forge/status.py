@@ -14,6 +14,7 @@ from . import actions as _actions
 from . import debugging as _debugging
 from . import mutable_inputs as _mutable_inputs
 from . import models as _models
+from . import parallel_marker as _parallel_marker
 from . import planning_contract as _planning_contract
 from . import policy as _policy
 from . import output as _output
@@ -201,7 +202,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         view = (ledger.project_ledger(planning_dir) if check_fresh
                 else {"mode": ledger.MODE, "next_action": "read the project's ledger with status"})
         return _with_debug({"success": True, "path": str(path), "planning_dir": str(planning_dir), "files": files,
-                            **view}, planning_dir, True)
+                            **view, **_parallel_marker.held(planning_dir)}, planning_dir, True)
     plan_artifacts = _artifacts.plan_artifact_state(planning_dir) if has_plan else None
     plan_config_payload = _artifacts.planning_config(planning_dir)
     next_action = START
@@ -256,4 +257,5 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     }
     if plan_artifacts is not None:
         payload["plan_artifacts"] = _artifacts.plan_artifact_payload(plan_artifacts)
-    return _with_debug(payload, planning_dir, has_plan)
+    held = _parallel_marker.held(planning_dir, _state.load_implementation_config(planning_dir).get("target_dir", ""))
+    return _with_debug(payload | held, planning_dir, has_plan)
