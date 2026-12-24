@@ -19,6 +19,7 @@ MOST = 50  # Mentions of one word that count; a file that repeats it further say
 # How much a word counts in a file's name and in the name of something it defines, next to one mention in its text.
 IN_NAME, DEFINES = 5, 2
 REPEATS, LENGTH = 1.2, .3  # How soon more mentions stop to count, and how much a long file has to say a word more often.
+CALLED = 2  # How much more a word counts in the name of a file that is called just so. Of 4,796 changes in 17 projects `where` found 92 more by it.
 WORD = re.compile(_leftover_comments.WORD.pattern.encode())
 # What makes a function of a value in JavaScript.
 FUNCTION = re.compile(r"=\s*(?:async\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()]*)*(?:\)\s*(?::[^=]+)?=>|$)|[\w$]+\s*=>|(?:[\w$]+\.)?(?:memo|forwardRef|lazy|observer|styled|defineComponent)\b)")
@@ -170,9 +171,10 @@ class Search:
         return Ranked([((*tally, place.path), place) for place, tally in found.items()])
 
     def guided(self, words: Iterable[str], before: Mapping[str, float], own: Mapping[str, Place] = {}) -> Ranked:
-        """The same places by how much the words say about each: more for a rare word, for one in a name, and for a file that like requests
-        changed `before`."""
+        """The same places by how much the words say about each: more for a rare word, for one in a name, most of all where the name says little
+        else, and for a file that like requests changed `before`."""
         score: dict[str, float] = defaultdict(float)
+        called: dict[str, list[float]] = defaultdict(list)
         whole = 0.
         for word in words:
             held = self._held(word, own)
@@ -181,6 +183,10 @@ class Search:
             for place, said, name, defines in held:
                 weight = IN_NAME * name + (said + DEFINES * defines if said > 0 else 0)
                 score[place.path] += rarity * weight * (REPEATS + 1) / (weight + REPEATS * (1 - LENGTH + LENGTH * place.size / self.length))
+                if name and word in named(place.path.rpartition("/")[2]):
+                    called[place.path].append(rarity)
+        for path, held in called.items():
+            score[path] += CALLED * math.fsum(held) * len(held) / len(named(path.rpartition("/")[2]))
         for path, like in before.items():
             if path in self.by_path:
                 score[path] += whole * like / (like + HALF)

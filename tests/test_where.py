@@ -120,6 +120,16 @@ def test_a_definition_counts_for_more_than_a_mention_and_what_a_change_brought_f
     assert "After those: shop/calls.py:1\n" in run_raw("where", "tariff", "--limit", "1", "--target-dir", str(shop), "--pretty").stdout
 
 
+def test_a_file_that_is_called_just_so_comes_before_those_that_say_it_most(forge):
+    search, texts = forge.code_search, dict.fromkeys(("split_plan.py", "split_plan_orders.py", "split/plan.py", "split/plan/orders.py"), "orders = 1\n")
+    places = [search.place(path, text, {"split", "plan"}, closely=True) for path, text in (texts | {"often.py": "split(plan)\n" * 40}).items()]
+    ranked = search.Search(places).guided(["split", "plan"], {})
+    assert [place.path for _, place in ranked] == ["split_plan.py", "split/plan.py", "split_plan_orders.py", "often.py", "split/plan/orders.py"]
+    # A name that the change itself brought says nothing.
+    ranked = search.Search(places).guided(["split", "plan"], {}, {"split_plan.py": places[0]})
+    assert [place.path for _, place in ranked] == ["split/plan.py", "split_plan_orders.py", "often.py", "split/plan/orders.py"]
+
+
 def test_a_search_goes_as_if_what_a_change_brought_had_never_been_there(forge):
     search, words = forge.code_search, ["tariff", "parcel", "refund"]
     stood = {"rates.py": "def parcel(): ...\n", "desk.py": "tariff(parcel, parcel)\n", "refund.py": "refund = 1\nrefund.parcel()\n", "refunds.py": "held = 1\n", "parcel.py": "refund = 1\n"}
