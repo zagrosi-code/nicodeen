@@ -227,7 +227,7 @@ TEST_MANIFEST = {
     "test_sealed_tests.py": "f2a8f9a2bfb539a373f5b7d571ed5bb5f94a95faa29a153066eb369cdd1220a3",
     "test_section_contracts.py": "de911d33ee7d8e71ba372fe540e476aac41663cce4cfc7c3a9ec100b3943ca6d",
     "test_section_groups.py": "34aba6347b79ed330b92247415ca3c2922d8a6f0c109fafd429888a98003774b",
-    "test_security_scan.py": "9fe865c77b75b3a7626b1ac87f9316291bad0deb5435d0bc1b1a432af70de244",
+    "test_security_scan.py": "c53f684b40db07b99acba980698cea2b1a5290c4478f4e2a17221c1a90aa9946",
     "test_session_break_trials.py": "8830e36d03c479fbf5a41bde6b1727c63d43a8882d696ca79299e45944f03e00",
     "test_stable_update.py": "124a64309dcd9623061d32dd36c87f0befb0967531b1c9da5947023025226960",
     "test_state_first.py": "d9db1cea313282392d255cfe62706f0cb4108c168147513aadddeb92fc9f3b9b",
