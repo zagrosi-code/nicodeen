@@ -415,6 +415,7 @@
   "scripts/forge/search/purpose.py",
   "scripts/forge/search/replay.py",
   "scripts/forge/search/request_words.py",
+  "scripts/forge/search/run_in_node.py",
   "scripts/forge/search/run_one_test.py",
   "scripts/forge/search/search_cli.py",
   "scripts/forge/search/split_plan.py",

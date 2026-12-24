@@ -1,5 +1,6 @@
 """Which tests cover a source file, and the command that runs only them, in the layouts of each language."""
 
+import json
 from pathlib import PurePosixPath
 
 import pytest
@@ -20,7 +21,7 @@ A_TEST = {".py": "def test_it(): ...\n", ".ts": "it('works', () => {});\n", ".js
           ".java": "class NAME {\n    @Test void works() {}\n}\n", ".kt": "class NAME {\n    @Test fun works() {}\n}\n", ".rb": "it 'works' do\nend\n", ".php": "public function testIt() {}\n",
           ".cs": "public class NAME\n{\n    [Fact] public void Works() {}\n}\n", ".rs": "#[test]\nfn works() {}\n", ".swift": "final class NAME: XCTestCase {\n    func testIt() {}\n}\n",
           ".exs": 'test "works" do\nend\n'}
-MAVEN, VITEST = "<project/>\n", '{"devDependencies": {"vitest": "3"}}'
+MAVEN, VITEST, PHPUNIT = "<project/>\n", '{"devDependencies": {"vitest": "3"}}', '{"require-dev": {"phpunit/phpunit": "^12"}}'
 UNIT = "import unittest\n\n\nclass BillingTest(unittest.TestCase): ...\n"
 # The files of a small project, the test that covers its billing, and the command that runs just that one. A test without a text holds one.
 PROJECTS = {
@@ -28,7 +29,7 @@ PROJECTS = {
     "a longer name": ({"gradlew": "", "core/build.gradle": "", "core/src/main/java/BillingDesk.java": "", "core/src/main/java/BillingDeskQueue.java": "",
                        "core/src/test/java/BillingDeskPrinterTests.java": "", "core/src/test/java/BillingDeskQueueSizeTests.java": ""},
                       "core/src/test/java/BillingDeskPrinterTests.java", "./gradlew :core:test --tests '*BillingDeskPrinterTests'"),
-    "another form of its one word": ({"Gemfile": "", "lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": ""}, "spec/billing/invoices_spec.rb",
+    "another form of its one word": ({"Gemfile": "gem 'rspec-rails'\n", "lib/billing/invoice.rb": "", "spec/billing/invoices_spec.rb": ""}, "spec/billing/invoices_spec.rb",
                                      "bundle exec rspec spec/billing/invoices_spec.rb"),
     "a test that uses its names": ({"uv.lock": "", "shop/billing.py": "def send_reminder(): ...\ndef overdue_total(): ...\n",
                                     "tests/test_flows.py": "from shop.billing import overdue_total, send_reminder\n\n\ndef test_it(): send_reminder(overdue_total())\n",
@@ -78,9 +79,9 @@ PROJECTS = {
     "a program of its own that is told to test": ({"package.json": '{"scripts": {"test": "node scripts/run.js test"}}', "lib/billing.js": "", "test/billing.test.js": ""}, "test/billing.test.js", None),
     # Options that a test needs come with the script, unless that names the files itself or does more than this.
     "Jest with settings in its script": ({"package.json": '{"scripts": {"test": "jest --config test/jest.json --ci"}}', "lib/billing.js": "", "test/billing.test.js": ""}, "test/billing.test.js",
-                                         "npm run test -- test/billing.test.js"),
+                                         "npm run test -- --runTestsByPath test/billing.test.js"),
     "Vitest with a time zone": ({"package.json": '{"scripts": {"test": "yarn test:unit", "test:unit": "TZ=UTC vitest --coverage"}}', "yarn.lock": "", "lib/billing.js": "", "lib/billing.test.js": ""},
-                                "lib/billing.test.js", "yarn run test:unit --run lib/billing.test.js"),
+                                "lib/billing.test.js", "yarn run test:unit --run --no-coverage lib/billing.test.js"),
     "a script around Jest": ({"package.json": '{"scripts": {"test": "scripts/run-jest.sh --headless --"}}', "pnpm-lock.yaml": "", "lib/[id]/billing.js": "", "lib/[id]/billing.test.js": ""},
                              "lib/[id]/billing.test.js", "pnpm run test --runTestsByPath 'lib/[id]/billing.test.js'"),
     "options that only report": ({"package.json": '{"scripts": {"test": "eslint . && jest test --coverage --maxWorkers 2 --runInBand"}}', "lib/billing.js": "", "test/billing.test.js": ""},
@@ -120,17 +121,17 @@ PROJECTS = {
                                   "core/src/dockerTest/java/BillingTests.java", "./gradlew :core:dockerTest --tests '*BillingTests'"),
     "Android": ({"gradlew": "", "app/build.gradle": "plugins { id 'com.android.application' }\n", "app/src/main/java/Billing.java": "", "app/src/test/java/BillingTest.java": ""},
                 "app/src/test/java/BillingTest.java", None),
-    "RSpec": ({"Gemfile": "", "lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", "bundle exec rspec spec/billing_spec.rb"),
+    "RSpec": ({"Gemfile": "gem 'rspec'\n", "lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", "bundle exec rspec spec/billing_spec.rb"),
     "RSpec without Bundler": ({".rspec": "", "lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", "rspec spec/billing_spec.rb"),
     "RSpec by the name alone": ({"lib/billing.rb": "", "spec/billing_spec.rb": ""}, "spec/billing_spec.rb", None),
-    "Minitest": ({"Gemfile": "", "lib/billing.rb": "", "test/billing_test.rb": "def test_it; end\n"}, "test/billing_test.rb", "bundle exec ruby -Itest test/billing_test.rb"),
+    "Minitest": ({"Gemfile": "", "lib/billing.rb": "", "test/billing_test.rb": "def test_it; end\n"}, "test/billing_test.rb", "bundle exec ruby -Ilib -Itest test/billing_test.rb"),
     "Rails": ({"bin/rails": "", "app/models/billing.rb": "", "test/models/billing_test.rb": ""}, "test/models/billing_test.rb", "bin/rails test test/models/billing_test.rb"),
-    "a trait, which no test names": ({"composer.json": "{}", "src/Billing/SendsReminders.php": "<?php\n\ntrait SendsReminders\n{\n    public function sendReminder() {}\n\n    public function overdueTotal() {}\n}\n",
+    "a trait, which no test names": ({"composer.json": PHPUNIT, "src/Billing/SendsReminders.php": "<?php\n\ntrait SendsReminders\n{\n    public function sendReminder() {}\n\n    public function overdueTotal() {}\n}\n",
                                       "tests/CustomerTest.php": "<?php\n\npublic function testIt() { $this->customer->sendReminder($this->customer->overdueTotal()); }\n"},
                                      "tests/CustomerTest.php", "vendor/bin/phpunit tests/CustomerTest.php"),
     "a gem in a repository of several": ({"till/bin/test": "", "till/lib/till/billing.rb": "", "till/test/cases/billing_test.rb": "def test_it; end\n"},
                                          "till/test/cases/billing_test.rb", "cd till && bin/test test/cases/billing_test.rb"),
-    "PHPUnit": ({"phpunit.xml": "", "src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", "vendor/bin/phpunit tests/BillingTest.php"),
+    "PHPUnit": ({"composer.json": PHPUNIT, "phpunit.xml": "", "src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", "vendor/bin/phpunit tests/BillingTest.php"),
     "PHP without a sign of PHPUnit": ({"src/Billing.php": "", "tests/BillingTest.php": ""}, "tests/BillingTest.php", None),
     ".NET": ({"src/Shop/Billing.cs": "", "tests/Shop.Tests/Shop.Tests.csproj": "", "tests/Shop.Tests/Till/BillingTests.cs": ""}, "tests/Shop.Tests/Till/BillingTests.cs",
              "dotnet test tests/Shop.Tests --filter FullyQualifiedName~BillingTests"),
@@ -153,6 +154,98 @@ PROJECTS = {
                                                 "Tests/ShopTests/BillingTests.swift", "swift test --filter BillingTestCase"),
     "Mix": ({"mix.exs": "", "lib/shop/billing.ex": "", "test/shop/billing_test.exs": ""}, "test/shop/billing_test.exs", "mix test test/shop/billing_test.exs"),
 }
+
+
+def scripts(**lines):
+    """The package.json of a project with these scripts, whose names have a colon for each underscore."""
+    return {"package.json": json.dumps({"scripts": {name.replace("_", ":"): line for name, line in lines.items()}})}
+
+
+DESK = "test/desk.test.js"
+# What a project says of its tests, one of them, and the command for it, or none where that may run others, none, or this one without what it needs.
+COMMANDS = {
+    # Jest reads all that follows such an option as its values.
+    "patterns to pass over": (scripts(test="jest --testPathIgnorePatterns e2e"), DESK, "npm run test -- --runTestsByPath test/desk.test.js"),
+    "patterns after a sign": (scripts(test="jest --testPathIgnorePatterns=e2e --runInBand"), DESK, "npm run test -- --runTestsByPath test/desk.test.js"),
+    "one project of several": (scripts(test="jest --selectProjects unit api"), DESK, "npm run test -- --runTestsByPath test/desk.test.js"),
+    "lines to cover": (scripts(test="TZ=UTC jest --coverage"), DESK, "npm run test -- --no-coverage --runTestsByPath test/desk.test.js"),
+    "a folder after an option without a value": (scripts(test="vitest run --globals test"), DESK, None),
+    "a folder for Mocha": (scripts(test="mocha --recursive test"), DESK, "npx mocha test/desk.test.js"),
+    "a value, not a folder": (scripts(test="mocha --require test/setup.js"), DESK, "npm run test -- test/desk.test.js"),
+    "files that Mocha's settings name": (scripts(test="mocha") | {".mocharc.json": '{"spec": ["test/**/*.test.js"]}'}, DESK, None),
+    "files that Mocha's settings in a package name": ({"package.json": '{"scripts": {"test": "mocha"}, "mocha": {"spec": "test"}}'}, DESK, None),
+    "settings of Mocha without files": (scripts(test="mocha") | {".mocharc.json": '{"ui": "tdd"}'}, DESK, "npx mocha test/desk.test.js"),
+    "only some tests": (scripts(test="TZ=UTC jest --onlyChanged"), DESK, None),
+    "only tests of one name": (scripts(test="TZ=UTC vitest run -t till"), DESK, None),
+    "a watcher that does not end": (scripts(test="TZ=UTC jest --watch"), DESK, None),
+    "a watcher that can be told to end": (scripts(test="TZ=UTC vitest --watch"), DESK, "npm run test -- --run test/desk.test.js"),
+    # Which of several scripts runs it.
+    "tests of a whole server": (scripts(test="jest", test_e2e="jest --config ./test/jest-e2e.json"), "test/desk.e2e-spec.ts", "npm run test:e2e -- --runTestsByPath test/desk.e2e-spec.ts"),
+    "tests of one unit": (scripts(test="npm run test:integration && npm run test:unit", test_integration="jest -c jest.integration.js", test_unit="jest -c jest.unit.js"), "tests/unit/desk.test.js",
+                          "npm run test:unit -- --runTestsByPath tests/unit/desk.test.js"),
+    "tests of a unit that don't say so": (scripts(test_integration="jest -c jest.integration.js", test_unit="jest -c jest.unit.js"), DESK, "npm run test:unit -- --runTestsByPath test/desk.test.js"),
+    "the usual script and one for a kind": (scripts(test="TZ=UTC jest", test_e2e="jest -c e2e.js"), DESK, "npm run test -- --runTestsByPath test/desk.test.js"),
+    "a kind that something else runs": (scripts(test="jest", test_e2e="node tools/browser.js"), "test/e2e/desk.test.js", None),
+    "a script that makes parts": (scripts(test="jest", component="plop component"), "src/component/desk.test.js", "npx jest src/component/desk.test.js"),
+    "a part of the project": (scripts(test="jest", test_till="jest -c till/jest.json"), "till/desk.test.js", "npm run test:till -- --runTestsByPath till/desk.test.js"),
+    "a part of a part": (scripts(test_integration="jest -c a.json", test_integration_till="jest -c b.json"), "integration/desk.test.js", "npm run test:integration -- --runTestsByPath integration/desk.test.js"),
+    "a word of a folder's name": (scripts(test="jest", test_app="jest -c app.json"), "web-app/desk.test.js", "npx jest web-app/desk.test.js"),
+    "two scripts that don't tell": (scripts(test_till="jest -c till.json", test_mail="jest -c mail.json"), DESK, None),
+    "two scripts that say the same": (scripts(test_till="jest --ci", test_mail="jest"), DESK, "npx jest test/desk.test.js"),
+    "the same one in another way": (scripts(test="run-s test:*", test_code="TZ=UTC jest", test_watch="jest --watch"), DESK, "npm run test:code -- --runTestsByPath test/desk.test.js"),
+    "a program around the runner": ({"package.json": '{"scripts": {"test": "vp test"}, "devDependencies": {"vitest": "5"}}', "vite.config.ts": ""}, DESK, "npx vitest run test/desk.test.js"),
+    "a program around it that may give it settings": ({"package.json": '{"scripts": {"test": "node tools/test.js"}, "devDependencies": {"jest": "30"}}'}, DESK, None),
+    "settings in the package": ({"package.json": '{"scripts": {"test": "node tools/test.js"}, "devDependencies": {"jest": "30"}, "jest": {}}'}, DESK, "npx jest test/desk.test.js"),
+    "the script that npm writes": ({"package.json": '{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}, "devDependencies": {"jest": "30"}}'}, DESK, "npx jest test/desk.test.js"),
+    "something to build first": (scripts(test="npm run build && jest"), DESK, None),
+    "something to build before": (scripts(pretest="npm run lint && npm run build", test="jest"), DESK, None),
+    "something to check first": (scripts(pretest="npm run lint", test="tsc --noEmit && jest"), DESK, "npx jest test/desk.test.js"),
+    "a compiler before Vitest, which has its own": (scripts(test="tsc -p test && vitest run"), DESK, "npx vitest run test/desk.test.js"),
+    "Jest in a folder named after browsers": (scripts(test="jest"), "src/e2e/desk.spec.js", "npx jest src/e2e/desk.spec.js"),
+    "a browser that the package names": ({"package.json": '{"scripts": {"test": "jest", "e2e": "playwright test"}}', "playwright.config.ts": ""}, "src/e2e/desk.spec.ts", "npx playwright test src/e2e/desk.spec.ts"),
+    "a lock file below the folder it runs in": (scripts(test="vitest") | {"yarn.lock": "", "embed/package.json": "{}", "embed/bun.lockb": ""}, "embed/desk.test.js", "yarn vitest run embed/desk.test.js"),
+    # Node takes a path as it stands.
+    "Node and what a compiler writes": ({"desk.ts": "", "src/desk.test.ts": "import { test } from 'node:test';\nimport { desk } from './desk.js';\n"} | scripts(test="node --test dist"), "src/desk.test.ts", None),
+    "Node and TypeScript as it is": ({"src/desk.ts": "", "src/desk.test.ts": "import { test } from 'node:test';\nimport { desk } from './desk.ts';\nconst code = `import './till.js'`;\n"} | scripts(test="node --test"),
+                                     "src/desk.test.ts", "node --test src/desk.test.ts"),
+    "Node and an ending left out": ({"src/desk.js": "", "src/desk.test.js": "const desk = require('./desk');\n"} | scripts(test="node --test"), "src/desk.test.js", "node --test src/desk.test.js"),
+    "Node with a loader": ({"src/desk.ts": "", "src/desk.test.ts": "import { desk } from './desk.js';\n"} | scripts(test="node --import tsx --test"), "src/desk.test.ts", "node --import tsx --test src/desk.test.ts"),
+    # What a file is built with.
+    "two features": ({"Cargo.toml": "", "tests/desk.rs": '#![cfg(all(\n    unix,\n    feature = "client",\n    feature = "server",\n    not(feature = "mail")\n))]\n'}, "tests/desk.rs",
+                     "cargo test --features client,server --test desk"),
+    "a feature that the manifest asks for": ({"Cargo.toml": '[[test]]\nname = "desk"\nrequired-features = ["cli"]\n'}, "tests/desk.rs", "cargo test --features cli --test desk"),
+    "a feature for a program": ({"Cargo.toml": '[[bin]]\nname = "desk"\nrequired-features = ["cli"]\n'}, "src/bin/desk.rs", "cargo test --features cli --bin desk"),
+    "a condition of the project's own": ({"Cargo.toml": "", "tests/desk.rs": "#![cfg(all(loom, feature = \"mail\"))]\n"}, "tests/desk.rs", None),
+    "a manifest that can't be read": ({"Cargo.toml": "[package\n"}, "tests/desk.rs", None),
+    "a module of a folder's tests": ({"Cargo.toml": ""}, "tests/till/desk.rs", None),
+    "tags that Go must not have": ({"go.mod": "", "desk_test.go": "//go:build !(integration || e2e) && mail\n\npackage till\n"}, "desk_test.go", "go test -tags mail ."),
+    # What a test in Python is written for.
+    "Django, by a class of the project's own": ({"manage.py": "", "till/tests/test_desk.py": "from till.testing import TillTest\n\n\nclass DeskTest(TillTest): ...\n"}, "till/tests/test_desk.py",
+                                                "python manage.py test till.tests.test_desk"),
+    "Django without what runs it": ({"setup.py": "install_requires=['Django']", "tests/test_desk.py": "from .base import DeskTestCase\n\n\nclass DeskTest(DeskTestCase): ...\n"}, "tests/test_desk.py", None),
+    "Django that only the test names": ({"tests/test_desk.py": "from django.test import TestCase\n\n\nclass DeskTest(TestCase): ...\n"}, "tests/test_desk.py", None),
+    "unittest, by a class of the project's own": ({"tests/test_desk.py": "from tests.base import DeskTestCase\n\n\nclass DeskTest(DeskTestCase): ...\n"}, "tests/test_desk.py",
+                                                  "python -m unittest tests/test_desk.py"),
+    "unittest with a module beside it": ({"tests/support.py": "", "tests/test_desk.py": "import support\nimport unittest\n\n\nclass DeskTest(unittest.TestCase): ...\n"}, "tests/test_desk.py",
+                                         "python -m unittest discover -s tests -p test_desk.py"),
+    "a class that tells nothing": ({"tests/test_desk.py": "from tests.base import Desk\n\n\nclass DeskTest(Desk): ...\n"}, "tests/test_desk.py", None),
+    "a class for pytest": ({"tests/test_desk.py": "class TestDesk:\n    def test_it(self): ...\n"}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
+    "pytest that the test imports": ({"manage.py": "", "tests/test_desk.py": "import pytest\nfrom django.test import TestCase\n"}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
+    "Minitest, written like RSpec": ({"Gemfile": "gemspec\n", "desk.gemspec": "add_development_dependency 'minitest'\n"}, "spec/desk_spec.rb", "bundle exec ruby -Ilib -Ispec spec/desk_spec.rb"),
+    "gems that tell nothing": ({"Gemfile": "gem 'rake'\n"}, "spec/desk_spec.rb", None),
+    "settings of PHPUnit in a folder": ({"composer.json": PHPUNIT, "tests/phpunit.xml": ""}, "tests/DeskTest.php", "vendor/bin/phpunit -c tests/phpunit.xml tests/DeskTest.php"),
+    "a package of PHP whose tests the root runs": ({"composer.json": PHPUNIT, "phpunit.xml": "", "packages/till/composer.json": "{}"}, "packages/till/tests/DeskTest.php",
+                                                   "vendor/bin/phpunit packages/till/tests/DeskTest.php"),
+    "Pest": ({"composer.json": '{"require-dev": {"pestphp/pest": "^4"}}'}, "tests/DeskTest.php", "vendor/bin/pest tests/DeskTest.php"),
+    "a project of PHP without either": ({"composer.json": "{}", "phpunit.xml": ""}, "tests/DeskTest.php", None),
+}
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+def test_a_command_runs_that_test_and_only_that(forge, tmp_path, name):
+    files, test, command = COMMANDS[name]
+    write(tmp_path, files := {test: A_TEST.get(PurePosixPath(test).suffix, "")} | files)
+    assert forge.run_one_test.Runner(tmp_path, files)(test) == command
 
 
 @pytest.mark.parametrize("name", PROJECTS)
