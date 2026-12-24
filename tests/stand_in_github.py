@@ -214,8 +214,8 @@ def repo(tmp_path):
 
 
 @pytest.fixture
-def issues(forge, repo, capsys):
-    """Run `issues ACTION` here: the report, or with `text=True` the text a person reads."""
+def issues(forge, github, repo, capsys):
+    """Run `issues ACTION` here, never against GitHub itself: the report, or with `text=True` the text a person reads."""
     def run(action, *args, code=0, text=False):
         done = forge.entrypoint.main(["issues", action, *map(str, args), "--target-dir", str(repo), *(["--pretty"] if text else [])])
         said = capsys.readouterr().out

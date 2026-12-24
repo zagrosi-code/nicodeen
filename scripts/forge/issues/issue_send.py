@@ -1,13 +1,14 @@
 """Show drafts for GitHub issues exactly as they would be sent, and send those the user approved, once. Nothing else here writes.
 
-A draft's code is made from the place and the whole draft, so an approval holds for what was shown and for nothing else.
-What stands on GitHub already is not sent again, which also settles a write whose answer never came.
+A draft's code is made from the place and the whole draft, so an approval holds for what was shown, and for one sending of it.
+What stands on GitHub already is not sent again.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator
+from itertools import count
 import json
 from pathlib import Path
 import re
@@ -35,6 +36,9 @@ FIELDS = {"open": ({"title", "body"}, {"labels", "assignees"}), "comment": ({"is
 REASONS = ("completed", "not planned", "duplicate")
 READERS = {"PUBLIC": "public: anyone can read", "INTERNAL": "internal: everyone in its enterprise can read", "PRIVATE": "private: those who can open it can read"}
 CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
+REPOSITORY = re.compile(r"(?<![\w./-])(?P<name>[\w.-]+/[\w.-]+)#\d+(?![\w-])|https?://(?P<host>[\w.-]+)/(?P<path>[\w.-]+/[\w.-]+)/"
+                        r"(?:issues|pull|discussions|commit|compare|blob|tree|releases|actions)\b")
+REFUSED = re.compile(r"\(HTTP 4\d\d\)")  # GitHub took nothing.
 WHO = re.compile(r"(?<![\w/.@-])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   issues(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url viewerDidAuthor } } LABELS } }"""
@@ -48,7 +52,8 @@ def run(args: argparse.Namespace) -> int:
 
 def send(root: Path, repository: str | None, source: str, approved: list[str] | None) -> dict[str, Any]:
     place, about = _issue_reader.home(root, repository)
-    drafts, name, public = _issue_command.given(source, "drafts"), about["nameWithOwner"], about["visibility"] == "PUBLIC"
+    name, public = about["nameWithOwner"], about["visibility"] == "PUBLIC"
+    drafts = [{key: value.replace("\r\n", "\n") if isinstance(value, str) else value for key, value in draft.items()} for draft in _issue_command.given(source, "drafts")]
     if not 0 < len(drafts) <= MOST:
         raise ValueError(f"Give 1 to {MOST} drafts at a time, so that a person can read them all; {source} holds {len(drafts)}.")
     if about["isArchived"]:
@@ -64,17 +69,17 @@ def send(root: Path, repository: str | None, source: str, approved: list[str] | 
     if approved is None:
         return report | ({"next_action": "show the user all of this, and send the drafts they say yes to, by their codes",
                           "next_command": _issue_command.following(root, repository, "send", "--from", source, "--approve", "CODES")} if not all(row["already"] for row in rows) else {})
-    if unknown := [code for code in approved if code not in {row["code"] for row in rows}]:
+    if unknown := [code for code in approved if not any(code == row["code"] or code in row["before"] for row in rows)]:
         raise ValueError(f"No draft has the code {', '.join(unknown)}: what {source} says now is not what was shown. Nothing was sent. Leave out --approve, and show the user the drafts again.")
-    return report | _deliver(place, [row for row in rows if row["code"] in approved])
+    return report | _deliver(place, desk.shelf, [row for row in rows if row["code"] in approved])
 
 
-def _deliver(place: _issue_reader.Place, rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _deliver(place: _issue_reader.Place, shelf: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Send these one at a time, and stop at the first that GitHub does not take."""
     sent = False
     for row in rows:
         row["approved"] = True
-        if row["already"]:
+        if row["already"] or not _claimed(shelf, row):
             continue
         for method, path, body in row["writes"]:
             if sent:
@@ -83,12 +88,29 @@ def _deliver(place: _issue_reader.Place, rows: list[dict[str, Any]]) -> dict[str
             try:
                 answer = json.loads(_pull_requests._gh(place[0], "api", "--method", method, f"repos/{'/'.join(place[1:])}/{path}", *words, prompt=json.dumps(body) if words else None))
             except ValueError as exc:
-                return {"success": False, "sent": sent, "error": f"{exc}. It was to {row['says']}, which may have arrived all the same; the drafts after it were not sent. "
-                                                                 "The same command goes on from there, and sends nothing that is on GitHub already"}
+                if REFUSED.search(str(exc)):
+                    _issue_shelf.change(shelf, lambda kept, code=row["code"]: kept["sent"].pop(code))
+                    after = "The drafts after it were not sent: the same command goes on from there"
+                else:
+                    after = "It may have arrived all the same, so look on GitHub first. The same command goes on with the drafts after it"
+                return {"success": False, "sent": sent, "error": f"{exc}. It was to {row['says']}. {after}"}
             sent = True
-            row["url"] = answer.get("html_url", row["url"]) if isinstance(answer, dict) else row["url"]
+            row["url"] = answer.get("html_url") if isinstance(answer, dict) else row["at"]  # GitHub answers with all labels where one was changed.
             row["left_out"] += _left_out(answer, body or {})
+        _issue_shelf.change(shelf, lambda kept, code=row["code"], url=row["url"]: kept["sent"].update({code: url}))
     return {"sent": sent}
+
+
+def _claimed(shelf: Path, row: dict[str, Any]) -> bool:
+    """Take the code of a draft before it is sent, unless another run has. It stays taken, without a link, where nobody learns what became of it."""
+    def take(kept: dict[str, Any]) -> None:
+        if row["code"] in kept["sent"]:
+            row["before"][row["code"]] = kept["sent"][row["code"]]
+        else:
+            kept["sent"][row["code"]] = ""
+
+    _issue_shelf.change(shelf, take)
+    return row["code"] not in row["before"]
 
 
 def _left_out(answer: Any, body: dict[str, Any]) -> list[str]:
@@ -109,12 +131,20 @@ class _Desk:
         self.unknown = {label for at, label in enumerate(labels) if found[f"l{at}"] is None}
         numbers = list(dict.fromkeys(draft[key] for draft in drafts for key in ("issue", "of") if type(draft.get(key)) is int))
         self.issues = _issue_reader.several(place, "Issues", f"{_issue_reader.FACTS} databaseId comments(last: 20) {{ {_issue_reader.COMMENTS} }}", numbers)
-        self.alike = _issue_leads.alike(_issue_shelf.load(_issue_shelf.shelf(root, place)))
+        self.shelf = _issue_shelf.shelf(root, place)
+        kept = _issue_shelf.load(self.shelf)
+        self.alike, self.sent = _issue_leads.alike(kept), kept["sent"]
         self.private = dict(_issue_shelf.held_back(root)) if about["visibility"] == "PUBLIC" else {}
+        self.open = {"/".join(place[1:]).lower(): True}  # Whether a repository that a draft names is public.
+        self.looked: list[dict[str, Any]] = []
 
     def look(self, draft: dict[str, Any]) -> dict[str, Any]:
         """A draft as it would be sent, with what stands in its way."""
-        row: dict[str, Any] = {"code": "", "says": f"{draft.get('do')}", "body": None, "writes": [], "problems": [], "notes": [], "already": None, "approved": False, "url": None, "left_out": []}
+        row: dict[str, Any] = {"code": "", "says": f"{draft.get('do')}", "body": None, "writes": [], "problems": [], "notes": [], "already": None, "before": {}, "approved": False, "at": None,
+                               "url": None, "left_out": []}
+        self.looked.append(draft)
+        if (first := self.looked.index(draft) + 1) < len(self.looked):
+            return row | {"problems": [f"it is the same as draft {first}"]}
         if wrong := _shape(draft):
             return row | {"problems": [wrong]}
         texts = {key: draft[key] for key in ("title", "body") if key in draft}
@@ -130,7 +160,12 @@ class _Desk:
         if row["problems"]:
             row["writes"] = []
         else:
-            row["code"] = _issue_text.digest(json.dumps([self.place, self.about["visibility"], draft], sort_keys=True))[:10]
+            row["at"] = self.issues[draft["issue"]]["url"] if "issue" in draft else None
+            for times in count():  # What was sent under a code needs another one to go out again.
+                row["code"] = _issue_text.digest(json.dumps([self.place, self.about["visibility"], draft, times], sort_keys=True))[:10]
+                if row["code"] not in self.sent:
+                    break
+                row["before"][row["code"]] = self.sent[row["code"]]
         return row
 
     def _unfit(self, text: str) -> Iterator[str]:
@@ -139,13 +174,16 @@ class _Desk:
             if line != safe:
                 yield f"looks like a secret in line {number}: {_wording.brief(safe, 160)}"
                 break
-        if any(home in text for home in {str(Path.home()), Path.home().as_posix()}):
-            yield "names your home folder: write the path from the project's own folder"
+        if _redaction.HOME_PATH.search(text):
+            yield "names a home folder: write the path from the project's own folder"
         if _issue_text.INVISIBLE.search(text):
             yield "has invisible characters, which nobody sees here: take them out"
+        if self.about["visibility"] == "PUBLIC" and (closed := self._closed(text)):
+            yield f"names {closed}, which is private or cannot be read"
+            return
         runs = {size: set(_runs(text, size)) for size in range(4, COPIED + 1)}
         for name, said in self.private.items():
-            if name.partition("#")[0].lower() in text.lower():
+            if re.search(rf"(?<![\w.-]){re.escape(name.partition('#')[0])}(?![\w-]|\.\w)", text, re.IGNORECASE):
                 yield f"names {name.partition('#')[0]}, which is private"
                 return
             for told in said:
@@ -153,6 +191,18 @@ class _Desk:
                 if copied := next((run for run in _runs(told, size) if run in runs[size]), None) if size in runs else None:
                     yield f"repeats {name}, which is private: “{' '.join(copied)}”"
                     return
+
+    def _closed(self, text: str) -> str | None:
+        """The first repository of this server that a text names and that not everyone can read."""
+        for match in REPOSITORY.finditer(text):
+            name = match["name"] or match["path"]
+            if match["host"] and match["host"].lower() != self.place[0].lower():
+                continue
+            if name.lower() not in self.open:
+                self.open[name.lower()] = _issue_reader.private((self.place[0], *name.split("/"))) is False
+            if not self.open[name.lower()]:
+                return name
+        return None
 
     # One method for each thing a draft can do: how to say it, what to write, and whether it stands there already.
 
@@ -269,6 +319,9 @@ def _text(report: dict[str, Any]) -> Iterator[str]:
             yield f"   Already there: {row['already']}"
         elif row["url"]:
             yield f"   Sent: {row['url']}" + (f". GitHub left out: {', '.join(row['left_out'])}" if row["left_out"] else "")
+        elif row["before"]:
+            url = list(row["before"].values())[-1]
+            yield (f"   Sent before: {url}. " if url else "   Sent before, but GitHub's answer never came: look there first. ") + "It goes out again only with a new yes."
     yield ""
     if "error" in report:
         yield f"{report['error']}."

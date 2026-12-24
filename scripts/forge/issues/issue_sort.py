@@ -13,8 +13,9 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
-from ..core import wording as _wording, recognize_tests as _recognize_tests
+from ..core import wording as _wording
 from . import issue_command as _issue_command
 from . import issue_leads as _issue_leads
 from . import issue_list as _issue_list
@@ -41,7 +42,7 @@ def run(args: argparse.Namespace) -> int:
 def sort(root: Path, repository: str | None, source: str | None) -> dict[str, Any]:
     place, about = _issue_reader.home(root, repository)
     path = _issue_shelf.shelf(root, place)
-    if not (kept := _issue_shelf.load(path))["numbers"]:
+    if not (kept := _issue_shelf.load(path))["most"]:
         raise ValueError(UNLISTED)
     refused: list[dict[str, Any]] = []
     if source:
@@ -55,7 +56,7 @@ def sort(root: Path, repository: str | None, source: str | None) -> dict[str, An
     for verdict in kept["verdicts"]:
         issue = kept["issues"][str(verdict["issue"])]
         if verdict["issue"] in kept["numbers"]:
-            piles[verdict["pile"]].append({key: value for key, value in verdict.items() if key not in ("said", "comments")} | {
+            piles[verdict["pile"]].append({key: value for key, value in verdict.items() if key not in ("said", "comments", "older")} | {
                 "title": issue["title"], "url": issue["url"], "by": issue["parts"][0]["by"], "after": _first(kept, verdict)})
     report = {"success": not refused, "repository": about["nameWithOwner"], "scope": _issue_list.scope(len(kept["numbers"]), kept["open"], kept["labels"]),
               "links": f"https://{'/'.join(place)}/issues/NUMBER", "sorted": sum(map(len, piles.values())), "unsorted": _issue_list.waiting(kept), "refused": refused, "piles": piles}
@@ -67,7 +68,6 @@ class _Judge:
 
     def __init__(self, root: Path, place: _issue_reader.Place, about: dict[str, Any], kept: dict[str, Any]) -> None:
         self.root, self.place, self.about, self.kept, self.issues = root, place, about, kept, kept["issues"]
-        self.trunk = _issue_leads.trunk(root)
 
     def judge(self, verdicts: list[dict[str, Any]]) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
         """The verdicts that hold, by issue, and why the others do not."""
@@ -103,22 +103,26 @@ class _Judge:
         items = verdict["done_when"]
         if not isinstance(items, list) or not items or not all(isinstance(item, dict) and item.keys() == {"text", "from"} for item in items):
             raise ValueError("done_when must be a list of what shows that it is done, each with its text and where that comes from")
-        return {"done_when": [{"text": _line(item["text"], "text"), "from": self._source(_line(item["from"], "from"), issue)} for item in items]}
+        older: dict[str, str] = {}
+        return {"done_when": [{"text": _line(item["text"], "text"), "from": self._source(_line(item["from"], "from"), issue, older)} for item in items], "older": older}
 
-    def _source(self, source: str, issue: dict[str, Any]) -> str:
-        """A requirement rests on words that count, on the user's, or on a place in the project that shows it."""
+    def _source(self, source: str, issue: dict[str, Any], older: dict[str, str]) -> str:
+        """A requirement rests on words that count, on the user's, or on a place in the project that shows it. `older` gets the mark of a comment that
+        the list does not hold."""
         if source.startswith("#"):  # A comment, as the list names it.
             source = issue["url"] + source
         if source.startswith(issue["url"]):
             part = next((part for part in issue["parts"] if part["url"] == source), None)
             if part is None:  # Only the newest comments are kept.
                 part = next((part for part in _issue_shelf.whole(self.root, self.place, self.about, issue["number"])[1] if part["url"] == source), None)
+                if part:
+                    older[source] = part["sha256"]
             if part is None:
                 raise ValueError(f"there is no such comment: {source}")
             if not part["counts"]:
                 raise ValueError(f"{source} is a report, by {part['by']} ({part['standing']}). Name the place in the project that shows it, as path:line, or ask the user "
                                  f"and give their answer as `{USER} WORDS`")
-        elif not (source.startswith(USER) and source.removeprefix(USER).strip() or _issue_leads.in_project(self.root, source)):
+        elif not (source.startswith(USER) and source.removeprefix(USER).strip() or _issue_leads.in_project(self.root, self.about["trunk"], source)):
             raise ValueError(f"{source} is no link of this issue or its comments, no line of the default branch as path:line, and no `{USER} WORDS`")
         return source
 
@@ -140,19 +144,19 @@ class _Judge:
         return {}
 
     def _done(self, verdict: dict[str, Any]) -> dict[str, Any]:
-        shown = _line(verdict["shown_by"], "shown_by")
-        if self.trunk is None:
+        shown, trunk = _line(verdict["shown_by"], "shown_by"), self.about["trunk"]
+        if trunk is None:
             raise ValueError("this folder knows no default branch that could show it")
         if re.fullmatch(r"[0-9a-f]{7,64}", shown):
             commit = _provenance.commit_id(self.root, shown)
-            if commit is None or not _provenance.is_ancestor(self.root, commit, self.trunk):
+            if commit is None or not _provenance.is_ancestor(self.root, commit, trunk):
                 raise ValueError(f"{shown} is no commit on the default branch")
             return {"subject": _wording.brief(_provenance.git(self.root, "log", "-1", "--format=%s", commit) or "", 160)}  # So that anyone sees whether it fits.
         path, _, test = shown.partition("::")
-        body = _provenance.git(self.root, "show", f"{self.trunk}:{path}", check=False)
+        body = _provenance.git(self.root, "show", f"{trunk}:{path}", check=False)
         if body is None or not _recognize_tests.is_test_path(path):
             raise ValueError(f"{path} is no commit and no test on the default branch")
-        if test and test.rpartition("::")[2].partition("[")[0] not in body:
+        if test and not re.search(rf"(?<!\w){re.escape(test.rpartition('::')[2].partition('[')[0])}(?!\w)", body):
             raise ValueError(f"{path} holds no {test}")
         return {}
 
@@ -177,9 +181,9 @@ def _first(kept: dict[str, Any], verdict: dict[str, Any]) -> list[str]:
 
 
 def taken(issue: dict[str, Any]) -> str | None:
-    """Who else is on it already."""
-    if issue["pulls"]:
-        return f"{_issue_reader.closes(issue['pulls'][0])} it"
+    """Who else is on it already. A merged pull request is not: the issue is still open, or open again."""
+    if pull := next((pull for pull in issue["pulls"] if pull["state"] != "merged"), None):
+        return f"{_issue_reader.closes(pull)} it"
     return f"it is assigned to {', '.join(issue['taken_by'])}" if issue["taken_by"] else None
 
 
@@ -189,13 +193,14 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
     if brief and brief.exists():
         raise ValueError(f"{brief} already exists. Name a new file.")
     place, about = _issue_reader.home(root, repository)
-    path = _issue_shelf.shelf(root, place)
-    if not (kept := _issue_shelf.load(path))["numbers"]:
+    if brief and about["visibility"] != "PUBLIC":
+        _issue_shelf.stay_private([about["nameWithOwner"]], brief.parent, brief)
+    if not (kept := _issue_shelf.load(_issue_shelf.shelf(root, place)))["most"]:
         raise ValueError(UNLISTED)
-    verdicts = {verdict["issue"]: verdict for verdict in kept["verdicts"] if verdict["pile"] == "ready"}
+    verdicts = {verdict["issue"]: verdict for verdict in kept["verdicts"] if verdict["pile"] == "ready" and verdict["issue"] in kept["numbers"]}
     numbers = dict.fromkeys(number for verdict in verdicts.values() for number in (verdict["issue"], *verdict.get("after", ())))
     found = _issue_reader.several(place, "Marks", _issue_list.LIGHT, list(numbers))
-    kept, _ = _issue_list.refresh(path, place, about, list(found.values()))
+    kept, _ = _issue_list.refresh(root, place, about, list(found.values()))
     still = {verdict["issue"] for verdict in kept["verdicts"]}
     dropped = {}
     for number in verdicts:

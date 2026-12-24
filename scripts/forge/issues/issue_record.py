@@ -22,13 +22,17 @@ def holder(planning_dir: Path) -> Path | None:
 
 def load(folder: Path) -> dict[str, Any]:
     record = _storage.load_json(folder / RECORD)
-    if not isinstance(record, dict) or record.get("version") != 1:
+    if not isinstance(record, dict) or record.get("version") != 1 or not {"issues", "requirements", "changed"} <= record.keys():
         raise ValueError(f"{folder / RECORD} is damaged, or a newer version wrote it. Delete it and run `issues keep` again.")
     return record
 
 
-def save(folder: Path, record: dict[str, Any]) -> None:
-    _storage.write_json(folder / RECORD, record)
+def save(folder: Path, record: dict[str, Any], was: dict[str, Any] | None) -> None:
+    """Put a record in the place of the one it was made from: while GitHub is asked, another run may write its own."""
+    if (load(folder) if _storage.has_record(folder / RECORD) else None) != was:
+        raise ValueError(f"{folder / RECORD} changed while GitHub was asked, so nothing was saved: run it again.")
+    if record != was:
+        _storage.write_json(folder / RECORD, record)
 
 
 def note(planning_dir: Path) -> dict[str, Any] | None:

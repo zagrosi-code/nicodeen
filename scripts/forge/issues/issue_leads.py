@@ -10,39 +10,34 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import git_files as _git_files
 from ..core import wording as _wording
 
 WORD = re.compile(r"[^\W_]{3,}")
 LINK = re.compile(r"https?://\S+")
 COMMON = frozenset("""all also and any are but can does doing for from get gets had has have how into its just not now off one only our out should some
   than that the their them then there these they this use used using was were what when where which while will with without would you your""".split())
-BOX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s", re.MULTILINE)
+BOX = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\]\s", re.MULTILINE)
 NAMED = 3  # Words two issues must share before one is a lead to the other.
 ALIKE = 0.25  # And what those must weigh, of all that the longer one says: a word that few issues use weighs most.
 FORM = 3  # Issues that share a line before it counts as their form's.
 
 
-def trunk(root: Path) -> str | None:
-    """The default branch as this checkout knows it."""
-    return _git_files.first_ref(root, _provenance.DEFAULT_REFS)
-
-
-def in_project(root: Path, where: str) -> str:
+def in_project(root: Path, trunk: str | None, where: str) -> str:
     """What `path:line` says on the default branch; nothing where that is no line or an empty one."""
     path, _, line = where.rpartition(":")
-    if not path or not line.isdecimal():
+    if not trunk or not path or not line.isdecimal():
         return ""
-    said = _provenance.git(root, "show", f"{trunk(root)}:{path}", check=False) or ""
+    said = _provenance.git(root, "show", f"{trunk}:{path}", check=False) or ""
     return "".join(said.splitlines()[int(line) - 1:int(line)]).strip()
 
 
 def behind(root: Path, about: dict[str, Any]) -> str | None:
     """That this checkout may not know what is done by now."""
-    branch = about["defaultBranchRef"]
-    if branch is None or not about["here"] or _provenance.commit_id(root, branch["target"]["oid"]):
+    branch, trunk = about["defaultBranchRef"], about["trunk"]
+    if branch is None or not about["here"] or trunk and (newest := _provenance.commit_id(root, branch["target"]["oid"])) and _provenance.is_ancestor(root, newest, trunk):
         return None
-    return f"The {branch['name']} here is older than GitHub's: run `git fetch` before you call anything done or missing."
+    how = f"run `git fetch {about['remote']}`" if about["remote"] else f"have {about['nameWithOwner']} added as a remote and fetched"
+    return f"The {branch['name']} here is older than GitHub's: {how} before you call anything done or missing."
 
 
 def leads(root: Path, about: dict[str, Any], kept: dict[str, Any], issues: list[dict[str, Any]]) -> dict[int, list[str]]:
@@ -86,7 +81,7 @@ def alike(kept: dict[str, Any]) -> Callable[..., list[str]]:
 
 def _commits(root: Path, about: dict[str, Any], issues: list[dict[str, Any]]) -> dict[int, list[str]]:
     """The newest commit on the default branch that names each issue."""
-    if not issues or (branch := trunk(root)) is None:
+    if not issues or (branch := about["trunk"]) is None:
         return {}
     own = r"(?<![\w/#])#(\d+)\b|" if about["here"] else ""  # A bare number is one of this repository's own.
     pattern = re.compile(rf"{own}\b(?i:{re.escape(about['nameWithOwner'])})(?:#|/issues/)(\d+)\b")

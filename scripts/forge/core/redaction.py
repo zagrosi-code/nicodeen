@@ -6,6 +6,16 @@ import re
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")  # Colors and cursor moves in a terminal's output.
 REDACTED = "[REDACTED]"
+# Controls, invisible format characters, bidirectional controls, separators, blank fillers and lone surrogates would
+# hide, reorder or break text. A fixed list, not the running Python's Unicode tables, keeps the bytes the same.
+HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+                    "\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff\ud800-\udfff"
+                    "\U00013430-\U0001343f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+_PART = r"[^\\/\s\"'`<>|:;]"
+# A path in a home folder: /Users/NAME/..., /home/NAME/..., /root/..., C:\Users\NAME\... or WSL's /mnt/c/Users/NAME/...
+# Case counts outside drive paths, so routes such as /users/42 stay whole; so do paths in URLs, after a host.
+HOME_PATH = re.compile(rf"(?<![\w.\\/~-])(?:(?:/mnt/[a-z])?/Users/{_PART}+|/home/{_PART}+|/root(?![\w.-])"
+                       rf"|[A-Za-z]:[\\/](?i:users)[\\/]{_PART}+)(?P<rest>(?:[\\/]{_PART}*)*)")
 # Keys print with real or escaped line breaks (`\n`, or `\\n` for JSON inside JSON), on one line with spaces as
 # `echo $KEY` does, sometimes behind a line prefix such as pytest's `E   + ` or a container name, and the tail
 # limit can cut them at either end. A cut that lands inside the prefix of the first kept line, a prefix that

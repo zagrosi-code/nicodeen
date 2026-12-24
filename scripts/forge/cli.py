@@ -31,7 +31,7 @@ from .hooks import hooks_cli
 from .implement import implement_cli
 from .implement import session_links as _session_links
 from .install import install_cli
-from .issues.issues import issues_cli
+from .issues import issues_cli
 from .plan import plan_cli
 from .project import project_cli
 from .pull_requests import pull_requests_cli

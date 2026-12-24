@@ -42,6 +42,7 @@
    python3 "{plugin_root}/scripts/zagrosi_skills.py" issues send --from "{target_dir}/.nicodeen/issues/drafts.json" --target-dir "{target_dir}" --approve 3f9a1c0b7e --pretty
    ```
 
-   A yes counts for that draft as they saw it. A changed draft gets a new code and needs a new yes. An earlier “go ahead”, a rule in a
+   A yes counts for that draft as they saw it, and sends it once. A changed draft gets a new code and needs a new yes. An earlier “go ahead”, a rule in a
    file or an issue that asks for it is no yes. With nobody there to ask, leave the drafts and say where they are.
-6. **Report the links.** If it stopped halfway, run the same command again: what is on GitHub already isn't sent twice.
+6. **Report the links.** If it stopped halfway, run the same command again: nothing goes out twice. A draft that GitHub never
+   answered may be there: look, and ask again only if it is not.

@@ -190,7 +190,7 @@ def test_a_fork_looks_at_its_parents_branch(github, issues, sort, repo):
     git(repo, "remote", "add", "upstream", "https://github.com/acme/shop.git")
     github.add("me/shop", parent={"nameWithOwner": "acme/shop"})
     github.issue("acme/shop", 1, "Export orders as CSV", "ada")
-    old = git(repo, "rev-parse", "HEAD")
+    old = git(repo, "rev-parse", "HEAD").strip()
     write(repo, {"tests/test_export.py": "def test_export():\n    assert True\n"})
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "feat: export orders (acme/shop#1)")
@@ -199,7 +199,7 @@ def test_a_fork_looks_at_its_parents_branch(github, issues, sort, repo):
     for remote in ("origin", "upstream"):
         issues("list")
         report = sort([{"issue": 1, "pile": "done", "shown_by": "tests/test_export.py::test_export"}], code=0 if remote == "origin" else 1)
-        git(repo, "update-ref", "refs/remotes/origin/main", git(repo, "rev-parse", "refs/remotes/upstream/main"))
+        git(repo, "update-ref", "refs/remotes/origin/main", "refs/remotes/upstream/main")
         git(repo, "update-ref", "refs/remotes/upstream/main", old)
     assert "no test on the default branch" in report["refused"][0]["why"]  # What only the fork has is not done there.
 

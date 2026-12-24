@@ -34,19 +34,31 @@ def run(args: argparse.Namespace) -> int:
     return _issue_command.answer(lambda: listed(_storage.resolve_path(args.target_dir), args.repo, args.label, args.most), _text)
 
 
-def refresh(path: Path, place: _issue_reader.Place, about: dict[str, Any], rows: list[dict[str, Any]], **facts: Any) -> tuple[dict[str, Any], int]:
+def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows: list[dict[str, Any]], **facts: Any) -> tuple[dict[str, Any], int]:
     """Read those of these issues that moved, and keep what they say. What stands around one is taken as it is now, and a verdict falls
     once its issue says something else."""
-    before = _issue_shelf.load(path)["issues"]
-    moved = [row["number"] for row in rows if before.get(str(row["number"]), {}).get("mark") != _mark(row)]
-    read = {}
-    for start in range(0, len(moved), BATCH):
-        read |= _read(place, about, moved[start:start + BATCH])
+    path, name = _issue_shelf.shelf(root, place), about["nameWithOwner"]
+    before = _issue_shelf.load(path)
+    older = {verdict["issue"]: verdict["older"] for verdict in before["verdicts"] if verdict.get("older")}
+    moved = [row["number"] for row in rows if before["issues"].get(str(row["number"]), {}).get("mark") != _mark(row)]
+    for start in range(0, len(moved), BATCH):  # Each batch is kept at once, so that a run that GitHub stops goes on from there.
+        read = _read(place, about, moved[start:start + BATCH])
+        fallen = [number for number in read if number in older and older[number].items() - {
+            part["url"]: part["sha256"] for part in _issue_shelf.whole(root, place, about, number)[1] if part["counts"]}.items()]
+
+        def keep(kept: dict[str, Any], read: dict[int, dict[str, Any]] = read, fallen: list[int] = fallen) -> None:
+            kept["issues"] |= {str(number): issue for number, issue in read.items()}
+            kept["verdicts"] = [verdict for verdict in kept["verdicts"] if verdict["issue"] not in fallen]
+            for number, issue in read.items():
+                _issue_shelf.show(kept, number, issue["title"], issue["parts"])
+                if about["visibility"] != "PUBLIC":
+                    _issue_shelf.hold_back(kept, f"{name}#{number}", [issue["title"], *(part["text"] for part in issue["parts"])])
+
+        _issue_shelf.change(path, keep)
     closed = _pull_requests._query(place, CLOSED)["issues"]["nodes"] if moved else None
 
     def put(kept: dict[str, Any]) -> None:
         kept |= facts
-        kept["issues"] |= {str(number): issue for number, issue in read.items()}
         if facts and not kept["labels"] and len(kept["numbers"]) >= kept["open"]:  # All that are open are listed: any other was closed.
             kept["issues"] = {str(number): kept["issues"][str(number)] for number in kept["numbers"] if str(number) in kept["issues"]}
             kept["verdicts"] = [verdict for verdict in kept["verdicts"] if str(verdict["issue"]) in kept["issues"]]
@@ -54,14 +66,12 @@ def refresh(path: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
             if issue := kept["issues"].get(str(row["number"])):
                 issue |= _issue_reader.around(row)
         if closed is not None:
-            kept["closed"] = [{"number": row["number"], "title": _wording.brief(row["title"], 300), "text": _wording.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
-        if about["visibility"] != "PUBLIC":
-            for number, title, texts in [*((issue["number"], issue["title"], [part["text"] for part in issue["parts"]]) for issue in read.values()),
-                                         *((issue["number"], issue["title"], [issue["text"]]) for issue in kept["closed"])]:
-                _issue_shelf.hold_back(kept, f"{about['nameWithOwner']}#{number}", [title, *texts])
+            kept["closed"] = [{"number": row["number"], "title": _wording.brief(row["title"], _issue_text.TITLE), "text": _wording.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
+        for issue in kept["closed"] if about["visibility"] != "PUBLIC" else ():
+            _issue_shelf.hold_back(kept, f"{name}#{issue['number']}", [issue["title"], issue["text"]])
         kept["verdicts"] = [verdict for verdict in kept["verdicts"] if _holds(verdict, kept["issues"][str(verdict["issue"])])]
 
-    return _issue_shelf.change(path, put), len(read)
+    return _issue_shelf.change(path, put), len(moved)
 
 
 def _mark(row: dict[str, Any]) -> list[Any]:
@@ -75,7 +85,7 @@ def _read(place: _issue_reader.Place, about: dict[str, Any], numbers: list[int])
     for number, issue in found.items():
         body, *comments = _issue_text.parts(issue | {"comments": issue["comments"]["nodes"]}, may_write)
         rows[number] = {
-            "number": number, "name": f"{about['nameWithOwner']}#{number}", "title": _wording.brief(issue["title"], 300), "url": issue["url"], "mark": _mark(issue),
+            "number": number, "name": f"{about['nameWithOwner']}#{number}", "title": _wording.brief(issue["title"], _issue_text.TITLE), "url": issue["url"], "mark": _mark(issue),
             "created_at": issue["createdAt"], "comments": issue["comments"]["totalCount"], "reactions": issue["reactions"]["totalCount"],
             "labels": [_wording.brief(label["name"], 60) for label in issue["labels"]["nodes"]], "boxes": _issue_leads.boxes(issue["body"]), **_issue_reader.around(issue),
             "parts": [_issue_text.cut(body, BODY), *(_issue_text.cut(comment, COUNTS if comment["counts"] else REPORT) for comment in comments)]}
@@ -83,7 +93,9 @@ def _read(place: _issue_reader.Place, about: dict[str, Any], numbers: list[int])
 
 
 def said(issue: dict[str, Any]) -> list[str]:
-    return [part["sha256"] for part in issue["parts"]]
+    """What an issue said when it was read: a mark of its title and text, and one of each newest comment."""
+    first, *comments = issue["parts"]
+    return [_issue_text.digest(issue["title"] + first["sha256"]), *(part["sha256"] + (part["folded"] or "") for part in comments)]
 
 
 def _holds(verdict: dict[str, Any], issue: dict[str, Any]) -> bool:
@@ -106,7 +118,7 @@ def listed(root: Path, repository: str | None, labels: list[str], most: int) -> 
         page = _issue_reader.ask(place, query, **({"after": page["pageInfo"]["endCursor"]} if rows else {}))["issues"]
         rows += page["nodes"]
     rows = list({row["number"]: row for row in rows}.values())[:most]  # One that moves between two pages comes twice.
-    kept, read = refresh(_issue_shelf.shelf(root, place), place, about, rows,
+    kept, read = refresh(root, place, about, rows,
                          numbers=[row["number"] for row in rows], open=page["totalCount"], labels=labels, most=most)
     unsorted = waiting(kept)
     shown, left = [], SHOWN
@@ -118,9 +130,10 @@ def listed(root: Path, repository: str | None, labels: list[str], most: int) -> 
         shown.append(issue)
     leads = _issue_leads.leads(root, about, kept, shown)
     command = _issue_command.following(root, repository, "sort", *(("--from", "VERDICTS.json") if shown else ()), "--pretty")
+    after = {"next_action": "sort these, then list again" if shown else "show the user the piles", "next_command": command} if rows else {}
     return {"success": True, "repository": about["nameWithOwner"], "private": about["visibility"] != "PUBLIC", "open": page["totalCount"], "listed": len(rows), "labels": labels,
             "read": read, "unsorted": len(unsorted), "issues": [issue | {"leads": leads[issue["number"]]} for issue in shown], "behind": _issue_leads.behind(root, about),
-            "note": _issue_text.NOTE, "next_action": "sort these, then list again" if shown else "show the user the piles", "next_command": command}
+            "note": _issue_text.NOTE, **after}
 
 
 def again(root: Path, repository: str | None, kept: dict[str, Any]) -> str:
@@ -151,8 +164,9 @@ def _text(report: dict[str, Any]) -> Iterator[str]:
         yield "Where somebody is assigned, a pull request would close it or another issue blocks it, an issue says so."
     for issue in report["issues"]:
         yield from _told(issue)
-    yield ""
-    yield f"Next, {report['next_action']}: {report['next_command']}"
+    if "next_command" in report:
+        yield ""
+        yield f"Next, {report['next_action']}: {report['next_command']}"
 
 
 def _told(issue: dict[str, Any]) -> Iterator[str]:
@@ -161,4 +175,4 @@ def _told(issue: dict[str, Any]) -> Iterator[str]:
     yield f"{issue['name']} “{issue['title']}” ({_wording.plural(issue['comments'], 'comment')}, {_wording.plural(issue['reactions'], 'reaction')}) {issue['url']}"
     yield from (f"  {said}" for said in (_issue_text.facts(issue), *issue.get("leads", ())) if said)
     for number, part in enumerate(issue["parts"], 1):
-        yield from _issue_text.told(part | {"url": part["url"].removeprefix(issue["url"]), "hidden": []}, number)
+        yield from _issue_text.told(part | {"url": part["url"].removeprefix(issue["url"]), "hidden": [], "more_hidden": 0}, number)

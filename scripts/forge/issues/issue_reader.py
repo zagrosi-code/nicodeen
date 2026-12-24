@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from ..changes import provenance as _provenance
+from ..core import git_files as _git_files
 from ..pull_requests import pull_requests as _pull_requests
 
 Place = tuple[str, str, str]  # Host, owner and name.
@@ -18,6 +19,7 @@ ELSEWHERE = re.compile(r"(?!file:)(?:\w[\w+.-]*://(?:[^/@]*@)?([^/:]+)|(?:[^/@:]
 GONE = re.compile(r"an Issue with the number of (\d+)")
 WRITES = ("ADMIN", "MAINTAIN", "WRITE")
 PAGES = 5  # Of a hundred comments each: the newest ones of a longer thread.
+ASKED = 25_000  # Characters of one query: it is a word of a command, which Windows takes up to 32,767 characters of.
 NEWER = "blockedBy(first: 10) { nodes { state url } } subIssuesSummary { total completed } duplicateOf { url }"  # Older servers have none of these.
 SAID = "body createdAt lastEditedAt viewerDidAuthor authorAssociation author { __typename login } editor { login }"
 MOVES = """number url state stateReason updatedAt assignees(first: 10) { nodes { login isViewer } }
@@ -33,10 +35,6 @@ MERGES = """query Merges($owner: String!, $name: String!) { repository(owner: $o
   pullRequests(states: MERGED, last: 100) { nodes { mergedBy { login } } } } }"""
 
 
-class Missing(ValueError):
-    """There is no issue of this number, or none this account can read."""
-
-
 def named(reference: str, repository: str | None) -> tuple[str | None, int]:
     """The repository and number behind `42`, `#42`, `OWNER/NAME#42` or a link."""
     if (match := REFERENCE.fullmatch(reference)) is None:
@@ -47,18 +45,26 @@ def named(reference: str, repository: str | None) -> tuple[str | None, int]:
     return name or repository, int(match["number"])
 
 
+def look(root: Path, place: Place) -> dict[str, Any]:
+    """What GitHub says about a repository, and what this checkout knows of it: the remote that is it, if one is, and the default branch
+    as it was fetched last, which is the one of any other remote where none is."""
+    about = _pull_requests._query(place, PLACE)
+    remotes = [name for (name, way), other in _pull_requests._remotes(root).items() if way == "fetch" and "/".join(other).lower() == "/".join(place).lower()]
+    own = [f"refs/remotes/{name}/{about['defaultBranchRef']['name']}" for name in remotes] if about["defaultBranchRef"] else []
+    return about | {"remote": next(iter(remotes), None), "trunk": _git_files.first_ref(root, (*own, *_git_files.DEFAULT_REFS))}
+
+
 def home(root: Path, name: str | None) -> tuple[Place, dict[str, Any]]:
-    """The repository that keeps the issues, and what GitHub says about it: a fork without any leaves them to its parent. `here` says that
+    """The repository that keeps the issues, and what is known about it: a fork without any leaves them to its parent. `here` says that
     this checkout is one of it, whose commits name its issues by their bare numbers."""
     place = _pull_requests.repositories(root, name)[0]
-    about = _pull_requests._query(place, PLACE)
+    about = look(root, place)
     if about["parent"] and not about["hasIssuesEnabled"]:
         place = (place[0], *about["parent"]["nameWithOwner"].split("/"))
-        about = _pull_requests._query(place, PLACE)
+        about = look(root, place)
     if not about["hasIssuesEnabled"]:
         raise ValueError(f"Issues are turned off in {about['nameWithOwner']}. Name the repository that keeps them with --repo OWNER/NAME.")
-    remotes = {"/".join(other).lower() for other in _pull_requests._remotes(root).values()}
-    return place, about | {"here": name is None or "/".join(place).lower() in remotes}
+    return place, about | {"here": name is None or about["remote"] is not None}
 
 
 def ask(place: Place, query: str, **variables: str | int) -> dict[str, Any]:
@@ -77,11 +83,11 @@ def thread(place: Place, number: int) -> dict[str, Any]:
         issue = ask(place, THREAD, number=number)["issueOrPullRequest"]
     except ValueError as exc:
         if "Could not resolve to an issue" in str(exc):
-            raise Missing(f"{'/'.join(place[1:])} has no issue {number} that this account can read.") from exc
+            raise ValueError(f"{'/'.join(place[1:])} has no issue {number} that this account can read.") from exc
         raise
     if issue["__typename"] == "PullRequest":
         closes = ", ".join(f"#{row['number']}" for row in issue["closingIssuesReferences"]["nodes"])
-        raise ValueError(f"#{number} is a pull request: read it with `pr status {number}`." + (f" It closes {closes}." if closes else ""))
+        raise ValueError(f"#{number} is a pull request: read it with `pr status {number} --repo {'/'.join(place)}`." + (f" It closes {closes}." if closes else ""))
     page = issue["comments"]
     comments, count = page["nodes"], page["totalCount"]
     for _ in range(PAGES - 1):
@@ -93,9 +99,12 @@ def thread(place: Place, number: int) -> dict[str, Any]:
 
 
 def several(place: Place, name: str, fields: str, numbers: list[int]) -> dict[int, dict[str, Any]]:
-    """The same fields of many issues in one query, without those that are gone. One whose answer is too long is asked for in halves."""
+    """The same fields of many issues, without those that are gone. A query that would be too long is split, and one whose answer is, asked in halves."""
     if not numbers:
         return {}
+    most = max(1, ASKED // (len(fields) + len(NEWER) + 50))
+    if len(numbers) > most:
+        return several(place, name, fields, numbers[:most]) | several(place, name, fields, numbers[most:])
     rows = " ".join(f"i{number}: issue(number: {number}) {{ {fields} }}" for number in numbers)
     try:
         answer = ask(place, f"query {name}($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {rows} }} }}")

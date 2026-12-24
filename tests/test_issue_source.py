@@ -338,8 +338,9 @@ def test_the_record_is_no_source_file(forge, github, issues, repo, kept):
     assert tree() == before and forge.state_first.observe_tree(repo / "docs/other", repo) == observed
 
 
-def test_a_damaged_record_does_not_stop_status(forge, issues, kept, capsys):
-    (kept / ".zagrosi-project/issues.json").write_text("{}")
+@pytest.mark.parametrize("found", ["{}", '{"version": 1}'])
+def test_a_damaged_record_does_not_stop_status(forge, issues, kept, capsys, found):
+    (kept / ".zagrosi-project/issues.json").write_text(found)
     assert "issues.json is damaged" in status(forge, capsys, kept)["issues"]["says"][0]
     assert "is damaged" in issues("changes", "--planning-dir", kept, code=1)["error"]
 

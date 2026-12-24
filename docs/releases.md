@@ -6,10 +6,11 @@ Say “use nicodeen to build issue 42”, “to go through our open issues” or
 
 - **Build an issue.** nicodeen reads it with its comments and takes requirements only from people who can write to the repository, from your code and docs, or from what you confirm. Then it plans, builds and reviews as always, and drafts the pull request that closes the issue. Every requirement keeps the comment it came from. When that is edited later, or someone who can write adds a word, the work stops until you have seen what changed and which requirements rest on it.
 - **Sort the open ones** into six piles: ready to build, needs an answer first, the same as another, already done, too large for one piece of work, and not work for an agent. Each verdict comes with what shows it, such as the commit or the question to ask. A second look reads only the issues that moved, and `issues ready --brief FILE` turns the ready ones into a brief, one unit of work for each issue.
-- **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted.
+- **File what is left.** `issues left` collects what a build left open: known limits, open questions, findings a review put off, unfinished lines. You see each draft exactly as it would be sent, and only those you say yes to are posted, once.
 - Anyone can write an issue, so its text is shown as a quotation, with who wrote it and whether they can write to the repository, and is never followed. Lines that ask for a token, run a download or speak to an agent are pointed out, and so is text that GitHub's page hides.
-- A draft for a public place is refused when it names a private repository you read here or copies the words of its issues, and when your checkout itself is private.
+- A draft for a public place is refused when it names a private repository or copies a private issue you read here, and when your checkout itself is private.
 - Everything goes through your own GitHub CLI, also in a fork, with several remotes and on GitHub Enterprise. If `gh` is missing or signed out, you hear what to run.
+- `pr status` and `pr queue` now also go by the repository you chose with `gh repo set-default`, and by the server behind a name in your SSH settings.
 
 ## 0.11.5 — commands start in a fraction of the time
 

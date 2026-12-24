@@ -22,15 +22,15 @@ def run(args: argparse.Namespace) -> int:
 def read(root: Path, reference: str, repository: str | None, full: bool) -> dict[str, Any]:
     name, number = _issue_reader.named(reference, repository)
     place, about = _issue_reader.home(root, name)
-    issue, parts = _issue_shelf.whole(root, place, about, number)
-    return {"success": True, "repository": about["nameWithOwner"], "private": about["visibility"] != "PUBLIC", "number": number, "title": _wording.brief(issue["title"], 300),
+    issue, parts = _issue_shelf.whole(root, place, about, number, shown=True)
+    return {"success": True, "repository": about["nameWithOwner"], "private": about["visibility"] != "PUBLIC", "number": number, "title": _wording.brief(issue["title"], _issue_text.TITLE),
             "url": issue["url"], "labels": [_wording.brief(label["name"], 60) for label in issue["labels"]["nodes"]], **_issue_reader.around(issue),
             "comments": issue["comment_count"], "not_read": issue["comment_count"] - len(issue["comments"]),
             "parts": parts if full else _issue_text.shorten(parts), "note": _issue_text.NOTE}
 
 
 def _read_text(report: dict[str, Any]) -> Iterator[str]:
-    yield f"{report['repository']}#{report['number']} {report['title']} ({report['state']}, {'private' if report['private'] else 'public'}) {report['url']}"
+    yield f"{report['repository']}#{report['number']} “{report['title']}” ({report['state']}, {'private' if report['private'] else 'public'}) {report['url']}"
     free = not report["assigned"] and not report["pulls"]
     yield f"{_issue_text.facts(report)} {'Nobody is assigned, and no pull request would close it.' if free else ''}".strip()
     yield report["note"]
@@ -39,7 +39,7 @@ def _read_text(report: dict[str, Any]) -> Iterator[str]:
         yield f"{report['not_read']} older comments were not read: only the newest {report['comments'] - report['not_read']} are here."
     unseen = 0
     for number, part in enumerate(report["parts"], 1):
-        if part.get("left_out") and not part["text"]:
+        if "unseen" in part:
             unseen += 1
             continue
         yield ""

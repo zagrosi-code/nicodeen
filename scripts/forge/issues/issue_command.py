@@ -17,9 +17,16 @@ def answer(find: Callable[[], dict[str, Any]], text: Callable[[dict[str, Any]], 
     """Print what an action found, or why it could not."""
     try:
         report = find()
+    except (KeyError, TypeError, AttributeError) as exc:
+        report = {"success": False, "error": f"GitHub's answer was not what this version of nicodeen reads ({type(exc).__name__}: {exc})."}
+        text = _error
     except (OSError, ValueError) as exc:
-        return _output.print_json({"success": False, "error": str(exc)}, 1, text=lambda shown: _wording.printable_lines([shown["error"]]))
+        report, text = {"success": False, "error": str(exc)}, _error
     return _output.print_json(report, 0 if report["success"] else 1, text=lambda shown: _wording.printable_lines(list(text(shown))))
+
+
+def _error(report: dict[str, Any]) -> list[str]:
+    return [report["error"]]
 
 
 def following(root: Path, repository: str | None, action: str, *words: str) -> str:
@@ -30,7 +37,7 @@ def following(root: Path, repository: str | None, action: str, *words: str) -> s
 
 def given(source: str, what: str) -> list[dict[str, Any]]:
     """What the agent wrote: a JSON list of objects, in a file or, as `-`, on standard input."""
-    rows = json.loads(sys.stdin.read()) if source == "-" else _storage.load_json(Path(source))
+    rows = json.loads(sys.stdin.buffer.read().decode("utf-8-sig")) if source == "-" else _storage.load_json(Path(source))
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError(f"Give the {what} as a JSON list of objects.")
     return rows
