@@ -107,7 +107,7 @@ TEST_MANIFEST = {
     "test_handoff_transport.py": "150db166b4525e1744857c031b4244ab548c957639b7fa585d528c0bbda0ff78",
     "test_handoff_wire.py": "4c2fb34168a5dae808b37dfd9d75840da93dc9ee93bc73200db80b90c7e27b72",
     "test_handover.py": "42c98b940e8921004aa01cfd02abfab408bd1982aff71e323a7430191f86aaf8",
-    "test_held_page.py": "dbfccbe512521360d1ab4170fc2abdf67a29861c4c6f21d726da5d2e02d57b64",
+    "test_held_page.py": "18138c28ca9179755a680c555608f149dad0f318b41c8d9ff622614cf9e3044f",
     "test_heldout_contracts.py": "fcca3c9af0a5cb85ce741015477c8d9a6555b47de45a2f061819a12002a850ab",
     "test_help.py": "3cea8f079daa3a8f515ee7c122984433ba25d1cd2403fe642f0ad6f1e18ed2da",
     "test_helper_termination.py": "2038c162073fcdcab70b298aea040d18b18055ed8dc7e22a73f99c8885f96327",

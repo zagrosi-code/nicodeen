@@ -398,9 +398,10 @@ class Page:
 
     def waiting(self) -> set[str]:
         """The requests that are still open. Streams do not count, nor do frames of other sites and the scripts of workers,
-        whose end is told elsewhere, nor requests that are meant to go unanswered."""
+        whose end is told elsewhere, nor requests that are meant to go unanswered, nor those of a page that led on to this one: nobody tells what became of its icon."""
+        past = [item["frame"]["loaderId"] for item in self.events("Page.frameNavigated") if item["frame"]["id"] == self.target][:-1]
         asked = {item["requestId"] for item in self.events("Network.requestWillBeSent")
-                 if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                 if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media") and item.get("loaderId") not in past
                  and not (item.get("type") == "Script" and item.get("loaderId") == "")
                  and (item.get("type") != "Document" or item.get("frameId") == self.target)}
         ended = {item["requestId"] for item in self.events("Network.loadingFinished", "Network.loadingFailed")}

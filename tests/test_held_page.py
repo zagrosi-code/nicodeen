@@ -158,6 +158,23 @@ def test_a_request_that_never_ends_is_waited_for_once(page, monkeypatch):
             release.set()
 
 
+def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):
+    release = threading.Event()
+
+    def answers(path):
+        if path == "/icon.svg":
+            release.wait(120)
+        return {"/": "<link rel=icon href=/icon.svg><meta http-equiv=refresh content='1;url=/home'>", "/home": "<!doctype html><p id=out>Home</p>"}.get(path, "")
+
+    with server(answers) as address:
+        try:
+            begun = time.monotonic()
+            page.open(address, 100)
+            assert said(page) == "Home" and time.monotonic() - begun < 50
+        finally:
+            release.set()
+
+
 def test_an_answer_that_is_never_read_to_its_end_is_waited_for_once(page, monkeypatch):
     monkeypatch.setattr(FORGE.held_page, "PATIENCE", 0.5)
     with server(lambda _: "<p id=out></p><script>new Response(new ReadableStream({start() {}})).json(); setTimeout(() => out.textContent = 'went on', 50)</script>") as address:
