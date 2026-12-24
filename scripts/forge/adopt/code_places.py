@@ -49,6 +49,11 @@ class Place(NamedTuple):
     size: int
     sha: str
 
+    @property
+    def by_lines(self) -> str:
+        """The citation that names it by its lines."""
+        return f"{self.file}#L{self.first}" + (f"-L{self.last}" if self.last > self.first else "")
+
     def saved(self) -> dict[str, Any]:
         return {"lines": [self.first, self.last], "size": self.size, "sha": self.sha}
 
@@ -290,10 +295,9 @@ def find(files: Files, cited: str) -> Place:
 
 
 def _shifted(code: _scanned_code.Code, cited: str, file: str, saved: dict[str, Any]) -> Place | None:
-    """The same code on other lines of its file."""
+    """The same code on other lines of its file, the nearest to where it stood."""
     held = [number for number, line in enumerate(code.bare.split("\n"), 1) if line.strip()]
-    size = saved["size"]
-    for first, last in zip(held, held[size - 1:]):
+    for first, last in sorted(zip(held, held[saved["size"] - 1:]), key=lambda lines: abs(lines[0] - saved["lines"][0])):
         place = _place(code, cited, file, code.start(first), _line_end(code, code.start(last)))
         if place.sha == saved["sha"]:
             return place
@@ -316,7 +320,7 @@ def compare(files: Files, cited: str, saved: dict[str, Any]) -> Seen:
         state, reason = "changed", ""
     with contextlib.suppress(ValueError):  # Without the file, nothing moved in it.
         if LINES.fullmatch(name) and (moved := _shifted(files.read(file), cited, file, saved)):
-            return Seen("moved", f"now {file}#L{moved.first}-L{moved.last}", moved)
+            return Seen("moved", f"now {moved.by_lines}", moved)
     return Seen(state, reason, place)
 
 
@@ -330,7 +334,7 @@ def elsewhere(files: Files, names: Iterable[str], cited: str, saved: dict[str, A
         with contextlib.suppress(ValueError):  # It can't be read, or does not define that name once.
             if LINES.fullmatch(name):
                 if PurePosixPath(other).name == PurePosixPath(file).name and (moved := _shifted(files.read(other), cited, other, saved)):
-                    return f"{other}#L{moved.first}-L{moved.last}"
+                    return moved.by_lines
             elif name and re.search(rf"\b{re.escape(name.rpartition('.')[2])}(?![\w$])", (code := files.read(other)).text) and _place(code, cited, other, *_defined(code, other, name)).sha == saved["sha"]:
                 return f"{other}#{name}"
     return None

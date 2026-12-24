@@ -208,6 +208,19 @@ def test_new_and_vanished_ways_in_are_found(root):
     assert found(root) == []
 
 
+def test_a_new_method_of_a_listed_address_is_new_there(tmp_path):
+    """Whoever takes over two methods of an address has to hear of a third, and not of the one that was there before."""
+    shop(tmp_path)
+    edit(tmp_path, "src/app.ts", 'app.get("/health"', 'app.get("/cart/:id", showCart);\napp.patch("/cart/:id", changeCart);\napp.get("/health"')
+    adopt(tmp_path, "area", "cart", "--covers", "GET /cart/:id")
+    edit(tmp_path, "docs/product/01-cart/spec.md", "## Left out\n", "## Left out\n\n- `GET /cart/:id`: nobody opens it\n")
+    adopt(tmp_path, "record", "--area", "01-cart")
+    assert adopt(tmp_path, "check")[1]["in_no_area"]["examples"] == ["POST /cart", "DELETE /cart", "PATCH /cart/:id", "GET /health"]
+    edit(tmp_path, "src/app.ts", 'app.get("/health"', 'app.delete("/cart/:id", dropCart);\napp.delete("/cart/:id/lines", dropLines);\napp.get("/health"')
+    assert [one for one in found(tmp_path) if "New" in one] == ["New way in: DELETE /cart/:id (src/app.ts:8). Name it in a requirement, or under Left out with a reason."]
+    assert "DELETE /cart/:id/lines" in adopt(tmp_path, "check")[1]["in_no_area"]["examples"]
+
+
 def test_a_way_in_that_was_recorded_later_is_known_to_vanish(root):
     edit(root, SPEC, "## Left out\n", "## Left out\n\n- `GET /health`: only the load balancer asks\n")
     (root / "docs/product/01-cart/observed.json").unlink()
@@ -255,13 +268,44 @@ ODD = "|---|---|---|---|---|\n"
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | keep: REQ-CART-02 | |", "ODD-CART-01: only the user rules on odd behavior; quote their words.", None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix | do it |", "ODD-CART-01: name the requirement that its ruling became, as in fix: REQ-CART-07.", None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix: REQ-CART-09 | do it |", "ODD-CART-01 became REQ-CART-09, which has no sentence in requirements.md.", None),
-    ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#gone` | open | |", "ODD-CART-01: src/cart.ts defines no gone.", None),
+    ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#gone` | open | |", "ODD-CART-01: src/cart.ts defines no gone.", "ODD-CART-01 waits for the user: Emptying needs no sign-in. Keep, fix or drop?"),
     ("| 1 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | later | |", "1 under Odd behavior needs an ID such as ODD-CART-01 and a ruling: open, keep, fix or drop.", None)])
 def test_odd_behavior_waits_for_the_user(root, row, finding, note):
-    write(root, {SPEC: (root / SPEC).read_text(encoding="utf-8").replace(ODD, f"{ODD}{row}\n")})
+    edit(root, SPEC, ODD, f"{ODD}{row}\n")
+    adopt(root, "record", "--area", "01-cart")
     code, report = adopt(root, "check")
     assert report["areas"][0]["findings"] == ([finding] if finding else []) and code == bool(finding)
-    assert note is None or note in report["areas"][0]["notes"]
+    assert report["areas"][0]["notes"] == ([note] if note else [])
+
+
+def test_an_odd_row_follows_its_code_until_the_user_rules(root):
+    waits = "ODD-CART-01 waits for the user: Ten are allowed, eleven are not. Keep, fix or drop?"
+
+    def told():
+        report = adopt(root, "check")[1]["areas"][0]
+        return report["notes"], [one for one in report["findings"] if "ODD" in one]
+
+    edit(root, SPEC, ODD, f"{ODD}| ODD-CART-01 | Ten are allowed, eleven are not. | `src/cart.ts#L5` | open | |\n")
+    assert told() == ([waits], ["ODD-CART-01: not recorded yet. Run adopt record --area 01-cart."])
+    assert adopt(root, "record", "--area", "01-cart")[1]["recorded"] == ["ODD-CART-01"] and told() == ([waits], [])
+    write(root, {"src/cart.ts": f"// The cart.\n\n{CART}"})
+    assert told() == (["ODD-CART-01: src/cart.ts#L5 is now src/cart.ts#L7; correct the spec.", waits], [])
+    edit(root, "src/cart.ts", "count > 10", "count > 20")
+    [again, _], findings = told()
+    assert again.startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 changed since ") and again.endswith(". If it still does, run adopt record --req ODD-CART-01. If not, take its row out.") and findings == []
+    adopt(root, "record", "--area", "01-cart")  # Only whoever names the row has looked again.
+    assert told()[0][0] == again
+    edit(root, SPEC, "`src/cart.ts#L5`", "`src/cart.ts#L7`")
+    assert told()[0][0].startswith("ODD-CART-01 may no longer happen: src/cart.ts#L5 is no longer cited, and its code changed since ")
+    assert adopt(root, "record", "--req", "ODD-CART-01")[1]["recorded"] == ["ODD-CART-01"] and told() == ([waits], [])
+    edit(root, SPEC, "| `src/cart.ts#L7` | open | |", "| `src/cart.ts#L7` | keep: REQ-CART-01 | that is on purpose |")
+    write(root, {"src/cart.ts": CART})
+    assert told() == ([], [])
+
+
+def test_two_odd_rows_never_share_an_id(root):
+    edit(root, SPEC, ODD, ODD + "| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | open | |\n" * 2)
+    assert "ODD-CART-01 has two rows." in found(root)
 
 
 def test_a_later_change_meets_the_area_as_a_rule(root):

@@ -136,9 +136,9 @@ def owner(way: Way, boundaries: dict[str, list[str]]) -> str | None:
     return max(covering)[1] if covering else None
 
 
-def area(product: Product, name: str | None, asked: list[str]) -> Area:
-    """The area of this name or, without one, the one that has every requirement asked for."""
-    homes = {own: [split for split, area in product.areas.items() if own in area.behaviors] for own in asked}
+def area(product: Product, name: str | None, asked: list[str], odd: bool = False) -> Area:
+    """The area of this name or, without one, the one that has every requirement asked for, or every `odd` row as well."""
+    homes = {own: [split for split, area in product.areas.items() if own in area.behaviors or odd and any(own == row.id for row in area.odd)] for own in asked}
     if not name and asked:
         if unknown := [own for own, held in homes.items() if not held]:
             raise ValueError(f"No area has an entry for {', '.join(unknown)}.")

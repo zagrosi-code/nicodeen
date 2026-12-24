@@ -40,7 +40,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     parser = actions.add_parser("record", help="Bind an area's requirements to the code they cite, and protect it with a rule.")
     parser.set_defaults(handler=("adopt.adopt_check", "run"))
     _add_list(parser)
-    _add_choice(parser, "A requirement whose code changed and whose sentence you checked against it.")
+    _add_choice(parser, "A requirement whose code changed and whose sentence you checked against it, or an odd row that still happens.")
 
     parser = actions.add_parser("prove", help="Break the code behind each requirement, in a copy, and record whether its tests notice.")
     parser.set_defaults(handler=("adopt.adopt_proof", "run"))

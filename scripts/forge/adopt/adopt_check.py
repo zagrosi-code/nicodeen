@@ -64,10 +64,13 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
             if not found:
                 lost.append((name, "Left out", one))
     boundaries = product.boundaries
+    addresses = {label.partition(" ")[2]: name for name, labels in known.items() for label in labels if " /" in label}
     new: dict[str | None, list[Way]] = {}
     for way in ways:
         if way not in listed:
-            new.setdefault(_adopted.owner(way, boundaries), []).append(way)
+            own = _adopted.owner(way, boundaries)
+            beside = addresses.get(way.own)
+            new.setdefault(beside if own is None and beside and way.label not in known[beside] else own, []).append(way)
     for name in product.areas:
         open_ = [way for way in new.get(name, []) if way.label in known[name]]
         findings[name] += [f"New way in: {_told(way)}. Name it in a requirement, or under Left out with a reason." for way in new.get(name, []) if way not in open_]
@@ -124,17 +127,33 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
         notes += [f"{own}: {one}; correct the spec." for one in moved]
         if behavior.gaps:
             notes.append(f"{own} accepts {_wording.plural(len(behavior.gaps), 'gap')} in its tests: {'; '.join(dict.fromkeys(behavior.gaps.values()))}")
+    wrong, told = _odd(product, area, saved, files, unbound)
+    findings, notes = findings + wrong, notes + told
     findings += [f"{', '.join(owns)}: {why}. Run adopt record --area {name}." for why, owns in unbound.items()]
     if not unbound and product.listed[name] != area.behaviors.keys():
         findings.append(f"The row of {name} in {_adopted.MANIFEST} names other requirements than its spec: adopt record --area {name} puts that right.")
-    for odd in area.odd:
-        findings += _unclear(files, odd.id, odd.code)
-        if odd.ruling == "open":
-            notes.append(f"{odd.id} waits for the user: {odd.what} Keep, fix or drop?")
-        elif odd.requirement and odd.requirement not in (area.behaviors if odd.ruling == "keep" else product.said):
-            findings.append(f"{odd.id} became {odd.requirement}, which has no {'entry here' if odd.ruling == 'keep' else f'sentence in {product.brief}'}.")
     met = [held["proof"] for own, row in rows.items() if row["state"] in ("verified", "partly-proven") and (held := saved["requirements"][own])]
     return {"area": name, "requirements": rows, "mistakes": {field: sum(proof[field] for proof in met) for field in ("noticed", "tried", "possible")}, "findings": findings + coverage, "notes": notes}
+
+
+def _odd(product: Product, area: Area, saved: dict[str, Any], files: _places.Files, unbound: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+    """What is wrong with the rows of odd behavior, and what to tell of them. Those to record join `unbound`."""
+    findings, notes, waiting = [], [], _observed.odd_states(area, saved, files)
+    for odd in area.odd:
+        if odd.id not in waiting:
+            if odd.requirement and odd.requirement not in (area.behaviors if odd.ruling == "keep" else product.said):
+                findings.append(f"{odd.id} became {odd.requirement}, which has no {'entry here' if odd.ruling == 'keep' else f'sentence in {product.brief}'}.")
+            continue
+        state, moved = waiting[odd.id]
+        if state and state.state == "pending":
+            findings += (unclear := _unclear(files, odd.id, odd.code))
+            if odd.code and not unclear:
+                unbound.setdefault(state.why[0], []).append(odd.id)
+        elif state:
+            notes.append(f"{odd.id} may no longer happen: {'; '.join(state.why)}. If it still does, run adopt record --req {odd.id}. If not, take its row out.")
+        notes += [f"{odd.id}: {one}; correct the spec." for one in moved]
+        notes.append(f"{odd.id} waits for the user: {odd.what} Keep, fix or drop?")
+    return findings, notes
 
 
 def _unclear(files: _places.Files, own: str, cited: list[str]) -> list[str]:
@@ -226,9 +245,9 @@ def protect(product: Product, area: Area, saved: dict[str, Any]) -> Path | None:
 
 
 def record(target: Path, given: str | None, name: str | None, again: list[str]) -> dict[str, Any]:
-    """Bind the requirements of an area to the code they cite: new ones, and stale ones that are named."""
+    """Bind the requirements and the odd rows of an area to the code they cite: new ones, and those that are named."""
     product = _adopted.read(target, given)
-    area = _adopted.area(product, name, again)
+    area = _adopted.area(product, name, again, odd=True)
     name, kept, bound, listed = area.folder.name, _adopted.kept(target), [], _listed(area, _ways.find(target)[1])
     with _adopted.locked(target, name):
         saved, files = _observed.load(area.folder), _places.Files(target)
@@ -243,9 +262,15 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
                 continue  # The check says why.
             bound.append(own)
         saved["requirements"] = {own: held for own, held in saved["requirements"].items() if own in area.behaviors}
-        _observed.save(area.folder, target, saved)
+        waiting, code = _observed.odd_states(area, saved, files), {odd.id: odd.code for odd in area.odd}
+        odd = {own: held for own, held in saved.pop("odd", {}).items() if own in waiting}
+        for own, (state, _) in waiting.items():
+            if (own in again or state and state.state == "pending") and code[own] and not _unclear(files, own, code[own]):
+                odd[own] = {"code": _observed.placed(files, code[own]), "commit": kept.of(code[own])}
+                bound.append(own)
+        _observed.save(area.folder, target, {**saved, **({"odd": odd} if odd else {})})
     rule = protect(product, area, saved)
-    return {**check(target, given, name), "recorded": bound, "not_recorded": [own for own in area.behaviors if own not in saved["requirements"] or own in again and own not in bound],
+    return {**check(target, given, name), "recorded": bound, "not_recorded": [own for own in (*area.behaviors, *waiting) if own not in {**saved["requirements"], **odd} or own in again and own not in bound],
             "rule": rule.relative_to(target).as_posix() if rule else None}
 
 

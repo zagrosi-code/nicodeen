@@ -12,6 +12,7 @@ change over. It only reads, takes seconds, and fails when the list and the code 
 | `has to be proven again` | Its tests changed, not its code: `adopt prove --area 01-cart -- TEST COMMAND` |
 | `fails its own tests` | [Debug](../../debug/SKILL.md) it: the behavior is broken, or its test is |
 | `not recorded yet`, `cites other code now` | You wrote or corrected its entry: `adopt record --area 01-cart` |
+| `may no longer happen` | The code behind an open oddity changed. Look again: `adopt record --req ODD-CART-01` if it still happens, otherwise take its row out |
 | `New way in`, `no requirement yet` | Give it a requirement, or a line under Left out |
 | `Gone` | The way in has a new name, was removed on purpose, or got lost. Correct the entry, take it out with the user's yes, or bring it back |
 | `which adopt survey does not list` | Take the name from the survey or, for a way in that it misses, add its file |

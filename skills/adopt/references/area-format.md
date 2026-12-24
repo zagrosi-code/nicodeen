@@ -80,6 +80,8 @@ and name the test that expects it if there is one. An oddity of an area that sti
 | ODD-CART-01 | The same coupon can be used twice in one order. | `src/cart/coupon.ts#apply` | open | |
 ```
 
+`adopt record` binds an open row to its code like an entry, so cite it as closely.
+
 Only the user rules on it. Then the row says which requirement it became, with their words:
 
 - `keep: REQ-CART-07`: it stays so. Give it a sentence and an entry like any other.

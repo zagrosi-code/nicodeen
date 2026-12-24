@@ -266,6 +266,14 @@ def test_what_became_of_saved_code_is_said(tmp_path):
     assert [seen(cited)[:2] for cited in saved] == [("gone", "src/a.ts is not there.")] * 3
 
 
+def test_a_line_that_stands_more_than_once_moved_to_the_nearest_one(tmp_path):
+    text = "def add(a, b):\n    if a:\n        return None\n    return a + b\n\n\ndef take(a, b):\n    if b:\n        return None\n    return a - b\n"
+    write(tmp_path, {"sums.py": text})
+    saved = places.find(places.Files(tmp_path), "sums.py#L9").saved()
+    write(tmp_path, {"sums.py": f"import math\n\n{text}"})
+    assert places.compare(places.Files(tmp_path), "sums.py#L9", saved)[:2] == ("moved", "now sums.py#L11")
+
+
 def test_code_that_moved_to_another_file_is_found_again(tmp_path):
     write(tmp_path, {"src/a.ts": TS})
     saved = {cited: places.find(places.Files(tmp_path), cited).saved() for cited in ("src/a.ts#addItem", "src/a.ts#L23-L30")}

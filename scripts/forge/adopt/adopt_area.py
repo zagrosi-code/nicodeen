@@ -192,12 +192,13 @@ def area(target: Path, given: str | None, names: list[str], covers: list[str], l
             _spec(folder, target, split, source, ", ".join(f"`{token}`" for token in held[split]))
         splits.append(split)
     owned = {way: _adopted.owner(way, held) for way in ways}
+    beside = {way.own: own for way, own in owned.items() if own and way.own.startswith("/")}  # Other methods of an address that an area has.
     rated = _survey.rate(project, ways)
     areas = []
     for split in splits:
         begun = _storage.has_record(folder / split / "spec.md")
         if begun:
-            _known(folder, target, split, [way.label for way in ways if owned[way] == split])
+            _known(folder, target, split, [way.label for way in ways if (owned[way] or beside.get(way.own)) == split])
         elsewhere = Counter(owned[way] for way in ways if owned[way] != split and any(owns(token, way) for token in held[split]))
         areas.append({"area": split, "begun": begun, "covers": held[split], "covered": before.get(split) if before.get(split) != held[split] else None,
                       "list": [_survey.listed(one) for one in rated if owned[one.way] == split], "elsewhere": dict(elsewhere)})
