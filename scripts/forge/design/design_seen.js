@@ -18,6 +18,7 @@
     DRAWN = ["img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"],
     INK = "fill stroke stroke-width stroke-linecap stroke-linejoin fill-opacity stroke-opacity stop-color stop-opacity font-size font-family font-weight".split(" "),
     SHAPE = "stroke-dasharray stroke-dashoffset opacity fill-rule display visibility transform text-anchor filter clip-path mask offset-distance d x y width height cx cy r rx ry".split(" "),
+    LENT = ["filter", "backdrop-filter", "clip-path", "mask-image"],  // What an element may take from a definition elsewhere on the page.
     MUTE = /^(class|id|style|role|focusable|tabindex|(data|aria|xmlns)\b.*)$/;
   const names = [INHERITED, OWN, WRITTEN].map(list => list.split(" "));
   // What earlier calls found stays with the page, in the world this runs in.
@@ -60,16 +61,23 @@
     const other = part.localName === "use" && document.getElementById(address(part).replace("#", ""));
     return other && !known.has(other) ? [part, ...parts(other, known.add(other))] : [part];
   });
-  // A part's shape, and its ink with whatever else a rule gives it.
-  const strokes = (part, around) => {
+  // A part's shape, and its ink with whatever else a rule gives it. What it takes from a definition, such as a gradient, goes to the set of what was `lent`.
+  const strokes = (part, around, lent) => {
     const s = getComputedStyle(part), given = [s.color, ...INK.slice(-3).map(name => around.getPropertyValue(name))], shape = [part.localName], ink = [];
     for (const name of [...INK, ...SHAPE]) {
       const value = s.getPropertyValue(name);
-      (INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name)) ? ink : shape).push(given.includes(value) ? "" : value.replace(/url\(.*?\)/g, "url"));
+      (INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name)) ? ink : shape).push(given.includes(value) ? "" : value.replace(/url\((?:"#(.*?)")?.*?\)/g, (_, id) => { if (id) lent.add(id); return "url"; }));
     }
     // An id is another one after the next build, and what lies behind it is among the parts.
     for (const { name, value } of part.attributes) if (!MUTE.test(name) && !INK.includes(name)) shape.push(`${name}=${name.endsWith("href") ? value.replace(/^#.*|^[^#]*(?=#)/, "") : value}`);
+    if (part.localName !== "use" && address(part)[0] === "#") lent.add(address(part).slice(1));
     return [shape.join(), ink.join()];
+  };
+  // How the definitions look that were `lent`, with those that these take something from, but for what an element holds itself.
+  const borrowed = (lent, around, el) => {
+    const found = [];
+    for (const id of lent) { const one = document.getElementById(id); if (one && !el?.contains(one)) for (const part of [one, ...parts(one)]) found.push(strokes(part, around, lent)); }
+    return found;
   };
   // Whether a part is put away for now. What others draw with is never in sight itself.
   const away = (part, el) => {
@@ -78,14 +86,14 @@
     for (let one = part; one && one !== el; one = one.parentElement) if (getComputedStyle(one).display === "none") return true;
     return false;
   };
-  const picture = el => {
-    if (el.localName === "svg") {
+  const picture = (el, lent) => {
+    if (el?.localName === "svg") {
       const every = parts(el), all = every.length > 4000 ? every : every.filter(part => !away(part, el)), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(address).filter(href => !/^(#|data:|$)/.test(href));
-      const drawn = all.length > 4000 ? [[el.innerHTML, ""]] : all.map(part => strokes(part, around));
+      const drawn = all.length > 4000 ? [[el.innerHTML, ""]] : all.map(part => strokes(part, around, lent)).concat(borrowed(lent, around, el));
       return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), digest([...new Set(drawn.map(([, ink]) => ink))].sort().join("\n"))];
     }
-    const [w, h] = { img: [el.naturalWidth, el.naturalHeight], video: [el.videoWidth, el.videoHeight], canvas: [el.width, el.height] }[el.localName] ?? [];
-    return [w === undefined ? "" : `${w} × ${h}`, ""];
+    const [w, h] = { img: [el?.naturalWidth, el?.naturalHeight], video: [el?.videoWidth, el?.videoHeight], canvas: [el?.width, el?.height] }[el?.localName] ?? [];
+    return [[...(w === undefined ? [] : [`${w} × ${h}`]), ...(lent.size ? [digest(borrowed(lent, getComputedStyle(root)).join("\n"))] : [])].join(" "), ""];
   };
   // On how many lines an element's own words stand, where along them, and how far down in its box.
   const lines = (el, box) => {
@@ -109,7 +117,7 @@
       return style === "none" || style === "hidden" || width === "0px" ? "none" : `${width} ${style} ${colour === ink ? "currentcolor" : colour}${kind === "outline" && get("outline-offset") !== "0px" ? ` ${get("outline-offset")} away` : ""}`;
     };
     const painted = (kind, usual) => { const image = get(`${kind}-image`); return image === "none" ? image : here([image, ...Object.entries(usual).map(([part, value]) => [get(`${kind}-${part}`), value]).filter(([own, value]) => own !== value).map(([own]) => own)].join(" ")); };
-    const shown = el && drawn(el) ? picture(el) : ["", ""], special = {
+    const shown = picture(el, new Set([...LENT.map(get).join(" ").matchAll(/url\("#(.*?)"\)/g)].map(([, id]) => id))), special = {
       border: () => { const all = SIDES.map(side => edge("border", side)); return new Set(all).size === 1 ? all[0] : all.map((one, i) => `${SIDES[i]} ${one}`).join(", "); },
       outline: () => edge("outline", ""), "column-rule": () => edge("column-rule", ""),
       "text-decoration": () => (get("text-decoration-line") === "none" ? "none" : ["line", "style", "thickness"].map(part => get(`text-decoration-${part}`)).join(" ") + (get("text-decoration-color") === ink ? "" : ` ${get("text-decoration-color")}`)),
@@ -146,11 +154,13 @@
   };
   const tell = (at, up, row, about) => {
     const text = JSON.stringify(row);
-    if (first) kept.first.set(at, text);
-    else if (kept.first.get(at) === text) return;
+    if (first) kept.first.set(at, { text, row });
+    else if (kept.first.get(at)?.text === text) return;
     if (!kept.known.has(at)) { kept.known.add(at); kin.push([at, up, ...about()]); }
     rows.push([at, ...row]);
   };
+  // Whether a reader who goes by how an element was first would look for it on this screen.
+  const stood = ([see, pin, , y, , high]) => { const top = pin ? y : y - scrollY - (reader === scroller ? 0 : reader.scrollTop); return see && top < innerHeight && top + high > 0; };
   // What an animation without an end hides at its start, where it is held, such as words that take turns, is on the page all the same.
   const asleep = new Set(document.getAnimations().filter(one => one.playState === "paused" && one.effect?.getComputedTiming().endTime === Infinity).map(one => one.effect.target));
   // `held` is what an ancestor passes on: what cuts off its insides, and those of its own that are placed by hand; whether it stays put while the page scrolls; whether the reader scrolls it;
@@ -161,14 +171,13 @@
     const pin = held.pin || place === "fixed" || place === "sticky", away = place === "fixed" ? null : place === "absolute" ? held.placed : held.clip,
       insides = whole || (s.overflowX === "visible" && s.overflowY === "visible") ? away : meet(away, box(r)), left = away ? meet(away, box(r)) : box(r);
     // What was there at first and has no place any more was put away.
-    const inSight = first || (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) || !r.width && !r.height && /^\[[12]/.test(kept.first.get(at)), shows = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
-      waits = held.waits || (held.shows && asleep.has(el));
+    const inSight = first || (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) || !r.width && !r.height && kept.first.get(at)?.row[0], shows = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      waits = held.waits || (held.shows && asleep.has(el)), [x, y] = pin ? [0, 0] : held.inner ? [reader.scrollLeft + scrollX, reader.scrollTop + scrollY] : [scrollX, scrollY], corner = [round(r.left + x), round(r.top + y)];
     if (inSight) {
       // Text kept for screen readers alone sits in a clipped box of a pixel or two.
       const see = !shows || r.width <= 2 && r.height <= 2 ? Number(waits && el.checkVisibility({ visibilityProperty: true }))
           : left[2] - left[0] > 0.5 && left[3] - left[1] > 0.5 && r.right + scrollX > 0 && r.bottom + scrollY > 0 ? 2 : 1,
-        [x, y] = pin ? [0, 0] : held.inner ? [reader.scrollLeft + scrollX, reader.scrollTop + scrollY] : [scrollX, scrollY], said = words(el),
-        where = [round(r.left + x), round(r.top + y), round(r.width), round(r.height)], [way, rest] = kept.wrote.how(el, s);
+        said = words(el), where = [...corner, round(r.width), round(r.height)], [way, rest] = kept.wrote.how(el, s);
       tell(at, up, [see, pin ? 1 : 0, ...where, ...(said && see && !drawn(el) ? lines(el, r) : [0, "", ""]), look(s, rest, el.computedStyleMap(), el), said, way],
         () => [el.localName, el.getAttribute("id") ?? "", el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
           fits(el)]);
@@ -178,6 +187,9 @@
         const [way, rest] = kept.wrote.how(el, own, part);
         tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, "", "", look(own, rest), cut(here(clean(content.replace(/^"([^]*)"$/, "$1")))), way], () => [part, "", "", "", "", fits(el)]);
       }
+    } else for (const one of Object.values(kept.numbers.get(el))) {  // A scene that was pinned scrolls away in the end, and others slide out at the side.
+      const { row } = kept.first.get(one) ?? {};
+      if (row && stood(row)) rows.push([one, 3, pin ? 1 : 0, ...corner, ...row.slice(4)]);
     }
     const own = { pin, clip: insides, placed: place !== "static" || s.transform !== "none" ? insides : held.placed, inner: held.inner || (el === reader && reader !== scroller), shows, waits };
     if (drawn(el)) { for (const piece of el.localName === "svg" ? el.querySelectorAll("foreignObject") : []) if (piece.parentNode.closest("svg") === el) read(piece, at, own); return; }
@@ -185,10 +197,7 @@
     for (const kid of kids(el)) read(kid, at, own);
   })(root, -1, { pin: false, clip: null, placed: null, inner: false, shows: true, waits: false });
   // What was there at first and went since is told where a reader would look for it.
-  if (!first) for (const [at, text] of kept.first) if (!kept.from.get(at).isConnected) {
-    const [see, pin, x, y, ...more] = JSON.parse(text), from = pin ? y : y - scrollY - (reader === scroller ? 0 : reader.scrollTop);
-    if (see && from < innerHeight && from + more[1] > 0) rows.push([at, 0, pin, x, y, ...more]);
-  }
+  if (!first) for (const [at, { row }] of kept.first) if (!kept.from.get(at).isConnected && stood(row)) rows.push([at, 0, ...row.slice(1)]);
   if (opening) kept.first = null;
   const { ways, placed } = kept.wrote;
   return { names, looks, kin, rows, ways: ways.slice(kept.told, (kept.told = ways.length)), placed, scripts: first ? kept.wrote.scripts() : "", width: scroller.scrollWidth, height: Math.round(reader === scroller ? scroller.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight), top: reader === scroller ? scrollY : reader.scrollTop,

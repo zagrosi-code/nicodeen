@@ -194,21 +194,21 @@ def test_a_new_page_that_was_meant_still_fails_for_what_is_wrong_with_it(shop, c
 
 
 def test_a_page_that_nobody_can_read_leaves_the_answer_for_the_others(shop, compare, monkeypatch):
-    visit, asked, stuck = FORGE.compare_screen.visit, [], set()
+    visit, asked, stuck = FORGE.compare_screen.visit, [], {}
 
     def visits(browser, site, *args, path, **more):
         if path == "/team.html":
             asked.append(site)  # The new version is asked first.
-            if ("now" if site == asked[0] else "before") in stuck:
+            if stuck.get(side := "now" if site == asked[0] else "before"):
+                stuck[side] -= 1
                 raise FORGE.browser.Unanswered("Runtime.evaluate did not finish within 60 seconds.")
         return visit(browser, site, *args, path=path, **more)
 
     monkeypatch.setattr(FORGE.compare_screen, "visit", visits)
 
-    def answer(which, *args):
+    def answer(which, *args, times=9):
         asked.clear()
-        stuck.clear()
-        stuck.update(which)
+        stuck.update({"now": 0, "before": 0} | dict.fromkeys(which, times))
         return compare(shop, *args, *WIDE)
 
     write(shop, TALLER)
@@ -220,6 +220,9 @@ def test_a_page_that_nobody_can_read_leaves_the_answer_for_the_others(shop, comp
         assert why in [*data["blocked"].values(), *(row["says"] for row in data["wrong"])]
     code, data = answer(("now", "before"), "team.html")
     assert code == 126 and data["error"] == f"Nothing was compared: team.html cannot be read in either version: {slow}."
+    # A busy computer may lose a frame, and then nothing is wrong with the page.
+    code, data = answer(("now", "before"), "team.html", times=1)
+    assert (code, data["changed"], data["blocked"], data["wrong"]) == (0, ["team.html"], {}, [])
 
 
 def test_versions_that_lie_below_a_path_are_told_apart_by_it(compare, tmp_path):
@@ -278,6 +281,16 @@ def test_what_only_the_dark_shows_further_down_is_told(shop, compare):
     write(shop, {"map.svg": drawing % "#f00"})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
     assert code == 0 and says(data) == [(["terms.html"], "img “Map”: drawn differently in the dark at 800 px")]
+
+
+def test_a_pixel_that_is_a_shade_off_is_no_look_for_the_dark(shop, compare):
+    # Chrome draws one and the same page like that now and then.
+    dot = "<canvas width=300 height=60></canvas><script>const pen = document.querySelector('canvas').getContext('2d'); pen.fillStyle = matchMedia('(prefers-color-scheme:dark)').matches ? '#818283' : '#808283'; pen.fillRect(9, 9, 5, 5)</script>"
+    write(shop, {"terms.html": SHOP["terms.html"] + dot})
+    commit(shop, "Dot")
+    write(shop, {"terms.html": SHOP["terms.html"].replace("<h1>Terms", "<h1>Our terms") + dot})
+    code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
+    assert code == 0 and says(data) == [(["terms.html"], "h1 “Our terms”: “Terms” → “Our terms”")] and data["looked_at"]["terms.html"]["at"] == ["800 px"]
 
 
 def test_a_file_that_only_the_dark_look_loads_is_no_file_that_no_screen_loads(shop, compare):

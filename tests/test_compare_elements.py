@@ -51,6 +51,7 @@ FAULTS = {
     # The curves of the picture below lie across the squares the browser draws in, and come out a few shades off.
     "borders that push": (swap("style", ".card{padding:20px;border:1px", ".card{padding:20px;border:3px"),
                           ["3 × article.card (such as “Starter”, “Quay” and “Port”): border 1px solid #dfe3ea → 3px solid #dfe3ea, 4 px taller"], ["Other elements moved 4 px down"]),
+    "a gap": (swap("style", ";gap:16px;margin:0 0 32px", ";gap:24px;margin:0 0 32px"), ["section.cards “Starter”: gap 16px → 24px"], ["3 × article.card (such as “Starter”, “Quay” and “Port”): 5 px narrower"]),
     "a margin": (swap("style", "h1{margin:0 0 8px", "h1{margin:0 0 20px"), ["h1 “Team”: margin 0px 0px 8px → 0px 0px 20px"], ["Other elements moved 12 px down"]),
     "room that nothing shows": (swap("page", "<section class=cards>", "<div style=height:20px></div><section class=cards>"), ["section.cards “Starter”: moved down 20 px"], ["Other elements moved 20 px down"]),
     "a shadow": (swap("style", "0 1px 3px #0001", "0 8px 24px #0003"),
@@ -145,6 +146,24 @@ def test_a_drawing_over_a_photograph_shows_another_part_of_it_once_it_moved(site
     pinned = {"index.html": old["index.html"].replace(icon, f"<b class=pin><i></i>{icon}</b>") + "<section></section>", "styles.css": old["styles.css"] + ".pin{position:fixed;top:200px;left:300px}i{display:block;height:0}section{height:2000px;background:#123}"}
     new = {"index.html": pinned["index.html"].replace("#fff", "#fb0"), "styles.css": pinned["styles.css"].replace("height:0", "height:10px")}
     assert "svg: drawn differently, moved down 10 px" in site(pinned, new)[0] and not any("drawn" in line for line in site(pinned, {**new, "index.html": pinned["index.html"]})[0])
+
+
+def test_words_that_came_over_another_part_of_a_picture_did_not_change_by_themselves(site):
+    page = """<div class=sky><canvas width=1400 height=700></canvas><header>Quay</header><ol><li>The van</li><li>Music</li><li>Chalk</li></ol></div>
+      <script>const pen = document.querySelector("canvas").getContext("2d"); pen.fillStyle = "#89a"; for (let y = 115; y < 700; y += 60) pen.fillRect(900, y, 3, 9);</script>"""
+    style = ".sky{position:relative;height:700px}canvas{position:absolute;top:0;left:0}header{height:%dpx}ol{padding:0;list-style:none}li{position:relative;line-height:60px}"
+    own, followed, _ = site(plain(page, style % 95), plain(page, style % 99))
+    assert own == ["header “Quay”: height 95px → 99px, 95 → 99 px tall"]
+    assert followed == ["Drawn differently with it: li:nth-of-type(1), li:nth-of-type(2) and li:nth-of-type(3)", "Other elements moved 4 px down"]
+
+
+def test_what_an_element_borrows_from_a_definition_elsewhere_is_part_of_its_look(site):
+    page = """<header>Quay</header><p class=soft>Nine a month</p><img class=soft src=map.svg width=200 height=100 alt=Map><p>Cart <svg width=24 height=24><circle cx=12 cy=12 r=9 fill='url(#ink)' /></svg></p>
+      <svg width=0 height=0><filter id=soft><feGaussianBlur stdDeviation={} /></filter><linearGradient id=ink href='#stops' /><linearGradient id=stops><stop stop-color='{}' /></linearGradient></svg>"""
+    style = "header{height:%dpx}.soft{filter:url(#soft)}body{background:linear-gradient(170deg,#fff,#9ab)}"
+    old, new = ({**plain(page.format(*given), style % tall), "map.svg": MAP} for given, tall in (((1, "#c00"), 95), ((2, "#00c"), 99)))
+    assert site(old, new)[0] == ["header “Quay”: height 95px → 99px, 95 → 99 px tall", "p.soft “Nine a month”: drawn differently, moved down 4 px", "img.soft “Map”: drawn differently, moved down 4 px",
+                                 "p > svg: drawn differently"]
 
 
 PARTS = "".join(f"<section>Part {n}</section>" for n in range(5))

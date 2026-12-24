@@ -82,13 +82,38 @@ def test_a_small_change_is_shown_close_up_and_its_marks_can_go(page):
     assert page.evaluate(state) == [0, 0]
 
 
+def test_the_picture_glides_only_to_another_part_of_itself(page):
+    press = "name => { document.querySelector(name).click(); return getComputedStyle(document.querySelector('.view')).transform; }"
+    lies = page.evaluate("() => getComputedStyle(document.querySelector('.view')).transform")
+    assert [page.evaluate(press, name) for name in ("#marks", ".change")] == [lies, lies]  # It stays, and it sets off from where it is.
+    page.wait(0.5)
+    assert page.evaluate(press, "#widths button") != lies and page.evaluate("() => document.getAnimations().length") == 0
+
+
+def test_a_mark_and_its_number_are_whole_wherever_they_lie(page):
+    page.media(still=True)
+    page.viewport(390, 844)
+    lost = """box => {
+        const all = data.screens[0].looks[at.look];
+        all.rows = [all.rows[0], all.rows[0]]; all.shots = [{...all.shots[0], marks: [{row: 0, before: box, now: box}, {row: 1, before: [60, 500, 300, 80], now: [60, 500, 300, 80]}]}]; draw();
+        const frame = document.querySelector(".frame").getBoundingClientRect(), marks = [...document.querySelectorAll(".frame")].flatMap(one => [...one.querySelectorAll(".box, .number")]);
+        return [marks.length, marks.filter(one => one.closest(".picture")).length, [...document.querySelector(".frame").querySelectorAll(".number")].filter(one => {
+            const {left, top, right, bottom} = one.getBoundingClientRect();
+            return left < frame.left || top < frame.top || right > frame.right || bottom > frame.bottom;
+        }).length];
+    }"""
+    for box in ([20, 200, 760, 24], [0, 0, 800, 20], [0, 300, 30, 30], [770, 300, 30, 30], [770, 0, 30, 20], [0, 0, 20, 20]):
+        assert page.evaluate(lost, box) == [8, 0, 0], box
+
+
 def test_what_no_picture_shows_is_told_on_the_page_and_in_the_pull_request(browser, tmp_path):
     screen, report = FORGE.compare_screen, FORGE.compare_report
     told = screen.Told("own", "nav > a", "Home", "a", "", False, True, [FORGE.compare_elements.Fact("color", "oklch(0.62 0.2 25)", "#cc0000")], None, (0, 0))
-    looks = [report.Look("index.html", 800, False, screen.Screen("changed", changes=[told]), ["index.html"], "index.html", False)]
+    left = screen.Told("then", "header", "Quay", "header", "", False, False, [FORGE.compare_elements.Fact("stays", "in sight", "")], None, (0, 0))
+    looks = [report.Look("index.html", 800, False, screen.Screen("changed", changes=[told, left]), ["index.html"], "index.html", False)]
     PAGE.write(tmp_path / "out", looks, report.answer(looks, "main", notes=[]), "shop", lambda jobs: jobs)
     text = (tmp_path / "out" / PAGE.TEXT).read_text(encoding="utf-8")
-    assert "\n1. `nav > a “Home”`: `color oklch(0.62 0.2 25) → #cc0000`, `out of sight`\n" in text and "![" not in text
+    assert "\n1. `nav > a “Home”`: `color oklch(0.62 0.2 25) → #cc0000`, `out of sight`\n\nAs a result: `header “Quay”: no longer stays in sight while the page scrolls`\n" in text and "![" not in text
     page = browser.page()
     page.open((tmp_path / "out/index.html").as_uri())
     assert page.evaluate("() => [document.querySelector('.stage').textContent, document.querySelectorAll('.fact .chip').length, document.querySelectorAll('.fact').length]") == ["No picture shows this", 2, 2]

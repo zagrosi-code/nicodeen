@@ -184,7 +184,7 @@ def _compare(args) -> int:
         screens, selectors = _meant([both.path_of(value) if _design.ADDRESS.match(value) else value for value in args.meant], places, share)
         sharp = compare_page.pictured(len(places) * (len(sizes) + 1)) if args.out else 0
 
-        def look(place: Place, size: _look.View, dark: bool, light: tuple[compare_screen.Face, compare_screen.Face] | None, browser: _browser.Browser) -> Look | None:
+        def look(place: Place, size: _look.View, dark: bool, light: compare_screen.Screen | None, browser: _browser.Browser) -> Look | None:
             files: list[str] | None = None
 
             def loaded() -> list[str] | None:
@@ -214,7 +214,7 @@ def _compare(args) -> int:
         # What changed in the light may have changed in the dark too, or there alone, wherever the page has a look for it. A file that no page asks for in the light may be for that look.
         dim = any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in (both.changed or set()) - both.loaded)
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and (dim or found.files != []) and found.got.state in ("changed", "same")]
-        looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got.faces): look(*job, browser) for place, found in again]))
+        looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got): look(*job, browser) for place, found in again]))
         if all(look.got.state in ("absent", "unread") or look.got.state == "lost" and look.got.failed for look in looks):
             failed, why = any(look.got.failed for look in looks), {look.got.why: [one.screen for one in looks if one.got.why == look.got.why] for look in looks}
             said = "; ".join(f"{listed(dict.fromkeys(screens), 5)} {what.rstrip('.')}" for what, screens in [*why.items()][:3])

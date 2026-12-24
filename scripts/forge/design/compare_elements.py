@@ -1,7 +1,7 @@
 """What changed between two readings of a page: which elements by themselves, and what merely went along with them."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cache, cached_property, lru_cache
@@ -36,7 +36,7 @@ Size = tuple[float, float, float, float]  # Width and height before and now.
 
 
 class Fact(NamedTuple):
-    name: str  # A CSS property, or `words`, `title`, `options`, `lines`, `breaks`, `place`, `picture`, `file`, `scroll` or `there`.
+    name: str  # A CSS property, or `words`, `title`, `options`, `lines`, `breaks`, `place`, `picture`, `file`, `scroll`, `stays` or `there`.
     before: str
     now: str
 
@@ -273,11 +273,19 @@ class Moment:
         return found
 
     def shift(self, at: int) -> tuple[float, float]:
-        """How far it lies from where it was."""
-        if not (rows := self.drawn(at)):
+        """How far it lies from where it was, as far as it is still there."""
+        if not (rows := self.drawn(at)) or rows[0].see == 3 or rows[1].see == 3:
             return 0, 0
         x, y = rows[1].x - rows[0].x, rows[1].y - rows[0].y
         return (0 if abs(x) < LITTLE else x, 0 if abs(y) < LITTLE else y)
+
+    def place(self, side: int, at: int) -> tuple[float, bool] | None:
+        """How far below the top of the screen one version draws an element at this stop, and whether a reader sees it there."""
+        row, (top, bottom) = (self.olds, self.news)[side].get(at), self.screens[side]
+        if not row or row.see < 2:
+            return None
+        y = row.y - (0 if row.pin else top)
+        return y, row.see == 2 and y < bottom - top and y + row.h > 0
 
     def size(self, at: int) -> Size | None:
         rows = self.drawn(at)
@@ -401,6 +409,30 @@ class Moment:
         elif (not kids or abs(size[0] - size[2]) >= ONE) and self.paints(self.new, rows[1]._replace(words=""), at):
             change.kind = "then"
         return change
+
+
+def stays(stops: list[Moment]) -> Iterator[Change]:
+    """What keeps its place on the screen while the page scrolls in one version, and scrolls away in the other. A header does so once something around it cuts off what overflows, say,
+    though nobody touched the header. A scene that stays for a while in both, and longer in one, goes by the length of what holds it."""
+    first = stops[0]
+
+    def pinned(rows: dict[int, Row], kin: dict[int, Kin], at: int) -> bool:
+        """Whether an element is held there by its own position, and not only by that of what holds it."""
+        return at in rows and bool(rows[at].pin) and not ((up := rows.get(kin[at].up)) and up.pin)
+
+    for at in first.new.kin:
+        was = first.pairs.get(at, -1)
+        if not pinned(first.olds, first.old.kin, was) and not pinned(first.news, first.new.kin, at):
+            continue
+        ways = [[stop.place(side, one) for stop in stops] for side, one in enumerate((was, at))]
+        # The places on the screen where it is seen from more than one place of the page.
+        spots = [Counter(y for _, y in {(round(stop.screens[side][0]), round(place[0])) for stop, place in zip(stops, way) if place and place[1]}) for side, way in enumerate(ways)]
+        held = [{y for y, count in seen.items() if count > 1} for seen in spots]
+        for side, (mine, other) in enumerate((ways, ways[::-1])):
+            to_the_end = mine[-1] and mine[-1][1]
+            if (to_the_end or not held[1 - side]) and any(one and one[1] and round(one[0]) in held[side] and two and not two[1] for one, two in zip(mine, other)):
+                yield Change("then", at, was, [Fact("stays", "", "in sight") if side else Fact("stays", "in sight", "")])
+                break
 
 
 def merged(moments: Iterable[Iterable[Change]]) -> list[Change]:

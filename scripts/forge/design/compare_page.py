@@ -18,7 +18,7 @@ from . import design_plan, page_script
 from .compare_report import Look
 from .site_pages import REPORT
 
-PAGE, PAGE_SHA256 = "compare_page.html", "b1beba7a7301a1659d6b345d5723b77f9c6017334fb43807d7e73ddc938a8028"
+PAGE, PAGE_SHA256 = "compare_page.html", "b29d5762c9f622829966eb3b4d77f7a28d36191710b7dee8b6ffbcd785f431d6"
 PLACES, PICTURED = 96, 8  # Places of all screens together that the page shows, and the most of one screen at one width.
 PULLED = 6  # Screens that a pull request shows.
 GONE, NEW = "Can no longer be opened", "New"
@@ -114,6 +114,7 @@ def _pulled(content: dict[str, Any], data: dict[str, Any], told: list[dict[str, 
         if stem := stems.get(screen["name"]):
             said += ["| Before | Now |", "| --- | --- |", f"| ![{stem} before](./{stem}-before.png) | ![{stem} now](./{stem}-now.png) |", ""]
         said += [f"{number}. {_code(' '.join(filter(None, (row['element'], row['words']))))}: {', '.join(map(_code, row['facts']))}" for number, row in enumerate(look["rows"], 1)]
+        said += ["", f"As a result: {', '.join(map(_code, look['then']))}"] if look["then"] else []
     left: dict[str, list[str]] = {}
     for screen in content["screens"]:
         if screen not in told:

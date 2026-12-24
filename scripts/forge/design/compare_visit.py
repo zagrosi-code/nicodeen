@@ -17,7 +17,7 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "8d79c8fe76e84939e9af2c423e6029e912ca351ed03e989513fa2445cb9a5ae7"
+SEEN, SEEN_SHA256 = "design_seen.js", "a8d627c73a7530bd42fab283285d6f4c8cd2d8c5993ee16dc77d3b7867743fc5"
 WROTE, WROTE_SHA256 = "design_wrote.js", "dbd46fa843e20974ba78969d5d3393dd1a2aee1783b8b1b83676e91f918bb6fb"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 TRAIL = 1500  # And at a place that is only read, so that what trails behind the scroll has caught up.
@@ -64,7 +64,7 @@ Way = tuple[tuple[str, str], ...]
 
 class Row(NamedTuple):
     """What an element looks like at one moment. Places are pixels from the top of the page, or of the screen for what stays put while it scrolls."""
-    see: int  # 2 in sight, 1 cut off by a box around it, 0 not drawn.
+    see: int  # 2 in sight, 1 cut off by a box around it, 0 not drawn, and 3 where the page was scrolled and it is not on the screen, though it was there when the page was first read.
     pin: int
     x: float
     y: float

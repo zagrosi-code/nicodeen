@@ -14,7 +14,7 @@ from . import compare_words as _words
 from .compare_screen import Screen, Told
 
 NTH = re.compile(r":nth-of-type\(\d+\)")
-BY_KIND = {"there", "picture", "place"}  # Facts that say nothing of the element, so only elements of a kind are told together.
+BY_KIND = {"there", "picture", "place", "stays"}  # Facts that say nothing of the element, so only elements of a kind are told together.
 MOST, FOLLOWED = 14, 5  # Lines for what changed, and for what merely followed.
 UNSEEN = "Not compared: what else opens on a click or a hover, and how things move."
 
@@ -100,7 +100,7 @@ class Group:
             shared, tags = [name for name in self.found[0][1].classes.split() if all(name in told.classes.split() for _, told in self.found)], sorted({told.tag for _, told in self.found})
             # With more classes than that, they are the utilities of a framework, and name nothing.
             kind = (tags[0] if len(tags) == 1 else "") + (f".{shared[0]}" if shared and len(shared) < 4 else "") or (listed(tags) if len(tags) < 4 else "elements")
-            says = says or self.names[:2]
+            says = says or [name for name in self.names[:2] if name not in tags]
         return f"{f'{_between(count)} × ' if max(count) > 1 else ''}{kind}", f"such as {listed(says[:3])}" if says else ""
 
     @property
@@ -160,6 +160,7 @@ def followed(looks: list[Look]) -> list[str]:
     for group in grouped(looks, "then"):
         name = next((fact.name for fact in group.found[0][1].facts), "")
         went[name].append(group) if name in ("picture", "scroll") else groups.append(group)
+    groups.sort(key=lambda group: not any(fact.name == "stays" for fact in group.found[0][1].facts))  # A header that no longer stays in sight is worth the first look.
 
     def on(found: Iterable[Look]) -> str:
         """At which widths and on which screens, where that isn't clear."""

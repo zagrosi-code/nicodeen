@@ -96,6 +96,11 @@ def _spread(stop: Stop, rows: dict[int, Row], below: dict[int, list[int]], at: i
     return own, [around, *(wide for _, row, box in drawn if not _within(wide := _wider(box, _room(row.look, names)), around))]
 
 
+def _far(old: Box, new: Box) -> tuple[float, float]:
+    """How far something moved on the screen."""
+    return round(new[0] - old[0], 2), round(new[1] - old[1], 2)
+
+
 def _around(box: Box, x: float, y: float) -> bool:
     return box[0] <= x <= box[0] + box[2] and box[1] <= y <= box[1] + box[3]
 
@@ -223,9 +228,12 @@ class Pictures:
             spots = [((left + right) / 2, (top + bottom) / 2) for left, top, right, bottom, _ in got["spots"]]
             # Words that lie over a film look different with it.
             for at in dict.fromkeys([*apart, *(self._at(moment, now, *spot) for spot in spots if not any(_around(film, *spot) for film in films))]):
+                words = at in counts and new.kin[at].tag not in DRAWN and not shows.get(at)
                 kind = "then" if self._follows(moment, at, counts.get(at, 0) < 0, altered, None if files is None else shows.get(at, False)) else "own"
-                if kind == "then" and at in counts and new.kin[at].tag not in DRAWN and not shows.get(at):
+                if words and kind == "then":
                     continue  # That words look different on another ground goes without saying.
+                if words and self._elsewhere(moment, was, now, near[1], at):
+                    kind = "then"
                 if at not in told:
                     told[at] = len(changes)
                     changes.append(Change(kind, at, moment.pairs.get(at), [Fact("picture", "", "")]))
@@ -239,7 +247,7 @@ class Pictures:
         changes += [Change("own", at, moments[0].pairs[at], [Fact("file", "", "")]) for at in new.kin if at in unread - own and at in moments[0].pairs]
         if not any(change.kind == "own" for change in changes):  # There is nothing that a picture could follow.
             for change in changes:
-                change.kind = "own" if change.facts == [Fact("picture", "", "")] else change.kind
+                change.kind = "own" if change.facts and {fact.name for fact in change.facts} <= {"picture", "stays"} else change.kind
             grown = {change.now: index for index, change in enumerate(changes) if change.size and change.now is not None}
             if not any(change.kind == "own" for change in changes) and (inner := [at for at in new.kin if at in grown and grown.keys().isdisjoint(moments[0].below[at])]):
                 changes[index := grown[inner[0]]].kind = "own"  # What no element tells of made it grow, such as its first letter.
@@ -336,6 +344,22 @@ class Pictures:
             return True
         return not replaced and (shone or not altered.isdisjoint(holders(moment.new, at)))
 
+    def _elsewhere(self, moment: Moment, was: Stop, now: Stop, near: Collection[int], at: int) -> bool:
+        """Whether words lie over another part of a picture than before, or at another place of an edge, as only one of the two moved. Their own account tells of all else about them."""
+        def boxes(one: int) -> tuple[Box, Box] | None:
+            return (was.box(rows[0]), now.box(rows[1])) if (rows := moment.drawn(one)) and rows[0].see == rows[1].see == 2 else None
+
+        own, holds = boxes(at), {*holders(moment.new, at)}
+        inside = {*under(at, moment.below)}
+        for one in near:
+            if one in inside or not (other := boxes(one)) or _far(*other) == _far(*own) or not any(map(_touch, own, other)):
+                continue
+            row, tag = moment.news[one], moment.new.kin[one].tag
+            pictured = tag in DRAWN or row.look[moment.names.index("background-image")] != "none" or bool(row.words) and one not in holds
+            if pictured or moment.paints(moment.new, row._replace(words=""), one) and not all(map(_within, own, other)):
+                return True
+        return False
+
     def _touch(self, moment: Moment, at: int, up: int) -> bool:
         """Whether an element begins or ends where what holds it does."""
         one, other = moment.new.rows.get(at), moment.new.rows.get(up)
@@ -391,7 +415,7 @@ class Pictures:
             if at not in near[1] and moment.pairs.get(at) not in near[0] or not (rows := moment.drawn(at)):
                 continue
             before, after = was.box(rows[0]), now.box(rows[1])
-            far, room = (round(after[0] - before[0], 2), round(after[1] - before[1], 2)), max(_room(row.look, moment.names) for row in rows)
+            far, room = _far(before, after), max(_room(row.look, moment.names) for row in rows)
             if moment.size(at) or not any(far):
                 if self._reset(moment, at, rows, any(far)):
                     for side, box in zip(found, (before, after)):

@@ -26,7 +26,7 @@ Both copies talk to the services the project's settings name. If those hold real
    change to where it was meant, and compare again. If you can't tell, show it to them.
 3. **As a result:** elements whose own words, files and styles are written as before, and that look different because of something else. They moved,
    wrapped, took the room that is left, went with another's type size, or got the look of their new place in a row. They need no work, unless one left
-   the first screen.
+   the first screen, or no longer stays in sight, as a header does once `overflow` or `transform` is set around it.
 4. **Different on each visit, so not compared:** say so to the user. It is unchecked, not unchanged. After **Looked at once only**, for steps that work a
    single time, nobody knows what differs by itself.
 5. **out of sight** after a change: it is in something closed, such as a menu, or beyond an edge. To see it, compare a state of `design.json` that opens it.

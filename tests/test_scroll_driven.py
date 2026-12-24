@@ -126,3 +126,31 @@ def test_a_look_that_lasts_until_somebody_scrolls_is_told_as_that(site):
     assert site(old, plain(tabs.format("", "on", ""), looks))[0] == marks
     assert site(old, plain(tabs.format("", "on", NEWS), looks))[0] == ["div.news “Open today”: new", *marks]
     assert site(old, plain(tabs.format("on", "", NEWS), looks))[0] == ["div.news “Open today”: new"]
+
+
+def test_a_pinned_scene_that_scrolled_away_is_not_looked_for_where_it_was(site):
+    page = """<header>Quay</header><main><section class=scene><div class=held><h2>Down to the harbour</h2></div></section>
+      <section class=end><h3>Prices</h3><p>Nine a month.</p><img src=map.svg width=200 height=100 alt="The harbour"></section></main>"""
+    style = "header{height:%dpx}.held{position:sticky;top:0;height:100vh;padding:300px 24px}.scene{height:1700px}.end{height:900px;padding:420px 40px 0}h2{font-size:48px;line-height:200px}.end p{line-height:%dpx}"
+    old = {**plain(page, style % (75, 24)), "map.svg": MAP}
+    own, _, _ = site(old, {**plain(page, style % (83, 40)), "map.svg": MAP})
+    assert own == ["header “Quay”: height 75px → 83px, 75 → 83 px tall", "p “Nine a month.”: line-height 24px → 40px, 24 → 40 px tall"]
+    # Nor does it lie over what is there now.
+    own, _, _ = site(old, {**plain(page, style % (75, 40)), "map.svg": MAP.replace("#246", "#a24")})
+    assert own == ["p “Nine a month.”: line-height 24px → 40px, 24 → 40 px tall", "img “The harbour”: drawn differently"]
+
+
+def test_a_header_that_no_longer_stays_in_sight_is_told_though_nobody_touched_it(site):
+    page = "<main><header>Quay</header>{}</main>".format("<section>Boats</section>" * 6)
+    looks, away = "header{position:sticky;top:0;height:60px;background:#fff}section{height:500px}", "header “Quay”: no longer stays in sight while the page scrolls"
+    old = plain(page, looks)
+    for styles, said in (("main{overflow:hidden}", "main: overflow visible → hidden"), ("main{height:400px}", "main: height auto → 400px, 3,060 → 400 px tall")):
+        own, followed, _ = site(old, plain(page, looks + styles))
+        assert own == [said] and followed[0] == away
+    assert site(plain(page, looks + "main{overflow:hidden}"), old)[1] == ["header “Quay”: stays in sight now while the page scrolls"]
+    assert site(old, plain(page, looks.replace("sticky", "relative")))[0] == [away.replace("no longer", "position sticky → relative, no longer")]
+    # It is at the same place on a page that only became longer, and a scene that lasts longer goes by what holds it.
+    assert "sight" not in " ".join(site(old, plain(page, looks.replace("500px", "540px")))[1])
+    scene = {"index.html": SCENE, "styles.css": SEA, "map.svg": MAP}
+    own, followed, _ = site(scene, {**scene, "styles.css": SEA.replace(".scene{height:3000px}", ".scene{height:4200px}")})
+    assert own[0] == "section.scene “The harbour”: height 3000px → 4200px, 3,000 → 4,200 px tall" and "sight" not in " ".join(own + followed)

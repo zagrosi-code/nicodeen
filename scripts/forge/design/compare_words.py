@@ -65,6 +65,8 @@ def fact(one: Fact, tag: str = "") -> str:
         return "drawn differently"
     if one.name == "file":
         return "another file under the same name"
+    if one.name == "stays":
+        return "stays in sight now while the page scrolls" if one.now else "no longer stays in sight while the page scrolls"
     if one.name == "opening":
         return "until somebody scrolls the page"
     if one.name == "breaks":
@@ -107,9 +109,17 @@ def _rest(one: Fact) -> list[Fact]:
     return [Fact(name, before.get(name, "not set"), now.get(name, "not set")) for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]
 
 
+def _gap(parts: list[Fact]) -> list[Fact]:
+    """The gaps between rows and between columns as one where they are the same, as most people write them."""
+    rows, columns = (next((one for one in parts if one.name == name), None) for name in ("row-gap", "column-gap"))
+    if not rows or not columns or (rows.before, rows.now) != (columns.before, columns.now):
+        return parts
+    return [Fact("gap", rows.before, rows.now) if one is rows else one for one in parts if one is not columns]
+
+
 def facts(changed: list[Fact], tag: str) -> list[str]:
     """What is different about one element, the most telling first."""
-    said = [fact(part, tag) for one in changed if one.name != "place" for part in _rest(one)]
+    said = [fact(part, tag) for part in _gap([part for one in changed if one.name != "place" for part in _rest(one)])]
     return said if len(said) <= MOST else [*said[:MOST - 1], f"and {len(said) - MOST + 1} more properties"]
 
 
