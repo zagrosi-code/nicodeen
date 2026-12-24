@@ -30,7 +30,6 @@ CEILINGS = {
     "flights": 550,
     "handoff_host": 750,
     "integrity": 900,
-    "leftovers": 1_000,
     "lost_files": 600,
     "mutable_inputs": 800,
     "projects": 650,

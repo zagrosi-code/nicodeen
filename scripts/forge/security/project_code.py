@@ -9,8 +9,8 @@ import re
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
@@ -61,7 +61,7 @@ class Sources:
                     self.code[name] = text
                 elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not makes_routes(name, text)):
                     self.tests[name] = text
-                elif not _leftovers.GENERATED.search(name):
+                elif not _changed_file.GENERATED.search(name):
                     self.code[name] = text
         self._read: dict[str, Code] = {}
         self._imports: dict[str, dict[str, tuple[str, str]]] = {}

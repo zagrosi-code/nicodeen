@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..core import recognize_tests as _recognize_tests
 
 JS = _integrity.JS_SUFFIXES
@@ -47,7 +47,7 @@ def is_addressed(name: str) -> bool:
     for place, _, _, _ in FILE_ROUTES:
         if found := place.search(name):
             before = f"{name[:found.start()]}/x"
-            return not (_recognize_tests.is_test_path(before) or _leftovers.GENERATED.search(before) or OWN_TEST.search(name) or "node_modules/" in name)
+            return not (_recognize_tests.is_test_path(before) or _changed_file.GENERATED.search(before) or OWN_TEST.search(name) or "node_modules/" in name)
     return False
 
 

@@ -28,6 +28,7 @@ import unicodedata
 from urllib.parse import unquote
 
 from ..changes import integrity as _integrity
+from ..changes import leftover_files as _leftover_files
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import output as _output
@@ -220,7 +221,7 @@ class Project:
     @cached_property
     def packages(self) -> set[str]:
         """What the manifests name as packages, whose files a page may name."""
-        return {package for paths in self.ends.values() for path in paths for package in _leftovers.dependencies(path, self.text(path) or "")}
+        return {package for paths in self.ends.values() for path in paths for package in _leftover_files.dependencies(path, self.text(path) or "")}
 
     @cached_property
     def recipes(self) -> dict[str, list[str]]:

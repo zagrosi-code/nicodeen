@@ -367,10 +367,10 @@ def _code(store: _undo_store.Store, names: list[str]) -> bool:
 
 def _made(store: _undo_store.Store, name: str) -> bool:
     """Whether a tool wrote this file, by its path or by the header it left."""
-    from ..changes import leftovers
+    from ..changes import changed_file
     from ..testing import changed_sources
 
-    if leftovers.GENERATED.search(name) or REPORTS.search(name):
+    if changed_file.GENERATED.search(name) or REPORTS.search(name):
         return True
     try:
         return changed_sources.is_generated(store.root, name, None, None)

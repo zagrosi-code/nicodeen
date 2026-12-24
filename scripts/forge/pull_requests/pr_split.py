@@ -16,8 +16,8 @@ import shlex
 import shutil
 from typing import Any
 
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
@@ -130,7 +130,7 @@ def _leads(changes: list[list[dict[str, Any]]]) -> list[tuple[int, dict[str, Any
                 code.setdefault(_subject(row["path"]), {})[index] = row["path"]
         for row in rows:
             path, homes = row["path"], {}
-            if _recognize_tests.is_test_path(path) and row["added"] and PurePosixPath(path).suffix.lower() in _leftovers.HASH | _leftovers.SLASH:
+            if _recognize_tests.is_test_path(path) and row["added"] and PurePosixPath(path).suffix.lower() in _changed_file.HASH | _changed_file.SLASH:
                 homes = {step: name for step, name in code.get(_subject(path), {}).items() if _belongs(path, name)}
             if index in homes:
                 continue

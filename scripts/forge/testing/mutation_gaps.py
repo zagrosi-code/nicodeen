@@ -17,8 +17,8 @@ import time
 import tokenize
 from typing import Any, NamedTuple
 
+from ..changes import change_range as _change_range
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
@@ -347,7 +347,7 @@ def run(args: argparse.Namespace) -> int:
         if args.places:
             changed = _asked(target, args.places)
         else:
-            base = _leftovers.base_commit(target, args.base)
+            base = _change_range.base_commit(target, args.base)
             changed, generated = _changed_sources.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base), exact=True)
             about = {"base": base, **({"generated": generated} if generated else {})}
         if not changed:

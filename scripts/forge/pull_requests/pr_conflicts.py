@@ -18,8 +18,8 @@ import shlex
 import tempfile
 from typing import Any
 
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import output as _output
 from ..core import redaction as _redaction
@@ -35,7 +35,7 @@ LINES = 12  # Lines shown of one block, and fewer when there are many.
 Place = tuple[list[str], int | None, list[list[str]], str]  # A file by all its names, a line in it, both versions with the one before between them, and a remark.
 MARKER = re.compile(r"(?:<{7,8}|>{7,8}|\|{7,8})(?: |$)|={7,8}$")  # One longer in a file that both sides renamed.
 PAIRS = ("()", "[]", "{}")
-BRACKETS = _integrity.CODE_SUFFIXES | _leftovers.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
+BRACKETS = _integrity.CODE_SUFFIXES | _changed_file.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--unified=0", "--inter-hunk-context=0", "--find-renames",
         "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none")
 

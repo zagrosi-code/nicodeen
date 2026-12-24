@@ -11,7 +11,7 @@ import re
 import shutil
 from typing import Any, NamedTuple
 
-from ..changes import leftovers as _leftovers
+from ..changes import changed_file as _changed_file
 from ..changes import provenance as _provenance
 from ..core import child_process as _child_process
 from ..core import output as _output
@@ -257,7 +257,7 @@ def _blocked(pull: dict[str, Any]) -> list[str]:
 def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
     checks = _checks(pull)
     files = pull["files"]["nodes"]
-    paths = [item["path"] for item in files if not _leftovers.GENERATED.search(item["path"])]
+    paths = [item["path"] for item in files if not _changed_file.GENERATED.search(item["path"])]
     risks = [name for name, pattern in RISKS.items() if any(re.search(pattern, path, re.IGNORECASE) and not _recognize_tests.is_test_path(path) for path in paths)]
     if any(item["changeType"] == "DELETED" and _recognize_tests.is_test_path(item["path"]) for item in files):
         risks.append("deleted tests")
@@ -292,7 +292,7 @@ def queue(root: Path, name: str | None) -> dict[str, Any]:
     sharing: dict[str, list[int]] = {}
     for pull in pulls["nodes"]:
         for item in pull["files"]["nodes"]:
-            if not _leftovers.GENERATED.search(item["path"]):
+            if not _changed_file.GENERATED.search(item["path"]):
                 sharing.setdefault(item["path"], []).append(pull["number"])
     rows = sorted((_row(pull, sharing) for pull in pulls["nodes"]), key=lambda row: (PILES.index(row["pile"]), row["approved"], row["opened"]))
     return {"success": True, "repository": "/".join(place[1:]), "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "open": pulls["totalCount"],

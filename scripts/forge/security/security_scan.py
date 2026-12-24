@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
-from ..changes import leftovers as _leftovers
+from ..changes import leftover_code as _leftover_code
 from ..changes import provenance as _provenance
 from ..core import output as _output
 from ..core import recognize_tests as _recognize_tests
@@ -218,7 +218,7 @@ def _secrets(sources: _project_code.Sources) -> Iterator[dict[str, Any]]:
 def _risks(sources: _project_code.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
     for name in sources.names:
         suffix = PurePosixPath(name).suffix.lower()
-        code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml") and (name in answering or not _leftovers.SPEAKS.search(name))
+        code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml") and (name in answering or not _leftover_code.SPEAKS.search(name))
         kinds = [(kind, pattern, why) for kind, pattern, why in RISKS
                  if (RISK_FILES[kind].search(name) if kind in RISK_FILES else name in answering if kind == "trusts-caller" else code)
                  and not (kind in ("debug-on", "known-secret", "weak-cookie") and DEVELOPMENT.search(name))]
