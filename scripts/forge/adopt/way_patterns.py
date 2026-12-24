@@ -136,7 +136,7 @@ GAPS = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how) f
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
     ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,[^;\n]*\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer)\b",
      "read what it adds there"),
-    ("Messages that another library hands over", r"\.go$", r"\.(?:(?:P?Subscribe|Consume|ReceiveMessage)\(\s*(?:\w+\.)*(?:[cC]tx|[cC]ontext)\b|Consume\(\s*func\b)", "read what each Subscribe and Consume listens to"),
+    ("Messages that another library may hand over", r"\.go$", r"\.(?:(?:P?Subscribe|Consume|ReceiveMessage)\(\s*(?:\w+\.)*(?:[cC]tx|[cC]ontext)\b|Consume\(\s*func\b)", "read what each Subscribe and Consume listens to"),
     ("Jobs that a timer repeats", r"\.go$", r"\btime\.(?:NewTicker|Tick)\(", "read what each one starts"),
     ("Commands and jobs of a shell script", r"\.(?:sh|bash|zsh|ps1)$", r"\bcase\s+[\"']?\$\{?1\b|\bgetopts\b|^param\(", "read what each argument does"),
     ("Addresses in front of pages that loadChildren brings in", r"\.ts$", r"\bloadChildren\s*:", "read each loadChildren"),

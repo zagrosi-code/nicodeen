@@ -185,6 +185,7 @@ DECLARED = {
     "an address that is not written yet": ({"app.ts": 'const app = Fastify();\napp.get("/in", show);\napp.register(orders, { prefix:'}, ["GET /in"]),
     "two addresses of one function that are one": ({"items.py": 'from fastapi import APIRouter\nrouter = APIRouter(prefix="/items")\n@router.get("")\n@router.get("/")\ndef items(): ...', "app.py": "from flask import Flask\napp = Flask(__name__)\n@app.route('/f')\n@app.route('/f', methods=['POST'])\ndef f(): ...\n@app.route('/g')\n@app.route('/g')\ndef g(): ..."},
         ["GET /items", "GET /f", "POST /f", "GET /g"]),
+    "two calls that read alike and lead elsewhere": ({"go.mod": "module x\n", "web.go": 'package x\nfunc Routes(m *web.Router) {\n\tpath, handler := ping.New()\n\tm.Post(path+"/x", handler)\n\tpath, handler = runs.New()\n\tm.Post(path+"/x", handler)\n}\n'}, ["POST ${path}/x", "POST ${path}/x (2)", "export Routes"]),
     "files beside an API": ({"Cargo.toml": '[dependencies]\naxum = "0.9"', "src/web.rs": 'fn app() { Router::new().nest_service("/api", api()).nest_service("/files", ServeDir::new("files")) }'}, ["GET /files/*"]),
     # Two of one name in a file.
     "a route given twice": ({"app.js": 'const express = require("express");\nconst app = express();\napp.get("/carts", all);\napp.get("/carts", mine);'}, ["GET /carts", "GET /carts (2)"]),
@@ -431,7 +432,7 @@ def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
 @pytest.mark.parametrize("name,text,said", [
     ("mobile/router.dart", "AutoRoute(page: Home.page, initial: true),", "Screens that a Flutter app names in code of its own"), ("views.py", "from flask_appbuilder import expose", "Flask-AppBuilder's routes"),
     ("bot.js", 'const { Client } = require("discord.js");', "Handlers of a bot"), ("bot.py", "from telegram.ext import Application", "Handlers of a bot"),
-    ("cache.go", 'package shop\nfunc hear() {\n\trdb.Subscribe(r.Context(), "cache")\n}', "Messages that another library hands over"), ("bus.go", "package shop\nfunc hear() {\n\tevents.Subscribe(ch)\n}", None),
+    ("cache.go", 'package shop\nfunc hear() {\n\trdb.Subscribe(r.Context(), "cache")\n}', "Messages that another library may hand over"), ("bus.go", "package shop\nfunc hear() {\n\tevents.Subscribe(ch)\n}", None),
     ("sweep.go", "package shop\nfunc sweep() {\n\ttick := time.NewTicker(5 * time.Minute)\n}", "Jobs that a timer repeats"),
     ("board.js", 'app.use("/admin/queues", requireAdmin, serverAdapter.getRouter());', "Addresses below which a library answers"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
     ("icons.ts", 'export const icons = { discord, telegram };\nconst help = "ask us on discord";', None)])

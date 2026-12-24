@@ -71,7 +71,7 @@ def _declaration(target: Path, row: dict) -> dict | None:
 
     def require(path):
         if not check_managed_path(target, path, single_link=True):
-            raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {FEATURE_MAP}.")
+            raise ValueError(f"Missing {path.relative_to(target).as_posix()}. Repair its reference in {FEATURE_MAP}.")
 
     def resolve(field):
         try:

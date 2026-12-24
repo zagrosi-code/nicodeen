@@ -655,7 +655,7 @@ def test_a_change_says_which_commit_to_compare_with(root):
     [told] = found(root)
     since = told.partition("git diff ")[2].partition(" ")[0]
     assert "count > 10" in git(root, "show", f"{since}:src/cart.ts") and kept
-    shutil.rmtree(root / ".git")
+    (root / ".git").rename(root.with_name(f"{root.name}-git"))  # Windows deletes none of its read-only files.
     git(root, "init", "-q")
     assert found(root) == ["REQ-CART-01 may no longer be true: src/cart.ts#addItem changed. No commit here holds it as it was recorded."]
 

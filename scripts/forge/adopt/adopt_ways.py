@@ -137,7 +137,7 @@ def _routes(project: Project) -> Iterator[Way]:
             behind, held, leads = _behind(project, door)
             for path in mounts.addresses(door):
                 same = door.file, f"{method} {path}", door.text
-                if door.text and same in shown:
+                if door.text and "${" not in path and same in shown:
                     continue  # `@app.get("")` and `@app.get("/")` above one function.
                 shown.add(same)
                 yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind, leads)

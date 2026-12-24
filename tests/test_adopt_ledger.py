@@ -83,7 +83,7 @@ def test_the_ledger_shows_an_adopted_area(root):
     assert (first["state"], first["sections"][0]["status"]) == ("verified", "recorded") and first["sections"][0]["recorded_at"]
     assert (second["state"], second["sections"][0]["why"]) == ("unproven", ["no test calls it yet"])
     assert view["next_action"] == "project complete: every unit is done; 1 requirement of adopted areas is not fully proven; adopt check names what no test notices and any way in that is new, gone or leads elsewhere"
-    assert view["next_command"].endswith(f"adopt check --target-dir {root} --planning-dir {root / PRODUCT}")
+    assert view["next_command"].endswith(f"adopt check --target-dir {root.as_posix()} --planning-dir {(root / PRODUCT).as_posix()}")
     lines = helper("status", "--path", str(root / PRODUCT), "--pretty")[1].splitlines()
     assert lines[1:4] == ["Unit 01-cart · listed, 1 of 2 verified (adopted) · REQ-CART-01, REQ-CART-02", "REQ-CART-01 · 01-cart · verified", "REQ-CART-02 · 01-cart · unproven · no test calls it yet"]
 
