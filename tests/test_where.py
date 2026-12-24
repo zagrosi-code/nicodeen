@@ -126,6 +126,10 @@ def test_a_file_that_is_called_just_so_comes_before_those_that_say_it_most(forge
     # A name that the change itself brought says nothing.
     ranked = search.Search(places).guided(["split", "plan"], {}, {"split_plan.py": places[0]})
     assert [place.path for _, place in ranked] == ["split/plan.py", "split_plan_orders.py", "often.py", "split/plan/orders.py"]
+    # Half of a name says less than the code that defines it all.
+    texts = {"shop/plan_orders.py": "orders = 1\n", "shop/cutter.py": "def split_plan(orders):\n    return [plan for plan in split(orders)]\n", "shop/till.py": "split = 1\n", "shop/bell.py": "ring = 1\n", "shop/mail.py": "send = 1\n"}
+    ranked = search.Search([search.place(path, text, {"split", "plan"}, closely=True) for path, text in texts.items()]).guided(["split", "plan"], {})
+    assert [place.path for _, place in ranked] == ["shop/cutter.py", "shop/plan_orders.py", "shop/till.py"]
 
 
 def test_a_search_goes_as_if_what_a_change_brought_had_never_been_there(forge):

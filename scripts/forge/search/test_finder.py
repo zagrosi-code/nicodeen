@@ -421,7 +421,7 @@ def _requires(line: str, test: str, path: str) -> bool:
 
 
 def _idle(path: str, text: str) -> bool:
-    """Whether a file only says what others have to look like. It holds nothing to run, so a test that names it is about one of those."""
+    """Whether a file defines nothing but interfaces, or in a script types as well. Most tests that name one are about what has that shape."""
     scripts, types = path.endswith(ENDINGS), TYPE.findall(text)
     shapes = {name for _, kind, name in types if kind == "interface" or scripts and kind == "type"}
     return bool(shapes) and (_defines(text) if scripts else {name for _, _, name in types}) <= shapes
