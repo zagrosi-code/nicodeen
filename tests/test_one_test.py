@@ -148,6 +148,7 @@ PROJECTS = {
                          "cargo test --manifest-path crates/till/Cargo.toml --test billing"),
     "Rust, all tests in one target": ({"Cargo.toml": '[package]\nautotests = false\n\n[[test]]\nname = "all"\npath = "tests/main.rs"\n', "src/billing.rs": "", "tests/billing.rs": ""},
                                       "tests/billing.rs", "cargo test --test all billing::"),
+    "Rust, in a folder that makes one target": ({"Cargo.toml": "", "src/billing.rs": "", "tests/it/main.rs": "mod billing;\n", "tests/it/billing.rs": ""}, "tests/it/billing.rs", "cargo test --test it billing::"),
     "Rust, for one feature": ({"Cargo.toml": "", "src/billing.rs": "", "tests/billing.rs": "#![cfg(feature = \"mail\")]\n\n#[test]\nfn works() {}\n"}, "tests/billing.rs",
                               "cargo test --features mail --test billing"),
     # Such a file is brought in by an attribute, under a name that it does not tell.
@@ -341,10 +342,11 @@ COMMANDS = {
     "two features": ({"Cargo.toml": "", "tests/desk.rs": '#![cfg(all(\n    unix,\n    feature = "client",\n    feature = "server",\n    not(feature = "mail")\n))]\n'}, "tests/desk.rs",
                      "cargo test --features client,server --test desk"),
     "a feature that the manifest asks for": ({"Cargo.toml": '[[test]]\nname = "desk"\nrequired-features = ["cli"]\n'}, "tests/desk.rs", "cargo test --features cli --test desk"),
-    "a feature for a program": ({"Cargo.toml": '[[bin]]\nname = "desk"\nrequired-features = ["cli"]\n'}, "src/bin/desk.rs", "cargo test --features cli --bin desk"),
+    "a feature for a program": ({"Cargo.toml": '[[bin]]\nname = "mail"\nrequired-features = ["smtp"]\n\n[[bin]]\nname = "desk"\nrequired-features = ["cli"]\n'}, "src/bin/desk.rs", "cargo test --features cli --bin desk"),
     "a condition of the project's own": ({"Cargo.toml": "", "tests/desk.rs": "#![cfg(all(loom, feature = \"mail\"))]\n"}, "tests/desk.rs", None),
     "a manifest that can't be read": ({"Cargo.toml": "[package\n"}, "tests/desk.rs", None),
     "a module of a folder's tests": ({"Cargo.toml": ""}, "tests/till/desk.rs", None),
+    "a folder that is a test": ({"Cargo.toml": ""}, "tests/till/main.rs", "cargo test --test till"),
     "a module of a folder that is a test": ({"Cargo.toml": "", "tests/till/main.rs": ""}, "tests/till/desk/mod.rs", "cargo test --test till desk::"),
     "one that the manifest names": ({"Cargo.toml": '[package]\nautotests = false\n\n[[test]]\nname = "all"\npath = "tests/till/main.rs"\n\n[[test]]\nname = "mail"\n', "tests/till/main.rs": ""}, "tests/till/desk.rs",
                                     "cargo test --test all desk::"),
@@ -376,6 +378,7 @@ COMMANDS = {
                                                   "python -m unittest tests/test_desk.py"),
     "unittest with a module beside it": ({"tests/support.py": "", "tests/test_desk.py": "import support\nimport unittest\n\n\nclass DeskTest(unittest.TestCase): ...\n"}, "tests/test_desk.py",
                                          "python -m unittest discover -s tests -p test_desk.py"),
+    "unittest with a module that lies at the top as well": ({"support.py": "", "tests/support.py": "", "tests/test_desk.py": f"import support\n{BY_UNITTEST}"}, "tests/test_desk.py", "python -m unittest tests/test_desk.py"),
     "a class that tells nothing": ({"tests/test_desk.py": "from tests.base import Desk\n\n\nclass DeskTest(Desk): ...\n"}, "tests/test_desk.py", None),
     "a class for pytest": ({"tests/test_desk.py": "class TestDesk:\n    def test_it(self): ...\n"}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
     "pytest that the test imports": ({"manage.py": "", "tests/test_desk.py": "import pytest\nfrom django.test import TestCase\n"}, "tests/test_desk.py", "python -m pytest tests/test_desk.py"),
@@ -453,8 +456,9 @@ ABOUT = {
                                                       "src/Mail/PriceFilter.php", ["tests/Mail/PriceFilterTest.php", "tests/Integration/Mail/PriceFilterTest.php"]),
     "a name that goes on": ({"tests/Mail/PriceFilterRuleTest.php": A_TEST[".php"], "tests/Mail/MoneyTest.php": "public function testIt() { new PriceFilter(); }\n"}, "src/Mail/PriceFilter.php", ["tests/Mail/MoneyTest.php"]),
     "a namesake of another package": ({"src/Letters/Mail/PriceFilter.php": "", "tests/MoneyTest.php": "use Shop\\Letters\\Mail\\PriceFilter;\npublic function testIt() {}\n"}, "src/Till/Mail/PriceFilter.php", []),
-    "a file whose name has a sign in it": ({"test/checkout.test.ts": "import * as till from '@/ui/price-filter';\nit('works', () => till.start());\n", "test/mail.test.ts": A_TEST[".ts"]},
-                                           "src/ui/price-filter.ts", ["test/checkout.test.ts"]),
+    "a file whose name has a sign in it": ({"test/checkout.test.ts": "import * as till from '@/ui/price-filter';\nit('works', () => till.start());\n", "test/mail.test.ts": A_TEST[".ts"],
+                                            "test/receipt.test.ts": "import * as till from '../src/ui/price-filter.js';\nit('works', () => till.start());\n"},
+                                           "src/ui/price-filter.ts", ["test/checkout.test.ts", "test/receipt.test.ts"]),
     "that of the folder which a path from the root names": ({"src/index.ts": "", "docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/ui/till';\nit('works', page);\n"}, "src/ui/till/index.ts", ["test/desk.test.ts"]),
     "a package that the line begins with": ({"docs/till/__init__.py": "", "web/tests/test_desk.py": brings("from till import PriceFilter", "PriceFilter()")}, "web/till/__init__.py", ["web/tests/test_desk.py"]),
     "that of the nearest folder of its name": ({"docs/till/index.ts": "", "src/desk/desk.test.ts": "import page from '@/till';\nit('works', page);\n"}, "src/till/index.ts", ["src/desk/desk.test.ts"]),
@@ -510,6 +514,7 @@ def test_of_several_tests_the_one_that_is_about_a_file(forge, tmp_path, name):
     {"src/till/index.ts": "", "docs/till/index.ts": "", "test/desk.test.ts": "import page from '@/till';\nit('works', page);\n"},  # One of two folders that are as far away.
     {"src/till/index.ts": "", "test/desk.test.ts": "import page from '@shop/desk/till';\nit('works', page);\n"},  # A folder of its name in another one.
     {"web/till/__init__.py": "", "shop/till/__init__.py": "", "web/tests/test_desk.py": "from shop.till import price\n\n\ndef test_it(): price()\n"},
+    {"lib/desk/desk.ts": "", "lib/desk/index.ts": "", "lib/desk/package.json": '{\n  "name": "@shop/desk"\n}\n', "lib/mail/mail.test.ts": "import page from '@shop/desk';\nit('works', page);\n"},  # Its neighbour stands for the package.
     {"src/react/index.ts": "", "src/desk/desk.test.ts": "import { render } from '@testing-library/react';\nit('works', render);\n"},  # A library.
     {"lib/desk/billing.rb": "class Billing\n  def send_reminder; end\n  def overdue_total; end\nend\n",  # Help for tests among the code of a library.
      "lib/desk/test_case.rb": "class TestCase\n  def test_it; Billing.new.send_reminder(overdue_total); end\nend\n"},
