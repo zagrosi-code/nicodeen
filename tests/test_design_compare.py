@@ -314,9 +314,9 @@ def test_what_only_the_dark_shows_further_down_is_told(shop, compare):
 
 
 def test_a_pixel_that_is_a_shade_off_is_no_look_for_the_dark(shop, compare):
-    # Chrome draws one and the same page like that now and then.
-    dot = "<canvas width=300 height=60></canvas><script>const pen = document.querySelector('canvas').getContext('2d'); pen.fillStyle = matchMedia('(prefers-color-scheme:dark)').matches ? '#818283' : '#808283'; pen.fillRect(9, 9, 5, 5)</script>"
-    write(shop, {"terms.html": SHOP["terms.html"] + dot})
+    # Chrome draws one and the same page like that now and then. No element tells of what a picture has in it.
+    dot = "<img src=dot.svg alt=Dot>"
+    write(shop, {"terms.html": SHOP["terms.html"] + dot, "dot.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='60'><style>rect{fill:#808283}@media(prefers-color-scheme:dark){rect{fill:#818283}}</style><rect width='5' height='5'/></svg>"})
     commit(shop, "Dot")
     write(shop, {"terms.html": SHOP["terms.html"].replace("<h1>Terms", "<h1>Our terms") + dot})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
