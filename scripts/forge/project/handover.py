@@ -35,6 +35,7 @@ KEPT = 20_000  # Characters of older notes.
 MANY = 1000  # Uncommitted files. Past that, a new folder stands for its files, and size and time for the content, as past HASHED bytes.
 HASHED = 32 * 1024 * 1024
 STATE = re.compile(r"\n*<!-- nicodeen-handover (\{.*\}) -->\s*$")
+KEEPS = {"branch": str | None, "commit": str | None, "dirty": dict, "saved": str, "named": list}  # What that line must hold.
 QUICK = re.compile(r"\d+:\d+(?:\+x)?")
 TOP = re.compile(r"\A# Handover: [^\n]*\n\nSaved (\d{4}-\d\d-\d\d \d\d:\d\d)[^\n]*\n\n")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*$")
@@ -180,8 +181,8 @@ def _checked(place: Path, saved: dict[str, Any], here: bool = True) -> dict[str,
     return saved["checked"] | {"holds": set(saved["checked"]["commands"]) <= set(passed)}
 
 
-def passed_then(checked: dict[str, Any]) -> str:
-    return f"{' and '.join(checked['commands'])} passed then" + (", on the files as they are now." if checked["holds"] else
+def passed_then(checked: dict[str, Any], here: bool = True) -> str:
+    return f"{' and '.join(checked['commands'])} passed then" + (f", on the files as they are {'' if here else 'there '}now." if checked["holds"] else
                                                                  ". Run it again: nothing shows that it still does.")
 
 
@@ -193,7 +194,7 @@ def told(root: Path, files: Collection[str], most: int) -> tuple[list[dict[str, 
     found.sort(key=lambda item: (bool(named.search(item[2][0])), item[1]["saved"]), reverse=True)
     rows = []
     for place, note, (text, saved) in found[:most]:
-        row = {"path": note["path"], "branch": note["branch"], "saved": note["saved"], "names": sorted(set(named.findall(text))),
+        row = {"path": note["path"], "here": place == root, "branch": note["branch"], "saved": note["saved"], "names": sorted(set(named.findall(text))),
                "goal": _wording.brief(_under(text, NEEDED[0][1]), 200), "decided": _wording.brief(_under(text, r"decid|decision"), 400)}
         rows.append(row | ({"checked": _checked(place, saved, _branch(place) == note["branch"])} if saved.get("checked") else {}))
     return rows, len(found)
@@ -205,7 +206,9 @@ def _parts(path: Path) -> tuple[str, dict[str, Any]]:
     if not (match := STATE.search(text)):
         raise ValueError(f"{path} has lost its last line, which says when it was saved. Read it as it is, and save it again.")
     saved = json.loads(match[1])
-    if not isinstance(saved, dict) or not {"branch", "commit", "dirty", "saved", "named"} <= saved.keys():
+    checked = saved.get("checked") or {"commands": []}
+    if not (all(name in saved and isinstance(saved[name], kind) for name, kind in KEEPS.items())
+            and isinstance(checked, dict) and isinstance(checked.get("commands"), list) and all(isinstance(command, str) for command in checked["commands"])):
         raise ValueError(f"{path} has a last line that this version can't read. Read it as it is, and save it again.")
     return TOP.sub("", STATE.sub("", text)).strip() + "\n", saved
 

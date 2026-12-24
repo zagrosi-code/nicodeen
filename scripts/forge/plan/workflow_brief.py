@@ -35,9 +35,15 @@ UNREAD = {True: (".ipynb", ".pyi", ".pyw", ".pyx"), False: (".astro", ".htm", ".
 
 
 def _namesakes(path: str, names: Iterable[str]) -> list[str]:
-    """The tests or benchmarks that go by a module's name, as tests/test_orders.py and bench/orders.py do for src/orders.py."""
+    """The tests or benchmarks that go by a module's name, as tests/test_orders.py and bench/orders.py do for src/orders.py. Where many
+    folders use the name, as main.py, theirs must be the same but for those like src and tests."""
+    def folders(name: str) -> set[str]:
+        return {*PurePosixPath(name).parent.parts} - pr_split.PLACES
+
+    subject, common = pr_split._subject(path)
     plain = {name: WORKLOAD.sub("", name).strip("/") for name in names if name != path}
-    return [name for name, bare in plain.items() if pr_split._subject(bare) == pr_split._subject(path) and pr_split._belongs(bare, path)]
+    return [name for name, bare in plain.items() if pr_split._subject(bare)[0] == subject
+            and (folders(bare) == folders(path) if common else pr_split._belongs(bare, path))]
 
 
 def _examples(index: impact.Index, accepted: dict[str, str], files: list[str]) -> list[dict[str, Any]]:
@@ -97,9 +103,8 @@ def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, s
 
 
 def _rollout(files: list[str]) -> list[dict[str, Any]]:
-    patterns = {kind: re.compile(pattern, re.IGNORECASE) for kind, pattern in pull_requests.RISKS.items()} | {"dependencies": BUILDS}
-    rows = [{"kind": kind, "files": [path for path in files if patterns[kind].search(path) and not recognize_tests.is_test_path(path)], "note": note}
-            for kind, note in ROLLOUT.items()]
+    kinds = {path: {*pull_requests.risks_of(path), *(["dependencies"] if BUILDS.search(path) else [])} for path in files if not recognize_tests.is_test_path(path)}
+    rows = [{"kind": kind, "files": [path for path in kinds if kind in kinds[path]], "note": note} for kind, note in ROLLOUT.items()]
     return [row for row in rows if row["files"]]
 
 
@@ -233,7 +238,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
 def _note(row: dict[str, Any]) -> list[str]:
     return [f"{row['branch'] or 'no branch'}, saved {row['saved'][:16].replace('T', ' ')}: {row['path']}",
             *([f"  names {wording.some(row['names'])}"] if row["names"] else []), *([f"  for: {row['goal']}"] if row["goal"] else []),
-            *([f"  decided: {row['decided']}"] if row["decided"] else []), *([f"  {handover.passed_then(row['checked'])}"] if "checked" in row else [])]
+            *([f"  decided: {row['decided']}"] if row["decided"] else []), *([f"  {handover.passed_then(row['checked'], row['here'])}"] if "checked" in row else [])]
 
 
 def _text(report: dict[str, Any]) -> list[str]:

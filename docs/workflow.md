@@ -15,7 +15,7 @@ python3 "$helper" workflow brief --file src/orders.py --file web/cart.tsx --pret
 It reads the project as it is on disk, changes nothing and names the first few of each, or with `--all` every one:
 
 - **Who uses them**: the files whose imports lead there in Python, JavaScript or TypeScript, with the line and the names
-  they use. `uncertain` marks one that the import alone can't settle.
+  they use. `uncertain` marks one that the import alone can't settle, such as a path that is completed as it runs.
 - **What covers them**: tests and benchmarks that import a file or carry its name, and features on the
   [map](features.md).
 - **Accepted examples**: the files beside them, the most imported first, as the main branch or `--base` had them when
@@ -25,9 +25,9 @@ It reads the project as it is on disk, changes nothing and names the first few o
   from the project's worktrees on this computer, first those that name a file, and whether their checks still hold;
   matching [lessons](lessons.md); and who reserved what on the [team board](collaboration.md), as this computer last saw it.
 - **A depth** to build at. It is advice, and yours counts. It says lean, unless a path speaks of sign-in, payments or the
-  database (deep), or more than four code files change or more than five import them (standard).
-- **What it could not cover**, such as a path that doesn't exist, another language, the imports in `.vue` files, or a
-  file that nothing imports. Calls made by name at run time leave no import, so search for those.
+  database (deep), or more than four code files change or more than five may import them (standard).
+- **What it could not cover**, such as another language or the imports in a notebook, a stub or a `.vue` or `.html` file.
+  It says “Imported by nothing here” only when it read every import. Then search for what starts the file.
 
 ## Compare dependencies
 
@@ -83,14 +83,13 @@ The plan lies outside the project, so that a change can't rewrite its own checks
   number. The others are skipped, and the report says so.
 - **Integration** runs last, once and in the project itself, even when a check failed.
 
-Every command starts in the project's top folder. Nothing passes unless everything did: a check that failed, never ran or
-says that it ran no tests, a budget that is exceeded, or a file that changed meanwhile ends with exit code 1. So do a
-project over 128 MiB or with a submodule or a link that leads out of it, a benchmark that `base` lacks, and a check that
-needs Git, as `git diff --check` does: give that one to `integration`. Each failed command is shown with the end of its
-output, secrets in a known form masked.
+Every command starts in the project's top folder. The exit code is 1 unless everything passed, so also when a check says
+that it ran no tests, a file changed meanwhile, `base` lacks a benchmark, or the project is over 128 MiB or holds a
+submodule or a link that leads out of it. A check that needs Git, as `git diff --check` does, fails in a copy: give it to
+`integration`. Each failed command is shown with the end of its output, secrets in a known form masked.
 
-Checks run again every time. To let a pass count for an hour, add `"environment"`, a text that names what else they
-depend on, such as `"python 3.12, uv.lock of 23 December"`. A change to the project, the command, a program or file it
-names or the environment variables ends that at once. No pass counts again for a command that starts a shell or a version
-manager such as pyenv or hides an outside path in a longer word, or in a project with packages of its own, such as
-`node_modules` or an active `.venv`. In a nicodeen build, `implement-verify` still captures the proof.
+Checks run again every time, unless `"environment"` names what else they depend on, such as `"python 3.12, uv.lock of 23
+December"`. Then a pass counts for an hour, or until the project, the command, a program or file it names or an
+environment variable changes. It never does for a shell, a version manager such as pyenv, a command that hides an outside
+path in a longer word, or a project with packages of its own, such as `node_modules` or an active `.venv`. In a nicodeen
+build, `implement-verify` still captures the proof.

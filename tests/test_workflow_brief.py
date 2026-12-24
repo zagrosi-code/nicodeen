@@ -1,6 +1,7 @@
 """What `workflow brief` says before an edit: who uses the files, what covers them, and what it could not trace."""
 import json
 import os
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock
@@ -249,8 +250,24 @@ def test_files_are_named_from_the_folder_that_is_the_target(shop):
 
 @pytest.mark.skipif(not Path(__file__.upper()).exists(), reason="this disk tells Orders.py from orders.py")
 def test_a_name_in_another_letter_case_is_the_file_that_git_lists(shop):
-    for report in (brief(shop, "src/Orders.py"), brief(shop.parent / shop.name.upper(), "src/orders.py")):
+    for report in (brief(shop, "src/Orders.py", "src/orders.py"), brief(shop.parent / shop.name.upper(), "src/orders.py")):
         assert report["files"] == ["src/orders.py"] and list(users(report)) == ["ui.py"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="other systems hold both names")
+def test_an_accent_apart_from_its_letter_names_the_same_file(shop):
+    write(shop, {"src/caf\u00e9.py": "def pay(): return 1\n", "till.py": "from src.caf\u00e9 import pay\n"})
+    git_out(shop, "config", "core.precomposeunicode", "true")
+    commit(shop)
+    report = brief(shop, "src/cafe\u0301.py")
+    assert report["files"] == ["src/caf\u00e9.py"] and list(users(report)) == ["till.py"]
+
+
+def test_a_test_goes_by_a_name_that_many_folders_hold_where_the_folders_agree(shop):
+    write(shop, dict.fromkeys(["main.py", "a/main.py", "tests/test_main.py", "tests/a/test_main.py", "a/tests/test_main.py", "b/tests/test_main.py", "bench/main.py"], ""))
+    assert {file: [row["path"] for row in brief(shop, file)["tests"]] for file in ("main.py", "a/main.py")} == {
+        "main.py": ["tests/test_main.py"], "a/main.py": ["a/tests/test_main.py", "tests/a/test_main.py"]}
+    assert brief(shop, "main.py")["workloads"] == ["bench/main.py"]
 
 
 def test_a_deleted_file_still_has_its_users(shop):
@@ -271,12 +288,21 @@ def test_names_passed_on_by_two_wildcards_are_said_to_be_unknown(shop):
     (["go.mod", "uv.lock", "CMakeLists.txt"], "lean", ["dependencies"]), (["docker-compose.yml"], "lean", ["CI or deployment"]),
     (["billing/charge.py"], "deep", ["payments"]), (["src/login.ts"], "deep", ["sign-in or permissions"]),
     (["src/auth_service.py"], "deep", ["sign-in or permissions"]), (["migrations/001.sql"], "deep", ["database schema"]),
+    (["src/useAuth.ts"], "deep", ["sign-in or permissions"]), (["src/SSOButton.tsx"], "deep", ["sign-in or permissions"]), (["lib/refreshTokens.js"], "deep", ["sign-in or permissions"]),
+    (["src/createPayment.ts"], "deep", ["payments"]), (["alembic/versions/0001_add_users.py"], "deep", ["database schema"]), (["db/migrate/2_add.rb"], "deep", ["database schema"]),
+    (["db/structure.sql"], "deep", ["database schema"]), (["src/theme/tokens.ts", "src/tokenizer.py", "src/authors.py", "aclocal.m4"], "lean", []),
     (["tests/test_login.py", "tests/billing/test_charge.py"], "lean", []), (["README.md"], "lean", []),
     ([f"src/part{number}.py" for number in range(5)], "standard", []), ([f"tests/test_part{number}.py" for number in range(5)], "lean", [])])
 def test_only_what_is_edited_decides_the_depth_and_the_rollout_notes(module, files, depth, kinds):
     rollout = module._rollout(files)
     assert [row["kind"] for row in rollout] == kinds
     assert module._depth(files, [], rollout, [])[0] == depth
+
+
+def test_users_that_are_uncertain_raise_the_depth_too(module):
+    callers = [{"confidence": "static"}] * 2 + [{"confidence": "uncertain"}] * 4
+    assert module._depth(["src/a.py"], callers, [], []) == ("standard", "6 code files import what changes or may do so.")
+    assert module._depth(["src/a.py"], callers[1:], [], [])[0] == "lean"
 
 
 def test_every_kind_of_risk_that_sorts_pull_requests_has_its_rollout_note(module):

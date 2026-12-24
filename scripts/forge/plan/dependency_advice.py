@@ -14,7 +14,10 @@ CLAUSE = re.compile(r"(\^|~=|~|>=|<=|==|!=|>|<|=)?\s*(\d+(?:\.\d+)*)")
 REQUIREMENTS = re.compile(r"(?:^|/)(?:[\w.-]*requirements[\w.-]*|requirements/[^/]+)\.(?:in|txt)$")
 # Files that name packages too, and that nothing here reads.
 OTHERS = re.compile(r"(?:^|/)(?:Cargo\.(?:toml|lock)|go\.(?:mod|sum)|Gemfile(?:\.lock)?|Pipfile(?:\.lock)?|composer\.(?:json|lock)|pom\.xml|setup\.(?:py|cfg)"
-                    r"|(?:build|settings)\.gradle(?:\.kts)?|environment\.ya?ml|npm-shrinkwrap\.json|pnpm-lock\.yaml|(?:yarn|poetry|pdm)\.lock|bun\.lockb?)$")
+                    r"|(?:build|settings)\.gradle(?:\.kts)?|environment\.ya?ml|npm-shrinkwrap\.json|pnpm-(?:lock|workspace)\.yaml|(?:yarn|poetry|pdm|mix|pubspec)\.lock"
+                    r"|bun\.lockb?|deno\.(?:jsonc?|lock)|pubspec\.yaml|mix\.exs|build\.sbt|Package\.(?:swift|resolved)|Podfile(?:\.lock)?|conanfile\.(?:py|txt)|vcpkg\.json"
+                    r"|packages\.(?:config|lock\.json)|Directory\.Packages\.props|[^/]+\.(?:csproj|fsproj|vbproj|gemspec|versions\.toml|cabal))$")
+ADDRESS = re.compile(r"://|^[^/\s]+@[^/\s:]+:")  # As https://github.com/acme/lib and git@github.com:acme/lib do.
 ELSEWHERE = re.compile(r"-[cer]\b|--(?:constraint|editable|requirement)\b|\.|[^-].*://")  # A requirement that is a file, a folder or an address.
 UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, RecursionError)
 STALE = 7  # Days.
@@ -158,7 +161,7 @@ def _describe(path, ecosystem, package, spec, locks, catalog):
               else "compatible" if compatible == latest else "migration" if compatible else "blocked")
     known = _version(current) if current and RELEASE.fullmatch(current) else None
     outdated = known < _version(latest) if latest and known else None
-    return {"file": str(path), "name": name, "constraint": "a URL" if "://" in spec else spec, "current": current, "latest": latest,
+    return {"file": str(path), "name": name, "constraint": "a URL" if ADDRESS.search(spec) else spec, "current": current, "latest": latest,
             "compatible": compatible if status != "unknown" else None, "status": status, "outdated": outdated,
             "deprecated": deprecated.get(known), "migration": item.get("migration")}
 
@@ -183,7 +186,10 @@ def _compare(root, raw):
         age = (date.today() - date.fromisoformat(evidence["as_of"])).days
         if age < 0:
             raise ValueError("a date to come")
-        packages = [_describe(*row, locks, evidence["packages"]) for row in found]
+        catalog = {f"pypi:{_python_name(name[5:])}" if name.startswith("pypi:") else name: item for name, item in evidence["packages"].items()}
+        if not all(isinstance(item.get("versions", []), list) for item in catalog.values()):
+            raise ValueError("versions that are no list")
+        packages = [_describe(*row, locks, catalog) for row in found]
     except UNREADABLE as exc:
         raise ValueError(f"{raw} must be JSON with as_of, a date that has passed, and packages, each with its versions.") from exc
     return {"success": True, "as_of": evidence["as_of"], "stale": age > STALE, "packages": packages, "gaps": gaps}

@@ -44,11 +44,11 @@ def test_no_address_and_no_token_of_a_manifest_is_printed(shop, compare):
     secret = "ghp_" + "a1B2" * 9
     write(shop, {"requirements.txt": f"--index-url https://user:{secret}@pypi.example.org/simple\n-r base.txt\n-e .\n./vendor/x\n"
                                      f"tool @ git+https://{secret}@example.org/tool.git\ndemo==1.0 --hash=sha256:00\n-c constraints.txt\n",
-                 "package.json": json.dumps({"dependencies": {"lib": f"git+https://{secret}:x-oauth-basic@github.com/acme/lib.git"}}),
+                 "package.json": json.dumps({"dependencies": {"lib": f"git+https://{secret}:x-oauth-basic@github.com/acme/lib.git", "kit": "git@example.org:acme/kit.git"}}),
                  "pyproject.toml": f'[project]\ndependencies=["other @ https://user:{secret}@example.org/other.whl"]\n'})
     report, rows = compare({"pypi:demo": {"versions": ["1.0"]}})
     assert secret not in json.dumps(report) and "example.org" not in json.dumps(report)
-    assert {name: row["constraint"] for name, row in rows.items()} == {"pypi:demo": "==1.0", "npm:lib": "a URL", "pypi:other": "a URL"}
+    assert {name: row["constraint"] for name, row in rows.items()} == {"pypi:demo": "==1.0", "npm:lib": "a URL", "npm:kit": "a URL", "pypi:other": "a URL"}
     assert "requirements.txt holds 5 requirements given as a file, a folder or an address, not read." in report["gaps"]
 
 
@@ -64,19 +64,21 @@ def test_short_and_long_python_versions_count_and_a_pin_beats_the_lock_of_anothe
 def test_the_tools_of_a_python_project_count_and_a_short_pin_can_be_deprecated(shop, compare):
     write(shop, {"pyproject.toml": '[build-system]\nrequires=["builder>=2"]\n[tool.uv]\ndev-dependencies=["checker==2.32"]\n'})
     _, rows = compare({"pypi:builder": {"versions": ["2.1"]}, "pypi:checker": {"versions": ["2.32.0", "2.33.0"], "deprecated": {"2.32.0": "Loses data"}}})
+    assert compare({"pypi:Builder": {"versions": ["2.1"]}})[1]["pypi:builder"]["latest"] == "2.1"  # As the manifest may write it.
     assert rows["pypi:builder"]["status"] == "compatible" and (rows["pypi:checker"]["deprecated"], rows["pypi:checker"]["latest"]) == ("Loses data", "2.33.0")
 
 
 def test_what_cannot_be_read_is_named_and_the_rest_is_reported(shop, compare):
     write(shop, {"package.json": '{"dependencies": {"lib": "1.0.0"}}', "tests/broken/package.json": "{", "tests/odd/package.json": '{"dependencies": {"lib": 1}}',
-                 "app/pyproject.toml": '[tool.poetry.dependencies]\ndjango = "^5"\n', "go.mod": "module shop\n", "setup.py": ""})
+                 "app/pyproject.toml": '[tool.poetry.dependencies]\ndjango = "^5"\n', "go.mod": "module shop\n", "setup.py": "",
+                 "app/App.csproj": "", "app/pubspec.yaml": "", "gradle/libs.versions.toml": ""})
     with (shop / "tour.mp4").open("wb") as film:
         film.truncate(129 << 20)
     report, rows = compare({"npm:lib": {"versions": ["1.0.0"]}})
     assert rows["npm:lib"]["status"] == "compatible" and len(report["packages"]) == 1
     assert report["gaps"] == ["app/pyproject.toml lists packages for Poetry, which are not read.",
                               "tests/broken/package.json cannot be read as the file that its name says.", "tests/odd/package.json cannot be read as the file that its name says.",
-                              "Not read: go.mod, setup.py.", "Which Python or Node a version needs is not compared."]
+                              "Not read: app/App.csproj, app/pubspec.yaml, go.mod, gradle/libs.versions.toml, setup.py.", "Which Python or Node a version needs is not compared."]
 
 
 def test_short_npm_comparators_cover_the_whole_named_version_line(shop, compare):
@@ -95,7 +97,7 @@ def test_unsupported_disjunction_is_unknown_regardless_of_catalog_contents(shop,
         assert compare({"npm:lib": {"versions": versions}})[1]["npm:lib"]["status"] == "unknown"
 
 
-@pytest.mark.parametrize("packages,as_of", [({"npm:lib": {"versions": 1}}, None), ([], None), ({}, "2999-01-01"), ({}, "soon")])
+@pytest.mark.parametrize("packages,as_of", [({"npm:lib": {"versions": 1}}, None), ({"npm:lib": {"versions": "3.1.2"}}, None), ([], None), ({}, "2999-01-01"), ({}, "soon")])
 def test_a_list_of_another_shape_is_refused_by_name(shop, compare, packages, as_of):
     write(shop, {"package.json": '{"dependencies": {"lib": "1.0.0"}}'})
     assert "-versions.json must be JSON with as_of, a date that has passed, and packages" in compare(packages, as_of, status=1)[0]["error"]

@@ -268,6 +268,16 @@ def test_a_check_that_passed_then_counts_only_for_the_same_files(repo, monkeypat
         assert "npm test passed then. Run it again: nothing shows that it still does." in "\n".join(handover._text(handover.show(repo, None)))
 
 
+def test_a_check_of_another_checkout_speaks_of_the_files_there(repo, monkeypatch):
+    runtime, peer = load_runtime(SCRIPT), repo.parent / "peer"
+    git(repo, "worktree", "add", "-qb", "side", str(peer))
+    monkeypatch.setattr(runtime.handover._finish_check, "proof", lambda target: {"commands": ["npm test"], "passed": "2026-12-23 09:00"})
+    for root in (repo, peer):
+        runtime.handover.save(root, NOTE)
+    said = {row["branch"]: runtime.workflow_brief._note(row)[-1] for row in runtime.handover.told(repo, ["src/orders.js"], 5)[0]}
+    assert said == {"main": "  npm test passed then, on the files as they are now.", "side": "  npm test passed then, on the files as they are there now."}
+
+
 def test_many_and_large_files_are_told_by_size_and_time(repo, monkeypatch):
     handover = load_runtime(SCRIPT).handover
     monkeypatch.setattr(handover, "MANY", 1)
@@ -293,7 +303,10 @@ def test_a_new_folder_stands_for_its_many_files(repo, monkeypatch):
 
 
 @pytest.mark.parametrize("damage,said", [
-    (lambda text: text.split("<!--")[0], "has lost its last line"), (lambda text: text.replace('"saved"', '"when"'), "this version can't read")])
+    (lambda text: text.split("<!--")[0], "has lost its last line"), (lambda text: text.replace('"saved"', '"when"'), "this version can't read"),
+    (lambda text: re.sub(r'"saved": "[^"]+"', '"saved": null', text), "this version can't read"),
+    (lambda text: text.replace('"checked": null', '"checked": true'), "this version can't read"),
+    (lambda text: text.replace('"checked": null', '"checked": {"commands": [1]}'), "this version can't read")])
 def test_a_note_without_its_facts_is_not_guessed_at(repo, damage, said):
     path = repo / save(repo)["path"]
     path.write_text(damage(path.read_text(encoding="utf-8")), encoding="utf-8")

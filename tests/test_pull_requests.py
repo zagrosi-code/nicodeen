@@ -540,6 +540,12 @@ def test_queue_sorts_by_who_acts_next_and_what_a_mistake_would_cost(github):
     assert report["pulls"][1]["same_files_as"] == [1, 2, 5, 6]
 
 
+def test_a_risk_is_a_whole_word_of_a_path_however_it_is_joined(forge):
+    kinds = {"src/createPayment.ts": ["payments"], "app/LoginForm.tsx": ["sign-in or permissions"], "lib/oauth2.go": ["sign-in or permissions"], "alembic/versions/1_a.py": ["database schema"],
+             "Dockerfile": ["CI or deployment"], "src/theme/tokens.ts": [], "docs/authors.md": [], "src/designSystem.ts": [], "src/catalog_index.py": []}
+    assert {path: forge.pull_requests.risks_of(path) for path in kinds} == kinds
+
+
 def test_queue_says_what_it_did_not_read(github):
     rust = {"path": "src/lib.rs", "additions": 9, "deletions": 0, "changeType": "MODIFIED"}
     github.answer([pull(1, files={"nodes": [rust]}), pull(2, changedFiles=130), pull(3, reviewThreads={"totalCount": 70, "nodes": [{"isResolved": True}] * 50})])
