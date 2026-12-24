@@ -103,11 +103,11 @@ def test_the_scenery_runs_on_to_the_edge_of_a_phone_and_nothing_else_moves(brows
       <script type=module>import { scene } from './scene.js'; import { still } from './still.js'; scene(night, p => { window.read = p; }, { smooth: 1 });
       await still(document.querySelector('.still'), { pictures: ['red.png', 'blue.png'], grain: 0, moving: false }); window.ready = 1;</script>""", encoding="utf-8")
     # Chrome has no toolbar that shrinks. The screen is that of an iPhone below its clock, with the sizes Safari gives there, and only an iPhone passes the condition.
-    style = (ROOT / "skills/design/kit/stage.css").read_text(encoding="utf-8").replace("100svh", "714px").replace("100lvh", "754px")
+    style = (ROOT / "skills/design/kit/stage.css").read_text(encoding="utf-8").replace("100svh", "714px").replace("100lvh", "754px").replace("10lvh", "var(--tenth, 75px)")
     condition = "(-webkit-touch-callout: none)"
     assert condition in style
     seen = []
-    for finger, css in ((False, style), (True, style), (True, style.replace(condition, "(overflow: clip)"))):
+    for finger, css, half in ((False, style, 0), (True, style, 40), (True, style.replace(condition, "(overflow: clip)"), 190)):
         (tmp_path / "stage.css").write_text(css, encoding="utf-8")
         with FORGE.design._site(tmp_path) as address, closing(browser.page()) as page:
             page.viewport(402, 812, touch=finger)
@@ -131,12 +131,17 @@ def test_the_scenery_runs_on_to_the_edge_of_a_phone_and_nothing_else_moves(brows
             seen[-1].append(page.evaluate("""() => { document.head.insertAdjacentHTML('beforeend', '<style>#night::before { pointer-events: auto !important }</style>'); scrollTo(0, 1500);
               return [getComputedStyle(night).isolation, ...[710, 750].map(y => document.elementFromPoint(200, y).id)]; }"""))
             # A site's own rules win: a stage that is lower than the screen cuts off at its edge, and one that isn't pinned keeps its pictures in front of the section's ground.
-            over = "[getComputedStyle(stage).overflow, scenery.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom]"
             page.evaluate("() => document.head.insertAdjacentHTML('beforeend', '<style>.stage { position: relative; --under: 0px; overflow: hidden }</style>')")
-            assert at(300, [200, 150])[2] == ["red"] and page.evaluate("() => " + over) == ["hidden", 0]
-            # On its side a phone shows no more than the largest viewport, and nor does a tablet.
-            page.viewport(874, 402, touch=finger)
-            assert page.evaluate("() => { document.head.lastElementChild.remove(); return " + over + "; }") == ["visible" if finger else "hidden", 40 * finger]
+            assert at(300, [200, 150])[1:] == ([0, 0], ["red"]) and page.evaluate("() => { const cut = getComputedStyle(stage).overflow; document.head.lastElementChild.remove(); return cut; }") == "hidden"
+
+            def under(width, height, device):
+                page.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "screenWidth": device, "screenHeight": 874, "deviceScaleFactor": 1, "mobile": finger})
+                return page.evaluate("() => scenery.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom")
+
+            # On its side a phone shows no more than the largest viewport, and nor does a tablet. At a zoom of 50% the page is twice as wide, and twice as much shows below.
+            assert [under(874, 402, 402), under(820, 1180, 820)] == [40 * finger] * 2
+            page.evaluate("() => document.documentElement.style.setProperty('--tenth', '150px')")
+            assert under(804, 1624, 402) == half
             # Right in the body, `clip` would keep the page from scrolling; and a stage without scenery cuts off as it always did.
             assert page.evaluate("() => { document.body.append(stage); const all = getComputedStyle(document.body).overflow; night.append(stage); scenery.className = ''; return [all, getComputedStyle(stage).overflow]; }") == ["visible", "hidden"]
             assert page.problems() == []
