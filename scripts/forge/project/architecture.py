@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import unquote
 
+from ..core import evidence_text as _evidence_text
 from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
 from ..core import quality as _quality
@@ -194,16 +195,16 @@ def check(planning_dir: Path, target_dir: Path) -> tuple[list[_models.Finding], 
     for number, row in enumerate(rows, 1):
         decision = " ".join(row["Decision"].split())
         label = decision if len(decision) <= LABEL_CHARS else decision[:LABEL_CHARS].rstrip() + "…"
-        if decision.lower() in _decisions.BLANK:
+        if decision.lower() in _evidence_text.BLANK:
             label = f"Row {number}"
             findings.append(_quality.finding("high", "invalid-architecture-row",
                                              f"{RECORD} row {number} names no decision.", path))
         if problem := _brief_problem(row["Brief"], planning_dir, source, lines, meaningful):
             findings.append(_quality.finding("high", "architecture-brief-link", f"{label} {problem}.", path))
-        named = [] if row["Rules"].lower() in _decisions.BLANK else [
+        named = [] if row["Rules"].lower() in _evidence_text.BLANK else [
             identifier for token in re.split(r"[\s,;]+", row["Rules"]) if (identifier := _decisions.clean(token))]
         reason = " ".join(row["Unenforced"].split())
-        if not named and (reason.lower() in _decisions.BLANK or len(reason) < MIN_REASON):
+        if not named and (reason.lower() in _evidence_text.BLANK or len(reason) < MIN_REASON):
             findings.append(_quality.finding(
                 "high", "architecture-unmapped",
                 f"{label} has neither a rule nor a reason of at least {MIN_REASON} characters why none can enforce it.",

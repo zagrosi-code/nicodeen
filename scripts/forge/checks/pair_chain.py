@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime
 from typing import Any
 
-from ..plan.decisions import BLANK
+from ..core.evidence_text import BLANK
 
 AMENDMENT_FIELDS = frozenset({"from", "to", "finding", "amended_at"})
 STEP_FIELDS = ("from", "to", "amended_at")  # What an amended event in progress keeps of its amendment.

@@ -19,7 +19,6 @@ from ..plan import planning_contract as _planning_contract
 from ..plan import sections as _sections
 from . import actions as _actions
 from . import debugging as _debugging
-from . import readiness as _readiness
 from . import resume as _resume
 from . import state as _state
 from .usage import with_usage
@@ -205,6 +204,8 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         elif section_progress["state"] == "complete" and (unsure := _target_unsure(planning_dir)):
             next_action = unsure
         elif section_progress["state"] == "complete":
+            from . import readiness as _readiness
+
             target = _mutable_inputs.target_directory(planning_dir)
             readiness = _readiness.mutable_admitted_readiness(planning_dir, target_dir=target)
             details.update({key: value for key, value in readiness.items() if key != "success"})

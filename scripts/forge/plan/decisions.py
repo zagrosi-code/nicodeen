@@ -6,6 +6,7 @@ import re
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
+from ..core import evidence_text as _evidence_text
 from ..core import markdown as _markdown
 from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
@@ -25,7 +26,6 @@ COLUMNS = {
     "Rationale": {"rationale", "reason"},
 }
 LOG_MARKERS = frozenset({"reversibility", "decided by"})
-BLANK = {"", "-", "none", "n/a", "tbd", "todo", "pending"}
 CELL_BORDER_RE = re.compile(r"(?<!\\)\|")
 DELIMITER_RE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?")
 # Blocks that end a table body besides headings; any other non-blank line is one more row, as GitHub renders it.
@@ -134,7 +134,7 @@ def _row_findings(
     if decider not in DECIDERS:
         findings.append(_quality.finding(
             "medium", "invalid-decision-row", f"{label} Decided by must be {' or '.join(DECIDERS)}, not {decider!r}.", path))
-    if cells["Decision"].lower() in BLANK or cells["Rationale"].lower() in BLANK:
+    if cells["Decision"].lower() in _evidence_text.BLANK or cells["Rationale"].lower() in _evidence_text.BLANK:
         findings.append(_quality.finding("medium", "invalid-decision-row", f"{label} needs a Decision and a Rationale.", path))
     return findings
 

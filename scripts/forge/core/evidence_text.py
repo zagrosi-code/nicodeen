@@ -11,6 +11,7 @@ from .recognize_tests import is_test_command
 
 # Words that stand in for a value without giving one.
 PLACEHOLDERS = frozenset({"", "none", "n/a", "tbd", "todo", "pending"})
+BLANK = PLACEHOLDERS | {"-"}  # A table also leaves a cell empty with a dash.
 
 VERIFICATION_LABELS = {"case", "expected", "command", "verification_mode", "inspection", "test_rationale"}
 LABEL_ALIASES = {"test_case": "case", "behavior": "case", "test_command": "command"}
