@@ -24,12 +24,15 @@ _BREAK = r"(?:\r?\n|(?:\\{1,2}r)?\\{1,2}n)"
 _LABEL = r"[A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
 _BEGIN = rf"(?:^(?P<prefix>[^\r\n]*?))?-----BEGIN {_LABEL}"
 _NEXT_LINE = rf"{_BREAK}(?:(?P=prefix))?[ \t]*+"
-# A comment whose line ends as another key begins is no line of the one above.
-_KEY_LINE = (rf"(?>{_NEXT_LINE}(?:(?:Proc-Type|DEK-Info|Version|Comment):(?![^\r\n\\]*-----BEGIN {_LABEL}{_BREAK})[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)"
-             rf"(?={_BREAK}|\Z))")
+_HEADER = r"(?:Proc-Type|DEK-Info|Version|Comment):"
+_QUOTING = rf"{_HEADER}[^\r\n\\]*-----BEGIN {_LABEL}(?={_BREAK})"  # A header that ends as another key begins.
+_KEY_LINE = rf"(?>{_NEXT_LINE}(?:(?!{_QUOTING}){_HEADER}[^\r\n\\]*+|[A-Za-z0-9+/=]*+[ \t]*+)(?={_BREAK}|\Z))"
+# What stands between the first line of a key and its last. In a long row of quoting headers each could start a key, and would read all the rest.
+_INSIDE = rf"{_KEY_LINE}*(?:(?>{_NEXT_LINE}{_QUOTING}){_KEY_LINE}*){{0,3}}"
 _BODY_LINE = rf"(?>{_NEXT_LINE}[A-Za-z0-9+/=]{{16,}}+[ \t]*+(?={_BREAK}|\Z))"
-# Unexpanded variables, template fields, empty markers, what a form asks for and the place where a secret is kept are never secrets.
-_PLACEHOLDER = re.compile(r"\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|required|optional|1password\S*)")
+# Unexpanded variables, template fields, empty markers, rows of stars, what a form asks for and the place where a secret is kept are never secrets.
+_STARS = "[*\u2022]+"
+_PLACEHOLDER = re.compile(_STARS + r"|\$\{?[A-Za-z_]\w*\}?|%[A-Za-z_]\w*%|\$?\{\{.*\}\}|<[^<>]*>|\.env[\w.]*|op://\S+|(?i:undefined|null|nil|none|required|optional|1password\S*)")
 _AUTHORIZATION = re.compile(r"(?i)(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:proxy-)?authorization\\?[\"']?[ \t]*"
                             r"(?P<separator>[:=])[ \t]*\\?[\"']?(?:(?P<scheme>[a-z][\w-]*)[ \t]+)?(?P<credential>[^\s\"'\\,;]+)")
 
@@ -52,11 +55,12 @@ TOKEN = re.compile(r"(?<![\w.-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}
                    r"|LS0tLS1CRUdJTi[A-Za-z0-9+/=]*)", re.ASCII)
 # What a command takes as a password: behind a short option only of these programs, as `-p` is a port, a path or a package to others.
 # Up to that option, a quoted argument and a line that ends in a backslash belong to the command. The name of a program is a file's,
-# which has no more than 255 characters.
+# which has no more than 255 characters, and may stand right behind the \n of an escaped text.
+_FROM = r"(?:\b|(?<=\\[nrt]))"
 _GAP = r"(?:\.exe)?\\?[\"']?[ \t](?>\"[^\"\r\n]{0,400}\"|'[^'\r\n]{0,400}'|\\\r?\n|[^\r\n;|&]){0,400}?(?<=\s)"
 _OPTION = re.compile(
-    rf"((?:\b(?:mysql|mariadb)[\w-]{{0,250}}+{_GAP}-p|\b(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
-    rf"|\b(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
+    rf"((?:{_FROM}(?:mysql|mariadb)[\w-]{{0,250}}+{_GAP}-p|{_FROM}(?:redis|valkey)-cli{_GAP}-(?:a|-pass)[ \t]+"
+    rf"|{_FROM}(?:sshpass|mongo(?:sh|dump|restore|export|import)?|sqlcmd|(?:docker|podman|registry|az) login){_GAP}-[pP][ \t]*"
     r"|(?<![\w-])--(?:[\w-]+-secret|(?:[\w-]+-)?(?:password|passphrase|token|api-?key|(?:access|account|secret)-key))[ \t]+)\\?[\"']?)"
     r"(?![\d.]+:|-)(?P<value>[^\s\"'`\\$<{][^\s\"'`\\]{6,}[^\s\"'`\\;|&,)])")
 
@@ -89,17 +93,20 @@ def _option(match: re.Match) -> str:
 
 
 _KEYS = [
-    (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+    (re.compile(rf"{_BEGIN}{_INSIDE}{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
     (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
      REDACTED),
-    (re.compile(rf"{_BEGIN}{_KEY_LINE}*{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
+    (re.compile(rf"{_BEGIN}{_INSIDE}{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
 ]
+# Whom a request comes from: `curl` takes one for each address. Without quotes around it, a \n behind a password starts the next line of an escaped text.
+_USER = re.compile(rf"(?<=\s)((?:-u[ \t]*|--user[ \t=]++)(?P<quote>\\?[\"'])?[^\s\"'\\:$]*:)(?!{_STARS}(?:[\s\"'`]|\Z))"
+                   r"[^\s\"'`$<{\\](?:[^\s\"'`\\]|\\(?![\"']|(?(quote)(?!)|[nr]))){3,}")
 _SECRETS = [
     (_AUTHORIZATION, _authorization),
     (re.compile(r"(?i)(\bbearer[ \t]+)[A-Za-z0-9._~+/-]{16,}=*"), rf"\1{REDACTED}"),
-    (re.compile(r"(?<=://)([^/\s:@\"']*):[^/\s\"']+@"), rf"\1:{REDACTED}@"),
+    (re.compile(rf"(?<=://)([^/\s:@\"']*):(?!{_STARS}@(?![^/\s\"']*@))[^/\s\"']+@"), rf"\1:{REDACTED}@"),
     (re.compile(r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)"), REDACTED),
-    (re.compile(rf"(\bcurl{_GAP}(?:-u[ \t]*|--user[ \t=]++)\\?[\"']?[^\s\"'\\:$]*:)(?!\[REDACTED\])[^\s\"'`$<{{\\](?:[^\s\"'`\\]|\\(?![\"'])){{3,}}"), rf"\1{REDACTED}"),
+    (re.compile(rf"{_FROM}curl(?:{_GAP}{_USER.pattern})+"), lambda match: _USER.sub(rf"\1{REDACTED}", match[0])),
     (_OPTION, _option),
     (TOKEN, REDACTED),
 ]
@@ -113,9 +120,10 @@ def _pairs(between: str) -> re.Pattern:
 
 
 _ASSIGNMENT = _pairs(r"[ \t]*(?:=>|=(?!=)|(?P<colon>:)(?!:))[ \t]*")
-# In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence.
+# In a note, Markdown marks stand around both, and a value may stand in the next cell of a table, or in a sentence. Three stars before a space are
+# marks only right behind a colon, as in ***Password:***, and more than three never: else they stand for what a log left out.
 _NOTED = _pairs(r"[*`]*(?:(?:[ \t]+(?:\([^()\r\n]*\)|(?:for|of|on)(?:[ \t]+[\w.@-]+){1,4}?)[*`]*)?"
-                r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)[*` \t]*")
+                r"(?:[ \t]*(?P<pair>=>|=(?!=)|(?P<colon>[:|])(?!:))|[ \t]+(?:is|was|to|[-–—]>?|→)[ \t]+)|[ \t]+)(?:[` \t]|\*{1,2}(?!\*)|(?<=:)\*{3}(?!\*)|\*{3}(?![*\s]))*")
 _WORDS = re.compile(r"[^\d!@#$%^&*+=]+|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+")  # Also the name of a variable.
 _LONGEST = 1000  # No word and no placeholder is longer. Without an end, a long `token:{{token:{{` would be read again from every name in it.
 _MIXED = re.compile(r"\d[^\dA-Za-z]*+[A-Za-z][^\d]*+\d")

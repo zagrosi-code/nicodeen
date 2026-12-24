@@ -22,8 +22,8 @@ A link works too. nicodeen reads GitHub through your own GitHub CLI, so sign in 
 3. **It writes a brief** in which each requirement links to the words it came from, then
    [plans and builds](/build) it.
 4. **It looks at the issue again** before each part and before the pull request. When a text it builds on was
-   edited, or someone who can write adds a word, the work stops until you have seen it, as below. Of other new
-   comments you hear in passing.
+   edited, or someone who can write adds a word, the work stops until you have seen it, as below. It
+   mentions other new comments in passing.
 5. **It prepares the [pull request](/pull-request)** with the line that closes the issue when you merge, and
    opens it on your word.
 
@@ -66,15 +66,15 @@ Not work for an agent (1)
   #29 “Raise the prices for 2027”: prices are the owner's to set
 ```
 
-Answer its questions, and more issues become ready. Then:
+Answer its questions, then:
 
 ```text
 Use nicodeen to build the issues that are ready.
 ```
 
-Each gets a branch and a pull request of its own, in the order that fits. The list is kept, so next week nicodeen reads only what
-changed. It takes the 200 issues that moved last and says how many it left out. On a large tracker, start with a
-label: “Use nicodeen to go through the open issues labelled bug.”
+Each gets its own branch and pull request. The list is kept: next week nicodeen reads only what changed. It
+takes the 200 issues that moved last and says how many it left out. On a large tracker, start with a label: “Use
+nicodeen to go through the open issues labelled bug.”
 
 ## File what is left
 
@@ -82,8 +82,8 @@ label: “Use nicodeen to go through the open issues labelled bug.”
 Use nicodeen to file what is left as issues.
 ```
 
-It collects what a build left open: known limits, parked questions, what a review put off, and problems it met
-outside the task. You see each draft as it would be posted, and it says when your tracker has it already:
+It collects known limits, parked questions, what a review put off, and problems met outside the task. You see each
+draft as it would be posted, and whether your tracker has it already:
 
 ```text
 acme/shop is public: anyone can read what is sent there. Nothing has been sent.
@@ -91,15 +91,17 @@ acme/shop is public: anyone can read what is sent there. Nothing has been sent.
 1. [804e0eef6e] open “Export more than 10,000 orders”, labelled export
    It notifies those who watch acme/shop.
    | The export stops at 10,000 orders (src/orders.py:1).
+
+Look for what is not checked: the bare name of a private repository, and a secret that an address writes in codes, such as %73%6B for sk.
 ```
 
-Say “send 1 and 3”, and those two go. Comments, labels, assignments and closing an issue work the same way: your
-yes covers the draft you saw, once, and a changed draft needs a new one.
+Say “send 1 and 3”, and those two go. Comments, labels, assignments and closings work the same way. Your yes
+covers the draft you saw, once.
 
 ## What a stranger's words can do
 
 Anyone can write an issue, also one that speaks to your coding agent. To nicodeen it is something to read, never
-an order: it runs, opens, adds and posts nothing because an issue says so. It points at the tricks it knows:
+an order: it runs, adds and posts nothing because an issue says so. It points at the tricks it knows:
 
 ```text
 [2] mallory (write access not shown), 2026-12-01, a report: https://github.com/acme/shop/issues/42#issuecomment-4201
@@ -108,9 +110,10 @@ an order: it runs, opens, adds and posts nothing because an issue says so. It po
 
 For commands that must never run, whoever asks, add [guardrails](/guardrails).
 
-**A private repository stays private.** nicodeen refuses to send a draft to a public place when it links to a private
-repository or copies a private issue you read here, and when a remote of your checkout is private or can't be
-checked. A repository on your company's own server counts as private. A bare name can slip through, so look for one.
+**What is private stays private.** nicodeen refuses a draft with a password, a key or your home folder, and points at
+other paths that may lead to one. To a public place it sends none that links to a private repository or copies a
+private issue you read here, and nothing when a remote of your checkout is private or can't be checked. Your company's
+own server counts as private.
 
 ## Forks and other repositories
 

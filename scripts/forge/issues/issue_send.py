@@ -16,7 +16,6 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..pull_requests import pull_requests as _pull_requests
 from . import issue_command as _issue_command
@@ -34,6 +33,7 @@ FIELDS = {"open": ({"title", "body"}, {"labels", "assignees"}), "comment": ({"is
           "assign": ({"issue", "to"}, set()), "close": ({"issue", "as"}, {"of"})}
 REASONS = ("completed", "not planned", "duplicate")
 READERS = {"INTERNAL": "internal: everyone in its enterprise", "PRIVATE": "private: those who can open it"}
+UNSEEN = "Look for what is not checked: the bare name of a private repository, and a secret that an address writes in codes, such as %73%6B for sk."
 CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
 WHO = re.compile(r"(?<![a-z\d@])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
@@ -63,7 +63,7 @@ def send(root: Path, repository: str | None, source: str, approved: list[str] | 
     if any(row["problems"] for row in rows):
         return report | {"success": False, "error": "Nothing can be sent until these drafts are put right"}
     if approved is None:
-        return report | ({"next_action": "show the user all of this, and send the drafts they say yes to, by their codes",
+        return report | ({"unchecked": UNSEEN, "next_action": "show the user all of this, and send the drafts they say yes to, by their codes",
                           "next_command": _issue_command.following(root, repository, "send", "--from", source, "--approve", "CODES")} if not all(row["already"] for row in rows) else {})
     if unknown := [code for code in approved if not any(code == row["code"] or code in row["before"] for row in rows)]:
         raise ValueError(f"No draft has the code {', '.join(unknown)}: what {source} says now is not what was shown. Nothing was sent. Leave out --approve, and show the user the drafts again.")
@@ -152,7 +152,7 @@ class _Desk:
         row |= getattr(self, "_" + draft["do"])(draft, row["problems"])
         said = "\n".join(texts.values())
         row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(_issue_leads.LINK.sub(" ", CODE.sub(" ", said)))))) else []
-        row["notes"] += [f"It names {path[0].rstrip('.,:;)')}: see that this is no folder on somebody's computer."] if (path := _redaction.HOME_PATH.search(said)) else []
+        row["notes"] += [f"It may name a folder on somebody's computer: {found}."] if (found := _issue_privacy.folders(said)) else []
         row["says"] = _issue_text.hide(row["says"])
         if row["problems"]:
             row["writes"] = []
@@ -273,4 +273,5 @@ def _text(report: dict[str, Any]) -> Iterator[str]:
     if "error" in report:
         yield f"{report['error']}."
     elif "next_command" in report:
+        yield report["unchecked"]
         yield f"Next, {report['next_action']}: {report['next_command']}"
