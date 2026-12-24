@@ -9,7 +9,7 @@ import pytest
 
 from stand_in_github import forge, github, issues, repo  # noqa: F401
 from test_compact_plan import SECTION, make_plan
-from test_undo import git, write
+from test_undo import write
 
 SPEC = """# Orders out
 

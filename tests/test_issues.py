@@ -240,7 +240,7 @@ def test_the_user_can_say_which_remote_is_the_projects_own(github, issues, repo)
 
 def test_each_part_has_its_link_and_hash(github, issues):
     github.repositories["acme/shop"].access["ada"] = "WRITE"
-    issue = github.issue("acme/shop", 42, "Export", body="One\r\nTwo")
+    github.issue("acme/shop", 42, "Export", body="One\r\nTwo")
     github.comment("acme/shop", 42, "mallory", "Me too")
     [body, comment] = issues("read", 42)["parts"]
     assert body["url"] == "https://github.com/acme/shop/issues/42" and comment["url"] == body["url"] + "#issuecomment-4201"
