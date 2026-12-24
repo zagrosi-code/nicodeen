@@ -232,7 +232,8 @@ def _listed(root: Path, revision: str | None, *, sources_only: bool = False) -> 
 
 
 def _contents(root: Path, files: dict[str, _File]) -> dict[str, bytes]:
-    """What each file holds, once it is sure that memory holds them all. One that is gone from disk by then is left out."""
+    """What each file holds, once it is sure that memory holds them all. One on disk may have changed since it was listed, as a
+    log does all the time: it counts as it is now, and is left out if it is gone."""
     if len(files) > MAX_FILES or sum(file.size for file in files.values()) > MAX_BYTES:
         raise ValueError("Snapshot exceeds 128 MiB or 50,000 files. Narrow the repository before comparing.")
     held, stored = {}, {}
@@ -242,9 +243,10 @@ def _contents(root: Path, files: dict[str, _File]) -> dict[str, bytes]:
             continue
         try:
             with open(place, "rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
                 held[name] = stream.read(size + 1)
         except (FileNotFoundError, NotADirectoryError):
-            continue  # It went after it was listed.
+            continue
         if len(held[name]) != size:
             raise ValueError(CHANGING)
     return held | _blobs(root, stored)
@@ -256,12 +258,12 @@ def _named(file: _File, like: str) -> str | None:
         return file.place.decode()
     try:
         with open(file.place, "rb") as stream:
-            named = hashlib.file_digest(stream, lambda: blob_hash(file.size, like))
-            size = stream.tell()
+            size = os.fstat(stream.fileno()).st_size
+            named = hashlib.file_digest(stream, lambda: blob_hash(size, like))
+            if stream.tell() != size:
+                raise ValueError(CHANGING)
     except (FileNotFoundError, NotADirectoryError):
         return None
-    if size != file.size:
-        raise ValueError(CHANGING)
     return named.hexdigest()
 
 

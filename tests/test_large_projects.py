@@ -125,6 +125,25 @@ def test_a_reviewed_state_has_one_digest_whatever_it_is_compared_with(forge, mix
     assert digest("HEAD", None) != seen[0]
 
 
+def test_a_file_counts_as_it_is_when_it_is_read(forge, mixed, monkeypatch):
+    """Listing a large project takes seconds, in which a log grows and a build writes its files anew."""
+    snapshots, listed = forge.change_snapshot, forge.change_snapshot._listed
+
+    def then_changed(root, revision, **options):
+        answer = listed(root, revision, **options)
+        if revision is None:
+            (mixed / "data/new.bin").write_bytes(b"\xff" * 9000)
+            (mixed / "data/same.bin").write_bytes(b"\xff" * 9000)
+            (mixed / "data/edited.bin").write_bytes(b"\xff" * 3)
+            (mixed / "data/later.bin").unlink(missing_ok=True)
+        return answer
+
+    monkeypatch.setattr(snapshots, "_listed", then_changed)
+    for after in (snapshots.compare(mixed, "HEAD", None)[1], snapshots.read(mixed)):
+        assert [len(after.files[f"data/{name}.bin"]) for name in ("new", "same", "edited")] == [9000, 9000, 3]
+        assert "data/later.bin" not in after.files
+
+
 @pytest.mark.parametrize("head", [None, "HEAD"])
 def test_an_unchanged_file_larger_than_memory_is_not_held(forge, tmp_path, head):
     root = project(tmp_path / "project", 2)

@@ -61,7 +61,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its
 `SKILL.md`.
 
-Resume a project with `status --path "{project_dir}" --pretty`, the folder of its `project-manifest.md`. Its
+Resume a project with `status --path "{project_dir}" --pretty`: that folder holds its `project-manifest.md`. Its
 ledger gives each `REQ-*` its unit and state; follow the `next_action` each call returns, which takes failing
 and stale evidence first, after any changed requirement. `project-reverify` first lists a unit's recorded checks:
 approve only test commands the unit's plan or journeys name, asking the user about any other, by running its

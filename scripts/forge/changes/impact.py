@@ -102,6 +102,7 @@ def _imports(source: str) -> list[tuple[ast.Import | ast.ImportFrom, bool]] | No
     return found
 
 
+@cache
 def _members(source: str) -> dict[str, int]:
     """The line where a Python file that parses first names each member, such as `store.load`; negative for a `getattr`."""
     members = {}

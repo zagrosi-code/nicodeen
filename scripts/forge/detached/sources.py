@@ -136,7 +136,7 @@ TEST_MANIFEST = {
     "test_interview.py": "1a42006678a45d36068c8e5743340c11df3526b8a540f124b274ec84978884f6",
     "test_invoice_contract.py": "a78e5abb2e7f3bc8fcc7304b1303f5dd3febed403840c9c59df69b0575ff9488",
     "test_journey_review.py": "d7f156fb9f62801aa341b18471ddbefca09f7d4706004bdc89096313988a3420",
-    "test_large_projects.py": "8ee715106ced3bfee31dc15c4b820482f9638ad82d8a4e41f93495b640942a08",
+    "test_large_projects.py": "117201b3425457a9d5f172b178515234ce78435824aaa178dd7834cef06db5f3",
     "test_leftovers.py": "5f08717741ea6c7e5fd0f77025f50942cf39b8e33efdb5a4dfcb6aba0d4f2abf",
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
     "test_lessons_store.py": "554a39cd1fc70c702454b65fe7b299aac3d3626a25f391e24644d08af44c70bf",

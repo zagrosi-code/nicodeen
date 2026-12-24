@@ -2,10 +2,13 @@
 
 ## 0.11.6 — very large projects
 
-- On a project of 12,000 files, the commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, now do about a third of the work they did, and so do the checks your host runs when you send a prompt or a turn ends. `review-diff` and `impact` do a third to three quarters of it.
+- The commands an agent runs at each step of a build, such as `next-section`, `implement-verify` and `status`, do about a quarter of the work they did. On a project of 50,000 files, `implement-verify` takes 18 seconds of processor time instead of 61. `review-diff` and `impact` do between a third and four fifths of theirs.
+- A prompt no longer waits while the scope hook reads the project, which took 8 seconds of processor time with 10,000 files and 27 with 50,000, close to the 30 seconds after which the host gives up on the hook. It now answers from the plan's records alone, in less than one.
+- The stop and compact hooks answer before the host gives up on them. In a project that takes longer to read, the stop gate now says so, where the stop went through unchecked, and the brief comes from the records.
 - Git has two minutes to list a project instead of ten seconds. On a cold disk or a busy computer a very large project took longer, and then no check could be recorded.
 - `review-diff` no longer refuses a project for its pictures and data: its limit of 128 MiB and 50,000 files counts code and what changed. Only a check after `--`, which runs in a copy, still needs the whole project within it.
-- An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 units.
+- An agent that comes back to a project reads its status in the short form: 2 KB instead of 41 for a project of 24 built units.
+- In a run without a section plan, a record that another command is just replacing no longer counts as a change to the project.
 
 ## 0.11.5 — commands start in a fraction of the time
 
