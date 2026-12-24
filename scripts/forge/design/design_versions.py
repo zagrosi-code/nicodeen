@@ -206,7 +206,7 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
                                  "and name its folder with --before.") from None
             raise
         (checkout / inside).mkdir(parents=True, exist_ok=True)
-        missing, submodules = _pictures(repo, checkout, places, inside, changed), _submodules(repo, checkout, places, inside, changed)
+        missing, submodules = _pictures(repo, checkout, inside, changed), _submodules(repo, checkout, places, inside, changed)
         if not serve:
             inner = {posixpath.relpath(name, inside): commit for name, commit in submodules.items()}
             yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing=missing, submodules=inner, notes=notes, guessed=guessed,
@@ -256,10 +256,10 @@ def _submodules(repo: Path, checkout: Path, places: list[str], inside: str, chan
     return found
 
 
-def _pictures(repo: Path, checkout: Path, places: list[str], inside: str, changed: set[str]) -> dict[str, str]:
+def _pictures(repo: Path, checkout: Path, inside: str, changed: set[str]) -> dict[str, str]:
     """Git LFS keeps large files elsewhere, and a checkout without its filter holds notes of where. Put the files there that this computer has, and name the others."""
     lost = {}
-    names = git_names(checkout, "ls-files", "-z", "--", *(f":(top,attr:filter=lfs){'' if place == '.' else place}" for place in places))
+    names = git_names(checkout, "ls-files", "-z", "--", ":(top,attr:filter=lfs)")  # Asked for one folder, Git misses the rules that lie above it.
     store = Path((provenance.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir") or "").strip(), "lfs/objects") if names else repo
     for name in names:
         file, own = checkout / name, posixpath.relpath(name, inside)

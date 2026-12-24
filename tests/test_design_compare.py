@@ -478,7 +478,8 @@ def test_a_folder_of_a_site_that_git_does_not_have_never_passes_for_one_that_did
 def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     red, blue = (f'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="{ink}"/></svg>' for ink in ("#c00", "#00c"))
     oid = hashlib.sha256(red.encode()).hexdigest()
-    write(shop, {".gitattributes": "*.svg filter=lfs\n", "sign.svg": f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(red)}\n", "terms.html": SHOP["terms.html"] + "<img src=sign.svg alt=Sign>"})
+    pointer, page = f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize {len(red)}\n", SHOP["terms.html"] + "<img src=sign.svg alt=Sign>"
+    write(shop, {".gitattributes": "*.svg filter=lfs\n", "sign.svg": pointer, "terms.html": page, "site/sign.svg": pointer, "site/terms.html": page})
     commit(shop, "Sign")
     write(shop, {"sign.svg": blue})
     code, data = compare(shop, "--before", "HEAD", "terms.html", *WIDE)
@@ -494,6 +495,9 @@ def test_a_picture_that_git_lfs_holds_comes_from_its_store(shop, compare):
     for args, page in ((("--before", "HEAD", "terms.html", *WIDE), "terms.html"), (("/terms.html", *served), "/terms.html")):
         code, data = compare(shop, *args)
         assert code == 0 and says(data) == [([page], "img “Sign”: drawn differently")]
+    write(shop, {"site/sign.svg": red})
+    code, data = compare(shop / "site", "--before", "HEAD", *WIDE)  # The rule for LFS lies above the site.
+    assert (code, data["same"], data["blocked"]) == (0, ["terms.html"], {}), data
 
 
 def test_what_cannot_be_compared_is_said_before_a_page_is_opened(shop, compare, tmp_path):
