@@ -1,7 +1,8 @@
 """Run a project's own server for both versions at once, each in a copy with a port of its own, for sites that no folder of files can show."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 import json
 import os
@@ -173,7 +174,11 @@ def _addresses(*servers: _Server) -> list[str]:
                      f"addresses with --before and --after. It said:\n{said or 'nothing'}")
 
 
-def warm(address: str) -> None:
-    """Ask for a page once and wait for it: a server for developers builds it only then, which can take longer than a browser waits."""
-    with suppress(HTTPError, URLError, OSError, ValueError), urlopen(address, timeout=START_SECONDS) as answer:  # The look that follows says what is wrong.
-        answer.read()
+def warm(addresses: Iterable[str]) -> None:
+    """Ask for each page once and wait for it: a server for developers builds it only then, which can take longer than a browser waits."""
+    def ask(address: str) -> None:
+        with suppress(HTTPError, URLError, OSError, ValueError), urlopen(address, timeout=START_SECONDS) as answer:  # The look that follows says what is wrong.
+            answer.read()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(ask, addresses))

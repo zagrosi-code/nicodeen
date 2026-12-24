@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 from ..changes import provenance
 from ..core import storage
 from . import browser as _browser
-from . import compare_report, compare_screen, design_plan, held_page, site_pages, version_servers
+from . import compare_page, compare_report, compare_screen, design_plan, held_page, site_pages, version_servers
 from . import design as _design
 from . import design_look as _look
 from .compare_report import Look, listed
@@ -85,7 +85,8 @@ def _named(pages: list[str], both: Versions, running: bool, home: str | None) ->
 def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home: str | None) -> list[Place]:
     """The pages to look at when nobody named any."""
     if running:
-        paths, more = site_pages.linked(share, [side.address or side.open("") for side in (both.now, both.before)])
+        with both.open() as (before, now, _):
+            paths, more = site_pages.linked(share, [now, before])
         if more:
             both.notes.append(f"{more} more pages are linked and were not looked at. Name those that matter: design compare / /pricing …")
         return [Place(path, path) for path in paths]
@@ -155,20 +156,21 @@ def _compare(args) -> int:
         home = "" if args.root or plan else None
         places = _planned(plan, args.screen, running) if plan else _named(args.page, both, running, home) if args.page else _found(both, share, running, home)
         if running:
-            share([lambda _, url=side.address + place.path: version_servers.warm(url) for place in places for side in (both.before, both.now) if side.address])
+            version_servers.warm([side.address + place.path for place in places for side in (both.before, both.now) if side.address])
         screens, selectors = _meant(args.meant, places, share)
+        sharp = compare_page.pictured(len(places) * (len(sizes) + 1)) if args.out else 0
 
         def look(place: Place, size: _look.View, dark: bool, light: bytes | None, browser: _browser.Browser) -> Look | None:
             files: list[str] | None = None
 
-            def same() -> bool:
+            def loaded() -> list[str] | None:
                 nonlocal files
                 files = differing()
-                return files == []
+                return files
 
             how = {**place.how, **({"dark": True} if dark else {}), **({"still": True} if args.still else {})}
             with both.open(place.home) as (before, now, differing):
-                got = compare_screen.compare(browser, before + place.path, now + place.path, size, how, start, whole=place.whole, meant=selectors, same=same, sharp=bool(args.out), light=light)
+                got = compare_screen.compare(browser, before + place.path, now + place.path, size, how, start, whole=place.whole, meant=selectors, files=loaded, sharp=sharp, light=light)
             if size is sizes[-1] and light is None:
                 _design._step(place.label, places)
             return got and Look(place.label, size.width, bool(how.get("dark")), got, files, place.own, place.label in screens)
@@ -177,7 +179,9 @@ def _compare(args) -> int:
         # What changed in the light may have changed in the dark too, or there alone, wherever the page has a look for it.
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and found.files != [] and found.got.state in ("changed", "same")]
         looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got.first): look(*job, browser) for place, found in again]))
-    data = compare_report.answer(looks, both.named, gate=bool(args.meant), notes=[*both.notes, *_unread(both, looks)])
+        data = compare_report.answer(looks, both.named, gate=bool(args.meant), notes=[*both.notes, *_unread(both, looks)])
+        if args.out:
+            data["files"] = compare_page.write(storage.resolve_path(args.out), looks, data, share)
     return _design._print(data, int(not data["success"]), compare_report.lines)
 
 

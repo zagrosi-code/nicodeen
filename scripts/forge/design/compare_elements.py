@@ -20,7 +20,7 @@ PAINTS = {"background-color": "rgba(0, 0, 0, 0)", "background-image": "none", "b
 
 
 class Fact(NamedTuple):
-    name: str  # A CSS property, or `words`, `lines`, `place`, `picture` or `there`.
+    name: str  # A CSS property, or `words`, `lines`, `place`, `picture`, `scroll` or `there`.
     before: str
     now: str
 
@@ -28,7 +28,7 @@ class Fact(NamedTuple):
 @dataclass
 class Change:
     """One element that is no longer what it was."""
-    kind: str  # `own` changed by itself, `then` took another size because of that, `moved` only went along, and `held` grew with what is in it.
+    kind: str  # `own` changed by itself, `then` looks different because of that, `moved` only went along, and `held` grew with what is in it.
     now: int | None  # Its number in the new version, if it is there.
     was: int | None
     facts: list[Fact] = field(default_factory=list)

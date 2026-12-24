@@ -1,6 +1,7 @@
 """One visit to one version of a page: what it shows at each stop of the scroll, as a list of its elements and as a picture."""
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -78,6 +79,20 @@ class Visit:
     def at(self, stop: int) -> dict[int, Row]:
         """Every element as it was at one stop."""
         return {**self.rows, **self.stops[stop].rows}
+
+    def driven(self) -> dict[int, set[str]]:
+        """What the scroll drives: the properties of each element that are not the same at every stop, `words`, and `there` for what comes and goes."""
+        names, found = [name for part in self.names for name in part], defaultdict(set)
+        for stop in self.stops:
+            for at, row in stop.rows.items():
+                first = self.rows.get(at)
+                if first is None or bool(first.see) != bool(row.see):
+                    found[at].add("there")
+                if first and first.words != row.words:
+                    found[at].add("words")
+                if first and first.look != row.look:
+                    found[at] |= {name for name, before, now in zip(names, first.look, row.look) if before != now}
+        return found
 
 
 def _go(page: HeldPage, top: int, ms: float = REST) -> None:

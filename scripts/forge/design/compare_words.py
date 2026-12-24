@@ -13,6 +13,8 @@ from .compare_visit import Visit
 from .element_match import steady_id
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
+LONG = re.compile(r"-?\d+\.\d{3,}")
+PART = re.compile(r"[\w-]+\([^()]*\)|[^\s,()]+|[\s,()]+")  # A colour, a word or a number, or what stands between two of them.
 COLOUR = re.compile(r"rgba?\(([\d., ]+)\)|color\(srgb ([\d.e -]+)(?:/ ([\d.]+))?\)")
 FIELDS = {"input", "select", "textarea"}
 MOST = 5  # Properties of one element that are written out.
@@ -34,8 +36,17 @@ def _colour(found: re.Match[str]) -> str:
     return f"{solid} at {alpha[0]:.0%}" if alpha and alpha[0] < 1 else solid
 
 
-def value(text: str) -> str:
-    return cut(COLOUR.sub(_colour, text), 72)
+def values(before: str, now: str) -> tuple[str, str]:
+    """Two values of a property as a person writes them, long ones without what they have in common."""
+    pair = [COLOUR.sub(_colour, text) for text in (before, now)]
+    short = [LONG.sub(lambda found: f"{round(float(found[0]), 2 if abs(float(found[0])) >= 1 else 3):g}", text) for text in pair]
+    pair = pair if short[0] == short[1] else short
+    if max(map(len, pair)) > 40:
+        parts = [PART.findall(text) for text in pair]
+        start = next((at for at, (a, b) in enumerate(zip(*parts)) if a != b), min(map(len, parts)))
+        end = next((at for at, (a, b) in enumerate(zip(*(part[start:][::-1] for part in parts))) if a != b), min(len(part) - start for part in parts))
+        pair = [f"{'… ' if start else ''}{''.join(part[start:len(part) - end]).strip() or 'nothing'}{' …' if end else ''}" for part in parts]
+    return cut(pair[0], 72), cut(pair[1], 72)
 
 
 def number(size: float) -> str:
@@ -55,7 +66,7 @@ def fact(one: Fact, tag: str = "") -> str:
         return f"shows {now or 'nothing'}, was {before or 'nothing'}"
     if one.name == "words":
         return f"“{cut(one.before)}” → “{cut(one.now)}”" if one.before and one.now else f"says “{cut(one.now)}”" if one.now else f"no longer says “{cut(one.before)}”"
-    before, now = value(one.before), value(one.now)
+    before, now = values(one.before, one.now)
     if before == now:  # Cut before the part that differs.
         before, now = "another value", "a new one"
     return f"{one.name} {before} → {now}"

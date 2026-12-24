@@ -19,17 +19,23 @@ CAST = 60  # The same for one with a shadow or a blur.
 # Properties by which an element pushes others about while it stays as it is itself.
 PUSHES = {"margin", "display", "position", "inset", "float", "order", "flex-grow", "flex-shrink", "flex-basis", "align-self", "justify-self", "grid-area", "vertical-align"}
 # Two pictures, places to compare with each other, and boxes where a difference is expected. Gives how many pixels differ in all and in each place, and the spots outside the boxes.
-# A place is x and y in both, width, height, how many shades still count as the same, and whether it lies between two pixels in one of them, so that each pixel may be found beside its place.
+# A place is x and y in both, width, height, how many shades still count as the same, whether it lies between two pixels in one of them, so that each pixel may be found beside its place,
+# and the boxes in which something else that changed covers it.
 APART = """async (a, b, places, expected, shades, least) => {
   const [one, two] = await Promise.all([a, b].map(async png => { const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(image.width, image.height).getContext("2d", {willReadFrequently: true});
     pen.drawImage(image, 0, 0); return pen.getImageData(0, 0, image.width, image.height); }));
   const W = Math.min(one.width, two.width), H = Math.min(one.height, two.height), p = one.data, q = two.data;
   const far = (i, j) => Math.max(Math.abs(p[i] - q[j]), Math.abs(p[i + 1] - q[j + 1]), Math.abs(p[i + 2] - q[j + 2]));
   const at = (x, y, of) => (y * of.width + x) * 4, inside = (x, y, of) => x >= 0 && y >= 0 && x < of.width && y < of.height;
-  const counts = places.map(([ax, ay, bx, by, w, h, same, between]) => {
+  const counts = places.map(([ax, ay, bx, by, w, h, same, between, covered = []]) => {
     [ax, ay, bx, by, w, h] = [ax, ay, bx, by, w, h].map(Math.round); let count = 0;
+    const under = new Uint8Array(covered.length ? Math.max(0, w * h) : 0);
+    for (const [cx, cy, cw, ch] of covered) for (const [x0, y0] of [[ax, ay], [bx, by]]) {
+      const from = Math.max(0, Math.floor(cx - x0)), to = Math.min(w, Math.ceil(cx + cw - x0));
+      if (to > from) for (let y = Math.max(0, Math.floor(cy - y0)); y < Math.min(h, Math.ceil(cy + ch - y0)); y++) under.fill(1, y * w + from, y * w + to);
+    }
     const near = between ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] : [[0, 0]];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inside(ax + x, ay + y, one) && inside(bx + x, by + y, two)) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!under[y * w + x] && inside(ax + x, ay + y, one) && inside(bx + x, by + y, two)) {
       const i = at(ax + x, ay + y, one), j = at(bx + x, by + y, two);
       if (far(i, j) > same && !near.some(([dx, dy]) => inside(bx + x + dx, by + y + dy, two) && far(i, at(bx + x + dx, by + y + dy, two)) <= same)
         && !(between && near.some(([dx, dy]) => inside(ax + x + dx, ay + y + dy, one) && far(at(ax + x + dx, ay + y + dy, one), j) <= same))) count++;
@@ -80,6 +86,12 @@ def _meets(box: Box, size: _look.View) -> bool:
     return box[0] < size.width and box[1] < size.height and box[0] + box[2] > 0 and box[1] + box[3] > 0
 
 
+def holders(seen: Visit, at: int) -> Iterator[int]:
+    """All that hold an element, the nearest first."""
+    while (at := seen.kin[at].up) in seen.kin:
+        yield at
+
+
 def _between(old: Box, new: Box) -> int:
     """Whether one of the two lies between pixels where the other does not."""
     return int(any((a - b) % 1 for a, b in zip(old[:2], new[:2])))
@@ -119,13 +131,16 @@ class Pictures:
                 continue
             moment = moments[stop]
             places, asked, expected = [], [], []
+            others: list[tuple[int | None, Box]] = []  # The boxes of what changed or moved, each with its element.
             for index, change in enumerate(changes):
                 rows = [moment.olds.get(-1 if change.was is None else change.was), moment.news.get(-1 if change.now is None else change.now)]
                 boxes = [view.box(row) if row and row.see == 2 else None for view, row in zip((was, now), rows)]
                 if not any(box and _meets(box, self.size) for box in boxes):
                     continue
                 room = max(_room(row, moment.names) for row in rows if row)
-                expected += _edges(*boxes, room) if change.kind == "held" and all(boxes) else [_wider(box, room) for box in boxes if box]
+                around = [*_edges(*boxes, room)] if change.kind == "held" and all(boxes) else [_wider(box, room) for box in boxes if box]
+                expected += around
+                others += [(change.now, box) for box in around]
                 if change.kind not in ("own", "then"):
                     continue
                 if all(boxes) and moment.shift(change.now) != moment.shift(new.kin[change.now].up):
@@ -137,13 +152,16 @@ class Pictures:
                     x, y = min(box[0] for box in boxes if box), min(box[1] for box in boxes if box)
                     places.append([x, y, x, y, max(box[0] + box[2] for box in boxes if box) - x, max(box[1] + box[3] for box in boxes if box) - y, 0, 0])
                 asked.append(index)
-            expected += self._strayed(moment, was, now)
+            strayed = self._strayed(moment, was, now)
+            expected += [box for _, box in strayed]
+            others += strayed
             drawn = []
             for at in moment.news if was.scale == now.scale else ():
                 if moment.new.kin[at].tag in DRAWN and (rows := moment.drawn(at)) and rows[0].see == rows[1].see == 2 and not moment.size(at):
                     before, after = was.box(rows[0]), now.box(rows[1])
                     if _meets(before, self.size) and _meets(after, self.size):
-                        places.append([*before[:2], *after, SHADES, _between(before, after)])
+                        around = {at, *holders(moment.new, at)}
+                        places.append([*before[:2], *after, SHADES, _between(before, after), [box for owner, box in others if owner not in around]])
                         drawn.append(at)
             got = self._apart(was.picture, now.picture, places, expected)
             for index, count in zip(asked, got["counts"]):
@@ -180,8 +198,8 @@ class Pictures:
         row = moment.news.get(-1 if at is None else at)
         return bool(row and row.see == 2 and _meets(moment.new.stops[stop].box(row), self.size))
 
-    def _strayed(self, moment: Moment, was: Stop, now: Stop) -> list[Box]:
-        """The outermost elements that lie elsewhere on the screen than before, in both pictures."""
+    def _strayed(self, moment: Moment, was: Stop, now: Stop) -> list[tuple[int, Box]]:
+        """The outermost elements that lie elsewhere on the screen than before, with their boxes in both pictures."""
         found, away = [], {}  # Of those that are listed, or lie in one that is, how far.
         for at, kin in moment.new.kin.items():
             if not (rows := moment.drawn(at)) or moment.size(at):
@@ -192,7 +210,7 @@ class Pictures:
                 away[at] = far
                 if away.get(kin.up) != far:
                     room = max(_room(row, moment.names) for row in rows)
-                    found += [_wider(box, room) for box in (before, after) if _meets(box, self.size)]
+                    found += [(at, _wider(box, room)) for box in (before, after) if _meets(box, self.size)]
         return found
 
     def _at(self, moment: Moment, stop: Stop, spot: list[int]) -> int:

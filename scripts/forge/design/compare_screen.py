@@ -12,10 +12,11 @@ from . import browser as _browser
 from . import design_look as _look
 from . import design_plan, element_match
 from .compare_elements import Change, Fact, Moment, held_by, merged, under
-from .compare_pixels import Box, Pictures, beside
+from .compare_pixels import Box, Pictures, beside, holders
 from .compare_visit import Visit, visit
 from .compare_words import names, says
 
+PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
 RESTLESS = {"words", "there", "place", "picture", "lines"}  # Facts that may differ between two visits to one version.
 Unsteady = dict[int, set[str]]  # What differs about an element between two visits to one version, by its number.
 
@@ -73,7 +74,8 @@ class Apart:
     seen: dict[int, set[int]] = field(default_factory=dict)
 
     @classmethod
-    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs) -> Apart:
+    def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, redrawn: bool = True) -> Apart:
+        """Compare two visits. `redrawn` says whether a script or a picture may have changed, or only styles and the page itself."""
         found = cls(old, new, pairs)
         if [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin:
             return found
@@ -81,7 +83,36 @@ class Apart:
         stirred = [moment for moment, was, now in zip(moments, old.stops, new.stops) if was.rows or now.rows]
         found.changes = merged([Moment(old, new, pairs, old.rows, new.rows).changes(), *(moment.changes() for moment in stirred)])
         found.seen = pictures.visible(old, new, moments, found.changes)
+        if old.height != new.height or any(was.top != now.top for was, now in zip(old.stops, new.stops)):
+            found._swept(redrawn)
         return found
+
+    def _swept(self, redrawn: bool) -> None:
+        """On a page of another length, what the scroll drives is at another point of its run. That follows from what made it longer, and is no change of its own."""
+        def kind(seen: Visit, at: int) -> tuple[str, ...]:  # The words of a line that light up one by one are of one kind.
+            up = seen.kin.get(seen.kin[at].up)
+            return seen.kin[at].tag, *((up.tag, up.classes) if up else ())
+
+        driven: list[dict[tuple[str, ...], set[str]]] = [defaultdict(set), defaultdict(set)]
+        for seen, found in zip((self.old, self.new), driven):
+            for at, facts in seen.driven().items():
+                found[kind(seen, at)] |= facts
+
+        def follows(change: Change, fact: Fact) -> bool:
+            if fact.name == "picture":
+                return not redrawn
+            own = kind(self.new, change.now) if change.now is not None else kind(self.old, change.was)
+            return all(fact.name in found[own] for found in driven)
+
+        own = [change for change in self.changes if change.kind == "own"]
+        if all(change.facts and all(follows(change, fact) for fact in change.facts) for change in own):
+            return
+        for change in own:
+            if change.facts:
+                facts = [fact for fact in change.facts if not follows(change, fact)]
+                if not facts:
+                    change.kind, facts = "then", [Fact("picture" if change.facts[0].name == "picture" else "scroll", "", "")]
+                change.facts = facts
 
     def unsteady(self) -> Unsteady:
         """The same difference between two visits to one version is no change."""
@@ -99,15 +130,6 @@ class Apart:
         return found
 
 
-def _around(at: int | None, seen: Visit) -> list[int]:
-    """An element and all that hold it."""
-    found = []
-    while at in seen.kin:
-        found.append(at)
-        at = seen.kin[at].up
-    return found
-
-
 def _steady(apart: Apart, loose: tuple[Unsteady, Unsteady]) -> tuple[dict[int, Change], set[int]]:
     """The changes, by their place in the list, without what also differs from visit to visit, and those that lost something by it."""
     if not any(loose):
@@ -117,7 +139,7 @@ def _steady(apart: Apart, loose: tuple[Unsteady, Unsteady]) -> tuple[dict[int, C
     for index, change in enumerate(apart.changes):
         own, around, near = set(), set(), set()
         for (seen, wild, below), at in zip(sides, (change.was, change.now)):
-            above = _around(at, seen)
+            above = [at, *holders(seen, at)] if at in seen.kin else []
             own |= wild.get(at, set())
             around |= set().union(*(wild.get(one, set()) for one in above))
             near |= around.union(*(wild.get(one, set()) for one in under(at, below) if at is not None))
@@ -131,10 +153,10 @@ def _steady(apart: Apart, loose: tuple[Unsteady, Unsteady]) -> tuple[dict[int, C
     return kept, less
 
 
-def _chosen(seen: dict[int, set[int]]) -> list[int]:
-    """The fewest stops that show every change."""
+def _chosen(seen: dict[int, set[int]], most: int) -> list[int]:
+    """The fewest stops that show every change, or most of them."""
     left, found = {index: stops for index, stops in seen.items() if stops}, []
-    while left:
+    while left and len(found) < most:
         best = max({stop for stops in left.values() for stop in stops}, key=lambda stop: (sum(stop in stops for stops in left.values()), -stop))
         found.append(best)
         left = {index: stops for index, stops in left.items() if best not in stops}
@@ -142,9 +164,9 @@ def _chosen(seen: dict[int, set[int]]) -> list[int]:
 
 
 def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how: dict[str, Any], start: float, *, whole: bool, meant: str | None = None,
-            same: Callable[[], bool] = lambda: False, sharp: bool = False, light: bytes | None = None) -> Screen | None:
-    """Look at a screen in both versions. `same` says, once the new one is loaded, whether everything it asked for is as before. With `sharp`, what changed comes
-    with pictures for people. In the dark, `light` is what it shows in the light: a screen that looks the same in both gives None."""
+            files: Callable[[], list[str] | None] = lambda: None, sharp: int = 0, light: bytes | None = None) -> Screen | None:
+    """Look at a screen in both versions. `files` gives, once the new one is loaded, the changed files that it asked for, where that is known. Up to `sharp` places of what
+    changed come with pictures for people. In the dark, `light` is what it shows in the light: a screen that looks the same in both gives None."""
     look = partial(visit, browser, size=size, how=how, start=start, whole=whole, meant=meant)
 
     def reach(url: str, **more: Any) -> tuple[Visit | None, str]:
@@ -158,7 +180,8 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     first = now.stops[0].picture if now else b""
     if now and light is not None and first == light:
         return None
-    if now and same():
+    changed = files() if now else None
+    if changed == []:
         return Screen(looked=False, first=first)
     pairs = element_match.Pairs()
 
@@ -175,12 +198,13 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
         return Screen("new", f"could not {before}", shots=[Shot(b"", shown, [])] if shown else [], first=first)
     again, loose, shown = [], ({}, {}), {}
     with closing(Pictures(browser, size)) as pictures:
-        apart = Apart.between(pictures, was, now, pairs)
-        stops, doubt = _chosen(apart.seen), _doubt(apart)
-        if doubt or sharp and stops:
+        apart = Apart.between(pictures, was, now, pairs, redrawn=any(not file.lower().endswith(PLAIN) for file in changed or ()))
+        own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
+        stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart)
+        if doubt or stops:
             at = range(len(now.stops)) if doubt else stops
-            again = [look(url, places=lambda _, seen=seen: [seen.stops[stop].top for stop in at], fine=[at.index(stop) for stop in stops] if sharp else ()) for url, seen in ((old, was), (new, now))]
-            shown = {stop: tuple(seen.stops[at.index(stop)].fine for seen in again) for stop in stops} if sharp else {}
+            again = [look(url, places=lambda _, seen=seen: [seen.stops[stop].top for stop in at], fine=[at.index(stop) for stop in stops]) for url, seen in ((old, was), (new, now))]
+            shown = {stop: tuple(seen.stops[at.index(stop)].fine for seen in again) for stop in stops}
         if doubt:
             loose = tuple(Apart.between(pictures, seen, other, element_match.match(seen, other)).unsteady() for seen, other in zip((was, now), again))
     screen = _told(apart, *_steady(apart, loose), shown)
