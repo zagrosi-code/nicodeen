@@ -86,11 +86,12 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
 def test_a_file_that_only_uses_the_same_name_is_no_user(shop):
     write(shop, {
         "src/clock.py": "timezone = 'UTC'\ndef now(): return timezone\n", "views.py": "from django.utils import timezone\nfrom arrow import now\n",
-        "job.py": "from company.clock import now\n",
+        "job.py": "from company.clock import now\n", "desk.py": "from company import clock\n", "kit/shelf.py": "def clock(): return 1\n", "wall.py": "from shelf import clock\n",
         "package.json": '{"dependencies": {"redis": "5"}}', "web/redis.ts": "export const createClient = 1;\n", "web/events.ts": "export class EventEmitter {}\n",
         "web/cache.ts": "import { createClient } from 'redis';\nimport { EventEmitter } from 'events';\n", "web/tasks.ts": "import { EventEmitter } from '~/events';\n"})
     report = brief(shop, "src/clock.py", "web/redis.ts", "web/events.ts")
-    assert users(report) == {"job.py": "uncertain", "web/tasks.ts": "uncertain"}  # Their imports name the module, though no file here answers.
+    # Their imports name the module, though no file here answers. The one in wall.py leads to kit/shelf.py.
+    assert users(report) == dict.fromkeys(("desk.py", "job.py", "web/tasks.ts"), "uncertain")
     assert report["depth"] == "lean"
 
 

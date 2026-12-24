@@ -113,6 +113,7 @@ class Index:
         self.loose = []
         self.members = defaultdict(dict)
         self.modules = defaultdict(set)
+        self.stems, self.folders = set(), set()
         self.packages = defaultdict(list)
         self.installed = set(_NODE)
         self.aliases = {}
@@ -133,6 +134,8 @@ class Index:
             if filename.endswith(".py"):
                 module = folder if filename == "__init__.py" else path[:-3]
                 self.modules[module].add(path)
+                self.stems.add(filename[:-3])
+                self.folders.add(posixpath.basename(folder))
                 if "src" in module.split("/"):
                     self.modules[("/" + module).rsplit("/src/", 1)[-1]].add(path)
             elif filename in {"package.json", "tsconfig.json"} and len(text) <= 1_000_000:
@@ -193,6 +196,8 @@ class Index:
                 if node.level:
                     base = posixpath.dirname(path)
                     module = posixpath.normpath(posixpath.join(base, "../" * (node.level - 1), module))
+                called = posixpath.basename(module)
+                file = called in self.stems and called not in self.folders  # What is taken from a file is no module.
                 for name in node.names:
                     local = name.asname or name.name
                     exports = (local,) if node in top else ()
@@ -201,7 +206,7 @@ class Index:
                     known = node.level or whole or part  # Where one of the two is here, the other is no import that leads nowhere.
                     self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*",
                                module="" if known else module))
-                    self._link(part, Link(path, name.lineno, "*", local, "namespace", module="" if known else submodule))
+                    self._link(part, Link(path, name.lineno, "*", local, "namespace", module="" if known or file else submodule))
 
     def _bases(self, folder, module):
         if module.startswith("."):

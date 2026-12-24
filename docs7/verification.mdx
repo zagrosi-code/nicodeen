@@ -41,6 +41,9 @@ Proof map: 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lin
 - **It is about these files.** Any later edit makes the result stale, and it has to run again.
 - **Nobody loosened it.** Tests the change skips, deletes or weakens are listed for the review.
 
+To save time, say “use nicodeen to run the linter, the types and the unit tests side by side, then the whole
+suite”. Each runs in [a copy of its own](https://github.com/zagrosi-code/nicodeen/blob/main/docs/workflow.md#run-checks-side-by-side).
+
 When a mistake survives the mutation check, strengthen the ordinary tests and leave the sealed ones
 alone. A high score can still hide a boundary. For a fee charged only **above** 10 units, tests at 9 and
 11 miss the difference between `>` and `>=`, and one at exactly 10 finds it:
