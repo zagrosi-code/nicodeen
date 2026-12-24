@@ -34,6 +34,7 @@ pull requests ready. It works in Claude Code, Codex and
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
 | design our landing page | A page that tells your story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
+| build issue 42 | A pull request that closes it, or every open issue sorted | [`issues`](https://zagrosi-code-nicodeen.docs7.io/issues) |
 | get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
@@ -77,8 +78,8 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 ## What it catches
 
 In a [first task](examples/first-task/README.md), a one-line fix passed
-the 4 starter tests and 21 sealed ones, written before the build and hidden from the builder. The
-fresh review still broke it, with an object that only pretends to be text. After the fix:
+4 starter tests and 21 sealed ones, hidden from the builder. The fresh review still broke it,
+with an object posing as text. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 
@@ -118,12 +119,11 @@ Python script on your machine. [Every file and network call](https://zagrosi-cod
 - **Teams (opt-in):** after you join, commands fetch `refs/heads/nicodeen/team` from your
   remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
-  choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
-  packets.
+  choose. Custom `--adapter` programs run with your permissions.
 - **Design:** checks open your page in a hidden browser with an empty profile;
   `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
-  which never push, run checks or call models; other commands keep your host's prompt.
+  which only read; other commands keep your host's prompt.
 
 [Get help](https://github.com/zagrosi-code/nicodeen/issues) · [Contribute](AGENTS.md) · [MIT License](LICENSE) · [Attribution](NOTICE.md)
 

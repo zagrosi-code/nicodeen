@@ -50,8 +50,8 @@ def no_waiting(monkeypatch):
 def send(github, issues, repo, no_waiting):
     """Show or send drafts: `approve=True` first reads their codes, as the user would."""
     def run(drafts, *args, approve=False, code=0, **how):
-        path = repo / ".nicodeen/drafts.json"
-        path.parent.mkdir(exist_ok=True)
+        path = repo / ".nicodeen/issues/drafts.json"  # Where the skill puts them, beside what is kept of the issues.
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(drafts), encoding="utf-8")
         codes = [draft["code"] for draft in issues("send", "--from", path, *args)["drafts"]] if approve else []
         return issues("send", "--from", path, *args, *(["--approve", *codes] if approve else []), code=code, **how)

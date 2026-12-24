@@ -57,6 +57,6 @@ def hold_back(kept: Kept, name: str, texts: Iterable[str]) -> None:
 
 
 def held_back(root: Path) -> Iterator[tuple[str, list[str]]]:
-    """Every private issue that was read here, with what it says."""
-    for path in sorted(_folder(root).glob("*.json")):
+    """Every private issue that was read here, with what it says. The skill keeps verdicts and drafts in the same folder."""
+    for path in sorted(_folder(root).glob("*~*~*.json")):
         yield from load(path)["private"].items()

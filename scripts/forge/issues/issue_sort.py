@@ -270,7 +270,7 @@ def _sort_text(report: dict[str, Any]) -> Iterator[str]:
         yield ""
         yield f"{title} ({len(rows)})"
         for row in rows:
-            yield f"  #{row['issue']} “{_markdown.brief(row['title'], 100)}” {_verdict(row)}".rstrip()
+            yield f"  #{row['issue']} “{_markdown.brief(row['title'], 100)}”{_verdict(row)}"
             for item in row.get("done_when", ()):
                 yield f"      done when {item['text']} ({item['from']})"
             for at, piece in enumerate(row.get("split", ()), 1):
@@ -283,15 +283,15 @@ def _sort_text(report: dict[str, Any]) -> Iterator[str]:
 def _verdict(row: dict[str, Any]) -> str:
     match row["pile"]:
         case "ready":
-            return f"{row['goal']}" + (f" (waits for {', '.join(row['blocked_by'])})" if row["blocked_by"] else "")
+            return f": {row['goal']}" + (f" (waits for {', '.join(row['blocked_by'])})" if row["blocked_by"] else "")
         case "ask":
-            return f"from {row['whom']}: {row['question']}"
+            return f", from {row['whom']}: {row['question']}"
         case "same":
-            return f"is the same as #{row['as']}"
+            return f" is the same as #{row['as']}"
         case "done":
-            return f"is shown by {row['shown_by']}" + (f" “{row['subject']}”" if "subject" in row else "")
+            return f" is shown by {row['shown_by']}" + (f" “{row['subject']}”" if "subject" in row else "")
         case "person":
-            return f"{row['why']}"
+            return f": {row['why']}"
     return ""
 
 

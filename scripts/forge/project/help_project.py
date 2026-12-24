@@ -34,6 +34,10 @@ TOPICS = {
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
                    "Use nicodeen to block risky commands in this project, and to keep you working until its tests pass."),
+    "issues": (r"issues?[ /]#?\d+|(?:open|github|our|new|these|which|ready|stale|duplicate) (?:\w+ ){0,2}issues|triag\w*|backlog|"
+               r"(?:file|open|draft|create|sort|label|close|go through) (?:\w+ ){0,5}issues?",
+               ["issues read", "issues list", "issues sort", "issues left", "issues send"],
+               "Use nicodeen to go through our open issues: show which are ready to build, and ask me what only I can answer."),
     "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"
                      r"(?:prs?|pull requests?) (?:\w+ ){0,2}(?:ready|description|queue|comments?|blocked|green)|which (?:prs|pull requests)|"
                      r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",

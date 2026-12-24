@@ -137,7 +137,7 @@ SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement"
           "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
           "design": "design", "undo": "undo", "guardrails": "guardrails",
           "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
-          "tests": "write-tests"}
+          "tests": "write-tests", "issues": "issues"}
 
 
 def skill_ref(role: str) -> str:
@@ -546,6 +546,11 @@ COMMAND_CATALOG = [
         "name": "pr", "phase": "utility",
         "summary": "Check or sort PRs",
         "aliases": [], "examples": ["pr ready --target-dir . --pretty"],
+    },
+    {
+        "name": "issues", "phase": "utility",
+        "summary": "Work on GitHub issues",
+        "aliases": [], "examples": ["issues list --target-dir . --pretty"],
     },
     {
         "name": "handover", "phase": "utility",
