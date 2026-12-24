@@ -2,7 +2,7 @@
 
 ## 0.11.7 — a scene that is jumped past is drawn to its end
 
-- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
+- On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.
 - A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
 
 ## 0.11.6 — very large projects

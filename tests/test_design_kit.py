@@ -244,12 +244,22 @@ def test_a_film_that_the_reader_jumps_past_is_drawn_to_its_end(browser, tmp_path
         for where, how, drawn in (("one", 0.4, [0.4, 0]), ("foot", 0.2, [1, 1]), ("two", 0.5, [1, 0.5]), ("page", 0, [0, 0])):
             _at(page, where, how)
             assert page.evaluate("() => [drawn.one[0], drawn.two[0]]") == pytest.approx(drawn, abs=0.01), where
-        # Words that need more room upright push the film out of sight. In an app the page then stands for two frames where it was, in the middle of the film: nothing is drawn for that.
+        # A window that changes draws no film out of reach: not in a frame where the page still has its old size, nor in the two where an app shows the page at its old place, here in the middle of the first film, and it grows meanwhile.
         page.evaluate("() => { document.documentElement.style.overflowAnchor = words.style.maxWidth = 'none'; }")
-        _at(page, 6, 10, (1280, 500))
-        page.evaluate("() => { spot = 'one'; apart('page'); }")
-        *_, astray = _rest(page, (390, 844), 6)
-        assert astray == 0 and page.evaluate("() => drawn.one[0]") == 1
+        for first, film, end, where, how, before, after in (("window", "two", 0, "one", 0.9, (1280, 1400), (560, 500)), ("page", "one", 1, 6, 10, (1280, 500), (390, 844))):
+            _at(page, where, how, before)
+            drawn = page.evaluate("film => drawn[film]", film)
+            page.evaluate("first => { apart(first); addEventListener('scroll', () => plain.append(document.createElement('hr')), { once: true }); }", first)
+            _rest(page, after, where)
+            assert drawn[0] == end and page.evaluate("film => drawn[film]", film) == drawn, (first, film)
+        # A link that brings a phone's toolbar back, and a reload, draw each film once and in the order they stand in: the last has the last word on a colour.
+        _at(page, "one", 0.8)
+        jumped, reloaded = page.evaluate("""async () => {
+          const frames = async n => { while (n--) await new Promise(requestAnimationFrame); }, order = [], names = ['one', 'two'], end = () => names.forEach(name => stop[name]());
+          const begin = () => names.forEach(name => { stop[name] = scene(window[name], p => order.push(name, p)); });
+          end(); begin(); await frames(3); order.length = 0; Object.defineProperty(window, 'innerHeight', { value: 750, configurable: true }); put('sheet', -.1); await frames(12); const jumped = order.splice(0);
+          end(); await frames(2); begin(); await frames(12); return [jumped, order]; }""")
+        assert jumped == reloaded == ["one", 1, "two", 1]
 
 
 def test_a_page_that_grows_under_a_finger_is_not_scrolled(browser, tmp_path):

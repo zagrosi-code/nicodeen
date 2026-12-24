@@ -166,8 +166,8 @@ function frame() {
   const changed = key => now[key] !== seen[key],
     moved = Object.keys(now).some(changed),
     told = changed('innerWidth') || changed('innerHeight');
-  seen.late = changed('clientWidth') && !told && !seen.late;
-  if (seen.late) return; // In an app a turned phone may give the page its size a frame before the window: look at both in the next one.
+  seen.late = changed('clientWidth') !== changed('innerWidth') && !seen.late;
+  if (seen.late) return; // A turned phone may give the page its size a frame before the window, as in an app, or a frame after it: look at both in the next one.
   if (moved) keep(now, changed, told);
   for (const job of jobs.keys())
     try {
@@ -200,20 +200,19 @@ export function scene(section, draw, { after = 0, smooth = 0.16 } = {}) {
     target = 0,
     size = '',
     drawn = '',
-    away = 0; // How many looks in a row have found it more than a screen away.
+    far = false; // More than a screen away, where nobody sees it.
   return every(
     moved => {
-      if (moved || away === 1) {
+      if (moved) {
         const box = section.getBoundingClientRect();
         size = `${box.width} ${box.height} ${innerWidth} ${innerHeight} ${page().clientHeight}`;
-        away = box.bottom < -innerHeight || box.top > innerHeight * 2 ? away + 1 : 0;
-        if (away === 1) return; // Look again: WebKit can give the window its new size a frame before the page.
+        far = box.bottom < -innerHeight || box.top > innerHeight * 2;
         target = clamp(-box.top / way(box, after));
       }
-      if (target === shown && (away || size === drawn)) return;
+      if (target === shown && (far || size === drawn)) return;
       drawn = size;
       shown =
-        shown === null || calm || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005
+        shown === null || calm || far || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005
           ? target
           : mix(shown, target, smooth);
       draw(shown);
