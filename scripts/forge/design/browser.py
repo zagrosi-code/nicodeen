@@ -24,7 +24,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..core import child_process, left_behind
+from ..core import child_process, left_behind, policy
 from ..core.throwaway import ThrowawayFolder
 from .installed_browser import BrowserError, confined, locate, profile_home
 
@@ -34,7 +34,7 @@ FLAGS = ("--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-
          "--disable-renderer-backgrounding", "--disable-features=Translate,MediaRouter", "--mute-audio",
          "--hide-scrollbars", "--force-color-profile=srgb", "--password-store=basic", "--use-mock-keychain",
          "--enable-unsafe-swiftshader")
-START_SECONDS = 30.0
+START_SECONDS = 60.0
 CALL_SECONDS = 60.0
 LOST_SECONDS = 20.0  # A picture takes a fraction of a second, or a few on a busy computer. One that takes this long won't come.
 BLUNDERS = {"TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError"}  # Nobody throws these to say that a server failed.
@@ -273,7 +273,8 @@ class Browser:
         return self._lab
 
     def close(self) -> None:
-        """Stop the browser at once: nothing on its throwaway profile is worth the seconds an orderly exit takes."""
+        """Stop the browser at once: nothing on its throwaway profile is worth the seconds an orderly exit takes. The answer is known by now, so
+        one that a busy computer has not let go of yet is named on stderr and never raises."""
         if self._socket is not None:
             self._socket.close()
             self._socket = None
@@ -286,7 +287,7 @@ class Browser:
                 self._process.kill()
                 self._process.wait(timeout=5)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise BrowserError(f"Could not finish stopping the browser: {exc}") from exc
+            print(f"{policy.PRODUCT}: told the browser to stop, but its process {self._process.pid} is still there: {type(exc).__name__}", file=sys.stderr)
         finally:
             self._profile.cleanup()
 

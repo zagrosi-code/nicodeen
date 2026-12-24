@@ -1272,6 +1272,20 @@ def test_a_browser_uses_its_watchdog_if_the_first_stop_did_not_finish(browser, m
             module.child_process._terminate(own._process)
 
 
+def test_a_browser_that_is_slow_to_go_does_not_take_the_answer_with_it(browser, monkeypatch, capsys):
+    """A busy computer can take longer to let go of a program that was killed than anyone should wait."""
+    def slow(timeout):
+        raise subprocess.TimeoutExpired("the browser", timeout)
+
+    with monkeypatch.context() as patch, FORGE.browser.Browser(str(browser.path)) as own:
+        answer, stop = own.page().evaluate("() => 2 + 2"), own._process.wait
+        patch.setattr(own._process, "poll", lambda: None)
+        patch.setattr(own._process, "wait", slow)
+        own.close()
+    assert answer == 4 and f"its process {own._process.pid} is still there" in capsys.readouterr().err
+    assert stop(timeout=60) is not None
+
+
 def test_a_browser_closes_when_its_profile_cannot_be_removed(browser, monkeypatch):
     """Windows refuses this for a file that the browser deleted and still has open. The answer is known by then."""
     def refused(folder):
