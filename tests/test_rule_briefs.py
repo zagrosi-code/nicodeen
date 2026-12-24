@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from test_guardrails import hooks, project_command, settings_file
+from guard_support import hooks, project_command, settings_file
 
 ROOT = Path(__file__).resolve().parents[1]
 HANDOFF = "src/parcel/handoff.py"
@@ -880,7 +880,7 @@ def document(root: Path, host: str) -> dict:
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_install_and_uninstall_rule_briefs_beside_the_other_kinds(forge, capsys, repo, host):
-    from test_guardrails import make_run
+    from guard_support import make_run
 
     path = settings_file(repo, host)
     path.parent.mkdir(exist_ok=True)
@@ -930,7 +930,7 @@ def test_install_and_uninstall_rule_briefs_beside_the_other_kinds(forge, capsys,
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_self_test_runs_both_brief_entries(forge, capsys, repo, host):
-    from test_guardrails import make_run
+    from guard_support import make_run
 
     lessons(repo, LESSON, lesson("hook-settings", "Review hook changes.", paths=".claude/**, .codex/**"))
     target = ("--host", host, "--target-dir", str(repo))
@@ -969,7 +969,7 @@ def test_self_test_runs_both_brief_entries(forge, capsys, repo, host):
 
 @pytest.mark.parametrize("host", ["claude", "codex"])
 def test_installed_brief_answers_and_exits_one_on_failure(forge, capsys, repo, host, tmp_path):
-    from test_guardrails import run_installed
+    from guard_support import run_installed
 
     assert hooks(forge, capsys, "install", "--host", host, "--target-dir", str(repo), "--rule-briefs")[0] == 0
     payload = read(repo, HANDOFF) if host == "claude" else shell(repo, f"cat {HANDOFF}")
