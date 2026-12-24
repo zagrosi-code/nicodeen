@@ -369,7 +369,7 @@ def test_an_approval_that_says_nothing_allows_nothing(judged, runtime, tmp_path)
     said = runtime.guardrails.decide(event, judged.root, host="claude")["hookSpecificOutput"]["permissionDecisionReason"]
     assert "NICODEEN_UNATTENDED does not name the run that this session belongs to" in said
     with pytest.raises(PermissionError, match="does not name the run"):
-        runtime.unattended.check_command(["npm", "test"])
+        runtime.unattended.check_command(["npm", "test"], Path())
 
 
 def test_what_a_sandbox_lets_out_is_held_to_its_words_too(judged):

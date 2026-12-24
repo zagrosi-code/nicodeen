@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 import tempfile
 
 import pytest
@@ -28,10 +29,11 @@ def policy(repo: Path) -> dict[str, str]:
 @pytest.fixture
 def approved(tmp_path, monkeypatch):
     """Approve a run that this process then belongs to."""
-    def approve(repo: Path, commands=None) -> None:
+    def approve(repo: Path, commands=None, root: Path | None = None) -> None:
         folder = tmp_path / "run"
         folder.mkdir()
-        (folder / "approved.json").write_text(json.dumps({"decisions": policy(repo), "commands": commands, "root": str(repo)}), encoding="utf-8")
+        said = {"decisions": policy(repo), "commands": commands, "root": str(root or repo)}
+        (folder / "approved.json").write_text(json.dumps(said), encoding="utf-8")
         monkeypatch.setenv("NICODEEN_UNATTENDED", str(folder))
     return approve
 
@@ -121,7 +123,7 @@ def test_no_second_line_comes_with_an_approved_command_through_the_helper(tmp_pa
     approved(tmp_path, [["npm", "test"], ["sh", "-c", "cd web && npm test"]])
     with pytest.raises(PermissionError, match="is not among the commands approved for this run: `npm test` here and in web"):
         runtime.verification.run_check(argv, tmp_path, 5)
-    runtime.unattended.check_command(["sh", "-c", "cd web && npm test -- cart"])
+    runtime.unattended.check_command(["sh", "-c", "cd web && npm test -- cart"], tmp_path)
 
 
 @pytest.mark.parametrize("folder, said", [
@@ -133,16 +135,20 @@ def test_an_approved_command_runs_in_no_folder_outside_the_checkout(tmp_path, ap
     runtime = forge()
     approved(tmp_path, [["npm", "test"]])
     with pytest.raises(PermissionError, match=re.escape(said)):
-        runtime.unattended.check_command(["sh", "-c", f"cd {folder.format(up='../' * len(tmp_path.parts))} && npm test"])
+        runtime.unattended.check_command(["sh", "-c", f"cd {folder.format(up='../' * len(tmp_path.parts))} && npm test"], tmp_path / "a")
     for inside in ("web/../api", "'my web'", '"my web"', "'it'\"'\"'s web'", f"'{(tmp_path / 'web').as_posix()}'"):
-        runtime.unattended.check_command(["sh", "-c", f"cd {inside} && npm test"])
+        runtime.unattended.check_command(["sh", "-c", f"cd {inside} && npm test"], tmp_path / "a")
 
 
 @pytest.mark.parametrize("command", [
     "undo restore 1 --target-dir {0}", "status --path {0}", "question ask x --topic naming --question ? --path {0}",
     "next-section --planning-dir {0}", "parallel status --project-dir {0}", "implement-verify --planning-dir . --target-dir {0} -- npm test",
     "report --planning-dir . --output {0}/x", "tdd-skeletons --planning-dir . --output-dir {0}", "design look x.html --out {0}",
-    "implement-setup --sections-dir {0}", "team check --session s --generation 1 --path src --path {0}", "review-packet --planning-dir . --bundle {0}"])
+    "implement-setup --sections-dir {0}", "team check --session s --generation 1 --path src --path {0}",
+    "review-packet --planning-dir . --bundle {0}", "plan-setup --file {0}/spec.md", "project-setup --file {0}/spec.md",
+    "extract-requirements --file {0}/spec.md --write", "lint-plan --planning-dir . --export {0}/found.json",
+    "issues ready --brief {0}/brief.md", "sealed-tests seal --planning-dir . --from {0} --author a -- npm test",
+    "eval-suite --examples-dir {0} --update-snapshots", "route-model --role lookup --retry-of {0}/route.json"])
 def test_the_helper_works_only_in_the_checkout_of_the_run(tmp_path, approved, monkeypatch, command):
     """It could take back the user's work in another project of theirs, or build in the copy that they work in meanwhile."""
     runtime = forge()
@@ -166,6 +172,21 @@ def test_the_folder_that_a_session_went_to_counts_too(tmp_path, approved, monkey
     monkeypatch.chdir(tmp_path.anchor)
     code, said = run(forge(), "undo", "list")
     assert code == 1 and said["error"].startswith(f"This run works only in {tmp_path}, not in {Path(tmp_path.anchor)}.")
+
+
+def test_a_command_runs_in_the_checkout_wherever_a_record_leads_it(tmp_path, approved):
+    """A plan can have been set up for code that lies elsewhere, and a package's check can go to the one beside it."""
+    runtime = forge()
+    root = Path(sys.base_prefix).resolve()  # Any folder that is there and is no temporary one.
+    away = root.with_name("api")
+    approved(tmp_path, [["npm", "test"]], root)
+    beside = ["sh", "-c", "cd ../api && npm test"]
+    for argv, where in ((["npm", "test"], away), (beside, root), (["sh", "-c", "cd ../../api && npm test"], root / "web")):
+        with pytest.raises(PermissionError, match=re.escape(f"This run works only in {root}, not in {away}.")):
+            runtime.verification.run_check(argv, where, 5)
+    runtime.unattended.check_command(beside, root / "web")
+    runtime.unattended.check(runtime.cli.build_parser().parse_args(
+        ["implement-verify", "--planning-dir", str(root), "--target-dir", str(root / "web"), "--", *beside]))
 
 
 def test_a_hook_of_the_host_answers_for_the_project_that_it_was_installed_in(tmp_path, approved):
@@ -197,7 +218,8 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     ("start or steer other agents", [f"parallel {act} --planning-dir p" for act in (
         "run", "start --launch", "merge", "resume --section s", "stop --give-up", "clean")]),
     ("settle what does not match in the work of another agent", ["parallel check --planning-dir p --accept 1a --reason fine"]),
-    ("start or stop a run", ["overnight start", "overnight stop"])])
+    ("start or stop a run", ["overnight start", "overnight stop"]),
+    ("put a certificate beside the checkout", ["certificate build shop.intoto.json"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""
     approved(tmp_path)

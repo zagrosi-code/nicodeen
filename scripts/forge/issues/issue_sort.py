@@ -35,7 +35,7 @@ def run(args: argparse.Namespace) -> int:
     root = _storage.resolve_path(args.target_dir)
     if args.issues_action == "sort":
         return _issue_command.answer(lambda: sort(root, args.repo, args.source), lambda report: _part_text(report) if args.source and report["unsorted"] else _sort_text(report))
-    return _issue_command.answer(lambda: ready(root, args.repo, _storage.resolve_path(args.brief) if args.brief else None), _ready_text)
+    return _issue_command.answer(lambda: ready(root, args.repo, _storage.resolve_path(args.out) if args.out else None), _ready_text)
 
 
 # Verdicts.

@@ -290,7 +290,7 @@ class Side:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("w", encoding="utf-8", newline="") as handle:
                     handle.write(text)
-            unattended.check_command(probe["argv"])
+            unattended.check_command(probe["argv"], self.copy)
             result = execute(self.program(probe["argv"]), self.copy, prompt=probe["stdin"],
                              timeout=limit, env=self.env, inherit_env=False, output_limit=OUTPUT_LIMIT)
             if error := _failed(result, limit):

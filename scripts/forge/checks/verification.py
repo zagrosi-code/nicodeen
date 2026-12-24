@@ -242,7 +242,7 @@ def run_check(command: list[str], target: Path, timeout: float, env: dict[str, s
     from ..core.child_process import execute
     from ..overnight.unattended import check_command
 
-    check_command(command)  # It may come from a record or a plan, which a session can write.
+    check_command(command, target)  # It may come from a record or a plan, which a session can write.
     started = datetime.now(timezone.utc)
     result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
     outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"

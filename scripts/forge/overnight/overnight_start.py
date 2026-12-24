@@ -113,7 +113,7 @@ def _allowed(text: str, root: Path) -> list[str]:
                          '&& npm test". They end where a *, a variable, a pipe or another command would come.')
     if words[0].rpartition("/")[2] == "git" and (len(words) == 1 or words[1].startswith("-")):
         raise ValueError(f'--allow {text}: name the Git command you mean, such as --allow "git fetch".')
-    if folder and not _storage.holds(root, _storage.resolve_path(root / folder)):
+    if not _unattended.inside(root, folder):
         raise ValueError(f"--allow {text}: {folder} is not in {root}, and a run works only there.")
     return given
 

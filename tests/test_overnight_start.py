@@ -496,9 +496,11 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
     section.write_text(section.read_text(encoding="utf-8") + "\ntest_command: TODO\n", encoding="utf-8")
     assert session.commands(house.root, house.project, decisions) == found
     section.write_text(section.read_text(encoding="utf-8")
-                       + "\nCommand: `cd web && CI=1 npm run test -- cart`\nCommand: cd web && npm run x\n", encoding="utf-8")
+                       + "\nCommand: `cd web && CI=1 npm run test -- cart`\nCommand: cd web && npm run x\nCommand: cd ../api && npm test\n",
+                       encoding="utf-8")
     offered, others = session.commands(house.root, house.project, decisions)
-    assert ["sh", "-c", "cd web && npm run test"] in offered and ["sh", "-c", "cd web && npm run x"] in offered and others == found[1]
+    assert ["sh", "-c", "cd web && npm run test"] in offered and ["sh", "-c", "cd web && npm run x"] in offered
+    assert others == [*found[1], ["sh", "-c", "cd ../api && npm test"]]  # A run works only in this checkout.
 
 
 @pytest.mark.parametrize("line, stem", [

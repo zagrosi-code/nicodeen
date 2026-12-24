@@ -75,9 +75,9 @@ CONTAINED = re.compile(r"-[diqtPT]*[^-diqtPT]|--(?!(?:build|detach|init|interact
                        r"|read-only|remove-orphans|rm|service-ports|sig-proxy|tty|use-\S+)$)[^=]+")  # For a container, with a value.
 # How a script begins that runs one command in a folder, under a name that every shell takes as it stands.
 INTO = r"cd (?:[\w@%+=:,./-]|'[^'\r\n]*'|\"[^\"$`\\\r\n]*\")+ && "
-# The options that say where a command works and what it writes. What it only reads has other names.
-PLACES = ("target_dir", "planning_dir", "project_dir", "path", "sections_dir", "implementation_root", "out", "output", "output_dir",
-          "predicate_output", "bundle")
+# The options that say where a command works, and what it writes, clears away or writes beside. What it only reads has other names.
+PLACES = ("target_dir", "planning_dir", "project_dir", "path", "file", "sections_dir", "examples_dir", "staging", "implementation_root",
+          "out", "output", "output_dir", "predicate_output", "export", "bundle", "retry_of")
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
 NEXT = "\0"  # Stands for a word that no command has.
@@ -216,6 +216,8 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "settle what does not match in the work of another agent"
     if given.get("overnight_action") in ("start", "stop"):
         return "start or stop a run"
+    if handler == "delivery.certificate.build" and not given["output"]:
+        return "put a certificate beside the checkout"
     return None
 
 
@@ -329,6 +331,11 @@ def words(text: str) -> list[str]:
     return placed(given[1], given[3:]) if given[:1] == ["cd"] and given[2:3] == ["&&"] and given[3:] else given
 
 
+def inside(root: Path, folder: str) -> bool:
+    """Whether the folder that a command names lies in the checkout, where alone a run works."""
+    return _storage.holds(root, _storage.resolve_path(root / folder))
+
+
 def placed(folder: str, words: list[str]) -> list[str]:
     """A command for a folder of the checkout, or for any where that is empty, the way `in_folder` reads it."""
     return ["sh", "-c", f"cd {shlex.quote(folder)} && {shlex.join(words)}"] if folder else words
@@ -372,13 +379,13 @@ def check(args: argparse.Namespace) -> None:
             for path in [place] if isinstance(place, str) else place:
                 _keep_in(approved["root"], path)
     given = getattr(args, "command_argv", None) or getattr(args, "argv", None) or []
-    _check(approved, given[1:] if given[:1] == ["--"] else given)
+    _check(approved, given[1:] if given[:1] == ["--"] else given, Path(getattr(args, "target_dir", None) or ""))
 
 
-def check_command(argv: list[str]) -> None:
-    """Refuse a command from a record or a plan, which a session can write, unless the user approved it."""
+def check_command(argv: list[str], where: Path) -> None:
+    """Refuse a command from a record or a plan, which a session can write, unless the user approved it and it runs in the checkout."""
     if (approved := approval()) is not None:
-        _check(approved, argv)
+        _check(approved, argv, where)
 
 
 def _keep_in(root: str, place: str | Path) -> None:
@@ -389,11 +396,12 @@ def _keep_in(root: str, place: str | Path) -> None:
                               "message.")
 
 
-def _check(approved: dict[str, Any], argv: list[str]) -> None:
+def _check(approved: dict[str, Any], argv: list[str], where: Path) -> None:
+    if not argv:
+        return
     commands, (folder, given) = approved["commands"], in_folder(argv)
-    if argv and commands is not None and not any(place in ("", folder) and covers(allowed, given, approved["decisions"])
-                                                 for place, allowed in map(in_folder, commands)):
+    if commands is not None and not any(place in ("", folder) and covers(allowed, given, approved["decisions"])
+                                        for place, allowed in map(in_folder, commands)):
         raise PermissionError(f"`{_wording.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
                               "Use one of them, or go on without it and say so in your last message.")
-    if folder:
-        _keep_in(approved["root"], Path(approved["root"], folder))
+    _keep_in(approved["root"], where / folder)
