@@ -22,6 +22,9 @@ from .request_words import stems
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
 BRINGS = re.compile(r"\s*(?:import|from|use|using|require\w*|include\w*|export\b.*\bfrom|\}\s*from|(?:const|let|var)\b.*\brequire\(|(?:jest|vi)\.mock)\b")
+# A path that a script brings something in by, and what a path leaves out.
+NEEDED = re.compile(r"""\b(?:from|import|require|mock|(?:import|require)Actual)\s*\(?\s*["'`]([^"'`\n]+)["'`]""")
+ENDING = re.compile(r"(?:/index)?(?:\.[cm]?[jt]sx?)?$")
 # Names that many modules share, so that the folder has to tell which one is meant.
 SHARED = frozenset({"index", "__init__", "mod", "lib", "main"})
 ROOTS = frozenset({"src", "lib", "app", "source", "Sources", "test", "tests", "Tests", "spec", "__tests__"})
@@ -73,10 +76,13 @@ def _package(path: str) -> str:
     return "/".join(parts[:next((at for at, part in enumerate(parts) if part in ROOTS), 0)])
 
 
-def _read(root: Path, name: str) -> str:
+def _read(root: Path, name: str, closed: set[str] | None = None) -> str:
+    """The text of a file, or none for one that is gone or that this user can't open, which `closed` then names."""
     try:
         return (root / name).read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except OSError as exc:
+        if closed is not None and not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            closed.add(f"{name}: {exc.strerror}")
         return ""
 
 
@@ -90,7 +96,7 @@ class Tests:
 
     def __init__(self, root: Path, names: Iterable[str]):
         self.root = root
-        self.gaps: list[str] = []
+        self.gaps: set[str] = set()
         self.sources: dict[str, list[str]] = defaultdict(list)
         self.spelled: dict[tuple[str, ...], list[str]] = defaultdict(list)
         self.named: dict[str, list[str]] = defaultdict(list)
@@ -145,8 +151,8 @@ class Tests:
 
     def _holding(self, tests: Iterable[str], most: int, source: str = "") -> list[str]:
         """The first of these files that hold tests, and do not just help some; with a `source`, only those that could have brought it in."""
-        texts = ((test, _read(self.root, test)) for test in tests)
-        return list(islice((test for test, text in texts if HOLDS.search(text) and (not source or _brings(text, source))), most))
+        texts = ((test, _read(self.root, test, self.gaps)) for test in tests)
+        return list(islice((test for test, text in texts if HOLDS.search(text) and (not source or _brings(text, test, source))), most))
 
     def _by_name(self, path: str, names: Collection[str], most: int, form: bool = False) -> list[str]:
         """The tests named after a file, and by its `form` also those that say its one word in another, such as `test_invoices.py` for `invoice.py`."""
@@ -163,7 +169,7 @@ class Tests:
 
     def _speaks_of(self, test: str, path: str, names: Collection[str]) -> bool:
         """Whether a test brings a file in by its path, or uses a name that it defines."""
-        text, file = _read(self.root, test), PurePosixPath(path)
+        text, file = _read(self.root, test, self.gaps), PurePosixPath(path)
         return bool(re.search(rf"\b{re.escape(file.parent.name)}\b(?:\W+import)?\W+{re.escape(file.stem)}\b", text)) or not {*NAME.findall(text)}.isdisjoint(names)
 
     def _lines(self, names: Collection[str]) -> dict[str, list[tuple[str, str]]]:
@@ -177,7 +183,7 @@ class Tests:
                 if "Perl" in str(exc):
                     return None
                 if str(exc) != "git grep failed.":  # Where it finds nothing, it says nothing.
-                    self.gaps = ["the tests that use a file's names: Git did not finish the search"]
+                    self.gaps.add("the tests that use a file's names: Git did not finish the search")
                 return b""
 
         # One pattern for all is many times faster than one for each, where Git was built with it.
@@ -212,14 +218,17 @@ class Tests:
         return sorted((test for test in score if alone or _package(test) == _package(path)), key=lambda test: (-score[test], -said[test], test))
 
 
-def _brings(text: str, source: str) -> bool:
-    """Whether a test names the file or a folder of it where it says what it needs, in languages where it has to say so. Names alone would also find
-    the tests of another file that defines the same."""
+def _brings(text: str, test: str, source: str) -> bool:
+    """Whether a test imports the file, or a folder of it that may pass its names on, in languages where it has to say so. Names alone would also
+    find the tests of another file that defines the same."""
     file = PurePosixPath(source)
     if file.suffix not in (".py", *SCRIPTS):
         return True
-    needs = {word for line in text.split("\n") if BRINGS.match(line) for word in re.findall(r"[\w-]+", line)}
-    return not needs.isdisjoint({file.stem, *file.parent.parts} - ROOTS)
+    own, whole = {file.stem, *file.parent.parts} - ROOTS, {str(file.with_suffix("")), *map(str, file.parents)}
+    if file.suffix == ".py":
+        return any(name.rpartition(".")[2] in own for line in text.split("\n") if BRINGS.match(line) for name in re.findall(r"[\w.]+", line))
+    paths = {ENDING.sub("", path) for path in NEEDED.findall(text)}
+    return any(posixpath.normpath(posixpath.join(posixpath.dirname(test), path)) in whole if path.startswith(".") else path.rpartition("/")[2] in own for path in paths)
 
 
 def _particular(path: str, text: str) -> list[str]:

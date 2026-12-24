@@ -18,6 +18,7 @@ from . import obstacles as _obstacles
 from . import output as _output
 from . import provenance as _provenance
 from . import split_plan as _split_plan
+from . import storage as _storage
 from . import test_finder as _test_finder
 from .past_changes import Change
 from .replay import ONE_READ, REACH, Replay, Score, opened, replay
@@ -82,7 +83,7 @@ def _tests(root: Path, done: Replay) -> tuple[dict[str, Any], list[str]]:
     found = [tests[0] for tests in covered.values() if tests]
     missing = [path for path in ranked if not covered[path] and not finder.unsure(path, done.sources.code[path])]
     return {"looked_up": len(found if finder.gaps else ranked), "none_found": [{"path": path, "changes": often[path]} for path in missing[:SHOWN]],
-            "command": next(filter(None, map(runner, found)), None), "example": found[0] if found else None}, finder.gaps
+            "command": next(filter(None, map(runner, found)), None), "example": found[0] if found else None}, sorted(finder.gaps)
 
 
 class _Told(_doc_check.Project):
@@ -112,9 +113,8 @@ def _instructions(root: Path, names: set[str]) -> dict[str, Any]:
 
 
 def _gaps(done: Replay, most: int, others: list[str]) -> list[str]:
-    gaps = [f"{path}: {why}" for path, why in sorted(done.sources.unread.items())] + done.sources.gaps
     shallow = ["the changes that this shallow clone leaves out: git fetch --unshallow"] if done.history.shallow and len(done.changes) < most else []
-    return shallow + others + _leftovers.few(gaps)
+    return shallow + _leftovers.few(others + done.sources.not_read)
 
 
 def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
@@ -137,7 +137,7 @@ def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
 
 def split(root: Path, name: str) -> dict[str, Any]:
     """How one file would split."""
-    path = (root / name if (root / name).is_file() else Path(name)).resolve()
+    path = _storage.existing_path(root / name if (root / name).is_file() else name)
     text = path.read_text(encoding="utf-8", errors="replace")
     plan = _split_plan.plan(path.name, text)
     report: dict[str, Any] = {"success": True, "path": path.relative_to(root).as_posix(), "bytes": len(text.encode()), "parts": [], "inside": "", "shared": [], "kept": 100}
@@ -217,7 +217,7 @@ def _notes(report: dict[str, Any]) -> list[str]:
 
 def run(args: argparse.Namespace) -> int:
     try:
-        root = _provenance.repo_root(Path(args.target_dir).resolve())
+        root = _provenance.repo_root(_storage.resolve_path(args.target_dir))
         if args.split:
             report = split(root, args.split)
         elif args.keep or args.check:

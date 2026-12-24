@@ -18,6 +18,7 @@ from . import output as _output
 from . import past_changes as _past_changes
 from . import provenance as _provenance
 from . import purpose as _purpose
+from . import storage as _storage
 from . import test_finder as _test_finder
 from .request_words import COMMON, SAID, stems
 
@@ -70,7 +71,7 @@ def _defines(text: str, named: Iterable[str]) -> list[str]:
     return list(dict.fromkeys([*named, *sorted(names, key=names.__getitem__)]))
 
 
-def _also(sources: _code_search.Sources, words: Mapping[str, str]) -> list[str]:
+def _also(root: Path, sources: _code_search.Sources, words: Mapping[str, str]) -> list[str]:
     """Other files that are named so, such as documents and settings."""
     found = []
     for path in sources.names - sources.hidden:
@@ -78,7 +79,7 @@ def _also(sources: _code_search.Sources, words: Mapping[str, str]) -> list[str]:
             named = _code_search.named(PurePosixPath(path).name)
             if held := sum(word in named for word in words):
                 found.append((-held, path.count("/"), path))
-    return [path for *_, path in sorted(found)[:NAMED]]
+    return list(islice((path for *_, path in sorted(found) if (root / path).is_file()), NAMED))
 
 
 def _search(sources: _code_search.Sources, rough: _code_search.Search, words: Mapping[str, str], before: Mapping[str, float]) -> _code_search.Search:
@@ -120,8 +121,8 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
             role = f"It defines {_markdown.some(defines, NAMED + 1)}."
         tests = covered[place.path]
         places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": tests, "run": runner(tests[0]) if tests else None})
-    return {"success": True, "words": list(dict.fromkeys(words.values())), "places": places, "more": max(0, len(ranked) - most), "also": _also(sources, words),
-            "gaps": finder.gaps + _leftovers.few([f"{path}: {why}" for path, why in sorted(sources.unread.items())], NAMED)}
+    return {"success": True, "words": list(dict.fromkeys(words.values())), "places": places, "more": max(0, len(ranked) - most), "also": _also(root, sources, words),
+            "gaps": _leftovers.few(sorted(finder.gaps) + sources.not_read, NAMED)}
 
 
 def _text(report: dict[str, Any]) -> list[str]:
@@ -140,7 +141,7 @@ def _text(report: dict[str, Any]) -> list[str]:
 
 def run(args: argparse.Namespace) -> int:
     try:
-        report = answer(_provenance.repo_root(Path(args.target_dir).resolve()), " ".join(args.words), args.limit)
+        report = answer(_provenance.repo_root(_storage.resolve_path(args.target_dir)), " ".join(args.words), args.limit)
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
     return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)

@@ -42,7 +42,7 @@ class State:
 
 
 def load(root: Path) -> State | None:
-    if not (path := root / FILE).exists():
+    if not _storage.has_record(path := root / FILE):
         return None
     held = _storage.load_json(path)
     try:

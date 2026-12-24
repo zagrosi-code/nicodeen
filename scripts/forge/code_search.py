@@ -12,6 +12,7 @@ import heapq
 import math
 from pathlib import Path, PurePosixPath
 import re
+import stat
 
 from . import change_snapshot as _change_snapshot
 from . import finish_check as _finish_check
@@ -168,6 +169,10 @@ class Sources:
     unread: dict[str, str] = field(default_factory=dict)
     gaps: list[str] = field(default_factory=list)
 
+    @property
+    def not_read(self) -> list[str]:
+        return self.gaps + [f"{path}: {why}" for path, why in sorted(self.unread.items())]
+
     def add(self, path: str, data: bytes) -> None:
         self.code[path] = data.decode("utf-8", "replace")
         if _made(path, data):
@@ -199,10 +204,15 @@ def _names(listing: bytes | None) -> set[str]:
     return {name.decode("utf-8", "replace") for name in (listing or b"").split(b"\0") if name}
 
 
+def _listed(root: Path) -> tuple[set[str], list[str]]:
+    """The files of the project, new ones among them that Git does not track yet, and the folders that are closed to this user."""
+    _, rows, gaps = _change_snapshot._rows(root, None)
+    return _names(b"\0".join(rows)), gaps
+
+
 def read(root: Path) -> Sources:
-    """The project's source files as they stand on disk, new ones among them that Git does not track yet."""
-    _, rows, _ = _change_snapshot._rows(root, None)
-    names = _names(b"\0".join(rows))
+    """The project's source files as they stand on disk."""
+    names, _ = _listed(root)
     look = _change_snapshot.look(root, first={name for name in names if is_code(name)}, others=False)
     found = Sources(names=names, unread=look.unread, gaps=look.gaps, hidden=set().union(*(_hidden(root, ignore) for ignore in IGNORES)))
     for path, data in look.texts.items():
@@ -216,18 +226,23 @@ def holding(root: Path, words: Collection[str], known: Callable[[], Iterable[str
     to matter; and a first, rough search in them. A word that a name writes in two parts, such as `rate_limit` for `ratelimit`, counts as well."""
     spelled = {word[:at] + "_" + word[at:] for word in words if len(word) > 5 for at in range(2, len(word) - 1)} | set(words)
     with ThreadPoolExecutor() as pool:
-        listed = pool.submit(_provenance.git_bytes, root, "ls-tree", "-rlz", "HEAD")
-        new = pool.submit(_provenance.git_bytes, root, "ls-files", "-z", "--others", "--exclude-standard", unread=[])
+        listing = pool.submit(_listed, root)
+        committed = pool.submit(_provenance.git_bytes, root, "ls-tree", "-rlz", "HEAD", check=False)
         held = pool.submit(_provenance.git_bytes, root, "grep", "-lzIiF", "--full-name", *(part for word in sorted(spelled) for part in ("-e", word)), check=False)
         ignored = [pool.submit(_hidden, root, ignore) for ignore in IGNORES]
-    sizes = {name.decode("utf-8", "replace"): int(meta.split()[3]) for meta, _, name in (row.partition(b"\t") for row in listed.result().split(b"\0")[:-1])
+    sizes = {name.decode("utf-8", "replace"): int(meta.split()[3]) for meta, _, name in (row.partition(b"\t") for row in (committed.result() or b"").split(b"\0")[:-1])
              if meta.startswith(b"100")}
-    found = Sources(names=sizes.keys() | _names(new.result()), hidden=set().union(*(one.result() for one in ignored)))
+    names, gaps = listing.result()
+    found = Sources(names=names, hidden=set().union(*(one.result() for one in ignored)), gaps=gaps)
     code = {name for name in found.names - found.hidden if is_code(name) and not MADE.search(name)}
     rough = []
-    for path in sorted(code & {*_names(held.result()), *_names(new.result()), *known(), *(name for name in code if not named(name).isdisjoint(words))}):
+    for path in sorted(code & {*_names(held.result()), *(names - sizes.keys()), *known(), *(name for name in code if not named(name).isdisjoint(words))}):
         try:
-            data = _plain((root / path).read_bytes()) if (root / path).is_file() and not (root / path).is_symlink() else b""
+            if not stat.S_ISREG((root / path).lstat().st_mode):
+                continue
+            data = _plain((root / path).read_bytes())
+        except (FileNotFoundError, NotADirectoryError):  # Deleted, and not committed yet.
+            continue
         except OSError as exc:
             found.unread[path] = exc.strerror or "closed to this user"
             continue

@@ -73,6 +73,8 @@ def _log(root: Path, *args: str, data: bytes | None = None) -> bytes | None:
 
 
 def read(root: Path, most: int = COMMITS) -> History:
+    if _provenance.commit_id(root, "HEAD") is None:  # Nothing is committed yet.
+        return History([], False, {})
     # A partial clone still knows the files that moved as they were.
     raw = next(filter(None, (_log(root, "-z", "--no-merges", moved, f"-{most}", "--name-status", "--format=%x1e%H%x1f%an%x1f%s%x1d", "HEAD") for moved in ("-M", "-M100%"))), b"")
     commits: list[Commit] = []
