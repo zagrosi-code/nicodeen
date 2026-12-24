@@ -6,7 +6,7 @@
     "name": "Zagrosi",
     "url": "https://github.com/zagrosi-code"
   },
-  "homepage": "https://github.com/zagrosi-code/nicodeen",
+  "homepage": "https://nicodeen.zagrosi.com",
   "repository": "https://github.com/zagrosi-code/nicodeen",
   "license": "MIT",
   "keywords": [
@@ -51,7 +51,7 @@
     ],
     "logo": "./assets/icon.svg",
     "composerIcon": "./assets/icon.svg",
-    "websiteURL": "https://github.com/zagrosi-code/nicodeen",
+    "websiteURL": "https://nicodeen.zagrosi.com",
     "privacyPolicyURL": "https://github.com/zagrosi-code/nicodeen#privacy-and-data",
     "termsOfServiceURL": "https://github.com/zagrosi-code/nicodeen/blob/main/LICENSE",
     "defaultPrompt": [
