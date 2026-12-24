@@ -51,15 +51,11 @@ nicodeen shows you the list, and you pick. After each fix it measures the same c
 | Generated or copied files that searches come up with | Hides them from searches, or takes them out of Git if you say so |
 | A file too big for one read that a split would make easier to search | Groups the functions that use each other, and [moves them](/cleanup) while checks prove that nothing else changed |
 
-An empty list is good news: no fix would have saved much reading. The report also names what helps once
-an agent has found the file, which doesn't change the number:
+An empty list is good news: no fix would have saved much reading. Vague file names and import cycles are
+never on it: on fourteen projects they held up no search.
 
-| It finds | It does |
-| --- | --- |
-| Files changed often without a test | Lists them, and [writes the tests](/write-tests) if you like |
-| Lines in `AGENTS.md` or `CLAUDE.md` that lead nowhere, or too many of them | [Repairs or shortens them](/agents-md) |
-
-Vague file names and import cycles are on neither list: on fourteen projects they held up no search.
+The report also says where `AGENTS.md` or `CLAUDE.md` leads nowhere or is too long, which nicodeen
+[repairs](/agents-md). That doesn't change the number.
 
 To see how one file would split:
 
@@ -74,7 +70,7 @@ Use nicodeen to find where retries are decided, and which tests cover that.
 ```
 
 Your agent then runs `where` with a few words. It names the places to open first, with what each is for
-and its tests:
+and the tests about it:
 
 ```text
 Source/Features/RetryPolicy.swift:29  A retry policy that retries requests using an exponential backoff for allowed HTTP methods …
@@ -83,8 +79,8 @@ Source/Features/RetryPolicy.swift:29  A retry policy that retries requests using
 ```
 
 It goes by names, definitions and what earlier changes with such words touched. On all sixteen open-source
-projects we tried, it found more past changes than a plain search. A test is named only where an import or
-a name shows what it covers. Sessions that don't ask pay nothing.
+projects we tried, it found more past changes than a plain search. It names a test only where its name or an
+import shows what it covers, so there may be others. Sessions that don't ask pay nothing.
 
 ## Run it yourself
 
@@ -107,14 +103,15 @@ Use nicodeen to fail our CI when code gets harder for agents to find.
 `agent-ready --keep` writes today's limits to `.nicodeen/agent-ready.json`, which you commit. A later
 `--keep` only lowers them, and `agent-ready --check` fails when:
 
-- a big file grows by more than 5%, or a new one passes 40,000 bytes, the most that Claude Code, Codex and
-  Gemini CLI all show whole;
-- new generated files turn up in searches;
+- a big file of code grows by more than 5%, or a new one passes 40,000 bytes, the most that Claude Code,
+  Codex and Gemini CLI all show whole (tests, pages, style sheets and queries have no limit);
+- new generated files turn up in searches, maybe only for a change that came after them;
 - a new file doesn't say what it is for, in a language where at least 80% of ten or more files do;
 - searches find clearly fewer of the kept changes.
 
-If a file has to grow, raise its number yourself.
+If a file has to grow, raise its number yourself. Limits follow files that move. A file that takes a
+deleted one's name also takes its limit, until the next `--keep`.
 
 In GitHub Actions, add it to the [checks that need no model](/ci#fail-a-build-without-a-model). It reads
 the history, so give the checkout `fetch-depth: 0`. Your agent hears of it sooner as a
-[finish check](/finish-check), which runs before it can say “done” and counts uncommitted files too.
+[finish check](/finish-check), which runs before it can say “done” and counts uncommitted files.

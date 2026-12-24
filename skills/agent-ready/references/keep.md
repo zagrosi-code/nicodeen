@@ -3,8 +3,14 @@
 `agent-ready --check` compares the project with `.nicodeen/agent-ready.json`, so commit that file first. It exits 1 and
 says what got worse, and needs Python 3.11 and the whole Git history. Time one run: large repositories take a minute.
 
-New files count before Git knows them, so that a finish check sees them. A clean checkout in CI may therefore say something
-else than a work tree with stray files.
+- New files count before Git knows them, so that a finish check sees them. A clean checkout in CI may therefore say
+  something else than a work tree with stray files.
+- Generated files count once the words of newer changes lead to them, so a change may fail over files that came in before
+  it. Say so, and which commit brought them.
+- A limit follows its file to another name or folder. A file that takes the name of a deleted one has that one's limit
+  until the next `--keep`.
+- Where two branches ran `--keep`, the file may end in a merge conflict. Take one side whole, with
+  `git checkout --theirs .nicodeen/agent-ready.json`, and run `--keep`, which brings it up to date.
 
 ## In CI
 

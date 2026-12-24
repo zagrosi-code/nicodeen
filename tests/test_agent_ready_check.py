@@ -268,6 +268,48 @@ def test_a_new_file_takes_no_ceiling_from_one_that_moved(two):
     assert [item["path"] for item in ask(two, "--check", code=1)["broken"]] == ["shop/answers.py", "shop/till.py"]
 
 
+def test_files_may_move_again_before_their_ceilings_are_committed(two):
+    git(two, "mv", "shop/new_desk.py", "shop/till.py")
+    git(two, "mv", "shop/desk.py", "shop/new_desk.py")
+    ask(two, "--keep")
+    git(two, "mv", "shop/till.py", "shop/desk.py")
+    assert ask(two, "--check")["success"]  # The last commit holds something else under the name that one of them was kept by.
+    ask(two, "--keep")
+    assert json.loads((two / FILE).read_text())["sizes"] == {"shop/desk.py": len(MAIL), "shop/new_desk.py": len(DESK)}
+
+
+def test_a_file_may_move_on_after_it_took_the_name_of_another(two):
+    (two / "shop/new_desk.py").replace(two / "shop/desk.py")
+    ask(two, "--keep")
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    commit(two, {}, "Make a till of the new desk")
+    assert ask(two, "--check")["success"]  # What Git holds under the kept name is the desk that is gone.
+
+
+def test_files_that_changed_names_between_their_ceilings_and_the_commit(two):
+    commit(two, {"shop/client.py": '"""Clients."""\n' + "CLIENT = 1\n" * 6000}, "Write clients")
+    ask(two, "--keep")
+    held = json.loads((two / FILE).read_text())
+    held["sizes"]["shop/client.py"] = (two / "shop/client.py").stat().st_size
+    commit(two, {FILE: json.dumps(held)}, "Let it be so big")
+    git(two, "mv", "shop/client.py", "shop/clients.py")
+    ask(two, "--keep")
+    for old, new in (("desk", "aside"), ("new_desk", "desk"), ("aside", "new_desk")):
+        (two / f"shop/{old}.py").rename(two / f"shop/{new}.py")
+    commit(two, {}, "Change the names of three files at once")
+    assert ask(two, "--check")["success"]  # The commit before it holds only two of the three names, but both of them as they were kept.
+
+
+def test_a_person_may_raise_the_ceiling_of_a_file_that_moved(two):
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    write(two, {"shop/till.py": DESK + "DESK = 1\n" * 1000})
+    assert broken(two) == [("size", "shop/till.py")]
+    held = json.loads((two / FILE).read_text())
+    held["sizes"]["shop/till.py"] = len(DESK) + 9000  # Beside that of its old name.
+    write(two, {FILE: json.dumps(held)})
+    assert ask(two, "--check")["success"]
+
+
 def test_a_file_that_grew_a_little_before_it_was_kept_again_moves_with_its_ceiling(shop):
     held = {f"shop/{name}.py": f'"""The {name}."""\n' + f"{name.upper()} = 1\n" * 5000 for name in ("client", "desk", "mail", "new_client")}
     commit(shop, held, "Write clients, a desk and mail")

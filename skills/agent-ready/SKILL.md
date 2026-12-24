@@ -69,8 +69,6 @@ Make each fix once, measure again, and take back what doesn't help unless the us
 
 The rest of the report helps once an agent is in the right file, and doesn't move the number:
 
-- **Changed often, and no test found.** Offer [Write tests](../write-tests/SKILL.md). Whether a test covers the files
-  under "Not looked at" is not known: search for their names first.
 - **Instructions that lead nowhere, are too long or are missing.** Follow [Agent instructions](../agents-md/SKILL.md).
 - **No word on what a file is for.** Where `where` can only list a file's definitions and you change it anyway, open it
   with one sentence in the words people ask with.
@@ -84,16 +82,17 @@ did the big files that, by the report, a split would hardly have helped.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty where --target-dir "{target_dir}" overdue invoice reminder
 ```
 
-It names the five places to open first, each with its line, what the file is for, why it came up, and the tests that an
-import or a name shows to cover it. Give it words that names in the code would hold. The report's second line says how
-many past changes it finds, next to plain search.
+It names the five places to open first, each with its line, what the file is for, why it came up, and the tests whose
+name or import shows that they are about it. Where it names no test, there may still be one: search for it. Give it words
+that names in the code would hold. The report's second line says how many past changes it finds, next to plain search.
 
 ## Keep it so
 
 1. Run `--keep` again. It only lowers what it holds. Commit `.nicodeen/agent-ready.json`.
-2. `agent-ready --check` then fails when a file outgrows its kept size by more than 5%, a new one passes 40,000 bytes,
-   new generated files turn up in searches, a new file doesn't say what it is for in a language where at least 80% of
-   ten or more files do, or clearly fewer of the kept changes are found.
+2. `agent-ready --check` then fails when a file of code outgrows its kept size by more than 5%, a new one passes 40,000
+   bytes, new generated files turn up in searches, a new file doesn't say what it is for in a language where at least 80%
+   of ten or more files do, or clearly fewer of the kept changes are found. Tests, pages, style sheets and queries have
+   no limit.
 3. Offer it for CI or as a finish check: [let a check hold it](references/keep.md).
 4. When it fails, fix the cause. Only the user raises a number in the file, for code that has to grow.
 
