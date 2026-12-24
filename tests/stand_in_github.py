@@ -197,6 +197,7 @@ def forge():
 def github(forge, monkeypatch):
     github = GitHub()
     github.add("acme/shop", access={})
+    github.real = forge.pull_requests._gh  # For a test of the caller itself.
     monkeypatch.setattr(forge.pull_requests, "_gh", github.gh)
     return github
 

@@ -30,9 +30,9 @@ def folder(root: Path) -> Path:
 
 
 def load(path: Path) -> Kept:
-    kept = _storage.load_json(path) if path.exists() else None
-    return kept if kept and kept.get("version") == 1 else {
-        "version": 1, "numbers": [], "open": 0, "labels": [], "most": 0, "issues": {}, "closed": [], "verdicts": [], "read": {}, "seen": {}, "sent": {}, "private": {}}
+    kept = _storage.load_json(path) if path.exists() else {}
+    return {"version": 1, "numbers": [], "open": 0, "labels": [], "most": 0, "issues": {}, "closed": [], "verdicts": [], "read": {}, "seen": {}, "sent": {},
+            "private": {}} | (kept if kept.get("version") == 1 else {})
 
 
 def change(path: Path, mutator: Callable[[Kept], None]) -> Kept:

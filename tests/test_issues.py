@@ -161,7 +161,8 @@ def test_a_repository_without_issues_or_without_the_issue(github, issues):
     assert "turned off" in issues("read", 1, code=1)["error"]
 
 
-def test_a_missing_or_signed_out_gh_says_what_to_do(forge, issues, monkeypatch):
+def test_a_missing_or_signed_out_gh_says_what_to_do(forge, github, issues, monkeypatch):
+    monkeypatch.setattr(forge.pull_requests, "_gh", github.real)
     monkeypatch.setattr(forge.pull_requests.shutil, "which", lambda name: None)
     assert "https://cli.github.com" in issues("read", 42, code=1)["error"]
     answers = iter([(4, "To get started with GitHub CLI, please run:  gh auth login"), (1, "gh: Bad credentials (HTTP 401)"), (1, "error connecting to github.com"),
