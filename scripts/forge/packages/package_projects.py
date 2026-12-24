@@ -202,7 +202,7 @@ class _Reading:
             self.strange(file, {_rows.mark(include)}, "takes in a file from an address, which was not read")
             self.found.remote.append(file)
             return ""
-        depth = len(self.found.root.resolve().relative_to(self.found.rest[0]).parts) if other.startswith("..") else 0  # Below the top of its repository.
+        depth = len(self.found.root.resolve().relative_to(self.found.rest[0].root).parts) if other.startswith("..") else 0  # Below the top of its repository.
         if posixpath.isabs(include) or other.split("/").count("..") > depth or "\\" in include or ":" in include:
             self.strange(file, {_rows.mark(include)}, "takes in a file outside the project, which was not read")
             self.found.lost.append(("pypi", file))
@@ -232,7 +232,7 @@ class _Reading:
             written = not only and (copied or any(source in self.files for source in self.found.sources_of(file)))
             if read.written or written:
                 pins += [_rows.Held("pypi", row.name, "", file, "", row.local, row.mark) for row in read.rows if row.local]
-            if pins and (only or file not in sources):  # What a tool wrote another file from only asks for packages.
+            if pins and (only or read.written or file not in sources):  # What somebody wrote by hand for a tool to write another file from only asks for packages.
                 self.found.locks.append(_rows.Lock(file, "pip", "pypi", pins, {}, whole=read.written or any(read.sums) or written, installs=not only))
             # Where another file says what is asked for, a line that pins nothing is one that somebody added to this one.
             self.found.wanted += [row._replace(kind="constraints") if only else row for row in read.rows if not written or not row.local and not pinned(row)]
@@ -390,11 +390,12 @@ def whole(folder: Path, *, everything: bool = False) -> Project:
             return found
         found = read(home, everything=everything, near=folder.relative_to(home).as_posix())
     lacking = _open(found)
-    for place in _upward(found.root) if lacking else ():
-        if not lacking & _speaks_of(place):
+    kinds = {kind for file in found.files.names if "/" not in file and (kind := _files.manifest(file))} or lacking
+    for place in _upward(found.root) if kinds else ():
+        if not kinds & _speaks_of(place):
             continue
         project, inside = read(place, everything=everything, near=folder.relative_to(place).as_posix()), found.root.relative_to(place).as_posix()
-        taken_in = any(project.workspace_of(ecosystem, inside) not in (None, inside) for ecosystem in lacking)
-        if taken_in or any(project.lock_of(row) for row in project.wanted if row.file.startswith(f"{inside}/") and row.file not in project.requirements):
+        taken_in = any(project.workspace_of(kind, inside) not in (None, inside) and project.run_in(kind, inside) != inside for kind in kinds)  # Whatever older lockfile lies in it.
+        if taken_in or any(project.lock_of(row) for row in project.wanted if row.ecosystem in lacking and row.file.startswith(f"{inside}/") and row.file not in project.requirements):
             return project
     return found

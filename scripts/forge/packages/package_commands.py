@@ -132,7 +132,7 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     bench = _judge(project, args, [asked[:2] for asked in typed], before if args.changed else None)
     bench.dropped = {row.name for row in before.wanted} - {row.name for row in project.wanted}
     verdicts = _worst(bench.answers(questions))
-    _demands.tell(project, verdicts, _demands.broken(project, before))
+    _demands.tell(verdicts, _demands.broken(project, before))
     hidden = [*unread, *change.open, *_unlisted(bench, change, verdicts)]
     bench.library.tidy()
     # What may hide a package that the change brought in keeps the whole from being fine.

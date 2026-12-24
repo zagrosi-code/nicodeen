@@ -66,15 +66,38 @@ def test_a_name_that_only_the_lockfile_before_called_private(forge, tmp_path, mo
                               "it was not looked up, because npm.acme.dev supplied it (package-lock.json), as the base has it"]
 
 
+NPMRC, INDEX = "registry=https://npm.acme.dev/\n", "https://pypi.acme.dev/simple"
+BERRY = '__metadata:\n  version: 8\n\n"@acme/ui@npm:^1.0.0":\n  version: %s\n  resolution: "@acme/ui@npm:%s"\n'
+UI, BILLING = {"package.json": SHOP, "pnpm-lock.yaml": PNPM}, {"requirements.txt": "helper==1.0.3\nacme-billing==1.4.0\n"}
+UI_NOW, BILLING_NOW = {"pnpm-lock.yaml": PNPM.replace("version: 1.0.0", "version: 1.1.0").replace("ui@1.0.0", "ui@1.1.0")}, {"requirements.txt": "helper==1.0.3\nacme-billing==1.5.0\n"}
+
+
+LIBRARY = "libs/billing/pyproject.toml"
+
+
+@pytest.mark.parametrize("before,gone", [({LIBRARY: '[project]\nname = "acme-billing"\n'}, LIBRARY), ({"docker/pip.conf": f"[global]\nindex-url = {INDEX}\n"}, "docker/pip.conf")])
+def test_a_name_that_the_rest_of_the_repository_gave_away(forge, tmp_path, monkeypatch, capsys, before, gone):
+    """The same for somebody who stands in a part of it."""
+    desk = Desk(forge, tmp_path, monkeypatch, capsys)
+    was, now = ({f"api/{file}": text for file, text in files.items()} for files in (BILLING, BILLING_NOW))
+    report = step_of(desk)({**was, **before}, now, gone=(gone,), folder="api", answers=made_for_python("helper", KEPT))
+    assert said(report)[0] == {"pypi:acme-billing": "not checked"} and "acme-billing" not in desk.sent and gone in said(report)[1]
+
+
 @pytest.mark.parametrize("before,after,gone,name", [
+    ({**UI, ".npmrc": f"@acme:{NPMRC}"}, UI_NOW, ".npmrc", "npm:@acme/ui"), ({**UI, ".npmrc": NPMRC}, UI_NOW, ".npmrc", "npm:@acme/ui"),
+    ({**UI, ".npmrc": NPMRC}, {**UI_NOW, ".npmrc": "registry=https://registry.npmjs.org/\n"}, "", "npm:@acme/ui"),
+    ({"package.json": SHOP, "yarn.lock": BERRY % ("1.0.0", "1.0.0"), ".yarnrc.yml": 'npmScopes:\n  acme:\n    npmRegistryServer: "https://npm.acme.dev"\n'},
+     {"yarn.lock": BERRY % ("1.1.0", "1.1.0"), ".yarnrc.yml": "nodeLinker: node-modules\n"}, "", "npm:@acme/ui"),
+    ({**BILLING, "pip.conf": f"[global]\nindex-url = {INDEX}\n"}, BILLING_NOW, "pip.conf", "pypi:acme-billing"),
+    ({"requirements.txt": f"--extra-index-url {INDEX}\n{BILLING['requirements.txt']}"}, BILLING_NOW, "", "pypi:acme-billing"),
     ({"libs/billing/pyproject.toml": '[project]\nname = "acme-billing"\n', "api/requirements.txt": "-e ../libs/billing\n"}, {"api/requirements.txt": "acme-billing==1.5.0\n"}, "libs/billing/pyproject.toml", "pypi:acme-billing"),
     ({"package.json": {"workspaces": ["packages/*"], **SHOP}, "packages/ui/package.json": {"name": "@acme/ui", "version": "1.0.0"}}, {"package.json": SHOP, "pnpm-lock.yaml": PNPM}, "packages/ui/package.json", "npm:@acme/ui"),
-    ({"requirements.txt": "helper==1.0.3\nacme-billing==1.4.0\n", "Dockerfile": "ENV PIP_EXTRA_INDEX_URL=https://pypi.acme.dev/simple\n"},
-     {"requirements.txt": "helper==1.0.3\nacme-billing==1.5.0\n"}, "Dockerfile", "pypi:acme-billing")])
+    ({**BILLING, "Dockerfile": f"ENV PIP_EXTRA_INDEX_URL={INDEX}\n"}, BILLING_NOW, "Dockerfile", "pypi:acme-billing")])
 def test_a_name_that_the_project_gave_away_is_not_asked_for_yet(forge, tmp_path, monkeypatch, capsys, before, after, gone, name):
     """Somebody has to publish it first, and until then the public registry learns a name that is not there."""
     desk = Desk(forge, tmp_path, monkeypatch, capsys)
-    verdicts, text = said(step_of(desk)(before, after, gone=(gone,)))
+    verdicts, text = said(step_of(desk)(before, after, gone=filter(None, (gone,)), answers=made_for_python("helper", KEPT)))
     assert verdicts[name] == "not checked" and name.partition(":")[2] not in desk.sent and "as the base has it" in text
     answers = made("@acme/ui", {"1.0.0": "2020-01-01"}) | made_for_python("acme-billing", {"1.5.0": "2020-01-01"})
     assert desk("check", name, "--public", "--changed", "--base", "HEAD", answers=answers)["packages"][0]["verdict"] != "not checked"

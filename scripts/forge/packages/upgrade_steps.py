@@ -70,8 +70,11 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
     tops = {**dict.fromkeys(ahead[:1], last or now), **dict.fromkeys([number for number in near[:1] if number != ahead[0]], last if last in near else now)}
     for number, than in tops.items():  # The newest of all, and the newest that promises not to break anything.
         if number not in good and number not in {stop.version for stop in result.stops}:
-            result.left_out.append(f"{number} is newer than {than}, but not yet a version to move to: {bench.unfit(facts, number, found, now)}")
-            result.ripening += [number] if bench.young(facts, number) and bench.sound(facts, number, found, now) else []
+            young = bench.young(facts, number)
+            known = _flaws.news(found, ecosystem, now) if young and bench.mends(facts, number, found, now) else found  # What speaks against the one in use as well is no reason to pass a mend by.
+            why = bench.unfit(facts, number, known, now)
+            result.left_out.append(f"{number} is newer than {than}, but not yet a version to move to: {why}")
+            result.ripening += [number] if why == young else []
     return result
 
 

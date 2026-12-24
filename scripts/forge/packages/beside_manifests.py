@@ -2,16 +2,19 @@
 
 Only what surely names no package is passed over, such as `npm ci`, `pip install -r requirements.txt` and `npx` with a program that
 the project has. A file that cannot be taken apart counts as a whole: a report may name one place too many, but never leaves one out.
+What a variable stands for is followed inside its own file only.
 """
 
 from __future__ import annotations
 
+import bisect
 import configparser
 import contextlib
 import json
 import posixpath
 import re
-from collections.abc import Callable, Iterator
+from collections import defaultdict
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from ..core import storage as _storage
@@ -59,6 +62,8 @@ VALUED = {
 OWN_VALUED = {"npm": {"-w"}, "npx": {"-w"}, "pip": {"-d", "-w"}}  # Others mean something else by these.
 WORD = re.compile(r"(?=.*[A-Za-z])(?:@?[A-Za-z0-9]|\$+[\w{(]).*")  # What can be a package, or a variable that stands for one.
 FILE = re.compile(r"\.(?:txt|in|toml|lock|cfg|json|whl|tgz|gz|zip)$")
+VARIABLE = re.compile(r"\$+[{(]*(\w+)")
+SETS = re.compile(r"""(?<![\w.${(-])\$?([A-Za-z_][\w.-]*)["']?(?:[ \t]*(?:[:?+]?=|:)|[ \t]+in[ \t])|\bENV[ \t]+(\w+)[ \t]""")  # `TOOLS=ruff`, `TOOLS: ruff`, `for TOOL in ruff`.
 SAID = re.compile(r"(?m)(?:^|[ \t])#.*$|\b(?:echo|printf)[ \t][^\n;&|]*")  # Comments, and what a script only prints.
 FOLDED = re.compile(r" *(?:- +)*(?=\S.*[:-] +>[+-]?\d?$)")  # What stands before the key of a YAML block whose lines are read as one.
 BINS = re.compile(r'(?m)"bin": \{([^{}]*)\}|^  bin:\n((?:    .*\n?)+)')
@@ -180,16 +185,44 @@ def _folded(text: str) -> str:
 
 def _commands(text: str, ours: Callable[[str], bool]) -> Iterator[tuple[str, str, int]]:
     """What commands fetch: packages, addresses, and variables that may stand for one, each with its ecosystem and its line."""
-    text = re.sub(r"\\[ \t]*\n", JOINED, SAID.sub("", text))
-    text = re.sub(r"\$\{\{(.*?)\}\}", lambda match: "$" + re.sub(r"\W+", "_", match[1]), text)
+    text = re.sub(r"\\[ \t]*\n(?:[ \t]*\n)*", lambda match: JOINED * match[0].count("\n"), SAID.sub("", text))  # In a Dockerfile, a command goes on behind a comment and an empty line.
+    text = re.sub(r"(?m)^([ \t]*)[@+-]+(?=\w)", r"\1", text)  # How make, just and a batch file are to run a line.
+    text = re.sub(r"\$?\{\{(.*?)\}\}", lambda match: "$" + re.sub(r"\W+", "_", match[1].strip().split(".", 1)[-1]), text)  # `${{ matrix.tool }}` stands for what `tool` is there.
     text = re.sub(r"""(["'])([^\s"',]+)\1[ \t]*,[ \t]*(?=["'])""", r"\2 ", text)  # `["pip", "install", "one"]` is a single command.
+    lines, signs = _values(text) if "$" in text and COMMAND.search(text) else {}, {}
     text = re.sub(r"""["'`][ \t]*[,\]]""", ";", text)  # In a list of commands, one ends with its quotes.
+    ends = [match.start() for match in re.finditer(rf"[\n{JOINED}]", text)]
     for match in COMMAND.finditer(text):
         tool = re.split("[^a-z]", match[0], maxsplit=1)[0]
         ecosystem = "npm" if tool in OF_NPM else "pypi"
         for word, place in _named(match, tool, VALUED[ecosystem] | OWN_VALUED.get(tool, set())):
             if "://" in word or WORD.fullmatch(word) and not FILE.search(word) and (ecosystem == "npm" or "/" not in word) and not (match["own"] and ours(word)):
-                yield ecosystem, word, 1 + text.count("\n", 0, place) + text.count(JOINED, 0, place)
+                yield ecosystem, " ".join((word, *(_stands(name, lines, signs) for name in VARIABLE.findall(word)))), 1 + bisect.bisect_left(ends, place)
+
+
+def _values(text: str) -> dict[str, list[str]]:
+    """By variable, the lines of a file that set it, each with those indented below it."""
+    found: dict[str, list[str]] = defaultdict(list)
+    around: list[tuple[int, set[str]]] = []  # The variables whose lines still go on, with the column of the first one.
+    for line in filter(str.strip, text.split("\n")):
+        rest = line.strip()
+        deep = line.index(rest)
+        while around and deep < around[-1][0] + (not rest.startswith("- ")):  # YAML may write the items of a list right below its key.
+            around.pop()
+        if names := {re.sub(r"\W", "_", "".join(pair)) for pair in SETS.findall(line)}:
+            around.append((deep + len(rest) - len(rest.lstrip("- ")), names))
+        for name in {name for _, names in around for name in names}:
+            found[name].append(rest)
+    return found
+
+
+def _stands(name: str, lines: Mapping[str, list[str]], signs: dict[str, str]) -> str:
+    """A sign of what a variable stands for: the lines that set it, and the same for the variables in those."""
+    if name not in signs:
+        signs[name] = ""  # For one that leads back to itself.
+        said = lines.get(name, [])
+        signs[name] = _rows.mark("\n".join((*said, *(_stands(other, lines, signs) for line in said for other in VARIABLE.findall(line)))))
+    return signs[name]
 
 
 def _named(match: re.Match[str], tool: str, valued: set[str]) -> Iterator[tuple[str, int]]:

@@ -18,6 +18,7 @@ from . import version_ranges as _ranges
 Name = tuple[str, str]  # Ecosystem and name.
 Copies = tuple[str, str, set[str], set[str], str]  # The folder, the name, the versions on the disk, those that the lockfiles there allow, and the file that nobody may have installed there.
 ENVIRONMENTS = (".venv", "venv")
+OWN = {"uv", "poetry", "pipenv"}  # Of these two, they make the first alone.
 SHARED = ("node_modules/.pnpm/node_modules", "node_modules/.bun/node_modules")  # Where pnpm and Bun link what came along with other packages.
 REQUIRES = re.compile(r"^Requires-Dist:\s*([\w.-]+)(?![^\n]*\bextra\s*==)", re.M)
 
@@ -55,9 +56,9 @@ def of_npm(root: Path, file: str, name: str, *, along: bool = False, top: str = 
     return {}
 
 
-def _environments(root: Path, folder: str) -> Iterator[tuple[str, str, Path]]:
+def _environments(root: Path, folder: str, names: Iterable[str] = ENVIRONMENTS) -> Iterator[tuple[str, str, Path]]:
     """What the virtual environments right inside a folder hold: name, version and the folder with the records of each package."""
-    for environment in ENVIRONMENTS:
+    for environment in names:
         for inside in ("[Ll]ib*/site-packages", "[Ll]ib*/*/site-packages"):  # Windows, then the others.
             for place in sorted((root / folder / environment).glob(f"{inside}/*.dist-info")):
                 title, _, version = place.name.removesuffix(".dist-info").partition("-")
@@ -116,19 +117,20 @@ def _npm_copies(project: _projects.Project, lock: _rows.Lock, names: Iterable[Na
 def _shared(project: _projects.Project) -> dict[str, tuple[list[_rows.Lock], list[tuple[str, str, Path]]]]:
     """For each folder with a virtual environment, the lockfiles whose packages may lie in it, and what does."""
     found: dict[str, tuple[list[_rows.Lock], list[tuple[str, str, Path]]]] = {}
+    own = {posixpath.dirname(lock.file) for lock in project.locks if lock.tool in OWN}  # Beside the one that they made, another is left from before.
     for lock in project.locks:
         for folder in _projects.above(posixpath.dirname(lock.file)) if lock.ecosystem == "pypi" else ():
             if folder not in found:
-                found[folder] = [], list(_environments(project.root, folder))
+                found[folder] = [], folder in own and list(_environments(project.root, folder, ENVIRONMENTS[:1])) or list(_environments(project.root, folder))
             if found[folder][1]:
                 found[folder][0].append(lock)
                 break
     return {folder: (locks, rows) for folder, (locks, rows) in found.items() if locks}
 
 
-def _belongs(lock: _rows.Lock, folder: str) -> bool:
-    """Whether the environment of a folder is surely that of a lockfile: a requirements file may stand in any folder below."""
-    return lock.tool == "pip" or posixpath.dirname(lock.file) == folder
+def _belongs(lock: _rows.Lock, folder: str, rows: list[tuple[str, str, Path]]) -> bool:
+    """Whether the environment of a folder is surely that of a lockfile: a requirements file may stand in any folder below, and a tool that calls its own `.venv` may keep it elsewhere."""
+    return lock.tool == "pip" or posixpath.dirname(lock.file) == folder and (lock.tool not in OWN or f"/{folder}/{ENVIRONMENTS[0]}/".replace("//", "/") in rows[0][2].as_posix())
 
 
 def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Name]], before: _projects.Project | None) -> Iterator[Copies]:
@@ -144,7 +146,7 @@ def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Na
             asking = [lock for lock in locks if name in names.get(lock.file, ())]
             here, locked = {version for title, version, _ in rows if title == name[1]}, set().union(*(now[lock.file].get(name, set()) for lock in asking))
             given_up = set().union(*(was.get(lock.file, {}).get(name, set()) for lock in asking)) - locked
-            apart = not any(_belongs(lock, folder) for lock in asking)
+            apart = not any(_belongs(lock, folder, rows) for lock in asking)
             loose = apart or all(lock.tool == "pip" for lock in asking) and (ruled or not here & given_up)
             if before or apart or not (loose and ruled):
                 yield folder, name[1], here, locked, asking[0].file if loose else ""
@@ -202,10 +204,10 @@ def left_over(project: _projects.Project, before: _projects.Project) -> list[Lef
     for folder, (locks, rows) in _shared(project).items():
         given_up = _given_up(project, locks, before)
         gone = {name: version for name, version, _ in rows if name in given_up and _suits("pypi", version, given_up[name][1])}
-        known = {row.name for lock in locks for row in lock.held} | {name for _, name in project.names}
+        known = {row.name for lock in locks if lock.whole for row in lock.held} | {name for _, name in project.names}  # A list written by hand leaves out what its packages need.
         kept = _by_hand(rows, known, gone) if gone else set()
         for lock in locks:
             mine = {name: version for name, version in sorted(gone.items()) if given_up[name][0] is lock}
-            stays = kept if lock.whole and _belongs(lock, folder) else mine.keys()  # What somebody wrote by hand does not say what comes along.
+            stays = kept if lock.whole and _belongs(lock, folder, rows) else mine.keys()  # What somebody wrote by hand does not say what comes along.
             found += [Left(lock, {name: mine[name] for name in mine if name not in stays}, {name: mine[name] for name in mine if name in stays})] if mine else []
     return found

@@ -363,9 +363,12 @@ class Judge(_choice.Choice):
                 verdict.notes.append(f"{asks} beside it, which this project does not have")
 
     def beside(self, asking: _rows.Wanted, name: str) -> str:
-        """The version of the package that a manifest, or else one above it, gets under a name by asking for it; nothing where none does."""
-        places = _projects.above(posixpath.dirname(asking.file))
-        rows = [row for row in self.placed.get((asking.ecosystem, name), ()) if posixpath.dirname(row.file) in places]
+        """The version of the package that a manifest, or else one above it, gets under a name by asking for it; nothing where none does.
+
+        A Python project with a lockfile of its own takes nothing from the one above it.
+        """
+        places, home = _projects.above(posixpath.dirname(asking.file)), self.home(asking) if asking.ecosystem == "pypi" else ""
+        rows = [row for row in self.placed.get((asking.ecosystem, name), ()) if posixpath.dirname(row.file) in places and (not home or self.home(row) in ("", home))]
         found = (self.project.installed(row) for row in sorted(rows, key=lambda row: places.index(posixpath.dirname(row.file))))
         return next((held.version for held in found if held), "")
 

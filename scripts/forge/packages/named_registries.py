@@ -26,26 +26,31 @@ from . import package_settings as _settings
 _SCOPE = r"(?:(?P<scope{}>@[\w.-]+):)?"
 # Words that nothing but a package manager reads, and what Git looks for to find the files that may hold one.
 _NPM = "|".join((rf"(?:p?npm|bun)_config_{_SCOPE.format(1)}registry", r"yarn_(?:npm_)?registry(?:_server)?", "npmRegistryServer", r"npmAuthenticate@\d*",
-                 r"type[\"']?:[ \t]*[\"']?npm-registry", r"(?<![\w.-])(?P<scope2>@[\w.-]+):registry"))
+                 r"type[\"']?:[ \t]*[\"']?npm-registry", r"(?<![\w.-])(?P<scope2>@[\w.-]+):registry", r"jf[ \t]+(?:rt[ \t]+)?(?:npm|pnpm|yarn)(?:-?c(?:onfig)?)?",
+                 r"artifacts[ \t]+print-settings[ \t]+npm", r"customRegistry[\"']?:[ \t]*[\"']?useFeed"))
 _PYPI = "|".join((r"pip_(?:extra_)?index_url", r"uv_(?:(?:extra_)?index_url|default_index)", "pipenv_pypi_mirror", "poetry_pypi_mirror_url", "pdm_pypi_url", r"--(?:extra-)?index-url",
-                  "--default-index", "extra-index-urls?", r"pipAuthenticate@\d*", r"type[\"']?:[ \t]*[\"']?python-index", r"pypi\.url",
+                  "--default-index", "extra-index-urls?", r"pipAuthenticate@\d*", r"type[\"']?:[ \t]*[\"']?python-index", r"pypi\.(?:[\w-]+\.)?url",
+                  r"jf[ \t]+(?:rt[ \t]+)?(?:pip(?:-?c(?:onfig)?)?|pipec|pipenv(?:-config)?|poc|poetry(?:-config)?|uv)", r"artifacts[ \t]+print-settings[ \t]+python",
                   r"poetry[ \t]+source[ \t]+add(?![^\n]*[ \t]pypi\b)(?:(?:[ \t]+-\S+(?:[ \t]+(?:default|primary|secondary|supplemental|explicit))?)*[ \t]+[\w.-]+(?=[ \t]+[\"']?\w+://))?"))
 ALONE = re.compile(rf"(?i)(?<![a-z0-9])(?:(?P<npm>{_NPM})|(?P<pypi>{_PYPI})|codeartifact[ \t]+(?:login|get-authorization-token)(?:[^\n]*?--tool[ =]+(?P<tool>npm|pip|twine))?)(?![a-z0-9])")
 WORDS = ("config_registry", "yarn_registry", "npm_registry", ":registry", "npmRegistryServer", "Authenticate@", "npm-registry", "index_url", "index-url", "default_index", "default-index",
-         "pypi_mirror", "pypi_url", "pypi.url", "python-index", "source add", "codeartifact")
+         "pypi_mirror", "pypi_url", "pypi.url", "pdm config", "python-index", "source add", "codeartifact", "jf ", "print-settings", "useFeed")
 READ_BY_PEOPLE = ("*.md", "*.mdx", "*.rst", "*.adoc", "*.txt", "*.html", "*.htm", "*.svg", "*.lock")
 PROGRAM = re.compile(r"\.(?:[cm]?[jt]sx?|vue|svelte|pyi?|ipynb|rb|go|rs|java|kt|php|cs|c|cc|cpp|h|swift)$")  # Code may only speak of such words, so an address has to stand there.
 # Words of everyday use, the files in which they count, and what Git looks for there.
 _VALUE = r"(?P<value>(?:\$\{\{[^}]*\}\}|\$\(\w+\)|[^\s\"'`,\])])+)"
 _BEFORE = r"[\s\"'`,:=\[(]+(?:[\w.-]+=(?=\w+://))?"
-_NPM_TOO = "|".join(("registry-url", rf"--{_SCOPE.format(1)}registry", r"config[ \t]+set[ \t]+[\"']?registry", r"(?P<bare>(?-i:(?<![\w.:-])registry(?=[ \t]*=)))"))
-_PYPI_TOO = "|".join((r"index[-_]urls?", "uv_index", "--index", r"find[-_]links", r"pypi[-_](?:url|mirror(?:_url)?)", r"pip[\d.]*[ \t]+(?:install|download|wheel)\b[^\n]*?[ \t]-i"))
+_FEW = r"[ \t]+(?:[^\s;&|]+[ \t]+){0,4}?"  # Options may stand between the words of a command.
+_NPM_TOO = "|".join(("registry-url", rf"--{_SCOPE.format(1)}registry", rf"(?:npm|yarn|bun|config){_FEW}set{_FEW}[\"']?registry", r"(?P<bare>(?-i:(?<![\w.:-])registry(?=[ \t]*=)))"))
+_PYPI_TOO = "|".join((r"index[-_]urls?", "uv_index", "--index", r"find[-_]links", r"pypi[-_](?:url|mirror(?:_url)?)"))
 VALUED = re.compile(rf"(?i)(?:(?P<npm>{_NPM_TOO})|(?:{_PYPI_TOO}))\b{_BEFORE}{_VALUE}")
+PIP = re.compile(r"""\bpip[\d.]*(?:[ \t]+-\S+)*[ \t]+(?:install|download|wheel)\b((?:[^\n;&|"']|"[^"\n]*"|'[^'\n]*')*)""")
+SHORT = re.compile(rf"""(?<=[ \t])-[if][ \t"'=]*{_VALUE}""")  # `-i URL` and `-f URL`, which mean something else to other programs.
 VALUE, NEXT = re.compile(_BEFORE + _VALUE), re.compile(rf"[\s\"'-]*(?:(?:value|url)[\"']?[ \t]*[:=][\s\"']*)?(?=\w+://){_VALUE}")
 FILES = ("*.yml", "*.yaml", "*.sh", "*.bash", "*.zsh", "*.ps1", "*.cmd", "*.bat", "*.mk", "*.toml", "*.cfg", "*.ini", "*.conf", "*npmrc*", "*pip.conf*", "*.env*", "*.husky/*", "*Dockerfile*",
          "*Containerfile*", "*Makefile*", "*ustfile", "*Procfile", "*Jenkinsfile", "*devcontainer.json", "*package.json", "*renovate*", "bin/*", "*/bin/*", "scripts/*", "*/scripts/*")
-SOUGHT = ("registry", "index-url", "index_url", "uv_index", "--index", "find-links", "find_links", "pypi-", "pypi_", " -i ")
-HINTS = ("registry", "index", "links", "pip", "pypi", "source add", "codeartifact", "authenticate@")  # One of these stands in every line that counts.
+SOUGHT = ("registry", "index-url", "index_url", "uv_index", "--index", "find-links", "find_links", "pypi-", "pypi_", "-i ", "-f ")
+HINTS = ("registry", "index", "links", "pip", "pypi", "source add", "codeartifact", "authenticate@", "jf ", "print-settings", "usefeed")  # One of these stands in every line that counts.
 WRITTEN = 5000  # The length of the longest line that somebody may have written.
 SEARCHED = re.compile("|".join(fnmatch.translate(name.lower()) for name in FILES))
 VARIABLE = re.compile(r"\$\{?(?:env:)?(\w+)\}?|\$\((\w+)\)|%(\w+)%")
@@ -86,6 +91,9 @@ def _in_text(file: str, text: str) -> Iterator[Named]:
     """What the lines of one file name, public registries included."""
     lines, program = text.splitlines(), PROGRAM.search(file) is not None and posixpath.basename(file) not in _files.BESIDE
     everyday = not program and SEARCHED.match(file.lower())
+    if everyday and "pip" in text:
+        whole = re.sub(r"\\[ \t]*\n(?:[ \t]*\n)*", " ", re.sub(r"(?m)^[ \t]*(?:#|;|//).*$", "", text))  # Each command on one line.
+        yield from (Named("pypi", "", host, file) for words in PIP.findall(whole) for match in SHORT.finditer(words) if (host := _stands(match["value"], text)))
     for number, line in enumerate(lines):
         lowered = line.lower()
         if len(line) > WRITTEN or not any(hint in lowered for hint in HINTS) or line.lstrip().startswith(("#", ";", "//")):
@@ -129,10 +137,11 @@ def _environments(project: _projects.Project, top: Path) -> Iterator[str]:
 
 
 def _every(project: _projects.Project) -> Iterator[Named]:
-    top, rest = project.rest
+    whole, rest = project.rest
+    top = whole.root
     for file in rest:
         kind = _settings.reader(file)
-        for line in _settings.read_file(top / file, file, kind, {}, posixpath.dirname(file)) if kind and not _files.of_others(file) else ():
+        for line in _settings.of_file(whole, file, kind=kind) if kind and not _files.of_others(file) else ():
             if line.key.startswith("@") or line.key in (_settings.DEFAULT, _settings.EXTRA, _settings.MIRROR, _settings.LOST):
                 yield Named(line.ecosystem, line.key if line.key.startswith("@") else "", line.host, file)
     for file in dict.fromkeys((*_searched(top, project.commit), *(() if project.commit else _environments(project, top)))):

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import posixpath
-from collections.abc import Iterable, Iterator
-from pathlib import Path
+from collections.abc import Callable, Iterable, Iterator
 
-from ..core import storage as _storage
 from . import package_files as _files
 from . import package_locks as _locks
 from . import package_rows as _rows
@@ -31,15 +29,12 @@ def told(file: str, text: str) -> Iterator[Name]:
             yield ecosystem, _rows.python_name(name) if ecosystem == "pypi" else name
 
 
-def around(root: Path, aside: Iterable[str], nested: Iterable[str], rest: tuple[Path, list[str]]) -> dict[Name, str]:
-    """The names in manifests of tests and examples, of the repositories inside this one and of the one that it is a part of, and where each of them stands."""
-    files = [(root, file) for file in (*aside, *(f"{folder}/{file}" for folder in nested for file in _files.on_disk(root / folder).names))]
-    files += [(rest[0], file) for file in rest[1]]
+def around(places: Iterable[tuple[Callable[[str, int], bytes], list[str]]]) -> dict[Name, str]:
+    """The names in the manifests among some files, each with the file that it stands in. With the files comes what reads them."""
     found: dict[Name, str] = {}
-    for place, file in files:
-        if posixpath.basename(file) in _files.MANIFESTS:
-            try:
-                found |= dict.fromkeys(told(file, _locks.decoded(_storage.read_no_follow(str(place / file), LARGEST))), file)
-            except (OSError, ValueError, RecursionError):
-                continue  # What cannot be read gives no name away.
+    for data, file in ((data, file) for data, files in places for file in files if posixpath.basename(file) in _files.MANIFESTS):
+        try:
+            found |= dict.fromkeys(told(file, _locks.decoded(data(file, LARGEST))), file)
+        except (OSError, ValueError, RecursionError):
+            continue  # What cannot be read gives no name away.
     return found

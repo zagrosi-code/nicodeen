@@ -8,13 +8,17 @@ from package_fixtures import (
     HELD,
     KEPT,
     NEXT,
+    PYTHON,
     Desk,
     flaw,
     made,
     made_for_python,
     npm_lock,
+    uv_lock,
 )
 from runtime_support import load_runtime
+
+HOLDS = "lockfileVersion: '9.0'\nimporters:\n  %s:\n    dependencies:\n      helper:\n        specifier: ^1.0.0\n        version: %s\npackages:\n  helper@%s:\n    resolution: {integrity: sha512-a}\n"
 
 
 @pytest.fixture(scope="module")
@@ -67,6 +71,24 @@ def test_a_flawed_copy_of_a_package_that_the_project_asks_for_too(desk):
     assert report["fix_first"] == [] and [(row["package"], row["has"]) for row in report["came_along"]["packages"]] == [("npm:helper", "1.0.3")] and report["current"] == 1
 
 
+def of_members(tool):
+    """A workspace whose member `core` lies beside a lockfile of its own, with another version."""
+    if tool == "uv":
+        return {"pyproject.toml": '[tool.uv.workspace]\nmembers = ["core"]\n', "uv.lock": uv_lock(helper="1.0.3"), "core/pyproject.toml": PYTHON % '"helper>=1"', "core/uv.lock": uv_lock(helper="1.0.0")}
+    core, file = {"name": "core", "dependencies": {"helper": "^1.0.0"}}, "package-lock.json" if tool == "npm" else "pnpm-lock.yaml"
+    held = [npm_lock(core, {"helper": version}) if tool == "npm" else HOLDS % (place, version, version) for place, version in (("core" if tool == "pnpm" else ".", "1.0.3"), (".", "1.0.0"))]
+    around = {"package.json": {"name": "shop", "workspaces": ["core"]}, **({} if tool == "npm" else {"pnpm-workspace.yaml": "packages: [core]\n"})}
+    return {**around, file: held[0], "core/package.json": core, f"core/{file}": held[1]}
+
+
+@pytest.mark.parametrize("tool,has", [("uv", "1.0.3"), ("npm", "1.0.3"), ("pnpm", "1.0.3"), ("pnpm with one for each", "1.0.0")])
+def test_an_older_lockfile_in_a_member_that_somebody_stands_in(desk, tool, has):
+    """An install there takes the lockfile of the workspace. pnpm alone can be told to give each member one of its own."""
+    desk.write(of_members(tool))
+    report = desk("outdated", folder="core", answers=made(versions={**KEPT, "2.0.0": "2026-01-01"}) | made_for_python("helper", {**KEPT, "2.0.0": "2026-01-01"}))
+    assert [(row["package"].partition(":")[2], row["has"]) for row in report["one_at_a_time"]] == [("helper", has)], report
+
+
 def test_a_flawed_version_that_a_member_of_the_workspace_asks_for(desk):
     """The lockfile holds the mended version too, for somebody else."""
     root, web = {"workspaces": ["packages/*"], "dependencies": {"helper": "^1.1.0"}}, {"name": "web", "dependencies": {"helper": "^1.0.0"}}
@@ -111,6 +133,26 @@ def test_newer_types_wait_for_the_package_that_they_describe(desk):
     assert [step["to"] for step in plan["steps"]] == ["1.0.4"] and plan["left_out"][0].endswith(f"not yet a version to move to: {why}") and not plan["ripening"]
     behind, plan = project("2.0.0")
     assert [row["package"] for row in behind["one_at_a_time"]] == ["npm:@types/helper"] and [step["to"] for step in plan["steps"]] == ["1.0.4", "2.0.3"]
+
+
+def test_types_wait_for_a_package_that_another_one_brought_in(desk):
+    """NestJS brings express 4, and nobody asks for it by name: types for express 5 are none to move to there either."""
+    manifest = {"dependencies": {"gadget": "^1.0.0"}, "devDependencies": {"@types/helper": "^1.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"gadget": "1.0.0", "helper": "1.2.0", "@types/helper": "1.0.0"}, {"gadget": {"dependencies": {"helper": "^1"}}})})
+    answers = made("helper", {"1.2.0": "2020-01-01"}) | made("gadget", {"1.0.0": "2020-01-01"}) | made("@types/helper", {"1.0.0": "2020-01-01", "1.0.4": "2025-01-01", "2.0.3": "2026-01-01"})
+    behind = desk("outdated", answers=answers)
+    assert behind["one_at_a_time"] == [] and [row["to"] for row in behind["together"]["packages"]] == ["1.0.4"]
+    assert behind["waiting"][0]["why"] == "it describes a newer helper than 1.2.0, which is in use, and moves along with that one"
+    assert [step["to"] for step in desk("upgrade", "@types/helper", answers=answers)["steps"]] == ["1.0.4"]
+
+
+def test_types_that_are_ahead_already_still_get_their_patches(desk):
+    """`@types/passport` 1 describes passport 0.7: the numbers of the two were never the same. What their next line describes, nobody knows from the numbers."""
+    manifest = {"dependencies": {"helper": "^0.7.0"}, "devDependencies": {"@types/helper": "^1.0.12"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "0.7.0", "@types/helper": "1.0.12"})})
+    behind = desk("outdated", answers=made("helper", {"0.7.0": "2023-01-01"}) | made("@types/helper", {"1.0.12": "2022-01-01", "1.0.17": "2024-01-01", "2.0.0": "2026-01-01"}))
+    assert behind["together"]["packages"] == [{"package": "npm:@types/helper", "has": "1.0.12", "to": "1.0.17"}]
+    assert behind["one_at_a_time"] == [] and [row["newest"] for row in behind["waiting"]] == ["2.0.0"]
 
 
 def test_where_no_version_is_free_of_flaws_the_one_with_fewer_is_worth_a_step(desk):

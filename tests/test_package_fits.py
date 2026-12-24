@@ -12,6 +12,7 @@ from package_fixtures import (
     made,
     made_for_python,
     npm_lock,
+    said,
     step_of,
     uv_lock,
 )
@@ -187,13 +188,17 @@ def test_an_extra_that_the_project_asks_for_holds_too(desk):
         assert [row["package"] for held in report["held_back"] for row in held["held_by"]] == ["pypi:celery"] * (len(stops) == 1)
 
 
-def side_by_side(desk, native, plain):
+def typescripts(native, plain, helper="1.0.0", **says):
     """TypeScript 7 beside 6, as Microsoft advises: another package lies under the name `typescript`."""
     manifest = {"name": "shop", "license": "MIT", "devDependencies": {"@typescript/native": f"npm:typescript@^{native}", "helper": "^1.0.0", "typescript": f"npm:@typescript/typescript6@^{plain}"}}
-    lock = npm_lock(manifest, {"helper": "1.0.0"})
+    lock = npm_lock(manifest, {"helper": helper}, {"helper": says})
     lock["packages"] |= {f"node_modules/{place}": {"name": name, "version": version, "resolved": f"https://registry.npmjs.org/{name}/-/{name.split('/')[-1]}-{version}.tgz"}
                          for place, name, version in (("@typescript/native", "typescript", native), ("typescript", "@typescript/typescript6", plain))}
-    desk.write({"package.json": manifest, "package-lock.json": lock})
+    return {"package.json": manifest, "package-lock.json": lock}
+
+
+def side_by_side(desk, native, plain):
+    desk.write(typescripts(native, plain))
 
 
 def test_a_peer_is_what_lies_under_its_name(desk):
@@ -238,6 +243,20 @@ def test_a_python_project_beside_it_holds_nothing(desk, more, held):
     assert bool(desk("upgrade", "helper", answers=answers)["held_back"]) is held
     row, = desk("outdated", answers=answers)["one_at_a_time"]
     assert row["package"] == "pypi:helper" and row.get("held_by", []) == ["gadget"] * held
+
+
+@pytest.mark.parametrize("file,held,named", [("tools/pyproject.toml", "2.0", False), ("tools/requirements.txt", "1.0", True)])
+def test_a_python_project_takes_nothing_from_the_one_above_it(desk, file, held, named):
+    """The app still has Pydantic 1, and its tools have 2 in a lockfile of their own. Where a list that nobody locks stands below, it may go into the app's environment."""
+    desk.write({"pyproject.toml": PYTHON % '"helper>=1,<2"', "uv.lock": uv_lock(helper="1.0"), file: PYTHON % '"gadget>=1"' if file.endswith("toml") else "gadget==1.0\n"})
+    if not named:
+        desk.write({"tools/uv.lock": uv_lock(gadget="1.0", helper=held)})
+    answers = made_for_python("gadget", {"1.0": ("2020-01-01", ["helper"]), "2.0": ("2026-01-01", ["helper>=2"])}) | made_for_python("helper", {"1.0": "2020-01-01", "2.0": "2025-01-01"})
+    step, = desk("upgrade", "gadget", answers=answers)["steps"]
+    assert step["to"] == "2.0" and [(row["package"], row["has"]) for row in step.get("needs") or ()] == [("pypi:helper", "1.0")] * named, step
+    answers = made_for_python("gadget", {"1.0": ("2020-01-01", ["helper"]), "2.0": ("2026-01-01", ["helper<2"])}) | made_for_python("helper", {"1.0": "2020-01-01", "2.0": "2025-01-01"})
+    desk.write({"pyproject.toml": PYTHON % '"helper>=2"', "uv.lock": uv_lock(helper="2.0")})  # What the app has moved on to refuses nothing below either.
+    assert [step["to"] for step in desk("upgrade", "gadget", "--fresh", answers=answers)["steps"]] == ["2.0"] * (not named)
 
 
 def test_what_a_step_asks_for_is_no_holder(desk):
@@ -360,3 +379,12 @@ def test_a_package_that_came_with_a_peer_that_does_not_fit(step):
     report = step(before, locked("1.0.0", "^2"), answers=made("gadget", {"1.0.0": "2020-01-01"}))
     row, = report["packages"]
     assert row["package"] == "npm:gadget" and row["reasons"] == ["it needs helper ^2, and package-lock.json has 1.0.0"]
+
+
+def test_a_peer_of_a_change_is_what_lies_under_its_name(step):
+    """A linter for TypeScript 6 finds it under that name, whatever version the package of the same name has beside it."""
+    peers = {"peerDependencies": {"typescript": "^5.6.3 || ^6.0.0"}}
+    answers = made(versions={"1.0.0": "2020-01-01", "1.1.0": ("2025-01-01", peers)}) | made("@typescript/typescript6", {"6.0.2": "2026-01-01", "7.0.0": "2026-10-01"}) | made("typescript", {"7.0.2": "2026-07-01"})
+    assert said(step(typescripts("7.0.2", "6.0.2"), typescripts("7.0.2", "6.0.2", "1.1.0", **peers), answers=answers)) == ({"npm:helper": "fine"}, "")
+    row, = step(typescripts("7.0.2", "6.0.2", "1.1.0", **peers), typescripts("7.0.2", "7.0.0", "1.1.0", **peers), answers=answers)["packages"]
+    assert row["package"] == "npm:@typescript/typescript6" and "no version of it in package-lock.json suits those that need it beside them: helper 1.1.0 works with ^5.6.3 || ^6.0.0" in row["reasons"]

@@ -128,7 +128,7 @@ def _written_from(text: str) -> tuple[bool, tuple[str, ...]]:
     if not WRITTEN.search(head):
         return False, ()
     words = head.split()
-    outputs = {word for before, word in zip(words, words[1:]) if before in ("-o", "--output-file", "-c", "--constraint")}
+    outputs = {word for before, word in zip(words, words[1:]) if before in ("-o", "--output-file", "-c", "--constraint", "--constraints")}
     named = [word for word in words if not word.startswith("-") and word not in outputs and re.search(r"\.(?:in|txt|toml|cfg|py)$", word)]
     return True, tuple(dict.fromkeys([*named, *(source for source, sign in SILENT.items() if sign.search(head))]))
 

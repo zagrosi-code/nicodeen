@@ -244,7 +244,7 @@ class _Comparison:
 
     def commands(self) -> Iterator[str]:
         """The registries that the commands, images and workflows of the repository name now and that none of them named before."""
-        top = self.now.rest[0]
+        top = self.now.rest[0].root
         touched = {(self.now.root.resolve() / file).relative_to(top).as_posix(): file for file in self.touched}
         if new := {row[:3]: row for row in _registries.read(self.now) if row.file in touched and row.host not in _rows.OPEN - _rows.ANYBODY and self.only in ("", row.ecosystem)}:
             for key in sorted(new.keys() - {row[:3] for row in _registries.read(self.before)}):

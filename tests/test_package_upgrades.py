@@ -329,15 +329,41 @@ def test_an_alias_and_a_patched_entry_keep_their_form(desk):
     assert "  patched by this project (package.json): make the patch for helper again, or drop it" in desk("upgrade", "helper", answers=made(), text=True)
 
 
+def pipfile(python):
+    lock = {"_meta": {"requires": {}, "sources": [{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}]}, "default": {"helper": {"version": "==1.0"}}, "develop": {}}
+    return {"Pipfile": f'[packages]\nhelper = "*"\n\n[requires]\n{python}\n', "Pipfile.lock": lock}
+
+
 def test_the_python_of_a_pipfile_counts(desk):
     """pipenv takes no version that needs another Python than the one in `[requires]`."""
-    lock = {"_meta": {"requires": {"python_version": "3.10"}, "sources": [{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}]}, "default": {"helper": {"version": "==1.0"}}, "develop": {}}
     answers = made_for_python("helper", {"1.0": "2020-01-01", "1.4": "2025-01-01", "1.5": "2026-01-01"})
     answers["pypi helper"]["releases"]["1.5"][0]["requires_python"] = ">=3.13"
     for wanted, target in (('python_version = "3.10"', "1.4"), ('python_full_version = "3.13.2"', "1.5"), ("", "1.5")):
-        desk.write({"Pipfile": f'[packages]\nhelper = "*"\n\n[requires]\n{wanted}\n', "Pipfile.lock": lock})
+        desk.write(pipfile(wanted))
         assert desk("upgrade", "helper", answers=answers)["target"] == target
         assert [row["to"] for row in desk("outdated", answers=answers)["together"]["packages"]] == [target]
+
+
+
+def with_uv(python):
+    return {"pyproject.toml": (PYTHON % '"helper>=1"').replace(">=3.11", python), "uv.lock": uv_lock(helper="1.0")}
+
+
+POETRY = {"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.9"\nhelper = "^1.0"\n',
+          "poetry.lock": '[[package]]\nname = "helper"\nversion = "1.0"\noptional = false\n\n[metadata]\nlock-version = "2.1"\npython-versions = "^3.9"\ncontent-hash = "x"\n'}
+
+
+@pytest.mark.parametrize("files,lowest,fits", [
+    (pipfile('python_version = "3.9"'), ">=3.9", True), (pipfile('python_version = "3"'), ">=3.9", True), (pipfile('python_full_version = "3.9.1"'), ">=3.9", False),
+    ({"requirements.txt": "helper==1.0\n", ".python-version": "3.9\n"}, ">=3.9", True), (with_uv(">=3.9"), ">=3.8", True), (with_uv(">=3.9"), ">=3.9", False), (with_uv(">=3.9"), "<3.9,>=3.8", False),
+    (with_uv("==3.9.*"), ">=3.8", True), (with_uv("==3.9.*"), ">=3.9", False), (POETRY, ">=3.8", False)])
+def test_a_package_that_passes_over_the_first_releases_of_a_python(desk, files, lowest, fits):
+    """cryptography does. Pipenv and pip take it on any later one, uv asks where its range begins, and Poetry wants it to run on each Python that the project names."""
+    answers = made_for_python("helper", {"1.0": "2024-01-01", "1.1": "2026-01-01"}, flaw("helper", mended="1.1", ecosystem="PyPI"))
+    answers["pypi helper"]["releases"]["1.1"][0]["requires_python"] = f"{lowest}, !=3.9.0, !=3.9.1"
+    desk.write(files)
+    report = desk("upgrade", "helper", answers=answers)
+    assert [step["to"] for step in report["steps"]] == ["1.1"] * fits, report
 
 
 def test_a_bound_that_hides_the_mended_version_is_what_stands_in_the_way(desk):

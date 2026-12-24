@@ -219,6 +219,49 @@ def test_what_a_hand_installed_tool_needs_may_stay(desk):
         "uv.lock no longer holds attrs 26.1.0, which the disk still has and something may need, so the checks may pass only because of that"], report
 
 
+@pytest.mark.parametrize("after,left", [("attrs==26.1.0\n", []), ("", ["attrs 26.1.0"])])
+def test_what_a_package_of_a_hand_written_list_needs_may_stay(desk, after, left):
+    """The app gives attrs up, and jsonschema of the developers' own list needs it: that list only names what somebody thought of."""
+    tools = {"requirements-dev.txt": "jsonschema==4.25.0\n", **installed("jsonschema", "4.25.0", needs=["attrs>=22.2.0"])} if after else {}
+    commit(desk, tools)
+    python_step(desk, "uv")
+    drop(desk, "py")
+    report = desk("step", "end")
+    assert [name for row in report["left_over"] for name in row["packages"]] == left, report
+    assert not after or report["gaps"] == ["uv.lock no longer holds attrs 26.1.0, which the disk still has and something may need, so the checks may pass only because of that"]
+
+
+def test_a_step_from_a_member_with_an_older_lockfile_of_its_own(desk):
+    """The step went into the lockfile of the workspace, and the old one never moves."""
+    core = PYTHON % '"helper>=1"'
+    commit(desk, {"pyproject.toml": '[tool.uv.workspace]\nmembers = ["core"]\n', "uv.lock": uv_lock(helper="1.0"), "core/pyproject.toml": core, "core/uv.lock": uv_lock(helper="0.9"),
+                  "core/runner.py": RUNNER, "core/own.txt": OK})
+    assert desk("step", "begin", "--check", runs("own"), folder="core")["success"]
+    desk.write({"uv.lock": uv_lock(helper="2.0")})
+    report = desk("step", "end", folder="core")
+    assert report["success"] and [(row["package"], row["to"]) for row in report["moved"]] == [("pypi:helper", "2.0")], report
+
+
+def test_an_old_environment_beside_that_of_the_tool_counts_for_nothing(desk):
+    """uv makes .venv and takes packages away there alone, so nobody can clear up a venv from before with its command."""
+    python_step(desk, "uv")
+    drop(desk, "attrs", "py")
+    desk.write({**installed("attrs", "26.1.0", folder="venv"), **installed("pytest", "7.1.3", folder="venv")})
+    report = desk("step", "end")
+    assert report["success"] and report["left_over"] == [] and report["not_installed"] == [], report
+
+
+@pytest.mark.parametrize("tool,refused", [("uv", False), ("poetry", False), ("pipenv", False), ("pdm", True)])
+def test_an_environment_that_the_tool_did_not_make(desk, tool, refused):
+    """Poetry keeps its own in a folder far away, and a venv in the project may be older than that. PDM takes whichever it finds."""
+    file, lock, _ = LOCKED[tool]
+    manifest = {"Pipfile": '[packages]\npytest = "*"\n'} if tool == "pipenv" else {"pyproject.toml": PYTHON % '"pytest"'}
+    commit(desk, {**manifest, file: lock(NEW), **installed("pytest", "7.1.3", folder="venv")})
+    report = begin(desk, "unit")
+    assert report["success"] is not refused and report.get("not_installed", []) == ["pytest 7.1.3 instead of 7.4.4"] * refused, report
+    assert refused or report["gaps"] == [f"{file} names other versions than the environment here holds (pytest 7.1.3 instead of 7.4.4). If the checks go by that file, install it and begin again"]
+
+
 @pytest.mark.parametrize("files", [
     installed("attrs", "25.1.0"),  # Another version than the lockfile ever had.
     {"pyproject.toml": PYTHON % '"pytest", "attrs"'},  # Somebody asks for it by name now, whatever else the lockfile lacks then.

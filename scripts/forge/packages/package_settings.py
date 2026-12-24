@@ -352,9 +352,9 @@ def reader(file: str) -> Reader | None:
     return FILES.get(name) or (("pypi", _requirements) if name not in _files.MANIFESTS and _files.manifest(file) else None)
 
 
-def of_file(project: _projects.Project, file: str) -> list[Setting]:
-    """What one file says about registries, as the project or its commit has it. No variable is filled in; nothing where there is no such file."""
-    kind = ("pypi", _requirements) if file in project.requirements else FILES.get(posixpath.basename(file))
+def of_file(project: _projects.Project, file: str, env: Mapping[str, str] | None = None, kind: Reader | None = None) -> list[Setting]:
+    """What one file says about registries, as the project or its commit has it. Without `env`, no variable is filled in; nothing where there is no such file."""
+    kind = kind or (("pypi", _requirements) if file in project.requirements else FILES.get(posixpath.basename(file)))
     if kind is None:
         return []
     try:
@@ -362,7 +362,7 @@ def of_file(project: _projects.Project, file: str) -> list[Setting]:
     except (OSError, ValueError):
         lost = not project.commit and _files.there(project.root / file)
         return [Setting(kind[0], LOST, UNREAD, file)] if lost else []
-    return _said(data, file, kind, {}, posixpath.dirname(file))
+    return _said(data, file, kind, env or {}, posixpath.dirname(file))
 
 
 def environment(env: Mapping[str, str]) -> list[Setting]:
@@ -371,14 +371,18 @@ def environment(env: Mapping[str, str]) -> list[Setting]:
 
 
 def of_the_project(project: _projects.Project, env: Mapping[str, str]) -> list[Setting]:
-    """What the files of the project say, each line with the folder that it stands in."""
-    found = []
+    """What the files of the project say, each line with the folder that it stands in. A file that Git does not know is the same for every commit."""
+    def lines(file: str, kind: Reader) -> list[Setting]:
+        if project.commit and (file in names or file in project.changed):
+            return of_file(project, file, env) if file in names else []
+        return read_file(project.root / file, file, kind, env, posixpath.dirname(file))
+
+    found, names = [], set(project.files.names)
     others = {posixpath.dirname(file) for file in project.files.names if posixpath.basename(file) in FILES and not _files.of_others(file)}  # Such as one beside a Dockerfile.
     for folder in sorted({above for inside in project.folders for above in _projects.above(inside)} | others):
         for name, kind in FILES.items():
-            file = posixpath.join(folder, name)
-            found += read_file(project.root / file, file, kind, env, folder)
+            found += lines(posixpath.join(folder, name), kind)
     for file in project.requirements:
-        found += read_file(project.root / file, file, ("pypi", _requirements), env, posixpath.dirname(file))
+        found += lines(file, ("pypi", _requirements))
     found += [Setting("pypi", EXTRA, UNREAD, file) for file in project.remote]
     return found + [Setting(ecosystem, LOST, UNREAD, file) for ecosystem, file in project.lost]

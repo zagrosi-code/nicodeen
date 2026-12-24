@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import posixpath
 import re
@@ -110,19 +111,22 @@ class Project:
                        _around=None, _folders=None, _pythons=None, _index={}, _answering={})
 
     @functools.cached_property
-    def rest(self) -> tuple[Path, list[str]]:
-        """The top of the repository that this folder is a part of, and the files that lie elsewhere in it."""
-        root = self.root.resolve()
-        try:
+    def rest(self) -> tuple[Project, list[str]]:
+        """The repository that this folder is a part of, of which nothing is read but the names of its files, and those that lie elsewhere in it."""
+        root = top = self.root.resolve()
+        with contextlib.suppress(ValueError):  # Without Git, nobody can tell what else belongs to it.
             top = _provenance.repo_root(root)
-        except ValueError:  # Without Git, nobody can tell what else belongs to it.
-            return root, []
-        return top, [file for file in _files.on_disk(top).names if not (top / file).is_relative_to(root)] if top != root else []
+        whole = Project(top, self.commit)
+        if top != root:
+            whole.files, whole.changed = (_files.in_commit(top, self.commit), _files.moved(top, self.commit)) if self.commit else (_files.on_disk(top), set())
+        return whole, [file for file in whole.files.names if not (top / file).is_relative_to(root)]
 
     def around(self) -> dict[tuple[str, str], str]:
         """The names of the packages in manifests that are not read here: those of examples and tests, of the repositories inside this one and of the rest of its own."""
         if self._around is None:
-            self._around = _own.around(self.root, [*self.aside, *sorted(self.lent)], self.files.nested, self.rest)
+            whole, rest = self.rest
+            nested = [f"{folder}/{file}" for folder in self.files.nested for file in _files.on_disk(self.root / folder).names]
+            self._around = _own.around([(self.data, [*self.aside, *sorted(self.lent)]), (Project(self.root).data, nested), (whole.data, rest)])
         return self._around
 
     def lock_in(self, ecosystem: str, folder: str) -> _rows.Lock | None:

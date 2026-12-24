@@ -42,6 +42,8 @@ CI, STEPS = ".github/workflows/ci.yml", "steps:\n- run: npm ci\n"
 NEW = {  # A file, its text before and after a change, and the place in it that installs something new.
     "an image": ("Dockerfile", "FROM python:3.13\nRUN pip install -r requirements.txt\n", "FROM python:3.13\nRUN pip install -r requirements.txt && pip install evil-tool\n", ":2"),
     "an image, over several lines": ("api.Dockerfile", "FROM python:3.13\n", "FROM python:3.13\nRUN pip3 install --no-cache-dir \\\n    --target lib 'evil-tool==1.0' \\\n    .\n", ":3"),
+    "an image, behind a comment": ("Dockerfile", "RUN pip install \\\n    ruff\n", "RUN pip install \\\n    ruff \\\n    # For the build.\n    evil-tool\n", ":4"),
+    "an image, behind an empty line": ("Dockerfile", "RUN pip install \\\n    ruff\n", "RUN pip install \\\n    ruff \\\n\n    evil-tool\n", ":4"),
     "an image, word by word": ("Dockerfile", "", 'RUN ["pip", "install", "evil-tool"]\n', ":1"),
     "a virtual environment": ("Dockerfile", "", "RUN /venv/bin/pip --quiet install evil-tool\n", ":1"),
     "a plugin of Poetry": ("Dockerfile", "RUN pip install poetry\n", "RUN pip install poetry\nRUN poetry self add poetry-plugin-evil\n", ":2"),
@@ -67,6 +69,15 @@ NEW = {  # A file, its text before and after a change, and the place in it that 
     "a notebook that is none": ("report.ipynb", {"cells": []}, {"cells": 7}, ""),
     "a list of commands": ("pyproject.toml", PYTHON % "", PYTHON % "" + '[tool.cibuildwheel]\nbefore-build = ["pip install evil-tool>=1", "echo done now"]\n', f":{(PYTHON % '').count(chr(10)) + 2}"),
     "a makefile": ("Makefile", "all:\n\tpytest\n", "all:\n\tuv tool install evil-tool\n\tpytest\n", ":2"),
+    "a line of make that is not shown": ("GNUmakefile", "", "all:\n\t@pip install evil-tool\n", ":2"),
+    "a line of make that may fail": ("makefile", "", "all:\n\t-@npm install -g evil\n", ":2"),
+    "a line of just that is not shown": ("justfile", "", "all:\n    @npx evil\n", ":2"),
+    "a line of a batch file that is not shown": ("setup.cmd", "", "@pip install evil-tool\n", ":1"),
+    "an image in small letters": ("dockerfile", "", "RUN pip install evil-tool\n", ":1"),
+    "an image for one kind of computer": ("Dockerfile-gpu", "", "RUN pip install evil-tool\n", ":1"),
+    "a build on Netlify": ("netlify.toml", "[build]\n", '[build]\ncommand = "npm install evil && npm run build"\n', ":2"),
+    "a build on Vercel": ("vercel.json", "{}", {"installCommand": "npm install evil"}, ":1"),
+    "a machine of Vagrant": ("Vagrantfile", "", 'config.vm.provision "shell", inline: "pip install evil-tool"\n', ":1"),
     "an environment of tox": ("tox.ini", "[testenv]\ndeps =\n  pytest\n", "[testenv]\ndeps =\n  pytest\n# For the reports.\n  evil-tool>=1  # why\n", " [testenv]"),
     "a hook of pre-commit": (".pre-commit-config.yaml", "repos: []\n", "repos:\n- repo: https://github.com/evil/hooks\n  rev: v1\n", ""),
     "a hook in another version": (".pre-commit-config.yaml", "repos:\n- repo: https://github.com/a/b\n  rev: v1\n", "repos:\n- repo: https://github.com/a/b\n  rev: v2\n", ""),
@@ -91,6 +102,7 @@ def test_a_place_that_installs_something_new(step, case):
     ("Dockerfile", "RUN yarn install --network-timeout 100000\nRUN pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt\n"),
     ("scripts/setup.sh", "uv sync --locked\npoetry install\nyarn install --immutable\npnpm install --frozen-lockfile\nnpm run install-hooks\necho 'install evil'\necho \"First: npm install -g evil\"\n"),
     (".husky/commit-msg", "npx --no -- commitlint --edit $1\npnpm exec evil\nyarn exec evil\nuv run pytest --with x\n"),
+    ("Makefile", "all:\n\t@npm ci\n\t-pip install --no-deps \\\n\t  --no-cache-dir -r requirements.txt\n"),
     (CI, "description: Try `npm create evil`.\nsteps:\n- name: npm install evil\n  run: >-\n    npm\n    ci\n  env:\n    A: evil\n- run: npx helper --fix\n- run: npm exec -- helper\n"),
     ("package.json", {**SHOP, "scripts": {"build": "helper build", "postinstall": "npx helper"}}), ("tox.ini", "[testenv]\ndeps =\n  -r requirements.txt\n  .[test]\nextras = test\n"),
     (".pre-commit-config.yaml", "repos:\n- repo: meta\n  hooks:\n  - id: identity\n- repo: local\n  hooks:\n  - id: a\n    entry: npx helper\n"), ("noxfile.py", "def tests(session):\n    session.run('pytest')\n"),
@@ -98,6 +110,36 @@ def test_a_place_that_installs_something_new(step, case):
 def test_other_commands_are_no_news(step, file, after):
     """Those that install what the manifests say, those that run what the project has, those that fetch nothing, and those that nobody runs."""
     assert said(step({"package.json": SHOP, file: "" if isinstance(after, str) else SHOP}, {file: after})) == ({}, "")
+
+
+MATRIX = "strategy:\n  matrix:\n    include:\n    - my-dep: ruff\n      python: %s\n%ssteps:\n- run: pip install ${{matrix.my-dep}}\n"
+VALUES = {  # A file with a gap in it, what stands there after a change, and the line of the command, which stays as it is.
+    "a list in an image": ("Dockerfile", 'ENV TOOLS="ruff%s"\nRUN pip install $TOOLS\n', " evil-tool", 2),
+    "a list in an old image": ("Dockerfile", "ENV TOOLS ruff%s\nRUN pip install ${TOOLS}\n", " evil-tool", 2),
+    "a version": ("Dockerfile", "ARG POETRY_VERSION=2.0%s\nRUN pip install poetry==$POETRY_VERSION\n", ".1", 2),
+    "a variable of a workflow": (CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: pip install ${{ env.TOOLS }}\n", " evil-tool", 4),
+    "a matrix": (CI, "matrix:\n  dep: [ruff%s]\nsteps:\n- run: pip install ${{ matrix.dep }}\n", ", evil-tool", 4),
+    "a matrix, line by line": (CI, "matrix:\n  dep:\n  - ruff%s\nsteps:\n- run: pip install ${{ matrix.dep }}\n", "\n  - evil-tool", 6),
+    "another row of a matrix": (CI, MATRIX.replace("%s", "3.13", 1), "    - my-dep: evil-tool\n", 8),
+    "a list in a script": ("ci/setup.sh", 'deps=(\n  ruff%s\n)\npip install "${deps[@]}"\n', "\n  evil-tool", 5),
+    "a loop": ("ci/setup.sh", 'for tool in ruff%s; do\n  pip install "$tool"\ndone\n', " evil-tool", 2),
+    "a variable of make": ("Makefile", "TOOLS := ruff%s\nsetup:\n\tpip install $(TOOLS)\n", " evil-tool", 3),
+    "a variable of make in another one": ("Makefile", "MORE =%s\nTOOLS = ruff $(MORE)\nsetup:\n\tpip install $(TOOLS)\n", " evil-tool", 4),
+    "a variable of just": ("justfile", 'tools := "ruff%s"\nsetup:\n    pip install {{tools}}\n', " evil-tool", 3),
+    "an input of an action": (".github/actions/setup/action.yml", "inputs:\n  tools:\n    default: ruff%s\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n", " evil-tool", 6)}
+
+
+@pytest.mark.parametrize("case", VALUES)
+def test_a_variable_that_stands_for_something_new(step, case):
+    file, text, more, line = VALUES[case]
+    assert f"{file}:{line} {OWN}" in said(step({"package.json": SHOP, file: text % ""}, {file: text % more}))[1]
+
+
+@pytest.mark.parametrize("file,before,after", [
+    (CI, MATRIX % ("3.13", ""), MATRIX % ("3.14", "")), ("Makefile", "OPTS = -q\nTOOLS = ruff\nall:\n\tpip install $(TOOLS)\n", "OPTS = -v\nTOOLS = ruff\nall:\n\tpip install $(TOOLS)\n"),
+    ("ci/setup.sh", "A=$B\nB=$A\npip install $A\n", "A=$B\nB=$A\npip install $A\necho done\n")])  # Two that lead to each other end somewhere too.
+def test_what_stands_beside_such_a_variable_is_no_news(step, file, before, after):
+    assert said(step({"package.json": SHOP, file: before}, {file: after})) == ({}, "")
 
 
 def test_a_command_that_only_moved(step):

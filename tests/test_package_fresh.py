@@ -46,6 +46,14 @@ def test_a_mended_version_that_came_out_today(desk):
     assert step["to"] == "1.1.1" and "came out less than a day ago" in step["look_first"][0]
 
 
+def test_a_mend_of_today_beside_a_flaw_that_nobody_mended_yet(desk):
+    """Two flaws, and one of them has its mend: that one is worth waiting for, though the other stays."""
+    records = flaws(flaw("helper", "0", "1.1.1"), flaw("helper", "0", known="GHSA-dddd-eeee-ffff"))
+    report = one(desk, {**KEPT, "1.1.1": FRESH}, has="1.1.0", records=records)
+    assert report["steps"] == [] and report["ripening"] == ["1.1.1"] and report["left_out"][0].endswith("not yet a version to move to: it came out less than a day ago"), report
+    assert "do without it" not in report["next_action"] and "`packages upgrade helper --to 1.1.1`" in report["next_action"]
+
+
 def test_two_lines_that_were_both_mended_today(desk):
     """Who cannot take the next major version today learns of the other one as well, and the plan for that one goes less far."""
     report = one(desk, {**KEPT, "1.1.1": FRESH, "2.0.0": "2026-10-01", "2.0.1": FRESH}, has="1.1.0", records=flaws(flaw("helper", "0", "1.1.1"), flaw("helper", "2.0.0", "2.0.1", known="GHSA-dddd-eeee-ffff")))

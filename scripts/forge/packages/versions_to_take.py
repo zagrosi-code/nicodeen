@@ -37,7 +37,11 @@ class Choice:
         self.homes: dict[str, set[str]] = defaultdict(set)  # By Python package, the lockfiles that answer the project's requests for it, an empty name where no tool keeps one.
         for (ecosystem, name), rows in self.asked.items():
             if ecosystem == "pypi":
-                self.homes[name] = {lock.file if (lock := project.lock_of(row)) and lock.tool != "pip" else "" for row in rows}
+                self.homes[name] = {self.home(row) for row in rows}
+
+    def home(self, row: _rows.Wanted) -> str:
+        """The lockfile that answers a request for a Python package, and so says in which environment it goes; nothing where no tool keeps one."""
+        return lock.file if (lock := self.project.lock_of(row)) and lock.tool != "pip" else ""
 
     def called(self, ecosystem: str, name: str) -> set[str]:
         """The names under which the project installs a package: `typescript` for one that a manifest asks for as `"typescript": "npm:@acme/typescript@6"`."""
@@ -78,20 +82,31 @@ class Choice:
         return not self.young(facts, number) and self.sound(facts, number, found, has)
 
     def _types(self, facts: _facts.Facts, number: str) -> str:
-        """Why a version of npm's `@types/…` is none to move to by itself: its line is named after a newer one of the package that it describes than the project has."""
+        """Why a version of npm's `@types/…` is none to move to by itself: its line is named after a newer one of the package that it describes than the project has.
+
+        Who is on that line already still gets its patches. Some have numbers of their own.
+        """
         name = facts.name.removeprefix("@types/")
+        if facts.ecosystem != "npm" or name == facts.name:
+            return ""
         about = f"@{name.replace('__', '/')}" if "__" in name else name
-        has = next(iter(self.has("npm", about) if facts.ecosystem == "npm" and name != facts.name else ()), "")
-        ahead = has and _ranges.line("npm", has) != _ranges.line("npm", number) and _ranges.newest_first("npm", {has, number})[0] == number
+        along = {version for lock in self.project.locks if lock.ecosystem == "npm" for version in self.project.versions(lock, about)}  # Another package may have brought it in.
+        has = next(iter(self.has("npm", about) or _ranges.newest_first("npm", along)), "")
+        taken = {_ranges.line("npm", each) for each in (has, *self.has("npm", facts.name))}
+        ahead = has and _ranges.line("npm", number) not in taken and _ranges.newest_first("npm", {has, number})[0] == number
         return f"it describes a newer {about} than {has}, which is in use, and moves along with that one" if ahead else ""
 
     def best(self, facts: _facts.Facts, numbers: Iterable[str], found: _flaws.Found, has: str) -> list[str]:
         """Those of the versions that are good to move to by themselves, or where none is, those that mend a flaw of the one in use and bring no other."""
-        numbers, ecosystem = [number for number in numbers if not self._types(facts, number)], facts.ecosystem
+        numbers = [number for number in numbers if not self._types(facts, number)]
         if good := [number for number in numbers if self.good(facts, number, found, has)]:
             return good
-        old, news = [flaw for flaw in _flaws.in_version(found, ecosystem, has) if flaw.weight != "low"], _flaws.news(found, ecosystem, has)
-        return [number for number in numbers if any(not flaw.hits(ecosystem, number) for flaw in old) and self.good(facts, number, news, has)]
+        return [number for number in numbers if not self.young(facts, number) and self.mends(facts, number, found, has)]
+
+    def mends(self, facts: _facts.Facts, number: str, found: _flaws.Found, has: str) -> bool:
+        """Whether a version mends a flaw of the one in use, and nothing but its age and what was so before can speak against it."""
+        old = (flaw for flaw in _flaws.in_version(found, facts.ecosystem, has) if flaw.weight != "low")
+        return any(not flaw.hits(facts.ecosystem, number) for flaw in old) and self.sound(facts, number, _flaws.news(found, facts.ecosystem, has), has)
 
     def unfit(self, facts: _facts.Facts, number: str, found: _flaws.Found, has: str = "") -> str:
         """Why a version is none to move to, from `has`."""

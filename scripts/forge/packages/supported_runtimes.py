@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
+import re
+
 from . import package_facts as _facts
 from . import package_projects as _projects
 from . import version_ranges as _ranges
 
 ENGINES = {"npm": "Node", "pypi": "Python"}
 GRAMMARS = {"npm": "npm", "pypi": "poetry"}  # Poetry's grammar holds Python's own.
-
-
-def _tried(ecosystem: str, wanted: str, oldest: str) -> list[str]:
-    """The versions to try for a range. Who writes `>=20` runs the newest 20, so a package for Node 20.9 fits; Python's tools take the range at its word."""
-    last = f"{oldest.partition('.')[0]}.999.999"
-    return [oldest, *([last] if ecosystem == "npm" and _ranges.allows("npm", wanted, last) else [])]
+STRICT = {"poetry", "pdm"}  # They take a package only if it runs on every Python that the project names. uv asks where its range begins, and the others for the Python at hand.
+LINE = re.compile(r"\d+(?:\.\d+)?|==\d+(?:\.\d+)?\.\*")  # `3.9` in a `.python-version`, and what a Pipfile says so, mean the newest 3.9.
 
 
 class Runtimes:
@@ -22,24 +20,35 @@ class Runtimes:
     def __init__(self, project: _projects.Project) -> None:
         self.oldest: dict[str, list[str]] = {"npm": [], "pypi": []}
         self.said = {"npm": "", "pypi": ""}
+        self.tools = {lock.tool for lock in project.locks}
         for ecosystem, stated in project.runtimes.items():
             grammar, top = GRAMMARS[ecosystem], min((file.count("/") for file in stated), default=0)  # The topmost files decide.
             lowest = {low: (wanted, file) for file, wanted in stated.items() if file.count("/") == top and (low := _ranges.lowest(grammar, wanted)) and _ranges.readable(grammar, wanted)}
             least = next(reversed(_ranges.newest_first(ecosystem, lowest)), "")
             if least not in ("", "0", "0.0.0"):
                 wanted, file = lowest[least]
-                self.oldest[ecosystem], self.said[ecosystem] = _tried(ecosystem, wanted, least), f"{wanted} ({file})"
+                self.oldest[ecosystem], self.said[ecosystem] = self._tried(ecosystem, wanted, least), f"{wanted} ({file})"
 
     def runs(self, facts: _facts.Facts, number: str, has: str = "") -> bool:
         """Whether a version works with the oldest Node or Python of the project; True where either is not stated.
 
         Where `has`, the version in use, asks for a newer one than the project's files name, as a tool of its developers may, that one counts.
         """
-        def works(version: str) -> bool:
-            return any(_ranges.allows(facts.ecosystem, facts.releases[version].engine, each) is not False for each in oldest)
-
         oldest = self.oldest[facts.ecosystem]
-        if oldest and has in facts.releases and not works(has):
+        if oldest and has in facts.releases and not self._works(facts, has, oldest):
             engine = facts.releases[has].engine
-            oldest = _tried(facts.ecosystem, engine, least) if (least := _ranges.lowest(facts.ecosystem, engine)) else []
-        return not oldest or works(number)
+            oldest = self._tried(facts.ecosystem, engine, least) if (least := _ranges.lowest(facts.ecosystem, engine)) else []
+        return not oldest or self._works(facts, number, oldest)
+
+    def _tried(self, ecosystem: str, wanted: str, oldest: str) -> list[str]:
+        """The versions to try for a range. Who writes `>=20` runs the newest 20, so a package for Node 20.9 fits; Python's tools take such a range at its word."""
+        last = f"{oldest.partition('.')[0]}.999.999" if ecosystem == "npm" else f"{oldest}.999" if LINE.fullmatch(wanted) and not self.tools & {*STRICT, "uv"} else ""
+        return [oldest, *([last] if last and (ecosystem == "pypi" or _ranges.allows("npm", wanted, last)) else [])]
+
+    def _works(self, facts: _facts.Facts, number: str, oldest: list[str]) -> bool:
+        ecosystem, engine = facts.ecosystem, facts.releases[number].engine
+        if any(_ranges.allows(ecosystem, engine, each) is not False for each in oldest):
+            return True
+        if ecosystem == "npm" or self.tools & STRICT or not (low := _ranges.lowest(ecosystem, engine)):
+            return False  # Else `>=3.8, !=3.9.0` is fit for a project that supports 3.9 and newer, and `>=3.9, !=3.9.0` is not.
+        return low != oldest[0] and _ranges.newest_first(ecosystem, {low, oldest[0]})[0] == oldest[0] and _ranges.allows(ecosystem, engine, f"{oldest[0]}.999") is True
