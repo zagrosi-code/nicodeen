@@ -10,7 +10,7 @@ import json
 import posixpath
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +19,11 @@ from ..core import output as _output
 from ..core import storage as _storage
 from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
+from . import installed_copies as _copies
 from . import package_locks as _locks
 from . import package_rows as _rows
 
 LARGEST = 1024 * 1024
-ENVIRONMENTS = (".venv", "venv")
 SCRIPTS = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro", ".mdx")
 LOOK_BACK = 2_000  # Characters before a module's name, which is where the names that are taken from it stand.
 MODULES, NAMES, FILES, LINES = 30, 40, 6, 12
@@ -40,12 +40,13 @@ OTHER_NAMES = {
     "setuptools": ("setuptools", "pkg_resources"), "websocket-client": ("websocket",)}
 
 
-def python_modules(root: Path, name: str) -> tuple[str, ...]:
-    """The names that a Python package is imported by: those that the project's virtual environment has for it, else the likely ones."""
-    for record in (place for folder in ENVIRONMENTS for place in sorted((root / folder).glob("[Ll]ib*/**/site-packages/*.dist-info/RECORD"))):
-        if _rows.python_name(record.parent.name.partition("-")[0]) != name:
+def python_modules(name: str, copies: Iterable[tuple[str, Path]] = ()) -> tuple[str, ...]:
+    """The names that a Python package is imported by: those that its installed copies have, else the likely ones."""
+    for _, place in copies:
+        try:
+            files = [line.partition(",")[0] for line in _storage.read_no_follow(str(place / "RECORD"), 8 * LARGEST).decode("utf-8", "replace").splitlines()]
+        except (OSError, ValueError):
             continue
-        files = [line.partition(",")[0] for line in _storage.read_no_follow(str(record), 8 * LARGEST).decode("utf-8", "replace").splitlines()]
         folders = {posixpath.dirname(file) for file in files if posixpath.basename(file) in ("__init__.py", "__init__.pyi")}
         tops = {folder.replace("/", ".") for folder in folders if not any(folder.startswith(f"{other}/") for other in folders)}
         tops |= {file.partition(".")[0] for file in files if "/" not in file and file.endswith((".py", ".so", ".pyd"))}
@@ -134,10 +135,12 @@ class _Found:
         return {key: value for key, value in found.items() if value or key == "files"}
 
 
-def uses(root: Path, ecosystem: str, name: str, aliases: Iterable[str] = (), commands: Iterable[str] = ()) -> dict[str, Any]:
-    """Every use of a package in the files of a project. `aliases` are the names it is installed under, `commands` those that it brings."""
+def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ()) -> dict[str, Any]:
+    """Every use of a package in the files of a project. `rows` are what its manifests ask for, `commands` those that the package brings."""
+    ecosystem, name = rows[0][:2]
     found, short = _Found(), name.rpartition("/")[2]
-    modules = tuple(dict.fromkeys(aliases)) or (name,) if ecosystem == "npm" else python_modules(root, name)
+    copies = _copies.of_python(root, [row.file for row in rows]).get(name, []) if ecosystem == "pypi" else []
+    modules = tuple(dict.fromkeys(row.alias or name for row in rows)) if ecosystem == "npm" else python_modules(name, copies)
     words = sorted({short, *commands} if ecosystem == "npm" else {name, *(module for module in modules if "." not in module)})
     called = re.compile(rf"(?:^|[\s;&|(\"'`=/])(?:{'|'.join(map(re.escape, words))})(?=$|[\s;&|)\"'`])")
     own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, {short, *words}))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$" + (r"|(?:^|/)tsconfig[^/]*\.json$" if name == "typescript" else ""))
@@ -174,7 +177,7 @@ def uses(root: Path, ecosystem: str, name: str, aliases: Iterable[str] = (), com
             found.settings.append(f"{file} [tool.{short}]")
     if unread:
         found.gaps.append(f"{_output.plural(unread, 'file')} could not be read")
-    if not found.files and ecosystem == "pypi" and not any((root / folder).is_dir() for folder in ENVIRONMENTS):
+    if not found.files and ecosystem == "pypi" and not copies:
         found.gaps.append(f"no import of {' or '.join(modules)} was found; the name to import may be another one than the package's")
     return found.report()
 

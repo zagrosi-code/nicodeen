@@ -332,12 +332,11 @@ class Judge:
         if any(flaw.malware for flaw in found.flaws):
             verdict.add(STOP, "malware", f"OSV lists it as malware ({next(flaw.id for flaw in found.flaws if flaw.malware)})")
             return
-        # What came along with another package is only worth a word from moderate up. What the version before had too is no news, and stops nothing.
-        flaws = [flaw for flaw in found.flaws if verdict.question.direct or flaw.weight != "low"]
-        old = [flaw for flaw in flaws if any(flaw.hits(ecosystem, number) for number in verdict.question.before)]
+        # What the version before had too is no news, and stops nothing. In what came along with another package, low ones alone are not worth a word.
+        old = [flaw for flaw in found.flaws if any(flaw.hits(ecosystem, number) for number in verdict.question.before)]
         before = f", which {verdict.question.before[-1]} did not have" if verdict.question.before else ""
-        for rows, has, new in (([flaw for flaw in flaws if flaw not in old], "has", before), (old, "still has", "")):
-            if not rows:
+        for rows, has, new in (([flaw for flaw in found.flaws if flaw not in old], "has", before), (old, "still has", "")):
+            if not rows or not verdict.question.direct and all(flaw.weight == "low" for flaw in rows):
                 continue
             worst, ends = rows[0].weight or "of unstated weight", [flaw.mended(ecosystem, verdict.version) for flaw in rows]
             mended = f"mended in {_ranges.newest_first(ecosystem, ends)[0]}" if all(ends) else "not all of them are mended yet" if any(ends) else "which nothing mends yet"

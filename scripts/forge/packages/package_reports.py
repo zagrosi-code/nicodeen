@@ -16,19 +16,39 @@ AFTER_CHECK = {
                        "--public looks the names up, once the user says that they are no secret.",
     _verdicts.FINE: "Install exactly these versions, lockfile first, then run `packages check --changed` on what came along.",
 }
-AFTER_UPGRADE = ("Read the notes from the version in use up to the first step, and look there for what `uses` lists. Take that step: move first what holds it or what it needs, "
-                 "edit and run what `do` says, run `packages check --changed`, then install, run the project's own checks and commit. Then run this command again: it plans from the "
-                 "version that you have by then. Ask the user first where a step changes what people see.")
-AFTER_RENEWAL = ("No manifest asks for this package: others brought it in, and their ranges decide how far the commands under `do` can move it. Where a version stays, "
+AFTER_UPGRADE = ("Read the notes from the version in use up to the first step, and look there for what the project uses. Ask the user first where a step changes what people see. Then run "
+                 "`packages step begin` with the project's own checks, move what holds this step or what it needs, make the edit and run the command, run `packages check --changed`, "
+                 "install, mend the code, and run `packages step end`. Commit, and run this command again: it plans from the version that you have by then.")
+AFTER_RENEWAL = ("No manifest asks for this package: others brought it in, and their ranges decide how far these commands can move it. Where a version stays, "
                  "upgrade what brings it in; forcing a version with an override is the user's decision.")
 STUCK = "No newer version is one to move to, and something speaks against the one in use: tell the user, and look for another package or do without it."
 AFTER_OUTDATED = {
     "offline": "Some packages could not be looked up, so this list is not whole. Run it again with a network.",
-    "fix_first": "Begin with what `fix_first` lists.",
-    "came_along": "Renew what `came_along` lists; where a version stays, upgrade what brings it in.",
-    "together": "What `together` lists stays inside its line: move it in one step, with `packages check --changed` and the project's own checks after it.",
+    "fix_first": "Begin with what is to be fixed first.",
+    "came_along": "Renew what came along with a fault; where a version stays, upgrade what brings it in.",
+    "together": "What can move together stays inside its line: one step, between `packages step begin` and `packages step end`, with `packages check --changed` before you install.",
     "one_at_a_time": "Take the others one at a time with `packages upgrade NAME`.",
 }
+
+
+def after_step(when: str, report: dict[str, Any]) -> str:
+    """What to do once the checks have run before a step, or after it."""
+    if when == "begin":
+        return ("Take the step now, install it, then run `packages step end`." if report["success"] else
+                "No check passes before the step, so none of them could show what it breaks. Install the packages or mend the checks first, or name another check.")
+    if report["disagree"]:
+        return "Let the package manager write the lockfile again with the command that `packages upgrade` names, then install and run this again."
+    if report["not_installed"]:
+        return "The checks would run with the old packages. Install what the lockfile holds, then run this again."
+    if report["success"]:
+        return "Commit the manifest, the lockfile and the code of this step together. These checks count as the start of the next step, so it needs no new `begin`."
+    results = {row["result"] for row in report["checks"]}
+    if not results & {"broken", "worse", "fewer tests"}:
+        return "Every check failed before the step too, so nothing shows whether it works. Mend a check or name another one with `packages step begin`."
+    if not results & {"broken", "worse"}:
+        return "Name the tests that are gone or skipped, and why, and bring them back. Where the user agrees that they go, `packages step begin` counts from the new number."
+    return ("This step broke what is listed. Read the notes for what the project uses and mend the code, never the check. Where the cause stays hidden, take a shorter step with "
+            "`packages upgrade NAME --to VERSION`; to give the step up, put the manifest and the lockfile back and install again.")
 
 
 def after_check(worst: str, named: bool, count: int) -> str:
@@ -60,8 +80,8 @@ def check(report: dict[str, Any]) -> list[str]:
         facts = row.get("facts") or {}
         origin = ("built from " if facts.get("repository_is", "").startswith("proven") else "its publisher names ") + facts["repository"] if facts.get("repository") else ""
         fine = list(filter(None, [f"published {facts['published']}", facts["licence"], origin, "no known vulnerability" * ("vulnerabilities" not in row)])) if facts else []
-        lines.append(f"{row['verdict']}: {name}: " + "; ".join(row["reasons"] or fine))
-        lines += [f"  better: {row['instead']}"] if row.get("instead") else []
+        lines.append(f"{row['verdict']}: {name}: " + "; ".join([reason.removeprefix(f"{row['version']} ") for reason in row["reasons"]] or fine))
+        lines += [f"  instead: {row['instead']}"] if row.get("instead") else []
         lines += [f'  its publisher says ({key}): "{text}"' for key, text in row.get("publisher_says", {}).items() if key in ("deprecated", "withdrawn", "status")]
         lines += [f"  {note}" for note in row.get("notes", [])]
     if more := report["not_shown"]:
@@ -95,7 +115,8 @@ def _faulty(title: str, rows: list[dict[str, Any]]) -> list[str]:
     lines = [f"{title} ({len(rows)}):"] if rows else []
     for row in rows[:SHOWN]:
         better = (f" -> {row['mended_by']}" if row["mended_by"] else "") + (f", {row['how']}" if "how" in row else "")
-        lines.append(f"  {row['package']} {row['has'] or ''}: {'; '.join(row['why']) or 'no known fault'}{better}")
+        why = "; ".join(reason.removeprefix(f"{row['has']} ") for reason in row["why"])
+        lines.append(f"  {row['package']} {row['has'] or ''}: {why or 'no known fault'}{better}")
     return lines
 
 
@@ -147,8 +168,21 @@ def outdated(report: dict[str, Any]) -> list[str]:
     return [*lines, *(f"Not covered: {gap}." for gap in report["gaps"]), *_told(report)]
 
 
+def step(report: dict[str, Any]) -> list[str]:
+    moved = [f"{row['package']} {' and '.join(row['from']) or 'new'} -> {row['to']}" for row in report.get("moved", [])]
+    lines = [f"Moved ({len(moved) + report['moved_more']}): {'; '.join(moved)}" + (f"; and {report['moved_more']} more" if report["moved_more"] else "")] if moved else []
+    lines += ["No package has moved since the step began."] if report.get("moved") == [] else []
+    lines += [f"Not locked: {line}" for line in report.get("disagree", [])] + [f"Not installed yet: {line}" for line in report.get("not_installed", [])]
+    for row in report["checks"]:
+        counts = f", {_output.plural(row['tests']['passed'] + row['tests']['failed'], 'test')}" if row.get("tests") else ""
+        lines.append(f"{row['result']}: {row['command']}" + (f": {row['why']}" if "why" in row else "") + f" ({row.get('seconds') or 0:g} s{counts})")
+        lines += [f"  {line}" for line in row.get("said", "").splitlines()[-12:]]
+    lines += [f"Uncommitted before the step, so keep it out of its commit: {', '.join(report['uncommitted'])}"] if report.get("uncommitted") else []
+    return [*lines, *(f"Not covered: {gap}." for gap in report.get("gaps", []))]
+
+
 def text(action: str, report: dict[str, Any]) -> list[str]:
     """The report of one action, line by line."""
     if "error" in report:
         return [report["error"]]
-    return [*{"check": check, "outdated": outdated, "upgrade": upgrade}[action](report), report["next_action"]]
+    return [*{"check": check, "outdated": outdated, "upgrade": upgrade, "step": step}[action](report), report["next_action"]]

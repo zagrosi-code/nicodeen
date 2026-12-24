@@ -251,7 +251,7 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
                and receipt.get("source") == "captured" and "seconds" in receipt else {})}
 
 
-def _capture(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True) -> dict:
+def _capture(command: list[str] | str, target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True) -> dict:
     """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`.
 
     A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""

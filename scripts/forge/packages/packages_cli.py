@@ -16,9 +16,14 @@ def add_commands(sub, invoke_command) -> None:
     upgrade = actions.add_parser("upgrade", help="Plan the steps from the version in use to a newer one, with what each needs and what the project uses.")
     upgrade.add_argument("name", metavar="NAME", help="next, npm:next or pypi:django")
     upgrade.add_argument("--to", metavar="VERSION", help="15.5.29, 15 or a range; the newest good version by default.")
+    step = actions.add_parser("step", help="Run the project's own checks before and after a step, and tell what the step broke from what failed before.")
+    step.add_argument("when", choices=("begin", "end"), help="begin, before anything changes; end, once the new packages are installed.")
+    step.add_argument("--check", action="append", default=[], metavar="COMMAND", help="One of the project's own checks, such as 'npm test'; repeat it for more. For begin only.")
+    step.add_argument("--timeout", type=float, default=540, help="Seconds before a check stops; the default stays under 10-minute host command limits.")
     for command in (check, outdated, upgrade):
-        command.add_argument("--target-dir", default=".")
         command.add_argument("--ecosystem", choices=("npm", "pypi"), help="Registry of names without a prefix, where the project has both.")
         command.add_argument("--public", action="store_true", help="The user said that these names are public: look them up beside a private registry too.")
         command.add_argument("--fresh", action="store_true", help="Ask again instead of using answers that are less than six hours old.")
+    for command in (check, outdated, upgrade, step):
+        command.add_argument("--target-dir", default=".")
         command.set_defaults(func=invoke_command, handler=("packages.package_commands", "run"))

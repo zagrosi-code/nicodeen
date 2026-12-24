@@ -242,35 +242,46 @@ def test_commands_for_older_tools_and_other_folders(forge, desk):
     assert next(move for move in forge.manager_commands.moves(project, {("pypi", "client"): "2.0"}) if move["lockfile"].startswith("poetry"))["run"] == ["cd poetry && poetry lock --no-update"]
 
 
-def test_what_a_project_uses_of_an_npm_package(forge, desk):
+@pytest.fixture
+def uses(forge, desk):
+    """What the project on the desk uses of a package."""
+    def search(ecosystem, name, commands=(), file=""):
+        row = forge.package_rows.Wanted(ecosystem, name, "", ecosystem, file or {"npm": "package.json", "pypi": "pyproject.toml"}[ecosystem], "dependencies")
+        return forge.package_uses.uses(desk.root, [row], commands)
+    return search
+
+
+def test_what_a_project_uses_of_an_npm_package(desk, uses):
     desk.write({
         "app/page.tsx": '// import { gone } from "helper"\nimport React, { useState as state, type FC } from "react";\nimport {\n  one,\n  two as three,\n} from "helper";\nimport "helper/style.css";\n'
                         'import { other } from "helpers";\nconst { four, five: six } = await import("helper/more");\nexport { seven } from "helper";\nReact.forwardRef(); text.React.nothing;\n',
         "lib/a.vue": '<script setup lang="ts">\nimport * as h from "helper"\nh.eight(); vi.mock("helper/more")\n</script>\n<template>helper</template>\n', "helper.config.mjs": "export default {}\n",
         "package.json": {"scripts": {"dev": "help-me --watch", "lint": "eslint ."}}, ".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n      - run: npx help-me check\n      # help-me too\n",
         ".eslintrc.json": {"extends": ["helper/rules"]}, "node_modules/helper/index.js": 'import "helper"'})
-    uses = forge.package_uses.uses(desk.root, "npm", "helper", (), ["help-me"])
-    rows = {row["module"]: row for row in uses["modules"]}
-    assert uses["files"] == 2 and rows["helper"]["names"] == {"eight": 1, "one": 1, "seven": 1, "two": 1} and rows["helper"]["for_example"] == ["app/page.tsx", "lib/a.vue"]
+    found = uses("npm", "helper", ["help-me"])
+    rows = {row["module"]: row for row in found["modules"]}
+    assert found["files"] == 2 and rows["helper"]["names"] == {"eight": 1, "one": 1, "seven": 1, "two": 1} and rows["helper"]["for_example"] == ["app/page.tsx", "lib/a.vue"]
     assert rows["helper/more"]["names"] == {"five": 1, "four": 1} and rows["helper/more"]["files"] == 2 and "names" not in rows["helper/style.css"]
-    assert uses["commands"] == [".github/workflows/ci.yml:4: - run: npx help-me check", 'package.json: "dev": "help-me --watch"'] and uses["settings"] == [".eslintrc.json", "helper.config.mjs"]
-    assert forge.package_uses.uses(desk.root, "npm", "react")["modules"][0]["names"] == {"FC": 1, "default": 1, "forwardRef": 1, "useState": 1}
+    assert found["commands"] == [".github/workflows/ci.yml:4: - run: npx help-me check", 'package.json: "dev": "help-me --watch"'] and found["settings"] == [".eslintrc.json", "helper.config.mjs"]
+    assert uses("npm", "react")["modules"][0]["names"] == {"FC": 1, "default": 1, "forwardRef": 1, "useState": 1}
 
 
-def test_what_a_project_uses_of_a_python_package(forge, desk):
+def test_what_a_project_uses_of_a_python_package(desk, uses):
     desk.write({"app/a.py": "import yaml\nimport requests as r\nfrom requests.adapters import HTTPAdapter\nimport requests.exceptions\n\ndef f():\n    r.get('x').json()\n    raise requests.exceptions.HTTPError\n"
                             "    return yaml.safe_load('')\n", "app/broken.py": "import requests\nprint 'x'\n", "pyproject.toml": "[tool.requests]\nx = 1\n"})
-    uses = forge.package_uses.uses(desk.root, "pypi", "requests")
-    assert {row["module"]: row.get("names") for row in uses["modules"]} == {"requests": {"get": 1}, "requests.adapters": {"HTTPAdapter": 1}, "requests.exceptions": {"HTTPError": 1}}
-    assert uses["gaps"] == ["1 file could not be read"] and uses["settings"] == ["pyproject.toml [tool.requests]"]
-    assert forge.package_uses.uses(desk.root, "pypi", "pyyaml")["modules"][0]["names"] == {"safe_load": 1}
-    assert "may be another one than the package's" in forge.package_uses.uses(desk.root, "pypi", "helper")["gaps"][-1]
+    found = uses("pypi", "requests")
+    assert {row["module"]: row.get("names") for row in found["modules"]} == {"requests": {"get": 1}, "requests.adapters": {"HTTPAdapter": 1}, "requests.exceptions": {"HTTPError": 1}}
+    assert found["gaps"] == ["1 file could not be read"] and found["settings"] == ["pyproject.toml [tool.requests]"]
+    assert uses("pypi", "pyyaml")["modules"][0]["names"] == {"safe_load": 1}
+    assert "may be another one than the package's" in uses("pypi", "helper")["gaps"][-1]
 
 
-def test_the_environment_says_how_a_python_package_is_imported(forge, desk):
-    desk.write({".venv/lib/python3.12/site-packages/Some_Helper-1.0.dist-info/RECORD": "helpme/__init__.py,sha256=x,1\nhelpme/sub/__init__.py,,\n_fast.cpython-312-darwin.so,,\nSome_Helper-1.0.dist-info/METADATA,,\n"
-                                                                                        "tests/__init__.py,,\n../../../bin/helpme,,\n"})
-    assert forge.package_uses.python_modules(desk.root, "some-helper") == ("_fast", "helpme")
+@pytest.mark.parametrize("inside", ["lib/python3.12/site-packages", "Lib/site-packages"])
+def test_the_environment_says_how_a_python_package_is_imported(desk, uses, inside):
+    desk.write({f"api/.venv/{inside}/Some_Helper-1.0.dist-info/RECORD": "helpme/__init__.py,sha256=x,1\nhelpme/sub/__init__.py,,\n_fast.cpython-312-darwin.so,,\nSome_Helper-1.0.dist-info/METADATA,,\n"
+                                                                        "tests/__init__.py,,\n../../../bin/helpme,,\n", "api/app/a.py": "import _fast\nfrom helpme.sub import one\n"})
+    found = uses("pypi", "some-helper", file="api/app/pyproject.toml")
+    assert {row["module"]: row.get("names") for row in found["modules"]} == {"_fast": None, "helpme.sub": {"one": 1}}
 
 
 @pytest.fixture
@@ -322,12 +333,12 @@ def test_outdated_without_a_network_is_no_good_news(behind):
 
 def test_what_a_person_reads(shop, behind):
     text = behind("outdated", answers=behind.answers, text=True)
-    for line in ("Fix first (1):", "  npm:next 14.2.30: 14.2.30 has ", "Came along, with known faults (2):", "  brought in by: npm ls brought event-stream --package-lock-only", "Move together (3):",
+    for line in ("Fix first (1):", "  npm:next 14.2.30: has ", "Came along, with known faults (2):", "  brought in by: npm ls brought event-stream --package-lock-only", "Move together (3):",
                  "  npm:react 18.2.0 -> 19.3.1, 1 line further, held by next", "Not checked: npm:@acme/ui: it was not looked up", "0 packages at the newest good version."):
         assert line in text, line
     text = behind("upgrade", "react", answers=behind.answers, text=True)
     for line in ("npm:react: 18.2.0 -> 19.3.1 in 2 steps", "2. 19.3.1, published 2026-10-14", "  held by npm:next 14.2.30, which works with ^18.2.0: 15.5.29 fits, move it before this step",
-                 "  moves along: react-dom 18.3.1", "  run  npm update react react-dom --package-lock-only --ignore-scripts", "  then npm ci", "Used in 0 files.", "Notes: https://github.com/", "Then run this command again"):
+                 "  moves along: react-dom 18.3.1", "  run  npm update react react-dom --package-lock-only --ignore-scripts", "  then npm ci", "Used in 0 files.", "Notes: https://github.com/", "run this command again"):
         assert line in text, line
 
 

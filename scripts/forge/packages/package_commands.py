@@ -23,6 +23,7 @@ from . import package_uses as _uses
 from . import package_verdicts as _verdicts
 from . import python_manifests as _python
 from . import registry_client as _client
+from . import step_checks as _checks
 from . import upgrade_steps as _steps
 from . import version_ranges as _ranges
 
@@ -122,7 +123,7 @@ def upgrade(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if not report["steps"]:
         return {"success": True, **report, "next_action": _reports.STUCK if report["in_use"] else f"{name[1]} {report['now']} is the newest version to move to. Nothing to do."}
     release = bench.library.facts(*name).releases.get(report["now"])
-    report["uses"] = _uses.uses(root, *name, [row.alias or row.name for row in rows], release.bins if release else ())
+    report["uses"] = _uses.uses(root, rows, release.bins if release else ())
     return {"success": True, **report, "next_action": _reports.AFTER_UPGRADE}
 
 
@@ -140,7 +141,14 @@ def outdated(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return {**report, "gaps": bench.project.gaps, "asked": max((verdict.facts.asked for verdict in known if verdict.facts), default=None), "next_action": _reports.after_outdated(report)}
 
 
-ACTIONS = {"check": check, "outdated": outdated, "upgrade": upgrade}
+def step(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    if args.when == "end" and args.check:
+        raise ValueError("The checks were named when the step began. To take others, begin again.")
+    report = _checks.begin(root, args.check, args.timeout) if args.when == "begin" else _checks.end(root)
+    return {**report, "next_action": _reports.after_step(args.when, report)}
+
+
+ACTIONS = {"check": check, "outdated": outdated, "upgrade": upgrade, "step": step}
 
 
 def run(args: argparse.Namespace) -> int:
