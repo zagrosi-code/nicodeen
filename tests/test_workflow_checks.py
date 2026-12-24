@@ -1,6 +1,7 @@
 """A trusted plan's checks run in copies and count again for an hour; its integration command runs every time."""
 import json
 import os
+import platform
 import signal
 import subprocess
 import sys
@@ -282,16 +283,20 @@ def test_a_pass_is_kept_only_where_all_that_a_command_names_is_certain(shop, mon
         write_program(place / folder, f"lint-{folder}", "")
     write_program(place / "tools", "rustup", "")
     symlink(place / f"tools/cargo{suffix}", f"rustup{suffix}", directory=False)
-    for number in range(6):  # As macOS has one file for python3, git and make.
-        os.link(place / f"many/lint-many{suffix}", place / f"many/also-{number}{suffix}")
+    os.link(place / f"tools/rustup{suffix}", place / f"tools/rustc{suffix}")
+    for name in ("id", "size", "test", "date", "users", "link"):  # One file for all, as for python3, git and make on macOS, or for these on Linux.
+        os.link(place / f"many/lint-many{suffix}", place / f"many/{name}{suffix}")
     monkeypatch.setenv("PATH", os.pathsep.join([*(str(place / folder) for folder in ("tools", "shims", "many")), os.environ["PATH"]]))
     python = sys.executable
-    for argv in (["lint-tools"], ["lint-tools", "--fix", "src/**/*.ts", "app/[id]/page.tsx", "a/b", "HEAD~2", "x$", "1/2"], [python, "-c", "import src.orders"],
+    for argv in (["lint-tools"], ["lint-tools", "--fix", "src/**/*.ts", "app/[id]/(users)/page.tsx", "src/{date,size}.ts", "a/b", "HEAD~2", "x$", "1/2"], [python, "-c", "import src.orders"],
                  [python, "-m", "unittest", "tests/test_a.py::test_x[a/b]"], ["lint-tools", str(place / "tools/lint-tools.py")]):
         assert inputs(shop, argv), argv
     for names in (["10", "lint-tools"], ["-c", "import subprocess; subprocess.run(['lint-tools'])"], ["--with=lint-tools", "tests/lint-many"]):
         assert any("lint-tools" in place for place, _ in inputs(shop, [python, *names])), names  # A program that another one starts can change too.
-    for argv in (["sh", "-c", "lint-tools"], ["env", "lint-tools"], [python, "sh", "-c", "x"], ["lint-shims"], ["lint-many"], ["cargo"], [python, "lint-shims"],
+    for system in ("Darwin", "Linux", "Windows"):
+        monkeypatch.setattr(platform, "system", lambda: system)
+        assert all((inputs(shop, argv) is None) == (system == "Darwin") for argv in (["lint-many"], ["lint-tools", "test"])), system
+    for argv in (["sh", "-c", "lint-tools"], ["env", "lint-tools"], [python, "sh", "-c", "x"], ["lint-shims"], ["cargo"], ["rustc"], [python, "lint-shims"],
                  *(["lint-tools", word] for word in ("~/conf.txt", "--config=~/x", "$HOME/x", "${HOME}/x", "$(which x)", "%USERPROFILE%/x", "-I/usr/include",
                                                      "-isystem/usr/include", "open('/not there/x')", "--config=/etc/no such", "@/etc/words", "https://example.org/x",
                                                      f"--root={shop}", str(place / "gone"), str(place)))):

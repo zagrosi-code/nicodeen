@@ -26,7 +26,9 @@ BUDGETS = {*performance.COUNTERS, "slowdown_pct"}
 # What may lead out of the project within a word: a full path, as in --config=/etc/tool.toml, -I/usr/include or code after -c but not in
 # src/**/*.ts, a home folder or a variable.
 ELSEWHERE = re.compile(r"(?:(?<![\w.*?)\]}-])|^--?[A-Za-z]+)(?:[A-Za-z]:[\\/]|/(?!/))[^\s\"'`;|&()<>:,=]|(?<![\w.-])~|\$[\w{(]|%[A-Za-z_]{3,}%")
-PROGRAM = re.compile(r"(?<![\w./\\+-])[\w.+-]+(?![\w./\\+-])")  # What can name one: a word, also within code, that is no part of a path.
+# The parts of a word, also of code in it. One with a slash is a path, such as app/[id]/page.tsx or src/{date,sort}.ts, and any other may name programs.
+PART = re.compile(r"(?:\{[^\s\"'`{}]*\}|[^\s\"'`;|&<>=,:])+")
+PROGRAM = re.compile(r"[\w.+-]+")
 # Programs that start others which their text names, and those that start the version which a setting picked, also from these folders.
 STARTERS = {"ash", "bash", "cmd", "csh", "dash", "env", "fish", "ksh", "nu", "powershell", "pwsh", "sh", "tcsh", "zsh",
             "py", "rustup", "rustup-init", "volta-shim"}
@@ -82,15 +84,23 @@ def _own_tools(root, snapshot):
 
 def _starts_others(program):
     """Whether a program's content cannot say what will run, as it starts another one."""
-    real = program.resolve()
+    real, rustup = program.resolve(), program.with_name("rustup" + program.suffix)
     return bool({program.stem.lower(), real.stem.lower()} & STARTERS or {*program.parts, *real.parts} & SHIMS
-                or program.stat().st_nlink > 5)  # macOS has one file for python3, git and make, and rustup can have one for cargo and rustc.
+                or rustup.is_file() and rustup.samefile(program)  # One file can be cargo and rustc too.
+                # On macOS one file is python3, git and make, and starts what a setting picked. The one that is test, id and sort on Linux starts nothing.
+                or platform.system() == "Darwin" and program.stat().st_nlink > 5)
+
+
+def _programs(argv):
+    """The programs that a command starts or names, by their full paths, and an empty one where its first is none."""
+    parts = (part for word in argv[1:] for part in PART.findall(word) if not {"/", "\\"} & {*part})
+    return [shutil.which(argv[0]) or "", *filter(None, (shutil.which(name) for part in parts for name in PROGRAM.findall(part)))]
 
 
 def inputs(root, argv):
     """Each program and other file that a command names, by content. None where that is not all it names, or not for certain: nothing here
     would notice a change to the rest."""
-    programs = [shutil.which(argv[0]) or "", *filter(None, (shutil.which(name) for word in argv[1:] for name in PROGRAM.findall(word)))]
+    programs = _programs(argv)
     named = [Path(path) for path in dict.fromkeys([*programs, *filter(os.path.isabs, argv[1:])])]
     if (not all(map(os.path.isabs, programs)) or not all(map(Path.is_file, named)) or any(map(_starts_others, named))
             or any(ELSEWHERE.search(word) for word in argv if not os.path.isabs(word))):
