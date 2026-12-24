@@ -202,6 +202,30 @@ def test_the_files_of_a_workload_match_as_rules_do(shop, check):
     assert rows[5]["why"] == "nothing differs from HEAD in 1 matching file" and "src/*/x.py" in rows[6]["why"]
 
 
+def test_a_workload_runs_for_a_link_among_its_files_and_for_what_the_link_leads_to(shop, check):
+    write(shop, {"old.json": "1", "new.json": "1", "shared/deep/x.py": ""})
+    symlink(shop / "src/prices.json", "../old.json", directory=False)
+    symlink(shop / "src/shared", "../shared")
+    commit(shop)
+    measure = [sys.executable, "-c", """print('{"workload": "x", "result": 1, "queries": 0}')"""]
+    workloads = [{"files": [glob], "argv": measure, "budgets": {"queries": 1}} for glob in ("src/**", "src/*.json", "src/shared")]
+
+    def ran():
+        rows = check(base="HEAD", workloads=workloads)["workloads"]
+        git_out(shop, "checkout", "-q", ".")
+        return [row["files"][0] for row in rows if row["status"] == "passed"]
+
+    (shop / "new.json").write_text("2")
+    assert ran() == []
+    (shop / "old.json").write_text("2")
+    assert ran() == ["src/**", "src/*.json"]
+    (shop / "shared/deep/x.py").write_text("# changed")
+    assert ran() == ["src/**", "src/shared"]
+    (shop / "src/prices.json").unlink()
+    symlink(shop / "src/prices.json", "../new.json", directory=False)
+    assert ran() == ["src/**", "src/*.json"]
+
+
 def test_a_workload_compares_memory_time_queries_and_network(shop, check):
     measure = [sys.executable, "-c", """import json
 from pathlib import Path
@@ -264,10 +288,12 @@ def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(s
     assert check(checks=[[sys.executable, "-c", "import shared.orders; assert open('shared/again').read() == 'rules'"]])["success"]
     commit(shop)
     here, there = snapshots.read(shop), snapshots.read(shop, "HEAD")
-    assert here.digest() == there.digest() and not snapshots.changed(shop, there, here)
+    assert here.links == there.links == {"also.md": "guide.md", "src/again": "../also.md", "shared": "src"}  # With slashes on Windows too.
+    assert not snapshots.changed(shop, there, here)
     (shop / "also.md").unlink()
     symlink(shop / "also.md", "ui.py", directory=False)
-    assert snapshots.changed(shop, there, snapshots.read(shop)) == {"also.md"}
+    moved = snapshots.read(shop)
+    assert snapshots.changed(shop, there, moved) == {"also.md"} and moved.digest() != here.digest()
     (shop / ".gitignore").write_text("built\n")
     (shop / "built").write_text("")
     for name, leads in {"out": str(shop.parent), "up": "../x", "gone": "missing", "made": "built", "loop": "loop"}.items():
@@ -275,6 +301,22 @@ def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(s
         gap, = snapshots.read(shop).gaps
         assert f"Skipped link {name}." in gap
         (shop / name).unlink()
+
+
+def test_a_file_that_holds_what_a_link_did_has_changed_unless_git_writes_links_so(shop, check):
+    snapshots = load_zagrosi_module().change_snapshot
+    symlink(shop / "also.py", "ui.py", directory=False)
+    commit(shop)
+    replaces = "import os; text = os.readlink('also.py'); os.unlink('also.py'); open('also.py', 'w').write(text)"
+    report = check(integration=[sys.executable, "-c", replaces], status=1)
+    assert report["integration"]["exit"] == 0 and not report["current"] and "also.py" in report["error"]
+    there, here = snapshots.read(shop, "HEAD"), snapshots.read(shop)
+    assert here.files["also.py"] == b"ui.py" and snapshots.changed(shop, there, here) == {"also.py"}
+    assert json.loads(run_raw("review-diff", "--target-dir", str(shop)).stdout)["changed"] == ["also.py"]
+    git_out(shop, "config", "core.symlinks", "false")
+    assert not snapshots.changed(shop, there, here)
+    (shop / "also.py").write_text("src/forms.py")
+    assert snapshots.changed(shop, there, snapshots.read(shop)) == {"also.py"}
 
 
 def test_a_pass_is_kept_only_where_all_that_a_command_names_is_certain(shop, monkeypatch, tmp_path_factory):

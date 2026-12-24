@@ -67,6 +67,7 @@ class Snapshot:
     gaps: list[str] = field(default_factory=list)
     names: dict[str, str] = field(default_factory=dict)  # Git's for what each file holds, those that `compare` left out too.
     links: dict[str, str] = field(default_factory=dict)  # Where each leads, such as CLAUDE.md to AGENTS.md: always to something in here.
+    ends: dict[str, str] = field(default_factory=dict)  # The file or folder that each link ends at, through whichever others it goes.
     listed: set[str] = field(default_factory=set)  # Every file, also one that `only` left out.
 
     def content(self, name):
@@ -74,9 +75,9 @@ class Snapshot:
         return self.links[name].encode() if name in self.links else self.files.get(name)
 
     def differing(self, other):
-        """The names whose content or mode is not the same in both."""
+        """The names whose content or mode is not the same in both, or that are a link in one alone."""
         return {name for side in (self, other) for name in (*side.files, *side.links)
-                if self.content(name) != other.content(name)} | (self.executable ^ other.executable)
+                if self.content(name) != other.content(name)} | (self.executable ^ other.executable) | (self.links.keys() ^ other.links.keys())
 
     def sources(self):
         self.gaps.extend(f"Skipped link {name}." for name in self.links if is_source(Path(name)))
@@ -317,11 +318,11 @@ def _keep_links(side: Snapshot, files: dict[str, _File]) -> None:
         while (name := name.rpartition("/")[0]) and name not in held:
             held.add(name)
 
-    def stays(name: str) -> bool:
+    def end(name: str) -> str | None:
         place, ahead = name.split("/")[:-1], near[name].split("/")
         for _ in range(MOST_STEPS):
             if not ahead:
-                return True
+                return "/".join(place)
             part = ahead.pop(0)
             at = "/".join([*place, part])
             if part == ".." and place:
@@ -331,12 +332,12 @@ def _keep_links(side: Snapshot, files: dict[str, _File]) -> None:
             elif at in held:
                 place.append(part)
             elif part not in ("", "."):
-                return False
-        return False
+                return None
+        return None
 
     for name, leads in links.items():
-        if name in near and stays(name):
-            side.links[name] = leads
+        if name in near and (place := end(name)) is not None:
+            side.links[name], side.ends[name] = leads, place
         else:
             side.gaps.append(f"Skipped link {name}. It leads out of the project or to something that Git does not list.")
 
@@ -374,12 +375,18 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
 
 def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
     """The names that differ. For files on disk, Git's settings decide: a line may end in CRLF there and in LF in a commit, and where
-    the file system keeps no execute bit, only the index knows of it."""
+    the file system keeps no execute bit, or a file with its target stands for a link, only the index knows of it."""
     if head.revision != WORKTREE:
         return base.differing(head)
-    if (git(root, "config", "--bool", "--get", "core.filemode", check=False) or "").strip() == "false":
+    lacks = {name for name in ("filemode", "symlinks") if (git(root, "config", "--bool", "--get", f"core.{name}", check=False) or "").strip() == "false"}
+    if lacks:
         entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
-        head = replace(head, executable={name for told, _, name in entries if told.startswith("100755 ") and name in head.listed})
+        modes = {name: told[:6] for told, _, name in entries if name in head.listed}
+        if "filemode" in lacks:
+            head = replace(head, executable={name for name, mode in modes.items() if mode == "100755"})
+        if "symlinks" in lacks:
+            head = replace(head, links=head.links | {name: head.files[name].decode(errors="replace") for name, mode in modes.items()
+                                                     if mode == "120000" and name in head.files})
     differ = base.differing(head)
     endings = {name for name in differ - (base.executable ^ head.executable) if b"\r\n" in head.files.get(name, b"")
                and head.files[name].replace(b"\r\n", b"\n") == base.files.get(name)}

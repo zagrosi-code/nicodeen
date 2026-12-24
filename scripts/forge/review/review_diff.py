@@ -188,7 +188,7 @@ def _review(args):
             continue
         patch = "\n".join(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm=""))
         if not patch:
-            gaps.append(f"Check {path} for a mode, encoding, empty file or newline change.")
+            gaps.append(f"Check {path} for a mode, link, encoding, empty file or newline change.")
         if len(patch) > remaining:
             gaps.append(f"Patch excerpt truncated for {path}.")
         patches[path] = patch[:remaining]

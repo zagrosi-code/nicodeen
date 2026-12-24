@@ -77,7 +77,7 @@ def _read(root, args):
 
 def _own_tools(root, snapshot):
     """Whether commands can reach programs or packages installed in the project, which no snapshot holds."""
-    packages = {Path(), *(folder for name in snapshot.files if name.rpartition("/")[2] == "package.json" for folder in Path(name).parents)}
+    packages = {Path(), *(folder for name in snapshot.listed if name.rpartition("/")[2] == "package.json" for folder in Path(name).parents)}
     return (any((root / folder / "node_modules").is_dir() for folder in packages)
             or any(os.path.isabs(folder) and storage.holds(root, Path(folder)) for folder in os.get_exec_path()))
 
@@ -183,10 +183,12 @@ def _measure(root, snapshot, specs, base_ref, timeout):
     changed, rows = change_snapshot.changed(root, base, snapshot), []
     for patterns, argv, limits in specs:
         row = {"argv": argv, "files": patterns}
-        found = {glob: {name for name in {*base.files, *snapshot.files} if rule_globs.glob_match(glob, name)} for glob in patterns}
+        found = {glob: {name for name in base.listed | snapshot.listed if rule_globs.glob_match(glob, name)} for glob in patterns}
+        files = set().union(*found.values())
+        ends = tuple(f"{side.ends[name]}/".lstrip("/") for side in (base, snapshot) for name in files & side.ends.keys())
         if nothing := [glob for glob, names in found.items() if not names]:
             row |= {"status": "error", "why": f"no file of the project matches {', '.join(nothing)}"}
-        elif changed.isdisjoint(files := set().union(*found.values())):
+        elif not any(name in files or f"{name}/".startswith(ends) for name in changed):  # What a link leads to counts as well.
             row |= {"status": "skipped", "why": f"nothing differs from {base_ref} in {wording.plural(len(files), 'matching file')}"}
         else:
             budgets = {"max_" + key: limits.get(key) for key in BUDGETS}
