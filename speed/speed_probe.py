@@ -10,12 +10,13 @@ time.sleep = sleep
 begun = time.perf_counter()
 def write(kind, row):
     try:
-        fd = os.open(f"{LOG}/{kind}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = os.open(f"{LOG}/{kind}-{os.getpid()}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         os.write(fd, (json.dumps(row) + "\n").encode()); os.close(fd)
     except OSError:
         pass
 def usage():
-    import resource
+    try: import resource
+    except ImportError: return time.process_time(), 0.0  # Windows counts no children.
     own, kids = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     return own.ru_utime + own.ru_stime, kids.ru_utime + kids.ru_stime
 def hook(event, args):
