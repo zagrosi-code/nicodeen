@@ -149,7 +149,8 @@ def test_names_that_files_had_before_do_not_lead_astray(shop, kept):
 def test_a_file_that_was_moved_before_it_was_kept_may_be_rewritten(shop, told):
     commit(shop, {"shop/desk.py": "LAMPS = 1\n" * 20}, "Write a desk")
     git(shop, "mv", "shop/desk.py", "shop/lamp.py")
-    commit(shop, {"shop/orders.py": MAIL, "shop/calls.py": orders(5000)}, "Make a lamp of it, and take orders")
+    git(shop, "commit", "-qm", "Make a lamp of it")
+    commit(shop, {"shop/orders.py": MAIL, "shop/calls.py": orders(5000)}, "Take orders")
     git(shop, "mv", "shop/orders.py", "shop/desk.py")
     if told == "before them":
         git(shop, "commit", "-qm", "Call it a desk")
