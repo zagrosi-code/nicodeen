@@ -4,97 +4,23 @@ on:
   workflow_dispatch:
 
 jobs:
-  settings:
+  deadline:
     strategy:
       fail-fast: false
       matrix:
-        suite: ['checkouts', 'portable-1', 'team']
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      PLAIN_TEMP: ''
+        include:
+          - {os: windows-latest, python: "3.11"}
+          - {os: windows-latest, python: "3.12"}
+          - {os: windows-latest, python: "3.14"}
+          - {os: windows-11-arm, python: "3.14"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: 6377e6794ed4d78e6c49b467e84aedd458b6622c
-          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-      - run: npm ci --prefix tools
-      - run: python -m pip install "pytest>=8" "pytest-xdist>=3.8"
-      - name: Make a drive
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $clock = [Diagnostics.Stopwatch]::StartNew()
-          $volume = New-VHD -Path D:/temporary.vhdx -SizeBytes 12GB -Dynamic | Mount-VHD -Passthru | Initialize-Disk -Passthru | New-Partition -AssignDriveLetter -UseMaximumSize | Format-Volume -FileSystem NTFS -ShortFileNameSupport $true -Confirm:$false -Force
-          $folder = "$($volume.DriveLetter):\Temporary files"
-          New-Item -ItemType Directory $folder | Out-Null
-          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($folder).ShortPath
-          "TEMP is $env:TEMP; the new one is $short, made in $($clock.Elapsed.TotalSeconds) s"
-          "FAST_TEMP=$short" >> $env:GITHUB_ENV
-          New-Item -ItemType Directory "$($volume.DriveLetter):\template\info", "$($volume.DriveLetter):\template\hooks" | Out-Null
-          "# git ls-files --others --exclude-from=.git/info/exclude" > "$($volume.DriveLetter):\template\info\exclude"
-          "LEAN_TEMPLATE=$($volume.DriveLetter):/template" >> $env:GITHUB_ENV
-      - name: Tests as it is
-        if: always()
-        shell: bash
-        run: |
-          python -c "import tempfile, shutil; print(tempfile.gettempdir(), shutil.which('git'))"
-          if [ '${{ matrix.suite }}' = 'checkouts' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py; fi
-          if [ '${{ matrix.suite }}' = 'portable-1' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py tests/test_changed_requirements.py tests/test_project_ledger.py; fi
-          if [ '${{ matrix.suite }}' = 'team' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py; fi
-      - name: Tests another drive
-        if: always()
-        shell: bash
-        run: |
-          export TEMP=$FAST_TEMP TMP=$FAST_TEMP
-          python -c "import tempfile, shutil; print(tempfile.gettempdir(), shutil.which('git'))"
-          if [ '${{ matrix.suite }}' = 'checkouts' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py; fi
-          if [ '${{ matrix.suite }}' = 'portable-1' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py tests/test_changed_requirements.py tests/test_project_ledger.py; fi
-          if [ '${{ matrix.suite }}' = 'team' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py; fi
-      - name: Tests and Git without its wrapper
-        if: always()
-        shell: bash
-        run: |
-          export TEMP=$FAST_TEMP TMP=$FAST_TEMP
-          export PATH="/c/Program Files/Git/ucrt64/bin:$PATH"; command -v git
-          python -c "import tempfile, shutil; print(tempfile.gettempdir(), shutil.which('git'))"
-          if [ '${{ matrix.suite }}' = 'checkouts' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py; fi
-          if [ '${{ matrix.suite }}' = 'portable-1' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py tests/test_changed_requirements.py tests/test_project_ledger.py; fi
-          if [ '${{ matrix.suite }}' = 'team' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py; fi
-      - name: Tests and no housekeeping
-        if: always()
-        shell: bash
-        run: |
-          export TEMP=$FAST_TEMP TMP=$FAST_TEMP
-          export PATH="/c/Program Files/Git/ucrt64/bin:$PATH"; command -v git
-          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-          python -c "import tempfile, shutil; print(tempfile.gettempdir(), shutil.which('git'))"
-          if [ '${{ matrix.suite }}' = 'checkouts' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py; fi
-          if [ '${{ matrix.suite }}' = 'portable-1' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py tests/test_changed_requirements.py tests/test_project_ledger.py; fi
-          if [ '${{ matrix.suite }}' = 'team' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py; fi
-      - name: Tests and a lean template
-        if: always()
-        shell: bash
-        run: |
-          export TEMP=$FAST_TEMP TMP=$FAST_TEMP
-          export PATH="/c/Program Files/Git/ucrt64/bin:$PATH"; command -v git
-          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
-          export GIT_TEMPLATE_DIR=$LEAN_TEMPLATE
-          python -c "import tempfile, shutil; print(tempfile.gettempdir(), shutil.which('git'))"
-          if [ '${{ matrix.suite }}' = 'checkouts' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py; fi
-          if [ '${{ matrix.suite }}' = 'portable-1' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py tests/test_changed_requirements.py tests/test_project_ledger.py; fi
-          if [ '${{ matrix.suite }}' = 'team' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py; fi
-      - name: Tests as it is once more
-        if: always()
-        shell: bash
-        run: |
-          python -c "import tempfile, shutil; print(tempfile.gettempdir(), shutil.which('git'))"
-          if [ '${{ matrix.suite }}' = 'checkouts' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py tests/test_own_change.py; fi
-          if [ '${{ matrix.suite }}' = 'portable-1' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py tests/test_changed_requirements.py tests/test_project_ledger.py; fi
-          if [ '${{ matrix.suite }}' = 'team' ]; then python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py; fi
+          python-version: ${{ matrix.python }}
+      - run: python -I speed/deadline_try.py
+      - run: |
+          python -I speed/deadline_try.py
+          python -I -X importtime -c "import ctypes" 2>&1 | Select-Object -Last 8
