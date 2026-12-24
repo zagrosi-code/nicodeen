@@ -76,6 +76,20 @@ def test_what_starts_once_it_is_seen_starts_at_the_same_moment_on_every_visit(he
     assert read[0][-1][-1] != "0" and read == [read[0]] * 4
 
 
+def test_no_time_passes_on_a_page_before_it_is_drawn(held, monkeypatch):
+    late = """() => { const draw = requestAnimationFrame.bind(globalThis), wait = setTimeout.bind(globalThis); let first = true;
+      globalThis.requestAnimationFrame = done => first ? (first = false, wait(() => draw(time => { document.documentElement.dataset.at = performance.now(); done(time); }), 3000)) : draw(done); }"""
+    monkeypatch.setattr(FORGE.held_page, "CLOCK", f"start => {{ ({late})(); ({FORGE.held_page.CLOCK})(start); }}")  # As on a computer that needs three seconds for the first drawing.
+    page = FORGE.held_page.HeldPage(held, START)
+    try:
+        with server(lambda _: "<!doctype html><title>Quay</title><p>Words</p>") as address:
+            page.open(address)
+            page.advance(300)
+            assert page.evaluate("() => document.documentElement.dataset.at") == "0"
+    finally:
+        page.close()
+
+
 @pytest.fixture
 def page(held):
     own = FORGE.held_page.HeldPage(held, START)

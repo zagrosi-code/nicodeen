@@ -17,8 +17,8 @@ from . import design_look as _look
 from . import design_plan, page_script, site_pages
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "bf8eb80f91b4d2ee55bc8ff42f70900f37e5d5194099057daf0a63fffa22a7fa"
-WROTE, WROTE_SHA256 = "design_wrote.js", "5562db6b404846e0bc2f366e16934f398709c61e741833c4fb2e0430bb9f2692"
+SEEN, SEEN_SHA256 = "design_seen.js", "03244ea146406bfd6d17de766c50cbb1d6f5213d1081383aaa924f2f2f78318e"
+WROTE, WROTE_SHA256 = "design_wrote.js", "1e0dd1af2dd75fde5a50ca6ac8d1b449d4597850dd58f32e3b5873b66d20478d"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 TRAIL = 1500  # And at a place that is only read, so that what trails behind the scroll has caught up.
 QUERY = re.compile(r"""((?:https?:/)?/[^\s?#"']*)\?[^\s)"']+""")
@@ -210,7 +210,8 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
         seen.opening = {at: row for at, row in seen.opening.items() if seen.rows.get(at) != row}
         seen.status = _status(page) or 200
         if not how.get("do"):  # Steps may well lead past it.
-            landed += (answer["response"]["url"] for answer in _answers(page)[-1:])  # It may have gone on later.
+            route = urlsplit(url).fragment  # Of which a server is not told.
+            landed += (answer["response"]["url"] + (f"#{route}" if route else "") for answer in _answers(page)[-1:])  # It may have gone on later.
             seen.landed = next(filter(None, (site_pages.led(url, one, base) for one in landed)), "")
         for note in page.problems():
             said, *frames = clean(note.replace(f"{home.scheme}://{seen.host}", "").replace(f"{home.scheme}://{home.netloc}", "")).split("\n")
@@ -258,9 +259,9 @@ def _given(seen: Visit, page: HeldPage, host: str, served: bool) -> None:
     first: dict[str, str] = {}  # What the page asked for, wherever its server sent it on to.
     for event in page.events("Network.requestWillBeSent"):
         ahead = any(name.lower().endswith("purpose") and "prefetch" in value for name, value in event["request"].get("headers", {}).items())  # For the next page.
-        if not ahead and (event.get("type") == "Document" or event["initiator"]["type"] != "other"):  # What the browser asks for by itself is an icon for its tab.
+        if not ahead and (event.get("type") != "Other" or event["initiator"]["type"] != "other"):  # What the browser asks for by itself is an icon for its tab, or a picture once it comes into view.
             first.setdefault(event["requestId"], event["request"]["url"])
-    goes_by = [("", _same(event.get("data") or event["response"]["payloadData"], host)) for event in page.events("Network.eventSourceMessageReceived", "Network.webSocketFrameReceived")]
+    goes_by = [("", _same(event["data"] if "data" in event else event["response"]["payloadData"], host)) for event in page.events("Network.eventSourceMessageReceived", "Network.webSocketFrameReceived")]
     inside: dict[str, list[tuple[str, int]]] = defaultdict(list)
     homes: dict[str, str] = {}
     for event in page.events("Network.responseReceived"):

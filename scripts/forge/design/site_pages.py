@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+import errno
 from functools import partial
 import os
 from pathlib import Path, PurePosixPath
@@ -11,7 +12,7 @@ from typing import Any, NamedTuple
 from urllib.parse import SplitResult, parse_qsl, quote, unquote, urlsplit
 
 from ..changes import provenance
-from ..core import redaction
+from ..core import redaction, storage
 from . import browser as _browser
 from . import design_look as _look
 
@@ -52,11 +53,25 @@ class Place(NamedTuple):
         return {name.casefold() for name in (self.label, self.screen, self.path, file, *short) if name}
 
 
+def unasked(words: str) -> str:
+    """Words that may hold an address, without what may be a key among the things it asks for."""
+    return redaction.redact(ASKED.sub(lambda one: f"{one[1]}…" if LONG.search(one[2]) or redaction.secret_name(one[1].strip("?&#;=")) else one[0], words))
+
+
 def shown(words: str) -> str:
     """An address, or whatever else somebody named a page or an element by, as an answer may hold it: without what may be a key in it. That is of no use to a reader either."""
     where, *asks = re.split(r"(?=[?#])", words, maxsplit=1) if words.startswith("/") or "?" in words or "://" in words else [words]
-    asks = [ASKED.sub(lambda one: f"{one[1]}…" if LONG.search(one[2]) or redaction.secret_name(one[1].strip("?&#;=")) else one[0], words) for words in asks]
-    return redaction.redact("".join([MIXED.sub(lambda one: f"{one[0][:4]}…", where), *asks]))
+    return redaction.redact("".join([MIXED.sub(lambda one: f"{one[0][:4]}…", where), *map(unasked, asks)]))
+
+
+def file_named(name: str) -> Path | None:
+    """The file or folder that somebody named, there or not, or None where nothing can have that name: Windows takes no `?` in one, and no system one that is too long."""
+    try:
+        return storage.resolve_path(name)
+    except OSError as exc:
+        if exc.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+            return None
+        raise
 
 
 def places(paths: Iterable[str]) -> list[Place]:
@@ -174,18 +189,17 @@ def pages(names: Iterable[str], folders: Sequence[Path], changed: Collection[str
     return sorted(filter(page, {*names}), key=lambda name: (name not in changed, name.count("/"), not name.endswith("index.html"), name))
 
 
-def _linked(site: str, path: str, browser: _browser.Browser) -> list[str]:
-    """Where a page leads in the same version, by itself and by its links. One may lie below a path of its own, beside the other."""
+def _linked(site: str, path: str, browser: _browser.Browser) -> tuple[str, list[str]]:
+    """Where a page leads in the same version by itself, if it does, and by its links. One may lie below a path of its own, beside the other."""
     base = urlsplit(site).path
     try:
         with _look.shown(browser, f"{site}{path}", _look.VIEWS[-1], {}, settle=False) as page:
             landed = led(f"{site}{path}", page.evaluate("() => location.href"), base)
             if landed and not landed.startswith("/"):
-                return []
-            links = [link[len(base):] or "/" for link in page.evaluate(LINKS) if link == base or link.startswith(f"{base}/")]
-            return links if not landed or itself(path, landed) else [landed, *links]
+                return "", []
+            return "" if itself(path, landed) else landed, [link[len(base):] or "/" for link in page.evaluate(LINKS) if link == base or link.startswith(f"{base}/")]
     except _browser.BrowserError:  # The comparison itself says what is wrong with it.
-        return []
+        return "", []
 
 
 def linked(share: Callable[..., list[Any]], sites: Iterable[str]) -> tuple[list[str], int]:
@@ -193,16 +207,17 @@ def linked(share: Callable[..., list[Any]], sites: Iterable[str]) -> tuple[list[
     sites, found, more, near = list(sites), ["/"], set(), Counter()
     level = found
     while level:
-        links = share([partial(_linked, site, path) for path in level for site in sites])
-        level = []
-        for path in dict.fromkeys(link for links_there in links for link in links_there):
+        steps = share([partial(_linked, site, path) for path in level for site in sites])
+        level, stands = [], {landed for landed, _ in steps if landed}  # For the page that led there, which counts already.
+        for path in dict.fromkeys([*filter(None, (landed for landed, _ in steps)), *(link for _, links in steps for link in links)]):
             folder = path.split("?")[0] if "?" in path else path.rstrip("/").rpartition("/")[0]
-            if path in found or path.rstrip("/") in found or f"{path}/" in found or path in more:
+            if path in found or path.rstrip("/") in found or f"{path}/" in found or path in more - stands:
                 continue
-            if len(found) >= MOST or folder and near[folder] >= ALIKE:
+            if len(found) >= MOST or path not in stands and folder and near[folder] >= ALIKE:
                 more.add(path)
                 continue
-            near[folder] += 1
+            near[folder] += path not in stands
+            more.discard(path)
             found.append(path)
             level.append(path)
     return found, len(more)

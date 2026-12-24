@@ -159,9 +159,13 @@ def _copied(repo: Path, now: Path, before: Path, submodules: set[str]) -> tuple[
                 (copy / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, copy / name)
                 (copy / name).chmod(0o600)  # It may hold secrets, and goes with the copy.
-    if moved := sorted(name for name in names("--cached") if Path(name).name in LOCKS and not alike(repo / name, before / name)):
-        notes.append(f"{', '.join(moved)} changed, and both versions ran with the packages that are installed now.")
-    return notes, left
+    return notes + packed(name for name in names("--cached") if PurePosixPath(name).name in LOCKS and not alike(repo / name, before / name)), left
+
+
+def packed(changed: Iterable[str]) -> list[str]:
+    """What to say where a list of packages is among the files that changed, for only those are here that are installed now."""
+    lists = sorted(name for name in changed if PurePosixPath(name).name in LOCKS)
+    return [f"{', '.join(lists)} changed, and both versions ran with the packages that are installed now."] if lists else []
 
 
 def alike(one: Path, other: Path) -> bool:

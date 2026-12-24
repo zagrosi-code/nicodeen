@@ -22,6 +22,7 @@ class Pairs(dict[int, int]):
     def __init__(self) -> None:
         super().__init__()
         self.away: set[int] = set()  # Those that stand among others now, or in another order.
+        self.boxed: set[int] = set()  # Those that only got or lost a box around them, which may lie where they did.
 
 
 class _Tree:
@@ -159,8 +160,8 @@ class _Match:
                 if homes and (old := homes.most_common(1)[0][0]) in self.old.kin and old not in self.now:
                     self.pair(old, new)
 
-    def stay(self) -> None:
-        """What only got or lost a box around it is where it was, as long as it stands in the same order with all else that the same element holds."""
+    def box(self) -> None:
+        """Tell what only got or lost a box around it from what went away: it stands in the same order with all else that the same element holds."""
         def home(tree: _Tree, at: int, known: Container[int]) -> int:
             while (at := tree.kin[at].up) in tree.kin and at not in known:
                 pass
@@ -176,7 +177,9 @@ class _Match:
                 continue
             places = [order[self.was[at]] for at in row]
             before, behind = [-1, *accumulate(places, max)], [*accumulate(places[::-1], min)][::-1][1:] + [len(order)]
-            self.was.away -= {at for at, place, low, high in zip(row, places, before, behind) if low < place < high and home(self.old, self.was[at], self.now) == self.was.get(holds, -1)}
+            self.was.boxed |= {at for at, place, low, high in zip(row, places, before, behind)
+                               if at in self.was.away and low < place < high and home(self.old, self.was[at], self.now) == self.was.get(holds, -1)}
+        self.was.away -= self.was.boxed
 
 
 def match(old: Visit, new: Visit) -> Pairs:
@@ -185,5 +188,5 @@ def match(old: Visit, new: Visit) -> Pairs:
     for one, two in pages.align(pages.old.below[-1], pages.new.below[-1]):
         pages.pair(one, two)
     pages.rejoin()
-    pages.stay()
+    pages.box()
     return pages.was

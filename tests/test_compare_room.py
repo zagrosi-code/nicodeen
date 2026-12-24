@@ -8,10 +8,10 @@ APP = ".app{display:flex}.side{%swidth:%dpx;flex:none;background:#eef}main{flex:
 # What people put into the room that a menu leaves: words at either end and in the middle, marks before and after them, lines under them, cards, fields and pictures.
 ROOM = f"""<h2>Today</h2><h2 class=end>Late</h2><h2 class=mid>Noon</h2><p>See <a href=#x>the map of the quay</a> and <em>come early</em>, or ask</p><p class=mid>See <a href=#x>the map</a>, or ask</p><p>{LONG * 2}</p>
 <ul><li>Ropes and what else a boat is tied up with</li></ul><p class=mark>Anchor</p><p class=dot>Messages</p><p class=line>Orders</p><p class="line short">Stock</p><button>Take in the boat that waits</button><div class=row>Boats<b>12</b></div>
-<div class=cards>{"".join(f"<div><h3>Boat {name}</h3><p>Came in from the outer quay</p></div>" for name in ("Ada", "Ben", "Cleo"))}</div><input value="Quay 7"><img src=map.svg alt=Map><p class=cut>{LONG * 2}</p>"""
+<div class=cards>{"".join(f"<div><h3><a href=#x>Boat {name}</a></h3><p>Came in from the outer quay</p></div>" for name in ("Ada", "Ben", "Cleo"))}</div><svg width=100% height=10 aria-label=Share><rect width=72% height=10 /></svg><div class=fits><b class=more>Take in all boats</b><b class=less>Take in</b></div><input value="Quay 7"><img src=map.svg alt=Map><p class=cut>{LONG * 2}</p>"""
 LOOKS = """.end{text-align:right}.mid{text-align:center}.mark::before{content:"* ";font-size:28px}.dot,.line{position:relative}.dot::after{content:"";position:absolute;right:8px;top:6px;width:12px;height:12px;background:#c33}
 .line::after{content:"";position:absolute;left:0;bottom:0;width:100%;height:2px;background:#246}.short::after{left:50%;width:60%;transform:translateX(-50%)}button{display:flex;width:100%;justify-content:center;font:inherit}
-.row{display:flex;justify-content:space-between}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.cards div{border:1px solid #ccc;padding:16px}input{width:100%;font:inherit}img{width:50%;display:block}.cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}"""
+.row{display:flex;justify-content:space-between}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.cards div{position:relative;border:1px solid #ccc;padding:16px}.cards a::after{content:"";position:absolute;inset:0}.fits{container-type:inline-size;height:24px}.less{display:none}@container(max-width:1180px){.more{display:none}.less{display:inline}}input{width:100%;font:inherit}img{width:50%;display:block}.cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}"""
 
 
 def app(room, looks, wide, first=True):
@@ -47,13 +47,14 @@ def test_a_chart_that_a_script_draws_for_the_room_it_has_did_not_change_by_itsel
 
 def test_numbers_that_a_page_keeps_for_its_chart_changed_even_where_the_room_did_too(site):
     """The script is the same, so that only the numbers tell."""
-    chart = """<div class=chart data-rows="{0}"><svg></svg></div><canvas data-rows="1,2"></canvas><script type=application/json>[{1}]</script>
-<script>const chart = document.querySelector(".chart"), wide = chart.clientWidth, rows = [...chart.dataset.rows.split(","), ...JSON.parse(document.querySelector("[type='application/json']").text)]; chart.firstChild.style.width = `${{wide}}px`;
+    chart = """<div class=chart data-rows="{0}"><svg></svg></div><canvas data-rows="{2}" height=80 style=width:100%></canvas><script type=application/json>[{1}]</script>
+<script>const canvas = document.querySelector("canvas"), pen = canvas.getContext("2d"); canvas.dataset.rows.split(",").forEach((row, i) => pen.fillRect(8 + i * 40, 0, 32, row * 20));
+  const chart = document.querySelector(".chart"), wide = chart.clientWidth, rows = [...chart.dataset.rows.split(","), ...JSON.parse(document.querySelector("[type='application/json']").text)]; chart.firstChild.style.width = `${{wide}}px`;
   chart.firstChild.innerHTML = `<path fill=none stroke=#246 d="M${{rows.map((row, i) => `${{i * wide / rows.length}} ${{90 - row * 6}}`).join("L")}}"/>`;</script>"""
-    old = app(chart.format("3,7", "4,9"), DRAWN, 200)
-    for numbers in (("3,2", "4,9"), ("3,7", "4,1")):
+    old = app(chart.format("3,7", "4,9", "1,2"), DRAWN, 200)
+    for numbers, drawn in ((("3,2", "4,9", "1,2"), {"svg"}), (("3,7", "4,1", "1,2"), {"svg"}), (("3,7", "4,9", "2,1"), {"svg", "canvas"})):  # Black bars that trade their places are made of the same dots.
         own, _, _ = site(old, app(chart.format(*numbers), DRAWN, 240))
-        assert len(own) == 2 and any(line.startswith("svg: drawn differently") for line in own), own
+        assert {line.partition(": drawn differently")[0] for line in own} == drawn | {"aside.side “Menu”: width 200px → 240px, 200 → 240 px wide"}, own
 
 
 # Where a page keeps what its script draws by, and how the script reads that.
@@ -100,6 +101,13 @@ def test_words_that_make_way_for_others_did_not_change(site):
     parts, looks = f"<div class=two><h2>@</h2><p>{LONG}</p><p>{LONG}</p></div>", ".two{columns:2;width:700px}"
     own, _, _ = site(plain(parts.replace("@", "Quay"), looks), plain(parts.replace("@", "Quay seven, the one behind the old customs house at the northern end"), looks))
     assert len(own) == 1 and own[0].startswith("h2 "), own
+
+
+def test_parts_of_a_text_that_break_elsewhere_as_words_before_them_were_edited_follow(site):
+    page = "<h2>{} faster with <em>less code and more joy</em></h2><p>{} know that <a href=#x>the harbour opens at six in the morning on every day of the week, and boats that come later wait at the quay</a>, or so it was.</p>"
+    looks = "h2{font-size:48px;line-height:1.1;max-width:700px}em{color:#246}p{width:600px}"
+    own, _, _ = site(plain(page.format("Ship", "We"), looks), plain(page.format("Build and ship", "All of us, and you too,"), looks))
+    assert [words.split(" ")[0] for words in own] == ["h2", "p"], own
 
 
 def test_words_in_the_middle_of_a_box_that_grew_by_a_hair_lie_where_they_did(site):

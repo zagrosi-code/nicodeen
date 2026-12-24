@@ -13,7 +13,7 @@ from . import design_look as _look
 from . import page_script
 from .compare_elements import Change, Fact, Moment
 from .compare_visit import Row, Stop, Visit
-from .element_readings import DRAWN, ONE, PIXELS, under
+from .element_readings import DRAWN, ONE, PAINTED, PIXELS, PLACED, under
 from .held_page import TILE
 from .picture_files import FILMS
 
@@ -21,14 +21,14 @@ APART, APART_SHA256 = "compare_pixels.js", "dc486ac4935fcc2a0013265725791551c462
 LEAST = 4  # Pixels that make a spot.
 ROOM = 2  # Pixels around an element that belong to it: smoothed edges, and an outline.
 LAYER = re.compile(r"(?<=px), |(?<=inset), ")  # Between two shadows of one element.
-OUTSIDE = {"box-shadow", "text-shadow", "text-decoration", "text-underline-offset", "filter", "outline", "list-style-type", "rest"}  # Properties that draw around an element.
+OUTSIDE = {"box-shadow", "text-shadow", "text-decoration", "text-underline-offset", "filter", "outline", "list-style-type", "besides", "rest"}  # Properties that draw around an element.
 # Those by which it changes how a picture in it looks: the ground, and what lies over all of it.
 THROUGH = {"background-color", "background-image", "opacity", "filter", "backdrop-filter", "mix-blend-mode", "clip-path", "mask-image", "transform", "rotate", "scale", "overflow", "border-radius", "rest"}
 # Properties by which an element pushes others about while it stays as it is itself.
 PUSHES = {"margin", "display", "position", "inset", "float", "order", "flex-grow", "flex-shrink", "flex-basis", "align-self", "justify-self", "grid-area", "vertical-align"}
-
+STILL = PAINTED - {*PLACED} | {"filter", "backdrop-filter", "stays", "scroll"}  # What moves nothing, but for the first filter around something that is placed by hand.
+FILES = {"picture", "file", "unsure"}
 INNER = re.compile(r"\([^()]*\)")
-
 SPOKEN = {"title", "options"}  # What an element says where no picture shows it: in the browser's tab, or once a list is opened.
 # Properties that say how an element is laid out, which shows by where it and its neighbours lie, or not at all.
 LAYOUT = PUSHES | {"flex-direction", "flex-wrap", "justify-content", "align-items", "align-content", "justify-items", "grid-auto-flow", "overflow", "z-index", "box-sizing", "aspect-ratio", "column-count", "column-width", "padding",
@@ -240,10 +240,8 @@ class Pictures:
         if not any(change.kind == "own" for change in changes):  # There is nothing that a picture could follow.
             for change in changes:
                 change.kind = "own" if change.facts and {fact.name for fact in change.facts} <= {"picture", "stays"} else change.kind
-            grown = {change.now: index for index, change in enumerate(changes) if change.size and change.now is not None}
-            if not any(change.kind == "own" for change in changes) and (inner := [at for at in new.kin if at in grown and grown.keys().isdisjoint(moments[0].below[at])]):
-                changes[index := grown[inner[0]]].kind = "own"  # What no element tells of made it grow, such as its first letter.
-                seen.setdefault(index, {stop for stop, moment in enumerate(moments) if self._sight(moment, stop, inner[0])})
+        if not any(self._moves(moments[0], change) for change in changes):
+            self._unexplained(moments, changes, seen)
         return seen
 
     def _drawn(self, moment: Moment, was: Stop, now: Stop, near: tuple[Collection[int], ...], others: tuple[list[tuple[int | None, Box]], ...], shows: Mapping[int, bool | None]) -> Iterator[tuple[int, list]]:
@@ -271,6 +269,11 @@ class Pictures:
                 continue
             around, moved = {at, *holders(moment.new, at)}, boxes[0][:2] != boxes[1][:2]
             covers = [[box for owner, box in [*side, *((one, box) for one, *both in pinned if moved for box in both[number])] if owner not in around and _touch(box, boxes[number])] for number, side in enumerate(others)]
+            if moment.new.kin[at].tag in FILMS:  # Which tells nothing of what lies over it, such as a header that has the other ink of the page.
+                for one in {*near[1]} - around - {*under(at, moment.below)}:
+                    if moment.looks(one) and (both := moment.drawn(one)) and both[0].see == both[1].see == 2 and moment.paints(moment.new, both[1], one):
+                        for cover, box, stop, row in zip(covers, boxes, (was, now), both):
+                            cover += [wide] if _touch(wide := _wider(stop.box(row), _reach(row, moment.names)), box) else []
             anew = _between(rows, now.scale) or rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows))
             yield at, [*boxes[0][:2], *boxes[1], 0, int(anew), covers]
 
@@ -308,6 +311,29 @@ class Pictures:
                     change.kind, change.facts = "own", [Fact("place", "", "")]
                     seen[those[0]] = {at for at, moment in enumerate(moments) if self._sight(moment, at, change.now)} or {stop}
 
+    def _moves(self, moment: Moment, change: Change) -> bool:
+        """Whether a change may have moved others, or given them other room: not one that only paints an element, or shows another picture as large as the one before."""
+        facts = {fact.name for fact in change.facts if fact.name not in STILL or "filter" in fact.name and "none" in fact[1:]}
+        if change.kind != "own" or "there" in facts and self._by_hand(moment, change):
+            return False
+        return not change.facts or bool(facts - FILES) or bool(facts) and (change.size is not None or change.now is not None and moment.new.kin[change.now].tag.startswith("::"))
+
+    def _unexplained(self, moments: list[Moment], changes: list[Change], seen: dict[int, set[int]]) -> None:
+        """Name what grew or moved though nothing that is told moves others: the innermost that grew, such as a heading with a larger first letter, and the first of the others that moved each way, as those
+        do that an empty box between them pushes on."""
+        first, ways = moments[0], {}
+        grown = {change.now: index for index, change in enumerate(changes) if change.size and change.now is not None}
+        inner = [grown[at] for at in first.new.kin if at in grown and grown.keys().isdisjoint(first.below[at])][:1]
+        made_way = self._made_way(first, [changes[index] for index in inner])
+        for index, change in enumerate(changes):
+            if change.kind == "moved" and max(map(abs, change.shift)) >= ONE and not made_way(change.now):
+                ways.setdefault((round(change.shift[0]), round(change.shift[1])), index)
+        for index in (*inner, *ways.values()):
+            change = changes[index]
+            change.kind, change.facts = "own", change.facts or ([] if change.size else [Fact("place", "", "")])
+            if stops := {stop for stop, moment in enumerate(moments) if self._sight(moment, stop, change.now)}:
+                seen.setdefault(index, stops)
+
     def _by_hand(self, moment: Moment, change: Change) -> bool:
         """Whether what came or went was placed by hand, so that nothing made way for it."""
         row = moment.olds.get(change.was) if change.now is None else moment.news.get(change.now)
@@ -334,7 +360,7 @@ class Pictures:
         """Whether what shows the same picture as before looks different only with what holds it or shines through it, or in the ink that a drawing takes from there."""
         tag = moment.new.kin[at].tag
         if tag in ("svg", "img") or tag == "canvas" and not moment.look(at, "picture").endswith("?") or tag not in FILMS and moment.looks(at).keys() - {"picture", "ink"}:
-            return True  # All about these is told by their own account.
+            return True  # What is drawn in these, and in which ink, they say themselves.
         return shone or not altered.isdisjoint(holders(moment.new, at))
 
     def _elsewhere(self, moment: Moment, was: Stop, now: Stop, near: Collection[int], at: int) -> bool:
@@ -386,7 +412,7 @@ class Pictures:
                 return True
             return any(row.words and not facts.isdisjoint(moment.looks(at)) for at in under(change.now, moment.below) if (row := moment.news.get(at)))
 
-        return {index for index, change in enumerate(changes) if change.kind == "own" and index not in seen and (change.facts == [Fact("file", "", "")] or shows(change)
+        return {index for index, change in enumerate(changes) if change.kind == "own" and index not in seen and (change.facts in ([Fact("file", "", "")], [Fact("unsure", "", "")]) or shows(change)
                 and not covered(new, moments[0].news, change.now) and not covered(old, moments[0].olds, change.was))}
 
     def _sight(self, moment: Moment, stop: int, at: int | None) -> bool:

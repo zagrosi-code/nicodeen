@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit
 
 from ..core import output, storage, wording
 from . import browser as _browser
-from . import design_plan, installed_browser
+from . import design_plan, installed_browser, site_pages
 
 ADDRESS = re.compile(r"(?:https?|file|data):")
 
@@ -163,7 +163,8 @@ def _answer(work, args) -> int:
         code = "page-unreachable" if isinstance(exc, _browser.Unreachable) else "browser-unavailable"
         return output.print_json({"success": False, "error_code": code, "error": str(exc)}, 126)
     except (ValueError, OSError) as exc:
-        return output.print_json({"success": False, "error": str(exc)}, 2)
+        said = site_pages.unasked(str(exc)) if isinstance(exc, OSError) else str(exc)  # The system names a file as somebody typed it.
+        return output.print_json({"success": False, "error": said}, 2)
     except KeyboardInterrupt:  # All that was started has ended by now.
         print("Stopped.", file=sys.stderr)
         return 130

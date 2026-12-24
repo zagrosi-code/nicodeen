@@ -10,7 +10,7 @@
       "background-color background-image border border-radius outline box-shadow opacity filter backdrop-filter mix-blend-mode clip-path mask-image rotate scale " +
       "text-decoration text-overflow object-fit object-position display position float flex-direction flex-wrap flex-grow flex-shrink order justify-content align-items align-content " +
       "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count column-width column-rule column-span clear zoom appearance " +
-      "table-layout border-image -webkit-line-clamp shape-outside picture ink rows cols title options rest",
+      "table-layout border-image -webkit-line-clamp shape-outside picture ink rows cols title options besides rest",
     // As they are written, for a share of the page or `auto` says more than the pixels it comes to.
     WRITTEN = "transform translate padding margin inset width height min-width min-height max-width max-height flex-basis row-gap column-gap grid-template-columns grid-template-rows",
     SIDES = ["top", "right", "bottom", "left"],
@@ -23,7 +23,7 @@
   const names = [INHERITED, OWN, WRITTEN].map(list => list.split(" "));
   // What earlier calls found stays with the page, in the world this runs in.
   const kept = (globalThis.nicodeenSeen ??= { numbers: new WeakMap(), count: 0, from: new Map(), looks: new Map(), first: null, known: new Set(), wrote: wrote(source, stale, names.flat()), told: 0 }),
-    first = !kept.first, { digest } = kept.wrote;
+    first = !kept.first, { stir, digest, its } = kept.wrote;
   if (first) kept.first = new Map();
   kept.wrote.begin();
   const root = document.documentElement,
@@ -32,10 +32,7 @@
       .filter(el => el && el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight * 0.5 && el.clientWidth > innerWidth * 0.4)
       .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0],
     reader = scroller.scrollHeight > innerHeight + 2 || !READER ? scroller : READER;
-  // A form hands out its fields by their names, even one called `children`.
-  const children = Object.getOwnPropertyDescriptor(Element.prototype, "children").get,
-    kids = e => [...(e instanceof Element ? children.call(e) : e.children)];
-  const clean = text => String(text ?? "").replace(/\s+/g, " ").trim(),
+  const kids = el => [...its(el, "children")], clean = text => String(text ?? "").replace(/\s+/g, " ").trim(),
     fits = el => meant.reduce((bits, one, index) => el.closest(one) ? bits + 2 ** index : bits, 0);
   const cut = text => (text.length <= 600 ? text : `${text.slice(0, 600)}… ${digest(location.port ? text.replaceAll(location.host, "") : text)}`);
   const here = address => String(address ?? "").replaceAll(location.origin + base, "").replaceAll(location.origin, "").replace(/blob:[^"') ]*/g, "blob:"); // Two versions may lie at two addresses.
@@ -58,7 +55,7 @@
       : el.localName === "svg" ? clean([...el.querySelectorAll("text")].map(one => one.textContent).join(" "))
         : ["progress", "meter"].includes(el.localName) ? gauge(el) : drawn(el) ? clean(here(el.currentSrc || el.src || el.data)) : text(el));
   // What no rule says of an element: how many cells it takes up, from where it counts, and the empty lines in it.
-  const besides = el => [...["td", "th", "ol", "li"].includes(el.localName) ? ["colspan", "rowspan", "start", "value"].filter(name => el.hasAttribute(name)).map(name => `${name}: ${el.getAttribute(name)}`) : [], ...!drawn(el) && empty(el) ? [`empty lines: ${empty(el)}`] : []];
+  const besides = el => [...["td", "th", "ol", "li"].includes(el.localName) ? ["colspan", "rowspan", "start", "value", "reversed"].filter(name => el.hasAttribute(name)).map(name => `${name}: ${el.getAttribute(name) || "yes"}`) : [], ...!drawn(el) && empty(el) ? [`empty lines: ${empty(el)}`] : []];
   // What an element draws by its own account: the parts of a drawing with their ink, but not what they take from the text around it, or the size of a picture before anything stretches it.
   // A part that holds a piece of page is read as one.
   const address = part => part.getAttribute("href") ?? part.getAttribute("xlink:href") ?? "", whole = href => { try { return here(new URL(href, document.baseURI)); } catch { return href; } };
@@ -70,7 +67,7 @@
   const strokes = (part, around, lent) => {
     const s = getComputedStyle(part), given = [s.color, ...INK.slice(-3).map(name => around.getPropertyValue(name))], shape = [part.localName], ink = [], all = [];
     for (const name of [...INK, ...SHAPE]) {
-      const value = s.getPropertyValue(name), says = value.replace(/url\((?:"#(.*?)")?.*?\)/g, (_, id) => { if (id) lent.add(id); return "url"; }), inked = INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name));
+      const own = part.getAttribute(name) ?? "", value = own.endsWith("%") ? own : s.getPropertyValue(name), says = value.replace(/url\((?:"#(.*?)")?.*?\)/g, (_, id) => { if (id) lent.add(id); return "url"; }), inked = INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name));
       (inked ? ink : shape).push(given.includes(value) ? "" : says);
       if (inked) all.push(says);
     }
@@ -98,8 +95,8 @@
       const pen = new OffscreenCanvas(el.width, el.height).getContext("2d", { willReadFrequently: true });
       pen.drawImage(el, 0, 0);
       const found = new Uint32Array(pen.getImageData(0, 0, el.width, el.height).data.buffer);
-      let sum = 0;
-      for (const one of found) sum = (Math.imul(sum, 31) + one) | 0;
+      let sum = found.length;
+      for (const one of found) sum = stir(sum, one);
       return found.every(one => one === found[0]) || !el.getContext("2d") ? "?" : (sum >>> 0).toString(36);
     } catch { return "?"; }
   };
@@ -107,7 +104,8 @@
     if (el?.localName === "svg") {
       const every = parts(el), all = every.length > 4000 ? every : every.filter(part => !away(part, el)), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(address).filter(href => !/^(#|data:|$)/.test(href));
       const drawn = all.length > 4000 ? [[el.innerHTML, "", ""]] : all.map(part => strokes(part, around, lent)).concat(borrowed(lent, around, el));
-      return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), [1, 2].map(which => digest([...new Set(drawn.map(part => part[which]))].sort().join("\n"))).join("/")];
+      const inks = which => { const all = drawn.map(part => part[which]); return `${digest([...new Set(all)].sort().join("\n"))}+${digest(all.join("\n"))}`; };  // Which there are, and which part has which.
+      return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), `${inks(1)}/${inks(2)}`];
     }
     const [w, h] = { img: [el?.naturalWidth, el?.naturalHeight], video: [el?.videoWidth, el?.videoHeight], canvas: [el?.width, el?.height] }[el?.localName] ?? [];
     return [[...(w === undefined ? [] : [`${w} × ${h}`]), ...(el?.localName === "canvas" ? [dots(el)] : el?.localName === "video" && el.poster ? [cut(here(el.poster))] : el?.localName === "iframe" && el.srcdoc ? [digest(el.srcdoc)] : []), ...(lent.size ? [digest(borrowed(lent, getComputedStyle(root)).map(([shape, ink]) => `${shape},${ink}`).join("\n"))] : [])].join(" "), ""];
@@ -140,7 +138,7 @@
       return [r.left + Math.min(0, x), r.top + Math.min(0, y), r.width + Math.abs(x), r.height + Math.abs(y)];
     }
     let home = el;
-    while (home && !PLACED.some(name => !["none", "static"].includes(getComputedStyle(home).getPropertyValue(name)))) home = home.parentElement ?? home.getRootNode().host;
+    while (home && !PLACED.some(name => !["none", "static"].includes(getComputedStyle(home).getPropertyValue(name)))) home = its(home, "parentElement") ?? home.getRootNode().host;
     const page = s.position === "fixed" || !home, around = page ? new DOMRect(s.position === "fixed" ? 0 : -scrollX, s.position === "fixed" ? 0 : -scrollY) : home.getBoundingClientRect(), by = (!page && around.width / home.offsetWidth) || 1;
     const [wide, high] = [["width", "left", "right"], ["height", "top", "bottom"]].map(([size, ...sides]) => px(size) + (s.boxSizing === "border-box" ? 0 : sides.reduce((sum, side) => sum + px(`padding-${side}`) + px(`border-${side}-width`), 0)));
     const [x, y] = [["left", "clientLeft"], ["top", "clientTop"]].map(([side, edge]) => px(side) + px(`margin-${side}`) + (page ? 0 : home[edge] ?? 0)), [a, b] = s.transformOrigin.split(" ").map(parseFloat);
@@ -167,7 +165,7 @@
       "background-image": () => painted("background", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box", attachment: "scroll", origin: "padding-box", "blend-mode": "normal"}),
       "mask-image": () => painted("mask", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box", origin: "border-box", mode: "match-source", composite: "add"}),
       "font-family": () => kept.wrote.family(s),
-      picture: () => shown[0], ink: () => shown[1], rest: () => rest,
+      picture: () => shown[0], ink: () => shown[1], besides: () => (el ? besides(el).join("\n") : ""), rest: () => rest,
       rows: () => String(el?.localName === "textarea" ? el.rows : el?.localName === "select" ? el.size : ""),
       cols: () => String(el?.localName === "textarea" ? el.cols : el?.localName === "input" ? el.size : ""),
       title: () => (el === root ? clean(document.title) : ""),
@@ -220,8 +218,8 @@
       const see = !shows || r.width <= 2 && r.height <= 2 ? Number(waits && el.checkVisibility({ visibilityProperty: true }))
           : left[2] - left[0] > 0.5 && left[3] - left[1] > 0.5 && r.right + scrollX > 0 && r.bottom + scrollY > 0 ? 2 : 1,
         said = words(el), where = [...corner, round(r.width), round(r.height)], [way, rest] = kept.wrote.how(el, s);
-      tell(at, up, [see, pin ? 1 : 0, ...where, ...(said && see && !drawn(el) ? lines(el, r, s) : [0, "", "", "", 0, 0]), look(s, [rest, ...besides(el)].filter(Boolean).join("\n"), el.computedStyleMap(), el), said, way],
-        () => [el.localName, el.getAttribute("id") ?? "", el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
+      tell(at, up, [see, pin ? 1 : 0, ...where, ...(said && see && !drawn(el) ? lines(el, r, s) : [0, "", "", "", 0, 0]), look(s, rest, el.computedStyleMap(), el), said, way],
+        () => [its(el, "localName"), el.getAttribute("id") ?? "", el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
           fits(el)]);
       if (shows && !drawn(el)) for (const part of ["::before", "::after"]) {
         const own = getComputedStyle(el, part), content = own.content;

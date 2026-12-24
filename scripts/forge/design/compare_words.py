@@ -107,7 +107,7 @@ def size(sizes: tuple[float, float, float, float]) -> str:
 
 def _rest(one: Fact) -> list[Fact]:
     """Each property for itself of those that have no name of their own."""
-    if one.name != "rest":
+    if one.name not in ("besides", "rest"):
         return [one]
     before, now = (dict(line.split(": ", 1) for line in text.split("\n") if line) for text in (one.before, one.now))
     return [Fact(name, *(text.get(name, "none" if name == "empty lines" else "not set") for text in (before, now))) for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]

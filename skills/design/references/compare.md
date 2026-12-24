@@ -8,7 +8,7 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design compare
 ```
 
 It takes the pages you name, or else the screens and states of `design.json`, or else up to 24 pages: the HTML files Git keeps, edited ones first, or
-with a server or an address those that links lead to from `/`, three from each folder. Then add what fits:
+with a server or an address those that links lead to from `/`, three from each folder. Name those behind a `#/`. Then add what fits:
 
 | The project | Add |
 | --- | --- |
@@ -21,8 +21,8 @@ Both copies talk to the services the project's settings name. If those hold real
 ## Act on the answer
 
 1. **Wrong now, and not before:** a page that runs past its edge, an error in the console, a screen that no longer opens. Fix it; the command fails until then.
-   It also fails on **Not compared**, where each line says why: a page or state you named opens in neither version or leads to another page, one hangs or
-   its server fails, or a file it needs is not built or has no old version here. Do what the line says, and compare again.
+   It also fails on **Not compared**, where each line says why: a page or state you named opens in neither version, one you named or edited leads to
+   another page, one hangs or its server fails, or a file it needs is not built or has no old version here. Do what the line says, and compare again.
 2. **Outside the pages that were edited:** screens that changed though nobody touched them. For each, decide whether the user asked for it. If not, narrow the
    change to where it was meant, and compare again. If you can't tell, show it to them.
 3. **As a result:** elements whose own words, files and styles are written as before, while the browser measured that something these go by is not: the

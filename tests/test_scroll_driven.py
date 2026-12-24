@@ -149,6 +149,9 @@ def test_a_header_that_no_longer_stays_in_sight_is_told_though_nobody_touched_it
         assert own == [said] and followed[0] == away
     assert site(plain(page, looks + "main{overflow:hidden}"), old)[1] == ["header “Quay”: stays in sight now while the page scrolls"]
     assert site(old, plain(page, looks.replace("sticky", "relative")))[0] == [away.replace("no longer", "position sticky → relative, no longer")]
+    # A box of its own around it, which is as short as it is, says nothing of itself.
+    own, followed, _ = site(old, plain(page.replace("<header>Quay</header>", "<div class=bar><header>Quay</header></div>"), looks + "section{color:#c33}"))
+    assert away in own and "sight" not in " ".join(followed), (own, followed)
     # It is at the same place on a page that only became longer, and a scene that lasts longer goes by what holds it.
     assert "sight" not in " ".join(site(old, plain(page, looks.replace("500px", "540px")))[1])
     scene = {"index.html": SCENE, "styles.css": SEA, "map.svg": MAP}

@@ -127,6 +127,47 @@ def test_a_box_put_around_others_or_taken_from_them_moved_none_of_them(site):
         assert len(own) == 1 and own[0].startswith("h2 “Open today") and followed == ["Other elements moved 24 px down"], (own, followed)
 
 
+@pytest.mark.parametrize("looks, told", [
+    ("padding-left:40px", ["h2 “Boats”: moved right 40 px", "p “Came in”: moved right 40 px"]), ("margin-top:40px", ["h2 “Boats”: moved down 40 px"]), ("max-width:600px", ["h2 “Boats”: 1,440 → 600 px wide"])])
+def test_what_a_box_around_others_does_to_them_is_told_beside_another_change(site, looks, told):
+    bare, wrapped = plain("<h2>Boats</h2><p>Came in</p>"), plain("<div class=wrap><h2>Boats</h2><p>Came in</p></div>", f"h1{{color:#c33}}.wrap{{{looks}}}")
+    assert site(bare, wrapped)[0] == ["h1 “Till”: color #000000 → #cc3333", *told]
+    own, _, _ = site(wrapped, bare)
+    assert len(own) == 1 + len(told) and own[0] == "h1 “Till”: color #cc3333 → #000000", own
+
+
+@pytest.mark.parametrize("old, new, looks, told", [
+    ("<div class=stack><p>One</p><p>Two</p><p>Three</p></div>", "<div class=stack><p>One</p><div></div><p>Two</p><p>Three</p></div>", ".stack{display:grid;gap:16px}", "p:nth-of-type(2) “Two”: moved down 16 px"),
+    ("<div class=high><p>One</p><p>Two</p></div>", "<div class=high><p>One</p><p class=gap></p><p>Two</p></div>", ".high{height:200px}.gap{margin:30px}", "p:nth-of-type(3) “Two”: moved down 30 px"),
+    ("<button>One</button><button>Two</button>", "<button>One</button> <button>Two</button>", "", "button:nth-of-type(2) “Two”: moved right")])
+def test_what_moved_for_no_reason_that_is_told_is_told_itself(site, old, new, looks, told):
+    own, _, _ = site(plain(old, looks), plain(new, looks + "h1{color:#c33}"))
+    assert own[0] == "h1 “Till”: color #000000 → #cc3333" and own[-1].startswith(told), own
+
+
+def test_parts_of_a_drawing_that_trade_their_inks_are_told_beside_another_change(site):
+    def page(ink, *lit):  # Which of three bars is lit, and how many of five stars.
+        bars = "".join(f"<rect class={'on' if i == lit[0] else 'off'} x={i * 50} width=40 height=60 />" for i in range(3))
+        stars = "".join(f"<circle class={'on' if i < lit[1] else 'off'} cx={12 + i * 24} cy=12 r=9 />" for i in range(5))
+        return plain(f"<svg id=bars width=200 height=80>{bars}</svg><svg id=stars width=120 height=24>{stars}</svg>", ".off{fill:#ccd}.on{fill:#246}h1{color:%s}" % ink)
+
+    assert site(page("#111", 0, 3), page("#c33", 1, 4))[0] == ["2 × svg (such as #bars and #stars): drawn differently", "h1 “Till”: color #111111 → #cc3333"]
+
+
+def test_another_ink_of_the_page_changes_nothing_that_has_its_own(site):
+    # Colours that are written, and those of the text only by chance, before or after; and a film that a header with words lies over.
+    page = "<header>Quay</header><p class=a>Rope</p><p class=b>Knot</p><p class=c>Mast</p><p class=d>Keel</p><iframe srcdoc='<p>Film</p>' title=Film></iframe><section></section>"
+    looks = "body{color:%s}header{position:sticky;top:0;z-index:2;height:50px;background:#fff}iframe{display:block;border:0;width:100%%;height:1200px}section{height:900px}.a{border:1px solid #111}.b{outline:2px solid #c33}.c{text-decoration:underline #111}.d{box-shadow:0 0 0 2px}"
+    assert site(plain(page, looks % "#111"), plain(page, looks % "#c33"))[0] == ["body: color #111111 → #cc3333"]
+    assert site(plain(page, looks % "#111"), plain(page, looks.replace("1px solid #111", "1px solid #c33") % "#111"))[0] == ["p:nth-of-type(1) “Rope”: border 1px solid currentcolor → 1px solid #cc3333"]
+
+
+def test_a_page_that_runs_from_right_to_left_now_is_told_by_that_alone(site):
+    old = plain("<ul><li>One</li></ul><p class=in>Two</p>", ".in{margin-inline-start:20px;border-inline-start:4px solid #246}")
+    own, _, _ = site(old, {**old, "index.html": old["index.html"].replace("<meta charset=utf-8>", "<html dir=rtl><meta charset=utf-8>")})
+    assert own == ["html: direction ltr → rtl"], own
+
+
 # Pictures of every kind that show something else now, on a page whose other ink and new line could explain that they look different.
 PICTURED = """{new}<canvas data-rows="{rows}" width=200 height=60></canvas><iframe src=card.html title=Card height=60></iframe><iframe srcdoc="<p>{words}</p>" title=Note height=60></iframe><video poster={still} width=200 height=100></video>
 <svg width=40 height=40 aria-label=Cart><use href=icons.svg#cart /></svg><script>const chart = document.querySelector("canvas"), pen = chart.getContext("2d"); chart.dataset.rows.split(",").forEach((row, i) => pen.fillRect(i * 40, 60 - row * 6, 30, row * 6));</script>"""
@@ -225,6 +266,8 @@ FADE = ".turn{display:inline-block;width:60px;animation:turn 3s infinite}@keyfra
 SMALL = {
     "a form that hands out its fields by names of its own": (plain("<form><input type=hidden name=id value=4><input name=children value=2></form>"), plain("<form><input type=hidden name=id value=4><input name=children value=2></form>", "h1{color:#c00}"),
                                                              ["h1 “Till”: color #000000 → #cc0000"], []),
+    "a form whose fields have the names of what is asked of an element": (*(plain(f"<form class=hail style='margin:8px'>{''.join(f'<input name={name}>' for name in ('style', 'attributes', 'localName', 'parentElement'))}</form><p>{word}</p>") for word in ("One", "Two")),
+                                                                          ["p “Two”: “One” → “Two”"], []),
     "a file with a larger picture": (plain("<p><img src=map.svg alt=Map></p><p>End</p>"), {**plain("<p><img src=map.svg alt=Map></p><p>End</p>"), "map.svg": MAP.replace('width="200" height="100"', 'width="260" height="130"', 1)},
                                      ["img “Map”: drawn differently, 200 × 100 → 260 × 130 px"], ["Other elements moved 30 px down"]),
     "a field with more rows": (plain("<p><textarea rows=2>Words</textarea></p><p>End</p>", "textarea{font:16px/20px monospace;border:0;padding:0}"), plain("<p><textarea rows=6>Words</textarea></p><p>End</p>", "textarea{font:16px/20px monospace;border:0;padding:0}"),

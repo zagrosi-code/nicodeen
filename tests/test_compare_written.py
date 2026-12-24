@@ -45,9 +45,21 @@ EDITS = {
     "how far a plain ground reaches": ("<p class=ground>Pier</p>", ".ground{padding:8px;background-color:#cde;background-clip:«border-box¦content-box»}", "p.ground “Pier”: background-image none → none content-box"),
     "where a drawing's line runs": ("<svg class=route width=100% height=60 viewBox='0 0 600 60' aria-label=Route><path d='M0 50L300 «10¦40»L600 20' fill=none stroke=#246 /></svg><script>document.querySelector('.route path').style.strokeDasharray = 900</script>", "",
                                     "svg.route “Route”: drawn differently"),
+    "where a card may break": ("<p class=whole>Stern</p>", ".whole{«¦break-inside:avoid»}", "p.whole “Stern”: break-inside not set → avoid"),
+    "from where a list counts": ("<ol><li value=«3¦7»>Hawser</li></ol>", "", "li “Hawser”: value 3 → 7"),
     "a box that others measure themselves by": ("<div class=hold><b class=fit>Keel</b></div>", ".hold{width:50%;«container-type:inline-size¦»}.fit{font-size:4cqi}", "div.hold “Keel”: container-type inline-size → not set"),
     "what a rule asks a box for": ("<div class=tone><b class=mast>Mast</b></div>", ".tone{--tone:«calm¦wild»}@container style(--tone:wild){.mast{padding-left:12px}}", "b.mast “Mast”: padding 0px → 0px 0px 0px 12px"),
 }
+
+
+# What nearly every page has from Tailwind: rules that name the inside of a component beside the page, and that give the parts of a field what the page has.
+BASE = """*,::before,::after,::file-selector-button{border:0 solid}html,:host{line-height:1.5;tab-size:4}input,button,::file-selector-button{font:inherit;color:inherit}ul{list-style:none}li::before{content:"– "}"""
+
+
+@pytest.mark.parametrize("edit, told", [("body{font-size:«16¦18»px}", "body: font-size 16px → 18px"), ("body{color:«#111¦#c33»}", "body: color #111111 → #cc3333"), ("ul{line-height:«1.5¦1.8»}", "ul “Ada”: line-height 1.5 → 1.8, 48 → 58 px tall")])
+def test_base_styles_that_reach_everything_change_with_nothing(site, edit, told):
+    own, _, _ = site(*both("<ul><li>Ada</li><li>Ben</li></ul><input value=Quay><input type=file><button>Go</button>", BASE + edit))
+    assert own == [told], own
 
 
 COMPONENT = """<sea-button kind=«calm¦wild»><b>Go</b></sea-button><script>customElements.define("sea-button", class extends HTMLElement { connectedCallback() { this.attachShadow({mode: "open"}).innerHTML =

@@ -24,11 +24,11 @@ ENDINGS = 8  # What an animation starts when it ends may start another. A page t
 CLOCK = """start => {
   const key = Symbol.for("nicodeen.clock");
   if (globalThis[key]) return;
-  const BEAT = 1000 / 60, MOST = 20000, draw = requestAnimationFrame.bind(globalThis), wait = setTimeout.bind(globalThis), complain = reportError.bind(globalThis);
+  const BEAT = 1000 / 60, MOST = 20000, draw = requestAnimationFrame.bind(globalThis), wait = setTimeout.bind(globalThis), stop = clearTimeout.bind(globalThis), complain = reportError.bind(globalThis), Watch = IntersectionObserver;
   const {port1, port2} = new MessageChannel(), timers = new Map(), told = new WeakMap(), still = new CSSStyleSheet();
   still.replaceSync("*{scroll-behavior:auto!important;caret-color:transparent!important}progress:indeterminate{appearance:none!important}");
   const turns = [];
-  let now = 0, questions = 0, count = 0, level = 0, busy = 0, seed = 1, frames = new Map(), drawn, patience = 2000, lost = new Set(), age = 0;
+  let now = 0, questions = 0, count = 0, level = 0, busy = 0, seed = 1, frames = new Map(), drawn, patience = 20000, lost = new Set(), age = 0;
   // Whatever waits in the browser's queue goes first.
   port1.onmessage = () => { questions = 0; turns.shift()(); };
   // A script may wait by asking for the time until enough of it has passed. After so many questions in one turn, each of them takes a moment.
@@ -82,8 +82,9 @@ CLOCK = """start => {
     now = Math.max(now, end);
     for (let i = 0; i < globalThis.length; i++) try { await globalThis[i][key]?.step(ms); } catch { /* A frame of another site. */ }
   };
-  // Whoever waits to come into view, or for another size, hears of it with the next drawing. A page that was drawn before will be again, however busy the computer is.
-  const shown = () => Promise.race([new Promise(done => draw(() => turn().then(turn).then(() => { patience = 20000; done(); }))), new Promise(done => wait(done, patience))]);
+  // Whoever waits to come into view hears of it right after the next drawing, and so does one of ours that waits for the same. That may take long on a busy computer, and only a page that is never drawn is not waited for again.
+  const heard = () => new Promise(done => { const one = new Watch(() => { one.disconnect(); done(); }); document.documentElement ? one.observe(document.documentElement) : done(); });
+  const shown = () => new Promise(done => { const late = wait(() => { patience = 100; done(); }, patience); draw(() => heard().then(turn).then(() => { stop(late); patience = 20000; done(); })); });
   const rest = () => {
     let ended = 0;
     for (const tree of trees) if (!tree.adoptedStyleSheets.includes(still)) tree.adoptedStyleSheets = [...tree.adoptedStyleSheets, still];

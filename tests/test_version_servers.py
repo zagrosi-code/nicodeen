@@ -103,11 +103,11 @@ def test_a_style_sheet_that_neither_copy_has_is_never_passed_over(shop, compare)
     page = PAGE.replace("/our team", "/team.html").replace("<h1>", "<link rel=stylesheet href='/static/dist/app.css?v=3'><h1>")
     write(shop, {".gitignore": ".env\nnode_modules\nstatic/dist/\n", "index.html": page, "team.html": "<!doctype html><title>Team</title><link rel=stylesheet href=/gone.css><h1>Team</h1><img src=/map.png alt=Map>"})
     commit(shop)
-    write(shop, {"src/app.scss": "h1 { color: red }", ".github/ci.yml": "on: push", "tests/prices.html": "None", "views/a.py": "1", "views/b.py": "2", "views/c.py": "3", "views/d.py": "4"})
+    write(shop, {"src/app.scss": "h1 { color: red }", ".github/ci.yml": "on: push", ".eslintrc.js": "1", ".vitepress/theme/shop.css": "h1{color:red}", "tests/prices.html": "None", "views/a.py": "1", "views/b.py": "2", "views/c.py": "3", "views/d.py": "4"})
     code, data = compare(shop, "--before", "HEAD", "--serve", FILES, *WIDE)
     assert (code, data["same"], data["blocked"]) == (1, ["/team.html"], {
         "/": "loads static/dist/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
-    assert data["notes"] == ["src/app.scss, views/a.py, views/b.py, views/c.py and 2 more changed, and only the server knows which screens show them. Name those screens, if they are not among the ones here.",
+    assert data["notes"] == [".vitepress/theme/shop.css, src/app.scss, views/a.py, views/b.py and 3 more changed, and only the server knows which screens show them. Name those screens, if they are not among the ones here.",
                              "Neither version has /gone.css and /map.png, which a page asks for."]
 
 
@@ -148,14 +148,14 @@ class Shop(http.server.BaseHTTPRequestHandler):
         asked = urlsplit(self.path)
         if asked.path == "/photo": self.send_response(302); self.send_header("Location", "/quay.svg"); self.end_headers(); return
         file = here / (parse_qs(asked.query)["url"][0] if asked.path == "/image" else asked.path[1:] or "index.html")
-        body = f"data: {file.read_text()}\\n\\n".encode() if file.name == "tide.txt" else file.read_bytes() if file.is_file() else b""
+        body = f"data\\n\\ndata: {file.read_text()}\\n\\n".encode() if file.name == "tide.txt" else file.read_bytes() if file.is_file() else b""
         kind = {".svg": "image/svg+xml", ".css": "text/css", ".txt": "text/event-stream"}.get(file.suffix, "text/html")
         self.send_response(200 if body else 404); self.send_header("Content-Type", kind); self.end_headers(); self.wfile.write(body)
     def log_message(self, *_): pass
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Shop).serve_forever()
 """
 GIVEN = """<!doctype html><meta name=viewport content="width=device-width"><title>Tide</title><link rel=stylesheet href=/styles.css><link rel=prefetch href=/next.html><div class=app><aside>Menu</aside><main><h1>Tide</h1><img src=/photo alt=Photo>
-<img src="/image?url=crane.svg" alt=Crane><img src="/image?url=boat.svg" alt=Boat><img src="/image?url=rope.svg" alt=Rope><svg width=40 height=40 aria-label=Cart><use href=/icons.svg#cart /></svg><img id=fetched alt=Fetched><div class=bar></div></main></div>
+<img src="/image?url=crane.svg" alt=Crane><img src="/image?url=boat.svg" alt=Boat loading=lazy><img src="/image?url=rope.svg" alt=Rope><svg width=40 height=40 aria-label=Cart><use href=/icons.svg#cart /></svg><img id=fetched alt=Fetched><div class=bar></div></main></div>
 <script>fetch("/fetched.svg").then(got => got.blob()).then(blob => { document.querySelector("#fetched").src = URL.createObjectURL(blob); }); new EventSource("/tide.txt").onmessage = event => { document.querySelector(".bar").style.width = `${event.data}%`; };</script>"""
 
 
@@ -173,6 +173,21 @@ def test_what_a_server_gave_is_known_however_it_came(shop, compare):
     code, data = compare(shop, *started, "--meant", "aside")
     told = " ".join(text for _, text in says(data))
     assert code == 1 and all(name in told for name in ("“Photo”", "“Boat”", "“Fetched”", "“Cart”", "div.bar: width 40% → 70%")) and "Crane" not in told and "Rope" not in told, data
+
+
+def test_what_nobody_can_compare_is_said(shop, compare):
+    # A server by its other name is another site, whose pictures keep a script from reading what it drew.
+    page = """<!doctype html><title>Till</title><link rel=stylesheet href=styles.css><div class=app><aside>Menu</aside><main><canvas width=600 height=200></canvas></main></div><script>fetch("rows.json").then(got => got.json()).then(rows => {
+      const pen = document.querySelector("canvas").getContext("2d"), logo = new Image(); logo.onload = () => { pen.drawImage(logo, 0, 0, 40, 20); rows.forEach((row, i) => pen.fillRect(60 + i * 200, 0, 150, row)); };
+      logo.src = `http://127.0.0.1:${location.port}/map.svg`; });</script>"""
+    looks = ".app{display:flex}aside{width:%dpx;flex:none}main{flex:1;min-width:0}canvas{display:block;width:100%%}"
+    write(shop, {"index.html": page, "styles.css": looks % 120, "rows.json": "[190, 60]", "map.svg": MAP})
+    commit(shop)
+    write(shop, {"styles.css": looks % 160})
+    for rows, code, more in (("[190, 60]", 0, []), ("[60, 190]", 1, ["canvas: may show something else, which nobody could compare"])):
+        write(shop, {"rows.json": rows})
+        got, data = compare(shop, "/", "--before", "HEAD", "--serve", FILES, *WIDE, "--meant", "aside")
+        assert got == code and [text for _, text in says(data)][:-1] == more, data
 
 
 @pytest.mark.parametrize("asked, found", [

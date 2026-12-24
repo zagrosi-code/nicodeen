@@ -15,6 +15,8 @@ LITTLE = 0.02  # Pixels below which there is none: a box is read to a hundredth.
 # Properties by which an element only paints itself. No other lies elsewhere for them, nor do its words.
 PAINTED = {"color", "text-shadow", "text-decoration", "text-underline-offset", "background-color", "background-image", "border-radius", "outline", "box-shadow", "opacity", "filter", "backdrop-filter", "mix-blend-mode",
            "clip-path", "mask-image", "z-index", "object-fit", "object-position", "accent-color", "color-scheme", "transform", "translate", "rotate", "scale", "ink", "title"}
+PLACED = ("position", "transform", "translate", "rotate", "scale", "filter", "backdrop-filter")  # By which an element is the box that others in it are placed in by hand.
+LINES = {"border", "outline", "column-rule", "text-decoration"}  # Which name the colour of the text where they have it.
 DRAWN = {"img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"}
 # What an element shows of itself, however empty it is, and the value that shows nothing.
 PAINTS = {"background-color": "rgba(0, 0, 0, 0)", "background-image": "none", "border": "none", "box-shadow": "none", "outline": "none", "backdrop-filter": "none"}
@@ -31,9 +33,15 @@ def under(at: int, below: dict[int, list[int]], among: Collection[int] | None = 
         waiting += reversed(kids if among is None else [kid for kid in kids if kid in among])
 
 
-def same_ink(before: str, now: str) -> bool:
-    """Whether a drawing has the ink it had: its own, or as before that of the text around it. An icon may have the colour of the text by chance."""
-    return any(map(str.__eq__, before.split("/"), now.split("/")))
+def same_ink(before: str, now: str, parts: bool) -> bool:
+    """Whether a drawing has the ink it had: its own, or as before that of the text around it. An icon may have the colour of the text by chance. Where it has the `parts` it had, each has its own,
+    and else, as a script drew it anew, all of them together have the same."""
+    return any(a == b or not parts and a.partition("+")[0] == b.partition("+")[0] for a, b in zip(before.split("/"), now.split("/")))
+
+
+def _spelt(name: str, value: str, ink: str) -> str:
+    """A value with the colour that it says it has from the text, as somebody may have written that colour and only the text got another."""
+    return f"{value} {ink}" if name == "text-decoration" and value != "none" and not value.endswith(")") else value.replace("currentcolor", ink)
 
 
 def held_by(kin: dict[int, Kin]) -> dict[int, list[int]]:
@@ -64,8 +72,11 @@ class Readings:
     def looks(self, at: int) -> dict[str, tuple[str, str]]:
         """Every property that differs, wherever that comes from."""
         if at not in self._looks:
-            old, new = self.olds.get(self.pairs.get(at, -1)), self.news.get(at)
-            self._looks[at] = {name: (a, b) for name, a, b in zip(self.names, old.look, new.look) if a != b and not (name == "ink" and same_ink(a, b))} if old and new and old.look != new.look else {}
+            old, new, self._looks[at] = self.olds.get(self.pairs.get(at, -1)), self.news.get(at), {}
+            if old and new and old.look != new.look:
+                (ink, drawn), (inked, redrawn) = ([row.look[self.names.index(name)] for name in ("color", "picture")] for row in (old, new))
+                self._looks[at] = {name: (a, b) for name, a, b in zip(self.names, old.look, new.look)
+                                   if a != b and not (same_ink(a, b, drawn == redrawn) if name == "ink" else name in LINES and _spelt(name, a, ink) == _spelt(name, b, inked))}
         return self._looks[at]
 
     def look(self, at: int, name: str) -> str:
@@ -105,6 +116,36 @@ class Readings:
     def free(self, at: int) -> bool:
         """Whether an element is placed by hand, so that nothing makes way for it."""
         return self.look(at, "position") in ("absolute", "fixed")
+
+    def _beside(self, side: int, at: int, step: int) -> Row | None:
+        """What one version draws right before an element, or after it, outside of the boxes that only this version has around it."""
+        kin, below, rows, known = ((self.old.kin, self.held, self.olds, self.now), (self.new.kin, self.below, self.news, self.pairs))[side]
+        while at in kin:
+            row = below[kin[at].up]
+            for one in row[row.index(at) + 1:] if step > 0 else row[:row.index(at)][::-1]:
+                if (found := rows.get(one)) and found.see and kin[one].tag[0] != ":" and found.look[self.names.index("position")] not in ("absolute", "fixed"):
+                    return found
+            if (at := kin[at].up) in known:
+                break
+        return None
+
+    def stayed(self, at: int) -> bool:
+        """Whether an element with other boxes around it lies as far as before from where that begins which holds them all, or from what stands before it there. Where that has other room now, it may
+        be as far from the middle as before, or from the end of a line."""
+        rows, holds = self.drawn(at), self.drawn(self.home(at))
+        before, behind = ([self._beside(side, one, step) for side, one in enumerate((self.pairs[at], at))] for step in (-1, 1))
+        if not rows or not holds:
+            return False
+        for start, long in ((2, 4), (3, 5)):  # Across, and down.
+            near, around = ([(row[start], row[start] + row[long]) for row in both] for both in (rows, holds))
+            far = [[a[0] - b[0] for a, b in zip(near, around)]] + ([[a[0] - b[start] - b[long] for a, b in zip(near, before)]] if all(before) else [])
+            if abs(holds[0][long] - holds[1][long]) >= ONE:
+                far.append([(sum(a) - sum(b)) / 2 for a, b in zip(near, around)])
+                if long == 4:
+                    far += [[b[1] - a[1] for a, b in zip(near, around)]] + ([[b[start] - a[1] for a, b in zip(near, behind)]] if all(behind) else [])
+            if all(abs(was - now) >= ONE for was, now in far):
+                return False
+        return True
 
     # ---- What came and went.
 
@@ -175,12 +216,22 @@ class Readings:
     # ---- What was stirred.
 
     def stirred(self, at: int) -> bool:
-        return at in self.restless or bool(self.size(at) or self.looks(at).keys() - PAINTED)
+        return at in self.restless or self.reworded(at) or bool(self.size(at) or self.looks(at).keys() - PAINTED)
+
+    def _bounds(self, at: int, free: bool) -> bool:
+        """Whether what is in an element goes by the room there, and no longer by what is around: of what is placed by hand only if the element is so itself, or was turned."""
+        return any(self.look(at, name) not in ("static", "none") for name in PLACED) if free else self.look(at, "display") not in ("inline", "contents")
 
     def pressed(self, at: int) -> bool:
-        """Whether what holds an element, or something beside it, takes up other room."""
-        up = self.new.kin[at].up
-        return up in self.new.kin and (self.stirred(up) or any(self.stirred(one) for one in self.below[up] if one != at and not (one in self.news and self.free(one))))
+        """Whether the box that an element goes by takes up other room, or something on the way there or beside that does."""
+        kin, free = self.new.kin, self.free(at)
+        while (up := kin[at].up) in kin:
+            if self.stirred(up) or any(self.stirred(one) for one in self.below[up] if one != at and not (one in self.news and self.free(one))):
+                return True
+            if self._bounds(up, free):
+                break
+            at = up
+        return False
 
     def prompted(self, at: int, words: bool = False) -> bool:
         """Whether something around an element or in it says why it has another size, or why its `words` lie elsewhere on their lines."""
@@ -191,7 +242,7 @@ class Readings:
             return True
         # On a line as long as before, words break elsewhere only for what is in it or floats, or where a column ends.
         words = words or bool(rows) and rows[0].lines != rows[1].lines and abs(rows[0].w - rows[1].w) < ONE
-        apart = up in kin and self.look(up, "column-count") == self.look(up, "column-width") == "auto"
+        apart = up in kin and self.look(up, "column-count") == self.look(up, "column-width") == "auto" and self.look(at, "display") != "inline"
         if not (apart and words) and self.pressed(at):
             return True
         one = at

@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 from .compare_visit import Kin, Row, Visit, Way
 from .element_match import Pairs
-from .element_readings import LITTLE, ONE, PAINTED, PIXELS, Readings, Size
+from .element_readings import LITTLE, ONE, PAINTED, PIXELS, PLACED, Readings, Size
 
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 TURNED = {"transform", "rotate", "scale"}  # Those by which it takes up another box, though it is laid out as it was.
@@ -141,6 +141,20 @@ class Moment(Readings):
         """Whether an element has another look, or comes or goes, only for its place among others: stripes, or the line above all but the first. By its number in the version of that `side`."""
         return any(self._turned(side, at, one) for one in (("content", "display", "visibility") if name == "there" else (name,))) and self.regrouped(side, at)
 
+    def _by_room(self, side: int, at: int) -> bool:
+        """Whether an element comes or goes only by the size of a box that its rules ask for."""
+        return any(old[:4] == new[:4] and old.boxes != new.boxes for old, new in (self._ways(side, at, name) for name in ("display", "visibility")))
+
+    def loosened(self, at: int) -> bool:
+        """Whether something explains that an element stays in sight now, or no longer does: the same element holds it, and has another size, or was changed itself, or what holds that was."""
+        kin, up = self.new.kin, self.new.kin[at].up
+        if up not in kin or self.pairs.get(up) != self.old.kin[self.pairs[at]].up:
+            return False
+        found = self.size(up) is not None
+        while up in kin and not found:
+            found, up = up in self.pairs and bool({fact.name for fact in self.facts(up)} - (PAINTED - {*PLACED})), kin[up].up
+        return found
+
     # ---- What goes by something else, and that was measured to be another one.
 
     def _follows(self, at: int, name: str, before: str, now: str) -> bool:
@@ -162,7 +176,7 @@ class Moment(Readings):
         went = any(self.shift(at)) or self.size(at) is not None
         found = {"e": "font-size" in typed, "f": not LETTERS.isdisjoint(typed), "r": "font-size" in top, "g": not LETTERS.isdisjoint(top), "i": "color" in (around if name == "color" else looks),
                  "s": "color-scheme" in looks, "h": name in around, "a": went, "t": went or self.old.height != self.new.height, "p": name in SHARED and "font-size" in typed}
-        if any(found.get(letter) for letter in how.units):
+        if any(found.get(letter) for letter in how.units) or name != "direction" and "direction" in looks:  # Which says where a line starts and ends.
             return True
         if name == "display":  # An item of a row of boxes is one itself, and so is what floats.
             return "display" in around or not {"position", "float"}.isdisjoint(looks)
@@ -214,10 +228,10 @@ class Moment(Readings):
         new, pairs, (came, went) = self.new.kin, self.pairs, self.passers
         for at in came:
             facts = [Fact("there", "", "shown"), *(fact for fact in self.facts(at) if fact.name != "display")] if at in pairs else [Fact("there", "", "new")]
-            yield Change("then" if self.by_place(1, at, "there") else "own", at, pairs.get(at), facts)
+            yield Change("then" if self.by_place(1, at, "there") or self._by_room(1, at) else "own", at, pairs.get(at), facts)
         for at in went:
             facts = [Fact("there", "hidden", ""), *(fact for fact in self.facts(self.now[at]) if fact.name != "display")] if at in self.now else [Fact("there", "gone", "")]
-            yield Change("then" if self.by_place(0, at, "there") else "own", self.now.get(at), at, facts)
+            yield Change("then" if self.by_place(0, at, "there") or self._by_room(0, at) else "own", self.now.get(at), at, facts)
         settled: set[int] = set()  # Resized by a change of their own, so that what is in them went along goes without saying.
         carried: set[int] = set()  # Told of already, with where they went.
         for at, kin in new.items():
@@ -234,7 +248,7 @@ class Moment(Readings):
                 (settled if size else carried).add(at)
             elif part:
                 continue
-            elif at in pairs.away and not along and max(map(abs, shift)):
+            elif not along and max(map(abs, shift)) and (at in pairs.away or at in pairs.boxed and not self.stayed(at)):
                 carried.add(at)
                 yield Change("own", at, pairs[at], [Fact("place", "", "")], shift=shift)
             elif size:
@@ -259,7 +273,7 @@ class Moment(Readings):
 
 def stays(stops: list[Moment]) -> Iterator[Change]:
     """What keeps its place on the screen while the page scrolls in one version, and scrolls away in the other. A header does so once something around it cuts off what overflows, say,
-    though nobody touched the header. A scene that stays for a while in both, and longer in one, goes by the length of what holds it."""
+    though nobody touched the header, or once it stands in a box of its own. A scene that stays for a while in both, and longer in one, goes by the length of what holds it."""
     first = stops[0]
 
     def pinned(rows: dict[int, Row], kin: dict[int, Kin], at: int) -> bool:
@@ -277,7 +291,7 @@ def stays(stops: list[Moment]) -> Iterator[Change]:
         for side, (mine, other) in enumerate((ways, ways[::-1])):
             to_the_end = mine[-1] and mine[-1][1]
             if (to_the_end or not held[1 - side]) and any(one and one[1] and round(one[0]) in held[side] and two and not two[1] for one, two in zip(mine, other)):
-                yield Change("then", at, was, [Fact("stays", "", "in sight") if side else Fact("stays", "in sight", "")])
+                yield Change("then" if first.loosened(at) else "own", at, was, [Fact("stays", "", "in sight") if side else Fact("stays", "in sight", "")])
                 break
 
 
