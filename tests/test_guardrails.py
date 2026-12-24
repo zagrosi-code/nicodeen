@@ -3727,7 +3727,7 @@ def test_guard_tamper_follows_links_into_the_copies(repo, tmp_path):
 def test_installed_guard_denies_while_the_helper_fails_its_integrity_check(forge, repo, capsys, tmp_path, host):
     copy = tmp_path / "copy"
     shutil.copytree(ROOT / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
-    module = copy / "scripts/forge/guardrails.py"
+    module = copy / "scripts/forge/guard/guardrails.py"
     module.write_bytes(module.read_bytes() + b"\n# changed\n")
     assert hooks(forge, capsys, "install", "--host", host, "--target-dir", str(repo), "--guardrails")[0] == 0
     group = guard_group(repo, host)
@@ -3892,7 +3892,7 @@ def test_pretty_self_test_shows_each_probe_that_answered_wrongly(forge, repo, ca
 # Docs.
 
 def test_docs_name_every_hook_error_code():
-    codes = set(re.findall(r'HookError\(\s*"([a-z-]+)"', (ROOT / "scripts/forge/hooks.py").read_text(encoding="utf-8")))
+    codes = set(re.findall(r'HookError\(\s*"([a-z-]+)"', (ROOT / "scripts/forge/hooks/hooks.py").read_text(encoding="utf-8")))
     text = "".join((ROOT / f"skills/nicodeen/references/{name}.md").read_text(encoding="utf-8") for name in ("hooks", "guardrails"))
     assert len(codes) > 3 and sorted(code for code in codes if f"`{code}`" not in text) == []
 

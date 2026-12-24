@@ -11,12 +11,12 @@ from types import ModuleType
 import pytest
 
 from forge_test_helpers import CAPTURE_FIRST, MANUAL_WAIVER, simulate_detached_host
+from runtime_support import load_runtime, module_name
 from test_compact_plan import SECTION, make_plan
 
 
 @pytest.fixture
 def forge():
-    from runtime_support import load_runtime
     return load_runtime(Path(__file__).resolve().parents[1] / "scripts/zagrosi_skills.py")
 
 
@@ -241,7 +241,7 @@ def test_detached_profile_default_remains_solo(forge, workspace, monkeypatch, op
     # Exercise real profile dispatch without importing the Unix-only implementation.
     monkeypatch.setitem(sys.modules, "fcntl", None)
     simulate_detached_host(monkeypatch, forge, "posix")
-    detached = ModuleType(forge.package.MODULE_NAMES[f"forge/{module}.py"])
+    detached = ModuleType(module_name(forge.package, module))
     setattr(detached, handler, dispatch)
     monkeypatch.setitem(sys.modules, detached.__name__, detached)
     arguments = [operation, "--sections-dir", str(planning / "sections"), "--implementation-root", str(root / "detached")]

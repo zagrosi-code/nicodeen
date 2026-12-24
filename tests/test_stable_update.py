@@ -23,9 +23,7 @@ PACKAGE = {"skill": hashlib.sha256(b"current").digest()}
 
 @pytest.fixture(scope="module")
 def engine():
-    runtime = load_zagrosi_module()
-    modules = ("common", "update", "claude_updater", "codex_updater")
-    return SimpleNamespace(**{name: getattr(runtime, f"stable_update.{name}") for name in modules})
+    return load_zagrosi_module()
 
 
 @pytest.fixture(autouse=True)

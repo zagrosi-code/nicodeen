@@ -1,24 +1,16 @@
 from __future__ import annotations
 
-import importlib
 import json
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import MANUAL_WAIVER
-from runtime_support import load_entrypoint
+from forge_test_helpers import MANUAL_WAIVER, SCRIPT
+from runtime_support import load_runtime
 from test_compact_plan import SECTION, make_plan
 
 
 @pytest.fixture
 def runtime():
-    entrypoint = load_entrypoint(Path(__file__).resolve().parents[1] / "scripts/zagrosi_skills.py")
-    package = entrypoint.load_runtime()
-    return SimpleNamespace(entrypoint=entrypoint, **{
-        name: importlib.import_module(f"{package.__name__}.{name}")
-        for name in ("flights", "state", "traceability")
-    })
+    return load_runtime(SCRIPT)
 
 
 def invoke(runtime, capsys, *args):

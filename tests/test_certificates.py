@@ -527,7 +527,7 @@ def test_documented_certificate_commands_parse(runtime):
     parser = runtime.cli.build_parser()
     for command in commands:
         parser.parse_args(shlex.split(command))
-    source = (ROOT / "scripts/forge/certificate.py").read_text(encoding="utf-8")
+    source = (ROOT / "scripts/forge/delivery/certificate.py").read_text(encoding="utf-8")
     codes = {*re.findall(r'_refuse\("([a-z-]+)"', source), *re.findall(r'f?"([a-z]+(?:-[a-z]+)+): ', source)}
     assert {"unverified-statement", "certificate-mismatch", "renderer-mismatch", "invalid-certificate"} <= codes, codes
     assert [code for code in sorted(codes) if f"`{code}`" not in doc] == []

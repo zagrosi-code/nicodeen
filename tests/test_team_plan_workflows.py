@@ -7,6 +7,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from forge_test_helpers import load_zagrosi_module
+from runtime_support import module_name
 from test_compact_plan import SECTION, make_plan
 from test_compatibility_checks import block, contract
 from test_project_commands import BOUND_BY_PERMISSIONS, UNKNOWN_HOME, link_to_itself, unreadable
@@ -23,7 +24,7 @@ def prepared(tmp_path, monkeypatch):
     planning = make_plan(target / '.git/forge-plans/prepared')
     current = {'stale': False, 'descriptor': {'path': '.forge/plans/labels', 'digest': 'a' * 64,
                                             'commit': 'b' * 40, 'section': None}}
-    api = ModuleType(f'{forge.package.__name__}.team_plans')
+    api = ModuleType(module_name(forge.package, 'team_plans'))
 
     def validate(path, selected_target=None):
         if path.resolve() != planning.resolve():
@@ -37,7 +38,7 @@ def prepared(tmp_path, monkeypatch):
     api.validate = validate
     api.mutable_path = lambda root, destination: destination.is_relative_to(root / 'implementation')
     monkeypatch.setitem(sys.modules, api.__name__, api)
-    monkeypatch.setattr(forge.package, 'team_plans', api, raising=False)
+    monkeypatch.setattr(sys.modules[forge.team_state.__package__], 'team_plans', api, raising=False)
     return forge, planning, target, current
 
 
@@ -302,14 +303,14 @@ def test_guard_validates_once_and_rechecks_the_next_observation(prepared, monkey
     forge, planning, target, current = prepared
     descriptor = {**current['descriptor'], 'section': None if full else SECTION}
     bind_guard(forge, planning, target, monkeypatch, descriptor, full=full)
-    validate = forge.package.team_plans.validate
+    validate = forge.team_plans.validate
     calls = []
 
     def observed(*args):
         calls.append(args)
         return validate(*args)
 
-    monkeypatch.setattr(forge.package.team_plans, 'validate', observed)
+    monkeypatch.setattr(forge.team_plans, 'validate', observed)
     assert forge.team_workflow.guard(planning, target, SECTION)['success']
     assert calls == [(planning, target)]
     current['stale'] = True
@@ -370,14 +371,14 @@ def test_snapshot_validates_once_and_rechecks_next_observation(prepared, monkeyp
     (planning / 'codex-plan.md').write_text(marker + 'END_FORGE_META -->\n' + body, encoding='utf-8')
     index.write_text(rest.replace('END_MANIFEST', 'section-02-other\nEND_MANIFEST'), encoding='utf-8')
     (planning / 'sections/section-02-other.md').write_text(body.replace(SECTION, 'section-02-other'), encoding='utf-8')
-    validate = forge.package.team_plans.validate
+    validate = forge.team_plans.validate
     calls = []
 
     def observed(*args):
         calls.append(args)
         return validate(*args)
 
-    monkeypatch.setattr(forge.package.team_plans, 'validate', observed)
+    monkeypatch.setattr(forge.team_plans, 'validate', observed)
     def snapshot():
         return (forge.mutable_inputs.verification_snapshot(planning, target) if kind == 'verification' else
                 forge.mutable_inputs.contract_snapshot(planning, SECTION, target_dir=target))

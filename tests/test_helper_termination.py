@@ -47,7 +47,7 @@ def test_sigterm_during_in_process_gate_stops_the_helper(tmp_path):
         "import importlib, os, signal, sys",
         "sys.path.insert(0, sys.argv[1])",
         "import zagrosi_skills",
-        "validation = importlib.import_module(zagrosi_skills.load_runtime().MODULE_NAMES['forge/validation.py'])",
+        "validation = importlib.import_module(zagrosi_skills.load_runtime().MODULE_NAMES['forge/plan/validation.py'])",
         "def stop(args):",
         "    os.kill(os.getpid(), signal.SIGTERM)",
         "    raise AssertionError('SIGTERM did not interrupt the gate')",

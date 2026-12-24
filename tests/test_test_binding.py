@@ -64,7 +64,7 @@ def test_moved_test_drift_cannot_admit_or_mutate_detached_state(tmp_path, stage,
 def test_test_manifest_check_detects_stale_sources_without_writing(tmp_path):
     bundle = copy_implementation_plugin(tmp_path)
     script = bundle / "scripts/zagrosi_skills.py"
-    sources = bundle / "scripts/forge/sources.py"
+    sources = bundle / "scripts/forge/detached/sources.py"
     test = bundle / "tests/test_detached_recording.py"
     test.write_bytes(test.read_bytes() + b"\n# changed test\n")
     original = (script.read_bytes(), sources.read_bytes())

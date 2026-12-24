@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import errno
 import hashlib
 import json
@@ -11,10 +12,25 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def limits_on_main(test: str) -> dict[str, Any]:
+    """The limits a test module lists, by the name it gives them, at the commit this branch left main at."""
+    def git(*args):
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True)
+        return result.stdout.decode("utf-8") if result.returncode == 0 else ""
+
+    base = git("merge-base", "HEAD", "origin/main").strip()
+    earlier = base and git("show", f"{base}:{test}")
+    if not earlier:
+        pytest.skip(f"Needs a Git checkout whose origin/main has {test}")
+    return {node.targets[0].id: ast.literal_eval(node.value) for node in ast.parse(earlier).body
+            if isinstance(node, ast.Assign) and node.targets[0].id in ("LIMIT", "CEILINGS", "CYCLES")}
 
 
 def expanded_section_prompt(prompt: Path) -> str:

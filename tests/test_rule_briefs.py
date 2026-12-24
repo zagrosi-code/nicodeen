@@ -701,7 +701,7 @@ def test_busy_lock_exits_one(forge, capsys, monkeypatch, repo):
 def test_a_killed_lock_holder_frees_the_lock(forge, capsys, monkeypatch, repo):
     run(forge, capsys, monkeypatch, repo, read(repo, "src/parcel/route.py"))
     script = ("import os, sys, time\nsys.path.insert(0, sys.argv[1])\nimport forge\nforge.CLI_PATH = sys.argv[2]\n"
-              "from forge import storage\nfd = os.open(sys.argv[3], os.O_RDWR)\n"
+              "from forge.core import storage\nfd = os.open(sys.argv[3], os.O_RDWR)\n"
               "with storage.exclusive_lock(fd, 5, lambda: TimeoutError('busy')):\n"
               "    print('held', flush=True)\n    time.sleep(120)\n")
     child = subprocess.Popen([sys.executable, "-I", "-c", script, str(ROOT / "scripts"),
@@ -748,7 +748,7 @@ def test_team_plans_and_receipts_skip_every_hook_folder(forge, tmp_path):
 
 def test_guardrails_still_imports_on_its_own(repo):
     (repo.parent / "outside").mkdir()
-    script = ("import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom forge import guardrails\n"
+    script = ("import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom forge.guard import guardrails\n"
               "event = {'session_id': 's', 'cwd': sys.argv[2], 'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', "
               "'tool_input': {'command': 'rm -r ../outside'}}\nprint(json.dumps(guardrails.decide(event, sys.argv[2])))\n")
 
@@ -978,7 +978,7 @@ def test_installed_brief_answers_and_exits_one_on_failure(forge, capsys, repo, h
     assert json.loads(result.stdout)["systemMessage"] == f"nicodeen brief: 2 rules for {HANDOFF}."
     copy = tmp_path / "copy"
     shutil.copytree(ROOT / "scripts", copy / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
-    module = copy / "scripts/forge/rule_briefs.py"
+    module = copy / "scripts/forge/hooks/rule_briefs.py"
     module.write_bytes(module.read_bytes() + b"\n# changed\n")
     for helper, args, why in (
             (ROOT, ["brief", "--target-dir", str(repo)], "host"),

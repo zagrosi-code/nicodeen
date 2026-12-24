@@ -1,4 +1,4 @@
-"""Forge cli."""
+"""The command line: most commands' options, and the modules that register the rest. Start here to find a command."""
 
 from __future__ import annotations
 
@@ -6,29 +6,30 @@ from typing import Any, NoReturn
 from importlib import import_module
 
 from . import CLI_PATH, exact_handoff_cli_shape, selects_handoff
-from .delivery_cli import add_delivery_commands
-from .design_cli import add_design_commands
-from .team_cli import add_team_commands
+from .delivery.delivery_cli import add_delivery_commands
+from .design.design_cli import add_design_commands
+from .team.team_cli import add_team_commands
 import argparse
 import json
 import sys
 
-from . import command_args as _command_args
-from . import output as _output
-from . import models as _models
-from . import policy as _policy
-from . import session as _session
+from .core import command_args as _command_args
+from .core import models as _models
+from .core import output as _output
+from .core import policy as _policy
+from .core import session as _session
 
 ALLOWANCE_HELP = "Optional total seconds for this plan's checks; persists across calls. Raise the total to continue."
 
 
 def invoke_command(args: argparse.Namespace) -> int:
-    from . import state, team_state, team_workflow
+    from .implement import state
+    from .team import team_state, team_workflow
 
     module, handler = args.handler
     # Handoff answers in its closed canonical envelope, so its handler applies this rule itself.
-    if getattr(args, "implementation_root", None) and module != "handoff":
-        from . import detached_contract
+    if getattr(args, "implementation_root", None) and module != "detached.handoff":
+        from .detached import detached_contract
 
         try:
             detached_contract.require_detached_host()
@@ -47,7 +48,8 @@ def invoke_command(args: argparse.Namespace) -> int:
         if not isinstance(cause, (OSError, ValueError)):
             raise
         return _output.print_json({"success": False, "error": str(cause)}, 1)
-    from . import undo, usage
+    from .undo import undo
+    from .implement import usage
 
     usage.link(args)
     if code == 0:
@@ -87,6 +89,24 @@ def add_flight_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_comparison_args(parser: argparse.ArgumentParser, *, performance: bool) -> None:
+    """What `review-diff` and `performance` take: two revisions to compare and a probe to run on both."""
+    parser.add_argument("--target-dir", default=".")
+    parser.add_argument("--base", required=performance, help="Baseline revision or PR target branch.")
+    parser.add_argument("--timeout", type=float, default=60, help="Seconds per check.")
+    revisions = parser.add_mutually_exclusive_group()
+    revisions.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
+    if performance:
+        parser.add_argument("--runs", type=int, default=3)
+        parser.add_argument("--max-queries", type=int)
+        parser.add_argument("--max-network-calls", type=int)
+        parser.add_argument("--max-slowdown-pct", type=float)
+    else:
+        revisions.add_argument("--pr", type=int, help="Read a remote pull request. Requires --base.")
+        parser.add_argument("--remote", default="origin")
+    parser.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted probe after --, run in copies.")
+
+
 def command_help(name: str) -> str | None:
     return _policy.COMMAND_SUMMARIES.get(name)
 
@@ -118,8 +138,8 @@ class VersionAction(argparse.Action):
         values: Any,
         option_string: str | None = None,
     ) -> NoReturn:
-        from .doctor import release_version
-        from .storage import current_plugin_root
+        from .install.doctor import release_version
+        from .core.storage import current_plugin_root
 
         findings: list[_models.Finding] = []
         version = release_version(current_plugin_root(), findings)
@@ -150,18 +170,18 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--plugin-root")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('workflows', 'deep_project_setup'))
+    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_project_setup'))
 
     p = sub.add_parser("project-create-dirs", aliases=["zagrosi-project-create-dirs", "deep-project-create-dirs"], help=command_help("project-create-dirs"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('workflows', 'deep_project_create_dirs'))
+    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_project_create_dirs'))
 
     p = sub.add_parser("lint-project-manifest")
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('projects', 'lint_project_manifest'))
+    p.set_defaults(func=invoke_command, handler=('project.projects', 'lint_project_manifest'))
 
     p = sub.add_parser("project-reverify", help=command_help("project-reverify"))
     p.add_argument("--planning-dir", required=True, help="The project directory, which holds project-manifest.md.")
@@ -171,7 +191,7 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
                         "stale ones that a rerun can settle.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before each check stops, from 1 to 86400 (default 540).")
     p.add_argument("--approve", metavar="SHA256", help="The checks_sha256 of the listing these reruns match.")
-    p.set_defaults(func=invoke_command, handler=('ledger', 'reverify'))
+    p.set_defaults(func=invoke_command, handler=('project.ledger', 'reverify'))
 
     p = sub.add_parser("project-settle", help=command_help("project-settle"))
     p.add_argument("--planning-dir", required=True, help="The project directory, which holds project-manifest.md.")
@@ -182,7 +202,7 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
     how.add_argument("--same-meaning", metavar="RULING", help="The user's words, when they rule that nothing has to change.")
     p.add_argument("--touches", action="append", default=[], metavar="REQ-ID",
                    help="Another requirement the new text changes, as the user says; repeat for more.")
-    p.set_defaults(func=invoke_command, handler=('ledger', 'settle'))
+    p.set_defaults(func=invoke_command, handler=('project.ledger', 'settle'))
 
 
 def add_plan_commands(sub: argparse._SubParsersAction) -> None:
@@ -199,66 +219,63 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--sealed-tests", choices=["auto", "on", "off"],
                    help="Require acceptance tests sealed apart from the implementer; auto is on at standard and deep in Git.")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('workflows', 'deep_plan_setup'))
+    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_plan_setup'))
 
     p = sub.add_parser("plan-check-sections", aliases=["zagrosi-plan-check-sections", "deep-plan-check-sections"], help=command_help("plan-check-sections"))
     p.add_argument("--planning-dir", required=True)
-    p.set_defaults(func=invoke_command, handler=('prompts', 'deep_plan_check_sections'))
+    p.set_defaults(func=invoke_command, handler=('plan.prompts', 'deep_plan_check_sections'))
 
-    p = sub.add_parser(
-        "plan-generate-section-prompts",
-        aliases=["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"],
-        help=command_help("plan-generate-section-prompts"),
-    )
+    p = sub.add_parser("plan-generate-section-prompts", help=command_help("plan-generate-section-prompts"),
+                       aliases=["zagrosi-plan-generate-section-prompts", "deep-plan-generate-section-prompts"])
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--all", action="store_true")
-    p.set_defaults(func=invoke_command, handler=('prompts', 'deep_plan_generate_section_prompts'))
+    p.set_defaults(func=invoke_command, handler=('plan.prompts', 'deep_plan_generate_section_prompts'))
 
     p = sub.add_parser("examples-round")
     p.add_argument("--planning-dir", required=True)
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--candidates", help="JSON file with interpretations and candidate examples.")
     source.add_argument("--show", action="store_true", help="Show the saved round again.")
-    p.set_defaults(func=invoke_command, handler=('example_rounds', 'examples_round'))
+    p.set_defaults(func=invoke_command, handler=('plan.example_rounds', 'examples_round'))
 
     p = sub.add_parser("examples-record")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--answers", required=True, help="JSON file mapping each example ID to its answer.")
-    p.set_defaults(func=invoke_command, handler=('example_rounds', 'examples_record'))
+    p.set_defaults(func=invoke_command, handler=('plan.example_rounds', 'examples_record'))
 
     p = sub.add_parser("lint-plan", help=command_help("lint-plan"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES))
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('validation', 'lint_plan'))
+    p.set_defaults(func=invoke_command, handler=('plan.validation', 'lint_plan'))
 
     p = sub.add_parser("review-capabilities", help=command_help("review-capabilities"))
     p.add_argument("--planning-dir")
     p.add_argument("--config")
-    p.set_defaults(func=invoke_command, handler=('capabilities', 'review_capabilities'))
+    p.set_defaults(func=invoke_command, handler=('install.capabilities', 'review_capabilities'))
 
     p = sub.add_parser("planning-consistency", help=command_help("planning-consistency"))
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('planning_tools', 'planning_consistency'))
+    p.set_defaults(func=invoke_command, handler=('plan.planning_tools', 'planning_consistency'))
 
     p = sub.add_parser("traceability", help=command_help("traceability"))
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('traceability', 'traceability'))
+    p.set_defaults(func=invoke_command, handler=('plan.traceability', 'traceability'))
 
     p = sub.add_parser("journey-status", help="Show the current evidence for each acceptance journey.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
     p.add_argument("--section", required=True)
-    p.set_defaults(func=invoke_command, handler=("journeys", "status"))
+    p.set_defaults(func=invoke_command, handler=("project.journeys", "status"))
 
     p = sub.add_parser("attest-build", help="Write an in-toto statement binding finished evidence to the Git tree.")
     p.add_argument("--planning-dir", required=True, help="Planning folder of the finished compact plan.")
     p.add_argument("--target-dir", help="Repository root; default: the plan's configured target or the current directory.")
-    p.set_defaults(func=invoke_command, handler=("attestation", "build"))
+    p.set_defaults(func=invoke_command, handler=("delivery.attestation", "build"))
     p = sub.add_parser("attest-verify", help="Check statements against the checkout and its records, offline.")
     selected = p.add_mutually_exclusive_group(required=True)
     selected.add_argument("--statement", help="Statement file to verify, relative to the current directory.")
@@ -266,52 +283,52 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--target-dir", help="Repository root; default: the work tree holding the current directory.")
     p.add_argument("--require-records", action="store_true", help="Fail when records cannot be rechecked.")
     p.add_argument("--predicate-output", help="Write the verified predicate here for signing.")
-    p.set_defaults(func=invoke_command, handler=("attestation", "verify"))
+    p.set_defaults(func=invoke_command, handler=("delivery.attestation", "verify"))
     p = sub.add_parser("certificate", help="Render a verified statement as a delivery certificate, or recheck one.")
     actions = p.add_subparsers(dest="certificate_action", required=True)
     p = actions.add_parser("build", help="Write one self-contained HTML certificate a client can read, offline.")
     p.add_argument("statement", help="Statement file, relative to the current directory.")
     p.add_argument("--output", help="Certificate file outside the checkout; default: beside the checkout, named "
                                     "after it and the statement, ending .certificate.html.")
-    p.set_defaults(func=invoke_command, handler=("certificate", "build"))
+    p.set_defaults(func=invoke_command, handler=("delivery.certificate", "build"))
     p = actions.add_parser("verify", help="Recheck a certificate's statement and records, then every byte of it.")
     p.add_argument("certificate", help="Certificate file, relative to the current directory.")
     p.add_argument("--statement", help="Check against this statement file instead of the embedded one.")
-    p.set_defaults(func=invoke_command, handler=("certificate", "verify"))
+    p.set_defaults(func=invoke_command, handler=("delivery.certificate", "verify"))
     for p in actions.choices.values():
         p.add_argument("--target-dir", help="Repository root; default: the work tree holding the current directory.")
     p = sub.add_parser("section-estimates")
     p.add_argument("--planning-dir", required=True)
-    p.set_defaults(func=invoke_command, handler=('scheduling', 'section_estimates'))
+    p.set_defaults(func=invoke_command, handler=('implement.scheduling', 'section_estimates'))
 
     p = sub.add_parser("trace-export")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--format", choices=["json", "csv", "md"], default="json")
     p.add_argument("--output")
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('prompts', 'trace_export'))
+    p.set_defaults(func=invoke_command, handler=('plan.prompts', 'trace_export'))
 
     p = sub.add_parser("agent-prompts")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--type", choices=["all", *sorted(_policy.PROMPT_TYPES)], default="all")
-    p.set_defaults(func=invoke_command, handler=('prompts', 'agent_prompts'))
+    p.set_defaults(func=invoke_command, handler=('plan.prompts', 'agent_prompts'))
 
     p = sub.add_parser("context-budget")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--max-words", type=int, default=3000)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('context', 'context_budget'))
+    p.set_defaults(func=invoke_command, handler=('plan.context', 'context_budget'))
 
     p = sub.add_parser("lint-plan-artifacts")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--for-detached", dest="allow_compact", action="store_false", help="Check physical plan/review compatibility before freezing detached inputs.")
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('validation', 'lint_plan_artifacts'))
+    p.set_defaults(func=invoke_command, handler=('plan.validation', 'lint_plan_artifacts'))
 
     p = sub.add_parser("assumption-ledger")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--write", action="store_true")
-    p.set_defaults(func=invoke_command, handler=('context', 'assumption_ledger'))
+    p.set_defaults(func=invoke_command, handler=('plan.context', 'assumption_ledger'))
 
     p = sub.add_parser("context-brief", help=command_help("context-brief"))
     p.add_argument("--planning-dir", required=True)
@@ -319,23 +336,23 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--lines-per-artifact", type=int, default=20)
     p.add_argument("--max-words", type=int, default=2000)
     p.add_argument("--output")
-    p.set_defaults(func=invoke_command, handler=('context', 'context_brief'))
+    p.set_defaults(func=invoke_command, handler=('plan.context', 'context_brief'))
 
     p = sub.add_parser("tdd-skeletons")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--framework", choices=["pytest", "vitest", "go", "rust"], default="pytest")
     p.add_argument("--implementation-root", help="Existing external detached implementation root.")
     p.add_argument("--output-dir")
-    p.set_defaults(func=invoke_command, handler=('context', 'tdd_skeletons'))
+    p.set_defaults(func=invoke_command, handler=('plan.context', 'tdd_skeletons'))
 
     p = sub.add_parser("plan-diff")
     p.add_argument("--before", required=True)
     p.add_argument("--after", required=True)
-    p.set_defaults(func=invoke_command, handler=('context', 'plan_diff'))
+    p.set_defaults(func=invoke_command, handler=('plan.context', 'plan_diff'))
 
     p = sub.add_parser("review-board-prompts")
     p.add_argument("--planning-dir", required=True)
-    p.set_defaults(func=invoke_command, handler=('planning_tools', 'review_board_prompts'))
+    p.set_defaults(func=invoke_command, handler=('plan.planning_tools', 'review_board_prompts'))
 
 
 def add_implement_commands(sub: argparse._SubParsersAction) -> None:
@@ -353,7 +370,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('workflows', 'deep_implement_setup'))
+    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_implement_setup'))
 
     p = sub.add_parser("implement-evidence-handoff", help=command_help("implement-evidence-handoff"))
     p.add_argument("--implementation-root", required=True)
@@ -363,13 +380,10 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
         choices=("S26", "S28"),  # Matches the entrypoint's frozen wire selectors.
         action=SingleHandoffSectionAction,
     )
-    p.set_defaults(func=invoke_command, handler=('handoff', 'detached_implement_evidence_handoff'))
+    p.set_defaults(func=invoke_command, handler=('detached.handoff', 'detached_implement_evidence_handoff'))
 
-    p = sub.add_parser(
-        "implement-record-section",
-        aliases=["zagrosi-implement-record-section", "deep-implement-record-section"],
-        help=command_help("implement-record-section"),
-    )
+    p = sub.add_parser("implement-record-section", help=command_help("implement-record-section"),
+                       aliases=["zagrosi-implement-record-section", "deep-implement-record-section"])
     p.add_argument("--sections-dir", required=True)
     p.add_argument("--section", required=True)
     p.add_argument("--commit")
@@ -396,7 +410,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--write-report", action="store_true")
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('workflows', 'deep_implement_record_section'))
+    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_implement_record_section'))
 
     p = sub.add_parser("implement-verify", help="Capture checks for mutable workflows; detached-frozen retains its separate pinned evidence contract.")
     p.add_argument("--planning-dir", required=True)
@@ -413,7 +427,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--outcome", choices=["passed", "failed", "timed_out", "skipped", "pending"])
     p.add_argument("--evidence", action="append", default=[])
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Explicit argument vector after --; never read from the plan.")
-    p.set_defaults(func=invoke_command, handler=('verification', 'implement_verify'))
+    p.set_defaults(func=invoke_command, handler=('checks.verification', 'implement_verify'))
 
     p = sub.add_parser("review-map", help="Classify changed lines as proven, weak or unproven against the integration receipt.")
     p.add_argument("--planning-dir", required=True)
@@ -424,7 +438,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a coverage command stops.")
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks, as implement-verify takes it.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Coverage command after --; {coverage_dir} names its report folder.")
-    p.set_defaults(func=invoke_command, handler=('review_map', 'run'))
+    p.set_defaults(func=invoke_command, handler=('review.review_map', 'run'))
 
     PLAN_FOLDER_HELP = "Plan folder holding sections/index.md, such as planning/feature."
     p = sub.add_parser("review-findings", help="Check that each review finding cites a location and matching evidence.")
@@ -443,7 +457,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
             p.add_argument("--timeout", type=float, default=540, help="Seconds before the check stops.")
             p.add_argument("--allowance-seconds", type=float, help=ALLOWANCE_HELP)
             p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Check argv after --; never read from a report.")
-        p.set_defaults(func=invoke_command, handler=("review_findings", action))
+        p.set_defaults(func=invoke_command, handler=("review.review_findings", action))
 
     p = sub.add_parser("usertest-exhibit", help="Record a user-test screenshot, clip, transcript or response as a non-verifying exhibit.")
     p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
@@ -452,7 +466,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--file", dest="exhibit", required=True, help="Exhibit file, relative to --evidence-dir.")
     p.add_argument("--req", action="append", required=True, help="Requirement the exhibit shows, such as REQ-001; repeat for more.")
     p.add_argument("--commit", default="HEAD", help="Commit the test ran on; default HEAD.")
-    p.set_defaults(func=invoke_command, handler=("exhibits", "record"))
+    p.set_defaults(func=invoke_command, handler=("review.exhibits", "record"))
 
     p = sub.add_parser("review-packet", help="Write the one-page human review packet from the plan's saved records.")
     p.add_argument("--planning-dir", required=True, help=PLAN_FOLDER_HELP)
@@ -461,7 +475,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--outcome-report", help="Summarise local change observations without verification credit.")
     p.add_argument("--performance-report", help="Include a local performance comparison in the packet.")
     p.add_argument("--bundle", help="New or empty folder outside the repository for a shareable copy with its exhibits; nothing is uploaded.")
-    p.set_defaults(func=invoke_command, handler=("review_packet", "build"))
+    p.set_defaults(func=invoke_command, handler=("review.review_packet", "build"))
 
     p = sub.add_parser("next-section", help=command_help("next-section"))
     p.add_argument("--planning-dir", required=True)
@@ -469,7 +483,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES))
     p.add_argument("--max-words", type=int, default=2000, help="Complete section context budget; oversized packets include an adjusted retry.")
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
-    p.set_defaults(func=invoke_command, handler=('scheduling', 'next_section'))
+    p.set_defaults(func=invoke_command, handler=('implement.scheduling', 'next_section'))
 
     p = sub.add_parser("patch-scope")
     p.add_argument("--section-file", required=True)
@@ -477,12 +491,12 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--diff-file")
     p.add_argument("--staged", action="store_true")
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('diffs', 'patch_scope'))
+    p.set_defaults(func=invoke_command, handler=('changes.diffs', 'patch_scope'))
 
     p = sub.add_parser("commit-message")
     p.add_argument("--section-file", required=True)
     p.add_argument("--style", choices=["conventional", "simple"], default="conventional")
-    p.set_defaults(func=invoke_command, handler=('diffs', 'commit_message'))
+    p.set_defaults(func=invoke_command, handler=('changes.diffs', 'commit_message'))
 
     p = sub.add_parser("implementation-drift")
     p.add_argument("--planning-dir", required=True)
@@ -490,7 +504,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--diff-file")
     p.add_argument("--staged", action="store_true")
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('diffs', 'implementation_drift'))
+    p.set_defaults(func=invoke_command, handler=('changes.diffs', 'implementation_drift'))
 
     p = sub.add_parser("implementation-packet", help=command_help("implementation-packet"))
     p.add_argument("--planning-dir", required=True)
@@ -498,7 +512,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--implementation-root", help="Existing external detached implementation root.")
     p.add_argument("--output-dir")
     p.add_argument("--max-words", type=int, default=2000)
-    p.set_defaults(func=invoke_command, handler=('context', 'implementation_packet'))
+    p.set_defaults(func=invoke_command, handler=('plan.context', 'implementation_packet'))
 
     p = sub.add_parser("implement-progress", help=command_help("implement-progress"))
     p.add_argument("--planning-dir", required=True)
@@ -525,7 +539,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a state-first check stops.")
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this plan's checks; persists across calls.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="State-first baseline or done: the check after --.")
-    p.set_defaults(func=invoke_command, handler=('scheduling', 'implement_progress'))
+    p.set_defaults(func=invoke_command, handler=('implement.scheduling', 'implement_progress'))
 
     p = sub.add_parser("implement-reanchor", help="Re-anchor a required section's compatibility pair after review "
                                                   "changed its Compatibility declaration.")
@@ -537,7 +551,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--base", help="Only when the declaration adds source paths: the commit holding their original "
                                   "source, HEAD or an ancestor authored and committed before activation that "
                                   "reproduces every source hash the pair recorded.")
-    p.set_defaults(func=invoke_command, handler=('reanchor', 'implement_reanchor'))
+    p.set_defaults(func=invoke_command, handler=('checks.reanchor', 'implement_reanchor'))
 
     p = sub.add_parser("integrity-scan", help="List skipped, deleted or loosened tests and new suppressions since the implementation base.")
     p.add_argument("--planning-dir", required=True)
@@ -545,7 +559,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--base", help="Commit the change starts from; saved for later scans and the final postflight.")
     p.add_argument("--justify", nargs=2, action="append", default=[], metavar=("ID", "REASON"),
                    help="Record why a flagged loosening is right.")
-    p.set_defaults(func=invoke_command, handler=('integrity', 'integrity_scan'))
+    p.set_defaults(func=invoke_command, handler=('changes.integrity', 'integrity_scan'))
 
     p = sub.add_parser("direct", help="Run a small change as one record: red, green, integration and review.")
     p.add_argument("--planning-dir", required=True)
@@ -557,7 +571,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=540, help="Seconds before a check stops.")
     p.add_argument("--allowance-seconds", type=float, help="Optional total seconds for this record's checks; persists across calls.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="red, baseline, green and integration: the check after --.")
-    p.set_defaults(func=invoke_command, handler=('direct', 'run'))
+    p.set_defaults(func=invoke_command, handler=('implement.direct', 'run'))
 
 
 def add_debug_commands(sub: argparse._SubParsersAction) -> None:
@@ -586,7 +600,7 @@ def add_debug_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--route", choices=["design", "model", "user"], help="Escalation: what happens next.")
     p.add_argument("--applies-when", help="Lesson: the code or situation it applies to.")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help=f"The command {_policy.PRODUCT} runs for --symptom, --evidence or --fix.")
-    p.set_defaults(func=invoke_command, handler=('debugging', 'debug_record'))
+    p.set_defaults(func=invoke_command, handler=('implement.debugging', 'debug_record'))
 
 
 def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
@@ -598,7 +612,7 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
         p = actions.add_parser(action, help=help_text)
         p.add_argument("--planning-dir", required=True)
         p.add_argument("--target-dir")
-        p.set_defaults(func=invoke_command, handler=("sealed", action))
+        p.set_defaults(func=invoke_command, handler=("testing.sealed", action))
         if action == "seal":
             p.add_argument("--from", dest="staging", required=True, help="Folder outside the repository holding the staged tests.")
             p.add_argument("--author", required=True, help="Provider and model or agent that wrote the tests.")
@@ -610,7 +624,7 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("mutation-plan", help="Check planned packages, test runners and mutation tools without running them.")
     p.add_argument("--target-dir", default=".")
     p.add_argument("--file", dest="planned_files", action="append", help="Planned source path, relative to the target. Repeat for more.")
-    p.set_defaults(func=invoke_command, handler=("mutation_plan", "run"))
+    p.set_defaults(func=invoke_command, handler=("testing.mutation_plan", "run"))
     p = sub.add_parser("mutation-gate", help="Mutate changed lines in a copy of the target; gate the score at the sealed threshold.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
@@ -622,7 +636,7 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--keep-env", action="append", default=[], metavar="NAME",
                    help="Pass this variable to the copy although its name looks secret; repeat for more (recorded by name).")
     p.add_argument("command_argv", nargs=argparse.REMAINDER, help="Test command, or the mutation tool's with --report, after --.")
-    p.set_defaults(func=invoke_command, handler=("mutation", "run"))
+    p.set_defaults(func=invoke_command, handler=("testing.mutation", "run"))
     p = sub.add_parser("differential-check", help="Run the declared probes on the base and the change in copies; record divergences.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
@@ -631,11 +645,11 @@ def add_sealed_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--keep-env", action="append", default=[], metavar="NAME",
                    help="Pass this variable to the copies although its name looks secret; repeat for more (recorded by name).")
     p.add_argument("--approve", metavar="SHA256", help="Digest of the probes checked in the listing; nothing runs without it.")
-    p.set_defaults(func=invoke_command, handler=("differential", "run"))
+    p.set_defaults(func=invoke_command, handler=("checks.differential", "run"))
 
 
 def add_utility_commands(sub: argparse._SubParsersAction) -> None:
-    from .routing import add_command as add_route_model
+    from .review.routing import add_command as add_route_model
 
     add_route_model(sub, invoke_command)
     p = sub.add_parser("help", help="Explore workflows, missing tools and saved work without starting a task.")
@@ -643,23 +657,23 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--planning-dir", dest="plan_path", help="Inspect this plan instead of discovering candidates.")
     p.add_argument("--question", default="", help="Describe the help you need in your own words.")
     p.add_argument("--topic", help="Select a topic from a previous answer.")
-    p.set_defaults(func=invoke_command, handler=('help_project', 'run'))
+    p.set_defaults(func=invoke_command, handler=('project.help_project', 'run'))
 
     p = sub.add_parser("impact", help=command_help("impact"))
     p.add_argument("--target-dir", default=".")
     p.add_argument("--file", dest="source", required=True, help="Source file, relative to the repository.")
     p.add_argument("--symbol", required=True)
-    p.set_defaults(func=invoke_command, handler=("review_diff", "impact_command"))
+    p.set_defaults(func=invoke_command, handler=("review.review_diff", "impact_command"))
 
     p = sub.add_parser("doc-check", help=command_help("doc-check"))
     p.add_argument("files", nargs="*", help="Pages to check. Defaults to agent instructions, READMEs and docs.")
     p.add_argument("--target-dir", default=".", help="The project the pages describe.")
-    p.set_defaults(func=invoke_command, handler=("doc_check", "run"))
+    p.set_defaults(func=invoke_command, handler=("review.doc_check", "run"))
 
     p = sub.add_parser("security-scan", help=command_help("security-scan"))
     p.add_argument("--target-dir", default=".", help="The project to look through.")
     p.add_argument("--sheet", action="store_true", help="Keep one answer for each way in, and name those missing, unproven or older than the code.")
-    p.set_defaults(func=invoke_command, handler=("security_scan", "run"))
+    p.set_defaults(func=invoke_command, handler=("security.security_scan", "run"))
 
     p = sub.add_parser("leftovers", help=command_help("leftovers"))
     p.add_argument("--target-dir", default=".")
@@ -667,30 +681,20 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     start.add_argument("--base", help="Where the change starts. Defaults to where the branch left the default branch.")
     start.add_argument("--all", action="store_true", help="Look at the whole project instead of a change.")
     p.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
-    p.set_defaults(func=invoke_command, handler=("leftovers", "run"))
+    p.set_defaults(func=invoke_command, handler=("changes.leftovers", "run"))
 
-    for name, module in (("review-diff", "review_diff"), ("performance", "performance")):
-        p = sub.add_parser(name, help=command_help(name))
-        p.add_argument("--target-dir", default=".")
-        p.add_argument("--base", required=name == "performance", help="Baseline revision or PR target branch.")
-        p.add_argument("--timeout", type=float, default=60, help="Seconds per check.")
-        revisions = p.add_mutually_exclusive_group()
-        revisions.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
-        if name == "review-diff":
-            revisions.add_argument("--pr", type=int, help="Read a remote pull request. Requires --base.")
-            p.add_argument("--remote", default="origin")
-        else:
-            p.add_argument("--runs", type=int, default=3)
-            p.add_argument("--max-queries", type=int)
-            p.add_argument("--max-network-calls", type=int)
-            p.add_argument("--max-slowdown-pct", type=float)
-        p.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted probe after --, run in copies.")
-        p.set_defaults(func=invoke_command, handler=(module, "run"))
+    p = sub.add_parser("review-diff", help=command_help("review-diff"))
+    add_comparison_args(p, performance=False)
+    p.set_defaults(func=invoke_command, handler=("review.review_diff", "run"))
+
+    p = sub.add_parser("performance", help=command_help("performance"))
+    add_comparison_args(p, performance=True)
+    p.set_defaults(func=invoke_command, handler=("checks.performance", "run"))
 
     p = sub.add_parser("provider-status", help="Show optional reviewer availability without making model requests.")
     p.add_argument("--check-cli", action="store_true", help="Check native CLI version and review flags using bounded offline help probes.")
     p.add_argument("--check-auth", action="store_true", help="Ask native Codex/Claude CLIs for login status; never read credential stores.")
-    p.set_defaults(func=invoke_command, handler=('providers', 'provider_status'))
+    p.set_defaults(func=invoke_command, handler=('review.providers', 'provider_status'))
 
     p = sub.add_parser("provider-review", help="Review one bounded packet using an explicitly selected provider.")
     p.add_argument("--provider", required=True,
@@ -700,7 +704,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--output", required=True)
     p.add_argument("--timeout", type=float, default=120)
     p.add_argument("--adapter", help="Explicit JSON argv adapter for an additional provider.")
-    p.set_defaults(func=invoke_command, handler=('providers', 'provider_review'))
+    p.set_defaults(func=invoke_command, handler=('review.providers', 'provider_review'))
 
     p = sub.add_parser("preflight", help=command_help("preflight"))
     p.add_argument("--phase", choices=["project", "plan", "implement", "release"], required=True)
@@ -715,7 +719,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--run-tests", action="store_true")
     add_quality_args(p)
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('flights', 'preflight'))
+    p.set_defaults(func=invoke_command, handler=('plan.flights', 'preflight'))
 
     p = sub.add_parser("postflight", help=command_help("postflight"))
     p.add_argument("--phase", choices=["project", "plan", "implement", "release"], required=True)
@@ -732,23 +736,23 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--run-tests", action="store_true")
     add_quality_args(p)
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('flights', 'postflight'))
+    p.set_defaults(func=invoke_command, handler=('plan.flights', 'postflight'))
 
     p = sub.add_parser("lint-sections", help=command_help("lint-sections"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES))
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('validation', 'lint_sections'))
+    p.set_defaults(func=invoke_command, handler=('plan.validation', 'lint_sections'))
 
     p = sub.add_parser("lint-implementation-state")
     p.add_argument("--sections-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('state', 'lint_implementation_state'))
+    p.set_defaults(func=invoke_command, handler=('implement.state', 'lint_implementation_state'))
 
     p = sub.add_parser("status", help=command_help("status"))
     p.add_argument("--path", "--planning-dir", dest="path", required=True,
                    help="A plan's planning directory, or a project's folder holding project-manifest.md for its ledger.")
-    p.set_defaults(func=invoke_command, handler=('status', 'status'))
+    p.set_defaults(func=invoke_command, handler=('implement.status', 'status'))
 
     p = sub.add_parser("commands", aliases=["help-commands"], help=command_help("commands"))
     p.add_argument("--phase", choices=sorted({item["phase"] for item in _policy.COMMAND_CATALOG}))
@@ -761,33 +765,33 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--planning-dir")
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES))
     p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
-    p.set_defaults(func=invoke_command, handler=('capabilities', 'workflow_options'))
+    p.set_defaults(func=invoke_command, handler=('install.capabilities', 'workflow_options'))
 
     p = sub.add_parser("capability-inventory", help=command_help("capability-inventory"))
     p.add_argument("--plugin-root")
     p.add_argument("--config")
     p.add_argument("--planning-dir")
-    p.set_defaults(func=invoke_command, handler=('capabilities', 'capability_inventory'))
+    p.set_defaults(func=invoke_command, handler=('install.capabilities', 'capability_inventory'))
 
     p = sub.add_parser("doctor", help=command_help("doctor"))
     p.add_argument("--plugin-root")
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('doctor', 'doctor'))
+    p.set_defaults(func=invoke_command, handler=('install.doctor', 'doctor'))
 
     p = sub.add_parser("lint-interview")
     p.add_argument("--phase", choices=["project", "plan"], required=True)
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('projects', 'lint_interview'))
+    p.set_defaults(func=invoke_command, handler=('project.projects', 'lint_interview'))
 
     p = sub.add_parser("auto-update", help=command_help("auto-update"))
     p.add_argument("action", choices=("install", "status", "check", "uninstall"))
-    p.set_defaults(func=invoke_command, handler=('automatic_updates', 'run'))
+    p.set_defaults(func=invoke_command, handler=('install.automatic_updates', 'run'))
 
     p = sub.add_parser("update-check", help=command_help("update-check"))
     p.add_argument("--plugin-root")
     p.add_argument("--config")
-    p.set_defaults(func=invoke_command, handler=('installation', 'update_check'))
+    p.set_defaults(func=invoke_command, handler=('install.installation', 'update_check'))
 
     p = sub.add_parser("install-codex", aliases=["install", "install-plugin"], help=command_help("install-codex"))
     p.add_argument("--plugin-root", default=".")
@@ -800,7 +804,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
         help="Fail if the codex CLI is unavailable or the installed skills are not visible.",
     )
     p.add_argument("--no-verify-codex", action="store_true", help="Skip codex debug prompt-input verification.")
-    p.set_defaults(func=invoke_command, handler=('installation', 'install_codex'))
+    p.set_defaults(func=invoke_command, handler=('install.installation', 'install_codex'))
 
     p = sub.add_parser("self-update", help=command_help("self-update"))
     p.add_argument("--plugin-root", default=".")
@@ -813,12 +817,12 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
         help="Fail if the codex CLI is unavailable or the installed skills are not visible.",
     )
     p.add_argument("--no-verify-codex", action="store_true", help="Skip codex debug prompt-input verification.")
-    p.set_defaults(func=invoke_command, handler=('installation', 'install_codex'))
+    p.set_defaults(func=invoke_command, handler=('install.installation', 'install_codex'))
 
     p = sub.add_parser("extract-requirements")
     p.add_argument("--file", required=True)
     p.add_argument("--write", action="store_true")
-    p.set_defaults(func=invoke_command, handler=('prompts', 'extract_requirements'))
+    p.set_defaults(func=invoke_command, handler=('plan.prompts', 'extract_requirements'))
 
     p = sub.add_parser("score", aliases=["forge-score"], help=command_help("score"))
     p.add_argument("--planning-dir", required=True)
@@ -827,42 +831,42 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--max-files", type=int, default=8)
     p.add_argument("--write-history", action="store_true")
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('scoring', 'forge_score'))
+    p.set_defaults(func=invoke_command, handler=('plan.scoring', 'forge_score'))
 
     p = sub.add_parser("lint-evidence", help=command_help("lint-evidence"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--min-files", type=int, default=3)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('validation', 'lint_evidence'))
+    p.set_defaults(func=invoke_command, handler=('plan.validation', 'lint_evidence'))
 
     p = sub.add_parser("lint-implementation-readiness", help=command_help("lint-implementation-readiness"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--max-files", type=int, default=8)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('scoring', 'lint_implementation_readiness'))
+    p.set_defaults(func=invoke_command, handler=('plan.scoring', 'lint_implementation_readiness'))
 
     p = sub.add_parser("lint-review-integration")
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('validation', 'lint_review_integration'))
+    p.set_defaults(func=invoke_command, handler=('plan.validation', 'lint_review_integration'))
 
     p = sub.add_parser("lint-artifact-schema")
     p.add_argument("--planning-dir", required=True)
     add_quality_args(p)
-    p.set_defaults(func=invoke_command, handler=('validation', 'lint_artifact_schema'))
+    p.set_defaults(func=invoke_command, handler=('plan.validation', 'lint_artifact_schema'))
 
     p = sub.add_parser("suggest-section-splits")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--max-files", type=int, default=8)
     p.add_argument("--max-words", type=int, default=700)
-    p.set_defaults(func=invoke_command, handler=('planning_tools', 'suggest_section_splits'))
+    p.set_defaults(func=invoke_command, handler=('plan.planning_tools', 'suggest_section_splits'))
 
     p = sub.add_parser("codebase-evidence", help=command_help("codebase-evidence"))
     p.add_argument("--target-dir", default=".")
     p.add_argument("--planning-dir")
     p.add_argument("--max-tests", type=int, default=80)
     p.add_argument("--write", action="store_true")
-    p.set_defaults(func=invoke_command, handler=('evidence', 'codebase_evidence'))
+    p.set_defaults(func=invoke_command, handler=('plan.evidence', 'codebase_evidence'))
 
     p = sub.add_parser("build-report", help="Summarize recorded checks, review rounds and model usage.")
     p.add_argument("--planning-dir", required=True)
@@ -870,27 +874,27 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--group", action="append", default=[], metavar="HANDOFF", help="Select a section-group handoff or verification.")
     p.add_argument("--usage", nargs=2, action="append", default=[], metavar=("SCOPE", "FILE"))
     p.add_argument("--review", nargs=2, action="append", default=[], metavar=("SCOPE", "FILE"))
-    p.set_defaults(func=invoke_command, handler=('build_measurements', 'run'))
+    p.set_defaults(func=invoke_command, handler=('implement.build_measurements', 'run'))
 
     p = sub.add_parser("why", help=f"Explain a line or a requirement from {_policy.PRODUCT} records.")
     p.add_argument("target", help="PATH:LINE, or a requirement ID such as REQ-12.")
     p.add_argument("--planning-dir", action="append", dest="planning_dirs",
                    help="Planning directory to read (repeatable); defaults to those found in the repository.")
     p.add_argument("--target-dir", help="Repository to explain; defaults to the current directory.")
-    p.set_defaults(func=invoke_command, handler=("why", "why_command"))
+    p.set_defaults(func=invoke_command, handler=("changes.why", "why_command"))
 
     p = sub.add_parser("provenance-record", help="Record or replace a finished plan's provenance map.")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir", help="Implementation target; defaults to the plan's saved target.")
     p.add_argument("--base", help="Commit the map counts from, or root for the whole history.")
-    p.set_defaults(func=invoke_command, handler=("provenance", "record_command"))
+    p.set_defaults(func=invoke_command, handler=("changes.provenance", "record_command"))
 
     p = sub.add_parser("report")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--profile", choices=sorted(_policy.QUALITY_PROFILES), default="solo")
     p.add_argument("--output")
-    p.set_defaults(func=invoke_command, handler=('evaluations', 'html_report'))
+    p.set_defaults(func=invoke_command, handler=('plan.evaluations', 'html_report'))
 
     p = sub.add_parser("e2e-trial-record")
     p.add_argument("--planning-dir", required=True)
@@ -903,7 +907,7 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--rework-notes")
     p.add_argument("--notes")
     p.add_argument("--output-dir")
-    p.set_defaults(func=invoke_command, handler=('evaluations', 'e2e_trial_record'))
+    p.set_defaults(func=invoke_command, handler=('plan.evaluations', 'e2e_trial_record'))
 
     p = sub.add_parser("eval-suite", help=command_help("eval-suite"))
     p.add_argument("--examples-dir", default="examples")
@@ -912,24 +916,24 @@ def add_utility_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--output")
     p.add_argument("--check-snapshots", action="store_true")
     p.add_argument("--update-snapshots", action="store_true")
-    p.set_defaults(func=invoke_command, handler=('evaluations', 'eval_suite'))
+    p.set_defaults(func=invoke_command, handler=('plan.evaluations', 'eval_suite'))
 
     p = sub.add_parser("release-check", help=command_help("release-check"))
     p.add_argument("--plugin-root", default=".")
     p.add_argument("--run-tests", action="store_true")
     p.add_argument("--verbose", action="store_true", help="Include per-check commands and output tails on success.")
-    p.set_defaults(func=invoke_command, handler=('installation', 'release_check'))
+    p.set_defaults(func=invoke_command, handler=('install.installation', 'release_check'))
 
     p = sub.add_parser("write-governance-stubs")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
-    p.set_defaults(func=invoke_command, handler=('planning_tools', 'write_governance_stubs'))
+    p.set_defaults(func=invoke_command, handler=('plan.planning_tools', 'write_governance_stubs'))
 
     p = sub.add_parser("migrate")
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--force", action="store_true")
-    p.set_defaults(func=invoke_command, handler=('planning_tools', 'migrate'))
+    p.set_defaults(func=invoke_command, handler=('plan.planning_tools', 'migrate'))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -938,23 +942,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action=VersionAction, help=f"Print the {_policy.PRODUCT} version and exit.")
     sub = parser.add_subparsers(dest="command", required=True)
     worker = sub.add_parser("gate-batch")
-    worker.set_defaults(func=invoke_command, handler=('gates', 'gate_batch_worker'))
+    worker.set_defaults(func=invoke_command, handler=('plan.gates', 'gate_batch_worker'))
     add_project_commands(sub)
     add_plan_commands(sub)
     add_implement_commands(sub)
     add_sealed_commands(sub)
     add_debug_commands(sub)
     add_utility_commands(sub)
-    from .hooks import add_commands as add_hook_commands
-    from .rules import add_commands as add_rule_commands
-    from .section_groups import add_commands as add_section_groups
+    from .hooks.hooks import add_commands as add_hook_commands
+    from .project.rules import add_commands as add_rule_commands
+    from .team.section_groups import add_commands as add_section_groups
     add_delivery_commands(sub, invoke_command)
     add_design_commands(sub, invoke_command)
     add_team_commands(sub, invoke_command)
     add_section_groups(sub, invoke_command)
     add_hook_commands(sub, invoke_command)
     add_rule_commands(sub, invoke_command)
-    from . import features, handover, mutation_gaps, outcomes, parallel, prevention, properties, pull_requests, undo
+    from .project import features, handover
+    from .testing import mutation_gaps, properties
+    from .delivery import outcomes
+    from .parallel import parallel
+    from .review import prevention
+    from .pull_requests import pull_requests
+    from .undo import undo
     for module in (features, handover, mutation_gaps, outcomes, parallel, prevention, properties, pull_requests, undo):
         module.add_commands(sub, invoke_command)
     return parser
@@ -984,7 +994,7 @@ def main(argv: list[str] | None = None) -> int:
     subcommand = raw_args[0]  # implement-progress --command reuses args.command.
     if (not (pretty or full_output) and subcommand in _output.AGENT_VIEW_COMMANDS
             and not getattr(args, "implementation_root", None)):
-        from .hosts import detect_host
+        from .install.hosts import detect_host
 
         if detect_host() != "other":
             # Activation follows the setup or record entry that sent this section's packet; next-section always sends it.
