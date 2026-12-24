@@ -17,7 +17,7 @@ from . import design_look as _look
 from . import design_plan
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "64690391a9aa9b5b7b068c36d0e7fd07cdfa4fb62d7209b03c26db73a55280d0"
+PROBE, PROBE_SHA256 = "design_probe.js", "f3022b96fb9e9095c56fe0c29c95c9fd58097a3d9bb3a7701e132315ccf6c7bb"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width

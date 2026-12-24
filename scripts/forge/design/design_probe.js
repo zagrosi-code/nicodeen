@@ -775,15 +775,16 @@
     return { findings };
   }
 
-  // On a return visit Safari takes what a page preloads as it fetched it before; only another address brings a newer file. An address changes with
-  // the contents when it has a query, a hash in its name or a folder that a bundler fills. Typefaces stay as they are.
+  // On a return visit Safari takes what a page preloads as it fetched it before; only another address brings a newer file. A name made of words, counts and
+  // sizes stays when the contents change, unless it has a query, a version, a hash at its end or a folder that a bundler fills. Typefaces stay as they are.
   function preloads() {
-    const marked = /\?.|(^|\/)_\w|(?=[a-f]*\d)[\da-f]{6}|(^|[-./])(?=[\w-]*(\d[a-z]|[a-z]\d|[a-z_-][A-Z]|[A-Z]{2}))[\w-]{8}\.\w+$/;
+    const written = /(^|\/)(([a-z]*([A-Z][a-z]+)*|[A-Z]+)(\d{1,4}([a-z]\d*)?)?([-_.@]|$))+$/;
+    const marked = /\?|(^|\/)_|\d\.\d|[-.](?!\d+x)(?=[\w-]*[\dA-Z])[\w-]{8}(\.\w+){1,2}$/;
     const ours = file => Object.assign(document.createElement("a"), { href: file }).host === location.host;
     const files = [...document.querySelectorAll("link:is([rel~=preload], [rel~=modulepreload]):not([as=font])")].flatMap(link =>
       [link.getAttribute("href") || "", ...(link.getAttribute("imagesrcset") || "").split(/,\s+/)].map(one => one.trim().split(/\s/)[0]),
     );
-    const bare = [...new Set(files)].filter(file => file && !marked.test(file) && ours(file));
+    const bare = [...new Set(files)].filter(file => file && written.test(file) && !marked.test(file) && ours(file));
     if (bare.length)
       say(
         "unmarked-preload",

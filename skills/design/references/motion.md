@@ -5,7 +5,7 @@ Scrolling moves the story, never the page against the visitor's will: no locked 
 ## A scene
 
 ```html
-<link rel="stylesheet" href="kit/stage.css">
+<link rel="stylesheet" href="kit/stage.css">  <!-- before your own styles -->
 <section class="night" id="night"><div class="stage">
   <div class="scenery"><div class="still"><img src="img/impact.webp" alt="…" width="1536" height="1024"></div>
     <svg aria-hidden="true"><path id="wire" d="…"/></svg></div>
@@ -13,11 +13,11 @@ Scrolling moves the story, never the page against the visitor's will: no locked 
 </div></section>
 ```
 
-`stage.css` pins the stage. Everything drawn, its ground too, goes into the `scenery`: on an iPhone that runs on under the toolbar to the edge of the screen.
-Words and buttons go beside it, clear of the toolbar.
+`stage.css` pins the stage. Everything drawn, its ground too, goes into the `scenery`: a phone shows it to the edge of its screen.
+Words and buttons go beside it, clear of the toolbar. The section stays a plain block, and its `::before` is taken.
 
 ```css
-.night { height: 900vh }                              /* about one screen for each beat */
+.night { height: 900vh }                              /* a screen for each beat */
 .js .beats li { position: absolute; opacity: 0 }      /* hidden only when the script runs */
 ```
 
@@ -27,7 +27,7 @@ Words and buttons go beside it, clear of the toolbar.
 ```
 
 Safari never asks again for a file you `preload`: a returning visitor gets the old one. Put a hash of its contents into the address, `kit/scene.js?2a7fb251`,
-for scripts through an import map before the first module.
+for scripts through an import map above every module and `modulepreload`.
 
 ```js
 import { scene, near, steps, span, ease, along, trace } from './kit/scene.js';
@@ -39,21 +39,21 @@ scene(night, p => {
   read = p; state();                                  // the pictures may come late
   trace(wire, ease(span(p, .25, .35)));
   clock.textContent = time(along(p, [[0, 1930], [.12, 1930], [.22, 840], [1, 1930]]));
-  steps(beats, STARTS, p);                            // each in its turn
+  steps(beats, STARTS, p);
 });
 ```
 
-Keep the timeline in one table of numbers and tune it on the film sheets.
+Keep the timeline in one table and tune it on the film sheets.
 
 - **One thing changes at a time:** the picture, then the words, always in one place, then the next picture. Each beat rests for half its length.
 - **The hinge** is worth the most work: compute both shapes in screen pixels and mix them, so the cable lifts off the sand and lies down as the axis.
-- **Leave the scene** by turning the light on, or let the next section, in another colour and with rounded top corners, slide over its last screen:
+- **Leave the scene** by turning the light on, or let the next section, in another colour with rounded top corners, slide over its last screen:
   `scene(section, draw, { after: 1 })`.
-- **On a phone** the words go above a recomposed picture. Drop what does not fit, and keep every beat.
+- **On a phone** the words go above, the recomposed picture below. Drop what does not fit, keep every beat.
 
 ## One take
 
-When the story travels, to an origin or from outside to inside, let the camera fly there without a cut: [one take](take.md).
+When the story travels, let the camera fly there without a cut: [one take](take.md).
 
 ## A heap that finds its order
 
@@ -66,7 +66,7 @@ const figure = { word: '34', in: '.figure' }, letters = await gather(scenery, { 
 scene(section, p => { if (letters) letters.at = p; });
 ```
 
-Every place is an element in that box, laid out by the style sheet. The cut-outs come from [one sheet](pictures.md#the-shoot).
+Every place is an element in that box. Measure from its top, in `svh`: a phone makes it higher. The cut-outs come from [one sheet](pictures.md#the-shoot).
 
 ## A photograph that lives
 

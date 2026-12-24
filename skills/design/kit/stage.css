@@ -1,14 +1,27 @@
-/* A stage that holds still while its section scrolls by, for `scene()`. Give the section its height.
+/* A stage that holds still while its section scrolls by, for `scene()`. Link this before your own styles.
      <section class="night"><div class="stage"><div class="scenery">pictures, lines, canvases</div> words and buttons</div></section>
-   It is as high as a phone's screen with the toolbar in sight, so that no word is ever under the toolbar. The scenery lies behind the words, also when no script runs. */
-.stage { position: sticky; top: 0; height: 100svh; overflow: hidden }
+   It is as high as a phone's screen with the toolbar in sight, so that no word is ever under the toolbar. The scenery lies behind the words, also when no script runs.
+   The section has the height. It stays a plain block, a grid goes into the stage, and its `::before` belongs to this sheet. Menus, and whatever hangs over its end, stand outside it.
+   On a phone the stage cuts nothing off below: hide words that wait there with `opacity`. A stage that is lower than the screen sets `--under: 0px; overflow: hidden`. */
+.stage { position: sticky; top: 0; height: 100svh; overflow: hidden; isolation: isolate }
 .scenery { position: absolute; z-index: -1; inset: 0 0 var(--under, 0px) }
 
-/* On an iPhone the toolbar shrinks as the reader scrolls, and the page shows on down to the edge of the screen, almost 60px below 100lvh. There the scenery goes on under the stage.
-   Safari cuts whatever is pinned to the page off at 100lvh, but not what is pinned inside a layer: `isolation` and `overflow: clip` together make the section one.
-   And where the middle of the lower edge shows something pinned, it paints a strip in one colour over it. The `::before` stands there instead, empty, under the stage's lower edge; it takes no room. */
+/* A phone's toolbar shrinks as the reader scrolls, and more of the page shows under the stage. There the scenery goes on, and the section cuts off what would hang over its end. */
+@media (pointer: coarse) {
+  @supports (overflow: clip) {
+    :not(body):has(> .stage > .scenery) { --under: calc(100svh - 100lvh); overflow: clip }
+    :where(:not(body)) > .stage:where(:has(> .scenery)) { overflow: visible }
+  }
+}
+
+/* On an iPhone Safari cuts off whatever is pinned to the page above the edge of the screen, but not what is pinned inside a layer, and `isolation` makes the section one.
+   Safari also looks at what stands in the middle, 4px above the lower edge. If that is pinned and has a colour, a strip in the colour covers the edge from then on, on the whole page.
+   So an empty `::before` lies across the stage's lower edge and takes no room: Safari takes it for the section, which isn't pinned. An element would not do.
+   Held upright, the screen ends 58px below 100lvh, and 73px below it for a reader with the largest text. */
 @supports (-webkit-touch-callout: none) and (overflow: clip) {
-  :has(> .stage) { --under: calc(100svh - 100lvh - 60px); overflow: clip; isolation: isolate }
-  :has(> .stage)::before { content: ''; display: block; position: sticky; z-index: 9; top: 100svh; height: calc(0px - var(--under)); margin-bottom: var(--under); pointer-events: none }
-  .stage { overflow: visible }
+  :not(body):has(> .stage > .scenery) { isolation: isolate }
+  :not(body):has(> .stage > .scenery)::before { content: ''; display: block; position: sticky; z-index: 9; top: calc(100svh - 8px); height: calc(8px - var(--under)); margin-bottom: calc(var(--under) - 8px); pointer-events: none }
+  @media (max-width: 500px) {
+    :not(body):has(> .stage > .scenery) { --under: calc(100svh - 100lvh - 80px) }
+  }
 }

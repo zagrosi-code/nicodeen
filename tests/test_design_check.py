@@ -150,8 +150,10 @@ def test_a_preload_whose_address_outlives_its_contents_is_named(probe):
     assert "kit/scene.js: the address stays" in said('<link rel=modulepreload href="kit/scene.js">')
     wide = 'imagesrcset="img/night-1920.webp 1920w, img/day-3840.webp 3840w" imagesizes=100vw>'
     assert "img/boat.webp, img/night-1920.webp, img/day-3840.webp and 1 more" in said(f'<link rel=preload as=image href="img/boat.webp" {wide}<link rel="preload" as=script href="/main.js">')
+    for file in ("img/house-2x.webp", "img/night-1280x720.webp", "hero1920.webp", "js/MainPage.js", "IMG_1204.jpg", "3d.js"):  # Counts, sizes and capitals are no hash.
+        assert file in said(f'<link rel=preload as=image href="{file}">')
     for file in ("kit/scene.js?2a7fb251", "assets/index-DiwrgTda.js", "main.3c3a8f5d.js", "chunk-7QWERTY2.js", "/_next/static/chunks/main-app.js", "/_nuxt/DlAUqK2U.js",
-                 "assets/B-9x_2aQ.css", "https://cdn.example.com/boat.webp"):
+                 "assets/B-9x_2aQ.css", "assets/index-Cdefghij.js", "assets/index.md.DBnLWPQz.lean.js", "img/KkPMmHd3hP-1200.webp", "vendor/jquery-3.7.1.min.js", "https://cdn.example.com/boat.webp"):
         assert not said(f'<link rel=preload as=script href="{file}">'), file
     assert not said('<link rel=preload as=font href="fonts/harbour.woff2" crossorigin><link rel=stylesheet href="style.css"><link rel=preload as=image imagesrcset="img/boat.webp?1f 1x">')
 
