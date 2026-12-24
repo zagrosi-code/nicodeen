@@ -188,7 +188,7 @@ RUNTIME_MANIFEST = {
     "forge/changes/leftover_comments.py": "767b3986399cf5fedde9869e37457d5835e1049330392af4d4c6b89f9bf76c2c",
     "forge/changes/leftover_files.py": "9c49bcad1cc7e68fdf8d26cda97bf71f601d806557c3bac966b19525ed8a5912",
     "forge/changes/leftovers.py": "91df6714621dc5723040535ad52f27846813e3160d056c7e7428a8de15686ba6",
-    "forge/changes/module_names.py": "5a734316c785ee2a59f59934d6c3704a53d7ec87cd51b752984926519a8a7ee8",
+    "forge/changes/module_names.py": "f9ed49d4f6438caa2ca2a85a9b08c425cd37a7af886604589c72cdeb9c586a66",
     "forge/changes/provenance.py": "6cdb0363f4c9a3db9608eb51a2e3fae707e7af1b21db801c7d3137789ce0c82a",
     "forge/changes/python_paths.py": "0708c76d50a5cdf3742cc9ab575edffbdec82e23ebf6021c2a6b78d0e2dfeddf",
     "forge/changes/script_paths.py": "0ac11bd74c79bb635d6cb19d01e88ebe4ebd598add614a109cc5f8f6c50953cc",

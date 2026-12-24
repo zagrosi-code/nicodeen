@@ -29,9 +29,10 @@ SCRIPT = re.compile(
     rf"""(?:\s*from{_ASIDES}['"](?P<module>[^'"\n]+)['"])?"""
     # The list of AMD, as in `define(['./orders'], …)`.
     rf"""|(?:define\s*{_AHEAD}(?:(?:{QUOTED})\s*,\s*)?|require\s*{_AHEAD})\[(?P<listed>[^\]]*+)"""
-    # What is loaded: a whole text, or the beginning of one that goes on with a value, or neither.
-    rf"""|(?P<load>(?:(?:jest|vi)\.)?(?:import(?:Actual|\.meta\.resolve)?|require(?:Actual|\.resolve)?)\s*{_AHEAD}(?:(?P<quote>['"`])(?P<dynamic>(?:(?!(?P=quote)|\$\{{)[^\\\n])*+)"""
-    r"""(?:(?P<whole>(?P=quote)(?!\s*\+))|(?:\$\{(?:(?!(?P=quote))[^\\]|\\[\s\S])*+)?(?P=quote))?)?)"""
+    # What is loaded: a whole text, or the beginning of one that goes on with a value, or neither. Here (?!(?=…)) is a (?!…)
+    # that stays where it was. Without the inner one, early releases of Python 3.11 end the repeat around it a character too late.
+    rf"""|(?P<load>(?:(?:jest|vi)\.)?(?:import(?:Actual|\.meta\.resolve)?|require(?:Actual|\.resolve)?)\s*{_AHEAD}(?:(?P<quote>['"`])(?P<dynamic>(?:(?!(?=(?P=quote)|\$\{{))[^\\\n])*+)"""
+    r"""(?:(?P<whole>(?P=quote)(?!\s*\+))|(?:\$\{(?:(?!(?=(?P=quote)))[^\\]|\\[\s\S])*+)?(?P=quote))?)?)"""
     rf"""|(?P<folder>(?:import\.meta\.glob\w*\s*(?:<[^()]{{0,400}}>\s*)?|require\.context\s*){_AHEAD}"""
     rf"""(?P<globs>\[(?>[^\]'"`]{{1,400}}|{QUOTED}){{0,400}}+\]|{QUOTED})?)"""
     rf"""|new\s+URL\s*{_AHEAD}['"`](?P<url>[^'"`\n$]+)['"`]\s*,\s*import\.meta\.url"""
