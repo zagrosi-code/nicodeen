@@ -37,7 +37,8 @@ def impact_command(args):
             sessions = []
             snapshot.gaps.append("Team reservations are unavailable. Confirm ownership before editing.")
         result = impact.analyze(files, args.source, args.symbol, sessions)
-        result["gaps"] += change_snapshot.not_searched(change_snapshot.unread(root, snapshot.listed)[args.source.endswith(".py")]) + snapshot.gaps
+        unread = change_snapshot.unread(root, snapshot.listed)[args.source.endswith(".py")]
+        result["gaps"] += change_snapshot.not_searched(unread) + snapshot.gaps + snapshot.unread
         return output.print_json({"success": True, **result}, text=_impact_lines)
     except (OSError, ValueError, RecursionError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 1)
@@ -170,7 +171,7 @@ def _review(args):
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
         raise ValueError("No changed files found between the selected revisions.")
-    gaps, findings, analyses, patches = base.gaps + head.gaps, [], [], {}
+    gaps, findings, analyses, patches = base.gaps + base.unread + head.gaps + head.unread, [], [], {}
     indexes = {}
     remaining = 64000
     for path in changed:

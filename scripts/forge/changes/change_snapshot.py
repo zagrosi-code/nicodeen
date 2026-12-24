@@ -94,7 +94,8 @@ class Snapshot:
     revision: str
     files: dict[str, bytes] = field(default_factory=dict)
     executable: set[str] = field(default_factory=set)
-    gaps: list[str] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)  # What is left out, so that no copy of it is whole.
+    unread: list[str] = field(default_factory=list)  # What `sources` could not read, and a copy holds all the same.
     names: dict[str, str] = field(default_factory=dict)  # Git's for what each file holds, those that `compare` left out too.
     links: dict[str, str] = field(default_factory=dict)  # Where each leads, such as CLAUDE.md to AGENTS.md: always to something in here.
     ends: dict[str, str] = field(default_factory=dict)  # The file or folder that each link ends at, through whichever others it goes.
@@ -110,7 +111,7 @@ class Snapshot:
                 if self.content(name) != other.content(name)} | (self.executable ^ other.executable) | (self.links.keys() ^ other.links.keys())
 
     def sources(self):
-        self.gaps.extend(f"Skipped link {name}." for name in self.links if is_source(Path(name)))
+        self.unread = [f"Skipped link {name}." for name in self.links if is_source(Path(name))]
         result = {}
         for name, data in self.files.items():
             if not is_source(Path(name)):
@@ -118,7 +119,7 @@ class Snapshot:
             try:
                 result[name] = data.decode("utf-8-sig")
             except UnicodeError:
-                self.gaps.append(f"{name} is not UTF-8.")
+                self.unread.append(f"{name} is not UTF-8.")
         return result
 
     def digest(self):

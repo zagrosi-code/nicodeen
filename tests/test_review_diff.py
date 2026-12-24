@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from forge_test_helpers import ROOT, STARTS, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, link_to_itself, unreadable
+from test_verification_symlinks import symlink
 
 
 def test_windows_snapshot_paths_on_every_python_version(monkeypatch):
@@ -88,6 +89,18 @@ def test_each_side_of_a_check_runs_its_own_code(project, tmp_path, monkeypatch):
     (project / ".gitignore").write_text(".venv\norders.db\n")
     (project / "orders.db").touch()
     assert "Git ignores orders.db, so each copy used the project's own." in review(project, "--", *kept)["gaps"]
+
+
+def test_a_command_runs_on_copies_that_hold_a_link_to_a_source_and_one_that_is_no_utf_8(project):
+    """Who uses the change can't be read from them, which is said, but both copies are whole."""
+    symlink(project / "also.py", "labels.py", directory=False)
+    (project / "old.py").write_bytes("# Prüft\n".encode("latin-1"))
+    git_out(project, "add", "also.py", "old.py")
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "old")
+    report = review(project, "--", sys.executable, "-c", "open('old.py', 'rb').close(); assert 'except' not in open('also.py').read()")
+    assert (report["reproduction"]["before"], report["reproduction"]["after"]) == (0, 1), report["reproduction"]
+    impact = json.loads(run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize").stdout)
+    assert {"Skipped link also.py.", "old.py is not UTF-8."} <= {*report["gaps"]} and "old.py is not UTF-8." in impact["gaps"]
 
 
 @BOUND_BY_PERMISSIONS

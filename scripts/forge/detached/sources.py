@@ -203,7 +203,7 @@ TEST_MANIFEST = {
     "test_resume_context.py": "1e88a5e89333d976c83100b788a0405d9528a9be253b2b752780b32bf8d29a5c",
     "test_resume_guidance.py": "3323584216338d8e10a65b7e44e49f5495620f14d2616f5d609275972e38096a",
     "test_retry_trial.py": "7dc38231f6157837bf5c4f6c428bb974c84971415cd55d2de751077559194a74",
-    "test_review_diff.py": "35bfada48e3d76c548bb2002d0e89b05a9597e37c6e2b4a6fbc87ff5cddde1e1",
+    "test_review_diff.py": "0ef99bc551edac896616d570481b3610c47c7370618db927db782ac65e9b4213",
     "test_review_findings.py": "c335c562d3a1b55fa1117badbf200664c86300e50abd12f8c062c30d204595c6",
     "test_review_map.py": "dfd32a441c3727d43ba0bd12e8c9a9fdfec0a1499e5f326bc0c6be4b9c7a9f00",
     "test_review_map_scope.py": "2fbf0b5b2db67309cc349c8f5f83d9e87701a89f5891bfb365653b5b08265039",

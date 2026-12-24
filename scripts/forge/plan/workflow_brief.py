@@ -183,7 +183,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     def sure(path: str) -> bool:
         """Whether every import was read that may lead to a file."""
         python = path.endswith(".py")
-        return not (sparse or working.gaps or unread[python] or index.doubts(python)
+        return not (sparse or working.gaps or working.unread or unread[python] or index.doubts(python)
                     or any(name != path and name.endswith(".py") == python for name in index.unread))
 
     unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.listed, index, sure(path)))}
@@ -226,7 +226,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
                          for row in lesson_commands.matching_lessons(learned, current)]}
     shown = {name: rows[:most[name]] for name, rows in parts.items()}
     more = {name: len(rows) - len(shown[name]) for name, rows in parts.items()} | {"notes": kept - len(notes)}
-    gaps = list(dict.fromkeys([*gaps, *index.gaps, *accepted.gaps, *working.gaps, *ignored.gaps, *warnings]))
+    gaps = list(dict.fromkeys([*gaps, *index.gaps, *(gap for side in (accepted, working, ignored) for gap in side.gaps + side.unread), *warnings]))
     return {"success": True, "files": files, "depth": depth, "reason": reason, "base": start.commit if start.tip else None,
             "reserved": reserved, **shown,
             "examples": _examples(index, trusted, files), "rollout": rollout, "notes": notes,
