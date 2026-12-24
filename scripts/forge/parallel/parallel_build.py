@@ -14,8 +14,8 @@ import time
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import wording as _wording
 from ..team import team_workflow as _team_workflow
 from . import parallel_choice as _choice
 from . import parallel_claims as _claims
@@ -126,7 +126,7 @@ class Build(_view.Picture):
         self.unseen = {}
         names, _ = self.next(self.stages())
         if names and (left := _packet.uncommitted(Path(self.run.root), self.plans, untracked=False)):
-            self.unseen = dict.fromkeys(names, f"no commit has your changes to {_markdown.some(left)}, so it would not see them. Commit them or set them aside")
+            self.unseen = dict.fromkeys(names, f"no commit has your changes to {_wording.some(left)}, so it would not see them. Commit them or set them aside")
             return []
         for name in names:
             task = self.work.tasks[name]
@@ -152,9 +152,9 @@ class Build(_view.Picture):
         root, pay = Path(self.run.root), self.work.pays(None)
         new, (settings, environments) = _packet.uncommitted(root, self.plans, untracked=True), _packet.missed(self.run)
         return [*([] if _ledger.branch(root) else ["This checkout is on no branch, so what comes in is on none either: give it one with git switch -c NAME."]),
-                *([f"No commit has {_markdown.some(new)}, so the workers do not see it."] if new else []),
-                *([f"The worktrees do not get {_markdown.some(settings)}, which Git ignores. If the checks need it, list it in {_worktree.INCLUDE}."] if settings else []),
-                *([f"The worktrees do not get {_markdown.some(environments)}, which Git ignores. If the checks need it, name the command that makes it with --setup. A copy "
+                *([f"No commit has {_wording.some(new)}, so the workers do not see it."] if new else []),
+                *([f"The worktrees do not get {_wording.some(settings)}, which Git ignores. If the checks need it, list it in {_worktree.INCLUDE}."] if settings else []),
+                *([f"The worktrees do not get {_wording.some(environments)}, which Git ignores. If the checks need it, name the command that makes it with --setup. A copy "
                    "would lead back to this checkout."] if environments else []),
                 *_choice.unused(self.work.nobody),
                 *([f"One at a time: {pay.why}. To have more at once, add --workers with a number."]

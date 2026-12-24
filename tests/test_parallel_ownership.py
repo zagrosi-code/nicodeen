@@ -89,7 +89,7 @@ def test_unknown_or_malformed_ownership_blocks_parallel_plan(plan, capsys, decla
     forge = load_zagrosi_module()
     for name in names[:2]:
         assert forge.ownership.extract_section_owned_paths((planning / "sections" / f"{name}.md").read_text()) == []
-    assert not forge.state.mutable_admitted_readiness(planning)["admission"]["success"]
+    assert not forge.readiness.mutable_admitted_readiness(planning)["admission"]["success"]
     assert forge.entrypoint.main(["parallel-plan", "--planning-dir", str(planning)]) == 1
     result = json.loads(capsys.readouterr().out)
     assert not result["success"] and result["layers"] == []

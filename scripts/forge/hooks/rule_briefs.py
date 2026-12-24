@@ -15,13 +15,16 @@ from pathlib import Path
 from typing import Any
 
 from ..core import command_args as _command_args
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
+from ..project import rule_limits as _rule_limits
+from ..project import rule_matching as _rule_matching
+from ..project import rule_scope as _rule_scope
 from ..project import rule_sources as _rule_sources
-from ..project import rules as _rules
+from . import helper_allowlist as _helper_allowlist
 from . import hook_calls as _hook_calls
-from . import hooks as _hooks
+from . import hook_table as _hook_table
 
 TOOLS = {"claude": ("Read", "Bash"), "codex": ("Bash", "apply_patch")}
 READERS = ("cat", "head", "tail", "sed", "grep", "rg")
@@ -55,9 +58,9 @@ def _shell_paths(command: Any) -> list[str] | str:
     elif isinstance(command, str):
         if not command.strip():
             return "the command is empty"
-        if len(command) > _hooks.COMMAND_LIMIT:
-            return f"the command is longer than {_hooks.COMMAND_LIMIT} characters"
-        words = _hooks.command_words(command, quoted=True)
+        if len(command) > _helper_allowlist.COMMAND_LIMIT:
+            return f"the command is longer than {_helper_allowlist.COMMAND_LIMIT} characters"
+        words = _helper_allowlist.command_words(command, quoted=True)
         if words is None:
             return ("the command holds a pipe, chaining, redirection, expansion, glob, comment, escape, quote or "
                     "unquoted character shells could read differently")
@@ -65,7 +68,8 @@ def _shell_paths(command: Any) -> list[str] | str:
         words = None
     if not words or words[0] not in READERS:
         return "the command is not one cat, head, tail, sed -n, grep or rg call"
-    from ..guard.guard_shell import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, Value, option_pairs
+    from ..guard.shell_options import FILE_OPTIONS, PATTERN_OPTIONS, PATTERN_READERS, option_pairs
+    from ..guard.shell_state import Value
 
     short, long = PATTERN_READERS.get(words[0], COUNTERS if words[0] in ("head", "tail") else ("", ()))
     pairs = list(option_pairs([[Value(word)] for word in words], short=short, optional="iI" if words[0] == "sed" else "",
@@ -85,11 +89,11 @@ def _paths(event: dict[str, Any], host: str) -> list[str] | str:
     if name is None:
         return "the event has no hook_event_name"
     if name != "PostToolUse":
-        return f"{_output.printable_text(name)} is not PostToolUse"
+        return f"{_wording.printable_text(name)} is not PostToolUse"
     if tool is None:
         return "the event has no tool_name"
     if tool not in TOOLS[host]:
-        return f"{_output.printable_text(tool)} is not a tool {host} briefs"
+        return f"{_wording.printable_text(tool)} is not a tool {host} briefs"
     if event.get("tool_target_is_remote") is True:
         return "the call ran on a remote target"
     tool_input = event.get("tool_input")
@@ -104,7 +108,7 @@ def _paths(event: dict[str, Any], host: str) -> list[str] | str:
     command = command[-1] if isinstance(command, list) and command and isinstance(command[-1], str) else command
     if not isinstance(command, str):
         return "the patch is not text"
-    from ..guard.guard_shell import PATCH_FILES
+    from ..guard.shell_options import PATCH_FILES
 
     return ([path for kind, path in PATCH_FILES.findall(command) if kind != "Delete File"]
             or "the patch adds or updates no file")
@@ -116,8 +120,8 @@ def _files(paths: list[str], cwd: Path, target: Path) -> list[str]:
     found: list[str] = []
     for raw in paths:
         try:
-            relative = _rules.scope(None, target, None, "", [os.path.realpath(os.path.join(cwd, raw))]).touched[0]
-        except (_rules.RuleError, ValueError) as exc:  # ValueError: a name the system cannot hold, such as NUL.
+            relative = _rule_scope.scope(None, target, None, "", [os.path.realpath(os.path.join(cwd, raw))]).touched[0]
+        except (_rule_scope.RuleError, ValueError) as exc:  # ValueError: a name the system cannot hold, such as NUL.
             _debug(f"{raw!r}: skipped: {exc}")
             continue
         if not relative.isprintable():
@@ -138,19 +142,19 @@ def _digest(value: Any) -> str:
 
 def _key(rule: dict[str, Any]) -> str:
     """A rule as the record knows it: every field a brief shows, so an edited or id-less rule is a rule of its own."""
-    return _digest([rule["id"], rule["level"], rule["source"], rule["line"], _rules.one_line(rule)])
+    return _digest([rule["id"], rule["level"], rule["source"], rule["line"], _rule_matching.one_line(rule)])
 
 
 def _rule_line(rule: dict[str, Any], quoted: bool) -> str:
-    head = f"- {_rules.label(rule)}:"
+    head = f"- {_rule_matching.label(rule)}:"
     if quoted:
         return f"{head} quoted above."
-    return f"{head} {_rules.one_line(rule)[:TEXT_LIMIT]}"
+    return f"{head} {_rule_matching.one_line(rule)[:TEXT_LIMIT]}"
 
 
 def _select_command(target: Path, touched: str) -> str:
-    return _output.shell_command(_command_args.command("rules", "select", "--target-dir", str(target), "--touched",
-                                                       touched, "--limit", "all"))
+    return _wording.shell_command(_command_args.command("rules", "select", "--target-dir", str(target), "--touched",
+                                                        touched, "--limit", "all"))
 
 
 def _block(target: Path, relative: str, selected: list[dict[str, Any]], more: int, quoted: set[str],
@@ -273,7 +277,7 @@ def _compose(target: Path, picked: list[tuple[str, list[dict[str, Any]], list[di
         _debug("silent: this session reached its limit")
         return None, record
     quoted, governing, briefed, blocks, pending = set(record["quoted"]), set(), [], [], False
-    room = _hooks.BRIEF_LIMIT if not limit else min(_hooks.BRIEF_LIMIT, limit - record["spent"])
+    room = _hook_table.BRIEF_LIMIT if not limit else min(_hook_table.BRIEF_LIMIT, limit - record["spent"])
     length = len(INTRO)
     for relative, selected, omitted in picked:
         digest = _digest([_key(rule) for rule in (*selected, *omitted)])
@@ -294,7 +298,7 @@ def _compose(target: Path, picked: list[tuple[str, list[dict[str, Any]], list[di
         quoted.update(_key(rule) for rule in shown)
         _debug(f"{relative}: {len(shown)} rule{'s' if len(shown) != 1 else ''} briefed")
     if not blocks:
-        if not pending or not limit or limit - record["spent"] >= _hooks.BRIEF_LIMIT:
+        if not pending or not limit or limit - record["spent"] >= _hook_table.BRIEF_LIMIT:
             return None, record
         record["stopped"] = True
         _debug("silent from now on: this session reached its limit")
@@ -350,7 +354,7 @@ def answer(event: dict[str, Any], *, host: str | None, target: str, session_limi
         _debug(f"rule source skipped: {warning}")
     picked = []
     for relative in files:
-        selected, omitted = _rules.select(rules, [relative], "", _rules.DEFAULT_LIMIT)
+        selected, omitted = _rule_matching.select(rules, [relative], "", _rule_limits.DEFAULT_LIMIT)
         if selected:
             picked.append((relative, selected, omitted))
         else:
@@ -389,9 +393,9 @@ def run(hook: str, *, host: str | None, target: str, session_limit: int) -> int:
     """Answer one event read from stdin; exit 1 on an error, which both hosts report without blocking, never 2."""
     try:
         stream = getattr(sys.stdin, "buffer", None)
-        raw = (stream.read(_hooks.INPUT_LIMIT + 1) if stream is not None
-               else sys.stdin.read(_hooks.INPUT_LIMIT + 1).encode("utf-8"))
-        if len(raw) > _hooks.INPUT_LIMIT:
+        raw = (stream.read(_hook_table.INPUT_LIMIT + 1) if stream is not None
+               else sys.stdin.read(_hook_table.INPUT_LIMIT + 1).encode("utf-8"))
+        if len(raw) > _hook_table.INPUT_LIMIT:
             _debug("silent: the event is over 4 MiB")
             return 0
         try:

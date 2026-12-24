@@ -58,7 +58,7 @@ def test_npm_listing_repeats_the_plugin_listing():
 def test_publish_workflow_stores_no_token():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "\non:\n  release:\n    types: [released]\n\npermissions:\n" in text, "only a stable release publishes"
-    assert re.findall(r"permissions:\n((?: +[\w-]+: \w+\n)+)", text) == ["  contents: read\n  id-token: write\n"]
+    assert re.findall(r"permissions:\n((?: +[\w-]+: \w+\n)+)", text) == ["  actions: read\n  contents: read\n  id-token: write\n"]
     assert "secrets." not in text and "AUTH_TOKEN" not in text
     assert not re.search(r"npm (?:ci|i|install|exec)\b|npx", text), "no third-party code runs beside the npm identity"
     assert "    timeout-minutes: " in text
@@ -90,3 +90,96 @@ def test_publish_script_publishes_each_release_once(tmp_path, tag, published, re
     assert result.returncode == code and says in result.stdout, result.stdout + result.stderr
     ran = calls.read_text().splitlines() if calls.exists() else []
     assert [call for call in ran if not call.startswith("view ")] == (["publish"] if publishes else [])
+
+
+SHA = "a" * 40
+PASSED = dict(id=17, path=".github/workflows/validate.yml", head_branch="main", head_sha=SHA, event="push",
+              run_attempt=2, status="completed", conclusion="success")
+
+
+def gate():
+    import runpy
+    assert "python3 tools/release_gate.py --verify-tag" in WORKFLOW.read_text(encoding="utf-8").split("npm publish")[0]
+    return runpy.run_path(str(ROOT / "tools/release_gate.py"))
+
+
+@pytest.mark.parametrize("different", [
+    {"path": "elsewhere.yml"}, {"head_branch": "dev"}, {"head_sha": "b" * 40},
+    {"event": "pull_request"}, {"event": "workflow_dispatch"}, {"status": "queued"},
+    {"conclusion": "failure"}, {"conclusion": "skipped"}, {"conclusion": "cancelled"},
+    {"conclusion": None}, {"status": "in_progress"},
+])
+def test_stable_release_gate_rejects_incomplete_or_other_run(different):
+    with pytest.raises(ValueError, match="validate"):
+        gate()["validated"](SHA, lambda _: {"workflow_runs": [PASSED, PASSED | dict(id=18) | different]})
+
+
+def test_stable_release_gate_binds_the_latest_attempt_to_its_final_job():
+    validated = gate()["validated"]
+    jobs = "/actions/runs/17/attempts/2/jobs"
+    def read_api(path):
+        if path.startswith(jobs):
+            return {"jobs": [{"name": "validate", "status": "completed", "conclusion": "success"}]}
+        assert path.startswith("/actions/workflows/validate.yml/runs?") and f"head_sha={SHA}" in path
+        return {"workflow_runs": [PASSED]}
+    assert validated(SHA, read_api) == PASSED
+    for invalid in ([], [{"name": "validate", "status": "completed", "conclusion": "skipped"}]):
+        with pytest.raises(ValueError, match="validate"):
+            validated(SHA, lambda path: {"jobs": invalid} if path.startswith(jobs) else read_api(path))
+    with pytest.raises(ValueError, match="validate"):
+        validated(SHA, lambda _: {"workflow_runs": []})
+
+
+def test_stable_release_gate_rejects_moved_tag_and_non_main_checkout():
+    verify = gate()["verify"]
+    def wrong_commit(path):
+        assert path in ("/commits/main", "/commits/refs/tags/v1.2.3")
+        return {"sha": "b" * 40}
+    for published in (True, False):
+        with pytest.raises(ValueError, match="commit"):
+            verify("v1.2.3", SHA, published, wrong_commit)
+
+
+def test_release_retries_after_tag_creation_without_moving_a_ref(monkeypatch, tmp_path):
+    main = gate()["main"]
+    calls, tags = [], {}
+    tag = "v" + json.loads((ROOT / "package.json").read_text())["version"]
+    ref = "refs/tags/" + tag
+    def run(*args):
+        if args[:2] == ("git", "rev-parse"):
+            return SHA
+        if args[:2] == ("git", "status"):
+            return ""
+        calls.append(args)
+        if args[:2] == ("gh", "api"):
+            if ref in tags:
+                raise subprocess.CalledProcessError(1, args)
+            tags[ref] = SHA
+        return ""
+    def read(path):
+        assert path == f"/git/matching-refs/tags/{tag}"
+        return [{"ref": key} for key in [ref + "0", *tags]]
+    def verify(name, sha, published):
+        if published:
+            if len(calls) == 1 and not verifications:
+                verifications.append(name)
+                raise TimeoutError("interrupted after tagging")
+            if tags[ref] != sha:
+                raise ValueError("wrong tag")
+        return {"html_url": "https://example.org/validate", "run_attempt": 1}
+    verifications = []
+    notes = tmp_path / "notes.md"
+    monkeypatch.setattr("sys.argv", ["release_gate.py", "--create", "--notes-file", str(notes)])
+    main.__globals__.update(run=run, api=read, verify=verify)
+    with pytest.raises(FileNotFoundError):
+        main()
+    assert calls == [] and tags == {}, "a missing text is noticed before there is a tag"
+    notes.write_text("What changed for you.", encoding="utf-8")
+    with pytest.raises(TimeoutError):
+        main()
+    main()
+    tags[ref] = "b" * 40
+    with pytest.raises(ValueError, match="wrong tag"):
+        main()
+    assert [args[:2] for args in calls] == [("gh", "api"), ("gh", "release")]
+    assert calls[1][-4:] == ("--title", f"nicodeen {tag[1:]}", "--notes-file", str(notes.resolve()))

@@ -248,9 +248,9 @@ def host(monkeypatch, tmp_path, *, claude=None, codex=None):
 
 
 def link(planning, monkeypatch, tmp_path, **sessions):
-    usage = forge().usage
+    session_links = forge().session_links
     host(monkeypatch, tmp_path, **sessions)
-    usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
+    session_links.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(planning)))
 
 
 def claude_transcript(tmp_path, *rows, session=CLAUDE, name=None):
@@ -296,7 +296,7 @@ def test_links_stay_local(tmp_path, monkeypatch, capsys):
     for refused, session in ((PermissionError(errno.EPERM, "Operation not permitted"), CLAUDE),
                              (OSError(errno.EROFS, "Read-only file system"), OTHER)):
         host(monkeypatch, tmp_path, claude=session)
-        runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
+        runtime.session_links.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(planning)))
     local = planning / "implementation/verification/usage"
     rows = json.loads((local / "nicodeen-usage.json").read_text())["plans"][str(planning.resolve())]
     assert not saved.exists() and [row["session"] for row in rows] == [CLAUDE, OTHER]
@@ -316,7 +316,7 @@ def test_links_stay_local(tmp_path, monkeypatch, capsys):
     suite = store(Path(__file__).parent)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.chdir(outside)  # A plan without a target falls back to the current directory.
-    runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(outside / "plan")))
+    runtime.session_links.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(outside / "plan")))
     assert not list(outside.rglob("nicodeen-usage.json"))
     # Nor does a test link its plans in the repository the suite runs from; keys are read parsed, since JSON
     # escapes Windows path separators.
@@ -356,7 +356,7 @@ def test_a_common_dir_naming_no_folder_is_reported(tmp_path, monkeypatch, capsys
     host(monkeypatch, tmp_path, claude=CLAUDE)
     gone = tmp_path / "gone/.git"  # Git named it, yet it opens no folder: never create one, and say so.
     monkeypatch.setattr(runtime.provenance, "git_bytes", lambda *_, **__: f"{gone}\n".encode())
-    runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
+    runtime.session_links.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(planning)))
     assert not gone.parent.exists() and not store(planning).exists()
     assert capsys.readouterr().err.startswith("nicodeen: usage link skipped: ")
 
@@ -374,7 +374,7 @@ def test_git_before_2_31_still_links(tmp_path, monkeypatch):
 
     monkeypatch.setattr(runtime.provenance, "git_bytes", old_git)
     host(monkeypatch, tmp_path, claude=CLAUDE)
-    runtime.usage.link(SimpleNamespace(handler=("implement.scheduling", "implement_progress"), planning_dir=str(planning)))
+    runtime.session_links.link(SimpleNamespace(handler=("implement.progress", "implement_progress"), planning_dir=str(planning)))
     assert store(planning).is_file()
 
 @pytest.mark.parametrize("name", ["café µ", pytest.param("caf\udce9", marks=pytest.mark.skipif(
@@ -393,7 +393,7 @@ def test_checkouts_named_beyond_ascii_link_into_their_own_git(tmp_path, monkeypa
 def test_the_suite_never_links_its_own_session(monkeypatch):
     # Tests that pose as Claude Code find no session, so none links the session running the suite.
     monkeypatch.setenv("CLAUDECODE", "1")
-    assert forge().usage._session() is None
+    assert forge().session_links.host_session() is None
 
 
 def test_deep_json_never_fails_a_command(tmp_path, monkeypatch, capsys):
@@ -410,12 +410,12 @@ def test_deep_json_never_fails_a_command(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(("handler", "extra"), [
     (("implement.status", "status"), {}),
     (("plan.flights", "postflight"), {"phase": "plan"}),
-    (("implement.scheduling", "implement_progress"), {"implementation_root": "detached-root"}),
+    (("implement.progress", "implement_progress"), {"implementation_root": "detached-root"}),
 ])
 def test_only_plan_commands_link(tmp_path, monkeypatch, handler, extra):
     planning = plan(tmp_path / "repo")
     host(monkeypatch, tmp_path, claude=CLAUDE)
-    forge().usage.link(SimpleNamespace(handler=handler, planning_dir=str(planning), **extra))
+    forge().session_links.link(SimpleNamespace(handler=handler, planning_dir=str(planning), **extra))
     assert not store(planning).exists()
 
 
@@ -717,7 +717,7 @@ def test_status_and_finish_show_usage(surfaces, capsys, monkeypatch, tmp_path):
     # Hooks read status_payload, which reads no transcript.
     reads = []
     monkeypatch.setattr(runtime.usage, "_measure", lambda *args: reads.append(args) or {})
-    assert "usage" not in runtime.status.status_payload(str(planning)) and runtime.hooks.run_view(planning) and not reads
+    assert "usage" not in runtime.status.status_payload(str(planning)) and runtime.resume_brief.run_view(planning) and not reads
     monkeypatch.undo()
     linked(runtime, monkeypatch, tmp_path, OTHER)
     # Viewing a plan links nothing; a session whose first plan command is Finish links itself before counting.
@@ -822,12 +822,12 @@ def test_usage_never_fails_its_command(surfaces, capsys, monkeypatch, tmp_path):
 
 
 def test_pretty_usage_rows():
-    output = forge().output
+    readable_run = forge().readable_run
     shown = {"lines": ["plan: 1 in (0% cached), 1 out, 1s, m"], "warnings": ["over"], "notes": ["partial"]}
-    assert output.format_usage(shown) == ["Usage:", "  plan: 1 in (0% cached), 1 out, 1s, m", "  Warning: over",
-                                          "  Note: partial"]
+    assert readable_run.format_usage(shown) == ["Usage:", "  plan: 1 in (0% cached), 1 out, 1s, m", "  Warning: over",
+                                                "  Note: partial"]
     # Provider reviews keep provider token counts under `usage`; those are not usage lines.
-    assert output.format_usage({"input_tokens": 3, "notes": 3}) == [] == output.format_usage(None)
+    assert readable_run.format_usage({"input_tokens": 3, "notes": 3}) == [] == readable_run.format_usage(None)
 
 
 def test_state_first_and_direct_lines(tmp_path, capsys, monkeypatch):

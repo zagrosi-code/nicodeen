@@ -28,11 +28,12 @@ import unicodedata
 from urllib.parse import unquote
 
 from ..changes import integrity as _integrity
+from ..changes import leftover_files as _leftover_files
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..plan import evidence as _evidence
 
 SHOWN = 80
@@ -42,8 +43,9 @@ NEAR = 3  # Lines around a citation in which the name beside it must stand.
 # What hosts read of an agent's instructions: Codex stops at 32 KiB in all, and Claude Code advises 200 lines a file.
 READ_BYTES = 32 * 1024
 READ_LINES = 200
+RETIRED_SKILL = re.compile(r"(?<![\w./$])([$/])nicodeen:usertest(?![\w:/-])")
 INSTRUCTIONS = re.compile(r"(?:^|/)(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI)\.md$|^\.cursorrules$|^\.windsurfrules$"
-                          r"|^\.cursor/rules/.+\.mdc?$|^\.github/(?:copilot-instructions\.md|instructions/.+\.md)$|^\.claude/rules/.+\.md$")
+                          r"|^\.cursor/rules/.+\.mdc?$|^\.github/(?:copilot-instructions\.md|instructions/.+\.md)$|(?:^|/)\.claude/rules/.+\.md$")
 LOCAL = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude/CLAUDE.md", ".claude/rules/**/*.md")
 # History names files that are gone on purpose.
 HISTORY = re.compile(r"(?:^|/)(?:CHANGELOG|CHANGES|HISTORY|NEWS|releases?|release[-_]notes)\b[^/]*$|(?:^|/)(?:adrs?|decisions|rfcs?|archive|"
@@ -220,7 +222,7 @@ class Project:
     @cached_property
     def packages(self) -> set[str]:
         """What the manifests name as packages, whose files a page may name."""
-        return {package for paths in self.ends.values() for path in paths for package in _leftovers.dependencies(path, self.text(path) or "")}
+        return {package for paths in self.ends.values() for path in paths for package in _leftover_files.dependencies(path, self.text(path) or "")}
 
     @cached_property
     def recipes(self) -> dict[str, list[str]]:
@@ -251,7 +253,7 @@ class Report:
         """One finding; `path` names a file that Git may ignore, which then explains why it is not here."""
         if (kind, line, text) not in self.told:
             self.told.add((kind, line, text))
-            self.findings.append({"kind": kind, "page": self.page, "line": line, "text": _markdown.brief(text, 200), "path": path} | ({"hint": hint} if hint else {}))
+            self.findings.append({"kind": kind, "page": self.page, "line": line, "text": _wording.brief(text, 200), "path": path} | ({"hint": hint} if hint else {}))
 
 
 def _plain(name: str) -> str:
@@ -335,7 +337,7 @@ def _cite(report: Report, project: Project, path: str, first: int, last: int, nu
         return
     for name in (name for name, telling in names.items() if telling):
         if places := [str(at) for at, line in enumerate(lines, 1) if re.search(rf"\b{re.escape(name)}\b", line)]:
-            report.add("moved-line", number, f"{shown} beside `{name}`", f"it is at line {_markdown.some(places, 4)}")
+            report.add("moved-line", number, f"{shown} beside `{name}`", f"it is at line {_wording.some(places, 4)}")
             return
 
 
@@ -461,11 +463,16 @@ def _targets(lines: dict[int, str]) -> Iterator[tuple[int, str]]:
 def check_page(project: Project, page: str, text: str) -> Report:
     report = Report(page)
     if long := sum(len(line) > MAX_LINE for line in _integrity._lines(text)):
-        project.gaps.append(f"{page}: {_output.plural(long, 'line')} of more than {MAX_LINE:,} characters.")
+        project.gaps.append(f"{page}: {_wording.plural(long, 'line')} of more than {MAX_LINE:,} characters.")
     folder = posixpath.dirname(page) if page in project.files else ""
     bases, shell = [folder, ""], [folder, ""]
     lines, previous = {}, ""
+    instructions = INSTRUCTIONS.search(page.replace("\\", "/"))
     for number, line, language in _units(uncommented(text)):
+        if instructions:
+            for match in RETIRED_SKILL.finditer(line):
+                report.checked["commands"] += 1
+                report.add("retired-skill", number, match[0], f"use {match[1]}nicodeen:user-testing")
         if language and not previous:
             shell = [folder, ""]
         previous = language
@@ -500,7 +507,7 @@ def _instructions(project: Project, page: str, text: str, report: Report) -> dic
             report.checked["imports"] += 1
             if not project.has(posixpath.normpath(posixpath.join(posixpath.dirname(page), name))):
                 report.add("broken-import", number, "@" + name, project.elsewhere(name))
-    hooks = [{"line": number, "text": _markdown.brief(line, 200), "option": option} for number, line, language in _units(text) if not language
+    hooks = [{"line": number, "text": _wording.brief(line, 200), "option": option} for number, line, language in _units(text) if not language
              for option, pattern in HOOKS if pattern.search(line)]
     return {"page": page, "lines": len(lines), "bytes": len(text.encode()), "long": len(lines) > READ_LINES, "could_be_hooks": hooks}
 
@@ -522,7 +529,7 @@ def _twice(texts: dict[str, str]) -> list[dict[str, Any]]:
             if language or len(rule) < 40 or rule.startswith(("#", "|")):
                 continue
             if (first := seen.setdefault(rule.lower(), (page, number)))[0] != page:
-                found.append({"page": page, "line": number, "text": _markdown.brief(rule, 200), "also": f"{first[0]}:{first[1]}"})
+                found.append({"page": page, "line": number, "text": _wording.brief(rule, 200), "also": f"{first[0]}:{first[1]}"})
     return found
 
 
@@ -567,8 +574,8 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"]]
     if not report["pages"]:
         return ["No README, guide or instruction file was found here, so nothing was read. Name the pages to check."]
-    checked = ", ".join(_output.plural(count, what.removesuffix("s")) for what, count in report["checked"].items()) or "nothing"
-    lines = [f"{_output.plural(len(report['pages']), 'page')}, looked up {checked}."]
+    checked = ", ".join(_wording.plural(count, what.removesuffix("s")) for what, count in report["checked"].items()) or "nothing"
+    lines = [f"{_wording.plural(len(report['pages']), 'page')}, looked up {checked}."]
     page = None
     for item in (item for item in report["findings"] if item["kind"] != "no-such-name"):
         if item["page"] != page:
@@ -587,7 +594,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     if report["more"]:
         lines.append(f"{report['more']} more not shown: " + ", ".join(f"{count - shown[kind]} {kind}" for kind, count in report["counts"].items() if count > shown[kind]) + ".")
     for item in report["instructions"]:
-        lines += ["", f"{item['page']}: {_output.plural(item['lines'], 'line')}" + (f", over the {READ_LINES} that agents follow well" if item["long"] else ""),
+        lines += ["", f"{item['page']}: {_wording.plural(item['lines'], 'line')}" + (f", over the {READ_LINES} that agents follow well" if item["long"] else ""),
                   *(f"  {rule['line']}: a hook can hold this ({rule['option']}): {rule['text']}" for rule in item["could_be_hooks"])]
     if report["too_much_for_codex"]:
         lines.append(f"Codex reads {READ_BYTES // 1024} KiB of AGENTS.md files and leaves out the rest: here they come to {report['for_codex'] / 1024:.0f} KiB.")
@@ -603,4 +610,4 @@ def run(args: argparse.Namespace) -> int:
         report = check(root, pages)
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

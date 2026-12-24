@@ -233,7 +233,7 @@ def test_the_same_words_in_another_folder_are_another_check(runtime, built, monk
 
 
 def test_usage_that_cannot_be_kept_takes_nothing_back(runtime, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(runtime.usage, "_add", lambda *args: (_ for _ in ()).throw(KeyError("plans")))
+    monkeypatch.setattr(runtime.session_links, "_add", lambda *args: (_ for _ in ()).throw(KeyError("plans")))
     repo = plan_repo(tmp_path, {ONE: Part(owns("one"))})
     runtime.parallel_cost.link("claude", str(uuid.uuid4()), repo / PLAN)
     assert "usage link skipped" in capsys.readouterr().err

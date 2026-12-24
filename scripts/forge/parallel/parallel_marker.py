@@ -10,9 +10,9 @@ from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 
 BUILDS, LEDGER = "nicodeen-parallel", "run.json"  # In the Git folder that all worktrees share: a folder for each build, with its ledger.
@@ -116,7 +116,7 @@ def _held(path: Path, here: Path) -> dict[str, Any]:
                                "git worktree list names each one's folder"}
     return {"with_agents": names, "command_at_work": busy(path.parent), "next_section": None, "resume": None,
             "next_action": f"see how the parallel build stands: agents hold {', '.join(names)}. Build, commit and record nothing here meanwhile",
-            "next_command": _output.shell_command(command("parallel", "status", *flags))} if names else {}
+            "next_command": _wording.shell_command(command("parallel", "status", *flags))} if names else {}
 
 
 def unfinished(planning: Path, held: dict[str, Any]) -> str | None:

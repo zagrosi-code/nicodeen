@@ -9,18 +9,21 @@ import re
 
 from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
 from . import artifacts as _artifacts
+from . import prompt_texts as _prompt_texts
 from . import sections as _sections
+
 
 def artifact_requirement_ids(path: Path) -> tuple[list[str], list[str]]:
     text = _storage.read_text(path)
     ids = _markdown.requirement_ids(text)
     meta_ids: list[str] = []
-    if _markdown.has_meta_marker(text):
-        meta, errors = _markdown.parse_forge_meta(text)
+    if _plan_blocks.has_meta_marker(text):
+        meta, errors = _plan_blocks.parse_forge_meta(text)
         if not errors and isinstance(meta, dict) and isinstance(meta.get("requirement_ids"), list):
             meta_ids = [str(item) for item in meta["requirement_ids"]]
     return ids, meta_ids
@@ -128,7 +131,7 @@ def review_board_prompts(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
     prompts: list[str] = []
-    for review_pass in _policy.REVIEW_BOARD_PASSES:
+    for review_pass in _prompt_texts.REVIEW_BOARD_PASSES:
         path = prompts_dir / f"{review_pass}.md"
         path.write_text(
             (

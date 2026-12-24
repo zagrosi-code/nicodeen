@@ -14,12 +14,12 @@ from typing import NamedTuple
 from ..changes import diffs as _diffs
 from ..changes import git_listing as _git_listing
 from ..changes import provenance as _provenance
-from ..checks import mutable_inputs as _mutable_inputs
 from ..core import child_process as _child_process
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import throwaway as _throwaway
+from ..core import tool_files as _tool_files
+from ..core import wording as _wording
 from ..team.team_git import _REPOSITORY_ENV
 from . import parallel_ledger as _ledger
 
@@ -51,7 +51,7 @@ class Install(NamedTuple):
 
     @property
     def shown(self) -> str:
-        return _output.pretty_command(self.command) + ("" if self.folder == "." else f" in {self.folder}")
+        return _wording.pretty_command(self.command) + ("" if self.folder == "." else f" in {self.folder}")
 
 
 class SetUpError(ValueError):
@@ -124,7 +124,7 @@ def changed(folder: Path, leave_out: Iterable[str] = (), *, untracked: bool = Tr
     """The files that differ from the last commit, or only what is not staged, but none of the plan's and no new one in a tool's folder."""
     listed = _provenance.git(folder, "status", "--porcelain=v1", "-z", f"--untracked-files={'all' if untracked else 'no'}", "--no-renames", "--", *besides(leave_out)) or ""
     return sorted({entry[3:] for entry in listed.split("\0") if entry and (staged or entry[1] != " ")
-                   and not (entry.startswith("??") and _mutable_inputs.in_tool_folder(entry[3:]))})
+                   and not (entry.startswith("??") and _tool_files.in_tool_folder(entry[3:]))})
 
 
 # Making one
@@ -280,7 +280,7 @@ def probe(desk: Desk, target: Path, command: list[str]) -> None:
     code, said = run(target, command, seconds=PROBE_SECONDS, desk=desk)
     here = desk.root / target.relative_to(desk.folder)
     if code and run(here, command, seconds=PROBE_SECONDS)[0] == 0:
-        raise SetUpError(f"a check that passes here fails there, so the worktree lacks something: {_output.pretty_command(command)}\n{_end(said)}")
+        raise SetUpError(f"a check that passes here fails there, so the worktree lacks something: {_wording.pretty_command(command)}\n{_end(said)}")
 
 
 # Its work
@@ -337,7 +337,7 @@ def _reveal(folder: Path, env: dict[str, str]) -> None:
 
 def _new(folder: Path, plan: Collection[str]) -> list[bytes]:
     """The files that Git does not know yet, but none of the plan's and none in a tool's folder. A repository of its own is one name with a slash."""
-    return [name for name in _git_listing.untracked(folder) if not _mutable_inputs.in_tool_folder(text := os.fsdecode(name))
+    return [name for name in _git_listing.untracked(folder) if not _tool_files.in_tool_folder(text := os.fsdecode(name))
             and not any(text == part or text.startswith(f"{part}/") for part in plan)]
 
 
@@ -443,7 +443,7 @@ def _tool_folders(folder: Path) -> list[str]:
     found = set()
     for name in map(os.fsdecode, _git_listing.untracked(folder)):
         above = [*map(str, PurePosixPath(name).parents)][-2::-1]  # The outer one first, without the root.
-        found.update([place for place in above if _mutable_inputs.in_tool_folder(f"{place}/any")][:1])
+        found.update([place for place in above if _tool_files.in_tool_folder(f"{place}/any")][:1])
     return sorted(found)
 
 

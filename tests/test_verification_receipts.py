@@ -213,7 +213,7 @@ def test_postflight_requires_and_reuses_integration_receipt(workspace, capsys, m
     assert code == 1 and "integration-verification" in result["blocking_gates"]
     code, _ = invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))
     assert code == 0
-    monkeypatch.setattr(forge.verification, "_capture", lambda *a: pytest.fail("Postflight repeated verification"))
+    monkeypatch.setattr(forge.verification, "run_check", lambda *a: pytest.fail("Postflight repeated verification"))
     for _ in range(2):
         code, result = invoke(workspace, capsys, *args)
         assert code == 0 and result["success"]
@@ -225,7 +225,7 @@ def test_one_full_run_can_record_section_and_final_integration(workspace, capsys
     code, result = invoke(workspace, capsys, *verify_args(workspace, "--section", SECTION, "--integration", "--",
                                                         sys.executable, "-c", "pass"))
     assert code == 0 and result["integration_receipt_path"]
-    monkeypatch.setattr(forge.verification, "_capture", lambda *a: pytest.fail("Repeated full suite"))
+    monkeypatch.setattr(forge.verification, "run_check", lambda *a: pytest.fail("Repeated full suite"))
     code, _ = invoke(workspace, capsys, *record_args(workspace, "--verification-receipt", result["receipt_path"]))
     assert code == 0
     code, result = invoke(workspace, capsys, "postflight", "--phase", "implement", "--planning-dir", str(planning),
@@ -327,7 +327,7 @@ def test_interrupted_execution_leaves_pending_receipt(workspace, capsys, monkeyp
     assert invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))[0] == 0
     def interrupt(*args):
         raise KeyboardInterrupt
-    monkeypatch.setattr(forge.verification, "_capture", interrupt)
+    monkeypatch.setattr(forge.verification, "run_check", interrupt)
     with pytest.raises(KeyboardInterrupt):
         invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))
     report = forge.verification.integration_report(planning, target)
@@ -459,7 +459,7 @@ def test_serialization_refuses_held_state_lock_without_writes_or_execution(
 def test_serialization_blocks_competing_verify_and_record_during_capture(
         workspace, capsys, monkeypatch, serialization_lock):
     forge, planning, _ = workspace
-    capture = forge.verification._capture
+    capture = forge.verification.run_check
     attempted = []
 
     def inspect_capture(*args):
@@ -478,7 +478,7 @@ def test_serialization_blocks_competing_verify_and_record_during_capture(
             assert receipt.read_bytes() == pending
         return capture(*args)
 
-    monkeypatch.setattr(forge.verification, "_capture", inspect_capture)
+    monkeypatch.setattr(forge.verification, "run_check", inspect_capture)
     code, result = invoke(workspace, capsys, *verify_args(
         workspace, "--section", SECTION, "--integration", "--", sys.executable, "-c", "pass"))
     assert code == 0 and result["outcome"] == "passed"
@@ -489,7 +489,7 @@ def test_serialization_blocks_competing_verify_and_record_during_capture(
 def test_serialization_keeps_other_plans_independent(workspace, capsys, tmp_path, monkeypatch, serialization_lock):
     forge, _, target = workspace
     other = passing_plan(tmp_path / "other-plan")
-    capture = forge.verification._capture
+    capture = forge.verification.run_check
 
     def inspect_capture(*args):
         other_workspace = forge, other, target
@@ -499,7 +499,7 @@ def test_serialization_keeps_other_plans_independent(workspace, capsys, tmp_path
         assert code == 0 and result["outcome"] == "passed"
         return capture(*args)
 
-    monkeypatch.setattr(forge.verification, "_capture", inspect_capture)
+    monkeypatch.setattr(forge.verification, "run_check", inspect_capture)
     assert invoke(workspace, capsys, *verify_args(workspace, "--", sys.executable, "-c", "pass"))[0] == 0
     assert forge.verification.integration_report(other, target)["success"]
 
@@ -507,12 +507,12 @@ def test_serialization_keeps_other_plans_independent(workspace, capsys, tmp_path
 @pytest.mark.parametrize("error", [KeyboardInterrupt, OSError])
 def test_serialization_releases_lock_after_capture_error(workspace, capsys, monkeypatch, serialization_lock, error):
     forge, planning, target = workspace
-    capture = forge.verification._capture
+    capture = forge.verification.run_check
 
     def fail_capture(*args):
         raise error("Interrupted capture")
 
-    monkeypatch.setattr(forge.verification, "_capture", fail_capture)
+    monkeypatch.setattr(forge.verification, "run_check", fail_capture)
     args = verify_args(workspace, "--", sys.executable, "-c", "pass")
     if error is KeyboardInterrupt:
         with pytest.raises(KeyboardInterrupt):
@@ -520,7 +520,7 @@ def test_serialization_releases_lock_after_capture_error(workspace, capsys, monk
     else:
         assert invoke(workspace, capsys, *args)[0] == 1
     assert forge.verification.integration_report(planning, target)["outcome"] == "pending"
-    monkeypatch.setattr(forge.verification, "_capture", capture)
+    monkeypatch.setattr(forge.verification, "run_check", capture)
     code, result = invoke(workspace, capsys, *args)
     assert code == 0 and result["outcome"] == "passed"
 

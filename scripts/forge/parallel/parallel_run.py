@@ -9,6 +9,7 @@ import time
 from typing import Any
 
 from ..core import output as _output
+from ..core import wording as _wording
 from ..core.command_args import command
 from . import parallel_build as _build
 from . import parallel_claims as _claims
@@ -138,7 +139,7 @@ def start(args: argparse.Namespace) -> int:
 
 
 def _say(found: _ledger.Run, action: str, *words: str) -> str:
-    return _output.shell_command(command("parallel", action, *found.flags, *words))
+    return _wording.shell_command(command("parallel", action, *found.flags, *words))
 
 
 def resume(args: argparse.Namespace) -> int:

@@ -16,11 +16,11 @@ from ..checks import compatibility as _compatibility
 from ..checks import mutable_inputs as _mutable_inputs
 from ..core import models as _models
 from ..core import storage as _storage
+from ..implement import readiness as _readiness
 from ..implement import scheduling as _scheduling
-from ..implement import state as _state
 from ..plan import sections as _sections
-from ..project import ledger as _ledger
 from ..project import projects as _projects
+from ..project import unit_evidence as _unit_evidence
 from . import parallel_collisions as _collisions
 from . import parallel_scope as _scope
 
@@ -88,7 +88,7 @@ def read(folder: Path, target: Path | None = None, unit: str = "") -> Plan:
     """A plan's readiness; ChoiceError when it is not admitted."""
     _compatibility.progress_events(folder)  # Unreadable progress fails here: it may name disputed sections.
     found = _mutable_inputs.target_directory(folder, target)
-    readiness = _state.mutable_admitted_readiness(folder, target_dir=found)
+    readiness = _readiness.mutable_admitted_readiness(folder, target_dir=found)
     dependencies = _sections.dependency_graph(folder, readiness["section_progress"])
     plan = Plan(folder, found, unit, readiness, dependencies)
     if not readiness["admission"]["success"]:
@@ -111,7 +111,7 @@ def units(project: Path, target: Path | None) -> tuple[list[Plan], dict[str, str
     manifest = _projects.read_manifest(project, findings)
     if broken := next((item for item in findings if item.severity in {"critical", "high"}), None):
         raise ValueError(f"repair the project manifest: {broken.message}")
-    read_units = {split: _ledger.read_unit(project / split) for split in manifest.splits}
+    read_units = {split: _unit_evidence.read_unit(project / split) for split in manifest.splits}
     done = {split for split, unit in read_units.items() if unit.state == "done" or unit.finished}
     plans, others = [], {}
     for split, unit in read_units.items():

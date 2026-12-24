@@ -10,13 +10,24 @@ import re
 
 from ..core import markdown as _markdown
 from ..core import models as _models
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
+from ..core import term_groups as _term_groups
+from ..core import word_budgets as _word_budgets
 from ..plan import artifacts as _artifacts
 from ..plan import decisions as _decisions
 from ..plan import ownership as _ownership
 from . import brief as _brief
+
+SPLIT_TOKEN_RE = re.compile(r"\b\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b")
+
+INTERVIEW_PLACEHOLDER_RE = re.compile(
+    r"\b(TBD|TODO|placeholder)\b|synthetic interview|generated without|not interviewed|no user interview|assumed answers?",
+    re.I,
+)
+
 
 def ensure_markdown_file(path: Path, label: str) -> tuple[bool, str]:
     if not path.exists():
@@ -169,7 +180,7 @@ def interview_findings(planning_dir: Path, phase: str) -> tuple[list[_models.Fin
 
     if not text.strip():
         findings.append(_quality.finding("high", "empty-interview", "Interview artifact is empty.", path))
-    if _policy.INTERVIEW_PLACEHOLDER_RE.search(text):
+    if INTERVIEW_PLACEHOLDER_RE.search(text):
         findings.append(
             _quality.finding(
                 "high",
@@ -207,7 +218,7 @@ def interview_findings(planning_dir: Path, phase: str) -> tuple[list[_models.Fin
                 "Record at least one Q:/A: pair or a Question/Answer table.",
             )
         )
-    if skipped and (not skip_reason or _policy.INTERVIEW_PLACEHOLDER_RE.search(skip_reason)):
+    if skipped and (not skip_reason or INTERVIEW_PLACEHOLDER_RE.search(skip_reason)):
         findings.append(
             _quality.finding(
                 "high",
@@ -305,7 +316,7 @@ def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) 
 def requirement_source(planning_dir: Path) -> Path | None:
     """The project's requirements file, as its sessions and its manifest's metadata name it."""
     manifest = planning_dir / "project-manifest.md"
-    meta = _markdown.parse_forge_meta(_storage.read_text(manifest))[0] if _storage.has_record(manifest) else None
+    meta = _plan_blocks.parse_forge_meta(_storage.read_text(manifest))[0] if _storage.has_record(manifest) else None
     return project_requirement_source(planning_dir, meta)
 
 
@@ -352,7 +363,7 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
         return _ProjectOwnership(owned_requirements, requirement_owners, dependencies, boundaries, commands)
     seen_rows: set[str] = set()
     for row in rows:
-        row_splits = _policy.SPLIT_TOKEN_RE.findall(row["split"])
+        row_splits = SPLIT_TOKEN_RE.findall(row["split"])
         if not row_splits:
             findings.append(_quality.finding("high", "invalid-split-row", "Manifest table row has no valid split.", manifest_path))
             continue
@@ -371,7 +382,7 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
         for req_id in reqs:
             requirement_owners.setdefault(req_id, set()).add(split)
 
-        deps = _policy.SPLIT_TOKEN_RE.findall(row["dependencies"])
+        deps = SPLIT_TOKEN_RE.findall(row["dependencies"])
         dependencies[split] = deps
         boundaries[split] = row["boundary"]
         commands[split] = row["command"]
@@ -450,21 +461,21 @@ def read_manifest(planning_dir: Path, findings: list[_models.Finding]) -> Manife
     path = planning_dir / "project-manifest.md"
     text = _storage.read_text(path)
     meta: dict[str, Any] | None = None
-    if _markdown.has_meta_marker(text):
-        meta, meta_errors = _markdown.parse_forge_meta(text)
+    if _plan_blocks.has_meta_marker(text):
+        meta, meta_errors = _plan_blocks.parse_forge_meta(text)
         for error in meta_errors:
             findings.append(_quality.finding("low", "metadata", error, path))
     if meta and meta.get("artifact_type") != "project_manifest":
         findings.append(_quality.finding("medium", "metadata-type", f"{_policy.META_BLOCKS[0][0]} artifact_type should be project_manifest.", path))
 
-    splits, manifest_errors = _markdown.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
+    splits, manifest_errors = _plan_blocks.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
     for error in manifest_errors:
         findings.append(_quality.finding("critical", "manifest-format", error, path))
     rows = project_manifest_rows(text)
     compact_session = compact_project_session(planning_dir)
     modern_contract = rows is not None or compact_session
     depth = project_artifact_depth(planning_dir, meta)
-    budgets = _policy.PROJECT_WORD_BUDGETS[depth]
+    budgets = _word_budgets.PROJECT_WORD_BUDGETS[depth]
     if modern_contract:
         _quality.add_budget_finding(findings, text, budgets["manifest"], "Project manifest", "project-manifest-too-large", path)
     if rows is None and compact_session:
@@ -502,7 +513,7 @@ def _lint_spec_declarations(text, path, split, ownership, findings):
         elif len(declarations) != 1:
             findings.append(_quality.finding("high", f"duplicate-spec-{code}", f"{split}/spec.md must contain exactly one {label}: declaration.", path))
         elif label == "Dependencies":
-            actual = set(_policy.SPLIT_TOKEN_RE.findall(declarations[0]))
+            actual = set(SPLIT_TOKEN_RE.findall(declarations[0]))
             expected = set(ownership.dependencies[split])
             if actual != expected:
                 findings.append(_quality.finding(
@@ -555,7 +566,7 @@ def _lint_split_spec(planning_dir, split, ownership, has_table, modern_contract,
         )
     if has_table:
         _lint_spec_declarations(spec_text, spec_path, split, ownership, findings)
-    _quality.add_term_findings(findings, spec_text, _policy.SPLIT_SPEC_TERMS, spec_path, "low")
+    _quality.add_term_findings(findings, spec_text, _term_groups.SPLIT_SPEC_TERMS, spec_path, "low")
     return spec_path, spec_text
 
 
@@ -588,7 +599,7 @@ def lint_project_manifest(args: argparse.Namespace) -> int:
 
     manifest = read_manifest(planning_dir, findings)
     ownership = manifest.ownership
-    _quality.add_term_findings(findings, manifest.text, _policy.PROJECT_MANIFEST_TERMS, manifest_path)
+    _quality.add_term_findings(findings, manifest.text, _term_groups.PROJECT_MANIFEST_TERMS, manifest_path)
 
     records = [record for split in manifest.splits
                if (record := _lint_split_spec(planning_dir, split, ownership, manifest.rows is not None,

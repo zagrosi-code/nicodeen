@@ -18,13 +18,13 @@ def test_marker_is_explicit_strict_and_never_replaces_existing_content(repositor
     marker = local.marker()
     assert marker == {"version": 1, "board_id": "a" * 32, "ref": "refs/heads/nicodeen/team"}
     local.write_marker("a" * 32)
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         local.write_marker("b" * 32)
     path = alice / ".nicodeen/team.json"
     before = path.read_bytes()
     assert local.marker_digest(marker) == local.marker_digest(json.loads(before))
     path.write_text('{"version":1,"version":2}')
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         local.marker()
 
 
@@ -65,7 +65,7 @@ def test_state_lock_outlasts_a_peer_publication_before_reporting_busy(repositori
     budget = forge.storage.LOCK_WAIT_SECONDS
     elapsed = hold_lock_for(monkeypatch, forge.storage, budget + 1 if stuck else 7)
     if stuck:
-        with pytest.raises(forge.team_state.TeamError) as busy, local.locked():
+        with pytest.raises(forge.models.TeamError) as busy, local.locked():
             pass
         assert busy.value.code == "team-local-busy" and elapsed[0] >= budget
         return
@@ -84,9 +84,9 @@ def test_marker_symlink_cannot_redirect_discovery_or_creation(repositories, tmp_
         (alice / ".nicodeen/team.json").symlink_to(outside)
     except OSError:
         pytest.skip("symlinks unavailable")
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         local.marker()
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         local.write_marker("a" * 32)
     assert outside.read_text() == "private"
 
@@ -101,7 +101,7 @@ def test_marker_rejects_boolean_schema_version(repositories):
     marker["version"] = True
     path.write_text(json.dumps(marker))
     before = path.read_bytes()
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         local.marker()
     assert failed.value.code == "team-marker"
     assert path.read_bytes() == before
@@ -125,13 +125,13 @@ def test_malformed_local_state_is_rejected_without_replacing_evidence(repositori
             checkout["pending"] = {"revision": "f" * 40, "expected": None, "board_id": "a" * 32,
                                    "action": [] if malformed == "list-action" else {},
                                    "session_id": "b" * 32, "generation": "c" * 32, "binding": None}
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             local.save(state)
         assert failed.value.code == "team-local-state"
         assert local.path.read_bytes() == valid_bytes
         local.path.write_text(json.dumps(state))
         invalid_bytes = local.path.read_bytes()
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             local.load()
         assert failed.value.code == "team-local-state"
         assert local.path.read_bytes() == invalid_bytes
@@ -151,7 +151,7 @@ def test_full_checkout_registry_preserves_pending_recovery_before_admission(repo
                             'generation': 'c' * 32, 'binding': None}}
         local.save(state)
         before, persisted = deepcopy(state), local.path.read_bytes()
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             local.checkout(state)
         assert failed.value.code == 'team-local-capacity'
         assert state == before
@@ -174,7 +174,7 @@ def test_mandatory_byte_overflow_preserves_durable_state_and_required_records(re
                              for bound in range(512)}}
         before = deepcopy(state)
         assert forge.team_config._state_valid(state)
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             local.save(state)
         assert failed.value.code == 'team-local-state'
         assert local.path.read_bytes() == persisted and state == before
@@ -230,7 +230,7 @@ def test_already_moved_legacy_checkout_requires_evidence_before_adoption(reposit
     moved = forge.team_config.LocalTeam(forge.team_git.Repository.discover(relocated))
     with moved.locked():
         state = moved.load()
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             moved.checkout(state)
         assert failed.value.code == 'team-checkout-recovery'
         assert 'original' in str(failed.value).lower()
@@ -267,7 +267,7 @@ def test_checkout_identity_rejects_invalid_evidence_without_replacement(reposito
         except OSError:
             pytest.skip('symlinks unavailable')
     before = identity_path.read_bytes()
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         rejected = forge.team_config.LocalTeam(forge.team_git.Repository.discover(alice))
         with rejected.locked():
             rejected.checkout(rejected.load())

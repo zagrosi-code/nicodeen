@@ -54,6 +54,7 @@ def detached_status(path: Path, implementation_root: Path) -> int:
         "next_command": command,
     })
 
+
 def status(args: argparse.Namespace) -> int:
     try:
         return _status(args)
@@ -63,7 +64,7 @@ def status(args: argparse.Namespace) -> int:
         return _output.print_json({"success": False, "path": str(args.path), "error": str(exc)}, 1)
 
 
-def _with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -> dict[str, Any]:
+def with_debug(payload: dict[str, Any], planning_dir: Path, own_action: bool) -> dict[str, Any]:
     """Add the saved debug case; it leads where the payload has no next step of its own (no plan or project ledger),
     while its cause is unknown, when fixes must stop, or once damaged, and then the payload's own command goes."""
     try:
@@ -118,10 +119,11 @@ def _status(args: argparse.Namespace) -> int:
     if _detached(candidate, mutable_root):
         return detached_status(raw_path, candidate)
     payload = status_payload(args.path)
-    from ..project import ledger
+    from ..project import ledger, ledger_text
+    from .usage import with_usage
 
     return _output.print_json(with_usage(payload, Path(payload["planning_dir"])), 0 if payload["success"] else 1,
-                              text=ledger.text if payload.get("mode") == ledger.MODE else None)
+                              text=ledger_text.status_text if payload.get("mode") == ledger.MODE else None)
 
 
 def _no_run(planning_dir: Path) -> dict[str, Any]:
@@ -130,18 +132,6 @@ def _no_run(planning_dir: Path) -> dict[str, Any]:
             "error": (f"No saved {_policy.PRODUCT} run in {planning_dir}." if planning_dir.exists()
                       else f"{planning_dir} does not exist."),
             "next_action": f"pass the folder that holds the saved run, or {START}"}
-
-
-def with_usage(payload: dict[str, Any], planning_dir: Path, *, link: bool = False) -> dict[str, Any]:
-    """Add usage lines to a status, next-section or Finish payload; `status_payload`, which hooks read, has none.
-
-    Finish passes `link`, being a plan command: its own session counts even when Finish is its first.
-    """
-    from . import usage
-
-    if shown := usage.plan_report(planning_dir, link=link):
-        payload["usage"] = shown
-    return payload
 
 
 def planning_folder(path_text: str) -> Path:
@@ -173,9 +163,9 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     from . import direct, state_first
 
     if direct.active(planning_dir):
-        return _with_debug(direct.status_payload(planning_dir), planning_dir, True)
+        return with_debug(direct.status_payload(planning_dir), planning_dir, True)
     if state_first.active(planning_dir):
-        return _with_debug(state_first.status_payload(planning_dir), planning_dir, True)
+        return with_debug(state_first.status_payload(planning_dir), planning_dir, True)
     project_state, legacy_project_state = (planning_dir / name for name in _artifacts.PROJECT_SESSION_FILES)
     if not _storage.looked_up(project_state).exists() and _storage.looked_up(legacy_project_state).exists():
         project_state = legacy_project_state
@@ -201,7 +191,7 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
 
         view = (ledger.project_ledger(planning_dir) if check_fresh
                 else {"mode": ledger.MODE, "next_action": "read the project's ledger with status"})
-        return _with_debug({"success": True, "path": str(path), "planning_dir": str(planning_dir), "files": files,
+        return with_debug({"success": True, "path": str(path), "planning_dir": str(planning_dir), "files": files,
                             **view, **_parallel_marker.held(planning_dir)}, planning_dir, True)
     plan_artifacts = _artifacts.plan_artifact_state(planning_dir) if has_plan else None
     plan_config_payload = _artifacts.planning_config(planning_dir)
@@ -215,8 +205,10 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
         elif section_progress["state"] == "complete" and (unsure := _target_unsure(planning_dir)):
             next_action = unsure
         elif section_progress["state"] == "complete":
+            from . import readiness as _readiness
+
             target = _mutable_inputs.target_directory(planning_dir)
-            readiness = _state.mutable_admitted_readiness(planning_dir, target_dir=target)
+            readiness = _readiness.mutable_admitted_readiness(planning_dir, target_dir=target)
             details.update({key: value for key, value in readiness.items() if key != "success"})
             if not readiness["admission"]["success"]:
                 # The checks refuse a plan with a record they cannot open, which is no finding to repair.
@@ -231,13 +223,15 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
                     details["resume"] = brief
                     next_action = brief["next_action"] if brief else "recheck pending completion state"
                 elif readiness["next_section"] and implementation_state.exists():
+                    from . import needed_proof as _needed_proof
+
                     section = readiness["next_section"]
                     brief = _resume.resume_brief(planning_dir, section, target_dir=target, check_fresh=check_fresh)
                     details["resume"] = brief
                     unread = _state.unreadable_contract(planning_dir, section, target)
                     next_action = (f"restore an unreadable record. {unread}" if unread else
                                    brief["next_action"] if brief else
-                                   _resume.start_action(planning_dir, section, target, check_fresh))
+                                   _needed_proof.start_action(planning_dir, section, target, check_fresh))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
                     next_action = "resolve blocked section dependencies"
                 elif not readiness["remaining_sections"]:
@@ -258,4 +252,4 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
     if plan_artifacts is not None:
         payload["plan_artifacts"] = _artifacts.plan_artifact_payload(plan_artifacts)
     held = _parallel_marker.held(planning_dir, _state.load_implementation_config(planning_dir).get("target_dir", ""))
-    return _with_debug(payload | held, planning_dir, has_plan)
+    return with_debug(payload | held, planning_dir, has_plan)

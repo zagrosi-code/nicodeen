@@ -8,6 +8,8 @@ import math
 import re
 import unicodedata
 
+from ..core.models import TeamError
+
 VERSION = 2
 STOP_VERSION = 3
 MAX_SESSIONS = 128
@@ -18,12 +20,6 @@ _STATES = {"planning", "working", "blocked", "review", "handoff"}
 _FIELDS = {"participant_id", "checkout_id", "generation", "name", "host", "task", "state",
            "paths", "branch", "head", "updated_at", "note"}
 _UNSET = object()
-
-
-class TeamError(Exception):
-    def __init__(self, code: str, message: str, **details):
-        super().__init__(message)
-        self.code, self.details = code, details
 
 
 def _invalid(message: str):

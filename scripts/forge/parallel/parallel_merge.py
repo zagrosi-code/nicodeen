@@ -17,9 +17,10 @@ from ..changes import provenance as _provenance
 from ..checks import compatibility as _compatibility
 from ..checks import red_runs as _red_runs
 from ..checks import verification as _verification
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
+from ..core import recognize_tests as _recognize_tests
+from ..core import wording as _wording
 from ..implement import state as _state
 from ..project import journeys as _journeys
 from ..pull_requests import pr_conflicts as _pr_conflicts
@@ -79,7 +80,7 @@ class _Merge:
 
     def fails(self, argv: list[str], said: str) -> None:
         """A check that passed in the worktree fails here: because of what came in since its worker saw it, or because of this checkout."""
-        shown, end = _output.pretty_command(argv), "\n".join(said.splitlines()[-15:])
+        shown, end = _wording.pretty_command(argv), "\n".join(said.splitlines()[-15:])
         if self.worker.base != self.before:
             raise NotIn("together", f"with what came in since it started, `{shown}` fails. That work is in its folder now:\n{end}", theirs=True)
         raise NotIn("here", f"`{shown}` passes in {self.worker.worktree} and fails in {self.root}, although the files are the same:\n{end}")
@@ -109,13 +110,13 @@ class _Merge:
         if _provenance.commit_id(root, "MERGE_HEAD"):
             raise NotIn("checkout", f"a merge is in progress in {root}: finish it, or take it back with git merge --abort")
         if left := _worktree.changed(root, self.plan, untracked=False):
-            raise NotIn("checkout", f"{root} has changes that no commit has, so nothing can be merged there: {_markdown.some(left)}. Commit them or set them aside")
+            raise NotIn("checkout", f"{root} has changes that no commit has, so nothing can be merged there: {_wording.some(left)}. Commit them or set them aside")
         if worker.commit and self._merged(worker.commit):
             return
         self.set_up()
         try:
             commit = _worktree.collect(Path(worker.worktree), worker.branch, worker.leave_out, worker.base,
-                                       _markdown.brief(self.said.get("message", ""), 100) or f"Build {worker.section}")
+                                       _wording.brief(self.said.get("message", ""), 100) or f"Build {worker.section}")
         except ValueError as exc:
             if why := _worktree.refuses_commits(Path(worker.worktree)):
                 raise NotIn("checkout", f"Git makes no commit in {worker.worktree}: {why}") from exc
@@ -154,7 +155,7 @@ class _Merge:
             wanted = "\n".join(line for line in _pr_conflicts._text(_pr_conflicts.check(folder))[2:] if not line.startswith("Next: "))
         except (OSError, ValueError) as exc:
             wanted = f"git diff shows both sides ({exc})."
-        return (f"it clashes with what came in since it started{' (' + _markdown.some(others) + ')' if others else ''}. Both sides are in its folder now. Settle each "
+        return (f"it clashes with what came in since it started{' (' + _wording.some(others) + ')' if others else ''}. Both sides are in its folder now. Settle each "
                 f"clash so that both keep what they wanted, take the marks out, and record the checks passing again:\n{wanted.strip()}")
 
     def install(self) -> None:
@@ -174,9 +175,9 @@ class _Merge:
     def fails_first(self, main: list[str], red: dict[str, Any] | None) -> None:
         """Record that a check fails here with the section's tests alone, so that the pass after it shows what its change does. Where no state has the
         one without the other, the failing run that its worker recorded has to do."""
-        source = [name for name in self.changed if not _markdown.is_test_path(name)]
+        source = [name for name in self.changed if not _recognize_tests.is_test_path(name)]
         # A section that builds nothing but a helper for tests has that one put back.
-        without = source or [name for name in self.changed if not _markdown.is_test_path(PurePosixPath(name).name)]
+        without = source or [name for name in self.changed if not _recognize_tests.is_test_path(PurePosixPath(name).name)]
         failed, answer = False, {"outcome": "passed"}
         if without:
             self._put(self.before, without)
@@ -196,7 +197,7 @@ class _Merge:
             self.worker = _ledger.change(self.run, self.worker.section, accepted={**self.worker.accepted, "waived:config": reason})
             return
         shown = "passes" if answer.get("outcome") == "passed" else f"shows nothing ({answer.get('error')})"
-        raise NotIn("red", f"`{_output.pretty_command(main)}` {shown} even without its change, so it tests nothing of it", theirs=True)
+        raise NotIn("red", f"`{_wording.pretty_command(main)}` {shown} even without its change, so it tests nothing of it", theirs=True)
 
     def _inside(self, source: Collection[str]) -> bool:
         """Whether tests came in with these files."""
@@ -247,14 +248,14 @@ class _Merge:
                         if code:
                             end = "\n".join(said.splitlines()[-15:])
                             knew = _provenance.is_ancestor(self.root, other.merge, self.worker.base)  # Then it broke that itself.
-                            raise NotIn("breaks" if knew else "together", f"with it, `{_output.pretty_command(check)}` of {other.section} fails, which came in "
+                            raise NotIn("breaks" if knew else "together", f"with it, `{_wording.pretty_command(check)}` of {other.section} fails, which came in "
                                                                           f"since it started. That work is in its folder now:\n{end}", theirs=True)
 
     def record(self) -> None:
         """Record the section in the coordinator's checkout, with the runs that were captured there."""
         worker, planning = self.worker, self.planning
         files = [path.relative_to(self.target).as_posix() for path in (self.root / name for name in self.changed) if path.is_relative_to(self.target)]
-        tests = [name for name in files if _markdown.is_test_path(name)]
+        tests = [name for name in files if _recognize_tests.is_test_path(name)]
         spent = _cost.spent(self.run, worker)
         notes = "; ".join(f"{name}: {reason}" for name, reason in worker.accepted.items())
         waiver = self.waiver
@@ -375,7 +376,7 @@ def _remove(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Remove a section's worktree and branch; what only they have, so that they stay, or nothing."""
     folder = Path(worker.worktree)
     if _worktree.is_checkout(folder) and (hidden := _claims.only_there(run, worker, _claims.told(worker))):
-        return f"Git ignores {_markdown.some(hidden)}, which is only there"
+        return f"Git ignores {_wording.some(hidden)}, which is only there"
     return _worktree.remove(Path(run.root), folder, worker.branch, worker.leave_out)
 
 

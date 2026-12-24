@@ -342,7 +342,7 @@ def test_implement_progress_preserves_overlapping_writes(tmp_path: Path, monkeyp
 
     def record(stage: str) -> int:
         start.wait(timeout=2)
-        return module.scheduling.implement_progress(
+        return module.progress.implement_progress(
             SimpleNamespace(
                 planning_dir=str(planning),
                 section="section-01-progress",

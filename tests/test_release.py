@@ -116,6 +116,18 @@ def test_release_check_failure_always_includes_command_diagnostics(tmp_path: Pat
     assert all("stdout_tail" in row and "stderr_tail" in row for row in failed)
 
 
+def test_release_check_compiles_every_module_with_a_short_command(tmp_path: Path) -> None:
+    package = package_without_examples(tmp_path / "bundle")
+    (package / "scripts/forge/core/broken.py").write_text("def broken(:\n")
+
+    payload = json.loads(run_raw("release-check", "--plugin-root", str(package)).stdout)
+
+    compiled = next(row for row in payload["results"] if row["name"] == "compile-cli")
+    assert compiled["returncode"] == 1 and "broken.py" in compiled["stderr_tail"]
+    # Windows ends a command line at 32,767 characters, fewer than the names of all modules need.
+    assert all(len(row["command"]) < 2_000 for row in payload["results"])
+
+
 def test_release_postflight_allows_the_release_check_timeout_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     module = load_zagrosi_module()
     captured: dict[str, object] = {}

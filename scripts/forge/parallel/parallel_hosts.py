@@ -13,12 +13,13 @@ import shutil
 from typing import Any, NamedTuple
 
 from .. import CLI_PATH
-from ..core import markdown as _markdown
-from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
+from ..core import wording as _wording
 from ..core.command_args import INTERPRETER
 from ..install import hosts as _hosts
+from .parallel_cli import HOSTS
 
-CLAUDE, CODEX, GEMINI = HOSTS = ("claude", "codex", "gemini")
+CLAUDE, CODEX, GEMINI = HOSTS
 NAMES = {CLAUDE: "Claude Code", CODEX: "Codex", GEMINI: "Gemini CLI"}
 # What a host tells the commands it runs about itself. A worker that inherits it would take itself for its coordinator's session.
 OWN = re.compile(r"(?:CLAUDE|ANTHROPIC_|CODEX_|GEMINI_CLI|AI_AGENT$)")
@@ -93,8 +94,8 @@ def by_hand(host: str, folder: Path, page: Path, model: str, more: Iterable[str]
     ask = prompt(page)
     line = {CLAUDE: ["claude", ask], CODEX: ["codex", "-C", str(folder), ask], GEMINI: ["gemini", "-i", ask]}[host]
     line += [*(["--model", model] if model else []), *more]  # After the words to it, as one of these options may take every word that follows.
-    go = f"cd {'/d ' if os.name == 'nt' else ''}{_output.pretty_command([str(folder)])} && "
-    return {"agent": ask, "terminal": ("" if host == CODEX else go) + _output.pretty_command(line)}
+    go = f"cd {'/d ' if os.name == 'nt' else ''}{_wording.pretty_command([str(folder)])} && "
+    return {"agent": ask, "terminal": ("" if host == CODEX else go) + _wording.pretty_command(line)}
 
 
 def _allowed(checks: Iterable[list[str]]) -> list[str]:
@@ -102,12 +103,12 @@ def _allowed(checks: Iterable[list[str]]) -> list[str]:
     rules = [f'Bash({INTERPRETER} "{CLI_PATH}" *)']
     for check in checks:
         words = check
-        while words and (words[0] == "env" or _markdown.ENV_ASSIGNMENT.fullmatch(words[0])):
+        while words and (words[0] == "env" or _recognize_tests.ENV_ASSIGNMENT.fullmatch(words[0])):
             words = words[1:]
-        runner = next((index for index, word in enumerate(words) if _markdown.is_test_command(_output.pretty_command(words[index:]))), 0)
-        until = next((index for index in range(runner + 1, len(words) + 1) if _markdown.is_test_command(_output.pretty_command(words[:index]))), 2)
-        rules += [f"Bash({_output.pretty_command(check)})", f"Bash({_output.pretty_command(words)})"]
-        rules += [] if words[:2] == ["sh", "-c"] else [f"Bash({_output.pretty_command(words[:until])} *)"]  # Which would allow every command there is.
+        runner = next((index for index, word in enumerate(words) if _recognize_tests.is_test_command(_wording.pretty_command(words[index:]))), 0)
+        until = next((index for index in range(runner + 1, len(words) + 1) if _recognize_tests.is_test_command(_wording.pretty_command(words[:index]))), 2)
+        rules += [f"Bash({_wording.pretty_command(check)})", f"Bash({_wording.pretty_command(words)})"]
+        rules += [] if words[:2] == ["sh", "-c"] else [f"Bash({_wording.pretty_command(words[:until])} *)"]  # Which would allow every command there is.
     return list(dict.fromkeys(rules))
 
 

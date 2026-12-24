@@ -13,16 +13,20 @@ import posixpath
 import re
 from typing import Any, NamedTuple
 
+from ..changes import change_range as _change_range
 from ..changes import change_snapshot as _change_snapshot
+from ..changes import changed_file as _changed_file
 from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..checks import compatibility as _compatibility
 from ..checks import mutable_inputs as _mutable_inputs
 from ..checks import red_runs as _red_runs
-from ..core import markdown as _markdown
+from ..core import evidence_text as _evidence_text
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..core.throwaway import ThrowawayFolder
 from ..plan import sections as _sections
@@ -227,7 +231,7 @@ def runs_of(worker: _ledger.Worker, check: list[str]) -> list[dict[str, Any]]:
 def _runs(worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> Iterator[Finding]:
     planning, target = Path(worker.plan), Path(worker.target)
     if _checks.inspected(worker.plan, worker.short):
-        if not _markdown.substantive(said.get("summary")):
+        if not _evidence_text.substantive(said.get("summary")):
             yield Finding("no-evidence", "", "its section asks for an inspection, and its report does not say what it saw")
         return
     now = _mutable_inputs.verification_snapshot(planning, target, worker.short)
@@ -248,7 +252,7 @@ def _runs(worker: _ledger.Worker, said: dict[str, Any], changed: list[str]) -> I
 
 
 def _ran(worker: _ledger.Worker, check: list[str], now: dict[str, Any], who: str) -> Iterator[Finding]:
-    shown = _output.pretty_command(check)
+    shown = _wording.pretty_command(check)
     runs = runs_of(worker, check)
     if not runs:
         yield Finding("not-run", shown, f"{who} `{shown}`, and no recorded run shows it")
@@ -265,18 +269,18 @@ def _failed_first(worker: _ledger.Worker, greens: list[dict[str, Any]], said: di
     why = ""
     for waiver in (None, *([said["waiver"]] if len(said["waiver"]) == 2 else [])):  # A reason counts only where no run does.
         for green in greens:
-            record = {"verification_result": green, "files_changed": changed, "test_files": [path for path in changed if _markdown.is_test_path(path)]}
+            record = {"verification_result": green, "files_changed": changed, "test_files": [path for path in changed if _recognize_tests.is_test_path(path)]}
             try:
                 _red_runs.proof(planning, target, worker.short, record, waiver)
             except _red_runs.RedRunError as exc:
-                shown = _output.pretty_command(green["command"])
+                shown = _wording.pretty_command(green["command"])
                 why = str(exc) if exc.code != "missing-red-run" else (
                     f"no recorded run shows `{shown}` failing before the change. This records one in a copy: `"
-                    + _output.shell_command(command("implement-verify", "--planning-dir", worker.plan, "--target-dir", worker.target, "--section", worker.short,
+                    + _wording.shell_command(command("implement-verify", "--planning-dir", worker.plan, "--target-dir", worker.target, "--section", worker.short,
                                                     "--before", worker.base[:12], "--", *green["command"])) + "`. Then record the check passing again")
             else:
                 if waiver and waiver[0] == "config":  # The reasons of the other kinds are held against the files and runs.
-                    yield Finding("waived", waiver[0], f"it recorded no failing run, and says why: {_markdown.brief(waiver[1], 300)}", True, _digest(waiver))
+                    yield Finding("waived", waiver[0], f"it recorded no failing run, and says why: {_wording.brief(waiver[1], 300)}", True, _digest(waiver))
                 return
     yield Finding("no-red", "", why)
 
@@ -290,7 +294,7 @@ def _change(worker: _ledger.Worker, text: str, changed: Mapping[str, str]) -> It
         if any(map(MARKED.match, added)):
             yield Finding("conflict", path, f"{change.path} still holds the marks of a conflict", True, changed[path])
         if inside := [line for line in added if here.search(line)]:
-            yield Finding("own-path", path, f"{change.path} names a place in this worktree, which goes once the section is in: {_markdown.brief(inside[0].strip(), 200)}",
+            yield Finding("own-path", path, f"{change.path} names a place in this worktree, which goes once the section is in: {_wording.brief(inside[0].strip(), 200)}",
                           True, _digest(inside))
     scripts = {word for check in _checks.checks(worker.plan, worker.short) for word in re.findall(r"[\w:.-]+", " ".join(check))}
     weaker: dict[str, list[dict[str, Any]]] = {}
@@ -298,15 +302,15 @@ def _change(worker: _ledger.Worker, text: str, changed: Mapping[str, str]) -> It
         weaker.setdefault(flag["path"], []).append(flag)
     for path, flags in weaker.items():
         shown = [flag["kind"] + (f" at line {flag['line']}" if flag["line"] else "") for flag in flags]
-        yield Finding("weakened", _from_target(worker, path), f"checks in {path} say less than before: {_markdown.some(shown, 3)}", True,
+        yield Finding("weakened", _from_target(worker, path), f"checks in {path} say less than before: {_wording.some(shown, 3)}", True,
                       _digest(sorted(flag.get("id") or f"{flag['kind']} {flag['text']}" for flag in flags)))
-    files, project = _leftovers.changed_files(Path(worker.worktree), worker.base, None)
-    stand_ins: dict[str, list[_leftovers.Finding]] = {}
+    files, project = _change_range.changed_files(Path(worker.worktree), worker.base, None)
+    stand_ins: dict[str, list[_changed_file.Finding]] = {}
     for item in _leftovers.judge([file for file in files if not _collisions._owns(worker.leave_out, file.path)], project):
         if item.kind == "placeholder":
             stand_ins.setdefault(item.path, []).append(item)
     for path, items in stand_ins.items():
-        yield Finding("stand-in", _from_target(worker, path), f"{path}:{items[0].line} holds a stand-in for real work: {_markdown.brief(items[0].text, 100)}", True,
+        yield Finding("stand-in", _from_target(worker, path), f"{path}:{items[0].line} holds a stand-in for real work: {_wording.brief(items[0].text, 100)}", True,
                       _digest(sorted(item.text for item in items)))
 
 
@@ -326,9 +330,9 @@ def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
         found = _pr_conflicts._judged(git, case, _pr_conflicts._try(git, case), sides, _pr_conflicts._on_disk(git, case, sides), None)["findings"]
     lost: dict[str, list[str]] = {}
     for item in found:
-        said = [f"it lost {_output.plural(side['lost'], 'line')} of {others}: {_markdown.some([f'`{line.strip()}`' for line in side['gone']], 3)}"
+        said = [f"it lost {_wording.plural(side['lost'], 'line')} of {others}: {_wording.some([f'`{line.strip()}`' for line in side['gone']], 3)}"
                 for side in item.get("sides", ()) if side["name"] == others and side["gone"]]
-        said += [f"it has lines again that {others} had taken out: {_markdown.some([f'`{line.strip()}`' for line in side['back']], 3)}"
+        said += [f"it has lines again that {others} had taken out: {_wording.some([f'`{line.strip()}`' for line in side['back']], 3)}"
                  for side in item.get("sides", ()) if side["name"] == others and side["back"]]
         if item["kind"] in {"twice", "both"} or others in item.get("text", ""):
             said += [item["text"] + "".join(f": `{line}`" for line in item["quoted"][:1])]
@@ -378,7 +382,7 @@ def accept(run: _ledger.Run, worker: _ledger.Worker, names: Collection[str], rea
             raise ValueError(f"{worker.section} has no open mismatch {name}: {', '.join(found) or 'none is open'}.")
         if not found[name]["judged"]:
             raise ValueError(f"No reason settles {name}: {found[name]['says']}. Send it back with parallel resume.")
-    if not _markdown.substantive(reason):
+    if not _evidence_text.substantive(reason):
         raise ValueError("Say with --reason why this is as it should be.")
     with _ledger.edit(run) as saved:
         kept = saved.workers[worker.section]

@@ -205,11 +205,11 @@ def test_the_coordinators_hooks_leave_a_worker_alone(runtime, hosts, tmp_path, m
     run(runtime, "implement-verify", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), "--section", TWO, "--", *there("source.py"))
     start(runtime, repo, "--workers", "1")
     for hook, more in (("stop", {}), ("compact", {"source": "compact"})):
-        event = {"hook_event_name": runtime.hooks.HOOKS[hook][0], **more}
+        event = {"hook_event_name": runtime.hook_table.HOOKS[hook][0], **more}
         monkeypatch.chdir(repo)
-        assert runtime.hooks.answer(hook, event, repo / PLAN), hook
+        assert runtime.context_hooks.answer(hook, event, repo / PLAN), hook
         monkeypatch.chdir(desk(repo, ONE) / "planning")
-        assert runtime.hooks.answer(hook, event, repo / PLAN) is None, hook
+        assert runtime.context_hooks.answer(hook, event, repo / PLAN) is None, hook
 
 
 def test_a_coordinator_that_forgot_is_told_of_its_agents(runtime, hosts, tmp_path):
@@ -224,14 +224,14 @@ def test_a_coordinator_that_forgot_is_told_of_its_agents(runtime, hosts, tmp_pat
         assert now["next_action"] == f"see how the parallel build stands: agents hold {ONE}. Build, commit and record nothing here meanwhile"
         stands = run(runtime, *shlex.split(now["next_command"])[2:])[1]
         assert "parallel merge" in stands["next_command"], "its agents were started by hand, so no headless ones join them"
-    brief = runtime.hooks.answer("compact", {"hook_event_name": "SessionStart", "source": "compact"}, repo / PLAN)["hookSpecificOutput"]["additionalContext"]
+    brief = runtime.context_hooks.answer("compact", {"hook_event_name": "SessionStart", "source": "compact"}, repo / PLAN)["hookSpecificOutput"]["additionalContext"]
     assert "- Section: none active\n- Next action: see how the parallel build stands" in brief
-    assert runtime.hooks.answer("scope", {"hook_event_name": "UserPromptSubmit"}, repo / PLAN) is None, "no section is the coordinator's own"
-    stop = runtime.hooks.answer("stop", {"hook_event_name": "Stop"}, repo / PLAN)
+    assert runtime.context_hooks.answer("scope", {"hook_event_name": "UserPromptSubmit"}, repo / PLAN) is None, "no section is the coordinator's own"
+    stop = runtime.context_hooks.answer("stop", {"hook_event_name": "Stop"}, repo / PLAN)
     assert stop["decision"] == "block" and "is not finished. If its agents are at work and nothing waits for you, end again. Else see how" in stop["reason"]
     build = runtime.parallel_ledger.find(repo / PLAN, repo)
     with (build.folder / "coordinator.lock").open("r+b") as handle, runtime.storage.exclusive_lock(handle.fileno(), 5, TimeoutError):
-        assert runtime.hooks.answer("stop", {"hook_event_name": "Stop"}, repo / PLAN) is None, "the command that builds ends by itself"
+        assert runtime.context_hooks.answer("stop", {"hook_event_name": "Stop"}, repo / PLAN) is None, "the command that builds ends by itself"
     folder = desk(repo, ONE)
     theirs = run(runtime, "status", "--path", str(folder / PLAN))[1]
     assert theirs["next_action"] == f"build {ONE} and nothing else in this worktree, as {folder / PLAN}/implementation/verification/parallel/{ONE}-worker.md says"

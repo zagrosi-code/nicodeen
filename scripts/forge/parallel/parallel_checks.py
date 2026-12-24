@@ -10,7 +10,7 @@ import shlex
 from typing import Any
 
 from ..checks import verification as _verification
-from ..core import markdown as _markdown
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from ..plan import context as _context
 
@@ -47,7 +47,7 @@ def words(line: str) -> list[str]:
     """A command line as a program gets it, read like a plan's `test_command`: backslashes stay, as Windows paths have them. What only a
     shell understands goes to one. Nothing for what is no command."""
     try:
-        if all(map(_markdown.ENV_ASSIGNMENT.fullmatch, shlex.split(line))):
+        if all(map(_recognize_tests.ENV_ASSIGNMENT.fullmatch, shlex.split(line))):
             return []
     except ValueError:
         return []
@@ -66,7 +66,7 @@ def _bare(text: str) -> str:
 def named(text: str) -> list[list[str]]:
     """The checks that a section's text names, in its order: those it calls its command, else each one that runs tests."""
     found = [_bare(match[1]) for match in LABELLED.finditer(text)] or [
-        item for item in re.findall(r"`([^`\n]+)`", text) + text.splitlines() if _markdown.is_test_command(item.strip())]
+        item for item in re.findall(r"`([^`\n]+)`", text) + text.splitlines() if _recognize_tests.is_test_command(item.strip())]
     return [split for item in dict.fromkeys(item.strip() for item in found) if (split := words(item))]
 
 
@@ -86,10 +86,10 @@ def _split(argv: list[str]) -> tuple[list[str], list[str]]:
     """A command as the words that only make its program run, and that program with its arguments."""
     at = 0
     while at < len(argv):
-        if argv[at] == "env" or _markdown.ENV_ASSIGNMENT.fullmatch(argv[at]):
+        if argv[at] == "env" or _recognize_tests.ENV_ASSIGNMENT.fullmatch(argv[at]):
             at += 1
             continue
-        first = _markdown.program_name(argv[at])
+        first = _recognize_tests.program_name(argv[at])
         kind = next((key for key in ((first, *argv[at + 1:at + 2]), (first,)) if key in THROUGH), None)
         if kind is None:
             break
@@ -103,10 +103,10 @@ def _split(argv: list[str]) -> tuple[list[str], list[str]]:
 def covers(ran: Any, check: list[str]) -> bool:
     """Whether a recorded command is a check, or runs it through another program, as `uv run pytest` runs pytest. One more option makes it
     another command: `pytest --collect-only` passes without a single test."""
-    if not _verification._argv(ran):
+    if not _verification.is_argv(ran):
         return False
     (before, core), (declared, asked) = _split(ran), _split(check)
-    settings, meant = ({word for word in part if _markdown.ENV_ASSIGNMENT.fullmatch(word)} for part in (before, declared))
+    settings, meant = ({word for word in part if _recognize_tests.ENV_ASSIGNMENT.fullmatch(word)} for part in (before, declared))
     if any(STEERS.fullmatch(word) for word in settings - meant) or meant - settings and os.name != "nt":  # Windows sets them in the shell.
         return False
     return bool(core and asked) and _verification.runs_declared_command(core, asked)

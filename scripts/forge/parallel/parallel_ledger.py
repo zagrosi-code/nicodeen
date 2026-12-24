@@ -21,11 +21,11 @@ from typing import Any
 
 from ..changes import provenance as _provenance
 from ..checks import mutable_inputs as _mutable_inputs
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
+from ..implement import session_links as _session_links
 from ..implement import state as _state
-from ..implement import usage as _usage
 from . import parallel_marker as _marker
 
 VERSION = 1
@@ -132,7 +132,7 @@ class Run:
 
     def git(self, *words: str) -> str:
         """A Git command for this checkout, as somebody can type it."""
-        return _output.pretty_command(["git", "-C", Path(self.root).as_posix(), *words])
+        return _wording.pretty_command(["git", "-C", Path(self.root).as_posix(), *words])
 
     @property
     def open_workers(self) -> list[Worker]:
@@ -161,7 +161,7 @@ class Run:
 
 def common_dir(folder: Path) -> Path:
     """The Git folder that all worktrees of a repository share."""
-    if (common := _usage._common_dir(folder)) is None:
+    if (common := _session_links.git_common_dir(folder)) is None:
         raise ValueError(f"Several agents each need a worktree, which only a Git repository has: {folder}")
     return common
 

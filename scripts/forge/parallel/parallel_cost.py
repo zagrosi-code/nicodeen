@@ -8,10 +8,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import policy as _policy
+from ..core import wording as _wording
 from ..implement import build_measurements as _measurements
+from ..implement import session_links as _session_links
 from ..implement import usage as _usage
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
@@ -42,13 +42,13 @@ def spent(run: _ledger.Run, worker: _ledger.Worker) -> dict[str, Any]:
 
 def _logged(host: str, session: str) -> dict[str, int] | None:
     """What a host's own log of a conversation counts, or None without one. It also has the calls that were cut short, of which nothing is printed."""
-    if host not in _usage.SESSION_VARIABLES or not _usage.SESSION_RE.fullmatch(session):
+    if host not in _session_links.SESSION_VARIABLES or not _session_links.SESSION_RE.fullmatch(session):
         return None
     rows: dict[Any, Any] = {}
     try:
         for _, _, path in _usage._transcripts([(host, session)], datetime.now().timestamp())[0]:  # Older ones are only looked at for this session.
             _measurements.merge_requests(rows, _measurements.transcript_requests(path, host)[0])
-    except _usage.DATA_ERRORS:
+    except _session_links.DATA_ERRORS:
         return None
     used = {name: sum(row.counts[key] for row in rows.values()) for name, key in zip(("read", "cached", "wrote"), _measurements.TOKENS, strict=True)}
     return used if used["read"] else None
@@ -63,9 +63,9 @@ def _printed(host: str, told: list[_hosts.Told]) -> dict[str, int]:
 def link(host: str, session: str, planning: Path) -> None:
     """Count a worker's tokens in the usage of the plan it builds. What keeps that from working keeps nothing else from it."""
     try:
-        if host in _usage.SESSION_VARIABLES and _usage.SESSION_RE.fullmatch(session) and (store := _usage._store(planning, None)):
-            _usage._add(store, planning, (host, session))
-    except _usage.DATA_ERRORS as exc:
+        if host in _session_links.SESSION_VARIABLES and _session_links.SESSION_RE.fullmatch(session) and (store := _session_links.link_store(planning, None)):
+            _session_links._add(store, planning, (host, session))
+    except _session_links.DATA_ERRORS as exc:
         print(f"{_policy.PRODUCT}: usage link skipped: {exc}", file=sys.stderr)
 
 
@@ -78,9 +78,9 @@ def words(spent: Iterable[dict[str, Any]]) -> str:
     spent = list(spent)
     total = {name: sum(item.get(name) or 0 for item in spent) for name in ("minutes", "read", "cached", "wrote", "cost")}
     unpriced = list(dict.fromkeys(_hosts.NAMES[host] for item in spent for host in item.get("unpriced", [])))
-    parts = [_output.plural(round(total["minutes"]), "agent minute")] if total["minutes"] >= 1 else []
+    parts = [_wording.plural(round(total["minutes"]), "agent minute")] if total["minutes"] >= 1 else []
     if total["read"]:
         parts.append(f"{_amount(total['read'])} tokens in ({100 * total['cached'] // total['read']}% cached) and {_amount(total['wrote'])} out")
     if total["cost"]:
-        parts.append(f"{'at least ' if unpriced else ''}${total['cost']:.2f} at API prices" + (f" (no price from {_markdown.some(unpriced)})" if unpriced else ""))
+        parts.append(f"{'at least ' if unpriced else ''}${total['cost']:.2f} at API prices" + (f" (no price from {_wording.some(unpriced)})" if unpriced else ""))
     return ", ".join(parts)

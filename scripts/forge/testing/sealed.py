@@ -26,8 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ..checks import mutable_inputs, verification
-from ..core import output, storage
+from ..core import managed_path, output, storage, wording
+from ..core.git_files import git_result, git_text
 from ..core.policy import CANARY_PREFIXES, PRODUCT, REQUIREMENT_MARKERS, REQ_ID_RE, SEALED_REFS
+from ..core.tool_files import TOOL_FOLDERS, cache_artifact, is_bytecode, is_tool_file
 from ..plan import artifacts, gates, sections
 
 DEFAULT_THRESHOLD = 0.6
@@ -91,7 +93,7 @@ def default_policy(choice: str, depth: str, target: Path) -> str | None:
 
     team_git.look_up_repository(target)
     try:
-        return "required" if _git(target, "rev-parse", "--show-toplevel").returncode == 0 else None
+        return "required" if git_result(target, "rev-parse", "--show-toplevel").returncode == 0 else None
     except (OSError, subprocess.SubprocessError):  # No usable Git means no seal store.
         return None
 
@@ -117,17 +119,6 @@ def change_policy(path: Path, config: dict, choice: str, planning: Path) -> list
     config["sealed_tests"] = {**record, "policy": policy}
     storage.write_json(path, config)
     return []
-
-
-def _git(target: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True, timeout=120, check=False)
-
-
-def _checked_git(target: Path, *args: str, data: bytes | None = None) -> str:
-    result = _git(target, *args, data=data)
-    if result.returncode != 0:
-        raise ValueError(f"git {args[0]} failed: {result.stderr.decode(errors='replace').strip()}")
-    return result.stdout.decode().strip()
 
 
 def _config_path(planning: Path) -> Path:
@@ -196,7 +187,7 @@ def _receipt_path(planning: Path, name: str = "sealed") -> Path:
 
 def _reveal_record(planning: Path) -> dict:
     path = _receipt_path(planning, "sealed-reveal")
-    record = storage.load_json(path) if verification._check_managed_path(planning, path) else {}
+    record = storage.load_json(path) if managed_path.check_managed_path(planning, path) else {}
     valid = (isinstance(record, dict) and isinstance(record.get("commitment"), str)
              and isinstance(record.get("revealed_at", ""), str) and all(
                  isinstance(record.get(key), list) and all(isinstance(name, str) for name in record[key])
@@ -240,14 +231,6 @@ def _folder(path: str) -> str | None:
     return next((parent.as_posix() for parent in PurePosixPath(path).parents if "sealed" in parent.name.lower()), None)
 
 
-def _bytecode(name: str) -> bool:
-    return name.endswith(mutable_inputs.BYTECODE_SUFFIXES) or "__pycache__" in PurePosixPath(name).parts
-
-
-def _cache(name: str) -> bool:
-    return _bytecode(name) or any(part in mutable_inputs._IGNORED_SOURCE_DIRECTORIES for part in PurePosixPath(name).parts)
-
-
 def _staged(staging: Path) -> dict[str, bytes]:
     files, total = {}, 0
     for directory, directories, names in storage.walk(staging, strict=True):  # What it seals must hold still.
@@ -256,10 +239,10 @@ def _staged(staging: Path) -> dict[str, bytes]:
             raise SealError("sealed-invalid-staging", "The staging folder must not contain a Git repository.")
         if any((here / name).is_symlink() for name in directories):
             raise SealError("sealed-invalid-staging", "The staging folder must not contain links.")
-        directories[:] = sorted(name for name in directories if name not in mutable_inputs._IGNORED_SOURCE_DIRECTORIES)
+        directories[:] = sorted(name for name in directories if name not in TOOL_FOLDERS)
         for name in sorted(names):
             path = here / name
-            if _cache(name):
+            if is_tool_file(name):
                 continue
             if path.is_symlink() or not path.is_file():
                 raise SealError("sealed-invalid-staging", "Staged tests must be regular files, not links.")
@@ -484,7 +467,7 @@ def _discovery(argv: list[str], target: Path, files: dict[str, bytes],
             missed[reason] = missed.get(reason, 0) + 1
         else:
             reached.add(name)
-    return (packages, [f"{output.plural(count, 'sealed test file')}: {reason}" for reason, count in missed.items()],
+    return (packages, [f"{wording.plural(count, 'sealed test file')}: {reason}" for reason, count in missed.items()],
             reached)
 
 
@@ -506,14 +489,14 @@ def _archive(target: Path, record: dict) -> Archive:
     ref = record.get("ref")
     if ref not in [prefix + commitment[:16] for prefix in SEALED_REFS]:
         raise mismatch
-    found = _git(target, "rev-parse", "--verify", "-q", ref)
+    found = git_result(target, "rev-parse", "--verify", "-q", ref)
     if found.returncode != 0:
         raise SealError("sealed-missing", "The sealed archive ref is missing from the target repository. A clone gets it "
                                           f"with git fetch origin {ref}:{ref}, once the checkout that sealed it pushed it.")
     if found.stdout.decode().strip() != record.get("object"):
         raise mismatch
     try:
-        manifest = json.loads(gzip.decompress(_git(target, "cat-file", "blob", record["object"]).stdout))
+        manifest = json.loads(gzip.decompress(git_result(target, "cat-file", "blob", record["object"]).stdout))
         if hashlib.sha256(_canonical(manifest)).hexdigest() != commitment:
             raise mismatch
         files = {}
@@ -555,7 +538,7 @@ def _sources(planning: Path, target: Path) -> dict[str, Path]:
     """Target source files outside the planning folder, whose records may quote revealed tests."""
     return {name: path for path in mutable_inputs.source_paths(target)
             if not path.is_relative_to(planning) and not path.is_dir()
-            and not _cache(name := path.relative_to(target).as_posix())}
+            and not is_tool_file(name := path.relative_to(target).as_posix())}
 
 
 def _copies(planning: Path, target: Path, archive: Archive) -> list[str]:
@@ -569,7 +552,7 @@ def _extra(target: Path, archive: Archive) -> list[str]:
     extra = []
     for folder in archive.folders:
         try:
-            present = verification._check_managed_path(target, target / folder, directory=True)
+            present = managed_path.check_managed_path(target, target / folder, directory=True)
         except ValueError:
             extra.append(folder)
             continue
@@ -580,7 +563,7 @@ def _extra(target: Path, archive: Archive) -> list[str]:
                 relative = (here / name).relative_to(target).as_posix()
                 # A sealed run may leave bytecode and test-runner caches in a sealed folder.
                 if (here / name).is_symlink() or (name in names and relative not in archive.files
-                                                  and not mutable_inputs.cache_artifact(relative)):
+                                                  and not cache_artifact(relative)):
                     extra.append(relative)
     return sorted(extra)
 
@@ -591,7 +574,7 @@ def _purge_bytecode(target: Path, archive: Archive) -> None:
         for directory, directories, names in os.walk(target / folder):
             here = Path(directory)
             for name in names:
-                if _bytecode(name):
+                if is_bytecode(name):
                     (here / name).unlink()
             for name in [name for name in directories if name == "__pycache__"]:
                 shutil.rmtree(here / name)
@@ -600,20 +583,20 @@ def _purge_bytecode(target: Path, archive: Archive) -> None:
 
 def _history(target: Path, archive: Archive, allowed: set[str], quoting: list[str]) -> list[str]:
     """Commits since the base that add or drop the canary outside folders an earlier reveal wrote."""
-    if _git(target, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
+    if git_result(target, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
         return []
     base = archive.base
-    known = base is not None and _git(target, "cat-file", "-e", f"{base}^{{commit}}").returncode == 0
+    known = base is not None and git_result(target, "cat-file", "-e", f"{base}^{{commit}}").returncode == 0
     scope = [f"{base}..HEAD"] if known else ["HEAD"]  # An unknown base widens the scan to all of HEAD.
     paths = [":(top)", *(f":(exclude,literal){folder}" for folder in sorted(allowed)),
              *(f":(top,exclude,literal){path}" for path in quoting)]
-    return _checked_git(target, "log", "--format=%H", f"-S{archive.canary}", *scope, "--", *paths).split()
+    return git_text(target, "log", "--format=%H", f"-S{archive.canary}", *scope, "--", *paths).split()
 
 
 def _quoting(planning: Path, target: Path) -> tuple[set[Path], list[str]]:
     """Review and verification records, which quote revealed tests, as planning folders and Git paths from the top."""
     folders = {planning / name for name in QUOTING}
-    top = Path(_checked_git(target, "rev-parse", "--show-toplevel").strip()).resolve()
+    top = Path(git_text(target, "rev-parse", "--show-toplevel").strip()).resolve()
     paths = (folder.resolve() for folder in folders)
     return folders, sorted(path.relative_to(top).as_posix() for path in paths if path.is_relative_to(top))
 
@@ -676,7 +659,7 @@ def _context(args) -> tuple[Path, dict, Path]:
 
 
 def _check_staging(staging: Path, target: Path, planning: Path) -> None:
-    top = _git(target, "rev-parse", "--show-toplevel")
+    top = git_result(target, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
         raise SealError("sealed-no-git", "Sealing stores the archive as a Git object; the target must be a Git repository.")
     if any(staging.is_relative_to(root) or root.is_relative_to(staging)
@@ -739,12 +722,12 @@ def seal(args) -> int:
         found, missed, reached = _discovery(project, target, files, folders)
         warnings = [f"The plan's test_command will not run {item}." for item in missed]
         if loops := _reruns(project, files, reached):
-            warnings.append(f"The plan's test_command reaches {output.plural(loops, 'sealed test file')} holding every "
+            warnings.append(f"The plan's test_command reaches {wording.plural(loops, 'sealed test file')} holding every "
                             "word of that command and calling no skip, a match by text alone; a test that starts the "
                             "command inside its own run starts another each run, so have the author make the nested "
                             "run skip it, then seal again.")
         files = dict(sorted({**files, **_with_canary(dict.fromkeys(packages | found, b""), canary)}.items()))
-        head = _git(target, "rev-parse", "--verify", "-q", "HEAD")
+        head = git_result(target, "rev-parse", "--verify", "-q", "HEAD")
         base = previous["base_commit"] if previous.get("commitment") else head.stdout.decode().strip() or None
         manifest = {"version": 1, "canary": canary, "folders": folders, "run": argv,
                     "mutation_threshold": threshold, "base_commit": base, "files": [
@@ -752,9 +735,9 @@ def seal(args) -> int:
                         for name, data in files.items()]}
         raw = _canonical(manifest)
         commitment = hashlib.sha256(raw).hexdigest()
-        blob = _checked_git(target, "hash-object", "-w", "--stdin", data=gzip.compress(raw, mtime=0))
+        blob = git_text(target, "hash-object", "-w", "--stdin", data=gzip.compress(raw, mtime=0))
         ref = SEALED_REFS[0] + commitment[:16]
-        _checked_git(target, "update-ref", ref, blob)
+        git_text(target, "update-ref", ref, blob)
         record = {key: previous[key] for key in ("policy",) if key in previous}
         record.update(commitment=commitment, ref=ref, object=blob, counts=counts, files=len(files),
                       mutation_threshold=threshold, base_commit=base, author=args.author.strip(),
@@ -780,7 +763,7 @@ def seal(args) -> int:
 def reveal(args) -> int:
     def action() -> dict:
         planning, record, target = _context(args)
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             from ..implement.state import implementation_recording_status
 
             archive = _archive(target, record)
@@ -799,7 +782,7 @@ def reveal(args) -> int:
                 "folders": archive.folders, "revealed_at": again and previous.get("revealed_at") or storage.now_iso()})
             restored = []
             for name, data in archive.files.items():
-                verification._check_managed_path(target, target / name)
+                managed_path.check_managed_path(target, target / name)
                 if _edited(target, {name: data}):
                     storage.write_bytes(target / name, data)
                     restored.append(name)
@@ -814,15 +797,15 @@ def run(args) -> int:
         planning, record, target = _context(args)
         if not 0 < args.timeout <= 86400:
             raise ValueError("Timeout must be positive and at most 86400 seconds.")
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             archive = _revealed(planning, target, record)
             _purge_bytecode(target, archive)
             path = _receipt_path(planning)
             identity = {"kind": "sealed", "commitment": record["commitment"], "files": sorted(archive.files)}
             before = mutable_inputs.verification_snapshot(planning, target)
-            verification._archive_receipts(planning, [path])
+            verification.archive_receipts(planning, [path])
             storage.write_json(path, {"version": 1, "source": "captured", "outcome": "pending", "snapshot": before, **identity})
-            result = verification._capture(archive.run, target, args.timeout)
+            result = verification.run_check(archive.run, target, args.timeout)
             result.update(version=1, completed_at=storage.now_iso(), snapshot=before, **identity)
             code = None if result["outcome"] == "passed" else "sealed-run-failed"
             if edited := _edited(target, archive.files):
@@ -834,14 +817,14 @@ def run(args) -> int:
             storage.write_json(path, result)
         return {"success": code is None, "receipt_path": str(path), "outcome": result["outcome"],
                 **({"error_code": code, "error": result.get("error") or f"Sealed tests {result['outcome']}."} if code else {}),
-                **verification._capture_summary(result)}
+                **verification.check_summary(result)}
 
     return _respond(action)
 
 
 def _check_run(planning: Path, target: Path, record: dict, archive: Archive) -> str:
     path = _receipt_path(planning)
-    if not verification._check_managed_path(planning, path):
+    if not managed_path.check_managed_path(planning, path):
         raise SealError("sealed-run-missing", "Run the revealed sealed tests with sealed-tests run.")
     receipt = storage.load_json(path)
     if (not isinstance(receipt, dict) or receipt.get("kind") != "sealed" or receipt.get("command") != archive.run

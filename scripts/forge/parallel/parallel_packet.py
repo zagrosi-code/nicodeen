@@ -15,8 +15,8 @@ from .. import CLI_PATH
 from ..changes import provenance as _provenance
 from ..checks import red_runs as _red_runs
 from ..core import child_process as _child_process
-from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..implement import actions as _actions
 from ..project import journeys as _journeys
@@ -62,7 +62,7 @@ def page(worker: _ledger.Worker) -> Path:
 
 
 def _shell(argv: list[str]) -> str:
-    return f"```bash\n{_output.shell_command(argv)}\n```"
+    return f"```bash\n{_wording.shell_command(argv)}\n```"
 
 
 def _steps(worker: _ledger.Worker) -> list[str]:
@@ -93,7 +93,7 @@ def text(run: _ledger.Run, worker: _ledger.Worker, unsettled: Iterable[str] = ()
     """A worker's whole file. `unsettled` is what the coordinator found open in what it, or the one before it, left."""
     contract = _checks.section(worker.plan, worker.short)
     others = len([other for other in run.open_workers if other.section != worker.section])
-    beside = f"{_output.plural(others, 'other agent')} {'builds another one' if others == 1 else 'build others'} at the same time, each in a folder of its own. " if others else ""
+    beside = f"{_wording.plural(others, 'other agent')} {'builds another one' if others == 1 else 'build others'} at the same time, each in a folder of its own. " if others else ""
     problems = list(unsettled)
     meets = [f"- Other sections write these files too. If yours has to, add only the lines it needs: {'; '.join(f'`{name}` ({why})' for name, why in worker.meets.items())}."]
     return "\n".join([

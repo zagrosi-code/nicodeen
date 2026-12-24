@@ -8,15 +8,15 @@ the rule is unscoped) and `paths` (globs relative to the root; `!` excludes). No
 from __future__ import annotations
 
 import codecs
-import fnmatch
-import json
 import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import storage as _storage
+from .rule_globs import is_wild, pattern_problem
+from .rule_header import SourceError, front_matter
 
 ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
 # The templates ADR tools keep beside the records, by lowercase file stem: `template`, or `adr-template` or
@@ -27,9 +27,7 @@ RULE_FOLDER = ".actual/rules"
 # The rule files nicodeen writes, as project does for the architecture a brief settles; read as RULE_FOLDER's are.
 OWN_RULE_FOLDER = ".nicodeen/rules"
 MAX_BYTES = 256 * 1024
-MAX_DEPTH = 32
 DECISION_CHARS = 500
-LEVELS = ("MUST", "MUST NOT", "SHOULD", "SHOULD NOT")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # DEC-005: statuses that keep an ADR or rule file from governing win over those that let it govern.
 # adr-tools spells a supersession "Superceded".
@@ -49,105 +47,6 @@ RULE_ITEM = re.compile(r"^[ \t]*[-*][ \t]+\*\*(?P<id>[^*\s]+)\*\*[ \t]+"
 # A status may link the record that replaced it, whose title can name any state; group 1 is the link's text. No part
 # reaches past another bracket or parenthesis, so a run of unclosed ones never rescans the line.
 LINK = re.compile(r"!?\[([^\[\]\n]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])")
-
-
-class SourceError(ValueError):
-    """A source file nicodeen cannot read as a rule source; its rules are skipped."""
-
-
-# Globs ------------------------------------------------------------------------------------------------------------
-
-def pattern_problem(pattern: str) -> str | None:
-    """Why a `paths` entry is not a repository-relative glob, or None."""
-    body = pattern.removeprefix("!")
-    if not body:
-        return "is a bare '!'" if pattern else "is empty"
-    if "\\" in body:
-        return "holds a backslash"
-    if body.startswith(("/", "~")) or re.match(r"[A-Za-z]:", body):
-        return "is absolute"
-    if any(segment in ("", ".", "..") for segment in body.split("/")):
-        return "has an empty, '.' or '..' segment"
-    return None
-
-
-def _wild(segment: str) -> bool:
-    return "*" in segment or "?" in segment
-
-
-def _named(part: str, segment: str) -> bool:
-    # fnmatch reads `[` as a character class; here it is literal.
-    return fnmatch.fnmatchcase(part, segment.replace("[", "[[]"))
-
-
-def glob_match(pattern: str, path: str) -> bool:
-    """Whether a relative path matches a glob: `*` and `?` stay within a segment, a whole `**` segment spans any
-    number of segments (at least one when it ends the pattern), and a pattern without wildcards also covers its
-    subtree. Segments match one at a time, so no pattern backtracks exponentially."""
-    segments, parts = pattern.split("/"), path.split("/")
-    if not any(_wild(segment) for segment in segments):
-        return parts[:len(segments)] == segments
-    # reached[n]: the segments read so far match the path's first n segments.
-    reached = [True] + [False] * len(parts)
-    for index, segment in enumerate(segments):
-        if True not in reached:
-            return False
-        if segment == "**":
-            if index == len(segments) - 1:
-                return True in reached[:-1]
-            start = reached.index(True)
-            reached = [position >= start for position in range(len(reached))]
-            continue
-        reached = [False] + [reached[position] and _named(part, segment) for position, part in enumerate(parts)]
-    return reached[-1]
-
-
-def _skipped(segments: list[str], positions: set[int]) -> set[int]:
-    """The positions, with those past each `**` that matches no segment."""
-    found = set(positions)
-    for position, segment in enumerate(segments):
-        if position in found and segment == "**":
-            found.add(position + 1)
-    return found
-
-
-def _any_name(segment: str) -> bool:
-    """Whether a segment matches every name, as `*`s and at most one `?` do, `**` among them, since no name is empty."""
-    return set(segment) <= {"*", "?"} and "*" in segment and segment.count("?") <= 1
-
-
-def _covering(segments: list[str]) -> range:
-    """The positions from which the remaining segments match every path of one or more segments: one or more `**`s,
-    optionally followed by one final segment that matches any name, as a final `**` or that segment takes one."""
-    if not _any_name(segments[-1]):
-        return range(0)
-    end = len(segments) - (segments[-1] != "**")
-    start = end
-    while start and segments[start - 1] == "**":
-        start -= 1
-    return range(start, end)
-
-
-def glob_reaches(pattern: str, path: str, *, folder: bool, every: bool) -> bool:
-    """Whether a glob matches a file, as `glob_match` reads it, or a folder: one path under it, or with `every`
-    each path under it. After the folder's segments some pattern segments must remain, and for `every` they must be
-    one or more `**`s, optionally followed by one final segment that matches any name, as in `**` or `**/*`; a pattern
-    without wildcards covers its subtree, so it reads as one ending in `**`. Each way the segments line up with the
-    folder's is judged alone, so a pattern that covers a folder only through several, such as `**/*/*` for `src`,
-    does not cover it."""
-    if not folder:
-        return glob_match(pattern, path)
-    segments = pattern.split("/")
-    if not any(_wild(segment) for segment in segments):
-        segments.append("**")
-    # positions: the next pattern segment for each way the segments read so far match the folder's.
-    positions = _skipped(segments, {0})
-    for part in path.split("/"):
-        positions = _skipped(segments, {position + (segments[position] != "**") for position in positions
-                                        if position < len(segments)
-                                        and (segments[position] == "**" or _named(part, segments[position]))})
-    reach = _covering(segments) if every else range(len(segments))
-    return any(position in reach for position in positions)
 
 
 # Reading ----------------------------------------------------------------------------------------------------------
@@ -194,149 +93,6 @@ def _markdown_files(target_dir: Path, folder: str) -> list[str]:
         raise SourceError(f"cannot be read: {error.strerror or error}") from error
 
 
-# A small YAML subset --------------------------------------------------------------------------------------------
-
-def _closing_quote(text: str, start: int) -> int:
-    """The index of the quote that closes the value opened at `start`, or -1: inside double quotes a backslash
-    escapes the next character, and inside single quotes `''` stands for one quote."""
-    quote, index = text[start], start + 1
-    while index < len(text):
-        if (quote == '"' and text[index] == "\\") or (quote == "'" and text[index:index + 2] == "''"):
-            index += 2
-        elif text[index] == quote:
-            return index
-        else:
-            index += 1
-    return -1
-
-
-def _strip_comment(line: str) -> str:
-    index = 0
-    while index < len(line):
-        char = line[index]
-        if char in "\"'" and (index == 0 or line[index - 1] in " \t[,:-"):
-            close = _closing_quote(line, index)
-            if close < 0:
-                return line
-            index = close
-        elif char == "#" and (index == 0 or line[index - 1] in " \t"):
-            return line[:index]
-        index += 1
-    return line
-
-
-def _scalar(text: str) -> Any:
-    text = text.strip()
-    if not text or text in ("~", "null", "Null", "NULL"):
-        return None
-    if text[0] == '"':
-        try:
-            value = json.loads(text)
-        except ValueError as error:
-            raise SourceError(f"has a double-quoted value the header subset does not read: {text}") from error
-        return value
-    if text[0] == "'":
-        if len(text) < 2 or not text.endswith("'") or re.search(r"(?<!')'(?!')", text[1:-1]):
-            raise SourceError(f"has an unterminated quoted value: {text}")
-        return text[1:-1].replace("''", "'")
-    if text[0] == "[":
-        if not text.endswith("]"):
-            raise SourceError(f"has an unterminated flow list: {text}")
-        return [_scalar(item) for item in _flow_items(text[1:-1])]
-    if text[0] in "{&*!|>%@`" or text.startswith(("- ", "? ")):
-        raise SourceError(f"uses YAML the header subset does not read: {text}")
-    return text
-
-
-def _flow_items(text: str) -> list[str]:
-    items, start, index = [], 0, 0
-    while index < len(text):
-        char = text[index]
-        if char in "\"'":
-            index = _closing_quote(text, index)
-            if index < 0:
-                raise SourceError("has an unterminated quoted value")
-        elif char in "[]{}":
-            raise SourceError("nests a flow collection")
-        elif char == ",":
-            items.append(text[start:index])
-            start = index + 1
-        index += 1
-    items.append(text[start:])
-    if items == [""]:
-        return []
-    if any(not item.strip() for item in items):
-        raise SourceError("has an empty flow list item")
-    return items
-
-
-def parse_yaml(text: str) -> Any:
-    """Block mappings and lists of plain or quoted scalars, flow lists of scalars and comments; SourceError else."""
-    rows = []
-    for number, raw in enumerate(text.split("\n"), 1):
-        line = _strip_comment(raw).rstrip()
-        if not line.strip():
-            continue
-        stripped = line.lstrip(" ")
-        if stripped.startswith("\t"):
-            raise SourceError(f"indents line {number} with a tab")
-        rows.append((len(line) - len(stripped), stripped))
-    if not rows:
-        return {}
-    value, index = _block(rows, 0, rows[0][0], 0)
-    if index != len(rows):
-        raise SourceError("has inconsistent indentation")
-    return value
-
-
-def _block(rows: list[tuple[int, str]], index: int, indent: int, depth: int) -> tuple[Any, int]:
-    if depth > MAX_DEPTH:
-        raise SourceError(f"nests deeper than {MAX_DEPTH} levels")
-    if rows[index][1] == "-" or rows[index][1].startswith("- "):
-        items = []
-        while index < len(rows) and rows[index][0] == indent and (rows[index][1] == "-" or rows[index][1].startswith("- ")):
-            item = rows[index][1][1:].strip()
-            index += 1
-            if item:
-                if re.match(r"[^\"'\[]*:(?:\s|$)", item):
-                    raise SourceError("puts a mapping in a list")
-                items.append(_scalar(item))
-            elif index < len(rows) and rows[index][0] > indent:
-                value, index = _block(rows, index, rows[index][0], depth + 1)
-                items.append(value)
-            else:
-                items.append(None)
-        return items, index
-    mapping: dict[str, Any] = {}
-    while index < len(rows) and rows[index][0] == indent:
-        key, separator, rest = rows[index][1].partition(":")
-        key = key.strip()
-        if not separator or not re.fullmatch(r"[A-Za-z0-9_][\w.-]*", key) or (rest and rest[0] not in " \t"):
-            raise SourceError(f"has a line the header subset does not read: {rows[index][1]}")
-        if key in mapping:
-            raise SourceError(f"repeats the key {key}")
-        index += 1
-        if rest.strip():
-            mapping[key] = _scalar(rest)
-        elif index < len(rows) and (rows[index][0] > indent or (rows[index][0] == indent and (
-                rows[index][1] == "-" or rows[index][1].startswith("- ")))):
-            mapping[key], index = _block(rows, index, rows[index][0], depth + 1)
-        else:
-            mapping[key] = None
-    return mapping, index
-
-
-def front_matter(text: str) -> tuple[Any, str, int]:
-    """The YAML header, the text after it and the number of lines it spans; ({}, text, 0) without a header."""
-    if not text.startswith("---\n"):
-        return {}, text, 0
-    lines = text.split("\n")
-    for index in range(1, len(lines)):
-        if lines[index].rstrip() in ("---", "..."):
-            return parse_yaml("\n".join(lines[1:index])), "\n".join(lines[index + 1:]), index + 1
-    raise SourceError("opens a YAML header it never closes")
-
-
 # Sources ----------------------------------------------------------------------------------------------------------
 
 def _words(text: str) -> set[str]:
@@ -363,7 +119,7 @@ def visible_lines(source: str, text: str, offset: int = 0) -> tuple[list[str], l
     """`text`'s lines with comments, fenced code and indented code blanked, as `markdown_visible_lines` gives them,
     and a warning naming a comment or fence that never closes, as nothing after it counts; `offset` is the count of
     lines before `text` in `source`."""
-    lines, unclosed = _markdown.markdown_visible_lines(text)
+    lines, unclosed = _markdown_layout.markdown_visible_lines(text)
     return lines, [f"{source} line {offset + index + 1} opens a {kind} that never closes, so nothing after it counts."
                    for kind, index in unclosed]
 
@@ -372,7 +128,7 @@ def _section(lines: list[str], title: re.Pattern[str]) -> str:
     """The text under the first level-two heading whose title matches, up to the next heading of level one or two."""
     collected: list[str] | None = None
     for line in lines:
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading and heading[0] <= 2:
             if collected is not None:
                 break
@@ -401,7 +157,7 @@ def _adr_status(header: dict[str, Any], lines: list[str]) -> Any:
     if (status := _header_value(header, "status")) is not None:
         return status
     for line in lines:
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading and heading[0] >= 2:
             break
         if (match := STATUS_LINE.match(line)) and match[1].strip(" \t"):
@@ -466,7 +222,7 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
     paths = _paths(_header_value(header, "paths"), "paths")
     stem = _stem(relative)
     found = next(((index, heading[1]) for index, line in enumerate(lines)
-                  if (heading := _markdown.atx_heading(line)) and heading[0] == 1), None)
+                  if (heading := _markdown_layout.atx_heading(line)) and heading[0] == 1), None)
     title = NUMBERING.sub("", found[1]).strip() if found else ""
     title = title or NUMBERING.sub("", stem).replace("-", " ").replace("_", " ").strip() or stem
     decision = _section(lines, DECISION_HEADING) or "\n".join(lines[found[0] + 1:] if found else lines)
@@ -485,7 +241,7 @@ def _root(value: Any) -> str:
     root = folder.rstrip("/") or folder  # A slash-only root is absolute, even without a folder name.
     if root in ("", "."):
         return ""
-    if root.startswith("!") or _wild(root) or pattern_problem(root):
+    if root.startswith("!") or is_wild(root) or pattern_problem(root):
         raise SourceError(f"has a bad metadata.scope.root {value!r}")
     return root
 
@@ -523,7 +279,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]] | 
     top: int | None = None  # the content column of the last list item at the top of the Rules section
     for index, line in enumerate(lines):
         number = offset + index + 1
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading:
             current = top = None
             if heading[0] <= 3:
@@ -532,9 +288,9 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]] | 
         if not in_rules:
             continue
         expanded = line.expandtabs(4)
-        indent, column = _markdown.line_indent(expanded), _markdown.list_item_content(expanded)
+        indent, column = _markdown_layout.line_indent(expanded), _markdown_layout.list_item_content(expanded)
         nested = top is not None and indent >= top
-        match, quoted = RULE_ITEM.match(line), _markdown.opened_containers(expanded)[0]
+        match, quoted = RULE_ITEM.match(line), _markdown_layout.opened_containers(expanded)[0]
         # The Markdown reader's list items; four columns in, a marker is code or a paragraph's text.
         if match or (column is not None and indent <= 3 and not nested):
             if not nested:

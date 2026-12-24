@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from hashlib import sha256
 
-from .team_state import TeamError, _token, is_plain_text
+from ..core.models import TeamError
+from .team_state import _token, is_plain_text
 
 PROTOCOL = 4  # 3 is the migration stop marker.
 ACTIONS = {"request", "ack", "result"}

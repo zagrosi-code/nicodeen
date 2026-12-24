@@ -16,8 +16,8 @@ import time
 import tokenize
 from typing import Any, NamedTuple
 
+from ..changes import change_range as _change_range
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..core import child_process as _child_process
@@ -25,11 +25,13 @@ from ..core import output as _output
 from ..core import policy as _policy
 from ..core import redaction as _redaction
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..core.throwaway import ThrowawayFolder
+from . import changed_sources as _changed_sources
 from . import line_mutants as _line_mutants
 from . import mutants as _mutants
-from . import mutation as _mutation
 from . import mutation_workspace as _mutation_workspace
+from . import project_copy as _project_copy
 from . import sealed as _sealed
 
 SHOWN = 40
@@ -44,19 +46,6 @@ MARKS = {codecs.BOM_UTF8: "utf-8", codecs.BOM_UTF16_LE: "utf-16-le", codecs.BOM_
 DECLARES = re.compile(r"\.d\.[cm]?ts$", re.IGNORECASE)
 BROKEN = {".py": 'raise RuntimeError("broken on purpose")\n', ".rb": 'raise "broken on purpose"\n', ".php": '<?php throw new \\Exception("broken on purpose");\n'}
 Row = tuple[str, int, list[_line_mutants.Mistake]]  # A file, a line, and the mistakes to try there.
-
-
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("test-gaps", help="Make small mistakes in changed lines, in a copy, and list those no test notices.")
-    parser.add_argument("--target-dir", default=".")
-    parser.add_argument("--base", help="Where the change starts. Defaults to where the branch left the default branch.")
-    parser.add_argument("--file", dest="places", action="append", default=[], metavar="PATH[:FIRST-LAST]",
-                        help="Try this whole file, or these lines of it, instead of the change. Repeat for more.")
-    parser.add_argument("--budget", type=float, default=100, help="Seconds to spend. The default ends before Claude Code stops a command.")
-    parser.add_argument("--keep-env", action="append", default=[], metavar="NAME",
-                        help="Pass this variable to the copy although its name looks secret; repeat for more.")
-    parser.add_argument("command_argv", nargs=argparse.REMAINDER, help="The test command, after --.")
-    parser.set_defaults(func=invoke_command, handler=("testing.mutation_gaps", "run"))
 
 
 class Source(NamedTuple):
@@ -105,7 +94,7 @@ def _asked(target: Path, places: list[str]) -> dict[str, set[int]]:
         first = int(found["first"] or 1)
         last = int(found["last"] or found["first"] or count)
         if found["first"] and not 1 <= first <= min(last, count):
-            raise ValueError(f"{place} names no line: {found['name']} has {_output.plural(count, 'line')}, counted from 1.")
+            raise ValueError(f"{place} names no line: {found['name']} has {_wording.plural(count, 'line')}, counted from 1.")
         lines.setdefault(path.relative_to(target).as_posix(), set()).update(range(first, min(last, count) + 1))
     return lines
 
@@ -198,10 +187,10 @@ class _Tests:
         allowed = min(self.limit, self.left() - after)
         if allowed <= 0:
             return None
-        self.last = result = _mutation._run(self.command, self.place.copy, self.env, allowed)
+        self.last = result = _project_copy.run_tests(self.command, self.place.copy, self.env, allowed)
         if result["timed_out"] and allowed < self.limit:
             return None
-        if passed := _mutation._passed(result):
+        if passed := _project_copy.passed(result):
             self.usual = max(self.usual, result["seconds"])
         return passed
 
@@ -267,10 +256,10 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
     started = time.monotonic()
     with ThrowawayFolder(prefix=f"{_policy.PRODUCT}-gaps-") as temporary:
         copy = Path(temporary).resolve() / "target"
-        notes = _mutation._copy(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
+        notes = _project_copy.copy_project(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
         _mutation_workspace.link_packages(target, copy)
-        env, dropped, _ = _mutation._environment(copy, keep, target)
-        command = _mutation._command(argv, copy, target)
+        env, dropped, _ = _project_copy.clean_environment(copy, keep, target)
+        command = _project_copy.command_in_copy(argv, copy, target)
         place = _mutation_workspace.Workspace(copy, target)
         took = time.monotonic() - started  # Clearing the copy away takes no longer.
         rows, sources, why, late = _mistakes(place, changed, (time.monotonic() + started + budget) / 2)
@@ -285,9 +274,9 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
             if first["timed_out"]:
                 raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
                                         "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))
-            if not _mutation._passed(first):
+            if not _project_copy.passed(first):
                 raise _sealed.SealError("tests-fail-already", "The tests fail in the copy before anything is changed. "
-                                        f"{_mutation.COPY_LIMITS if git else _mutation_workspace.LIMITS}", **about, **_ended(first))
+                                        f"{_project_copy.COPY_LIMITS if git else _mutation_workspace.LIMITS}", **about, **_ended(first))
             about["tests"] = _run_counts.read(first["stdout"], first["stderr"], root=copy)
             if nothing := _run_counts.problem(about["tests"]):
                 raise _sealed.SealError("no-tests-ran", f"It passed, but {nothing}. Name a command that runs the tests.", **about, **_ended(first))
@@ -316,7 +305,7 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"], *report.get("copy_notes", []), *(["", *tail.strip().splitlines()[-20:]] if tail.strip() else [])]
     if "tried" not in report:
         return [report["note"]]
-    lines = [f"{_output.plural(report['tried'], 'small mistake')} in {_output.plural(report['files'], 'file')}, one at a time: "
+    lines = [f"{_wording.plural(report['tried'], 'small mistake')} in {_wording.plural(report['files'], 'file')}, one at a time: "
              f"the tests noticed {report['noticed']} ({report['seconds']:.0f} s)." if report["tried"] else "No mistake was tried."]
     if report["stopped_at_limit"]:
         lines.append(f"{report['stopped_at_limit']} of these only made the tests run far longer than usual, until they were stopped. On a busy computer that can happen without a mistake.")
@@ -332,7 +321,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     missed = sorted(report["unnoticed"], key=lambda item: item["when"].startswith("“"))
     missed = sorted(missed[:SHOWN], key=lambda item: (item["path"], item["line"])) + missed[SHOWN:]
     group("No test notices when", [f"{item['path']}:{item['line']}  {item['when']}: {item['code']}" for item in missed])
-    group("Not tried to the end", [*([f"{_output.plural(report['lines_left'], 'line')}: the time was up. Give it more with --budget."] if report["lines_left"] else []),
+    group("Not tried to the end", [*([f"{_wording.plural(report['lines_left'], 'line')}: the time was up. Give it more with --budget."] if report["lines_left"] else []),
                                    *(f"{row['path']}: {row['why']}" for row in report["cannot_change"])])
     return lines
 
@@ -345,7 +334,7 @@ def run(args: argparse.Namespace) -> int:
             raise ValueError("Pass the test command after --, such as -- npm test.")
         if not 0 < args.budget <= 86400:
             raise ValueError("Give --budget from 1 to 86400 seconds.")
-        _mutation._check_keep(args.keep_env)
+        _project_copy.check_kept_names(args.keep_env)
         about: dict[str, Any] = {}
         git = True
         try:
@@ -357,8 +346,8 @@ def run(args: argparse.Namespace) -> int:
         if args.places:
             changed = _asked(target, args.places)
         else:
-            base = _leftovers.base_commit(target, args.base)
-            changed, generated = _mutation.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base), exact=True)
+            base = _change_range.base_commit(target, args.base)
+            changed, generated = _changed_sources.changed_lines(None, target, _sealed.Archive("", {}, [], [], 0.0, base), exact=True)
             about = {"base": base, **({"generated": generated} if generated else {})}
         if not changed:
             about |= {"success": True, "note": "No line of code changed outside the tests. Name a file with --file to try one anyway."}

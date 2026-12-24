@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ..checks import mutable_inputs as _mutable_inputs
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import readable_run as _readable_run
+from ..core import wording as _wording
 from ..core.command_args import command
 from ..implement import actions as _actions
 from ..implement import state as _state
@@ -80,7 +81,7 @@ def _stage(run: _ledger.Run, worker: _ledger.Worker) -> Stage:
     if pulse.now == _worker.WORKS:
         return Stage(pulse.now)
     tries = run.options.get("tries", TRIES)
-    tired, again = _tried(worker) >= tries, _output.plural(tries, "time")
+    tired, again = _tried(worker) >= tries, _wording.plural(tries, "time")
     if trouble:
         if tired and trouble["kind"] not in _worker.CAME_IN:
             return Stage(DECIDE, f"it tried again {again}, and still {trouble['says']}", TIRED, (trouble["says"],))
@@ -106,7 +107,7 @@ def _stage(run: _ledger.Run, worker: _ledger.Worker) -> Stage:
         opens = tuple(row["says"] for row in worker.found)
         known = said.get("told", []) if reported else []
         if all(row["judged"] and row["id"] in known for row in worker.found):
-            return Stage(DECIDE, "; ".join(opens) + (f". It says: {_markdown.brief(said['summary'], 400)}" if said.get("summary") else ""), JUDGED, opens)
+            return Stage(DECIDE, "; ".join(opens) + (f". It says: {_wording.brief(said['summary'], 400)}" if said.get("summary") else ""), JUDGED, opens)
         if tired:
             return Stage(DECIDE, f"it tried again {again}, and still {'; '.join(opens)}", TIRED, opens)
         return Stage(BACK, open=opens)
@@ -136,16 +137,16 @@ def _cut_short(run: _ledger.Run, worker: _ledger.Worker, pulse: _worker.Pulse) -
 def _besides(run: _ledger.Run, worker: _ledger.Worker, stage: Stage) -> str:
     """What the output of its host adds to a decision."""
     last = _worker.told(run, worker)
-    return (f". Its last words: {_markdown.brief(last.said, 300).rstrip('.')}" if stage.kind == TIRED and last.said else "") + (
-        f". Its host did not allow it {_markdown.some([_markdown.brief(rule, 120) for rule in last.refused])}" if last.refused else "")
+    return (f". Its last words: {_wording.brief(last.said, 300).rstrip('.')}" if stage.kind == TIRED and last.said else "") + (
+        f". Its host did not allow it {_wording.some([_wording.brief(rule, 120) for rule in last.refused])}" if last.refused else "")
 
 
 def ways(run: _ledger.Run, worker: _ledger.Worker, stage: Stage) -> dict[str, str]:
     """What settles a decision about a section, and the command for each."""
     def say(action: str, *words: str) -> str:
-        return _output.shell_command(command("parallel", action, *run.flags, "--section", worker.section, *words))
+        return _wording.shell_command(command("parallel", action, *run.flags, "--section", worker.section, *words))
 
-    refused = [rule for rule in _worker.told(run, worker).refused if rule == _markdown.brief(rule, 200)]
+    refused = [rule for rule in _worker.told(run, worker).refused if rule == _wording.brief(rule, 200)]
     read = {"read it": run.git("diff", worker.base[:12], worker.seen[:12])} if worker.seen else {}
     back = {"send it back": say("resume", "--say", "<what to do>"), **({"allow it that": say("resume", "--", "--allowedTools", *refused)} if refused else {})}
     launch, go = {"start an agent on it": say("resume", "--launch")}, {"go on": say("resume")}
@@ -169,7 +170,7 @@ def go_on(run: _ledger.Run, *words: str) -> str:
     """The command that goes on with a build. Agents that somebody starts by hand get no headless ones beside them."""
     by_hand = "merge" if run.open_workers and not words else "start"
     wait = ["--wait", f"{run.options['wait']:g}"] if run.headless and run.options.get("wait") is not None else []
-    return _output.shell_command(command("parallel", "run" if run.headless else by_hand, *run.flags, *wait, *words))
+    return _wording.shell_command(command("parallel", "run" if run.headless else by_hand, *run.flags, *wait, *words))
 
 
 class Picture:
@@ -211,8 +212,8 @@ class Picture:
         for name, row in self.work.ruled.items():
             task = self.work.tasks[name]
             opened = command("implement-progress", "--planning-dir", str(task.plan.folder), "--section", task.section, "--stage", "started")
-            found.append({"section": name, "says": f"it waits for a ruling of the user: {_output.unproven_summary(task.section, row)}",
-                          "ways": {"build it, once they ruled and the plan says so": _output.shell_command(opened)}})
+            found.append({"section": name, "says": f"it waits for a ruling of the user: {_readable_run.unproven_summary(task.section, row)}",
+                          "ways": {"build it, once they ruled and the plan says so": _wording.shell_command(opened)}})
         found += [{"section": name, "says": f"it needs {_choice.listed(lost)}, which its plan does not have: repair the plan", "ways": {}}
                   for name, lost in self.work.lost.items()]
         return found + [{"section": _choice.listed(circle), "says": "each of them waits for another one of them: repair the plan", "ways": {}}
@@ -222,7 +223,7 @@ class Picture:
         built = len({plan.name(section) for plan in self.plans for section in plan.built} | self.run.workers.keys() - stages.keys())
         working = sum(found.now in AT_WORK for found in stages.values())
         others = len(self.work.tasks) - len(stages)
-        parts = [f"{built} of {_output.plural(built + len(self.work.tasks), 'section')} {'is' if built == 1 else 'are'} in",
+        parts = [f"{built} of {_wording.plural(built + len(self.work.tasks), 'section')} {'is' if built == 1 else 'are'} in",
                  *([f"{working} being built"] if working else []), *([f"{len(stages) - working} handed out"] if len(stages) > working else []),
                  *([f"{others} not handed out"] if others else [])]
         took = _cost.words([*self.run.spent, *(_cost.spent(self.run, worker) for worker in self.run.workers.values())])
@@ -249,7 +250,7 @@ class Picture:
         for folder in [*(plan.folder for plan in self.plans), *waiting][:1]:
             finish = _actions.implementation_commands(folder, target_dir=_mutable_inputs.target_directory(folder))
             return {"next_action": finish["next_action"],
-                    "next_command": _output.shell_command(finish["commands"].get("verify_integration") or finish["commands"]["postflight"])}
+                    "next_command": _wording.shell_command(finish["commands"].get("verify_integration") or finish["commands"]["postflight"])}
         return {"next_action": "; ".join(f"{unit} {why}" for unit, why in self.others.items()) or "every unit is built"}
 
 
@@ -271,7 +272,7 @@ def line(row: dict[str, Any]) -> str:
     if "merge" in row:
         facts.append(f"{row['start']} to {row['merge']}")
     if "sent_back" in row:
-        facts.append(f"sent back {_output.plural(row['sent_back'], 'time')}")
+        facts.append(f"sent back {_wording.plural(row['sent_back'], 'time')}")
     if "seconds_since_a_sign_of_life" in row:
         facts.append(f"last sign of life {row['seconds_since_a_sign_of_life']} seconds ago")
     facts += [f"accepted {name}: {why}" for name, why in row.get("accepted", {}).items()]
@@ -316,7 +317,7 @@ def status(args: argparse.Namespace) -> int:
     run = _ledger.find(what, target)
     if run is None:
         return _output.print_json({"success": True, "headline": f"No section of {what.name} is handed out yet.", "sections": [],
-                                   "next_command": _output.shell_command(command("parallel", "plan", *_choice.named(args)))}, text=text)
+                                   "next_command": _wording.shell_command(command("parallel", "plan", *_choice.named(args)))}, text=text)
     picture = Picture(run, args)
     stages = picture.stages()
     if args.ahead:
