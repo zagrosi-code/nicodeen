@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import accumulate
 import math
@@ -15,17 +15,24 @@ import warnings
 
 from ..changes import leftovers as _leftovers
 from ..pull_requests import merge_loss as _merge_loss
+from .code_search import defined
 from .request_words import COMMON, stems
 
 PART = 30_000  # Bytes that a part may hold, so that it stays readable at once with its imports and what it will still grow by.
-FEW = 4  # Definitions below which there is nothing to sort.
+FEW = 2  # Definitions below which there is nothing to sort.
+NAMESAKES = 4  # Definitions of one name that a use of it may mean.
 NESTED = .6  # The share of a file in one class from which that class is what has to split.
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
-OPENS = re.compile(r"\s*(?:[\w@]+\s+)*(?!(?:if|for|while|switch|catch|return|await|new|super|function)\b)([A-Za-z_$#][\w$]*)\s*(?:<[^()]*>)?\($")  # Parameters on lines of their own.
+OPENS = re.compile(r"\s*(?:[\w@]+\s+)*(?!(?:if|for|while|switch|catch|return|await|new|super|function|import)\b)([A-Za-z_$#][\w$]*)\s*(?:<[^()]*>)?\($")  # Parameters on lines of their own.
 # What a class or an object holds in JavaScript: `private save = (…) => {`, `title: string;`, `run: async () => {`.
 MEMBER = re.compile(r"\s*(?:(?:private|public|protected|static|readonly|override|declare|accessor)\s+)*([A-Za-z_$#][\w$]*)\s*[?!]?\s*(?:=(?![=>])|:(?!:))")
 SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte"})
-HOLDS = re.compile(r"(?:\w+\s+)*(?:impl(?:<[^{]*?>)?\s+(?:[\w:<>', ]+\s+for\s+)?|namespace\s+|extension\s+|record\s+|object\s+|actor\s+)([A-Za-z_][\w.]*)")
+HOLDS = re.compile(r"(?:\w+\s+)*(?:impl(?:<[^{]*?>)?\s+(?:[\w:<>', ]+\s+for\s+)?|namespace\s+|extension\s+|record\s+|object\s+|actor\s+|mod\s+)([A-Za-z_][\w.]*)")
+# What holds definitions that could stand elsewhere: a class or the like, or an object. Those inside a function share what it holds.
+ENTERED = re.compile(r"\b(?:class|struct|interface|trait|impl|namespace|module|object|extension|actor|record|enum|protocol|mod)\b(?!.*=>)|(?:[=(:,]|\bdefault|\breturn)\s*\{\s*$")
+DECORATES = re.compile(r"\s*(?:@\w|#?\[|--\s)")
+# Strings in Rust may go on over many lines and hold code. What else may hold a quote is there to be passed over.
+RUST = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\[^\n']{1,10}|[^'\\\n])'|(?P<text>\bb?r(?P<marks>#*)".*?"(?P=marks)|"(?:\\.|[^"\\])*")""", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -58,22 +65,25 @@ class Part:
 @dataclass
 class Plan:
     parts: list[Part]
+    rest: Part  # What stands above and below the definitions, or outside the class they are in, and stays where it is.
     inside: str  # The class that holds nearly all of the file, or "".
     shared: list[str]  # What most parts use, and so belongs in a place of its own or stays.
     kept: float  # The share of all uses that stay within a part.
     begins: list[int]  # How many bytes stand before each line of the file.
 
+    def size(self, block: Block) -> int:
+        return self.begins[block.last] - self.begins[block.first]
+
     def find(self, at: int) -> tuple[int, int]:
-        """The part, counted from 1, that takes what stands so many bytes into the file, and how far into that part. What precedes the
-        definitions goes to the first."""
+        """The part, counted from 1, that takes what stands so many bytes into the file, or 0 for the rest, and how far into that part."""
         line = bisect_right(self.begins, at) - 1
-        for number, part in enumerate(self.parts, 1):
+        for number, part in enumerate([self.rest, *self.parts]):
             before = 0
             for block in part.blocks:
                 if block.first <= line < block.last:
                     return number, before + self.begins[line] - self.begins[block.first]
-                before += self.begins[block.last] - self.begins[block.first]
-        return 1, 0
+                before += self.size(block)
+        return 0, 0
 
 
 def _python(text: str) -> Iterator[tuple[int, int, str]]:
@@ -102,7 +112,10 @@ def _others(bare: list[str], quoted: set[int], script: bool) -> Iterator[tuple[i
         if number + 1 in quoted or not line.strip():
             continue
         opens = HOLDS.match(line) or OPENS.fullmatch(line.rstrip()) or (script and MEMBER.match(line)) if len(line) < _merge_loss.LONG else None
-        if name := _merge_loss.defined(line)[0] or (opens[1] if opens else ""):
+        name = defined(line)[0] or (opens[1] if opens else "")
+        if name in ("const", "var", "type"):  # In Go, a group that is called after the first thing it holds.
+            name = next((found[0] for below in bare[number + 1:number + 20] if (found := NAME.search(below))), name)
+        if name:
             yield number, len(line) - len(line.lstrip()), name
 
 
@@ -110,10 +123,12 @@ def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
     """The definitions that share a file or the one class that fills it, the file's bare code, and that class."""
     suffix = PurePosixPath(path).suffix.lower()
     lines = text.split("\n")
-    bare, _, quoted = _leftovers._lex(lines, suffix)
+    if suffix == ".rs":
+        text = RUST.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["text"] else found[0], text)
+    bare, notes, quoted = _leftovers._lex(text.split("\n"), suffix)
     try:
         found = sorted(_python(text)) if suffix in _leftovers.PYTHON else [*_others(bare, quoted, suffix in SCRIPT)]
-    except (SyntaxError, ValueError, RecursionError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         found = [*_others(bare, quoted, False)]
     start, end, inside = 0, len(lines), ""
     while True:
@@ -122,19 +137,28 @@ def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
             return [], bare, inside
         level = min(depth for _, depth, _ in here)
         level_ = [(first, name) for first, depth, name in here if depth == level]
-        starts = [_above(lines, first, start) for first, _ in level_]
+        starts = [above(bare, notes, first, start) for first, _ in level_]
         spans = [Block(name, first, last) for (_, name), first, last in zip(level_, starts, [*starts[1:], end])]
-        widest = max(spans, key=lambda block: block.last - block.first)
-        deeper = [first for first, depth, _ in here if depth > level and widest.first < first < widest.last]
-        if widest.last - widest.first <= NESTED * (end - start) or len(deeper) < FEW:
+        widest, line = max(zip(spans, (first for first, _ in level_)), key=lambda item: item[0].last - item[0].first)
+        deeper = [first for first, depth, _ in here if depth > level and line < first < widest.last]
+        if widest.last - widest.first <= NESTED * (end - start) or len(deeper) < FEW or not ENTERED.search(bare[line]):
             return spans, bare, inside
         start, end, inside = deeper[0], widest.last, widest.name
 
 
-def _above(lines: list[str], first: int, start: int) -> int:
-    """Where the comments and decorators above a definition begin."""
-    while first > start and _merge_loss.ABOVE.match(lines[first - 1]):
-        first -= 1
+def above(bare: list[str], notes: Mapping[int, _leftovers.Note], first: int, start: int) -> int:
+    """Where the comments and decorators above a definition begin, some of which go over several lines."""
+    while first > start:
+        at, depth = first - 1, 0
+        if note := notes.get(first):
+            if not note.whole:
+                break
+        else:
+            while (depth := depth + sum(map(bare[at].count, ")]}")) - sum(map(bare[at].count, "([{"))) > 0 and at > start:
+                at -= 1
+            if depth or not DECORATES.match(bare[at]):
+                break
+        first = at
     return first
 
 
@@ -146,7 +170,7 @@ def _uses(found: list[Block], bare: list[str]) -> tuple[Counter[tuple[int, int]]
     uses: Counter[tuple[int, int]] = Counter()
     for index, block in enumerate(found):
         for name, times in Counter(NAME.findall("\n".join(bare[block.first:block.last]))).items():
-            for owner in owners.get(name, ())[:FEW]:
+            for owner in owners.get(name, ())[:NAMESAKES]:
                 if owner != index and index not in owners[name]:
                     uses[index, owner] += times
     users = Counter(owner for _, owner in uses)
@@ -188,7 +212,7 @@ def _grouped(found: list[Block], sizes: list[int], uses: Counter[tuple[int, int]
         others = [other for other in groups if other != index and size[other] + size[index] <= most]
         if not others:
             continue
-        alike = {other: sum(1 / spread[stem] for stem in said & set().union(*(words[member] for member in groups[other]))) for other in others}
+        alike = {other: math.fsum(1 / spread[stem] for stem in said & set().union(*(words[member] for member in groups[other]))) for other in others}
         join(max(others, key=lambda other: (alike[other], -min(abs(member - index) for member in groups[other]), -other)), index)
     return [sorted(group) for group in groups.values()]
 
@@ -211,7 +235,7 @@ def plan(path: str, text: str, most: int = PART) -> Plan | None:
     texts = ["\n".join(lines[block.first:block.last]) + "\n" for block in found]
     uses, shared = _uses(found, bare)
     groups = sorted(_grouped(found, [len(item.encode()) for item in texts], uses, shared, most))
-    if len(groups) < 2:
+    if sum(sum(len(texts[index].encode()) for index in group) >= most / 5 for group in groups) < 2:
         return None
     home = {index: number for number, group in enumerate(groups) for index in group}
     parts = [Part(_about(group, found), [found[index] for index in group], "".join(texts[index] for index in group)) for group in groups]
@@ -224,4 +248,6 @@ def plan(path: str, text: str, most: int = PART) -> Plan | None:
             row[home[owner]] = row.get(home[owner], 0) + times
     counted = inner + sum(sum(part.uses.values()) for part in parts)
     begins = [*accumulate((len(line.encode()) + 1 for line in lines), initial=0)]
-    return Plan(parts, inside, [found[index].name for index in sorted(shared)], inner / counted if counted else 1., begins)
+    around = [Block("", first, last) for first, last in ((0, found[0].first), (found[-1].last, len(lines))) if first < last]
+    rest = Part([], around, "".join("\n".join(lines[block.first:block.last]) + "\n" for block in around))
+    return Plan(parts, rest, inside, [found[index].name for index in sorted(shared)], inner / counted if counted else 1., begins)

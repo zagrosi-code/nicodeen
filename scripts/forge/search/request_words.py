@@ -7,7 +7,8 @@ import re
 
 from ..changes import leftovers as _leftovers
 
-NAME = re.compile(r"[A-Za-z][\w$]*")
+NAME = re.compile(r"[^\W\d_][\w$]*")
+LETTERS = re.compile(r"[^\W\d_]+")
 SAID = re.compile(rf"{NAME.pattern}(?:-{NAME.pattern})*")  # In a sentence, `rate-limit` is one name.
 # Words that say what is done to the code or hold a sentence together: nobody would search for them.
 COMMON = frozenset(stem for word in """
@@ -32,8 +33,12 @@ PLACES = re.compile(r"https?://\S+|\b[\w.@-]*(?:/[\w.@-]+)*\.(?:[cm]?[jt]sx?|pyi
 def stems(name: str) -> tuple[str, ...]:
     """The words in a name without their endings, so `users` meets `getUser`, then each two neighbours as one word: a search for
     `openapi` finds `OpenApi`, and one for `oauth` finds `OAuth`."""
-    words = [word.lower() for word in _leftovers.WORD.findall(name)]
-    return tuple(stem for word in [*(word for word in words if len(word) > 1), *map("".join, zip(words, words[1:]))] for stem in _leftovers._words(word))
+    if name.isascii():
+        words = [word.lower() for word in _leftovers.WORD.findall(name)]
+    else:  # The same in other scripts, whose endings nobody knows here.
+        words = LETTERS.findall("".join(f" {one}" if one.isupper() and before.islower() else one for before, one in zip(f" {name}", name)).lower())
+    whole = [*(word for word in words if len(word) > 1), *map("".join, zip(words, words[1:]))]
+    return tuple(stem for word in whole for stem in (_leftovers._words(word) if word.isascii() else (word,)))
 
 
 def asked(text: str) -> tuple[str, ...]:

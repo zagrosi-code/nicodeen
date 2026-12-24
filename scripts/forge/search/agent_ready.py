@@ -18,6 +18,7 @@ from ..review import doc_check as _doc_check
 from . import ceilings as _ceilings
 from . import issue_titles as _issue_titles
 from . import obstacles as _obstacles
+from . import run_one_test as _run_one_test
 from . import split_plan as _split_plan
 from . import test_finder as _test_finder
 from .past_changes import Change
@@ -33,8 +34,8 @@ SET_UP = re.compile(r"(?:^|/)(?:docs?|docs_src|examples?|benchmarks?)/|(?:^|/)(?
                     r"|(?:^|[/._-])(?:setup|conf|gulpfile|gruntfile|main|types?|typing|constants?|codes|icons?|version|__init__|__version__)"
                     r"\.\w+$|\.(?:config|d)\.\w+$|\.(?:sh|bash|zsh|ps1|bat|sql)$", re.IGNORECASE)
 SKILL = re.compile(r"(?:^|/)skills?/")  # What a skill holds is read when the skill is used.
-FIXES = {"flood": "If a build can write {} again, take it out of Git and list it in .gitignore. If it has to stay, add it to .ignore, which rg reads.",
-         "big": "agent-ready --split {} lists its groups, and cleanup moves them into files of their own."}
+HIDE = "Put {} into .ignore, which rg reads, and nothing else changes. What a build can write again may leave Git instead."
+SPLIT = "agent-ready --split {} lists its groups, and cleanup moves them into files of their own."
 
 
 def size(count: int) -> str:
@@ -45,17 +46,18 @@ def _answer(done: Replay) -> str:
     score = done.score
     if not score.of:
         return "No past change here can be replayed, so this says nothing about how code is found."
-    return (f"For {score.within} of the last {_output.plural(score.of, 'change')} that can be replayed, searching for the words of the request brings up the right lines "
-            f"within {size(REACH)} of reading, about 40,000 tokens; for {score.ten} the right file is among the first ten.")
+    return (f"For {score.within} of the last {_output.plural(score.of, 'change')} that can be replayed, searching for the words of the request brings up the lines to change "
+            f"within {size(REACH)} of reading, about 40,000 tokens; for {score.ten} a file to change is among the first ten.")
 
 
 def _why(done: Replay, change: Change) -> str:
     """Why a search with the words of this change did not get to its lines in time."""
-    held = [word for word in change.words for path in change.right for place in [done.search.by_path[path]]
-            if word in place.named or place.said.get(word, 0) > change.own.get(path, {}).get(word, 0)]
-    if not held:
-        return f"none of its words stands in {_markdown.some([*change.right], 2)}"
-    _, seen = opened((place for _, place in done.search.plain(change.words, change.own)), change)
+    ranked = done.search.plain(change.words, change.own)
+    if change.right.keys() <= done.sources.buried:
+        return f"an ignore rule hides {_markdown.some([*change.right], 2)} from rg"
+    if change.right.keys().isdisjoint(place.path for _, place in ranked):
+        return f"none of its words stood in {_markdown.some([*change.right], 2)} before"
+    _, seen = opened((place for _, place in ranked), change)
     wrong = sorted(seen.keys() - change.right.keys(), key=lambda path: (-seen[path], path))
     before = sum(seen[path] for path in wrong)
     if (path := next((path for path in seen if path in change.right), "")) and seen[path] > before:
@@ -63,22 +65,37 @@ def _why(done: Replay, change: Change) -> str:
     return f"{_output.plural(len(wrong), 'file')} with its words came first, {size(before)}: {_markdown.some(wrong, 2)}"
 
 
+def _rule(path: str) -> str:
+    """The line of an ignore file that names this place and nothing else."""
+    return path if path.startswith("*") else re.sub(r"^(?=[^/]+/?$)", "/", re.sub(r"([\\*?\[\]!#])", r"\\\1", path))
+
+
+def _but(folder: str, file: str) -> str:
+    """The lines that hide a folder but for one file in it: below a folder that is hidden whole, nothing can be let in again."""
+    lines, *inside = [_rule(folder) + "*"], *file[len(folder):].split("/")
+    for name in inside[:-1]:
+        folder += f"{name}/"
+        lines += [f"!{_rule(folder)}", f"{_rule(folder)}*"]
+    return ", ".join([*lines, f"!{_rule(file)}"])
+
+
 def _obstacle(fix: _obstacles.Fix, done: Replay) -> dict[str, Any]:
     held = sum(done.search.by_path[path].size for path in fix.hides)
+    row = {"kind": fix.kind, "path": fix.path, "files": len(fix.hides), "bytes": held, "saves": round(100 * fix.saves / done.spent, 1), "helps": fix.helps, "finds": fix.finds}
     if fix.plan:
-        why = f"takes {held // ONE_READ + 1} reads, and would split into {len(fix.plan.parts)} groups of definitions that use each other"
-    else:
-        why = f"a tool wrote {'them' if len(fix.hides) > 1 else 'it'}, or {'they come' if len(fix.hides) > 1 else 'it comes'} from elsewhere"
-    hand = f", except {_markdown.some(fix.by_hand, 3)}: leave that where it is" if fix.by_hand else ""
-    return {"kind": fix.kind, "path": fix.path, "files": len(fix.hides), "bytes": held, "saves": round(100 * fix.saves / done.spent, 1), "helps": fix.helps,
-            "finds": fix.finds, "why": why + hand, "fix": FIXES[fix.kind].format(fix.path)}
+        return row | {"why": f"takes {held // ONE_READ + 1} reads, and would split into {len(fix.plan.parts)} groups of definitions that use each other", "fix": SPLIT.format(fix.path)}
+    why = f"a tool wrote {'them' if len(fix.hides) > 1 else 'it'}, or {'they come' if len(fix.hides) > 1 else 'it comes'} from elsewhere"
+    row |= {"why": why, "line": _rule(fix.path), "fix": HIDE.format(_rule(fix.path))}
+    if fix.others:
+        row |= {"why": f"{why}; no sign of that in {_markdown.some(fix.others, 3)}", "others": fix.others, "but": _but(fix.path, min(fix.others, key=lambda path: path.count("/")))}
+    return row
 
 
 def _tests(root: Path, done: Replay) -> tuple[dict[str, Any], list[str]]:
     """The files that changes touch most often and that no test can be found for, whether one test file can be run alone, and what was not looked at."""
-    often = Counter(path for change in done.changes for path in change.right if PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES)
+    often = Counter(path for change in done.changes for path in change.right if path in done.sources.code and PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES)
     ranked = sorted((path for path in often if not SET_UP.search(path)), key=lambda path: (-often[path], path))[:LOOKED_UP]
-    finder, runner = _test_finder.Tests(root, done.sources.names), _test_finder.Runner(root, done.sources.names)
+    finder, runner = _test_finder.Tests(root, done.sources.names), _run_one_test.Runner(root, done.sources.names)
     covered = finder.of({path: done.sources.code[path] for path in ranked}, 1)
     found = [tests[0] for tests in covered.values() if tests]
     missing = [path for path in ranked if not covered[path] and not finder.unsure(path, done.sources.code[path])]
@@ -97,30 +114,40 @@ class _Told(_doc_check.Project):
 
 def _instructions(root: Path, names: set[str]) -> dict[str, Any]:
     """What agents are told to read here, and what of it leads nowhere or is too long."""
+    pages: dict[Path, tuple[str, str]] = {}
+    closed = []
     # One file under two names, such as CLAUDE.md linked to AGENTS.md, is read once.
-    pages = {(root / name).resolve(): name for name in sorted(names, key=lambda name: ((root / name).is_symlink(), name), reverse=True)
-             if _doc_check.INSTRUCTIONS.search(name) and not SKILL.search(name) and (root / name).is_file()}
+    for name in sorted((name for name in names if _doc_check.INSTRUCTIONS.search(name) and not SKILL.search(name)), key=lambda name: ((root / name).is_symlink(), name)):
+        try:
+            path = _storage.existing_path(root / name)
+            if path not in pages:
+                pages[path] = name, path.read_text(encoding="utf-8-sig", errors="replace")
+        except (FileNotFoundError, NotADirectoryError):  # Deleted, and not committed yet.
+            continue
+        except OSError as exc:
+            closed.append(f"{name}: {exc.strerror}")
     project, found, long = _Told(root) if pages else None, [], []
-    for path, page in sorted(pages.items(), key=lambda item: item[1]):
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+    for page, text in sorted(pages.values()):
         report = _doc_check.check_page(project, page, text)
         lines = _doc_check._instructions(project, page, text, report)["lines"]
         long += [{"path": page, "lines": lines}] if lines > LONG * _doc_check.READ_LINES else []
         found += sorted(report.findings, key=lambda item: item["line"])
     gone = _doc_check.ignored(root, sorted({item["path"] for item in found if item["path"]}))  # Built files, which Git leaves out.
     wrong = [{"path": item["page"], "line": item["line"], "kind": item["kind"], "text": item["text"], "hint": item.get("hint", "")} for item in found if item["path"] not in gone]
-    return {"files": sorted(pages.values()), "wrong": wrong[:SHOWN], "more_wrong": max(0, len(wrong) - SHOWN), "long": long[:SHOWN]}
+    return {"files": sorted(page for page, _ in pages.values()), "closed": closed, "wrong": wrong[:SHOWN], "more_wrong": max(0, len(wrong) - SHOWN), "long": long[:SHOWN]}
 
 
-def _gaps(done: Replay, most: int, others: list[str]) -> list[str]:
+def _gaps(done: Replay, most: int, untried: list[str], others: list[str]) -> list[str]:
     shallow = ["the changes that this shallow clone leaves out: git fetch --unshallow"] if done.history.shallow and len(done.changes) < most else []
-    return shallow + _leftovers.few(others + done.sources.not_read)
+    splits = [f"how {_output.plural(len(untried), 'more file')} too big for one read would split, since searches read others more: {_markdown.some(untried, 3)}"] if untried else []
+    return shallow + splits + _leftovers.few(others + done.sources.not_read)
 
 
 def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
     kept = _ceilings.load(root)
-    done = replay(root, most=most, pinned=_ceilings.pinned(kept))
-    fixes, whole = _obstacles.find(done)
+    done, again = replay(root, most=most, pinned=kept.pinned if kept else ())
+    held_up = _obstacles.find(done)
+    fixes, unread = held_up.fixes, []
     late = [(change, found) for change, found in zip(done.changes, done.found) if not found.within]
     measured: dict[str, Any] = {
         "changes": len(done.changes), "search": done.score.as_dict(), "where": Score.sum(done.guided()).as_dict(),
@@ -129,22 +156,33 @@ def measure(root: Path, most: int, issues: bool = False) -> dict[str, Any]:
     if fixes:
         measured["with_fixes"] = Score.sum(_obstacles.fixed(done.search, done.changes, fixes)).as_dict()
     if issues:
-        measured["issues"] = _issue_titles.measure(root, done)
-    tests, unread = _tests(root, done)
-    return {"success": True, "answer": _answer(done), "measure": measured, "since_kept": _ceilings.since(done, kept), "obstacles": [_obstacle(fix, done) for fix in fixes[:SHOWN]],
-            "big_but_fine": whole, "tests": tests, "instructions": _instructions(root, done.sources.names), "not_looked_at": _gaps(done, most, unread)}
+        try:
+            measured["issues"] = _issue_titles.measure(root, done)
+        except (OSError, ValueError) as exc:  # Without gh, its sign-in or a repository on GitHub.
+            unread.append(f"the issues that these changes closed: {exc}")
+    tests, closed = _tests(root, done)
+    told = _instructions(root, done.sources.names)
+    return {"success": True, "answer": _answer(done), "measure": measured, "since_kept": _ceilings.since(again, kept), "obstacles": [_obstacle(fix, done) for fix in fixes[:SHOWN]],
+            "big_but_fine": held_up.fine, "big_without_seam": held_up.whole, "tests": tests, "instructions": told,
+            "not_looked_at": _gaps(done, most, held_up.untried, unread + closed + told.pop("closed"))}
 
 
 def split(root: Path, name: str) -> dict[str, Any]:
     """How one file would split."""
-    path = _storage.existing_path(root / name if (root / name).is_file() else name)
+    try:
+        path = _storage.existing_path(root / name)
+    except FileNotFoundError:
+        path = _storage.existing_path(name)  # As it is called in the folder where the command runs.
+    if not path.is_relative_to(root):
+        raise ValueError(f"{name} is not in {root}.")
     text = path.read_text(encoding="utf-8", errors="replace")
     plan = _split_plan.plan(path.name, text)
-    report: dict[str, Any] = {"success": True, "path": path.relative_to(root).as_posix(), "bytes": len(text.encode()), "parts": [], "inside": "", "shared": [], "kept": 100}
+    report: dict[str, Any] = {"success": True, "path": path.relative_to(root).as_posix(), "bytes": len(text.encode()), "parts": [], "inside": "", "shared": [], "kept": 100, "rest": 0}
     if plan is None:
         return report
-    return report | {"inside": plan.inside, "shared": plan.shared, "kept": round(100 * plan.kept), "parts": [
+    return report | {"inside": plan.inside, "shared": plan.shared, "kept": round(100 * plan.kept), "rest": len(plan.rest.text.encode()), "parts": [
         {"about": part.about, "bytes": len(part.text.encode()), "names": [block.name for block in part.blocks], "lines": part.lines(),
+         "too_long": [block.name for block in part.blocks if plan.size(block) > ONE_READ],
          "uses": [other + 1 for other in sorted(part.uses, key=lambda other: (-part.uses[other], other))]} for part in plan.parts]}
 
 
@@ -157,8 +195,11 @@ def _split_text(report: dict[str, Any]) -> list[str]:
         uses = f", uses mostly {' and '.join(f'group {other}' for other in part['uses'][:2])}" if part["uses"] else ""
         lines += ["", f"Group {number}: {', '.join(part['about'])} ({size(part['bytes'])}{uses})", f"  {_markdown.some(part['names'], 12)}",
                   f"  lines {_markdown.some([f'{first}-{last}' if last > first else str(first) for first, last in part['lines']], 12)}"]
+        lines += [f"  One read does not show all of {_markdown.some(part['too_long'], 3)}: that has to be cut up inside."] if part["too_long"] else []
     them = "them" if len(report["shared"]) > 1 else "it"
-    return lines + (["", f"Most of the file uses {_markdown.some(report['shared'], 12)}: keep {them} where all groups can use {them}."] if report["shared"] else [])
+    lines += ["", f"Most of the file uses {_markdown.some(report['shared'], 12)}: keep {them} where all groups can use {them}."] if report["shared"] else []
+    outside = f"imports and what stands outside {report['inside']}" if report["inside"] else "imports and what else stands outside these definitions"
+    return lines + ([f"The remaining {size(report['rest'])}, {outside}, stay where they are."] if report["rest"] >= 1000 else [])
 
 
 def _text(report: dict[str, Any]) -> list[str]:
@@ -177,7 +218,6 @@ def _text(report: dict[str, Any]) -> list[str]:
         lines.append(issues["answer"])
     if since := report["since_kept"]:
         lines.append(f"Of the {since['changes']} changes kept before, {since['now']} are found now; it was {since['then']}.")
-    fine = _markdown.some(report["big_but_fine"], SHOWN)
     if report["obstacles"]:
         lines += ["", "What held the searches up, by the reading a fix saves"]
     elif measured["changes"]:
@@ -185,8 +225,11 @@ def _text(report: dict[str, Any]) -> list[str]:
     for item in report["obstacles"]:
         what = f"{_output.plural(item['files'], 'file')}, " if item["files"] > 1 else ""
         lines.append(f"  {item['saves']}%  {item['path']} ({what}{size(item['bytes'])}): {item['why']}. Helps {_output.plural(item['helps'], 'change')}, finds {item['finds']} more.")
-    lines += [f"  {fix.format('FILE' if kind == 'big' else 'it')}" for kind, fix in FIXES.items() if any(item["kind"] == kind for item in report["obstacles"])]
-    lines += [f"  Too big for one read as well, but splitting them would hardly have helped: {fine}"] if fine else []
+        lines += [f"    To leave one of those in searches, write these lines instead: {item['but']}"] if "but" in item else []
+    lines += [f"  {HIDE.format(', '.join(hidden))}"] if (hidden := [item["line"] for item in report["obstacles"] if "line" in item]) else []
+    lines += [f"  {SPLIT.format('FILE')}"] if any(item["kind"] == "big" for item in report["obstacles"]) else []
+    for held, why in (("big_but_fine", "splitting them would hardly have helped"), ("big_without_seam", "their definitions show no seam along which to split them")):
+        lines += [f"  Too big for one read as well, but {why}: {_markdown.some(report[held], SHOWN)}"] if report[held] else []
     if measured["failed"]:
         lines += ["", f"Found late or not at all ({len(measured['failed']) + measured['more_failed']}, the newest {len(measured['failed'])})" if measured["more_failed"] else "Found late or not at all",
                   *(f"  {item['commit'][:9]} {_markdown.brief(item['asked'], SUBJECT)}: {item['why']}" for item in measured["failed"])]

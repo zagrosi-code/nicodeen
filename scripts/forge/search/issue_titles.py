@@ -22,15 +22,20 @@ def _titles(root: Path, done: Replay) -> dict[str, str]:
         fields = " ".join(f"c{change.sha}: {CLOSED % whole[change.sha]}" for change in done.changes[at:at + AT_ONCE])
         answer = _pull_requests._query(place, f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {fields} }} }}")
         for field, commit in answer.items():
-            for pull in ((commit or {}).get("associatedPullRequests") or {}).get("nodes") or []:
-                found |= {field[1:]: issue["title"] for issue in pull["closingIssuesReferences"]["nodes"]}
+            for pull in _nodes(commit, "associatedPullRequests"):
+                found |= {field[1:]: issue["title"] for issue in _nodes(pull, "closingIssuesReferences")}
     return found
+
+
+def _nodes(held: dict[str, Any] | None, name: str) -> list[dict[str, Any]]:
+    """What GitHub lists under a name, without what this account may not see."""
+    return [node for node in ((held or {}).get(name) or {}).get("nodes") or [] if node]
 
 
 def measure(root: Path, done: Replay) -> dict[str, Any]:
     """How the changes whose issue is known come out in the words of its title, next to those of their commits."""
     said = {sha: title for sha, title in _titles(root, done).items() if len(asked(title)) > 1}
-    again = _replay.judged(root, done.sources, done.history, pinned=said, said=said)
+    _, again = _replay.judged(root, done.sources, done.history, pinned=said, said=said)
     known = {change.sha for change in again.changes}
     before, score = Score.sum([found for change, found in zip(done.changes, done.found) if change.sha in known]), again.score
     answer = (f"{score.of} of these changes closed an issue. In the words of its title a search finds {score.within} of them in time, in the words of the commit {before.within}."

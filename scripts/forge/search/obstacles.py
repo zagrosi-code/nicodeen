@@ -12,12 +12,14 @@ import re
 
 from ..changes import integrity as _integrity
 from . import split_plan as _split_plan
-from .code_search import Place, Ranked, Search, Sources, place
+from .code_search import Place, Ranked, Search, place
+from .own_code import Sources
 from .past_changes import Change
 from .replay import ONE_READ, Found, Replay, follow, opened
 
 PLANNED = 12  # Big files that are planned and replayed: those that cost the most reading.
 NEARLY = .9  # The share of a folder's files that a tool wrote from which the folder is the tool's.
+WORDS = re.compile(r"\.(?:md|mdx|rst|adoc|txt)$|(?:^|/)[A-Z]+$")  # Documents, and files such as CNAME.
 WORTH = .01  # The share of all reading that a fix has to save to be worth a line where it finds more changes,
 PLENTY = .05  # and where it finds none.
 FEW = 2  # Changes that a fix has to help, so that one odd commit asks for nothing.
@@ -32,7 +34,7 @@ class Fix:
     puts: Search
     turn: Callable[[Change], Change] = lambda change: change
     plan: _split_plan.Plan | None = None
-    by_hand: list[str] = field(default_factory=list)  # Those of the files that people wrote.
+    others: list[str] = field(default_factory=list)  # Code among the files that bears no sign of a tool, and documents, which people may have written.
     # What it does to the replays.
     helps: int = field(default=0)  # Changes that need less reading.
     saves: int = field(default=0)  # Bytes less for all of them.
@@ -92,7 +94,9 @@ def floods(sources: Sources, changes: Sequence[Change]) -> list[Fix]:
             continue
         # A folder that only leads to another one is not what a tool fills.
         path = f"{posixpath.commonpath([posixpath.dirname(file) for file in files])}/" if name.endswith("/") else name
-        fixes.append(Fix("flood", path, frozenset(files), Search([]), by_hand=sorted(files - made)))
+        # Where its name says so, all of a folder is the tool's.
+        documents = {file for file in sources.names if file.startswith(path) and WORDS.search(file)} if name.endswith("/") and sources.written(f"{path}a.py") else set()
+        fixes.append(Fix("flood", path, frozenset(files & made), Search([]), others=[*sorted(files - made), *sorted(documents)]))
         left -= files
     return fixes
 
@@ -102,14 +106,14 @@ def split(path: str, text: str, wanted: Collection[str]) -> Fix | None:
     plan = _split_plan.plan(path, text)
     if plan is None:
         return None
-    places = [replace(place(path, part.text, wanted), path=f"{path}#{number}") for number, part in enumerate(plan.parts, 1)]
+    places = [replace(place(path, part.text, wanted), path=f"{path}#{number}") for number, part in enumerate([plan.rest, *plan.parts]) if part.text]
 
     def turn(change: Change) -> Change:
         if path not in change.right:
             return change
         number, at = plan.find(change.right[path])
         right = {f"{path}#{number}" if name == path else name: at if name == path else where for name, where in change.right.items()}
-        return replace(change, right=right, own={**change.own, f"{path}#{number}": change.own.get(path, {})})
+        return replace(change, right=right, own=change.own | ({f"{path}#{number}": change.own[path]} if path in change.own else {}))
 
     return Fix("big", path, frozenset({path}), Search(places), turn, plan)
 
@@ -120,11 +124,23 @@ def worth(done: Replay, fixes: Sequence[Fix]) -> list[Fix]:
     return sorted((fix for fix in fixes if fix.saves >= (WORTH if fix.finds > 0 else PLENTY) * done.spent and fix.helps >= FEW), key=lambda fix: (-fix.saves, fix.path))
 
 
-def find(done: Replay) -> tuple[list[Fix], list[str]]:
-    """The fixes worth making, and the big files that a split would not make easier to find."""
-    sources = done.sources
-    big = [path for path in done.read if done.search.by_path[path].size > ONE_READ and path not in sources.made and PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES]
+@dataclass
+class Obstacles:
+    """The fixes worth making, and of the other files that are too big for one read: those that a split would hardly make easier to find, those
+    whose definitions show no seam, and those that were not tried because searches read less of them."""
+    fixes: list[Fix]
+    fine: list[str]
+    whole: list[str]
+    untried: list[str]
+
+
+def find(done: Replay) -> Obstacles:
+    sources, flooded = done.sources, floods(done.sources, done.changes)
+    theirs = sources.made.union(*(fix.others for fix in flooded))
+    big = [path for path in done.read if done.search.by_path[path].size > ONE_READ and path not in theirs and PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES]
     big.sort(key=lambda path: (-done.read[path], path))
     wanted = {word for change in done.changes for word in change.words}
-    fixes = worth(done, [*floods(sources, done.changes), *filter(None, (split(path, sources.code[path], wanted) for path in big[:PLANNED]))])
-    return fixes, [path for path in big if not any(path in fix.hides for fix in fixes)]
+    splits = {path: split(path, sources.code[path], wanted) for path in big[:PLANNED]}
+    fixes = worth(done, [*flooded, *filter(None, splits.values())])
+    listed = {fix.path for fix in fixes}
+    return Obstacles(fixes, [path for path, fix in splits.items() if fix and path not in listed], [path for path, fix in splits.items() if not fix], big[PLANNED:])

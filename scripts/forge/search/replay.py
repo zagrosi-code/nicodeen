@@ -5,11 +5,15 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from . import code_search as _code_search
+from . import own_code as _own_code
 from . import past_changes as _past_changes
-from .code_search import Place, Search, Sources
+from .agent_ready_cli import PLACES, THEN
+from .code_search import Place, Search
+from .own_code import Sources
 from .past_changes import Change, History
 
 ONE_READ = 40_000  # Bytes that one call shows in Claude Code, Codex and Gemini CLI alike; past them each cuts something off.
@@ -30,8 +34,8 @@ class Found:
 
 
 def opened(ranked: Iterable[Place], change: Change) -> tuple[Found, dict[str, int]]:
-    """Open the places in order, each as far as one call shows it, and page through the right one until its changed lines come up; and what
-    was read of each file."""
+    """Open the places in order, each as far as one call shows it, and page through the first right one until its changed lines come up; and
+    what was read of each file."""
     seen: dict[str, int] = {}
     read = 0
     for place in ranked:
@@ -74,12 +78,11 @@ class Replay:
     """Past changes replayed as searches in the project as it stands."""
     sources: Sources
     history: History
+    search: Search
     changes: list[Change]
     left_out: Counter[str]
-    search: Search
     found: list[Found]
     read: Counter[str]  # Bytes that the searches took of each file.
-    kept: dict[str, Found]  # What the changes that were asked for by name come to.
 
     @property
     def score(self) -> Score:
@@ -91,28 +94,33 @@ class Replay:
         return sum(one.read for one in self.found)
 
     def guided(self) -> list[Found]:
-        """The same changes looked up with `where`, which ranks hand-written code alone and knows the changes that were older then."""
-        written = Search(place for place in self.search.places if place.path not in self.sources.made)
-        past = _past_changes.Past(self.history)
-        return [follow((place for _, place in written.guided(change.words, past.like(change.words, change.age), change.own)), change) for change in self.changes]
+        """The same changes looked up with `where`, which ranks hand-written code alone, knows the changes that were older then, and names no
+        more places than it prints."""
+        words = {word for change in self.changes for word in change.words}
+        written = Search(_code_search.place(path, text, words, closely=True) for path, text in self.sources.code.items() if path not in self.sources.made)
+        past, found = _past_changes.Past(self.history), []
+        for change in self.changes:
+            ranked = written.guided(change.words, past.like(change.words, change.age), change.own)
+            found.append(follow(islice((place for _, place in ranked if place.path not in change.absent), PLACES + THEN), change))
+        return found
 
 
-def replay(root: Path, *, most: int, pinned: Collection[str] = ()) -> Replay:
-    """The last changes, and those `pinned` by the start of their names; with `most` 0 only the latter."""
-    return judged(root, _code_search.read(root), _past_changes.read(root), most=most, pinned=pinned)
+def replay(root: Path, *, most: int, pinned: Collection[str] = ()) -> tuple[Replay, Replay]:
+    """The last changes, and those `pinned` by the start of their names."""
+    return judged(root, _own_code.read(root), _past_changes.read(root), most=most, pinned=pinned)
 
 
-def judged(root: Path, sources: Sources, history: History, *, most: int = 0, pinned: Collection[str] = (), said: Mapping[str, str] = {}) -> Replay:
+def judged(root: Path, sources: Sources, history: History, *, most: int = 0, pinned: Collection[str] = (), said: Mapping[str, str] = {}) -> tuple[Replay, Replay]:
     """The same with a project that was read before, and with what was `said` elsewhere in place of a commit's subject."""
-    changes, kept, left_out = _past_changes.requests(root, sources, history, most=most, pinned=pinned, said=said)
-    changes = changes if most else kept
-    wanted = {word for change in (*changes, *kept) for word in change.words}
+    last, kept, left_out = _past_changes.requests(root, sources, history, most=most, pinned=pinned, said=said)
+    wanted = {word for change in (*last, *kept) for word in change.words}
     search = Search(_code_search.place(path, text, wanted) for path, text in sources.code.items())
-    done = Replay(sources, history, changes, left_out, search, [], Counter(), {})
-    for change in changes:
-        found, seen = opened((place for _, place in search.plain(change.words, change.own)), change)
-        done.found.append(found)
-        done.read.update(seen)
-    known = {change.sha: found for change, found in zip(changes, done.found)}
-    done.kept = {change.sha: known.get(change.sha) or follow((place for _, place in search.plain(change.words, change.own)), change) for change in kept}
-    return done
+    results = {change.sha: opened((place for _, place in search.plain(change.words, change.own)), change) for change in {change.sha: change for change in (*last, *kept)}.values()}
+
+    def replayed(changes: list[Change], left_out: Counter[str]) -> Replay:
+        read: Counter[str] = Counter()
+        for change in changes:
+            read.update(results[change.sha][1])
+        return Replay(sources, history, search, changes, left_out, [results[change.sha][0] for change in changes], read)
+
+    return replayed(last, left_out), replayed(kept, Counter())

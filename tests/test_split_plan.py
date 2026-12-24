@@ -34,7 +34,7 @@ def test_a_file_splits_where_its_definitions_use_one_another(tmp_path):
     git(root, "add", "-A")
     plan = split(root, "big.py")
     assert [{name.partition("_")[0] for name in part["names"]} for part in plan["parts"]] == [{"invoice"}, {"stock"}, {"letter"}]
-    assert plan["kept"] == 100 and all(part["bytes"] <= 40_000 for part in plan["parts"])
+    assert plan["kept"] == 100 and all(part["bytes"] <= 30_000 for part in plan["parts"])
 
 
 # What opens the file, a function with NAME, LINES and CALL to fill in, what one of its lines says, how the function before is called, and the end.
@@ -73,6 +73,45 @@ def test_what_all_parts_use_ties_none_of_them_together(forge):
     text = "def money(total):\n    return round(total, 2)\n\n\n" + families(KINDS).replace("    return ", "    money(total)\n    return ")
     plan = forge.split_plan.plan("till.py", text)
     assert plan.shared == ["money"] and [{block.name.partition("_")[0] for block in part.blocks} - {"money"} for part in plan.parts] == [{kind} for kind in KINDS]
+
+
+def rows(count, line="    total += 1  # keeps this as long as real code is"):
+    return f"{line}\n" * count
+
+
+def names(plan):
+    return [[block.name for block in part.blocks] for part in plan.parts]
+
+
+def test_two_big_classes_are_two_parts(forge):
+    text = "\n\n".join(f"class {name}:\n    def total(self):\n{rows(200)}" for name in ("Invoice", "Letter")) + "\n\ndef small(): ...\n"
+    assert names(forge.split_plan.plan("till.py", text)) == [["Invoice"], ["Letter", "small"]]
+
+
+def test_one_long_function_has_no_seam(forge):
+    # What stands inside it shares its variables, so none of that could stand elsewhere.
+    text = "export function open(total) {\n" + "".join(f"  const {kind} = () => {{\n{rows(80, '    total += 1; // as long as real code is')}  }};\n" for kind in KINDS) + "}\n"
+    assert forge.split_plan.plan("till.js", text) is None
+
+
+def test_the_comments_and_decorators_of_a_definition_go_with_it(forge):
+    front = "# About the {0}.\n@route(\n    '/{0}',\n    methods=['GET'],\n)\n@cached\ndef {0}(total):\n"
+    text = "import os\n\n\n" + "\n\n".join(front.format(kind) + rows(150) for kind in KINDS)
+    plan = forge.split_plan.plan("till.py", text)
+    assert [part.text.startswith(front.format(kind)) for part, kind in zip(plan.parts, KINDS, strict=True)] == [True] * 3 and plan.rest.text == "import os\n\n\n"
+
+
+def test_rust_tests_are_a_part_and_code_in_a_string_is_none(forge):
+    text = "".join(f"pub fn {kind}(total: i64) {{\n{rows(150, '    total += 1; // as long as real code is')}}}\n\n" for kind in KINDS[:2])
+    text += f'const PAGE: &str = r#"\n{rows(20, "fn hidden() {}")}"#;\n\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn adds() {{\n{rows(150, "        total += 1; // as long as real code is")}    }}\n}}\n'
+    assert names(forge.split_plan.plan("till.rs", text)) == [["invoice"], ["stock", "PAGE"], ["tests"]]
+
+
+def test_a_group_in_go_is_one_definition(forge):
+    group = "const (\n\tOpen = iota\n\tPaid\n)\n\n"
+    text = "package shop\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n" + group + "\n".join(f"func {kind}(total int) {{\n{rows(200, chr(9) + 'total += 1 // as long as real code is')}}}\n" for kind in KINDS)
+    plan = forge.split_plan.plan("till.go", text)
+    assert names(plan) == [["Open", "invoice"], ["stock"], ["letter"]] and plan.parts[0].text.startswith(group)
 
 
 @pytest.mark.parametrize("text", ["", "VALUES = {\n" + "    1: 2,\n" * 9000 + "}\n", "def broken(:\n" * 3])

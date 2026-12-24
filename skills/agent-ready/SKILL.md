@@ -38,41 +38,45 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty agent-ready --target-
 ```
 
 It takes the last 300 commits that changed existing code, searches today's files for the words of each subject and
-reads on until the changed lines come up. No model, network or project code runs, and two runs agree.
+reads on until the lines one of them changed come up. No model, network or project code runs, and two runs agree.
 
 - Pass on its first line as it stands, then what held the searches up. A subject is easier to search for than what a
   user writes; `--issues` also asks GitHub for the titles of the issues behind the changes.
-- Open three of the changes that failed: a subject such as "address feedback" is no fault of the code. Under 30
-  changes, go by the reasons, not the share.
+- Open three of the changes that failed: a subject such as "Add deprecation warning" says nothing of the place. Under
+  30 changes, go by the reasons, not the share.
 - Compare it only with this project's earlier number. Small libraries come out far higher than large applications.
 
-Asked only to look, stop here. Otherwise save where you start, so that the same changes are measured after each fix:
+Asked only to look, stop here. Asked only how a file would split, or only for the check, go straight to that part.
+
+## Fix what the user picks
+
+The list holds only fixes that saved reading in a replay, the most first. Show it and let the user pick: hiding files
+and moving code are theirs to decide. If it is empty, say that no fix would have saved much. Save where you start, so
+that the same changes are measured after each fix:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty agent-ready --keep --target-dir "{target_dir}"
 ```
 
-## Fix in the order listed
+Make each fix once, measure again, and take back what doesn't help unless the user wants it anyway.
 
-The list holds only fixes that saved past changes reading in a replay, the most first. Make one at a time and measure
-again. Take back what doesn't help, unless the user wants it for another reason.
-
-1. **Files a tool wrote, or that come from elsewhere.** Find out who needs them in Git: a published site, a package,
-   a build without network. If nobody does, ask the user, then list them in `.gitignore` and run `git rm -r --cached`.
-   If they stay, name them in `.ignore`, which `rg` follows, the search of Codex and Gemini CLI. Claude Code's `grep`
-   follows only a `.gitignore` in or below the folder it searches: put one with `*` and `!.gitignore` into that folder;
-   new files there then need `git add -f`. Lock files and migrations stay in Git.
+1. **Files a tool wrote, or that come from elsewhere.** Put the report's line into `.ignore`: searches pass over the
+   files, and nothing else changes. Read [generated files](references/generated-files.md) first.
 2. **Files too big for one read.** `agent-ready --split FILE` groups the definitions that use one another. That is a
-   draft: read the file, name each part after what it does, keep the public names where callers expect them, and move
-   the code with [Cleanup](../cleanup/SKILL.md), which proves that it behaves the same.
-3. **Changed often, and no test found.** Offer [Write tests](../write-tests/SKILL.md). Where the report can't tell how
-   to run one test file, find out, run it and put the command into `AGENTS.md`.
-4. **Instructions that lead nowhere or are too long.** Follow [Agent instructions](../agents-md/SKILL.md).
-5. **No word on what a file is for.** Where `where` can only list a file's definitions and you touch it anyway, open it
-   with one sentence in the words people ask with.
+   draft: read the file, name each part after what it does, keep public names where callers expect them, and move the
+   code with [Cleanup](../cleanup/SKILL.md), which proves that it behaves the same.
 
-Leave vague file names, import cycles and equal names alone: in replays on fourteen projects they held up no search. The
-same goes for big files that, by the report, a split would hardly have helped.
+The rest of the report helps once an agent is in the right file, and doesn't move the number:
+
+- **Changed often, and no test found.** Offer [Write tests](../write-tests/SKILL.md). Where the report can't tell how
+  to run one test file, find out, run it and offer to write the command into `AGENTS.md`, or `CLAUDE.md` where only
+  that exists.
+- **Instructions that lead nowhere, are too long or are missing.** Follow [Agent instructions](../agents-md/SKILL.md).
+- **No word on what a file is for.** Where `where` can only list a file's definitions and you change it anyway, open it
+  with one sentence in the words people ask with.
+
+Leave vague file names, import cycles and equal names alone: in replays on fourteen projects they held up no search. Nor
+did the big files that, by the report, a split would hardly have helped.
 
 ## Look a place up
 
@@ -80,21 +84,20 @@ same goes for big files that, by the report, a split would hardly have helped.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty where --target-dir "{target_dir}" overdue invoice reminder
 ```
 
-It names the five places to open first: the line, what the file is for, its tests with the command that runs them, and
-why it came up. Give it words that names in the code would hold. The report's second line says how many past changes it
-finds, next to plain search.
+It names the five places to open first, each with its line, what the file is for, its tests, the command that runs them
+and why it came up. Give it words that names in the code would hold. The report's second line says how many past changes
+it finds, next to plain search.
 
 ## Keep it so
 
-1. Run `--keep` again. It only lowers what it holds, and `.nicodeen/agent-ready.json` belongs in the commit.
+1. Run `--keep` again. It only lowers what it holds. Commit `.nicodeen/agent-ready.json`.
 2. `agent-ready --check` then fails when a file outgrows its kept size by more than 5%, a new one passes 40,000 bytes,
-   new generated files turn up in searches, a new file doesn't say what it is for where nearly all others do, or
-   clearly fewer of the kept changes are found.
-3. Offer it for [CI](https://zagrosi-code-nicodeen.docs7.io/agent-ready#keep-it-so), whose checkout needs the full
-   history, or as a [finish check](../guardrails/SKILL.md) beside the commands that one runs already.
-4. When it fails, fix the cause. Only the user raises a number in the file, and only for a file that has to grow.
+   new generated files turn up in searches, a new file doesn't say what it is for in a language where at least 80% of
+   ten or more files do, or clearly fewer of the kept changes are found.
+3. Offer it for CI or as a finish check: [let a check hold it](references/keep.md).
+4. When it fails, fix the cause. Only the user raises a number in the file, for code that has to grow.
 
 ## Finish
 
-Say how many of the same changes were found before and are now, which fix did it, what the check holds and what you left,
-with the reason. The replay counts bytes of reading: promise no saving in tokens, time or solved tasks.
+Say how many of the same changes were found before and are now, which fix did it, what the check holds and what you left
+and why. The replay counts bytes of reading: promise no saving in tokens, time or solved tasks.

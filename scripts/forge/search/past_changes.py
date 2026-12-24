@@ -5,30 +5,51 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import re
+from typing import NamedTuple
 
+from ..changes import diffs as _diffs
 from ..changes import provenance as _provenance
-from .code_search import MADE, Sources, count, is_code
+from .code_search import Place, named, place
+from .own_code import CODE, Sources
 from .request_words import asked
 
 COMMITS = 3000  # How far back to read; some thousand hold the few hundred changes that can be judged.
 FILES = 8  # A change to more code files than this asks for several places at once.
 SWEEP = 20  # Files past which a commit says little about any of them.
-KEPT_BY_ALL = .4  # The share of all changes that touches a file which only keeps books, such as a list of hashes.
+KEPT_BY_ALL, ALONE = .6, .25  # A file that only keeps books, such as a list of hashes, is touched by this share of all changes and rarely alone.
 SPREAD = 3  # Files past which a line says nothing about where it went.
-LOG = ("-c", "core.quotePath=false", "-c", "diff.renames=true", "-c", "diff.renameLimit=2000", "log", "--no-ext-diff", "--no-textconv", "--no-color")
-COMMIT = re.compile(r"\x1e([0-9a-f]{40,64})\x1f([^\x1f]*)\x1f([^\x1d]*)\x1d")
+# A user may have set any of this otherwise.
+LOG = ("-c", "core.quotePath=false", "-c", "diff.renameLimit=2000", "log", "--no-ext-diff", "--no-textconv", "--no-color", "--encoding=UTF-8")
+PATCH = ("-M", "-p", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", "--diff-algorithm=default", "--indent-heuristic")
+COMMIT = re.compile(rb"\x1e([0-9a-f]{40,64})\x1f([0-9a-f ]*)\x1f([^\x1f]*)\x1f([^\x1d]*)\x1d")
 BOT = re.compile(r"\[bot\]|\b(?:dependabot|renovate|github-actions|greenkeeper|snyk)\b|[-_ ]bot$|^bot[-_ ]", re.IGNORECASE)
-# Subjects that ask for no place in the code: releases, merges, reverts, other people's versions, work on something else than code, and work
-# that says nothing about itself.
+# Subjects that ask for no place in the code: releases, merges, reverts, other people's versions, work on something else than code, and answers
+# to a review. An application may release stock, merge contacts or show comments, so one such word alone is not enough.
 ROUTINE = re.compile(
-    r"^\W*(?:(?:docs?|style|ci|tests?|build)(?:\([^)]*\))?!?:|merge\b|revert\b|bump\b|release\b|v?\d+\.\d+|version\b|prepare\b.*\brelease|wip\b|typos?\b|changelog\b|back-?port\b|cherry-?pick"
-    r"|update (?:the )?(?:changelog|dependenc|lock|snapshots?|contributors|translations?)|(?:chore|build|fix)\((?:deps|release)[^)]*\)|deps?\b"
-    r"|\[?automated|auto-?update|sync\b|(?:fix|apply|address)\w*\b.*\b(?:review|suggestions?|feedback|comments?)\b)"
-    r"|\bbump(?:s|ing|ed)?\b.*\b(?:from|to) v?\d", re.IGNORECASE)
+    r"^\W*(?:(?:docs?|style|ci|tests?|build|deps|release|revert|merge)(?:\([^)]*\))?!?:|(?:chore|build|fix)\((?:deps|release)[^)]*\)|deps?\b|bump\b|wip\b|changelog\b|back-?port\b|cherry-?pick"
+    r"|merged? (?:(?:branch|commit|pull request|pr|remote|tag|upstream|origin|main|master|develop|changes|latest|from|into|with|back)\b|\W)"
+    r"|revert(?:s|ed)?\b(?! (?:button|link|icon|menu|dialog|modal|action|option)\b)"
+    r"|release\w*\b(?:\W*$|\W*v?\d|\W*(?:notes?|candidate|version|commit|branch|of|for)\b|.*\bv?\d+\.\d+)|prepare\b.*\brelease|v?\d+\.\d+|version\b\W*(?:$|v?\d|(?:bump|packages?|updates?|to)\b)"
+    r"|update (?:the )?(?:[\w.-]*changelog|dependenc(?:y|ies)\b|(?:deps|snapshots?|contributors|translations?|lock|[\w.-]*lock ?files?|[\w-]+[.-]lock(?:\.\w+)?)(?: files?)?\W*(?:$|\(|for\b|from\b|to\b))"
+    r"|\[?automated\W+(?:commit|change|update|rollback|release|sync|merge|import|pr|pull)|auto-?update\W*(?:$|deps|dependenc|lock)"
+    r"|sync\w*\b(?:\W*$|.*\b(?:upstream|main|master|develop|trunk|fork|submodules?|lock ?files?)\b)"
+    r"|(?:fix|appl|address|resolv|incorporat)\w*\b.*\b(?:(?:code|pr|peer)[ -]?review|review(?:er)?(?:'s|s)? (?:comments?|feedback|suggestions?|remarks?|notes?|nits?|findings?)|pr (?:comments?|feedback)|suggestions? from)\b"
+    r"|appl(?:y|ied) suggestions?\W*$|address\w* (?:\w+ ){0,3}(?:comments?|feedback|nits?|remarks?|review)\b)"
+    r"|\bbump(?:s|ing|ed)?\b.*\b(?:from|to) v?\d|\b(?:typos?|spelling|grammar|grammatical|capitali[sz]ation)\b.*\b(?:comments?|docstrings?|docs?|documentation|readme|history|changelog)\b", re.IGNORECASE)
+# A line that brings in what other files hold: several do, wherever the code went that needed it.
+BRINGS = re.compile(r"(?:import|from|use|using|require(?:_relative|_once)?|include|#\s*include|package|namespace|export\b.*\bfrom)\b")
+
+
+class File(NamedTuple):
+    """What became of a file in a commit, in Git's word for it, its name before and after, and the one it has now."""
+    status: str
+    old: str
+    new: str
+    now: str
 
 
 @dataclass(frozen=True)
@@ -36,7 +57,7 @@ class Commit:
     sha: str
     author: str
     subject: str
-    files: tuple[tuple[str, str, str], ...]  # What Git says became of each, its name after the commit and the one it has now.
+    files: tuple[File, ...]
 
     @property
     def by_bot(self) -> bool:
@@ -50,7 +71,7 @@ class Change:
     subject: str
     words: tuple[str, ...]
     right: dict[str, int]  # Each file it edited, and how many bytes into it the middle one of its lines stands.
-    own: dict[str, Counter[str]]  # The words that its own lines brought to a file, which nobody could have searched for.
+    own: dict[str, Place]  # What it brought to a file itself, which nobody could have searched for.
     absent: frozenset[str]  # Files it created, which were not there to be found.
     age: int  # How many commits are newer.
 
@@ -62,49 +83,40 @@ class History:
     moved: dict[str, str]  # What a file is called now that had this name once.
 
 
-def _log(root: Path, *args: str, data: bytes | None = None) -> bytes | None:
-    """What `git log` says, or None where a partial clone left out the older versions of files that it needs."""
-    try:
-        return _provenance.git_bytes(root, *LOG, *args, data=data)
-    except ValueError as exc:
-        if "promisor" not in str(exc):
-            raise
-        return None
-
-
 def read(root: Path, most: int = COMMITS) -> History:
     if _provenance.commit_id(root, "HEAD") is None:  # Nothing is committed yet.
         return History([], False, {})
-    # A partial clone still knows the files that moved as they were.
-    raw = next(filter(None, (_log(root, "-z", "--no-merges", moved, f"-{most}", "--name-status", "--format=%x1e%H%x1f%an%x1f%s%x1d", "HEAD") for moved in ("-M", "-M100%"))), b"")
+    listing = ("-z", "--no-merges", f"-{most}", "--name-status", "--format=%x1e%H%x1f%P%x1f%an%x1f%s%x1d", "HEAD", "--")
+    try:
+        raw = _provenance.git_bytes(root, *LOG, "-M", *listing)
+    except ValueError:  # A partial clone lacks what older files held, but still knows those that moved as they were.
+        raw = _provenance.git_bytes(root, *LOG, "-M100%", *listing)
+    shallow = (_provenance.git(root, "rev-parse", "--is-shallow-repository") or "").strip() == "true"
+    waiting = _provenance.git_bytes(root, "diff", "-M", "--name-status", "-z", "--diff-filter=R", "HEAD", "--").split(b"\0")
+    today = {_diffs._decoded(old): _diffs._decoded(new) for old, new in zip(waiting[1::3], waiting[2::3])}  # So far only moves that are not committed.
     commits: list[Commit] = []
-    waiting = _provenance.git(root, "diff", "-M", "--name-status", "-z", "--diff-filter=R", "HEAD", "--") or ""
-    today = dict(zip(*[iter(waiting.split("\0")[at] for at in range(waiting.count("\0")) if at % 3)] * 2))  # So far only moves that are not committed.
-    parts = COMMIT.split(raw.decode("utf-8", "replace"))[1:]
-    for sha, author, subject, rest in zip(*(parts[at::4] for at in range(4))):
-        names, files, moved = iter(rest.strip("\0\n").split("\0")), [], {}
+    parts = COMMIT.split(raw)[1:]
+    for sha, parents, author, subject, rest in zip(*(parts[at::5] for at in range(5))):
+        if shallow and not parents:  # Where the clone ends, a commit seems to add all there is.
+            continue
+        names, files, moved = iter(rest.strip(b"\0\n").split(b"\0")), [], {}
         for status in filter(None, names):
-            old = next(names, "")
-            new = next(names, "") if status[0] in "RC" else old
-            files.append((status[0], new, today.get(new, new)))
-            if status[0] == "R":
+            old = _diffs._decoded(next(names, b""))
+            new = _diffs._decoded(next(names, b"")) if status[:1] in b"RC" else old
+            files.append(File(status[:1].decode(), old, new, today.get(new, new)))
+            if status[:1] == b"R":
                 moved[old] = today.get(new, new)
         today |= moved
-        commits.append(Commit(sha, author, subject, tuple(files)))
-    shallow = (_provenance.git(root, "rev-parse", "--is-shallow-repository") or "").strip() == "true"
+        commits.append(Commit(sha.decode(), author.decode("utf-8", "replace"), subject.decode("utf-8", "replace"), tuple(files)))
     return History(commits, shallow, today)
 
 
-def _source(name: str) -> bool:
-    return is_code(name) and not MADE.search(name)
-
-
-def _bookkeeping(commits: Iterable[Commit]) -> set[str]:
+def _bookkeeping(commits: Iterable[Commit], sources: Sources) -> set[str]:
     """Files that most changes touch whatever they are about."""
-    changes = [{now for *_, now in commit.files if _source(now)} for commit in commits if len(commit.files) <= SWEEP]
-    touched = Counter(name for names in changes for name in names)
+    changes = [{file.now for file in commit.files if sources.written(file.now)} for commit in commits if len(commit.files) <= SWEEP]
+    touched, alone = Counter(name for names in changes for name in names), Counter(name for names in changes if len(names) == 1 for name in names)
     judged = sum(map(bool, changes))
-    return {name for name, times in touched.items() if judged >= 20 and times > KEPT_BY_ALL * judged}
+    return {name for name, times in touched.items() if judged >= 20 and times > KEPT_BY_ALL * judged and alone[name] < ALONE * times}
 
 
 @dataclass(frozen=True)
@@ -112,65 +124,84 @@ class _Asking:
     """A commit that asks for something, with its words and the source files it touched."""
     age: int
     commit: Commit
+    subject: str
     words: tuple[str, ...]
-    files: list[tuple[str, str, str]]
+    files: list[File]
     newest: bool  # Whether it counts among the last ones, or only because it is asked for by name.
 
 
-def _asking(history: History, most: int, pinned: Collection[str], said: Mapping[str, str], left_out: Counter[str]) -> list[_Asking]:
-    """The commits that can be replayed, the newest first."""
-    books, seen, found = _bookkeeping(history.commits), set(), []
+def _asking(history: History, sources: Sources, most: int, pinned: Collection[str], said: Mapping[str, str]) -> tuple[list[_Asking], list[tuple[int, str]]]:
+    """The commits that can be replayed, the newest first, and why others can't, each with how many are newer."""
+    books, seen, found, others = _bookkeeping(history.commits, sources), set(), [], []
     for age, commit in enumerate(history.commits):
         kept, full = commit.sha[:12] in pinned, len(seen) >= most
         if full and not kept:
             continue
-        files = [file for file in commit.files if file[0] != "D" and _source(file[1]) and file[2] not in books]
-        words = asked(said.get(commit.sha[:12], commit.subject))
+        code = [file for file in commit.files if file.status != "D" and sources.written(file.new)]
+        files = [file for file in code if file.now not in books]
+        words = asked(subject := said.get(commit.sha[:12], commit.subject))
         why = ("made by a bot" if commit.by_bot else "a release, a merge or housekeeping" if ROUTINE.search(commit.subject)
-               else "edits no code that was there before" if not any(status in "MR" for status, *_ in files)
+               else "edits no code that was there before" if not any(file.status in "MR" for file in code)
+               else "edits only what nearly every change edits" if not any(file.status in "MR" for file in files)
                else f"touches more than {FILES} code files" if len(files) > FILES
                else "says too little to search for" if len(words) < 2 else "says the same as a newer one" if frozenset(words) in seen else "")
         if why and not full:
-            left_out[why] += 1
+            others.append((age, why))
         if not why or kept:
-            found.append(_Asking(age, commit, words, files, not why and not full))
+            found.append(_Asking(age, commit, subject, words, files, not why and not full))
         if not why:
             seen.add(frozenset(words))
-    return found
+    return found, others
 
 
-def _wrote(root: Path, commits: Iterable[Commit]) -> dict[str, dict[str, set[str]]]:
-    """The lines each commit wrote to each file, as they are told apart: without the spaces around them, and only those that say something."""
-    shas = "\n".join(commit.sha for commit in commits).encode()
-    raw = _log(root, "--no-walk=unsorted", "--stdin", "-M", "-p", "--unified=0", "--format=%x1e%H", data=shas) if shas else b""
-    if raw is None:
-        raise ValueError("This partial clone lacks the older versions of files that past changes are read from. Fetch them once: git fetch --refetch --no-filter")
-    wrote: dict[str, dict[str, set[str]]] = {}
-    parts = re.split(r"(?m)^\x1e([0-9a-f]{40,64})$", raw.decode("utf-8", "replace"))[1:]
+Lines = Counter[str]  # Lines without the spaces around them, by how often they were written.
+Standing = dict[str, dict[str, list[int]]]  # Where a line stands today: in each file, the bytes at which it starts.
+
+
+def _wrote(root: Path, commits: Iterable[Commit]) -> dict[str, dict[str, Lines]]:
+    """The lines each commit wrote to each code file."""
+    if not (shas := "\n".join(commit.sha for commit in commits)):
+        return {}
+    endings = (f":(icase)*{ending}" for ending in sorted(CODE))
+    try:
+        raw = _provenance.git_bytes(root, *LOG, "--no-walk=unsorted", "--stdin", *PATCH, "--format=%x1e%H", "--", *endings, data=shas.encode())
+    except ValueError as exc:
+        if not _provenance.git(root, "config", "--get-regexp", r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$", check=False):
+            raise
+        raise ValueError("This partial clone lacks the older versions of files that past changes are read from. Fetch them once: git fetch --refetch --no-filter") from exc
+    wrote: dict[str, dict[str, Lines]] = {}
+    parts = re.split(rb"(?m)^\x1e([0-9a-f]{40,64})$", raw)[1:]
     for sha, body in zip(parts[::2], parts[1::2]):
-        files, lines = wrote.setdefault(sha, {}), None
-        for line in body.split("\n"):
-            if line.startswith("+++ "):
-                name = line[4:].rstrip("\t\r").strip('"')
-                lines = files.setdefault(name[2:], set()) if name.startswith("b/") and _source(name) else None
-            elif line.startswith("+") and lines is not None and telling(line := line[1:].strip()):
-                lines.add(line)
+        files, lines = wrote.setdefault(sha.decode(), {}), None
+        for line in body.split(b"\n"):
+            if line.startswith(b"+++ "):
+                name = line[4:].rstrip(b"\t\r")
+                name = _diffs.git_name(name.decode("utf-8", "surrogateescape")) if name.startswith(b'"') else _diffs._decoded(name)
+                lines = files.setdefault(name[2:], Counter()) if name.startswith("b/") else None
+            elif line.startswith(b"+") and lines is not None and (bare := line[1:].strip()):
+                lines[bare.decode("utf-8", "replace")] += 1
     return wrote
 
 
 def telling(line: str) -> bool:
     """Whether a line is particular enough to be followed to another file."""
-    return len(line) >= 12 and len(re.findall(r"\w{2,}", line)) >= 2
+    return len(line) >= 12 and len(re.findall(r"\w{2,}", line)) >= 2 and not BRINGS.match(line)
 
 
-def _standing(sources: Sources, wanted: set[str]) -> dict[str, list[tuple[str, int]]]:
-    """Where each of these lines stands today: the file and the byte at which the line starts."""
-    found: dict[str, list[tuple[str, int]]] = defaultdict(list)
+def _standing(sources: Sources, asking: Iterable[_Asking], wrote: Mapping[str, Mapping[str, Lines]]) -> Standing:
+    """Where the lines that these changes wrote stand today: those that tell something anywhere, and the others in the same file."""
+    anywhere: set[str] = set()
+    inside: dict[str, set[str]] = defaultdict(set)
+    for item in asking:
+        for file in item.files:
+            for line in wrote.get(item.commit.sha, {}).get(file.new, ()):
+                (anywhere if telling(line) else inside[file.now]).add(line)
+    found: Standing = defaultdict(dict)
     for path, text in sources.code.items():
-        at = 0
+        at, here = 0, inside.get(path, frozenset())
         for line in text.split("\n"):
-            if (bare := line.strip()) in wanted:
-                found[bare].append((path, at))
+            if (bare := line.strip()) in anywhere or bare in here:
+                found[bare].setdefault(path, []).append(at)
             at += len(line) + 1 if line.isascii() else len(line.encode()) + 1
     return found
 
@@ -179,58 +210,73 @@ def requests(root: Path, sources: Sources, history: History, *, most: int, pinne
              said: Mapping[str, str] = {}) -> tuple[list[Change], list[Change], Counter[str]]:
     """The last changes that can be judged, newest first, those `pinned` by the start of their names wherever they are, and why others were left
     out. What a change is asked for with is its subject, unless `said` holds something else."""
-    left_out: Counter[str] = Counter()
     # Some lines are gone by now, and their changes with them, so look at more than are needed.
-    asking = _asking(history, most * 2, pinned, said, left_out)
+    asking, others = _asking(history, sources, most * 2, pinned, said)
     wrote = _wrote(root, (item.commit for item in asking))
-    standing = _standing(sources, {line for files in wrote.values() for lines in files.values() for line in lines})
+    standing = _standing(sources, asking, wrote)
     newest: list[Change] = []
     kept: list[Change] = []
     for item in asking:
         wanted = item.newest and len(newest) < most
         if not wanted and item.commit.sha[:12] not in pinned:
             continue
-        lines = wrote.get(item.commit.sha, {})
-        right = _right([(now, lines.get(new, set())) for status, new, now in item.files if status in "MR"], standing)
-        right = {path: at for path, at in right.items() if path not in sources.made}
-        if not right:
-            left_out["what it wrote is gone, or a tool wrote it"] += wanted
+        change = _change(item, sources, wrote.get(item.commit.sha, {}), standing)
+        if change is None:
+            others += [(item.age, "what it wrote is gone, or a tool wrote it")] if wanted else []
             continue
-        touched = {now for *_, now in item.files} | right.keys()
-        own: dict[str, Counter[str]] = defaultdict(Counter)
-        for line in set().union(*lines.values()):
-            for path, _ in standing.get(line, ()):
-                if path in touched:
-                    own[path] += count(line, item.words)
-        absent = frozenset(now for status, _, now in item.files if status in "AC") - right.keys()
-        sha = item.commit.sha[:12]
-        change = Change(sha, said.get(sha, item.commit.subject), item.words, right, dict(own), absent, item.age)
         if wanted:
             newest.append(change)
         if change.sha in pinned:
             kept.append(change)
-    return newest, kept, +left_out
+    oldest = newest[-1].age if newest and len(newest) == most else len(history.commits)
+    return newest, kept, Counter(why for age, why in others if age < oldest)
 
 
-def _right(files: list[tuple[str, set[str]]], standing: dict[str, list[tuple[str, int]]]) -> dict[str, int]:
-    """The files that hold what a change wrote to files that were there before, wherever that code went since, with its middle line in each."""
-    found: dict[str, int] = {}
-    for name, lines in files:
-        places: dict[str, list[int]] = defaultdict(list)
-        votes: Counter[str] = Counter()
-        for line in lines:
-            homes = {path for path, _ in standing.get(line, ())}
-            if name in homes:
-                homes = {name}
-            if len(homes) <= SPREAD:
-                votes.update(homes)
-                for path, at in standing.get(line, ()):
-                    if path in homes:
-                        places[path].append(at)
-        for path, count_ in votes.items():
-            if count_ * 3 >= max(votes.values()):
-                found[path] = sorted(places[path])[len(places[path]) // 2]
-    return found
+def _change(item: _Asking, sources: Sources, wrote: Mapping[str, Lines], standing: Standing) -> Change | None:
+    """The change as a request, or None where nothing of what it did to code that was there before can be looked for."""
+    right: dict[str, int] = {}
+    brought: dict[str, Lines] = defaultdict(Counter)
+    called: dict[str, frozenset[str]] = defaultdict(frozenset)
+    for file in item.files:
+        lines = wrote.get(file.new, Counter())
+        homes = _right(file.now, lines, standing)
+        if file.status in "MR":
+            right |= {file.now: 0} if file.now in sources.buried else {path: at for path, at in homes.items() if path not in sources.made}
+        if file.status in "RC":
+            called[file.now] |= named(file.new) - named(file.old)
+        for path in dict.fromkeys([file.now, *homes]):
+            for line, times in lines.items():
+                if at := standing.get(line, {}).get(path):
+                    brought[path][line] += min(times, len(at))
+    if not right:
+        return None
+    own = {path: replace(place("", "\n".join(brought[path].elements()), item.words, closely=True), named=called[path]) for path in dict.fromkeys([*brought, *called])}
+    absent = frozenset(file.now for file in item.files if file.status in "AC") - right.keys()
+    return Change(item.commit.sha[:12], item.subject, item.words, right, own, absent, item.age)
+
+
+def _right(name: str, lines: Lines, standing: Standing) -> dict[str, int]:
+    """The files that hold what a change wrote to this one, which is itself or where that code went since, with its middle line in each."""
+    places: dict[str, list[list[int]]] = defaultdict(list)
+    told = [line for line in lines if telling(line)]
+    for line in told:
+        homes = standing.get(line, {})
+        if name in homes:
+            places[name].append(homes[name])
+        elif len(homes) <= SPREAD:
+            for path, at in homes.items():
+                places[path].append(at)
+    most = max(map(len, places.values()), default=0)
+    found = {path: at for path, at in places.items() if len(at) * 3 >= (most if path == name else max(most, len(told)))}
+    if not found:  # What is too short to be told apart still is where it stands only once.
+        found[name] = [at for line in lines if re.search(r"\w{2,}", line) and len(at := standing.get(line, {}).get(name, [])) == 1]
+    return {path: _middle(at) for path, at in found.items() if at}
+
+
+def _middle(places: list[list[int]]) -> int:
+    """The middle one of the lines that stand in one place, or else of all."""
+    at = sorted(one[0] for one in places if len(one) == 1) or sorted(one for many in places for one in many)
+    return at[len(at) // 2]
 
 
 class Past:
@@ -264,6 +310,6 @@ class Past:
         found: dict[str, float] = defaultdict(float)
         for age, share in self.alike(words, newer).items():
             files = self.commits[age].files
-            for *_, path in files:
-                found[path] += share ** 2 / math.sqrt(len(files))
+            for file in files:
+                found[file.now] += share ** 2 / math.sqrt(len(files))
         return found

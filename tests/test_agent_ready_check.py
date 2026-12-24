@@ -1,10 +1,12 @@
 """What keeps a codebase easy to find the way in: ceilings that only fall, and a check that says what broke them."""
 
 import json
+import re
+import shutil
 
 import pytest
 
-from forge_test_helpers import run_raw
+from forge_test_helpers import ROOT, run_raw
 from test_agent_ready import ask, commit, shop  # noqa: F401
 from test_undo import git, write
 
@@ -56,6 +58,8 @@ def test_a_file_may_grow_a_little_and_move(shop):  # noqa: F811
     assert ask(shop, "--check")["success"]
     ask(shop, "--keep")
     assert json.loads((shop / FILE).read_text())["sizes"] == {"desk/orders.py": 50_014}
+    shutil.move(shop / "desk/orders.py", shop / "orders.py")  # Git has not heard of this one.
+    assert ask(shop, "--check")["success"]
 
 
 def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):  # noqa: F811
@@ -63,27 +67,48 @@ def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):  # noqa: F811
     assert ask(shop, "--keep")["ceilings"]["silent"] == {".py": 1}  # The version.
     commit(shop, {"shop/spoken.py": '"""What a customer said on the phone."""\n'}, "Write calls down")
     assert ask(shop, "--check")["success"]
-    write(shop, {"shop/mute.py": "def dial(): ...\n"})
+    commit(shop, {"shop/__init__.py": "from .spoken import *\n"}, "Pass on what was said")  # It holds nothing itself.
+    assert ask(shop, "--check")["success"]
+    commit(shop, {"shop/mute.py": "def dial(): ...\n"}, "Dial")
     assert broken(shop) == [("silent", "shop/mute.py")]
+    write(shop, {"shop/another.py": "def hang_up(): ...\n"})  # The newest are named first, as many as there are too many.
+    assert broken(shop) == [("silent", "shop/another.py"), ("silent", "shop/mute.py")]
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["silent"] == {".py": 1}
 
 
 def test_what_a_tool_writes_does_not_creep_in(shop):  # noqa: F811
-    ask(shop, "--keep")
-    words = "// remind customers of overdue invoices, reserve only free items\n"
-    commit(shop, {f"shop/static/dist/chunk{number}.js": words + "var a=1;" * 9000 for number in range(3)}, "Add the front end")
+    chunk = "// remind customers of overdue invoices, reserve only free items\n" + "var a=1;" * 9000
+    commit(shop, {"desk/dist/chunk0.js": chunk}, "Build the desk")
+    assert json.loads((shop / FILE).read_text())["floods"] == ["desk/dist/chunk0.js"] if ask(shop, "--keep") else False
+    commit(shop, {f"shop/static/dist/chunk{number}.js": chunk for number in range(3)}, "Add the front end")
     assert broken(shop) == [("flood", "shop/static/dist/")]
+    ask(shop, "--keep")  # Which raises nothing. A person may.
+    assert broken(shop) == [("flood", "shop/static/dist/")]
+    held = json.loads((shop / FILE).read_text())
+    (shop / FILE).write_text(json.dumps(held | {"floods": ["desk/dist/chunk0.js", "shop/static/dist/"]}))
+    assert ask(shop, "--check")["success"]
 
 
 def test_changes_that_can_no_longer_be_found_fail_the_check(shop):  # noqa: F811
     things = ["kettle", "ladder", "mirror", "napkin", "orange", "pillow"]
-    commit(shop, {f"shop/{thing}.py": f'"""Sell every {thing} we have."""\nPRICE = 1\n' for thing in things}, "Sell things")
-    for thing in things:
-        commit(shop, {f"shop/{thing}.py": f'"""Sell every {thing} we have."""\nPRICE = 1\nWEIGHT = measured("{thing}", unit="gram")\n'}, f"Weigh the {thing} before sending")
+    sold = {f"shop/{thing}.py": f'"""Weigh every {thing} we have before sending."""\nPRICE = 1\n' for thing in things}
+    commit(shop, sold, "Sell things")
+    for thing, (path, text) in zip(things, sold.items()):
+        commit(shop, {path: f'{text}WEIGHT = measured("{thing}", unit="gram")\n'}, f"Weigh the {thing} before sending")
     kept = ask(shop, "--keep")
     assert ask(shop, "--check")["since_kept"] == {"changes": 9, "then": 8, "now": 8} and kept["written"]
-    write(shop, {f"shop/old/{number}.py": "# weigh kettle ladder mirror napkin orange pillow sending\n" * 600 for number in range(4)})
+
+    def bury(*names):
+        write(shop, {f"shop/old/{name}{number}.py": f"# weigh the {name} before sending\n" * 1100 for name in names for number in range(3)})
+
+    bury(*things[:3])  # A project that grows loses some.
+    report = ask(shop, "--check")
+    assert report["success"] and report["since_kept"] == {"changes": 9, "then": 8, "now": 5}
+    ask(shop, "--keep")  # They stay on the list, or small losses would add up.
+    bury(*things[:4])
     report = ask(shop, "--check", code=1)
-    assert [item["kind"] for item in report["broken"]] == ["found"] and "it was 8" in report["broken"][0]["text"]
+    assert [item["kind"] for item in report["broken"]] == ["found"] and "find 4 of 9 kept changes in time; it was 8" in report["broken"][0]["text"]
 
 
 def test_a_check_that_cannot_compare_says_why(shop, tmp_path):  # noqa: F811
@@ -98,10 +123,20 @@ def test_a_check_that_cannot_compare_says_why(shop, tmp_path):  # noqa: F811
     assert report["success"] and "--keep" in report["note"] and report["since_kept"] is None
     ask(shop, "--keep")
     assert json.loads(file.read_text()) == held
-    file.write_text(json.dumps(held | {"sizes": 3}))
-    assert FILE in ask(shop, "--check", code=1)["error"]
+    for wrong in ({"sizes": 3}, {"sizes": {"shop/mail.py": "big"}}, {"silent": {".py": True}}, {"floods": [1]}, {"found": ["a"]}, {"version": "1"}):
+        file.write_text(json.dumps(held | wrong))
+        assert FILE in ask(shop, "--check", code=1)["error"]
+    file.write_text(json.dumps(held | {"found": "", "missed": ""}))
+    assert "No past change was kept" in ask(shop, "--check")["note"]
 
 
 @pytest.mark.parametrize("args", [["--keep", "--check"], ["--split", "a.py", "--issues"]])
 def test_one_thing_at_a_time(shop, args):  # noqa: F811
     assert "not allowed with" in run_raw("agent-ready", "--target-dir", str(shop), *args).stderr
+
+
+def test_the_guide_for_ci_names_a_release_that_has_this_check():
+    entries = re.split(r"(?m)^## (\d+\.\d+\.\d+)\b", (ROOT / "docs/releases.md").read_text(encoding="utf-8"))
+    first = [version for version, text in zip(entries[1::2], entries[2::2]) if "agent-ready --check" in text][-1]
+    named = re.findall(r"--branch v([\d.]+) ", (ROOT / "docs7/ci.mdx").read_text(encoding="utf-8"))
+    assert named and all([*map(int, version.split("."))] >= [*map(int, first.split("."))] for version in named)

@@ -26,7 +26,8 @@ TOPICS = {
                   r"(?:docs|documentation|readme) (?:\w+ ){0,3}(?:stale|outdated|wrong|match\w*|drift\w*)|remember|corrections?|same mistake|lessons?",
                   ["doc-check", "lessons add", "lessons select"],
                   "Use nicodeen to check that CLAUDE.md, AGENTS.md and the README still match the code."),
-    "agent-ready": (r"(?:agent|ai|llm)[- ]?(?:read(?:y|iness)|friendl\w*|navigab\w*)|(?:eas(?:y|ier)|hard(?:er)?|ready|prepare\w*) (?:\w+ ){0,4}for (?:\w+ ){0,2}(?:agents?|ai|claude|codex)\b|"
+    "agent-ready": (r"(?:agent|ai|llm)[- ]?(?:read(?:y|iness)|friendl\w*|navigab\w*)|(?:eas(?:y|ier)|hard(?:er)?) (?:\w+ ){0,4}for (?:\w+ ){0,2}(?:agents?|ai|claude|codex)\b|"
+                    r"(?:code\w*|repo\w*|project|app) (?:ready )?for (?:\w+ ){0,2}(?:agents|ai|claude|codex)\b|"
                     r"(?:agents?|claude|codex) (?:\w+ ){0,3}(?:lost|wrong files?|find\w* (?:\w+ ){0,3}(?:code|files?|way))",
                     ["agent-ready", "where"],
                     "Use nicodeen to make this codebase easy for agents to work in. Measure it first, and show me what gets in their way."),
