@@ -117,7 +117,7 @@ def _copied(repo: Path, now: Path, before: Path) -> tuple[list[str], list[str]]:
 
 
 def _alike(one: Path, other: Path) -> bool:
-    return one.is_file() == other.is_file() and (not one.is_file() or one.read_bytes() == other.read_bytes())
+    return one.is_file() == other.is_file() and (not one.is_file() or one.read_bytes().splitlines() == other.read_bytes().splitlines())  # Git on Windows changes how lines end.
 
 
 def _packages(repo: Path, source: Path, target: Path) -> None:

@@ -85,7 +85,7 @@ def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_co
     write(repo, {"packages/ui/button.js": "ours", "node_modules/kit/kit.js": "kit", "node_modules/.cache/old.js": "old", "node_modules/@shop/tool/tool.js": "tool"})
     write(copy, {"packages/ui/button.js": "ours before"})
     try:
-        (repo / "node_modules/@shop/ui").symlink_to("../../packages/ui", target_is_directory=True)
+        (repo / "node_modules/@shop/ui").symlink_to(Path("../../packages/ui"), target_is_directory=True)
     except OSError:
         pytest.skip("This system lets this person make no links.")
     SERVERS._packages(repo.resolve(), repo.resolve() / "node_modules", copy / "node_modules")

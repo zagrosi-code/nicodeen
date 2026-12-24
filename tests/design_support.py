@@ -68,9 +68,9 @@ def pair(browser):
         yield share
 
 
-def _here(monkeypatch, browser, share):
+def _here(monkeypatch, **lends):
     """Gives `run_raw` for commands that run in this process, with browsers that run already: starting both costs a test most of its time."""
-    for name, lent in (("crew", share), ("Browser", browser)):
+    for name, lent in lends.items():
         monkeypatch.setattr(FORGE.browser, name, lambda *_, lent=lent, **__: nullcontext(lent))
 
     def run(*args, timeout=None):
@@ -83,12 +83,12 @@ def _here(monkeypatch, browser, share):
 
 @pytest.fixture
 def run_here(browser, pair, monkeypatch):
-    return _here(monkeypatch, browser, pair)
+    return _here(monkeypatch, crew=pair, Browser=browser)
 
 
 def comparing(monkeypatch, held):
     """Runs `design compare` in a folder, and gives its exit code and its answer."""
-    run = _here(monkeypatch, held, lambda jobs: [job(held) for job in jobs])
+    run = _here(monkeypatch, crew=lambda jobs: [job(held) for job in jobs])
 
     def there(folder, *args):
         monkeypatch.chdir(folder)

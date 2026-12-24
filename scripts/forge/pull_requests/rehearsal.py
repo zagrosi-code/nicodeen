@@ -68,7 +68,7 @@ def _lend(source, checkout, setup):
     if (common / "shallow").is_file():
         shutil.copy(common / "shallow", checkout / ".git/shallow")
         (checkout / ".git/objects/info").mkdir(parents=True, exist_ok=True)
-        (checkout / ".git/objects/info/alternates").write_text(f"{common / 'objects'}\n", encoding="utf-8")
+        (checkout / ".git/objects/info/alternates").write_text(f"{(common / 'objects').as_posix()}\n", encoding="utf-8", newline="\n")
 
 
 def merge(checkout, setup, commit):
