@@ -109,8 +109,8 @@ Use nicodeen to fail our CI when code gets harder for agents to find.
 - a new file doesn't say what it is for, in a language where at least 80% of ten or more files do;
 - searches find clearly fewer of the kept changes.
 
-If a file has to grow, raise its number yourself. A limit goes along when Git shows a file as
-renamed. A deleted file's name keeps its limit until the next `--keep`.
+If a file has to grow, raise its number yourself. Limits follow files that Git shows as renamed. A
+deleted file's name keeps its limit until the next `--keep`.
 
 In GitHub Actions, add it to the [checks that need no model](/ci#fail-a-build-without-a-model). It reads
 the history, so give the checkout `fetch-depth: 0`. Your agent hears of it sooner as a

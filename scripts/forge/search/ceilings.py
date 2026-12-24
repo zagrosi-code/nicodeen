@@ -138,6 +138,22 @@ def _moved(root: Path, old: State, sizes: dict[str, int], done: Replay) -> dict[
     return {name: path for name, path in done.history.renamed({commit, *later}).items() if name in old.sizes}
 
 
+def _too_long(old: State, sizes: dict[str, int], sources: Sources, moved: dict[str, str]) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    """The size that each file is held to, and those of today's `sizes` that pass it or that have none."""
+    names = {moved.get(name, name): name for name in sorted(old.sizes, key=old.sizes.__getitem__)}  # Where two are kept for one file, the greater counts.
+    ceilings = {path: old.sizes[name] for path, name in names.items() if sources.there(path)}
+    idle = sorted(name for name in {*old.sizes} - {names[path] for path in sizes if path in names}
+                  if (path := moved.get(name, name)) in sources.code or not sources.there(path))  # What wasn't read may be as long as ever.
+
+    def why(path: str) -> str:
+        if path in ceilings:
+            return f"it was kept at {ceilings[path]:,}{f' as {names[path]}' * (names[path] != path)} and may pass that by {SLACK:.0%}"
+        kept = f"the size under its name went with another file to {moved[path]}" if path in moved else "no size is kept for it"
+        return f"one read shows {ONE_READ:,}, and {kept}" + f". Kept for files that are gone or short now: {_wording.some(idle, 3)}" * bool(idle)
+
+    return ceilings, [{"kind": "size", "path": path, "text": f"{size:,} bytes; {why(path)}"} for path, size in sorted(sizes.items()) if size > ceilings.get(path, 0) * (1 + SLACK)]
+
+
 def _silent_before(root: Path, mute: Collection[str], done: Replay) -> dict[str, str]:
     """Those of these files that stood there when the ceilings were written and said nothing about themselves, as far as Git knows, with the name
     that each had then."""
@@ -203,14 +219,7 @@ def _worse(then: int, now: int, lost: int) -> bool:
 def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
     """The kept changes `done` again, and the `last` ones, which tell whether what a tool wrote since comes up in searches."""
     sizes, silent = _sizes(root, done), _silent(done.sources)
-    moved = _moved(root, old, sizes, done)
-    names = {moved.get(name, name): name for name in sorted(old.sizes, key=old.sizes.__getitem__)}  # Where two are kept for one file, the greater counts.
-    ceilings = {path: old.sizes[name] for path, name in names.items() if done.sources.there(path)}
-    idle = sorted({*old.sizes} - {names[path] for path in sizes if path in names})
-    new = f"one read shows {ONE_READ:,}, and no size is kept for it" + f". Kept for files that are gone or short now: {_wording.some(idle, 3)}" * bool(idle)
-    broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (
-        f"it was kept at {ceilings[path]:,}{f' as {names[path]}' * (names[path] != path)} and may pass that by {SLACK:.0%}" if path in ceilings else new)}
-        for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
+    ceilings, broken = _too_long(old, sizes, done.sources, _moved(root, old, sizes, done))
     unknown = _unknown(old, last.sources, last.history)
     for fix in _obstacles.worth(root, last, _obstacles.floods(last.sources, last.changes)) if unknown else ():
         if new := fix.hides & unknown:

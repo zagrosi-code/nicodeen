@@ -92,6 +92,14 @@ def test_a_size_goes_along_with_a_file_that_git_shows_as_renamed(shop, told):
     assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/till.py": len(DESK)}
 
 
+def test_a_new_file_under_the_old_name_of_a_renamed_one_is_new(two):
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    commit(two, {}, "Call it a till")
+    write(two, {"shop/desk.py": DESK.replace("DESK", "BELL")})
+    [new] = ask(two, "--check", code=1)["broken"]
+    assert new["path"] == "shop/desk.py" and new["text"] == f"{len(DESK):,} bytes; one read shows 40,000, and the size under its name went with another file to shop/till.py"
+
+
 def test_any_other_long_file_is_told_as_it_is(two):
     new = f"{len(DESK):,} bytes; one read shows 40,000, and no size is kept for it. Kept for files that are gone or short now: shop/desk.py"
     (two / "shop/desk.py").rename(two / "shop/till.py")
