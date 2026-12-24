@@ -1,4 +1,4 @@
-"""Whether a check that fails before a step and after it still says the same, told by the lines that name what is wrong."""
+"""What a check says before a step and after it: whether it fails for the same reason, where that began, and what it calls deprecated now."""
 
 from __future__ import annotations
 
@@ -17,13 +17,14 @@ MOVING = re.compile(r"\bv?\d+(?:\.\d+)+(?:[-+][\w.]+)?(?!\d)|\b(?=[a-f]*\d)[0-9a
 NUMBER = re.compile(r"(?<![\w.\[-])\d+(?![\w.\]-])")  # Not that of `TS2345` or of the case `[3]`, which are names.
 FAULTS = r"(?:errors?|problems?|failures?|failed|failing|fatal)"
 COUNT = re.compile(rf"(?<![\w.\[-])(\d{{1,9}}) (?:[a-z]+ )?{FAULTS}\b|\b{FAULTS}\s?[:=]\s?(\d{{1,9}})\b", re.IGNORECASE)
+DEPRECATED = re.compile("deprecat", re.IGNORECASE)
 TELLING = re.compile(r"error|fail|cannot|can't|could not|not found|unable|undefined|unresolved|missing|exception|panic|invalid|unexpected|problem|refused|denied|[✕✖✗✘×❌●]", re.IGNORECASE)
 
 Signs = dict[str, list]  # By what a line says without what may differ each time: how often it stands there, the most faults that it counts, and the first such line.
 
 
-def signs(said: str) -> Signs:
-    """The lines that say what is wrong; where none does, every line."""
+def _lines(said: str) -> Signs:
+    """Every line but those of a stack."""
     found: Signs = {}
     for line in said.splitlines():
         bare = COLOR.sub("", line)
@@ -33,7 +34,23 @@ def signs(said: str) -> Signs:
             row = found.setdefault(text, [0, 0, " ".join(bare.split())[:500]])
             row[0] += 1
             row[1] = max([row[1], *(int(match[1] or match[2]) for match in COUNT.finditer(bare))])
+    return found
+
+
+def signs(said: str) -> Signs:
+    """The lines that say what is wrong; where none does, every line."""
+    found = _lines(said)
     return {text: row for text, row in found.items() if TELLING.search(text)} or found
+
+
+def first(found: Signs) -> list[str]:
+    """Where a failure began, which the end of a long output no longer shows: the first lines that say what is wrong."""
+    return [row[2] for text, row in found.items() if TELLING.search(text)][:3]
+
+
+def deprecated(said: str) -> dict[str, str]:
+    """The lines that call something deprecated, by what they say without what may differ each time."""
+    return {text: row[2] for text, row in _lines(said).items() if DEPRECATED.search(text)}
 
 
 def differs(before: Signs, now: Signs, *, cut: bool) -> str:

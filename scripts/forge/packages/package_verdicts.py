@@ -414,7 +414,7 @@ class Judge:
     def refused(self, facts: _facts.Facts, number: str) -> str:
         """Why the project's own settings keep a version back, which came out a short while ago; nothing where they do not."""
         key, release = (facts.ecosystem, facts.name), facts.releases[number]
-        return _waiting.refuses(self.project.waits, key, number, release.last or release.at, self.now, self.sources.installs(key)) if self.project.waits and release.at else ""
+        return _waiting.refuses(self.project.waits, key, number, release.at, self.now, self.sources.installs(key)) if self.project.waits and release.at else ""  # Its first file is enough.
 
     def young(self, facts: _facts.Facts, number: str) -> str:
         """Why a version is too young to move to: most bad ones are found within a day, and the project may wait longer. Nothing where it is old enough."""

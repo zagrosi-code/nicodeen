@@ -1,4 +1,4 @@
-"""How each package manager moves a package: which range to edit, which command writes the lockfile, and which one installs it.
+"""How each package manager moves a package: which range to edit, and which commands write the lockfile, install it and take away what it gave up.
 
 The commands were tried with npm 11, pnpm 11, yarn 1.22 and 4.9, bun 1.3, uv 0.11, Poetry 2.5, PDM 2.30 and Pipenv 2026. Writing a
 lockfile runs no script of any npm package, though yarn 1 puts the packages on the disk with it. Python's tools do run code there
@@ -30,6 +30,7 @@ class Manager(NamedTuple):
     install: str
     why: str  # Names what brings a package in.
     alone: bool = False  # Whether `why` takes one name at a time.
+    clear: str = ""  # Takes packages off the disk that the lockfile gave up; empty where `install` does.
 
 
 MANAGERS = {
@@ -39,13 +40,18 @@ MANAGERS = {
                     "pnpm install --frozen-lockfile", "pnpm why -r {names}"),
     "yarn": Manager("yarn install --mode=update-lockfile", "yarn up -R {names} --mode=update-lockfile", "yarn install --immutable", "yarn why {names}", True),
     "yarn 1": Manager("yarn install --ignore-scripts", "", "yarn install --frozen-lockfile", "yarn why {names}", True),
-    "bun": Manager("bun install --lockfile-only --ignore-scripts", "", "bun install --frozen-lockfile", "bun why {names}", True),
+    "bun": Manager("bun install --lockfile-only --ignore-scripts", "", "bun install --frozen-lockfile", "bun why {names}", True,
+                   "rm -rf node_modules && bun install --frozen-lockfile"),
     "rush": Manager("rush update", "", "rush install", "rush-pnpm why -r {names}"),  # The first installs too. From Rush's documentation, not tried.
-    "uv": Manager("", "uv lock {exact}", "uv sync --locked --inexact{groups}", "uv tree --invert --package {names}", True),
-    "poetry": Manager("poetry lock", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True),
-    "poetry 1": Manager("poetry lock --no-update", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True),
-    "pdm": Manager("pdm lock --update-reuse", "pdm update --no-sync{groups} {names}", "pdm sync{groups}", "pdm list --tree --reverse {names}"),
-    "pipenv": Manager("", "pipenv upgrade --lock-only{groups} {names}", "pipenv sync{groups}", "pipenv graph --reverse"),
+    "uv": Manager("", "uv lock {exact}", "uv sync --locked --inexact{groups}", "uv tree --invert --package {names}", True, "uv pip uninstall {names}"),
+    "poetry": Manager("poetry lock", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True,
+                      "poetry run python -m pip uninstall -y {names}"),
+    "poetry 1": Manager("poetry lock --no-update", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True,
+                        "poetry run python -m pip uninstall -y {names}"),
+    "pdm": Manager("pdm lock --update-reuse", "pdm update --no-sync{groups} {names}", "pdm sync{groups}", "pdm list --tree --reverse {names}",
+                   clear="pdm sync --clean"),
+    "pipenv": Manager("", "pipenv upgrade --lock-only{groups} {names}", "pipenv sync{groups}", "pipenv graph --reverse",
+                      clear="pipenv run python -m pip uninstall -y {names}"),
 }
 DECIDING = _rows.PINS - _rows.NESTED  # The pins that have a say about what the project itself asks for.
 CLAUSE = re.compile(r"(\^|~=|~>?|===|==|!=|<=|>=|<|>|=)?(\s*)v?([0-9][^\s,|]*)")
@@ -333,6 +339,13 @@ def _reasons(project: _projects.Project, lock: _rows.Lock, names: list[str]) -> 
     commands = manager(project, lock)[1]
     each = [] if commands is None else names if commands.alone else [" ".join(map(shlex.quote, names))]
     return [_within(project, posixpath.dirname(lock.file), commands.why.format(names=name)) for name in each] if commands else []
+
+
+def clear(project: _projects.Project, lock: _rows.Lock, names: Iterable[str]) -> str:
+    """The command that takes packages off the disk which a lockfile gave up."""
+    commands = manager(project, lock)[1]
+    command = commands.clear or commands.install if commands else "python -m pip uninstall -y {names}"
+    return _within(project, posixpath.dirname(lock.file), command.format(names=" ".join(map(shlex.quote, names)), groups=""))
 
 
 def why(project: _projects.Project, names: Collection[tuple[str, str]]) -> list[str]:

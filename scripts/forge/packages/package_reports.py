@@ -93,6 +93,12 @@ def after_step(when: str, report: dict[str, Any]) -> str:
                 "An override that still decides has to be edited too, which is the user's decision.")
     if report["not_installed"]:
         return "The checks would run with the old packages. Install what the lockfile holds, with the extras and groups in use here, then run this again."
+    if report["left_over"]:
+        return ("A fresh install has nothing of what is left over, so a check could pass here and fail there. Take it off the disk with the command beside it, then run this again. "
+                "Where the project's own code turns out to use such a package, the manifest has to name it.")
+    if report["success"] and report["unchanged"]:
+        return ("The manifests and lockfiles are as they were when the step began, so there is no step to commit. Where a command was to move something, read what it printed: "
+                "a range, an override or the registry may hold it back.")
     if report["success"]:
         return "Commit the manifest, the lockfile and the code of this step together. These checks count as the start of the next step, so it needs no new `begin`."
     results = {row["result"] for row in report["checks"]}
@@ -295,12 +301,20 @@ def step(report: dict[str, Any]) -> list[str]:
     lines = [f"The step began on {began['at']}" + (f" at {began['commit']}" if began["commit"] else "") + f", in {began['folder']}."] if began else []
     title = "Moved" if began else "Moved before the step began, so what that broke counts as broken before"
     lines += [f"{title} ({len(moved) + more}): {'; '.join(moved)}" + (f"; and {more} more" if more else "")] if moved else []
-    lines += ["No package has moved since the step began."] if report.get("moved") == [] else []
+    if gone := report.get("gone"):
+        rest = len(gone) + report["gone_more"] - 12
+        lines.append(f"No longer locked ({len(gone) + report['gone_more']}): {'; '.join(gone[:12])}" + (f"; and {rest} more" if rest > 0 else ""))
+    lines += ["No package has moved since the step began."] if report.get("moved") == [] and not gone else []
     lines += [*_first([f"Not locked: {line}" for line in report.get("disagree", [])]), *_first([f"Not installed yet: {line}" for line in report.get("not_installed", [])])]
+    lines += [f"Left over on the disk, though {row['file']} gave it up: {_wording.some(row['packages'], 12)}. To take it away: {row['command']}" for row in report.get("left_over", [])]
     for row in report["checks"]:
         counts = f", {_wording.plural(row['tests']['passed'] + row['tests']['failed'], 'test')}" if row.get("tests") else ""
         lines.append(f"{row['result']}: {row['command']}" + (f": {row['why']}" if "why" in row else "") + f" ({row.get('seconds') or 0:g} s{counts})")
-        lines += [f"  {line}" for line in row.get("said", "").splitlines() if line.strip()][-12:]
+        end = [line for line in row.get("said", "").splitlines() if line.strip()][-12:]
+        first = [line for line in row.get("first", []) if line not in {" ".join(shown.split()) for shown in end}]
+        lines += [f"  {line}" for line in (*first, *(["…"] if first else []), *end)]
+        if new := row.get("deprecated"):
+            lines += ["  New in what it prints:", *(f"    {line}" for line in new), *([f"    and {row['deprecated_more']} more"] if row["deprecated_more"] else [])]
     if own := report.get("uncommitted"):
         more = report["uncommitted_more"]
         lines.append(f"Uncommitted before the step, so keep it out of its commit: {', '.join(own)}" + (f" and {more} more" if more else ""))

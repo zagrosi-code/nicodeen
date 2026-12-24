@@ -792,6 +792,7 @@
   "tests/test_package_projects.py",
   "tests/test_package_requests.py",
   "tests/test_package_sources.py",
+  "tests/test_package_step_ends.py",
   "tests/test_package_steps.py",
   "tests/test_package_suppliers.py",
   "tests/test_package_upgrades.py",

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
+import re
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from ..plan import evidence as _evidence
 from . import check_output as _output
 from . import installed_copies as _copies
 from . import locked_requests as _locked
+from . import manager_commands as _managers
 from . import package_changes as _changes
 from . import package_projects as _projects
 
@@ -30,6 +32,8 @@ KEPT = {"version", "commit", "begun", "folder", "packages", "timeout", "checks"}
 TIMEOUT = 540  # Seconds, which stays under the limit that hosts set to a command.
 SAID = 2000  # Characters of each output stream that a report may repeat. All of it is compared.
 MOST = 60  # Rows of a list in the report, which says how many more there are.
+WARNINGS = 5  # Lines about deprecated things that a report repeats of each check.
+TESTS = re.compile(r"(?:^|[\s:])(?:[\w-]*test|jest|mocha|tox|nox|rspec)(?=$|[\s:])", re.IGNORECASE)  # A command that runs tests, by its name.
 
 
 def _place(home: Path) -> Path:
@@ -45,7 +49,7 @@ def _save(home: Path, record: dict[str, Any]) -> None:
 def _saved(home: Path) -> dict[str, Any]:
     """What the step kept that began in a project; nothing where none did."""
     record = _storage.load_json(_place(home)) if _storage.has_record(_place(home)) else None
-    return record if isinstance(record, dict) and record.get("version") == 1 and record.keys() >= KEPT else {}
+    return record if isinstance(record, dict) and record.get("version") == 2 and record.keys() >= KEPT else {}
 
 
 def _elsewhere(project: _projects.Project) -> str:
@@ -59,10 +63,11 @@ def _elsewhere(project: _projects.Project) -> str:
 def _run(root: Path, command: str, timeout: float) -> dict[str, Any]:
     """One check, with its outcome, its count of tests and the end of what it printed."""
     ran = _verification.run_check(_child_process.shell(command), root, timeout, tail=_run_counts.LIMIT)
-    streams = [ran[f"{name}_tail"].strip() for name in ("stdout", "stderr")]
-    said = "\n".join(text[-SAID:] for text in streams if text)
+    streams = [_output.COLOR.sub("", ran[f"{name}_tail"]).strip() for name in ("stdout", "stderr")]
+    said, whole = "\n".join(text[-SAID:] for text in streams if text), "\n".join(streams)
     return {"command": command, "outcome": ran["outcome"], "exit": ran["exit_code"], "seconds": ran.get("seconds"), "tests": ran.get("tests"), "said": ran.get("error") or said,
-            "signs": _output.signs("\n".join(streams)) if ran["outcome"] != "passed" else {}, "cut": any(ran.get(f"{name}_truncated") for name in ("stdout", "stderr"))}
+            "signs": _output.signs(whole) if ran["outcome"] != "passed" else {}, "deprecated": _output.deprecated(whole),
+            "cut": any(ran.get(f"{name}_truncated") for name in ("stdout", "stderr"))}
 
 
 def _packages(project: _projects.Project) -> str:
@@ -72,22 +77,35 @@ def _packages(project: _projects.Project) -> str:
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
-def _since(project: _projects.Project, commits: list[str | None]) -> tuple[_changes.Change, _projects.Project | None]:
-    """What moved since the first of these commits that differs from now, and the project as that commit has it."""
-    change, before = _changes.Change([], ["without a commit there is nothing to compare the packages with"], []), None
+def _since(project: _projects.Project, commits: list[str | None], sign: str = "") -> tuple[_changes.Change, _projects.Project | None, str]:
+    """What moved since the commit whose packages have this sign, or else since the first that differs from now, with the project as that commit has it."""
+    change, before, found = _changes.Change([], ["without a commit there is nothing to compare the packages with"], []), None, []
     for commit in dict.fromkeys(filter(None, commits)):
-        before = _projects.read(project.root, commit, near=project.near, now=project)
-        change = _changes.compare(project, before)
+        found.append((commit, _projects.read(project.root, commit, near=project.near, now=project)))
+        if sign and _packages(found[-1][1]) == sign:
+            found = found[-1:]
+            break
+    at = ""
+    for commit, side in found:
+        change, before, at = _changes.compare(project, side), side, commit
         if change.questions:
             break
-    return change, before
+    return change, before, at
 
 
-def _listed(change: _changes.Change, project: _projects.Project) -> dict[str, Any]:
-    """What moved. A new range alone moved nothing where a lockfile says which version there is."""
-    rows = [{"package": f"{row.ecosystem}:{row.name}", "from": list(row.before), "to": row.version or row.range or row.local} for row in change.questions
-            if row.version or row.local or (row.ecosystem, row.name) in change.apart or project.lock_in(row.ecosystem, posixpath.dirname(row.file)) is None]
-    return {"moved": rows[:MOST], "moved_more": max(0, len(rows) - MOST)}
+def _listed(change: _changes.Change, project: _projects.Project, before: _projects.Project | None) -> dict[str, Any]:
+    """What moved, and what no lockfile holds any more. A new range alone moved nothing where a lockfile says which version there is."""
+    now, was = ({lock.file: lock for lock in side.locks} if side else {} for side in (project, before))
+    rows = []
+    for row in change.questions:
+        if row.version or row.local or (row.ecosystem, row.name) in change.apart or project.lock_in(row.ecosystem, posixpath.dirname(row.file)) is None:
+            stays, had = (side.versions(locks[row.file], row.name) if side and row.file in locks else {} for side, locks in ((project, now), (before, was)))
+            # A version that others still hold was not left behind, unless the project itself went from it to one that they held as well.
+            rows.append({"package": f"{row.ecosystem}:{row.name}", "from": [version for version in row.before if version not in stays or row.version in had],
+                         "to": row.version or row.range or row.local})
+    here = {(row.ecosystem, row.name) for lock in (*project.locks, *project.unused) for row in lock.held}
+    gone = sorted({f"{row.ecosystem}:{row.name} {row.version}".rstrip() for lock in was.values() for row in lock.held if (row.ecosystem, row.name) not in here})
+    return {"moved": rows[:MOST], "moved_more": max(0, len(rows) - MOST), "gone": gone[:MOST], "gone_more": max(0, len(gone) - MOST)}
 
 
 def _day(at: str) -> str:
@@ -104,27 +122,37 @@ def begin(root: Path, commands: list[str], timeout: float) -> dict[str, Any]:
     project, head = _projects.whole(root), _provenance.commit_id(root, "HEAD")
     home = project.root
     last = _saved(home)
-    change, _ = _since(project, [head])
+    change, before, _ = _since(project, [head])
     showing = any(row["outcome"] == "passed" for row in last.get("checks", ()))  # Else that step never got off the ground.
-    if showing and last["commit"] == head and last["packages"] != _packages(project):
+    sign = _packages(project)
+    if showing and last["commit"] == head and sign not in (last["packages"], _packages(before) if before else ""):
         raise ValueError(f"The step that began in {home / last['folder']} at {_day(last['begun'])} is not done, and packages have moved since. "
                          "To begin again would count what it broke as broken before. "
                          f"Run `packages step end`, or put the manifest and the lockfile back. To forget that step, delete {_place(home)}.")
     dirty = [line[3:] for line in (_provenance.git(root, "status", "--porcelain", "--untracked-files=no", check=False) or "").splitlines()]  # The checks may write files too.
-    report: dict[str, Any] = {"success": False, **(_listed(change, project) if change.questions else {}), "uncommitted": dirty[:MOST], "uncommitted_more": max(0, len(dirty) - MOST)}
-    old, _ = _copies.behind(project, _copies.moved(project, None))
-    if old:
-        return {**report, "not_installed": old, "checks": []}
+    report: dict[str, Any] = {"success": False, **(_listed(change, project, before) if change.questions else {}), "uncommitted": dirty[:MOST], "uncommitted_more": max(0, len(dirty) - MOST)}
+    disk = _copies.behind(project, _copies.moved(project, None))
+    if disk.old:
+        return {**report, "not_installed": disk.old, "checks": []}
+    report["gaps"] = [f"{file} names other versions than the environment here holds ({_wording.some(texts, 3)}). If the checks go by that file, install it and begin again"
+                      for file, texts in disk.loose.items()]
     checks = [_run(root, command, timeout) for command in dict.fromkeys(commands)]
-    _save(home, {"version": 1, "commit": head, "begun": _storage.now_iso(), "folder": root.relative_to(home).as_posix(), "packages": _packages(project), "timeout": timeout, "checks": checks})
+    _save(home, {"version": 2, "commit": head, "begun": _storage.now_iso(), "folder": root.relative_to(home).as_posix(), "packages": sign, "timeout": timeout, "checks": checks})
     passing = [row for row in checks if row["outcome"] == "passed"]
     return {**report, "success": bool(passing), "checks": [_shown(row, "passes" if row in passing else "fails now, before the step") for row in checks]}
 
 
 def _shown(row: dict[str, Any], result: str) -> dict[str, Any]:
     """A check as the report gives it: what it printed only where it failed."""
-    kept = {"command": row["command"], "result": result, "seconds": row["seconds"], "tests": row["tests"], "said": row["said"] if row["outcome"] != "passed" else ""}
+    failed = row["outcome"] != "passed"
+    kept = {"command": row["command"], "result": result, "seconds": row["seconds"], "tests": row["tests"], "first": _output.first(row["signs"]), "said": row["said"] if failed else ""}
     return {key: value for key, value in kept.items() if value}
+
+
+def _compared(before: dict[str, Any], now: dict[str, Any], word: str, why: str) -> dict[str, Any]:
+    """The same after a step, with why it gets that word, and what it calls deprecated now and did not before."""
+    new = [line for text, line in now["deprecated"].items() if text not in before["deprecated"]]
+    return {**_shown(now, word), **({"why": why} if why else {}), **({"deprecated": new[:WARNINGS], "deprecated_more": max(0, len(new) - WARNINGS)} if new else {})}
 
 
 def _weigh(before: dict[str, Any], now: dict[str, Any]) -> tuple[str, str]:
@@ -139,6 +167,8 @@ def _weigh(before: dict[str, Any], now: dict[str, Any]) -> tuple[str, str]:
         return "fewer tests" if passed[1] else "worse", f"it ran {_wording.plural(today, 'test')}, and {then} before the step"
     if passed[1]:
         gone = f"it does not say how many tests it ran, and before the step it ran {then}" if then and today is None else ""
+        if not any(counts) and TESTS.search(now["command"]):
+            gone = "it does not say how many tests it ran, so nobody can tell whether some are gone"
         return ("passes", gone) if passed[0] else ("mended", gone or "it failed before the step")
     if then and today is None or late:
         return "worse", (f"it ran {_wording.plural(then, 'test')} before the step, and now it ends before it can say how many" if then
@@ -162,19 +192,30 @@ def end(root: Path, timeout: float | None = None) -> dict[str, Any]:
     root, head, limit = home / start["folder"], _provenance.commit_id(home, "HEAD"), timeout or start["timeout"]
     if start["commit"] and not (head and _provenance.is_ancestor(root, start["commit"], head)):
         raise ValueError(f"The step that began at {_day(start['begun'])} stands on commit {start['commit'][:12]}, which is not part of this branch. Go back to its branch, or begin a step here.")
-    change, before = _since(project, [head, start["commit"]])  # A step that was committed already is compared with the commit it began at.
-    old, seen = _copies.behind(project, _copies.moved(project, before) if before else {})
+    sign = _packages(project)
+    if still := sign == start["packages"]:  # The commit of the step before this one is no move.
+        change, before, commit = _changes.Change([], [], []), project, head or ""
+    else:  # A step that was committed already is compared with the commit it began at.
+        change, before, commit = _since(project, [head, start["commit"]], start["packages"])
+    disk = _copies.behind(project, _copies.moved(project, before) if before else {}, before)
     disagree, unlike = _locked.disagreeing(project, before)
-    report: dict[str, Any] = {"success": False, "began": {"at": _day(start["begun"]), "commit": (start["commit"] or "")[:12], "folder": str(root)},
-                              "disagree": disagree, "not_installed": old, **_listed(change, project), "gaps": [*change.open, *change.gaps, *unlike]}
-    if old or report["disagree"]:
+    left = _copies.left_over(project, before) if before and not disk.old else []
+    report: dict[str, Any] = {
+        "success": False, "began": {"at": _day(start["begun"]), "commit": commit[:12], "folder": str(root)}, "unchanged": still, "disagree": disagree, "not_installed": disk.old,
+        "left_over": [{"file": row.lock.file, "packages": [f"{name} {version}" for name, version in row.packages.items()], "command": _managers.clear(project, row.lock, row.packages)}
+                      for row in left if row.packages],
+        **_listed(change, project, before), "gaps": [*change.open, *change.gaps, *unlike, *(_locked.exports(project, before) if before else [])]}
+    if report["disagree"] or report["not_installed"] or report["left_over"]:
         return {**report, "checks": []}  # The checks would run with other packages than the lockfile names.
-    if any(row.version and not row.local for row in change.questions) and not seen:
+    report["gaps"] += [f"{file} names other versions than the checks ran with ({_wording.some(texts, 3)}), so they say nothing about those" for file, texts in disk.loose.items()]
+    report["gaps"] += [f"{row.lock.file} no longer holds {_wording.some([f'{name} {version}' for name, version in row.wanted.items()], 4)}, which something needs that was installed here by hand, "
+                       "so the checks may pass only because of that" for row in left if row.wanted]
+    if any(row.version and not row.local for row in change.questions) and not disk.seen:
         report["gaps"].append("no node_modules or virtual environment holds these packages here, so it is not known which versions the checks ran with")
     checks = [_run(root, row["command"], limit) for row in start["checks"]]
     pairs = [(*_weigh(before, now), now) for before, now in zip(start["checks"], checks, strict=True)]
-    report["checks"] = [{**_shown(now, word), **({"why": why} if why else {})} for word, why, now in pairs]
+    report["checks"] = [_compared(before, now, word, why) for before, (word, why, now) in zip(start["checks"], pairs, strict=True)]
     report["success"] = not any(word in BROKEN for word, _, _ in pairs) and any(word in ("passes", "mended") for word, _, _ in pairs)
     if report["success"]:
-        _save(home, {**start, "commit": head, "begun": _storage.now_iso(), "packages": _packages(project), "timeout": limit, "checks": checks})
+        _save(home, {**start, "commit": head, "begun": _storage.now_iso(), "packages": sign, "timeout": limit, "checks": checks})
     return report

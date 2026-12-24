@@ -1,4 +1,4 @@
-"""Whether a lockfile answers what the manifests ask for, as far as the files themselves prove it.
+"""Whether a lockfile answers what the manifests ask for, and its exports follow it, as far as the files themselves prove it.
 
 Only the package manager knows for certain. So a step is held up by a request of its own that the lockfile plainly does not answer. What
 did not fit before the step either, or what the tool may have left out on purpose, is named and holds nothing up.
@@ -6,8 +6,10 @@ did not fit before the step either, or what the tool may have left out on purpos
 
 from __future__ import annotations
 
+import posixpath
 from collections import defaultdict
 
+from ..core import wording as _wording
 from . import one_project as _one
 from . import package_rows as _rows
 from . import version_ranges as _ranges
@@ -99,3 +101,18 @@ def disagreeing(project: _one.Project, before: _one.Project | None) -> tuple[lis
         more = f", and {len(stuck) - 1} more request{'s' * (len(stuck) > 2)} like it" if len(stuck) > 1 else ""
         named.append(f"{stuck[0]}{more}. That was so before this step, which says nothing about it")
     return [*(text for text, certain in new if certain), *(answers.held_back(before) if before else [])], named
+
+
+def exports(project: _one.Project, before: _one.Project) -> list[str]:
+    """The requirements files that held the same versions as a lockfile before and no longer do, such as an export for a Dockerfile that nobody wrote again."""
+    found, was = [], {lock.file: lock for lock in before.locks}
+    pairs = [(lock, other) for lock in project.locks if lock.tool == "pip" for other in project.locks if other.tool != "pip" and other.ecosystem == "pypi"
+             and posixpath.dirname(other.file) in _one.above(posixpath.dirname(lock.file)) and {lock.file, other.file} <= was.keys()]
+    for lock, other in pairs:
+        both = {name: before.versions(was[lock.file], name).keys() & there.keys() for name in sorted({held.name for held in was[lock.file].held})
+                if (there := before.versions(was[other.file], name))}
+        apart = [f"{name} {' and '.join(here)} instead of {' and '.join(there)}" for name in both
+                 if (here := project.versions(lock, name)) and (there := project.versions(other, name)) and not here.keys() & there.keys()]
+        if apart and all(both.values()):  # One that went its own way before has nothing to follow.
+            found.append(f"{lock.file} held the same versions as {other.file} before and no longer does ({_wording.some(apart, 3)}). If it is written from there, write it again")
+    return found

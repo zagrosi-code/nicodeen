@@ -66,8 +66,15 @@ def test_what_moved_is_listed_with_what_came_along(desk):
     report = desk("step", "end")
     assert report["success"] and report["moved"] == [{"package": "npm:helper", "from": ["1.0.0"], "to": "2.0.0"}, {"package": "npm:deep", "from": ["3.0.0"], "to": "3.1.0"},
                                                      {"package": "npm:fresh", "from": [], "to": "1.0.0"}]
-    git(desk.root, "commit", "-qam", "step")  # Somebody who commits before the end still sees the step.
-    assert desk("step", "end")["moved"] == report["moved"]
+
+
+def test_a_step_that_was_committed_before_its_end_is_still_seen(desk):
+    begin(desk, "unit")
+    start = git(desk.root, "rev-parse", "HEAD").strip()
+    move(desk)
+    git(desk.root, "commit", "-qam", "step")
+    report = desk("step", "end")
+    assert len(report["moved"]) == 3 and report["began"]["commit"] == start[:12] and report["next_action"].startswith("Commit the manifest")
 
 
 def test_the_end_of_one_step_is_the_start_of_the_next(desk):
@@ -131,7 +138,8 @@ def test_checks_never_run_with_the_old_packages(desk):
 def lagging(forge, desk, *names):
     """The packages that the disk holds in another version than the lockfile, and whether it holds any."""
     project = forge.package_projects.read(desk.root)
-    return forge.installed_copies.behind(project, {lock.file: names for lock in project.locks})
+    disk = forge.installed_copies.behind(project, {lock.file: names for lock in project.locks})
+    return disk.old, disk.seen
 
 
 def copy(name, version, folder="node_modules"):
@@ -377,7 +385,10 @@ def test_a_folder_without_git(desk, tmp_path):
     desk.root = folder
     assert desk("step", "begin", "--check", f'"{sys.executable}" ok.py')["success"]
     report = desk("step", "end")
-    assert report["success"] and report["gaps"] == ["without a commit there is nothing to compare the packages with"]
+    assert report["success"] and report["unchanged"] and report["gaps"] == []
+    desk.write({"package.json": MANIFEST})
+    report = desk("step", "end")
+    assert report["success"] and not report["unchanged"] and report["gaps"] == ["without a commit there is nothing to compare the packages with"]
 
 
 def test_checks_that_never_pass_show_nothing(desk):

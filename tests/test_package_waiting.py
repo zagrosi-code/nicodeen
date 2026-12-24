@@ -136,6 +136,17 @@ def test_uv_goes_by_the_settings_of_the_folders_above(desk, name, reaches):
     assert desk("upgrade", "helper", answers=answers)["target"] == ("1.1.0" if reaches else "1.2.0")
 
 
+def test_an_install_takes_a_version_for_the_files_that_came_in_time(desk):
+    """A publisher uploads the files of one version one after the other, and people set the limit to the minute in which they came."""
+    files, answers = project("pypi", "pyproject.toml", '[tool.uv]\nexclude-newer = "7 days"\n[tool.uv.exclude-newer-package]\nhelper = "2026-12-21T10:01:00Z"\n')
+    release = answers["pypi helper"]["releases"]["1.2.0"]
+    release.append({**release[0], "filename": "helper-1.2.0-2.whl", "upload_time_iso_8601": "2026-12-21T10:01:20.000000Z"})
+    desk.write(files)
+    assert desk("upgrade", "helper", answers=answers)["target"] == "1.2.0"
+    del release[0]
+    assert desk("upgrade", "helper", "--fresh", answers=answers)["target"] == "1.1.0"
+
+
 def test_a_setting_for_one_package_alone(desk):
     files, answers = project("pypi", "uv.toml", '[exclude-newer-package]\nhelper = "7 days"\n')
     desk.write(files)
