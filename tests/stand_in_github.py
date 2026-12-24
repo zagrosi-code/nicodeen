@@ -22,11 +22,12 @@ class Repository:
 
 
 class GitHub:
-    """Repositories by name. `asked` holds each query's name and variables, and `sent` each write with its body."""
+    """A server's repositories by name. `asked` holds each query's name and variables, and `sent` each write with its body."""
 
-    def __init__(self):
+    def __init__(self, host="github.com"):
+        self.host, self.others = host, {}  # The other servers that `gh` is signed in to.
         self.repositories, self.asked, self.sent, self.viewer, self.clock = {}, [], [], "me", 0
-        self.unknown = ()  # Fields this server is too old for.
+        self.unknown = ()  # Fields, and arguments of them, that this server is too old for.
         self.fails = {}  # What a request by this name answers instead: an error.
         self.drops = ()  # What it leaves out of a new issue without a word, as it does for an account that may not write.
 
@@ -46,7 +47,7 @@ class GitHub:
         repository = self.repositories[name.lower()]
         said = self.said(by, body, association, kind)
         repository.issues[number] = {
-            "__typename": "Issue", "number": number, "databaseId": 9000 + number, "title": title, "url": f"https://github.com/{repository.name}/issues/{number}",
+            "__typename": "Issue", "number": number, "databaseId": 9000 + number, "title": title, "url": f"https://{self.host}/{repository.name}/issues/{number}",
             "state": "OPEN", "stateReason": None, "updatedAt": said["createdAt"], "closedAt": None, **said, "labels": [], "assignees": [], "milestone": None,
             "reactions": {"totalCount": 0}, "pulls": [], "blockedBy": [], "subIssuesSummary": {"total": 0, "completed": 0}, "duplicateOf": None, "comments": [], **facts}
         return repository.issues[number]
@@ -64,7 +65,7 @@ class GitHub:
         issue["updatedAt"] = at = self.tick()
         said.update(changes)
         if "body" in changes:
-            said["lastEditedAt"], said["editor"] = at, changes.get("editor") or {"login": (said["author"] or {}).get("login")}
+            said["lastEditedAt"], said["editor"] = at, {"__typename": "User", **(changes.get("editor") or said["author"] or {"login": None})}
 
     def pull(self, name, number, state="OPEN", draft=False, own=False):
         """A pull request as the issues it closes show it."""
@@ -73,6 +74,12 @@ class GitHub:
     # What `gh` is asked.
 
     def gh(self, host, *args, prompt=None):
+        if host in self.others:
+            return self.others[host].gh(host, *args, prompt=prompt)
+        if host != self.host:
+            raise self.refused(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
+        if args[:2] == ("auth", "token"):
+            return "signed in"
         if args[:2] == ("api", "graphql"):
             fields = dict(word.split("=", 1) for word in args[2:] if not word.startswith("-"))
             return self.query(fields.pop("query"), fields)
@@ -88,8 +95,8 @@ class GitHub:
         if problem := self.fails.get(name):
             raise ValueError(f"GitHub did not answer: {problem}")
         for field in self.unknown:
-            if re.search(rf"\b{field}\b", query):
-                raise ValueError(f"GitHub did not answer: gh: Field '{field}' doesn't exist on type 'Issue'")
+            if match := re.search(rf"\b{field}\b(:?)", query):
+                raise ValueError("GitHub did not answer: gh: Field " + (f"'closedByPullRequestsReferences' doesn't accept argument '{field}'" if match[1] else f"'{field}' doesn't exist on type 'Issue'"))
         repository = self.repositories.get(f"{fields['owner']}/{fields['name']}".lower())
         if repository is None:
             raise ValueError(f"GitHub did not answer: gh: Could not resolve to a Repository with the name '{fields['owner']}/{fields['name']}'.")
@@ -98,15 +105,20 @@ class GitHub:
     def about(self, repository):
         return repository.facts | {"labels": {"totalCount": len(repository.facts["labels"]), "nodes": [{"name": name} for name in repository.facts["labels"]]}}
 
-    def listed(self, issue, comments=100):
+    def listed(self, issue, query, comments=100):
         shown = issue["comments"][-comments:] if comments else []
         return issue | {"labels": {"nodes": [{"name": name} for name in issue["labels"]]}, "assignees": {"nodes": [{"login": name, "isViewer": name == self.viewer} for name in issue["assignees"]]},
-                        "closedByPullRequestsReferences": {"nodes": issue["pulls"]}, "blockedBy": {"nodes": issue["blockedBy"]},
+                        "closedByPullRequestsReferences": self.closing(issue, query), "blockedBy": {"nodes": issue["blockedBy"]},
                         "comments": {"totalCount": len(issue["comments"]), "pageInfo": {"hasPreviousPage": len(shown) < len(issue["comments"]), "startCursor": str(len(shown))},
                                      "nodes": shown}}
 
     def _place(self, repository, query, fields):
         return self.about(repository)
+
+    def closing(self, issue, query):
+        """The first ten pull requests that close an issue, or did; asked by their state, those that were turned down come last."""
+        rows = sorted(issue["pulls"], key=lambda pull: ("MERGED", "OPEN", "CLOSED").index(pull["state"])) if "orderByState: true" in query else issue["pulls"]
+        return {"nodes": rows[:10]}
 
     def _thread(self, repository, query, fields):
         number = int(fields["number"])
@@ -115,7 +127,7 @@ class GitHub:
         if number not in repository.issues:
             raise ValueError(f"GitHub did not answer: gh: Could not resolve to an issue or pull request with the number of {number}.")
         issue = repository.issues[number]
-        found = self.listed(issue)
+        found = self.listed(issue, query)
         if "before" in fields:
             older = issue["comments"][:-int(fields["before"])]
             found["comments"] |= {"nodes": older[-100:], "pageInfo": {"hasPreviousPage": len(older) > 100, "startCursor": str(int(fields["before"]) + 100)}}
@@ -132,18 +144,18 @@ class GitHub:
 
     def _numbers(self, repository, query, fields):
         labels = json.loads(match[1]) if (match := re.search(r"labels: (\[.*?\])", query)) else []
-        rows = sorted((issue for issue in repository.issues.values() if issue["state"] == "OPEN" and set(labels) <= set(issue["labels"])),
+        rows = sorted((issue for issue in repository.issues.values() if issue["state"] == "OPEN" and (not labels or set(labels) & set(issue["labels"]))),
                       key=lambda issue: (issue["updatedAt"], issue["number"]), reverse=True)
         start = int(fields.get("after", 0))
         return {"issues": {"totalCount": len(rows), "pageInfo": {"hasNextPage": start + 100 < len(rows), "endCursor": str(start + 100)},
-                           "nodes": [self.listed(issue, 0) for issue in rows[start:start + 100]]}}
+                           "nodes": [self.listed(issue, query, 0) for issue in rows[start:start + 100]]}}
 
     def _issues(self, repository, query, fields):
         numbers = [int(number) for number in re.findall(r"\bi(\d+): issue\(", query)]
         if gone := [number for number in numbers if number not in repository.issues]:
             raise ValueError("GitHub did not answer: gh: " + " ".join(f"Could not resolve to an Issue with the number of {number}." for number in gone))
         last = re.search(r"comments\(last: (\d+)\)", query)
-        return {f"i{number}": self.listed(repository.issues[number], int(last[1]) if last else 0) for number in numbers}
+        return {f"i{number}": self.listed(repository.issues[number], query, int(last[1]) if last else 0) for number in numbers}
 
     _marks = _issues
 
@@ -203,6 +215,14 @@ def github(forge, monkeypatch):
 
 
 @pytest.fixture
+def company(github):
+    """A company's own server, which `gh` is signed in to as well. It has a repository of the same name."""
+    company = github.others["ghe.example"] = GitHub("ghe.example")
+    company.add("acme/shop", visibility="PRIVATE", access={})
+    return company
+
+
+@pytest.fixture
 def repo(tmp_path):
     """A checkout of acme/shop with one commit on main."""
     root = (tmp_path / "shop").resolve()
@@ -216,11 +236,11 @@ def repo(tmp_path):
 
 @pytest.fixture
 def issues(forge, github, repo, capsys):
-    """Run `issues ACTION` here, never against GitHub itself: the report, or with `text=True` the text a person reads."""
+    """Run `issues ACTION` here, never against GitHub itself: the report, or with `text=True` the text a person reads. `code` None takes any."""
     def run(action, *args, code=0, text=False, at=repo):
         done = forge.entrypoint.main(["issues", action, *map(str, args), "--target-dir", str(at), *(["--pretty"] if text else [])])
         said = capsys.readouterr().out
-        assert done == code, said
+        assert code in (done, None), said
         return said if text else json.loads(said)
 
     return run

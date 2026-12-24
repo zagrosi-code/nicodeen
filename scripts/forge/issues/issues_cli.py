@@ -15,7 +15,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
         action = actions.add_parser(name, help=text)
         action.add_argument("--target-dir", default=".")
         if repo:
-            action.add_argument("--repo", help="OWNER/NAME, or HOST/OWNER/NAME. Defaults to the repository that this one's remotes point at.")
+            action.add_argument("--repo", help="OWNER/NAME on this checkout's server, or HOST/OWNER/NAME. Defaults to the repository that the remotes here point at.")
         action.set_defaults(handler=(f"issues.{module}", "run"))
         return action
 
@@ -32,7 +32,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     command.add_argument("--planning-dir", required=True)
 
     command = add("list", "The open issues that are not sorted yet, each with leads. Only those that moved are read again.", "issue_list")
-    command.add_argument("--label", action="append", default=[], help="Only issues with this label. Repeat for each.")
+    command.add_argument("--label", action="append", default=[], help="Only issues with this label. Repeat it for issues that have one or another.")
     command.add_argument("--max", type=int, default=MOST, dest="most", help=f"Issues to list, those updated last first. Defaults to {MOST}.")
 
     command = add("sort", "Keep a verdict on each listed issue, and print the six piles.", "issue_sort")

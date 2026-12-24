@@ -6,7 +6,7 @@
    python3 "{plugin_root}/scripts/zagrosi_skills.py" issues list --target-dir "{target_dir}" --pretty
    ```
 
-   `--label bug` takes only those, and `--max 50` is a good start on a large tracker. Each call shows as many unsorted
+   `--label bug` takes only those, a second `--label` adds its own, and `--max 50` is a good start on a large tracker. Each call shows as many unsorted
    issues as fit. Under each stand leads: another that reads alike, a commit that names it, a question nobody
    answered. A lead is a place to look, never a verdict. If it says that this checkout is older than GitHub's, ask before
    you run `git fetch`.

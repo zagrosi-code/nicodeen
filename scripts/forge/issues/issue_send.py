@@ -7,12 +7,9 @@ What stands on GitHub already is not sent again.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_left
 from collections.abc import Iterator
-from itertools import accumulate
 from itertools import count
 import json
-import os
 from pathlib import Path
 import re
 import time
@@ -21,10 +18,10 @@ from urllib.parse import quote
 
 from ..core import redaction as _redaction
 from ..core import storage as _storage
-from ..core import wording as _wording
 from ..pull_requests import pull_requests as _pull_requests
 from . import issue_command as _issue_command
 from . import issue_leads as _issue_leads
+from . import issue_privacy as _issue_privacy
 from . import issue_reader as _issue_reader
 from . import issue_shelf as _issue_shelf
 from . import issue_text as _issue_text
@@ -32,18 +29,13 @@ from . import issue_text as _issue_text
 MOST = 25  # Drafts at a time, so that a person can read them all.
 PAUSE = 1.0  # Seconds GitHub asks for between two writes.
 TITLE, BODY = 256, 65_536  # Characters GitHub takes.
-COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short text, or eight words of a longer one.
 SORTS = ("ADMIN", "MAINTAIN", "WRITE", "TRIAGE")  # Who may label, assign and close.
 FIELDS = {"open": ({"title", "body"}, {"labels", "assignees"}), "comment": ({"issue", "body"}, set()), "label": ({"issue"}, {"add", "remove"}),
           "assign": ({"issue", "to"}, set()), "close": ({"issue", "as"}, {"of"})}
 REASONS = ("completed", "not planned", "duplicate")
-READERS = {"PUBLIC": "public: anyone can read", "INTERNAL": "internal: everyone in its enterprise can read", "PRIVATE": "private: those who can open it can read"}
+READERS = {"INTERNAL": "internal: everyone in its enterprise", "PRIVATE": "private: those who can open it"}
 CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
-REPOSITORY = re.compile(r"(?<![\w./-])(?P<name>[\w.-]+/[\w.-]+)#\d+(?![\w-])|(?:https?://|\bgit@)(?P<host>[\w.-]+)[/:](?P<path>(?!(?:orgs|users)/)[\w.-]+/[\w.-]*[\w-])"
-                        r"(?P<inside>/(?:issues|pull|discussions|commit|compare|blob|tree|releases|actions)\b)?")
-SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
-WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
-WHO = re.compile(r"(?<![\w/.@-])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
+WHO = re.compile(r"(?<![a-z\d@])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   issues(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url viewerDidAuthor } } LABELS } }"""
 
@@ -54,18 +46,20 @@ def run(args: argparse.Namespace) -> int:
 
 def send(root: Path, repository: str | None, source: str, approved: list[str] | None) -> dict[str, Any]:
     place, about = _issue_reader.home(root, repository)
-    name, public = about["nameWithOwner"], about["visibility"] == "PUBLIC"
+    name, reach = about["name"], about["reach"]
     drafts = [{key: value.replace("\r\n", "\n") if isinstance(value, str) else value for key, value in draft.items()} for draft in _issue_command.given(source, "drafts")]
     if not 0 < len(drafts) <= MOST:
         raise ValueError(f"Give 1 to {MOST} drafts at a time, so that a person can read them all; {source} holds {len(drafts)}.")
     if about["isArchived"]:
         raise ValueError(f"{name} is archived, so nothing can be sent there.")
-    if public and (secret := _secret_here(root, place)):
-        raise ValueError(f"This checkout belongs to {secret}, which is private or cannot be read, and {name} is public. Nothing goes from here to there: "
-                         "the user can write it on GitHub.")
+    for other, there in _issue_reader.beside(root, place) if reach else ():
+        if _issue_reader.wider(reach, there):
+            raise ValueError(f"This checkout belongs to {other}, which " + ("this account cannot read" if there is None else f"is {_issue_reader.readable_by(there)}")
+                             + f", and {name} is {_issue_reader.readable_by(reach)}. Nothing goes from here to there: the user can write it on GitHub.")
     desk = _Desk(root, place, about, drafts)
     rows = [desk.look(draft) for draft in drafts]
-    report = {"success": True, "repository": name, "visibility": about["visibility"], "sent": False, "drafts": rows}
+    readers = READERS.get(about["visibility"]) or ("public: anyone" if reach == _issue_reader.EVERYONE else f"public on {reach}: everyone who uses that server")
+    report = {"success": True, "repository": name, "readers": readers, "sent": False, "drafts": rows}
     if any(row["problems"] for row in rows):
         return report | {"success": False, "error": "Nothing can be sent until these drafts are put right"}
     if approved is None:
@@ -73,7 +67,7 @@ def send(root: Path, repository: str | None, source: str, approved: list[str] | 
                           "next_command": _issue_command.following(root, repository, "send", "--from", source, "--approve", "CODES")} if not all(row["already"] for row in rows) else {})
     if unknown := [code for code in approved if not any(code == row["code"] or code in row["before"] for row in rows)]:
         raise ValueError(f"No draft has the code {', '.join(unknown)}: what {source} says now is not what was shown. Nothing was sent. Leave out --approve, and show the user the drafts again.")
-    return report | _deliver(place[0], name, desk.shelf, [row for row in rows if row["code"] in approved])
+    return report | _deliver(place[0], about["nameWithOwner"], desk.shelf, [row for row in rows if row["code"] in approved])
 
 
 def _deliver(host: str, name: str, shelf: _issue_shelf.Shelf, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -136,12 +130,7 @@ class _Desk:
         self.shelf = _issue_shelf.shelf(root, place)
         self.alike = _issue_leads.alike(self.shelf.load())
         self.sent = {code: url for shelf in _issue_shelf.everywhere(root, self.shelf.path.name) for code, url in shelf.load()["sent"].items()}
-        self.private = _issue_shelf.held_back(root) if about["visibility"] == "PUBLIC" else {}
-        self.copies: dict[tuple[str, ...], list[tuple[str, str]]] = {}  # The private issues that each run of words gives away.
-        for issue, told in self.private.items():
-            for run in {run for text in told for run in _runs(text)}:
-                self.copies.setdefault(run, []).append(issue)
-        self.looked_up: dict[str, bool | None] = {name.lower(): about["visibility"] != "PUBLIC" for name in ("/".join(place[1:]), about["nameWithOwner"])}
+        self.gate = _issue_privacy.Gate(root, place, about)
         self.looked: list[dict[str, Any]] = []
 
     def look(self, draft: dict[str, Any]) -> dict[str, Any]:
@@ -154,15 +143,15 @@ class _Desk:
         if wrong := _shape(draft):
             return row | {"problems": [wrong]}
         texts = {key: draft[key] for key in ("title", "body") if key in draft}
-        row["problems"] = [f"its {key} {problem}" for key, text in texts.items() for problem in self._unfit(text)]
+        row["problems"] = [f"its {key} {problem}" for key, text in texts.items() for problem in self.gate.unfit(text)]
         row["body"] = _redaction.redact(draft["body"], note=True) if "body" in draft else None
         if missing := [number for number in (draft.get("issue"), draft.get("of")) if number is not None and number not in self.issues]:
             row["problems"] += [f"there is no issue #{number}" for number in missing]
             return row
-        row["problems"] += [f"{self.about['nameWithOwner']} has no label {label}" for label in _names([*draft.get("labels", ()), *draft.get("add", ())]) if label in self.unknown]
+        row["problems"] += [f"{self.about['name']} has no label {label}" for label in _names([*draft.get("labels", ()), *draft.get("add", ())]) if label in self.unknown]
         row |= getattr(self, "_" + draft["do"])(draft, row["problems"])
         said = "\n".join(texts.values())
-        row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(CODE.sub(" ", said))))) else []
+        row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(_issue_leads.LINK.sub(" ", CODE.sub(" ", said)))))) else []
         row["notes"] += [f"It names {path[0].rstrip('.,:;)')}: see that this is no folder on somebody's computer."] if (path := _redaction.HOME_PATH.search(said)) else []
         row["says"] = _redaction.redact(row["says"], note=True)
         if row["problems"]:
@@ -176,49 +165,6 @@ class _Desk:
                 row["before"][row["code"]] = self.sent[row["code"]]
         return row
 
-    def _unfit(self, text: str) -> Iterator[str]:
-        """Why a text may not leave this computer."""
-        for number, (line, safe) in enumerate(zip(text.splitlines(), _redaction.redact(text, note=True).splitlines()), 1):
-            if line != safe:
-                yield f"looks like a secret in line {number}: {_wording.brief(safe, 160)}"
-                break
-        if _names_home(text):
-            yield "names your home folder: write the path from the project's own folder"
-        if _issue_text.INVISIBLE.search(text):
-            yield "has invisible characters, which nobody sees here: take them out"
-        if self.about["visibility"] == "PUBLIC" and (closed := self._closed(text)):
-            yield f"names {closed}, which is private or cannot be read"
-            return
-        found = (how for server, repository, how in self._given_away(text) if server != self.place[0].lower() or self._private(repository) is not False)
-        if how := next(found, None):
-            yield how
-
-    def _given_away(self, text: str) -> Iterator[tuple[str, str, str]]:
-        """How a text names or repeats an issue that was private when it was read here, with its server and repository: everyone may read those by now."""
-        for server, repository in dict.fromkeys((server, name.partition("#")[0]) for server, name in self.private):
-            if re.search(rf"(?<![\w.-]){re.escape(repository)}(?![\w-]|\.\w)", text, re.IGNORECASE):
-                yield server, repository, f"names {repository}, which is private"
-        for run in (run for room in COPIED if self.copies for run in _runs(text, room)):
-            for server, name in self.copies.get(run, ()):
-                yield server, name.partition("#")[0], f"repeats {name}, which is private: “{' '.join(run)}”"
-
-    def _closed(self, text: str) -> str | None:
-        """The first repository of this server that a text names and that not everyone can read. A link that leads into none, such as
-        github.com/orgs/acme, may be no repository at all, so there only what is known to be private counts."""
-        for match in REPOSITORY.finditer(text):
-            name = (match["name"] or match["path"]).removesuffix(".git")
-            if match["host"] and match["host"].lower() != self.place[0].lower():
-                continue
-            if (private := self._private(name)) or private is None and (match["name"] or match["inside"]):
-                return name
-        return None
-
-    def _private(self, name: str) -> bool | None:
-        """Whether a repository of this server is private, asked for once; None where this account cannot tell."""
-        if name.lower() not in self.looked_up:
-            self.looked_up[name.lower()] = _issue_reader.private((self.place[0], *name.split("/")))
-        return self.looked_up[name.lower()]
-
     # One method for each thing a draft can do: how to say it, what to write, and whether it stands there already.
 
     def _open(self, draft: dict[str, Any], problems: list[str]) -> dict[str, Any]:
@@ -226,11 +172,11 @@ class _Desk:
         if there and not there["viewerDidAuthor"]:
             problems.append(f"#{there['number']} has this title already, by someone else: comment there, or say in the title what differs")
         if (labels or people) and not self.sorts:
-            problems.append(f"this account cannot label or assign in {self.about['nameWithOwner']}: leave that out")
+            problems.append(f"this account cannot label or assign in {self.about['name']}: leave that out")
         says = f"open “{draft['title']}”" + (f", labelled {', '.join(labels)}" if labels else "") + (f", assigned to {', '.join(people)}" if people else "")
         body = {"title": draft["title"], "body": draft["body"]} | ({"labels": labels} if labels else {}) | ({"assignees": people} if people else {})
         return {"says": says, "writes": [("POST", "issues", body)], "already": there["url"] if there else None,
-                "notes": [] if there else [f"It notifies those who watch {self.about['nameWithOwner']}.", *(f"It reads like {name}." for name in self.alike(draft["title"], draft["body"]))]}
+                "notes": [] if there else [f"It notifies those who watch {self.about['name']}.", *(f"It reads like {name}." for name in self.alike(draft["title"], draft["body"]))]}
 
     def _comment(self, draft: dict[str, Any], problems: list[str]) -> dict[str, Any]:
         issue = self.issues[draft["issue"]]
@@ -264,7 +210,7 @@ class _Desk:
         """The issue a draft is about, for what only those who sort issues, or its author when closing, may do."""
         issue = self.issues[draft["issue"]]
         if not (self.sorts or what == "close" and issue["viewerDidAuthor"]):
-            problems.append(f"this account cannot {what} issues in {self.about['nameWithOwner']}")
+            problems.append(f"this account cannot {what} issues in {self.about['name']}")
         return issue
 
 
@@ -295,7 +241,7 @@ def _names(value: Any) -> list[str]:
 
 
 def _named(issue: dict[str, Any]) -> str:
-    return f"#{issue['number']} “{_wording.brief(issue['title'], 100)}”"
+    return f"#{issue['number']} “{_issue_text.headline(issue['title'], 100)}”"
 
 
 def _followed(issue: dict[str, Any]) -> str:
@@ -308,31 +254,8 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def _names_home(text: str) -> bool:
-    """Whether a text names the user's own home folder, as any shell or system may write it: C:\\Users\\ada, /mnt/c/Users/ada, /var/home/ada."""
-    names = Path(os.path.expanduser("~")).parts[1:]
-    names = names[1:] if names[:1] == ("var",) else names
-    way = r"[\\/]+".join(map(re.escape, names))
-    start = r"(?<![\w.~-])(?:[a-z]:|/[a-z]|/mnt/[a-z]|/var|/System/Volumes/Data)?[\\/]+"
-    return len(names) > 1 and re.search(rf"{start}{way}(?![\w-])", text, re.IGNORECASE) is not None  # /root names nobody.
-
-
-def _runs(text: str, room: int | None = None) -> Iterator[tuple[str, ...]]:
-    """Every run of words that fills this much room, in half words; by default what shows a copy of the text."""
-    words = WORD.findall(text.lower())
-    sums = [*accumulate((1 if SIGN.fullmatch(word) else 2 for word in words), initial=0)]
-    room = room or min(COPIED[-1], sums[-1])
-    ends = ((at, bisect_left(sums, start + room)) for at, start in enumerate(sums)) if room in COPIED else ()
-    return (tuple(words[at:end]) for at, end in ends if end < len(sums))
-
-
-def _secret_here(root: Path, place: _issue_reader.Place) -> str | None:
-    """A repository of this checkout that is not known to be public."""
-    return next((name for name, private in _issue_reader.beside(root, place) if private is not False), None)
-
-
 def _text(report: dict[str, Any]) -> Iterator[str]:
-    yield f"{report['repository']} is {READERS[report['visibility']]} what is sent there." + (" Nothing has been sent." if report["sent"] is False else "")
+    yield f"{report['repository']} is {report['readers']} can read what is sent there." + (" Nothing has been sent." if report["sent"] is False else "")
     for number, row in enumerate(report["drafts"], 1):
         yield ""
         yield f"{number}. [{row['code'] or 'not ready'}] {row['says']}"

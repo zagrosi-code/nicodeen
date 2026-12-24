@@ -21,6 +21,7 @@ from . import issue_leads as _issue_leads
 from . import issue_list as _issue_list
 from . import issue_reader as _issue_reader
 from . import issue_shelf as _issue_shelf
+from . import issue_text as _issue_text
 
 PILES = {"ready": "Ready to build", "ask": "Needs an answer first", "same": "The same as another", "done": "Already done", "large": "Too large for one piece of work",
          "person": "Not work for an agent"}
@@ -58,7 +59,7 @@ def sort(root: Path, repository: str | None, source: str | None) -> dict[str, An
         if verdict["issue"] in kept["numbers"]:
             piles[verdict["pile"]].append({key: value for key, value in verdict.items() if key not in ("said", "comments", "older")} | {
                 "title": issue["title"], "url": issue["url"], "by": issue["parts"][0]["by"], "after": _first(kept, verdict)})
-    report = {"success": not refused, "repository": about["nameWithOwner"], "scope": _issue_list.scope(len(kept["numbers"]), kept["open"], kept["labels"]),
+    report = {"success": not refused, "note": _issue_text.NOTE, "repository": about["name"], "scope": _issue_list.scope(len(kept["numbers"]), kept["open"], kept["labels"]),
               "links": f"https://{'/'.join(place)}/issues/NUMBER", "sorted": sum(map(len, piles.values())), "unsorted": _issue_list.waiting(kept), "refused": refused, "piles": piles}
     return report | ({"next_action": "sort the others", "next_command": _issue_list.again(root, repository, kept)} if report["unsorted"] else {})
 
@@ -128,7 +129,8 @@ class _Judge:
 
     def _ask(self, verdict: dict[str, Any]) -> dict[str, Any]:
         question = _line(verdict["question"], "question")
-        if question.count("?") != 1:
+        marks = len(_issue_leads.QUESTION.findall(question))
+        if marks > 1 or not marks and question.isascii():  # Some scripts have no sign for a question.
             raise ValueError("ask takes one question, the one whose answer is needed first")
         return {"whom": _line(verdict["whom"], "whom")}
 
@@ -151,9 +153,9 @@ class _Judge:
             commit = _provenance.commit_id(self.root, shown)
             if commit is None or not _provenance.is_ancestor(self.root, commit, trunk):
                 raise ValueError(f"{shown} is no commit on the default branch")
-            return {"subject": _wording.brief(_provenance.git(self.root, "log", "-1", "--format=%s", commit) or "", 160)}  # So that anyone sees whether it fits.
+            return {"subject": _issue_text.headline(_provenance.git(self.root, "log", "-1", "--format=%s", commit) or "", 160)}  # So that anyone sees whether it fits.
         path, _, test = shown.partition("::")
-        body = _provenance.git(self.root, "show", f"{trunk}:{path}", check=False)
+        body = _issue_leads.on_trunk(self.root, trunk, path)
         if body is None or not _recognize_tests.is_test_path(path):
             raise ValueError(f"{path} is no commit and no test on the default branch")
         if test and not re.search(rf"(?<!\w){re.escape(test.rpartition('::')[2].partition('[')[0])}(?!\w)", body):
@@ -193,23 +195,23 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
     if brief and brief.exists():
         raise ValueError(f"{brief} already exists. Name a new file.")
     place, about = _issue_reader.home(root, repository)
-    if brief and about["visibility"] != "PUBLIC":
-        _issue_shelf.stay_private([about["nameWithOwner"]], brief.parent, brief)
+    if brief:
+        _issue_shelf.stay_private([about["name"]], about["reach"], brief.parent, brief)
     if not (kept := _issue_shelf.shelf(root, place).load())["most"]:
         raise ValueError(UNLISTED)
     verdicts = {verdict["issue"]: verdict for verdict in kept["verdicts"] if verdict["pile"] == "ready" and verdict["issue"] in kept["numbers"]}
     numbers = dict.fromkeys(number for verdict in verdicts.values() for number in (verdict["issue"], *verdict.get("after", ())))
     found = _issue_reader.several(place, "Marks", _issue_list.LIGHT, list(numbers))
-    kept, _ = _issue_list.refresh(root, place, about, list(found.values()))
+    kept, _ = _issue_list.refresh(root, place, about, list(found.values()), gone=numbers.keys() - found.keys())
     still = {verdict["issue"] for verdict in kept["verdicts"]}
     dropped = {}
     for number in verdicts:
-        issue = kept["issues"][str(number)]
-        if why := ("it is gone from GitHub" if number not in found else f"it is {issue['state']}" if issue["state"] != "open" else
+        issue = kept["issues"].get(str(number))
+        if why := ("it is gone from GitHub" if issue is None else f"it is {issue['state']}" if issue["state"] != "open" else
                    "it changed since it was sorted" if number not in still else taken(issue)):
             dropped[number] = why
     rows = _ordered({number: _first(kept, verdict) for number, verdict in verdicts.items() if number not in dropped}, dropped)
-    report = {"success": True, "repository": about["nameWithOwner"], "ready": [
+    report = {"success": True, "repository": about["name"], "ready": [
         {"issue": number, "name": kept["issues"][str(number)]["name"], "url": kept["issues"][str(number)]["url"], "goal": verdicts[number]["goal"], "after": after,
          "done_when": [{"id": f"REQ-{number}-{at}", **item} for at, item in enumerate(verdicts[number]["done_when"], 1)]} for number, after in rows.items()],
         "dropped": [{"issue": number, "why": why} for number, why in dropped.items()]}
@@ -266,6 +268,8 @@ def _refused(report: dict[str, Any]) -> Iterator[str]:
 def _sort_text(report: dict[str, Any]) -> Iterator[str]:
     yield from _refused(report)
     yield f"{report['repository']}: {report['sorted']} sorted; the list holds {report['scope']}. Each is at {report['links']}."
+    if report["sorted"]:
+        yield report["note"]
     for pile, title in PILES.items():
         rows = report["piles"][pile]
         if not rows:

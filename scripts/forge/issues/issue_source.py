@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Iterator
+from contextlib import suppress
 import copy
 from pathlib import Path
 import re
@@ -51,8 +52,8 @@ def _read(root: Path, name: str, number: int) -> dict[str, Any]:
     """An issue as the record holds it, with the whole text of every part."""
     place, about = _issue_reader.home(root, name)
     issue, parts = _issue_shelf.whole(root, place, about, number)
-    title, mark = _wording.brief(issue["title"], _issue_text.TITLE), _mark(issue, issue["comment_count"])
-    return {"name": f"{about['nameWithOwner']}#{number}", "place": name, "number": number, "url": issue["url"], "title": title, "private": about["visibility"] != "PUBLIC", **mark,
+    title, mark = _issue_text.headline(issue["title"]), _mark(issue, issue["comment_count"])
+    return {"name": f"{about['name']}#{number}", "place": name, "number": number, "url": issue["url"], "title": title, "reach": about["reach"], **mark,
             "whole": len(issue["comments"]) == issue["comment_count"], "parts": parts, "digest": _issue_text.says(title, mark["state"], parts)}
 
 
@@ -102,14 +103,14 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
     if open_questions:
         raise ValueError("; ".join(open_questions) + ". Ask the user in one message which of these they want, take out the others, and pass their words with "
                          "--confirmed REQ \"WORDS\".")
-    if secret := [issue["name"] for issue in issues.values() if issue["private"]]:
-        _issue_shelf.stay_private(secret, folder, source, folder / _issue_record.RECORD)
+    for reach in dict.fromkeys(issue["reach"] for issue in issues.values()):
+        _issue_shelf.stay_private([issue["name"] for issue in issues.values() if issue["reach"] == reach], reach, folder, source, folder / _issue_record.RECORD)
     used = {url for row in rows.values() for url in row["parts"]}
     record = {"version": 1, "requirements": rows, "changed": None,
-              "issues": [issue | {"closes": _closing(issue, into), "parts": _kept(issue["parts"], used)} for issue in issues.values()]}
+              "issues": [issue | {"closes": _closing(issue, into), "quiet": _issue_reader.wider(into["reach"], issue["reach"]), "parts": _kept(issue["parts"], used)} for issue in issues.values()]}
     _issue_record.save(folder, record, before)
     return {"success": True, "record": str(folder / _issue_record.RECORD), "requirements": rows,
-            "issues": [{key: issue[key] for key in ("name", "url", "title", "state", "private", "closes", "pulls")} for issue in record["issues"]]}
+            "issues": [{key: issue[key] for key in ("name", "url", "title", "state", "reach", "quiet", "closes", "pulls")} for issue in record["issues"]]}
 
 
 def _brief_file(folder: Path) -> Path:
@@ -129,7 +130,7 @@ def _requirements(text: str) -> dict[str, str]:
 
 
 def _target(link: re.Match[str]) -> tuple[str, int]:
-    return f"{link['host']}/{link['name']}".lower(), int(link["number"])
+    return f"{_pull_requests.server_name(link['host'])}/{link['name']}".lower(), int(link["number"])
 
 
 def _named(links: list[re.Match[str]], issues: dict[tuple[str, int], dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -170,21 +171,22 @@ def _all_seen(root: Path, before: dict[str, Any] | None, issues: list[dict[str, 
 # What may be said where.
 
 def _pulls_into(root: Path) -> dict[str, Any]:
-    """Where a pull request from here goes: the repository, whether it is private, and its default branch as it was fetched last."""
-    try:
+    """Where a pull request from here goes: the repository, whom it reaches, and its default branch as it was fetched last."""
+    into = {"place": "", "reach": None, "trunk": _git_files.first_ref(root, _git_files.DEFAULT_REFS)}
+    with suppress(ValueError):  # No remote leads to a server, or this account cannot read what is there, as where that is not GitHub.
         place = _pull_requests.repositories(root, None)[0]
+        into["place"] = "/".join(place).lower()
         about = _issue_reader.look(root, place)
-    except ValueError:  # No remote is a repository on GitHub that this account can read.
-        return {"place": "", "private": False, "trunk": _git_files.first_ref(root, _git_files.DEFAULT_REFS)}
-    return {"place": "/".join(place).lower(), "private": about["visibility"] != "PUBLIC", "trunk": about["trunk"]}
+        into |= {"reach": about["reach"], "trunk": about["trunk"]}
+    return into
 
 
 def _closing(issue: dict[str, Any], into: dict[str, Any]) -> str | None:
-    """The line that has a pull request close the issue; None where no line does, or where it would name a private issue in public."""
+    """The line that has a pull request close the issue; None where no line does, or where not all who read it may know of the issue."""
     if issue["place"] == into["place"]:
         return f"Closes #{issue['number']}"
     servers = {place.partition("/")[0] for place in (issue["place"], into["place"]) if place}
-    return None if len(servers) > 1 or issue["private"] and not into["private"] else f"Closes {issue['name']}"
+    return None if len(servers) > 1 or _issue_reader.wider(into["reach"], issue["reach"]) else f"Closes {_issue_reader.short(issue['url'], '')}"
 
 
 # Telling what changed since.
@@ -198,7 +200,8 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
     rows, news, digests = [], [], {}
     for name in dict.fromkeys(issue["place"] for issue in record["issues"]):
         issues = [issue for issue in record["issues"] if issue["place"] == name]
-        place, _ = _issue_reader.home(root, name)
+        place, about = _issue_reader.home(root, name)
+        _issue_shelf.stay_private([issue["name"] for issue in issues], about["reach"], held, held / _issue_record.RECORD)
         kept = _issue_shelf.shelf(root, place).load()
         marks = _issue_reader.several(place, "Marks", f"{_issue_reader.MOVES} comments {{ totalCount }}", [issue["number"] for issue in issues])
         for issue in issues:
@@ -207,9 +210,10 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
                              "requirements": _resting(record, issue["parts"])})
                 continue
             now = _mark(marks[issue["number"]], marks[issue["number"]]["comments"]["totalCount"])
-            found = list(_surroundings(issue, now))
-            mark = [now["updated_at"], now["comments"]]
-            if mark != [issue["updated_at"], issue["comments"]] and kept["read"].get(str(issue["number"])) != [*mark, issue["digest"]]:  # A label moves it too.
+            found = list(_surroundings(issue, now, _issue_reader.pulls(marks[issue["number"]])))
+            mark, known = [now["updated_at"], now["comments"]], kept["read"].get(str(issue["number"]))
+            # A label moves an issue, and folding a comment may not: where it was read as it is now, that says whether its words changed.
+            if known[2] != issue["digest"] if known and known[:2] == mark else mark != [issue["updated_at"], issue["comments"]]:
                 read = _under(issue, _read(root, name, issue["number"]))
                 digests[_key(issue)] = read["digest"]
                 found += _compared(record, issue, read, kept)
@@ -221,7 +225,7 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
                 news += found
     more = max(0, len(rows) - CHANGES) + max(0, len(news) - NEWEST)
     rows, news = sorted(rows, key=lambda row: not _matters(row))[:CHANGES], news[:NEWEST]
-    record["changed"] = {"digests": digests, "says": [_says(row) for row in rows]} if rows else None
+    record["changed"] = {"digests": digests, "says": [_issue_text.NOTE, *map(_says, rows)]} if rows else None
     _issue_record.save(held, record, was)
     return {"success": True, "changed": bool(rows), "issues": [issue["name"] for issue in record["issues"]], "changes": rows, "news": news, "more": more,
             "cut": _fit([*rows, *news]), **({"next_action": SETTLE, "next_command": _issue_command.following(root, None, "keep", "--planning-dir", str(held))} if rows else {"next_action": NEWS} if news else {})}
@@ -239,8 +243,8 @@ def _resting(record: dict[str, Any], parts: Iterable[dict[str, Any]]) -> list[st
     return [req_id for req_id, row in record["requirements"].items() if urls.intersection(row["parts"])]
 
 
-def _surroundings(issue: dict[str, Any], now: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    built = now["state"] == "closed as completed" and any(pull["own"] and pull["state"] == "merged" for pull in now["pulls"])
+def _surroundings(issue: dict[str, Any], now: dict[str, Any], pulls: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    built = now["state"] == "closed as completed" and any(pull["own"] and pull["state"] == "merged" for pull in pulls)
     if now["state"] != issue["state"] and not built:  # The user's own merge closed it, which is no news.
         yield {"issue": issue["name"], "what": f"is {now['state']} now; it was {issue['state']}", "url": issue["url"], "requirements": []}
     known = {(pull["name"], pull["state"]) for pull in issue["pulls"]}
@@ -271,8 +275,8 @@ def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any
             yield {"issue": issue["name"], "what": f"has so many newer comments that the one by {part['by']} behind {', '.join(rests)} is not read any more: "
                    "nobody can tell whether it changed", "url": url, "counts": None, "requirements": []}
     for url, part in now.items():
-        was = kept.get(url)
-        row = {"issue": issue["name"], "url": url, "by": part["by"], "standing": part["standing"], "counts": part["counts"], "requirements": _resting(record, [part])}
+        was, counts = kept.get(url), part["counts"] or bool(part["edited"] and part["edited"]["counts"])
+        row = {"issue": issue["name"], "url": url, "by": part["by"], "standing": part["standing"], "counts": counts, "requirements": _resting(record, [part])}
         if was is None:
             if not part["folded"] and not _issue_shelf.sent(shelf, part):
                 yield row | {"what": f"has a new comment by {part['by']}", "now": part["text"]}
@@ -308,14 +312,14 @@ def _says(row: dict[str, Any]) -> str:
 
 def _keep_text(report: dict[str, Any]) -> Iterator[str]:
     for issue in report["issues"]:
-        yield f"{issue['name']} “{issue['title']}” ({issue['state']}, {'private' if issue['private'] else 'public'})"
+        yield f"{issue['name']} “{issue['title']}” ({issue['state']}, {_issue_reader.readable_by(issue['reach'])})"
         yield (f"  For the pull request, on a line of its own; it closes the issue once merged into the default branch: {issue['closes']}" if issue["closes"] else
-               "  It is private: name it and repeat what it says in no commit, branch, test or public pull request, and close it by hand." if issue["private"] else
+               "  Not all who will read the pull request can read this: name it and repeat what it says in no commit, branch, test or pull request, and close it by hand." if issue["quiet"] else
                "  It is on another server than the pull request will be, so close it by hand.")
         yield from (f"  Careful: {_issue_reader.closes(pull)} it already: {pull['url']}" for pull in issue["pulls"])
     for req_id, row in report["requirements"].items():
         shown = row["shown_by"]
-        yield (f"{req_id}: {', '.join(row['parts']) or 'no issue'}" + (f", shown by {shown['at']} “{_wording.brief(shown['says'], 160)}”" if shown else "")
+        yield (f"{req_id}: {', '.join(row['parts']) or 'no issue'}" + (f", shown by {shown['at']} “{_issue_text.headline(shown['says'], 160)}”" if shown else "")
                + (f", confirmed: {row['confirmed']}" if row["confirmed"] else ""))
     yield f"Saved in {report['record']}"
 

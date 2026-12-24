@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 import json
 from pathlib import Path
 from typing import Any
@@ -34,10 +34,10 @@ def run(args: argparse.Namespace) -> int:
     return _issue_command.answer(lambda: listed(_storage.resolve_path(args.target_dir), args.repo, args.label, args.most), _text)
 
 
-def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows: list[dict[str, Any]], **facts: Any) -> tuple[dict[str, Any], int]:
+def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows: list[dict[str, Any]], gone: Iterable[int] = (), **facts: Any) -> tuple[dict[str, Any], int]:
     """Read those of these issues that moved, and keep what they say. What stands around one is taken as it is now, and a verdict falls
-    once its issue says something else."""
-    shelf, name = _issue_shelf.shelf(root, place), about["nameWithOwner"]
+    once its issue says something else, or is `gone` from GitHub."""
+    shelf = _issue_shelf.shelf(root, place)
     before = shelf.load()
     older = {verdict["issue"]: verdict["older"] for verdict in before["verdicts"] if verdict.get("older")}
     moved = [row["number"] for row in rows if before["issues"].get(str(row["number"]), {}).get("mark") != _mark(row)]
@@ -49,8 +49,8 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
         def keep(kept: dict[str, Any], read: dict[int, dict[str, Any]] = read, fallen: list[int] = fallen) -> None:
             kept["issues"] |= {str(number): issue for number, issue in read.items()}
             kept["verdicts"] = [verdict for verdict in kept["verdicts"] if verdict["issue"] not in fallen]
-            for number, issue in read.items() if about["visibility"] != "PUBLIC" else ():
-                _issue_shelf.hold_back(kept, f"{name}#{number}", issue["title"], issue["parts"])
+            for number, issue in read.items():
+                _issue_shelf.hold_back(kept, about, number, issue["title"], issue["parts"])
 
         shelf.change(keep)
     closed = _pull_requests._query(place, CLOSED)["issues"]["nodes"] if moved else None
@@ -59,15 +59,16 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
         kept |= facts
         if facts and not kept["labels"] and len(kept["numbers"]) >= kept["open"]:  # All that are open are listed: any other was closed.
             kept["issues"] = {str(number): kept["issues"][str(number)] for number in kept["numbers"] if str(number) in kept["issues"]}
-            kept["verdicts"] = [verdict for verdict in kept["verdicts"] if str(verdict["issue"]) in kept["issues"]]
         for row in rows:
             if issue := kept["issues"].get(str(row["number"])):
                 issue |= _issue_reader.around(row)
         if closed is not None:
-            kept["closed"] = [{"number": row["number"], "title": _wording.brief(row["title"], _issue_text.TITLE), "text": _wording.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
-        for issue in kept["closed"] if about["visibility"] != "PUBLIC" else ():
-            _issue_shelf.hold_back(kept, f"{name}#{issue['number']}", issue["title"], [{"text": issue["text"], "hidden": []}])
-        kept["verdicts"] = [verdict for verdict in kept["verdicts"] if _holds(verdict, kept["issues"][str(verdict["issue"])])]
+            kept["closed"] = [{"number": row["number"], "title": _issue_text.headline(row["title"]), "text": _wording.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
+        for issue in kept["closed"]:
+            _issue_shelf.hold_back(kept, about, issue["number"], issue["title"], [{"text": issue["text"], "hidden": []}])
+        for number in gone:
+            kept["issues"].pop(str(number), None)
+        kept["verdicts"] = [verdict for verdict in kept["verdicts"] if str(verdict["issue"]) in kept["issues"] and _holds(verdict, kept["issues"][str(verdict["issue"])])]
 
     return shelf.change(put), len(moved)
 
@@ -83,7 +84,7 @@ def _read(place: _issue_reader.Place, about: dict[str, Any], numbers: list[int])
     for number, issue in found.items():
         body, *comments = _issue_text.parts(issue | {"comments": issue["comments"]["nodes"]}, may_write)
         rows[number] = {
-            "number": number, "name": f"{about['nameWithOwner']}#{number}", "title": _wording.brief(issue["title"], _issue_text.TITLE), "url": issue["url"], "mark": _mark(issue),
+            "number": number, "name": f"{about['name']}#{number}", "title": _issue_text.headline(issue["title"]), "url": issue["url"], "mark": _mark(issue),
             "created_at": issue["createdAt"], "comments": issue["comments"]["totalCount"], "reactions": issue["reactions"]["totalCount"],
             "labels": [_wording.brief(label["name"], 60) for label in issue["labels"]["nodes"]], "boxes": _issue_leads.boxes(issue["body"]), **_issue_reader.around(issue),
             "parts": [_issue_text.cut(body, BODY), *(_issue_text.cut(comment, COUNTS if comment["counts"] else REPORT) for comment in comments)]}
@@ -129,9 +130,9 @@ def listed(root: Path, repository: str | None, labels: list[str], most: int) -> 
     leads = _issue_leads.leads(root, about, kept, shown)
     command = _issue_command.following(root, repository, "sort", *(("--from", "VERDICTS.json") if shown else ()), "--pretty")
     after = {"next_action": "sort these, then list again" if shown else "show the user the piles", "next_command": command} if rows else {}
-    return {"success": True, "repository": about["nameWithOwner"], "private": about["visibility"] != "PUBLIC", "open": page["totalCount"], "listed": len(rows), "labels": labels,
-            "read": read, "unsorted": len(unsorted), "issues": [issue | {"leads": leads[issue["number"]]} for issue in shown], "behind": _issue_leads.behind(root, about),
-            "note": _issue_text.NOTE, **after}
+    return {"success": True, "note": _issue_text.NOTE, "repository": about["name"], "ours": about["ours"], "readable": _issue_reader.readable_by(about["reach"]), "open": page["totalCount"],
+            "listed": len(rows), "labels": labels, "read": read, "unsorted": len(unsorted), "issues": [issue | {"leads": leads[issue["number"]]} for issue in shown],
+            "behind": _issue_leads.behind(root, about), **after}
 
 
 def again(root: Path, repository: str | None, kept: dict[str, Any]) -> str:
@@ -148,7 +149,7 @@ def waiting(kept: dict[str, Any]) -> list[int]:
 
 def scope(listed_: int, open_: int, labels: list[str]) -> str:
     """How many of how many, so that a cap never goes unsaid."""
-    said = f"{listed_:,} of {open_:,} open issues" + (f" labelled {' and '.join(labels)}" if labels else "")
+    said = f"{listed_:,} of {open_:,} open issues" + (f" labelled {' or '.join(labels)}" if labels else "")
     return said + (f", those updated last (--max {open_} lists all)" if listed_ < open_ else "")
 
 

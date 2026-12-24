@@ -556,7 +556,9 @@ def test_queue_says_what_it_did_not_read(github):
 
 @pytest.mark.parametrize("url,place", [
     ("https://github.com/acme/app.git", ("github.com", "acme", "app")), ("ssh://git@github.com:22/acme/app", ("github.com", "acme", "app")),
-    ("https://token@ghe.acme.com/team/app.js/", ("ghe.acme.com", "team", "app.js")), ("/srv/git/app.git", None)])
+    ("https://token@ghe.acme.com/team/app.js/", ("ghe.acme.com", "team", "app.js")), ("/srv/git/app.git", None),
+    ("github.com:acme/app.git", ("github.com", "acme", "app")), ("https://www.GitHub.com/acme/app", ("github.com", "acme", "app")),
+    ("ssh://git@ssh.github.com:443/acme/app.git", ("github.com", "acme", "app")), ("C:acme/app.git", None), ("C:/acme/app.git", None), ("file:///acme/app.git", None)])
 def test_repositories_come_from_remotes(forge, repo, url, place):
     git(repo, "remote", "add", "origin", url)
     if place:
@@ -603,6 +605,24 @@ def test_the_repository_chosen_in_gh_comes_first(forge, repo):
         assert forge.pull_requests.repositories(repo, None)[0] == place
 
 
+def test_a_name_without_a_server_is_on_the_checkouts_own(forge, repo, monkeypatch):
+    """Where `gh` is signed in there, which it is to GitHub's servers only. The same name on github.com may be somebody else's."""
+    signed_in = {"ghe.acme.com"}
+
+    def gh(host, *args):
+        if host not in signed_in:
+            raise forge.pull_requests.Refused(f"The GitHub CLI is not signed in to {host}.")
+        return "a token"
+
+    monkeypatch.setattr(forge.pull_requests, "_gh", gh)
+    assert forge.pull_requests.repositories(repo, "acme/other") == [("github.com", "acme", "other")]
+    git(repo, "remote", "add", "origin", "https://ghe.acme.com/acme/app")
+    assert forge.pull_requests.repositories(repo, "acme/other") == [("ghe.acme.com", "acme", "other")]
+    assert forge.pull_requests.repositories(repo, "GitHub.com/acme/other") == [("github.com", "acme", "other")]
+    signed_in.clear()  # GitLab, for one.
+    assert forge.pull_requests.repositories(repo, "acme/other") == [("github.com", "acme", "other")]
+
+
 def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
     monkeypatch.setattr(forge.pull_requests, "_gh", lambda *args: json.dumps({"data": {"repository": None}}))
     assert "that this account can read" in github("queue", code=1)["error"]
@@ -614,8 +634,9 @@ def test_github_that_does_not_answer(forge, github, repo, monkeypatch):
         forge.pull_requests._gh("github.com", "api")
     monkeypatch.setattr(shutil, "which", lambda name: "/bin/gh")
     monkeypatch.setattr(forge.child_process, "execute", lambda *args, **options: {"returncode": 1, "stdout": "", "stderr": "HTTP 401:\n Bad credentials"})
-    with pytest.raises(ValueError, match="HTTP 401: Bad credentials"):
-        forge.pull_requests._gh("github.com", "api")
+    for host, name in (("github.com", "GitHub"), ("ghe.acme.com", "ghe.acme.com")):
+        with pytest.raises(ValueError, match=f"^{name} did not answer: HTTP 401: Bad credentials"):
+            forge.pull_requests._gh(host, "api")
 
 
 def test_the_queries_are_valid_graphql_reads(forge):

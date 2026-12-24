@@ -1,0 +1,159 @@
+"""What no draft carries to where it goes: the user's folders, private repositories, and what an issue says that not everyone there can read."""
+
+import time
+
+import pytest
+
+from stand_in_github import company, forge, github, issues, repo  # noqa: F401
+from test_compact_plan import make_plan
+from test_issue_send import OPEN, no_waiting, send  # noqa: F401
+from test_undo import git
+
+
+SAID = "Our biggest customer Globex loses every invoice that was made before the first of March."
+
+
+@pytest.fixture
+def problems(send):
+    """What is wrong with a draft for each of these texts."""
+    def run(bodies, *args):
+        drafts = [OPEN | {"title": f"Issue {number}", "body": body} for number, body in enumerate(bodies)]
+        return [" ".join(draft["problems"]) for draft in send(drafts, *args, code=None)["drafts"]]
+
+    return run
+
+
+@pytest.mark.parametrize(("home", "own"), [
+    ("/Users/ada", ["/Users/ada/shop/orders.py", "C:\\Users\\ada\\shop", "/c/Users/ada/shop", "/mnt/c/Users/ada/shop", "/System/Volumes/Data/Users/ada", "file:///Users/ada/shop"]),
+    ("/home/ada", ["/home/ada/shop", "/var/home/ada/shop"]), ("/var/home/ada", ["/home/ada/shop", "/var/home/ada/shop"])])
+def test_a_draft_names_no_folder_of_the_user(send, monkeypatch, home, own):
+    """That of somebody else may be what the issue is about, so it is only pointed at."""
+    monkeypatch.setattr("os.path.expanduser", lambda path: path.replace("~", home, 1))
+    others = ["/Users/runner/work/shop", "/Users/adam-smith/shop", "/home/ci/shop", "/root/shop", "D:\\Users\\bo\\shop"]
+    fine = ["app/root.tsx and the route /users/42", "https://shop.example/home/ada-lovelace"]
+    report = send([OPEN | {"title": f"In {number}", "body": f"See {place}."} for number, place in enumerate([*own, *others, *fine])], code=1)
+    said = [(bool(draft["problems"]), [note for note in draft["notes"] if "somebody's computer" in note]) for draft in report["drafts"]]
+    assert all(problem for problem, _ in said[:len(own)]) and not any(problem for problem, _ in said[len(own):])
+    assert [notes for _, notes in said[len(own):]] == [[f"It names {place}: see that this is no folder on somebody's computer."] for place in others] + [[]] * len(fine)
+
+
+def test_a_long_draft_is_checked_quickly(send, issues, github):
+    """Whatever it is made of: no pattern goes through the rest of the text again from every place in it."""
+    github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
+    github.issue("acme/shop", 7, "Invoices", "ada", SAID)
+    issues("read", 7)
+    github.repositories["acme/shop"].facts["visibility"] = "PUBLIC"
+    began = time.process_time()
+    send([OPEN | {"title": f"Text {number}", "body": (piece * 65_536)[:65_536]} for number, piece in enumerate(["/", "\\", "a/a", "github.com/", "a.", "@"])], code=None)
+    assert time.process_time() - began < 10
+
+
+def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, repo):
+    github.add("acme/tools")
+    github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
+    [seen] = send([OPEN])["drafts"]
+    assert "acme/shop is private: those who can open it can read" in send([OPEN], text=True)
+    github.repositories["acme/shop"].facts["visibility"] = "INTERNAL"
+    assert "acme/shop is internal: everyone in its enterprise can read" in send([OPEN], text=True)
+    # A yes for one place is none for another, nor for the same place once others can read it.
+    for place, visibility in (("acme/shop", "PUBLIC"), ("acme/other", "PRIVATE")):
+        github.add(place, visibility=visibility)
+        assert seen["code"] in send([OPEN], "--repo", place, "--approve", seen["code"], code=1)["error"] and github.sent == []
+    github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
+    error = send([OPEN], "--repo", "acme/tools", code=1)["error"]
+    assert "acme/shop" in error and "private" in error and "acme/tools" in error
+    # Neither does it from one that is not on GitHub, which may be private; an address on this computer is no place at all.
+    git(repo, "remote", "set-url", "origin", "git@gitlab.example:acme/web/shop.git")
+    assert "a repository at gitlab.example" in send([OPEN], "--repo", "acme/tools", code=1)["error"]
+    git(repo, "remote", "set-url", "origin", "git@codeberg.example:acme/shop.git")
+    error = send([OPEN], "--repo", "acme/tools", code=1)["error"]
+    assert "belongs to codeberg.example/acme/shop, which this account cannot read, and github.com/acme/tools is public" in error
+    git(repo, "remote", "set-url", "origin", str(repo.parent / "backup.git"))
+    assert send([OPEN | {"labels": []}], "--repo", "acme/tools")["readers"] == "public: anyone"
+    git(repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
+    # One that cannot be read may be private.
+    github.repositories["acme/shop"].facts["visibility"] = "PUBLIC"
+    git(repo, "remote", "add", "old", "https://github.com/acme/gone.git")
+    assert "acme/gone" in send([OPEN], code=1)["error"] and github.sent == []
+
+
+PRIVATE = ["acme/ops#7", "acme/ops@" + "0a1b" * 10, "https://github.com/acme/ops/pull/7", "https://github.com/acme/ops", "git@github.com:acme/ops.git", "github.com/acme/ops/issues/7",
+           "https://www.github.com/acme/ops", "https://redirect.github.com/acme/ops/issues/7", "https://me@github.com/acme/ops.git", "HTTPS://GITHUB.COM/ACME/OPS", "https://github.com:443/acme/ops",
+           "https://github.com//acme/ops/issues/7", "ssh://git@ssh.github.com:443/acme/ops.git", "https://raw.githubusercontent.com/acme/ops/main/README.md", "https://github.dev/acme/ops",
+           "https://api.github.com/repos/acme/ops/issues/7", "https://codeload.github.com/acme/ops/zip/main", "gh:acme/ops#7", "[it](https://github.com/acme/ops)", "github.com/acme/ops."]
+OPENLY = ["acme/ops-docs#1", "acme/shop#2", "https://github.com/acme/ops-docs", "https://gitlab.example/acme/ops/issues/3", "https://github.com/orgs/acme/discussions/1", "https://github.com/acme",
+          "https://github.com/features/actions", "https://docs.github.com/en/issues", "https://notgithub.com/acme/ops", "https://github.com/acme/ops-docs/issues/7", "src/orders.py:12", "the acme/ops team"]
+
+
+def test_a_repository_is_named_only_where_it_is_public(github, problems):
+    github.add("acme/ops", visibility="PRIVATE")
+    github.add("acme/ops-docs")
+    for body, said in zip(PRIVATE, problems([f"See {body}" for body in PRIVATE]), strict=True):
+        assert "names acme/ops, which not everyone there can read" in said.lower(), body
+    assert problems([f"See {body} for it." for body in OPENLY]) == [""] * len(OPENLY)
+    # One that this account cannot read may be private, where it surely is one.
+    assert ["names acme/gone, which this account cannot read" in said for said in problems(["acme/gone#1", "https://github.com/acme/gone/issues/1", "https://github.com/acme/gone"])] == [
+        True, True, False]
+    github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
+    assert problems(PRIVATE) == [""] * len(PRIVATE)
+
+
+@pytest.mark.parametrize("how", ["read", "list", "changes", "another tree", "hidden"])
+@pytest.mark.parametrize("said", [SAID, "最大の顧客であるグロベックス社は三月一日より前に作成された請求書をすべて失います"])
+def test_words_of_a_private_issue_stay_there(github, issues, problems, repo, how, said):
+    tracker = github.add("acme/tracker", visibility="PRIVATE")
+    issue = github.issue("acme/tracker", 5, "Invoices are lost", "me", f"Lost.\n<!-- {said} -->" if how == "hidden" else said, "OWNER")
+    if how == "changes":  # Only what it says by now is what gets out.
+        issue["body"] = "Some are lost."
+        (repo / ".gitignore").write_text("private/\n")
+        plan = make_plan(repo / "private/plan")
+        (plan / "spec.md").write_text(f"# Invoices\n\n## REQ-001: Keep invoices\n\nKeep them. Source: {issue['url']}\n")
+        issues("read", 5, "--repo", "acme/tracker")
+        issues("keep", "--planning-dir", plan)
+        github.edit(issue, issue, body=said)
+        issues("changes", "--planning-dir", plan)
+    elif how == "another tree":
+        git(repo, "worktree", "add", "-q", str(repo.parent / "other"))
+        issues("read", 5, "--repo", "acme/tracker", at=repo.parent / "other")
+    else:
+        issues("list" if how == "list" else "read", *(["5"] if how != "list" else []), "--repo", "acme/tracker")
+    copied, named, other = problems([f"Reported like this: {said.lower()}", "It is on the board of acme/tracker.", "See the package acme/tracker-client."])
+    assert "repeats acme/tracker#5, which not everyone there can read: “" in copied and "names acme/tracker, which not everyone there can read" in named and other == ""  # It only starts alike.
+    assert problems([said], "--repo", "acme/tracker") == [""] and tracker.issues.keys() == {5}
+    tracker.facts["visibility"] = "PUBLIC"  # Then everyone can read it.
+    assert problems([f"{said} See acme/tracker#5."]) == [""]
+
+
+def test_a_private_repository_may_have_a_public_namesake(company, issues, problems):
+    """The company's own server keeps the private issues, and GitHub the public ones."""
+    company.issue("acme/shop", 5, "Invoices are lost", "me", SAID, "OWNER")
+    issues("read", "https://ghe.example/acme/shop/issues/5")
+    assert "repeats acme/shop#5, which not everyone there can read" in problems([SAID])[0]
+
+
+def test_what_is_public_on_a_companys_server_is_not_for_everyone(github, company, issues, problems, send, repo):
+    company.add("acme/desk")
+    issue = company.issue("acme/desk", 7, "Invoices are lost", "me", SAID, "OWNER")
+    issues("read", issue["url"])
+    copied, linked, another = problems([SAID, f"See {issue['url']}.", "See https://ghe.example/acme/shop/issues/1."])
+    assert "repeats acme/desk#7" in copied and "names acme/desk" in linked and "names acme/shop" in another
+    # There it may be said, but for what is private there or on GitHub. Whom it reaches is shown.
+    git(repo, "remote", "set-url", "origin", "https://ghe.example/acme/desk.git")
+    github.add("acme/ops", visibility="PRIVATE")
+    assert problems([SAID, "See https://github.com/acme/ops/issues/7.", "See acme/shop#1.", "See https://github.com/acme/shop/issues/1."]) == [
+        "", "its body names acme/ops, which not everyone there can read", "its body names acme/shop, which not everyone there can read", ""]
+    assert "ghe.example/acme/desk is public on ghe.example: everyone who uses that server can read what is sent there." in send([OPEN], text=True)
+    # Nothing goes from that checkout to a repository on GitHub that everyone can read, also where it has the same name.
+    github.add("acme/desk")
+    error = send([OPEN], "--repo", "github.com/acme/desk", code=1)["error"]
+    assert "belongs to ghe.example/acme/desk, which is public on ghe.example, and github.com/acme/desk is public. Nothing goes" in error
+    send([OPEN], "--repo", "acme/desk", approve=True)
+    assert github.sent == [] and [path for _, path, _ in company.sent] == ["repos/acme/desk/issues"]
+
+
+def test_a_few_words_in_common_are_no_copy(github, issues, problems):
+    github.add("acme/tracker", visibility="PRIVATE")
+    for number, title in enumerate(("Login fails", "登录失败", "Export orders as CSV for the shop"), 1):
+        github.issue("acme/tracker", number, title, "me", "", "OWNER")
+    issues("list", "--repo", "acme/tracker")
+    assert problems(["Login fails: 登录失败, and we export orders as CSV"]) == [""]

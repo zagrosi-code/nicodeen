@@ -20,7 +20,7 @@ from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 
-REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@)(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
+REMOTE = re.compile(r"^(?:https?://(?:[^@/]+@)?|ssh://(?:[^@/]+@)?|[^@/]+@|(?=[\w.-]{2,}:(?!/)))(?P<host>[\w.-]+)(?::\d+)?[:/](?P<owner>[\w.-]+)/(?P<name>[\w.-]+?)(?:\.git)?/?$")
 SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
@@ -76,7 +76,8 @@ def _gh(host: str, *args: str, prompt: str | None = None) -> str:
         said = result.get("stderr") or ""
         if result["returncode"] == SIGNED_OUT or "(HTTP 401)" in said:
             raise Refused(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
-        raise (Refused if REFUSAL.search(said) else ValueError)(f"GitHub did not answer: {_wording.brief(said, 300) or 'check gh auth status, the network and rate limits'}")
+        raise (Refused if REFUSAL.search(said) else ValueError)(f"{'GitHub' if host == 'github.com' else host} did not answer: "
+                                                                f"{_wording.brief(said, 300) or 'check gh auth status, the network and rate limits'}")
     if result.get("stdout_truncated") and "graphql" in args:  # Of a log only the end is read, which is what remains.
         raise TooLong("GitHub's answer is longer than this command reads.")
     return result["stdout"]
@@ -89,22 +90,36 @@ def _query(repository: tuple[str, str, str], query: str, **variables: str | int)
     answer = json.loads(_gh(host, "api", "graphql", "-f", f"query={query}", *fields))
     found = (answer.get("data") or {}).get("repository") if isinstance(answer, dict) else None
     if not isinstance(found, dict):
-        raise ValueError(f"GitHub has no repository {owner}/{name} that this account can read.")
+        raise ValueError(f"{'GitHub' if host == 'github.com' else host} has no repository {owner}/{name} that this account can read.")
     return found
 
 
 def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
     """The repository named, or those the remotes point at: a fork's parent comes first."""
+    parts = name.split("/") if name else []
+    if name and (len(parts) not in (2, 3) or not all(re.fullmatch(r"[\w.-]+", part) and part.strip(".") for part in parts)):
+        raise ValueError("Name the repository as OWNER/NAME.")
+    if len(parts) == 3:
+        return [(server_name(parts[0]), parts[1], parts[2])]
+    found = _fetched(root)
+    places = list(dict.fromkeys([*_chosen(root, found), *(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
     if name:
-        parts = name.split("/")
-        if len(parts) not in (2, 3) or not all(re.fullmatch(r"[\w.-]+", part) and part.strip(".") for part in parts):
-            raise ValueError("Name the repository as OWNER/NAME.")
-        host, owner, repository = parts if len(parts) == 3 else ["github.com", *parts]
-        return [(host, owner, repository)]
-    found = {remote: place for (remote, way), place in _remotes(root).items() if way == "fetch"}
-    if not found:
+        return [(_home_server(places), parts[0], parts[1])]
+    if not places:
         raise ValueError("No remote here points at a GitHub repository; name it with --repo OWNER/NAME.")
-    return list(dict.fromkeys([*_chosen(root, found), *(found[remote] for remote in ("upstream", "origin") if remote in found), *found.values()]))
+    return places
+
+
+def _home_server(places: list[tuple[str, str, str]]) -> str:
+    """The server of a repository whose name says none: the one this checkout comes from, if `gh` is signed in there, as it is to GitHub servers only.
+    The token that shows it goes nowhere."""
+    host = places[0][0] if places else "github.com"
+    if host != "github.com":
+        try:
+            _gh(host, "auth", "token", "--hostname", host)
+        except ValueError:
+            return "github.com"
+    return host
 
 
 def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[str, str, str]]:
@@ -116,22 +131,31 @@ def _chosen(root: Path, found: dict[str, tuple[str, str, str]]) -> list[tuple[st
 
 def _place(url: str) -> tuple[str, str, str] | None:
     match = REMOTE.match(url)
-    return (match["host"] if url.startswith("http") else _server(match["host"]), match["owner"], match["name"]) if match else None
+    return ((server_name if url.startswith("http") else _server)(match["host"]), match["owner"], match["name"]) if match else None
+
+
+def server_name(host: str) -> str:
+    """A server as `gh` knows it, by one name for all addresses that lead to github.com."""
+    return re.sub(r"^(?:www|ssh|redirect)\.(?=github\.com$)", "", host.lower())
 
 
 def _server(name: str) -> str:
     """The server behind a name in the user's SSH settings, where people with two accounts give each a name of its own."""
-    if name == "github.com" or (ssh := shutil.which("ssh")) is None:
-        return name
+    if server_name(name) == "github.com" or (ssh := shutil.which("ssh")) is None:
+        return server_name(name)
     said = _child_process.execute([ssh, "-G", "--", name], Path(ssh).parent, timeout=10).get("stdout") or ""
     found = re.search(r"^hostname (\S+)", said, re.MULTILINE)
-    return "github.com" if found and found[1] == "ssh.github.com" else found[1] if found else name
+    return server_name(found[1] if found else name)
 
 
 def _remotes(root: Path) -> dict[tuple[str, str], tuple[str, str, str]]:
     """The GitHub repository of each remote, by its name and `fetch` or `push`."""
     rows = re.findall(r"^(\S+)\t(\S+) \((fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE)
     return {(name, way): place for name, url, way in rows if (place := _place(url))}
+
+
+def _fetched(root: Path) -> dict[str, tuple[str, str, str]]:
+    return {name: place for (name, way), place in _remotes(root).items() if way == "fetch"}
 
 
 def _followed(root: Path, branch: str) -> list[str]:

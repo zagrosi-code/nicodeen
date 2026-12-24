@@ -50,15 +50,17 @@ def test_the_forms_that_the_skill_shows_are_taken(forge):
 
 
 @pytest.mark.parametrize("question", ["Build issue 42", "Can you go through our open issues?", "File what is left as issues", "Triage our backlog", "Which issues are ready to build?",
-                                      "https://github.com/acme/shop/issues/42"])
+                                      "https://github.com/acme/shop/issues/42", "Open an issue for each known limit", "Close these 3 stale GitHub issues", "Turn the open questions into new issues"])
 def test_help_leads_to_it(question, tmp_path):
     report = run_cmd("help", "--target-dir", str(tmp_path), "--question", question)
     assert report["topic"] == "issues" and "issues read" in report["commands"] and "issues" in report["skills"]
 
 
-@pytest.mark.parametrize("question", ["How do I check this change for new issues?", "Can you fix these issues in the tests?"])
-def test_help_keeps_issues_of_another_kind_apart(question, tmp_path):
-    assert run_cmd("help", "--target-dir", str(tmp_path), "--question", question)["topic"] != "issues"
+@pytest.mark.parametrize(("question", "topic"), [
+    ("How do I check this change for new issues?", "verify"), ("Can you fix these issues in the tests?", "verify"), ("Open the app and check for issues", "verify"),
+    ("Create a test that reproduces the issue", "verify"), ("Draft a plan for this issue", "plan"), ("Debug our login issues", "debug")])
+def test_help_keeps_issues_of_another_kind_apart(question, topic, tmp_path):
+    assert run_cmd("help", "--target-dir", str(tmp_path), "--question", question)["topic"] == topic
 
 
 def test_the_guide_shows_what_the_commands_say(forge, github, issues, repo):

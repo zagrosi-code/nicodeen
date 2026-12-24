@@ -14,6 +14,8 @@ from ..core import wording as _wording
 
 WORD = re.compile(r"[^\W_]{3,}")
 LINK = re.compile(r"https?://\S+")
+# Where a question ends, in any script that marks it, but not a link's `?page=2`.
+QUESTION = re.compile("[?]+(?![?\\w])|[\uff1f\u061f\u037e\u055e\u1367]+", re.ASCII)
 COMMON = frozenset("""all also and any are but can does doing for from get gets had has have how into its just not now off one only our out should some
   than that the their them then there these they this use used using was were what when where which while will with without would you your""".split())
 BOX = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\]\s", re.MULTILINE)
@@ -22,13 +24,17 @@ ALIKE = 0.25  # And what those must weigh, of all that the longer one says: a wo
 FORM = 3  # Issues that share a line before it counts as their form's.
 
 
+def on_trunk(root: Path, trunk: str, path: str) -> str | None:
+    """What a file says on the default branch. A folder is no file."""
+    return _provenance.git(root, "cat-file", "blob", f"{trunk}:{path}", check=False)
+
+
 def in_project(root: Path, trunk: str | None, where: str) -> str:
     """What `path:line` says on the default branch; nothing where that is no line or an empty one."""
     path, _, line = where.rpartition(":")
     if not trunk or not path or not line.isdecimal():
         return ""
-    said = _provenance.git(root, "show", f"{trunk}:{path}", check=False) or ""
-    return "".join(said.splitlines()[int(line) - 1:int(line)]).strip()
+    return "".join((on_trunk(root, trunk, path) or "").splitlines()[int(line) - 1:int(line)]).strip()
 
 
 def behind(root: Path, about: dict[str, Any]) -> str | None:
@@ -36,7 +42,7 @@ def behind(root: Path, about: dict[str, Any]) -> str | None:
     branch, trunk = about["defaultBranchRef"], about["trunk"]
     if branch is None or not about["here"] or trunk and (newest := _provenance.commit_id(root, branch["target"]["oid"])) and _provenance.is_ancestor(root, newest, trunk):
         return None
-    how = f"run `git fetch {about['remote']}`" if about["remote"] else f"have {about['nameWithOwner']} added as a remote and fetched"
+    how = f"run `git fetch {about['remote']}`" if about["remote"] else f"have {about['name']} added as a remote and fetched"
     return f"The {branch['name']} here is older than GitHub's: {how} before you call anything done or missing."
 
 
@@ -98,7 +104,7 @@ def _commits(root: Path, about: dict[str, Any], issues: list[dict[str, Any]]) ->
 
 def _waiting(issue: dict[str, Any]) -> list[str]:
     author, last = issue["parts"][0]["by"], issue["parts"][-1]
-    return [f"{last['by']} asked something there on {last['at'][:10]}, and {author} has not answered"] if last["counts"] and last["by"] != author and "?" in last["text"] else []
+    return [f"{last['by']} asked something there on {last['at'][:10]}, and {author} has not answered"] if last["counts"] and last["by"] != author and QUESTION.search(last["text"]) else []
 
 
 def _steps(issue: dict[str, Any]) -> list[str]:

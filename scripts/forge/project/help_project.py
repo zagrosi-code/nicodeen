@@ -34,8 +34,9 @@ TOPICS = {
                    r"(?:block|stop|prevent) (?:\w+ ){0,4}(?:from|delet\w*|push\w*|read\w*|command\w*)|before (?:you|it|the agent) (?:stops?|finish\w*)",
                    ["hooks install", "hooks self-test", "hooks uninstall"],
                    "Use nicodeen to block risky commands in this project, and to keep you working until its tests pass."),
-    "issues": (r"issues?[ /]#?\d+|(?:open|github|our|stale|duplicate) (?:\w+ ){0,2}issues|which issues (?:are|can|could|should)|triag\w*|backlog|"
-               r"(?:file|open|draft|create|sort|label|close|go through) (?:\w+ ){0,5}issues?",
+    "issues": (r"issues?[ /]#?\d+|(?:open|github|our|stale|duplicate) issues|which issues (?:are|can|could|should)|triag\w*|backlog|"
+               r"(?:file|open|draft|create|sort|label|close|go through) (?:(?:an?|the|this|that|these|those|all|any|our|my|some|every|each|new|old|open|stale|duplicate|github|\d+) ){0,4}issues?|"
+               r"(?:file|turn|post|write) (?:\w+ ){1,6}(?:as|into) (?:(?:an?|new|github) ){0,2}issues?",
                ["issues read", "issues list", "issues sort", "issues left", "issues send"],
                "Use nicodeen to go through our open issues: show which are ready to build, and ask me what only I can answer."),
     "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"

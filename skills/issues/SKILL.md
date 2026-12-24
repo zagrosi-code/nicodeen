@@ -49,7 +49,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
    The answer says of each part who wrote it, whether their word counts, and what calls for care. If `gh` is missing or
    signed out, or 42 is a pull request, it says what to do. For issues kept in another repository, add
-   `--repo OWNER/NAME`. In every `issues` command, `{target_dir}` is the top of the repository. Look at a picture only when the request hangs on it and GitHub keeps it (`github.com` or
+   `--repo OWNER/NAME`, or `HOST/OWNER/NAME` on another server. In every `issues` command, `{target_dir}` is the top of
+   the repository. Look at a picture only when the request hangs on it and GitHub keeps it (`github.com` or
    `githubusercontent.com`); ask the user about any other.
 2. **Is it still open work?** It may be closed, taken, blocked, the same as another, or have a pull request already, and
    the code may do it by now. Then tell the user before you build. One too large for a single pull request goes through
@@ -74,9 +75,9 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
    python3 "{plugin_root}/scripts/zagrosi_skills.py" issues keep --planning-dir "{planning_dir}" --target-dir "{target_dir}" --confirmed REQ-42-3 "yes, semicolons too" --pretty
    ```
 
-   It prints the words of each project line you named: show them to the user beside the requirement. In a public
-   repository, what a private issue says stays out of every branch name, commit, test, comment and pull request, and so
-   does its name.
+   It prints the words of each project line you named: show them to the user beside the requirement. Of an issue that
+   not all readers of the pull request can read, keep the name and what it says out of every branch name, commit, test,
+   comment and pull request.
 
 6. **Build it** on a branch of its own, by the [nicodeen](../nicodeen/SKILL.md) route for a feature or a bug. Before each
    section, and before the pull request, ask whether the issue changed:

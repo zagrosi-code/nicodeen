@@ -1,4 +1,4 @@
-"""Keep what was read of a repository's issues, out of Git and for all of its working trees: the list, its verdicts, what was sent, and what is private."""
+"""Keep what was read of a repository's issues, out of Git and for all of its working trees: the list, its verdicts, what was sent, and what is not for everyone."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from typing import Any
 from ..changes import provenance as _provenance
 from ..core import policy as _policy
 from ..core import storage as _storage
-from ..core import wording as _wording
 from ..implement import session_links as _session_links
 from . import issue_reader as _issue_reader
 from . import issue_text as _issue_text
@@ -31,9 +30,16 @@ class Shelf:
     tree: str
 
     def load(self) -> Kept:
-        kept = {"issues": {}, "closed": [], "verdicts": [], "read": {}, "sent": {}, "private": {}, "trees": {}} | (_storage.load_json(self.path) if self.path.exists() else {})
+        kept = {"issues": {}, "closed": [], "verdicts": [], "read": {}, "sent": {}, "private": {}, "trees": {}} | (self._stored() if self.path.exists() else {})
         kept |= {"numbers": [], "open": 0, "labels": [], "most": 0, "seen": {}} | kept["trees"].get(self.tree, {})
         return kept | {"numbers": [number for number in kept["numbers"] if str(number) in kept["issues"]]}  # Another tree may have found one closed.
+
+    def _stored(self) -> Kept:
+        with suppress(ValueError):
+            if isinstance(stored := _storage.load_json(self.path), dict):
+                return stored
+        raise ValueError(f"{self.path} is damaged. Delete it to go on: the issues are read again. With it go the verdicts, the note of what was sent from here, and what "
+                         "private issues say, which no public draft may repeat.")
 
     def change(self, mutator: Callable[[Kept], None]) -> Kept:
         with _storage.file_lock(self.path):
@@ -80,19 +86,18 @@ def whole(root: Path, place: _issue_reader.Place, about: dict[str, Any], number:
     """An issue and the whole text of each of its parts, which `shown` says the agent gets to read now."""
     issue = _issue_reader.thread(place, number)
     parts = _issue_text.parts(issue, _issue_reader.writers(place, about, [issue, *issue["comments"]]))
-    title, state = _wording.brief(issue["title"], _issue_text.TITLE), _issue_reader.state(issue)
+    title, state = _issue_text.headline(issue["title"]), _issue_reader.state(issue)
 
     def put(kept: Kept) -> None:
         kept["read"][str(number)] = [issue["updatedAt"], issue["comment_count"], _issue_text.says(title, state, parts)]
         if shown:
             kept["seen"][str(number)] = _unsent(kept, title, state, parts)
-        if about["visibility"] != "PUBLIC":
-            hold_back(kept, f"{about['nameWithOwner']}#{number}", title, parts)
+        hold_back(kept, about, number, title, parts)
 
     try:
         shelf(root, place).change(put)
     except OSError:  # What anyone can read is shown even where nothing can be kept.
-        if about["visibility"] != "PUBLIC":
+        if about["reach"] != _issue_reader.EVERYONE:
             raise
     return issue, parts
 
@@ -112,13 +117,15 @@ def sent(kept: Kept, part: dict[str, Any]) -> bool:
     return part["edited"] is None and part["url"].partition("#")[2] in {url.partition("#")[2] for url in kept["sent"].values() if "#" in url}
 
 
-def hold_back(kept: Kept, name: str, title: str, parts: list[dict[str, Any]]) -> None:
-    """Remember what a private issue says, so that a draft which repeats it goes to no public place."""
-    kept["private"][name] = list(dict.fromkeys([*kept["private"].get(name, ()), title, *(text for part in parts for text in (part["text"], *part["hidden"]))]))
+def hold_back(kept: Kept, about: dict[str, Any], number: int, title: str, parts: list[dict[str, Any]]) -> None:
+    """Remember what an issue says that not everyone can read, so that a draft which repeats it goes to no place that more people can."""
+    if about["reach"] != _issue_reader.EVERYONE:
+        name = f"{about['nameWithOwner']}#{number}"
+        kept["private"][name] = list(dict.fromkeys([*kept["private"].get(name, ()), title, *(text for part in parts for text in (part["text"], *part["hidden"]))]))
 
 
 def held_back(root: Path) -> dict[tuple[str, str], list[str]]:
-    """Every private issue that was read here, by its server and its name, with what it says."""
+    """Every such issue that was read here, by its server and its name, with what it says."""
     found: dict[tuple[str, str], list[str]] = {}
     for one in everywhere(root):
         for name, texts in one.load()["private"].items():
@@ -126,8 +133,10 @@ def held_back(root: Path) -> dict[tuple[str, str], list[str]]:
     return found
 
 
-def stay_private(names: list[str], within: Path, *files: Path) -> None:
-    """Refuse to write what private issues say into a folder that Git would carry to a place that may be public."""
+def stay_private(names: list[str], reach: str, within: Path, *files: Path) -> None:
+    """Refuse to write what issues say into a folder that Git would carry to people whom they do not reach, or may."""
+    if reach == _issue_reader.EVERYONE:
+        return
     tops = set()
     for path in (within / "any page", *files):
         try:
@@ -136,6 +145,7 @@ def stay_private(names: list[str], within: Path, *files: Path) -> None:
             continue
         if _provenance.git(top, "check-ignore", "-q", str(path), check=False) is None or _provenance.git(top, "ls-files", "--", str(within), check=False):
             tops.add(top)
-    if public := next((name for top in sorted(tops) for name, private in _issue_reader.beside(top) if private is not True), None):
-        raise ValueError(f"{', '.join(names)} {'is' if len(names) == 1 else 'are'} private, and Git would carry {within} to {public}, which may be public. Use a folder that Git "
-                         "leaves out: name it in .gitignore, and take what Git holds of it already out with `git rm --cached`. Name the issue in no commit, branch or pull request.")
+    if other := next((name for top in sorted(tops) for name, there in _issue_reader.beside(top) if _issue_reader.wider(there, reach)), None):
+        raise ValueError(f"{', '.join(names)} {'is' if len(names) == 1 else 'are'} {_issue_reader.readable_by(reach)}, and Git would carry {within} to {other}, which more people can "
+                         "read, or may. Use a folder that Git leaves out: name it in .gitignore, and take what Git holds of it already out with `git rm --cached`. Name the issue in no "
+                         "commit, branch or pull request.")
