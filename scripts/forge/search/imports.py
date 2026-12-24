@@ -30,6 +30,8 @@ FIRST = re.compile(r"[\s(\\]*([\w.]+)")  # The name that a module gives somethin
 # What a script brings in: the path, however that is done, and the names that an `import` over several lines takes from it.
 NEEDED = re.compile(r"""\b(?:from|import|require|(?:import|require)Actual)\s*(?:\(\s*)?["'`]([^"'`\n]+)["'`]""")
 TAKES = re.compile(r"""^[ \t]*import\b([^;"'`\n]*(?:\n(?![ \t]*import\b)[^;"'`\n]*)*)["'`]([^"'`\n]+)["'`]""", re.MULTILINE)
+# What a test puts something else in the place of, so that it says nothing of the file itself.
+FAKED = re.compile(r"""\b(?:(?:vi|vitest|jest)\.(?:mock|doMock|unstable_mockModule)|mock\.module)\(\s*(?:import\(\s*)?["'`]([^"'`\n]+)["'`]""")
 # Settings that say what a path begins with. Those of TypeScript may hold remarks, and a comma too many.
 SETTINGS = re.compile(r"(?:^|/)(?:package|[jt]sconfig(?:\.[\w-]+)*)\.json$")
 REMARKS, COMMA = re.compile(r"""("(?:[^"\\\n]|\\.)*")|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)"""), re.compile(r",(?=\s*[\]}])")
@@ -190,15 +192,19 @@ class Imports:
         return self.modules_known[here, ways]
 
     def _script(self, here: str, text: str) -> Iterator[Brought]:
+        faked = {self._path(here, way) for way in FAKED.findall(text)}
         for names, way in (*TAKES.findall(text), *(("", way) for way in NEEDED.findall(text))):
-            if (here, way) not in self.paths_known:
-                self.paths_known[here, way] = self._path(here, way.partition("?")[0])
-            file, package = self.paths_known[here, way]
-            if file or package:
+            file, package = found = self._path(here, way)
+            if (file or package) and found not in faked:
                 yield Brought(file, package or stands_for(file), frozenset(NAME.findall(names)))
 
     def _path(self, here: str, way: str) -> tuple[str, str]:
         """The file that a path in a script of a folder leads to, and the folder of the package where it names just that."""
+        if (here, way) not in self.paths_known:
+            self.paths_known[here, way] = self._found(here, way.partition("?")[0])
+        return self.paths_known[here, way]
+
+    def _found(self, here: str, way: str) -> tuple[str, str]:
         if way.startswith("."):
             return script_at(self.names, posixpath.normpath(posixpath.join(here, way))), ""
         told = [(pattern, posixpath.join(base, target)) for base, pattern, targets in self._rules(here) for target in _impact._paths(pattern, targets, way)]
