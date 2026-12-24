@@ -58,5 +58,5 @@ The guard is best effort. It never gives full protection:
 - `rsync --delete` to a remote destination isn't checked. Claude Code can label a successful run as a hook error
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still
   holds.
-- Each matched call takes about 0.3 seconds.
+- Each matched call takes about 0.2 seconds.
 - Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents that try.

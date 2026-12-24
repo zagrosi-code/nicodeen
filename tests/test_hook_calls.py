@@ -1,4 +1,5 @@
-"""When a host last called each project hook, which the self-test tells: a host may skip hooks without a word."""
+"""A host's call of a project hook: the event it hands over, and when it last came, which the self-test tells: a host may
+skip hooks without a word."""
 
 import io
 import json
@@ -36,6 +37,16 @@ def root(request, tmp_path, monkeypatch):
     if request.param == "git":
         git(root, "init", "-q")
     return root
+
+
+@pytest.mark.parametrize("limit, length", [(100, 101), (100, 2_000), (100, 70_000), *((100_000, length) for length in (
+    0, 65_535, 65_536, 65_537, 99_999, 100_000, 100_001, 100_002))])
+def test_an_event_is_read_whole_and_one_over_the_limit_can_be_told(forge, tmp_path, monkeypatch, limit, length):
+    event = (bytes(range(256)) * 400)[:length]
+    (tmp_path / "event").write_bytes(event)
+    with (tmp_path / "event").open() as stdin:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        assert forge.hook_calls.read_event(limit) == event[:limit + 1]
 
 
 @pytest.fixture
