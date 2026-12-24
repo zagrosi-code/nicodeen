@@ -125,20 +125,22 @@ def _alike(one: str, other: str) -> bool:
 
 
 def _moved(root: Path, old: State, now: Collection[str], done: Replay) -> dict[str, int]:
-    """The ceilings by the names their files have today. One that was moved without Git's knowledge is known by what it says."""
+    """The ceilings by the names their files have today. One that was moved without Git's knowledge, or that left a short file in its place, is known by
+    what it says."""
     held, gone = {}, {}
     for path, size in old.sizes.items():
         new = path if done.sources.there(path) else done.history.moved.get(path, path)
-        if done.sources.there(new):
+        if new in now or new in done.sources.unread:
             held[new] = size
         else:
             gone[path] = size
     new = [path for path in now if path not in held]
-    was = _held(root, _when_kept(root), gone) | _held(root, _provenance.commit_id(root, "HEAD"), gone) if gone and new else {}
-    for path in new:
-        if name := next((name for name in was if _alike(was[name], done.sources.code[path])), None):
-            del was[name]
-            held[path] = gone[name]
+    if gone and new:
+        kept = _when_kept(root)  # The move may be a part of that commit.
+        looks = [_held(root, commit, gone) for commit in dict.fromkeys((kept, _provenance.commit_id(root, f"{kept}^"), _provenance.commit_id(root, "HEAD")))]
+        for path in new:
+            if name := next((name for name in gone if any(name in was and _alike(was[name], done.sources.code[path]) for was in looks)), None):
+                held[path] = gone.pop(name)
     return held
 
 

@@ -51,6 +51,11 @@ APART = frozenset({"private", "protected", "public"})  # What Rails writes above
 # Lines that go on with the statement above them, or close it, though they stand no further in.
 GOES_ON = re.compile(r"\s*(?:[)\]}{.,;:?|&+*/=<>-]|(?:end|else|elif|elsif|catch|except|finally|rescue|ensure|when|where|then|do|in)\b)")
 BY_WORD = frozenset({".rb", ".ex", ".exs", ".lua"})  # Languages that close a body with a word rather than a bracket.
+# What a script is read by, outside of a template string and in one: its code may hold strings, brackets and more templates. A backslash outside of
+# strings stands in the text of a page.
+IN_CODE = re.compile("|".join((_changed_file._SLASHED, rf"(?P<pattern>{_changed_file._PATTERN.replace('(?<=return)', '(?<=return)|(?<==>)')})", _changed_file._DOUBLE, _changed_file._SINGLE,
+                               r"\\.", "[`{}]")), re.DOTALL)
+IN_TEXT = re.compile(r"\\.|`|\$\{", re.DOTALL)
 OUTDENTED = re.compile(r"\s*(?:[#;,]|(?:public|private|protected|signals|slots)\b[^;{(]*:\s*$)")  # What may stand further out than the class it is in.
 # Strings in Rust may go on over many lines and hold code. What else may hold a quote is there to be passed over.
 RUST = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\[^\n']{1,10}|[^'\\\n])'|(?P<text>\bb?r(?P<marks>#*)".*?"(?P=marks)|"(?:\\.|[^"\\])*")""", re.DOTALL)
@@ -264,11 +269,42 @@ def _enters(bare: list[str], line: int, last: int) -> bool:
     return _balance(bare[line]) < 2 or bool(GIVEN.search(bare[line])) and closing.startswith("})")
 
 
+def _blank(text: str) -> str:
+    return re.sub(r"[^\n]", " ", text)
+
+
+def _plain_script(text: str) -> str:
+    """A script with a blank for each letter in its template strings and patterns."""
+    open_: list[int] = []  # For each one that has begun, how many brackets are open in its code, or -1 in its text.
+    parts, done, at, begins = [], 0, 0, 0
+    while found := (IN_TEXT if open_ and open_[-1] < 0 else IN_CODE).search(text, at):
+        held, at = found[0], found.end()
+        if held == "${":
+            open_[-1] = 0
+        elif held == "`" and open_ and open_[-1] < 0:
+            open_.pop()
+            if not open_:
+                parts += [text[done:begins], _blank(text[begins:at - 1])]
+                done = at - 1
+        elif held == "`":
+            begins = begins if open_ else at
+            open_.append(-1)
+        elif open_ and held in "{}":
+            open_[-1] += 1 if held == "{" else -1
+        elif not open_ and (found["pattern"] or held[0] == "\\"):
+            held = held.lstrip()  # A pattern may stand on the next line.
+            parts += [text[done:at - len(held)], _blank(held) if held[0] == "\\" else f"/{_blank(held[1:-1])}/"]
+            done = at
+    return "".join(parts) + text[done:]
+
+
 def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
     """The definitions that share a file or the one class that fills it, the file's bare code, and that class."""
     suffix = PurePosixPath(path).suffix.lower()
     if suffix == ".rs":
-        text = RUST.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["text"] else found[0], text)
+        text = RUST.sub(lambda found: _blank(found[0]) if found["text"] else found[0], text)
+    elif suffix in SCRIPT:
+        text = _plain_script(text)
     lines = text.split("\n")
     bare, notes, quoted = _changed_file.lex_lines(lines, suffix)
     # A line with a whole string in it says what it defines, unlike one that a string goes on into.

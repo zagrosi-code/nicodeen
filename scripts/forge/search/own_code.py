@@ -54,9 +54,11 @@ GENERATED = re.compile(rf"""
         | do\snot\s(?:edit|modify)\b(?:\W+(?:this\s\w+|it|by\shand|manually|directly))*\W+(?:(?:this\s\w+|it|code)\s)?(?:(?:is|was|has\sbeen)\s)?(?:generated|{ITSELF})\b(?!\s(?:files|code)))
     """.encode(), re.IGNORECASE | re.MULTILINE | re.VERBOSE)
 WARNS = re.compile(rb"\bdo\snot\s(?:edit|modify)\b", re.IGNORECASE)
-# An assistant, or a command that starts a project, writes a file once. People keep it from then on, unless it warns them.
+# An assistant, or a command that starts a project, writes a file once, and some headers say as much: people keep it from then on, unless it warns them.
 ONCE = re.compile(rb"\b(?:by|using)\W+(?:[\w.-]+\W+){0,4}?(?:(?-i:AI|LLM)|claude|chatgpt|gpt|copilot|codex|cursor|gemini|devin|windsurf|lovable|v0(?:\.dev)?"
-                  rb"|init|scaffold\w*|quickstart|startproject)(?![\w/-]|\.\w)", re.IGNORECASE)
+                  rb"|init|scaffold\w*|quickstart|startproject)(?![\w/-]|\.\w)|\b(?:feel\sfree|(?<!not\s)safe)\sto\s(?:edit|change|modify)\b"
+                  rb"|\b(?:and|then|now)\s(?:is\s)?(?:edited|kept|maintained|changed)\sby\shand\b", re.IGNORECASE)
+DATA = re.compile(rb"\bRun(?:Python|SQL)\(")  # Django writes the frame of such a migration, and people what it does.
 COMMENT = re.compile(rb" ?(?:#|//|/?\*|--|;|<!--|\"\"\")")  # Not further in, where it is about a field.
 MARKS = re.compile(rb"^(?:<!--|[^\w@<])*")
 OPENS = re.compile(rb"`|\"\"\"|'''")  # A text that goes on over lines: what stands there is no comment, but what a generator writes.
@@ -166,7 +168,8 @@ def _signed(head: bytes, warned: bool) -> bool:
 
 def _made(path: str, data: bytes) -> bool:
     """Whether a tool wrote what this file holds, or packed it."""
-    return bool(len(data) > PACKED * (10 + data.count(b"\n")) or _signed(data[:2000], warned=path.endswith(".go")) or path.endswith((".html", ".htm")) and PAGE.search(data[:2000] + data[-1000:]))
+    signed = _signed(data[:2000], warned=path.endswith(".go")) and not (path.endswith(".py") and DATA.search(data))
+    return bool(len(data) > PACKED * (10 + data.count(b"\n")) or signed or path.endswith((".html", ".htm")) and PAGE.search(data[:2000] + data[-1000:]))
 
 
 def _names(listing: bytes | None) -> set[str]:

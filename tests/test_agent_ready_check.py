@@ -67,6 +67,19 @@ def test_a_file_may_grow_a_little_and_move(shop):
     assert broken(shop) == [("size", "twice.py")]
 
 
+def test_a_short_file_left_in_its_place_does_not_keep_the_ceiling(shop):
+    commit(shop, {"shop/orders.py": orders(5000)}, "Take orders")
+    ask(shop, "--keep")
+    write(shop, {"shop/desk/orders.py": orders(5000), "shop/orders.py": "from shop.desk.orders import *\n"})
+    assert ask(shop, "--check")["success"]
+    commit(shop, {}, "Move the orders to the desk")
+    assert ask(shop, "--check")["success"]
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/desk/orders.py": 50_014}
+    write(shop, {"shop/orders.py": orders(5000)})  # It has none to come back to.
+    assert broken(shop) == [("size", "shop/orders.py")]
+
+
 @pytest.mark.parametrize("told", [True, False])
 def test_another_file_does_not_take_over_a_ceiling(shop, told):
     commit(shop, {"shop/orders.py": orders(5000)}, "Take orders")

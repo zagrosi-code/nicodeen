@@ -116,6 +116,9 @@ PROJECTS = {
     "Maven": ({"pom.xml": MAVEN, "mvnw": "", "src/main/java/shop/Billing.java": "", "src/test/java/shop/BillingTest.java": ""}, "src/test/java/shop/BillingTest.java", "./mvnw test -Dtest=BillingTest"),
     "Maven in a folder": ({"backend/pom.xml": MAVEN, "backend/mvnw": "", "backend/till/pom.xml": MAVEN, "backend/till/src/main/java/Billing.java": "", "backend/till/src/test/java/BillingTest.java": ""},
                           "backend/till/src/test/java/BillingTest.java", "cd backend && ./mvnw -pl till test -Dtest=BillingTest"),
+    "Maven and a module beside it": ({"pom.xml": MAVEN, "core/pom.xml": MAVEN, "core/src/main/java/Money.java": "", "till/src/main/java/Billing.java": "", "till/src/test/java/BillingTest.java": "",
+                                      "till/pom.xml": "<project><dependency><groupId>shop</groupId><artifactId>shop-core</artifactId></dependency></project>"},
+                                     "till/src/test/java/BillingTest.java", "mvn -pl till -am test -Dtest=BillingTest -Dsurefire.failIfNoSpecifiedTests=false"),
     "Gradle": ({"gradlew": "", "core/build.gradle.kts": "", "core/src/main/kotlin/Billing.kt": "", "core/src/test/kotlin/BillingTests.kt": ""}, "core/src/test/kotlin/BillingTests.kt",
                "./gradlew :core:test --tests '*BillingTests'"),
     "a set of tests of its own": ({"gradlew": "", "core/build.gradle": "", "core/src/main/java/Billing.java": "", "core/src/dockerTest/java/BillingTests.java": ""},
@@ -163,8 +166,23 @@ def scripts(**lines):
 
 
 DESK = "test/desk.test.js"
+IN_BACKEND, IMPORTS_SHOP = "backend/tests/test_desk.py", "from shop.desk import total\n\ndef test_total(): ...\n"
 # What a project says of its tests, one of them, and the command for it, or none where that may run others, none, or this one without what it needs.
 COMMANDS = {
+    # What a test of Python imports is found from the folder that holds it.
+    "a project further in": ({"backend/requirements.txt": "pytest\n", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "cd backend && python -m pytest tests/test_desk.py"),
+    "one with settings at the top": ({"pyproject.toml": "[project]\nname = 'shop'\n", "uv.lock": "", "backend/shop/__init__.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND,
+                                     "cd backend && uv run python -m pytest tests/test_desk.py"),
+    "one for the standard library": ({"backend/shop/desk.py": "", IN_BACKEND: "import unittest\nfrom shop.desk import total\n\nclass DeskTest(unittest.TestCase): ...\n"}, IN_BACKEND,
+                                     "cd backend && python -m unittest tests/test_desk.py"),
+    "tests inside a package further in": ({"backend/shop/desk.py": "", "backend/shop/tests/test_desk.py": IMPORTS_SHOP}, "backend/shop/tests/test_desk.py", "cd backend && python -m pytest shop/tests/test_desk.py"),
+    "a package at the top": ({"shop/desk.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "a package in src": ({"src/shop/desk.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "fixtures at the top": ({"conftest.py": "", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "a folder called like a library": ({"requirements.txt": "shop>=2\n", "backend/shop/desk.py": "", IN_BACKEND: IMPORTS_SHOP}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "a folder called like a standard module": ({"backend/email/desk.py": "", IN_BACKEND: "import email\n\ndef test_it(): ...\n"}, IN_BACKEND, "python -m pytest backend/tests/test_desk.py"),
+    "two folders that hold a part each": ({"app/shop/desk.py": "", "app/web/till.py": "", "app/web/tests/test_desk.py": "import shop, till\nimport till\n\ndef test_it(): ...\n"}, "app/web/tests/test_desk.py",
+                                          "python -m pytest app/web/tests/test_desk.py"),
     # Jest reads all that follows such an option as its values.
     "patterns to pass over": (scripts(test="jest --testPathIgnorePatterns e2e"), DESK, "npm run test -- --runTestsByPath test/desk.test.js"),
     "patterns after a sign": (scripts(test="jest --testPathIgnorePatterns=e2e --runInBand"), DESK, "npm run test -- --runTestsByPath test/desk.test.js"),
@@ -224,6 +242,11 @@ COMMANDS = {
     "tags that Go must not have": ({"go.mod": "", "desk_test.go": "//go:build !(integration || e2e) && mail\n\npackage till\n"}, "desk_test.go", "go test -tags mail ."),
     "a file that Go passes over": ({"go.mod": "", "desk_test.go": "//go:build ignore\n\npackage till\n"}, "desk_test.go", None),
     "Go without a module": ({}, "desk_test.go", None),
+    "Maven by a version of its own": ({"pom.xml": MAVEN, "till/pom.xml": "<project><dependency><artifactId>money</artifactId><version>${project.version}</version></dependency></project>"},
+                                      "till/src/test/java/DeskTest.java", "mvn -pl till -am test -Dtest=DeskTest -Dsurefire.failIfNoSpecifiedTests=false"),
+    "Maven and what comes from elsewhere": ({"pom.xml": MAVEN, "core/pom.xml": MAVEN, "till/pom.xml": "<project><parent><artifactId>core</artifactId></parent><dependency><artifactId>junit</artifactId></dependency></project>"},
+                                            "till/src/test/java/DeskTest.java", "mvn -pl till test -Dtest=DeskTest"),
+    "a folder that no task of Gradle is called after": ({"gradlew": "", "build.gradle": ""}, "src/integration-test/java/DeskIT.java", None),
     "Swift that only Xcode builds": ({"Shop.xcodeproj/project.pbxproj": ""}, "Tests/DeskTests.swift", None),
     # What a test in Python is written for.
     "Django, by a class of the project's own": ({"manage.py": "", "till/tests/test_desk.py": "from till.testing import TillTest\n\n\nclass DeskTest(TillTest): ...\n"}, "till/tests/test_desk.py",
@@ -250,7 +273,7 @@ COMMANDS = {
 @pytest.mark.parametrize("name", COMMANDS)
 def test_a_command_runs_that_test_and_only_that(forge, tmp_path, name):
     files, test, command = COMMANDS[name]
-    write(tmp_path, files := {test: A_TEST.get(PurePosixPath(test).suffix, "")} | files)
+    write(tmp_path, files := {test: A_TEST.get(PurePosixPath(test).suffix, "").replace("NAME", PurePosixPath(test).stem)} | files)
     assert forge.run_one_test.Runner(tmp_path, files)(test) == command
 
 

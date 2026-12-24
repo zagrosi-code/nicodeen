@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 from shlex import quote
+import sys
 import tomllib
 from typing import Any
 
@@ -39,6 +40,7 @@ class Runner:
 
     def __init__(self, root: Path, names: Collection[str]):
         self.root, self.names = root, names
+        self.packages = {str(folder) for name in names if name.endswith(".py") for folder in PurePosixPath(name).parents}
 
     def __call__(self, test: str) -> str | None:
         file = PurePosixPath(test)
@@ -52,16 +54,34 @@ class Runner:
     def _read(self, folder: str, name: str) -> str:
         return text_of(self.root, posixpath.normpath(f"{folder}/{name}"))
 
-    def _settings(self, home: str) -> str:
-        """What the project in this folder, or the whole repository, says that it is tested with."""
-        files = [name for front in {"", "" if home == "." else f"{home}/"} for name in self.names if name.startswith(front) and SETTINGS.fullmatch(name, len(front))]
+    def _settings(self, *homes: str) -> str:
+        """What the projects in these folders, or the whole repository, say that they are tested with."""
+        files = [name for front in {"", *("" if home == "." else f"{home}/" for home in homes)} for name in self.names if name.startswith(front) and SETTINGS.fullmatch(name, len(front))]
         return "\n".join([*(text_of(self.root, name) for name in files), *("pytest" for name in self.names if PurePosixPath(name).name in ("conftest.py", "pytest.ini"))])
 
+    def _start(self, home: str, file: PurePosixPath, text: str) -> str:
+        """The folder to run a Python test from: the project's, or one further in where only that one holds what the test imports."""
+        def holds(folder: str, name: str) -> bool:
+            path = PurePosixPath(folder) / name
+            return f"{path}.py" in self.names or str(path) in self.packages
+
+        inner = [str(folder) for folder in file.parent.parents if str(folder) != home and folder.is_relative_to(home)]
+        held = {name for name in IMPORTED.findall(text) if name not in sys.stdlib_module_names and any(holds(folder, name) for folder in inner)
+                and not any(holds(folder, name) for folder in (home, f"{home}/src", str(file.parent)))}
+        found = next((folder for folder in inner if held and all(holds(folder, name) for name in held)), home)
+        # What stands in a `conftest.py` further up counts only from there, and what the settings ask for is a library with the name of a folder.
+        far = any(str(folder / "conftest.py") in self.names for folder in PurePosixPath(found).parents)
+        asked = re.sub(r"\bname\s*=.*", "", self._settings(home, found))
+        return home if far or any(re.search(rf"(?m)(?:^\s*|[\"']){name}(?![\w.-])", asked) for name in held) else found
+
     def _python(self, test: str, file: PurePosixPath, text: str) -> str | None:
-        home = self._above(test, "manage.py", "pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "uv.lock")[0] or "."
+        project, sign = self._above(test, "manage.py", "pyproject.toml", "setup.py", "setup.cfg", "tox.ini", "uv.lock")
+        home = project or "."
         locks = {name for name in ("uv.lock", "poetry.lock") if name in self.names or f"{home}/{name}" in self.names}
+        if sign != "manage.py":
+            home = self._start(home, file, text)
         front = f"{inside(home)}{'uv run ' if 'uv.lock' in locks else 'poetry run ' if locks else ''}python"
-        settings, unittest = self._settings(home), UNITTEST.search(text)
+        settings, unittest = self._settings(project or ".", home), UNITTEST.search(text)
         django = DJANGO.search(text) or re.search(r"(?i)\bdjango\b", settings)
         if "pytest" in settings or PYTEST.search(text) or not django and not unittest and FUNCTIONS.search(text):
             return f"{front} -m pytest {below(home, test)}"
@@ -137,14 +157,23 @@ class Runner:
         if build == "pom.xml":
             home = [str(folder) for folder in PurePosixPath(test).parents if str(folder / "pom.xml") in self.names][-1]
             front = "./mvnw" if str(PurePosixPath(home) / "mvnw") in self.names else "mvn"
-            return f"{inside(home)}{front}{'' if module == home else f' -pl {below(home, module)}'} test -Dtest={suite}"
+            # The modules beside it that it uses have to be built with it, and hold no test of that name.
+            others = module != home and self._beside(module)
+            return f"{inside(home)}{front}{'' if module == home else f' -pl {below(home, module)}'}{' -am' * others} test -Dtest={suite}{' -Dsurefire.failIfNoSpecifiedTests=false' * others}"
         home, _ = self._above(f"{module}/build.gradle", "gradlew")
-        kind = re.search(r"(?:^|/)src/(\w+)/", posixpath.relpath(test, module))
+        kind = re.search(r"(?:^|/)src/([^/]+)/", posixpath.relpath(test, module))
         task = kind[1] if kind else "test"  # A set of tests is run by the task of its name, but for those of all platforms and of Android.
         if not home or task != "test" and (not task.endswith("Test") or task == "commonTest") or ANDROID.search(text_of(self.root, posixpath.normpath(f"{module}/{build}"))):
             return None
         path = "" if module == home else f":{posixpath.relpath(module, home).replace('/', ':')}:"
         return f"{inside(home)}./gradlew {quote(path + task)} --tests '*{suite}'"
+
+    def _beside(self, module: str) -> bool:
+        """Whether a module of Maven uses another one of the project."""
+        used = re.sub(r"<!--.*?-->|<parent>.*?</parent>", "", self._read(module, "pom.xml"), flags=re.DOTALL)
+        folders = {file.parent.name for file in map(PurePosixPath, self.names) if file.name == "pom.xml" and str(file.parent) not in (".", module)}
+        named = {name for whole in re.findall(r"<dependency>.*?<artifactId>\s*([\w.-]+)", used, re.DOTALL) for name in (whole, whole.rpartition("-")[2])}
+        return not folders.isdisjoint(named) or bool(re.search(r"<dependency>(?:(?!</dependency>).)*\$\{(?:project|revision)\b", used, re.DOTALL))
 
     def _mix(self, test: str, file: PurePosixPath, text: str) -> str | None:
         home, _ = self._above(test, "mix.exs")
