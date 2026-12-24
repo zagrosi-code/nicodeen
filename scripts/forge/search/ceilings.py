@@ -3,31 +3,31 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from dataclasses import dataclass, field
 import math
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..changes import change_snapshot as _change_snapshot
 from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
+from . import moved_files as _moved_files
 from . import obstacles as _obstacles
 from . import own_code as _own_code
 from . import past_changes as _past_changes
 from . import purpose as _purpose
 from .code_search import defined
+from .moved_files import SLACK
 from .own_code import Sources
 from .replay import ONE_READ, Replay, judged, replay
 
 FILE = f"{_policy.STATE_DIRS[0]}/agent-ready.json"
 VERSION = 1  # Of the file and of the measure behind it: a search that ranks otherwise finds other changes.
 MUTE, ENOUGH = 5, 10  # Where at most one in so many files of a language doesn't say what it is for, and there are so many of them, a new one has to say it as well.
-SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 GIVE = .15  # The share of the kept changes that were found then which may be lost to a project that grows: 300 later commits took up to 13%, and 600 up to 17%.
 CHANCE = 2  # Moving code about loses some changes and brings up others. Where both are as likely, their difference passes so many times the root of their number once in forty.
 PARTIAL = ("This clone holds only a part of the history that past changes come from. In GitHub Actions give actions/checkout fetch-depth: 0; "
@@ -109,89 +109,14 @@ def _results(done: Replay) -> tuple[list[str], list[str]]:
     return tuple([change.sha for change, found in zip(done.changes, done.found) if found.within is within] for within in (True, False))
 
 
-def _look(root: Path, commit: str | None, names: Collection[str]) -> _change_snapshot.Look:
-    """Which of these files stood in a commit, and what those held that can be read."""
-    return _change_snapshot.look(root, commit, first=names, others=False) if commit else _change_snapshot.Look()
-
-
-def _held(root: Path, commit: str | None, names: Collection[str]) -> dict[str, str]:
-    """What files held in a commit."""
-    return {path: _own_code.text_of(_own_code.plain(data)) for path, data in _look(root, commit, names).texts.items()}
-
-
-def _when_kept(root: Path) -> str | None:
-    """The commit that last wrote the ceilings, or the last one of all where none did yet."""
-    return (_provenance.git(root, "log", "-1", "--format=%H", "--", FILE, check=False) or "").strip() or _provenance.commit_id(root, "HEAD")
-
-
-def _since(root: Path, commit: str | None) -> set[str]:
-    return {*_provenance.git(root, "rev-list", f"{commit}..HEAD").split()} if commit else set()
-
-
-def _lines(text: str) -> Counter[str]:
-    """The lines of a file that say something."""
-    return Counter(line.strip() for line in text.split("\n") if any(map(str.isalnum, line)))
-
-
-def _alike(one: Counter[str], other: Counter[str]) -> float:
-    """The share of their lines that two files have in common. From a half on Git, too, calls one of them the other after a move."""
-    return (one & other).total() / max(one.total(), other.total(), 1)
-
-
-def _names(root: Path, old: State, done: Replay) -> dict[str, str]:
-    """What files are called today by the names they had when the ceilings were written, as far as Git knows."""
-    history, last, kept = done.history, _provenance.commit_id(root, "HEAD"), _when_kept(root)
-    if _held(root, last, {FILE}).get(FILE) == _own_code.text_of(_own_code.plain((root / FILE).read_bytes())):
-        names = old.sizes.keys()
-        # Where more of them went with the commit of the ceilings than came with it, that moved its files after these were written.
-        return history.renamed(_since(root, kept) | {commit.sha for commit in history.commits if commit.sha == kept and len(commit.went & names) > len(commit.came & names)})
-    # They were written since, or never committed. The most of those files had their names then.
-    apart = history.apart(old.sizes, [*filter(done.sources.there, old.sizes)], _look(root, last, old.sizes).names)
-    return {} if apart is None else history.renamed(apart)
-
-
-def _moved(root: Path, old: State, now: Mapping[str, int], done: Replay) -> dict[str, int]:
-    """The ceilings by the names their files have today. One that was moved without Git's knowledge, that left a short file in its place, or whose
-    name another one took, is known by what it says."""
-    names, code, held, gone, called = _names(root, old, done), done.sources.code, {}, {}, {}
-    taken = {*names.values()}
-    for path, size in old.sizes.items():
-        new = names.get(path, "" if path in taken else path)
-        if new in now or done.sources.there(new) and new not in code:
-            held[new], called[new] = size, path
-        else:
-            gone[path] = size
-    over = [path for path, size in now.items() if path in held and path in code and size > held[path] * (1 + SLACK)]
-    new = [path for path in now if path not in held and path in code]
-    if over or gone and new:
-        kept = _when_kept(root)  # The move may be a part of that commit.
-        known = {*gone, *(called[path] for path in over)}
-        looks = [_held(root, commit, known) for commit in dict.fromkeys((kept, _provenance.commit_id(root, f"{kept}^"), _provenance.commit_id(root, "HEAD")))]
-        # What is past the ceiling of its name is not what that was written for.
-        was = {name: [_lines(text) for text in {look[name] for look in looks if name in look} if len(text.encode()) <= old.sizes[name] * (1 + SLACK)] for name in known}
-        today = {path: _lines(code[path]) for path in (*over, *new)}
-
-        def same(name: str, path: str) -> float:
-            return max((_alike(lines, today[path]) for lines in was[name]), default=0)
-
-        others = {path: called[path] for path in over if same(called[path], path) < .5}
-        free = gone | {name: held.pop(path) for path, name in others.items()}
-        for path in (*others, *new):
-            if free and same(name := max(free, key=lambda name: same(name, path)), path) >= .5:
-                held[path] = free.pop(name)
-        # What is like none of them keeps the ceiling of its name, unless that went elsewhere.
-        held |= {path: free[name] for path, name in others.items() if path not in held and name in free}
-    return held
-
-
 def _fell_silent(root: Path, mute: Collection[str], done: Replay) -> list[str]:
     """Those files that said something about themselves when the ceilings were written, or were not there, as far as Git knows. The one that changed
     last comes first."""
-    kept = _when_kept(root)
-    before = {path: name for name, path in done.history.renamed(_since(root, kept)).items()}
-    was = _held(root, kept, {before.get(path, path) for path in mute})
+    kept = _moved_files.when_written(root, FILE)
+    before = {path: name for name, path in done.history.renamed(_moved_files.since(root, kept)).items()}
+    was = _moved_files.held(_moved_files.look(root, kept, {before.get(path, path) for path in mute}))
     found = [path for path in mute if (name := before.get(path, path)) not in was or not _mute(name, was[name])] or mute
-    committed, changed = _held(root, _provenance.commit_id(root, "HEAD"), found), {}
+    committed, changed = _moved_files.held(_moved_files.look(root, _provenance.commit_id(root, "HEAD"), found)), {}
     for age, commit in enumerate(done.history.commits):
         for file in commit.files:
             changed.setdefault(file.now, age)
@@ -226,9 +151,11 @@ def _worse(then: int, now: int, lost: int) -> bool:
 def _compared(root: Path, old: State, done: Replay, last: Replay) -> _Compared:
     """The kept changes `done` again, and the `last` ones, which tell whether what a tool wrote since comes up in searches."""
     sizes, silent = _sizes(root, done), _silent(done.sources)
-    ceilings = _moved(root, old, dict(sorted(sizes.items())), done)
-    broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (f"it was kept at {ceilings[path]:,} and may pass that by {SLACK:.0%}" if path in ceilings else f"one read shows {ONE_READ:,}")}
-              for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
+    names = _moved_files.names_then(root, FILE, old.sizes, dict(sorted(sizes.items())), done)
+    ceilings = {path: old.sizes[name] for path, name in names.items()}
+    broken = [{"kind": "size", "path": path, "text": f"{size:,} bytes; " + (
+        f"it was kept at {ceilings[path]:,}{f' as {names[path]}' * (names[path] != path)} and may pass that by {SLACK:.0%}" if path in ceilings else f"one read shows {ONE_READ:,}")}
+        for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
     unknown = _unknown(old, last.sources)
     for fix in _obstacles.worth(root, last, _obstacles.floods(last.sources, last.changes)) if unknown else ():
         if new := fix.hides & unknown:

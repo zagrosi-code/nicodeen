@@ -47,11 +47,12 @@ BRINGS = re.compile(r"(?:import|from|use|using|require(?:_relative|_once)?|inclu
 
 
 class File(NamedTuple):
-    """What became of a file in a commit, in Git's word for it, its name before and after, and the one it has now."""
+    """What became of a file in a commit, in Git's word for it, its name before and after, the one it has now, and what Git calls its text before."""
     status: str
     old: str
     new: str
     now: str
+    before: str
 
 
 @dataclass(frozen=True)
@@ -64,16 +65,6 @@ class Commit:
     @property
     def by_bot(self) -> bool:
         return bool(BOT.search(self.author))
-
-    @property
-    def went(self) -> set[str]:
-        """The names that no longer stand after it."""
-        return {file.old for file in self.files if file.status in "DR"}
-
-    @property
-    def came(self) -> set[str]:
-        """The names that did not stand before it."""
-        return {file.new for file in self.files if file.status in "ACR"}
 
 
 @dataclass(frozen=True)
@@ -102,16 +93,6 @@ class History:
                 names |= {file.old: file.now for file in commit.files if file.status == "R"}
         return names
 
-    def apart(self, names: Collection[str], today: Collection[str], last: Collection[str]) -> set[str] | None:
-        """The commits since the most of these files last stood side by side, of which those of the `last` commit still did there, or None where as
-        many do `today`."""
-        count, here = [len(today), len(last)], {*last}
-        for commit in self.commits:
-            here = here - commit.came | commit.went.intersection(names)
-            count.append(len(here))
-        back = count.index(max(count))
-        return {commit.sha for commit in self.commits[:back - 1]} if back else None
-
 
 def _partial(root: Path) -> bool:
     """Whether this clone leaves out what older commits hold until someone asks for it, which nothing here does."""
@@ -121,7 +102,7 @@ def _partial(root: Path) -> bool:
 def read(root: Path, most: int = COMMITS) -> History:
     if _provenance.commit_id(root, "HEAD") is None:  # Nothing is committed yet.
         return History([], False, {})
-    listing = ("-z", "--no-merges", f"-{most}", "--name-status", "--format=%x1e%H%x1f%P%x1f%an%x1f%s%x1d", "HEAD", "--")
+    listing = ("-z", "--no-merges", f"-{most}", "--raw", "--no-abbrev", "--format=%x1e%H%x1f%P%x1f%an%x1f%s%x1d", "HEAD", "--")
     try:
         raw = _provenance.git_bytes(root, *LOG, "-M", *listing)
     except ValueError:  # A partial clone lacks what older files held, but still knows those that moved as they were.
@@ -141,11 +122,12 @@ def read(root: Path, most: int = COMMITS) -> History:
         if shallow and not parents:  # Where the clone ends, a commit seems to add all there is.
             continue
         names, files, moved = iter(rest.strip(b"\0\n").split(b"\0")), [], {}
-        for status in filter(None, names):
+        for told in filter(None, names):  # Its mode and its blob before and after, and what became of it.
+            _, _, before, _, status = told.decode().split()
             old = _diffs._decoded(next(names, b""))
-            new = _diffs._decoded(next(names, b"")) if status[:1] in b"RC" else old
-            files.append(File(status[:1].decode(), old, new, today.get(new, new)))
-            if status[:1] == b"R":
+            new = _diffs._decoded(next(names, b"")) if status[0] in "RC" else old
+            files.append(File(status[0], old, new, today.get(new, new), before))
+            if status[0] == "R":
                 moved[old] = today.get(new, new)
         today |= moved
         commits.append(Commit(sha.decode(), author.decode("utf-8", "replace"), subject.decode("utf-8", "replace"), tuple(files)))

@@ -121,7 +121,7 @@ def test_a_file_that_grew_is_no_other_one(two):
     write(two, {"shop/desk.py": '"""Trips."""\n' + "TRIP = 1\n" * 9000})
     for _ in range(2):
         [grown] = ask(two, "--check", code=1)["broken"]
-        assert grown["path"] == "shop/desk.py" and f"it was kept at {len(DESK):,} " in grown["text"]
+        assert grown["path"] == "shop/desk.py" and f"it was kept at {len(DESK):,} and may pass that by 5%" in grown["text"]
         (two / "shop/new_desk.py").unlink(missing_ok=True)
 
 
@@ -188,12 +188,68 @@ def test_only_a_file_with_half_the_lines_takes_over_a_ceiling(shop, told, same, 
     assert [(item["kind"], item["path"]) for item in ask(shop, "--check", code=1 if found else 0)["broken"]] == found
 
 
-def test_a_file_that_no_commit_knows_leaves_its_ceiling_to_none(shop):
+def test_a_file_that_no_commit_knows_leaves_its_ceiling_to_one_of_its_size(shop):
     write(shop, {"shop/orders.py": orders(6000)})
     ask(shop, "--keep")
-    (shop / "shop/orders.py").unlink()
+    (shop / "shop/orders.py").rename(shop / "orders.py")
+    assert ask(shop, "--check")["success"]
+    (shop / "orders.py").unlink()
     write(shop, {"travel/orders.py": '"""Trips."""\n' + "TRIP = 1\n" * 5000})
     assert broken(shop) == [("size", "travel/orders.py")]
+
+
+@pytest.mark.parametrize("told", ["not at all", "after them", "with them", "before them"])
+def test_two_files_may_change_names(shop, told):
+    commit(shop, {"shop/desk.py": DESK, "shop/mail.py": MAIL}, "Write a desk and mail")
+    ask(shop, "--keep")
+    if told in ("not at all", "after them"):
+        commit(shop, {}, "Keep it so")
+    write(shop, {"shop/desk.py": MAIL, "shop/mail.py": DESK})
+    if told == "before them":
+        git(shop, "commit", "-qam", "Change their names")  # Which leaves the ceilings out, as Git does not know them yet.
+    if told != "not at all":
+        commit(shop, {}, "Keep it so")
+    assert ask(shop, "--check")["success"]
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/desk.py": len(MAIL), "shop/mail.py": len(DESK)}
+    write(shop, {"shop/mail.py": DESK * 2})
+    assert broken(shop) == [("size", "shop/mail.py")]
+
+
+@pytest.mark.parametrize("known", ["kept for the first time", "lowered"])
+def test_a_move_may_be_committed_before_the_ceilings(shop, known):
+    commit(shop, {"shop/desk.py": DESK if known != "lowered" else DESK + "DESK = 1\n" * 200, "shop/mail.py": MAIL}, "Write a desk")
+    ask(shop, "--keep")
+    if known == "lowered":
+        commit(shop, {}, "Keep it so")
+        write(shop, {"shop/desk.py": DESK})
+        ask(shop, "--keep")
+    git(shop, "mv", "shop/desk.py", "shop/counter.py")
+    git(shop, "commit", "-qm", "Call it a counter", "--", "shop")
+    git(shop, "mv", "shop/mail.py", "shop/desk.py")
+    git(shop, "commit", "-qm", "Take the mail to the desk", "--", "shop")
+    assert ask(shop, "--check")["success"]
+    commit(shop, {}, "Keep it so")
+    assert ask(shop, "--check")["success"]
+    write(shop, {"shop/counter.py": DESK.replace("DESK", "BELL")})
+    assert ask(shop, "--check")["success"]
+    write(shop, {"shop/counter.py": DESK + "DESK = 1\n" * 600})
+    [grown] = ask(shop, "--check", code=1)["broken"]
+    assert grown["path"] == "shop/counter.py" and f"it was kept at {len(DESK):,} as shop/desk.py and may pass that by 5%" in grown["text"]
+
+
+def test_the_new_one_of_two_files_is_told(shop):
+    commit(shop, {"shop/till.py": DESK, "shop/mail.py": MAIL}, "Write a till")
+    ask(shop, "--keep")
+    git(shop, "mv", "shop/till.py", "shop/till2.py")
+    commit(shop, {}, "Move and hold")
+    write(shop, {"shop/bar.py": DESK})  # A copy is new, wherever its name stands in the alphabet.
+    assert broken(shop) == [("size", "shop/bar.py")]
+    (shop / "shop/bar.py").unlink()
+    # So is what stands in the place of a file that went elsewhere.
+    (shop / "shop/mail.py").rename(shop / "shop/post.py")
+    write(shop, {"shop/mail.py": '"""Trips."""\n' + "TRIP = 1\n" * 6000})
+    assert broken(shop) == [("size", "shop/mail.py")]
 
 
 def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
@@ -340,13 +396,14 @@ def test_what_is_not_read_to_its_end_is_held_all_the_same(forge, shop, monkeypat
     report = forge.ceilings.keep(shop, 300)
     assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/orders.py": 1_200_014} and report["not_looked_at"] == [f"shop/orders.py: {why}"]
     assert forge.ceilings.check(shop, 300)["success"]
-    (shop / "shop/orders.py").unlink()
+    (shop / "shop/orders.py").rename(shop / "shop/calls.py")
+    assert forge.ceilings.check(shop, 300)["success"]  # By its size, since what it says is not read.
     # The first is too long, and one read shows the second. A tool wrote the others, as their name or first line says, but for a film.
-    write(shop, {"shop/calls.py": orders(120_000).replace("ORDER", "CALLS"), "shop/trips.py": orders(3998) + "# one\n", "shop/dist/pack.py": "zebra = 1\n" * 120_000,
+    write(shop, {"shop/calls.py": orders(130_000).replace("ORDER", "CALLS"), "shop/trips.py": orders(3998) + "# one\n", "shop/dist/pack.py": "zebra = 1\n" * 120_000,
                  "shop/client.py": "# Code generated by a tool. DO NOT EDIT.\n" + "zebra = 1\n" * 120_000, "shop/dump.sql": "INSERT INTO zebras VALUES (1);\n" * 50_000})
     (shop / "shop/clip.ts").write_bytes(b"\0G" * 600_000)
     report = forge.ceilings.check(shop, 300)
-    assert [(item["kind"], item["path"], item["text"]) for item in report["broken"]] == [("size", "shop/calls.py", "1,200,014 bytes; one read shows 40,000")]
+    assert [(item["kind"], item["path"], item["text"]) for item in report["broken"]] == [("size", "shop/calls.py", "1,300,014 bytes; one read shows 40,000")]
     assert {f"shop/{name}: {why}" for name in ("calls.py", "client.py", "dist/pack.py", "dump.sql")} <= {*report["not_looked_at"]}
     assert f"Not looked at: shop/calls.py: {why}" in forge.ceilings.text(report)
 

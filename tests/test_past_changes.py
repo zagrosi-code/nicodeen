@@ -83,7 +83,7 @@ def test_files_that_moved_without_git_are_followed(shop):
     assert ask(shop)["measure"]["search"] == before
 
 
-def test_names_are_followed_from_a_commit_on_or_from_where_files_stood_together(forge, shop):
+def test_names_are_followed_from_a_commit_on(forge, shop):
     for name in ("shop/warehouse.py", "shop/cellar.py"):
         git(shop, "mv", "shop/stock.py", name)
         git(shop, "commit", "-qm", "Set the stock aside")
@@ -98,12 +98,6 @@ def test_names_are_followed_from_a_commit_on_or_from_where_files_stood_together(
     assert history.renamed(()) == moved | {"shop/stock.py": "shop/shelves.py"}
     assert history.renamed(last[:4]) == moved | {"shop/stock.py": "shop/cellar.py", "shop/warehouse.py": "shop/attic.py"}
     assert history.renamed(last[:6]) == moved | {"shop/stock.py": "shop/attic.py", "shop/warehouse.py": "shop/attic.py"}
-    stock, mail, warehouse, cellar, till = (f"shop/{name}.py" for name in ("stock", "mail", "warehouse", "cellar", "till"))
-    assert history.apart({stock, mail}, {}, {stock, mail}) == set()
-    assert history.apart({stock, warehouse, "shop/never.py"}, {}, {stock}) == {*last[:2]}
-    assert history.apart({stock, warehouse}, {stock, warehouse}, {stock}) is None
-    # Never all, and two of them today and in the last commit.
-    assert history.apart({warehouse, cellar, till}, {cellar, till}, {cellar, till}) is None and history.apart({warehouse, cellar, till}, {till}, {cellar, till}) == set()
 
 
 @pytest.mark.parametrize("lost", ["HEAD~1^{tree}", "HEAD~1:shop/stock.py"])
