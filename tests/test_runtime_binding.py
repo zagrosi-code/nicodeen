@@ -125,8 +125,9 @@ def test_untrusted_module_is_rejected_before_execution(bundle, tmp_path, capsys,
     assert entrypoint._runtime is None
 
 
-@pytest.mark.parametrize("changed", [b"longer than it was", b"less", b"as long."])
-def test_a_source_that_changes_while_it_is_read_is_refused(bundle, tmp_path, monkeypatch, changed):
+@pytest.mark.parametrize("changed, told", [(b"longer than it was", False), (b"less", False), (b"as long.", True)])
+def test_a_source_that_changes_while_it_is_read_is_refused(bundle, tmp_path, monkeypatch, changed, told):
+    """A drive of another computer may tell the new size and time late. Then the number of bytes gives the change away."""
     entrypoint = load_entrypoint(bundle / "scripts/zagrosi_skills.py")
     source = tmp_path / "source.py"
     source.write_bytes(b"as long!")
@@ -137,11 +138,14 @@ def test_a_source_that_changes_while_it_is_read_is_refused(bundle, tmp_path, mon
         looks.append(fstat(descriptor))
         if len(looks) == 1:
             source.write_bytes(changed)
-        return looks[-1]
+        return looks[-1 if told else 0]
 
     monkeypatch.setattr(entrypoint.os, "fstat", change_after_the_first_look)
+    descriptor = os.open(source, os.O_RDONLY)
     with pytest.raises(ImportError, match="Source changed while reading"):
-        entrypoint._regular_bytes(os.open(source, os.O_RDONLY), str(source))
+        entrypoint._regular_bytes(descriptor, str(source))
+    with pytest.raises(OSError):  # It is closed.
+        fstat(descriptor)
 
 
 def test_a_source_that_comes_in_parts_is_read_whole(tmp_path, monkeypatch):
@@ -150,7 +154,10 @@ def test_a_source_that_comes_in_parts_is_read_whole(tmp_path, monkeypatch):
     source, read = tmp_path / "source.py", os.read
     source.write_bytes(b"in three parts")
     monkeypatch.setattr(entrypoint.os, "read", lambda descriptor, amount: read(descriptor, min(amount, 5)))
-    assert entrypoint._regular_bytes(os.open(source, os.O_RDONLY), str(source)) == b"in three parts"
+    descriptor = os.open(source, os.O_RDONLY)
+    assert entrypoint._regular_bytes(descriptor, str(source)) == b"in three parts"
+    with pytest.raises(OSError):  # It is closed.
+        os.fstat(descriptor)
 
 
 @pytest.mark.parametrize("names", [

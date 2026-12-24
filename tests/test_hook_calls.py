@@ -39,11 +39,14 @@ def root(request, tmp_path, monkeypatch):
     return root
 
 
-@pytest.mark.parametrize("length", [0, 65_535, 65_536, 65_537, 99_999, 100_000, 100_001, 100_002])
-def test_an_event_is_read_whole_and_one_over_the_limit_can_be_told(forge, monkeypatch, length):
+@pytest.mark.parametrize("limit, length", [(100, 101), (100, 2_000), (100, 70_000), *((100_000, length) for length in (
+    0, 65_535, 65_536, 65_537, 99_999, 100_000, 100_001, 100_002))])
+def test_an_event_is_read_whole_and_one_over_the_limit_can_be_told(forge, tmp_path, monkeypatch, limit, length):
     event = (bytes(range(256)) * 400)[:length]
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(event)))
-    assert forge.hook_calls.read_event(100_000) == event[:100_001]
+    (tmp_path / "event").write_bytes(event)
+    with (tmp_path / "event").open() as stdin:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        assert forge.hook_calls.read_event(limit) == event[:limit + 1]
 
 
 @pytest.fixture

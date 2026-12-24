@@ -316,9 +316,9 @@ def test_the_loader_asks_for_no_more_than_the_sources_hold():
     assert most - kept < 1 << 19
 
 
-# The hooks of one turn, and what each may do when nothing changed: KiB of nicodeen's sources to compile, which every start does
-# anew, and programs to start. People wait for them at every prompt and command. So before you raise a number, load what few
-# calls need in the function that needs it.
+# The hooks of one turn that a project can have, and what each may do when nothing changed: KiB of nicodeen's sources to compile,
+# which every start does anew, and programs to start. People wait for them at every prompt and command. So before you raise a
+# number, load what few calls need in the function that needs it. A run's own hooks still load the whole command line.
 TURN = {"check-start": (195, 9), "undo": (180, 12), "permission": (110, 0), "undo-command": (55, 0), "guard": (340, 0),
         "brief": (175, 0), "check": (195, 9)}
 EVENTS = {"check-start": ("UserPromptSubmit", {"prompt": "go on"}), "undo": ("UserPromptSubmit", {"prompt": "go on"}),
@@ -377,5 +377,5 @@ def test_the_hooks_of_a_turn_do_little_before_they_answer(forge, tmp_path):
         assert sum(compiled.values()) <= size * 1024, f"{hook} compiles {sum(compiled.values()) / 1024:.0f} KiB: {most}"
         assert len(did["started"]) <= programs, f"{hook} starts {did['started']}"
         others = [name for name in did["modules"] if "_runtime" not in name]
-        assert len(others) <= 155, f"{hook} loads {len(others)} modules of Python: {others}"
+        assert len(others) <= 155 and "importlib.abc" not in others, f"{hook} loads {len(others)} modules of Python: {others}"
         assert did["memory"] < 1 << 24, f"{hook} holds {did['memory'] >> 20} MiB at once"
