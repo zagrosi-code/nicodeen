@@ -109,6 +109,12 @@ def test_changes_that_can_no_longer_be_found_fail_the_check(shop):  # noqa: F811
     bury(*things[:4])
     report = ask(shop, "--check", code=1)
     assert [item["kind"] for item in report["broken"]] == ["found"] and "find 4 of 9 kept changes in time; it was 8" in report["broken"][0]["text"]
+    # Four lost and two that were not found before may be chance.
+    held = json.loads((shop / FILE).read_text())
+    found = held["found"].split()
+    write(shop, {FILE: json.dumps(held | {"found": " ".join(found[2:]), "missed": " ".join([held["missed"], *found[:2]])})})
+    report = ask(shop, "--check")
+    assert report["success"] and report["since_kept"] == {"changes": 9, "then": 6, "now": 4}
 
 
 def test_a_check_that_cannot_compare_says_why(shop, tmp_path):  # noqa: F811

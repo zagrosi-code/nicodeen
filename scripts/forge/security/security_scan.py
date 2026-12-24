@@ -14,17 +14,24 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any
 
-from ..changes import leftovers as _leftovers
+from ..changes import leftover_code as _leftover_code
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
 from ..core import storage as _storage
-from ..guard.guard_data import HOSTS, SETTING, UNKNOWN, _bare, _led, _local
+from ..core import wording as _wording
+from ..guard.wipe_addresses import bare_host, final_host, is_local
+from ..guard.wipe_calls import UNKNOWN
+from ..guard.wipe_settings import HOSTS, SETTING
 from ..testing import line_mutants as _line_mutants
+from . import project_code as _project_code
+from . import scanned_code as _scanned_code
 from . import security_data as _data
 from . import security_doors as _doors
 from . import security_sheet as _sheet
+from . import shared_checks as _shared_checks
+from . import unread_routes as _unread_routes
 
 SHOWN = 60
 SECRET_NAME = r"\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|SALT|PRIVATE_KEY|API_KEY|SIGNING_KEY|ENCRYPTION_KEY)\w*"
@@ -128,8 +135,8 @@ def _token(token: str, text: str) -> str | None:
 def _password(address: re.Match[str]) -> bool:
     """Whether an address holds the password of a server that is not on this computer. One of a few letters is made up, but GitHub
     warns about any at MongoDB's own hosts."""
-    word, host = address["word"], _led(address["host"], address["options"]).lower()
-    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not _local(host) and not MADE_UP.search(address[0])
+    word, host = address["word"], final_host(address["host"], address["options"]).lower()
+    return bool(word and (len(word) > 4 or host.endswith(".mongodb.net")) and not is_local(host) and not MADE_UP.search(address[0])
                 and not NO_PASSWORD.fullmatch(word))
 
 
@@ -141,7 +148,7 @@ def _settings(text: str) -> Iterator[tuple[int, str, str]]:
 def holds_secrets(text: str) -> bool:
     """Whether a settings file such as `.env` has a real value for a secret."""
     rows = [(name.upper(), value) for _, name, value in _settings(text)]
-    servers = [(found[1], _local(_bare(value))) for name, value in rows if (found := SERVER_SETTING.match(name))]
+    servers = [(found[1], is_local(bare_host(value))) for name, value in rows if (found := SERVER_SETTING.match(name))]
 
     def here(name: str) -> bool:
         """Whether a password opens nothing beyond this computer: it is for the server named alike or, without one, for a database when all of them run here."""
@@ -175,18 +182,18 @@ def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]
                   if not WORDS.match(match["value"]) and not MADE_UP.search(match["value"])}
     lines: dict[int, tuple[str, str]] = {}
     for at, (what, secret) in sorted(found.items()):
-        lines.setdefault(text.count("\n", 0, at) + 1, (what + (" in a test" if _markdown.is_test_path(name) else ""), secret))
+        lines.setdefault(text.count("\n", 0, at) + 1, (what + (" in a test" if _recognize_tests.is_test_path(name) else ""), secret))
     return [(line, what, secret) for line, (what, secret) in lines.items()]
 
 
-def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
+def _secrets(sources: _project_code.Sources) -> Iterator[dict[str, Any]]:
     """Secrets in the files that belong to the project, named by kind and place. Each has a fingerprint of what an answer is about, beyond its line."""
     listed = _provenance.git(sources.root, "ls-files", "-z", check=False)
     tracked = set((listed or "").split("\0"))
     ignored = any(".env" in line for line in sources.text(".gitignore").splitlines())
 
     def row(name: str, line: int | None, text: str, *about: str) -> dict[str, Any]:
-        return {"kind": "secret", "file": name, "line": line, "text": text, "fingerprint": _doors.hashed(*about)}
+        return {"kind": "secret", "file": name, "line": line, "text": text, "fingerprint": _scanned_code.hashed(*about)}
 
     for name in sources.names:
         text = "" if BUILT.search(name) else sources.text(name)
@@ -209,14 +216,14 @@ def _secrets(sources: _doors.Sources) -> Iterator[dict[str, Any]]:
             yield row(name, None, f"deleted in {commit}, but the history still holds its secrets: replace each one where it was issued", left[1])
 
 
-def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
+def _risks(sources: _project_code.Sources, answering: set[str]) -> Iterator[dict[str, Any]]:
     for name in sources.names:
         suffix = PurePosixPath(name).suffix.lower()
-        code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml") and (name in answering or not _leftovers.SPEAKS.search(name))
+        code = name in sources.code and suffix not in (".rules", ".toml", ".yml", ".yaml") and (name in answering or not _leftover_code.SPEAKS.search(name))
         kinds = [(kind, pattern, why) for kind, pattern, why in RISKS
                  if (RISK_FILES[kind].search(name) if kind in RISK_FILES else name in answering if kind == "trusts-caller" else code)
                  and not (kind in ("debug-on", "known-secret", "weak-cookie") and DEVELOPMENT.search(name))]
-        if not kinds or _markdown.is_test_path(name):
+        if not kinds or _recognize_tests.is_test_path(name):
             continue
         text = sources.code.get(name) or sources.text(name)
         running: list[str] = []  # Its lines without comments, made when one is wanted.
@@ -229,7 +236,7 @@ def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, A
                             yield {"kind": kind, "file": name, "line": number + 1, "text": why}
 
 
-def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
+def _reach(sources: _project_code.Sources) -> list[dict[str, Any]]:
     """What starting this project here would touch. The settings are read from disk, since Git ignores them, and only their names are told."""
     folders = sorted({".", *(PurePosixPath(name).parent.as_posix() for name in sources.names if MANIFESTS.search(name))})
     files = [path.relative_to(sources.root).as_posix() for folder in folders for path in sorted((sources.root / folder).glob(".env*")) if path.is_file() and ENV_FILE.search(path.name)]
@@ -239,8 +246,8 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     for file, number, name, value in settings:
         scheme, _, rest = value.partition("://")
         address = ADDRESS.match(value)
-        host = _led(address["host"] if address else value, rest)
-        remote = UNKNOWN not in host and not _local(host)
+        host = final_host(address["host"] if address else value, rest)
+        remote = UNKNOWN not in host and not is_local(host)
         what = ("a database that is not on this computer" + (", the one production uses" if "production" not in file and value in production else "")
                 if remote and (DATABASES.match(scheme) if rest else name.upper() in HOSTS) else "a hosted Supabase project" if remote and address and "SUPABASE" in name.upper() else
                 "live payments" if re.match(r"[rs]k_live_", value) else "a service that sends real messages"
@@ -250,7 +257,7 @@ def _reach(sources: _doors.Sources) -> list[dict[str, Any]]:
     return rows
 
 
-def _absent(sources: _doors.Sources) -> list[dict[str, str]]:
+def _absent(sources: _project_code.Sources) -> list[dict[str, str]]:
     manifests = [name for name in sources.names if MANIFESTS.search(name)]
 
     def found(pattern: str, texts: dict[str, str]) -> bool:
@@ -269,9 +276,9 @@ def _absent(sources: _doors.Sources) -> list[dict[str, str]]:
 
 def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
     """The report, and each way in as a row that wants an answer."""
-    sources = _doors.Sources(root)
+    sources = _project_code.Sources(root)
     doors = _doors.doors(sources)
-    shared = _doors.shared(sources)
+    shared = _shared_checks.shared(sources)
     tables, gaps = _data.tables(sources)
     rules, unknown = _data.rules(sources)
     worst = list(dict.fromkeys(["secret", "open-rules", "any-account-rules", *(kind for kind, _, _ in RISKS)]))
@@ -285,7 +292,7 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
             row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
     shown = [{name: value for name, value in row.items() if name != "fingerprint"} for row in findings[:SHOWN]]  # A weak secret can be guessed from it.
     report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": shown, "more": max(0, len(findings) - SHOWN),
-              "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _doors.unread(sources, doors)}
+              "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _unread_routes.unread(sources, doors)}
     return report, _sheet.rows(doors, tables, findings, sources)
 
 
@@ -298,8 +305,8 @@ def _text(report: dict[str, Any]) -> list[str]:
         return [report["error"]]
     rows, tables = report["doors"], [table for table in report["tables"] if table["problems"]]
     unasked, asked = [row for row in rows if not row["check"]], [row for row in rows if row["check"]]
-    lines = [f"{_output.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_output.plural(len(report['tables']), 'table')}, {len(tables)} open. "
-             f"{_output.plural(len(report['findings']) + report['more'], 'other lead')}."]
+    lines = [f"{_wording.plural(len(rows), 'door')}, {len(unasked)} with no check in sight. {_wording.plural(len(report['tables']), 'table')}, {len(tables)} open. "
+             f"{_wording.plural(len(report['findings']) + report['more'], 'other lead')}."]
 
     def group(title: str, items: list[str], more: int = 0) -> None:
         more += max(0, len(items) - SHOWN)

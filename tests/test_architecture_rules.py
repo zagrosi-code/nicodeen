@@ -40,9 +40,9 @@ def test_own_rule_files_are_rule_sources(forge, tmp_path):
     scope = ["src/**", "!src/db/**"]
     assert scanned(forge, tmp_path) == ([("ARCH-DB-01", "MUST NOT", ".nicodeen/rules/data-access.md", "", scope),
                                          ("ARCH-DB-02", "SHOULD", ".nicodeen/rules/data-access.md", "", scope)], [], [])
-    selected, _ = forge.rules.select(forge.rule_sources.load(tmp_path)[0], ["src/api/orders.py"], "", None)
+    selected, _ = forge.rule_matching.select(forge.rule_sources.load(tmp_path)[0], ["src/api/orders.py"], "", None)
     assert [(entry["id"], entry["verdict_required"]) for entry in selected] == [("ARCH-DB-01", True), ("ARCH-DB-02", False)]
-    assert forge.rules.select(forge.rule_sources.load(tmp_path)[0], ["src/db/orders.py"], "", None) == ([], [])
+    assert forge.rule_matching.select(forge.rule_sources.load(tmp_path)[0], ["src/db/orders.py"], "", None) == ([], [])
 
 
 def test_rules_nicodeen_only_reads_keep_a_shared_id(forge, tmp_path):
@@ -66,8 +66,8 @@ def test_adr_front_matter_paths_scope_the_adr(forge, tmp_path):
     assert scanned(forge, tmp_path) == ([("ADR-0007", "MUST", "docs/adr/0007-data-access.md", "", ["src/**", "!src/db/**"]),
                                          ("ADR-0008", "MUST", "docs/adr/0008-queues.md", None, [])], [], [])
     rules = forge.rule_sources.load(tmp_path)[0]
-    assert [entry["id"] for entry in forge.rules.select(rules, ["src/api/orders.py"], "", None)[0]] == ["ADR-0007"]
-    assert forge.rules.select(rules, ["src/db/orders.py"], "", None) == ([], [])
+    assert [entry["id"] for entry in forge.rule_matching.select(rules, ["src/api/orders.py"], "", None)[0]] == ["ADR-0007"]
+    assert forge.rule_matching.select(rules, ["src/db/orders.py"], "", None) == ([], [])
 
     write(tmp_path, "docs/adr/0009-bad.md", "---\npaths: /srv/**\n---\n# Serve from one host\n")
     rules, warnings, unread = scanned(forge, tmp_path)

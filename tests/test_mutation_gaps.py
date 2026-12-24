@@ -458,7 +458,7 @@ def timed(forge, repo, monkeypatch):
 
         clock[0] = 0.0
         monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", execute)
-        monkeypatch.setattr(forge.mutation, "execute", execute)
+        monkeypatch.setattr(forge.project_copy, "execute", execute)
         return forge.mutation_gaps.find(repo, ["test"], changed, budget=budget, keep=[])
 
     find.clock = clock

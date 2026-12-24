@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
+import math
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..changes import diffs as _diffs
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
-from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import obstacles as _obstacles
 from . import purpose as _purpose
 from .code_search import defined
@@ -26,7 +26,7 @@ VERSION = 1  # Of the file and of the measure behind it: a search that ranks oth
 SPEAKING, ENOUGH = .8, 10  # The share of a language's files that say what they are for, and their number, from which a new one has to as well.
 SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 GIVE = .15  # The share of the kept changes that were found then which may be lost to a project that grows: 300 later commits took up to 13%, and 600 up to 17%.
-LEAST = 3  # As many may always be lost.
+CHANCE = 2  # Moving code about loses some changes and brings up others. Where both are as likely, their difference passes so many times the root of their number once in forty.
 PARTIAL = ("This clone holds only a part of the history that past changes come from. In GitHub Actions give actions/checkout fetch-depth: 0; "
            "elsewhere run git fetch --unshallow.")
 # What to do about each kind, and how a person accepts it all the same.
@@ -136,16 +136,17 @@ def _compared(root: Path, old: State, done: Replay) -> _Compared:
               for path, size in sorted(sizes.items()) if path not in ceilings or size > ceilings[path] * (1 + SLACK)]
     for fix in _obstacles.worth(done, _obstacles.floods(done.sources, done.changes)):
         if new := sorted(path for path in fix.hides if not old.holds(path)):
-            broken.append({"kind": "flood", "path": fix.path, "text": f"{_output.plural(len(new), 'file')} that a tool wrote or that came from elsewhere, and searches bring up: put this into .ignore, or keep it out of Git"})
+            broken.append({"kind": "flood", "path": fix.path, "text": f"{_wording.plural(len(new), 'file')} that a tool wrote or that came from elsewhere, and searches bring up: put this into .ignore, or keep it out of Git"})
     for kind, most in old.silent.items():
         mute = silent.get(kind, ([], 0))[0]
         if len(mute) > most:
             broken += [{"kind": "silent", "path": path, "text": "begin it with one sentence that says what it is for, as the other files here do"}
                        for path in _newest(root, mute, done.history)[:len(mute) - most]]
     then, still = _then(old, done), done.score.within
-    if then - still > max(LEAST, GIVE * then):
-        lost = [change.subject for change, found in zip(done.changes, done.found) if change.sha in old.found and not found.within]
-        broken.append({"kind": "found", "path": "", "text": f"searches find {still} of {len(done.changes)} kept changes in time; it was {then}. Lost, for example: {_markdown.some(lost, 3)}"})
+    lost = [change.subject for change, found in zip(done.changes, done.found) if change.sha in old.found and not found.within]
+    won = still - (then - len(lost))
+    if then - still > GIVE * then and then - still >= CHANCE * math.sqrt(len(lost) + won):
+        broken.append({"kind": "found", "path": "", "text": f"searches find {still} of {len(done.changes)} kept changes in time; it was {then}. Lost, for example: {_wording.some(lost, 3)}"})
     return _Compared(sizes, ceilings, silent, broken)
 
 
@@ -177,7 +178,7 @@ def check(root: Path) -> dict[str, Any]:
     if done.history.shallow and old.pinned - {commit.sha[:12] for commit in done.history.commits}:
         raise ValueError(PARTIAL)
     count = len({*old.found, *old.missed})
-    note = (f"Only {len(done.changes)} of {_output.plural(count, 'kept change')} can still be compared: run agent-ready --keep, which takes newer ones." if count else
+    note = (f"Only {len(done.changes)} of {_wording.plural(count, 'kept change')} can still be compared: run agent-ready --keep, which takes newer ones." if count else
             "No past change was kept, so only sizes, generated files and first lines are held: run agent-ready --keep once some can be replayed.")
     return _report(old, _compared(root, old, done).broken, since(done, old)) | {"note": note if _faded(old, done) else ""}
 
@@ -214,8 +215,8 @@ def text(report: dict[str, Any]) -> list[str]:
     lines += [f"  [{item['kind']}] {item['path']}{': ' if item['path'] else ''}{item['text']}" for item in report["broken"]]
     lines += [advice for kind, advice in ADVICE.items() if any(item["kind"] == kind for item in report["broken"])]
     if compared := report["since_kept"]:
-        lines.append(f"Of {_output.plural(compared['changes'], 'kept change')}, searches find {compared['now']} in time; it was {compared['then']}.")
-    silent = "".join(f", {_output.plural(count, f'{kind} file')} that say nothing about themselves" for kind, count in sorted(held["silent"].items()) if count)
-    floods = f", {_output.plural(held['floods'], 'place')} with generated files" if held["floods"] else ""
-    lines.append(f"Held: {_output.plural(held['sizes'], 'file')} of more than {ONE_READ:,} bytes{silent}{floods}.")
+        lines.append(f"Of {_wording.plural(compared['changes'], 'kept change')}, searches find {compared['now']} in time; it was {compared['then']}.")
+    silent = "".join(f", {_wording.plural(count, f'{kind} file')} that say nothing about themselves" for kind, count in sorted(held["silent"].items()) if count)
+    floods = f", {_wording.plural(held['floods'], 'place')} with generated files" if held["floods"] else ""
+    lines.append(f"Held: {_wording.plural(held['sizes'], 'file')} of more than {ONE_READ:,} bytes{silent}{floods}.")
     return lines + ([note] if (note := report.get("note")) else [])

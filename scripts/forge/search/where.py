@@ -12,11 +12,13 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ..changes import changed_file as _changed_file
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import code_search as _code_search
 from . import own_code as _own_code
 from . import past_changes as _past_changes
@@ -24,10 +26,10 @@ from . import purpose as _purpose
 from . import run_one_test as _run_one_test
 from . import split_plan as _split_plan
 from . import test_finder as _test_finder
-from .agent_ready_cli import THEN
 from .code_search import Place, Search
 from .own_code import Sources
 from .request_words import COMMON, SAID, stems
+from .search_cli import THEN
 
 NAMED = 3  # Definitions, tests and other files named with a place.
 STRETCH = 120  # Lines without a definition after which another stretch of code begins.
@@ -46,7 +48,7 @@ def _stretches(path: str, text: str) -> Iterator[tuple[int, str, int, list[str]]
     """A file from one definition to the next, each with the comments above it: the line where the definition stands, counted from 1, its name,
     the line where the stretch begins, and its lines."""
     lines = text.split("\n")
-    bare, notes, _ = _leftovers._lex(lines, PurePosixPath(path).suffix.lower())
+    bare, notes, _ = _changed_file.lex_lines(lines, PurePosixPath(path).suffix.lower())
     begins = [(0, 0, "")]
     for number, line in enumerate(bare):
         name, value = _code_search.defined(line)
@@ -74,7 +76,7 @@ def _start(path: str, text: str, weights: Mapping[str, float]) -> tuple[int, lis
 def _defines(path: str, text: str, named: Iterable[str]) -> list[str]:
     """What a file defines, those `named` first, then what others can use, from the outside in."""
     names: dict[str, tuple[bool, int, bool]] = {}
-    for line in _leftovers._lex(text.split("\n"), PurePosixPath(path).suffix.lower())[0]:
+    for line in _changed_file.lex_lines(text.split("\n"), PurePosixPath(path).suffix.lower())[0]:
         name, value = _code_search.defined(line)
         if name and not value:
             names.setdefault(name, (name[0] == "_", len(line) - len(line.lstrip()), not name[0].isupper()))
@@ -85,7 +87,7 @@ def _also(root: Path, sources: Sources, words: Mapping[str, str]) -> list[str]:
     """Other files that are named so, such as documents and settings."""
     found = []
     for path in sources.names - sources.hidden:
-        if not (_own_code.is_code(path) or _markdown.is_test_path(path) or _own_code.TRIES.search(path)):
+        if not (_own_code.is_code(path) or _recognize_tests.is_test_path(path) or _own_code.TRIES.search(path)):
             named = _code_search.named(PurePosixPath(path).name)
             if held := sum(word in named for word in words):
                 found.append((-held, path.count("/"), path))
@@ -123,14 +125,14 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         text = shown[place.path]
         line, named = _start(place.path, text, weights)
         role = _purpose.purpose(place.path, text)
-        why = [f"defines {_markdown.some(named, NAMED)}"] if named and role else []
+        why = [f"defines {_wording.some(named, NAMED)}"] if named and role else []
         share, age = asked.get(place.path, (0., 0))
-        why += [f"changed for: {_markdown.brief(past.commits[-age].subject, SUBJECT)}"] if share >= ALIKE else []
+        why += [f"changed for: {_wording.brief(past.commits[-age].subject, SUBJECT)}"] if share >= ALIKE else []
         for how, held in (("says", place.said), ("is named after", place.named)):
             told = dict.fromkeys(words[word] for word in words if word in held)
             why += [f"{how} {', '.join(told)}"] if told and len(why) < (2 if held is place.said else 1) else []
         if not role and (defines := _defines(place.path, text, named)):
-            role = f"It defines {_markdown.some(defines, NAMED + 1)}."
+            role = f"It defines {_wording.some(defines, NAMED + 1)}."
         tests = covered[place.path]
         places.append({"path": place.path, "line": line, "bytes": place.size, "role": role, "why": why, "tests": tests, "run": runner(tests[0]) if tests else None})
     return {"success": True, "root": str(root), "words": list(dict.fromkeys(words.values())), "places": places,
@@ -149,7 +151,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     if not lines:
         lines = [f"No code here says {', '.join(report['words'])}. Try the words its names would use."]
     lines += ["After those: " + ", ".join(f"{place['path']}:{place['line']}" for place in report["then"])] if report["then"] else []
-    lines += [f"About {_output.plural(report['more'], 'more file')} with some of these words"] if report["more"] else []
+    lines += [f"About {_wording.plural(report['more'], 'more file')} with some of these words"] if report["more"] else []
     lines += [f"Also named so: {', '.join(report['also'])}"] if report["also"] else []
     lines += [f"These paths start at {report['root']}."] if report["places"] and Path(report["root"]) != Path.cwd() else []
     return lines + [f"Not looked at: {gap}" for gap in report["gaps"]]
@@ -160,4 +162,4 @@ def run(args: argparse.Namespace) -> int:
         report = answer(_provenance.repo_root(_storage.resolve_path(args.target_dir)), " ".join(args.words), args.limit)
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

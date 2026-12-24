@@ -371,10 +371,10 @@ def test_summarized_action_error_preserves_its_diagnostic_metadata(forge):
                'next_command': ['forge', 'check-auth', '--strict'],
                'gates': [{'name': 'admission', 'success': False,
                           'payload': {'error': 'A required gate is blocked.'}}]}
-    summary = forge.output.failure_summary(payload)
+    summary = forge.diagnostics.failure_summary(payload)
     try:
         before = deepcopy(summary)
-        pretty = forge.output.format_pretty(summary)
+        pretty = forge.readable.format_pretty(summary)
         for detail in (payload['error_code'], payload['path'], payload['recommendation']):
             assert detail in pretty
         assert pretty.count(payload['error']) == 1
@@ -385,7 +385,7 @@ def test_summarized_action_error_preserves_its_diagnostic_metadata(forge):
 
 
 def test_full_report_uses_the_nicodeen_name(forge):
-    summary = forge.output.failure_summary({'success': False, 'error': 'Restore the missing evidence.'})
+    summary = forge.diagnostics.failure_summary({'success': False, 'error': 'Restore the missing evidence.'})
     report = Path(summary['full_report'])
     try:
         assert report.name.startswith('nicodeen-report-') and report.suffix == '.json', report
@@ -396,19 +396,19 @@ def test_full_report_uses_the_nicodeen_name(forge):
 
 def test_pretty_counts_read_in_the_singular(forge):
     part = {'path': 'spec.md', 'lines': [2, 2], 'reason': 'required_source_span', 'words': 1, 'cause': None}
-    text = forge.output.format_pretty({'success': False, 'error': 'Required context is too large.',
+    text = forge.readable.format_pretty({'success': False, 'error': 'Required context is too large.',
                                        'context_attribution': {'parts': [part, {**part, 'words': 2}]}})
     assert '  - 1 word: spec.md:2-2 (required source span)' in text
     assert '  - 2 words: spec.md:2-2 (required source span)' in text
     for count, noun in ((1, 'exhibit'), (2, 'exhibits')):
         bundle = {'path': 'bundle', 'exhibits': [{}] * count, 'unscanned': [], 'note': ''}
-        packet = forge.output.format_pretty({'success': True, 'packet_path': 'packet.md', 'bundle': bundle})
+        packet = forge.readable.format_pretty({'success': True, 'packet_path': 'packet.md', 'bundle': bundle})
         assert f'Bundle: bundle ({count} {noun})' in packet
 
 
 def test_float_counts_read_as_g_shows_them(forge):
     # 2.3 - 1.3 is 0.9999999999999998, as an allowance's remainder can be: it shows, and reads, as 1.
-    shown = [forge.output.plural(count, 'second') for count in (1.0, 2.3 - 1.3, 0.5, 86400.0, 2)]
+    shown = [forge.wording.plural(count, 'second') for count in (1.0, 2.3 - 1.3, 0.5, 86400.0, 2)]
     assert shown == ['1 second', '1 second', '0.5 seconds', '86400 seconds', '2 seconds']
 
 
@@ -441,8 +441,8 @@ def test_direct_quality_formatter_keeps_action_error_finding(forge):
     finding = {'severity': 'high', 'code': 'gate-error', 'message': message}
     payload = {'success': False, 'gate': 'authority', 'error': message, 'findings': [finding]}
     before = deepcopy(payload)
-    pretty = '\n'.join(forge.output.format_quality(payload))
-    assert pretty.count(message) == 1 and 'gate-error' in pretty
+    pretty = forge.readable.format_pretty(payload)
+    assert pretty.count(message) == 1 and f'Error: {message}' in pretty
     assert payload == before
 
 
@@ -482,10 +482,10 @@ def test_packet_error_keeps_unrendered_recovery_actions(forge, nested_entry, sum
     if nested_entry:
         payload = {'success': False, 'entry': payload}
     original = deepcopy(payload)
-    view = forge.output.failure_summary(payload) if summarized else payload
+    view = forge.diagnostics.failure_summary(payload) if summarized else payload
     try:
         before = deepcopy(view)
-        pretty = forge.output.format_pretty(view)
+        pretty = forge.readable.format_pretty(view)
         for detail in (packet['error'], packet['next_action'], 'repair-packet', '--strict',
                        'packet-retry', '--all'):
             assert pretty.count(detail) == 1
@@ -730,7 +730,7 @@ def test_attribution_bounds_rows_and_preserves_reserved_word_accounting(forge, t
     assert str(paths[-1]) not in pretty
     projection = {'success': False, 'error': 'Required context is too large.', 'context_attribution': expected}
     original = deepcopy(projection)
-    summary = forge.output.format_pretty(projection)
+    summary = forge.readable.format_pretty(projection)
     for row in expected['parts']:
         for identifier in (row['path'], row['cause']['origin'], row['cause']['link']):
             summary = summary.replace(identifier, '')
@@ -757,13 +757,13 @@ def test_attribution_stays_in_the_failed_entry_packet_and_does_not_mutate_output
     assert result['success'] is False and result['packet'] == failed
     assert 'context_attribution' not in result and 'retry_context' in result['commands']
     original = deepcopy(result)
-    pretty = forge.output.format_pretty(result)
+    pretty = forge.readable.format_pretty(result)
     assert pretty.count(failed['error']) == 1
     for row in failed['context_attribution']['parts']:
         assert row['path'] in pretty
     assert result == original
     different_action = {**result, 'next_action': 'Choose a more precise source link.'}
-    assert forge.output.format_pretty(different_action).count(failed['error']) == 1
+    assert forge.readable.format_pretty(different_action).count(failed['error']) == 1
 
 
 @pytest.mark.parametrize('linked_file', ['self', 'empty'])

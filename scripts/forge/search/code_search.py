@@ -10,7 +10,7 @@ import heapq
 import math
 import re
 
-from ..changes import leftovers as _leftovers
+from ..changes import leftover_comments as _leftover_comments
 from ..pull_requests import merge_loss as _merge_loss
 from .request_words import NAME, stems
 
@@ -19,7 +19,7 @@ MOST = 50  # Mentions of one word that count; a file that repeats it further say
 # How much a word counts in a file's name and in the name of something it defines, next to one mention in its text.
 IN_NAME, DEFINES = 5, 2
 REPEATS, LENGTH = 1.2, .3  # How soon more mentions stop to count, and how much a long file has to say a word more often.
-WORD = re.compile(_leftovers.WORD.pattern.encode())
+WORD = re.compile(_leftover_comments.WORD.pattern.encode())
 # What makes a function of a value in JavaScript.
 FUNCTION = re.compile(r"=\s*(?:async\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()]*)*(?:\)\s*(?::[^=]+)?=>|$)|[\w$]+\s*=>|(?:[\w$]+\.)?(?:memo|forwardRef|lazy|observer|styled|defineComponent)\b)")
 CALLS = re.compile(r"=>|\bfunction\b")  # With more brackets opened than closed, such a line hands a function to the one it names.
@@ -56,7 +56,7 @@ def count(text: str, wanted: Collection[str]) -> Counter[str]:
 
 @functools.lru_cache(maxsize=None)
 def _stem(word: bytes) -> str:
-    return "".join(_leftovers._words(word.decode()))
+    return "".join(_leftover_comments._words(word.decode()))
 
 
 def counted(data: bytes, wanted: Iterable[str]) -> dict[str, int]:

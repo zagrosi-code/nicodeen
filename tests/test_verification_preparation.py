@@ -190,7 +190,7 @@ def test_capture_entry_exception_never_releases_allocation(workspace, capsys, mo
         entered.append(True)
         raise error("fixture capture entered")
 
-    monkeypatch.setattr(forge.verification, "_capture", interrupt)
+    monkeypatch.setattr(forge.verification, "run_check", interrupt)
     if error is KeyboardInterrupt:
         with pytest.raises(KeyboardInterrupt, match="fixture capture entered"):
             verify(workspace, capsys, *options, "--timeout", "2")

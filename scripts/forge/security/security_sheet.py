@@ -12,13 +12,14 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from ..core import markdown as _markdown
 from ..core import policy as _policy
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 
 if TYPE_CHECKING:
     from .security_data import Table
-    from .security_doors import Door, Sources
+    from .caller_checks import Door
+    from .project_code import Sources
 
 FOLDER = "security"
 NAME = "check.md"
@@ -173,7 +174,7 @@ def _wrong(root: Path, row: Row, verdict: str, shown: str) -> str | None:
         return None
     for match in CITED.finditer(shown):
         path = root / match["path"]
-        if _markdown.is_test_path(match["path"]) and path.is_file():
+        if _recognize_tests.is_test_path(match["path"]) and path.is_file():
             count = len(path.read_bytes().splitlines())
             return f"{match['path']} has {count} lines" if match["line"] and int(match["line"]) > count else None
     return "name the test that shows it"

@@ -11,9 +11,9 @@ import posixpath
 import re
 
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
+from ..changes import leftover_comments as _leftover_comments
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
+from ..core import recognize_tests as _recognize_tests
 from ..review import doc_check as _doc_check
 from .code_search import defined
 from .own_code import GREP
@@ -66,14 +66,14 @@ def key(path: str) -> str:
 @functools.lru_cache(maxsize=None)
 def said(path: str) -> tuple[str, ...]:
     """The words of that name without their endings."""
-    return tuple(stem for word in re.findall(rf"\d+|{_leftovers.WORD.pattern}", _bare(path)) for stem in _leftovers._words(word) or (word,))
+    return tuple(stem for word in re.findall(rf"\d+|{_leftover_comments.WORD.pattern}", _bare(path)) for stem in _leftover_comments._words(word) or (word,))
 
 
 def _near(source: str, test: str, form: bool = False) -> int:
     """How far the folders of a test are those of a source file: 2 for each of the same name, 1 for one named alike, and below 0 for another package.
     All but one have to be where the name says little, being that of many files or, by its `form`, only alike."""
     one, other = PurePosixPath(source).parent.parts, PurePosixPath(test).parent.parts
-    if other and one and other[0] != one[0] and not _markdown.is_test_path(f"{other[0]}/x") or _package(test) and not {*filter(None, _package(source).split("/"))} <= {*other}:
+    if other and one and other[0] != one[0] and not _recognize_tests.is_test_path(f"{other[0]}/x") or _package(test) and not {*filter(None, _package(source).split("/"))} <= {*other}:
         return -1
     said, own = {stem for part in other for stem in stems(part)}, {part for part in one if part not in ROOTS}
     near = sum(2 if part in other else not said.isdisjoint(stems(part)) for part in own)
@@ -123,7 +123,7 @@ class Tests:
             if path in self.tests:
                 self.named[key(path)].append(path)
                 self.folders[str(PurePosixPath(path).parent)].append(path)
-            elif PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES and not _markdown.is_test_path(path):
+            elif PurePosixPath(path).suffix in _integrity.CODE_SUFFIXES and not _recognize_tests.is_test_path(path):
                 self.sources[key(path)].append(path)
                 self.spelled[said(path)].append(path)
 
@@ -324,8 +324,8 @@ def _tests(names: Iterable[str]) -> set[str]:
     """The files that are named like tests a runner takes, not like data or help for them. A script without such a name counts as well below
     `__tests__`, and in another folder of tests where no script has one."""
     tests, plain, marked = set(), [], set()
-    for file in map(PurePosixPath, filter(_markdown.is_test_path, names)):
-        folder = next((at for at, part in enumerate(file.parts[:-1]) if _markdown.is_test_path(f"{part}/x")), None)
+    for file in map(PurePosixPath, filter(_recognize_tests.is_test_path, names)):
+        folder = next((at for at, part in enumerate(file.parts[:-1]) if _recognize_tests.is_test_path(f"{part}/x")), None)
         above = None if folder is None else file.parts[:folder + 1]
         # Cargo runs every file in its folder.
         if MARK.search(file.stem) or file.suffix == ".rs" and file.parent.name == "tests":

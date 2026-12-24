@@ -18,8 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from ..checks import mutable_inputs as _mutable_inputs
+from ..core import git_files as _git_files
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from ..implement import state as _state
 from ..plan import artifacts as _artifacts
@@ -43,8 +46,6 @@ NORMALIZATION = ("non-blank lines with whitespace runs collapsed; sha256, trunca
                  "and for up to 3 context lines per side")
 # A saved or explicit base meaning "before the first commit": every commit counts.
 ROOT_BASE = "root"
-DEFAULT_REFS = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master",
-                "refs/heads/main", "refs/heads/master")
 # Blame of a line git did not annotate: never attributed.
 UNKNOWN = ""
 # An empty --ignore-revs-file clears configured ignore lists, so blame names the commit that wrote each
@@ -264,7 +265,7 @@ def _base(root: Path, planning_dir: Path, explicit: str | None, head: str | None
     if reachable and (common := git(root, "merge-base", "--octopus", *reachable, check=False)):
         common = common.strip()
         return commit_id(root, f"{common}^") if common in reachable else common
-    for reference in DEFAULT_REFS:
+    for reference in _git_files.DEFAULT_REFS:
         tip = commit_id(root, reference)
         merge_base = (git(root, "merge-base", head, tip, check=False) or "").strip() if tip else ""
         if merge_base and merge_base != head:
@@ -332,7 +333,7 @@ def requirement_summaries(planning_dir: Path, ids: set[str]) -> dict[str, str]:
     summaries: dict[str, str] = {}
     for path in dict.fromkeys(filter(None, (_artifacts.requirement_source_spec(planning_dir),
                                             _artifacts.implementation_plan_path(planning_dir)))):
-        lines = _markdown.visible_markdown(_storage.read_text(path)).splitlines()
+        lines = _markdown_layout.visible_markdown(_storage.read_text(path)).splitlines()
         for index, line in enumerate(lines):
             for requirement in sorted(set(_markdown.requirement_ids(line)) & ids - summaries.keys()):
                 following = (_summary(item, requirement) for item in lines[index + 1:index + 5]
@@ -345,7 +346,7 @@ def decisions(texts: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
     """Decision-log rows and `DEC-*:` notes from the given records, first occurrence wins."""
     found: dict[str, dict[str, Any]] = {}
     for name, text in texts:
-        visible = _markdown.visible_markdown(text)
+        visible = _markdown_layout.visible_markdown(text)
         for table in _markdown.markdown_tables(visible):
             header = [" ".join(re.sub(r"[^a-z]+", " ", cell.lower()).split()) for cell in table[0]]
             columns = {key: next((header.index(alias) for alias in aliases if alias in header), None)
@@ -443,7 +444,7 @@ def record_map(planning_dir: Path, target_dir: Path, *, base: str | None = None)
         tests |= section_tests
         if commit := commits[name]:
             by_commit.setdefault(commit, []).append(name)
-        visible = _markdown.visible_markdown(text)
+        visible = _markdown_layout.visible_markdown(text)
         entries[name] = {"requirements": _markdown.requirement_ids(visible),
                          "decisions": sorted(set(DECISION_RE.findall(visible))), "commit": commits[name],
                          "files": sorted(owned[name]), "test_files": sorted(section_tests),
@@ -455,7 +456,7 @@ def record_map(planning_dir: Path, target_dir: Path, *, base: str | None = None)
     line = _commits(root, [head] if head else [], base_commit, "--first-parent")
     cut = max((index for index, commit in enumerate(line) if commit in by_commit), default=-1)
     own = set(line[:cut + 1]) | set(recorded)
-    tips = [tip for reference in DEFAULT_REFS if head and (tip := commit_id(root, reference))
+    tips = [tip for reference in _git_files.DEFAULT_REFS if head and (tip := commit_id(root, reference))
             and not is_ancestor(root, head, tip)]
     upstream = set(_commits(root, list(dict.fromkeys(tips)), base_commit)) - own
     ownable = since_base - upstream
@@ -498,7 +499,7 @@ def record_map(planning_dir: Path, target_dir: Path, *, base: str | None = None)
             hunk = fingerprint(normalized, start, end)
             if hunk["line_digests"]:
                 hunk.update(file=path, attribution=attribution, commit=sha,
-                            test=path in tests or _markdown.is_test_path(path))
+                            test=path in tests or _recognize_tests.is_test_path(path))
                 for name in holders:
                     entries[name]["hunks"].append(hunk)
 

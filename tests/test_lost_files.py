@@ -108,7 +108,7 @@ def test_content_staged_and_never_committed_is_offered_without_a_name(root, find
 
 def test_a_saved_state_is_found_by_a_bare_name_and_a_glob(forge, root, find):
     write(root, {".env": "KEY=1\n"})
-    forge.undo.save(root, "turn", "x")
+    forge.undo_save.save(root, "turn", "x")
     (root / ".env").unlink()
     assert bodies(find(".env")) == {".env": [("saved state 1", "KEY=1\n")]}
     assert list(bodies(find("*.txt", out="globbed"))) == ["other.txt", "src/a.txt"]
@@ -176,7 +176,7 @@ def test_one_bad_record_ends_no_place(root, find, forge):
     long = "".join(map(str, range(4000)))
     for text in ("one\n", "two\n", long, "three\n"):
         write(root, {"src/lost.txt": text})
-        store = forge.undo.save(root, "turn")[2]
+        store = forge.undo_save.save(root, "turn")[2]
     lose(store, b"two\n")
     lose(store, long.encode(), left=2000)
     found = find("src")
@@ -194,9 +194,9 @@ def test_a_busy_day_hides_neither_yesterday_nor_what_one_place_holds(root, find,
         git(root, "commit", "-qam", text)
     editor("Code", root / "src/a.txt", ("typed by hand\n", (yesterday - timedelta(days=50)).timestamp()))
     for number in range(4):
-        forge.undo.save(root, "saved")
+        forge.undo_save.save(root, "saved")
         write(root, {"src/a.txt": f"today {number}\n"})
-    forge.undo.save(root, "saved")
+    forge.undo_save.save(root, "saved")
     [file] = find("src/a.txt", "--limit", "2")["files"]
     # The newest two, then the newest of yesterday, of Git and of the editor.
     assert [Path(version["copy"]).read_text() for version in file["versions"]] == ["today 3\n", "today 2\n", "evening\n", "one\n", "typed by hand\n"]
@@ -233,7 +233,7 @@ def test_a_project_that_is_gone_is_still_searched(root, find, forge, tmp_path):
     for tree in (inside, beside):
         git(root, "worktree", "add", "-q", str(tree))
         write(tree, {"src/draft.txt": f"in {tree.name}\n"})
-        forge.undo.save(tree, "command", "git worktree remove")
+        forge.undo_save.save(tree, "command", "git worktree remove")
         git(root, "worktree", "remove", "--force", str(tree))
     found = bodies(find("src/draft.txt", target=inside))
     assert found[".claude/worktrees/one/src/draft.txt"] == [(f"saved state 1 of {inside}", "in one\n")]
@@ -262,9 +262,9 @@ def test_many_files_and_states_take_little_work(root, find, forge, monkeypatch):
     write(root, {f"src/{number}.txt": f"{number}\n" for number in range(30)})
     for number in range(6):
         write(root, {"src/a.txt": f"{number}\n"})
-        forge.undo.save(root, "turn")
-    real, ran = forge.undo._git, []
-    monkeypatch.setattr(forge.undo, "_git", lambda *args, **options: ran.append(args) or real(*args, **options))
+        forge.undo_save.save(root, "turn")
+    real, ran = forge.undo_store.run_git, []
+    forge.patch(monkeypatch, "undo", "run_git", lambda *args, **options: ran.append(args) or real(*args, **options))
     states, rows = forge.lost_files._states, []
     monkeypatch.setitem(forge.lost_files.PLACES, "undo's saved states", lambda search: (rows.append(row) or row for row in states(search)))
     assert len(find("src")["files"]) == 31

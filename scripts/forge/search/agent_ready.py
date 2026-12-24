@@ -11,9 +11,9 @@ from typing import Any
 from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
+from ..core import wording as _wording
 from ..review import doc_check as _doc_check
 from . import ceilings as _ceilings
 from . import issue_titles as _issue_titles
@@ -46,7 +46,7 @@ def _answer(done: Replay) -> str:
     score = done.score
     if not score.of:
         return "No past change here can be replayed, so this says nothing about how code is found."
-    return (f"For {score.within} of the last {_output.plural(score.of, 'change')} that can be replayed, searching for the words of the request brings up the lines to change "
+    return (f"For {score.within} of the last {_wording.plural(score.of, 'change')} that can be replayed, searching for the words of the request brings up the lines to change "
             f"within {size(REACH)} of reading, about 40,000 tokens; for {score.ten} a file to change is among the first ten.")
 
 
@@ -54,15 +54,15 @@ def _why(done: Replay, change: Change) -> str:
     """Why a search with the words of this change did not get to its lines in time."""
     ranked = done.search.plain(change.words, change.own)
     if change.right.keys() <= done.sources.buried:
-        return f"an ignore rule hides {_markdown.some([*change.right], 2)} from rg"
+        return f"an ignore rule hides {_wording.some([*change.right], 2)} from rg"
     if change.right.keys().isdisjoint(place.path for _, place in ranked):
-        return f"none of its words stood in {_markdown.some([*change.right], 2)} before"
+        return f"none of its words stood in {_wording.some([*change.right], 2)} before"
     _, seen = opened((place for _, place in ranked), change)
     wrong = sorted(seen.keys() - change.right.keys(), key=lambda path: (-seen[path], path))
     before = sum(seen[path] for path in wrong)
     if (path := next((path for path in seen if path in change.right), "")) and seen[path] > before:
         return f"its lines stand {size(change.right[path])} into {path}"
-    return f"{_output.plural(len(wrong), 'file')} with its words came first, {size(before)}: {_markdown.some(wrong, 2)}"
+    return f"{_wording.plural(len(wrong), 'file')} with its words came first, {size(before)}: {_wording.some(wrong, 2)}"
 
 
 def _rule(path: str) -> str:
@@ -87,7 +87,7 @@ def _obstacle(fix: _obstacles.Fix, done: Replay) -> dict[str, Any]:
     why = f"a tool wrote {'them' if len(fix.hides) > 1 else 'it'}, or {'they come' if len(fix.hides) > 1 else 'it comes'} from elsewhere"
     row |= {"why": why, "line": _rule(fix.path), "fix": HIDE.format(_rule(fix.path))}
     if fix.others:
-        row |= {"why": f"{why}; no sign of that in {_markdown.some(fix.others, 3)}", "others": fix.others, "but": _but(fix.path, min(fix.others, key=lambda path: path.count("/")))}
+        row |= {"why": f"{why}; no sign of that in {_wording.some(fix.others, 3)}", "others": fix.others, "but": _but(fix.path, min(fix.others, key=lambda path: path.count("/")))}
     return row
 
 
@@ -139,7 +139,7 @@ def _instructions(root: Path, names: set[str]) -> dict[str, Any]:
 
 def _gaps(done: Replay, most: int, untried: list[str], others: list[str]) -> list[str]:
     shallow = ["the changes that this shallow clone leaves out: git fetch --unshallow"] if done.history.shallow and len(done.changes) < most else []
-    splits = [f"how {_output.plural(len(untried), 'more file')} too big for one read would split, since searches read others more: {_markdown.some(untried, 3)}"] if untried else []
+    splits = [f"how {_wording.plural(len(untried), 'more file')} too big for one read would split, since searches read others more: {_wording.some(untried, 3)}"] if untried else []
     return shallow + splits + _leftovers.few(others + done.sources.not_read)
 
 
@@ -193,11 +193,11 @@ def _split_text(report: dict[str, Any]) -> list[str]:
     lines = [f"{report['path']}, {size(report['bytes'])}: {len(report['parts'])} groups{inside}, and {report['kept']}% of the uses between its definitions stay within one."]
     for number, part in enumerate(report["parts"], 1):
         uses = f", uses mostly {' and '.join(f'group {other}' for other in part['uses'][:2])}" if part["uses"] else ""
-        lines += ["", f"Group {number}: {', '.join(part['about'])} ({size(part['bytes'])}{uses})", f"  {_markdown.some(part['names'], 12)}",
-                  f"  lines {_markdown.some([f'{first}-{last}' if last > first else str(first) for first, last in part['lines']], 12)}"]
-        lines += [f"  One read does not show all of {_markdown.some(part['too_long'], 3)}: that has to be cut up inside."] if part["too_long"] else []
+        lines += ["", f"Group {number}: {', '.join(part['about'])} ({size(part['bytes'])}{uses})", f"  {_wording.some(part['names'], 12)}",
+                  f"  lines {_wording.some([f'{first}-{last}' if last > first else str(first) for first, last in part['lines']], 12)}"]
+        lines += [f"  One read does not show all of {_wording.some(part['too_long'], 3)}: that has to be cut up inside."] if part["too_long"] else []
     them = "them" if len(report["shared"]) > 1 else "it"
-    lines += ["", f"Most of the file uses {_markdown.some(report['shared'], 12)}: keep {them} where all groups can use {them}."] if report["shared"] else []
+    lines += ["", f"Most of the file uses {_wording.some(report['shared'], 12)}: keep {them} where all groups can use {them}."] if report["shared"] else []
     outside = f"imports and what stands outside {report['inside']}" if report["inside"] else "imports and what else stands outside these definitions"
     return lines + ([f"The remaining {size(report['rest'])}, {outside}, stay where they are."] if report["rest"] >= 1000 else [])
 
@@ -223,16 +223,16 @@ def _text(report: dict[str, Any]) -> list[str]:
     elif measured["changes"]:
         lines += ["", "No fix here would have saved these searches much reading."]
     for item in report["obstacles"]:
-        what = f"{_output.plural(item['files'], 'file')}, " if item["files"] > 1 else ""
-        lines.append(f"  {item['saves']}%  {item['path']} ({what}{size(item['bytes'])}): {item['why']}. Helps {_output.plural(item['helps'], 'change')}, finds {item['finds']} more.")
+        what = f"{_wording.plural(item['files'], 'file')}, " if item["files"] > 1 else ""
+        lines.append(f"  {item['saves']}%  {item['path']} ({what}{size(item['bytes'])}): {item['why']}. Helps {_wording.plural(item['helps'], 'change')}, finds {item['finds']} more.")
         lines += [f"    To leave one of those in searches, write these lines instead: {item['but']}"] if "but" in item else []
     lines += [f"  {HIDE.format(', '.join(hidden))}"] if (hidden := [item["line"] for item in report["obstacles"] if "line" in item]) else []
     lines += [f"  {SPLIT.format('FILE')}"] if any(item["kind"] == "big" for item in report["obstacles"]) else []
     for held, why in (("big_but_fine", "splitting them would hardly have helped"), ("big_without_seam", "their definitions show no seam along which to split them")):
-        lines += [f"  Too big for one read as well, but {why}: {_markdown.some(report[held], SHOWN)}"] if report[held] else []
+        lines += [f"  Too big for one read as well, but {why}: {_wording.some(report[held], SHOWN)}"] if report[held] else []
     if measured["failed"]:
         lines += ["", f"Found late or not at all ({len(measured['failed']) + measured['more_failed']}, the newest {len(measured['failed'])})" if measured["more_failed"] else "Found late or not at all",
-                  *(f"  {item['commit'][:9]} {_markdown.brief(item['asked'], SUBJECT)}: {item['why']}" for item in measured["failed"])]
+                  *(f"  {item['commit'][:9]} {_wording.brief(item['asked'], SUBJECT)}: {item['why']}" for item in measured["failed"])]
     lines += ["", *_notes(report)]
     if measured["left_out"]:
         lines.append("Changes left out, by reason: " + "; ".join(f"{why} ({count})" for why, count in sorted(measured["left_out"].items(), key=lambda item: -item[1])) + ".")
@@ -243,9 +243,9 @@ def _notes(report: dict[str, Any]) -> list[str]:
     tests, told = report["tests"], report["instructions"]
     lines = []
     if tests["looked_up"] and not tests["example"]:
-        lines.append(f"No test was found for any of the {_output.plural(tests['looked_up'], 'file')} that changes touch most.")
+        lines.append(f"No test was found for any of the {_wording.plural(tests['looked_up'], 'file')} that changes touch most.")
     elif tests["none_found"]:
-        lines.append("Changed often, and no test was found by name or use: " + ", ".join(f"{item['path']} ({_output.plural(item['changes'], 'change')})" for item in tests["none_found"]))
+        lines.append("Changed often, and no test was found by name or use: " + ", ".join(f"{item['path']} ({_wording.plural(item['changes'], 'change')})" for item in tests["none_found"]))
     if tests["example"] and not tests["command"]:
         lines.append(f"How to run one test file alone, such as {tests['example']}, can't be told from the project's files: write it into the agents' instructions.")
     if not told["files"]:
@@ -269,4 +269,4 @@ def run(args: argparse.Namespace) -> int:
             report = measure(root, args.changes, args.issues)
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

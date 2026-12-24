@@ -37,8 +37,9 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty agent-ready --target-dir "{target_dir}"
 ```
 
-It takes the last 300 commits that changed existing code, searches today's files for the words of each subject and
-reads on until the lines one of them changed come up. No model, network or project code runs, and two runs agree.
+It takes the last 300 commits that changed existing code, searches today's files for the words of each subject and opens
+what comes up, until the lines the commit changed in one file show. No model, network or project code runs, and two runs
+agree.
 
 - Pass on its first line as it stands, then what held the searches up. A subject is easier to search for than what a
   user writes; `--issues` also asks GitHub for the titles of the issues behind the changes.

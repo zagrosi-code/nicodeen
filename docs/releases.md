@@ -9,6 +9,26 @@ Say “use nicodeen to make this codebase easy for agents to work in”.
 - `where invoice reminder` names the places to open first, what each is for, its tests and the command that runs them. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
 - `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of the others do, or searches find clearly fewer of the kept changes.
 
+## 0.11.5 — commands start in a fraction of the time
+
+- A command now loads only the code it runs. `commands` takes a fifth of the processor time it did, `undo list` a quarter, and `score`, `why` and `status` less than half, so an agent waits less at each step of its work.
+- The guard, which your host runs before every tool call, does up to a quarter less work for its answer.
+- `--help` lists the commands by subject. Commands, options, answers, saved records and installed hooks stay as they are.
+- For contributors: the runtime's largest files, up to 4,300 lines, are now modules that an agent can read whole, and the first line of each says what it is for.
+
+## 0.11.4 — readers keep their place when a phone turns
+
+- On a site made with the design kit, a turned phone or a resized window threw readers off their place: a third of the way into a scene became 72%, and in the words below it Safari showed another part of the text. `scene()` now takes them back, with one scroll for all scenes of a page: to the same moment of the scene, or to the same words after it. Then it draws the scene in its new size.
+- On a touch screen a change of height alone, as when the browser inside an app hides its toolbar, leaves a scene with a height in `vh` as long as it was: its film no longer runs back under the finger.
+- A site keeps its own copy of the kit: put the new [`scene.js`](../skills/design/kit/scene.js) in its place. How you call it has not changed.
+
+## 0.11.3 — finds old names in your instructions
+
+- `doc-check` points out calls to the old skill `usertest` in `AGENTS.md`, `CLAUDE.md` and other instruction files, and names its new name, `user-testing`. On a Mac, the automatic updater reminds you once. Neither edits your files: [what to change](upgrading.md#check-saved-instructions-from-before-0110).
+- On a busy computer, `design check` no longer says that the focus leaves a dialog which takes it back a moment later.
+- When macOS refuses the schedule for automatic updates, `auto-update install` still shows what its check found.
+- A release now needs a green test run of exactly its commit on main, and the npm workflow looks again before it publishes.
+
 ## 0.11.2 — a quicker start, and code in folders
 
 - Every command and hook starts with less work. nicodeen checks its own files before it runs any of them, and it now walks to each folder once instead of to every file. On a Mac, the guard's answer to a tool call takes about an eighth less processor time.

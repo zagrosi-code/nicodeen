@@ -50,6 +50,12 @@ def record(forge, capsys, planning, target, *extra):
                 '--verification', 'Inspected requested behavior and callers.', *MANUAL_WAIVER, '--flight', 'off', *extra)
 
 
+def reserved_scope(forge, planning, target, root, section=None):
+    """What a team command reserves for a plan, once it has validated the plan's prepared revision."""
+    prepared = forge.team_plans.validate(planning, target)
+    return forge.team_workflow.plan_scope(planning, target, root, section, prepared=prepared)
+
+
 def files(path):
     """The plan's files without the lock machinery any locked command writes: lock files and the ignore file
     nicodeen keeps beside them."""
@@ -89,12 +95,12 @@ def test_plan_scope_translates_subdirectory_paths_and_binds_target(forge, tmp_pa
     target = root / 'packages/api'
     target.mkdir(parents=True)
     planning = make_plan(tmp_path / 'external-plan')
-    key, paths = forge.team_workflow.plan_scope(planning, target, root, SECTION)
+    key, paths = reserved_scope(forge, planning, target, root, SECTION)
     assert paths == ['packages/api/src/labels.py', 'packages/api/tests/test_labels.py']
-    other, _ = forge.team_workflow.plan_scope(planning, root, root, SECTION)
-    full, _ = forge.team_workflow.plan_scope(planning, target, root)
+    other, _ = reserved_scope(forge, planning, root, root, SECTION)
+    full, _ = reserved_scope(forge, planning, target, root)
     assert len({key, other, full}) == 3
-    assert forge.team_workflow.plan_scope(planning / '.', target, root, SECTION) == (key, paths)
+    assert reserved_scope(forge, planning / '.', target, root, SECTION) == (key, paths)
 
 
 @pytest.mark.parametrize('relative', ['plans/current', 'packages/api/plans/current', '.'])
@@ -105,7 +111,7 @@ def test_in_repository_planning_directory_is_reserved_at_repository_root(forge, 
     planning = make_plan(root / relative)
     expected = sorted({relative, 'packages/api/src/labels.py', 'packages/api/tests/test_labels.py'})
     for section in (None, SECTION):
-        _, paths = forge.team_workflow.plan_scope(planning, target, root, section)
+        _, paths = reserved_scope(forge, planning, target, root, section)
         assert paths == expected
 
 
@@ -114,8 +120,8 @@ def test_plan_scope_rejects_outside_target_and_unknown_section(forge, tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
     for target, section in [(tmp_path / 'outside', SECTION), (root, 'section-99-unknown')]:
-        with pytest.raises(forge.team_state.TeamError):
-            forge.team_workflow.plan_scope(planning, target, root, section)
+        with pytest.raises(forge.models.TeamError):
+            reserved_scope(forge, planning, target, root, section)
 
 
 def test_solo_entry_and_setup_do_not_add_team_fields(forge, capsys, tmp_path):
@@ -401,7 +407,7 @@ def test_corrupt_binding_is_rejected_without_mutation(forge, capsys, repositorie
     with local.locked():
         saved = local.load()
         checkout = local.checkout(saved)
-        key, _ = forge.team_workflow.plan_scope(planning, root, root, SECTION)
+        key, _ = reserved_scope(forge, planning, root, root, SECTION)
         checkout['bindings'][key] = {'session_id': [], 'generation': 'broken'}
         local.path.write_bytes((json.dumps(saved) + '\n').encode())
     corrupt = local.path.read_bytes()

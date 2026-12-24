@@ -6,8 +6,9 @@ from collections.abc import Iterable
 from pathlib import PurePosixPath
 import re
 
-from ..changes import leftovers as _leftovers
-from ..core import markdown as _markdown
+from ..changes import changed_file as _changed_file
+from ..changes import leftover_comments as _leftover_comments
+from ..core import wording as _wording
 from .code_search import defined
 from .request_words import stems
 from .test_finder import said as words
@@ -29,7 +30,7 @@ MARKUP = re.compile(r"</?\w[^>]*>|^[ \t]*@(?:file(?:overview)?|module|packageDoc
 LABEL = re.compile(r"^[ \t]*(?:authors?|date|created(?: on)?|version|e-?mail|file(?:name)?|project|since|(?:last )?(?:modified|updated)|maintainers?|contact|website|url|source|see(?: also)?)[ \t]*:[^\n]*$",
                    re.MULTILINE | re.IGNORECASE)
 # Whose the file is, not what it is for.
-LEGAL = re.compile(_leftovers.LEGAL.pattern + r"|\bdistributed under\b|\bsee (?:the )?licen[cs]e\b|^\s*(?:created|written|maintained) by\b|\bthis file is part of\b|\bredistributions? (?:and use )?(?:in|of) source\b"
+LEGAL = re.compile(_changed_file.LEGAL.pattern + r"|\bdistributed under\b|\bsee (?:the )?licen[cs]e\b|^\s*(?:created|written|maintained) by\b|\bthis file is part of\b|\bredistributions? (?:and use )?(?:in|of) source\b"
                    r"|\blicensed to the\b|\b(?:MIT|BSD|ISC|Apache|public) licen[cs]e\b|\byou may (?:not use|obtain a copy)\b|\bfull copyright\b|\brequired by applicable law\b|\bfree software\b"
                    r"|\bwithout (?:any )?warrant(?:y|ies)\b|\bprovided [\"“'`]*as[ -]is\b|\buse of this source code\b", re.IGNORECASE)
 CODE = re.compile(r"[;{]\s*$|^\s*(?:import|export|const|let|var|interface|return|using|require)\s|^\s*(?:MARK:|#region\b|[Ss]ee\s)")  # Code that somebody switched off, headings, and pointers elsewhere.
@@ -53,7 +54,7 @@ def _sentence(text: str, name: str) -> str:
     said = ENDS.split(text, 1)[0]
     if CODE.search(said) or ASIDE.match(said) or len(re.findall(r"[^\W\d_]{2,}", re.sub(r"https?://\S+", "", said))) < 3 and not UNSPACED.search(said):
         return ""
-    return _markdown.brief(said, SENTENCE)
+    return _wording.brief(said, SENTENCE)
 
 
 def _said(comment: str, name: str) -> str:
@@ -79,17 +80,17 @@ def purpose(path: str, text: str) -> str:
     """What the file says about itself, or "" where its first words are about something else."""
     suffix, name = PurePosixPath(path).suffix.lower(), PurePosixPath(path).name
     lines = [*text.split("\n", TOP)[:TOP], "end"]
-    if python := suffix in _leftovers.PYTHON:
+    if python := suffix in _changed_file.PYTHON:
         start = next((number for number, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), 0)
         if found := DOCSTRING.match("\n".join(lines[start:])):
             return _said(found[2], name)
-    bare, notes, _ = _leftovers._lex(lines, suffix)
+    bare, notes, _ = _changed_file.lex_lines(lines, suffix)
     comments: list[list[str]] = [[]]  # Those since the last line of code, the last of them right above the next one unless it is empty.
     depth = 0
     for number, code in enumerate(bare, 1):
         line, note = lines[number - 1], notes.get(number)
         if note and note.whole:
-            if not _leftovers.DIRECTIVE.match(note.text):
+            if not _leftover_comments.DIRECTIVE.match(note.text):
                 comments[-1].append(note.text)
             continue
         if not code.strip():

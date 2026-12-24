@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import re
 
-from ..changes import leftovers as _leftovers
+from ..changes import leftover_comments as _leftover_comments
 
 NAME = re.compile(r"[^\W\d_][\w$]*")
 LETTERS = re.compile(r"[^\W\d_]+")
@@ -22,7 +22,7 @@ COMMON = frozenset(stem for word in """
     handle hotfix implement improve improvement introduce issue keep make merge minor misc missing move new old perf prevent pr provide ref
     refactor release remove rename replace restore revert rework rewrite set show simplify small start stop style support switch test tests
     tweak typo unnecessary unused update upgrade version wip work wrong
-    """.split() for stem in _leftovers._words(word))
+    """.split() for stem in _leftover_comments._words(word))
 # `fix(portal):` and `[portal]` name the place, which somebody who asks for a change does not know.
 FRONT = re.compile(r"\s*(?:\[[^\]]{1,40}\]\s*)*(?:[A-Za-z]+(?:\([^)]*\))?!?:\s+)?(?:\[[^\]]{1,40}\]\s*)*")
 # So do links, and the names of files with what follows them.
@@ -34,11 +34,11 @@ def stems(name: str) -> tuple[str, ...]:
     """The words in a name without their endings, so `users` meets `getUser`, then each two neighbours as one word: a search for
     `openapi` finds `OpenApi`, and one for `oauth` finds `OAuth`."""
     if name.isascii():
-        words = [word.lower() for word in _leftovers.WORD.findall(name)]
+        words = [word.lower() for word in _leftover_comments.WORD.findall(name)]
     else:  # The same in other scripts, whose endings nobody knows here.
         words = LETTERS.findall("".join(f" {one}" if one.isupper() and before.islower() else one for before, one in zip(f" {name}", name)).lower())
     whole = [*(word for word in words if len(word) > 1), *map("".join, zip(words, words[1:]))]
-    return tuple(stem for word in whole for stem in (_leftovers._words(word) if word.isascii() else (word,)))
+    return tuple(stem for word in whole for stem in (_leftover_comments._words(word) if word.isascii() else (word,)))
 
 
 def asked(text: str) -> tuple[str, ...]:

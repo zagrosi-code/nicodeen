@@ -11,10 +11,10 @@ from pathlib import Path
 from . import code_search as _code_search
 from . import own_code as _own_code
 from . import past_changes as _past_changes
-from .agent_ready_cli import PLACES, THEN
 from .code_search import Place, Search
 from .own_code import Sources
 from .past_changes import Change, History
+from .search_cli import PLACES, THEN
 
 ONE_READ = 40_000  # Bytes that one call shows in Claude Code, Codex and Gemini CLI alike; past them each cuts something off.
 REACH = 100_000  # Bytes of reading after which a search counts as failed: about 40,000 tokens of code.

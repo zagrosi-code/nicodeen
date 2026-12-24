@@ -234,7 +234,7 @@ def test_a_stopped_step_is_bound_before_evidence(forge, tmp_path, capsys, monkey
     code, payload = invoke(forge, capsys, "next-section", "--planning-dir", str(planning))
     assert code == 0 and "--stage amended" in payload["next_action"], payload
     assert payload["commands"]["amend"][-6:] == ["--planning-dir", str(planning), "--section", SECTION, "--stage", "amended"]
-    assert forge.output.agent_view(payload)["next_command"].endswith(f"--section {SECTION} --stage amended")
+    assert forge.agent_view.agent_view(payload)["next_command"].endswith(f"--section {SECTION} --stage amended")
     events = planning / "implementation/nicodeen-progress.json"
     saved = events.read_bytes()
     events.write_text("{")  # Evidence reads progress, so unreadable progress fails naming its file.
@@ -279,7 +279,7 @@ def test_progress_and_pair_must_agree(forge, tmp_path, capsys, monkeypatch):
         before = [path.read_bytes(), events.read_bytes()]
         for args in (("--reason", "Review: empty labels must stay empty."), ()):
             with monkeypatch.context() as patched:
-                patched.setattr(forge.verification, "_verification_lock", held)
+                patched.setattr(forge.verification, "verification_lock", held)
                 code, payload = amend(forge, capsys, planning, *args)
             assert (code, payload.get("error_code")) == (1, "amendment-conflict") and error in payload["error"], payload
             assert [path.read_bytes(), events.read_bytes()] == before
@@ -311,7 +311,7 @@ def test_progress_and_pair_must_agree(forge, tmp_path, capsys, monkeypatch):
     edit_contract(planning, "After a second review, modify", "After a third review, modify")
     before = [path.read_bytes(), events.read_bytes()]
     with monkeypatch.context() as patched:  # Restoring lost steps cannot bind a newer change without its finding.
-        patched.setattr(forge.verification, "_verification_lock", held)
+        patched.setattr(forge.verification, "verification_lock", held)
         code, payload = amend(forge, capsys, planning)
     assert (code, payload.get("error_code")) == (1, "amendment-refused") and "--reason" in payload["error"], payload
     assert [path.read_bytes(), events.read_bytes()] == before
@@ -374,7 +374,7 @@ def test_contract_amendment_refusals(forge, tmp_path, capsys, monkeypatch):
 
     original = section.read_text()
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", held)
+        patched.setattr(forge.verification, "verification_lock", held)
         assert "unchanged since activation" in refused("amendment-unneeded")
         assert "unchanged since activation" in refused("amendment-unneeded", "--reason", REASON)
     for reason in ("TBD", "One line.\nAnother line.", "<finding>", "{review finding}"):
@@ -394,10 +394,10 @@ def test_contract_amendment_refusals(forge, tmp_path, capsys, monkeypatch):
     edit_contract(planning)
     assert "--stage started" in refused("section-unproven", "--reason", REASON)
     assert progress(forge, capsys, planning, "started")[0] == 0
-    lock = forge.verification._verification_lock
+    lock = forge.verification.verification_lock
     good = path.read_bytes()
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", held)
+        patched.setattr(forge.verification, "verification_lock", held)
         assert "--reason" in refused("amendment-refused")  # Nothing waits to be bound, so the change needs a finding.
         path.write_text(json.dumps({**json.loads(good), "prior_attempts": "none"}))
         assert "prior_attempts is malformed" in refused("amendment-refused")
@@ -416,7 +416,7 @@ def test_contract_amendment_refusals(forge, tmp_path, capsys, monkeypatch):
             yield
 
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", removed_meanwhile)
+        patched.setattr(forge.verification, "verification_lock", removed_meanwhile)
         status, payload = amend(forge, capsys, planning, "--reason", REASON)
     assert (status, payload.get("error_code")) == (1, "origin-missing"), payload
     assert "restore the original receipt" in payload["error"] and not amended_events(planning)
@@ -429,17 +429,17 @@ def test_contract_amendment_refusals(forge, tmp_path, capsys, monkeypatch):
             yield
 
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", edited_meanwhile)
+        patched.setattr(forge.verification, "verification_lock", edited_meanwhile)
         assert "while this run waited" in refused("amendment-refused", "--reason", REASON)
     edit_contract(planning, "After another review, modify", "After review, modify")
-    admission = forge.flights.plan_admission_report
+    admission = forge.admission.plan_admission_report
 
     def edited_during(*args, **kwargs):  # Another agent edits the contract while admission checks it.
         section.write_text(section.read_text().replace("After review, modify", "After another review, modify"))
         return admission(*args, **kwargs)
 
     with monkeypatch.context() as patched:
-        patched.setattr(forge.flights, "plan_admission_report", edited_during)
+        patched.setattr(forge.admission, "plan_admission_report", edited_during)
         assert "while admission checked it" in refused("amendment-refused", "--reason", REASON)
     edit_contract(planning, "After another review, modify", "After review, modify")
     assert amend(forge, capsys, planning, "--reason", REASON)[0] == 0  # The ruling's amendment, once reopened.
@@ -456,7 +456,7 @@ def test_contract_amendment_refusals(forge, tmp_path, capsys, monkeypatch):
             yield
 
     with monkeypatch.context() as patched:
-        patched.setattr(forge.verification, "_verification_lock", lost_meanwhile)
+        patched.setattr(forge.verification, "verification_lock", lost_meanwhile)
         status, payload = amend(forge, capsys, unstarted, "--reason", REASON)
     assert (status, payload.get("error_code")) == (1, "amendment-refused"), payload
     assert f"restore the original receipt at {lost}." in payload["error"] and "Retained work" not in payload["error"]

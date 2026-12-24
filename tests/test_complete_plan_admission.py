@@ -79,13 +79,13 @@ def test_portable_admission_rechecks_edited_contract_in_same_phase(tmp_path, mon
     token = forge.session._CLI_CONTEXT.set({"texts": None, "owned_paths": None})
     try:
         with forge.session.read_phase():
-            assert forge.flights.plan_admission_report(planning)["success"]
+            assert forge.admission.plan_admission_report(planning)["success"]
             if artifact == "section":
                 section = planning / "sections" / f"{SECTION}.md"
                 section.write_text(section.read_text().replace("Security/privacy: no I/O.", ""))
             else:
                 (planning / "spec.md").write_text("REQ-OTHER: Change the approved behavior.\n")
-            rejected = forge.flights.plan_admission_report(planning)
+            rejected = forge.admission.plan_admission_report(planning)
             assert not rejected["success"], rejected
     finally:
         forge.session._CLI_CONTEXT.reset(token)
@@ -107,7 +107,7 @@ def test_portable_admission_cannot_hide_changed_final_contract(tmp_path, monkeyp
     token = forge.session._CLI_CONTEXT.set({"texts": None, "owned_paths": None})
     try:
         with forge.session.read_phase():
-            assert forge.flights.plan_admission_report(planning)["success"]
+            assert forge.admission.plan_admission_report(planning)["success"]
             assert forge.verification.integration_report(planning, tmp_path)["success"]
             contract.write_text("REQ-001: Add security integration coverage.\n")
             assert not forge.verification.integration_report(planning, tmp_path)["success"]
@@ -158,7 +158,7 @@ def test_plan_postflight_refuses_unbindable_test_command(tmp_path, capsys, decla
     gate = next(gate for gate in payload["gates"] if gate["name"] == "integration-command")
     assert error in gate["payload"]["error"]
     # Admission, which every implementation step reruns, leaves a started plan going.
-    assert forge.flights.plan_admission_report(planning, depth="lean")["success"]
+    assert forge.admission.plan_admission_report(planning, depth="lean")["success"]
     write_test_command(planning, "uv run pytest")
     assert forge.entrypoint.main(postflight) == 0
     capsys.readouterr()
@@ -236,8 +236,8 @@ def test_warm_admission_rechecks_newly_created_configured_source(tmp_path):
     token = forge.session._CLI_CONTEXT.set({"parser": forge.cli.build_parser(), "texts": None, "owned_paths": None})
     try:
         with forge.session.read_phase():
-            assert forge.flights.plan_admission_report(planning)["success"]
+            assert forge.admission.plan_admission_report(planning)["success"]
             external.write_text("REQ-OTHER: Unplanned requirement.\n")
-            assert not forge.flights.plan_admission_report(planning)["success"]
+            assert not forge.admission.plan_admission_report(planning)["success"]
     finally:
         forge.session._CLI_CONTEXT.reset(token)

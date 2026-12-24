@@ -32,16 +32,16 @@ pull requests ready. It works in Claude Code, Codex and
 | keep agents from losing my files | Risky commands refused, each turn saved, no “done” while tests fail | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
 | try this app as a new customer | Where people get stuck; confirmed bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
-| design our landing page | A page that tells your story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
+| design our landing page | A page that tells your story, browser-checked | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
-| make this codebase easy for agents | Past changes replayed as searches; what hid them, fixed | [`agent-ready`](https://zagrosi-code-nicodeen.docs7.io/agent-ready) |
-| get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
+| make this codebase easy for agents | What hides code from searches, fixed | [`agent-ready`](https://zagrosi-code-nicodeen.docs7.io/agent-ready) |
+| get this branch ready for review | Honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
 | carry on where we left off | The saved plan or note, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
-Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
+Or type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
 
 ## Install
 
@@ -78,8 +78,8 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 ## What it catches
 
 In a [first task](examples/first-task/README.md), a one-line fix passed
-the 4 starter tests and 21 sealed ones, written first and hidden from the builder. The
-fresh review still broke it, with an object that only pretends to be text. After the fix:
+4 starter tests and 21 sealed ones, written first and hidden from the builder. The
+fresh review broke it, with an object that only pretends to be text. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 
@@ -121,7 +121,8 @@ Python script on your machine. [Every file and network call](https://zagrosi-cod
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
   choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
   packets.
-- **Design:** `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
+- **Design:** checks use a hidden browser with an empty profile; `design type` loads
+  Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
   which never push, run checks or call models; other commands keep your host's prompt.
 

@@ -14,11 +14,11 @@ import stat
 from ..changes import change_snapshot as _change_snapshot
 from ..changes import diffs as _diffs
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
-from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
+from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..pull_requests import merge_loss as _merge_loss
-from ..testing import mutation as _mutation
+from ..testing import changed_sources as _changed_sources
 from .code_search import JOINED, Place, Search, counted, named
 
 IGNORES = (".gitignore", ".ignore", ".rgignore")  # Files whose rules `rg` follows for a tracked file too; Git itself does not.
@@ -31,7 +31,7 @@ ASSETS = re.compile(r"(?:^|/)(?:static|assets|public)/")
 SIGN = re.compile(r"/(?:licen[cs]e|copying|notice)[^/.]*(?:\.(?:md|txt|rst|html))?$|/(?:package|composer|bower)\.json$|^(?:modules\.txt|autoload\.php|manifest\.lock)$|\.min\.\w+$",
                   re.IGNORECASE)
 # The headers of code generators, at the start of a comment line, so that a file which only speaks of generated code is not taken for some.
-GENERATED = re.compile(_mutation.GENERATED.pattern + rb"|^\W*<auto-?generated\b|^\W*(?:auto[- ]?|automatically |machine[- ]?)generated(?: (?:by|with|from|code|file)\b|\W*$)|^\W*generated (?:code|file)\b"
+GENERATED = re.compile(_changed_sources.GENERATED.pattern + rb"|^\W*<auto-?generated\b|^\W*(?:auto[- ]?|automatically |machine[- ]?)generated(?: (?:by|with|from|code|file)\b|\W*$)|^\W*generated (?:code|file)\b"
                        rb"|^\W*(?:note:? )?(?:this|the) (?:file|class|code|module|source)\b.{0,12}\b(?:is|was|has been) (?:auto[- ]?|automatically |machine[- ]?)?generated\b"
                        rb"|\bgenerated\b.*\bdo not (?:edit|modify|change)\b", re.IGNORECASE)
 COMMENT = re.compile(rb"\s*(?:#|//|/?\*|--|;|<!--|\"\"\")")
@@ -61,7 +61,7 @@ class Sources:
 
     @property
     def not_read(self) -> list[str]:
-        told = [f"{_output.plural(len(files), 'file')} that {why}: {_markdown.some(sorted(files), 3)}" for files, why in
+        told = [f"{_wording.plural(len(files), 'file')} that {why}: {_wording.some(sorted(files), 3)}" for files, why in
                 ((self.buried, ".gitignore, .ignore or .rgignore hides from a search"), (self.outside, "this sparse checkout leaves out")) if files]
         return self.gaps + told + [f"{path}: {why}" for path, why in sorted(self.unread.items())]
 
@@ -87,7 +87,7 @@ class Sources:
 
 def is_code(path: str) -> bool:
     """Whether this is code that does the project's work, rather than a test of it."""
-    return PurePosixPath(path).suffix.lower() in CODE and not _markdown.is_test_path(path) and not TRIES.search(path)
+    return PurePosixPath(path).suffix.lower() in CODE and not _recognize_tests.is_test_path(path) and not TRIES.search(path)
 
 
 def _lent(names: Iterable[str]) -> tuple[str, ...]:
@@ -113,7 +113,7 @@ def _listed(root: Path) -> tuple[Sources, dict[str, bytes]]:
     names = {_diffs._decoded(row): row for row in rows}
     modules = _provenance.git(root, "config", "-z", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", check=False) if ".gitmodules" in names else ""
     if inside := [row.partition("\n")[2] for row in (modules or "").split("\0") if row]:
-        gaps.append(f"the code of {_output.plural(len(inside), 'submodule')}: {_markdown.some(inside, 3)}")
+        gaps.append(f"the code of {_wording.plural(len(inside), 'submodule')}: {_wording.some(inside, 3)}")
     outside = {path for path, flag in _diffs.hidden_paths(root) if flag == "skip-worktree" and is_code(path) and not os.path.lexists(root / os.fsdecode(names.get(path, b"")))}
     return Sources(set(names), _lent(names), outside=outside, gaps=gaps), names
 

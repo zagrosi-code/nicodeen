@@ -13,7 +13,8 @@ from pathlib import PurePosixPath
 import re
 import warnings
 
-from ..changes import leftovers as _leftovers
+from ..changes import changed_file as _changed_file
+from ..changes import leftover_comments as _leftover_comments
 from ..pull_requests import merge_loss as _merge_loss
 from .code_search import defined
 from .request_words import COMMON, stems
@@ -125,9 +126,9 @@ def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
     lines = text.split("\n")
     if suffix == ".rs":
         text = RUST.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["text"] else found[0], text)
-    bare, notes, quoted = _leftovers._lex(text.split("\n"), suffix)
+    bare, notes, quoted = _changed_file.lex_lines(text.split("\n"), suffix)
     try:
-        found = sorted(_python(text)) if suffix in _leftovers.PYTHON else [*_others(bare, quoted, suffix in SCRIPT)]
+        found = sorted(_python(text)) if suffix in _changed_file.PYTHON else [*_others(bare, quoted, suffix in SCRIPT)]
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         found = [*_others(bare, quoted, False)]
     start, end, inside = 0, len(lines), ""
@@ -146,7 +147,7 @@ def blocks(path: str, text: str) -> tuple[list[Block], list[str], str]:
         start, end, inside = deeper[0], widest.last, widest.name
 
 
-def above(bare: list[str], notes: Mapping[int, _leftovers.Note], first: int, start: int) -> int:
+def above(bare: list[str], notes: Mapping[int, _changed_file.Note], first: int, start: int) -> int:
     """Where the comments and decorators above a definition begin, some of which go over several lines."""
     while first > start:
         at, depth = first - 1, 0
@@ -222,7 +223,7 @@ def _about(group: list[int], found: list[Block]) -> list[str]:
     everywhere = Counter(stem for block in found for stem in set(stems(block.name)))
     here = Counter(stem for index in group for stem in set(stems(found[index].name)) if stem not in COMMON)
     ranked = sorted(here, key=lambda stem: (-here[stem] * math.log(1 + len(found) / everywhere[stem]), stem))
-    spelled = [Counter(word.lower() for index in group for word in _leftovers.WORD.findall(found[index].name) if stem in stems(word)).most_common(1) for stem in ranked]
+    spelled = [Counter(word.lower() for index in group for word in _leftover_comments.WORD.findall(found[index].name) if stem in stems(word)).most_common(1) for stem in ranked]
     return list(dict.fromkeys(word[0][0] for word in spelled if word))[:3]
 
 

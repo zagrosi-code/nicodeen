@@ -15,6 +15,7 @@ from . import detached_contract as _detached_contract
 from . import handoff_wire as _handoff_wire
 from . import processes as _processes
 
+
 def open_directory_chain_no_follow(path: Path, *, create: bool = False) -> int:
     absolute = _storage.absolute_path_no_follow(path)
     current_fd = os.open(os.sep, _processes._directory_open_flags())
@@ -155,6 +156,7 @@ def read_single_link_regular_at(
                 size=len(raw),
             )
         after_read = os.fstat(file_fd)
+
         def stable_fields(value):
             return (
                     value.st_dev,
@@ -391,50 +393,6 @@ def unlink_immutable_json_if_exact_at(root_fd: int, relative: str, expected_raw:
 
 def _fd_identity_from_stat(observed: os.stat_result) -> tuple[int, int]:
     return observed.st_dev, observed.st_ino
-
-
-def mutate_canonical_json_at(root_fd: int, relative: str, default_factory, mutator, timeout_seconds: float = 5.0) -> dict[str, Any]:
-    parent_fd, name = open_relative_parent(root_fd, relative, create=True)
-    lock_name = f".{name}.lock"
-    start = time.monotonic()
-    try:
-        while True:
-            try:
-                lock_fd = os.open(
-                    lock_name,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                    0o600,
-                    dir_fd=parent_fd,
-                )
-                try:
-                    _write_all(lock_fd, f"{os.getpid()} {_storage.now_iso()}\n".encode())
-                    os.fsync(lock_fd)
-                finally:
-                    os.close(lock_fd)
-                break
-            except FileExistsError:
-                if time.monotonic() - start >= timeout_seconds:
-                    raise _models.DetachedImplementationError(
-                        "detached-lock-timeout",
-                        f"Timed out waiting for detached state lock: {relative}",
-                        path=relative,
-                    )
-                time.sleep(0.01)
-        try:
-            try:
-                state, _ = load_canonical_json_at(root_fd, relative)
-            except _models.DetachedImplementationError as exc:
-                if exc.code != "unsafe-detached-file":
-                    raise
-                state = default_factory()
-            mutator(state)
-            write_canonical_json_at(root_fd, relative, state)
-            return state
-        finally:
-            os.unlink(lock_name, dir_fd=parent_fd)
-            os.fsync(parent_fd)
-    finally:
-        os.close(parent_fd)
 
 
 def _fd_identity(file_fd: int) -> tuple[int, int]:

@@ -172,7 +172,7 @@ def test_check_marks_findings_without_matching_evidence_unsupported(forge, repo,
     assert code == 0, result
     assert result["fix_loop"] == [] and unsupported(result) == [("F1", [reason])]
     assert result["next_action"].startswith("Rule each unsupported finding disputed as unsupported")
-    shown = forge.output.format_pretty(result)  # --pretty names each unsupported finding and the next action
+    shown = forge.readable.format_pretty(result)  # --pretty names each unsupported finding and the next action
     assert f"Unsupported F1: {reason}: " in shown and "Next action: Rule each unsupported" in shown
     assert record(report)["findings"][0]["status"] == "unsupported"
 
@@ -267,7 +267,7 @@ def test_no_findings_and_items_after_the_summary_are_not_findings(forge, repo):
     code, result = findings(forge, repo, report)
     assert code == 0 and result["findings"] == 0 and result["fix_loop"] == [], result
     assert result["unread_items"].startswith("Not read as findings: 1 item numbered after Reviewed or Limits"), result
-    assert result["unread_items"] in forge.output.format_pretty(result)
+    assert result["unread_items"] in forge.readable.format_pretty(result)
     assert record(report)["findings"] == []
 
 
@@ -443,7 +443,7 @@ def test_summaries_keep_the_reviewers_words_without_the_severity_tag(forge, repo
         "1. `src/app.py:2` **High**: the  limit  wins.\n   - Quote: `if amount < limit:`\n"
         "2. `src/app.py:5` — `low` – high-water mark kept.\n   - Quote: `return limit`\n" + LIMITS))
     result = findings(forge, repo, report)[1]
-    assert result["supported"] == ["F1", "F2"] and "Supported: F1, F2" in forge.output.format_pretty(result), result
+    assert result["supported"] == ["F1", "F2"] and "Supported: F1, F2" in forge.readable.format_pretty(result), result
     assert [(item["severity"], item["summary"]) for item in record(report)["findings"]] == [
         ("high", "the  limit  wins."), ("low", "high-water mark kept.")]
 
@@ -460,7 +460,7 @@ def test_the_latest_check_decides_and_shows_its_output(forge, repo):
     assert status == 0 and result["status"] == "confirmed" and result["fix_loop"] == ["F1", "F2"], result
     assert result["output_tail"] == ["expected 5, got 4"], result
     assert result["next_action"].startswith("Check that the output shows the failure F1 names."), result
-    assert "Check output:\n  expected 5, got 4" in forge.output.format_pretty(result)
+    assert "Check output:\n  expected 5, got 4" in forge.readable.format_pretty(result)
     # A later pass withdraws a confirmation.
     for finding, status_after, advice in (("F1", "unsupported", "out of the fix loop"),
                                           ("F2", "supported", "verify it before fixing it")):
@@ -550,7 +550,7 @@ def no_lock_wait(forge, monkeypatch):
 
 def test_a_check_never_waits_on_a_running_capture(forge, repo, no_lock_wait):
     report = review(repo, EQUALITY + LIMITS)
-    with forge.verification._verification_lock(repo / PLAN):  # as a capture holds it for its whole run
+    with forge.verification.verification_lock(repo / PLAN):  # as a capture holds it for its whole run
         status, result = findings(forge, repo, report)
     assert status == 0 and result["supported"] == ["F1"], result
     assert record(report)["findings"][0]["status"] == "supported"
@@ -585,7 +585,7 @@ def test_a_check_never_waits_but_refuses_a_receipt_still_being_captured(forge, r
 
     with contextlib.ExitStack() as held:
         if locked:
-            held.enter_context(forge.verification._verification_lock(repo / PLAN))
+            held.enter_context(forge.verification.verification_lock(repo / PLAN))
         monkeypatch.setattr(forge.storage, "file_lock", file_lock)
         status, result = findings(forge, repo, report)
     probed = name == f"{SECTION}.json" and receipt == PENDING
@@ -603,7 +603,7 @@ def test_checks_and_confirms_take_turns_on_the_record_lock(forge, repo, monkeypa
     """Each reads and saves a findings record only under its lock; a refusal after confirm's run still shows it."""
     report = review(repo, EQUALITY + LIMITS)
     findings(forge, repo, report)
-    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification._capture
+    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification.run_check
     saved = path.read_bytes()
     with contextlib.ExitStack() as held:
         def hold_the_record(*args):
@@ -611,7 +611,7 @@ def test_checks_and_confirms_take_turns_on_the_record_lock(forge, repo, monkeypa
             return capture(*args)
 
         if when == "after the run":
-            monkeypatch.setattr(forge.verification, "_capture", hold_the_record)
+            monkeypatch.setattr(forge.verification, "run_check", hold_the_record)
         else:
             held.enter_context(no_lock_wait(path))
         status, result = (findings(forge, repo, report) if when == "check"
@@ -690,7 +690,7 @@ def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkey
     while it holds the same finding of the unchanged report; otherwise confirm refuses and keeps that record."""
     report = review(repo, text)
     findings(forge, repo, report)
-    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification._capture
+    path, capture = report.with_name(f"{report.stem}.findings.json"), forge.verification.run_check
 
     def during_the_run(*args):
         if during == "delete":
@@ -716,7 +716,7 @@ def test_confirm_saves_its_run_only_to_the_report_it_ran_for(forge, repo, monkey
             assert findings(forge, repo, report)[0] == 0
         return capture(*args)
 
-    monkeypatch.setattr(forge.verification, "_capture", during_the_run)
+    monkeypatch.setattr(forge.verification, "run_check", during_the_run)
     status, result = confirm(forge, repo, report, finding, *exits(1))
     assert status == code and (code == 0 or result["error_code"] == "changed-report"), result
     assert result["exit_code"] == 1, result  # the run's result shows even when it is not saved
