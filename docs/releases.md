@@ -1,5 +1,18 @@
 # Releases
 
+## 0.14.0 — take over a codebase that nobody planned
+
+Say “use nicodeen to take over this codebase”. You get a list of what the product does today, each line tied to its code and to a test that fails without it, and later changes are held to that list. The [guide](https://zagrosi-code-nicodeen.docs7.io/adopt) shows it on a small shop.
+
+- **It finds the ways in** within seconds and without spending tokens: pages, routes, commands, jobs, queues, tables and public functions, in [the frameworks the guide names](https://zagrosi-code-nicodeen.docs7.io/adopt#what-it-reads). You take over one area at a time, and it says which are risky: money, lost data, sign-in, code that changes often, nothing that tests it.
+- **It proves the list.** `adopt prove` breaks the code behind each sentence in a copy, one small mistake at a time, and names those that no test notices. Your agent writes the missing tests.
+- **You rule on what looks odd:** keep, fix or drop. Until then it isn't on the list, so a bug doesn't become a requirement.
+- **The list stays true.** `adopt check` names each sentence whose code changed, each new way in and each that is gone, also [in CI](https://zagrosi-code-nicodeen.docs7.io/ci). Plans and reviews that touch such code keep what it does, or ask you.
+- **It is a normal project from then on.** Each area is a unit of the [project ledger](project-ledger.md): `status` says where you stand, a new session goes on with the next area, and a larger change gets a plan of its own beside it.
+- `adopt structure` finds the few rules that the code follows, such as the one folder that reaches the database, and the places that break them. What you confirm [holds for later plans and reviews](rules.md).
+- **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests):** `test-gaps` first tries a missing access check, row filter or password check, where a mistake costs most. It now also breaks what arrow functions return, statements over several lines, and the buttons and shown values of a JSX page.
+- `security-scan` also finds the routes that a Django app returns from `get_urls` and those of nested Go groups.
+
 ## 0.11.0 — say what you need, and seven new skills
 
 Say “use nicodeen to …” and it picks the skill. The [guides](https://zagrosi-code-nicodeen.docs7.io/) now start with sentences to say, with the commands beside them, and there is [one page for agents](https://zagrosi-code-nicodeen.docs7.io/agents).
