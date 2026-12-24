@@ -11,12 +11,13 @@ from urllib.parse import unquote, urlsplit
 
 from . import browser as _browser
 from . import design_look as _look
+from . import page_script
 from .compare_elements import DRAWN, ONE, PIXELS, Change, Fact, Moment, under
 from .compare_visit import Row, Stop, Visit
 from .element_match import Pairs
 from .held_page import TILE
 
-SHADES, PARTED = 3, 64  # Of 255. A canvas drawn twice may be a shade off here and there, and a drawing in another square of the browser's by more, along its curves.
+APART, APART_SHA256 = "compare_pixels.js", "f4fc2dfb87ec768d3cef36c85ad4c76a624d134039f27a18b9e10420b5eb3845"
 LEAST = 4  # Pixels that make a spot.
 ROOM = 2  # Pixels around an element that belong to it: smoothed edges, and an outline.
 LAYER = re.compile(r"(?<=px), |(?<=inset), ")  # Between two shadows of one element.
@@ -25,45 +26,6 @@ OUTSIDE = {"box-shadow", "text-shadow", "filter", "outline", "list-style-type"} 
 THROUGH = {"background-color", "background-image", "opacity", "filter", "backdrop-filter", "mix-blend-mode", "clip-path", "mask-image", "transform", "rotate", "scale", "overflow", "border-radius"}
 # Properties by which an element pushes others about while it stays as it is itself.
 PUSHES = {"margin", "display", "position", "inset", "float", "order", "flex-grow", "flex-shrink", "flex-basis", "align-self", "justify-self", "grid-area", "vertical-align"}
-# Two pictures, places to compare with each other, and boxes where a difference is expected. Gives how many pixels differ in all and in each place, and the spots outside the boxes.
-# A place is x and y in both, width, height, how many shades still count as the same, whether it lies between two pixels in one of them, so that each pixel may be found beside its place,
-# and the boxes in which something else that changed covers it.
-APART = """async (a, b, places, expected, shades, least) => {
-  const [one, two] = await Promise.all([a, b].map(async png => { const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(image.width, image.height).getContext("2d", {willReadFrequently: true});
-    pen.drawImage(image, 0, 0); return pen.getImageData(0, 0, image.width, image.height); }));
-  const W = Math.min(one.width, two.width), H = Math.min(one.height, two.height), p = one.data, q = two.data;
-  const far = (i, j) => Math.max(Math.abs(p[i] - q[j]), Math.abs(p[i + 1] - q[j + 1]), Math.abs(p[i + 2] - q[j + 2]));
-  const at = (x, y, of) => (y * of.width + x) * 4, inside = (x, y, of) => x >= 0 && y >= 0 && x < of.width && y < of.height;
-  const counts = places.map(([ax, ay, bx, by, w, h, same, between, covered = []]) => {
-    [ax, ay, bx, by, w, h] = [ax, ay, bx, by, w, h].map(Math.round); let count = 0;
-    const under = new Uint8Array(covered.length ? Math.max(0, w * h) : 0);
-    for (const [cx, cy, cw, ch] of covered) for (const [x0, y0] of [[ax, ay], [bx, by]]) {
-      const from = Math.max(0, Math.floor(cx - x0)), to = Math.min(w, Math.ceil(cx + cw - x0));
-      if (to > from) for (let y = Math.max(0, Math.floor(cy - y0)); y < Math.min(h, Math.ceil(cy + ch - y0)); y++) under.fill(1, y * w + from, y * w + to);
-    }
-    const near = between ? [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]] : [[0, 0]];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!under[y * w + x] && inside(ax + x, ay + y, one) && inside(bx + x, by + y, two)) {
-      const i = at(ax + x, ay + y, one), j = at(bx + x, by + y, two);
-      if (far(i, j) > same && !near.some(([dx, dy]) => inside(bx + x + dx, by + y + dy, two) && far(i, at(bx + x + dx, by + y + dy, two)) <= same)
-        && !(between && near.some(([dx, dy]) => inside(ax + x + dx, ay + y + dy, one) && far(at(ax + x + dx, ay + y + dy, one), j) <= same))) count++;
-    }
-    return count;
-  });
-  const known = new Uint8Array(W * H);
-  for (const [x, y, w, h] of expected) { const from = Math.max(0, Math.floor(x)), to = Math.min(W, Math.ceil(x + w)); if (to > from) for (let row = Math.max(0, Math.floor(y)); row < Math.min(H, Math.ceil(y + h)); row++) known.fill(1, row * W + from, row * W + to); }
-  const CELL = 8, across = Math.ceil(W / CELL), cells = new Map(); let all = 0;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (far(at(x, y, one), at(x, y, two)) > shades) {
-    all++; if (known[y * W + x]) continue;
-    const key = Math.floor(y / CELL) * across + Math.floor(x / CELL), cell = cells.get(key);
-    if (cell) { cell[0] = Math.min(cell[0], x); cell[1] = Math.min(cell[1], y); cell[2] = Math.max(cell[2], x + 1); cell[3] = Math.max(cell[3], y + 1); cell[4]++; } else cells.set(key, [x, y, x + 1, y + 1, 1]);
-  }
-  const spots = [];
-  for (const [key, first] of cells) { cells.delete(key); const spot = [...first], waiting = [key];
-    while (waiting.length) { const one = waiting.pop(); for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const next = one + dy * across + dx, cell = Math.abs(next % across - one % across) <= 2 && cells.get(next);
-      if (cell) { cells.delete(next); waiting.push(next); for (const i of [0, 1]) spot[i] = Math.min(spot[i], cell[i]); for (const i of [2, 3]) spot[i] = Math.max(spot[i], cell[i]); spot[4] += cell[4]; } } }
-    if (spot[4] >= least) spots.push(spot); }
-  return {all, counts, spots: spots.sort((a, b) => b[4] - a[4]).slice(0, 20)};
-}"""
 
 Box = tuple[float, float, float, float]
 Room = tuple[float, float]
@@ -155,7 +117,7 @@ class Pictures:
 
     def _apart(self, old: bytes, new: bytes, places: list, expected: list[Box]) -> dict:
         self._lab = self._lab or self.browser.page()
-        return self._lab.evaluate(APART, *(base64.b64encode(data).decode() for data in (old, new)), places, expected, SHADES, LEAST)
+        return self._lab.evaluate(page_script.read(APART, APART_SHA256), *(base64.b64encode(data).decode() for data in (old, new)), places, expected, LEAST)
 
     def visible(self, old: Visit, new: Visit, moments: list[Moment], changes: list[Change], files: Collection[str]) -> dict[int, set[int]]:
         """The stops at which each change can be seen, by its place in the list. What no change explains is added to the list. `files` are those known to have changed."""
@@ -189,10 +151,10 @@ class Pictures:
                 if all(boxes) and not change.size and was.scale == now.scale:
                     x, y = boxes[1][0] - boxes[0][0], boxes[1][1] - boxes[0][1]
                     whole, *beyond = spreads[1][1]
-                    places += (of_it := [[box[0] - x, box[1] - y, *box, 0, _between(*boxes)] for box in (boxes[1] if OUTSIDE.isdisjoint(fact.name for fact in change.facts) else whole, *beyond[:8])])
+                    places += (of_it := [[box[0] - x, box[1] - y, *box, 1, _between(*boxes)] for box in (boxes[1] if OUTSIDE.isdisjoint(fact.name for fact in change.facts) else whole, *beyond[:8])])
                 else:
                     x, y = min(box[0] for box in boxes if box), min(box[1] for box in boxes if box)
-                    places += (of_it := [[x, y, x, y, max(box[0] + box[2] for box in boxes if box) - x, max(box[1] + box[3] for box in boxes if box) - y, 0, 0]])
+                    places += (of_it := [[x, y, x, y, max(box[0] + box[2] for box in boxes if box) - x, max(box[1] + box[3] for box in boxes if box) - y, 1, 0]])
                 asked += [index] * len(of_it)
             strayed = self._strayed(moment, was, now)
             expected += [box for _, box in strayed]
@@ -203,8 +165,8 @@ class Pictures:
                     before, after = was.box(rows[0]), now.box(rows[1])
                     if _meets(before, self.size) and _meets(after, self.size):
                         around = {at, *holders(moment.new, at)}
-                        shades = PARTED if rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows)) else SHADES
-                        places.append([*before[:2], *after, shades, _between(before, after), [box for owner, box in others if owner not in around]])
+                        anew = _between(before, after) or rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows))
+                        places.append([*before[:2], *after, 0, int(anew), [box for owner, box in others if owner not in around]])
                         drawn.append(at)
             got = self._apart(was.picture, now.picture, places, expected)
             for index, count in zip(asked, got["counts"]):

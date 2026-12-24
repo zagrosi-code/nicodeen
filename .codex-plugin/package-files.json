@@ -209,6 +209,7 @@
   "scripts/forge/design/compare_elements.py",
   "scripts/forge/design/compare_page.html",
   "scripts/forge/design/compare_page.py",
+  "scripts/forge/design/compare_pixels.js",
   "scripts/forge/design/compare_pixels.py",
   "scripts/forge/design/compare_report.py",
   "scripts/forge/design/compare_screen.py",

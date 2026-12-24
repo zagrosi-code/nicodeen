@@ -106,6 +106,20 @@ def test_a_picture_that_looks_different_with_what_holds_it_follows(site, files, 
     assert (told[0], [line for line in told[1] if line.startswith("Drawn")]) == (own, followed)
 
 
+DRAWINGS = "".join(f"<svg viewBox='0 0 24 24' width={size} height={size} fill=none stroke=#333 stroke-width=1.5>{shape}</svg>" for size in (16, 24, 40) for shape in (
+    "<path d='M5 12h14M13 6l6 6-6 6'/>", "<circle cx=12 cy=12 r=3 /><path d='M12 2v4M12 18v4M4.9 4.9l2.8 2.8M2 12h4M18 12h4'/>", "<path d='M2 12c2-8 4-8 6 0s4 8 6 0 4-8 6 0'/>", "<text x=2 y=17 font-size=14 fill=#333 stroke=none>Ag9</text>"))
+
+
+def test_a_drawing_at_another_part_of_a_pixel_is_the_same_drawing_until_its_ink_changes(site):
+    old = {"index.html": f"<!doctype html><meta charset=utf-8><title>Icons</title><link rel=stylesheet href=styles.css><p class=above>Above</p><div class=row>{DRAWINGS}</div>", "styles.css": ".above{height:40px;background:#eee}"}
+    lower = {**old, "styles.css": old["styles.css"].replace("40px", "52.4px")}
+    own, followed, _ = site(old, lower)
+    assert own == ["p.above “Above”: height 40px → 52.4px, 40 → 52 px tall"] and followed == ["What lies around it moved 12 px down"]
+    own, _, _ = site(old, {**lower, "styles.css": lower["styles.css"] + "svg:first-child *{stroke:#666}"})
+    assert own[1:] == ["svg:nth-of-type(1): drawn differently"]
+    assert site(old, {**old, "styles.css": old["styles.css"] + "text{fill:#555}"})[0] == ["3 × svg (such as “Ag9”): drawn differently"]
+
+
 def test_what_is_wrong_now_is_told_first(site):
     own, followed, wrong = site(FILES, {**FILES, **swap("style", "canvas{max-width:100%", "canvas{")}, PHONE)
     assert own == ["#chart: max-width 100% → none, 342 × 91 → 600 × 160 px"] and followed == ["What lies around it moved 69 px down"]
