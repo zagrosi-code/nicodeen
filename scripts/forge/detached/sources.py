@@ -18,7 +18,7 @@ from . import secure_io as _secure_io
 
 # BEGIN TEST MANIFEST
 TEST_MANIFEST = {
-    "adopt_support.py": "19218b634d0cc3d6b1409b3c9504fbf4bae2db7f2bf23c9f33248188932c35c5",
+    "adopt_support.py": "062d0450621c731300a5a36e320f73a93147a977b9e3bc842fb7ae55cb6274c3",
     "attestation_support.py": "c5074c563f06e2dddf9ed5e1d35d8feec642497660ea0defc43000231cae2b0c",
     "carried_support.py": "c553239592116c90dd307f699042822200e71a6494e8d3a4a75ab16db7bee26e",
     "conftest.py": "d1299a2c4d781ffd8aa1547c9d384e43eb7d24295539b2c23ee7a49a3740b710",
@@ -33,10 +33,10 @@ TEST_MANIFEST = {
     "test_adapter_loading.py": "37f498de3c3edc8b34d52292e24c6c2f9b351747241df7a30105d9d2f693f03e",
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
     "test_adopt_ledger.py": "d9b7b386178f76bc905714b1b43671803c4b3bdef531317a256fa5eef47fd25f",
-    "test_adopt_proof.py": "20c4ec4be1a343bec95adad60699912928fccdfabbdcc11f2e9b952f0fdb8fa7",
+    "test_adopt_proof.py": "8f1e9045137233f4f8b7de397f67c101181de796954e30ac9c95213d11f5bfbd",
     "test_adopt_records.py": "f7947a5aac50199c481db96cc5a622c32df77ebd294e8fc90b96c246927c10ac",
-    "test_adopt_structure.py": "ca48f03c19a8e9722e359b21e40dd8db76f4144a980e894e7f59d50dbd18f85c",
-    "test_adopt_survey.py": "e9257782d2f5554810d8b04b6bee5eb19a3c82d3fcfcc7f5bbe58cae925ad9f7",
+    "test_adopt_structure.py": "deb4944f92b9a5aaec6ab2f53b5db61b96459521ea5bae4512ee9266e5375194",
+    "test_adopt_survey.py": "cad3352cdf0daee235d3244509ea50d69d5781274431bdf803394ad83742441f",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
     "test_architecture_rules.py": "dcb8e8c1ec47876613fc7270535bf08cd2ff3f7671a650b851e122e3d0add0a7",
@@ -151,7 +151,7 @@ TEST_MANIFEST = {
     "test_lock_files.py": "bf9d72da5675d2804956669453389873f46ca6f619416cacff64e65dd408eca1",
     "test_lost_files.py": "92f025a0ba7656ebf315c3477eae78a3ba3e23a2f6077aea72b86cca7bbcaf07",
     "test_mutable_state.py": "554234e24dc986eecbc012ff0406de501bc3e833ea6bf2ea94d2c8bec7fdf8ce",
-    "test_mutable_state_safety.py": "e44d3c14fc206037d96ced3c6e9311a9125dd50e4240b5638f397ba72bf3eadf",
+    "test_mutable_state_safety.py": "cfc3f4f16aa6385c82066fc6a810a3d19b28803aa15beb96154bd2327f48e477",
     "test_mutation_gaps.py": "96cbe9d5e1293ad63806beedf4d77799dbeee43d4261c9481e611134f1a8b4c7",
     "test_mutation_gate.py": "c2af974651b11666076ef04bb28d1fbfd0b441c97aa5902fa565c719c36c119e",
     "test_mutation_plan.py": "e2848f96112018f81a9caaa1d9fc4b1eb108d185f89386df5e3028a9c1226e70",

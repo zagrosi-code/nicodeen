@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from adopt_support import adopt, commit, forge, git, shown
+from adopt_support import adopt, begin, commit, forge, shown
 from test_undo import write
 
 NEXT, RUBY = '{"dependencies": {"next": "16.0.0"}}', "Rails.application.routes.draw do\nend\n"
@@ -460,8 +460,7 @@ def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):
 
 def test_files_that_change_often_say_so(tmp_path):
     write(tmp_path, SHOP)
-    for command in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"]):
-        git(tmp_path, *command)
+    begin(tmp_path)
     for number in range(6):
         write(tmp_path, {"app/api/help/route.ts": f"export async function GET() {{ return {number} }}"})
         commit(tmp_path)

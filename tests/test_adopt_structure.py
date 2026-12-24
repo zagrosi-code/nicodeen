@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from adopt_support import adopt, adopted_shop, commit, edit, forge, git, helper, shown
+from adopt_support import adopt, adopted_shop, begin, commit, edit, forge, helper, shown
 from test_undo import write
 
 GO = "module example.org/me/shop/v2\n"
@@ -68,7 +68,7 @@ def layered(root, extra=None):
     route = 'import { save } from "../db/orders";\nexport const %s = () => save();\n'
     write(root, {"package.json": '{"dependencies": {"knex": "3"}}', "src/db/orders.ts": 'import knex from "knex";\nexport const save = () => knex("orders");\n', "src/db/users.ts": 'import knex from "knex";\n', "src/db/carts.ts": 'import knex from "knex";\n',
                  **{f"src/api/{name}.ts": route % name for name in ("pay", "ship", "list", "find", "drop")}, "src/api/report.ts": 'import knex from "knex";\n', "src/main.ts": 'import "./api/pay";\n', **(extra or {})})
-    git(root, "init", "-q")
+    begin(root)
     commit(root)
     return root
 

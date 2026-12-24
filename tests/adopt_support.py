@@ -99,6 +99,12 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def begin(root: Path) -> None:
+    """Make the folder a repository whose commits have an author, as a computer may know none."""
+    for command in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"]):
+        git(root, *command)
+
+
 def commit(root: Path, message: str = "change") -> str:
     git(root, "add", "-A")
     git(root, "commit", "-qm", message)
@@ -114,9 +120,7 @@ def edit(root: Path, name: str, old: str, new: str) -> None:
 def shop(root: Path) -> Path:
     """The shop before anyone took it over."""
     write(root, SHOP)
-    git(root, "init", "-q")
-    git(root, "config", "user.email", "a@example.com")
-    git(root, "config", "user.name", "A")
+    begin(root)
     commit(root, "a shop")
     return root
 

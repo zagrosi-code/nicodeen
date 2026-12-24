@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from adopt_support import adopt, commit, edit, forge, git, shown
+from adopt_support import adopt, begin, commit, edit, forge, shown
 from test_undo import write
 
 CART = """def add(items, price):
@@ -72,8 +72,7 @@ UNITTEST = (sys.executable, "-m", "unittest")
 def area(root, files, brief, entries, *covers):
     """A project with one area whose list is written and not recorded yet."""
     write(root, files)
-    for command in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"]):
-        git(root, *command)
+    begin(root)
     commit(root)
     assert adopt(root, "area", "cart", *(part for glob in covers for part in ("--covers", glob)))[0] == 0
     write(root, {"docs/product/requirements.md": brief})

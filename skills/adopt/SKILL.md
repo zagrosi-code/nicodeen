@@ -84,7 +84,7 @@ background, and [read what it says](references/prove.md):
 python3 "{plugin_root}/scripts/zagrosi_skills.py" adopt prove --area 01-cart --budget 1800 --target-dir "{target_dir}" --pretty -- npm test -- "{tests}"
 ```
 
-In a copy, it breaks the cited code one line at a time and records which breaks the cited tests notice. Each break costs a
+In a copy, it breaks the cited code line by line and records which breaks the cited tests notice. Each break costs a
 run, so give the fastest command. Leave `{tests}` as it is: it stands for the test files that a requirement cites.
 
 Write the missing tests, the costliest behavior first, in the project's own suite and as [Write tests](../write-tests/SKILL.md)
