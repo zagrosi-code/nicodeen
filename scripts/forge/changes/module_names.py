@@ -124,6 +124,7 @@ def imports(source: str) -> list[tuple[ast.Import | ast.ImportFrom, bool]] | Non
         return None
 
 
+@cache
 def members(source: str) -> dict[str, int]:
     """The line where a Python file that parses first names each member, such as `store.load`; negative for a `getattr`."""
     found: dict[str, int] = {}

@@ -7,6 +7,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from . import answer_time
+
 GIT_TIMEOUT_SECONDS = 120  # A very large project on a cold disk or a busy computer needs well over ten to be listed.
 # Where a project's default branch may stand: at the remote, then here.
 UPSTREAM = ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master")
@@ -14,7 +16,8 @@ DEFAULT_REFS = (*UPSTREAM, "refs/heads/main", "refs/heads/master")
 
 
 def git_result(target: Path, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True, timeout=GIT_TIMEOUT_SECONDS, check=False)
+    return subprocess.run(["git", *args], cwd=target, input=data, capture_output=True,
+                          timeout=answer_time.left(GIT_TIMEOUT_SECONDS), check=False)
 
 
 def _answer(result: subprocess.CompletedProcess[bytes], command: str) -> bytes:
@@ -48,9 +51,14 @@ def tree_modes(listing: bytes) -> dict[str, str]:
     return modes
 
 
+def blob_hash(size: int, like: str):
+    """The hash of Git's name for `size` bytes of content before any of them, of the kind that made the name `like`."""
+    return hashlib.new("sha1" if len(like) == 40 else "sha256", b"blob %d\0" % size, usedforsecurity=False)
+
+
 def blob_id(data: bytes, like: str) -> str:
     """Git's name for content, in the hash that made the name `like`."""
-    named = hashlib.new("sha1" if len(like) == 40 else "sha256", b"blob %d\0" % len(data), usedforsecurity=False)
+    named = blob_hash(len(data), like)
     named.update(data)
     return named.hexdigest()
 

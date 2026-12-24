@@ -166,19 +166,19 @@ def _notes(root: Path, files: list[str], most: int | None, gaps: list[str]) -> t
 def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int | None]) -> dict[str, Any]:
     current = rule_scope.scope(None, root, None, "", given)
     working, gaps = change_snapshot.read(root, only=change_snapshot.is_source), []
-    names = {_folded(name): name for name in working.names}
-    files = current.touched = list(dict.fromkeys(path if path in working.names else _as_listed(root, path, names) for path in current.touched))
+    names = {_folded(name): name for name in working.listed}
+    files = current.touched = list(dict.fromkeys(path if path in working.listed else _as_listed(root, path, names) for path in current.touched))
     start = change_range.start_of(root, base)
     accepted = change_snapshot.read(root, start.commit, only=change_snapshot.is_source) if start.tip else change_snapshot.Snapshot("")
     trusted, sources = accepted.sources(), working.sources()
     # What is edited stays in, also a file that is deleted already or that Git ignores, so that whoever imports it is found.
-    ignored = change_snapshot.Snapshot("", {path: (root / path).read_bytes() for path in files if path not in working.names
+    ignored = change_snapshot.Snapshot("", {path: (root / path).read_bytes() for path in files if path not in working.listed
                                             and change_snapshot.is_source(PurePosixPath(path)) and (root / path).is_file()})
     sources |= {path: text for path, text in (trusted | ignored.sources()).items() if path in files and path not in sources}
-    index = impact.Index(sources, [], dependency_advice.declared(root, working.names) if any(path.endswith(".py") for path in files) else ())
+    index = impact.Index(sources, [], dependency_advice.declared(root, working.listed) if any(path.endswith(".py") for path in files) else ())
     found, used = _callers(index, sources, files, gaps)
     sparse = (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true"
-    unread = {python: sorted(name for name in working.names if name.endswith(kinds)) for python, kinds in UNREAD.items()}
+    unread = {python: sorted(name for name in working.listed if name.endswith(kinds)) for python, kinds in UNREAD.items()}
 
     def sure(path: str) -> bool:
         """Whether every import was read that may lead to a file."""
@@ -186,8 +186,8 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
         return not (sparse or working.gaps or unread[python] or index.doubts(python)
                     or any(name != path and name.endswith(".py") == python for name in index.unread))
 
-    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names, sources, sure(path)))}
-    like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.names, 1, 0.8)}
+    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.listed, sources, sure(path)))}
+    like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.listed, 1, 0.8)}
     gaps = [*(f"{why}: {wording.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
             *([f"There is {wording.some(sorted(like))}: check the spelling."] if like else []),
             *(doubt for python in sorted({path.endswith(".py") for path in unknown if path in sources}) for doubt in index.doubts(python)), *gaps]
@@ -212,9 +212,9 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     tests = {path: "edited" for path in files if recognize_tests.is_test_path(path)}
     tests |= {row["path"]: why for sure, why in (("static", "imports it"), ("uncertain", "may import it")) for row in others
               if row["confidence"] == sure and recognize_tests.is_test_path(row["path"])}
-    named = sorted(filter(recognize_tests.is_test_path, working.names))
+    named = sorted(filter(recognize_tests.is_test_path, working.listed))
     tests |= {name: "has its name" for path in files for name in _namesakes(path, named) if name not in tests}
-    measured = sorted(filter(WORKLOAD.search, working.names))
+    measured = sorted(filter(WORKLOAD.search, working.listed))
     rollout = _rollout(files)
     depth, reason = _depth(files, callers, rollout, list(unknown))
     learned, warnings, _ = lessons.loadable(root)

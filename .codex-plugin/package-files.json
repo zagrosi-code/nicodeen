@@ -165,6 +165,7 @@
   "scripts/forge/cli.py",
   "scripts/forge/core/__init__.py",
   "scripts/forge/core/agent_view.py",
+  "scripts/forge/core/answer_time.py",
   "scripts/forge/core/child_process.py",
   "scripts/forge/core/command_args.py",
   "scripts/forge/core/command_catalog.py",

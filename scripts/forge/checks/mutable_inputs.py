@@ -12,9 +12,10 @@ from itertools import takewhile
 from pathlib import Path, PureWindowsPath
 import stat
 import subprocess
+from typing import BinaryIO
 
 from ..changes import git_listing
-from ..core import policy, session, storage
+from ..core import answer_time, policy, session, storage
 from ..core.git_files import GIT_TIMEOUT_SECONDS
 from ..core.tool_files import BYTECODE_SUFFIXES, TOOL_FOLDERS, cache_artifact
 from ..plan import artifacts, context, ownership, sections
@@ -381,9 +382,18 @@ def _code_observation(path: Path, name: str, inside: Callable[[Path], bool]) -> 
         with os.fdopen(descriptor, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise ValueError(f"Observed code path is not a regular file: {name}")
-            return hashlib.file_digest(handle, "sha256").hexdigest()
+            return _sha256(handle)
     except (FileNotFoundError, NotADirectoryError):  # A file may have taken the place of its folder.
         return None
+
+
+def _sha256(stream: BinaryIO) -> str:
+    """The hash of a file, read in parts: one may be larger than memory, or take longer than a hook has."""
+    found = hashlib.sha256()
+    while part := stream.read(1 << 18):
+        answer_time.check()
+        found.update(part)
+    return found.hexdigest()
 
 
 def _inside(target_dir: Path) -> Callable[[Path], bool]:
@@ -431,7 +441,7 @@ def regular_tree_observations(target_dir: Path, paths, *, allow_missing: bool = 
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError(f"Compatibility inputs must be regular files: {path}")
             inodes.add((info.st_dev, info.st_ino))
-            return {"mode": stat.S_IMODE(info.st_mode), "content": hashlib.file_digest(handle, "sha256").hexdigest()}
+            return {"mode": stat.S_IMODE(info.st_mode), "content": _sha256(handle)}
 
     observations = {}
     for name in paths:
@@ -550,13 +560,13 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
     """Map source paths to staged gitlink identities, never follow directory links."""
     try:
         result = subprocess.run(["git", "ls-files", "-z", "-t", "--stage", "--cached", "--others", "--exclude-standard", "--", "."],
-                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=GIT_TIMEOUT_SECONDS,
+                                cwd=storage.looked_up(target_dir), capture_output=True, timeout=answer_time.left(GIT_TIMEOUT_SECONDS),
                                 env={**os.environ, **git_listing.C_LOCALE})
         if result.returncode == 0 and not (target_dir / ".git").exists():
             # An ignored nested workspace can return success with no source paths.
             # Check its parent so the target's own ignore rules remain authoritative.
             ignored_target = subprocess.run(["git", "check-ignore", "-q", "--no-index", "--", target_dir.name],
-                                            cwd=target_dir.parent, capture_output=True, timeout=GIT_TIMEOUT_SECONDS)
+                                            cwd=target_dir.parent, capture_output=True, timeout=answer_time.left(GIT_TIMEOUT_SECONDS))
             if ignored_target.returncode == 0:
                 result = None
     except FileNotFoundError:  # No Git to run, or no folder to run it in.
@@ -570,6 +580,7 @@ def source_paths(target_dir: Path) -> dict[Path, list[str]]:
         linked = cache(lambda folder: git_listing.linked(target_dir, folder))
         paths, folders = {}, []
         for entry in filter(None, result.stdout.split(b"\0")):
+            answer_time.check()
             tag, separator, name = entry.partition(b" ")
             metadata = None
             if not separator or tag not in {b"?", b"H", b"S", b"M"}:

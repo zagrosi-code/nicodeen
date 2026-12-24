@@ -177,7 +177,7 @@ def _compare(root, raw):
             found += [(path, *row) for row in _declarations(path, data, gaps)]
         except UNREADABLE:
             gaps.append(f"{name} cannot be read as the file that its name says.")
-    if unread := sorted(filter(OTHERS.search, snapshot.names)):
+    if unread := sorted(filter(OTHERS.search, snapshot.listed)):
         gaps.append(f"Not read: {wording.some(unread)}.")
     if found:
         gaps.append("Which Python or Node a version needs is not compared.")

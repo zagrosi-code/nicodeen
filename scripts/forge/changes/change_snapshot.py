@@ -7,14 +7,14 @@ import ntpath
 import os
 import re
 import stat
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path, PureWindowsPath
 from typing import NamedTuple
 
 from ..core import child_process
-from ..core.git_files import blob_id
+from ..core.git_files import blob_hash, blob_id
 from ..testing import project_copy
 from . import script_paths
 from .diffs import _decoded
@@ -24,7 +24,6 @@ from .provenance import git, git_bytes
 
 MAX_BYTES = 128 * 1024 * 1024
 MAX_FILES = 50000
-MAX_ANSWER = 32 * 1024 * 1024  # Bytes that Git is asked for at once.
 MAX_TEXT = 1 << 20
 # Files that hold no text, by their names, so that a folder of pictures costs nothing to look past.
 BINARY = re.compile(r"\.(?:7z|a|avif?|bin|bmp|bz2|class|dat|db|dll|dylib|eot|exe|flac|gif|gz|heic|ico|jar|jpe?g|lib|m4[av]|mkv|mov|mp[34]|o|obj|ogg|"
@@ -66,9 +65,9 @@ class Snapshot:
     files: dict[str, bytes] = field(default_factory=dict)
     executable: set[str] = field(default_factory=set)
     gaps: list[str] = field(default_factory=list)
-    hashes: dict[str, bytes] = field(default_factory=dict)  # Of the files that `compare` found alike and did not keep.
+    names: dict[str, str] = field(default_factory=dict)  # Git's for what each file holds, those that `compare` left out too.
     links: dict[str, str] = field(default_factory=dict)  # Where each leads, such as CLAUDE.md to AGENTS.md: always to something in here.
-    names: set[str] = field(default_factory=set)  # Every file, also one that `only` left out.
+    listed: set[str] = field(default_factory=set)  # Every file, also one that `only` left out.
 
     def content(self, name):
         """What Git holds for a name, which for a link is where it leads; None where there is nothing."""
@@ -92,9 +91,11 @@ class Snapshot:
         return result
 
     def digest(self):
+        """A name for all the files as they are: by Git's names where `compare` left some out, else by what they hold."""
         digest = hashlib.sha256()
-        hashes = self.hashes | {name: hashlib.sha256(data).digest() for name, data in self.files.items()}
-        for name, hashed in sorted(hashes.items()):
+        held = {name: bytes.fromhex(named) for name, named in self.names.items()} or {
+            name: hashlib.sha256(data).digest() for name, data in self.files.items()}
+        for name, hashed in sorted(held.items()):
             digest.update(name.encode() + b"\0" + bytes([name in self.executable]) + hashed)
         for name, leads in sorted(self.links.items()):
             digest.update(name.encode() + b"\0link" + hashlib.sha256(leads.encode()).digest())
@@ -142,25 +143,17 @@ def _rows(root: Path, revision: str | None) -> tuple[str, list[bytes], list[str]
     return sha, git_bytes(root, "ls-tree", "-rlz", sha).split(b"\0")[:-1], []
 
 
-def _blobs(root: Path, blobs: dict[str, tuple[bytes, int]]) -> Iterator[tuple[str, bytes]]:
-    """Each name with its bytes, by its object and size. Git answers in parts, so that memory holds one at a time."""
-    parts: list[list[tuple[str, bytes, int]]] = []
-    room = -1
+def _blobs(root: Path, blobs: dict[str, tuple[bytes, int]]) -> dict[str, bytes]:
+    """Each name's bytes, by its object and size."""
+    stream = io.BytesIO(git_bytes(root, "cat-file", "--batch", data=b"".join(oid + b"\n" for oid, _ in blobs.values())) if blobs else b"")
+    found = {}
     for name, (oid, size) in blobs.items():
-        if size > room:
-            parts.append([])
-            room = MAX_ANSWER
-        parts[-1].append((name, oid, size))
-        room -= size
-    for part in parts:
-        stream = io.BytesIO(git_bytes(root, "cat-file", "--batch", data=b"".join(oid + b"\n" for _, oid, _ in part)))
-        for name, oid, size in part:
-            if stream.readline().split() != [oid, b"blob", str(size).encode()]:
-                raise ValueError("Git did not return the requested file.")
-            data = stream.read(size)
-            if stream.read(1) != b"\n":
-                raise ValueError("Incomplete Git object.")
-            yield name, data
+        if stream.readline().split() != [oid, b"blob", str(size).encode()]:
+            raise ValueError("Git did not return the requested file.")
+        found[name] = stream.read(size)
+        if stream.read(1) != b"\n":
+            raise ValueError("Incomplete Git object.")
+    return found
 
 
 def look(root: Path, revision: str | None = None, *, first: Collection[str] = (), others: bool = True) -> Look:
@@ -210,44 +203,12 @@ def look(root: Path, revision: str | None = None, *, first: Collection[str] = ()
                 result.unread[name] = exc.strerror or "closed to this user"
         else:
             blobs[name] = (place, size)
-    for name, data in _blobs(root, blobs) if revision is not None else blobs.items():
+    for name, data in (_blobs(root, blobs) if revision is not None else blobs).items():
         if b"\0" in data[:8000]:
             result.unread[name] = "not text"
         else:
             result.texts[name] = data
     return result
-
-
-def _keep_links(snapshot: Snapshot, links: dict[str, str]) -> None:
-    """Keep each link that ends at a file or folder of the snapshot, through whichever others it goes; any other is a gap."""
-    near = {name: leads for name, leads in links.items() if not leads.startswith("/")}
-    held = {*snapshot.files, *snapshot.hashes}
-    for name in (*held, *near) if near else ():
-        while (name := name.rpartition("/")[0]) and name not in held:
-            held.add(name)
-
-    def stays(name: str) -> bool:
-        place, ahead = name.split("/")[:-1], near[name].split("/")
-        for _ in range(MOST_STEPS):
-            if not ahead:
-                return True
-            part = ahead.pop(0)
-            at = "/".join([*place, part])
-            if part == ".." and place:
-                place.pop()
-            elif at in near:
-                ahead = near[at].split("/") + ahead
-            elif at in held:
-                place.append(part)
-            elif part not in ("", "."):
-                return False
-        return False
-
-    for name, leads in links.items():
-        if name in near and stays(name):
-            snapshot.links[name] = leads
-        else:
-            snapshot.gaps.append(f"Skipped link {name}. It leads out of the project or to something that Git does not list.")
 
 
 class _File(NamedTuple):
@@ -257,7 +218,7 @@ class _File(NamedTuple):
     link: bool
 
 
-def _listed(root: Path, revision: str | None, only: Callable[[Path], bool] | None = None) -> tuple[Snapshot, dict[str, _File]]:
+def _listed(root: Path, revision: str | None, *, only: Callable[[Path], bool] | None = None) -> tuple[Snapshot, dict[str, _File]]:
     """A side with no contents yet, which says what it leaves out, and its files by name, with links unless `only` some are wanted."""
     name, rows, gaps = _rows(root, revision)
     side, files = Snapshot(name, gaps=gaps), {}
@@ -276,7 +237,7 @@ def _listed(root: Path, revision: str | None, only: Callable[[Path], bool] | Non
             continue
         if only and not only(path):
             if revision is not None or os.path.lexists(f"{root}/{name}"):  # Git still lists a file that was deleted and not staged.
-                side.names.add(name)
+                side.listed.add(name)
             continue
         if revision is None:
             file = root / path
@@ -302,56 +263,88 @@ def _listed(root: Path, revision: str | None, only: Callable[[Path], bool] | Non
                 continue
             files[name] = _File(int(length), oid, is_source(path), link)
             executable = mode == b"100755"
-        side.names.add(name)
+        side.listed.add(name)
         if executable:
             side.executable.add(name)
     return side, files
 
 
-def _contents(root: Path, files: dict[str, _File]) -> Iterator[tuple[str, bytes]]:
-    """Each file with its bytes, or where a link leads, one after the other. One that is gone from disk by then has none."""
-    stored = {}
+def _contents(root: Path, files: dict[str, _File]) -> dict[str, bytes]:
+    """What each file holds, or where a link leads, once it is sure that memory holds them all. One on disk may have changed since
+    it was listed, as a log does all the time: it counts as it is now, and is left out if it is gone."""
+    if len(files) > MAX_FILES or sum(file.size for file in files.values()) > MAX_BYTES:
+        raise ValueError("Snapshot exceeds 128 MiB or 50,000 files. Narrow the repository before comparing.")
+    held, stored = {}, {}
     for name, (size, place, _, link) in files.items():
         if isinstance(place, bytes):
             stored[name] = (place, size)
             continue
         try:
             if link:
-                yield name, os.fsencode(os.readlink(place).replace(os.sep, "/"))
+                held[name] = os.fsencode(os.readlink(place).replace(os.sep, "/"))
                 continue
             with open(place, "rb") as stream:
-                data = stream.read(size + 1)
+                size = os.fstat(stream.fileno()).st_size
+                held[name] = stream.read(size + 1)
         except (FileNotFoundError, NotADirectoryError):
-            continue  # It went after it was listed.
-        if len(data) != size:
+            continue
+        if len(held[name]) != size:
             raise ValueError(CHANGING)
-        yield name, data
-    yield from _blobs(root, stored)
+    return held | _blobs(root, stored)
 
 
-class _Room:
-    """What memory holds of one side."""
+def _named(file: _File, like: str) -> str | None:
+    """Git's name for what a file holds, None once it is gone. One on disk is read in parts, as it may be larger than memory."""
+    if isinstance(file.place, bytes):
+        return file.place.decode()
+    try:
+        with open(file.place, "rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            named = hashlib.file_digest(stream, lambda: blob_hash(size, like))
+            if stream.tell() != size:
+                raise ValueError(CHANGING)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return named.hexdigest()
 
-    def __init__(self) -> None:
-        self.size = self.files = 0
 
-    def take(self, size: int) -> None:
-        self.size, self.files = self.size + size, self.files + 1
-        if self.size > MAX_BYTES or self.files > MAX_FILES:
-            raise ValueError("Snapshot exceeds 128 MiB or 50,000 files. Narrow the repository before comparing.")
+def _keep_links(side: Snapshot, files: dict[str, _File]) -> None:
+    """Keep each link that ends at a file or folder of its side, through whichever others it goes; any other is a gap."""
+    links = {name: side.files.pop(name).decode(errors="replace") for name in sorted(files) if files[name].link and name in side.files}
+    near = {name: leads for name, leads in links.items() if not leads.startswith("/")}
+    held = {name for name, file in files.items() if not file.link}
+    for name in (*held, *near) if near else ():
+        while (name := name.rpartition("/")[0]) and name not in held:
+            held.add(name)
 
+    def stays(name: str) -> bool:
+        place, ahead = name.split("/")[:-1], near[name].split("/")
+        for _ in range(MOST_STEPS):
+            if not ahead:
+                return True
+            part = ahead.pop(0)
+            at = "/".join([*place, part])
+            if part == ".." and place:
+                place.pop()
+            elif at in near:
+                ahead = near[at].split("/") + ahead
+            elif at in held:
+                place.append(part)
+            elif part not in ("", "."):
+                return False
+        return False
 
-def _split_links(side: Snapshot, files: dict[str, _File]) -> None:
-    _keep_links(side, {name: side.files.pop(name).decode(errors="replace") for name in sorted(files) if files[name].link and name in side.files})
+    for name, leads in links.items():
+        if name in near and stays(name):
+            side.links[name] = leads
+        else:
+            side.gaps.append(f"Skipped link {name}. It leads out of the project or to something that Git does not list.")
 
 
 def read(root: Path, revision: str | None = None, *, only: Callable[[Path], bool] | None = None) -> Snapshot:
-    side, files = _listed(root, revision, only)
-    room = _Room()
-    for file in files.values():
-        room.take(file.size)
-    side.files.update(_contents(root, files))
-    _split_links(side, files)
+    side, files = _listed(root, revision, only=only)
+    side.files = _contents(root, files)
+    _keep_links(side, files)
     return side
 
 
@@ -359,30 +352,23 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     """Both sides of a diff. Unless they are wanted `whole`, they keep only code and what changed, so that a project with
     more pictures and data than memory holds can still be compared."""
     (before, old), (after, new) = _listed(root, base), _listed(root, head)
-    like = next((file.place.decode() for file in old.values()), "")
-    sure = {name for name, file in new.items() if whole or file.code or file.link or name not in old or old[name].link or old[name].size != file.size}
-    room = _Room()
-    for name in sure:
-        room.take(new[name].size)
-    alike = set()
-    for name, data in _contents(root, new):
-        if name in old and old[name].place == (blob_id(data, like).encode() if head is None else new[name].place):
-            alike.add(name)
-        if name in sure:
-            after.files[name] = data
-        elif name in alike and (name in before.executable) == (name in after.executable):
-            after.hashes[name] = before.hashes[name] = hashlib.sha256(data).digest()
-        else:
-            room.take(len(data))
-            after.files[name] = data
-    wanted = {name: file for name, file in old.items() if name not in before.hashes}
-    room = _Room()
-    for file in wanted.values():
-        room.take(file.size)
-    changed = dict(_contents(root, {name: file for name, file in wanted.items() if name not in alike}))
-    before.files = {name: after.files[name] if name in alike else changed[name] for name in wanted}
-    _split_links(before, old)
-    _split_links(after, new)
+    like = before.revision
+    before.names = {name: _named(file, like) for name, file in old.items()}
+
+    def changed(name: str, file: _File) -> bool:
+        return (name not in old or file.link or old[name].link or old[name].size != file.size
+                or (name in before.executable) != (name in after.executable) or _named(file, like) != before.names[name])
+
+    kept = {name: file for name, file in new.items() if whole or file.code or changed(name, file)}
+    after.files = _contents(root, kept)
+    after.names = {name: before.names[name] for name in new.keys() - kept.keys()} | {
+        name: _named(kept[name], like) if head else blob_id(data, like) for name, data in after.files.items()}
+    wanted = {name: file for name, file in old.items() if name in kept or name not in new}
+    alike = {name for name in wanted if after.names.get(name) == before.names[name]}  # Memory holds these once.
+    others = _contents(root, {name: file for name, file in wanted.items() if name not in alike})
+    before.files = {name: after.files[name] if name in alike else others[name] for name in wanted}
+    _keep_links(before, old)
+    _keep_links(after, new)
     return before, after
 
 
@@ -393,7 +379,7 @@ def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
         return base.differing(head)
     if (git(root, "config", "--bool", "--get", "core.filemode", check=False) or "").strip() == "false":
         entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
-        head = replace(head, executable={name for told, _, name in entries if told.startswith("100755 ") and name in head.names})
+        head = replace(head, executable={name for told, _, name in entries if told.startswith("100755 ") and name in head.listed})
     differ = base.differing(head)
     endings = {name for name in differ - (base.executable ^ head.executable) if b"\r\n" in head.files.get(name, b"")
                and head.files[name].replace(b"\r\n", b"\n") == base.files.get(name)}
