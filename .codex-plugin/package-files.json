@@ -252,6 +252,7 @@
   "scripts/forge/packages/package_sources.py",
   "scripts/forge/packages/package_verdicts.py",
   "scripts/forge/packages/package_yaml.py",
+  "scripts/forge/packages/packages_cli.py",
   "scripts/forge/packages/python_manifests.py",
   "scripts/forge/packages/registry_client.py",
   "scripts/forge/packages/version_ranges.py",
