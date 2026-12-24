@@ -161,7 +161,7 @@ def test_the_fast_count_comes_to_the_same_as_the_exact_one(forge, text):
 
 @pytest.mark.parametrize("forms", ["category categories", "note notes noted noting", "not", "theme themes", "them", "run runs running", "move moved moving", "cache caches cached caching", "status statuses",
                                    "retry retries retried retrying", "setting settings", "set sets", "cancel cancelled canceling", "install installed installs", "embed embedded embedding", "queue queued queueing",
-                                   "guide guided", "guid guids", "state states", "stat stats", "id ids", "api apis", "string strings", "diff diffs diffing", "add added adding", "box boxes boxed", "key keys",
+                                   "guide guided", "guid guids", "state states", "stat stats", "id ids", "api apis", "string strings", "diff diffs diffing", "add added adding", "box boxes boxed", "key keys", "tie ties", "try tries tried trying",
                                    "ios", "lens lenses", "bus buses", "virus viruses", "agree agrees agreed agreeing", "free freed", "need needed", "feed feeds feeding", "fee fees"])
 def test_the_forms_of_a_word_meet_and_other_words_do_not(forge, forms):
     stem, spellings = forge.request_words.stem, forge.request_words.spellings

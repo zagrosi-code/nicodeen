@@ -176,6 +176,8 @@ COMMANDS = {
     "files that Mocha's settings name": (scripts(test="mocha") | {".mocharc.json": '{"spec": ["test/**/*.test.js"]}'}, DESK, None),
     "files that Mocha's settings in a package name": ({"package.json": '{"scripts": {"test": "mocha"}, "mocha": {"spec": "test"}}'}, DESK, None),
     "settings of Mocha without files": (scripts(test="mocha") | {".mocharc.json": '{"ui": "tdd"}'}, DESK, "npx mocha test/desk.test.js"),
+    "a name that Jest passes over": (scripts(test="jest"), "test/desk.js", None),
+    "a path that Mocha reads as a pattern": (scripts(test="mocha"), "test/[id]/desk.test.js", None),
     "only some tests": (scripts(test="TZ=UTC jest --onlyChanged"), DESK, None),
     "only tests of one name": (scripts(test="TZ=UTC vitest run -t till"), DESK, None),
     "a watcher that does not end": (scripts(test="TZ=UTC jest --watch"), DESK, None),
@@ -220,6 +222,9 @@ COMMANDS = {
     "a manifest that can't be read": ({"Cargo.toml": "[package\n"}, "tests/desk.rs", None),
     "a module of a folder's tests": ({"Cargo.toml": ""}, "tests/till/desk.rs", None),
     "tags that Go must not have": ({"go.mod": "", "desk_test.go": "//go:build !(integration || e2e) && mail\n\npackage till\n"}, "desk_test.go", "go test -tags mail ."),
+    "a file that Go passes over": ({"go.mod": "", "desk_test.go": "//go:build ignore\n\npackage till\n"}, "desk_test.go", None),
+    "Go without a module": ({}, "desk_test.go", None),
+    "Swift that only Xcode builds": ({"Shop.xcodeproj/project.pbxproj": ""}, "Tests/DeskTests.swift", None),
     # What a test in Python is written for.
     "Django, by a class of the project's own": ({"manage.py": "", "till/tests/test_desk.py": "from till.testing import TillTest\n\n\nclass DeskTest(TillTest): ...\n"}, "till/tests/test_desk.py",
                                                 "python manage.py test till.tests.test_desk"),

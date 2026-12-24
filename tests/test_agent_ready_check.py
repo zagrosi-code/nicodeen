@@ -63,6 +63,8 @@ def test_a_file_may_grow_a_little_and_move(shop):
     assert json.loads((shop / FILE).read_text())["sizes"] == {"desk/orders.py": 50_014}
     shutil.move(shop / "desk/orders.py", shop / "taken.py")  # Git has not heard of this one.
     assert ask(shop, "--check")["success"]
+    shutil.copy(shop / "taken.py", shop / "twice.py")  # One of them is new.
+    assert broken(shop) == [("size", "twice.py")]
 
 
 @pytest.mark.parametrize("told", [True, False])
@@ -105,6 +107,12 @@ def test_the_file_that_fell_silent_is_named(shop):
     git(shop, "mv", "shop/version.py", "desk/version.py")
     git(shop, "commit", "-qm", "Tell it at the desk")
     assert broken(shop) == [("silent", "shop/part3.py")]
+    # Of more than there are too many, the one that changed last is named.
+    commit(shop, {"desk/version.py": '"""Which version this shop sells."""\nVERSION = 3\n'}, "Say what it is")
+    assert ask(shop, "--check")["success"]
+    commit(shop, {"shop/part7.py": "def sell7(): ...\n"}, "Say less of another one")
+    commit(shop, {"shop/part1.py": (shop / "shop/part1.py").read_text() + "\n\nopen = True\n"}, "Open a part")
+    assert broken(shop) == [("silent", "shop/part7.py")]
 
 
 def test_what_a_tool_writes_does_not_creep_in(shop):
