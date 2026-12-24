@@ -283,8 +283,9 @@ def _next(rows: dict[str, dict[str, Any]], left: dict[str, str]) -> str:
 
 
 def _tail(payload: dict[str, Any]) -> str:
-    """The end of what a run printed."""
-    return f"{payload.get('stdout_tail', '')}{payload.get('stderr_tail', '')}".strip()
+    """The end of what a run printed, only where it names a test that failed if one of the two streams does."""
+    streams = [payload.get(f"{name}_tail", "") for name in ("stdout", "stderr")]
+    return "".join([one for one in streams if _failed_tests.read(one)] or streams).strip()
 
 
 def _headline(own: str, row: dict[str, Any]) -> str:

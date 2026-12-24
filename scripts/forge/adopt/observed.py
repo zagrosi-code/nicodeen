@@ -163,13 +163,13 @@ def _odd(lines: list[str], findings: list[str]) -> Iterator[Odd]:
                 findings.append(f"{cells['id'] or 'A row'} under Odd behavior needs an ID such as ODD-CART-01 and a ruling: open, keep, fix or drop.")
                 continue
             ruling, ids = ruled[1].lower(), _markdown.requirement_ids(ruled[2])
-            yield Odd(own[0], cells["what"], spans(cells["code"]), ruling, ids[0] if ids else "", _decisions.clean(cells["words"]))
+            yield (odd := Odd(own[0], cells["what"], spans(cells["code"]), ruling, ids[0] if ids else "", _decisions.clean(cells["words"])))
             if ruling != "open" and not ids:
                 findings.append(f"{own[0]}: name the requirement that its ruling became, as in {ruling}: REQ-CART-07.")
             if ruling != "open" and not _evidence_text.substantive(cells["words"]):
                 findings.append(f"{own[0]}: only the user rules on odd behavior; quote their words.")
-            if not cells["what"] or not cells["code"]:
-                findings.append(f"{own[0]}: say what happens and in which code.")
+            if not odd.what or not odd.code:
+                findings.append(f"{own[0]}: say what happens and in which code, as in `src/cart.ts#addItem`.")
 
 
 def read(folder: Path) -> Area:

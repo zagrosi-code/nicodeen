@@ -38,7 +38,7 @@ test file that is broken holds up only its own requirements.
 | `only “holds ten” fails, and the proof does not cite it` | Cite that test too, if it is about this behavior |
 | `a test fails that the output doesn't name` | Its report hides the names, or something fell over before any test ran. The output is below |
 | `was not tried: nothing in these lines can be broken` | Say what to break with a `Break`: SQL, templates, settings and one name in a list need one |
-| ``The break `old` -> `new` was not tried: it doesn't compile`` | Correct your `Break` |
+| ``The break `old` -> `new` was not tried: it doesn't compile``, `…: it stops the whole run` | Correct your `Break` |
 | `passes with cart.test.ts broken, so it doesn't run it` | Give the command that runs that file |
 | `the code or the sentence changed` | [Read what changed](keep-it-true.md#settle-what-check-lists) first |
 | `The time was up` | Run it again with the budget it names |

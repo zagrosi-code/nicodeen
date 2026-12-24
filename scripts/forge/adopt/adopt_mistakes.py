@@ -1,6 +1,6 @@
 """Break the code that a requirement cites, one small mistake at a time, and see whether the tests that it cites fail.
 
-A mistake counts only when a cited test fails for it: one that doesn't compile, or that keeps the tests busy, proves nothing."""
+A mistake counts only when a cited test fails for it: one that doesn't compile, stops the whole run or never ends proves nothing."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 import re
 from typing import Any, NamedTuple
 
+from ..checks import run_counts as _run_counts
 from ..core import redaction as _redaction
 from ..testing import mutants as _mutants
 from ..testing import mutation_gaps as _gaps
@@ -28,7 +29,7 @@ MANY = 2 * EACH  # Mistakes in one place that may fail to compile before it is g
 CODE = 100  # Characters of a line that is shown.
 GONE = frozenset({"", "pass", "nil", "_ = 0"})  # What stands in for a line that is gone, besides semicolons.
 ASK = "Say what to break there, as in - Break: `old text` -> `new text`"
-REFUSED = "every mistake in it either doesn't compile or never ends"
+REFUSED = "every mistake in it either doesn't compile, stops the whole run or never ends"
 UNBUILT = re.compile(r"\[(?:build|setup) failed\]|could not compile `|\berror(?:\[E\d{4}\]| (?:TS|CS|BC|FS)\d{3,5})\b|COMPILATION ERROR|[Cc]ompilation (?:failed|error)|"
                      r"Execution failed for task '[^'\n]*[cC]ompile|^\S+:\d+(?::\d+)?: (?:fatal )?error: |Parse error: syntax error|Transform failed with \d+ error|"
                      r"\bERROR collecting |Failed to import test module|Test suite failed to run|An error occurred while loading ", re.MULTILINE)  # A file of tests that doesn't load.
@@ -149,8 +150,11 @@ class Prover:
         said = f"{self.tests.last['stdout']}\n{self.tests.last['stderr']}"
         if self.tests.last["timed_out"] or UNBUILT.search(said):
             return Met("nothing", "the tests never end with it" if self.tests.last["timed_out"] else "it doesn't compile")
-        failed = _failed_tests.read(said)
-        return Met("failed", "", failed, "" if failed else _redaction.redact(said).strip()[-1500:])
+        if failed := _failed_tests.read(said):
+            return Met("failed", "", failed)
+        if self.about.get("tests") and _run_counts.read(self.tests.last["stdout"], self.tests.last["stderr"], root=self.workspace.copy) is None:
+            return Met("nothing", "it stops the whole run")  # Their runner sums up every other run.
+        return Met("failed", tail=_redaction.redact(said).strip()[-1500:])
 
     def _runs(self, file: str) -> bool:
         """Whether the command fails when a whole file of tests is broken; one that passes doesn't run it."""

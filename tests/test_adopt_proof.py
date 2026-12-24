@@ -216,7 +216,23 @@ def test_a_mistake_that_does_not_compile_proves_nothing(tmp_path):
     edit(root, SPEC, "`cart.go#Add`", "`cart.go#L8`")
     row = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
     assert (row["state"], row["tried"]) == ("untried", 0)
-    assert row["why"] == ["cart.go#L8 was not tried: every mistake in it either doesn't compile or never ends. Say what to break there, as in - Break: `old text` -> `new text`."]
+    assert row["why"] == ["cart.go#L8 was not tried: every mistake in it either doesn't compile, stops the whole run or never ends. Say what to break there, as in - Break: `old text` -> `new text`."]
+
+
+def test_a_mistake_that_stops_the_whole_run_proves_nothing(root):
+    """When the program doesn't start any more, its tests never get to say anything."""
+    write(root, {"cart.py": f"{CART}\n\nRATES = {{}}\n\n\ndef start():\n    return RATES\n",
+                 "run.py": "import sys, unittest\nimport cart\ncart.start()\nunittest.main(module=None, argv=['run', 'test_cart'])\n"})
+    edit(root, SPEC, "- Code: `cart.py#add`\n", "- Code: `cart.py#add`, `cart.py#RATES`\n- Break: `RATES = {}` -> nothing\n")
+    row = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "run.py"))["requirements"]["REQ-CART-01"]
+    assert (row["state"], row["tried"] - row["noticed"], row["why"][0]) == ("partly-proven", 0, "The break `RATES = {}` -> nothing was not tried: it stops the whole run.")
+
+
+def test_what_names_the_failing_test_is_shown_and_not_the_noise_beside_it(root):
+    write(root, {"noisy.py": "import subprocess, sys\nended = subprocess.run([sys.executable, '-m', 'unittest', *sys.argv[1:]])\nprint('a warning\\n' * 40)\nsys.exit(ended.returncode)\n"})
+    edit(root, "test_cart.py", "self.assertEqual(items, [0])", "self.assertEqual(items, [7])")
+    row = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "noisy.py", "{tests}"))["requirements"]["REQ-CART-01"]
+    assert row["state"] == "failing" and "test_add" in row["failed_with"] and "a warning" not in row["failed_with"]
 
 
 @pytest.mark.parametrize("given,state,why", [

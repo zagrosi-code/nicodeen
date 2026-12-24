@@ -269,6 +269,7 @@ ODD = "|---|---|---|---|---|\n"
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix | do it |", "ODD-CART-01: name the requirement that its ruling became, as in fix: REQ-CART-07.", None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix: REQ-CART-09 | do it |", "ODD-CART-01 became REQ-CART-09, which has no sentence in requirements.md.", None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#gone` | open | |", "ODD-CART-01: src/cart.ts defines no gone.", "ODD-CART-01 waits for the user: Emptying needs no sign-in. Keep, fix or drop?"),
+    ("| ODD-CART-01 | Emptying needs no sign-in. | | open | |", "ODD-CART-01: say what happens and in which code, as in `src/cart.ts#addItem`.", "ODD-CART-01 waits for the user: Emptying needs no sign-in. Keep, fix or drop?"),
     ("| 1 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | later | |", "1 under Odd behavior needs an ID such as ODD-CART-01 and a ruling: open, keep, fix or drop.", None)])
 def test_odd_behavior_waits_for_the_user(root, row, finding, note):
     edit(root, SPEC, ODD, f"{ODD}{row}\n")
