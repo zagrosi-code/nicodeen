@@ -77,9 +77,8 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 
 ## What it catches
 
-In a [first task](examples/first-task/README.md), a one-line fix passed
-4 starter tests and 21 sealed ones, hidden from the builder. The fresh review still broke it.
-After the fix:
+In a [first task](examples/first-task/README.md), a one-line fix passed 4 starter tests and 21 sealed
+ones, hidden from the builder. The fresh review still broke it. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 

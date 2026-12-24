@@ -115,6 +115,7 @@ def test_an_edit_is_told_before_more_is_built(forge, github, issues, kept, capsy
     said = status(forge, capsys, kept)
     assert said["next_action"].startswith("ask the user about what changed") and "issues changes" in said["next_command"] and github.asked == []
     assert "--target-dir" in said["next_command"]  # Run from elsewhere, it still asks for this project.
+    assert record(kept)["target"] is None  # Git may carry the record, and no other checkout has this one's path.
     monkeypatch.chdir(kept.parents[1])
     assert "--target-dir" not in status(forge, capsys, kept)["next_command"]
     assert "acme/shop#42 has an edited comment by ada (can write); REQ-001 rests on it" in status(forge, capsys, kept, "--pretty")
@@ -123,6 +124,23 @@ def test_an_edit_is_told_before_more_is_built(forge, github, issues, kept, capsy
     said = status(forge, capsys, kept)
     assert not said["issues"]["changed"] and "Planned from acme/shop#42" in said["issues"]["says"][0] and "ask the user" not in said["next_action"]
     assert issues("changes", "--planning-dir", kept)["changed"] is False
+
+
+def test_a_plan_kept_elsewhere_asks_for_the_project_it_is_for(forge, github, issues, plan, repo, capsys, tmp_path):
+    """The checkout that holds it has other remotes, by which ada would be nobody."""
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    git(notes, "init", "-q")
+    git(notes, "remote", "add", "origin", "https://github.com/ada/notes")
+    plan = plan.rename(notes / "shop-42")
+    issues("keep", "--planning-dir", plan, "--confirmed", "REQ-002", "yes, that too")
+    github.comment("acme/shop", 42, "ada", "And the date.", "MEMBER")
+    assert f"--target-dir {repo}" in status(forge, capsys, plan)["issues"]["says"][0]
+    refused = issues("changes", "--planning-dir", plan, at=notes, code=1)["error"]
+    assert "nothing here says whose word counts" in refused and f"which was {repo}." in refused
+    assert issues("changes", "--planning-dir", plan)["changed"] is True
+    repo.rename(tmp_path / "gone")
+    assert f"--target-dir {notes}" in status(forge, capsys, plan)["issues"]["next_command"]
 
 
 def test_a_word_of_someone_without_a_say_is_told_and_stops_nothing(forge, github, issues, kept, capsys):
@@ -296,14 +314,19 @@ def test_a_check_leaves_the_record_as_it_was(forge, github, issues, kept, monkey
     assert "run it again" in issues("changes", "--planning-dir", kept, code=1)["error"] and "and that" in path.read_text()
 
 
-def test_a_renamed_repository_is_the_same_one(github, issues, kept):
-    shop = github.repositories["acme/store"] = github.repositories["acme/shop"]
-    shop.facts["nameWithOwner"], issue = "acme/store", shop.issues[42]
+@pytest.mark.parametrize("name", ["acme/store", "store/shop"])
+def test_a_renamed_repository_is_the_same_one(github, issues, kept, repo, name):
+    """Also once the remote has its new name, or its new owner, and the brief the old one."""
+    shop = github.repositories[name] = github.repositories["acme/shop"]
+    shop.facts["nameWithOwner"], issue = name, shop.issues[42]
     for said in (issue, *issue["comments"]):
-        said["url"] = said["url"].replace("acme/shop", "acme/store")
+        said["url"] = said["url"].replace("acme/shop", name)
     github.comment("acme/shop", 42, "sam", "+1")
     report = issues("changes", "--planning-dir", kept)
     assert report["changes"] == [] and [row["what"] for row in report["news"]] == ["has a new comment by sam"]
+    git(repo, "remote", "set-url", "origin", f"https://github.com/{name}")
+    github.comment("acme/shop", 42, "ada", "And the date.", "MEMBER")
+    assert [row["what"] for row in issues("changes", "--planning-dir", kept)["changes"]] == ["has a new comment by ada"]
 
 
 def test_other_repositories_of_the_user_stay_unnamed(github, issues, kept):
@@ -463,7 +486,7 @@ def test_the_record_is_no_source_file(forge, github, issues, repo, kept):
     assert tree() == before and forge.state_first.observe_tree(repo / "docs/other", repo) == observed
 
 
-@pytest.mark.parametrize("found", ["{}", '{"version": 1}'])
+@pytest.mark.parametrize("found", ["{}", '{"version": 1, "issues": [], "requirements": {}, "changed": null}'])
 def test_a_damaged_record_does_not_stop_status(forge, issues, kept, capsys, found):
     (kept / ".zagrosi-project/issues.json").write_text(found)
     assert "issues.json is damaged" in status(forge, capsys, kept)["issues"]["says"][0]

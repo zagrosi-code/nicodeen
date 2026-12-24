@@ -53,7 +53,7 @@ def _read(root: Path, name: str, number: int) -> dict[str, Any]:
     place, about = _issue_reader.home(root, name)
     issue, parts = _issue_shelf.whole(root, place, about, number)
     title, mark = _issue_text.headline(issue["title"]), _mark(issue, issue["comment_count"])
-    return {"name": f"{about['name']}#{number}", "place": name, "number": number, "url": issue["url"], "title": title, "reach": about["reach"], **mark,
+    return {"name": f"{about['name']}#{number}", "place": name, "number": number, "url": issue["url"], "title": title, "ours": about["ours"], "reach": about["reach"], **mark,
             "whole": len(issue["comments"]) == issue["comment_count"], "parts": parts, "digest": _issue_text.says(title, mark["state"], parts)}
 
 
@@ -105,8 +105,8 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
                          "--confirmed REQ \"WORDS\".")
     for reach in dict.fromkeys(issue["reach"] for issue in issues.values()):
         _issue_shelf.stay_private([issue["name"] for issue in issues.values() if issue["reach"] == reach], reach, folder, source, folder / _issue_record.RECORD)
-    used = {url for row in rows.values() for url in row["parts"]}
-    record = {"version": 1, "requirements": rows, "changed": None,
+    used, checkout = {url for row in rows.values() for url in row["parts"]}, _git_files.checkout(root)
+    record = {"version": 1, "target": None if checkout == _git_files.checkout(folder) else str(checkout or root), "requirements": rows, "changed": None,
               "issues": [issue | {"closes": _closing(issue, into), "quiet": _issue_reader.wider(into["reach"], issue["reach"]), "parts": _kept(issue["parts"], used)} for issue in issues.values()]}
     _issue_record.save(folder, record, before)
     return {"success": True, "record": str(folder / _issue_record.RECORD), "requirements": rows,
@@ -201,6 +201,9 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
     for name in dict.fromkeys(issue["place"] for issue in record["issues"]):
         issues = [issue for issue in record["issues"] if issue["place"] == name]
         place, about = _issue_reader.home(root, name)
+        if issues[0]["ours"] and not about["ours"]:
+            raise ValueError(f"This plan was tied to {about['name']} in a checkout with a remote of that owner. {root} has none, so nothing here says whose word counts: "
+                             "pass the checkout that has it as --target-dir" + (f", which was {was['target']}." if was["target"] else "."))
         _issue_shelf.stay_private([issue["name"] for issue in issues], about["reach"], held, held / _issue_record.RECORD)
         kept = _issue_shelf.shelf(root, place).load()
         marks = _issue_reader.several(place, "Marks", f"{_issue_reader.MOVES} comments {{ totalCount }}", [issue["number"] for issue in issues])

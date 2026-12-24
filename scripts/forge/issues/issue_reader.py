@@ -63,7 +63,8 @@ def home(root: Path, name: str | None) -> tuple[Place, dict[str, Any]]:
     """The repository that keeps the issues, and what is known about it: a fork without any leaves them to its parent. `here` says that
     this checkout is one of it, whose commits name its issues by their bare numbers, and `ours` that it belongs to this project."""
     place = _pull_requests.repositories(root, name)[0]
-    ours, about = name is None or _ours(root, place), look(root, place)
+    about = look(root, place)
+    ours = name is None or _ours(root, place[0], {place[1], about["nameWithOwner"].partition("/")[0]})
     if about["parent"] and not about["hasIssuesEnabled"]:
         place = (place[0], *about["parent"]["nameWithOwner"].split("/"))
         about = look(root, place)
@@ -76,15 +77,15 @@ def _same(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
     return "/".join(one).lower() == "/".join(other).lower()
 
 
-def _ours(root: Path, place: Place) -> bool:
+def _ours(root: Path, server: str, owners: set[str]) -> bool:
     """Whether a repository has the owner of one that this checkout comes from, or of one that such a one was forked from. In any other, its owner
-    has no say in this project: everyone can make a repository of their own."""
-    own = list(_pull_requests._fetched(root).values())
-    if any(_same(other[:2], place[:2]) for other in own):
+    has no say in this project: everyone can make a repository of their own. `owners` holds the one asked for, and the one it has by now."""
+    own, theirs = [other for other in _pull_requests._fetched(root).values() if other[0].lower() == server.lower()], {owner.lower() for owner in owners}
+    if any(owner.lower() in theirs for _, owner, _ in own):
         return True
     for other in own:
         with suppress(ValueError):  # A remote that is not on GitHub has no parent there.
-            if (parent := _pull_requests._query(other, PLACE)["parent"]) and _same((other[0], parent["nameWithOwner"].partition("/")[0]), place[:2]):
+            if (parent := _pull_requests._query(other, PLACE)["parent"]) and parent["nameWithOwner"].partition("/")[0].lower() in theirs:
                 return True
     return False
 
