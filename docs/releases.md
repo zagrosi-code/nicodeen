@@ -1,5 +1,10 @@
 # Releases
 
+## 0.11.10 — a new icon, and a page of its own
+
+- nicodeen has a page at [nicodeen.zagrosi.com](https://nicodeen.zagrosi.com), where a machine takes a sentence through a real run as you scroll. The README, the menu of the guides, npm and the plugin's entry in Claude Code and Codex lead there.
+- The icon is a pack from that machine, in place of the pixel art.
+
 ## 0.11.8 — the README shows the machine at work
 
 - The README opens with a machine that takes in a sentence and gives out a tested change, and follows a small, real run through its six steps. The header moves, fits light and dark pages, and holds still for readers who ask their device for less motion.

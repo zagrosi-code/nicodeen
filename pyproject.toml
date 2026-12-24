@@ -1,6 +1,6 @@
 [project]
 name = "nicodeen"
-version = "0.11.8"
+version = "0.11.10"
 description = "Claude Code and Codex plugin for test-driven development (TDD) and spec-driven development: plan, build test-first, code review, debugging, refactoring, unit tests, user testing, security check, undo agent changes, block dangerous commands."
 requires-python = ">=3.11"
 license = "MIT"
