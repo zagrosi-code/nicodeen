@@ -13,8 +13,6 @@ from typing import Any
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..hooks import hook_calls as _hook_calls
-from .undo_save import save
-from .undo_store import ask_git
 
 # A shell command that can discard work, however it is spelled: `/bin/rm`, `\rm`, or inside `bash -c "…"`. A state costs
 # little, so this errs towards saving. A word that also turns up in searches and messages counts only where a command starts.
@@ -42,6 +40,8 @@ REMOVED_WORKTREE = re.compile(r"\bworktree\s+remove\s+(?:-\S+\s+)*(?:\"([^\"]+)\
 def _checkouts(target: str, places: Iterable[Any]) -> list[str]:
     """The project a hook saves, and with it any other checkout one of the places is in: a worktree of the same repository,
     or a repository inside the project, which the project's own states leave out."""
+    from .undo_store import ask_git
+
     found, root = [target], _storage.resolve_path(target)
     places = [place for place in places if isinstance(place, str) and os.path.isdir(place) and _storage.resolve_path(place) != root]
     there = ask_git(target, "rev-parse", "--show-toplevel") if places else None
@@ -58,7 +58,7 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
     """Save for one host event: a prompt, or a shell command that can discard work. The host gets no answer, and exit 1
     on an error, which it reports without holding up the prompt or the command."""
     try:
-        event = json.loads(sys.stdin.buffer.read(limit).decode("utf-8"))
+        event = json.loads(_hook_calls.read_event(limit).decode("utf-8"))
     except ValueError:  # Too long, or no text: save all the same.
         event = {}
     event = event if isinstance(event, dict) else {}
@@ -71,6 +71,8 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
         if not DISCARDS.search(text):
             return 0
         places += [os.path.join(str(places[0] or ""), "".join(path)) for path in REMOVED_WORKTREE.findall(text)]
+    from .undo_save import save  # Loaded only to save: this runs before every shell command, and few can discard work.
+
     session = event.get("session_id")
     try:
         for folder in _checkouts(args.target_dir, places):

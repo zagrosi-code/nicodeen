@@ -125,6 +125,40 @@ def test_untrusted_module_is_rejected_before_execution(bundle, tmp_path, capsys,
     assert entrypoint._runtime is None
 
 
+@pytest.mark.parametrize("changed", [b"longer than it was", b"less", b"as long."])
+def test_a_source_that_changes_while_it_is_read_is_refused(bundle, tmp_path, monkeypatch, changed):
+    entrypoint = load_entrypoint(bundle / "scripts/zagrosi_skills.py")
+    source = tmp_path / "source.py"
+    source.write_bytes(b"as long!")
+    os.utime(source, (1, 1))  # A clock that ticks slowly would give both versions one time.
+    looks, fstat = [], os.fstat
+
+    def change_after_the_first_look(descriptor):
+        looks.append(fstat(descriptor))
+        if len(looks) == 1:
+            source.write_bytes(changed)
+        return looks[-1]
+
+    monkeypatch.setattr(entrypoint.os, "fstat", change_after_the_first_look)
+    with pytest.raises(ImportError, match="Source changed while reading"):
+        entrypoint._regular_bytes(os.open(source, os.O_RDONLY), str(source))
+
+
+@pytest.mark.parametrize("names", [
+    ["a.py"], ["/forge/a.py"], ["./forge/a.py"], ["forge//a.py"], ["forge/../a.py"], ["forge\\a.py"], ["forge/a.txt"], ["forge/a"],
+    ["forge/.py"], ["forge/a.py\n"], ["forge/a.b.py"], ["forge/a-b.py"], ["forge/os.py"], ["forge/print.py"], ["forge/class.py"],
+    ["forge/__main__.py"], ["forge/CLI_PATH.py"], ["other/a.py"], ["forge/missing/a.py"], ["forge/a.py", "forge/a/__init__.py"]])
+def test_a_manifest_names_only_modules_of_its_own_package(tmp_path, names):
+    """A name that leads elsewhere, or that would stand in for another module, is refused before any file is read."""
+    script = tmp_path / "zagrosi_skills.py"
+    script.touch()
+    entrypoint = load_entrypoint(ROOT / "scripts/zagrosi_skills.py")
+    with pytest.raises(ImportError, match="^(Invalid|All modules must|Module name collision|Parent package)"):
+        entrypoint.bootstrap(dict.fromkeys(["forge/__init__.py", *names], "0" * 64), script, "forge_names")
+    with pytest.raises(ImportError, match="^Cannot safely read the sources"):  # What a manifest without fault runs into here.
+        entrypoint.bootstrap(dict.fromkeys(["forge/__init__.py", "forge/a.py", "forge/b/__init__.py", "forge/b/a.py"], "0" * 64), script, "forge_names")
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO paths require POSIX")
 def test_fifo_module_is_rejected_without_waiting_for_a_writer(bundle, tmp_path):
     source = bundle / "scripts/forge/implement/status.py"

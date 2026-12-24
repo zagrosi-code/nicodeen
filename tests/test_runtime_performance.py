@@ -9,12 +9,14 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
-from forge_test_helpers import DETACHED_POSIX_ONLY, load_zagrosi_module, write_lean_plan_fixture
+from forge_test_helpers import DETACHED_POSIX_ONLY, SCRIPT, git_out, home_env, load_zagrosi_module, write_lean_plan_fixture
+from runtime_support import load_entrypoint
 
 requires_interval_timer = pytest.mark.skipif(
     not all(hasattr(signal, name) for name in ("setitimer", "getitimer", "ITIMER_REAL", "SIGALRM")),
@@ -299,3 +301,81 @@ def test_detached_handoff_retains_exact_shape_and_bypasses_runtime_cache(forge, 
     assert forge.entrypoint.main(command) == 0
     assert json.loads(capsys.readouterr().out)["success"]
     assert forge.session._CLI_CONTEXT.get() is None
+
+
+def test_the_loader_asks_for_no_more_than_the_sources_hold():
+    """Windows goes through every page of the buffer that a read asks for. With 16 MiB for each source, every command started
+    more than a second later."""
+    entrypoint = load_entrypoint(SCRIPT)
+    tracemalloc.start()
+    try:
+        entrypoint.load_runtime()
+        kept, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert most - kept < 1 << 19
+
+
+# The hooks of one turn, and what each may do when nothing changed: KiB of nicodeen's sources to compile, which every start does
+# anew, and programs to start. People wait for them at every prompt and command. So before you raise a number, load what few
+# calls need in the function that needs it.
+TURN = {"check-start": (195, 9), "undo": (180, 12), "permission": (110, 0), "undo-command": (55, 0), "guard": (340, 0),
+        "brief": (175, 0), "check": (195, 9)}
+EVENTS = {"check-start": ("UserPromptSubmit", {"prompt": "go on"}), "undo": ("UserPromptSubmit", {"prompt": "go on"}),
+          "permission": ("PermissionRequest", {}), "undo-command": ("PreToolUse", {}), "guard": ("PreToolUse", {}),
+          "brief": ("PostToolUse", {}), "check": ("Stop", {})}
+# Runs the helper as a program and says on the last line of stderr what it did.
+WATCHED = """
+import json, runpy, sys, tracemalloc
+did = {"opened": [], "compiled": [], "started": []}
+def watch(event, args):
+    if event == "open":
+        did["opened"].append(str(args[0]))
+    elif event == "compile" and isinstance(args[0], bytes):
+        did["compiled"].append((str(args[1]), len(args[0])))
+    elif event == "subprocess.Popen":
+        did["started"].append(str(args[1])[-80:])
+sys.addaudithook(watch)
+tracemalloc.start()
+sys.argv = sys.argv[1:]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    did.update(modules=sorted(sys.modules), memory=tracemalloc.get_traced_memory()[1])
+    print(json.dumps(did), file=sys.stderr)
+"""
+
+
+def test_the_hooks_of_a_turn_do_little_before_they_answer(forge, tmp_path):
+    """What makes a start slow is counted here, as a clock would also tell of the computer: sources read and compiled, modules
+    of Python loaded, programs started and memory asked for."""
+    root = tmp_path / "app"
+    root.mkdir()
+    (root / "a.txt").write_text("one\n")
+    git_out(root, "init", "-q")
+    sources = SCRIPT.parent / "forge"
+
+    def call(hook):
+        name, more = EVENTS[hook]
+        event = {"session_id": "s1", "cwd": str(root), "hook_event_name": name, "tool_name": "Bash", "tool_input": {"command": "ls"}, **more}
+        project = [] if hook == "permission" else ["--host", "claude", "--target-dir", str(root)]
+        ran = subprocess.run([sys.executable, "-I", "-S", "-c", WATCHED, str(SCRIPT), "hooks", "run", hook, *project,
+                              *(["--check", "exit 0"] if hook == "check" else [])], input=json.dumps(event).encode(), capture_output=True,
+                             cwd=root, env=home_env(tmp_path / "home"), timeout=60)
+        assert (ran.returncode, ran.stdout) == (0, b""), ran.stderr.decode()
+        return json.loads(ran.stderr.splitlines()[-1])
+
+    for hook in TURN:  # The first turn in a project makes the folders that later ones find.
+        call(hook)
+    every = sorted(PurePosixPath(name).name for name in forge.package.MODULE_NAMES)
+    for hook, (size, programs) in TURN.items():
+        did = call(hook)
+        read = [Path(name) for name in did["opened"] if name.endswith(".py")]
+        assert sorted(name.name for name in read if not name.is_absolute() or sources in name.parents) == every, f"{hook} reads each source once"
+        compiled = {name: length for name, length in did["compiled"] if sources in Path(name).parents}
+        most = sorted(compiled, key=compiled.get, reverse=True)
+        assert sum(compiled.values()) <= size * 1024, f"{hook} compiles {sum(compiled.values()) / 1024:.0f} KiB: {most}"
+        assert len(did["started"]) <= programs, f"{hook} starts {did['started']}"
+        others = [name for name in did["modules"] if "_runtime" not in name]
+        assert len(others) <= 155, f"{hook} loads {len(others)} modules of Python: {others}"
+        assert did["memory"] < 1 << 24, f"{hook} holds {did['memory'] >> 20} MiB at once"
