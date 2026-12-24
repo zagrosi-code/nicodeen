@@ -155,8 +155,8 @@ def test_files_are_named_from_the_folder_that_is_the_target(shop):
 
 @pytest.mark.skipif(not Path(__file__.upper()).exists(), reason="this disk tells Orders.py from orders.py")
 def test_a_name_in_another_letter_case_is_the_file_that_git_lists(shop):
-    report = brief(shop, "src/Orders.py")
-    assert report["files"] == ["src/orders.py"] and list(users(report)) == ["ui.py"]
+    for report in (brief(shop, "src/Orders.py"), brief(shop.parent / shop.name.upper(), "src/orders.py")):
+        assert report["files"] == ["src/orders.py"] and list(users(report)) == ["ui.py"]
 
 
 def test_a_deleted_file_still_has_its_users(shop):

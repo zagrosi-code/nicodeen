@@ -253,8 +253,9 @@ def _text(report: dict[str, Any]) -> list[str]:
 
 def run(args) -> int:
     try:
-        target = storage.resolve_path(args.target_dir)
-        report = _brief(provenance.repo_root(target), [str(target / name) for name in args.files], args.base, dict.fromkeys(MOST) if args.all else MOST)
+        root = provenance.repo_root(target := storage.resolve_path(args.target_dir))
+        folder = root / provenance.git(target, "rev-parse", "--show-prefix").rstrip("\n")  # As Git writes it, where a disk takes Src for src.
+        report = _brief(root, [str(folder / name) for name in args.files], args.base, dict.fromkeys(MOST) if args.all else MOST)
     except (OSError, ValueError, RecursionError, rules.RuleError) as exc:
         report = {"success": False, "error": str(exc)}
     return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)

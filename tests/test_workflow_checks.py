@@ -82,6 +82,8 @@ def test_a_folder_of_the_project_is_no_place_to_run_from(shop):
     path.write_text(json.dumps({"integration": PASS}))
     report = workflow(shop / "src", "checks", "--plan", str(path), status=1)
     assert f"--target-dir {shop.resolve()}" in report["error"] and "integration" not in report
+    if (shouted := shop.parent / shop.name.upper()).exists():  # A Mac or Windows opens the project by this name too.
+        assert workflow(shouted, "checks", "--plan", str(path))["success"]
 
 
 def test_a_command_that_changes_the_project_cannot_turn_it_green(shop, check):

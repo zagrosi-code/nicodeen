@@ -229,7 +229,7 @@ def _text(report):
 def run(args):
     try:
         root = provenance.repo_root(target := storage.resolve_path(args.target_dir))
-        if target != root:
+        if provenance.git(target, "rev-parse", "--show-prefix").strip():
             raise ValueError(f"Checks run in the project's top folder: give --target-dir {root}, and commands that go into a folder, as npm --prefix does.")
         report = _report(root, args)
     except (OSError, ValueError, RecursionError) as exc:
