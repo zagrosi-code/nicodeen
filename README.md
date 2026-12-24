@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/nicodeen?style=flat-square&labelColor=14171a&color=545b61)](https://www.npmjs.com/package/nicodeen)
 [![License](https://img.shields.io/badge/license-MIT-545b61?style=flat-square&labelColor=14171a)](LICENSE)
 
-<p><a href="examples/first-task/README.md"><picture>
+<p><a href="https://nicodeen.zagrosi.com"><picture>
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-dark.avif">
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-light.avif">
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-dark.avif">
@@ -20,7 +20,7 @@
 agent try to break it. Free and open source, for Claude Code, Codex and
 [eight other coding CLIs](docs/provider-workflows.md).
 
-[Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Prompts to copy](https://zagrosi-code-nicodeen.docs7.io/prompts) · [For agents](#for-agents)
+[Website](https://nicodeen.zagrosi.com) · [Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Prompts](https://zagrosi-code-nicodeen.docs7.io/prompts) · [For agents](#for-agents)
 
 ## Say what you need
 
