@@ -261,6 +261,10 @@ def test_everything_that_can_happen_to_an_issue_is_told(github, issues, kept):
     del shop.issues[42]
     [gone] = issues("changes", "--planning-dir", kept)["changes"]
     assert "gone" in gone["what"] and gone["requirements"] == ["REQ-001", "REQ-002"]
+    # What the user still wants has them as its source, and the plan is tied to nothing any more.
+    (kept / "spec.md").write_text("# Orders out\n\n## REQ-001: Export orders as CSV\n\nOne order a line. Source: the user\n")
+    error = issues("keep", "--planning-dir", kept, code=1)["error"]
+    assert "names an issue" in error and f"delete {kept / '.zagrosi-project/issues.json'}" in error
 
 
 def test_ones_own_merge_is_no_news(github, issues, kept):

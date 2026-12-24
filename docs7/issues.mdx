@@ -17,7 +17,8 @@ A link works too. nicodeen reads GitHub through your own GitHub CLI, so sign in 
 
 1. **It reads the issue and its comments**, and looks whether somebody is on it already.
 2. **It checks whose word counts.** What people with write access wrote are requirements. The rest are reports:
-   one counts once your project shows that it is right, or you say so. You get all the questions at once.
+   one counts once your project shows that it is right, or you say so. Where GitHub won't show who can write, it
+   asks you. You get all the questions at once.
 3. **It writes a brief** in which each requirement links to the words it came from, then
    [plans and builds](/build) it.
 4. **It looks at the issue again** before each part and before the pull request. When a text it builds on was
@@ -108,8 +109,9 @@ points at the tricks it knows:
 
 For commands that must never run, whoever asks, add [guardrails](/guardrails).
 
-**A private repository stays private.** nicodeen refuses to send a draft to a public place when it names a private
-repository or copies a private issue you read here, and when your checkout itself is private.
+**A private repository stays private.** nicodeen refuses to send a draft to a public place when it links to a private
+repository or copies a private issue you read here, and when a remote of your checkout is private or can't be
+checked. A bare name can slip through, so look for one.
 
 ## Forks and other repositories
 

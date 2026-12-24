@@ -14,9 +14,10 @@
    repository's `CONTRIBUTING.md` and issue templates. If they ban text written by AI, give the user facts instead of
    drafts.
 3. **Write the drafts** as `.nicodeen/issues/drafts.json` at the top of the repository, beside those that still wait for a
-   yes. A body says what happens, where (`path:line`, and the pull request that brings it if the default branch doesn't
-   have it yet), how to see it and what would show that it is done, for a reader who knows nothing of this session or its
-   plan. Leave out paths of this computer and anything from a private repository:
+   yes. One file goes to one repository: give drafts for another a file of their own. A body says what happens, where
+   (`path:line`, and the pull request that brings it if the default branch doesn't have it yet), how to see it and what
+   would show that it is done, for a reader who knows nothing of this session or its plan. Leave out paths of this
+   computer and, in a public place, anything from a private repository, its name included:
 
    ```json
    [
@@ -35,9 +36,9 @@
    python3 "{plugin_root}/scripts/zagrosi_skills.py" issues send --from "{target_dir}/.nicodeen/issues/drafts.json" --target-dir "{target_dir}" --pretty
    ```
 
-   Put right what it names. Where a draft reads like an open issue, look there: if that asks the same, comment on it instead.
-   Then show the user every draft in full, with its number, who can read it there and whom it notifies, and ask which to
-   send.
+   Put right what it names. Where a draft reads like an open issue, look there: if that asks the same, make the draft a
+   comment there. Then show the user every draft in full, with its number, who can read it there and whom it notifies, and
+   ask which to send.
 5. **Send the ones they said yes to**, by the codes in front of them:
 
    ```bash

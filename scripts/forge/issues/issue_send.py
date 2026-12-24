@@ -36,8 +36,8 @@ FIELDS = {"open": ({"title", "body"}, {"labels", "assignees"}), "comment": ({"is
 REASONS = ("completed", "not planned", "duplicate")
 READERS = {"PUBLIC": "public: anyone can read", "INTERNAL": "internal: everyone in its enterprise can read", "PRIVATE": "private: those who can open it can read"}
 CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
-REPOSITORY = re.compile(r"(?<![\w./-])(?P<name>[\w.-]+/[\w.-]+)#\d+(?![\w-])|https?://(?P<host>[\w.-]+)/(?P<path>[\w.-]+/[\w.-]+)/"
-                        r"(?:issues|pull|discussions|commit|compare|blob|tree|releases|actions)\b")
+REPOSITORY = re.compile(r"(?<![\w./-])(?P<name>[\w.-]+/[\w.-]+)#\d+(?![\w-])|(?:https?://|\bgit@)(?P<host>[\w.-]+)[/:](?P<path>[\w.-]+/[\w.-]*[\w-])"
+                        r"(?P<inside>/(?:issues|pull|discussions|commit|compare|blob|tree|releases|actions)\b)?")
 REFUSED = re.compile(r"\(HTTP 4\d\d\)")  # GitHub took nothing.
 WHO = re.compile(r"(?<![\w/.@-])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
@@ -133,7 +133,7 @@ class _Desk:
         kept = _issue_shelf.load(self.shelf)
         self.alike, self.sent = _issue_leads.alike(kept), kept["sent"]
         self.private = dict(_issue_shelf.held_back(root)) if about["visibility"] == "PUBLIC" else {}
-        self.open = {"/".join(place[1:]).lower(): True}  # Whether a repository that a draft names is public.
+        self.closed: dict[str, bool | None] = {"/".join(place[1:]).lower(): False}  # Whether each repository that a draft names is private.
         self.looked: list[dict[str, Any]] = []
 
     def look(self, draft: dict[str, Any]) -> dict[str, Any]:
@@ -191,14 +191,15 @@ class _Desk:
                     return
 
     def _closed(self, text: str) -> str | None:
-        """The first repository of this server that a text names and that not everyone can read."""
+        """The first repository of this server that a text names and that not everyone can read. A link that leads into none, such as
+        github.com/orgs/acme, may be no repository at all, so there only what is known to be private counts."""
         for match in REPOSITORY.finditer(text):
-            name = match["name"] or match["path"]
+            name = (match["name"] or match["path"]).removesuffix(".git")
             if match["host"] and match["host"].lower() != self.place[0].lower():
                 continue
-            if name.lower() not in self.open:
-                self.open[name.lower()] = _issue_reader.private((self.place[0], *name.split("/"))) is False
-            if not self.open[name.lower()]:
+            if name.lower() not in self.closed:
+                self.closed[name.lower()] = _issue_reader.private((self.place[0], *name.split("/")))
+            if (closed := self.closed[name.lower()]) or closed is None and (match["name"] or match["inside"]):
                 return name
         return None
 

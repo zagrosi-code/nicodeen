@@ -79,7 +79,8 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
     links = {req_id: list(LINK.finditer(said)) for req_id, said in requirements.items()}
     wanted = dict.fromkeys(_target(link) for found in links.values() for link in found)
     if not wanted:
-        raise ValueError(f"No requirement in {source.name} names an issue: put the link of the issue or comment it comes from into each one's text.")
+        raise ValueError(f"No requirement in {source.name} names an issue: put the link of the issue or comment it comes from into each one's text."
+                         + (f" If none comes from an issue any more, delete {folder / _issue_record.RECORD}." if _storage.has_record(folder / _issue_record.RECORD) else ""))
     issues = {target: _read(root, *target) for target in wanted}
     before = _issue_record.load(folder) if _storage.has_record(folder / _issue_record.RECORD) else None
     _all_seen(root, before, issues.values())
@@ -199,19 +200,20 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
     for name in dict.fromkeys(issue["place"] for issue in record["issues"]):
         issues = [issue for issue in record["issues"] if issue["place"] == name]
         place, _ = _issue_reader.home(root, name)
-        looked = _issue_shelf.load(_issue_shelf.shelf(root, place))["read"]
+        kept = _issue_shelf.load(_issue_shelf.shelf(root, place))
         marks = _issue_reader.several(place, "Marks", f"{_issue_reader.MOVES} comments {{ totalCount }}", [issue["number"] for issue in issues])
         for issue in issues:
             if issue["number"] not in marks:
-                rows.append({"issue": issue["name"], "what": "is gone from GitHub, deleted or moved", "url": issue["url"], "requirements": _resting(record, issue["parts"])})
+                rows.append({"issue": issue["name"], "what": "is gone from GitHub, deleted or moved: what the user still wants of it has them as its source now", "url": issue["url"],
+                             "requirements": _resting(record, issue["parts"])})
                 continue
             now = _mark(marks[issue["number"]], marks[issue["number"]]["comments"]["totalCount"])
             found = list(_surroundings(issue, now))
             mark = [now["updated_at"], now["comments"]]
-            if mark != [issue["updated_at"], issue["comments"]] and looked.get(str(issue["number"])) != [*mark, issue["digest"]]:  # A label moves it too.
+            if mark != [issue["updated_at"], issue["comments"]] and kept["read"].get(str(issue["number"])) != [*mark, issue["digest"]]:  # A label moves it too.
                 read = _under(issue, _read(root, name, issue["number"]))
                 digests[_key(issue)] = read["digest"]
-                found += _compared(record, issue, read)
+                found += _compared(record, issue, read, kept)
                 if read["digest"] != issue["digest"] and not any(map(_matters, found)):  # News is told once.
                     issue |= read | {"parts": _kept(read["parts"], used)}
             if any(map(_matters, found)):
@@ -253,7 +255,7 @@ def _under(issue: dict[str, Any], read: dict[str, Any]) -> dict[str, Any]:
     return read | {"name": issue["name"], "url": issue["url"], "parts": [part | {"url": part["url"].replace(read["url"], issue["url"], 1)} for part in read["parts"]]}
 
 
-def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any]) -> Iterator[dict[str, Any]]:
+def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any], shelf: _issue_shelf.Kept) -> Iterator[dict[str, Any]]:
     """What an issue says now that the record does not have, and the other way round."""
     kept, now = ({part["url"]: part for part in found["parts"]} for found in (issue, read))
     if read["title"] != issue["title"]:
@@ -272,7 +274,7 @@ def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any
         was = kept.get(url)
         row = {"issue": issue["name"], "url": url, "by": part["by"], "standing": part["standing"], "counts": part["counts"], "requirements": _resting(record, [part])}
         if was is None:
-            if not part["folded"]:
+            if not part["folded"] and not _issue_shelf.sent(shelf, part):
                 yield row | {"what": f"has a new comment by {part['by']}", "now": part["text"]}
         elif part["folded"] != was["folded"]:
             yield row | {"what": f"has a comment by {part['by']} that " + (f"was folded as {part['folded']}" if part["folded"] else "is no longer folded"),

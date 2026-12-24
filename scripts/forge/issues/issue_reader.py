@@ -135,7 +135,7 @@ def beside(root: Path, place: Place | None = None) -> Iterator[tuple[str, bool |
     found: dict[Place | str, str] = {}
     for url in re.findall(r"^\S+\t(\S+) \((?:fetch|push)\)", _provenance.git(root, "remote", "-v", check=False) or "", re.MULTILINE):
         if other := _pull_requests._place(url):
-            found[other] = "/".join(other[1:])
+            found[other] = "/".join(other[1:] if other[0] == "github.com" else other)
         elif server := ELSEWHERE.match(url):
             found[server[0]] = f"a repository at {server[1] or server[2]}"
     return ((name, private(other) if isinstance(other, tuple) else None) for other, name in found.items() if other != place)

@@ -220,8 +220,8 @@ def _guidance(topic: str, plans: list[dict], notes: list[dict], packages: list[d
             needs.append("Identify the test command and affected files. No Python or TypeScript sources detected.")
     if topic in {"review", "impact", "team", "delivery", "pull-request"} and not tools["git"]:
         needs.append("Git is missing from PATH. Local repository checks need Git.")
-    if topic in {"delivery", "pull-request"} and not tools["gh"]:
-        needs.append("GitHub CLI is missing from PATH. A remote status refresh requires an authorised connection.")
+    if topic in {"delivery", "pull-request", "issues"} and not tools["gh"]:
+        needs.append("GitHub CLI is missing from PATH. " + ("Issues are read through it." if topic == "issues" else "A remote status refresh requires an authorised connection."))
     if topic == "updates":
         needs.append("See docs/automatic-updates.md. Setup requires macOS, Git, curl and an enabled official "
                      "installation. Only install the per-user 09:00 LaunchAgent on explicit request.")

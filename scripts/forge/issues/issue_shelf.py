@@ -68,11 +68,17 @@ def show(kept: Kept, number: int, title: str, parts: list[dict[str, Any]]) -> No
 
 def moved(root: Path, place: _issue_reader.Place, number: int, title: str, parts: list[dict[str, Any]]) -> bool:
     """Whether an issue says something else than what was shown of it here: another title, an edited part, or a new one whose author counts."""
-    if (seen := load(shelf(root, place))["seen"].get(str(number))) is None:
+    kept = load(shelf(root, place))
+    if (seen := kept["seen"].get(str(number))) is None:
         return False
     was, newest = seen["parts"], max(at for at, _ in seen["parts"].values())
     return _wording.brief(title, _issue_text.TITLE) != seen["title"] or any(
-        was[part["url"]][1] != part["sha256"] if part["url"] in was else part["counts"] and part["at"] > newest for part in parts)
+        was[part["url"]][1] != part["sha256"] if part["url"] in was else part["counts"] and part["at"] > newest and not sent(kept, part) for part in parts)
+
+
+def sent(kept: Kept, part: dict[str, Any]) -> bool:
+    """Whether a comment went out from here, on the user's word: it tells them nothing new."""
+    return part["url"].partition("#")[2] in {url.partition("#")[2] for url in kept["sent"].values() if "#" in url}
 
 
 def hold_back(kept: Kept, name: str, texts: Iterable[str]) -> None:

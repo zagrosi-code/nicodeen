@@ -297,6 +297,8 @@ def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, re
     # Neither does it from one that is not on GitHub, which may be private; an address on this computer is no place at all.
     git(repo, "remote", "set-url", "origin", "git@gitlab.example:acme/web/shop.git")
     assert "a repository at gitlab.example" in send([OPEN], "--repo", "acme/tools", code=1)["error"]
+    git(repo, "remote", "set-url", "origin", "git@codeberg.example:acme/shop.git")
+    assert "belongs to codeberg.example/acme/shop, which is private or cannot be read, and acme/tools is public" in send([OPEN], "--repo", "acme/tools", code=1)["error"]
     git(repo, "remote", "set-url", "origin", str(repo.parent / "backup.git"))
     assert send([OPEN | {"labels": []}], "--repo", "acme/tools")["visibility"] == "PUBLIC"
     git(repo, "remote", "set-url", "origin", "https://github.com/acme/shop.git")
@@ -306,13 +308,30 @@ def test_nothing_goes_from_a_private_checkout_to_a_public_place(github, send, re
     assert "acme/gone" in send([OPEN], code=1)["error"] and github.sent == []
 
 
+def test_a_comment_sent_from_here_is_no_news(github, issues, send, repo):
+    """The user said yes to it, so it stops neither the plan that waits for its answer nor a new one."""
+    issue = github.issue("acme/shop", 42, "Export", "me", "Export orders as CSV.", "OWNER")
+    plan = make_plan(repo / "docs/plan")
+    (plan / "spec.md").write_text(f"# Export\n\n## REQ-001: Export\n\nOne line for each order. Source: {issue['url']}\n")
+    issues("read", 42)
+    send([{"do": "comment", "issue": 42, "body": "With a header line?"}], approve=True)
+    issues("keep", "--planning-dir", plan)
+    send([{"do": "comment", "issue": 42, "body": "Semicolons or commas?"}], approve=True)
+    report = issues("changes", "--planning-dir", plan)
+    assert not report["changed"] and report["news"] == [] and len(issue["comments"]) == 2
+    github.comment("acme/shop", 42, "me", "Commas.", "OWNER")  # Written on GitHub, where nobody here saw it.
+    [row] = issues("changes", "--planning-dir", plan)["changes"]
+    assert row["what"] == "has a new comment by me" and row["now"] == "Commas."
+
+
 def test_a_repository_is_named_only_where_it_is_public(github, send):
     github.add("acme/ops", visibility="PRIVATE")
     github.add("acme/ops-docs")
-    bodies = ["Waits for acme/ops#7.", "Waits for https://github.com/acme/ops/pull/7.", "See acme/gone#1.", "See acme/ops-docs#1, acme/shop#2 and https://gitlab.example/acme/ops/issues/3."]
+    bodies = ["Waits for acme/ops#7.", "Waits for https://github.com/acme/ops/pull/7.", "See acme/gone#1.", "See https://github.com/acme/ops.", "Clone git@github.com:acme/ops.git first.",
+              "See acme/ops-docs#1, acme/shop#2, https://gitlab.example/acme/ops/issues/3, https://github.com/acme/ops-docs and https://github.com/orgs/acme."]
     report = send([OPEN | {"title": f"Issue {number}", "body": body} for number, body in enumerate(bodies)], code=1)
     named = [" ".join(draft["problems"]) for draft in report["drafts"]]
-    assert "names acme/ops, which is private or cannot be read" in named[0] and "acme/ops" in named[1] and "acme/gone" in named[2] and named[3] == ""
+    assert ["names acme/ops, which is private or cannot be read" in said for said in named] == [True, True, False, True, True, False] and "acme/gone" in named[2] and named[5] == ""
     github.repositories["acme/shop"].facts["visibility"] = "PRIVATE"
     assert send([OPEN | {"body": bodies[0]}])["drafts"][0]["problems"] == []
 

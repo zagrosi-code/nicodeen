@@ -58,14 +58,16 @@
 python3 "{plugin_root}/scripts/zagrosi_skills.py" issues ready --target-dir "{target_dir}" --pretty
 ```
 
-This looks at each again, and drops those that were closed, taken or changed, or that wait for one that isn't ready. Build the
-others in the order it gives, each as [one issue](../SKILL.md#build-an-issue) from step 3, with a plan folder, a branch and a pull
-request of its own. One that comes after an unmerged issue starts from that one's branch.
+This looks at each again, and drops those that were closed, taken or changed, or that wait for one that isn't ready: tell the
+user which and why. It prints verdicts, not issues, so read each of the others whole, then build it as
+[one issue](../SKILL.md#build-an-issue) from step 3, in the order given, with a plan folder, a branch and a pull request of its
+own. One that comes after an unmerged issue starts from that one's branch.
 
 For many at once, or a build that nobody watches, make them one [project](../../project/SKILL.md) instead. `--brief
 "{planning_dir}/requirements.md"` also writes a brief with one part for each issue, in that order:
 
-1. Split it into one unit for each issue, and run the `issues keep` command it printed, so that every requirement keeps its source.
+1. Read each issue whole, and add to the brief what it leaves out, with its source. Split the brief into one unit for each issue,
+   and run the `issues keep` command it printed, so that every requirement keeps its source.
 2. Build the units on one branch, where the project's ledger sees them all. Run `issues changes` before each, and give each its
    own commit.
 3. Let [Pull request](../../pull-request/SKILL.md) split the branch into one for each issue, with its closing line.
