@@ -54,7 +54,6 @@ CEILINGS = {
     "usage": 600,
     "validation": 700,
     "why": 800,
-    "workflows": 650,
 }
 # Modules that import each other, some of them only inside a function. One may leave its cycle, but none may join one:
 # move what both need into a module that imports neither, or pass it in.

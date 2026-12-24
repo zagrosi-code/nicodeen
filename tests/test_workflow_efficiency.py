@@ -21,10 +21,10 @@ from test_runtime_performance import requires_interval_timer
 
 def test_normal_workflow_imports_leave_detached_engine_unloaded():
     package = load_entrypoint(SCRIPT).load_runtime()
-    for name in ("workflows", "scheduling", "context"):
+    for name in ("implement_setup", "record_section", "scheduling", "context"):
         importlib.import_module(module_name(package, name))
     loaded = loaded_modules(package)
-    assert loaded.issuperset({"workflows", "scheduling", "context"}) and not loaded.intersection({
+    assert loaded.issuperset({"implement_setup", "record_section", "scheduling", "context"}) and not loaded.intersection({
         "detached_setup", "detached_record", "detached_context", "detached_authority",
         "detached_state", "detached_progress", "handoff", "handoff_host", "recovery",
         "transaction_io", "transaction_state", "secure_io", "pinners",

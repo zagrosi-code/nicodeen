@@ -84,7 +84,7 @@ def run_hook(args: argparse.Namespace, limit: int) -> int:
 
 def mark(args: Any) -> None:
     """Save the state a build reaches at its start and after each recorded section, so that one section can be undone."""
-    builds = ("implement.workflows", "deep_implement_setup"), ("implement.workflows", "deep_implement_record_section")
+    builds = ("implement.implement_setup", "implement_setup"), ("implement.record_section", "record_section")
     if tuple(args.handler) not in builds or getattr(args, "implementation_root", None):
         return
     from ..checks import mutable_inputs
@@ -95,7 +95,7 @@ def mark(args: Any) -> None:
         if args.target_dir is None and not state.load_implementation_config(planning).get("target_dir"):
             return  # Setup, which notes the project that a plan builds, never ran, and the current folder may be another.
         target = mutable_inputs.target_directory(planning, args.target_dir)
-        if args.handler[1] == "deep_implement_record_section":
+        if args.handler[1] == "record_section":
             label = f"after {args.section}"
         elif state.load_implementation_state(planning).get("completed_sections"):
             return

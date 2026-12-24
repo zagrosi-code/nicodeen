@@ -157,13 +157,13 @@ def add_project_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--plugin-root")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_project_setup'))
+    p.set_defaults(func=invoke_command, handler=('project.project_setup', 'project_setup'))
 
     p = sub.add_parser("project-create-dirs", aliases=["zagrosi-project-create-dirs", "deep-project-create-dirs"], help=command_help("project-create-dirs"))
     p.add_argument("--planning-dir", required=True)
     p.add_argument("--target-dir")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_project_create_dirs'))
+    p.set_defaults(func=invoke_command, handler=('project.project_setup', 'create_split_folders'))
 
     p = sub.add_parser("lint-project-manifest")
     p.add_argument("--planning-dir", required=True)
@@ -206,7 +206,7 @@ def add_plan_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--sealed-tests", choices=["auto", "on", "off"],
                    help="Require acceptance tests sealed apart from the implementer; auto is on at standard and deep in Git.")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_plan_setup'))
+    p.set_defaults(func=invoke_command, handler=('plan.plan_setup', 'plan_setup'))
 
     p = sub.add_parser("plan-check-sections", aliases=["zagrosi-plan-check-sections", "deep-plan-check-sections"], help=command_help("plan-check-sections"))
     p.add_argument("--planning-dir", required=True)
@@ -360,7 +360,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--depth", choices=sorted(_policy.DEPTH_MODES), default=_policy.DEFAULT_DEPTH)
     p.add_argument("--profile", choices=sorted(_quality_profiles.QUALITY_PROFILES), help="Use the saved mutable profile when omitted; new and detached workflows default to solo.")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_implement_setup'))
+    p.set_defaults(func=invoke_command, handler=('implement.implement_setup', 'implement_setup'))
 
     p = sub.add_parser("implement-evidence-handoff", help=command_help("implement-evidence-handoff"))
     p.add_argument("--implementation-root", required=True)
@@ -403,7 +403,7 @@ def add_implement_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--write-report", action="store_true")
     p.add_argument("--implementation-root", help="External detached implementation root created by implement-setup.")
     add_flight_args(p)
-    p.set_defaults(func=invoke_command, handler=('implement.workflows', 'deep_implement_record_section'))
+    p.set_defaults(func=invoke_command, handler=('implement.record_section', 'record_section'))
 
     p = sub.add_parser("implement-verify", help="Capture checks for mutable workflows; detached-frozen retains its separate pinned evidence contract.")
     p.add_argument("--planning-dir", required=True)
@@ -990,7 +990,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_args)
     local_gates = (
         args.command in _policy.LOCAL_GATE_COMMANDS
-        or args.handler[1] in {"deep_project_setup", "deep_plan_setup"}
+        or args.handler[1] in {"project_setup", "plan_setup"}
         or (args.command in {"preflight", "postflight"} and args.phase in {"project", "plan"})
         or (args.command == "preflight" and args.phase == "implement")
     )

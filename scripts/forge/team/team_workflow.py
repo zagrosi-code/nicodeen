@@ -22,7 +22,7 @@ def _named_paths(args, read=storage.absolute_path_no_follow) -> Iterator[tuple[s
     for name in ('planning_dir', 'sections_dir', 'section_file', 'file', 'path'):
         if value := getattr(args, name, None):
             yield name, read(value)
-    if args.handler[1] == 'deep_project_setup' and not (args.planning_dir or args.file):
+    if args.handler[1] == 'project_setup' and not (args.planning_dir or args.file):
         yield 'planning_dir', read(os.getcwd())
 
 
@@ -112,7 +112,7 @@ def command_guard(args) -> None:
         raise refused
     planning = prepared[0]
     handler = args.handler[1]
-    if handler in {'deep_project_setup', 'deep_project_create_dirs', 'deep_plan_setup',
+    if handler in {'project_setup', 'create_split_folders', 'plan_setup',
                    'deep_plan_generate_section_prompts', 'agent_prompts', 'review_board_prompts',
                    'e2e_trial_record', 'write_governance_stubs', 'migrate', 'examples_round', 'examples_record'} or handler in {'extract_requirements', 'codebase_evidence'} and getattr(args, 'write', False):
         raise team_state.TeamError('team-plan-readonly', 'Author the canonical plan before preparing it; prepared contracts are immutable.')

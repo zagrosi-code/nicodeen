@@ -30,9 +30,9 @@ PLAN_FILES = (*PLAN_CONFIGS, "sections/index.md", "status.json")  # Any of them 
 SESSION_VARIABLES = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID"}
 SESSION_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 # Commands that act on a plan; viewers such as `status` never link their session.
-LINKING = frozenset({("implement.workflows", "deep_plan_setup"), ("implement.workflows", "deep_implement_setup"),
+LINKING = frozenset({("plan.plan_setup", "plan_setup"), ("implement.implement_setup", "implement_setup"),
                      ("implement.scheduling", "implement_progress"), ("checks.verification", "implement_verify"),
-                     ("implement.workflows", "deep_implement_record_section"), ("implement.direct", "run"),
+                     ("implement.record_section", "record_section"), ("implement.direct", "run"),
                      ("plan.flights", "postflight")})
 LINK_WAIT_SECONDS = 2.0
 ROLE_PLUGINS = frozenset({"nicodeen", "zagrosi-forge", "forge"})
