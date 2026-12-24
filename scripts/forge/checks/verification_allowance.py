@@ -10,10 +10,10 @@ from . import mutable_inputs
 
 
 def checked_path(planning: Path) -> Path:
-    from .verification import _check_managed_path
+    from ..core.managed_path import check_managed_path
 
     path = planning / "implementation" / "verification" / "allowance.json"
-    _check_managed_path(planning, path, single_link=True)
+    check_managed_path(planning, path, single_link=True)
     return path
 
 

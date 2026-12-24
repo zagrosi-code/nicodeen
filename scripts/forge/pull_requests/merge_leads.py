@@ -15,8 +15,9 @@ import posixpath
 import re
 from typing import Any
 
+from ..changes import changed_file as _changed_file
+from ..changes import copied_code as _copied_code
 from ..changes import integrity as _integrity
-from ..changes import leftovers as _leftovers
 from ..core import redaction as _redaction
 from . import merge_loss as _loss
 from .merge_case import Case, Git
@@ -114,12 +115,12 @@ class Code:
 
     def __init__(self, path: str, lines: list[str]):
         self.path, self.lines, self.suffix = path, lines, PurePosixPath(path).suffix.lower()
-        self.family = _leftovers.family(self.suffix)
+        self.family = _changed_file.family(self.suffix)
 
     @functools.cached_property
     def bare(self) -> list[str]:
         """The lines without what stands in strings and comments."""
-        return _leftovers._lex(self.lines, self.suffix)[0]
+        return _changed_file.lex_lines(self.lines, self.suffix)[0]
 
     @functools.cached_property
     def imports(self) -> list[tuple[str, set[str]]]:
@@ -180,12 +181,12 @@ class Code:
 
 def _code(path: str) -> bool:
     """Whether people write this file, in a language whose names can be told."""
-    return PurePosixPath(path).suffix.lower() in _integrity.CODE_SUFFIXES and not _leftovers.GENERATED.search(path)
+    return PurePosixPath(path).suffix.lower() in _integrity.CODE_SUFFIXES and not _changed_file.GENERATED.search(path)
 
 
 def _brings(text: str) -> bool:
     """Whether a line imports something."""
-    return bool(_leftovers.IMPORT.match(text.strip())) or "require(" in text
+    return bool(_copied_code.IMPORT.match(text.strip())) or "require(" in text
 
 
 def _telling(text: str) -> bool:
@@ -361,7 +362,7 @@ class Look:
         """The files that this side deleted or moved, and that the other side's new lines import."""
         imports = [(at, name) for at in self.written if _brings(at[2]) for name in _imports(at[0], at[2])]
         for path, change in self.mine.items():
-            if change.status in ("D", "R") and not _leftovers.GENERATED.search(path):
+            if change.status in ("D", "R") and not _changed_file.GENERATED.search(path):
                 if used := [at for at, name in imports if _meant(name, path, at[0]) and not any(
                         _meant(name, file, at[0]) for file in self.files.get(posixpath.basename(name), ()))]:
                     yield Lead("moved", path, (path, 1, path), used, change.path if change.status == "R" else "")

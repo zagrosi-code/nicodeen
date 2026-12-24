@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import shlex
 
-from ..core import output, storage
+from ..core import output, storage, wording
 from . import attestation
 from .attestation_records import EvidenceError, moment, reanchor_summary
 # The page's prose names the product only through PRODUCT.
@@ -215,8 +215,8 @@ def render(statement: dict) -> bytes:
         "<dd>Not named in the statement; the Git tree identifies the files.</dd>",
         "<dt>Plan</dt>",
         f"<dd>{_code(source['planning_path'])}, planned at {_text(plan['depth'])} depth: "
-        f"{output.plural(len(plan['requirements']), 'requirement')}, "
-        f"{output.plural(len(plan['sections']), 'work item')}.</dd>",
+        f"{wording.plural(len(plan['requirements']), 'requirement')}, "
+        f"{wording.plural(len(plan['sections']), 'work item')}.</dd>",
         "<dt>Result</dt>",
         f"<dd>Requirements covered: {sum(map(bool, covering.values()))} of {len(covering)}. Work items passing after "
         f"their change: {sum(attestation._passed(entries[name]['green']) for name in plan['sections'])} of "

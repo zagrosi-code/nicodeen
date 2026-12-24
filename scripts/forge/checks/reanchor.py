@@ -1,4 +1,8 @@
-"""Re-anchor a required section's compatibility pair after review changes its declaration, from original source only."""
+"""Anchor a section's compatibility pair to its original source, and re-anchor it after review changes its declaration.
+
+`activate` does the first when a build starts, `anchor_here` where a plan goes on in another checkout, and the
+`implement-reanchor` command the second.
+"""
 
 from __future__ import annotations
 
@@ -16,9 +20,11 @@ from ..changes import diffs
 from ..core import output, storage
 from ..core.throwaway import ThrowawayFolder
 from ..implement import state
-from ..implement.scheduling import (ProgressSteps, Refusal, admitted_contract, lost_reanchors, progress_steps, refused,
-                                    restore, restored_notes)
-from . import compatibility, mutable_inputs
+from ..implement.progress import (ProgressSteps, Refusal, admitted_contract, progress_steps, refused, restore,
+                                  restored_notes)
+from . import compatibility, mutable_inputs, pair_chain
+from .compatibility import (anchored_identity, declaration, observe_declared, pair_identity, read_pair, receipt_path,
+                            require_first_activation, validate_live_pair)
 
 # One checkout writes every file of a base, so it gets the minute each file had when one `cat-file` read it, up to a
 # cap: Git stops within the cap, and no count of files reaches the timeouts CPython's `poll` refuses, above about 24.8
@@ -52,7 +58,7 @@ def implement_reanchor(args: argparse.Namespace) -> int:
     section = args.section
     try:
         reason = args.reason.strip()
-        if not compatibility.is_finding(reason):  # A pair keeps its findings for good.
+        if not pair_chain.is_finding(reason):  # A pair keeps its findings for good.
             raise Refusal("reanchor-refused", "--reason must be one printable line naming the review finding or "
                           "ruling that changed the declaration, not a placeholder.")
         state.plan_section(planning, section)
@@ -117,7 +123,7 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
               locked: bool = False) -> dict[str, Any]:
     """Write the pair bound to the current declaration, contract and folders, and return it with its entry, its event and
     what the run restored. A caller may hold the verification lock already."""
-    from .verification import _archive_receipts, _verification_lock
+    from .verification import archive_receipts, verification_lock
 
     old, declared = found.pair.pair, found.declared
     recorded = old["origin"]["source"]
@@ -150,7 +156,7 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
                  "amendments": [*found.pair.amendments, *steps.unbound], "declaration": old["declaration"],
                  "base": commit}
         saved["pair"] = compatibility.reanchored_pair(planning, target, section, old, declared, origin, entry)
-        _archive_receipts(planning, [found.path])  # The receipt stays byte for byte, under its own SHA-256.
+        archive_receipts(planning, [found.path])  # The receipt stays byte for byte, under its own SHA-256.
         storage.write_json(found.path, saved["pair"])  # Before progress: a rerun saves an event progress then lacks.
         saved["event"] = {"timestamp": now, "section": section, "stage": "reanchored", "command": None,
                           "result": None, "notes": None, "reason": reason, "snapshot": snapshot,
@@ -161,7 +167,7 @@ def _reanchor(planning: Path, target: Path, section: str, found: _Found, reason:
             if steps.unbound else [])
         events.append(saved["event"])
 
-    with nullcontext() if locked else _verification_lock(planning):
+    with nullcontext() if locked else verification_lock(planning):
         _unchanged_meanwhile(planning, section, found, admitted)
         storage.update_json_locked(storage.progress_path(planning / "implementation"), _new_progress, record)
     return saved
@@ -269,7 +275,7 @@ def _mark_steps(target: Path, paths: list[str], git: str, listed: str) -> tuple[
 def _restore(planning: Path, section: str, found: _Found) -> int:
     """With the declaration unchanged, a run only saves again the events progress lost of re-anchors and amendments
     the pair keeps; otherwise the change is an amendment's."""
-    from .verification import _verification_lock
+    from .verification import verification_lock
 
     lost, steps = _put_back(section, list(compatibility.progress_events(planning)), found.pair)
     if not lost and not steps.restored:
@@ -282,7 +288,7 @@ def _restore(planning: Path, section: str, found: _Found) -> int:
     def record(progress: dict) -> None:
         restored["lost"], restored["steps"] = _put_back(section, _events(planning, section, progress), found.pair)
 
-    with _verification_lock(planning):
+    with verification_lock(planning):
         _unchanged_meanwhile(planning, section, found, None)
         saved = storage.update_json_locked(storage.progress_path(planning / "implementation"), _new_progress, record)
     lost, steps = restored["lost"], restored["steps"]
@@ -294,7 +300,7 @@ def _restore(planning: Path, section: str, found: _Found) -> int:
 
 def _put_back(section: str, events: list, pair: compatibility.AmendablePair) -> tuple[list[dict], ProgressSteps]:
     """Save again, where they happened, the events progress lost of the re-anchors and amendments the pair keeps."""
-    lost, steps = lost_reanchors(section, events, pair.pair), progress_steps(section, events, pair)
+    lost, steps = pair_chain.lost_reanchors(section, events, pair.pair), progress_steps(section, events, pair)
     restore(events, section, steps.restored, lost)
     return lost, steps
 
@@ -343,7 +349,7 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
     replacement object changes what the commit holds."""
     from ..delivery.attestation import _failed, _git, _run_git
     from ..delivery.attestation_records import EvidenceError
-    from ..testing.mutation import tree_modes
+    from ..core.git_files import tree_modes
 
     try:
         found = _run_git(target, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}")
@@ -358,7 +364,7 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
         if ancestry.returncode == 1:
             raise Refusal("reanchor-refused", f"--base {commit} is neither HEAD nor an ancestor of it, so it may hold "
                           "source this branch never had.")
-        captured = compatibility.instant(captured_at)
+        captured = pair_chain.instant(captured_at)
         if captured is None:
             raise Refusal("reanchor-refused", "The pair's origin records no time a base commit can be checked against "
                           f"({captured_at!r}).")
@@ -404,3 +410,26 @@ def _base_source(target: Path, base: str, captured_at: str, recorded: dict[str, 
                       f"{', '.join(differing)}, so it is not the source activation saw; name the commit activation "
                       "started from.")
     return commit, {name: source[name] for name in added}
+
+
+def activate(planning: Path, target: Path, section: str) -> dict | None:
+    """Anchor the selected section once. The setup caller holds the mutable lock."""
+    mutable_inputs.prepared_contract(planning, target)
+    declared = declaration(planning, section)
+    if not declared or declared["mode"] == "not_required":
+        return declared
+    path = receipt_path(planning, section)
+    if storage.has_record(path):
+        pair = read_pair(path)
+        identity, moved = anchored_identity(planning, target, section, declared, pair)
+        validate_live_pair(planning, pair, identity)
+        if moved is None or state.reopen_error(planning, section):  # An unproven section waits for the user as it is.
+            return pair
+        return anchor_here(planning, target, section)
+    identity = pair_identity(planning, target, section, declared)
+    require_first_activation(planning, section)
+    source, _ = observe_declared(target, declared, allow_missing_checks=True)
+    pair = {**identity, "origin": {"source": source, "captured_at": storage.now_iso()}, "prior_attempts": []}
+    mutable_inputs.prepared_contract(planning, target)
+    storage.write_json(path, pair)
+    return pair

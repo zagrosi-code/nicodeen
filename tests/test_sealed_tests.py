@@ -630,7 +630,7 @@ def test_auto_policy_checks_depth_before_git_and_survives_missing_git(forge, mon
         calls.append(args)
         raise FileNotFoundError("git")
 
-    monkeypatch.setattr(forge.sealed, "_git", missing)
+    monkeypatch.setattr(forge.sealed, "git_result", missing)
     assert forge.sealed.default_policy("auto", "lean", tmp_path) is None and calls == []
     assert forge.sealed.default_policy("auto", "standard", tmp_path) is None and len(calls) == 1
     assert forge.sealed.default_policy("on", "lean", tmp_path) == "required"

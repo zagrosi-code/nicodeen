@@ -10,7 +10,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from itertools import chain
 
-from ..core import markdown
+from ..core import models, recognize_tests
 from ..team import team_state
 
 
@@ -287,14 +287,14 @@ class Index:
         for row in rows:
             try:
                 row["peers"] = self._peers(row["path"])
-            except team_state.TeamError:
+            except models.TeamError:
                 row["peers"] = []
                 gaps.append(f"{row['path']}: cannot compare this path with team reservations.")
         if any(row["confidence"] == "uncertain" for row in rows):
             gaps.append("Check wildcard, dynamic and unresolved imports manually before changing this export.")
         gaps.append("Static imports cannot prove runtime use, reflection, external consumers or test coverage.")
         return {"path": path, "symbol": symbol, "callers": rows, "gaps": gaps,
-                "tests": sorted({row["path"] for row in rows if markdown.is_test_path(row["path"])})}
+                "tests": sorted({row["path"] for row in rows if recognize_tests.is_test_path(row["path"])})}
 
 
 def analyze(files: dict[str, str], path: str, symbol: str, sessions: list[dict]) -> dict:

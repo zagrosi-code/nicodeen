@@ -8,14 +8,15 @@ import os
 import re
 import stat
 
-from ..core import markdown as _markdown
 from ..core import models as _models
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import storage as _storage
 from . import detached_contract as _detached_contract
 from . import handoff_wire as _handoff_wire
 from . import processes as _processes
 from . import secure_io as _secure_io
+
 
 def target_root_identity_digest(target_fd: int) -> str:
     observed = os.fstat(target_fd)
@@ -337,7 +338,7 @@ def reopen_admission_pinner(
             "Current planning SECTION_MANIFEST cannot be reopened for admission binding.",
             admission_pinner_path=str(path),
         ) from exc
-    sections, manifest_errors = _markdown.parse_numbered_manifest(index_text, "SECTION_MANIFEST", _policy.SECTION_RE, prefix="section-")
+    sections, manifest_errors = _plan_blocks.parse_numbered_manifest(index_text, "SECTION_MANIFEST", _policy.SECTION_RE, prefix="section-")
     if manifest_errors or not sections:
         raise _models.DetachedImplementationError(
             "invalid-admission-pinner",

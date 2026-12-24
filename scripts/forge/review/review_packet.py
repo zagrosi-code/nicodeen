@@ -16,10 +16,10 @@ import tempfile
 
 from ..changes import integrity, provenance
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, redaction, storage
-from ..delivery import attestation, attestation_records
-from ..delivery.attestation_records import EvidenceError
-from ..implement import actions, state, state_first, usage
+from ..core import managed_path, markdown, markdown_layout, output, redaction, storage
+from ..delivery import attestation
+from ..delivery.attestation_records import EvidenceError, collect, reanchor_summary
+from ..implement import actions, session_links, state, state_first
 from ..plan import artifacts
 from ..plan.ownership import extract_section_owned_paths
 from ..project import journeys
@@ -101,7 +101,7 @@ def _findings(planning: Path, target: Path) -> list[dict]:
     found = []
     # By name, as POSIX orders paths: Windows orders them ignoring case, so the packet's bytes would differ there.
     for path in sorted(folder.glob("*.findings.json"), key=_name) if folder.is_dir() else []:
-        if not verification._check_managed_path(planning, path, single_link=True):
+        if not managed_path.check_managed_path(planning, path, single_link=True):
             continue
         with review_findings._state_lock(planning, path):  # never read while a check replaces it
             try:
@@ -186,7 +186,7 @@ def _built_for(target: Path) -> str:
     change may not hold the packet. A linked worktree's own folder need not carry the repository's name; the one holding
     its Git data does."""
     try:
-        common = usage._common_dir(target)
+        common = session_links.git_common_dir(target)
         if common is None:  # outside Git
             return _code(_folder_name(target))
         holder = common.parent if common.name in (".git", ".bare") else common  # `app/.git`, or a bare `app.git`
@@ -205,7 +205,7 @@ def _direction(planning: Path) -> dict[str, str]:
     plan = artifacts.implementation_plan_path(planning)
     if plan is None:
         return {}
-    visible, _ = markdown.markdown_visible_lines(storage.read_text(plan))
+    visible, _ = markdown_layout.markdown_visible_lines(storage.read_text(plan))
     bodies = [body for heading, body in markdown.markdown_h2_sections("\n".join(visible))
               if heading.casefold() == "product direction"]
     if len(bodies) != 1:
@@ -241,7 +241,7 @@ def gather(planning: Path, target: Path) -> dict:
     current = verification.integration_report(planning, target)
     if not current["success"]:
         raise _integration_error(current)
-    collected = attestation_records.collect(planning, target, external=True)
+    collected = collect(planning, target, external=True)
     names = collected["plan"]["sections"]
     saved_map, map_state = _map(planning, target)
     found = _findings(planning, target)
@@ -402,7 +402,7 @@ def _needs_eyes(data: dict, links: dict[str, str] | None) -> list[str]:
             eyes.append(f"- {name}'s compatibility checks were re-anchored after its work started, binding its "
                         "contract as it then stood; check that the checks still protect what callers rely on and "
                         "that the contract still meets the request "
-                        f"({attestation_records.reanchor_summary(item, _code)}): {_summary(item['reason'], target)}")
+                        f"({reanchor_summary(item, _code)}): {_summary(item['reason'], target)}")
     for item in data["amendments"]:
         eyes.append(f"- {item['section']}'s contract was amended after its work started; check that it still meets the "
                     f"request: {_summary(item['finding'], target) if item['finding'] else 'no finding was saved.'}")
@@ -671,8 +671,8 @@ def _in_repository(folder: Path, place: Path) -> bool:
     in another checkout of the repository or, outside Git, in `place` itself."""
     if storage.holds(exhibits.repository(place), folder):
         return True
-    checkout = usage._common_dir(next((part for part in (folder, *folder.parents) if part.is_dir()), None))
-    common = usage._common_dir(place)
+    checkout = session_links.git_common_dir(next((part for part in (folder, *folder.parents) if part.is_dir()), None))
+    common = session_links.git_common_dir(place)
     return checkout is not None and common is not None and checkout.samefile(common)
 
 
@@ -749,7 +749,7 @@ def build(args) -> int:
         if args.bundle is not None and not args.bundle.strip():
             raise EvidenceError("invalid-bundle", "Name the folder to bundle into after --bundle.")
         bundle = storage.absolute_path_no_follow(args.bundle) if args.bundle is not None else None
-        with verification._verification_lock(planning):
+        with verification.verification_lock(planning):
             data = gather(planning, target)
             if getattr(args, "property_report", None):
                 from ..testing import properties
@@ -764,7 +764,7 @@ def build(args) -> int:
 
                 data["performance"] = performance.packet(Path(args.performance_report), target)
             destination = planning.joinpath(*review_map.RECORDS, NAME)
-            verification._check_managed_path(planning, destination, single_link=True)
+            managed_path.check_managed_path(planning, destination, single_link=True)
             links = _bundle(bundle, planning, target, data) if bundle else None
             storage.write_bytes(destination, _private(render(data), target).encode("utf-8"))
             if bundle:  # after the packet, so a bundle that fails leaves the packet current and nothing else

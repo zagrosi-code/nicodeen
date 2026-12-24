@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import PurePosixPath
 
-from ..core import markdown, output, storage
+from ..core import evidence_text, output, storage
 
 
 def _text(value) -> bool:
-    return markdown.substantive(value) and value.isprintable() and value == value.strip()
+    return evidence_text.substantive(value) and value.isprintable() and value == value.strip()
 
 
 def _load(file: str) -> tuple[str, list[dict]]:

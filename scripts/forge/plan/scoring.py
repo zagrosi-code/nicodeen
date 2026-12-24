@@ -7,18 +7,20 @@ from typing import Any
 import argparse
 import json
 
-from ..core import markdown as _markdown
+from ..core import evidence_text as _evidence_text
 from ..core import models as _models
-from ..core import output as _output
-from ..core import policy as _policy
 from ..core import quality as _quality
+from ..core import quality_profiles as _quality_profiles
 from ..core import session as _session
 from ..core import storage as _storage
+from ..core import term_groups as _term_groups
+from ..core import wording as _wording
 from . import artifacts as _artifacts
 from . import ownership as _ownership
 from . import sections as _sections
 from . import traceability as _traceability
 from . import validation as _validation
+
 
 def findings_from_payload(payload: dict[str, Any]) -> list[_models.Finding]:
     return [_models.Finding(item["severity"], item["code"], item["message"], item.get("path"), item.get("recommendation"), item.get("category", "general")) for item in payload["findings"]]
@@ -91,7 +93,7 @@ def forge_score(args: argparse.Namespace) -> int:
     findings, components, score = forge_score_analysis(
         planning_dir, args.depth, args.profile, min_files=args.min_files, max_files=args.max_files,
     )
-    weights = _policy.FORGE_COMPONENT_WEIGHTS.get(args.profile, _policy.FORGE_COMPONENT_WEIGHTS["solo"])
+    weights = _quality_profiles.FORGE_COMPONENT_WEIGHTS.get(args.profile, _quality_profiles.FORGE_COMPONENT_WEIGHTS["solo"])
     blocking_findings = [item for item in findings if item.severity in {"critical", "high"}]
     advisory_findings = [item for item in findings if item.severity in {"medium", "low"}]
     blocking_score = _quality.quality_score(blocking_findings, args.profile)
@@ -150,10 +152,10 @@ def evidence_findings_for_score(planning_dir: Path, min_files: int) -> list[_mod
     combined = "\n\n".join(texts.values())
     path = _artifacts.planning_artifacts(planning_dir)["plan"] or planning_dir / "codex-plan.md"
     findings: list[_models.Finding] = []
-    _quality.add_term_findings(findings, combined, _policy.EVIDENCE_TERMS, path, "medium")
+    _quality.add_term_findings(findings, combined, _term_groups.EVIDENCE_TERMS, path, "medium")
     if len(_ownership.extract_file_paths(combined)) < min_files:
         findings.append(_quality.finding("medium", "thin-file-evidence",
-                                         f"Fewer than {_output.plural(min_files, 'concrete file path')} found.", path))
+                                         f"Fewer than {_wording.plural(min_files, 'concrete file path')} found.", path))
     return findings
 
 
@@ -188,8 +190,8 @@ def implementation_readiness_analysis(
         text = _storage.read_text(path)
         metrics = _sections.section_metrics(section, path, deps)
         section_payloads.append(metrics)
-        verified = _markdown.has_verification(text)
-        terms = {key: value for key, value in _policy.READINESS_TERMS.items() if not verified or key not in {"tdd", "commands"}}
+        verified = _evidence_text.has_verification(text)
+        terms = {key: value for key, value in _term_groups.READINESS_TERMS.items() if not verified or key not in {"tdd", "commands"}}
         if metrics["file_count"] and (shared or _ownership.declares_ownership(text)):
             terms.pop("ownership", None)  # The section's owned file list is its ownership.
         for term_text, groups in _quality.shared_term_texts(terms, text, shared):
@@ -201,7 +203,7 @@ def implementation_readiness_analysis(
                 _quality.finding(
                     "high",
                     "too-many-owned-files",
-                    f"{section} owns {_output.plural(metrics['file_count'], 'file')}; max readiness threshold is "
+                    f"{section} owns {_wording.plural(metrics['file_count'], 'file')}; max readiness threshold is "
                     f"{max_files}.",
                     path,
                     "Split the section or narrow file ownership before implementation.",
@@ -209,7 +211,7 @@ def implementation_readiness_analysis(
             )
         if not verified:
             findings.append(_quality.finding("medium", "missing-verification", f"{section} needs a regression case and command, or justified inspection with an expected result.", path,
-                                             _markdown.verification_hint(text)))
+                                             _evidence_text.verification_hint(text)))
     return findings, {
         "planning_dir": str(planning_dir),
         "section_progress": progress,
@@ -243,7 +245,7 @@ def forge_score_analysis(
         "evidence_quality": _quality.quality_score(evidence_findings, profile),
         "implementation_readiness": _quality.quality_score(readiness_findings, profile),
     }
-    weights = _policy.FORGE_COMPONENT_WEIGHTS.get(profile, _policy.FORGE_COMPONENT_WEIGHTS["solo"])
+    weights = _quality_profiles.FORGE_COMPONENT_WEIGHTS.get(profile, _quality_profiles.FORGE_COMPONENT_WEIGHTS["solo"])
     weight_total = sum(weights.get(key, 1.0) for key in components)
     score = round(sum(value * weights.get(key, 1.0) for key, value in components.items()) / weight_total)
     return plan_findings + section_findings + trace_findings + evidence_findings + readiness_findings, components, score

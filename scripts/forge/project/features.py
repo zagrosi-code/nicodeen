@@ -7,24 +7,12 @@ import re
 from subprocess import TimeoutExpired
 import unicodedata
 
-from ..core import output, policy, storage
+from ..core import output, storage, wording
+from ..core.policy import FEATURE_MAP, SECTION_RE
 
-MAP = ".nicodeen/features.json"
 BINDING = {"plan", "section", "journey"}
 FIELDS = BINDING | {"name", "aliases", "entry", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
-
-
-def add_commands(sub, invoke_command):
-    command = sub.add_parser("features", help="Find a project entry point and its current journey evidence.")
-    actions = command.add_subparsers(dest="feature_action", required=True)
-    for action, help_text in (("check", "Check the map's paths and journey references without running checks."),
-                              ("lookup", "Find a name, alias or exact UI route without running the driver.")):
-        parser = actions.add_parser(action, help=help_text)
-        parser.set_defaults(func=invoke_command, handler=("project.features", "run"))
-        parser.add_argument("--target-dir", default=".", help=f"Project root holding {MAP}.")
-        if action == "lookup":
-            parser.add_argument("query", help="Full feature name, alias or route.")
 
 
 def _key(text: str) -> str:
@@ -73,12 +61,12 @@ def _index(rows) -> dict[str, list[dict]]:
 def _declaration(target: Path, row: dict) -> dict | None:
     from ..changes import change_snapshot
     from . import journeys
-    from ..core import markdown
-    from ..checks.verification import _check_managed_path
+    from ..core import plan_blocks
+    from ..core.managed_path import check_managed_path
 
     def require(path):
-        if not _check_managed_path(target, path, single_link=True):
-            raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {MAP}.")
+        if not check_managed_path(target, path, single_link=True):
+            raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {FEATURE_MAP}.")
 
     def resolve(field):
         try:
@@ -97,8 +85,8 @@ def _declaration(target: Path, row: dict) -> dict | None:
     folder = planning / "sections"
     index = folder / "index.md"
     require(index)
-    members, _ = markdown.parse_numbered_manifest(storage.read_text(index), "SECTION_MANIFEST",
-                                                  policy.SECTION_RE, prefix="section-")
+    members, _ = plan_blocks.parse_numbered_manifest(storage.read_text(index), "SECTION_MANIFEST",
+                                                     SECTION_RE, prefix="section-")
     for member in members:
         require(folder / f"{member}.md")
     cases = journeys.for_section(planning, section)
@@ -109,10 +97,10 @@ def _declaration(target: Path, row: dict) -> dict | None:
 
 def _load_map(target: Path) -> tuple[list[dict], dict[str, list[dict]]]:
     from ..team import team_git
-    from ..checks import verification
+    from ..core import managed_path
 
-    path = target / MAP
-    if not verification._check_managed_path(target, path, single_link=True):
+    path = target / FEATURE_MAP
+    if not managed_path.check_managed_path(target, path, single_link=True):
         return [], {}
     raw = storage.read_no_follow(str(path), 256 * 1024)
     rows = json.loads(raw.decode("utf-8"), object_pairs_hook=team_git._object)
@@ -127,7 +115,7 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
                     ) -> dict[tuple[str, str], set[str] | None] | None:
     """Union all bindings for this plan. None means an unreadable map or an unsafe or missing case input."""
     from ..changes import change_snapshot
-    from ..checks import verification
+    from ..core import managed_path
 
     if not planning.is_relative_to(target):
         return {}
@@ -147,7 +135,7 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
         try:
             for name in _sources(row):
                 path = target / change_snapshot._path(name)
-                if not verification._check_managed_path(target, path, single_link=True):
+                if not managed_path.check_managed_path(target, path, single_link=True):
                     sources[key] = None
                     break
                 required.add(name)
@@ -161,7 +149,7 @@ def _report(target: Path, query: str | None) -> dict:
 
     rows, index = _load_map(target)
     if not rows:
-        return {"status": "unconfigured", "error": f"No {MAP} in this project."}
+        return {"status": "unconfigured", "error": f"No {FEATURE_MAP} in this project."}
     names = [row["name"] for row in rows]
     selected = rows
     if query is not None:
@@ -218,7 +206,7 @@ def _text(report: dict) -> list[str]:
     lines.extend(report.get("choices", report.get("features", [])))
     for key, names in report.get("ambiguous", {}).items():
         lines.append(f"{key} matches {', '.join(names)}")
-    return output.printable_lines(lines)
+    return wording.printable_lines(lines)
 
 
 def lookup(target: Path, query: str | None) -> dict:
@@ -226,7 +214,7 @@ def lookup(target: Path, query: str | None) -> dict:
     try:
         report = _report(storage.existing_path(target), query)
     except (ValueError, RecursionError, TypeError) as exc:
-        report = {"status": "invalid", "error": f"Check {MAP} and its journey declarations: {exc}"}
+        report = {"status": "invalid", "error": f"Check {FEATURE_MAP} and its journey declarations: {exc}"}
     except (OSError, RuntimeError, TimeoutExpired) as exc:
         report = {"status": "unavailable", "error": str(exc)}
     success = report["status"] in {"matched", "valid"}

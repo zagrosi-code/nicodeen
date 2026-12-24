@@ -13,9 +13,10 @@ import shlex
 import subprocess
 from typing import Any
 
-from ..core import markdown, storage
+from ..core import evidence_text, storage
+from ..core.managed_path import check_managed_path
 from .mutable_inputs import captured_in
-from .verification import NO_VERDICT, _argv, _check_managed_path, receipt_path
+from .verification import NO_VERDICT, is_argv, receipt_path
 
 WAIVER_KINDS = ("docs", "config", "refactor", "manual")
 MANUAL_SOURCES = ("attestation", "inspection")
@@ -70,7 +71,7 @@ def red_problem(result: Any) -> str | None:
     if type(code) is not int or code in NO_VERDICT:
         return f"exit {code} is no verdict of the check"
     started, finished = _moment(result.get("started_at")), _moment(result.get("finished_at"))
-    if not _argv(result.get("command")) or started is None or finished is None or _digest(result) is None:
+    if not is_argv(result.get("command")) or started is None or finished is None or _digest(result) is None:
         return "the receipt is incomplete"
     if started > finished:
         return "it finishes before it starts, as a clock stepping back mid-run leaves it"
@@ -125,7 +126,7 @@ def load_receipt(planning_dir: Path, path: Path, *, archived: bool = False) -> d
     name yet holds no receipt was damaged before that rerun: no red run is lost, and no repair could restore it.
 
     Links anywhere below the planning folder raise ValueError, as the receipt writers refuse them."""
-    if not _check_managed_path(planning_dir, path):
+    if not check_managed_path(planning_dir, path):
         return None
     try:
         data = storage.load_json(path)
@@ -142,7 +143,7 @@ def _receipts(planning_dir: Path, section: str) -> list[dict]:
     """The section's archived receipts and its current one, oldest first."""
     current = receipt_path(planning_dir, section)
     history = current.parent / "history" / section
-    paths = storage.entries(history, "*.json") if _check_managed_path(planning_dir, history, directory=True) else []
+    paths = storage.entries(history, "*.json") if check_managed_path(planning_dir, history, directory=True) else []
     found = [data for path in [*paths, current]
              if (data := load_receipt(planning_dir, path, archived=path != current)) is not None]
     return sorted(found, key=lambda data: _moment(data.get("finished_at") or data.get("completed_at")) or EARLIEST)
@@ -208,7 +209,7 @@ def rerun(run: dict) -> list[str]:
 
 def _passes(result: dict) -> bool:
     return (result.get("source") == "captured" and result.get("outcome") == "passed" and not result.get("error")
-            and result.get("exit_code") == 0 and _argv(result.get("command")) and _digest(result) is not None)
+            and result.get("exit_code") == 0 and is_argv(result.get("command")) and _digest(result) is not None)
 
 
 def _verify_command(planning_dir: Path, target_dir: Path, section: str, run: dict) -> str:
@@ -354,7 +355,7 @@ def _waiver_problem(waiver: Any, record: dict) -> str | None:
     reason = waiver.get("reason")
     # A placeholder dressed in punctuation, such as `N/A.`, `TBD…` or `— none —`, says nothing either.
     if (not isinstance(reason, str) or not reason.strip().isprintable()
-            or not markdown.substantive(EDGES.sub("", reason))):
+            or not evidence_text.substantive(EDGES.sub("", reason))):
         return "give the waiver a REASON, one printable line saying why no captured check can fail first"
     if waiver["kind"] == "docs":
         listed = [record.get(key) or [] for key in ("files_changed", "test_files")]
@@ -392,7 +393,7 @@ def stored_problem(record: dict) -> str | None:
             return "a refactor waiver names its coverage, baseline or differential"
         return None
     if (not isinstance(red, dict) or set(red) != {"command", "exit_code", "finished_at", "source_digest"}
-            or not _argv(red["command"]) or type(red["exit_code"]) is not int or red["exit_code"] in NO_VERDICT
+            or not is_argv(red["command"]) or type(red["exit_code"]) is not int or red["exit_code"] in NO_VERDICT
             or not isinstance(red["source_digest"], str)
             or not DIGEST.fullmatch(red["source_digest"]) or (finished := _moment(red["finished_at"])) is None):
         return "its red run is malformed"

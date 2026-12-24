@@ -166,7 +166,7 @@ def test_real_inline_and_reference_contract_links_require_committed_targets(forg
     plan.write_text(plan.read_text(encoding='utf-8') + '\n' + link + '\n', encoding='utf-8')
     git(root, 'add', str(plan))
     git(root, 'commit', '-m', 'Review missing dependency declaration')
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
 
 
@@ -196,7 +196,7 @@ def test_reserved_path_aliases_reject_before_publication_and_preserve_progress(f
     alias = planning / name.lower()
     if alias.exists():
         assert alias.samefile(dependency)
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
     assert set(workspace.parent.iterdir()) == published
     assert before == {path: path.read_bytes() for path in before}
@@ -229,7 +229,7 @@ def test_portable_contract_aliases_reject_before_publishing(forge, repositories,
     git(root, 'commit', '-m', 'Commit portable filename aliases')
     repo = forge.team_git.Repository.discover(root)
     before = {path: path.read_bytes() for path in [repo.git_dir / 'index', *planning.rglob('*.md')]}
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
     managed = repo.git_dir / 'forge-plans'
     assert not managed.exists() or not list(managed.iterdir())
@@ -247,7 +247,7 @@ def test_portable_file_directory_alias_is_rejected_from_committed_tree(forge, re
     repo = forge.team_git.Repository.discover(root)
     before = {path: path.read_bytes() for path in [repo.git_dir / 'index', *planning.rglob('*.md')]}
     # Git can store this tree even when a host cannot materialize both paths.
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans._tree(repo, planning.relative_to(root).as_posix(), repo.head)
     assert not (repo.git_dir / 'forge-plans').exists()
     assert before == {path: path.read_bytes() for path in before}
@@ -301,7 +301,7 @@ def test_prepare_rejects_unreviewed_or_incomplete_contract_without_creating_work
         if defect == 'untracked-link':
             (planning / name).write_text('Private unreviewed note\n', encoding='utf-8')
     before = {path: path.read_bytes() for path in planning.rglob('*') if path.is_file()}
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
     assert before == {path: path.read_bytes() for path in before}
     managed = forge.team_git.Repository.discover(root).git_dir / 'forge-plans'
@@ -325,7 +325,7 @@ def test_equivalent_crlf_is_accepted_but_copies_preserve_committed_bytes(forge, 
     assert before == {path: path.read_bytes() for path in before}
     source.write_bytes(committed.replace(b'\n', b'\r\r\n'))
     before[source] = source.read_bytes()
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team_plans.prepare(planning, root)
     assert failed.value.code == 'team-plan-stale'
     assert before == {path: path.read_bytes() for path in before}
@@ -349,7 +349,7 @@ def test_reuse_preserves_progress_and_new_contract_keeps_old_evidence(forge, rep
     latest, changed = prepare(forge, root, planning)
     assert changed != workspace and latest['source']['digest'] != first['source']['digest']
     assert progress.is_file() and not (changed / 'implementation').exists()
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(workspace, root)
 
 
@@ -428,7 +428,7 @@ def test_prepare_after_checkout_move_keeps_original_evidence(forge, repositories
     assert (marker['root'], marker['git_dir'], marker['target']) == (
         str(moved_repo.root), str(moved_repo.git_dir), str(moved.resolve()))
     assert forge.team_plans.validate(fresh, moved) == result['source']
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(preserved, moved)
     _, reused = prepare(forge, moved, current_planning)
     assert reused == fresh and workspace_bytes(preserved) == private_before
@@ -488,7 +488,7 @@ def test_prepare_recovers_missing_legacy_source_without_rewriting_evidence(forge
     assert reused == fresh and repeated['source'] == result['source']
     assert recovery_progress.read_text(encoding='utf-8') == '{"work":"new source generation"}\n'
     assert workspace_bytes(workspace) == private_before
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(workspace, root)
 
 
@@ -503,10 +503,10 @@ def test_legacy_source_git_failure_is_not_missing_object_recovery(forge, reposit
     tree = forge.team_plans._tree
     def unavailable(repo, canonical, commit, shared=()):
         if commit == original['source']['commit']:
-            raise forge.team_state.TeamError('team-unavailable', 'Injected Git read failure')
+            raise forge.models.TeamError('team-unavailable', 'Injected Git read failure')
         return tree(repo, canonical, commit, shared)
     monkeypatch.setattr(forge.team_plans, '_tree', unavailable)
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team_plans.prepare(planning, root)
     assert failed.value.code == 'team-unavailable'
     assert set(workspace.parent.iterdir()) == published
@@ -524,10 +524,10 @@ def test_prepare_does_not_succeed_when_source_retention_fails(forge, repositorie
     run = forge.team_git._run
     def unavailable(repo, *args, **kwargs):
         if 'update-ref' in args:
-            raise forge.team_state.TeamError('team-unavailable', 'Injected source-retention failure')
+            raise forge.models.TeamError('team-unavailable', 'Injected source-retention failure')
         return run(repo, *args, **kwargs)
     monkeypatch.setattr(forge.team_git, '_run', unavailable)
-    with pytest.raises(forge.team_state.TeamError) as failed:
+    with pytest.raises(forge.models.TeamError) as failed:
         forge.team_plans.prepare(planning, root)
     assert failed.value.code == 'team-unavailable'
     if workspace:
@@ -558,10 +558,10 @@ def test_prepared_source_requires_commit_object_without_rewriting_evidence(forge
     private_before = workspace_bytes(workspace)
     published = set(workspace.parent.iterdir())
     refs = git(root, 'for-each-ref').stdout
-    with pytest.raises(forge.team_state.TeamError) as validation:
+    with pytest.raises(forge.models.TeamError) as validation:
         forge.team_plans.validate(workspace, root)
     assert validation.value.code == 'team-plan-invalid'
-    with pytest.raises(forge.team_state.TeamError) as preparation:
+    with pytest.raises(forge.models.TeamError) as preparation:
         forge.team_plans.prepare(planning, root)
     assert preparation.value.code == 'team-plan-invalid'
     assert workspace_bytes(workspace) == private_before
@@ -592,7 +592,7 @@ def test_linked_contract_or_marker_is_rejected(forge, repositories, tmp_path, lo
     except OSError:
         pytest.skip(f'{kind} unavailable')
     retained = outside.read_bytes()
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         if workspace is None:
             forge.team_plans.prepare(planning, root)
         else:
@@ -608,7 +608,7 @@ def test_ineligible_committed_blob_is_rejected(forge, repositories, content):
     source.write_bytes(content)
     git(root, 'add', str(source))
     git(root, 'commit', '-m', 'Ineligible contract bytes')
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
 
 
@@ -624,7 +624,7 @@ def test_batch_objects_require_complete_framing_and_matching_git_hash(forge, rep
             return {**result, 'stdout': raw + 'unframed bytes' if corruption == 'trailing' else raw.replace('REQ-001', 'REQ-999')}
         return result
     monkeypatch.setattr(forge.team_git, '_run', corrupt)
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
 
 
@@ -656,7 +656,7 @@ def test_validate_rejects_drift_without_replacing_existing_progress(forge, repos
         target = root / 'subproject'
         target.mkdir()
     before = {path: path.read_bytes() for path in workspace.rglob('*') if path.is_file()}
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(workspace, target)
     assert before == {path: path.read_bytes() for path in before}
 
@@ -734,7 +734,7 @@ def test_missing_managed_marker_is_rejected_without_explicit_target(forge, repos
     planning = commit_plan(root)
     _, workspace = prepare(forge, root, planning)
     (workspace / '.forge-team-plan.json').unlink()
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(workspace)
 
 
@@ -743,13 +743,13 @@ def test_unhashable_compact_depth_has_a_structured_rejection(forge, repositories
     planning = commit_plan(root)
     plan = planning / 'codex-plan.md'
     text = plan.read_text(encoding='utf-8')
-    metadata, _ = forge.markdown.parse_forge_meta(text)
+    metadata, _ = forge.plan_blocks.parse_forge_meta(text)
     metadata['depth_mode'] = []
     plan.write_text('<!-- FORGE_META\n' + json.dumps(metadata) + '\nEND_FORGE_META -->\n'
                     + text.split('END_FORGE_META -->\n', 1)[1], encoding='utf-8')
     git(root, 'add', str(plan))
     git(root, 'commit', '-m', 'Malformed depth')
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
 
 
@@ -765,7 +765,7 @@ def test_marker_file_size_cannot_substitute_boolean_for_integer(forge, repositor
     assert value['files']['spec.md']['size'] == 1
     value['files']['spec.md']['size'] = True
     marker.write_text(json.dumps(value), encoding='utf-8')
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(workspace, root)
 
 
@@ -829,7 +829,7 @@ def test_validation_preserves_source_object_error_order(forge, repositories, mon
         return run(cwd, *args, **kwargs)
     with monkeypatch.context() as patch:
         patch.setattr(forge.team_git, '_run', observed)
-        with pytest.raises(forge.team_state.TeamError) as failed:
+        with pytest.raises(forge.models.TeamError) as failed:
             forge.team_plans.validate(workspace, root)
     assert failed.value.code == 'team-plan-invalid'
     assert str(failed.value) == message
@@ -869,7 +869,7 @@ def test_declared_repository_docs_are_bound_in_context_and_preparation(forge, re
     assert packet['success'] and 'First version.' in packet['content']
     source.write_text('# Terms\nSecond version.\n', encoding='utf-8')
     assert forge.mutable_inputs.contract_inputs(planning, SECTION)[0] != original
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.validate(prepared, root)
 
 
@@ -881,7 +881,7 @@ def test_declared_repository_doc_cannot_authorize_its_neighbors(forge, repositor
     (root / 'private.md').write_text('private\n', encoding='utf-8')
     declare_shared_docs(root, planning, ['decisions.md'], '[Terms](../../../../decisions.md)')
     assert not forge.context.build_context(planning, SECTION, 10000)['success']
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         prepare(forge, root, planning)
 
 
@@ -902,7 +902,7 @@ def test_linked_external_document_rejects_hardlinks_and_symlinks(forge, reposito
     other = root / 'unlisted.md'
     os.link(source, other)
     assert not forge.context.build_context(planning, SECTION, 10000)['success']
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         prepare(forge, root, planning)
     source.unlink()
     try:
@@ -910,7 +910,7 @@ def test_linked_external_document_rejects_hardlinks_and_symlinks(forge, reposito
     except OSError:
         pytest.skip('filesystem does not support symlinks')
     assert not forge.context.build_context(planning, SECTION, 10000)['success']
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         prepare(forge, root, planning)
     source.unlink()
     link_to_itself(source)
@@ -968,5 +968,5 @@ def test_malformed_shared_doc_metadata_stops_admission_context_and_prepare(forge
     assert any(finding['code'] == 'invalid-compact-plan' and 'shared_documents' in finding['message']
                for finding in flight['diagnostics'])
     assert not forge.context.build_context(planning, SECTION, 10000)['success']
-    with pytest.raises(forge.team_state.TeamError):
+    with pytest.raises(forge.models.TeamError):
         forge.team_plans.prepare(planning, root)
