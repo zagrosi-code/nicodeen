@@ -136,8 +136,8 @@ def repositories(root: Path, name: str | None) -> list[tuple[str, str, str]]:
     if name:
         return [(_home_server(places), parts[0], parts[1])]
     if not places:
-        skipped = [_unasked(place[0]) for _, url, _ in addresses(root) if (place := _address(url))]
-        raise ValueError(" ".join(["No remote here points at a GitHub repository; name it with --repo OWNER/NAME.", *skipped[:1]]))
+        skipped = dict.fromkeys(why for _, url, _ in addresses(root) if (place := _address(url)) and (why := _unasked(place[0])))
+        raise ValueError(" ".join(["No remote here points at a GitHub repository; name it with --repo OWNER/NAME.", *skipped]))
     return places
 
 

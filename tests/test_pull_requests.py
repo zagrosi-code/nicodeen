@@ -573,6 +573,14 @@ def test_repositories_come_from_remotes(forge, repo, url, place):
             forge.pull_requests.repositories(repo, name)
 
 
+def test_a_place_that_is_only_pushed_to_is_not_read_from(forge, repo, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    git(repo, "remote", "add", "origin", "/srv/git/app.git")
+    git(repo, "remote", "set-url", "--push", "origin", "git@github.com:acme/app.git")
+    with pytest.raises(ValueError, match="No remote here points at a GitHub repository; name it with --repo OWNER/NAME.$"):
+        forge.pull_requests.repositories(repo, None)
+
+
 def test_a_name_from_the_ssh_settings_is_looked_up(forge, repo, monkeypatch):
     """People with two accounts give each a name of its own there, as in `git@github.com-work:acme/app.git`."""
     asked, execute = [], forge.child_process.execute
