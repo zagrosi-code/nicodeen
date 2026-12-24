@@ -542,13 +542,23 @@ def test_a_user_may_have_set_git_to_print_otherwise(forge, tmp_path):
     assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/test_flows.py"]}
 
 
-@pytest.mark.parametrize("text", ["KEY = 0x" + "a1" * 50_000, "KEY = '" + "a-" * 50_000 + "'", "KEY = '" + "shop." * 20_000 + "'", "import " + "shop." * 20_000])
+@pytest.mark.parametrize("text", ["KEY = 0x" + "a1" * 50_000, "KEY = '" + "a-" * 50_000 + "'", "KEY = '" + "shop." * 20_000 + "'", "import " + "shop." * 20_000, "\n" * 100_000])
 def test_a_long_line_in_a_test_takes_no_time(forge, tmp_path, text):
     files = project(tmp_path, {"shop/billing.py": "def send_reminder(): ...\n", "tests/till/test_billing.py": f"# A shop and its billing.\n{text}\n\n\ndef test_it(): ...\n"})
-    begun = time.monotonic()
-    assert forge.test_finder.Tests(tmp_path, files).of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/till/test_billing.py"]}
-    assert forge.run_one_test.Runner(tmp_path, files)("tests/till/test_billing.py") == "python -m pytest tests/till/test_billing.py"
-    assert time.monotonic() - begun < 5
+    tests, runner, begun = forge.test_finder.Tests(tmp_path, files), forge.run_one_test.Runner(tmp_path, files), time.process_time()
+    assert tests.of({"shop/billing.py": files["shop/billing.py"]}) == {"shop/billing.py": ["tests/till/test_billing.py"]}
+    assert runner("tests/till/test_billing.py") == "python -m pytest tests/till/test_billing.py"
+    assert time.process_time() - begun < 5
+
+
+@pytest.mark.parametrize("text", ["import" + " " * 100_000 + "x", "abstract " * 11_000, "@Slow\n" * 16_000 + ";", "TEST_" * 20_000])
+def test_nor_does_one_in_another_language(forge, tmp_path, text):
+    source, test = "src/main/java/shop/Billing.java", "src/test/java/shop/BillingTest.java"
+    files = project(tmp_path, {source: f"{text}\nclass Billing {{ void sendReminder() {{}} }}\n", test: f"import org.junit.Test;\n{text}\npublic class BillingTest {{ @Test void works() {{}} }}\n", "pom.xml": ""})
+    tests, runner, begun = forge.test_finder.Tests(tmp_path, files), forge.run_one_test.Runner(tmp_path, files), time.process_time()
+    assert tests.of({source: files[source]}) == {source: [test]}
+    assert runner(test) == "mvn test -Dtest=BillingTest"
+    assert time.process_time() - begun < 5
 
 
 def test_a_file_that_an_index_passes_on_may_have_a_test(forge, tmp_path):
