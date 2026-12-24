@@ -37,12 +37,15 @@ test file that is broken holds up only its own requirements.
 | ``cart.ts:9 `cart.set(id, count);` -> nothing: no test fails`` | If the sentence is about this line, write the test. If not, cite less. If the break does no harm, accept it |
 | `only “holds ten” fails, and the proof does not cite it` | Cite that test too, if it is about this behavior |
 | `a test fails that the output doesn't name` | Its report hides the names, or something fell over before any test ran. The output is below |
-| `was not tried: nothing in these lines can be broken` | Say what to break with a `Break`: SQL, templates and settings need one |
+| `was not tried: nothing in these lines can be broken` | Say what to break with a `Break`: SQL, templates, settings and one name in a list need one |
+| ``The break `old` -> `new` was not tried: it doesn't compile`` | Correct your `Break` |
 | `passes with cart.test.ts broken, so it doesn't run it` | Give the command that runs that file |
 | `the code or the sentence changed` | [Read what changed](keep-it-true.md#settle-what-check-lists) first |
 | `The time was up` | Run it again with the budget it names |
 
-8 breaks are a sample. Where being wrong costs money, data or access, try more with `--each 30`.
+8 breaks are a sample. They begin with what costs most: a permission nobody asks for, a filter that is gone, a password
+kept as typed. Where being wrong costs money, data or access, try more with `--each 30`. `1 of 1` proves little: add a
+`Break` for what else could go wrong there, such as `"/signin"` -> `"/signup"`.
 
 ## Write the missing tests
 
@@ -52,8 +55,9 @@ entry's `Proof` and run `adopt prove` again; nothing has to be recorded for that
 
 ## Accept a gap
 
-Some breaks change nothing that anyone could see, such as `<` for `<=` where both sides give the same. Copy the line
-into the entry as it was printed, and say why:
+Some breaks change nothing that anyone could see, such as `<` for `<=` where both sides give the same, or a line that
+sets what is set already. That one is dead code: tell the user. Copy the line into the entry as it was printed, and say
+why:
 
 ```markdown
 - Gap: `if (left < 0) {` -> `if (left <= 0) {`: nothing left and none taken look the same

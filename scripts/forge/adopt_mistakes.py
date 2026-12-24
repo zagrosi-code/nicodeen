@@ -17,6 +17,7 @@ from . import failed_tests as _failed_tests
 from . import mutants as _mutants
 from . import mutation_gaps as _gaps
 from . import mutation_workspace as _mutation_workspace
+from . import observed as _observed
 from . import verification as _verification
 from .failed_tests import Failed, Finder
 from .observed import Behavior
@@ -48,7 +49,8 @@ class Mistake(NamedTuple):
 
 class Met(NamedTuple):
     """What the tests made of one mistake."""
-    result: str  # `passed`, `failed`, or `nothing` where it doesn't compile or never ends.
+    result: str  # `passed`, `failed`, or `nothing` where it proves nothing, for this reason.
+    why: str = ""
     failed: list[Failed] = []
     tail: str = ""  # The end of what a run printed that names no test that failed.
 
@@ -56,7 +58,8 @@ class Met(NamedTuple):
 class Verdict(NamedTuple):
     """What the tests said of one requirement."""
     problem: str  # `untried` or `not-run` where they met no broken code.
-    why: list[str]  # Each of its places that was not tried, and the reason.
+    why: list[str]  # Each of its places and breaks that was not tried, and the reason.
+    untried: int = 0  # Such places.
     tried: int = 0
     possible: int = 0  # Mistakes that its code has room for.
     named: int = 0  # Those that were tried because its entry says so.
@@ -119,12 +122,12 @@ class Prover:
             source = self.source(place.file)
             given |= dict(_given(source.text, place, behavior.breaks))
             try:
-                found = _gaps._broken(place.file, source, set(range(place.first, place.last + 1)))
+                found, costly = _gaps._broken(place.file, source, set(range(place.first, place.last + 1)))
             except ValueError as error:
                 why[cited] = str(error)
                 continue
-            rows = [Mistake(cited, line - place.first, place.file, [edit for _, edit in made]) for line, made in sorted(found.items())]
-            places.append([row for _, row in sorted(enumerate(rows), key=lambda item: item[0] * 0.6180339887 % 1)])  # Spread over all of it.
+            rows = _gaps.ordered(sorted(found.items()), lambda row: row[0] in costly)
+            places.append([Mistake(cited, line - place.first, place.file, [edit for _, edit in made]) for line, made in rows])
         if lost := next((old for old, _ in behavior.breaks if old not in given), None):
             raise ValueError(f"The break `{lost}` stands nowhere in the code that {behavior.id} cites.")
         return [*given.values(), *filter(None, chain.from_iterable(zip_longest(*places)))], why
@@ -137,7 +140,7 @@ class Prover:
     def _met(self, file: str, edit: Edit) -> Met:
         text = self.source(file).edited(*edit)
         if file.lower().endswith(".py") and not _mutants.compiles(text):
-            return Met("nothing")
+            return Met("nothing", "it doesn't compile")
         if (passed := self.tests.passes(file, self.source(file).encoded(text))) is None:
             raise Late
         if passed:
@@ -145,9 +148,9 @@ class Prover:
         self.unsure = True
         said = f"{self.tests.last['stdout']}\n{self.tests.last['stderr']}"
         if self.tests.last["timed_out"] or UNBUILT.search(said):
-            return Met("nothing")
+            return Met("nothing", "the tests never end with it" if self.tests.last["timed_out"] else "it doesn't compile")
         failed = _failed_tests.read(said)
-        return Met("failed", failed, "" if failed else _verification.redact(said).strip()[-1500:])
+        return Met("failed", "", failed, "" if failed else _verification.redact(said).strip()[-1500:])
 
     def _runs(self, file: str) -> bool:
         """Whether the command fails when a whole file of tests is broken; one that passes doesn't run it."""
@@ -176,7 +179,7 @@ class Prover:
         tried: set[tuple[str, Edit]] = set()
         reached: set[str] = set()  # The places that a mistake was tried in,
         refused: Counter[str] = Counter()  # and how many in each came to nothing.
-        noticed, missed, named, tail = [], [], 0, ""
+        noticed, missed, named, tail, why = [], [], 0, "", []
         waiting = deque((one, 0) for one in mistakes)
         while waiting:
             one, index = waiting.popleft()
@@ -191,6 +194,8 @@ class Prover:
             others = [(one, index + 1)] if index + 1 < len(one.edits) else []
             if met.result == "nothing":
                 refused[one.cited] += 1
+                if one.named:
+                    why.append(f"The break {_observed.span(code)} -> {_observed.span(made) if made else 'nothing'} was not tried: {met.why}.")
                 waiting.extendleft(others)
                 continue
             tried.add((one.file, edit))
@@ -203,12 +208,13 @@ class Prover:
             else:
                 missed.append(row | ({"by": [_verification.redact(test.id)[:CODE] for test in met.failed[:4]]} if met.result == "failed" else {}))
                 tail = tail or met.tail
-        why = [f"{cited} was not tried: {unbroken.get(cited, REFUSED)}. {ASK}." for cited in behavior.code if cited not in reached]
+        left = [f"{cited} was not tried: {unbroken.get(cited, REFUSED)}. {ASK}." for cited in behavior.code if cited not in reached]
+        why += left
         if not tried:
             return Verdict("untried", why)
         if behavior.proof and not noticed:
             files = list(dict.fromkeys(_places.split(test)[0] for test in behavior.proof))
             if not any(map(self._runs, files)):
-                return Verdict("not-run", [f"The command passes with {' and '.join(files)} broken, so it doesn't run {'it' if len(files) == 1 else 'them'}."], len(tried))
+                return Verdict("not-run", [f"The command passes with {' and '.join(files)} broken, so it doesn't run {'it' if len(files) == 1 else 'them'}."], tried=len(tried))
         self._settled()
-        return Verdict("", why, len(tried), possible, named, tuple(noticed), tuple(missed), tail)
+        return Verdict("", why, len(left), len(tried), possible, named, tuple(noticed), tuple(missed), tail)

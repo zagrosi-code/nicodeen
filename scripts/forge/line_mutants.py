@@ -39,6 +39,9 @@ BRACKETED = re.compile(r"\b(?:else)?(?:if|while)\s*\(")
 CONDITION = re.compile(r"(?:^|\s)(?:els)?(?:if|unless|while|until|guard)\s+")
 CONDITION_ENDS = re.compile(r"\{|=>|(?:else\s*\{|then\b|do\s*$)")
 NAMES_IT = re.compile(r"(?:let|var|case)\b")  # A condition that takes a value apart cannot be turned around.
+PYTHON_IF = re.compile(r"[ \t]*(?:el)?if\b[ \t]*(.+?)[ \t]*:(?!.*:)")
+LEAVES = re.compile(r"(?:return|throw|raise|abort\w*|panic|continue|break|exit|die|halt|redirect\w*|fail\w*|reject|next|(?:res|reply|response|ctx|c|w|http)\.\w+)\b")
+NEVER = "the check never stops anything"
 RETURNED = re.compile(r"return\s+(?!(?:null|undefined|nil)\b)([^\s;].*?);?$")
 OPPOSITES = {"===": "!==", "!==": "===", "==": "!=", "!=": "==", "<": "<=", "<=": "<", ">": ">=", ">=": ">", "&&": "||", "||": "&&",
              "true": "false", "false": "true", "+": "-", "-": "+", "*": "/", "/": "*"}
@@ -53,6 +56,8 @@ PARTS = {**dict.fromkeys((".vue", ".svelte"), re.compile(_SCRIPT, re.IGNORECASE)
          ".php": re.compile(r"<\?(?:php\b|=)?([\s\S]*?)(?:\?>|\Z)")}
 PAGES = frozenset({".js", ".jsx", ".tsx"})
 PAGE_TEXT = re.compile(r"(?<=[^=\-\s]>)[^<>{}=;()]+(?=<[/\w>]|\{)")  # Between two tags.
+HANDLER = re.compile(r"(?<![\w$.-])(on[A-Z]\w*)=\{")  # What an element does on a click.
+SHOWN = re.compile(rf"(?P<begins>^\s*)?(?(begins)|(?:(?<=[^=\-\s])>|\}})\s*)(?P<value>\{{)(?=\s*(?!(?:{_KEYWORDS})\b)[\w$(!`\[])")  # {total} between two tags.
 TYPED = frozenset({".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"})
 TYPE = re.compile(r"^[ \t]*(?:export\s+)?(?:declare\b|type\s+[\w$]+\s*(?=[<=])|interface\s+[\w$]+)", re.MULTILINE)
 TYPE_RUNS_ON = re.compile(r"(?:[=|&,?:]|\bextends)\s*$")
@@ -61,7 +66,8 @@ SCRIPTS = TYPED | {".js", ".jsx", ".mjs", ".cjs"}
 ONE_OF = re.compile(rf"(?!(?:{_KEYWORDS}|null|undefined|true|false)\b)[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?:\([^()]*\))?,?")  # A name in a list, such as what a route asks first.
 HOLDS = re.compile(r"\[$|(?<!\bif)(?<!\bfor)(?<!\bwhile)(?<!\bswitch)[\w$)\]>]\s*\($|(?:[=(:,\[?]|=>|&&|\|\||\breturn)\s*\{$")  # What opens a list of values: no import, no parameters.
 DEFINES = re.compile(r"\b(?:function|import|export|enum|constructor)\b[^=]*$")
-AT_ONCE = 12  # Lines of a statement that is taken out as one.
+AT_ONCE = 12  # Lines of a statement that is taken out as one,
+FAR = 200  # and of a part of a page.
 SIGNS = re.compile(r"[(\[{)\]}]|=>|(?<![=!<>])=(?![=>])")
 DECLARED = re.compile(r"\s*(?:export\s+)?(?:declare|let|const|var|private|protected|public|readonly|static|abstract)\b")  # Without a value, such a line gives a type.
 NO_VALUE = re.compile(r"\{|(?:null|undefined|void|never|any|unknown|string|number|boolean|[A-Z][\w.]*(?:<.*>)?(?:\[\])?)\s*(?:[,;)=]|$)")  # A block, nothing, or the name of a type.
@@ -111,7 +117,7 @@ def _types(text: str) -> Iterator[tuple[int, int]]:
         yield match.start(), at
 
 
-def _running(text: str, suffix: str) -> str:
+def running(text: str, suffix: str) -> str:
     """The covered text without what never runs: the markup around scripts, the words of a page and declarations of types."""
     if suffix in _MARKUP:
         text = _hide(text, (match.span() for match in re.finditer(r"<!--[\s\S]*?-->", text)))
@@ -142,6 +148,30 @@ def _condition(row: str, suffix: str) -> tuple[int, int] | None:
         end = len(row)
     start, end = start + len(row[start:end]) - len(row[start:end].lstrip()), start + len(row[start:end].rstrip())
     return (start, end) if start < end and not NAMES_IT.match(row, start) else None
+
+
+def refusal(rows: list[str], index: int, suffix: str) -> tuple[int, int, str] | None:
+    """The condition on which the code leaves at once, as in `if (!user) return`, and what keeps it from leaving."""
+    row = rows[index]
+    if suffix == ".py":
+        span = found.span(1) if (found := PYTHON_IF.match(row)) else None
+    else:
+        span = _condition(row, suffix)
+    if not span or suffix == ".go" and row[slice(*span)] == "err != nil":  # Go refuses a value that nothing reads.
+        return None
+    asked = row[:span[0]].split()[-1:]
+    first = row[:span[0]].strip().rpartition(" ")[0] if suffix == ".rb" else ""  # raise Denied unless admin?
+    if not LEAVES.match(first or re.sub(r"^[\s){:]*(?:else\b|then\b)?[\s{]*", "", row[span[1]:]) or _near(rows, index, 1)):
+        return None
+    stays = asked in (["unless"], ["guard"])
+    return *span, str(stays) if suffix == ".py" else str(stays).lower()
+
+
+def stops(rows: list[str], index: int, suffix: str) -> tuple[int, int, str] | None:
+    """What `refusal` finds, unless the line below can be taken out for the same: if (!user) { and then only a throw."""
+    found = refusal(rows, index, suffix)
+    below = found and not rows[index][found[1]:].strip(" \t){:") and _near(rows, index, 1)
+    return None if below and DROPPED.fullmatch(below) else found
 
 
 def _answer(row: str, before: str) -> int | None:
@@ -182,6 +212,12 @@ def _expression(rows: list[str], index: int, at: int) -> int:
             break
         above += len(row) + 1
     return end
+
+
+def _closed(rows: list[str], index: int, at: int) -> int | None:
+    """Where the braces end around an expression that begins there, counted from the start of its line."""
+    found = re.compile(r"\s*\}").match("\n".join(rows[index:index + FAR]), _expression(rows, index, at))
+    return found.end() if found else None
 
 
 def _statement(rows: list[str], index: int, first: int) -> int | None:
@@ -228,12 +264,20 @@ def _line(text: str, rows: list[str], index: int, start: int, suffix: str) -> It
         yield "this statement is gone", first, end, NOTHING.get(suffix, ";")
     elif suffix in SCRIPTS and before[-1:] in tuple("([{,") and ONE_OF.fullmatch(body) and (body[-1] == "," or after[:1] in tuple(")]}")) and _listed(rows, index):
         yield "this line is gone", first, last, ""
+    for found in HANDLER.finditer(row) if suffix in PAGES else ():
+        if end := _closed(rows, index, found.end()):
+            yield f"without “{found[1]}”", found.start(), end, ""
+    for found in SHOWN.finditer(row) if suffix in PAGES else ():
+        if (found["begins"] is None or before[-1:] in (">", "}") and not before.endswith("=>")) and (end := _closed(rows, index, found.end())):
+            yield "this value is not shown", found.start("value"), end, "{null}"
     if span := _condition(row, suffix):
         yield "the condition is turned around", *span, f"!({text[start + span[0]:start + span[1]]})"
+        if stopped := stops(rows, index, suffix):
+            yield NEVER, *stopped
     if whole and suffix in QUOTED and (found := RETURNED.match(body)):
         nothing = "nil" if suffix == ".rb" else "null"
         yield f"it returns {nothing}", first + found.start(1), first + found.end(1), nothing
-    if suffix in SCRIPTS and (at := _answer(row, before)) is not None:
+    if suffix in SCRIPTS and not (before.endswith("=>") and HANDLER.search(before)) and (at := _answer(row, before)) is not None:
         yield "it returns null", at, _expression(rows, index, at), "null"
     for pattern in SWAPPED if not NO_SUM.match(body) else ():
         for found in pattern.finditer(row):
@@ -244,7 +288,7 @@ def _line(text: str, rows: list[str], index: int, start: int, suffix: str) -> It
 
 def mistakes(text: str, suffix: str, lines: set[int]) -> dict[int, list[Mistake]]:
     """For each of the lines, the mistakes to try in order."""
-    rows = _running(text, suffix).split("\n")
+    rows = running(text, suffix).split("\n")
     found, start = {}, 0
     for index, row in enumerate(rows):
         if index + 1 in lines and row.strip() and len(row) <= LONGEST:

@@ -199,7 +199,11 @@ def test_a_mistake_that_does_not_compile_proves_nothing(tmp_path):
     entries = "\n### REQ-CART-01 Add\n\n- Code: `cart.go#Add`\n- Proof: `check.py`\n"
     root = area(tmp_path, {"cart.go": GO, "check.py": CHECK, "go.mod": "module shop\n"}, "- REQ-CART-01: Adding more than the limit answers minus one and saves nothing.\n", entries, "cart.go")
     row = prove(root, command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
-    assert (row["state"], row["tried"], row["noticed"]) == ("verified", 3, 3)
+    assert (row["state"], row["tried"], row["noticed"]) == ("verified", 4, 4)
+    edit(root, SPEC, "- Proof: `check.py`", "- Proof: `check.py`\n- Break: `audit(count)` -> nothing")
+    row = prove(root, command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
+    assert (row["state"], row["tried"], row["why"]) == ("partly-proven", 4, ["The break `audit(count)` -> nothing was not tried: it doesn't compile."])
+    edit(root, SPEC, "\n- Break: `audit(count)` -> nothing", "")
     edit(root, SPEC, "`cart.go#Add`", "`cart.go#L8`")
     row = prove(root, "--req", "REQ-CART-01", command=(sys.executable, "check.py"))["requirements"]["REQ-CART-01"]
     assert (row["state"], row["tried"]) == ("untried", 0)
@@ -220,6 +224,36 @@ def test_a_spec_can_say_what_to_break(tmp_path, given, state, why):
     root = area(tmp_path, {"cart.sql": sql, "test_count.py": check}, "- REQ-CART-01: The database refuses an item with a count of a hundred or more.\n", entries, "cart.sql")
     row = prove(root, command=(sys.executable, "test_count.py"))["requirements"]["REQ-CART-01"]
     assert (row["state"], row["why"]) == (state, why)
+
+
+def test_a_changed_break_waits_for_the_tests(root):
+    prove(root)
+    assert "01-cart: 3 requirements: 1 pending, 1 partly-proven, 1 verified. Their tests noticed " in shown(root, "check")
+    edit(root, SPEC, "- Proof: `test_cart.py#CartTest.test_add`", "- Proof: `test_cart.py#CartTest.test_add`\n- Break: `return len(items)` -> `return len(items) + 1`")
+    row = adopt(root, "check")[1]["areas"][0]["requirements"]["REQ-CART-01"]
+    assert (row["state"], row["why"], row["rerun"]) == ("unproven", ["its Break lines changed since its tests last met broken code"], True)
+    row = prove(root)["requirements"]["REQ-CART-01"]
+    assert (row["state"], row["named"]) == ("verified", 1) and states(root)["REQ-CART-01"] == "verified"
+
+
+NOTES = """def note(notes, own, user):
+    found = notes.get(own)
+    count = len(notes) + 1
+    limit = count * 2
+    size = limit - 1
+    if found and found["owner"] == user:
+        return found, size
+    raise KeyError(own)
+"""
+
+
+def test_the_mistake_that_costs_most_is_tried_first(tmp_path):
+    """Tests that only ask for one's own note pass when everybody may read it."""
+    tests = "import unittest\nfrom notes import note\n\n\nclass NoteTest(unittest.TestCase):\n    def test_note(self):\n        self.assertEqual(note({1: {'owner': 'ann'}}, 1, 'ann'), ({'owner': 'ann'}, 3))\n"
+    entries = "\n### REQ-NOTE-01 Read a note\n\n- Code: `notes.py#note`\n- Proof: `test_notes.py`\n"
+    root = area(tmp_path, {"notes.py": NOTES, "test_notes.py": tests}, "- REQ-NOTE-01: Only the owner of a note can read it; anyone else gets a KeyError.\n", entries, "notes.py")
+    row = prove(root, "--each", "1")["requirements"]["REQ-NOTE-01"]
+    assert (row["state"], row["why"]) == ("unproven", ["notes.py:6 `if found and found[\"owner\"] == user:` -> `if found:`: no test fails"])
 
 
 def test_a_gap_that_does_no_harm_is_accepted_with_a_reason(root):
@@ -394,7 +428,7 @@ def test_changed_tests_run_again_without_being_named(root):
     prove(root)
     edit(root, "test_cart.py", "self.assertEqual(total([10, 20], False), 30)", "self.assertEqual(total([10, 20], False), 30)\n        self.assertEqual(total([100], True), 90)")
     assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "stale", "REQ-CART-03": "pending"}
-    assert "REQ-CART-02 has to be proven again: test_cart.py#CartTest.test_total changed since" in shown(root, "check")
+    assert "REQ-CART-02 has to be proven again: test_cart.py#CartTest.test_total changed since they last met broken code. Run adopt prove." in shown(root, "check")
     report = prove(root)
     assert list(report["requirements"]) == ["REQ-CART-02"] and report["requirements"]["REQ-CART-02"]["state"] == "verified"
 

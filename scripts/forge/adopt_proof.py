@@ -154,7 +154,7 @@ class _Record:
         row = {"title": behavior.title, **counts}
         if verdict.problem:
             return {**row, "state": verdict.problem, "why": verdict.why}
-        proof = {"argv": self.argv, **({"keep_env": self.keep} if self.keep else {}), "each": tries, "tests": tests, "why": verdict.why, **counts,
+        proof = {"argv": self.argv, **({"keep_env": self.keep} if self.keep else {}), "each": tries, "tests": tests, "breaks": [list(one) for one in behavior.breaks], "why": verdict.why, **counts,
                  "unnoticed": list(verdict.unnoticed), "commit": self.kept.of(behavior.proof), "at": _storage.now_iso()}
         held.pop("failed", None)
         with _adopted.locked(self.target, self.area.folder.name):
@@ -164,7 +164,7 @@ class _Record:
         state, why = _observed.outcome(files, behavior, held["code"], proof)
         gaps = [one for one in verdict.unnoticed if (one["code"], one["made"]) not in behavior.gaps]
         others = [bool(one["by"]) for one in gaps if "by" in one]
-        return {**row, "state": state, "why": why, "named": verdict.named, "untried": len(verdict.why), "accepted": len(verdict.unnoticed) - len(gaps), "others_notice": any(others),
+        return {**row, "state": state, "why": why, "named": verdict.named, "untried": verdict.untried, "accepted": len(verdict.unnoticed) - len(gaps), "others_notice": any(others),
                 "unnamed": not all(others), "noticed_lines": _observed.told(files, behavior, held["code"], verdict.noticed), **({"failed_with": verdict.tail} if verdict.tail else {})}
 
 

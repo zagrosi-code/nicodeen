@@ -75,6 +75,12 @@ def tried(forge, suffix, text, line=None):
     return [(what, (text[:start] + new + text[end:]).split("\n")[number - 1].strip()) for what, (start, end, new) in found]
 
 
+def broken(forge, suffix, text):
+    """What each mistake makes of the first line that it changes, for each line of a file and in the order they are tried."""
+    found, _ = forge.mutation_gaps._broken(f"a{suffix}", forge.mutation_gaps._source(text.encode()), set(range(1, text.count("\n") + 2)))
+    return {line: [(what, (text[:start] + new + text[end:]).split("\n")[line - 1].strip()) for what, (start, end, new) in made] for line, made in found.items()}
+
+
 GONE, TURNED = "this line is gone", "the condition is turned around"
 
 
@@ -126,6 +132,8 @@ def test_mistakes_in_other_languages(forge, suffix, line, mistake):
     (".ts", "import {\n  add,\n  clear,\n} from './cart';", 2), (".ts", "export {\n  add,\n};", 2), (".ts", "function add(\n  id,\n  count\n) {", 2), (".ts", "const {\n  id,\n} = item;", 2), (".ts", "enum Kind {\n  Paid,\n}", 2),
     (".ts", "const all = load(\n  1,\n  null,\n);", 3), (".ts", "const all = load(\n  first\n);", 1), (".js", "console.log(\n  total,\n);", 1), (".go", "all := load(\n\tfirst,\n)", 2),
     (".ts", "const add = (a) =>\n  save(a);", 1), (".ts", "let done: (item: Item) => void;", 1), (".ts", "  private done: (item: Item) => Promise<void>;", 1), (".ts", "function run(\n  done: (item: Item) => void,\n) {", 2),
+    (".tsx", "<i\n  onClick={() =>\n    save(1)\n  }\n/>", 3), (".tsx", "<p>{' '}</p>", 1), (".tsx", "<i {...all} />", 1), (".tsx", "<i>\n  {...all}\n</i>", 2), (".tsx", "const all = [\n  { id }\n];", 2),
+    (".tsx", "class Page extends Component<Props> {", 1), (".tsx", "function all(): Promise<void> { return }", 1), (".ts", "const all = one<Item> {total}", 1),
     (".ts", "const add = (a) => {", 1), (".js", "const none = () => null;", 1), (".php", "$all = ['a' => load($b)];", 1), (".rs", "Some(a) => load(b),", 1)])
 def test_lines_with_nothing_to_break(forge, suffix, text, line):
     assert tried(forge, suffix, text, line) == []
@@ -141,7 +149,12 @@ def test_lines_with_nothing_to_break(forge, suffix, text, line):
     (".ts", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  validate(rules),\n  (req, res) => {}\n);\n", 3, "this line is gone", "router.get(\n  '/:id',\n  \n  validate(rules),\n  (req, res) => {}\n);\n"),
     (".ts", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  validate(rules),\n  (req, res) => {}\n);\n", 4, "this line is gone", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  \n  (req, res) => {}\n);\n"),
     (".ts", "return {\n  id,\n  total: 1,\n};\n", 2, "this line is gone", "return {\n  \n  total: 1,\n};\n"),
-    (".js", "const steps = [\n  first,\n  second\n];\n", 3, "this line is gone", "const steps = [\n  first,\n  \n];\n")])
+    (".js", "const steps = [\n  first,\n  second\n];\n", 3, "this line is gone", "const steps = [\n  first,\n  \n];\n"),
+    (".tsx", "<button onClick={() => pick('a')}>Go</button>\n", 1, "without “onClick”", "<button >Go</button>\n"),
+    (".jsx", "<Form\n  onSubmit={async (all) => {\n    save({ all });\n  }}\n  full\n>\n", 2, "without “onSubmit”", "<Form\n  \n  full\n>\n"),
+    (".tsx", "<td>{money(total)}</td>\n", 1, "this value is not shown", "<td>{null}</td>\n"),
+    (".tsx", "<p>\n  Due\n  {first} {last}\n</p>\n", 3, "this value is not shown", "<p>\n  Due\n  {null} {last}\n</p>\n"),
+    (".tsx", "<ul>\n  {all.map((one) => (\n    <li>{one}</li>\n  ))}\n</ul>\n", 2, "this value is not shown", "<ul>\n  {null}\n</ul>\n")])
 def test_statements_over_several_lines_and_parts_of_a_list_can_go(forge, suffix, text, line, mistake, after):
     (what, (start, end, new)), *_ = forge.line_mutants.mistakes(text, suffix, {line})[line]
     assert (what, text[:start] + new + text[end:]) == (mistake, after)
@@ -157,6 +170,100 @@ def test_statements_over_several_lines_and_parts_of_a_list_can_go(forge, suffix,
 def test_what_an_arrow_function_returns_can_span_lines(forge, text, line, after):
     what, (start, end, new) = next(one for one in forge.line_mutants.mistakes(text, ".js", {line})[line] if one[0] == "it returns null")
     assert text[:start] + new + text[end:] == after
+
+
+COSTLY = [
+    (".ts", "router.get('/', ensureAuthenticated, (req, res) => {", "ensureAuthenticated", "router.get('/', (req, res) => {"),
+    (".js", "router.post('/login', passport.authenticate('local'), (req, res) => {});", "passport.authenticate", "router.post('/login', (req, res) => {});"),
+    (".ts", "const password = bcrypt.hashSync(user.password!, 10);", "bcrypt.hashSync", "const password = user.password!;"),
+    (".ts", "if (!(await bcrypt.compare(given, user.password))) return null;", "bcrypt.compare", "if (!(await given)) return null;"),
+    (".ts", "const note = await db.note.findFirst({ where: { id, ownerId: user.id }, take: 1 });", "ownerId: user.id", "const note = await db.note.findFirst({ where: { id }, take: 1 });"),
+    (".ts", "const notes = await db.note.findMany({ where: { ownerId: user.id }, take: 9 });", "where", "const notes = await db.note.findMany({  take: 9 });"),
+    (".js", "const mine = notes.filter((one) => one.userId === me).map(show);", ".filter", "const mine = notes.map(show);"),
+    (".ts", "const { data } = await db.from('notes').select().eq('user_id', id);", ".eq", "const { data } = await db.from('notes').select();"),
+    (".ts", "if (note && note.ownerId === user.id) {", "note.ownerId === user.id", "if (note) {"),
+    (".ts", "if (!user || user.role !== 'admin') return deny();", "user.role !== 'admin'", "if (!user) return deny();"),
+    (".tsx", "  return <p>{user.isAdmin && <Remove id={id} />} text && more</p>;", "user.isAdmin", "return <p>{<Remove id={id} />} text && more</p>;"),
+    (".go", "\tif app != nil && app.UserID == auth.GetUserID(ctx) {", "app.UserID == auth.GetUserID(ctx)", "if app != nil {"),
+    (".go", 'db.Where("user_id = ?", id).Find(&all)', ".Where", "db.Find(&all)"),
+    (".go", 'g.POST("/user", auth.RequireAdmin(), api.Create)', "auth.RequireAdmin", 'g.POST("/user", api.Create)'),
+    (".go", "hashed := hash(given)", "hash", "hashed := given"),
+    (".py", "@login_required\ndef edit(): pass", "@login_required", ""),
+    (".py", "@method_decorator(login_required, name='dispatch')\nclass Edit: pass", "@method_decorator", ""),
+    (".py", "class Orders(Titled, LoginRequiredMixin, View): pass", "LoginRequiredMixin", "class Orders(Titled, View): pass"),
+    (".py", "class Orders(LoginRequiredMixin): pass", "LoginRequiredMixin", "class Orders(): pass"),
+    (".py", "order = get_object_or_404(Order, pk=pk, user=request.user)", "user=request.user", "order = get_object_or_404(Order, pk=pk)"),
+    (".py", "rows = Order.objects.filter(user=request.user)", ".filter", "rows = Order.objects.filter()"),
+    (".py", "seen = product.is_public or request.user.is_staff", "product.is_public", "seen = request.user.is_staff"),
+    (".py", "user.password = make_password(given)", "make_password", "user.password = given"),
+    (".py", "total = round(total * rate, 2)", "round", "total = total * rate"),
+    (".rb", "  before_action :authenticate_user!, only: [:edit]", "before_action", ""),
+    (".rb", "@note = Note.find_by(id: id, user: current_user)", "user: current_user", "@note = Note.find_by(id: id)"),
+    (".rb", "@notes = Note.where(user: current_user)", ".where", "@notes = Note.all"),
+    (".rb", "go if user && user.role == :admin", "user.role == :admin", "go if user"),
+    (".java", '@PreAuthorize("isAuthenticated()")', "@PreAuthorize", ""),
+    (".java", "user.setPassword(encoder.encode(given));", "encoder.encode", "user.setPassword(given);"),
+    (".kt", "if (note.ownerId != me && !user.isAdmin) throw Denied()", "note.ownerId != me", "if (!user.isAdmin) throw Denied()"),
+    (".cs", '[Authorize(Roles = "Admin")]', "Authorize", ""),
+    (".cs", "app.MapGet(path, Get).RequireAuthorization();", ".RequireAuthorization", "app.MapGet(path, Get);"),
+    (".php", "#[IsGranted('ROLE_ADMIN')]", "IsGranted", ""),
+    (".php", "$user = User::where('id', $id)->first();", ".where", "$user = User::query()->first();"),
+    (".php", "Route::get('/x', [Home::class, 'show'])->middleware('auth');", ".middleware", "Route::get('/x', [Home::class, 'show']);"),
+    (".rs", "let app = Router::new().route(path, get(home)).layer(signed_in());", ".layer", "let app = Router::new().route(path, get(home));"),
+    (".rs", "    .any(|one| one.owner == user.id && one.open)", "one.owner == user.id", ".any(|one| one.open)"),
+]
+
+
+@pytest.mark.parametrize("suffix,line,name,after", COSTLY)
+def test_the_mistake_that_costs_most_comes_first(forge, suffix, line, name, after):
+    assert broken(forge, suffix, line)[1][0] == (f"without “{name}”", after)
+
+
+@pytest.mark.parametrize("suffix,text,line,name,after", [
+    (".ts", "router.get(\n  '/:id',\n  ensureAuthenticated,\n  validate(rules),\n  (req, res) => {}\n);\n", 3, "ensureAuthenticated", "router.get(\n  '/:id',\n  \n  validate(rules),\n  (req, res) => {}\n);\n"),
+    (".js", f"router.get('/', signedIn, (req, res) => {{\n{'  add(1);' * 300}\n}});\n", 1, "signedIn", f"router.get('/', (req, res) => {{\n{'  add(1);' * 300}\n}});\n"),
+    (".js", "if (\n  note &&\n  note.owner === me\n) {\n  go();\n}\n", 3, "note.owner === me", "if (\n  note\n) {\n  go();\n}\n"),
+    (".js", "const open = note.public\n  || note.owner === me\ngo()\n", 1, "note.public", "const open = note.owner === me\ngo()\n"),
+    (".py", "found = Order.objects.filter(\n    paid=True,\n    user=user,\n)\n", 3, "user=user", "found = Order.objects.filter(\n    paid=True,\n    \n)\n"),
+    (".py", "found = (note.public\n         or note.owner == me)\n", 2, "note.owner == me", "found = (note.public)\n")])
+def test_what_costs_most_can_span_lines(forge, suffix, text, line, name, after):
+    what, (start, end, new) = forge.mutation_gaps._broken(f"a{suffix}", forge.mutation_gaps._source(text.encode()), {line})[0][line][0]
+    assert (what, text[:start] + new + text[end:]) == (f"without “{name}”", after)
+
+
+@pytest.mark.parametrize("suffix,line", [
+    (".js", "const auth = require('./auth');"), (".js", "setAdmin(on);"), (".js", "const role = getRole(user);"), (".js", "function validateUser(user) {"), (".js", "// requireAdmin(user);"),
+    (".js", "validate(order);"), (".js", "await validate(order);"), (".js", "const name = escape(text).trim();"), (".js", "const both = cart && total;"), (".js", "const text = 'user && admin';"),
+    (".tsx", "  return <p>{open && <User id={id} />}</p>;"), (".go", "func (a *Auth) Validate(token string) error {"), (".go", "\tstate, err := check(client)"), (".java", "public boolean isValid(User user) {"),
+    (".py", "result = super().form_valid(form)"), (".py", "@csrf_exempt\ndef hook(): pass"), (".py", "class NoteAdmin(admin.ModelAdmin): pass"), (".py", "page = requests.get(url, timeout=5)"), (".cs", "[HttpGet]")])
+def test_names_that_only_look_costly(forge, suffix, line):
+    assert forge.risky_mutants.mistakes(line, suffix, {1}) == {}
+
+
+@pytest.mark.parametrize("suffix,text,after", [
+    (".ts", "if (count > 10) return null;", "if (false) return null;"),
+    (".js", "if (count > 10) {\n  return res.status(409).end();\n}", "if (false) {"),
+    (".py", "if count > 10: raise ValueError", "if False: raise ValueError"),
+    (".py", "for one in all:\n    if count > 10:\n        continue", "if False:"),
+    (".rb", "raise Full if count > 10", "raise Full if false"),
+    (".rb", "raise Full unless count < 10", "raise Full unless true"),
+    (".swift", "guard count < 10 else { throw Full() }", "guard true else { throw Full() }"),
+    (".go", "if count > 10 {\n\treturn full\n}", "if false {")])
+def test_a_check_can_stop_nothing(forge, suffix, text, after):
+    names, made = zip(*broken(forge, suffix, text)[2 if text.startswith("for") else 1])
+    assert made[names.index("the condition is turned around") + 1] == after and names.count("the check never stops anything") == 1
+
+
+@pytest.mark.parametrize("suffix,text", [(".ts", "if (count > 10) {\n  add(count);\n}"), (".go", "if err != nil {\n\treturn err\n}"), (".py", "if count > 10:\n    add(count)"),
+                                         (".js", "if (count > 10) {\n  throw new Error('full');\n}"), (".py", "if count > 10:\n    raise ValueError")])  # The line below can go, which is the same.
+def test_only_a_check_that_leaves_can_stop_something(forge, suffix, text):
+    assert "the check never stops anything" not in [what for what, _ in broken(forge, suffix, text)[1]]
+
+
+def test_lines_where_a_mistake_costs_most_are_tried_first(forge, tmp_path):
+    write(tmp_path / "run/shop", {"shop.py": "".join(f"rate{number} = {number} * 2\n" for number in range(40)) + "mine = note.public or note.owner == me\n"})
+    place = forge.mutation_workspace.Workspace(tmp_path / "run/shop", tmp_path / "run/shop")
+    assert [line for _, line, _ in forge.mutation_gaps._mistakes(place, {"shop.py": set(range(1, 42))}, float("inf"))[0]][:2] == [41, 1]
 
 
 VUE = """<template>
@@ -232,7 +339,7 @@ def test_only_the_line_changes_and_the_grossest_mistake_comes_first(forge):
 def test_lines_no_test_guards(repo):
     report = gaps(repo, "--file", "cart.py")
     assert [(item["line"], item["when"]) for item in report["unnoticed"]] == [
-        (1, "“50” is “51”"), (4, "“False” is “True”"), (6, "“>” is “>=”"), (12, "“<” is “<=”"), (13, "this line is gone")]
+        (1, "“50” is “51”"), (4, "“False” is “True”"), (6, "without “member”"), (12, "“<” is “<=”"), (13, "this line is gone")]
     assert report["unnoticed"][-1]["code"] == 'raise ValueError("negative")'
     assert report["tried"] == report["noticed"] + 5 and report["tests"]["passed"] == 1
     assert report["not_loaded"] == report["cannot_change"] == [] and report["lines_left"] == 0
@@ -535,7 +642,7 @@ def test_reading_a_long_change_leaves_time_for_the_tests(forge, timed, repo, mon
     monkeypatch.setattr(forge.mutation_gaps, "_source", slowly)
     write(repo, {"late.py": "x = 1\ny = 2\n"})
     report = timed(lambda text: (5, text == CART), 100, {"cart.py": {6}, "late.py": {1, 2}})
-    assert report["noticed"] == report["tried"] == 3 and report["lines_left"] == 2 and report["cannot_change"] == []
+    assert report["noticed"] == report["tried"] == 4 and report["lines_left"] == 2 and report["cannot_change"] == []
     with pytest.raises(forge.sealed.SealError, match="reading the change took 60 of the 50 seconds"):
         timed(lambda text: (5, text == CART), 50)
 

@@ -341,12 +341,14 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
         return State("unproven", [behavior.reason]), code.moved
     if not proof:
         return State("unproven", ["its tests have not met broken code yet"], rerun=True), code.moved
-    tests = _compared(files, behavior.proof, proof["tests"], _since(proof))
+    tests = _compared(files, behavior.proof, proof["tests"], " since they last met broken code")
     moved = code.moved + tests.moved
     if tests.changed:
         return State("stale", tests.changed, tests.files, True), moved
     if tests.edited:
         return State("unproven", ["it names other tests now, which have not met broken code yet"], rerun=True), moved
+    if proof["breaks"] != [list(one) for one in behavior.breaks]:
+        return State("unproven", ["its Break lines changed since its tests last met broken code"], rerun=True), moved
     return State(*outcome(files, behavior, saved["code"], proof)), moved
 
 

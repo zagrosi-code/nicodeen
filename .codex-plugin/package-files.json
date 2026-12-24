@@ -278,6 +278,7 @@
   "scripts/forge/review_findings.py",
   "scripts/forge/review_map.py",
   "scripts/forge/review_packet.py",
+  "scripts/forge/risky_mutants.py",
   "scripts/forge/routing.py",
   "scripts/forge/rule_briefs.py",
   "scripts/forge/rule_sources.py",

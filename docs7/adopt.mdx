@@ -104,9 +104,9 @@ It says what it could not read, such as the windows of a desktop program. The ag
 
 - **It lists what the code does, not what was meant.** A bug that looks like a decision ends up as a
   sentence, so read them.
-- **`verified` is not “can't break”.** Each behavior gets up to eight small mistakes; `--each 30` tries
-  more.
+- **`verified` is not “can't break”.** Each behavior gets up to eight small mistakes, missing access
+  checks and filters first; `--each 30` tries more.
 - **Slow tests take their time.** Eight runs of a five-minute suite are forty minutes, so name the
-  fastest command that runs the area's tests.
-- It runs your code and tests with your permissions. A database they use is the same one as always, so
-  point them at a test copy.
+  fastest command for the area.
+- It runs your code and tests with your permissions, on the database they always use: point them at a
+  test copy.

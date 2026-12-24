@@ -7,7 +7,7 @@ from __future__ import annotations
 import argparse
 import codecs
 from collections import Counter, deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import contextlib
 import io
 from pathlib import Path, PurePosixPath
@@ -29,6 +29,7 @@ from . import mutation_workspace as _mutation_workspace
 from . import output as _output
 from . import policy as _policy
 from . import provenance as _provenance
+from . import risky_mutants as _risky_mutants
 from . import run_counts as _run_counts
 from . import sealed as _sealed
 from . import storage as _storage
@@ -114,18 +115,26 @@ def _asked(target: Path, places: list[str]) -> dict[str, set[int]]:
 
 def _python(text: str, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
     """The mistakes for lines of Python, as `line_mutants.mistakes` gives them for other languages. A few may not compile."""
-    order = list(PYTHON)
+    order, rows = list(PYTHON), _line_mutants.running(text, ".py").split("\n")
     found: dict[int, list[_line_mutants.Mistake]] = {}
     for mutant in sorted(_mutants.mutants(text, lines), key=lambda item: order.index(item["operator"])):
         start, end, new = mutant["edit"]
         number = mutant["operator"] == "constant" and new.lstrip("-").isdigit()
         if not number or _line_mutants.NUMBER.match(text, start):
             found.setdefault(mutant["line"], []).append((PYTHON[mutant["operator"]] or f"“{text[start:end]}” is “{new}”", (start, end, new)))
+        if mutant["operator"] == "condition" and mutant["line"] <= len(rows) and (stopped := _line_mutants.stops(rows, mutant["line"] - 1, ".py")):
+            found[mutant["line"]].append((_line_mutants.NEVER, (start, end, stopped[2])))
     return found
 
 
-def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
-    """The mistakes for these lines of a file. An error says in words why there are none."""
+def _same(text: str, one: tuple[int, int, str], other: tuple[int, int, str]) -> bool:
+    """Whether two edits make the same of a text, but for spaces."""
+    first, last = min(one[0], other[0]), max(one[1], other[1])
+    return len({"".join(f"{text[first:start]}{new}{text[end:last]}".split()) for start, end, new in (one, other)}) == 1
+
+
+def _broken(name: str, source: Source, lines: set[int]) -> tuple[dict[int, list[_line_mutants.Mistake]], set[int]]:
+    """The mistakes for these lines of a file, and the lines where one costs most. An error says in words why there are none."""
     suffix = PurePosixPath(name).suffix.lower()
     if DECLARES.search(name):
         raise ValueError("it only declares types")
@@ -137,15 +146,23 @@ def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[_line_
         raise ValueError(f"Python {platform.python_version()} can't read line {exc.lineno}: {exc.msg}") from exc
     except RecursionError as exc:
         raise ValueError("its code is nested too deeply") from exc
+    risky = _risky_mutants.mistakes(source.text, suffix, lines)
+    for line, made in risky.items():
+        found[line] = [*made, *(plain for plain in found.get(line, []) if not any(_same(source.text, plain[1], edit) for _, edit in made))]
     if not found:
         raise ValueError("nothing in these lines can be broken")
-    return found
+    return found, set(risky)
+
+
+def ordered(rows: list[Any], risky: Callable[[Any], bool]) -> list[Any]:
+    """The rows where a mistake costs most, then the others, each spread so that a short run still sees every part."""
+    return [row for _, row in sorted(enumerate(rows), key=lambda item: (not risky(item[1]), item[0] * 0.6180339887 % 1))]
 
 
 def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]], until: float) -> tuple[list[Row], dict[str, Source], dict[str, str], int]:
-    """The mistakes to try, line by line, spread so that a short run still sees every part; their files; why others have none; and
-    how many lines there was no time to read."""
+    """The mistakes to try, line by line; their files; why others have none; and how many lines there was no time to read."""
     rows: list[Row] = []
+    risky: set[tuple[str, int]] = set()
     sources, why, late = {}, {}, 0
     for name, lines in changed.items():
         if time.monotonic() > until:
@@ -155,10 +172,12 @@ def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]]
             if (raw := place.read(name)) is None:
                 raise ValueError("it is left out of the copy, like ignored folders and .env files")
             sources[name] = _source(raw, name.lower().endswith(".py"))
-            rows += [(name, line, made) for line, made in sorted(_broken(name, sources[name], lines).items())]
+            found, costly = _broken(name, sources[name], lines)
+            rows += [(name, line, made) for line, made in sorted(found.items())]
+            risky |= {(name, line) for line in costly}
         except ValueError as exc:
             why[name] = str(exc)
-    return [row for _, row in sorted(enumerate(rows), key=lambda item: item[0] * 0.6180339887 % 1)], sources, why, late
+    return ordered(rows, lambda row: row[:2] in risky), sources, why, late
 
 
 @contextlib.contextmanager
@@ -342,8 +361,8 @@ def _text(report: dict[str, Any]) -> list[str]:
             lines.extend(["", title, *(f"  {row}" for row in rows[:SHOWN]), *([f"  and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []), *end])
 
     group("No test loads", report["not_loaded"], "  With the whole file broken, the tests still pass. They may load another copy, such as an installed one.")
-    # Where not every gap is shown, one that breaks a whole line goes before a slip in a sign or a number.
-    missed = sorted(report["unnoticed"], key=lambda item: item["when"].startswith("“"))
+    # Where not every gap is shown, what costs most comes first and a slip in a sign or a number last.
+    missed = sorted(report["unnoticed"], key=lambda item: (item["when"].startswith("“"), not item["when"].startswith("without")))
     missed = sorted(missed[:SHOWN], key=lambda item: (item["path"], item["line"])) + missed[SHOWN:]
     group("No test notices when", [f"{item['path']}:{item['line']}  {item['when']}: {item['code']}" for item in missed])
     group("Not tried to the end", [*([f"{_output.plural(report['lines_left'], 'line')}: the time was up. Give it more with --budget."] if report["lines_left"] else []),

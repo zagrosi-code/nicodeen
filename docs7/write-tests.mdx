@@ -14,8 +14,8 @@ Use nicodeen to find what the tests for src/cart.js miss, and write those tests.
 
 ## What happens
 
-1. **It finds the gaps.** It makes one mistake at a time, such as a line gone, a condition turned
-   around or `>` for `>=`, and runs your tests on each.
+1. **It finds the gaps.** It makes one mistake at a time, such as a line gone, an access check or a
+   filter left out, or `>` for `>=`, and runs your tests on each.
 2. **It picks what matters.** Money, lost data and who may see what come first.
 3. **It takes the expected result from outside the code:** your docs, types, callers or you. A test
    copied from the code agrees with its mistakes.
@@ -31,10 +31,12 @@ because the code is wrong has found a bug: you see it before the code changes.
 For a small cart whose two tests both pass:
 
 ```text
-20 small mistakes in 1 file, one at a time: the tests noticed 11 (3 s).
+15 small mistakes in 1 file, one at a time: the tests noticed 10 (5 s).
 
 No test notices when
+  cart.js:2  “50” is “51”: const FREE_FROM = 50;
   cart.js:6  “>” is “>=”: if (subtotal > FREE_FROM && member) {
+  cart.js:19  “<” is “<=”: if (price < 0) {
   cart.js:20  this line is gone: throw new Error("negative");
   cart.js:28  this line is gone: await store.write(this.items);
 ```

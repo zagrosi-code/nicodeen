@@ -106,7 +106,7 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
     try:
         saved = _observed.load(area.folder)
     except ValueError as error:
-        return {"area": name, "requirements": {}, "findings": [str(error)], "notes": []}
+        return {"area": name, "requirements": {}, "mistakes": {}, "findings": [str(error)], "notes": []}
     for own, (state, moved) in _observed.states(area, saved, files, product.said).items():
         behavior, held = area.behaviors[own], saved["requirements"].get(own)
         rows[own] = {"title": behavior.title, "state": state.state, "why": state.why, "rerun": state.rerun}
@@ -135,7 +135,8 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
             notes.append(f"{odd.id} waits for the user: {odd.what} Keep, fix or drop?")
         elif odd.requirement and odd.requirement not in (area.behaviors if odd.ruling == "keep" else product.said):
             findings.append(f"{odd.id} became {odd.requirement}, which has no {'entry here' if odd.ruling == 'keep' else f'sentence in {product.brief}'}.")
-    return {"area": name, "requirements": rows, "findings": findings + coverage, "notes": notes}
+    met = [held["proof"] for own, row in rows.items() if row["state"] in ("verified", "partly-proven") and (held := saved["requirements"][own])]
+    return {"area": name, "requirements": rows, "mistakes": {field: sum(proof[field] for proof in met) for field in ("noticed", "tried", "possible")}, "findings": findings + coverage, "notes": notes}
 
 
 def _unclear(files: _places.Files, own: str, cited: list[str]) -> list[str]:
@@ -255,8 +256,9 @@ def text(payload: dict[str, Any]) -> list[str]:
         if payload["not_recorded"]:
             lines.append(f"Not recorded, for what the lines below say: {', '.join(payload['not_recorded'])}")
     for area in payload["areas"]:
-        counts = Counter(row["state"] for row in area["requirements"].values())
-        lines.append(f"{area['area']}: {_output.plural(sum(counts.values()), 'requirement')}" + (": " + ", ".join(f"{counts[one]} {one}" for one in ORDER if counts[one]) if counts else ""))
+        counts, met = Counter(row["state"] for row in area["requirements"].values()), area["mistakes"]
+        lines.append(f"{area['area']}: {_output.plural(sum(counts.values()), 'requirement')}" + (": " + ", ".join(f"{counts[one]} {one}" for one in ORDER if counts[one]) if counts else "")
+                     + (f". Their tests noticed {met['noticed']} of {_output.plural(met['tried'], 'mistake')} ({met['possible']} possible)" if met.get("tried") else ""))
         for own, row in area["requirements"].items():
             if row["state"] in ("partly-proven", "unproven"):
                 lines.append(f"  {own} {row['title']}: {row['state']}. {'; '.join(row['why'][:3])}" + (f"; and {len(row['why']) - 3} more" if len(row["why"]) > 3 else ""))
