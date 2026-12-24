@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+import json
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
-import shlex
 from shlex import quote
 from typing import Any, NamedTuple
 
 from ..testing import mutation_plan as _mutation_plan
-from .test_finder import MARK, NEEDED as BROUGHT, text_of
+from . import node_scripts as _node_scripts
+from .node_scripts import Call
+from .test_finder import ENDING, MARK, NEEDED as BROUGHT, SCRIPTS, text_of
 
 IMPORTS = re.compile(r"""["'](vitest|@jest/globals|node:test|bun:test|@playwright/test|mocha|ava)["']""")
-RUNNERS = {"@jest/globals": "jest", "@playwright/test": "playwright"}  # The names of those that a test imports by another one.
+RUNNERS = {"@jest/globals": "jest", "@playwright/test": "playwright", "node:test": "node", "bun:test": "bun"}  # The names of those that a test imports by another one.
+# Where a test gets `test` from: the names it brings in and the path, for an import and for what Node had before.
+GETS = re.compile(r"""^(?:(?:im|ex)port\s+(?:[\w$]+\s*,\s*)?\{([^{}]*)\}\s*from\s*|(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*require\(\s*)["'](\.[^"'\n]*)["']""", re.MULTILINE)
 BROWSER = re.compile(r"\.e2e\.|(?:^|/)(?:e2e|playwright)/")
 # Runners whose commands need more than a file: Cypress a server, and Deno the rights that a test is given.
 ELSEWHERE = re.compile(r"\.cy\.\w+$|(?:^|/)cypress/"), re.compile(r"\bDeno\.test\b|[\"'](?:jsr:|https://deno\.land/)")
@@ -23,44 +27,25 @@ LOCKS = {"pnpm-lock.yaml": "pnpm exec", "yarn.lock": "yarn", "bun.lock": "bunx",
 BY_SCRIPT = {"npx": "npm run {} --", "pnpm exec": "pnpm run {}", "yarn": "yarn run {}", "bunx": "bun run {}"}
 # A `test` script that only says how else to run them, unlike the one that npm writes into every new package.
 SAYS = re.compile(r"\s*(?:echo|node -e)\b(?!.*no test specified)")
-# What a script may add to its runner without changing what a test needs: it watches, counts, reports, stops early or looks into folders.
-PLAIN = re.compile(r"(?:run|watch|dev|--?(?:run|watch\w*|no-watch|coverage\S*|ci|silent|verbose|runInBand|i|bail\S*|b|maxWorkers\S*|w|passWithNoTests|forceExit|detectOpenHandles|no-?cache|colou?rs?|logHeapUsage"
-                   r"|reporters?\S*|ui|open|update\w*|u|only\w+|o|changed\w*|exit|inspect\S*|recursive))$")
-# Those that pass over some tests, by what they are called or by what changed, so that a file may be left out without a word.
-NARROWS = re.compile(r"--?(?:only\w+|o|changed\w*|shard|testNamePattern|testPathPatterns?|f?grep|g|f|match|m|findRelatedTests)$")
-# Those that a value follows, and those of Jest after which it reads on until the next option. A word after any other is taken for a file.
-VALUED = re.compile(r"--?(?:c|config|env\w*|testEnvironment|maxWorkers|minWorkers|maxConcurrency|concurrency|r|root|rootDir|dir|mode|project|pool|reporter|reporter-options?|R|O|outputFile|t|\w*[tT]imeout|T|seed|bail"
-                    r"|retry|retries|slow|s|jobs|j|coverage[A-Z]\w+|collectCoverageFrom|testRunner|testSequencer|testResultsProcessor|moduleNameMapper|preset|resolver|transform|global[A-Z]\w+|cacheDirectory"
-                    r"|workspace|exclude|require|import|loader|experimental-loader|file|extension|ignore|package|node-option|n|node-arguments|tsconfig)$")
-LISTED = re.compile(r"--(?:selectProjects|ignoreProjects|projects|roots|\w+Patterns|setupFiles\w*|reporters|coverageReporters|testMatch|testRegex|moduleDirectories|moduleFileExtensions|modulePaths|snapshotSerializers)$")
-LAUNCHERS = re.compile(r"(?:npx|bunx|yarn|pnpm|npm|exec|run|--)$")
-COUNTS = re.compile(r"(?:c8|nyc|--?coverage\S*)$")
-SHELLS = frozenset({"node", "tsx", "ts-node", "sh", "bash"})  # What starts a script of the project's own.
-# A step that comes before the tests and makes nothing that they need.
-CHECKS = re.compile(r"(?i)\b(?:\w*lint\w*|prettier|biome|format\w*|types?|typecheck|check\w*|tsc\b.*--?noEmit|rimraf|rm|del|clean\w*|echo)\b")
 LOADS = re.compile(r"\s(?:-r|--(?:require|import|loader|experimental-loader))[\s=]")  # What Mocha needs before it reads TypeScript.
-# How Node and Bun are told to run tests, with what stands before and after that.
-BUILT_IN = re.compile(r"((?:\b[A-Z_][A-Z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S*)\s+)*)\b(node|tsx|bun)\b((?:(?![&|;])[^\n])*?)\s(--test|test)\b((?:(?![&|;])[^\n])*)")
-# Options without which a test may not even load: what is imported first, how files are compiled, which settings are read.
-NEEDED = re.compile(r"(?<!\S)--?(?:(?:import|require|r|loader|experimental-loader|env-file|conditions|C|preload|jsx-[\w-]+|tsconfig)(?:=|\s+)(?:'[^']*'|\"[^\"]*\"|\S+)|experimental-[\w-]+)")
 TOP = re.compile(r"^(?:(?:import|export|\})(?!\w)|(?:const|let|var)\b.*\brequire\().*", re.MULTILINE)  # Brings something in, unlike a line that tells of it in a string.
 BY_ITSELF = re.compile(r"(?:^|\s)node(?: --experimental-[\w-]+)* --test$")  # Node then takes each path as it stands.
+ALONE = {"node": "node --test", "bun": "bun test"}  # What runs a test where no script tells how.
 # What the name of a script says besides that: nothing, that it runs the same tests in another way, or which kind of tests.
-SAME = frozenset("test tests run js ts all jest vitest mocha ava".split())
+SAME = frozenset("test tests run js ts all jest vitest mocha ava node bun".split())
 OTHERWISE = frozenset("watch cov coverage ci debug ui update u dev inspect once fast silent verbose changed staged open report bench".split())
 KINDS = frozenset("e2e unit integration browser acceptance functional system smoke component contract performance perf".split())
-STEPS = re.compile(r"&&|\|\||[;|]")  # What parts the commands of a script.
-# The files that a runner reads by itself, whoever starts it.
-SETTINGS = {"jest": ("jest.config.",), "vitest": ("vitest.config.", "vitest.workspace.", "vite.config."), "mocha": (".mocharc.",), "ava": ("ava.config.",)}
-
-
-class Call(NamedTuple):
-    """How a script calls its runner."""
-    needs: tuple[str, ...] = ()  # What it sets or gives the runner that a test may need.
-    alone: bool = True  # Whether it takes one more file, and runs only that one then.
-    built: bool = False  # Whether something is made before the tests run.
-    direct: bool = True  # Whether the runner itself reads what is added to the script.
-    counts: bool = False  # Whether it measures which lines run, and may fail for too few.
+SETTINGS = {"vitest": re.compile(r"vitest\.(?:config|workspace)\.\w+$|vite\.config\.\w+$"), "jest": re.compile(r"jest\.config\.\w+$"), "mocha": re.compile(r"\.mocharc\.\w+$"),
+            "ava": re.compile(r"ava\.config\.\w+$")}
+# Where they say which files are tests and which are not, and what counts as one where they don't. Other lists have such a key too.
+LISTS = re.compile(r"""(?<![\w.])["']?(include|exclude|testMatch|testRegex|testPathIgnorePatterns|files)["']?\s*:\s*(\[(?:[^\]"'`]|"[^"\n]*"|'[^'\n]*'|`[^`\n]*`)*+\]|"[^"\n]*"|'[^'\n]*')""")
+LEFT_OUT = frozenset({"exclude", "testPathIgnorePatterns"})
+KEYS = {"vitest": ("include", "exclude"), "jest": ("testMatch", "testRegex", "testPathIgnorePatterns"), "ava": ("files",)}
+ITEM = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
+NO_TESTS = re.compile(r"""(?m)^\s*//.*|\bcoverage["']?\s*:\s*\{(?:[^{}]|\{[^{}]*\})*+\}""")  # Comments, and the files whose lines are counted.
+FOR_TESTS = re.compile(r"(?i)test|spec")
+PROJECTS = re.compile(r"\b(?:projects|\w*[wW]orkspace)\b")  # Each may have settings of its own.
+USUAL = {"vitest": ("**/*.{test,spec}.?(c|m)[jt]s?(x)",), "jest": ("**/__tests__/**/*.?([mc])[jt]s?(x)", "**/?(*.)+(spec|test).?([mc])[jt]s?(x)")}
 
 
 class Package(NamedTuple):
@@ -73,7 +58,28 @@ class Package(NamedTuple):
     front: str  # What starts a program that the package brings along.
 
     def settings(self, runner: str) -> list[str]:
-        return [name for name in self.names if name.startswith(tuple(str(PurePosixPath(self.folder) / start) for start in SETTINGS[runner]))]
+        """The files with settings that a runner reads by itself, whoever starts it."""
+        front = "" if self.folder == "." else f"{self.folder}/"
+        found = [name for name in self.names if name.startswith(front) and SETTINGS[runner].match(name, len(front))] if runner in SETTINGS else []
+        return [name for name in found if "/vite.config." not in f"/{name}"] or found
+
+    def made_for(self, runner: str) -> bool:
+        """Whether the package holds settings for a runner. Those of Vite may be for a site alone."""
+        return runner in SETTINGS and (runner in self.manifest or any("/vite.config." not in f"/{name}" or re.search(r"\bvitest\b|\btest\s*:", text_of(self.root, name)) for name in self.settings(runner)))
+
+    def asks(self, runner: str) -> bool:
+        return any(isinstance(group := self.manifest.get(kind), dict) and runner in group for kind in ("dependencies", "devDependencies"))
+
+    def calls(self, runner: str) -> dict[str, Call]:
+        found = {name: _node_scripts.calls(line, runner, self.scripts, self.front) for name, line in self.scripts.items()}
+        return {name: call for name, call in found.items() if call}
+
+
+class Choice(NamedTuple):
+    """The script that runs the tests one belongs to, among those that start a runner."""
+    script: str | None  # None where that can't be told, and no name where no script starts the runner.
+    call: Call = Call()
+    rank: int = 0  # 3 where it names the file or its folder, 2 where it is called after them, 1 where it is the usual one, and -1 where it runs others.
 
 
 def above(names: Collection[str], path: str, *files: str) -> tuple[str, str]:
@@ -97,27 +103,41 @@ def command(root: Path, names: Collection[str], test: str, text: str) -> str | N
     """The command for a test, or None where the project's files leave it open."""
     if any(where.search(held) for where, held in zip(ELSEWHERE, (test, text))):
         return None
-    named = IMPORTS.search(text)
-    wanted = RUNNERS.get(named[1], named[1]) if named else ""
+    wanted = _named(root, names, test, text)
     if wanted == "playwright":
         return _in_a_browser(names, test)
-    folder, _ = above(names, test, "package.json")
+    folder = nearest = above(names, test, "package.json")[0]
     while folder:
-        manifest, runner = _mutation_plan._manifest(root / folder), _mutation_plan._runner(root / folder)
-        scripts = {name: line for name, line in (manifest.get("scripts") or {}).items() if isinstance(line, str)}
+        manifest = _mutation_plan._manifest(root / folder)
+        scripts = {name: line for name, line in held.items() if isinstance(line, str)} if isinstance(held := manifest.get("scripts"), dict) else {}
         package = Package(root, names, folder, manifest, scripts, _front(names, folder))
         if SAYS.match(scripts.get("test", "")):
-            return None
-        if not wanted and BROWSER.search(test) and re.search(r"\bplaywright\b", f"{[*scripts.values()]} {manifest.get('dependencies')} {manifest.get('devDependencies')}"):
+            if folder == nearest:
+                return None
+            break
+        if not wanted and BROWSER.search(test) and (package.asks("playwright") or package.asks("@playwright/test") or re.search(r"\bplaywright\b", " ".join(scripts.values()))):
             return _in_a_browser(names, test)
-        if runner and wanted in ("", runner):
-            given = _by_runner(package, runner, test)
-            return given and inside(folder) + given
-        told = next((told for name, line in scripts.items() if name.startswith("test") and (told := _built_in(line, package.front, wanted))), "")
-        if own := told or {"node:test": "node --test", "bun:test": "bun test"}.get(wanted):
-            return f"{inside(folder)}{own} {below(folder, test)}" if not BY_ITSELF.search(own) or _all_there(names, test, text) else None
+        if runners := _at_work(package, wanted):
+            apart = folder != nearest and wanted in ALONE  # Then what tells how to run the tests of other packages says nothing of this one.
+            given = _by_runner(package, runners, test, text, apart)
+            if given or not apart:
+                return given and inside(folder) + given
         folder = "" if folder == "." else above(names, folder, "package.json")[0]
-    return None
+    return f"{inside(nearest)}{ALONE[wanted]} {below(nearest, test)}" if nearest and wanted in ALONE and (wanted == "bun" or _all_there(names, test, text)) else None
+
+
+def _named(root: Path, names: Collection[str], test: str, text: str) -> str:
+    """The runner that a test imports, by itself or by way of a file of the project that it gets `test` from, or "" where neither names one."""
+    for _ in range(4):
+        if found := IMPORTS.search(text):
+            return RUNNERS.get(found[1], found[1])
+        path = next((path for brought, took, path in GETS.findall(text) if re.search(r"\b(?:test|it)\b", brought or took)), None)
+        whole = path and posixpath.normpath(posixpath.join(posixpath.dirname(test), path))
+        test = next((name for name in (whole, *(f"{ENDING.sub('', whole)}{end}{ending}" for end in ("", "/index") for ending in SCRIPTS)) if name in names), "") if whole else ""
+        if not test:
+            return ""
+        text = text_of(root, test)
+    return ""
 
 
 def _front(names: Collection[str], folder: str) -> str:
@@ -136,16 +156,32 @@ def _all_there(names: Collection[str], test: str, text: str) -> bool:
     return all(any(f"{path}{rest}" in names for rest in rests) for path in paths)
 
 
-def _by_runner(package: Package, runner: str, test: str) -> str | None:
-    """The command for a runner of scripts, or None where it would not take the file, or not with what the project gives it elsewhere."""
-    file, path = PurePosixPath(test), posixpath.relpath(test, package.folder)
-    special = re.search(r"[^\w./@ -]", path)
-    if runner in ("jest", "vitest") and not MARK.search(file.stem) and "__tests__" not in file.parts or runner in ("mocha", "ava") and special:
-        return None  # The first two take a test by its name, and the others read a path as a pattern.
-    found = _script_for(path, runner, package.scripts)
-    if found is None or runner == "mocha" and not _mocha_takes(package, file.suffix, package.scripts.get(found[0], "")):
+def _at_work(package: Package, wanted: str) -> list[str]:
+    """The runners that the scripts of a package start or that it has settings for, or else those it asks for; just the `wanted` one of them for a
+    test that names it."""
+    found = [runner for runner in (*SETTINGS, *ALONE) if wanted in ("", runner) and (package.calls(runner) or package.made_for(runner))]
+    return found or [runner for runner in SETTINGS if wanted in ("", runner) and package.asks(runner)]
+
+
+def _by_runner(package: Package, runners: list[str], test: str, text: str, apart: bool) -> str | None:
+    """The command for the runner that takes a test, or None where none would, more than one might, or not with what the project gives it elsewhere."""
+    path = posixpath.relpath(test, package.folder)
+    choices = {runner: _script_for(path, runner, package) for runner in runners}
+    # One whose scripts run other files is a guess, and good enough only where there is no choice.
+    choices = {runner: choice for runner, choice in choices.items() if _meant(package, runner, choice.call, path)
+               and (choice.rank >= 0 or len(runners) == 1 and not apart and MARK.search(PurePosixPath(path).stem))}
+    best = max((choice.rank for choice in choices.values()), default=0)
+    likely = [runner for runner, choice in choices.items() if choice.rank == best]
+    if len(likely) != 1 or choices[runner := likely[0]].script is None:
         return None
-    script, call = found
+    script, call, _ = choices[runner]
+    special = re.search(r"[^\w./@ -]", path)
+    if runner in ("mocha", "ava", "node") and special:
+        return None  # They read a path as a pattern.
+    if call.line:
+        return f"{call.line} {quote(path)}" if not BY_ITSELF.search(call.line) or _all_there(package.names, test, text) else None
+    if runner == "mocha" and not _mocha_takes(package, call, path, package.scripts.get(script, "")):
+        return None
     if not script and (test_by := package.scripts.get("test")) and "no test specified" not in test_by and runner not in package.manifest and not package.settings(runner):
         return None  # Something else starts the runner, and nothing tells with what.
     if not call.needs:
@@ -157,17 +193,54 @@ def _by_runner(package: Package, runner: str, test: str) -> str | None:
     return " ".join([BY_SCRIPT[package.front].format(quote(script)), *given, quote(path)])
 
 
-def _mocha_takes(package: Package, ending: str, script: str) -> bool:
-    """Whether Mocha runs only the file it is given, though its settings may name others, and is set up to read it."""
-    own, settings = package.manifest.get("mocha"), package.settings("mocha")
+def _meant(package: Package, runner: str, call: Call, path: str) -> bool:
+    """Whether a runner takes a file for a test, by the patterns in the settings it reads, or else by its usual ones."""
+    if any(re.match(r"--test(?:Match|Regex)", need) for need in call.needs):
+        return True
+    named = next((need.partition("=")[2] or (*call.needs, "")[at + 1] for at, need in enumerate(call.needs) if re.match(r"(?:-c|--config)(?:=|$)", need)), None)
+    files = package.settings(runner) if named is None else [posixpath.normpath(posixpath.join(package.folder, named))]
+    own = json.dumps(package.manifest[runner]) if named is None and runner in package.manifest else ""
+    texts = [NO_TESTS.sub("", text) for text in (own, *(text_of(package.root, name) for name in files))]
+    lists = [(key, held) for text in texts for key, held in LISTS.findall(text) if key in KEYS.get(runner, ())]
+    items = [(key, re.sub(r"\\(.)", r"\1", item).removeprefix("<rootDir>/")) for key, held in lists for item in ITEM.findall(held)]
+    taken = [(key, item) for key, item in items if key not in LEFT_OUT and (key != "include" or FOR_TESTS.search(item) and "-d." not in item)]
+    file, one = PurePosixPath(path), not any(map(PROJECTS.search, texts))
+    if one and any(_fits(key, item, str(place)) for key, item in items if key in LEFT_OUT for place in (file, *file.parents)):
+        return False
+    if any(_fits(key, item, path) for key, item in taken) or runner not in USUAL and not taken:
+        return True
+    if taken and one and not any(re.search(r"\w", ITEM.sub("", held)) for key, held in lists if key not in LEFT_OUT):  # A name there stands for others.
+        return False
+    # Settings may name more where nobody here reads it.
+    return bool(MARK.search(file.stem)) or "__tests__" in file.parts if files or own else any(_node_scripts.fits(item, path) for item in USUAL[runner])
+
+
+def _fits(key: str, item: str, path: str) -> bool:
+    """Whether one of those patterns fits a path. An expression that is wrong, or that might take long to try, says nothing against a test."""
+    if key not in ("testRegex", "testPathIgnorePatterns"):
+        return _node_scripts.fits(item, path)
+    try:
+        return bool(re.search(item, path)) if len(re.findall(r"[*+{]", item)) < 4 and not re.search(r"\)[*+{]", item) else key == "testRegex"
+    except re.error:
+        return key == "testRegex"
+
+
+def _mocha_takes(package: Package, call: Call, path: str, script: str) -> bool:
+    """Whether Mocha runs only the file it is given, though its settings may name others, with all that it reads first, and is set up to read it."""
+    own, settings, file = package.manifest.get("mocha"), package.settings("mocha"), PurePosixPath(path)
     if "--config" in script or isinstance(own, dict) and "spec" in own or any(re.search(r"\bspec\b", text_of(package.root, name)) for name in settings):
         return False
-    return bool(own or settings or LOADS.search(script)) or ending not in (".ts", ".tsx", ".mts", ".cts")
+    if any(word.suffix and word != file and not MARK.search(word.stem) and not _node_scripts.WILD.search(str(word)) for word in map(PurePosixPath, call.files)):
+        return False  # A file that is no test sets something up for them.
+    return bool(own or settings or LOADS.search(script)) or file.suffix not in (".ts", ".tsx", ".mts", ".cts")
 
 
-def _script_for(path: str, runner: str, scripts: dict[str, str]) -> tuple[str, Call] | None:
-    """The script that runs the tests this one belongs to, and how it calls the runner; no name where none calls it, and None where that can't be told."""
-    calls = {name: call for name, line in scripts.items() if (call := _call(line, runner, scripts))}
+def _script_for(path: str, runner: str, package: Package) -> Choice:
+    """The script that runs the tests this one belongs to, and how it calls the runner."""
+    scripts, calls = package.scripts, package.calls(runner)
+    named = {name: _node_scripts.takes(call, runner, path) for name, call in calls.items()}
+    others = calls and all(took is False for took in named.values())
+    calls = {name: call for name, call in calls.items() if others or named[name] is not False}
     # One that watches or counts runs what another one does.
     calls = {name: call for name, call in calls.items() if _words(name).isdisjoint(OTHERWISE)} or calls
     parts = {name: {re.sub(r"^tests?-|-tests?$", "", part) for part in name.lower().split(":")} - SAME for name in scripts}
@@ -177,73 +250,16 @@ def _script_for(path: str, runner: str, scripts: dict[str, str]) -> tuple[str, C
                                             or name in calls and not _words(name) & KINDS and parts[name] & {*re.split(r"[/.]", path.lower())})]
     least = min((len(parts[name] - held) for name in fitting), default=0)
     fitting = [name for name in fitting if len(parts[name] - held) == least]
-    fitting = fitting or [name for name in calls if name == "test"] or [name for name in calls if parts[name] == {"unit"}] or [name for name in calls if not parts[name]] or [*calls]
-    if not fitting:
-        return "", Call()
-    first, *others = sorted(fitting, key=len)
+    usual = [name for name in calls if name == "test"] or [name for name in calls if parts[name] == {"unit"}] or [name for name in calls if not parts[name]]
+    if not (chosen := fitting or usual or [*calls]):
+        return Choice("")
+    first, *rest = sorted(chosen, key=len)
     call = calls.get(first)
-    if call is None or call.built or any(name not in calls or calls[name].needs != call.needs for name in others) or not _checks(scripts.get(f"pre{first}", "echo"), runner):
-        return None
-    return first, call
+    if call is None:
+        return Choice(None, rank=-1)
+    sure = not call.built and all(name in calls and calls[name].needs == call.needs for name in rest) and _node_scripts.checks(scripts.get(f"pre{first}", "echo"), runner)
+    return Choice(first if sure else None, call, -1 if others else 3 if named[first] else 2 if fitting else 1 if usual else 0)
 
 
 def _words(name: str) -> set[str]:
     return {*re.findall(r"[a-z0-9]+", name.lower())}
-
-
-def _checks(line: str, runner: str) -> bool:
-    """Whether these commands make nothing that the tests need. Vitest compiles what it reads, so that a compiler before it only checks."""
-    return all(CHECKS.search(step) or runner == "vitest" and re.search(r"\btsc\b", step) for step in STEPS.split(line))
-
-
-def _call(line: str, runner: str, scripts: Collection[str]) -> Call | None:
-    """How a script calls this runner, or None where it does not, or only by way of another script."""
-    parts = STEPS.split(line)
-    for number, part in enumerate(parts):
-        if not re.search(rf"\b_?{runner}\b", part) or runner in scripts and re.search(rf"\b(?:run|yarn|npm|pnpm)\s+{runner}\b", part):
-            continue
-        try:
-            words = shlex.split(part)
-        except ValueError:
-            return Call((part,), alone=False)
-        program = next((at for at, word in enumerate(words) if re.fullmatch(rf"(?:.*/)?_?{runner}(?:\.[cm]?js)?", word)), -1)
-        # Else a script of the project's own may be called after it. Other words only speak of it, such as the name of a rule for its files.
-        own = next((at for at, word in enumerate(words) if word not in SHELLS), 0)
-        if program >= 0 or re.search(rf"\b{runner}\b", words[own]):
-            needs, alone = _given(words, max(program, own), runner)
-            built = number > 0 and not _checks("&&".join(parts[:number]), runner)
-            return Call(needs if program >= 0 else (words[own], *needs), alone and len(parts) == 1, built, program >= 0, any(map(COUNTS.match, words)))
-    return None
-
-
-def _given(words: list[str], at: int, runner: str) -> tuple[tuple[str, ...], bool]:
-    """What a command sets or gives the runner that is its word `at` and that a test may need, and whether one more file would be all that it runs."""
-    def plain(word: str) -> bool:
-        return bool(PLAIN.match(word) or COUNTS.match(word)) and not (runner == "mocha" and word in ("--ui", "-u"))  # Where they name the way tests are written.
-
-    def narrows(option: str) -> bool:
-        """Whether it passes over some tests, or starts a watcher that does not end; Vitest does end when it is told to run."""
-        return bool(NARROWS.match(option) or re.match("-t$" if runner == "vitest" else "--watch|-t$" if runner == "jest" else "--watch|-w$", option))
-
-    needs, alone, before = [word for word in words[:at] if not LAUNCHERS.match(word) and word not in SHELLS and not plain(word)], True, ""
-    for word in words[at + 1:]:
-        option = word.partition("=")[0]
-        if word.startswith("-"):
-            needs += [word] if word != "--" and not plain(word) else []
-            alone = alone and not narrows(option)
-            before = option if runner == "jest" and LISTED.match(option) else word
-        elif VALUED.match(before) or NARROWS.match(before) or runner == "jest" and LISTED.match(before):
-            needs += [word] if not plain(before) else []
-            before = before if LISTED.match(before) else ""
-        elif not plain(word):
-            alone = False
-    return tuple(needs), alone
-
-
-def _built_in(line: str, front: str, wanted: str) -> str:
-    """How a script starts the tests of Node or Bun, with what they need to load, or "" where it does not, or starts others than those `wanted`."""
-    found = BUILT_IN.search(line)
-    if not found or (found[2] == "bun") is not (found[4] == "test") or found[3].strip() == "run" or wanted not in ("", "bun:test" if found[2] == "bun" else "node:test"):
-        return ""
-    needed = "".join(f" {option}" for option in NEEDED.findall(f"{found[3]} {found[5]}"))
-    return f"{found[1]}{front + ' ' if found[2] == 'tsx' else ''}{found[2]}" + (f" test{needed}" if found[2] == "bun" else f"{needed} --test")

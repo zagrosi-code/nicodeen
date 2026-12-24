@@ -409,6 +409,7 @@
   "scripts/forge/search/ceilings.py",
   "scripts/forge/search/code_search.py",
   "scripts/forge/search/issue_titles.py",
+  "scripts/forge/search/node_scripts.py",
   "scripts/forge/search/obstacles.py",
   "scripts/forge/search/own_code.py",
   "scripts/forge/search/past_changes.py",
