@@ -346,6 +346,7 @@
   "scripts/forge/parallel/parallel_marker.py",
   "scripts/forge/parallel/parallel_merge.py",
   "scripts/forge/parallel/parallel_packet.py",
+  "scripts/forge/parallel/parallel_processes.py",
   "scripts/forge/parallel/parallel_rehearse.py",
   "scripts/forge/parallel/parallel_run.py",
   "scripts/forge/parallel/parallel_scope.py",

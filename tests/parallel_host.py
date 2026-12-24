@@ -247,6 +247,17 @@ def outlive(section: Section) -> None:
     time.sleep(LONGEST)
 
 
+def leave(section: Section) -> None:
+    """Build, and leave three programs behind, each in a session of its own: two servers in its folder, of which one does not listen, and a daemon elsewhere."""
+    place = Path(__file__).parent
+    for name, folder, listens in (("server", section.folder, "SIG_DFL"), ("deaf", section.folder, "SIG_IGN"), ("daemon", place, "SIG_DFL")):
+        code = f"import signal, time; signal.signal(signal.SIGTERM, signal.{listens}); print(flush=True); time.sleep({LONGEST})"
+        child = subprocess.Popen([sys.executable, "-c", code], cwd=folder, start_new_session=True, stdout=subprocess.PIPE)
+        child.stdout.readline()
+        (place / name).write_text(str(child.pid))
+    build(section)
+
+
 def main() -> None:
     global HOST
     HOST = {"claude": Claude, "codex": Codex}[sys.argv[1]](sys.argv[2:])

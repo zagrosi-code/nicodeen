@@ -8,12 +8,11 @@ another program later.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import time
@@ -21,13 +20,13 @@ from typing import Any, NamedTuple
 import uuid
 
 from .. import CLI_PATH
-from ..core import child_process as _child_process
 from ..core import storage as _storage
 from . import parallel_checks as _checks
 from . import parallel_hosts as _hosts
 from . import parallel_ledger as _ledger
 from . import parallel_marker as _marker
 from . import parallel_packet as _packet
+from . import parallel_processes as _processes
 from . import parallel_worktree as _worktree
 
 JOB, PROMPT, OUTPUT, ERRORS, STOP, PROCESS, EXIT = "job.json", "prompt", "out.jsonl", "err.log", "stop", "process.json", "exit.json"
@@ -35,7 +34,6 @@ ALIVE = "alive.lock"  # Held by whoever watches an agent, and by the agent. The 
 SLEPT = "slept.json"  # How long the computer slept meanwhile, and as a file its last awakening.
 NAP_SECONDS, BEAT_SECONDS = 60, 5  # A clock is set right by less than the first one.
 BEGIN_SECONDS = 60  # For the process that watches an agent to start, on a busy machine.
-END_SECONDS = 5  # For an agent to save its conversation when it is told to end.
 QUIET_MINUTES = 15  # Longer than any one check that a host runs in the foreground.
 WORKS, QUIET, ENDED, DEAD, NONE = "works", "quiet", "ended", "dead", "not started"
 STOPPED, LATE = "it was stopped", "it began too late"
@@ -247,9 +245,10 @@ def supervise(args: argparse.Namespace) -> int:
 def _watch(folder: Path, job: dict[str, Any], alive: int) -> tuple[int | None, str]:
     """Run an agent to its end. Return its exit code, and what ended it unless it did that by itself."""
     desk = _worktree.Desk(job["number"], Path(job["root"]), Path(job["worktree"]))
-    code, why, slept = None, "", 0.0
+    code, why, slept, mark = None, "", 0.0, uuid.uuid4().hex
     with (folder / PROMPT).open("rb") as prompt, (folder / OUTPUT).open("ab") as output, (folder / ERRORS).open("ab") as errors:
-        options: dict[str, Any] = {"cwd": desk.folder, "env": _hosts.environment(_worktree.environment(desk)), "stdin": prompt, "stdout": output, "stderr": errors}
+        env = {**_hosts.environment(_worktree.environment(desk)), _processes.MARK: mark}
+        options: dict[str, Any] = {"cwd": desk.folder, "env": env, "stdin": prompt, "stdout": output, "stderr": errors}
         try:
             if os.name == "nt":
                 process = subprocess.Popen(job["argv"], creationflags=0x08000000 | 0x200, **options)  # CREATE_NO_WINDOW and a group of its own.
@@ -273,52 +272,8 @@ def _watch(folder: Path, job: dict[str, Any], alive: int) -> tuple[int | None, s
                     beat = moment + BEAT_SECONDS
                 why = _ended(folder) or (f"its {job['seconds'] / 60:g} minutes were over" if moment > until else "")
         finally:
-            code = _end(process, code)
+            code = _processes.end(process, code, mark, desk.folder)
     return code, why
-
-
-def _processes(folder: Path = Path("/proc")) -> Iterator[tuple[str, str]]:
-    """The number of every process and of the one that started it. Linux has them in files, and its small images have no `ps`."""
-    for path in folder.glob("[0-9]*/stat"):
-        try:
-            yield path.parent.name, path.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[1]
-        except (IndexError, OSError):
-            pass  # It ended meanwhile.
-    if not (folder / "self").exists():
-        listed = _child_process.execute(["ps", "-A", "-o", "pid=,ppid="], Path.cwd(), timeout=END_SECONDS, output_limit=8 << 20)["stdout"]
-        yield from (pair for line in listed.splitlines() if len(pair := tuple(line.split())) == 2)
-
-
-def _below(process: int) -> list[int]:
-    """Every process that one started, directly or not. Codex gives each command that it runs a session of its own, which a signal to the group misses."""
-    under: dict[int, list[int]] = {}
-    for child, parent in _processes():
-        if child.isdigit() and parent.isdigit():
-            under.setdefault(int(parent), []).append(int(child))
-    found, left = [], [process]
-    while left:
-        left += (more := under.get(left.pop(), []))
-        found += more
-    return found
-
-
-def _end(process: subprocess.Popen, code: int | None) -> int | None:
-    """End an agent with everything it started, and let it save its conversation first."""
-    below = []
-    if code is None and os.name != "nt":
-        below = _below(process.pid)
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.wait(END_SECONDS)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    _child_process._terminate(process)
-    for other in below:
-        try:
-            os.kill(other, signal.SIGKILL)
-        except OSError:
-            pass  # It ended with the agent.
-    return process.poll()
 
 
 def stop(run: _ledger.Run, worker: _ledger.Worker) -> str:
@@ -330,7 +285,7 @@ def stop(run: _ledger.Run, worker: _ledger.Worker) -> str:
         return ""
     folder = run.files(worker, attempt)
     (folder / STOP).touch()  # Whoever watches it reads this also before it starts the agent.
-    until = time.monotonic() + END_SECONDS + BEGIN_SECONDS
+    until = time.monotonic() + _processes.END_SECONDS + BEGIN_SECONDS
     while pulse(run, worker).at_work:
         if time.monotonic() > until:
             return f"what watched it is gone, but the agent still works, as process {_file(folder, PROCESS).get('id')}: end that one"

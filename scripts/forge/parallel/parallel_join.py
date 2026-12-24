@@ -22,6 +22,8 @@ NAMED = re.compile(rb"\s*(?:(?:abstract|async|declare|default|export|private|pub
                    rb"(?:(?:class|const|def|enum|fn|func|function|interface|let|mod|module|resource|struct|trait|type|val|var)\s+|(?=[\"']?[\w$.-]+[\"']?\s*[:=]))"
                    rb"[\"']?([\w$.-]+))")
 KEY = re.compile(rb"([^\s\"'#-][^#\n]*?)\s*:(?:\s|$)")  # Of a YAML file, which can be a path or some words.
+# What a call is about, such as the path of a route, and what a tag is called. Where two are about the same thing, one of them counts for nothing.
+CALLED = re.compile(rb"[\w$.!?]+\s*\(?\s*[\"']([^\"'\n]+)[\"']|<[^>]*?\s(?:id|key|name|path)=[\"']([^\"'\n]+)[\"']")
 NUMBER = re.compile(rb"(?<![\w.])(?:0[xX][\da-fA-F]+|\d+)(?![\w.])")
 # How a line begins that takes in those after it although they stand no deeper: a table of a TOML file, a line of dashes, a fence, a build stage, or who may see them.
 HEAD = re.compile(rb"\[[^\]]*\]{1,2}\s*(?:[#;].*)?$|`{3}|([-=~^*#_+])\1{2,}\s*$|(?:FROM|Host|Match|User-agent:)\s|(?:module_function|private|protected|public)\s*:?$")
@@ -31,11 +33,13 @@ CODE = (_integrity.CODE_SUFFIXES - {".svelte", ".vue"}) | {".cfg", ".css", ".gra
                                                           ".tf", ".toml", ".yaml", ".yml"}
 JSON, STYLES, YAML = {".json", ".jsonc"}, {".css", ".less", ".scss"}, {".yaml", ".yml"}
 SCRIPTS = _integrity.JS_SUFFIXES - {".svelte", ".vue"}
-ENTRY = re.compile(rb"[\w$\"'-]+\s*:(?!:)")  # Of an object there.
+ENTRY, QUOTED_ENTRY = re.compile(rb"[\w$\"'-]+\s*:(?!:)"), re.compile(rb"[\"'][^\"'\n]*[\"']\s*:(?!:)")  # Of an object there, and of one anywhere.
 DIRECTIVES = {".c", ".cc", ".cpp", ".cs", ".cxx", ".fs", ".h", ".hpp", ".m", ".mm", ".swift"}  # `#if` begins no comment there.
 STRINGS = (DIRECTIVES - {".cs", ".fs", ".swift"}) | {".py", ".pyi"}  # Two strings in a row are one there.
 WORDS = {"", ".bash", ".cmake", ".ex", ".exs", ".lua", ".mk", ".rake", ".rb", ".sh", ".zsh"}  # A block ends with a word there.
 QUOTED = re.compile(rb"\w{0,2}[\"']")
+LONG = (b'"""', b"'''", b"`")  # Begins a string of several lines, and ends it. What stands in one can be a sentence or another language.
+PROSE = re.compile(rb"(?:[A-Za-z'-]+,? ){3}.*(?<![.!?:;])(?<![.!?:;][\"'`)*_])$")  # A sentence that goes on in the next line.
 ITEM = re.compile(rb"(?:[-*+]|\d+[.)])\s|\|")  # Of a list, or a row of a table.
 CHAINED = re.compile(rb"\??\.\w|&&|\|\||[?:=]\s")  # With the line before it.
 CLOSES = re.compile(rb"</|(?:end\w*|fi|done|esac)\b")
@@ -75,8 +79,8 @@ def _marks(side: bytes, suffix: str) -> set[bytes]:
     lines = [line.expandtabs() for line in side.splitlines() if re.search(rb"\w", line)]
     edge = min((_depth(line) for line in lines), default=0)
     outer = [line.strip() for line in lines if _depth(line) == edge and not line.lstrip().startswith((b"@", b"#[")) and not CLOSED.match(line.strip())]
-    names = [next(filter(None, match.groups())) for line in outer if (match := NAMED.match(line) or (KEY.match(line) if suffix in YAML else None))]
-    return {*names, *outer, *(found for line in lines for found in NUMBER.findall(line))}
+    found = [match for line in outer for match in (NAMED.match(line), CALLED.match(line), suffix in YAML and KEY.match(line)) if match]
+    return {*(next(filter(None, match.groups())) for match in found), *outer, *(found for line in lines for found in NUMBER.findall(line))}
 
 
 def _depth(line: bytes) -> int:
@@ -85,7 +89,7 @@ def _depth(line: bytes) -> int:
 
 def _open(side: bytes, outer: list[bytes], suffix: str) -> list[tuple[int, int]]:
     """For each kind of mark that comes in pairs, how many that began before it one side ends, below nought, and how many it leaves open."""
-    kinds, found = [(pair, side) for pair in PAIRS], [(0, side.count(mark) % 2) for mark in (b'"""', b"'''", b"`")]
+    kinds, found = [(pair, side) for pair in PAIRS], [(0, side.count(mark) % 2) for mark in LONG]
     if suffix in DIRECTIVES:
         kinds.append((DIRECTIVE, side))
     if suffix not in CODE or suffix in SCRIPTS or suffix == ".php":
@@ -107,7 +111,7 @@ def _ends(before: bytes, mine: list[bytes], begin: bytes, suffix: str) -> bool:
     if not (lines := [line for line in mine if suffix not in DIRECTIVES or not WHOLE_LINE.match(line)]):
         return not mine[-1].endswith(b"\\")
     before, last = (REMARK.sub(b"", line) for line in (before.rstrip().rpartition(b"\n")[2], lines[-1].strip()))
-    entry = suffix in SCRIPTS - _integrity.TS_SUFFIXES and before.endswith(b"{") and ENTRY.match(last)
+    entry = before.endswith(b"{") and (ENTRY if suffix in SCRIPTS - _integrity.TS_SUFFIXES else QUOTED_ENTRY).match(last)
     if suffix in JSON or before.endswith((b",", b"[")) or before.endswith(b"(") and suffix != ".go" or suffix in STRINGS and QUOTED.match(begin) or entry:
         return last.endswith(b",")
     if suffix in STYLES or before.endswith(b";"):
@@ -145,6 +149,8 @@ def _follows(before: bytes, one: bytes, other: bytes, after: bytes, suffix: str)
         return False  # One side starts deeper, or what comes after them belongs to one of them.
     if (levels := _open(one, outer, suffix)) != _open(other, beside, suffix) or any(left for _, left in levels):
         return False  # One side ends the block that it stands in and opens another, or leaves one open.
+    if any(before.count(mark) % 2 for mark in LONG) if code else any(map(PROSE.match, (before.rstrip().rpartition(b"\n")[2].strip(), outer[-1]))):
+        return False
     begin, last, block = beside[0], mine[-1].strip(), next((line for line in reversed(outer) if line[:1] not in (b")", b"]", b"}")), b"")
     if not _ends(before, mine, begin, suffix) or last.endswith(b":") and suffix not in YAML:
         return False

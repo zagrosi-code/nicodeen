@@ -141,6 +141,19 @@ def test_stop_ends_the_whole_group(runtime, repo, hosts, play):
     assert (row["now"], row["says"]) == ("yours to decide", "it was stopped") and (desk(repo, ONE) / "src/one.py").read_text() == "half\n"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not say who started a program that has outlived its agent")
+def test_a_server_that_an_agent_leaves_behind_ends_with_it(runtime, repo, hosts):
+    """One in its folder would keep its port and write on there. What works elsewhere can be a daemon that others use too."""
+    hosts.play(one=["leave"])
+    launch(runtime, repo)
+    ended(runtime, repo)
+    server, deaf, daemon = (int((hosts.folder / name).read_text()) for name in ("server", "deaf", "daemon"))
+    try:
+        assert (gone(server), gone(deaf), gone(daemon)) == (True, True, False)
+    finally:
+        os.kill(daemon, signal.SIGKILL)
+
+
 def test_an_agent_that_was_stopped_first_never_starts(runtime, repo, hosts, monkeypatch):
     """The process that watches it reads that before it starts anything."""
     detach = runtime.parallel_worker._detach
@@ -238,9 +251,9 @@ def test_a_lock_is_seen_where_nobody_may_write(runtime, tmp_path):
 def test_what_an_agent_started_is_found_without_ps(runtime, tmp_path, monkeypatch):
     """Small images of Linux have none. The name of a program can hold anything, and one can end between two looks."""
     write_files(tmp_path, {"12/stat": "12 (a b) c) S 7 12 12 0", "13/stat": "13 (sh) S 12 13 13 0", "14/stat": "", "self/stat": "15 (x) S 12", "fs/stat": "x"})
-    assert sorted(runtime.parallel_worker._processes(tmp_path)) == [("12", "7"), ("13", "12")]
-    monkeypatch.setattr(runtime.parallel_worker, "_processes", lambda: iter([("PID", "PPID"), ("12", "7"), ("13", "12"), ("14", "x"), ("20", "1")]))
-    assert runtime.parallel_worker._below(7) == [12, 13]
+    assert sorted(runtime.parallel_processes._processes(tmp_path)) == [("12", "7"), ("13", "12")]
+    monkeypatch.setattr(runtime.parallel_processes, "_processes", lambda: iter([("PID", "PPID"), ("12", "7"), ("13", "12"), ("14", "x"), ("20", "1")]))
+    assert runtime.parallel_processes._below(7) == [12, 13]
 
 
 def test_tokens_come_from_the_hosts_own_log(runtime, repo, hosts, monkeypatch, tmp_path):
