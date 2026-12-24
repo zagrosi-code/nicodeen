@@ -56,8 +56,10 @@ ones per round, and log each under `## Decisions`.
 For ambiguous or long work, restate the outcome in your own words: the actor, the decision at stake and any
 exclusion or planned retirement. Give the canonical plan one `## Product direction` heading with four single
 lines starting `Decision:`, `User impact:`, `Exclusions:` and `Retirements:`, using `none` for an absence and
-`unknown` for unresolved scope. The [review packet](../../docs/review-packet.md) reads them. When a feature map
-exists, start with [`features lookup`](../../docs/features.md) and treat matches as leads.
+`unknown` for unresolved scope. The [review packet](../../docs/review-packet.md) reads them. When a feature map or an
+[adopted area](../adopt/references/keep-it-true.md#change-what-it-does) exists, start with
+[`features lookup`](../../docs/features.md) and treat matches as leads; what an area lists stays true unless the user
+changes it.
 
 1. Inspect relevant callers/tests and current external contracts, following
    [research guidance](references/research.md). Before editing a shared export, run

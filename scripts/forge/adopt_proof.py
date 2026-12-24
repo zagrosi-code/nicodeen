@@ -5,9 +5,10 @@ mistake counts only when a test fails for it: one that doesn't compile, or that 
 
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterator
 from itertools import chain, zip_longest
+import math
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -28,10 +29,13 @@ from . import policy as _policy
 from . import sealed as _sealed
 from . import storage as _storage
 from . import verification as _verification
+from .adopted import Product
 from .observed import Area, Behavior, State
 
 TROUBLE = (OSError, ValueError, subprocess.SubprocessError, _integrity.IntegrityError)  # What keeps a copy from being made or read.
 NOTHING, LEFT = "Nothing here waits for a proof.", "Put right what the lines above say, then prove them."
+SLOW = ("The first run of the tests, which also builds whatever the copy lacks, took more than the {budget:g} seconds there were. Run it in the background with --budget {more:g}, "
+        "or name only the tests of this area.")
 EACH = 8  # Mistakes that are tried for one requirement.
 CODE = 100  # Characters of a line that is shown.
 UNBUILT = re.compile(r"\[(?:build|setup) failed\]|could not compile `|\berror(?:\[E\d{4}\]| (?:TS|CS|BC|FS)\d{3,5})\b|COMPILATION ERROR|[Cc]ompilation (?:failed|error)|"
@@ -197,7 +201,7 @@ def _names(tests: list[str], argv: list[str], printed: str) -> bool:
     return any(re.search(rf"(?<!\w){re.escape(' '.join(word.split()))}(?!\w)", flat) for word in words)
 
 
-def _due(area: Area, states: dict[str, tuple[State, list[str]]], said: dict[str, str], asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
+def _due(area: Area, states: dict[str, tuple[State, list[str]]], product: Product, asked: list[str], only: list[str] | None) -> tuple[list[str], dict[str, str]]:
     """The requirements to prove, and why the others are not. Whoever asks for one has checked its sentence; `only` just
     leaves the others out."""
     due, left = [], {}
@@ -205,7 +209,7 @@ def _due(area: Area, states: dict[str, tuple[State, list[str]]], said: dict[str,
         if asked and own not in asked or only is not None and own not in only:
             continue
         behavior = area.behaviors[own]
-        if problem := _observed.wording(own, said.get(own)):
+        if problem := _observed.wording(own, product.said.get(own), product.brief):
             left[own] = problem
         elif not behavior.code:
             left[own] = "it cites no code."
@@ -234,7 +238,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
     area = _adopted.area(product, name, asked)
 
     def waiting_in(files: _places.Files) -> tuple[list[str], dict[str, str]]:
-        return _due(area, _observed.states(area, _observed.load(area.folder), files, product.said), product.said, asked, only)
+        return _due(area, _observed.states(area, _observed.load(area.folder), files, product.said), product, asked, only)
 
     due, left = waiting_in(_places.Files(target))
     report: dict[str, Any] = {"success": True, "area": area.folder.name, "command": argv, "requirements": {}, "left": left}
@@ -252,6 +256,8 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
         except _sealed.SealError as error:
             if error.code == "tests-fail-already":
                 error.details["failing"] = _failing(area, target, argv, error.details["exit_code"], f"{tests.last['stdout']}\n{tests.last['stderr']}")
+            if error.code == "tests-too-slow":
+                raise _sealed.SealError(error.code, SLOW.format(budget=budget, more=max(1800, round(budget * 10, -2))), **error.details) from None
             raise
         if again := _passes_again(area, target, argv):  # Its proof stands, unless its code changed, which only a reader can vouch for.
             due, left = waiting_in(prover.files)
@@ -260,7 +266,7 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
                 return {**report, "next_action": NOTHING if not left else LEFT}
         file = _places.split(area.behaviors[due[0]].code[0])[0]
         tests.settle(file, prover.source(file), about)
-        waiting = list(due)
+        waiting, begun = list(due), time.monotonic()
         for own in due:
             behavior = area.behaviors[own]
             try:
@@ -286,7 +292,10 @@ def prove(target: Path, given: str | None, name: str | None, asked: list[str], a
                     row["failed_with"] = verdict.said
             report["requirements"][own] = row
     _check.protect(product, area, _observed.load(area.folder))
-    return {**report, **about, "waiting": waiting, "seconds": round(time.monotonic() - started, 1), "next_action": _next(report["requirements"], waiting, area)}
+    ended = time.monotonic()
+    each = (ended - begun) / max(1, len(report["requirements"]))
+    needed = 100 * math.ceil(1.5 * (begun - started + each * len(waiting)) / 100)  # The copy and its first build again, and room for slower ones.
+    return {**report, **about, "waiting": waiting, "seconds": round(ended - started, 1), "next_action": _next(report["requirements"], waiting, max(needed, budget))}
 
 
 def _proven_by(area: Area, saved: dict[str, Any], argv: list[str]) -> list[str]:
@@ -317,9 +326,9 @@ def _passes_again(area: Area, target: Path, argv: list[str]) -> list[str]:
     return failed
 
 
-def _next(rows: dict[str, dict[str, Any]], waiting: list[str], area: Area) -> str:
+def _next(rows: dict[str, dict[str, Any]], waiting: list[str], needed: float) -> str:
     if waiting:
-        return f"The time was up: run it again for {', '.join(waiting)}, or give it more with --budget."
+        return f"The time was up. Run it again in the background with --budget {needed:g}, and it goes on with {', '.join(waiting)}."
     if any(row["state"] in ("untried", "unclear", "not-run") for row in rows.values()):
         return "Put right what the lines above say, then prove those again."
     if open_ := [own for own, row in rows.items() if row["state"] != "verified"]:
@@ -331,7 +340,10 @@ def _next(rows: dict[str, dict[str, Any]], waiting: list[str], area: Area) -> st
 
 def text(payload: dict[str, Any]) -> list[str]:
     """Readable `adopt prove` output."""
-    lines = [f"{_policy.PRODUCT} ADOPT PROVE", f"Status: {_output.plain_status(payload['success'])}"]
+    states, waiting = Counter(row["state"] for row in payload.get("requirements", {}).values()), payload.get("waiting", [])
+    status = "UNFINISHED" if waiting else "GAPS" if states.keys() - {"verified"} else _output.plain_status(payload["success"])
+    counts = ", ".join([f"{count} {state}" for state, count in states.most_common()] + ([f"{len(waiting)} not tried yet"] if waiting else []))
+    lines = [f"{_policy.PRODUCT} ADOPT PROVE", f"Status: {status}" + (f": {counts}" if counts else "")]
     if not payload["success"]:
         tail = f"{payload.get('stdout_tail', '')}{payload.get('stderr_tail', '')}".strip()
         failing = [f"Failing now: {', '.join(payload['failing'])}"] if payload.get("failing") else []

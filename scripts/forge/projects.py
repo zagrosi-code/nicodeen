@@ -407,7 +407,8 @@ def _manifest_ownership(rows, splits, manifest_path, findings) -> _ProjectOwners
 
         for path in _ownership.extract_file_paths(row["boundary"]) if split not in adopted else ():  # A unit may change what an area has today.
             boundary_owners.setdefault(path, set()).add(split)
-        if split not in adopted and not any(name in row["command"].lower() for name in _policy.PLAN_INVOCATIONS) or split not in row["command"] or "spec.md" not in row["command"]:
+        planned = any(name in row["command"].lower() for name in _policy.PLAN_INVOCATIONS) and "spec.md" in row["command"]
+        if split not in row["command"] or not planned and split not in adopted:  # An area that waits has no spec yet.
             findings.append(
                 _quality.finding(
                     "medium",

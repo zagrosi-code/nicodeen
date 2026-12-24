@@ -31,6 +31,7 @@ KINDS = (r"function\s*\*?|def|defp|defmacrop?|defmodule|fn|fun|func(?:\s*\([^)\n
 MADE = r"(?i:create\s+(?:or\s+replace\s+)?(?:unique\s+|temp(?:orary)?\s+|materialized\s+)*(?:table|view|function|procedure|trigger|policy|index|type)\s+(?:if\s+not\s+exists\s+)?)"
 SQL_END = re.compile(r"(?:[^;$]|\$(\w*)\$[\s\S]*?\$\1\$|\$)*;?")
 STOP = re.compile(r"[;\n()\[\]{}]")
+HOLDER = re.compile(r"\b(?:class|struct|trait|interface|module|mod|namespace|object|enum|impl(?:\s*<[^{;]*?>)?(?:\s+[\w:]+(?:<[^{;]*?>)?\s+for)?)\s+(?:\w+::)*(\w+)|\bfunc\s*\([^()]*?(\w+)\s*\)")
 HEAD = r"(?:where|extends|implements|throws|with)\b"  # How a line begins that belongs to the head of a definition above it.
 CARRIED = re.compile(rf"{_line_mutants.GOES_ON.pattern}|\{{|else\b|{HEAD}")
 LONE = re.compile(r"(?:(?<![\w\])])|\b(?:return|yield|in|not|and|or|is|if|else|assert|for|from))\([^(),]*,$")  # `(a,)` is a tuple of one, `f(a,)` a call.
@@ -208,7 +209,8 @@ def _defined(code: _text.Code, file: str, name: str) -> tuple[int, int]:
         spans = [span for span in spans if _depth(code, span[0]) == least]
     if len(spans) > 1:
         lines = ", ".join(str(code.line(start)) for start, _ in spans[:5])
-        raise ValueError(f"{file} defines {name} {len(spans)} times (lines {lines}): cite lines, or write Class.{name}.")
+        holders = [f"{file}#{holder}.{name}" for holder in dict.fromkeys(match[1] or match[2] for match in HOLDER.finditer(code.bare)) if len(_spans(code, suffix, f"{holder}.{name}")) == 1]
+        raise ValueError(f"{file} defines {name} {len(spans)} times (lines {lines}): cite {' or '.join(holders[:4]) or 'the lines, as in path#L10-L42'}.")
     if spans[0][1] - spans[0][0] >= _text.BODY_CHARS:
         raise ValueError(f"{name} in {file} is too long to say where a behavior lives: cite the part that does it.")
     return spans[0]

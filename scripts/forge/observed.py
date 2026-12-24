@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 import contextlib
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -27,6 +28,7 @@ MARK = re.compile(rf"^[ \t]*(?:[-*+][ \t]+)?[*_]*Observed[*_]*:[*_]*[ \t]*`?([0-
 BOUNDARY = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_]*Boundary[*_]*:[*_]*[ \t]*(\S.*)$", re.MULTILINE | re.IGNORECASE)
 LABEL = re.compile(r"\s*(?:[-*+]\s+)?[*_]*(ways? in|code|proof|breaks?)[*_]*\s*:[*_]*\s*(.*)", re.IGNORECASE)
 SPAN = re.compile(r"(`+)(.+?)\1(?!`)")
+WAY = re.compile(rf"{SPAN.pattern}(?:\s*\(\s*`([^`]+)`\s*\))?")
 ODD = re.compile(r"\bODD-[A-Z0-9][A-Z0-9-]*\b")
 BREAK = re.compile(r"(?:->|→|=>)\s*(?:nothing\b)?")
 RULING = re.compile(r"(open|keep|fix|drop)\b\W*(.*)", re.IGNORECASE)
@@ -41,7 +43,7 @@ class Behavior(NamedTuple):
     """One requirement of an area, as its spec describes it."""
     id: str
     title: str
-    ways: list[str]
+    ways: dict[str, str]  # Each with the file it stands in, if the survey does not list it.
     code: list[str]
     proof: list[str]
     reason: str  # Why nothing proves it.
@@ -82,6 +84,11 @@ def spans(text: str) -> list[str]:
     return found or [part for one in text.split(",") if (part := one.strip().rstrip("."))]
 
 
+def _ways(text: str) -> dict[str, str]:
+    """The ways in that a line names, as in `POST /cart`, `z` (`templates/bash.txt`)."""
+    return {match[2].strip(): match[3] or "" for match in WAY.finditer(text)} or dict.fromkeys(spans(text), "")
+
+
 def is_observed(text: str) -> bool:
     """Whether a unit's spec describes what the product does already."""
     return bool(MARK.search(_markdown.visible_markdown(text)))
@@ -109,7 +116,8 @@ def _behavior(heading: str, lines: list[str], findings: list[str]) -> Behavior:
             breaks.append((parts[0], parts[1] if len(parts) == 2 else ""))
         else:
             findings.append(f"{own}: write a break as `old text` -> `new text`, both in backticks.")
-    behavior = Behavior(own, title, [way for line in said.get("ways", []) if not re.match(r"none\b", line, re.IGNORECASE) for way in spans(line)],
+    ways = {way: file for line in said.get("ways", []) if not re.match(r"none\b", line, re.IGNORECASE) for way, file in _ways(line).items()}
+    behavior = Behavior(own, title, ways,
                         [cited for line in said.get("code", []) for cited in spans(line)], [] if nothing else spans(proof), nothing[1].strip() if nothing else "", breaks)
     if not title:
         findings.append(f"{own}: give it a title of a few words.")
@@ -174,11 +182,11 @@ def read(folder: Path) -> Area:
     return Area(folder, marked[1] if marked else "", spans(boundary[1]) if boundary else [], behaviors, left_out, odd, findings)
 
 
-def wording(own: str, sentence: str | None) -> str | None:
-    """What is wrong with how the brief words a behavior, or None."""
+def wording(own: str, sentence: str | None, brief: str) -> str | None:
+    """What is wrong with how the file `brief` words a behavior, or None."""
     if not sentence:
-        return f"{own} has no line in the brief: say there in one sentence what the product does."
-    said = QUOTED.sub("", re.sub(rf"^\W*{own}\W*", "", sentence))
+        return f"{own} has no sentence in {brief}: say there what the product does."
+    said = QUOTED.sub(" it ", re.sub(rf"^\W*{own}[^\w`\"“]*", "", sentence))
     if word := GUESS.search(said):
         return f"{own} guesses ({word[0]}): read the code or run it, then say what happens, or list it as odd."
     if word := WISH.search(said):
@@ -195,16 +203,16 @@ def hashed(sentence: str) -> str:
 def load(folder: Path) -> dict[str, Any]:
     """What was saved of an area; a record that a later release wrote, or that is none, is refused."""
     if not (path := folder / RECORD).exists():
-        return {"version": VERSION, "target": "", "requirements": {}}
+        return {"version": VERSION, "target": "", "ways": [], "requirements": {}}
     saved = _storage.load_json(path)
-    if not isinstance(saved, dict) or saved.get("version") != VERSION or not all(isinstance(saved.get(field), kind) for field, kind in (("target", str), ("requirements", dict))):
+    if not isinstance(saved, dict) or saved.get("version") != VERSION or not all(isinstance(saved.get(field), kind) for field, kind in (("target", str), ("ways", list), ("requirements", dict))):
         raise ValueError(f"{path} is no record this release of {_policy.PRODUCT} can read: restore it from Git, or delete it and record the area again.")
     return saved
 
 
 def save(folder: Path, target: Path, saved: dict[str, Any]) -> None:
     saved["target"] = Path(os.path.relpath(target, folder)).as_posix()
-    _storage.write_json(folder / RECORD, saved)
+    _storage.write_bytes(folder / RECORD, (json.dumps(saved, indent=2, sort_keys=True) + "\n").encode(), new_mode=0o644)  # It belongs in Git.
 
 
 def target_of(folder: Path, saved: dict[str, Any]) -> Path:
@@ -249,6 +257,7 @@ def _changes(files: _places.Files, cited: list[str], saved: dict[str, Any], sinc
                 place = _places.find(files, one)
             except ValueError as error:
                 changed.append(str(error).rstrip("."))
+                held_in.append(re.split("[#:]", one)[0])
                 continue
             now[one] = _places.Seen("same", place=place)
             if place.sha not in known:
@@ -273,7 +282,7 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
     since = f" since {saved['commit'][:9]}" if saved.get("commit") else ""
     changed, held_in, moved = _changes(files, behavior.code, saved["code"], since)
     if hashed(sentence or "") != saved["sentence"]:
-        changed.insert(0, f"its sentence in the brief changed{since}")
+        changed.insert(0, f"its sentence changed{since}")
     if changed:
         return State("stale", changed, held_in), moved
     proof = saved.get("proof")
@@ -282,6 +291,8 @@ def state(files: _places.Files, behavior: Behavior, sentence: str | None, saved:
     if not proof:
         return State("unproven", ["its tests have not met broken code yet"], rerun=True), moved
     changed, held_in, shifted = _changes(files, behavior.proof, proof["tests"], f" since {proof['commit'][:9]}" if proof.get("commit") else "")
+    if changed and not held_in:
+        return State("unproven", ["it names other tests now, which have not met broken code yet"], rerun=True), moved + shifted
     if changed:
         return State("stale", changed, held_in, True), moved + shifted
     return State(proof["state"], [*proof["why"], *_missed(files, behavior, saved["code"], proof["unnoticed"])]), moved + shifted

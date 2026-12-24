@@ -253,8 +253,20 @@ def test_changed_tests_run_again_without_being_named(root):
     prove(root)
     edit(root, "test_cart.py", "self.assertEqual(total([10, 20], False), 30)", "self.assertEqual(total([10, 20], False), 30)\n        self.assertEqual(total([100], True), 90)")
     assert states(root) == {"REQ-CART-01": "verified", "REQ-CART-02": "stale", "REQ-CART-03": "pending"}
+    assert "REQ-CART-02 has to be proven again: test_cart.py#CartTest.test_total changed since" in shown(root, "check")
     report = prove(root)
     assert list(report["requirements"]) == ["REQ-CART-02"] and report["requirements"]["REQ-CART-02"]["state"] == "verified"
+
+
+def test_a_requirement_that_names_another_test_only_waits_for_its_proof(root):
+    prove(root)
+    edit(root, "docs/product/01-cart/spec.md", "`test_cart.py#CartTest.test_total`", "`test_cart.py#CartTest.test_total`, `test_cart.py#CartTest.test_add`")
+    code, report = adopt(root, "check", "--area", "01-cart")
+    assert report["areas"][0]["requirements"]["REQ-CART-02"] == {"title": "Total for members", "state": "unproven", "why": ["it names other tests now, which have not met broken code yet"]}
+    assert (code, report["areas"][0]["findings"]) == (0, [])  # The code is as it was, so nothing is wrong.
+    assert list(prove(root)["requirements"]) == ["REQ-CART-02"]
+    edit(root, "docs/product/01-cart/spec.md", ", `test_cart.py#CartTest.test_add`", ", `test_cart.py#CartTest.test_gone`")
+    assert "test_cart.py defines no CartTest.test_gone" in shown(root, "check")
 
 
 def test_a_guess_is_not_proven(root):
@@ -274,12 +286,18 @@ def test_a_run_that_is_cut_off_goes_on_from_there(root, monkeypatch):
     monkeypatch.setattr(forge.mutation_gaps.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", slowly)
     report = prove(root, "--budget", "50")
-    assert list(report["requirements"]) == ["REQ-CART-01"] and report["waiting"] == ["REQ-CART-02"] and report["next_action"].startswith("The time was up: run it again for REQ-CART-02")
+    assert list(report["requirements"]) == ["REQ-CART-01"] and report["waiting"] == ["REQ-CART-02"]
+    assert report["next_action"] == "The time was up. Run it again in the background with --budget 100, and it goes on with REQ-CART-02."
+    assert "Status: UNFINISHED: 1 verified, 1 not tried yet" in forge.adopt_proof.text(report)
     assert list(prove(root, "--budget", "50")["requirements"]) == ["REQ-CART-02"]
+    monkeypatch.setattr(forge.mutation_gaps._child_process, "execute", lambda *args, **options: {"returncode": -9, "timed_out": True, "seconds": 50, "stdout": "", "stderr": ""})
+    report = prove(root, "--req", "REQ-CART-01", "--budget", "50")
+    assert report["error"].endswith("took more than the 50 seconds there were. Run it in the background with --budget 1800, or name only the tests of this area.")
 
 
 def test_the_report_reads_well(root):
     said = shown(root, "prove", "--area", "01-cart", "--", *UNITTEST)
     assert "REQ-CART-01 Add a price: verified, its tests noticed" in said and "REQ-CART-02 Total for members: partly-proven" in said
+    assert "\nStatus: GAPS: 1 verified, 1 partly-proven\n" in said
     assert "Pass the test command after --" in shown(root, "prove", "--area", "01-cart")
     assert "Nothing is no adopted area. Name one with --area: 01-cart." in shown(root, "prove", "--", "true")

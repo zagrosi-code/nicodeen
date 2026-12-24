@@ -13,7 +13,6 @@ from pathlib import Path, PurePosixPath
 import re
 from typing import Any, NamedTuple
 
-from . import adopt_ways as _ways
 from . import adopted as _adopted
 from . import output as _output
 from . import policy as _policy
@@ -21,6 +20,7 @@ from . import rule_sources as _rule_sources
 from . import storage as _storage
 from .code_text import SCRIPTS
 from .code_uses import ENVIRONMENT, JVM, READERS, Use, Uses
+from .way import ASIDE, Project
 
 SHOWN = 6  # Lines of each title.
 FEW = 3  # Files that have to use a place before that says anything.
@@ -137,9 +137,9 @@ def _under(folder: str, part: str) -> str:
 class Structure:
     """Who uses whom in a project's own code, folder by folder."""
 
-    def __init__(self, project: _ways.Project) -> None:
+    def __init__(self, project: Project) -> None:
         read = Uses(project.sources.code, project.manifests, project.sources.read)
-        self.files = {name for name in project.sources.code if PurePosixPath(name).suffix.lower() in READERS and not _ways.ASIDE.search(name) and not TOOLS.search(name)}
+        self.files = {name for name in project.sources.code if PurePosixPath(name).suffix.lower() in READERS and not ASIDE.search(name) and not TOOLS.search(name)}
         self.uses, self.gaps = [use for use in read.found if use.file in self.files], read.gaps
         self.languages: dict[str, Counter[str]] = {}  # How many of its files each folder holds; "" is the whole project.
         for name in self.files:
@@ -177,7 +177,7 @@ class Structure:
                 through = self.users.get(place, set())
                 if count >= 0.75 * len(files) and len(through) >= FEW and sum(held[place] for held in languages) <= sum(held[""] for held in languages) / 2:
                     yield Finding(_identity("kept", package, "in", place), Rule("kept", place if place in files else f"{place}/**", (package,)),
-                                  f"{_output.plural(count, 'file')} there, and {_output.plural(len(through), 'file')} elsewhere use that place",
+                                  f"{_output.plural(count, 'file')} there; {_output.plural(len(through), 'file')} elsewhere use it instead",
                                   (count >= FEW or package == ENVIRONMENT or bool(DOOR.search(package)), len(through)))
                     break
 
@@ -195,7 +195,7 @@ class Structure:
                     clear = [one for one, files in into.items() if _under(folder, one) not in self.files and len(files) >= FEW and len(back.get(one, ())) <= len(files) / 5]
                     kind, others, users = "below", tuple(f"{_under(folder, one)}/**" for one in sorted(clear)), set().union(*(into[one] for one in clear))
                 if users and (others or kind == "lowest"):
-                    yield Finding(_identity(kind, place), Rule(kind, f"{place}/**", others), f"{_output.plural(len(users), 'file')} {'there' if kind == 'below' else 'elsewhere'} use{'s' if len(users) == 1 else ''} it", (True, len(users)))
+                    yield Finding(_identity(kind, place), Rule(kind, f"{place}/**", others), f"{_output.plural(len(users), 'file')} {'of theirs' if kind == 'below' else 'elsewhere'} use{'s' if len(users) == 1 else ''} `{place}/**`", (True, len(users)))
 
     def _apart(self) -> Iterator[Finding]:
         """Folders side by side that use nothing from each other, apart from a few that all may use or that use all."""
@@ -235,7 +235,7 @@ def _places(uses: list[Use]) -> list[str]:
     return [f"{use.file}:{use.line}" + ("" if use.outside else f" uses {use.name}") for use in uses]
 
 
-def broken(target: Path, project: _ways.Project) -> tuple[list[str], list[str]]:
+def broken(target: Path, project: Project) -> tuple[list[str], list[str]]:
     """What goes against the confirmed decisions now, and which of them can't be read back."""
     findings, unread, held = [], [], _confirmed(target)
     uses = Structure(project).uses if held else []
@@ -252,7 +252,7 @@ def broken(target: Path, project: _ways.Project) -> tuple[list[str], list[str]]:
 
 def structure(target: Path, confirm: list[str], everything: bool = False) -> dict[str, Any]:
     """What the code keeps to today, as findings until the user confirms one, which makes it a rule."""
-    read = Structure(_ways.Project(target))
+    read = Structure(Project(target))
     found = {one.id: one for one in read.found()}
     held = _confirmed(target)
     if unknown := [own for own in confirm if own not in found and own not in held]:

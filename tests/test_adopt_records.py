@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 
 import pytest
@@ -31,27 +32,73 @@ def states(root):
 def test_an_area_begins_with_a_row_and_a_spec_that_agree(tmp_path):
     shop(tmp_path)
     code, noted = adopt(tmp_path, "area", "Sign in", "--covers", "/health", "--later")
-    assert code == 0 and noted["area"] == "01-sign-in" and noted["spec"] is None
+    assert code == 0 and [(one["area"], one["begun"]) for one in noted["areas"]] == [("01-sign-in", False)] and not (tmp_path / "docs/product/01-sign-in").exists()
     code, begun = adopt(tmp_path, "area", "cart", "--covers", "/cart", "--covers", "`src/cart.ts`")
-    assert code == 0 and [one["name"] for one in begun["list"]] == ["DELETE /cart", "POST /cart"]
-    manifest, spec = (tmp_path / "docs/product/project-manifest.md").read_text(encoding="utf-8"), (tmp_path / "docs/product/02-cart/spec.md").read_text(encoding="utf-8")
+    assert code == 0 and [one["name"] for one in begun["areas"][0]["list"]] == ["DELETE /cart", "POST /cart"]
+    manifest, spec, brief = ((tmp_path / "docs/product" / name).read_text(encoding="utf-8") for name in ("project-manifest.md", "02-cart/spec.md", "requirements.md"))
     assert "01-sign-in\n02-cart\nEND_MANIFEST" in manifest
-    assert "| 02-cart | none yet | none | `/cart`, `src/cart.ts` | /nicodeen:adopt @docs/product/02-cart/spec.md |" in manifest
-    assert "\nBoundary: `/cart`, `src/cart.ts`\n" in spec and "\nDependencies: none\n" in spec
-    assert adopt(tmp_path, "check")[1]["waiting"] == {"01-sign-in": 1}
-    assert adopt(tmp_path, "area", "cart", "--covers", "/cart")[0] == 0  # A border that the user corrects changes in both places.
+    assert "| 02-cart | none yet | none | `/cart`, `src/cart.ts` | /nicodeen:adopt 02-cart in docs/product |" in manifest
+    assert "\nBoundary: `/cart`, `src/cart.ts`\n" in spec and "\nDependencies: none\n" in spec and "\n## What it does\n\n## Left out\n" in spec
+    assert brief.endswith("\n\n## Cart\n") and "Sign in" not in brief
+    code, report = adopt(tmp_path, "check")
+    assert code == 1 and report["waiting"] == {"01-sign-in": 1}
+    assert report["areas"][0]["findings"][1:] == ["2 ways in with no requirement yet: POST /cart, DELETE /cart. Name each in one, or under Left out with a reason."]
+    code, narrower = adopt(tmp_path, "area", "cart", "--covers", "/cart")  # A border that the user corrects changes in both places.
+    assert code == 0 and narrower["areas"][0]["covered"] == ["/cart", "src/cart.ts"]
     assert "| `/cart` |" in (tmp_path / "docs/product/project-manifest.md").read_text(encoding="utf-8") and "\nBoundary: `/cart`\n" in (tmp_path / "docs/product/02-cart/spec.md").read_text(encoding="utf-8")
+    assert (tmp_path / "docs/product/requirements.md").read_text(encoding="utf-8") == brief
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps no such modes")
+def test_every_file_of_an_area_can_be_read_by_others(root):
+    assert {path.name: path.stat().st_mode & 0o777 for path in (root / "docs/product").rglob("*") if path.is_file()} == dict.fromkeys(("requirements.md", "project-manifest.md", "spec.md", "observed.json"), 0o644)
+
+
+def test_several_areas_are_noted_at_once_and_say_what_they_share(tmp_path):
+    shop(tmp_path)
+    code, noted = adopt(tmp_path, "area", "cart=src/cart.ts", "Taking back=DELETE *, /returns", "--later")
+    assert (code, noted["error"]) == (1, "/returns covers no way in and no file. adopt survey --all lists the names.") and not (tmp_path / "docs").exists()
+    code, noted = adopt(tmp_path, "area", "cart=src/cart.ts,/cart", "Taking back=DELETE *", "--later")
+    assert code == 0 and [(one["area"], [way["name"] for way in one["list"]], one["elsewhere"]) for one in noted["areas"]] == [("01-cart", ["POST /cart"], {"02-taking-back": 1}), ("02-taking-back", ["DELETE /cart"], {})]
+    assert noted["in_no_area"] == {"ways": 1, "examples": ["GET /health"]} and noted["next_action"] == "Take over the first with adopt area 01-cart."
+    assert adopt(tmp_path, "check")[1]["waiting"] == {"01-cart": 1, "02-taking-back": 1}
+    assert "01-cart waits: 1 way in\n  1 more way in that it covers belongs to 02-taking-back, which names it more closely." in shown(tmp_path, "area", "cart", "--later")
+    assert adopt(tmp_path, "area", "taking back")[0] == 0 and (tmp_path / "docs/product/02-taking-back/spec.md").is_file()  # The next one that waits.
+
+
+def test_a_name_or_an_address_says_more_than_a_file(tmp_path):
+    shop(tmp_path)
+    assert adopt(tmp_path, "area", "returns=DELETE *", "store=src/cart.ts", "--later")[0] == 0
+    assert adopt(tmp_path, "check")[1]["waiting"] == {"01-returns": 1, "02-store": 1}
+
+
+def test_nothing_taken_over_yet_is_no_failure(tmp_path):
+    shop(tmp_path)
+    assert adopt(tmp_path, "check") == (0, {"success": True, "status": "not-started", "next_action": "Nothing of this codebase is taken over yet: begin with adopt survey, then adopt area NAME --covers GLOB."})
+    assert "Status" not in shown(tmp_path, "check")
+    for named in (("--planning-dir", "docs/product"), ("--area", "01-cart")):  # Whoever names it expects it to be there.
+        code, report = adopt(tmp_path, "check", *named)
+        assert code == 1 and report["error"]
 
 
 @pytest.mark.parametrize("args,error", [
     (("cart",), "Say what belongs to it, as in --covers '/api/cart' --covers 'src/cart/**' --covers 'table Cart*'."),
-    (("cart", "--covers", "/carts"), "/carts covers no way in and no file. Try it with adopt survey --covers '/carts'."),
+    (("cart", "--covers", "/carts"), "/carts covers no way in and no file. Near it: /cart."),
+    (("cart=/cart", "basket=/cart"), "cart covers /cart already. Where two areas overlap, a way in belongs to the one with the longer glob, and to a name or address before a file: say more closely what this one has."),
+    (("cart=/cart", "Cart=/health"), "cart is there twice."),
+    (("cart", "health", "--covers", "/cart"), "--covers is for one area. Name several as in 'cart=/api/cart,src/cart/**' 'sign-in=/login'."),
     (("cart", "--covers", "/(cart|x)"), "'/(cart|x)' can't stand in a table: write a * for what it holds."),
     (("!", "--covers", "/cart"), "Give the area a name that a product person would use, such as sign-in.")])
 def test_an_area_that_would_cover_nothing_is_refused(tmp_path, args, error):
     shop(tmp_path)
     assert adopt(tmp_path, "area", *args) == (1, {"success": False, "status": "invalid", "error": error})
     assert not (tmp_path / "docs").exists()
+
+
+def test_two_areas_never_have_the_same_glob(root):
+    code, refused = adopt(root, "area", "basket", "--covers", "/health", "--covers", "/cart")
+    assert code == 1 and refused["error"].startswith("01-cart covers /cart already.")
+    assert adopt(root, "area", "cart", "--covers", "/cart", "--covers", "src/cart.ts")[0] == 0
 
 
 def test_a_clean_area_passes(root):
@@ -82,7 +129,7 @@ def test_comments_layout_and_other_code_change_nothing(root):
 
 
 @pytest.mark.parametrize("change,finding", [
-    (lambda root: edit(root, PRODUCT, "at most ten", "at most nine"), "its sentence in the brief changed since"),
+    (lambda root: edit(root, PRODUCT, "at most ten", "at most nine"), "its sentence changed since"),
     (lambda root: edit(root, "src/cart.ts", "function addItem", "function putItem"), "src/cart.ts defines no addItem, but was recorded"),
     (lambda root: edit(root, SPEC, "`src/cart.ts#addItem`", "`src/cart.ts#addItem`, `src/app.ts#app`"), "src/app.ts#app was not recorded"),
     (lambda root: edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/app.ts#L6`"), "src/app.ts#L6 was not recorded; src/cart.ts#emptyCart is no longer cited"),
@@ -106,6 +153,19 @@ def test_lines_that_only_shifted_stay_true_and_say_so(root):
     assert (code, report["areas"][0]["notes"]) == (0, ["REQ-CART-02: src/cart.ts#L10-L13 is now src/cart.ts#L11-L14; correct the spec."])
 
 
+def test_a_way_in_that_the_survey_misses_names_its_file(root):
+    write(root, {"templates/bash.txt": "z() {\n  cd \"$1\"\n}\n"})
+    edit(root, SPEC, "- Ways in: `DELETE /cart`", "- Ways in: `DELETE /cart`, `z <words>` (`templates/bash.txt`)")
+    assert found(root) == []
+
+
+def test_record_says_what_it_could_not_record(root):
+    edit(root, SPEC, "`src/cart.ts#emptyCart`", "`src/cart.ts#nothing`")
+    code, report = adopt(root, "record", "--area", "01-cart", "--req", "REQ-CART-02")
+    assert (code, report["recorded"], report["not_recorded"]) == (1, [], ["REQ-CART-02"])
+    assert "Recorded: nothing new\nNot recorded, for what the lines below say: REQ-CART-02" in shown(root, "record", "--req", "REQ-CART-02")
+
+
 def test_new_and_vanished_ways_in_are_found(root):
     edit(root, "src/app.ts", 'app.delete("/cart", emptyCart);', 'app.delete("/cart/all", emptyCart);\napp.put("/cart", addItem);')
     assert found(root) == ["New way in: DELETE /cart/all (src/cart.ts:10). Name it in a requirement, or under Left out with a reason.",
@@ -127,10 +187,12 @@ def test_a_way_in_has_to_lead_to_the_cited_code(root):
     ("Adding a product should put it into the cart.", "REQ-CART-01 says what is wanted (should), not what happens today."),
     ("Adding a product to the cart is handled correctly.", "REQ-CART-01 says 'correctly': say what happens instead."),
     ("Adds products.", "REQ-CART-01 says too little: who does what, and what happens then?"),
+    ("`count` probably stays under ten in every cart.", "REQ-CART-01 guesses (probably): read the code or run it, then say what happens, or list it as odd."),
+    ("`cart.db` holds the items for `7` days.", None),
     ('A cart that is full shows "You might want to pay first" and stays as it is.', None)])
 def test_a_sentence_says_what_happens(root, sentence, finding):
     write(root, {PRODUCT: BRIEF.replace("Whoever posts a product and a count of at most ten gets it into the cart and the answer 201.", sentence)})
-    assert (finding in found(root)) if finding else not any("guesses" in one for one in found(root))
+    assert (finding in found(root)) if finding else [one for one in found(root) if "its sentence changed" not in one] == []
 
 
 @pytest.mark.parametrize("old,new,finding", [
@@ -138,8 +200,11 @@ def test_a_sentence_says_what_happens(root, sentence, finding):
     ("- Proof: none: no test calls it yet", "- Proof: none", "REQ-CART-02: name the test that proves it, or write Proof: none, and why."),
     ("### REQ-CART-02 Empty the cart", "### REQ-CART-02", "REQ-CART-02: give it a title of a few words."),
     ("### REQ-CART-02 Empty the cart", "### REQ-CART-01 Empty the cart", "REQ-CART-01 has two entries."),
-    ("### REQ-CART-02 Empty the cart", "### REQ-CART-03 Empty the cart", "REQ-CART-03 has no line in the brief: say there in one sentence what the product does."),
-    ("### REQ-CART-02 Empty the cart", "### REQ-CART-03 Empty the cart", "REQ-CART-02 stands in the brief, but no area and no planned unit has it."),
+    ("### REQ-CART-02 Empty the cart", "### REQ-CART-03 Empty the cart", "REQ-CART-03 has no sentence in requirements.md: say there what the product does."),
+    ("### REQ-CART-02 Empty the cart", "### REQ-CART-03 Empty the cart", "REQ-CART-02 stands in requirements.md, but no area and no planned unit has it."),
+    ("`tests/cart.test.ts#adds a product`,", "`src/cart.ts#emptyCart`, `src/cart.ts#nothing`,", "REQ-CART-01: src/cart.ts defines no nothing."),
+    ("- Ways in: `DELETE /cart`", "- Ways in: `DELETE /carts`", "REQ-CART-02 names DELETE /carts, which adopt survey does not list. It has DELETE /cart. If it is a way in all the same, add its file, as in `z` (`templates/bash.txt`)."),
+    ("- Ways in: `DELETE /cart`", "- Ways in: `DELETE /cart`, `cartctl` (`bin/cartctl`)", "REQ-CART-02 names cartctl in bin/cartctl, which is not there."),
     ("- Proof: none: no test calls it yet", "- Proof: none: no test calls it yet\n- Break: `deleteAll` to `delete`", "REQ-CART-02: write a break as `old text` -> `new text`, both in backticks."),
     ("## Left out\n", "## Left out\n\n- `GET /health`\n", "Under Left out, write each way in with its reason, as in - `GET /debug`: only answers in development. This does not: - `GET /health`")])
 def test_an_entry_that_says_too_little_is_named(root, old, new, finding):
@@ -155,7 +220,7 @@ ODD = "|---|---|---|---|---|\n"
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | keep: REQ-CART-02 | it is a kiosk |", None, None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | keep: REQ-CART-02 | |", "ODD-CART-01: only the user rules on odd behavior; quote their words.", None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix | do it |", "ODD-CART-01: name the requirement that its ruling became, as in fix: REQ-CART-07.", None),
-    ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix: REQ-CART-09 | do it |", "ODD-CART-01 became REQ-CART-09, which the brief does not state.", None),
+    ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | fix: REQ-CART-09 | do it |", "ODD-CART-01 became REQ-CART-09, which has no sentence in requirements.md.", None),
     ("| ODD-CART-01 | Emptying needs no sign-in. | `src/cart.ts#gone` | open | |", "ODD-CART-01: src/cart.ts defines no gone.", None),
     ("| 1 | Emptying needs no sign-in. | `src/cart.ts#emptyCart` | later | |", "1 under Odd behavior needs an ID such as ODD-CART-01 and a ruling: open, keep, fix or drop.", None)])
 def test_odd_behavior_waits_for_the_user(root, row, finding, note):

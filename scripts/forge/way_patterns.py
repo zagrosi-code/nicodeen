@@ -31,6 +31,12 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content,
     ("screen", JS, r"", rf"<\w+\.Screen\b[^>]*?\bname=(?:\{{\s*)?{_Q}{_NAME}{_Q}"),
     ("screen", r"\.dart$", r"", rf"\bGoRoute\([^()]*?\bpath:\s*{_Q}{_NAME}{_Q}"),
 
+    # Folders of files that anyone can fetch. The name is the address they hang under.
+    ("route", JS, r"", rf"\.use\(\s*(?:{_Q}(?P<name>[^\"'`\n]*){_Q}\s*,\s*)?(?:\w+\.static|serveStatic)\("),
+    ("route", PY, r"", rf"\.mount\(\s*{_Q}(?P<name>[^\"'\n]*){_Q}\s*,\s*(?:app\s*=\s*)?StaticFiles\("),
+    ("route", GO, r"", r"\.Static(?:FS)?\(\s*\"(?P<name>[^\"\n]*)\"\s*,"),
+    ("route", r"\.rs$", r"", r"\.nest_service\(\s*\"(?P<name>[^\"\n]*)\"\s*,\s*ServeDir::|\bFiles::new\(\s*\"(?P<other>[^\"\n]*)\"\s*,"),
+
     ("command", JS, r"\b(?:commander|yargs|cac|sade|caporal|gluegun|vorpal)\b", rf"\.command\(\s*\[?\s*{_Q}(?P<name>[\w:-]+)"),
     ("command", JS, r"\bcitty\b", rf"\bdefineCommand\(\s*\{{\s*meta\s*:\s*\{{[^}}]*?\bname\s*:\s*{_Q}{_NAME}"),
     ("command", r"(?:^|/)src/commands/(?P<name>.+)\.[jt]s$", r"", r"\bextends\s+(?:\w*Command)\b"),
@@ -138,7 +144,8 @@ DECORATED = {
 
 # Whose code can hold what no row above names, and how to list it by hand.
 GAPS = tuple((what, re.compile(files), re.compile(content), how) for what, files, content, how in (
-    ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read its views and their navigation"),
+    ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
     ("Commands and jobs of a shell script", r"\.(?:sh|bash|zsh|ps1)$", r"\bcase\s+[\"']?\$\{?1\b|\bgetopts\b|^param\(", "read what each argument does"),
+    ("Routes that are added to a group elsewhere", GO, r"[(,]\s*\w+\.Group\(\s*\"[^\"\n]*\"\s*\)\s*[,)]", "read what is hung below it"),
     ("Handlers of a bot", r"\.(?:py|[cm]?[jt]s)$", r"\b(?:discord|telegram|telebot|aiogram|slack_bolt|@slack/bolt|grammy|telegraf)\b", "read each command and event it answers")))

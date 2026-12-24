@@ -17,8 +17,8 @@ def add_commands(sub: Any, invoke_command: Any) -> None:
         return parser
 
     survey = action("survey", "adopt_survey", "List every way into the program, in suggested areas and with what a break would cost.")
-    survey.add_argument("--area", help="List one suggested area way by way.")
-    survey.add_argument("--covers", action="append", metavar="GLOB", help="List what a glob covers: files, addresses such as '/api/cart/*', or names such as 'command *'. Repeatable.")
+    survey.add_argument("--area", action="append", metavar="NAME", help="List a suggested area way by way. Repeatable.")
+    survey.add_argument("--covers", action="append", metavar="GLOB", help="List what a glob covers: files, addresses such as '/api/cart' with all below it, or names such as 'command *'. Repeatable.")
     survey.add_argument("--all", action="store_true", help="List every way in.")
 
     structure = action("structure", "adopt_structure", "List what the code's structure keeps to today, and make a rule of what the user confirms.")
@@ -30,10 +30,10 @@ def add_commands(sub: Any, invoke_command: Any) -> None:
         parser.add_argument("--planning-dir", help="Folder that holds the list, docs/product unless the project has another.")
         return parser
 
-    area = listed("area", "adopt_area", "Note an area, or begin the list of one that waits.")
-    area.add_argument("name", help="What a product person calls it, such as sign-in.")
+    area = listed("area", "adopt_area", "Note areas, or begin the list of one that waits.")
+    area.add_argument("name", nargs="+", help="What a product person calls it, such as sign-in; several at once as 'cart=/api/cart,src/cart/**' 'sign-in=/login'.")
     area.add_argument("--covers", action="append", metavar="GLOB", help="What belongs to it: files, addresses or names, as in survey. Repeatable.")
-    area.add_argument("--later", action="store_true", help="Only note the area, to take it over another time.")
+    area.add_argument("--later", action="store_true", help="Only note them, to take them over another time.")
 
     check = listed("check", "adopt_check", "Say what the list and the code no longer have in common. Changes nothing.")
     check.add_argument("--area", help="Only this one, such as 01-cart.")

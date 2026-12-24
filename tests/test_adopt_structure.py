@@ -52,7 +52,7 @@ USES = {
 def test_what_a_file_uses(tmp_path, name):
     file, others, text, expected = USES[name]
     write(tmp_path, {**others, file: text})
-    project = forge.adopt_ways.Project(tmp_path)
+    project = forge.way.Project(tmp_path)
     found = forge.code_uses.Uses(project.sources.code, project.manifests, project.sources.read).found
     assert [f"<{use.name}>" if use.outside else use.name for use in found if use.file == file] == expected
 

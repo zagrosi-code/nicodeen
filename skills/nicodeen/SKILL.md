@@ -43,11 +43,11 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Several products or planning units | [Project](../project/SKILL.md), then each ready unit; resume from its ledger |
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
-| Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
-| Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume persisted progress |
+| Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its contract |
+| Admitted plan or interrupted implementation | [Implement](../implement/SKILL.md); resume |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place if it outgrows Direct |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
-| Simplify code or remove an agent's leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
+| Simplify code or remove an agent's leftovers, with no change in behavior | [Cleanup](../cleanup/SKILL.md) |
 | Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
 | Test a running project as its users would | [User test](../user-testing/SKILL.md) |
 | Take back an agent's changes, or find lost files | [Undo](../undo/SKILL.md) |
@@ -56,6 +56,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security before launch | [Security check](../security-check/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
+| Take over existing code | [Adopt](../adopt/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
 Load a phase by invoking its skill (`nicodeen:plan`) where the host supports it; otherwise follow its

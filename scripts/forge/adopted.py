@@ -20,6 +20,7 @@ from . import provenance as _provenance
 from . import rule_sources as _rule_sources
 from . import storage as _storage
 from .observed import Area
+from .way import Way, reach
 
 MANIFEST = "project-manifest.md"
 DEFAULT = "docs/product"
@@ -32,8 +33,13 @@ class Product(NamedTuple):
     target: Path
     areas: dict[str, Area]
     waiting: dict[str, list[str]]  # Areas without a list yet, with their boundaries.
-    said: dict[str, str]  # The brief's sentence for each requirement.
+    brief: str  # The name of the file with the sentences.
+    said: dict[str, str]  # The sentence for each requirement.
     planned: set[str]  # Requirements that a planned unit owns.
+
+    @property
+    def boundaries(self) -> dict[str, list[str]]:
+        return {name: area.boundary for name, area in self.areas.items()} | self.waiting
 
 
 def commit(target: Path) -> str | None:
@@ -95,7 +101,14 @@ def read(target: Path, given: str | None) -> Product:
                 area.findings.append(f"The row of {name} in {MANIFEST} names other requirements than its spec: adopt record --area {name} puts that right.")
         else:
             waiting[name] = _observed.spans(row["boundary"])
-    return Product(folder, target, areas, waiting, _projects.sentences(folder), planned)
+    source = _projects.requirement_source(folder)
+    return Product(folder, target, areas, waiting, source.name if source else "requirements.md", _projects.sentences(folder), planned)
+
+
+def owner(way: Way, boundaries: dict[str, list[str]]) -> str | None:
+    """The area whose boundary covers a way in most closely."""
+    covering = [(close, name) for name, tokens in boundaries.items() for token in tokens if (close := reach(token, way))]
+    return max(covering)[1] if covering else None
 
 
 def area(product: Product, name: str | None, asked: list[str]) -> Area:

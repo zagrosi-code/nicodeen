@@ -13,10 +13,9 @@
 </p>
 
 **Highly habit-forming.** Say “use nicodeen to …” and your coding agent takes the task from
-brief to tested, reviewed change. nicodeen plans, builds test-first, reviews and debugs, tries
-your app as its users would, undoes what an agent changed, blocks dangerous commands and gets
-pull requests ready. It works in Claude Code, Codex and
-[eight other coding CLIs](docs/provider-workflows.md).
+brief to tested, reviewed change. nicodeen plans, builds test-first, reviews, debugs, takes over
+old code, tries your app as its users would, undoes what an agent changed and blocks dangerous
+commands. It works in Claude Code, Codex and [eight other coding CLIs](docs/provider-workflows.md).
 
 [Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Prompts to copy](https://zagrosi-code-nicodeen.docs7.io/prompts) · [For agents](#for-agents)
 
@@ -38,6 +37,7 @@ pull requests ready. It works in Claude Code, Codex and
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
+| take over this codebase | What it does today, tied to tests | [`adopt`](https://zagrosi-code-nicodeen.docs7.io/adopt) |
 | carry on where we left off | The saved plan or note, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
 Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.
@@ -50,7 +50,7 @@ Tell your agent:
 Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
 
-Or run the commands, then start a fresh session. Needs Python 3.11+.
+Or run these, then start a fresh session. Needs Python 3.11+.
 
 ```bash
 # Claude Code 2.1.292 or newer
@@ -77,13 +77,12 @@ can run daily. [Coming from Forge?](docs/upgrading.md)
 ## What it catches
 
 In a [first task](examples/first-task/README.md), a one-line fix passed
-the 4 starter tests and 21 sealed ones, written before the build and hidden from the builder. The
+4 starter tests and 21 sealed ones that its builder never saw. The
 fresh review still broke it, with an object that only pretends to be text. After the fix:
 
 > **Proof map:** 100% proven · 2 proven · 0 weak · 0 unproven of 2 changed code lines · 0 surviving mutants. Coverage: captured.
 
-[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it
-for one-line fixes.
+[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost.
 
 ## How it works
 
@@ -98,7 +97,7 @@ for one-line fixes.
 - **Builds** go test-first. For proof, add [sealed tests, a mutation gate](https://zagrosi-code-nicodeen.docs7.io/verification),
   [attestations](docs/attestations.md) and a [page for whoever approves](docs/review-packet.md).
 - **Depth** is `lean` unless you ask for `standard`, `deep` or, for small changes,
-  [Direct](skills/implement/references/direct.md). Checks never weaken.
+  [Direct](skills/implement/references/direct.md).
 - **Other models** can review: ask for “independent Codex and Claude reviews, one writer”
   ([setup](https://zagrosi-code-nicodeen.docs7.io/models)).
 - **Teams** share plans and reserve work with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
@@ -106,7 +105,7 @@ for one-line fixes.
 ## For agents
 
 Read [agents.md](https://zagrosi-code-nicodeen.docs7.io/agents.md): install steps, which skill fits,
-what needs your user's yes. Add `.md` to any guide's address for plain text;
+what needs your user's yes. Any guide's address plus `.md` is plain text;
 [llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists them.
 
 ## Privacy and data

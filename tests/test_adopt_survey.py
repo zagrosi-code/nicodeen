@@ -42,7 +42,11 @@ DECLARED = {
     "go programs": ({"go.mod": "module example.org/me/shop/v2\n", "main.go": "package main\nfunc main() {}", "cmd/worker/main.go": "package main\n\nfunc main() {}"}, ["command shop", "command worker"]),
     "clap": ({"Cargo.toml": '[package]\nname = "nav"\n', "src/main.rs": "fn main() {}",
               "src/cmd.rs": '#[derive(Debug, Parser)]\n#[clap(\n    about,\n    version,\n)]\npub enum Cmd {\n    Add(Add),\n    /// Import\n    ImportAll(Import),\n}\n#[derive(Parser)]\npub struct Import {\n    #[clap(subcommand)]\n'
-                            '    pub from: From,\n}\n#[derive(Subcommand)]\npub enum From {\n    #[command(name = "z.lua")]\n    ZLua,\n}'}, ["command add", "command import-all", "command import-all z.lua", "command nav"]),
+                            '    pub from: From,\n}\n#[derive(Subcommand)]\npub enum From {\n    #[command(name = "z.lua")]\n    ZLua,\n}'}, ["command add", "command import-all", "command import-all z.lua"]),
+    "clap, also without a subcommand": ({"Cargo.toml": '[package]\nname = "pkg"\n[[bin]]\nname = "nav"\npath = "src/bin.rs"\n', "src/bin.rs": "#[derive(Parser)]\nstruct Cli {\n    #[command(subcommand)]\n    command: Option<Cmd>,\n}\n#[derive(Subcommand)]\nenum Cmd {\n    Add,\n}\nfn main() {}"},
+                                        ["command nav", "command add"]),
+    "click behind a script": ({"pyproject.toml": '[project]\nname = "shop"\n[project.scripts]\nshop = "shop.cli:cli"\n', "shop/cli.py": "import click\n@click.group()\ndef cli(): ...\n@cli.command()\ndef pack(): ..."}, ["command pack"]),
+    "a command beside another program": ({"pyproject.toml": '[project]\nname = "shop"\n[project.scripts]\nshop = "shop.web:main"\n', "shop/management/commands/close.py": "class Command(BaseCommand):\n    pass"}, ["command shop", "command close"]),
     "thor": ({"cli.rb": 'class App < Thor\n  desc "publish NAME", "Publish it"\n  def publish(name)\n  end\nend'}, ["command publish"]),
     "laravel command": ({"app/Console/Prune.php": "<?php class Prune { protected $signature = 'orders:prune {--days=}'; }"}, ["command orders:prune"]),
     "symfony command": ({"src/Import.php": "<?php #[AsCommand(name: 'shop:import')] class Import {}"}, ["command shop:import"]),
@@ -80,6 +84,13 @@ DECLARED = {
     "mongoose": ({"package.json": '{"dependencies": {"mongoose": "9"}}', "m.js": 'const Order = mongoose.model("Order", schema)'}, ["table Order"]),
     "typeorm": ({"package.json": '{"dependencies": {"typeorm": "1"}}', "o.ts": '@Entity("orders")\nexport class Order {}\n@Entity()\nexport class Line {}'}, ["table orders", "table Line"]),
     "django": ({"shop/abstract.py": "class AbstractOrder(models.Model):\n    class Meta:\n        abstract = True", "shop/models.py": "class Order(AbstractOrder):\n    pass\nclass Form(ModelForm):\n    pass"}, ["table Order"]),
+    "a django table made from another package's class": ({"shop/models.py": 'class Category(MP_Node):\n    name = models.CharField("Name", max_length=255)\nclass OwnedMixin(object):\n    owner = models.ForeignKey(User)\nclass Page(TemplateView):\n    name = "x"'},
+                                                        ["table Category"]),
+    "django pages without code": ({"shop/urls.py": 'urlpatterns = [\n    path("", RedirectView.as_view(url="/shop/"), name="home"),\n    path("faq/", TemplateView.as_view(template_name="faq.html")),\n]'}, ["GET /", "GET /faq/"]),
+    "express files": ({"a.js": 'app.use("/files", express.static("up"));\napp.use(express.static("public"));'}, ["GET /files/*", "GET /*"]),
+    "starlette files": ({"a.py": 'app.mount("/static", StaticFiles(directory="static"), name="static")'}, ["GET /static/*"]),
+    "gin files": ({"go.mod": "module x\nrequire github.com/gin-gonic/gin v1.11.0", "r/r.go": 'package r\nfunc run() { g.StaticFS("/image", files) }'}, ["GET /image/*"]),
+    "axum files": ({"Cargo.toml": '[dependencies]\naxum = "0.9"', "src/web.rs": 'fn app() { Router::new().nest_service("/assets", ServeDir::new("assets")) }'}, ["GET /assets/*"]),
     "sqlalchemy": ({"m.py": 'class Order(Base):\n    __tablename__ = "orders"'}, ["table orders"]),
     "gorm": ({"go.mod": "module x\nrequire gorm.io/gorm v1.30.0", "m/o.go": 'package m\ntype Order struct {\n\tID uint `gorm:"primary_key"`\n}\ntype Plain struct {\n\tID uint\n}', "main.go": "package main\nfunc main() {}"}, ["command x", "table Order"]),
     "diesel": ({"Cargo.toml": '[dependencies]\ndiesel = "2"', "src/schema.rs": "diesel::table! {\n    orders (id) {\n        id -> Integer,\n    }\n}"}, ["table orders"]),
@@ -133,6 +144,30 @@ def test_go_chains_and_methods_are_read_and_lead_to_their_code(tmp_path):
     assert ways["POST /order"].behind == "api/order.go:3"
 
 
+def test_a_command_leads_to_the_code_that_runs_it(tmp_path):
+    write(tmp_path, {
+        "Cargo.toml": '[package]\nname = "nav"\n', "src/main.rs": "fn main() {}",
+        "src/cmd.rs": "#[derive(Subcommand)]\npub enum Cmd {\n    Add(Add),\n    Edit(Edit),\n    Prune,\n}\nimpl Run for Cmd {\n    fn run(&self) {\n        match self {\n            Cmd::Add(cmd) => cmd.run(),\n            Cmd::Edit(cmd) => cmd.run(),\n"
+                      "            Self::Prune => prune::all(),\n        }\n    }\n}\n#[derive(Parser)]\npub struct Edit {\n    #[command(subcommand)]\n    pub how: How,\n}\n#[derive(Subcommand)]\npub enum How {\n    Raise,\n}\n",
+        "src/add.rs": "use crate::cmd::{Add, Run};\nimpl Run for Add {\n    fn run(&self) {\n        remove_file(old);\n    }\n}\n", "src/prune.rs": "pub fn all() {}\n",
+        "src/edit.rs": "impl Run for Edit {\n    fn run(&self) {\n        match self.how {\n            How::Raise => db.raise(),\n        }\n    }\n}\n"})
+    ways = {way.name: way for way in forge.adopt_ways.find(tmp_path)[1]}
+    assert {name: way.behind for name, way in ways.items()} == {"command add": "src/add.rs:3", "command edit": "src/edit.rs:2", "command prune": "src/prune.rs:1", "command edit raise": "src/edit.rs:4"}
+    assert "remove_file" in ways["command add"].text
+    assert [one["name"] for one in survey(tmp_path, "--covers", "src/add.rs")[1]["list"]] == ["command add"]
+
+
+def test_a_django_route_leads_to_its_view(tmp_path):
+    write(tmp_path, {
+        "shop/urls.py": 'from . import views\nurlpatterns = [path("cart/", views.cart, name="cart"), path("pay/", login_required(views.PayView.as_view()), name="pay")]\n',
+        "shop/views.py": "def cart(request):\n    ...\n\n\nclass PayView(View):\n    def post(self, request):\n        order.delete()\n",
+        "big/apps.py": 'class Config(AppConfig):\n    def ready(self):\n        self.list_view = get_class(\n            "big.lists", "ListView")\n    def get_urls(self):\n        return [path("lists/", self.list_view.as_view(), name="lists")]\n',
+        "big/lists.py": "class ListView(View):\n    pass\n"})
+    ways = {way.name: way for way in forge.adopt_ways.find(tmp_path)[1]}
+    assert {name: way.behind for name, way in ways.items()} == {"ALL /cart/": "shop/views.py:1", "ALL /pay/": "shop/views.py:5", "ALL /lists/": "big/lists.py:1"}
+    assert {one["name"]: one["why"] for one in survey(tmp_path, "--all")[1]["list"]}["ALL /pay/"] == ["money", "data loss", "no test names it"]
+
+
 def test_a_name_that_several_files_use_says_its_file(tmp_path):
     write(tmp_path, {"a/tasks.sql": "create table line (id int);", "go.mod": "module x\nrequire gorm.io/gorm v1", "b/m.go": 'package b\ntype Line struct {\n\tID uint `gorm:"x"`\n}', "c/m.go": 'package c\ntype Line struct {\n\tID uint `gorm:"x"`\n}', "main.go": "package main\nfunc main() {}"})
     assert {"table Line in b/m.go", "table Line in c/m.go"} <= set(names(tmp_path))
@@ -150,6 +185,9 @@ def test_what_cannot_be_read_is_said(tmp_path):
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert ways == []
     assert [gap.partition(" are ")[0] for gap in gaps] == ["Rails routes", "Screens of a native app", "Commands and jobs of a shell script", "No way in was found: start from what the README tells people to run or call."]
+    assert gaps[2].endswith("read what each argument does in run.sh.")
+    write(tmp_path, {"r.go": 'package r\nfunc run() {\n\tg.GET("/health", health)\n\tplugins.Start(db, g.Group("/plugin/:id"), log)\n}\n'})
+    assert "Routes that are added to a group elsewhere are not in this list: read what is hung below it in r.go." in forge.adopt_ways.find(tmp_path)[2]
 
 
 SHOP = {
@@ -190,8 +228,45 @@ def test_an_area_or_a_glob_lists_its_ways_in(tmp_path):
     assert {one["name"] for one in survey(tmp_path, "--area", "sign-in")[1]["list"]} == {"POST /api/login", "POST /api/register"}
     assert {one["name"] for one in survey(tmp_path, "--covers", "/api/orders", "--covers", "table *")[1]["list"]} == {"GET /api/orders/[id]", "DELETE /api/orders/[id]", "table Order", "table OrderLine"}
     assert {one["name"] for one in survey(tmp_path, "--covers", "app/api/help/**")[1]["list"]} == {"GET /api/help", "GET /api/help/[topic]"}
+    assert {one["area"] for one in survey(tmp_path, "--area", "sign-in", "--area", "help")[1]["list"]} == {"sign-in", "help"}
     code, found = survey(tmp_path, "--area", "carts")
     assert code == 1 and "orders" in found["areas"] and not found["success"]
+    write(tmp_path, {"lib/db.ts": "export const db = open()"})
+    assert survey(tmp_path, "--covers", "lib/**")[1]["error"] == "No way in starts in 1 file such as lib/db.ts. They can be an area all the same: what they do shows in the ways in that use them."
+
+
+@pytest.mark.parametrize("glob,covered", [
+    ("/", {"GET /"}), ("/**", {"GET /", "GET /shop", "POST /shop/cart/items", "GET /shops"}), ("/shop", {"GET /shop", "POST /shop/cart/items"}), ("/shop/**", {"GET /shop", "POST /shop/cart/items"}),
+    ("/shop/*", set()), ("POST *", {"POST /shop/cart/items"}), ("app.js", {"GET /", "GET /shop", "POST /shop/cart/items", "GET /shops"}), ("GET /shop", {"GET /shop"})])
+def test_what_a_glob_covers(tmp_path, glob, covered):
+    write(tmp_path, {"app.js": 'app.get("/", home);\napp.get("/shop", shop);\napp.post("/shop/cart/items", add);\napp.get("/shops", all);'})
+    assert {one["name"] for one in survey(tmp_path, "--covers", glob)[1].get("list", [])} == covered
+
+
+STAFF = {"urls.py": "\n".join(['urlpatterns = [', *(f'    path("{path}", view),' for path in (
+    "accounts/login/", "accounts/register/", "accounts/orders/", "password-reset/", "dashboard/login/", "dashboard/orders/", "dashboard/orders/<int:pk>/", "api/current/user/password", *(f"dashboard/page{number}/" for number in range(30)))), "]"]),
+         "models.py": "class Order(models.Model):\n    pass\nclass Benefit(models.Model):\n    pass\n"}
+
+
+def test_sign_in_is_one_area_wherever_its_pages_stand(tmp_path):
+    write(tmp_path, STAFF)
+    listed = {one["name"]: one for one in survey(tmp_path, "--all")[1]["list"]}
+    assert {name for name, one in listed.items() if one["area"] == "sign-in"} == {f"ALL /{path}" for path in ("accounts/login/", "accounts/register/", "password-reset/", "dashboard/login/", "api/current/user/password")}
+    assert listed["ALL /password-reset/"]["why"] == ["sign-in", "no test names it"]  # Resetting that loses nothing.
+    assert {listed[name]["area"] for name in ("table Order", "ALL /dashboard/orders/", "ALL /dashboard/orders/<int:pk>/")} == {"order"}
+
+
+@pytest.mark.parametrize("files,name,tested", [
+    ({"src/cmd.rs": "#[derive(Subcommand)]\nenum Cmd {\n    Add,\n}\n", "tests/a.rs": "#[test]\nfn add() {}"}, "command add", False),
+    ({"src/cmd.rs": "#[derive(Subcommand)]\nenum Cmd {\n    Add,\n}\n#[cfg(test)]\nmod tests {\n    fn t() { cmd.args([\"add\", \"x\"]); }\n}\n"}, "command add", True),
+    ({"cli.py": "import click\n@click.command()\ndef pack(): ...", "tests/test_cli.py": "runner.invoke(cli.pack, [])"}, "command pack", True),
+    ({"cli.py": "import click\n@click.command()\ndef send_mail(): ...", "tests/test_cli.py": "send_mail()"}, "command send-mail", True),
+    ({"app.go": 'package a\nfunc run() { g.GET("/current/user", a.GetUser) }', "app_test.go": 'package a\nfunc Test() { get("current/user") }'}, "GET /current/user", True),
+    ({"go.mod": "module x\n", "app.go": 'package a\nfunc run() { g.GET("/me", a.CurrentUser) }', "user.go": "package a\nfunc (a *API) CurrentUser() {}", "user_test.go": "package a\nfunc Test() { a.CurrentUser() }"}, "GET /me", True)])
+def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):
+    write(tmp_path, files)
+    listed = {one["name"]: one for one in survey(tmp_path, "--all")[1]["list"]}
+    assert ("no test names it" not in listed[name]["why"]) == tested
 
 
 def test_files_that_change_often_say_so(tmp_path):

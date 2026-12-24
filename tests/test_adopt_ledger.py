@@ -91,7 +91,8 @@ def test_an_area_that_waits_comes_after_the_units_to_build(root):
     assert adopt(root, "area", "health", "--covers", "/health", "--later")[0] == 0
     view = ledger(root)
     assert [(unit["unit"], unit["state"]) for unit in view["ledger"]["units"]] == [("01-cart", "done"), ("02-health", "waiting")]
-    assert view["next_action"] == "take over the next area, 02-health: /nicodeen:adopt @docs/product/02-health/spec.md"
+    assert view["next_action"] == "take over the next area, 02-health: /nicodeen:adopt 02-health in docs/product"
+    assert ask("project-create-dirs", "--planning-dir", root / PRODUCT)[1]["missing_specs"] == [] and not (root / PRODUCT / "02-health").exists()
     planned(root)
     write(root, {MANIFEST: (root / MANIFEST).read_text(encoding="utf-8").replace("02-gift", "03-gift")})
     (root / PRODUCT / "02-gift").rename(root / PRODUCT / "03-gift")
@@ -153,7 +154,7 @@ def test_the_brief_says_changed_only_for_what_is_planned(root):
     edit(root, SENTENCES, "A gift card pays for a cart.", "A gift card pays for half of a cart.")
     view = ledger(root)
     assert rows(view) == {"REQ-CART-01": "stale", "REQ-CART-02": "unproven", "REQ-GIFT-01": "changed"}
-    assert view["ledger"]["requirements"][0]["sections"][0]["why"][0].startswith("its sentence in the brief changed since ")
+    assert view["ledger"]["requirements"][0]["sections"][0]["why"][0].startswith("its sentence changed since ")
     assert view["next_action"].startswith("requirements.md#L5 changed REQ-GIFT-01: update 02-gift/spec.md, then settle that with project-settle ")
 
 
@@ -175,7 +176,8 @@ def test_a_project_with_adopted_areas_passes_its_checks(root):
     ("| 01-cart | REQ-CART-01, REQ-CART-02 |", "| 01-cart | REQ-CART-01, REQ-CART-02, REQ-GIFT-01 |", "duplicate-requirement-owner"),
     ("| 01-cart | REQ-CART-01, REQ-CART-02 |", "| 01-cart | REQ-CART-01 |", "unowned-source-requirements"),
     ("| 02-gift | REQ-GIFT-01 |", "| 02-gift | |", "split-without-requirements"),
-    ("/nicodeen:adopt @docs/product/01-cart/spec.md", "/nicodeen:adopt it", "invalid-next-command")])
+    ("/nicodeen:adopt 01-cart in docs/product", "/nicodeen:adopt it", "invalid-next-command"),
+    ("/nicodeen:plan @docs/product/02-gift/spec.md", "/nicodeen:plan 02-gift", "invalid-next-command")])
 def test_a_wrong_row_is_still_found(root, old, new, finding):
     planned(root)
     edit(root, MANIFEST, old, new)
@@ -211,6 +213,14 @@ def test_a_name_leads_to_its_area(root):
     assert lines[2:] == ["REQ-CART-02 Empty the cart · unproven", "  REQ-CART-02: Emptying the cart deletes every item in it, whoever put it there.", "  Code: src/cart.ts#emptyCart", "  Proof: none"]
     assert ask("features", "lookup", "coupons", "--target-dir", root) == (1, {"success": False, "status": "unknown", "choices": ["cart"], "error": "Use a listed name or an exact alias or route."})
     assert ask("features", "check", "--target-dir", root)[1]["status"] == "unconfigured"
+
+
+@pytest.mark.parametrize("query,named", [
+    ("deleted items", ["REQ-CART-02"]), ("how many products can a cart hold", ["REQ-CART-01"]), ("who empties a cart", ["REQ-CART-02"]), ("the cart's coupon codes for returns", None), ("what is it", None)])
+def test_the_words_of_a_sentence_find_its_requirement(root, query, named):
+    code, found = ask("features", "lookup", query, "--target-dir", root)
+    assert ([row["id"] for row in found["requirements"]] if named else found["status"]) == (named or "unknown") and code == (0 if named else 1)
+    assert not named or "feature" not in found
 
 
 def test_the_feature_map_and_an_area_are_one_feature(root):

@@ -20,25 +20,19 @@ from . import policy as _policy
 from . import projects as _projects
 from . import rule_sources as _rule_sources
 from . import storage as _storage
-from .adopt_ways import Way
 from .adopted import Product
 from .observed import Area, State
+from .way import Way, owns
 
 ORDER = ("failing", "stale", "pending", "partly-proven", "unproven", "verified")
-SHOWN = 5
+SHOWN, LISTED = 5, 12
 RULE_CHARS = 700
 
 
 def _named(area: Area, name: str, ways: list[Way]) -> list[Way]:
     """The ways in that a name in a spec stands for."""
     exact = [way for way in ways if name in (way.name, way.label)]
-    return exact or [way for way in ways if name in area.left_out and _ways.owns(name, way)]
-
-
-def _owner(way: Way, boundaries: dict[str, list[str]]) -> str | None:
-    """The area whose boundary covers a way in most closely."""
-    covering = [(len(token), name) for name, tokens in boundaries.items() for token in tokens if _ways.owns(token, way)]
-    return max(covering)[1] if covering else None
+    return exact or [way for way in ways if name in area.left_out and owns(name, way)]
 
 
 def _told(way: Way) -> str:
@@ -48,6 +42,7 @@ def _told(way: Way) -> str:
 def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], dict[str, int], list[Way]]:
     """For each area what its list misses or names in vain; how many ways in wait in the others; and those in none."""
     findings: dict[str, list[str]] = {name: [] for name in product.areas}
+    known = {name: _known(area) for name, area in product.areas.items()}
     listed: set[Way] = set()
     lost: list[tuple[str, str, str]] = []
     for name, area in product.areas.items():
@@ -56,7 +51,10 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
             for one in behavior.ways:
                 found = _named(area, one, ways)
                 listed.update(found)
-                if not found:
+                if not found and behavior.ways[one]:
+                    if not (product.target / behavior.ways[one]).is_file():
+                        findings[name].append(f"{behavior.id} names {one} in {behavior.ways[one]}, which is not there.")
+                elif not found:
                     lost.append((name, behavior.id, one))
                 elif len(found) > 1:
                     findings[name].append(f"{behavior.id} names {one}, which {len(found)} files have: {', '.join(way.name for way in found[:SHOWN])}.")
@@ -67,17 +65,25 @@ def _coverage(product: Product, ways: list[Way]) -> tuple[dict[str, list[str]], 
             listed.update(found)
             if not found:
                 lost.append((name, "Left out", one))
-    boundaries = {name: area.boundary for name, area in product.areas.items()} | product.waiting
+    boundaries = product.boundaries
     new: dict[str | None, list[Way]] = {}
     for way in ways:
         if way not in listed:
-            new.setdefault(_owner(way, boundaries), []).append(way)
+            new.setdefault(_adopted.owner(way, boundaries), []).append(way)
     for name in product.areas:
-        findings[name] += [f"New way in: {_told(way)}. Name it in a requirement, or under Left out with a reason." for way in new.get(name, [])]
-    names = [way.label for some in new.values() for way in some]
+        open_ = [way for way in new.get(name, []) if way.label in known[name]]
+        findings[name] += [f"New way in: {_told(way)}. Name it in a requirement, or under Left out with a reason." for way in new.get(name, []) if way not in open_]
+        if open_:
+            findings[name].append(f"{_output.plural(len(open_), 'way')} in with no requirement yet: {', '.join(way.label for way in open_[:LISTED])}{f' and {len(open_) - LISTED} more' if len(open_) > LISTED else ''}. "
+                                  "Name each in one, or under Left out with a reason.")
     for name, own, one in lost:
-        close = difflib.get_close_matches(one, names, 1, 0.6)
-        findings[name].append(f"Gone: {own} names {one}, which is not there now." + (f" {close[0]} is new: has it a new name?" if close else ""))
+        if one in known[name]:
+            close = difflib.get_close_matches(one, [way.label for some in new.values() for way in some], 1, 0.6)
+            findings[name].append(f"Gone: {own} names {one}, which is not there now." + (f" {close[0]} is new: has it a new name?" if close else ""))
+        else:
+            close = difflib.get_close_matches(one, [way.label for way in ways], 1, 0.6)
+            findings[name].append(f"{own} names {one}, which adopt survey does not list." + (f" It has {close[0]}." if close else "")
+                                  + ("" if own == "Left out" else " If it is a way in all the same, add its file, as in `z` (`templates/bash.txt`)."))
     return findings, {name: len(new.get(name, [])) for name in product.waiting}, new.get(None, [])
 
 
@@ -104,11 +110,11 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
     for own, (state, moved) in _observed.states(area, saved, files, product.said).items():
         behavior, held = area.behaviors[own], saved["requirements"].get(own)
         rows[own] = {"title": behavior.title, "state": state.state, "why": state.why}
-        if problem := _observed.wording(own, product.said.get(own)):
-            findings.append(problem)
-        if state.state == "pending":
-            findings += _unclear(files, own, [*behavior.code, *behavior.proof])
-        elif state.state == "stale":
+        unclear = _unclear(files, own, [*(behavior.code if state.state == "pending" else ()), *behavior.proof])
+        findings += [*filter(None, [_observed.wording(own, product.said.get(own), product.brief)]), *unclear]
+        if state.state == "stale" and state.rerun and not unclear:
+            findings.append(f"{own} has to be proven again: {'; '.join(state.why)}. Run adopt prove.")
+        elif state.state == "stale" and not state.rerun:
             lost = [there for cited in behavior.code if held and cited in held["code"] and _places.compare(files, cited, held["code"][cited]).state == "gone"
                     and (there := _places.elsewhere(files, sorted(names), cited, held["code"][cited]))]
             findings.append(f"{own} may no longer be true: {'; '.join(state.why)}.{f' The same code stands at {lost[0]} now.' if lost else ''}{_follow(state, held)}")
@@ -121,7 +127,7 @@ def _area(product: Product, name: str, files: _places.Files, names: set[str], co
         if odd.ruling == "open":
             notes.append(f"{odd.id} waits for the user: {odd.what} Keep, fix or drop?")
         elif odd.requirement and odd.requirement not in (area.behaviors if odd.ruling == "keep" else product.said):
-            findings.append(f"{odd.id} became {odd.requirement}, which {'has no entry here' if odd.ruling == 'keep' else 'the brief does not state'}.")
+            findings.append(f"{odd.id} became {odd.requirement}, which has no {'entry here' if odd.ruling == 'keep' else f'sentence in {product.brief}'}.")
     return {"area": name, "requirements": rows, "findings": findings + coverage, "notes": notes}
 
 
@@ -135,8 +141,18 @@ def _unclear(files: _places.Files, own: str, cited: list[str]) -> list[str]:
     return found
 
 
+def _known(area: Area) -> list[str]:
+    """The ways in that an area had when its list was begun."""
+    try:
+        return _observed.load(area.folder)["ways"]
+    except ValueError:
+        return []  # The area's own findings say why.
+
+
 def check(target: Path, given: str | None = None, only: str | None = None) -> dict[str, Any]:
     """What the list says that the code does not, and the reverse."""
+    if not given and only is None and not _adopted.folders(target):
+        return {"success": True, "status": "not-started", "next_action": f"Nothing of this codebase is taken over yet: {_adopted.BEGIN}"}
     product = _adopted.read(target, given)
     if only is not None:
         _adopted.area(product, only, [])
@@ -147,22 +163,23 @@ def check(target: Path, given: str | None = None, only: str | None = None) -> di
     owners = Counter(own for area in product.areas.values() for own in area.behaviors)
     findings = [f"{own} has an entry in {count} areas." for own, count in owners.items() if count > 1]
     if only is None:
-        findings += [f"{own} stands in the brief, but no area and no planned unit has it." for own in product.said if own not in owners and own not in product.planned]
+        findings += [f"{own} stands in {product.brief}, but no area and no planned unit has it." for own in product.said if own not in owners and own not in product.planned]
         broken, unread = _structure.broken(target, project)
         findings, gaps = findings + broken, gaps + unread
     clean = not findings and not any(area["findings"] for area in areas)
     return {"success": clean, "status": "clean" if clean else "findings", "folder": str(product.folder), "areas": areas, "findings": findings, "waiting": waiting,
-            "in_no_area": {"ways": len(nowhere), "examples": [way.name for way in nowhere[:SHOWN]]}, "gaps": gaps, "next_action": _next(areas, waiting, nowhere, clean)}
+            "in_no_area": {"ways": len(nowhere), "examples": [way.name for way in nowhere[:SHOWN]]}, "gaps": gaps, "next_action": _next(areas, waiting, nowhere, clean, product.brief)}
 
 
-def _next(areas: list[dict[str, Any]], waiting: dict[str, int], nowhere: list[Way], clean: bool) -> str:
+def _next(areas: list[dict[str, Any]], waiting: dict[str, int], nowhere: list[Way], clean: bool, brief: str) -> str:
     states = Counter(row["state"] for area in areas for row in area["requirements"].values())
     if not clean:
-        return "Put the findings right in the spec or the brief. Record a requirement again only once you have read what changed and its sentence still holds."
+        changed = " Record what changed again only once you have read it and its sentence still holds." if states["stale"] else ""
+        return f"Put right what each line with ! names, in the area's spec.md or in {brief}.{changed}"
     if states["unproven"] + states["partly-proven"]:
         return "Write or name tests for what is unproven, the riskiest first, then run adopt prove."
     if waiting:
-        return f"Take over the next area: {next(iter(waiting))}."
+        return f"Take over the next area with adopt area {next(iter(waiting))}."
     return "Give the ways in that are in no area one with adopt area." if nowhere else "Every way in is listed and every listed behavior is proven."
 
 
@@ -201,7 +218,7 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
         saved, files = _observed.load(area.folder), _places.Files(target)
         for own, (state, _) in _observed.states(area, saved, files, product.said).items():
             behavior = area.behaviors[own]
-            if state.state != "pending" and own not in again or _observed.wording(own, product.said.get(own)) or not behavior.code:
+            if state.state != "pending" and own not in again or _observed.wording(own, product.said.get(own), product.brief) or not behavior.code:
                 continue
             try:
                 saved["requirements"][own] = _observed.bound(files, behavior, product.said[own], commit, saved["requirements"].get(own))
@@ -211,16 +228,21 @@ def record(target: Path, given: str | None, name: str | None, again: list[str]) 
         saved["requirements"] = {own: held for own, held in saved["requirements"].items() if own in area.behaviors}
         _observed.save(area.folder, target, saved)
     rule = protect(product, area, saved)
-    return {**check(target, given, name), "recorded": bound, "rule": rule.relative_to(target).as_posix() if rule else None}
+    return {**check(target, given, name), "recorded": bound, "not_recorded": [own for own in area.behaviors if own not in saved["requirements"] or own in again and own not in bound],
+            "rule": rule.relative_to(target).as_posix() if rule else None}
 
 
 def text(payload: dict[str, Any]) -> list[str]:
     """Readable `adopt check` and `adopt record` output."""
+    if payload["status"] == "not-started":
+        return _output.printable_lines([f"{_policy.PRODUCT} ADOPT", f"Next: {payload['next_action']}"])
     lines = [f"{_policy.PRODUCT} ADOPT", f"Status: {_output.plain_status(payload['success'])}"]
     if "error" in payload:
         return _output.printable_lines([*lines, payload["error"]])
     if "recorded" in payload:
         lines.append(f"Recorded: {', '.join(payload['recorded']) or 'nothing new'}")
+        if payload["not_recorded"]:
+            lines.append(f"Not recorded, for what the lines below say: {', '.join(payload['not_recorded'])}")
     for area in payload["areas"]:
         counts = Counter(row["state"] for row in area["requirements"].values())
         lines.append(f"{area['area']}: {_output.plural(sum(counts.values()), 'requirement')}" + (": " + ", ".join(f"{counts[one]} {one}" for one in ORDER if counts[one]) if counts else ""))

@@ -1,10 +1,12 @@
-"""Note an area of a codebase that is being taken over, and begin its list: `adopt area`.
+"""Note the areas of a codebase that is being taken over, and begin the list of one: `adopt area`.
 
-It keeps the mechanical parts right, such as the manifest's row and the lines a spec repeats of it. What the area does
-is for the agent to read and for the user to correct."""
+It keeps the mechanical parts right, such as the manifest's row and the lines a spec repeats of it. What an area does is
+for the agent to read and for the user to correct."""
 
 from __future__ import annotations
 
+from collections import Counter
+import difflib
 from pathlib import Path
 import re
 from typing import Any
@@ -13,6 +15,7 @@ from . import adopt_survey as _survey
 from . import adopt_ways as _ways
 from . import adopted as _adopted
 from . import hosts as _hosts
+from . import markdown as _markdown
 from . import observed as _observed
 from . import output as _output
 from . import policy as _policy
@@ -20,15 +23,16 @@ from . import projects as _projects
 from . import provenance as _provenance
 from . import rule_sources as _rule_sources
 from . import storage as _storage
+from .way import Way, owns
 
-BRIEF = """# What {name} does today
+BRIEF = """# What this product does today
 
 Each line says what the product does, as its code and its tests show. None says that anyone asked for it.
 """
 MANIFEST = """<!-- NICODEEN_META
 {{"artifact_type": "project_manifest", "depth_mode": "lean", "source": "{source}"}}
 END_NICODEEN_META -->
-# {name}, area by area
+# This product, area by area
 
 <!-- SPLIT_MANIFEST
 END_MANIFEST -->
@@ -50,6 +54,8 @@ Dependencies: none
 Boundary: {boundary}
 Observed: {commit}
 
+## What it does
+
 ## Left out
 
 ## Odd behavior
@@ -57,6 +63,7 @@ Observed: {commit}
 | ID | What happens | Code | Ruling | In the user's words |
 |---|---|---|---|---|
 """
+SHOWN = 5
 
 
 def _folder(target: Path, given: str | None) -> Path:
@@ -79,69 +86,123 @@ def _repository(target: Path) -> Path:
         return target
 
 
-def _covers(tokens: list[str], ways: list[_ways.Way], names: list[str]) -> list[str]:
+def _asked(names: list[str], covers: list[str]) -> dict[str, list[str]]:
+    """Each area that was asked for, with what belongs to it: `cart=/api/cart,src/cart/**`, or one name and --covers."""
+    asked = {}
+    for name, equals, globs in (one.partition("=") for one in names):
+        own = re.sub(r"[^a-z0-9]+", "-", re.sub(r"^\d{2}-", "", name.strip().lower())).strip("-")
+        if not own or own in asked:
+            raise ValueError(f"{own} is there twice." if own else "Give the area a name that a product person would use, such as sign-in.")
+        if covers and (equals or len(names) > 1):
+            raise ValueError("--covers is for one area. Name several as in 'cart=/api/cart,src/cart/**' 'sign-in=/login'.")
+        asked[own] = list(dict.fromkeys(token.strip().strip("`") for token in (globs.split(",") if equals else covers)))
+    return asked
+
+
+def _covers(tokens: list[str], ways: list[Way], names: list[str]) -> list[str]:
     """The parts of a boundary, each of which has to cover something."""
-    tokens = list(dict.fromkeys(token.strip().strip("`") for token in tokens))
     for token in tokens:
         if not token or re.search(r"[|`\n]", token):
             raise ValueError(f"{token!r} can't stand in a table: write a * for what it holds.")
-        if not any(_ways.owns(token, way) for way in ways) and not any(_rule_sources.glob_match(token.rstrip("/"), name) for name in names):
-            raise ValueError(f"{token} covers no way in and no file. Try it with adopt survey --covers '{token}'.")
+        if not any(owns(token, way) for way in ways) and not any(_rule_sources.glob_match(token.rstrip("/"), name) for name in names):
+            near = difflib.get_close_matches(token, [*{way.own if token.startswith("/") else way.label for way in ways}, *({name.rpartition("/")[0] for name in names} if "/" in token.strip("/") else ())], 3, 0.6)
+            raise ValueError(f"{token} covers no way in and no file." + (f" Near it: {', '.join(near)}." if near else " adopt survey --all lists the names."))
     return tokens
 
 
-def _begin(folder: Path, target: Path) -> str:
+def _begin(folder: Path) -> str:
     """The brief and the manifest, made where they are missing. Returns the brief's name."""
-    name = target.name
     if (source := _projects.requirement_source(folder)) is None:
         source = folder / "requirements.md"
-        _storage.write_bytes(source, BRIEF.format(name=name).encode(), new_mode=0o644)
+        _storage.write_bytes(source, BRIEF.encode(), new_mode=0o644)
     if not _storage.has_record(folder / _adopted.MANIFEST):
-        _storage.write_bytes(folder / _adopted.MANIFEST, MANIFEST.format(name=name, source=source.name, plan=_policy.skill_ref("plan")).encode(), new_mode=0o644)
+        _storage.write_bytes(folder / _adopted.MANIFEST, MANIFEST.format(source=source.name, plan=_policy.skill_ref("plan")).encode(), new_mode=0o644)
     return source.name
 
 
-def _command(spec: str) -> str:
+def _headed(folder: Path, target: Path, source: str, own: str) -> None:
+    """Give an area its heading in the brief, under which its sentences go."""
+    title = own.replace("-", " ").capitalize()
+    with _adopted.locked(target, "manifest"):
+        text = (folder / source).read_bytes().decode("utf-8")
+        lines, _ = _markdown.markdown_visible_lines(text)
+        if not any(heading and heading[1].strip().lower() == title.lower() for heading in map(_markdown.atx_heading, lines)):
+            end = "\r\n" if "\r\n" in text else "\n"
+            _storage.write_bytes(folder / source, f"{text.rstrip()}{end * 2}## {title}{end}".encode())
+
+
+def _command(split: str, base: str) -> str:
     skill = _policy.skill_ref("adopt")
-    return f"Use ${skill} on @{spec}" if _hosts.detect_host() == "codex" else f"/{skill} @{spec}"
+    return f"Use ${skill} on {split} in {base}" if _hosts.detect_host() == "codex" else f"/{skill} {split} in {base}"
 
 
-def area(target: Path, given: str | None, name: str, covers: list[str], later: bool) -> dict[str, Any]:
-    """Add an area, or begin the list of one that waits."""
-    own = re.sub(r"[^a-z0-9]+", "-", re.sub(r"^\d{2}-", "", name.strip().lower())).strip("-")
-    if not own:
-        raise ValueError("Give the area a name that a product person would use, such as sign-in.")
+def _spec(folder: Path, target: Path, split: str, source: str, boundary: str) -> None:
+    commit = _adopted.commit(target)
+    _storage.write_bytes(folder / split / "spec.md", SPEC.format(split=split, source=source, boundary=boundary, commit=commit[:12] if commit else _observed.WITHOUT_GIT).encode(), new_mode=0o644)
+    _headed(folder, target, source, split[3:])
+
+
+def _known(folder: Path, target: Path, split: str, ways: list[str]) -> None:
+    """Note where the code is and which ways in there are, so that a later one is told as new."""
+    with _adopted.locked(target, split):
+        _observed.save(folder / split, target, {**_observed.load(folder / split), "ways": sorted(set(ways))})
+
+
+def area(target: Path, given: str | None, names: list[str], covers: list[str], later: bool) -> dict[str, Any]:
+    """Add areas, or begin the list of one that waits."""
+    asked = _asked(names, covers)
     project, ways, _ = _ways.find(target)
     folder = _folder(target, given)
     rows = {_adopted.split_name(row): row for row in _adopted.rows(folder)} if _storage.has_record(folder / _adopted.MANIFEST) else {}
-    split = next((one for one in rows if one[3:] == own), None)
-    if split and not _projects.adopts(rows[split]):
-        raise ValueError(f"{split} is a unit that was planned here: give the area another name.")
-    if not split and not covers:
-        raise ValueError("Say what belongs to it, as in --covers '/api/cart' --covers 'src/cart/**' --covers 'table Cart*'.")
-    tokens = _covers(covers or _observed.spans(rows[split]["boundary"]), ways, project.sources.names)
-    boundary = ", ".join(f"`{token}`" for token in tokens)
-    source = _begin(folder, target)
-    if not split:
-        base = folder.relative_to(target).as_posix() if _storage.holds(target, folder) else str(folder)
-        split = _adopted.add_row(folder, target, lambda number: [f"{number:02d}-{own}", "none yet", "none", boundary, _command(f"{base}/{number:02d}-{own}/spec.md")])
-    elif covers:
-        _adopted.set_cell(folder, target, split, "boundary", boundary)
-    spec = folder / split / "spec.md"
-    if _storage.has_record(spec):
-        if covers:
+    there = {split[3:]: split for split in rows}
+    held = {split: _observed.spans(row["boundary"]) for split, row in rows.items() if _projects.adopts(row)}
+    taken = {token: split for split, tokens in held.items() if split[3:] not in asked for token in tokens}
+    for own, tokens in asked.items():
+        if own in there and there[own] not in held:
+            raise ValueError(f"{there[own]} is a unit that was planned here: give the area another name.")
+        if not tokens and own not in there:
+            raise ValueError("Say what belongs to it, as in --covers '/api/cart' --covers 'src/cart/**' --covers 'table Cart*'.")
+        for token in _covers(tokens or held[there[own]], ways, project.sources.names):
+            if other := taken.get(token):
+                raise ValueError(f"{other} covers {token} already. Where two areas overlap, a way in belongs to the one with the longer glob, and to a name or address before a file: say more closely what this one has.")
+            taken[token] = own
+    base = folder.relative_to(target).as_posix() if _storage.holds(target, folder) else str(folder)
+    source, before = _begin(folder), dict(held)
+    splits = []
+    for own, tokens in asked.items():
+        boundary = ", ".join(f"`{token}`" for token in tokens)
+        if not (split := there.get(own)):
+            split = _adopted.add_row(folder, target, lambda number: [f"{number:02d}-{own}", "none yet", "none", boundary, _command(f"{number:02d}-{own}", base)])
+        elif tokens:
+            _adopted.set_cell(folder, target, split, "boundary", boundary)
+        held[split] = tokens or held[split]
+        spec = folder / split / "spec.md"
+        if _storage.has_record(spec) and tokens:
             text = spec.read_bytes().decode("utf-8")
             _storage.write_bytes(spec, re.sub(r"(?im)^([ \t]*boundary[ \t]*:[ \t]*)[^\r\n]*", lambda match: match[1] + boundary, text, count=1).encode())
-    elif not later:
-        commit = _adopted.commit(target)
-        _storage.write_bytes(spec, SPEC.format(split=split, source=source, boundary=boundary, commit=commit[:12] if commit else _observed.WITHOUT_GIT).encode(), new_mode=0o644)
-        _observed.save(spec.parent, target, _observed.load(spec.parent))  # It says where the code is.
-    rated = [one for one in _survey.rate(project, ways) if any(_ways.owns(token, one.way) for token in tokens)]
-    begun = _storage.has_record(spec)
-    return {"success": True, "status": "noted" if later or not begun else "begun", "folder": str(folder), "area": split, "spec": str(spec) if begun else None, "brief": str(folder / source),
-            "list": [_survey.listed(one) for one in rated], "next_action": (
-                f"Read the code behind these, then give each behavior an entry in {split}/spec.md and its sentence in {source}, and run adopt record --area {split}." if begun
-                else f"Take it over with adopt area {split}.")}
+        elif not later and not _storage.has_record(spec):
+            _spec(folder, target, split, source, ", ".join(f"`{token}`" for token in held[split]))
+        splits.append(split)
+    owned = {way: _adopted.owner(way, held) for way in ways}
+    rated = _survey.rate(project, ways)
+    areas = []
+    for split in splits:
+        begun = _storage.has_record(folder / split / "spec.md")
+        if begun:
+            _known(folder, target, split, [way.label for way in ways if owned[way] == split])
+        elsewhere = Counter(owned[way] for way in ways if owned[way] != split and any(owns(token, way) for token in held[split]))
+        areas.append({"area": split, "begun": begun, "covers": held[split], "covered": before.get(split) if before.get(split) != held[split] else None,
+                      "list": [_survey.listed(one) for one in rated if owned[one.way] == split], "elsewhere": dict(elsewhere)})
+    nowhere = [way.name for way in ways if owned[way] is None]
+    return {"success": True, "status": "begun" if any(one["begun"] for one in areas) else "noted", "folder": str(folder), "brief": str(folder / source), "areas": areas,
+            "in_no_area": {"ways": len(nowhere), "examples": nowhere[:SHOWN]}, "next_action": _next(areas, source)}
+
+
+def _next(areas: list[dict[str, Any]], source: str) -> str:
+    if begun := next((one["area"] for one in areas if one["begun"]), None):
+        return (f"Read the code behind these. Then give each behavior its sentence in {source} and an entry under What it does in {begun}/spec.md, "
+                f"and run adopt record --area {begun}.")
+    return f"Take over the first with adopt area {areas[0]['area']}."
 
 
 def text(payload: dict[str, Any]) -> list[str]:
@@ -149,7 +210,15 @@ def text(payload: dict[str, Any]) -> list[str]:
     lines = [f"{_policy.PRODUCT} ADOPT AREA"]
     if not payload["success"]:
         return _output.printable_lines([*lines, payload["error"]])
-    lines += [f"{payload['area']} in {payload['folder']}", *map(_survey.line, payload["list"])]
+    lines.append(f"In {payload['folder']}:")
+    for one in payload["areas"]:
+        lines.append(f"{one['area']}{'' if one['begun'] else ' waits'}: {_output.plural(len(one['list']), 'way')} in")
+        if one["covered"]:
+            lines.append(f"  It covered {', '.join(one['covered'])} before.")
+        lines += map(_survey.line, one["list"]) if one["begun"] else ()
+        lines += [f"  {_output.plural(count, 'more way')} in that it covers {'belongs' if count == 1 else 'belong'} to {other}, which names {'it' if count == 1 else 'them'} more closely." for other, count in one["elsewhere"].items()]
+    if payload["in_no_area"]["ways"]:
+        lines.append(f"In no area: {_output.plural(payload['in_no_area']['ways'], 'way')} in, such as {', '.join(payload['in_no_area']['examples'])}")
     return _output.printable_lines([*lines, f"Next: {payload['next_action']}"])
 
 

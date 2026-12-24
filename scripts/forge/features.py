@@ -16,7 +16,7 @@ SHOWN = 5  # Requirements of an adopted area that --pretty shows in full.
 BINDING = {"plan", "section", "journey"}
 FIELDS = BINDING | {"name", "aliases", "entry", "area", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
-Join = Callable[[Path, list[dict[str, Any]], dict[str, list[dict[str, Any]]]], Callable[[dict[str, Any], str], dict[str, Any]]]
+Join = Callable[[Path, list[dict[str, Any]], dict[str, list[dict[str, Any]]]], Callable[[dict[str, Any] | None, str], dict[str, Any]]]
 
 
 def add_commands(sub, invoke_command):
@@ -171,6 +171,8 @@ def _report(target: Path, query: str | None, join: Join | None) -> dict:
     selected = rows
     if query is not None:
         matches = index.get(_key(query), [])
+        if not matches and (said := asked(None, query)):
+            return {"status": "matched", **said}
         if not matches:
             return {"status": "unknown", "choices": names, "error": "Use a listed name or an exact alias or route."}
         if len(matches) > 1:

@@ -13,19 +13,22 @@ from . import adopt_ways as _ways
 from . import output as _output
 from . import policy as _policy
 from . import provenance as _provenance
+from . import rule_sources as _rule_sources
 from . import storage as _storage
-from .adopt_ways import Way
+from .way import Project, Way, owns
 
 SHOWN, LARGE = 5, 30  # Examples that an area shows, and ways in from which on it is worth splitting.
 ADDRESSED = frozenset({"page", "screen", "route", "webhook", "procedure"})
 SIGN_IN = "sign-in"
-_SIGNS = ("login logout logon signin signout signup register registration auth oauth oidc saml sso session password mfa otp passkey checkauth authenticate authentication")
+_ENTERS = "login logout logon signin signout signup register registration password mfa otp passkey"  # Wherever in an address it stands.
+_SIGNS = f"{_ENTERS} auth oauth oidc saml sso session checkauth authenticate authentication"
 # Words that say nothing about what a way in is for.
 PLAIN = frozenset(("api rest rpc app web www public private internal external v1 v2 v3 v4 get list show read view index main new create add make update edit save set put patch post delete remove destroy "
-                   "send process handle handler run start do on by for from with to of the a all any item detail details data table job task worker command cmd manage src lib").split())
+                   "send process handle handler run start do on by for from with to of the a all any item detail details data table job task worker command cmd manage src lib current me my self own mine").split())
 FEATURE = re.compile(r"(?:^|/)(?:apps|modules|features?|domains?|contexts|engines|plugins|components)/(?P<name>[A-Za-z][\w-]*)/")
 MONEY, LOSS, SIGNS = "money", "data loss", "sign-in"
-WORDS = {MONEY: frozenset("pay payment checkout charge refund invoice billing bill subscription price pricing balance payout wallet transfer voucher coupon discount credit order cart basket transaction bank bankaccount banktransfer tax".split()),
+WORDS = {MONEY: frozenset(("pay payment checkout charge refund invoice billing bill subscription price pricing balance payout wallet transfer voucher coupon discount offer credit order cart basket purchase transaction "
+                           "bank bankaccount banktransfer bankcard iban deposit withdrawal loan fee tax stock inventory").split()),
          LOSS: frozenset("delete remove purge prune destroy wipe reset clear cleanup drop truncate erase anonymize merge import restore migrate overwrite".split()),
          SIGNS: frozenset([*_SIGNS.split(), *"role permission token credential invite impersonate".split()])}
 CODE = {MONEY: re.compile(r"\b(?:stripe|paypal|braintree|adyen|razorpay|mollie|klarna)\b|\b(?:payment_?intent|refund|capture|charge)\w*\(", re.IGNORECASE),
@@ -33,6 +36,7 @@ CODE = {MONEY: re.compile(r"\b(?:stripe|paypal|braintree|adyen|razorpay|mollie|k
         SIGNS: re.compile(r"\b(?:hash_?password|(?:check|set|verify|compare)_?password|bcrypt|argon2|sign_?in\w*|create_?session|jwt\.sign)\b", re.IGNORECASE)}
 WEIGHT = {MONEY: 4, LOSS: 3, SIGNS: 3}
 OFTEN = 5  # Commits in a year from which on a file can count as one that changes often.
+DEFINED = re.compile(r"(?!(?:async|function)\b)\b(\w{5,})\s*[(=:]")  # The name of a function, on the line that defines it.
 NAMED = re.compile(r"\bname\s*=\s*[\"']([\w-]+)[\"']\s*,?\s*\)\s*\Z")  # How Django's table calls a route.
 COMMON = frozenset("index route routes page pages view views model models urls apps main app server handler handlers controller api admin forms utils init schema types user users test tests".split())
 
@@ -67,7 +71,7 @@ def _areas(ways: list[Way]) -> dict[Way, str]:
     for way in ways:
         if way.kind in ADDRESSED and (parts := _segments(way)):
             deep = first[parts[0]] > LARGE and len(parts) > 1
-            found[way] = SIGN_IN if _signs(parts[0]) else f"{parts[0]} {parts[1]}" if deep else parts[0]
+            found[way] = SIGN_IN if _signs(parts[0]) or any(set(words(part)).intersection(_ENTERS.split()) for part in parts) else f"{parts[0]} {parts[1]}" if deep else parts[0]
     folders: dict[str, Counter[str]] = defaultdict(Counter)
     spelled: dict[str, Counter[str]] = defaultdict(Counter)  # `plugin` and `plugins` are one area, under the name that is used most.
     for way, area in found.items():
@@ -87,6 +91,9 @@ def _areas(ways: list[Way]) -> dict[Way, str]:
         word = next((word for word in own if word not in PLAIN and not word.isdigit()), "other")
         found[way] = (near if size * 2 > folder.total() else shared or (SIGN_IN if _signs(way.own) else way.own.split()[0] if way.kind == "command" and not named and own
                                                                        else feature["name"].lower() if feature else word))
+    # `dashboard orders` and the table Order are about the same thing.
+    alone = {"".join(words(area)): area for area in found.values() if " " not in area}
+    found = {way: alone.get("".join(words(area.partition(" ")[2])), area) if " " in area else area for way, area in found.items()}
     sizes = Counter(found.values())
     return {way: area if sizes[area] > 1 or way.kind in ("command", "job", "queue", "webhook") else "other" for way, area in found.items()}
 
@@ -103,22 +110,32 @@ def changed(root: Path) -> Counter[str]:
 class _Tests:
     """What the tests name: words and addresses."""
 
-    def __init__(self, project: _ways.Project) -> None:
-        self.text = "\n".join(project.sources.tests.values())
+    def __init__(self, project: Project) -> None:
+        self.code = project.sources.code
+        within = (text.partition("#[cfg(test)]")[2] for name, text in self.code.items() if name.endswith(".rs"))  # Rust keeps tests below their code.
+        self.text = "\n".join([*project.sources.tests.values(), *within])
         self.names = {word.lower() for word in re.findall(r"[A-Za-z_]\w{2,}", self.text)}
         self.addresses = defaultdict(set)
-        for path in set(re.findall(r"/[\w./{}$:<>*-]+", self.text)):
+        for path in set(re.findall(r"[\w.{}$:<>*-]*/[\w./{}$:<>*-]+", self.text)):
             for part in path.split("/"):
                 self.addresses[part.lower()].add(path)
 
     def name(self, way: Way) -> bool:
-        """Whether a test names this way in, or the file it stands in."""
-        stem = PurePosixPath(way.behind.partition(":")[0] or way.file).stem.lower()
-        if stem not in COMMON and len(stem) > 3 and (stem in self.names or stem.replace("-", "_") in self.names):
+        """Whether a test names this way in: its address, the function behind it or, where that has no name of its own, its file."""
+        file, _, line = way.behind.partition(":")
+        defined = DEFINED.search(self.code[file].splitlines()[int(line) - 1]) if file else None
+        handler = defined[1].lower() if defined and defined[1].lower() not in COMMON | PLAIN else ""
+        if handler in self.names:
+            return True
+        own = way.own
+        if way.kind == "command":  # A test runs it by its name, in a string, or hands its function over. A test's own function `add` says nothing.
+            own, spelled = re.escape(own.rpartition(" ")[2]), own.rpartition(" ")[2].replace("-", "_").lower()
+            return "_" in spelled and spelled in self.names or bool(re.search(rf"[\"'`](?:[^\"'`\n]*[\s/])?{own}(?:\s[^\"'`\n]*)?[\"'`]|\binvoke\(\s*(?:\w+\.)*{own}\b", self.text))
+        stem = PurePosixPath(file or way.file).stem.lower()
+        if not handler and stem not in COMMON and len(stem) > 3 and (stem in self.names or stem.replace("-", "_") in self.names):
             return True
         if (called := NAMED.search(way.text)) and re.search(rf"[\"':]{re.escape(called[1])}[\"']", self.text):
             return True
-        own = way.own
         if "/" not in own:
             return own.lower().replace("-", "_") in self.names or own.lower() in self.names
         parts = [part for part in own.split("/") if part]
@@ -129,14 +146,17 @@ class _Tests:
         return any(shape.search(path) for path in self.addresses.get(plain[-1].lower(), ()))
 
 
-def rate(project: _ways.Project, ways: list[Way]) -> list[Rated]:
+def rate(project: Project, ways: list[Way]) -> list[Rated]:
     """Each way in with its area and why a break there would hurt, the worst first."""
     areas, commits, tests = _areas(ways), changed(project.sources.root), _Tests(project)
     touched = sorted((commits[file] for file in {way.behind.partition(":")[0] or way.file for way in ways} if commits[file]), reverse=True)
     often = max(OFTEN, touched[len(touched) // 10]) if touched else OFTEN
     rated = []
     for way in ways:
-        own = set(words(way.label))
+        feature = FEATURE.search(way.file)
+        own = {*words(way.label), *words(areas[way]), *(words(feature["name"]) if feature else ())}
+        if "password" in own:
+            own.discard("reset")  # That loses nothing.
         why = [reason for reason in WEIGHT if own & WORDS[reason] or CODE[reason].search(way.text)]
         weight = sum(WEIGHT[reason] for reason in why)
         file = way.behind.partition(":")[0] or way.file
@@ -176,18 +196,21 @@ def line(one: dict[str, Any]) -> str:
     return f"{one['name']}  {one['file']}:{one['line']}" + (f" → {one['behind']}" if "behind" in one else "") + (f"  [{'; '.join(one['why'])}]" if one["why"] else "")
 
 
-def survey(root: Path, area: str | None = None, paths: list[str] | None = None, every: bool = False) -> dict[str, Any]:
+def survey(root: Path, named: list[str] | None = None, paths: list[str] | None = None, every: bool = False) -> dict[str, Any]:
     """The ways into a project in suggested areas; one area, or what some globs cover, way by way."""
     project, ways, gaps = _ways.find(root)
     rated = rate(project, ways)
     if paths:
-        rated = [one for one in rated if any(_ways.owns(path, one.way) for path in paths)]
-    if area is not None:
-        rated = [one for one in rated if one.area == area]
-    whole = every or area is not None or bool(paths)
-    if (area is not None or paths) and not rated:
+        rated = [one for one in rated if any(owns(path, one.way) for path in paths)]
+    if named:
+        rated = [one for one in rated if one.area in named]
+    whole = every or bool(named or paths)
+    if (named or paths) and not rated:
         choices = [row["area"] for row in _grouped(rate(project, ways))]
-        return {"success": False, "status": "unknown", "error": "No way in matches. Name one of these areas, or a file, address or name.", "areas": choices}
+        files = [name for name in project.sources.names if any(_rule_sources.glob_match(path.rstrip("/"), name) for path in paths or ())]
+        error = (f"No way in starts in {_output.plural(len(files), 'file')} such as {files[0]}. They can be an area all the same: what they do shows in the ways in that use them." if files
+                 else "No way in matches. Name one of these areas, or a file, address or name.")
+        return {"success": False, "status": "unknown", "error": error, "areas": [] if files else choices}
     counts = Counter(one.way.kind for one in rated)
     return {"success": True, "status": "surveyed", "ways": len(rated), "kinds": {kind: counts[kind] for kind in _ways.KINDS if counts[kind]}, "areas": _grouped(rated),
             **({"list": [listed(one) for one in rated]} if whole else {}), "gaps": gaps}
@@ -207,7 +230,7 @@ def text(payload: dict[str, Any]) -> list[str]:
         for row in payload["areas"]:
             lines.append(f"  {row['area']}: {_plural(row['ways'], 'way')} in" + (f"  [{'; '.join(row['why'])}]" if row["why"] else ""))
             lines.append(f"    {', '.join(row['examples'])}" + (", …" if row["ways"] > len(row["examples"]) else ""))
-        lines.append("List one with --area NAME, or what a glob covers with --covers '/api/cart/*' or --covers 'table *'.")
+        lines.append("List some with --area NAME, or what a glob covers with --covers '/api/cart', --covers 'src/cart/**' or --covers 'table Cart*'.")
     return _output.printable_lines([*lines, *(f"Not read: {gap}" for gap in payload["gaps"])])
 
 
