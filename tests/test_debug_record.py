@@ -499,7 +499,7 @@ def test_debug_record_is_cataloged_with_parsable_examples(debug):
     parser = debug.forge.cli.build_parser()
     assert row["summary"] and row["examples"]
     for example in row["examples"]:
-        assert parser.parse_args(shlex.split(example)).handler == ("debugging", "debug_record"), example
+        assert parser.parse_args(shlex.split(example)).handler == ("implement.debugging", "debug_record"), example
 
 
 def test_status_resumes_the_case_and_survives_a_damaged_record(debug):
