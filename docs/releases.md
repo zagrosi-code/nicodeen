@@ -1,5 +1,11 @@
 # Releases
 
+## 0.11.9 — a second less at every command on Windows
+
+- On Windows, every command and every hook took more than a second to start, so an agent waited before each shell command, and you at each prompt. nicodeen reads its own files before it runs any of them, and asked Windows for far more memory than they need. On GitHub's Windows machines the guard now answers in 0.26 seconds instead of 1.31, and `--help` in 0.25 instead of 1.29.
+- Hooks also do less work on every system. On Linux, the one that saves your files before a risky shell command answers in 0.08 seconds instead of 0.13, Codex's permission hook in 0.09 instead of 0.16, and the finish check in 0.11 instead of 0.18.
+- Every file is still checked before anything runs, and one that was changed is still refused. Update as usual: installed hooks use the new version by themselves.
+
 ## 0.11.7 — a scene that is jumped past is drawn to its end
 
 - On a site made with the design kit, a reader who reloaded a page far below a scene, or jumped there by a link, left the scene at its beginning or at the picture it showed last. A page that takes its colours from the scene then stayed light where it should be dark. `scene()` now draws it once more, at its end, or at its beginning for a reader who jumps back above it.

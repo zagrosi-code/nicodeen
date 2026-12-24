@@ -365,7 +365,7 @@ def test_the_hooks_of_a_turn_do_little_before_they_answer(forge, tmp_path):
         assert (ran.returncode, ran.stdout) == (0, b""), ran.stderr.decode()
         return json.loads(ran.stderr.splitlines()[-1])
 
-    for hook in TURN:  # The first turn in a project makes the folders that later ones find.
+    for hook in ("check-start", "undo"):  # The first turn in a project makes what later ones find.
         call(hook)
     every = sorted(PurePosixPath(name).name for name in forge.package.MODULE_NAMES)
     for hook, (size, programs) in TURN.items():

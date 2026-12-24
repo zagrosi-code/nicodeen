@@ -144,6 +144,15 @@ def test_a_source_that_changes_while_it_is_read_is_refused(bundle, tmp_path, mon
         entrypoint._regular_bytes(os.open(source, os.O_RDONLY), str(source))
 
 
+def test_a_source_that_comes_in_parts_is_read_whole(tmp_path, monkeypatch):
+    """Some file systems answer a read with less than it asked for."""
+    entrypoint = load_entrypoint(ROOT / "scripts/zagrosi_skills.py")
+    source, read = tmp_path / "source.py", os.read
+    source.write_bytes(b"in three parts")
+    monkeypatch.setattr(entrypoint.os, "read", lambda descriptor, amount: read(descriptor, min(amount, 5)))
+    assert entrypoint._regular_bytes(os.open(source, os.O_RDONLY), str(source)) == b"in three parts"
+
+
 @pytest.mark.parametrize("names", [
     ["a.py"], ["/forge/a.py"], ["./forge/a.py"], ["forge//a.py"], ["forge/../a.py"], ["forge\\a.py"], ["forge/a.txt"], ["forge/a"],
     ["forge/.py"], ["forge/a.py\n"], ["forge/a.b.py"], ["forge/a-b.py"], ["forge/os.py"], ["forge/print.py"], ["forge/class.py"],
