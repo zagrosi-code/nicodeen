@@ -17,7 +17,7 @@ FOLLOWED_LINKS = (*LINK_ROOTS, "docs/")
 # Forge's own link grammar (scripts/forge/plan/context_links.py; a test keeps them equal). Code spans count too.
 MARKDOWN_LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["\'][^\n]*?["\'])?\s*\)')
 # Generated hash manifests change with every test edit but ship no new behavior.
-GENERATED_MANIFESTS = {"scripts/forge/detached/sources.py": "TEST", "scripts/zagrosi_skills.py": "RUNTIME"}
+GENERATED_MANIFESTS = {"scripts/forge/detached/test_hashes.py": "TEST", "scripts/zagrosi_skills.py": "RUNTIME"}
 # Each host and npm reads the version from a file of its own.
 VERSIONED = (".codex-plugin/plugin.json", ".claude-plugin/plugin.json", "package.json", "gemini-extension.json")
 
