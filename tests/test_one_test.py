@@ -4,13 +4,8 @@ from pathlib import PurePosixPath
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
+from search_support import forge
 from test_undo import git, write
-
-
-@pytest.fixture(scope="module")
-def forge():
-    return load_zagrosi_module()
 
 
 def project(root, files):

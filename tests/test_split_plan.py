@@ -5,15 +5,11 @@ import time
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module, run_raw
+from forge_test_helpers import run_raw
+from search_support import forge
 from test_undo import git, write
 
 KINDS = ["invoice", "stock", "letter"]
-
-
-@pytest.fixture(scope="module")
-def forge():
-    return load_zagrosi_module()
 
 
 def split(root, path, *args, code=0):

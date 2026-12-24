@@ -6,30 +6,30 @@ import shutil
 
 import pytest
 
-from test_agent_ready import INVOICES, STOCK, ask, commit, forge, shop  # noqa: F401
+from search_support import INVOICES, STOCK, ask, commit, forge, shop
 from test_undo import git, write
 
 
-def changes(forge, root, most=300):  # noqa: F811
+def changes(forge, root, most=300):
     sources, history = forge.own_code.read(root), forge.past_changes.read(root)
     return {change.subject: change for change in forge.past_changes.requests(root, sources, history, most=most)[0]}
 
 
-def test_a_change_to_two_files_is_found_by_either(shop):  # noqa: F811
+def test_a_change_to_two_files_is_found_by_either(shop):
     commit(shop, {"shop/stock.py": (shop / "shop/stock.py").read_text().replace("    return", "    item.count_what_was_promised()\n    return"),
                   "shop/mail.py": (shop / "shop/mail.py").read_text().replace("return address, text", "return address, text, promised_until(address)")}, "Hold what was promised to customers in letters")
     report = ask(shop)["measure"]
     assert report["search"]["within"] == 3 and report["changes"] == 4
 
 
-def test_words_that_a_change_brought_itself_do_not_count(forge, shop):  # noqa: F811
+def test_words_that_a_change_brought_itself_do_not_count(forge, shop):
     commit(shop, {"shop/stock.py": (shop / "shop/stock.py").read_text() + "\n\nrefunds = 1\nreturned = [item for item in SHELVES if item.returned_by_customer]\n"}, "Count refunds of returned parcels")
     change = changes(forge, shop)["Count refunds of returned parcels"]
     assert change.right.keys() == {"shop/stock.py"} and change.own["shop/stock.py"].said == {"refund": 1, "return": 2}
     assert "none of its words" in ask(shop)["measure"]["failed"][0]["why"]
 
 
-def test_words_that_stood_there_before_a_change_do_count(forge, shop):  # noqa: F811
+def test_words_that_stood_there_before_a_change_do_count(forge, shop):
     commit(shop, {"shop/tax.py": "due = invoice.total\n", "shop/till.py": "def close_the_till(till):\n    return till.coins + till.notes\n"}, "Begin with taxes")
     commit(shop, {"shop/tax.py": "due = round(invoice.total)\n"}, "Round invoice total")
     # One line comes from another file as it is, and one is new here.
@@ -44,7 +44,7 @@ def test_words_that_stood_there_before_a_change_do_count(forge, shop):  # noqa: 
 
 
 @pytest.mark.skipif(os.name != "posix", reason="only a POSIX name may hold any byte")
-def test_files_and_names_that_are_not_utf_8(forge, shop):  # noqa: F811
+def test_files_and_names_that_are_not_utf_8(forge, shop):
     text = "# coding: latin-1\n# Preis je Stück\ndef price(parcel):\n    return parcel.weight  # für Größe\n".encode("latin-1")
     (shop / "shop/prices.py").write_bytes(text)
     commit(shop, {}, "Weigh parcels")
@@ -55,7 +55,7 @@ def test_files_and_names_that_are_not_utf_8(forge, shop):  # noqa: F811
     assert change.right.keys() == {"shop/prices.py"} and change.own["shop/prices.py"].said == {"height": 1, "parcel": 1}
 
 
-def test_the_new_name_of_a_file_does_not_count_either(forge, shop):  # noqa: F811
+def test_the_new_name_of_a_file_does_not_count_either(forge, shop):
     text = (shop / "shop/stock.py").read_text()
     git(shop, "mv", "shop/stock.py", "shop/warehouse.py")
     commit(shop, {"shop/warehouse.py": text.replace("return item.free", "return item.on_the_shelf + item.free")}, "Look on every shelf of the warehouse")
@@ -63,14 +63,14 @@ def test_the_new_name_of_a_file_does_not_count_either(forge, shop):  # noqa: F81
     assert change.right.keys() == {"shop/warehouse.py"} and change.own["shop/warehouse.py"].named == {*forge.request_words.stems("warehouse")}
 
 
-def test_files_that_moved_without_git_are_followed(shop):  # noqa: F811
+def test_files_that_moved_without_git_are_followed(shop):
     before = ask(shop)["measure"]["search"]
     (shop / "shop/billing").mkdir()
     shutil.move(shop / "shop/invoices.py", shop / "shop/billing/open_invoices.py")
     assert ask(shop)["measure"]["search"] == before
 
 
-def test_a_user_may_have_set_git_to_print_otherwise(shop):  # noqa: F811
+def test_a_user_may_have_set_git_to_print_otherwise(shop):
     commit(shop, {"shop/größe.py": "def size(parcel):\n    return parcel.width\n"}, "Measure parcels")
     commit(shop, {"shop/größe.py": "def size(parcel):\n    return parcel.width * parcel.height\n"}, "Use the height of parcels as well")
     before = ask(shop)["measure"]
@@ -82,7 +82,7 @@ def test_a_user_may_have_set_git_to_print_otherwise(shop):  # noqa: F811
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows allows no such name")
-def test_names_that_git_quotes(shop):  # noqa: F811
+def test_names_that_git_quotes(shop):
     for where, name in (("abroad", 'shop/a "quoted" name.py'), ("overseas", "shop/a\\b.py")):
         commit(shop, {name: "def price(parcel):\n    return parcel.weight\n"}, "Weigh parcels")
         commit(shop, {name: f"def price(parcel):\n    return parcel.weight * country_factor({where!r})\n"}, f"Parcels sent {where} cost more")
@@ -99,7 +99,7 @@ def test_a_project_of_one_file_keeps_its_changes(tmp_path):
     assert ask(tmp_path)["measure"]["changes"] == 21
 
 
-def test_a_file_that_nearly_every_change_edits_is_no_answer(shop):  # noqa: F811
+def test_a_file_that_nearly_every_change_edits_is_no_answer(shop):
     shelves = [f"{letter}{letter}shelf" for letter in "abcdefghijklmnopqrstuvwx"]
     commit(shop, {f"shop/{name}.py": f"def {name}(item): ...\n" for name in shelves} | {"shop/ledger.py": "HASHES = {}\n"}, "Put shelves up")
     for number, name in enumerate(shelves):
@@ -109,7 +109,7 @@ def test_a_file_that_nearly_every_change_edits_is_no_answer(shop):  # noqa: F811
     assert (report["changes"], report["search"]["within"], report["left_out"]["edits only what nearly every change edits"]) == (27, 26, 1)
 
 
-def test_a_shallow_clone_does_not_take_its_first_commit_for_a_change(shop, tmp_path):  # noqa: F811
+def test_a_shallow_clone_does_not_take_its_first_commit_for_a_change(shop, tmp_path):
     commit(shop, {"shop/stock.py": STOCK.replace("item.free >= count", "item.free - item.lost >= count")}, "Items that got lost can't be reserved")
     git(tmp_path, "clone", "-q", "--depth", "2", shop.as_uri(), "clone")
     report = ask(tmp_path / "clone")
@@ -117,7 +117,7 @@ def test_a_shallow_clone_does_not_take_its_first_commit_for_a_change(shop, tmp_p
     assert "fetch-depth: 0" in ask(tmp_path / "clone", "--keep", code=1)["error"]
 
 
-def test_what_a_sparse_checkout_leaves_out_is_named_and_keeps_its_ceiling(shop):  # noqa: F811
+def test_what_a_sparse_checkout_leaves_out_is_named_and_keeps_its_ceiling(shop):
     commit(shop, {"desk/orders.py": '"""Orders."""\n' + "ORDER = 1\n" * 5000, "desk/README.md": "# Desk\n"}, "Take orders")
     ask(shop, "--keep")
     git(shop, "sparse-checkout", "set", "--no-cone", "/*", "!/desk/")
@@ -126,19 +126,19 @@ def test_what_a_sparse_checkout_leaves_out_is_named_and_keeps_its_ceiling(shop):
     assert json.loads((shop / ".nicodeen/agent-ready.json").read_text())["sizes"] == {"desk/orders.py": 50_014}
 
 
-def test_a_line_that_brings_something_in_does_not_make_another_file_right(forge, shop):  # noqa: F811
+def test_a_line_that_brings_something_in_does_not_make_another_file_right(forge, shop):
     commit(shop, {"shop/mail.py": '"""Letters to customers."""\nfrom shop.invoices import remind_customers_of_invoices\n\n\ndef send(address, text):\n    return address, text, remind_customers_of_invoices\n'}, "Send reminders as letters")
     commit(shop, {"shop/phone.py": '"""Calls."""\nfrom shop.invoices import remind_customers_of_invoices\n'}, "Call customers")
     assert changes(forge, shop)["Send reminders as letters"].right.keys() == {"shop/mail.py"}
 
 
-def test_code_is_followed_to_where_it_went(forge, shop):  # noqa: F811
+def test_code_is_followed_to_where_it_went(forge, shop):
     commit(shop, {"shop/invoices.py": INVOICES.split("def remind")[0], "shop/letters.py": "def remind" + (shop / "shop/invoices.py").read_text().split("def remind")[1]}, "Move the reminders out")
     assert changes(forge, shop)["Remind customers of overdue invoices"].right.keys() == {"shop/letters.py"}
 
 
 @pytest.mark.parametrize("longest", [20_000, 0])
-def test_ignore_rules_are_weighed_as_rg_weighs_them(forge, shop, monkeypatch, longest):  # noqa: F811
+def test_ignore_rules_are_weighed_as_rg_weighs_them(forge, shop, monkeypatch, longest):
     monkeypatch.setattr(forge.own_code, "ARGUMENTS", longest)
     write(shop, {".gitignore": "shop/*.py\napi/\n", ".ignore": "Mail.py\n", "api/a.py": "", "api/v[1]/b.py": "", "api/v[1]/deep/b.py": "", "api/v[1]/c.py": "", "api/v[1]/d.py": "",
                  "api/v[1]/.ignore": "# Only some.\n/c.py\nb.py\n", "Mail.py": "", "shop/Mail.py": ""})
@@ -154,7 +154,7 @@ def test_ignore_rules_are_weighed_as_rg_weighs_them(forge, shop, monkeypatch, lo
         assert forge.own_code._hidden(shop, names) == {name for name in names if name.startswith("shop/") and name != "shop/stock.py"} | {"api/v[1]/c.py", "Mail.py", "new/Mail.py"}
 
 
-def test_what_an_ignore_rule_hides_counts_as_not_found(shop):  # noqa: F811
+def test_what_an_ignore_rule_hides_counts_as_not_found(shop):
     write(shop, {".ignore": "shop/invoices.py\n"})
     report = ask(shop)
     assert report["measure"]["search"]["within"] == 1 and any("an ignore rule hides shop/invoices.py from rg" == item["why"] for item in report["measure"]["failed"])
@@ -162,6 +162,6 @@ def test_what_an_ignore_rule_hides_counts_as_not_found(shop):  # noqa: F811
 
 
 @pytest.mark.parametrize("name", ["HEAD", "main"])
-def test_a_file_may_be_called_like_a_branch(shop, name):  # noqa: F811
+def test_a_file_may_be_called_like_a_branch(shop, name):
     commit(shop, {name: "x\n"}, "Name a file badly")
     assert ask(shop)["measure"]["changes"] == 3

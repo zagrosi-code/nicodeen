@@ -2,13 +2,7 @@
 
 import pytest
 
-from forge_test_helpers import load_zagrosi_module
-
-
-@pytest.fixture(scope="module")
-def forge():
-    return load_zagrosi_module()
-
+from search_support import forge
 
 MIT = """/*
  * Copyright (c) 2026 Shop
