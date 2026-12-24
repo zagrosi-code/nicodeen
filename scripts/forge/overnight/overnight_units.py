@@ -1,6 +1,7 @@
 """Choose what a run builds next, notice when that goes nowhere, and leave the user a question instead of trying on."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime
@@ -45,7 +46,7 @@ class Standing(NamedTuple):
     left: dict[str, str]  # Each section that is not recorded, and how it stands.
     asked: list[str]
     mark: str  # The same whenever the ledger counts exactly this much.
-    begun: str = ""  # The same whenever there is nothing more to show for what it does not count yet.
+    begun: Any = None  # What there is to show for what the ledger does not count yet: how many steps each section took, by a plan's log.
 
 
 def choose(project: Path) -> Step:
@@ -72,7 +73,7 @@ def standing(project: Path, name: str | None) -> Standing:
     return Standing("done" if unit.finished else unit.state,
                     [section for section, entry in unit.sections.items() if entry["status"] == "recorded"],
                     {section: entry["status"] for section, entry in unit.sections.items() if entry["status"] != "recorded"},
-                    asked, _mutable_inputs.digest(counted), _mutable_inputs.digest(begun))
+                    asked, _mutable_inputs.digest(counted), begun)
 
 
 def whole(project: Path) -> str:
@@ -91,9 +92,15 @@ def _begun(unit_dir: Path, state: str) -> tuple[Any, Any]:
     if state in ("missing", "unplanned", "planning"):
         return None, sorted(path.relative_to(unit_dir).as_posix() for path in unit_dir.rglob("*.md"))
     try:
-        return None, len(_compatibility.progress_events(unit_dir))
+        return None, _steps(unit_dir)
     except (OSError, ValueError):  # The ledger says so in the unit's state.
         return None, None
+
+
+def _steps(unit_dir: Path) -> dict[str, int]:
+    """How many steps each section has taken, by the plan's log."""
+    return Counter(event["section"] for event in _compatibility.progress_events(unit_dir)
+                   if isinstance(event, dict) and isinstance(event.get("section"), str))
 
 
 def tried(standing: Standing) -> list[str]:
@@ -294,17 +301,18 @@ def another_try(project: Path, rounds: Sequence[Mapping[str, Any]]) -> list[str]
     return found
 
 
-def rulings(project: Path, unit: str, since: str | None = None, by: str | None = None) -> list[str]:
-    """Ask about each section that ended blocked or disputed, unless the user was asked about that already. One that a
-    session has ended the same way `since` they answered could not go on with their answer. `by` is as in `park`."""
+def rulings(project: Path, unit: str, before: Standing | None = None, by: str | None = None) -> list[str]:
+    """Ask about each section that ended blocked or disputed, unless the user was asked about that already. One that has ended
+    the same way again, by steps that it had not taken `before` the last session, could not go on with their answer: no clock
+    tells that, since it can be set back. `by` is as in `park`."""
     unit_dir, asked, known = project / unit, [], _questions.load(project)
     ended = [name for name, entry in _unit_evidence.read_unit(unit_dir).sections.items() if entry["status"] in RULED]
-    at = {event["section"]: event["timestamp"] for event in _compatibility.progress_events(unit_dir)} if ended else {}
+    steps, had = _steps(unit_dir) if ended else {}, before.begun if before and isinstance(before.begun, dict) else {}
     for section, found in _state.unproven_sections(unit_dir, ended).items():
         name = f"{unit}-{section.removeprefix('section-')}".lower()
         text = f"{unit}'s {section} is {found['outcome']}: {found['reason']} How should it go on?"
-        before = known.get(name)
-        if (not before or before["question"] != text or before["state"] == "answered" and since and at[section] >= since
-                or by and before.get("asked_by") == by):
+        again, question = before is not None and steps[section] > had.get(section, 0), known.get(name)
+        if (not question or question["question"] != text or question["state"] == "answered" and again
+                or by and question.get("asked_by") == by):
             asked.append(_ask(project, name, "ruling", text, f"{unit}/{section}", [], by))
     return asked

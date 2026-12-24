@@ -196,7 +196,7 @@ class Work:
                                 or after.state != "done" and _tree.missing(self.root, aside)])
         by = f"session {entry['number']} of the run that began at {self.state['started_at']} from {self.state['from']}"
         try:
-            entry["ruled"] = _units.rulings(self.project, unit, entry["started_at"], by)
+            entry["ruled"] = _units.rulings(self.project, unit, before, by)
             verdict = {"stuck": None}
             if entry["how"] in JUDGED:
                 verdict = _units.verdict(self.project / unit, entry, self.rounds[:-1], before, after)

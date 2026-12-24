@@ -172,7 +172,12 @@ def test_a_blocked_section_is_asked_about_and_a_ruling_that_did_not_help_again(n
     assert asked["blocks"] == [f"{AUTH}/{SECTION}"] and "is blocked: The signing key is missing." in asked["question"]
     assert answer(name, "Use", "a", "test", "key.", path=night.project)[0] == 0
     commit(night.root, "Answer")
-    end, rounds = night.go(blocks(night, "started"))
+
+    def again():
+        night.patch.setattr(night.runtime.storage, "now_iso", lambda: "2001-01-01T00:00:00+00:00")  # The clock is set back.
+        return blocks(night, "started")()
+
+    end, rounds = night.go(again)
     assert "“Use a test key.”" in night.prompts[-1]
     assert end.how == "waiting" and night.question(name)["state"] == "open"
 
@@ -267,7 +272,9 @@ def test_receipts_that_nobody_can_read_leave_their_unit_to_the_user_and_the_rest
 
 
 def test_a_ruling_that_no_session_got_to_yet_is_not_asked_for_again(night):
-    blocks(night)()
+    with night.patch.context() as then:
+        then.setattr(night.runtime.storage, "now_iso", lambda: "2099-01-01T00:00:00+00:00")  # By a clock that is set back later.
+        blocks(night)()
     commit(night.root, "Blocked")
     night.go(night.build(REPORTS))
     name = f"{AUTH}-01-normalize"

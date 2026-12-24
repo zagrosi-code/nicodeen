@@ -155,7 +155,7 @@ TEST_MANIFEST = {
     "test_overnight_run.py": "8c9692df1f5342c74e980f20a2038b5e434ed3142c97a99c67bf390bed0a925c",
     "test_overnight_start.py": "6fdfd0b4d2c303348589bf6c51c12ac99bd46f7dae03c523a41d3033e803971c",
     "test_overnight_tree.py": "c57585707ebedf66812a2a0a4c04f081363f0ed76909d07673b8b0490959b8db",
-    "test_overnight_units.py": "a4a385cca3526d8f59122915e3308102af924aa556ab2bddb20e7d4e0aaa943b",
+    "test_overnight_units.py": "9fcc401bc62af4b34b28ba8ba6a00b1850f13a2c2eb53bc93c9679669414c7cf",
     "test_own_change.py": "67781cede8ea33b8779422f613b665218a1c2f36103017fa9e91df60dd163fd7",
     "test_owned_verification.py": "e833084fade68ba8abfd99591aa6ade8171f6785a74c18818f7a805b330d355f",
     "test_packet_coverage_output.py": "01004e905e84c5210bb517716a468c003296bed32a35ba57af098d291cd8ba45",
