@@ -148,6 +148,17 @@ def test_a_lost_approval_stops_the_session(tmp_path, monkeypatch):
     assert code == 1 and "approved.json" in payload["error"]
 
 
+@pytest.mark.parametrize("mark", ["0", "", "{0}"])
+def test_a_changed_mark_makes_no_session_the_users(tmp_path, monkeypatch, mark):
+    (tmp_path / "0").mkdir()
+    (tmp_path / "0/approved.json").write_text("null", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NICODEEN_UNATTENDED", mark.format(tmp_path / "0"))
+    for command in (("question", "answer", "return-shipping", "b"), ("implement-verify", "--planning-dir", ".", "--", "npm", "publish")):
+        code, payload = run(forge(), *command)
+        assert code == 1 and "does not name the run that this session belongs to" in payload["error"]
+
+
 def test_every_command_that_takes_another_command_is_checked():
     def commands(parser: argparse.ArgumentParser):
         for action in parser._actions:

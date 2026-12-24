@@ -60,7 +60,7 @@ def invoke_command(args: argparse.Namespace) -> int:
         except _models.DetachedImplementationError as exc:
             return _output.print_json(_models.detached_error_payload(exc, mode="detached-frozen"), 1)
     try:
-        if os.environ.get("NICODEEN_UNATTENDED"):  # `unattended.MARKER`: nobody watches this session.
+        if "NICODEEN_UNATTENDED" in os.environ:  # `unattended.MARKER`: nobody watches this session.
             from .overnight import unattended
 
             unattended.check(args)

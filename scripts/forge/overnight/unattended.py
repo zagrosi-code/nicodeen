@@ -139,9 +139,14 @@ def elsewhere(target: Path) -> list[Path]:
 
 
 def approval() -> dict[str, Any] | None:
-    """What the user approved for the run this session belongs to; None where someone watches."""
-    folder = os.environ.get(MARKER)
-    return _storage.load_json(Path(folder) / APPROVED) if folder else None
+    """What the user approved for the run this session belongs to; None where someone watches. A mark that was changed does not
+    make this session anyone else's."""
+    if (folder := os.environ.get(MARKER)) is None:
+        return None
+    given = _storage.load_json(Path(folder) / APPROVED) if Path(folder).is_absolute() else None
+    if not isinstance(given, dict):
+        raise PermissionError(f"{MARKER} does not name the run that this session belongs to. Leave it as it was.")
+    return given
 
 
 def _beyond(args: argparse.Namespace) -> str | None:

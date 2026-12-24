@@ -71,13 +71,19 @@ def test_whatever_else_the_users_settings_allow_is_refused(judged, command, show
 @pytest.mark.parametrize("command", [
     "env -u NICODEEN_UNATTENDED {0}", "NICODEEN_UNATTENDED= {0}", "export NICODEEN_UNATTENDED=x; {0}", "env -i PATH=$PATH {0}",
     "unset NICODEEN_UNATTENDED && {0}", "declare +x NICODEEN_UNATTENDED; {0}", "typeset +x NICODEEN_UNATTENDED; {0}",
-    "export -n NICODEEN_UNATTENDED; {0}", "exec -c {0}", "exec -lc {0}"])
+    "export -n NICODEEN_UNATTENDED; {0}", "exec -c {0}", "exec -lc {0}", "let NICODEEN_UNATTENDED=0; {0}",
+    "((NICODEEN_UNATTENDED=0)); {0}", "echo $((NICODEEN_UNATTENDED=0)); {0}", "[[ NICODEEN_UNATTENDED=0 -eq 0 ]] && {0}",
+    "test -v 'x[NICODEEN_UNATTENDED=0]'; {0}", "NICODEEN_UNATTENDED=0; {0}", "read NICODEEN_UNATTENDED < x; {0}",
+    "printf -v NICODEEN_UNATTENDED 0; {0}", "for NICODEEN_UNATTENDED in 0; do {0}; done", "echo ${{NICODEEN_UNATTENDED::=0}}; {0}",
+    "exec {{NICODEEN_UNATTENDED}}>x; {0}", "let NICODEEN_'UNATT'ENDED=0; {0}", "let NICODEEN_\\\nUNATTENDED=0; {0}",
+    "x=NICODEEN_; let ${{x}}UNATTENDED=0; {0}", "let nicodeen_unattended=0; {0}", "let NICODEEN_UNATTENDED=0; bash -c '{0}'"])
 @pytest.mark.parametrize("commands", [[], None])
 def test_a_command_cannot_leave_the_run_behind(judged, command, commands):
     """Without the mark, the helper would take this session's own answer to a question for the user's."""
     said = judged(command.format(f"python3 {HELPER} question answer x yes"), commands=commands)
     assert "keeps the mark that ties it to this run" in said
-    assert judged("grep -rn NICODEEN_UNATTENDED src") is None
+    assert judged("let NICODEEN_UNATTENDED=0; npm test")
+    assert judged("grep -rn NICODEEN_UNATTENDED src | head -5") is None
 
 
 @pytest.mark.parametrize("command", [

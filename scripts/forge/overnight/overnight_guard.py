@@ -90,15 +90,23 @@ class Night:
             path = self.context.resolve(os.path.expanduser(given), self.context.cwd, follow=True) if isinstance(given, str) else None
             yield from self._change(str(given), path)
         elif self.context.shell_call:
-            for shell in self.context.commands:
-                yield from self._command(shell)
+            calls = [(shell, [shell.text(index) for index in range(len(shell.argv))]) for shell in self.context.commands]
+            for shell, words in calls:
+                yield from self._command(shell, words)
                 yield from self._files(shell)
+            if self._unmarks(calls):
+                yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
 
-    def _command(self, shell: Shell) -> Iterator[Beyond]:
-        words = [shell.text(index) for index in range(len(shell.argv))]
-        if not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or _drops_mark(words):
-            yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
-        elif approved := self._approved(shell, words):
+    def _unmarks(self, calls: list[tuple[Shell, list[str | None]]]) -> bool:
+        """Whether the helper or an approved command could run without the mark of the run. A shell has many ways to change a
+        variable, such as `let` and `((…))`, so the name of the mark beside one of them is enough."""
+        said = (re.sub(r"[\"'\\\n]", "", self.context.command_text), *(word for _, words in calls for word in words if word))
+        return (any(not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or _clears(words) for shell, words in calls)
+                or any(_unattended.MARKER in text.upper() for text in said)
+                and any(self._is_helper(*call) or self._approved(*call) for call in calls))
+
+    def _command(self, shell: Shell, words: list[str | None]) -> Iterator[Beyond]:
+        if approved := self._approved(shell, words):
             self.covered += filter(None, shell.argv)  # What `npx` runs for it is approved with it.
             if shell.cwd and not self.context.inside(shell.cwd, self.context.target) and not self.context.in_temp(shell.cwd):
                 yield Beyond(shlex.join(filter(None, words)),
@@ -252,11 +260,9 @@ def _reaching(how: str) -> Beyond:
                   "do without it: send what a command prints to a file with `>`, and change files with your own tool for that")
 
 
-def _drops_mark(words: list[str | None]) -> bool:
-    """Whether a command of the shell takes the mark of the run out of the environment of what follows."""
-    if words[:1] == ["exec"]:
-        return any(word and re.fullmatch(r"-[a-z]*c[a-z]*", word) for word in words[1:2])
-    return words[:1] in (["unset"], ["declare"], ["typeset"], ["export"]) and any(word and _unattended.MARKER in word for word in words)
+def _clears(words: list[str | None]) -> bool:
+    """Whether a command runs what follows without any environment."""
+    return words[:1] == ["exec"] and any(word and re.fullmatch(r"-[a-z]*c[a-z]*", word) for word in words[1:2])
 
 
 def _rewrites(word: str | None) -> bool:
