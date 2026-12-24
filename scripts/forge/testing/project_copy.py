@@ -22,6 +22,8 @@ URL_CREDENTIALS = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 HOMES = ("HOME", "USERPROFILE")
 GIT_LOCATION = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
                           "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"})
+# Where uv run, hatch run and tox install a project, and where cargo builds it: a copy would take its place there, and be gone afterwards.
+WRITTEN = frozenset({"UV_PROJECT_ENVIRONMENT", "HATCH_ENV_TYPE_VIRTUAL_PATH", "TOX_WORK_DIR", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"})
 # The parts of a word, also of code in it. One with a slash is a path, such as app/[id]/page.tsx or src/{date,sort}.ts, and any other may name programs.
 PART = re.compile(r"(?:\{[^\s\"'`{}]*\}|[^\s\"'`;|&<>=,:])+")
 PROGRAM = re.compile(r"[\w.+-]+")
@@ -286,20 +288,19 @@ def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[
 
 
 def check_kept_names(keep: list[str]) -> None:
-    if located := sorted(GIT_LOCATION.intersection(map(_fold, keep))):
-        raise ValueError(f"--keep-env cannot pass {', '.join(located)}: Git location variables would point Git in "
-                         "the copy at the real repository.")
+    if located := sorted((GIT_LOCATION | WRITTEN).intersection(map(_fold, keep))):
+        raise ValueError(f"--keep-env cannot pass {', '.join(located)}: it would lead the copy to the real repository, environment or build.")
 
 
 def clean_environment(copy: Path, keep: list[str], target: Path | None = None) -> tuple[dict[str, str], list[str], list[str]]:
     """Inherited variables without secrets or repository overrides, with the names dropped and those kept on
-    request; imports, temporary files, Git and paths into the target stay in the copy."""
+    request; imports, temporary files, Git, paths into the target and what tools install or build stay in the copy."""
     wanted = {_fold(name) for name in keep}
     scrubbed = {name for name, value in os.environ.items()
                 if SECRET_NAME.search(name) or URL_CREDENTIALS.search(value) or name in GIT_LOCATION}
     kept = sorted(name for name in scrubbed if _fold(name) in wanted)
     dropped = sorted(scrubbed.difference(kept))
-    env = {name: value for name, value in os.environ.items() if name not in dropped}
+    env = {name: value for name, value in os.environ.items() if name not in {*dropped, *WRITTEN}}
     if target:  # Such as PYTHONPATH, a list, or NODE_OPTIONS, which holds options as a command does.
         env = {name: value if name in HOMES else _led(value, copy, target) if value.lstrip().startswith("-")
                else os.pathsep.join(_in_copy(part, copy, target) for part in value.split(os.pathsep)) for name, value in env.items()}

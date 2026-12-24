@@ -171,7 +171,7 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     packages = [{"package": str(path.parent.relative_to(copy))} for path in sorted(copy.rglob("package.json"))]
     _mutation_stryker.link_packages(target, copy, packages)
     env, dropped, _ = _project_copy.clean_environment(copy, [], target)
-    env = {name: value for name, value in env.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # uv would install there.
+    env.pop("VIRTUAL_ENV", None)  # uv would install there.
     env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *(str(copy / folder) for folder in sorted(folders))])
     ran = _child_process.execute(_project_copy.command_in_copy(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
                                  output_limit=_run_counts.LIMIT)

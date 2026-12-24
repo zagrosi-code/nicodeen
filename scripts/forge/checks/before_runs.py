@@ -54,7 +54,6 @@ class Copy(NamedTuple):
 
     def _launch(self, command: list[str]) -> tuple[list[str], dict[str, str]]:
         environment, *_ = project_copy.clean_environment(self.target, [name for name in os.environ if name not in project_copy.GIT_LOCATION])
-        environment.pop("UV_PROJECT_ENVIRONMENT", None)  # uv would install the copy there. It makes one in the copy instead.
         return (project_copy.program_for_copy([self._led(word) for word in command], self.target, self.here),
                 {name: os.pathsep.join(map(self._led, value.split(os.pathsep))) if str(self.root) in value else value
                  for name, value in environment.items()})

@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -716,6 +717,20 @@ def test_the_copy_holds_ignored_and_tracked_env_files_and_kept_variables(forge, 
     assert receipt(project)["kept_env"] == ["FORGE_TEST_TOKEN"]
     status, result = gate(forge, capsys, project, "--keep-env", "GIT_DIR")
     assert status == 1 and "GIT_DIR" in result["error"], result
+
+
+@pytest.mark.parametrize("name, stays", [
+    # Each run writes there, whatever folder it starts in, so one in a copy would leave a project that is gone, or its build.
+    ("UV_PROJECT_ENVIRONMENT", False), ("HATCH_ENV_TYPE_VIRTUAL_PATH", False), ("TOX_WORK_DIR", False), ("CARGO_TARGET_DIR", False), ("CARGO_BUILD_TARGET_DIR", False),
+    # They tell where the packages are that the command uses. Only an install that it asks for itself writes there.
+    ("VIRTUAL_ENV", True), ("CONDA_PREFIX", True), ("NPM_CONFIG_PREFIX", True),
+    # A copy gets an environment of its own, as each has the hash of the project's folder in its name or lies in that folder.
+    ("POETRY_VIRTUALENVS_PATH", True), ("POETRY_VIRTUALENVS_IN_PROJECT", True), ("PIPENV_VENV_IN_PROJECT", True), ("PDM_VENV_IN_PROJECT", True)])
+def test_no_tool_writes_from_a_copy_into_what_the_project_uses(forge, tmp_path, monkeypatch, name, stays):
+    monkeypatch.setenv(name, str(tmp_path / "used"))
+    assert (name in forge.project_copy.clean_environment(tmp_path / "copy", [name])[0]) == stays
+    with nullcontext() if stays else pytest.raises(ValueError, match=f"cannot pass {name}: "):
+        forge.project_copy.check_kept_names([name])
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX interpreter path")
