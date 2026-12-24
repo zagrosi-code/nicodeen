@@ -60,7 +60,9 @@
     "tools/update_runtime_manifest.py",
     "!docs/development/",
     "!examples/evals/coding/",
+    "!examples/evals/followup-trials.md",
     "!examples/evals/session-break-protocol.md",
+    "!examples/evals/six-briefs.md",
     "!**/__pycache__/",
     "!*/**/.*"
   ]

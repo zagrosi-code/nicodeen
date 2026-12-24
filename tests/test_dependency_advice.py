@@ -43,13 +43,13 @@ def test_every_manifest_keeps_its_constraints_lock_and_migration(shop, compare):
 def test_no_address_and_no_token_of_a_manifest_is_printed(shop, compare):
     secret = "ghp_" + "a1B2" * 9
     write(shop, {"requirements.txt": f"--index-url https://user:{secret}@pypi.example.org/simple\n-r base.txt\n-e .\n./vendor/x\n"
-                                     f"tool @ git+https://{secret}@example.org/tool.git\ndemo==1.0 --hash=sha256:00\n",
+                                     f"tool @ git+https://{secret}@example.org/tool.git\ndemo==1.0 --hash=sha256:00\n-c constraints.txt\n",
                  "package.json": json.dumps({"dependencies": {"lib": f"git+https://{secret}:x-oauth-basic@github.com/acme/lib.git"}}),
                  "pyproject.toml": f'[project]\ndependencies=["other @ https://user:{secret}@example.org/other.whl"]\n'})
     report, rows = compare({"pypi:demo": {"versions": ["1.0"]}})
     assert secret not in json.dumps(report) and "example.org" not in json.dumps(report)
     assert {name: row["constraint"] for name, row in rows.items()} == {"pypi:demo": "==1.0", "npm:lib": "a URL", "pypi:other": "a URL"}
-    assert "requirements.txt holds 4 requirements given as a file, a folder or an address, not read." in report["gaps"]
+    assert "requirements.txt holds 5 requirements given as a file, a folder or an address, not read." in report["gaps"]
 
 
 def test_short_and_long_python_versions_count_and_a_pin_beats_the_lock_of_another_manifest(shop, compare):
@@ -59,6 +59,12 @@ def test_short_and_long_python_versions_count_and_a_pin_beats_the_lock_of_anothe
     assert {(row["file"], row["name"]): (row["current"], row["latest"], row["compatible"]) for row in report["packages"]} == {
         ("requirements/base.txt", "pypi:django"): ("5.1", "5.2", None), ("pyproject.toml", "pypi:django"): ("4.2.1", "5.2", "5.2"),
         ("dev-requirements.txt", "pypi:django"): (None, "5.2", "5.2"), ("dev-requirements.txt", "pypi:four"): (None, "1.3", "1.2.3.4")}
+
+
+def test_the_tools_of_a_python_project_count_and_a_short_pin_can_be_deprecated(shop, compare):
+    write(shop, {"pyproject.toml": '[build-system]\nrequires=["builder>=2"]\n[tool.uv]\ndev-dependencies=["checker==2.32"]\n'})
+    _, rows = compare({"pypi:builder": {"versions": ["2.1"]}, "pypi:checker": {"versions": ["2.32.0", "2.33.0"], "deprecated": {"2.32.0": "Loses data"}}})
+    assert rows["pypi:builder"]["status"] == "compatible" and (rows["pypi:checker"]["deprecated"], rows["pypi:checker"]["latest"]) == ("Loses data", "2.33.0")
 
 
 def test_what_cannot_be_read_is_named_and_the_rest_is_reported(shop, compare):

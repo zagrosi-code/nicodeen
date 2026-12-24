@@ -9,8 +9,8 @@ of its inputs, and consider cancellation, duplicate work and stale results.
 
 Compare the same representative input before and after: count operations for a claim of fewer reads, and measure
 elapsed time for latency or peak memory for memory. Keep the caller-level check beside it:
-[`workflow checks`](../../../docs/workflow.md#run-checks-side-by-side) runs both at once, then the full suite. If you
-can't run it, state the expected complexity and the measurement still needed.
+[`workflow checks`](../../../docs/workflow.md#run-checks-side-by-side) runs the check, the measurement and then the full
+suite. If you can't run it, state the expected complexity and the measurement still needed.
 
 ### Reusing catalog lookups within one order stream
 

@@ -13,8 +13,8 @@ from ..core.throwaway import ThrowawayFolder
 from ..team import team
 from ..team.team_state import TeamError
 
-EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?"
-                    r"(?:class|interface|function|type|const|let|var|enum)\s+([\w$]+)", re.MULTILINE)
+EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+|async\s+)?"
+                    r"(?:class|interface|function(?:\s*\*)?|type|const(?:\s+enum)?|let|var|enum|namespace)\s+([\w$]+)", re.MULTILINE)
 
 
 def _impact_lines(result):

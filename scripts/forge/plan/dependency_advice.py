@@ -15,7 +15,7 @@ REQUIREMENTS = re.compile(r"(?:^|/)(?:[\w.-]*requirements[\w.-]*|requirements/[^
 # Files that name packages too, and that nothing here reads.
 OTHERS = re.compile(r"(?:^|/)(?:Cargo\.(?:toml|lock)|go\.(?:mod|sum)|Gemfile(?:\.lock)?|Pipfile(?:\.lock)?|composer\.(?:json|lock)|pom\.xml|setup\.(?:py|cfg)"
                     r"|(?:build|settings)\.gradle(?:\.kts)?|environment\.ya?ml|npm-shrinkwrap\.json|pnpm-lock\.yaml|(?:yarn|poetry|pdm)\.lock|bun\.lockb?)$")
-ELSEWHERE = re.compile(r"-[er]\b|--(?:editable|requirement)\b|\.|[^-].*://")  # A requirement that is a file, a folder or an address.
+ELSEWHERE = re.compile(r"-[cer]\b|--(?:constraint|editable|requirement)\b|\.|[^-].*://")  # A requirement that is a file, a folder or an address.
 UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, RecursionError)
 STALE = 7  # Days.
 
@@ -84,8 +84,8 @@ def _declarations(path, data, gaps):
     elif path.name == "pyproject.toml":
         manifest = tomllib.loads(data.decode())
         project, tools = manifest.get("project", {}), manifest.get("tool", {})
-        groups = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values(),
-                  *manifest.get("dependency-groups", {}).values()]
+        groups = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values(), *manifest.get("dependency-groups", {}).values(),
+                  tools.get("uv", {}).get("dev-dependencies", []), manifest.get("build-system", {}).get("requires", [])]
         for group in groups:
             for spec in group:
                 if isinstance(spec, str) and (match := REQUIREMENT.match(spec)):
@@ -126,17 +126,18 @@ def _describe(path, ecosystem, package, spec, locks, catalog):
     current = _current(path, ecosystem, package, spec, locks)
     item = catalog.get(name, {})
     versions = sorted((s for s in item.get("versions", []) if RELEASE.fullmatch(s)), key=_version, reverse=True)
-    deprecated = item.get("deprecated", {})
-    eligible = [s for s in versions if s not in deprecated]
+    deprecated = {_version(s): why for s, why in item.get("deprecated", {}).items() if RELEASE.fullmatch(s)}  # 5.2 is 5.2.0.
+    eligible = [s for s in versions if _version(s) not in deprecated]
     latest = eligible[0] if eligible else None
     choices = [(s, _allows(_version(s), spec, ecosystem)) for s in eligible]
     compatible = next((s for s, allowed in choices if allowed), None)
     status = ("unknown" if not latest or any(allowed is None for _, allowed in choices)
               else "compatible" if compatible == latest else "migration" if compatible else "blocked")
-    outdated = bool(_version(current) < _version(latest)) if latest and current and RELEASE.fullmatch(current) else None
+    known = _version(current) if current and RELEASE.fullmatch(current) else None
+    outdated = known < _version(latest) if latest and known else None
     return {"file": str(path), "name": name, "constraint": "a URL" if "://" in spec else spec, "current": current, "latest": latest,
             "compatible": compatible if status != "unknown" else None, "status": status, "outdated": outdated,
-            "deprecated": deprecated.get(current), "migration": item.get("migration")}
+            "deprecated": deprecated.get(known), "migration": item.get("migration")}
 
 
 def _compare(root, raw):

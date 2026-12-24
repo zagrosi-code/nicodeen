@@ -59,6 +59,18 @@ def test_release_version_check_and_sync_preserve_other_metadata(metadata, name):
     assert release.synchronize(metadata, check=True) == []
 
 
+def test_the_first_page_of_the_guides_names_the_release_once(metadata):
+    release, page = tool("sync_release"), metadata / "docs7/index.mdx"
+    page.parent.mkdir()
+    page.write_text("These guides describe nicodeen release 0.0.1.\n")
+    assert release.synchronize(metadata, check=True) == release.synchronize(metadata) == ["docs7/index.mdx"]
+    assert page.read_text() == f"These guides describe nicodeen release {json.loads((metadata / 'package.json').read_text())['version']}.\n"
+    for text in ("", page.read_text() * 2):
+        page.write_text(text)
+        with pytest.raises(ValueError, match="single release marker"):
+            release.synchronize(metadata, check=True)
+
+
 def test_gemini_extension_is_the_same_plugin_and_adds_nothing_to_a_session():
     extension, plugin = (json.loads((ROOT / name).read_text(encoding="utf-8"))
                          for name in ("gemini-extension.json", ".claude-plugin/plugin.json"))

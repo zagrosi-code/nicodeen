@@ -10,8 +10,18 @@ from statistics import median
 from ..changes import change_snapshot, provenance
 from ..core import output
 from ..core.throwaway import ThrowawayFolder
+from ..testing import mutation, mutation_workspace
+from . import run_counts
 
 COUNTERS = ("queries", "network_calls", "memory_bytes")
+
+
+class WorkloadFailed(ValueError):
+    """A workload that did not end well, with the end of what it printed."""
+
+    def __init__(self, why: str, said: str) -> None:
+        super().__init__(f"The workload failed, {why}")
+        self.why, self.said = why, said
 
 
 def _number(value):
@@ -23,11 +33,16 @@ def _fingerprint(value):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _sample(folder, args, budgets):
-    result = change_snapshot.probe(folder, args.argv[1:], args.timeout)
-    if result["returncode"] or result.get("stdout_truncated"):
-        raise ValueError(f"Workload exited {result['returncode']} or exceeded its output limit.")
-    data = json.loads(result["stdout"])
+def _sample(root, folder, args, budgets):
+    result = change_snapshot.probe(folder, mutation._command(args.argv[1:], folder, root), args.timeout)
+    if why := run_counts.failure(result, args.timeout, folder):
+        raise WorkloadFailed(why, run_counts.last_words(result))
+    if result.get("stdout_truncated"):
+        raise ValueError("The workload printed more than its output limit.")
+    try:
+        data = json.loads(result["stdout"])
+    except ValueError:
+        data = None
     if (not isinstance(data, dict) or not isinstance(data.get("workload"), str)
             or not data["workload"].strip() or "result" not in data):
         raise ValueError("The workload must emit JSON with a workload ID and a result.")
@@ -55,11 +70,11 @@ def _time(before, after, limit):
 def _compare(args):
     root = provenance.repo_root(Path(args.target_dir))
     base, head = (change_snapshot.read(root, ref) for ref in (args.base, args.head))
-    return compare_snapshots(args, base, head)
+    return compare_snapshots(root, args, base, head)
 
 
-def compare_snapshots(args, base, head):
-    """Compare a pinned pair, also used by the trusted check scheduler."""
+def compare_snapshots(root, args, base, head):
+    """Compare a pinned pair, also used by the trusted check scheduler. Both run with the packages that are installed in the project."""
     budgets = {key: getattr(args, "max_" + key) for key in COUNTERS if getattr(args, "max_" + key, None) is not None}
     limit = args.max_slowdown_pct
     if not budgets and limit is None:
@@ -73,9 +88,10 @@ def compare_snapshots(args, base, head):
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
         for snapshot, (folder, _) in zip((base, head), pair):
             snapshot.materialize(folder)
+            mutation_workspace.link_packages(root, folder)
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
-                samples.append(_sample(folder, args, budgets))
+                samples.append(_sample(root, folder, args, budgets))
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
               "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:
@@ -138,6 +154,7 @@ def run(args):
     try:
         report = _compare(args)
     except (ValueError, OSError, RecursionError) as exc:
-        return output.print_json({"success": False, "status": "error", "error": str(exc)}, 1)
+        said = {"output": exc.said} if isinstance(exc, WorkloadFailed) else {}
+        return output.print_json({"success": False, "status": "error", "error": str(exc), **said}, 1)
     success = report["status"] == "passed"
     return output.print_json({"success": success, **report}, 0 if success else 1, text=_text)

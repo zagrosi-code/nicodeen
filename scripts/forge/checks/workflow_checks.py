@@ -13,13 +13,12 @@ import threading
 import time
 
 from ..changes import change_snapshot, provenance
-from ..core import child_process, markdown, output, redaction, storage
+from ..core import child_process, markdown, output, storage
 from ..core.throwaway import ThrowawayFolder
 from ..testing import mutation, mutation_workspace
-from . import performance
+from . import performance, run_counts
 
 MAX_AGE = 3600  # Seconds for which a pass counts again.
-TAIL = 1500  # Characters of a failed command's output.
 PLAN = {"base", "checks", "environment", "integration", "workloads"}
 WORKLOAD = {"argv", "budgets", "files"}
 BUDGETS = {*performance.COUNTERS, "slowdown_pct"}
@@ -78,6 +77,8 @@ def inputs(root, argv):
     named = [Path(part) for part in (tool, *argv[1:]) if part and os.path.isabs(part)]
     if not tool or not os.path.isabs(tool) or not all(map(Path.is_file, named)):
         return None
+    if any(str(root) in part and not os.path.isabs(part) for part in argv):  # Code that names a file here, which Git may ignore.
+        return None
     if any(storage.holds(root, place) for place in (Path(tool).parent, Path(tool).resolve())):  # .venv/bin/python links to a shared one.
         return None
     found = []
@@ -97,15 +98,10 @@ def _passed_lately(store):
     return {key: at for key, at in kept.items() if type(at) in (float, int) and now - MAX_AGE < at <= now} if isinstance(kept, dict) else {}
 
 
-def _ended(argv, ran, timeout):
-    """How a command ended, and for one that failed, why and what it said last."""
-    row = {"argv": argv, "exit": ran["returncode"], "seconds": ran["seconds"]}
-    if not ran["returncode"]:
-        return row
-    said = (ran["stdout"] + ran["stderr"]).strip()
-    why = (f"stopped after {timeout:g} s, the limit that --timeout sets" if ran["timed_out"] else "the program is missing or cannot start"
-           if ran["returncode"] == 127 else ran.get("termination_error") or f"exit code {ran['returncode']}")
-    return row | {"why": why, "output": redaction.redact(said[-TAIL:], cut=len(said) > TAIL)}
+def _ended(argv, ran, timeout, folder):
+    """How a command ended, and for one that is no pass, why and what it said last."""
+    why = run_counts.failure(ran, timeout, folder)
+    return {"argv": argv, "exit": ran["returncode"], "seconds": ran["seconds"]} | ({"why": why, "output": run_counts.last_words(ran)} if why else {})
 
 
 def in_copy(root, snapshot, argv, timeout, stop=None):
@@ -114,7 +110,8 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
         mutation_workspace.link_packages(root, copy)
-        return _ended(argv, change_snapshot.probe(copy, mutation._command(list(argv), copy, root), timeout, cancel_event=stop), timeout)
+        ran = change_snapshot.probe(copy, mutation._command(list(argv), copy, root), timeout, output_limit=run_counts.LIMIT, cancel_event=stop)
+        return _ended(argv, ran, timeout, copy)
 
 
 def _run_checks(root, snapshot, checks, environment, args):
@@ -141,7 +138,7 @@ def _run_checks(root, snapshot, checks, environment, args):
         except BaseException:
             stop.set()  # The pool waits for its threads, and only they can stop what they started.
             raise
-    fresh = {keys[row["argv"]]: time.time() for row in rows if row["argv"] in keys and not row["reused"] and not row["exit"]}
+    fresh = {keys[row["argv"]]: time.time() for row in rows if row["argv"] in keys and not row["reused"] and "why" not in row}
     if fresh:
         try:
             with storage.file_lock(store):
@@ -168,7 +165,9 @@ def _measure(root, snapshot, specs, base_ref, timeout):
         else:
             budgets = {"max_" + key: limits.get(key) for key in BUDGETS}
             try:
-                row |= performance.compare_snapshots(Namespace(timeout=timeout, runs=3, argv=["--", *argv], **budgets), base, snapshot)
+                row |= performance.compare_snapshots(root, Namespace(timeout=timeout, runs=3, argv=["--", *argv], **budgets), base, snapshot)
+            except performance.WorkloadFailed as exc:
+                row |= {"status": "error", "why": exc.why, "output": exc.said}
             except (OSError, ValueError, RecursionError) as exc:
                 row |= {"status": "error", "why": str(exc)}
         rows.append(row)
@@ -195,8 +194,8 @@ def _report(root, args):
         errors.append(str(exc))
 
     # A valid, trusted plan runs integration once even if the optional work could not finish.
-    ran = child_process.execute(mutation._program(list(integration), root, root), root, timeout=args.timeout)
-    final, current = _ended(integration, ran, args.timeout), False
+    ran = child_process.execute(mutation._program(list(integration), root, root), root, timeout=args.timeout, output_limit=run_counts.LIMIT)
+    final, current = _ended(integration, ran, args.timeout, root), False
     if snapshot and not snapshot.gaps:
         try:
             after = change_snapshot.read(root)
@@ -206,7 +205,7 @@ def _report(root, args):
             current = not meanwhile and not after.gaps
         except (OSError, ValueError) as exc:
             errors.append(str(exc))
-    passed = (current and not errors and not final["exit"] and not any(row["exit"] for row in rows)
+    passed = (current and not errors and not any("why" in row for row in [*rows, final])
               and all(row["status"] in ("passed", "skipped") for row in workloads))
     return {"success": passed, "current": current, "checks": rows, "duplicates": len(given) - len(checks), "workloads": workloads,
             "integration": final, **({"error": " ".join(errors)} if errors else {}), **({"notes": notes} if notes else {})}
@@ -218,18 +217,21 @@ def _text(report):
     lines = ["Every check passed." if report["success"] else "Not everything passed."]
     for name, rows in (("Check", report["checks"]), ("Integration", [report["integration"]])):
         for row in rows:
-            how = "passed in the last hour" if row.get("reused") else f"failed, {row['why']}" if row["exit"] else f"passed in {row['seconds']:g} s"
+            how = "passed in the last hour" if row.get("reused") else f"failed, {row['why']}" if "why" in row else f"passed in {row['seconds']:g} s"
             lines.append(f"{name} {how}: {output.pretty_command(row['argv'])}")
             lines += [f"  {line}" for line in row.get("output", "").splitlines()]
     for row in report["workloads"]:
         lines.append(f"Workload {row['status']}{', ' + row['why'] if 'why' in row else ''}: {output.pretty_command(row['argv'])}")
-        lines += [f"  {line}" for line in ([] if "why" in row else performance._text(row)[1:])]
+        lines += [f"  {line}" for line in (row.get("output", "").splitlines() if "why" in row else performance._text(row)[1:])]
     return lines + ([report["error"]] if "error" in report else []) + report.get("notes", [])
 
 
 def run(args):
     try:
-        report = _report(provenance.repo_root(Path(args.target_dir)), args)
+        root = provenance.repo_root(target := storage.resolve_path(args.target_dir))
+        if target != root:
+            raise ValueError(f"Checks run in the project's top folder: give --target-dir {root}, and commands that go into a folder, as npm --prefix does.")
+        report = _report(root, args)
     except (OSError, ValueError, RecursionError) as exc:
         report = {"success": False, "error": str(exc)}
     return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)

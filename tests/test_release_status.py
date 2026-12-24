@@ -1,6 +1,7 @@
 """A green CI run alone cannot prove that a release reached the people who use it."""
 from hashlib import sha256
 import json
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -26,6 +27,8 @@ def released(tool, monkeypatch):
 
     def api(path):
         if path.startswith("/releases/"):
+            if isinstance(world["release"], str):
+                raise subprocess.CalledProcessError(1, "gh", output=world["release"])
             return world["release"]
         return {"sha": world["main" if path == "/commits/main" else "tag"]}
 
@@ -37,7 +40,8 @@ def released(tool, monkeypatch):
 
     def states(**roots):
         args = SimpleNamespace(**{"context7": None, "codex_root": None, "claude_root": None} | roots)
-        return {name: row["state"] for name, row in tool.inspect(args)["checks"].items()}
+        world["checks"] = tool.inspect(args)["checks"]
+        return {name: row["state"] for name, row in world["checks"].items()}
     return world, states
 
 
@@ -54,7 +58,7 @@ def test_everything_has_to_be_verified_and_one_outage_hides_nothing_else(tool):
 
 @pytest.mark.parametrize(("surface", "part", "change"), [
     ("main", "main", "b" * 40), ("github", "tag", "b" * 40), ("github", "release", {"draft": True}), ("github", "release", {"prerelease": True}),
-    ("github", "release", {"tag_name": "v0.0.1"}), ("npm", "npm", {"version": "0.0.1"}), ("npm", "npm", {"dist": {"integrity": ""}}),
+    ("github", "release", {"tag_name": "v0.0.1"}), ("github", "release", '{"message": "Not Found", "status": "404"}'), ("npm", "npm", {"version": "0.0.1"}), ("npm", "npm", {"dist": {"integrity": ""}}),
     ("docs7", "guide", "These guides describe nicodeen release 0.0.1.")])
 def test_what_is_not_this_release_is_pending(released, surface, part, change):
     world, states = released
@@ -63,12 +67,20 @@ def test_what_is_not_this_release_is_pending(released, surface, part, change):
     assert states()[surface] == "pending"
 
 
+def test_a_look_that_fails_says_what_was_answered(released):
+    world, states = released
+    world["release"] = '{"message": "Bad credentials", "status": "401"}'
+    assert states()["github"] == "unavailable" and "Bad credentials" in world["checks"]["github"]["error"]
+
+
 def test_an_installation_is_compared_file_by_file_and_never_with_this_checkout(released, monkeypatch, tmp_path):
-    _, states = released
-    (tmp_path / "SKILL.md").write_bytes(b"released")
-    assert states(codex_root=str(tmp_path))["codex"] == "verified" and states()["claude"] == "pending"
-    (tmp_path / "SKILL.md").write_bytes(b"changed")
-    assert states(codex_root=str(tmp_path))["codex"] == "unavailable"
+    world, states = released
+    copy = tmp_path / world["npm"]["version"]
+    copy.mkdir()
+    (copy / "SKILL.md").write_bytes(b"released")
+    assert states(codex_root=str(copy))["codex"] == "verified" and states()["claude"] == "pending"
+    (copy / "SKILL.md").write_bytes(b"changed")
+    assert states(codex_root=str(copy))["codex"] == "unavailable"
     monkeypatch.chdir(ROOT)
     monkeypatch.setattr("release_status.common.verify_package", lambda root, release: None)  # The checkout has every file of its own.
     assert [states(claude_root=root)["claude"] for root in ("", ".", str(ROOT))] == ["unavailable"] * 3

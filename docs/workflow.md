@@ -12,21 +12,22 @@ the installed `scripts/zagrosi_skills.py` and work in a Git project. Without `--
 python3 "$helper" workflow brief --file src/orders.py --file web/cart.tsx --pretty
 ```
 
-It reads the project as it is on disk, changes nothing and names:
+It reads the project as it is on disk, changes nothing and names the first few of each, or with `--all` every one:
 
-- **Who uses them**: each file whose imports lead there in Python, JavaScript or TypeScript, with the line and the names
-  it uses. `uncertain` marks one that the import alone can't settle.
+- **Who uses them**: the files whose imports lead there in Python, JavaScript or TypeScript, with the line and the names
+  they use. `uncertain` marks one that the import alone can't settle.
 - **What covers them**: tests and benchmarks that import a file or carry its name, and features on the
   [map](features.md).
-- **Accepted examples**: the files beside them on the main branch, or on `--base`, the most imported first.
+- **Accepted examples**: the files beside them, the most imported first, as the main branch or `--base` had them when
+  your branch left it.
 - **What a rollout has to mind**, where a path speaks of sign-in, payments, the database, deployment or dependencies.
 - **What others left**: [notes](https://zagrosi-code-nicodeen.docs7.io/resume#leave-a-handoff-note-when-there-is-no-plan)
   from the project's worktrees on this computer, first those that name a file, and whether their checks still hold;
   matching [lessons](lessons.md); and who reserved what on the [team board](collaboration.md), as this computer last saw it.
 - **A depth** to build at. It is advice, and yours counts. It says lean, unless a path speaks of sign-in, payments or the
   database (deep), or more than four code files change or more than five import them (standard).
-- **What it could not cover**, such as a path that doesn't exist, another language, or a file that nothing imports.
-  Calls made by name at run time leave no import, so search for those.
+- **What it could not cover**, such as a path that doesn't exist, another language, the imports in `.vue` files, or a
+  file that nothing imports. Calls made by name at run time leave no import, so search for those.
 
 ## Compare dependencies
 
@@ -34,7 +35,8 @@ It reads the project as it is on disk, changes nothing and names:
 python3 "$helper" workflow dependencies --catalog ../versions.json --pretty
 ```
 
-nicodeen asks no registry. You or your agent look the stable versions up and save them outside the project:
+Say “use nicodeen to compare our dependencies with their newest stable versions and tell me which ones don't fit”.
+nicodeen asks no registry: your agent looks the versions up and saves them outside the project.
 
 ```json
 {"as_of": "2026-12-23", "packages": {
@@ -50,7 +52,7 @@ each package a status:
 | --- | --- |
 | `compatible` | fits what the manifest asks for |
 | `migration` | doesn't fit; an older one does |
-| `blocked` | doesn't fit, and neither does any other in the list |
+| `blocked` | doesn't fit, and neither does any other that isn't deprecated |
 | `unknown` | was not compared: the list lacks the package, or the constraint is one that is not read |
 
 It names the manifests it can't read, such as Poetry's, and never compares which Python or Node a version needs. Before
@@ -79,8 +81,9 @@ The plan lies outside the project, so that a change can't rewrite its own checks
   one of their `files` differs from it. The others are skipped, and the report says so.
 - **Integration** runs last, once and in the project itself, even when a check failed.
 
-Nothing passes unless everything did: a check that failed or never ran, a budget that is exceeded, or a file that changed
-meanwhile ends with exit code 1. Each failed command is shown with the end of its output, secrets in a known form masked.
+Every command starts in the project's top folder. Nothing passes unless everything did: a check that failed, never ran or
+says that it ran no tests, a budget that is exceeded, or a file that changed meanwhile ends with exit code 1. Each failed
+command is shown with the end of its output, secrets in a known form masked.
 
 Checks run again every time. To let a pass count for an hour, add `"environment"`, a text that names what else the
 checks depend on, such as `"python 3.12, uv.lock of 23 December"`. Any change to the project, the command, its program or

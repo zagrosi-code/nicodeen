@@ -31,9 +31,9 @@ Once the owner agrees, run that again with --create: it makes the tag and the Gi
   codex, claude  the packaged files in the folder you name are those of this commit. Name the version's own folder, not the
                  cache above it. To see what a session loaded, restart the host and ask it
 
-Each is verified, pending (not there yet, or you gave nothing to look at) or unavailable, with the reason. The exit code is
-1 until all are verified, and "next" lists the rest. Repeat only the step that failed: a guide that is late is no reason to
-publish on npm again."""
+Each is verified, pending (not there yet, or you gave nothing to look at) or unavailable: a look failed or found something
+wrong, and the error says what. The exit code is 1 until all are verified, and "next" lists the rest. Repeat only the step
+that failed: a guide that is late is no reason to publish on npm again."""
 
 
 def collect(checks):
@@ -44,7 +44,8 @@ def collect(checks):
             proof = checks[name]()
             results[name] = {"state": "verified" if proof else "pending", "evidence": proof}
         except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as exc:
-            results[name] = {"state": "unavailable", "error": str(exc)}
+            said = getattr(exc, "output", None) or ""  # gh prints there what GitHub answered.
+            results[name] = {"state": "unavailable", "error": f"{exc} {said}".strip()}
     missing = [name for name in SURFACES if results[name]["state"] != "verified"]
     return {"complete": not missing, "checks": results, "next": missing}
 
@@ -87,7 +88,12 @@ def inspect(args):
     sha = run("git", "rev-parse", "HEAD")
 
     def github():
-        release = api(f"/releases/tags/{tag}")
+        try:
+            release = api(f"/releases/tags/{tag}")
+        except subprocess.CalledProcessError as exc:
+            if '"404"' in (exc.output or ""):
+                return None  # Nobody has made it yet.
+            raise
         if (release["tag_name"] == tag and release["published_at"] and not release["draft"] and not release["prerelease"]
                 and api(f"/commits/refs/tags/{tag}")["sha"] == sha):
             return release["html_url"]
@@ -120,8 +126,8 @@ def inspect(args):
     def installed(root):
         if root is None:
             return None
-        if not root or Path(root).resolve() == ROOT:  # An unset variable, or a relative path from here, would compare this checkout with itself.
-            raise ValueError("Name the folder of an installed copy, not this checkout.")
+        if Path(root).name != version:  # An unset variable or this checkout would compare the release with itself, and a host's clone is no installation.
+            raise ValueError(f"Name the folder of the installed copy, which is called {version}.")
         common.verify_package(root, package())
         return {"files": len(package().hashes), "commit": sha, "method": "installation bytes"}
 

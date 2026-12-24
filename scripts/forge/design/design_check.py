@@ -338,8 +338,9 @@ def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[s
     for page, width in _look.hurried(browser, url, how):
         found.take(page.evaluate(probe(), "clashes"), width)
         widths.add(width)
-    if (phone := _look.VIEWS[0].width) not in widths:
-        found.add("heavy-start", "page", f"a slow phone shows nothing for {_look.LONG} s", phone)
+    visitors = {size.width: "a laptop", _look.VIEWS[0].width: "a slow phone"}
+    if blank := next((width for width in visitors if width not in widths), None):  # Where a laptop waits in vain, no slow phone is tried.
+        found.add("heavy-start", "page", f"{visitors[blank]} shows nothing for {_look.LONG} s", blank)
     with _look.shown(browser, url, size, how, settle=False) as page:
         browser.listen(1.2)
         for item in page.evaluate(MOVING):

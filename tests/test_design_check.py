@@ -798,12 +798,13 @@ def test_nobody_hurries_over_a_page_that_shows_nothing_yet(browser, tmp_path, mo
                for page, width in FORGE.design_look.hurried(browser, f"http://127.0.0.1:{server.server_port}/", {})]
         server.shutdown()
     assert {width for width, _ in met} == {1440, 390, 844} and not any(found for _, found in met), met
-    (tmp_path / "page.html").write_text("<!doctype html><title>t</title><div></div>", encoding="utf-8")
     monkeypatch.setattr(FORGE.design_look, "LONG", 1)
-    found, lab = FORGE.design_check.Findings(), browser.page()
-    FORGE.design_check._motion(browser, lab, (tmp_path / "page.html").as_uri(), {}, found)
-    lab.close()
-    assert [(row["rule"], row["note"]) for row in found.rows()] == [("heavy-start", "a slow phone shows nothing for 1 s")]
+    for wide, said in (("", ("a laptop shows nothing for 1 s", [1440])), ("@media(min-width:600px){div::before{content:'Fares'}}", ("a slow phone shows nothing for 1 s", [390]))):
+        (tmp_path / "page.html").write_text(f"<!doctype html><meta name=viewport content='width=device-width'><title>t</title><style>{wide}</style><div></div>", encoding="utf-8")
+        found, lab = FORGE.design_check.Findings(), browser.page()
+        FORGE.design_check._motion(browser, lab, (tmp_path / "page.html").as_uri(), {}, found)
+        lab.close()
+        assert [(row["rule"], row["note"], row["widths"]) for row in found.rows()] == [("heavy-start", *said)]
 
 
 def test_a_scene_is_read_on_a_small_laptop_too(browser, tmp_path):

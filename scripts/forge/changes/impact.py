@@ -30,17 +30,19 @@ class Link:
 # Node's own modules whose names a project may well give to a file of its own.
 _NODE = frozenset("assert buffer cluster console constants crypto dns domain events fs http https module net os path process querystring readline "
                   "stream test timers tls url util vm zlib".split())
-_TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx")
+TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _IDENTIFIER = r"[\w$]++"
 # Match comments and literals before declarations so quoted examples cannot
 # create dependencies. The bounded named-list grammar deliberately excludes
 # computed imports and arbitrary expressions.
 _JS = re.compile(
-    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`"""
+    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`"""
+    rf"""|\bexport\s+default\s+(?P<default>(?!from\s*['"]){_IDENTIFIER})"""
     r"|\b(?P<action>import|export)\s+(?:type\s+)?"
     rf"(?P<items>(?:{_IDENTIFIER}\s*,\s*)?(?:\{{[^{{}}]{{0,16384}}\}}|\*(?:\s+as\s+{_IDENTIFIER})?|{_IDENTIFIER}))"
     r"""(?:\s*from\s*['"](?P<module>[^'"\n]+)['"])?"""
-    r"""|\b(?:import|require)\s*\(\s*['"](?P<dynamic>[^'"\n]+)['"]"""
+    r"""|\b(?:import|require)\s*\(\s*(?>/\*[\s\S]*?\*/\s*)*+['"](?P<dynamic>[^'"\n]+)['"]"""
     r"""|\bimport\s*['"](?P<bare>[^'"\n]+)['"]"""
     rf"|(?<![\w$])(?P<namespace>{_IDENTIFIER})\s*\.\s*(?P<member>{_IDENTIFIER})"
 )
@@ -125,7 +127,7 @@ class Index:
                 self.gaps.append(f"{path}: source exceeds the static analysis size limit.")
             elif path.endswith(".py"):
                 self._python(path, text)
-            elif path.endswith(_TS_SUFFIXES):
+            elif path.endswith(TS_SUFFIXES):
                 self._typescript(path, text)
 
     def _metadata(self):
@@ -165,14 +167,23 @@ class Index:
         """A standard-library import that has no local match is not an unresolved use of every project export with that name."""
         return module.partition("/")[0] in sys.stdlib_module_names and module not in self.modules
 
+    def _found(self, path, module):
+        """The files that an import without dots means: one beside a script or test, which comes first there, or one from the top or a src folder."""
+        folder = posixpath.dirname(path)
+        beside = None if folder in self.modules else self.modules.get(posixpath.join(folder, module))  # In a package it is no neighbour.
+        return beside or self.modules.get(module)
+
     def _python(self, path, source):
         try:
             tree = ast.parse(source.removeprefix("\ufeff"))
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             self.gaps.append(f"{path}: invalid or unsupported Python. Inspect its imports manually.")
             return
-        top = set(tree.body)
-        for node in ast.walk(tree):
+        reached = []
+        ahead = deque((node, True) for node in tree.body)
+        while ahead:
+            node, top = ahead.popleft()
+            ahead.extend((child, top and not isinstance(node, _SCOPES)) for child in ast.iter_child_nodes(node))
             if isinstance(node, ast.Attribute):
                 name, parent = node.attr, node.value
                 while isinstance(parent, ast.Attribute):
@@ -188,7 +199,8 @@ class Index:
                 for name in node.names:
                     module = name.name.replace(".", "/")
                     if not self._standard(module):
-                        self._link(self.modules.get(module), Link(path, name.lineno, "*", name.asname or name.name, "namespace", module=module))
+                        self._link(self._found(path, module), Link(path, name.lineno, "*", name.asname or name.name, "namespace", module=module))
+                        reached.append((name.asname or name.name, module, name.lineno))
             elif isinstance(node, ast.ImportFrom):
                 module = (node.module or "").replace(".", "/")
                 if not node.level and self._standard(module):
@@ -196,17 +208,24 @@ class Index:
                 if node.level:
                     base = posixpath.dirname(path)
                     module = posixpath.normpath(posixpath.join(base, "../" * (node.level - 1), module))
+                    module = "" if module == "." else module
                 called = posixpath.basename(module)
                 file = called in self.stems and called not in self.folders  # What is taken from a file is no module.
                 for name in node.names:
                     local = name.asname or name.name
-                    exports = (local,) if node in top else ()
+                    exports = (local,) if top else ()
                     submodule = posixpath.join(module, name.name)
-                    whole, part = self.modules.get(module), self.modules.get(submodule)
+                    whole, part = map(self.modules.get, (module, submodule)) if node.level else (self._found(path, module), self._found(path, submodule))
                     known = node.level or whole or part  # Where one of the two is here, the other is no import that leads nowhere.
                     self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*",
                                module="" if known else module))
-                    self._link(part, Link(path, name.lineno, "*", local, "namespace", module="" if known or file else submodule))
+                    self._link(part, Link(path, name.lineno, "*", local, "namespace", exports, module="" if known or file else submodule))
+        for local, module, line in reached:  # `import shop` uses shop/orders.py where it says shop.orders.load().
+            inner = {tuple(parts[:count]) for member in self.members[path] if member.startswith(local + ".")
+                     for parts in [member.removeprefix(local + ".").split(".")] for count in range(1, len(parts))}
+            for parts in sorted(inner):
+                if files := self.modules.get("/".join((module, *parts))):
+                    self._link(files, Link(path, line, "*", ".".join((local, *parts)), "namespace"))
 
     def _bases(self, folder, module):
         if module.startswith("."):
@@ -240,11 +259,11 @@ class Index:
         matches = set()
         for candidate in self._bases(posixpath.dirname(path), module):
             stem = posixpath.normpath(candidate)
-            if stem in self.files and stem.endswith(_TS_SUFFIXES):
+            if stem in self.files and stem.endswith(TS_SUFFIXES):
                 matches.add(stem)
             if stem.endswith((".js", ".jsx", ".mjs", ".cjs")):
                 stem = posixpath.splitext(stem)[0]
-            for suffix in _TS_SUFFIXES:
+            for suffix in (*TS_SUFFIXES, ".d.ts"):
                 for name in (stem + suffix, posixpath.normpath(stem + "/index" + suffix)):
                     if name in self.files:
                         matches.add(name)
@@ -267,6 +286,8 @@ class Index:
             elif match["dynamic"]:
                 self._link(self._resolve(path, match["dynamic"]), Link(path, line, "*", "*", "dynamic", uncertain=True,
                            module=self._outer(match["dynamic"])))
+            elif match["default"]:
+                aliases[match["default"]].append("default")
             elif match["bare"]:
                 self._link(self._resolve(path, match["bare"]), Link(path, line, "", "", "effect", module=self._outer(match["bare"])))
             elif match["action"]:
@@ -299,7 +320,7 @@ class Index:
         pending = deque([(path, symbol, False)])
         for exported in self.exports.get(path, {}).get(symbol, ()):
             pending.append((path, exported, False))
-        if path.endswith(_TS_SUFFIXES) and re.search(
+        if path.endswith(TS_SUFFIXES) and re.search(
                 rf"\bexport\s+default\s+(?:(?:class|function)\s+)?{re.escape(symbol)}\b", self.files[path]):
             pending.append((path, "default", False))
         seen, callers = set(), {}
@@ -314,19 +335,16 @@ class Index:
             for link, ambiguous in chain(incoming, ((link, True) for link in unresolved)):
                 if link.path == path or link.name not in (name, "*"):
                     continue
-                line = link.line
-                if link.kind == "namespace":
-                    line = self.members[link.path].get(link.local + "." + name)
-                    if not line:
-                        continue
+                whole = link.kind == "namespace"
+                line = self.members[link.path].get(link.local + "." + name, 0) if whole else link.line
                 weak = uncertain or link.uncertain or ambiguous or line < 0
                 key = link.path, abs(line), link.local
-                if key not in callers or not weak:
+                if line and (key not in callers or not weak):
                     callers[key] = {"path": link.path, "line": abs(line), "kind": link.kind,
                                     "symbol": link.local if link.local != "*" else name,
                                     "from": source, "confidence": "uncertain" if weak else "static"}
-                for alias in link.exports:
-                    pending.append((link.path, name if alias == "*" else alias, weak))
+                for alias in link.exports:  # Whoever is handed the whole module may use this name of it or another.
+                    pending.append((link.path, name if alias == "*" else alias, weak or whole))
         rows = [callers[key] for key in sorted(callers)]
         for row in rows:
             try:

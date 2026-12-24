@@ -24,7 +24,7 @@ MAX_TEXT = 1 << 20
 # Files that hold no text, by their names, so that a folder of pictures costs nothing to look past.
 BINARY = re.compile(r"\.(?:7z|a|avif?|bin|bmp|bz2|class|dat|db|dll|dylib|eot|exe|flac|gif|gz|heic|ico|jar|jpe?g|lib|m4[av]|mkv|mov|mp[34]|o|obj|ogg|"
                     r"onnx|otf|parquet|pdf|png|psd|pyc|safetensors|so|sqlite3?|tar|tgz|tiff?|ttf|war|wasm|wav|web[mp]|whl|woff2?|xz|zip|zst)$", re.IGNORECASE)
-SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts"}
+SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"}
 WORKTREE = "worktree"  # What a snapshot of the files on disk has in place of a commit.
 MOST_STEPS = 1000  # Through the folders and links that one link names; more are a loop.
 
@@ -46,7 +46,7 @@ def _path(name: str) -> Path:
     if (not name or "\\" in name or PureWindowsPath(name).drive or path.is_absolute()
             or any(part in ("", ".", "..") or part.lower() == ".git" for part in name.split("/"))
             or os.name == "nt" and _reserved_windows_path(name)):
-        raise ValueError("Cannot copy an unsafe Git path.")
+        raise ValueError(f"Cannot copy an unsafe Git path: {name}")
     return path
 
 
@@ -243,8 +243,14 @@ def read(root: Path, revision: str | None = None, *, only: Callable[[Path], bool
         if revision is not None:
             meta, row = row.split(b"\t", 1)
             mode, kind, oid, length = meta.split()
-        name = row.decode()
-        path = _path(name)
+        try:
+            path = _path(name := row.decode())
+        except ValueError:
+            if not only:
+                raise
+            if only(Path(name := row.decode(errors="replace"))):
+                result.gaps.append(f"Skipped {name}, a name that not every system can have.")
+            continue
         if only and not only(path):
             if revision is not None or os.path.lexists(root / path):  # Git still lists a file that was deleted and not staged.
                 result.names.add(name)

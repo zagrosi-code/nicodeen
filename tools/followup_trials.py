@@ -21,10 +21,11 @@ NONTRIVIAL = 24  # Characters of a line whose repetition counts.
 
 
 def _run(root, snapshot, argv, timeout):
+    """How a check ended: with 0 for a pass, or with 1 and what it said for a failure."""
     row = workflow_checks.in_copy(root, snapshot, argv, timeout)
-    if row["exit"] not in (0, 1):
+    if row["exit"] != 1 and "why" in row:
         raise ValueError(f"The check must end with 0 for a pass or 1 for a failure. {row['why']}: {row['output'][-300:]}")
-    return row["exit"]
+    return row
 
 
 def _lines(snapshot, path, changed):
@@ -37,7 +38,7 @@ def _lines(snapshot, path, changed):
 
 def _measure(before, after):
     """The patch, and how much of it there is. Raises for a change that no patch without names can show."""
-    patch, files = [], 0
+    patch, files, edits = [], 0, 0
     previous, current = Counter(), Counter()
     changed = before.differing(after)
     for path in sorted({*before.files, *after.files, *changed}):
@@ -55,17 +56,18 @@ def _measure(before, after):
             files += 1
             source = f"a/{path}" if path in before.files else "/dev/null"
             target = f"b/{path}" if path in after.files else "/dev/null"
-            for line in unified_diff(old, new, source, target):
+            for place, line in enumerate(unified_diff(old, new, source, target)):
+                edits += place > 1 and line.startswith(("+", "-"))  # The first two lines name the file.
                 patch.append(line.removesuffix("\n"))
                 if not line.endswith("\n"):
                     patch.append(r"\ No newline at end of file")
-    edits = sum(line.startswith(("+", "-")) and not line.startswith(("--- ", "+++ ")) for line in patch)
     repeated = sum(max(0, n - max(previous[key], 1)) for key, n in current.items())
     return "\n".join(patch), {"files": files, "edited_lines": edits, "added_duplicate_lines": repeated}
 
 
 def _signature(root, argv):
-    if not (found := workflow_checks.inputs(root, argv)):
+    inside = [part for part in argv[1:] if not os.path.isabs(part) and os.path.lexists(root / part)]
+    if inside or not any(map(os.path.isabs, argv)) or not (found := workflow_checks.inputs(root, argv)):  # An editor could change such a check.
         raise ValueError("Use a program that is installed outside the project, and name the check's own files by absolute path.")
     return found
 
@@ -81,8 +83,8 @@ def _freeze(root, args, rows, folder):
     if any(row["original"] != argv or row["inputs"] != inputs or row["root"] == str(root) for row in rows.values()):
         raise ValueError("Use different worktrees and an identical original check.")
     snapshot = change_snapshot.read(root)
-    if _run(root, snapshot, argv, args.timeout):
-        raise ValueError("The original check must pass before a candidate is frozen.")
+    if (row := _run(root, snapshot, argv, args.timeout))["exit"]:
+        raise ValueError(f"The original check must pass before a candidate is frozen. It said: {row['output'][-300:]}")
     snapshot.materialize(folder / name)
     rows[name] = {"digest": snapshot.digest(), "root": str(root), "original": argv, "inputs": inputs}
     return {"frozen": len(rows), "digest": snapshot.digest()}
@@ -125,7 +127,7 @@ def _edit(root, folder, args, state, rows, now):
         surprise["inputs"] = _signature(root, surprise["check"])
         if state.setdefault("surprise", surprise) != surprise or current.digest() != row["digest"] or "start" in row:
             raise ValueError("Reveal the same task once per unmodified candidate.")
-        if _run(root, before, surprise["check"], args.timeout) != 1:
+        if not _run(root, before, surprise["check"], args.timeout)["exit"]:
             raise ValueError("The new behavior must be absent before revealing the task.")
         row.update(editor=args.agent, start=time.time())
         return {"task": args.task, "editor": args.agent}
@@ -139,11 +141,11 @@ def _edit(root, folder, args, state, rows, now):
     surprise = state["surprise"]
     if _signature(root, surprise["check"]) != surprise["inputs"]:
         raise ValueError("The follow-up check changed. Start a new trial.")
-    if _run(root, before, row["original"], args.timeout) or not _run(root, before, surprise["check"], args.timeout):
+    if _run(root, before, row["original"], args.timeout)["exit"] or not _run(root, before, surprise["check"], args.timeout)["exit"]:
         raise ValueError("The checks no longer reproduce the frozen results.")
     diff, metrics = _measure(before, current)
-    regressions = _run(root, current, row["original"], args.timeout)
-    passed = not _run(root, current, surprise["check"], args.timeout)
+    regressions = _run(root, current, row["original"], args.timeout)["exit"]
+    passed = not _run(root, current, surprise["check"], args.timeout)["exit"]
     row["result"] = dict(metrics, seconds=round(duration, 2), regressions=regressions, followup_passed=passed)
     row["diff"] = sha256(diff.encode()).hexdigest()
     storage.write_bytes(folder / f"{args.candidate}.diff", diff.encode())

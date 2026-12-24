@@ -1,6 +1,8 @@
 """What `workflow brief` says before an edit: who uses the files, what covers them, and what it could not trace."""
 import json
+import os
 from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -83,6 +85,34 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
     assert report["gaps"] == []
 
 
+@pytest.mark.parametrize("files,static,uncertain", [
+    # An index that hands on a default, for an .mjs file; a class behind a wildcard; a whole module.
+    ({"web/edited.tsx": "const Card = 1;\nexport default Card;\n", "web/index.ts": "import Card from './edited';\nexport default Card;\n",
+      "tool.mjs": "import Card from './web/index.js';\n"}, ["tool.mjs", "web/index.ts"], []),
+    ({"web/edited.ts": "export abstract class Repo {}\n", "web/index.ts": "export * from './edited';\n", "page.ts": "import { Repo } from './web';\n"},
+     ["web/index.ts"], ["page.ts"]),
+    ({"web/edited.ts": "export const load = 1;\n", "web/index.ts": "import * as orders from './edited';\nexport { orders };\n",
+      "page.ts": "import { orders } from './web';\norders.load;\n"}, ["web/index.ts"], ["page.ts"]),
+    # Packs that load it late, below a text whose apostrophe starts nothing; a file of types.
+    ({"web/edited.js": "export const load = 1;\n", "web/late.jsx": "const text = <h1>Don't panic</h1>;\nconst late = () => import(/* name: 'it' */ './edited');\n"},
+     ["web/late.jsx"], []),
+    ({"web/edited.d.ts": "export interface Row {}\n", "web/table.ts": "import { Row } from './edited';\n"}, ["web/table.ts"], []),
+    # A package that is used whole, one that hands on what loads, and one at the top.
+    ({"kit/edited.py": "def load(): return 1\n", "kit/__init__.py": "from . import edited\n", "main.py": "import kit\nkit.edited.load()\n",
+      "desk.py": "from kit import edited\n", "wall.py": "from desk import edited\n"}, ["desk.py", "kit/__init__.py", "main.py"], ["wall.py"]),
+    ({"kit/edited.py": "def load(): return 1\n", "kit/__init__.py": "try:\n    from .edited import load\nexcept ImportError:\n    load = None\n",
+      "main.py": "from kit import load\n"}, ["kit/__init__.py", "main.py"], []),
+    ({"edited.py": "def load(): return 1\n", "__init__.py": "from . import edited\n"}, ["__init__.py"], []),
+    # A script takes the file beside it, not one that another folder has under src.
+    ({"b/edited.py": "def load(): return 1\n", "b/main.py": "from edited import load\n", "a/src/edited.py": "def load(): return 2\n"}, ["b/main.py"], []),
+    # Git ignores it, and others import it all the same.
+    ({"made/edited.ts": "export const load = 1;\n", ".gitignore": "made/\n", "page.ts": "import { load } from './made/edited';\n"}, ["page.ts"], [])])
+def test_a_user_is_found_behind_whatever_stands_between(shop, files, static, uncertain):
+    write(shop, files)
+    report = brief(shop, next(iter(files)))
+    assert users(report) == dict.fromkeys(static, "static") | dict.fromkeys(uncertain, "uncertain") and report["gaps"] == []
+
+
 def test_a_file_that_only_uses_the_same_name_is_no_user(shop):
     write(shop, {
         "src/clock.py": "timezone = 'UTC'\ndef now(): return timezone\n", "views.py": "from django.utils import timezone\nfrom arrow import now\n",
@@ -103,6 +133,30 @@ def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
         "A folder, so name the files in it to have them traced: docs.", "Not traced, as only imports in Python, JavaScript and TypeScript are read: main.go.",
         "Imported by nothing here, so search for what starts it or loads it by name: src/broken.py, src/forms.py.",
         "Not in this project, so nothing was traced: src/ordrs.py.", "There is src/orders.py: check the spelling.", "1 more like these."]
+
+
+def test_what_may_hide_a_user_is_said(shop):
+    write(shop, {"web/user.js": "exports.load = 1;\n", "web/index.js": "module.exports = {\n  user: require('./user'),\n};\n", "web/api.js": "exports.user = require('./user');\n",
+                 "web/page.js": "const { user } = require('.');\n", "web/App.vue": "<script>import './user'</script>\n", "src/odd.py": "x = 1\n"})
+    git_out(shop, "config", "core.sparseCheckout", "true")
+    (shop / "src/odd.py").write_bytes(b"x = '\xff'\n")
+    report = brief(shop, "web/user.js", "src/odd.py")
+    assert report["gaps"] == ["A link, or no UTF-8 text, so not traced: src/odd.py.", "web/api.js, web/index.js may hand on what it loads from web/user.js, so look who uses that.",
+                              "Their imports are not read, so search them: web/App.vue.", "This is a sparse checkout, so nothing outside it was read.",
+                              "src/odd.py is not UTF-8."], report["gaps"]
+
+
+def test_files_are_named_from_the_folder_that_is_the_target(shop):
+    write(shop, {"shop/src/orders.py": "def pay(): return 1\n", "shop/run.py": "from src.orders import pay\n"})
+    assert workflow(shop / "src", "brief", "--file", "orders.py")["files"] == ["src/orders.py"]
+    report = workflow(shop / "shop", "brief", "--file", "src/orders.py", "--file", str(shop / "ui.py"))
+    assert report["files"] == ["shop/src/orders.py", "ui.py"] and list(users(report)) == ["shop/run.py"]
+
+
+@pytest.mark.skipif(not Path(__file__.upper()).exists(), reason="this disk tells Orders.py from orders.py")
+def test_a_name_in_another_letter_case_is_the_file_that_git_lists(shop):
+    report = brief(shop, "src/Orders.py")
+    assert report["files"] == ["src/orders.py"] and list(users(report)) == ["ui.py"]
 
 
 def test_a_deleted_file_still_has_its_users(shop):
@@ -143,12 +197,33 @@ def test_money_in_a_caller_leaves_the_depth_and_much_use_raises_it(shop):
     report = json.loads(result.stdout)
     assert (report["depth"], report["reason"]) == ("standard", "300 code files import what changes.")
     assert len(report["callers"]) == 12 and report["more"] == {"callers": 288} and len(result.stdout) < 4000
+    everyone = workflow(shop, "brief", "--file", "src/forms.py", "--all")
+    assert len(everyone["callers"]) == 300 and everyone["more"] == {}
 
 
 def test_a_large_file_that_is_no_source_is_not_read(shop):
     with (shop / "tour.mp4").open("wb") as film:
         film.truncate(129 << 20)
     assert list(users(brief(shop, "src/orders.py"))) == ["ui.py"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such name")
+def test_a_name_that_windows_cannot_have_stops_nothing(shop):
+    write(shop, {"a\\b.txt": "", "a\\b.py": ""})
+    report = brief(shop, "src/orders.py")
+    assert list(users(report)) == ["ui.py"] and report["gaps"] == ["Skipped a\\b.py, a name that not every system can have."]
+
+
+def test_a_test_that_may_import_it_is_not_said_to(shop):
+    write(shop, {f"apps/tests/test_{number:02}.py": "from company.orders import pay\n" for number in range(12)})
+    report = brief(shop, "src/orders.py")
+    assert report["tests"][0] == {"path": "tests/test_order.py", "why": "imports it"} and {row["why"] for row in report["tests"][1:]} == {"may import it"}
+
+
+def test_notes_that_cannot_be_read_are_a_gap(shop, module, monkeypatch):
+    monkeypatch.setattr(module.handover, "told", Mock(side_effect=ValueError("the store belongs to somebody else")))
+    report = module._brief(shop, [str(shop / "src/orders.py")], None, module.MOST)
+    assert report["notes"] == [] and report["gaps"] == ["The notes of earlier sessions cannot be read: the store belongs to somebody else"] and report["callers"]
 
 
 def test_the_brief_shows_notes_of_other_checkouts_and_the_lessons_that_match(shop):
@@ -181,7 +256,7 @@ def test_reservations_come_from_the_board_as_last_seen(shop, module, monkeypatch
     monkeypatch.setattr(module.team, "workspace", lambda root: nullcontext("board"))
     monkeypatch.setattr(module.team, "_observe", observe)
     monkeypatch.setattr(module.team, "roster", lambda observed: {"sessions": [{"name": "Ann", "paths": ["ui.py"]}, {"name": "Bo", "paths": ["src"]}]})
-    report = module._brief(shop, ["src/orders.py"], None)
+    report = module._brief(shop, ["src/orders.py"], None, module.MOST)
     observe.assert_called_once_with("board", offline=True)
     assert report["reserved"] == {"src/orders.py": ["Bo"]} and report["callers"][0]["reserved_by"] == ["Ann"]
     assert "Run team status" in report["gaps"][0]

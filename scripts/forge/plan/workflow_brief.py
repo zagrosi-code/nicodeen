@@ -8,14 +8,14 @@ import re
 from typing import Any
 
 from ..changes import change_snapshot, impact, integrity, leftovers, provenance
-from ..core import markdown, output
+from ..core import markdown, output, storage
 from ..project import features, handover, lessons, rules
 from ..pull_requests import pr_split, pull_requests
 from ..review import review_diff
 from ..team import team, team_state
 from . import dependency_advice
 
-MOST = {"callers": 12, "tests": 12, "workloads": 5, "features": 5, "notes": 3, "lessons": 5}  # What the answer names of each; it counts the rest.
+MOST = {"callers": 12, "tests": 12, "workloads": 5, "features": 5, "notes": 3, "lessons": 5}  # Named of each unless --all is given; the rest is counted.
 EXAMPLES = 5
 FILES, CALLERS = 4, 5  # Code files that a lean change edits, and that import what it edits, at most.
 # What a rollout has to mind for each kind of path. The kinds are those that sort the open pull requests.
@@ -31,7 +31,9 @@ BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, dependency_advice.REQUI
                               r"(?:^|/)(?:CMakeLists\.txt|Makefile)$")))
 PROSE = (".md", ".mdx", ".rst", ".txt")
 WORKLOAD = re.compile(r"(?<![a-z0-9])(?:bench(?:mark)?s?|perf|workloads?)(?![a-z0-9])", re.IGNORECASE)
-WILDCARD = re.compile(r"^\s*(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s+)\*", re.MULTILINE)
+# Offers names that are not listed one by one.
+UNLISTED = re.compile(r"^\s*(?:(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s+)\*|export\s+(?:const|let|var)\s*[\[{])", re.MULTILINE)
+UNREAD = (".vue", ".svelte", ".astro")  # They import JavaScript too.
 
 
 def _symbols(path: str, text: str) -> list[str]:
@@ -73,11 +75,15 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
             continue
         text, passed_on = sources[path], any(link.name == "*" and link.kind in ("import", "reexport") for link, _ in index.incoming.get(path, ()))
         try:
-            offered, whole = _symbols(path, text), not WILDCARD.search(text)
+            offered, whole = _symbols(path, text), not UNLISTED.search(text)
         except (SyntaxError, ValueError, RecursionError):
             offered, whole = [], False
         if passed_on and not whole:
             gaps.append(f"Not every name that {path} offers is known, so a file that gets one through the wildcard of another module is not listed.")
+        loads = {link.path for link, _ in index.incoming.get(path, ()) if link.kind == "dynamic"
+                 and (PurePosixPath(link.path).stem == "index" or "export" in sources[link.path].split("\n")[link.line - 1])}
+        if loads:
+            gaps.append(f"{markdown.some(sorted(loads))} may hand on what it loads from {path}, so look who uses that.")
         for row in index.importers(path, offered):
             used.add(path)
             known = callers.setdefault(row["path"], row | {"uses": []})
@@ -86,7 +92,7 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
     return callers, used
 
 
-def _why_unknown(root: Path, path: str, accepted: set[str]) -> str | None:
+def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, str]) -> str | None:
     """Why nobody can say who uses a file that no import leads to; None where that is no question."""
     if not os.path.lexists(root / path) and path not in accepted:
         return "Not in this project, so nothing was traced"
@@ -94,9 +100,10 @@ def _why_unknown(root: Path, path: str, accepted: set[str]) -> str | None:
         return "A folder, so name the files in it to have them traced"
     if markdown.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
         return None
-    if PurePosixPath(path).suffix in change_snapshot.SOURCE_SUFFIXES:
+    if path in sources:
         return "Imported by nothing here, so search for what starts it or loads it by name"
-    return "Not traced, as only imports in Python, JavaScript and TypeScript are read"
+    return ("A link, or no UTF-8 text, so not traced" if PurePosixPath(path).suffix in change_snapshot.SOURCE_SUFFIXES
+            else "Not traced, as only imports in Python, JavaScript and TypeScript are read")
 
 
 def _rollout(files: list[str]) -> list[dict[str, Any]]:
@@ -141,23 +148,44 @@ def _features(root: Path, affected: set[str], gaps: list[str]) -> list[str]:
         return []
 
 
-def _brief(root: Path, given: list[str], base: str | None) -> dict[str, Any]:
+def _as_listed(root: Path, path: str, names: dict[str, str]) -> str:
+    """The name that Git has for a file, which a Mac or Windows also opens as Orders.py when it is orders.py."""
+    name = names.get(path.casefold(), path)
+    return name if name != path and (root / path).exists() and (root / name).exists() and (root / name).samefile(root / path) else path
+
+
+def _notes(root: Path, files: list[str], most: int | None, gaps: list[str]) -> tuple[list[dict[str, Any]], int]:
+    try:
+        return handover.told(root, files, most)
+    except (OSError, ValueError) as exc:
+        gaps.append(f"The notes of earlier sessions cannot be read: {exc}")
+        return [], 0
+
+
+def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int | None]) -> dict[str, Any]:
     current = rules.scope(None, root, None, "", given)
-    files, gaps = current.touched, []
+    working, gaps = change_snapshot.read(root, only=change_snapshot.is_source), []
+    names = {name.casefold(): name for name in working.names}
+    files = current.touched = [path if path in working.names else _as_listed(root, path, names) for path in current.touched]
     start = leftovers.start_of(root, base)
     accepted = change_snapshot.read(root, start.commit, only=change_snapshot.is_source) if start.tip else change_snapshot.Snapshot("")
-    working = change_snapshot.read(root, only=change_snapshot.is_source)
     trusted, sources = accepted.sources(), working.sources()
-    # A deleted file stays in, so that whoever still imports it is found.
-    sources |= {path: trusted[path] for path in files if path in trusted and path not in sources}
+    # What is edited stays in, also a file that is deleted already or that Git ignores, so that whoever imports it is found.
+    ignored = change_snapshot.Snapshot("", {path: (root / path).read_bytes() for path in files if path not in working.names
+                                            and change_snapshot.is_source(PurePosixPath(path)) and (root / path).is_file()})
+    sources |= {path: text for path, text in (trusted | ignored.sources()).items() if path in files and path not in sources}
     index = impact.Index(sources, [])
     found, used = _callers(index, sources, files, gaps)
-    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names))}
+    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names, sources))}
     like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.names, 1, 0.8)}
     gaps = [*(f"{why}: {markdown.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
             *([f"There is {markdown.some(sorted(like))}: check the spelling."] if like else []), *gaps]
     if start.note or not start.tip:
         gaps.append(start.note if start.tip else "No accepted branch is known here, so nothing is shown as an example. Name one with --base.")
+    if any(path.endswith(impact.TS_SUFFIXES) for path in files) and (unread := sorted(name for name in working.names if name.endswith(UNREAD))):
+        gaps.append(f"Their imports are not read, so search them: {markdown.some(unread, 3)}.")
+    if (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true":
+        gaps.append("This is a sparse checkout, so nothing outside it was read.")
     sessions = _board(root, gaps)
 
     def peers(path: str) -> list[str]:
@@ -165,7 +193,9 @@ def _brief(root: Path, given: list[str], base: str | None) -> dict[str, Any]:
 
     others = [row | ({"reserved_by": names} if (names := peers(path)) else {}) for path, row in sorted(found.items()) if path not in files]
     callers = sorted((row for row in others if not markdown.is_test_path(row["path"])), key=lambda row: row["confidence"])
-    tests = {path: "edited" for path in files if markdown.is_test_path(path)} | {row["path"]: "imports it" for row in others if markdown.is_test_path(row["path"])}
+    tests = {path: "edited" for path in files if markdown.is_test_path(path)}
+    tests |= {row["path"]: why for sure, why in (("static", "imports it"), ("uncertain", "may import it")) for row in others
+              if row["confidence"] == sure and markdown.is_test_path(row["path"])}
     named = sorted(filter(markdown.is_test_path, working.names))
     tests |= {name: "has its name" for path in files for name in _namesakes(path, named) if name not in tests}
     measured = sorted(filter(WORKLOAD.search, working.names))
@@ -173,18 +203,20 @@ def _brief(root: Path, given: list[str], base: str | None) -> dict[str, Any]:
     depth, reason = _depth(files, callers, rollout, list(unknown))
     learned, warnings, _ = lessons.loadable(root)
     titles = {(lesson["source"], lesson["line"]): lesson["title"] for lesson in learned}
-    notes, kept = handover.told(root, files, MOST["notes"])
+    notes, kept = _notes(root, files, most["notes"], gaps)
     parts = {"callers": callers, "tests": [{"path": path, "why": why} for path, why in tests.items()],
              "workloads": list(dict.fromkeys([*(name for name in measured if name in found), *(name for path in files for name in _namesakes(path, measured))])),
              "features": _features(root, {*files, *found}, gaps),
              "lessons": [{"title": titles[row["source"], row["line"]], "source": f"{row['source']}:{row['line']}"}
                          for row in rules.matching_lessons(learned, current)]}
-    more = {name: len(rows) - MOST[name] for name, rows in parts.items()} | {"notes": kept - len(notes)}
+    shown = {name: rows[:most[name]] for name, rows in parts.items()}
+    more = {name: len(rows) - len(shown[name]) for name, rows in parts.items()} | {"notes": kept - len(notes)}
+    gaps = list(dict.fromkeys([*gaps, *index.gaps, *accepted.gaps, *working.gaps, *ignored.gaps, *warnings]))
     return {"success": True, "files": files, "depth": depth, "reason": reason, "base": start.commit if start.tip else None,
-            "reserved": {path: names for path in files if (names := peers(path))}, **{name: rows[:MOST[name]] for name, rows in parts.items()},
+            "reserved": {path: names for path in files if (names := peers(path))}, **shown,
             "examples": _examples(index, trusted, files), "rollout": rollout, "notes": notes,
             "more": {name: count for name, count in more.items() if count > 0},
-            "gaps": leftovers.few(list(dict.fromkeys([*gaps, *index.gaps, *accepted.gaps, *working.gaps, *warnings])))}
+            "gaps": leftovers.few(gaps, 5 if any(most.values()) else len(gaps))}
 
 
 def _note(row: dict[str, Any]) -> list[str]:
@@ -201,7 +233,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     def part(title: str, name: str, rows: Iterable[str]) -> None:
         if report[name]:
             more = report["more"].get(name)
-            lines.extend(["", title, *(f"  {row}" for row in rows), *([f"  and {more} more"] if more else [])])
+            lines.extend(["", title, *(f"  {row}" for row in rows), *([f"  and {more} more, which --all names"] if more else [])])
 
     part("Reserved", "reserved", (f"{path} by {', '.join(names)}" for path, names in report["reserved"].items()))
     part("Used by", "callers", (f"{row['path']}:{row['line']}" + (f" uses {markdown.some(row['uses'], 3)}" if row["uses"] else "")
@@ -221,7 +253,8 @@ def _text(report: dict[str, Any]) -> list[str]:
 
 def run(args) -> int:
     try:
-        report = _brief(provenance.repo_root(Path(args.target_dir)), args.files, args.base)
+        target = storage.resolve_path(args.target_dir)
+        report = _brief(provenance.repo_root(target), [str(target / name) for name in args.files], args.base, dict.fromkeys(MOST) if args.all else MOST)
     except (OSError, ValueError, RecursionError, rules.RuleError) as exc:
         report = {"success": False, "error": str(exc)}
     return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)

@@ -64,8 +64,24 @@ def test_a_failed_command_is_named_with_its_reason_and_last_words(shop, check):
     page = run_raw("--pretty", "workflow", "checks", "--target-dir", str(shop), "--plan", str(shop.parent / f"{shop.name}.json")).stdout
     assert "Integration failed, exit code 3" in page and "sizes differ" in page
     ended = load_zagrosi_module().workflow_checks._ended(
-        ("slow",), {"returncode": 124, "timed_out": True, "seconds": 5, "stdout": "", "stderr": ""}, 5)
+        ("slow",), {"returncode": 124, "timed_out": True, "seconds": 5, "stdout": "", "stderr": ""}, 5, shop)
     assert "5 s" in ended["why"] and "--timeout" in ended["why"]
+
+
+def test_a_run_that_says_it_ran_no_tests_is_no_pass(shop, check):
+    idle = [sys.executable, "-c", "print('running 0 tests\\n\\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s')"]
+    for plan in ({"checks": [idle], "environment": "locked"}, {"integration": idle}):
+        for _ in range(2):  # Nor is it kept as one.
+            report = check(**plan, status=1)
+            row, = [row for row in [*report["checks"], report["integration"]] if "why" in row]
+            assert (row["exit"], row["why"], row.get("reused", False)) == (0, "the check ran no tests", False) and "9 filtered out" in row["output"]
+
+
+def test_a_folder_of_the_project_is_no_place_to_run_from(shop):
+    path = shop.parent / f"{shop.name}.json"
+    path.write_text(json.dumps({"integration": PASS}))
+    report = workflow(shop / "src", "checks", "--plan", str(path), status=1)
+    assert f"--target-dir {shop.resolve()}" in report["error"] and "integration" not in report
 
 
 def test_a_command_that_changes_the_project_cannot_turn_it_green(shop, check):
@@ -95,8 +111,12 @@ def test_a_copy_has_the_packages_that_the_project_installed(shop, check):
     package.write_text("ok")
     (shop / "web/package.json").write_text("{}")
     (shop / ".gitignore").write_text("node_modules\n")
-    plan = {"checks": [[sys.executable, "-c", "assert open('web/node_modules/tiny/index.js').read() == 'ok'"]], "environment": "locked"}
-    assert check(**plan)["success"]
+    uses = "assert open('web/node_modules/tiny/index.js').read() == 'ok'"
+    plan = {"checks": [[sys.executable, "-c", uses]], "environment": "locked"}
+    commit(shop)
+    (shop / "ui.py").write_text("# edited\n")
+    workload = {"files": ["ui.py"], "argv": [sys.executable, "-c", uses + """; print('{"workload": "x", "result": 1, "queries": 0}')"""], "budgets": {"queries": 1}}
+    assert check(**plan, base="HEAD", workloads=[workload])["success"]
     package.write_text("broken")  # As an install does, without a change to any file that Git knows.
     assert check(**plan, status=1)["checks"][0]["exit"] == 1
 
@@ -150,7 +170,12 @@ def test_a_workload_that_did_not_run_says_why(shop, check):
     (shop / "src/orders.py").write_text("# changed")
     nothing, broken = check(base="main", workloads=[workload | {"files": ["src/*.py", "src/ordrs.py"]}, workload], status=1)["workloads"]
     assert "src/ordrs.py" in nothing["why"] and "src/*" not in nothing["why"]
-    assert broken["status"] == "error" and broken["argv"] == PASS
+    assert broken["status"] == "error" and broken["argv"] == PASS and "must emit JSON" in broken["why"]
+    failing = [sys.executable, "-c", "raise SystemExit('no such table: orders')"]
+    row, = check(base="main", workloads=[workload | {"argv": failing}], status=1)["workloads"]
+    assert (row["status"], row["why"], row["output"]) == ("error", "exit code 1", "no such table: orders")
+    page = run_raw("--pretty", "workflow", "checks", "--target-dir", str(shop), "--plan", str(shop.parent / f"{shop.name}.json")).stdout
+    assert "Workload error, exit code 1" in page and "  no such table: orders" in page
 
 
 def test_a_workload_compares_memory_time_queries_and_network(shop, check):
@@ -226,6 +251,15 @@ def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(s
         gap, = snapshots.read(shop).gaps
         assert f"Skipped link {name}." in gap
         (shop / name).unlink()
+
+
+def test_code_that_names_a_file_which_git_ignores_is_no_reason_to_reuse_a_pass(shop, check):
+    (shop / ".gitignore").write_text("built\n")
+    (shop / "built").write_text("")
+    plan = {"environment": "local", "checks": [[sys.executable, "-c", f"open({str(shop.resolve() / 'built')!r})"]]}
+    assert check(**plan)["success"]
+    (shop / "built").unlink()
+    assert not check(**plan, status=1)["checks"][0]["reused"]
 
 
 def test_preserving_a_tools_timestamp_does_not_preserve_its_result(shop, check):

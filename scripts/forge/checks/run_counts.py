@@ -13,6 +13,7 @@ from pathlib import Path
 from ..core import redaction
 
 KINDS = ("passed", "failed", "skipped")
+TAIL = 1500  # Characters of a failed run that are shown.
 # Bytes of each stream kept for counting; a receipt keeps a far shorter tail.
 LIMIT = 512 * 1024
 # What each runner's own word for a result means here. An expected failure ran, and so did a test that passed on a
@@ -233,3 +234,19 @@ def problem(tests: dict[str, int] | None) -> str | None:
         return None
     skipped = tests["skipped"]
     return "the check ran no tests" + (f" and skipped {skipped}" if skipped else "")
+
+
+def failure(ran: dict, timeout: float, root: Path) -> str | None:
+    """Why a finished run is no pass, in words: how it ended, or that it says itself that no test ran."""
+    if ran["timed_out"]:
+        return f"stopped after {timeout:g} s, the limit that --timeout sets"
+    if ran["returncode"]:
+        return "the program is missing or cannot start" if ran["returncode"] == 127 else ran.get("termination_error") or f"exit code {ran['returncode']}"
+    cut = ran.get("stdout_truncated") or ran.get("stderr_truncated")
+    return None if cut else problem(read(ran["stdout"], ran["stderr"], root=root))  # What is cut off may name tests that ran.
+
+
+def last_words(ran: dict) -> str:
+    """The end of what a run printed, without secrets."""
+    said = (ran["stdout"] + ran["stderr"]).strip()
+    return redaction.redact(said[-TAIL:], cut=len(said) > TAIL)

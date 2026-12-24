@@ -44,13 +44,13 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
 ```
 
 - Each counter limit is an absolute cap: 102 queries fail a cap of 2. `--max-memory-bytes` caps the highest
-  `memory_bytes` of all runs. `--max-slowdown-pct` compares the two medians, and without `elapsed_ms` the whole
-  process is timed.
+  `memory_bytes` that the changed version reports. `--max-slowdown-pct` compares the two medians, and without
+  `elapsed_ms` the whole process is timed.
 - A changed result or workload reads `mismatch` and blocks the comparison. Varying queries or calls, or a timing
   spread above 10% of a median, make that measurement inconclusive, which fails the comparison only when you set
   a limit for it.
-- Each side runs 3 to 25 times in its own copy, in alternating order. Reset fixtures inside the workload and
-  avoid live services.
+- Each side runs 3 to 25 times in its own copy, with the packages that the project has installed, in alternating
+  order. Reset fixtures inside the workload and avoid live services.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally
