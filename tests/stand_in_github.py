@@ -160,7 +160,7 @@ class GitHub:
     def write(self, method, path, body):
         self.sent.append((method, path, body))
         if problem := self.fails.get(path):
-            raise ValueError(f"GitHub did not answer: {problem}")
+            raise (self.refused if "(HTTP 4" in problem else ValueError)(f"GitHub did not answer: {problem}")
         name, _, rest = path.removeprefix("repos/").partition("/issues")
         repository = self.repositories[name.lower()]
         number, _, what = rest.strip("/").partition("/")
@@ -197,7 +197,7 @@ def forge():
 def github(forge, monkeypatch):
     github = GitHub()
     github.add("acme/shop", access={})
-    github.real = forge.pull_requests._gh  # For a test of the caller itself.
+    github.real, github.refused = forge.pull_requests._gh, forge.pull_requests.Refused  # The caller itself, for a test of it, and how it says that nothing was taken.
     monkeypatch.setattr(forge.pull_requests, "_gh", github.gh)
     return github
 
@@ -217,8 +217,8 @@ def repo(tmp_path):
 @pytest.fixture
 def issues(forge, github, repo, capsys):
     """Run `issues ACTION` here, never against GitHub itself: the report, or with `text=True` the text a person reads."""
-    def run(action, *args, code=0, text=False):
-        done = forge.entrypoint.main(["issues", action, *map(str, args), "--target-dir", str(repo), *(["--pretty"] if text else [])])
+    def run(action, *args, code=0, text=False, at=repo):
+        done = forge.entrypoint.main(["issues", action, *map(str, args), "--target-dir", str(at), *(["--pretty"] if text else [])])
         said = capsys.readouterr().out
         assert done == code, said
         return said if text else json.loads(said)

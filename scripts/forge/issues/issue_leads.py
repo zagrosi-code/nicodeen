@@ -87,7 +87,7 @@ def _commits(root: Path, about: dict[str, Any], issues: list[dict[str, Any]]) ->
     pattern = re.compile(rf"{own}\b(?i:{re.escape(about['nameWithOwner'])})(?:#|/issues/)(\d+)\b")
     log = _provenance.git(root, "log", branch, f"--since={min(issue['created_at'] for issue in issues)}", "-E", "--grep=(#|/issues/)[0-9]+",
                           "--format=%h%x1f%s%x1f%b%x1e", check=False) or ""
-    label = (_provenance.git(root, "rev-parse", "--abbrev-ref", branch, check=False) or branch).strip()
+    label = (_provenance.git(root, "rev-parse", "--abbrev-ref", branch, check=False) or "").strip() or about["defaultBranchRef"]["name"]
     found: dict[int, list[str]] = {}
     for row in log.split("\x1e"):
         commit, _, said = row.strip().partition("\x1f")

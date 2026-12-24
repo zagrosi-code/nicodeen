@@ -24,7 +24,7 @@ NEWER = "blockedBy(first: 10) { nodes { state url } } subIssuesSummary { total c
 SAID = "body createdAt lastEditedAt viewerDidAuthor authorAssociation author { __typename login } editor { login }"
 MOVES = """number url state stateReason updatedAt assignees(first: 10) { nodes { login isViewer } }
   closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { state isDraft url viewerDidAuthor } } NEWER"""
-FACTS = f"{MOVES} title {SAID} labels(first: 20) {{ nodes {{ name }} }} reactions {{ totalCount }}"
+FACTS = f"{MOVES} title {SAID} labels(first: 100) {{ nodes {{ name }} }} reactions {{ totalCount }}"
 COMMENTS = f"totalCount pageInfo {{ hasPreviousPage startCursor }} nodes {{ url {SAID} isMinimized minimizedReason }}"
 PLACE = """query Place($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   nameWithOwner visibility isArchived hasIssuesEnabled viewerPermission defaultBranchRef { name target { oid } } parent { nameWithOwner } } }"""
@@ -47,10 +47,10 @@ def named(reference: str, repository: str | None) -> tuple[str | None, int]:
 
 def look(root: Path, place: Place) -> dict[str, Any]:
     """What GitHub says about a repository, and what this checkout knows of it: the remote that is it, if one is, and the default branch
-    as it was fetched last, which is the one of any other remote where none is."""
+    as it was fetched last. Where no remote is it, that is GitHub's newest commit if it is here, as in a fork, or else another remote's branch."""
     about = _pull_requests._query(place, PLACE)
     remotes = [name for (name, way), other in _pull_requests._remotes(root).items() if way == "fetch" and "/".join(other).lower() == "/".join(place).lower()]
-    own = [f"refs/remotes/{name}/{about['defaultBranchRef']['name']}" for name in remotes] if about["defaultBranchRef"] else []
+    own = [*(f"refs/remotes/{name}/{branch['name']}" for name in remotes), branch["target"]["oid"]] if (branch := about["defaultBranchRef"]) else []
     return about | {"remote": next(iter(remotes), None), "trunk": _git_files.first_ref(root, (*own, *_git_files.DEFAULT_REFS))}
 
 

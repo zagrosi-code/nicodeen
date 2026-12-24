@@ -132,5 +132,6 @@ python3 "$helper" issues ready --brief planning/ready/requirements.md --pretty
 The last writes the ready issues to a brief that a [large project](/large-projects), or another program, can
 work through. Only `issues send --approve` writes to GitHub.
 
-The list and its verdicts are in `.nicodeen/issues/`, which Git ignores. A plan's `.zagrosi-project/issues.json`
-keeps who wrote what in its issues, with links and hashes, the words it rests on, and what you confirmed.
+Your working trees share the list and its verdicts, in `.git/nicodeen-issues/`. Drafts wait in `.nicodeen/issues/`,
+which Git ignores. A plan's `.zagrosi-project/issues.json` keeps who wrote what in its issues, with links and
+hashes, the words it rests on, and what you confirmed.

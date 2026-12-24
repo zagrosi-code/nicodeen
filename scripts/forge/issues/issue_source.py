@@ -32,7 +32,7 @@ LINK = re.compile(r"https?://(?P<host>[\w.-]+)/(?P<name>[\w.-]+/[\w.-]+)/issues/
 SHOWN = re.compile(r"\b(?:shown by|source:) `?((?!https?:)[^\s`]+:\d+)", re.IGNORECASE)  # A line of the project that shows what no one with a say asked for.
 SETTLE = ("Tell the user what changed. Where it alters a requirement, alter that in the brief; a report alters one only when the user confirms it. "
           "Then tie the plan to its issues again")
-NEWS = "No requirement rests on the news: tell the user of it in a line each, and let it stop nothing"
+NEWS = "None of this stops the build: tell the user of it in a line each"
 CHANGES, NEWEST = 30, 10  # Rows shown of what stops a build, and of news.
 TEXT, TEXTS = 1200, 18_000  # Characters shown of one text, and of all together: a host cuts an answer of more than 30,000.
 
@@ -51,9 +51,9 @@ def _read(root: Path, name: str, number: int) -> dict[str, Any]:
     """An issue as the record holds it, with the whole text of every part."""
     place, about = _issue_reader.home(root, name)
     issue, parts = _issue_shelf.whole(root, place, about, number)
-    return {"name": f"{about['nameWithOwner']}#{number}", "place": name, "number": number, "url": issue["url"], "title": _wording.brief(issue["title"], _issue_text.TITLE),
-            "private": about["visibility"] != "PUBLIC", **_mark(issue, issue["comment_count"]), "whole": len(issue["comments"]) == issue["comment_count"], "parts": parts,
-            "digest": _issue_text.says(issue, parts)}
+    title, mark = _wording.brief(issue["title"], _issue_text.TITLE), _mark(issue, issue["comment_count"])
+    return {"name": f"{about['nameWithOwner']}#{number}", "place": name, "number": number, "url": issue["url"], "title": title, "private": about["visibility"] != "PUBLIC", **mark,
+            "whole": len(issue["comments"]) == issue["comment_count"], "parts": parts, "digest": _issue_text.says(title, mark["state"], parts)}
 
 
 def _mark(issue: dict[str, Any], comments: int) -> dict[str, Any]:
@@ -83,7 +83,7 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
                          + (f" If none comes from an issue any more, delete {folder / _issue_record.RECORD}." if _storage.has_record(folder / _issue_record.RECORD) else ""))
     issues = {target: _read(root, *target) for target in wanted}
     before = _issue_record.load(folder) if _storage.has_record(folder / _issue_record.RECORD) else None
-    _all_seen(root, before, issues.values())
+    _all_seen(root, before, list(issues.values()))
     into, rows, open_questions = _pulls_into(root), {}, []
     for req_id, said in requirements.items():
         told, missing = _named(links[req_id], issues)
@@ -91,9 +91,9 @@ def keep(root: Path, folder: Path, confirmed: dict[str, str]) -> dict[str, Any]:
         shown = {"at": place[1], "says": _issue_leads.in_project(root, into["trunk"], place[1])} if place else None
         words = confirmed.get(req_id) or _still(before, req_id, wording)
         rows[req_id] = {"parts": [part["url"] for part in told], "confirmed": words, "shown_by": shown, "wording": wording}
-        if missing:
-            unread = "" if all(issues[_target(link)]["whole"] for link in links[req_id]) else ", or is older than those that are read"
-            open_questions.append(f"{req_id} names a comment that is not there{unread}: {', '.join(missing)}")
+        unread = not all(issues[_target(link)]["whole"] for link in links[req_id])
+        if missing and not (words and unread):  # The user's word settles what is too old to be read.
+            open_questions.append(f"{req_id} names a comment that is not there{', or is older than those that are read' if unread else ''}: {', '.join(missing)}")
         elif shown and not shown["says"]:
             open_questions.append(f"{req_id} names {shown['at']}, which is no line of the default branch")
         elif not (words or shown or any(part["counts"] for part in told)):
@@ -156,16 +156,15 @@ def _still(before: dict[str, Any] | None, req_id: str, wording: str) -> str | No
     return row["confirmed"] if row and row["wording"] == wording else None
 
 
-def _all_seen(root: Path, before: dict[str, Any] | None, issues: Iterable[dict[str, Any]]) -> None:
-    """Tie a plan to no words that nobody was told of: what an issue says must be what the record or `changes` had of it, or else what was read here."""
+def _all_seen(root: Path, before: dict[str, Any] | None, issues: list[dict[str, Any]]) -> None:
+    """Tie a plan to no words that nobody was told of: what an issue says must be what the record or `changes` had of it, or else what `issues read` showed."""
     told = (before["changed"] or {"digests": {}})["digests"] if before else {}
     seen = {_key(issue): (issue["digest"], told.get(_key(issue))) for issue in before["issues"]} if before else {}
-    for issue in issues:
-        if _key(issue) in seen:
-            if issue["digest"] not in seen[_key(issue)]:
-                raise ValueError(f"{issue['name']} changed and nobody has seen how: run `issues changes` first.")
-        elif _issue_shelf.moved(root, _pull_requests.repositories(root, issue["place"])[0], issue["number"], issue["title"], issue["parts"]):
-            raise ValueError(f"{issue['name']} moved since it was read here: `issues read {issue['url']}` shows what it says now, which the brief may have to follow.")
+    if changed := [issue["name"] for issue in issues if _key(issue) in seen and issue["digest"] not in seen[_key(issue)]]:
+        raise ValueError(f"{', '.join(changed)} changed and nobody has seen how: run `issues changes` first.")
+    if unread := [issue["url"] for issue in issues if _key(issue) not in seen and _issue_shelf.unread(root, _pull_requests.repositories(root, issue["place"])[0], issue)]:
+        raise ValueError(f"Not read here as {'it is' if len(unread) == 1 else 'they are'} now: {', '.join(unread)}. `issues read LINK` shows what an issue says, which the brief may "
+                         "have to follow.")
 
 
 # What may be said where.
@@ -200,7 +199,7 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
     for name in dict.fromkeys(issue["place"] for issue in record["issues"]):
         issues = [issue for issue in record["issues"] if issue["place"] == name]
         place, _ = _issue_reader.home(root, name)
-        kept = _issue_shelf.load(_issue_shelf.shelf(root, place))
+        kept = _issue_shelf.shelf(root, place).load()
         marks = _issue_reader.several(place, "Marks", f"{_issue_reader.MOVES} comments {{ totalCount }}", [issue["number"] for issue in issues])
         for issue in issues:
             if issue["number"] not in marks:
@@ -229,7 +228,8 @@ def changes(root: Path, folder: Path) -> dict[str, Any]:
 
 
 def _matters(row: dict[str, Any]) -> bool:
-    """Whether the user has to settle it before more is built: whatever a requirement rests on, and all that someone with a say wrote or did."""
+    """Whether the user has to settle it before more is built: whatever a requirement rests on, and all that someone with a say wrote or did. What
+    alters no word of theirs has None as its `counts`."""
     return bool(row["requirements"]) or row.get("counts", True)
 
 
@@ -269,7 +269,7 @@ def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any
                    "requirements": rests}
         elif url not in now and rests:  # It is only beyond what is read, so nothing says that it changed.
             yield {"issue": issue["name"], "what": f"has so many newer comments that the one by {part['by']} behind {', '.join(rests)} is not read any more: "
-                   "nobody can tell whether it changed", "url": url, "counts": False, "requirements": []}
+                   "nobody can tell whether it changed", "url": url, "counts": None, "requirements": []}
     for url, part in now.items():
         was = kept.get(url)
         row = {"issue": issue["name"], "url": url, "by": part["by"], "standing": part["standing"], "counts": part["counts"], "requirements": _resting(record, [part])}
@@ -280,8 +280,12 @@ def _compared(record: dict[str, Any], issue: dict[str, Any], read: dict[str, Any
             yield row | {"what": f"has a comment by {part['by']} that " + (f"was folded as {part['folded']}" if part["folded"] else "is no longer folded"),
                          "standing": (was if part["folded"] else part)["standing"], "counts": was["counts"] or part["counts"], "now": part["text"]}
         elif part["sha256"] != was["sha256"] and not part["folded"]:
+            what = f"has an edited {'text' if url == issue['url'] else 'comment'} by {part['by']}"
+            if was.get("text") == part["text"]:
+                yield row | {"what": f"{what}, which reads as before: only its spacing or a hidden comment changed", "counts": None, "requirements": []}
+                continue
             before, after = _brief.excerpt([["", was["text"]]], [["", part["text"]]]) if "text" in was else (None, part["text"])
-            yield row | {"what": f"has an edited {'text' if url == issue['url'] else 'comment'} by {part['by']}", "was": before, "now": after}
+            yield row | {"what": what, "was": before, "now": after}
 
 
 def _fit(rows: list[dict[str, Any]]) -> bool:
@@ -298,7 +302,7 @@ def _fit(rows: list[dict[str, Any]]) -> bool:
 
 def _says(row: dict[str, Any]) -> str:
     ids = row["requirements"]
-    return (f"{row['issue']} {row['what']}" + (f" ({row['standing']})" if "standing" in row else "") + ("" if row.get("counts", True) else ", a report")
+    return (f"{row['issue']} {row['what']}" + (f" ({row['standing']})" if "standing" in row else "") + (", a report" if row.get("counts") is False else "")
             + (f"; {', '.join(ids)} rest{'s' if len(ids) == 1 else ''} on it" if ids else ""))
 
 
@@ -319,7 +323,7 @@ def _keep_text(report: dict[str, Any]) -> Iterator[str]:
 def _changes_text(report: dict[str, Any]) -> Iterator[str]:
     rows, news = report["changes"], report["news"]
     if not rows:
-        yield f"Nothing changed in {', '.join(report['issues'])}" + (" that the plan rests on." if news else ".")
+        yield f"Nothing {'stops the plan' if news else 'changed'} in {', '.join(report['issues'])}."
     if rows or news:
         yield _issue_text.NOTE
     for row in rows:

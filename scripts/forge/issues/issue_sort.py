@@ -41,8 +41,8 @@ def run(args: argparse.Namespace) -> int:
 
 def sort(root: Path, repository: str | None, source: str | None) -> dict[str, Any]:
     place, about = _issue_reader.home(root, repository)
-    path = _issue_shelf.shelf(root, place)
-    if not (kept := _issue_shelf.load(path))["most"]:
+    shelf = _issue_shelf.shelf(root, place)
+    if not (kept := shelf.load())["most"]:
         raise ValueError(UNLISTED)
     refused: list[dict[str, Any]] = []
     if source:
@@ -51,7 +51,7 @@ def sort(root: Path, repository: str | None, source: str | None) -> dict[str, An
         def put(now: dict[str, Any]) -> None:
             now["verdicts"] = [*(old for old in now["verdicts"] if old["issue"] not in held), *(new for new in held.values() if str(new["issue"]) in now["issues"])]
 
-        kept = _issue_shelf.change(path, put)
+        kept = shelf.change(put)
     piles: dict[str, list[dict[str, Any]]] = {pile: [] for pile in PILES}
     for verdict in kept["verdicts"]:
         issue = kept["issues"][str(verdict["issue"])]
@@ -195,7 +195,7 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
     place, about = _issue_reader.home(root, repository)
     if brief and about["visibility"] != "PUBLIC":
         _issue_shelf.stay_private([about["nameWithOwner"]], brief.parent, brief)
-    if not (kept := _issue_shelf.load(_issue_shelf.shelf(root, place)))["most"]:
+    if not (kept := _issue_shelf.shelf(root, place).load())["most"]:
         raise ValueError(UNLISTED)
     verdicts = {verdict["issue"]: verdict for verdict in kept["verdicts"] if verdict["pile"] == "ready" and verdict["issue"] in kept["numbers"]}
     numbers = dict.fromkeys(number for verdict in verdicts.values() for number in (verdict["issue"], *verdict.get("after", ())))
@@ -219,7 +219,7 @@ def ready(root: Path, repository: str | None, brief: Path | None) -> dict[str, A
             file.write(_brief(report))
         said = [word for row in report["ready"] for item in row["done_when"] if item["from"].startswith(USER)
                 for word in ("--confirmed", item["id"], item["from"].removeprefix(USER).strip())]
-        report |= {"brief": str(brief), "next_action": "make this brief a project, one unit for each issue, and tie it to its issues",
+        report |= {"brief": str(brief), "next_action": "read each of these issues, make this brief a project with one unit for each, and tie it to its issues",
                    "next_command": _issue_command.following(root, None, "keep", "--planning-dir", str(brief.parent), *said)}
     return report
 

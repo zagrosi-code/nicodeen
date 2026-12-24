@@ -7,9 +7,12 @@ What stands on GitHub already is not sent again.
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left
 from collections.abc import Iterator
+from itertools import accumulate
 from itertools import count
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -29,16 +32,17 @@ from . import issue_text as _issue_text
 MOST = 25  # Drafts at a time, so that a person can read them all.
 PAUSE = 1.0  # Seconds GitHub asks for between two writes.
 TITLE, BODY = 256, 65_536  # Characters GitHub takes.
-COPIED = 8  # Words in a row that show a copy.
+COPIED = range(8, 17)  # Half words in a row that show a copy: all of a short text, or eight words of a longer one.
 SORTS = ("ADMIN", "MAINTAIN", "WRITE", "TRIAGE")  # Who may label, assign and close.
 FIELDS = {"open": ({"title", "body"}, {"labels", "assignees"}), "comment": ({"issue", "body"}, set()), "label": ({"issue"}, {"add", "remove"}),
           "assign": ({"issue", "to"}, set()), "close": ({"issue", "as"}, {"of"})}
 REASONS = ("completed", "not planned", "duplicate")
 READERS = {"PUBLIC": "public: anyone can read", "INTERNAL": "internal: everyone in its enterprise can read", "PRIVATE": "private: those who can open it can read"}
 CODE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`", re.DOTALL)
-REPOSITORY = re.compile(r"(?<![\w./-])(?P<name>[\w.-]+/[\w.-]+)#\d+(?![\w-])|(?:https?://|\bgit@)(?P<host>[\w.-]+)[/:](?P<path>[\w.-]+/[\w.-]*[\w-])"
+REPOSITORY = re.compile(r"(?<![\w./-])(?P<name>[\w.-]+/[\w.-]+)#\d+(?![\w-])|(?:https?://|\bgit@)(?P<host>[\w.-]+)[/:](?P<path>(?!(?:orgs|users)/)[\w.-]+/[\w.-]*[\w-])"
                         r"(?P<inside>/(?:issues|pull|discussions|commit|compare|blob|tree|releases|actions)\b)?")
-REFUSED = re.compile(r"\(HTTP 4\d\d\)")  # GitHub took nothing.
+SIGN = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")  # Half a word: its script puts no space between two.
+WORD = re.compile(rf"{SIGN.pattern}|(?:(?!{SIGN.pattern})\w)+")
 WHO = re.compile(r"(?<![\w/.@-])@[a-z\d][a-z\d-]{0,38}(?:/[\w-]+)?", re.IGNORECASE)
 DRAFTS = """query Drafts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
   issues(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number title url viewerDidAuthor } } LABELS } }"""
@@ -69,11 +73,11 @@ def send(root: Path, repository: str | None, source: str, approved: list[str] | 
                           "next_command": _issue_command.following(root, repository, "send", "--from", source, "--approve", "CODES")} if not all(row["already"] for row in rows) else {})
     if unknown := [code for code in approved if not any(code == row["code"] or code in row["before"] for row in rows)]:
         raise ValueError(f"No draft has the code {', '.join(unknown)}: what {source} says now is not what was shown. Nothing was sent. Leave out --approve, and show the user the drafts again.")
-    return report | _deliver(place, desk.shelf, [row for row in rows if row["code"] in approved])
+    return report | _deliver(place[0], name, desk.shelf, [row for row in rows if row["code"] in approved])
 
 
-def _deliver(place: _issue_reader.Place, shelf: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Send these one at a time, and stop at the first that GitHub does not take."""
+def _deliver(host: str, name: str, shelf: _issue_shelf.Shelf, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Send these one at a time, and stop at the first that GitHub does not take. `sent` is None where nobody can tell."""
     sent = False
     for row in rows:
         row["approved"] = True
@@ -84,22 +88,22 @@ def _deliver(place: _issue_reader.Place, shelf: Path, rows: list[dict[str, Any]]
                 time.sleep(PAUSE)
             words = ("--input", "-") if body is not None else ()
             try:
-                answer = json.loads(_pull_requests._gh(place[0], "api", "--method", method, f"repos/{'/'.join(place[1:])}/{path}", *words, prompt=json.dumps(body) if words else None))
+                answer = json.loads(_pull_requests._gh(host, "api", "--method", method, f"repos/{name}/{path}", *words, prompt=json.dumps(body) if words else None))
             except ValueError as exc:
-                if REFUSED.search(str(exc)):
-                    _issue_shelf.change(shelf, lambda kept, code=row["code"]: kept["sent"].pop(code))
+                if refused := isinstance(exc, _pull_requests.Refused):
+                    shelf.change(lambda kept, code=row["code"]: kept["sent"].pop(code))
                     after = "The drafts after it were not sent: the same command goes on from there"
                 else:
                     after = "It may have arrived all the same, so look on GitHub first. The same command goes on with the drafts after it"
-                return {"success": False, "sent": sent, "error": f"{exc}. It was to {row['says']}. {after}"}
+                return {"success": False, "sent": sent or (False if refused else None), "error": f"{str(exc).rstrip('.')}. It was to {row['says']}. {after}"}
             sent = True
             row["url"] = answer.get("html_url") if isinstance(answer, dict) else row["at"]  # GitHub answers with all labels where one was changed.
             row["left_out"] += _left_out(answer, body or {})
-        _issue_shelf.change(shelf, lambda kept, code=row["code"], url=row["url"]: kept["sent"].update({code: url}))
+        shelf.change(lambda kept, code=row["code"], url=row["url"]: kept["sent"].update({code: url}))
     return {"sent": sent}
 
 
-def _claimed(shelf: Path, row: dict[str, Any]) -> bool:
+def _claimed(shelf: _issue_shelf.Shelf, row: dict[str, Any]) -> bool:
     """Take the code of a draft before it is sent, unless another run has. It stays taken, without a link, where nobody learns what became of it."""
     def take(kept: dict[str, Any]) -> None:
         if row["code"] in kept["sent"]:
@@ -107,7 +111,7 @@ def _claimed(shelf: Path, row: dict[str, Any]) -> bool:
         else:
             kept["sent"][row["code"]] = ""
 
-    _issue_shelf.change(shelf, take)
+    shelf.change(take)
     return row["code"] not in row["before"]
 
 
@@ -130,10 +134,14 @@ class _Desk:
         numbers = list(dict.fromkeys(draft[key] for draft in drafts for key in ("issue", "of") if type(draft.get(key)) is int))
         self.issues = _issue_reader.several(place, "Issues", f"{_issue_reader.FACTS} databaseId comments(last: 20) {{ {_issue_reader.COMMENTS} }}", numbers)
         self.shelf = _issue_shelf.shelf(root, place)
-        kept = _issue_shelf.load(self.shelf)
-        self.alike, self.sent = _issue_leads.alike(kept), kept["sent"]
-        self.private = dict(_issue_shelf.held_back(root)) if about["visibility"] == "PUBLIC" else {}
-        self.closed: dict[str, bool | None] = {"/".join(place[1:]).lower(): False}  # Whether each repository that a draft names is private.
+        self.alike = _issue_leads.alike(self.shelf.load())
+        self.sent = {code: url for shelf in _issue_shelf.everywhere(root, self.shelf.path.name) for code, url in shelf.load()["sent"].items()}
+        self.private = _issue_shelf.held_back(root) if about["visibility"] == "PUBLIC" else {}
+        self.copies: dict[tuple[str, ...], list[tuple[str, str]]] = {}  # The private issues that each run of words gives away.
+        for issue, told in self.private.items():
+            for run in {run for text in told for run in _runs(text)}:
+                self.copies.setdefault(run, []).append(issue)
+        self.looked_up: dict[str, bool | None] = {name.lower(): about["visibility"] != "PUBLIC" for name in ("/".join(place[1:]), about["nameWithOwner"])}
         self.looked: list[dict[str, Any]] = []
 
     def look(self, draft: dict[str, Any]) -> dict[str, Any]:
@@ -153,7 +161,9 @@ class _Desk:
             return row
         row["problems"] += [f"{self.about['nameWithOwner']} has no label {label}" for label in _names([*draft.get("labels", ()), *draft.get("add", ())]) if label in self.unknown]
         row |= getattr(self, "_" + draft["do"])(draft, row["problems"])
-        row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(CODE.sub(" ", "\n".join(texts.values())))))) else []
+        said = "\n".join(texts.values())
+        row["notes"] += [f"It notifies {', '.join(who)}."] if (who := list(dict.fromkeys(WHO.findall(CODE.sub(" ", said))))) else []
+        row["notes"] += [f"It names {path[0].rstrip('.,:;)')}: see that this is no folder on somebody's computer."] if (path := _redaction.HOME_PATH.search(said)) else []
         row["says"] = _redaction.redact(row["says"], note=True)
         if row["problems"]:
             row["writes"] = []
@@ -172,23 +182,25 @@ class _Desk:
             if line != safe:
                 yield f"looks like a secret in line {number}: {_wording.brief(safe, 160)}"
                 break
-        if _redaction.HOME_PATH.search(text):
-            yield "names a home folder: write the path from the project's own folder"
+        if _names_home(text):
+            yield "names your home folder: write the path from the project's own folder"
         if _issue_text.INVISIBLE.search(text):
             yield "has invisible characters, which nobody sees here: take them out"
         if self.about["visibility"] == "PUBLIC" and (closed := self._closed(text)):
             yield f"names {closed}, which is private or cannot be read"
             return
-        runs = {size: set(_runs(text, size)) for size in range(4, COPIED + 1)}
-        for name, said in self.private.items():
-            if re.search(rf"(?<![\w.-]){re.escape(name.partition('#')[0])}(?![\w-]|\.\w)", text, re.IGNORECASE):
-                yield f"names {name.partition('#')[0]}, which is private"
-                return
-            for told in said:
-                size = min(COPIED, len(_words(told)))
-                if copied := next((run for run in _runs(told, size) if run in runs[size]), None) if size in runs else None:
-                    yield f"repeats {name}, which is private: “{' '.join(copied)}”"
-                    return
+        found = (how for server, repository, how in self._given_away(text) if server != self.place[0].lower() or self._private(repository) is not False)
+        if how := next(found, None):
+            yield how
+
+    def _given_away(self, text: str) -> Iterator[tuple[str, str, str]]:
+        """How a text names or repeats an issue that was private when it was read here, with its server and repository: everyone may read those by now."""
+        for server, repository in dict.fromkeys((server, name.partition("#")[0]) for server, name in self.private):
+            if re.search(rf"(?<![\w.-]){re.escape(repository)}(?![\w-]|\.\w)", text, re.IGNORECASE):
+                yield server, repository, f"names {repository}, which is private"
+        for run in (run for room in COPIED if self.copies for run in _runs(text, room)):
+            for server, name in self.copies.get(run, ()):
+                yield server, name.partition("#")[0], f"repeats {name}, which is private: “{' '.join(run)}”"
 
     def _closed(self, text: str) -> str | None:
         """The first repository of this server that a text names and that not everyone can read. A link that leads into none, such as
@@ -197,11 +209,15 @@ class _Desk:
             name = (match["name"] or match["path"]).removesuffix(".git")
             if match["host"] and match["host"].lower() != self.place[0].lower():
                 continue
-            if name.lower() not in self.closed:
-                self.closed[name.lower()] = _issue_reader.private((self.place[0], *name.split("/")))
-            if (closed := self.closed[name.lower()]) or closed is None and (match["name"] or match["inside"]):
+            if (private := self._private(name)) or private is None and (match["name"] or match["inside"]):
                 return name
         return None
+
+    def _private(self, name: str) -> bool | None:
+        """Whether a repository of this server is private, asked for once; None where this account cannot tell."""
+        if name.lower() not in self.looked_up:
+            self.looked_up[name.lower()] = _issue_reader.private((self.place[0], *name.split("/")))
+        return self.looked_up[name.lower()]
 
     # One method for each thing a draft can do: how to say it, what to write, and whether it stands there already.
 
@@ -292,13 +308,22 @@ def _plain(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def _words(text: str) -> list[str]:
-    return re.findall(r"\w+", text.lower())
+def _names_home(text: str) -> bool:
+    """Whether a text names the user's own home folder, as any shell or system may write it: C:\\Users\\ada, /mnt/c/Users/ada, /var/home/ada."""
+    names = Path(os.path.expanduser("~")).parts[1:]
+    names = names[1:] if names[:1] == ("var",) else names
+    way = r"[\\/]+".join(map(re.escape, names))
+    start = r"(?<![\w.~-])(?:[a-z]:|/[a-z]|/mnt/[a-z]|/var|/System/Volumes/Data)?[\\/]+"
+    return len(names) > 1 and re.search(rf"{start}{way}(?![\w-])", text, re.IGNORECASE) is not None  # /root names nobody.
 
 
-def _runs(text: str, size: int) -> Iterator[tuple[str, ...]]:
-    words = _words(text)
-    return (tuple(words[at:at + size]) for at in range(len(words) - size + 1))
+def _runs(text: str, room: int | None = None) -> Iterator[tuple[str, ...]]:
+    """Every run of words that fills this much room, in half words; by default what shows a copy of the text."""
+    words = WORD.findall(text.lower())
+    sums = [*accumulate((1 if SIGN.fullmatch(word) else 2 for word in words), initial=0)]
+    room = room or min(COPIED[-1], sums[-1])
+    ends = ((at, bisect_left(sums, start + room)) for at, start in enumerate(sums)) if room in COPIED else ()
+    return (tuple(words[at:end]) for at, end in ends if end < len(sums))
 
 
 def _secret_here(root: Path, place: _issue_reader.Place) -> str | None:
@@ -307,7 +332,7 @@ def _secret_here(root: Path, place: _issue_reader.Place) -> str | None:
 
 
 def _text(report: dict[str, Any]) -> Iterator[str]:
-    yield f"{report['repository']} is {READERS[report['visibility']]} what is sent there." + ("" if report["sent"] else " Nothing has been sent.")
+    yield f"{report['repository']} is {READERS[report['visibility']]} what is sent there." + (" Nothing has been sent." if report["sent"] is False else "")
     for number, row in enumerate(report["drafts"], 1):
         yield ""
         yield f"{number}. [{row['code'] or 'not ready'}] {row['says']}"

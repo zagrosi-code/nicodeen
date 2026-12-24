@@ -25,6 +25,7 @@ SAID = 2000  # Characters of one comment.
 TOLD = 60_000  # Characters of all comments and reviews that the text report prints.
 LOG = 3000  # Characters of a failing job's log.
 SIGNED_OUT = 4  # What `gh` exits with then.
+REFUSAL = re.compile(r"\(HTTP 4\d\d\)")  # How it says that GitHub took nothing.
 BAD = ("FAILURE", "ERROR")  # GitHub's word for checks of which one failed.
 CHECKS = """commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename
   ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { app { name } workflowRun { event workflow { id name } } } }
@@ -62,16 +63,20 @@ class TooLong(ValueError):
     """An answer longer than this command reads."""
 
 
+class Refused(ValueError):
+    """GitHub was not asked, or answered that it does not take this."""
+
+
 def _gh(host: str, *args: str, prompt: str | None = None) -> str:
     if (gh := shutil.which("gh")) is None:
-        raise ValueError("This needs the GitHub CLI, signed in: https://cli.github.com")
+        raise Refused("This needs the GitHub CLI, signed in: https://cli.github.com")
     result = _child_process.execute([gh, *args], Path(gh).parent, prompt=prompt, timeout=60, output_limit=8 * 1024 * 1024,
                                     env={"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_HOST": host})
     if result["returncode"]:
-        reason = _wording.brief(result.get("stderr") or "", 300)
-        if result["returncode"] == SIGNED_OUT or "(HTTP 401)" in reason:
-            raise ValueError(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
-        raise ValueError(f"GitHub did not answer: {reason or 'check gh auth status, the network and rate limits'}")
+        said = result.get("stderr") or ""
+        if result["returncode"] == SIGNED_OUT or "(HTTP 401)" in said:
+            raise Refused(f"The GitHub CLI is not signed in to {host}. Ask the user to run: gh auth login --hostname {host}")
+        raise (Refused if REFUSAL.search(said) else ValueError)(f"GitHub did not answer: {_wording.brief(said, 300) or 'check gh auth status, the network and rate limits'}")
     if result.get("stdout_truncated") and "graphql" in args:  # Of a log only the end is read, which is what remains.
         raise TooLong("GitHub's answer is longer than this command reads.")
     return result["stdout"]

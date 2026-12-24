@@ -1,6 +1,7 @@
 """Sorting a tracker: what is read again, what shows a verdict, and the list that is ready to build."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -188,13 +189,14 @@ def test_a_brief_of_private_issues_stays_out_of_public_places(github, issues, so
 def test_a_fork_looks_at_its_parents_branch(github, issues, sort, repo):
     git(repo, "remote", "set-url", "origin", "https://github.com/me/shop.git")
     git(repo, "remote", "add", "upstream", "https://github.com/acme/shop.git")
-    github.add("me/shop", parent={"nameWithOwner": "acme/shop"})
+    github.add("me/shop", parent={"nameWithOwner": "acme/shop"}, hasIssuesEnabled=False)
     github.issue("acme/shop", 1, "Export orders as CSV", "ada")
     old = git(repo, "rev-parse", "HEAD").strip()
     write(repo, {"tests/test_export.py": "def test_export():\n    assert True\n"})
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "feat: export orders (acme/shop#1)")
     git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    newest = git(repo, "rev-parse", "HEAD").strip()
     git(repo, "reset", "-q", "--hard", old)  # The fork's own main is behind.
     for remote in ("origin", "upstream"):
         issues("list")
@@ -202,6 +204,14 @@ def test_a_fork_looks_at_its_parents_branch(github, issues, sort, repo):
         git(repo, "update-ref", "refs/remotes/origin/main", "refs/remotes/upstream/main")
         git(repo, "update-ref", "refs/remotes/upstream/main", old)
     assert "no test on the default branch" in report["refused"][0]["why"]  # What only the fork has is not done there.
+    # Without a remote for it, its newest commit serves where that is here, whatever fetched it, and not the fork's own main.
+    git(repo, "remote", "remove", "upstream")
+    done = [{"issue": 1, "pile": "done", "shown_by": "tests/test_export.py::test_export"}]
+    assert sort(done, code=1)["refused"]
+    git(repo, "fetch", "-q", str(repo), "refs/remotes/origin/main")
+    github.repositories["acme/shop"].facts["defaultBranchRef"]["target"]["oid"] = newest
+    github.comment("acme/shop", 1, "sam", "Is it done?")  # So that it has to be sorted again.
+    assert f"commit {newest[:7]} on main names it" in issues("list", text=True) and sort(done)["sorted"] == 1
 
 
 def test_a_reopened_issue_is_free_again(tracker, issues, sort):
@@ -209,6 +219,40 @@ def test_a_reopened_issue_is_free_again(tracker, issues, sort):
     assert "#50 (merged) closed it" in issues("list", text=True)
     sort([READY])
     assert [row["issue"] for row in issues("ready")["ready"]] == [1]
+
+
+def test_all_working_trees_share_what_was_sorted(tracker, issues, sort, repo):
+    """Each session may have a tree of its own. The list that one asked for stays its own: another may look at another label."""
+    shop, other = tracker.repositories["acme/shop"], repo.parent / "other"
+    git(repo, "worktree", "add", "-q", str(other))
+    shop.issues[4]["labels"] = ["export"]
+    issues("list")
+    sort([READY, VERDICTS[3]])
+    report = issues("list", "--label", "export", at=other)
+    assert (report["read"], report["unsorted"]) == (0, 0) and issues("sort", at=other)["sorted"] == 1 and issues("sort")["sorted"] == 2
+    # What is closed by now falls off every list.
+    tracker.edit(shop.issues[4], shop.issues[4], state="CLOSED", stateReason="COMPLETED")
+    issues("list", at=other)
+    assert issues("sort")["sorted"] == 1 and "#4" not in issues("sort", text=True)
+    git(repo, "worktree", "remove", "--force", str(other))
+    issues("list")
+    [shelf] = (repo / ".git/nicodeen-issues").glob("*.json")
+    assert list(json.loads(shelf.read_text(encoding="utf-8"))["trees"]) == [str(repo)]
+
+
+def test_where_gits_folder_is_closed_a_tree_keeps_its_own(forge, tracker, issues, sort, repo, monkeypatch):
+    """A sandbox may close it. The folder that then serves is out of Git too."""
+    whole = forge.issue_shelf.tempfile.TemporaryFile
+
+    def closed(*args, dir, **how):
+        if ".git" in Path(dir).parts:
+            raise PermissionError(f"Operation not permitted: {dir}")
+        return whole(*args, dir=dir, **how)
+
+    monkeypatch.setattr(forge.issue_shelf.tempfile, "TemporaryFile", closed)
+    issues("list")
+    assert sort([READY])["sorted"] == 1 and issues("list")["read"] == 0
+    assert (repo / ".nicodeen/issues/github.com~acme~shop.json").exists() and not list((repo / ".git/nicodeen-issues").iterdir()) and git(repo, "status", "--porcelain") == ""
 
 
 def test_an_empty_tracker_has_nothing_to_sort(github, issues):
@@ -329,6 +373,8 @@ def test_ready_issues_become_a_brief(forge, tracker, issues, sort, repo):
     assert "already exists" in issues("ready", "--brief", brief, code=1)["error"]
     # The brief names its sources the way `keep` checks them.
     assert report["next_command"].endswith(forge.wording.pretty_command(["--confirmed", "REQ-2-2", "yes, a mail as well"]))
+    for number in (1, 2):
+        issues("read", number)
     kept = issues("keep", "--planning-dir", brief.parent, "--confirmed", "REQ-2-2", "yes, a mail as well")["requirements"]
     assert kept["REQ-2-1"]["shown_by"] == {"at": "README.md:3", "says": "An empty order is refused."} and kept["REQ-2-2"]["confirmed"] == "yes, a mail as well" and kept["REQ-1-1"]["parts"] == [ADA]
     write(repo, {"docs/plan/requirements.md": text.replace("README.md:3", "README.md:33")})

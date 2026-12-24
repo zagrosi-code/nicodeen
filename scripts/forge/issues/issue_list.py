@@ -37,8 +37,8 @@ def run(args: argparse.Namespace) -> int:
 def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows: list[dict[str, Any]], **facts: Any) -> tuple[dict[str, Any], int]:
     """Read those of these issues that moved, and keep what they say. What stands around one is taken as it is now, and a verdict falls
     once its issue says something else."""
-    path, name = _issue_shelf.shelf(root, place), about["nameWithOwner"]
-    before = _issue_shelf.load(path)
+    shelf, name = _issue_shelf.shelf(root, place), about["nameWithOwner"]
+    before = shelf.load()
     older = {verdict["issue"]: verdict["older"] for verdict in before["verdicts"] if verdict.get("older")}
     moved = [row["number"] for row in rows if before["issues"].get(str(row["number"]), {}).get("mark") != _mark(row)]
     for start in range(0, len(moved), BATCH):  # Each batch is kept at once, so that a run that GitHub stops goes on from there.
@@ -49,12 +49,10 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
         def keep(kept: dict[str, Any], read: dict[int, dict[str, Any]] = read, fallen: list[int] = fallen) -> None:
             kept["issues"] |= {str(number): issue for number, issue in read.items()}
             kept["verdicts"] = [verdict for verdict in kept["verdicts"] if verdict["issue"] not in fallen]
-            for number, issue in read.items():
-                _issue_shelf.show(kept, number, issue["title"], issue["parts"])
-                if about["visibility"] != "PUBLIC":
-                    _issue_shelf.hold_back(kept, f"{name}#{number}", [issue["title"], *(part["text"] for part in issue["parts"])])
+            for number, issue in read.items() if about["visibility"] != "PUBLIC" else ():
+                _issue_shelf.hold_back(kept, f"{name}#{number}", issue["title"], issue["parts"])
 
-        _issue_shelf.change(path, keep)
+        shelf.change(keep)
     closed = _pull_requests._query(place, CLOSED)["issues"]["nodes"] if moved else None
 
     def put(kept: dict[str, Any]) -> None:
@@ -68,10 +66,10 @@ def refresh(root: Path, place: _issue_reader.Place, about: dict[str, Any], rows:
         if closed is not None:
             kept["closed"] = [{"number": row["number"], "title": _wording.brief(row["title"], _issue_text.TITLE), "text": _wording.shown(row["body"][:BODY]), "state": _issue_reader.state(row)} for row in closed]
         for issue in kept["closed"] if about["visibility"] != "PUBLIC" else ():
-            _issue_shelf.hold_back(kept, f"{name}#{issue['number']}", [issue["title"], issue["text"]])
+            _issue_shelf.hold_back(kept, f"{name}#{issue['number']}", issue["title"], [{"text": issue["text"], "hidden": []}])
         kept["verdicts"] = [verdict for verdict in kept["verdicts"] if _holds(verdict, kept["issues"][str(verdict["issue"])])]
 
-    return _issue_shelf.change(path, put), len(moved)
+    return shelf.change(put), len(moved)
 
 
 def _mark(row: dict[str, Any]) -> list[Any]:

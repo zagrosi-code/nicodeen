@@ -99,4 +99,4 @@ def test_the_guide_shows_what_the_commands_say(forge, github, issues, repo):
 
 def test_the_guide_names_every_file_that_is_kept(forge):
     guide = GUIDE.read_text(encoding="utf-8")
-    assert f"`{forge.issue_record.RECORD}`" in guide and "`.nicodeen/issues/`" in guide
+    assert f"`{forge.issue_record.RECORD}`" in guide and f"`.git/{forge.issue_shelf.STORE}/`" in guide and "`.nicodeen/issues/`" in guide

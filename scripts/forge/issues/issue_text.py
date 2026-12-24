@@ -32,7 +32,9 @@ CAREFUL = {
 }
 ORDERS = {what: re.compile(pattern, re.IGNORECASE) for what, pattern in CAREFUL.items()}
 # Hides text or turns it round. A joiner between two letters or pictures does not, nor does what picks the form of a sign: Persian and emojis need them.
-INVISIBLE = re.compile(r"(?!(?<=[^\x00-\u02ff])[\u200c\u200d](?=[^\x00-\u02ff])|(?<=[\d#*\u00a9\u00ae\u2000-\u3300\U0001f000-\U0001faff])[\ufe0e\ufe0f])" + _redaction.HIDDEN.pattern)
+# The signs for a lost picture or letter are there to be seen.
+INVISIBLE = re.compile(r"(?!(?<=[^\x00-\u02ff])[\u200c\u200d](?=[^\x00-\u02ff])|(?<=[\d#*\u00a9\u00ae\u2000-\u3300\U0001f000-\U0001faff])[\ufe0e\ufe0f]|[\ufffc\ufffd])"
+                       + _redaction.HIDDEN.pattern)
 PICTURE = re.compile(r"!\[[^\]]{0,400}\]\(\s{0,20}<?(?P<link>https?://[^\s)>]{1,500})|<(?:img|video)\b[^>]{0,400}?\bsrc\s{0,20}=\s{0,20}[\"']?(?P<source>https?://[^\"'\s>]{1,500})", re.IGNORECASE)
 LONG, SHORT, TOLD = 16_000, 3_000, 25_000  # Characters of a part that counts, of any other, and of all together: a host cuts an answer of more than 30,000.
 TITLE = 300  # GitHub takes 256.
@@ -67,26 +69,39 @@ def standing(said: dict[str, Any], may_write: dict[str, bool]) -> tuple[str, boo
 
 
 def _careful(title: str, text: str, hidden: list[str]) -> dict[str, Any]:
-    """The first lines that call for care, those a reader of GitHub's page would not see before the others, and how many more there are."""
+    """Lines that call for care, and how many more there are: the first of each kind, so that none hides behind many of another, and then those
+    that a reader of GitHub's page would not see."""
     lines = [*([("title", title)] if title else []), *(("hidden comment", said) for said in hidden), *enumerate(text.splitlines(), 1)]
     found = [(at, line, whats) for at, line in lines if (whats := [what for what, pattern in ORDERS.items() if pattern.search(line)])]
-    return {"careful": [{"line": at, "what": what, "text": _wording.brief(line, 160)} for at, line, whats in found[:MANY] for what in whats],
-            "more_careful": max(0, len(found) - MANY)}
+    first, known = [], set()
+    for at, (_, _, whats) in enumerate(found):
+        if not known.issuperset(whats):
+            first.append(at)
+            known.update(whats)
+    chosen = sorted([*first, *(at for at in range(len(found)) if at not in first)][:MANY])
+    return {"careful": [{"line": at, "what": what, "text": _wording.brief(line, 160)} for at, line, whats in map(found.__getitem__, chosen) for what in whats],
+            "more_careful": len(found) - len(chosen)}
+
+
+def _visible(text: str) -> str:
+    return INVISIBLE.sub(lambda match: " " if match[0].isspace() else "", text)
 
 
 def _part(said: dict[str, Any], may_write: dict[str, bool], title: str = "") -> dict[str, Any]:
     raw = said["body"].replace("\r\n", "\n")
     words, counts = standing(said, may_write)
-    spans = _markdown_layout._layout(raw)[0] if "<!--" in raw else []
-    hidden = [comment for start, end in spans if (comment := _wording.brief(raw[start:end].removeprefix("<!--").removesuffix("-->"), 300))]
-    text = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", _wording.shown(_markdown_layout._blank_spans(raw, spans))).strip()
+    clean = _visible(raw)
+    spans = _markdown_layout._layout(clean)[0] if "<!--" in clean else []
+    hidden = [comment for start, end in spans if (comment := _wording.brief(clean[start:end].removeprefix("<!--").removesuffix("-->"), 300))]
+    text = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", _wording.shown(_markdown_layout._blank_spans(clean, spans))).strip()
     part = {"url": said["url"], "by": login(said["author"]) or "deleted account", "standing": words, "counts": counts, "at": said["createdAt"],
             "edited": {"at": said["lastEditedAt"], "by": login(said["editor"])} if said["lastEditedAt"] else None,
-            "sha256": digest(raw), "folded": None, "text": text, **_careful(title, text, hidden), "hidden": hidden[:MANY], "more_hidden": len(hidden) - len(hidden[:MANY]),
-            "invisible": len(INVISIBLE.findall(raw)), "pictures": [match["link"] or match["source"] for match in PICTURE.finditer(raw)]}
+            "sha256": digest(raw), "folded": None, "text": text, **_careful(_visible(title), text, hidden), "hidden": hidden[:MANY], "more_hidden": len(hidden) - len(hidden[:MANY]),
+            "invisible": len(INVISIBLE.findall(raw)), "pictures": [match["link"] or match["source"] for match in PICTURE.finditer(clean)]}
     if said.get("isMinimized"):  # Whoever may write there took it back.
         folded = (said["minimizedReason"] or "hidden").lower().replace("_", " ")
-        part |= {"standing": f"{words}, folded as {folded}", "counts": False, "folded": folded, "text": ""}
+        part |= {"standing": f"{words}, folded as {folded}", "counts": False, "folded": folded, "text": "", "careful": [], "more_careful": 0, "hidden": [], "more_hidden": 0,
+                 "invisible": 0, "pictures": []}
     return part
 
 
@@ -95,9 +110,9 @@ def parts(issue: dict[str, Any], may_write: dict[str, bool]) -> list[dict[str, A
     return [_part(issue, may_write, issue["title"]), *(_part(comment, may_write) for comment in issue["comments"])]
 
 
-def says(issue: dict[str, Any], parts: list[dict[str, Any]]) -> str:
+def says(title: str, state: str, parts: list[dict[str, Any]]) -> str:
     """A mark of all that an issue says and of its state, whatever its repository is called by now."""
-    return digest(json.dumps([issue["title"], issue["state"], issue["stateReason"], *([part["url"].partition("#")[2], part["sha256"], part["folded"]] for part in parts)]))
+    return digest(json.dumps([title, state, *([part["url"].partition("#")[2], part["sha256"], part["folded"]] for part in parts)]))
 
 
 def cut(part: dict[str, Any], most: int) -> dict[str, Any]:

@@ -67,8 +67,8 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
    - REQ-42-3: Semicolons separate the fields. Source: the user
    ```
 
-5. **Tie the plan to the issue.** This refuses a requirement that rests only on a report. Give the user's own words for
-   each one they asked for or confirmed:
+5. **Tie the plan to the issue.** This refuses a requirement that rests only on a report, and an issue that you did not
+   read as it is now. Give the user's own words for each requirement they asked for or confirmed:
 
    ```bash
    python3 "{plugin_root}/scripts/zagrosi_skills.py" issues keep --planning-dir "{planning_dir}" --target-dir "{target_dir}" --confirmed REQ-42-3 "yes, semicolons too" --pretty
