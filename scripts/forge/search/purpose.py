@@ -9,7 +9,7 @@ import re
 from ..changes import changed_file as _changed_file
 from ..changes import leftover_comments as _leftover_comments
 from ..core import wording as _wording
-from .code_search import defined
+from .code_search import STYLES, defined
 from .request_words import stems
 from .test_finder import said as words
 
@@ -25,7 +25,7 @@ BRINGS = re.compile(r"\s*(?:import|from|use|using|const|var|let)\b")  # A list o
 LINKED = re.compile(r"\{@\w+ (?:[^\s}]*[ \t]+)?@?(?P<tag>[^}]*)\}|\[(?P<link>[^\]\n]+)\]\([^)\s]*\)|<(?:see|seealso|paramref|typeparamref) \w+=\"(?:[\w.:]*[.:])?(?P<name>[^\"]+)\"\s*/>")
 HEADING = re.compile(r"^(?:[ \t]*=+[ \t][^\n]*|[^\n]+\n[ \t]*(?:={3,}|-{3,})[ \t]*)$", re.MULTILINE)
 MARKUP = re.compile(r"</?\w[^>]*>|^[ \t]*@(?:file(?:overview)?|module|packageDocumentation|description|brief)\b[ \t]*|[*_`]{2,}|^[ \t]*[@:]\w[^\n]*$|^[ \t]*=+[ \t]|(?<!\S)\\(?=[A-Z])"
-                    r"|^[ \t]*(?:[-=*#~_]{4,}[ \t]*$|(?:--|\+\+)(?!\S))|^[ \t]*(?:description|purpose|summary|overview)[ \t]*:[ \t]*|\A\s*https?://\S+", re.MULTILINE | re.IGNORECASE)
+                    r"|^[ \t]*(?:[-=*#~_]{4,}[ \t]*$|(?:--|\+\+)(?!\S))|(?<!\S)#{3,}(?!\S)|^[ \t]*(?:description|purpose|summary|overview)[ \t]*:[ \t]*|\A\s*https?://\S+", re.MULTILINE | re.IGNORECASE)
 # Lines such as `Author: Ada`, which say something about the file that is not what it is for.
 LABEL = re.compile(r"^[ \t]*(?:authors?|date|created(?: on)?|version|e-?mail|file(?:name)?|project|since|(?:last )?(?:modified|updated)|maintainers?|contact|website|url|source|see(?: also)?)[ \t]*:[^\n]*$",
                    re.MULTILINE | re.IGNORECASE)
@@ -33,7 +33,7 @@ LABEL = re.compile(r"^[ \t]*(?:authors?|date|created(?: on)?|version|e-?mail|fil
 LEGAL = re.compile(_changed_file.LEGAL.pattern + r"|\bdistributed under\b|\bsee (?:the )?licen[cs]e\b|^\s*(?:created|written|maintained) by\b|\bthis file is part of\b|\bredistributions? (?:and use )?(?:in|of) source\b"
                    r"|\blicensed to the\b|\b(?:MIT|BSD|ISC|Apache|public) licen[cs]e\b|\byou may (?:not use|obtain a copy)\b|\bfull copyright\b|\brequired by applicable law\b|\bfree software\b"
                    r"|\bwithout (?:any )?warrant(?:y|ies)\b|\bprovided [\"“'`]*as[ -]is\b|\buse of this source code\b", re.IGNORECASE)
-CODE = re.compile(r"[;{]\s*$|^\s*(?:import|export|const|let|var|interface|return|using|require)\s|^\s*(?:MARK:|#region\b|[Ss]ee\s)")  # Code that somebody switched off, headings, and pointers elsewhere.
+CODE = re.compile(r"[;{]\s*$|^\s*(?:import|export|const|let|var|interface|return|using|require)\s|^\s*(?:MARK:|#region\b|[Ss]ee\s)|^\W*?[-=*~_]{3}")  # Code that somebody switched off, headings, and pointers elsewhere.
 # What is left to do, or the heading of a list of imports.
 ASIDE = re.compile(r"\s*(?:(?:TODO|FIXME|XXX|HACK)\b|(?:(?:the|our|and|other|standard|std\w*|(?:third|3rd|first)[ -]?party|local|external|internal|built-?in|core|common|project|app\w*|type"
                    r"|node\w*|npm|python|library|package|relative|absolute|needed|required|necessary)[ /&,-]*)+(?:imports?|includes?|modules?|libraries|packages|dependencies)\W*$)", re.IGNORECASE)
@@ -97,7 +97,7 @@ def purpose(path: str, text: str) -> str:
             comments += [[]] if comments[-1] and not line.strip() else []
             continue
         before = depth > 0 or BEFORE.match(code) or STRICT.match(line)
-        if comments[-1] and not (before and not GROUP.match(line) or _about(path, line, text.split("\n")[number:])):
+        if comments[-1] and (suffix in STYLES or not (before and not GROUP.match(line) or _about(path, line, text.split("\n")[number:]))):
             comments.pop()
         if not SETTING.match(code) and (said := next(filter(None, (_said("\n".join(comment), name) for comment in comments)), "")):
             return said

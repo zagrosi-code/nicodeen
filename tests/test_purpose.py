@@ -83,6 +83,8 @@ FIRST_WORDS = {
     "Billing.kt": ["@file:JvmName(\"Bills\")\n\npackage shop\n\nimport java.util.UUID\n\n/** Bills the customers. */\nclass Billing\n\nclass Line\n"],
     "a.rs": ["//! Bills the customers.\nuse std::io;\n", "#![allow(dead_code)]\n/*! Bills the customers. */\n"],
     "Billing.swift": [XCODE + "/// Bills the customers.\nfinal class Billing {}\n"],
+    "a.css": ["/* Bills the customers. */\n\n.bill {\n  color: red;\n}\n"],
+    "a.js": ["// ###\n// ### Bills the customers. ###\n// ###\n\nstart(80);\n"],
 }
 
 
@@ -101,6 +103,7 @@ def test_a_file_says_what_it_is_for(forge, path, text):
     ("A.cs", "#nullable disable\n// We need lower case for the printer\n#pragma warning disable CA1308\n\nusing System;\n\npublic class A {}\n"),
     ("Bill.swift", "import Foundation\n\n// MARK: Bills the customers\n\nclass Bill {}\n"),
     ("a.ts", "// #region Bills for the customers\nexport const a = 1;\n"), ("bill.rb", "# See Shop::Billing for documentation.\nmodule Bill\nend\n"),
+    ("a.css", "/* Leaves the border out, since a bill draws its own. */\n.bill {\n  border: 0;\n}\n"), ("a.ts", "// < --- Bills (not for customers) --- >\n\nexport const a = 1;\n"),
     ("types.ts", "/** The name of one method. */\ntype Method = string;\n\n/** All names. */\nexport type Methods = Method[];\n"),
     ("billing.ts", "/** How long a bill may stay open. */\nconst BILLING_DURATION = 30;\n\nexport class Billing {}\n")])
 def test_first_words_about_something_else_do_not_count(forge, path, text):

@@ -25,6 +25,7 @@ FUNCTION = re.compile(r"=\s*(?:async\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()
 CALLS = re.compile(r"=>|\bfunction\b")  # With more brackets opened than closed, such a line hands a function to the one it names.
 MARKED = re.compile(r"(\s*)(?:@(?!include\b)[\w.:]+(?:\((?:[^()]|\([^()]*\))*\))?\s+)+(?=\w)")  # Annotations on the line of what they are for.
 QUERY = re.compile(r":not\(|\b(?:and|or|not)\s+\(")  # In a style sheet, which defines nothing by that, unlike `def not(other)`.
+STYLES = frozenset({".css", ".scss", ".sass", ".less"})  # Style sheets, whose rules have no names that say what hangs together.
 HALF = .3  # How alike an older change is that counts for half of what the words do.
 
 

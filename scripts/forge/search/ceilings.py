@@ -26,7 +26,7 @@ from .replay import ONE_READ, Replay, judged, replay
 
 FILE = f"{_policy.STATE_DIRS[0]}/agent-ready.json"
 VERSION = 1  # Of the file and of the measure behind it: a search that ranks otherwise finds other changes.
-SPEAKING, ENOUGH = .8, 10  # The share of a language's files that say what they are for, and their number, from which a new one has to as well.
+MUTE, ENOUGH = 5, 10  # Where at most one in so many files of a language doesn't say what it is for, and there are so many of them, a new one has to say it as well.
 SLACK = .05  # How far a file may pass the size it was kept at. Without it, every seventh to third commit in projects with such files would fail.
 GIVE = .15  # The share of the kept changes that were found then which may be lost to a project that grows: 300 later commits took up to 13%, and 600 up to 17%.
 CHANCE = 2  # Moving code about loses some changes and brings up others. Where both are as likely, their difference passes so many times the root of their number once in forty.
@@ -100,7 +100,7 @@ def _silent(sources: Sources) -> dict[str, tuple[list[str], int]]:
 
 def _spoken(silent: dict[str, tuple[list[str], int]]) -> dict[str, int]:
     """The languages in which nearly all files say what they are for, with the number of those that don't."""
-    return {kind: len(mute) for kind, (mute, files) in sorted(silent.items()) if len(mute) <= (1 - SPEAKING) * files}
+    return {kind: len(mute) for kind, (mute, files) in sorted(silent.items()) if len(mute) * MUTE <= files}
 
 
 def _results(done: Replay) -> tuple[list[str], list[str]]:

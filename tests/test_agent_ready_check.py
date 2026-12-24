@@ -93,6 +93,12 @@ def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
     assert json.loads((shop / FILE).read_text())["silent"] == {".py": 1}
 
 
+@pytest.mark.parametrize(("spoken", "mute", "held"), [(8, 2, {".go": 2}), (7, 3, {}), (9, 0, {})])
+def test_first_lines_are_held_from_ten_files_and_four_in_five_on(shop, spoken, mute, held):
+    commit(shop, {f"desk/part{number}.go": ("// Sells what a customer asks for.\n" if number < spoken else "") + f"package desk\n\nfunc sell{number}() {{}}\n" for number in range(spoken + mute)}, "Sell parts")
+    assert ask(shop, "--keep")["ceilings"]["silent"] == held
+
+
 def test_the_file_that_fell_silent_is_named(shop):
     commit(shop, {f"shop/part{number}.py": f'"""Part {number} of the shop and what it sells."""\n\n\ndef sell{number}(): ...\n' for number in range(12)}, "Sell parts")
     ask(shop, "--keep")

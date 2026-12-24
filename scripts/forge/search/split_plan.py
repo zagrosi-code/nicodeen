@@ -17,7 +17,7 @@ import warnings
 from ..changes import changed_file as _changed_file
 from ..changes import leftover_comments as _leftover_comments
 from ..pull_requests import merge_loss as _merge_loss
-from .code_search import defined
+from .code_search import STYLES, defined
 from .request_words import COMMON, stem, stems
 
 PART = 30_000  # Bytes that a part may hold, so that it stays readable at once with its imports and what it will still grow by.
@@ -51,7 +51,6 @@ APART = frozenset({"private", "protected", "public"})  # What Rails writes above
 # Lines that go on with the statement above them, or close it, though they stand no further in.
 GOES_ON = re.compile(r"\s*(?:[)\]}{.,;:?|&+*/=<>-]|(?:end|else|elif|elsif|catch|except|finally|rescue|ensure|when|where|then|do|in)\b)")
 BY_WORD = frozenset({".rb", ".ex", ".exs", ".lua"})  # Languages that close a body with a word rather than a bracket.
-STYLES = frozenset({".css", ".scss", ".sass", ".less"})  # Whose rules have no names that say what hangs together.
 OUTDENTED = re.compile(r"\s*(?:[#;,]|(?:public|private|protected|signals|slots)\b[^;{(]*:\s*$)")  # What may stand further out than the class it is in.
 # Strings in Rust may go on over many lines and hold code. What else may hold a quote is there to be passed over.
 RUST = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\[^\n']{1,10}|[^'\\\n])'|(?P<text>\bb?r(?P<marks>#*)".*?"(?P=marks)|"(?:\\.|[^"\\])*")""", re.DOTALL)
