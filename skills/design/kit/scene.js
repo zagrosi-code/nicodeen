@@ -193,23 +193,24 @@ function drop(job) {
  * Call `draw(p)` with how far a tall section has been read, from 0 to 1, while the screen-high, sticky box inside it holds still. A wheel's jumps are smoothed out.
  * `after` keeps that many screens of the section for what slides over its end. Returns a function that stops it.
  * When a phone is turned or a window changes, the reader keeps their place, and the scene is drawn again.
+ * Whoever jumps past it leaves it drawn to its end, so that a page can take its colours from it.
  */
 export function scene(section, draw, { after = 0, smooth = 0.16 } = {}) {
   let shown = null,
     target = 0,
     size = '',
     drawn = '',
-    far = false;
+    away = 0; // How many looks in a row have found it more than a screen away.
   return every(
     moved => {
-      if (moved) {
+      if (moved || away === 1) {
         const box = section.getBoundingClientRect();
         size = `${box.width} ${box.height} ${innerWidth} ${innerHeight} ${page().clientHeight}`;
-        far = box.bottom < -innerHeight || box.top > innerHeight * 2;
-        if (far) return;
+        away = box.bottom < -innerHeight || box.top > innerHeight * 2 ? away + 1 : 0;
+        if (away === 1) return; // Look again: WebKit can give the window its new size a frame before the page.
         target = clamp(-box.top / way(box, after));
       }
-      if (target === shown && (far || size === drawn)) return;
+      if (target === shown && (away || size === drawn)) return;
       drawn = size;
       shown =
         shown === null || calm || Math.abs(target - shown) > 0.25 || Math.abs(target - shown) < 0.00005

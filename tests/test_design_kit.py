@@ -238,6 +238,14 @@ def test_a_reader_keeps_their_place_when_the_window_changes(browser, tmp_path):
     assert not wrong, "\n".join(wrong)
 
 
+def test_a_film_that_the_reader_jumps_past_is_drawn_to_its_end(browser, tmp_path):
+    # A link, a reload and the End key take the reader there in one step, and a page may have its colours from the film.
+    with _films(browser, tmp_path) as page:
+        for where, how, drawn in (("one", 0.4, [0.4, 0]), ("foot", 0.2, [1, 1]), ("two", 0.5, [1, 0.5]), ("page", 0, [0, 0])):
+            _at(page, where, how)
+            assert page.evaluate("() => [drawn.one[0], drawn.two[0]]") == pytest.approx(drawn, abs=0.01), where
+
+
 def test_a_page_that_grows_under_a_finger_is_not_scrolled(browser, tmp_path):
     # The browser inside an app takes its toolbar away while the finger scrolls, and every `vh` grows.
     with _films(browser, tmp_path) as page:
