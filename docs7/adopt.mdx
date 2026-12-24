@@ -41,13 +41,13 @@ The sentences stand in `docs/product/requirements.md`:
 test for adding a product. Here is what it was worth:
 
 ```text
-REQ-CART-01 Put a product in the cart: partly-proven, its tests noticed 2 of 7 mistakes
-  src/cart.js:3 `const MOST = 10;` -> `const MOST = 11;`: no test fails
-  src/cart.js:9 `cart.set(req.body.id, count);` -> nothing: no test fails
+REQ-CART-01 Put a product in the cart: partly-proven, its tests noticed 2 of 7 mistakes (8 possible)
+  src/cart.js:3 `const MOST = 10;` -> `const MOST = 11;`: no test that ran fails
+  src/cart.js:9 `cart.set(req.body.id, count);` -> nothing: no test that ran fails
 ```
 
-The second line is the bad one: the cart could forget what people put in it, and every test would still
-pass. One more test, and it says `verified, its tests noticed 7 of 7 mistakes`.
+The second line is bad: the cart could forget what people put in it, and every test would still pass.
+One more test, and it says `verified, its tests noticed 8 of 8 mistakes`.
 
 ## When the code changes
 
@@ -71,7 +71,7 @@ lines, new comments and another layout don't count as changes. [Let CI ask](/ci)
 A larger change becomes a unit in the [same project](/large-projects), with a plan and evidence of its
 own. To name the skill yourself, type `/nicodeen:adopt` in Claude Code or `$nicodeen:adopt` in Codex.
 
-Commit `docs/product` and `.nicodeen/rules`, so that your team and CI are held to the same list. Several
+Commit `docs/product` and `.nicodeen/rules`, so your team and CI are held to the same list. Several
 people or agents can take over different areas at once.
 
 ## Run it yourself
@@ -85,7 +85,7 @@ python3 "$helper" adopt prove --area 01-cart --pretty -- npm test -- "{tests}"
 
 `survey` lists the ways in, `check` compares the list with the code, and `prove` breaks code in a copy.
 Leave `{tests}` as it is: it stands for the test files that a behavior names. A run ends after 100
-seconds unless `--budget` gives it more, and the next one goes on from there.
+seconds unless `--budget` gives it more; the next goes on from there.
 
 ## What it reads
 

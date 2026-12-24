@@ -543,6 +543,12 @@ def test_titles_that_run_together_are_split_where_the_file_does(tmp_path):
     assert [finder(tmp_path, files).among(read, cited) for cited in ("a.test.js#adds a product", "b.test.js#L2-L4")] == [False, True]
 
 
+def test_a_longer_name_where_the_report_stands_is_the_one_that_failed(tmp_path):
+    files = {"a.test.js": 'it("adds a product", () => {\n  check();\n});\ndescribe("adds", () => {\n  it("a product", () => {\n    check();\n  });\n});\n'}
+    read = forge.failed_tests.read("✖ failing tests:\n\ntest at a.test.js:1:1\n✖ adds a product (1ms)\n  Error: no\n      at check (a.test.js:2:3)\n")
+    assert [finder(tmp_path, files).among(read, cited) for cited in ("a.test.js#adds a product", "a.test.js#L1-L3", "a.test.js#L5-L7")] == [True, True, False]
+
+
 def test_titles_with_values_in_them_are_found(tmp_path):
     files = {"a.test.js": 'describe.each(roles)("as %s", () => {\n  it.each([1, 2])("takes %d of $name", () => {\n    check();\n  });\n  it(`pays ${sum} at once`, () => {});\n});\n'}
     found, cited = finder(tmp_path, files), ("a.test.js#takes %d of $name", "a.test.js#pays ${sum} at once")

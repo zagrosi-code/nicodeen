@@ -267,11 +267,11 @@ def text(payload: dict[str, Any]) -> list[str]:
         for own, row in area["requirements"].items():
             if row["state"] in ("partly-proven", "unproven"):
                 alike.setdefault((row["state"], *row["why"]), []).append(own)
-        for (state, *why), owns in alike.items():
-            if len(owns) > 1:
-                lines.append(f"  {len(owns)} {state}, each because {'; '.join(why)}: {', '.join(owns)}")
+        for (state, *why), ids in alike.items():
+            if len(ids) > 1:
+                lines.append(f"  {len(ids)} {state}, each because {'; '.join(why)}: {', '.join(ids)}")
             else:
-                lines.append(f"  {owns[0]} {area['requirements'][owns[0]]['title']}: {state}. {'; '.join(why[:3])}" + (f"; and {len(why) - 3} more" if len(why) > 3 else ""))
+                lines.append(f"  {ids[0]} {area['requirements'][ids[0]]['title']}: {state}. {'; '.join(why[:3])}" + (f"; and {len(why) - 3} more" if len(why) > 3 else ""))
         lines += [f"  ! {finding}" for finding in area["findings"]]
         lines += [f"  · {note}" for note in area["notes"]]
     lines += [f"! {finding}" for finding in payload["findings"]]

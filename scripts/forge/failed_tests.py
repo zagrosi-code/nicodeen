@@ -198,8 +198,17 @@ class Finder:
         """Whether a failure is this test; `there` says that it stands in the same file."""
         for match in _printed(own).finditer(one.id):
             if (fits := self._fit(one, match, test, there)) and all(fits > self._fit(one, match, other, there) for other in self._shared(own, test.file, there) if other[:2] != test[:2]):
-                return True
+                if not self._longer(one, match, test.file):
+                    return True
         return False
+
+    def _longer(self, one: Failed, match: re.Match[str], file: str) -> bool:
+        """Whether the report stands in another test of this file, whose name holds more of what failed: `adds a product` is
+        no `a product` among those that say what `adds`."""
+        rows = [row for path, row in one.places if _same(path, file)]
+        names = {name for name, _ in _names(self.files.read(file).text) if name in one.id and len(name) > len(match["own"])} if rows else ()
+        return any(found.start("own") < match.start("own") and match.end("own") <= found.end("own") for name in names
+                   if any(test.first <= row <= test.last for test in self._tests(file, name) for row in rows) for found in _printed(name).finditer(one.id))
 
     def _fit(self, one: Failed, match: re.Match[str], test: Defined, there: bool) -> tuple[int, ...]:
         """How well a failure points to a test that has its name: nothing where it says that it stands elsewhere."""

@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from adopt_support import APP, BRIEF, CART, ENTRIES, adopt, adopted_shop, edit, forge, helper, shop, shown
+from adopt_support import BRIEF, CART, ENTRIES, adopt, adopted_shop, edit, forge, helper, shop, shown
 from test_undo import write
 
 SPEC, PRODUCT = "docs/product/01-cart/spec.md", "docs/product/requirements.md"
