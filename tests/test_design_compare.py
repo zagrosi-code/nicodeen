@@ -383,7 +383,7 @@ def test_a_submodule_that_is_not_here_or_lies_in_another_one_was_not_compared(sh
         "/terms.html": "loads theme/dist/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
     commit(theme)
     commit(shop, "Red")
-    shutil.rmtree(theme)
+    theme.rename(shop.parent / "away")  # Windows deletes none of the files that Git keeps for itself.
     theme.mkdir()  # As a clone has it before anybody asks for its submodules.
     lost = "loads theme/theme.css, whose old version is out of reach: the commit that theme was at is not here."
     code, data = compare(shop, "--before", "HEAD~1", "team.html", *WIDE)
