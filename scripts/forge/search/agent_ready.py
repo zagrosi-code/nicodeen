@@ -84,7 +84,7 @@ def _tests(root: Path, done: Replay) -> tuple[dict[str, Any], list[str]]:
     without = [path for path in ranked if not covered[path]]
     unsure = [path for path in without if finder.unsure(path, done.sources.code[path])]
     missing = [path for path in without if path not in unsure]
-    unknown = [f"whether a test covers {_wording.some(unsure, 3)}, which neither a name nor an import tells"] if unsure and not finder.gaps else []
+    unknown = [f"whether these have a test, since no name or import tells: {_wording.some(unsure, 3)}"] if unsure and not finder.gaps else []
     return {"looked_up": len(ranked), "none_found": [{"path": path, "changes": often[path]} for path in missing[:SHOWN]], "more_none_found": max(0, len(missing) - SHOWN),
             "not_known": unsure}, sorted(finder.gaps) + unknown
 

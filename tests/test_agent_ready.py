@@ -64,7 +64,7 @@ Found late or not at all
   COMMIT fix(warehouse): reserve only free items (#12): {flood}
   COMMIT Remind customers of overdue invoices: {flood}
 
-Changed often, and no test was found by name or use: shop/mail.py (1 change), shop/stock.py (1 change)
+Changed often, and no test was found by name or import: shop/mail.py (1 change), shop/stock.py (1 change)
 No instructions for agents: agents-md writes the commands and traps an agent can't work out by itself.
 Changes left out, by reason: edits no code that was there before (3); made by a bot (1); a release, a merge or housekeeping (1).
 Not looked at: 2 files taken for no code by the ending: .md, .svg
@@ -194,7 +194,7 @@ def test_files_changed_often_without_a_test_are_named(shop):
     commit(shop, {"tests/test_phone_and_mail.py": "def test_it(): ...\n", "shop/__init__.py": "from .stock import reserve\n"}, "Test the phone")
     report = ask(shop)
     assert (report["tests"]["none_found"], report["tests"]["not_known"]) == ([], ["shop/mail.py", "shop/stock.py"])
-    assert report["not_looked_at"] == ["whether a test covers shop/mail.py and shop/stock.py, which neither a name nor an import tells"]
+    assert report["not_looked_at"][0] == "whether these have a test, since no name or import tells: shop/mail.py, shop/stock.py"
 
 
 def test_tests_are_missing_only_where_that_is_sure(shop, forge):

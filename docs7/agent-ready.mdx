@@ -56,7 +56,7 @@ an agent has found the file, which doesn't change the number:
 
 | It finds | It does |
 | --- | --- |
-| Files changed often without a test it can find | Lists them, and [writes the tests](/write-tests) if you like |
+| Files changed often without a test | Lists them, and [writes the tests](/write-tests) if you like |
 | Lines in `AGENTS.md` or `CLAUDE.md` that lead nowhere, or too many of them | [Repairs or shortens them](/agents-md) |
 
 Vague file names and import cycles are on neither list: on fourteen projects they held up no search.
@@ -74,16 +74,17 @@ Use nicodeen to find where retries are decided, and which tests cover that.
 ```
 
 Your agent then runs `where` with a few words. It names the places to open first, with what each is for
-and the command that runs a test of it:
+and its tests:
 
 ```text
 Source/Features/RetryPolicy.swift:29  A retry policy that retries requests using an exponential backoff for allowed HTTP methods …
     defines RetryPolicy, retryPolicy, ConnectionLostRetryPolicy and 3 more; changed for: Add @Sendable to RetryPolicy.retry's completion (#3994)
-    test it with: swift test --filter 'RetryPolicyTestCase|ConnectionLostRetryPolicyTestCase'
+    tests: Tests/RetryPolicyTests.swift
 ```
 
 It goes by names, definitions and what earlier changes with such words touched. On all sixteen open-source
-projects we tried, it found more past changes than a plain search. Sessions that don't ask pay nothing.
+projects we tried, it found more past changes than a plain search. A test is named only where an import or
+the file's name shows what it covers. Sessions that don't ask pay nothing.
 
 ## Run it yourself
 
