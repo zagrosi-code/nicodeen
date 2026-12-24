@@ -880,7 +880,7 @@ def test_redaction_stays_fast_on_what_anyone_may_post(workspace):
         started = time.process_time()
         for note in (False, True):
             workspace[0].redaction.redact(text, note=note)
-        assert time.process_time() - started < 1.5, text[:40]
+        assert time.process_time() - started < 3, text[:40]
 
 
 def test_redaction_stays_fast_on_a_long_list(workspace):

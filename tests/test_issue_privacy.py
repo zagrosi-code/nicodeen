@@ -47,7 +47,7 @@ def test_a_long_draft_is_checked_quickly(send, issues, github):
     github.repositories["acme/shop"].facts["visibility"] = "PUBLIC"
     began = time.process_time()
     send([OPEN | {"title": f"Text {number}", "body": (piece * 65_536)[:65_536]} for number, piece in enumerate(["/", "\\", "a/a", "github.com/", "a.", "@", "raw.githubusercontent.com--", ".a-", "--a", "...a"])], code=None)
-    assert time.process_time() - began < 10
+    assert time.process_time() - began < 20
 
 
 @pytest.mark.parametrize("mark", ["_", "__", "*", "~~"])

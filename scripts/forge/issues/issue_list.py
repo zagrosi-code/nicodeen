@@ -10,7 +10,6 @@ from typing import Any
 
 from ..core import storage as _storage
 from ..core import wording as _wording
-from ..pull_requests import pull_requests as _pull_requests
 from . import issue_command as _issue_command
 from . import issue_leads as _issue_leads
 from . import issue_reader as _issue_reader
