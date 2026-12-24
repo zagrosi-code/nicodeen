@@ -59,8 +59,8 @@
     ],
     "brandColor": "#E8551E",
     "screenshots": [
-      "./assets/readme-hero.svg",
-      "./assets/readme-workflow.svg"
+      "./assets/readme-hero.webp",
+      "./assets/readme-run.webp"
     ]
   },
   "extensions": {
