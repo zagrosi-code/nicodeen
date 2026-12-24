@@ -33,7 +33,7 @@ jobs:
           mkdir -p "$SPEED_LOG"
           export GIT_TRACE2_EVENT="$SPEED_LOG/git.jsonl" GIT_TRACE2_ENV_VARS=PYTEST_CURRENT_TEST
           cd app
-          python -m pytest -q -p speed_plugin -n auto --dist loadgroup --durations=60 --durations-min=1 || true
+          python -m pytest -q -p speed_plugin -p speed_sampler -n auto --dist loadgroup --durations=60 --durations-min=1 || true
           cd "$SPEED_LOG"
           grep -E '"event":"start"|"PYTEST_CURRENT_TEST"|"event":"exit"' git.jsonl | xz -T0 > git.jsonl.xz
           rm git.jsonl
