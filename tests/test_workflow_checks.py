@@ -265,6 +265,38 @@ def test_only_a_readable_record_of_the_last_hour_vouches_for_a_check(shop, check
     assert not reused() and reused()
 
 
+def test_a_check_can_ask_git_and_changes_nothing_that_the_project_holds(shop, check):
+    write(shop, {"tools/lint.py": """import subprocess, sys
+def git(*words):
+    return subprocess.run(["git", *words], check=True, capture_output=True, text=True).stdout
+names = {"all": ["ls-files"], "changed": ["diff", "--name-only", "HEAD"], "staged": ["diff", "--name-only", "--cached", "main"]}[sys.argv[1]]
+sys.exit(any("wrong" in open(name).read() for name in git(*names).split() if name.endswith(".py") and "tools" not in name))""",
+                 "tools/spoil.py": """import subprocess
+for words in (["add", "-A"], ["commit", "-qm", "x"], ["tag", "made"], ["branch", "-D", "other"], ["gc", "-q", "--prune=now"]):
+    subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.org", *words], check=True)
+assert not subprocess.run(["git", "remote"], capture_output=True).stdout"""})
+    commit(shop)
+    git_out(shop, "branch", "other")
+    git_out(shop, "remote", "add", "origin", "https://example.org/shop.git")
+    asks = {name: [sys.executable, "tools/lint.py", name] for name in ("all", "changed", "staged")}
+
+    def fail(*names):
+        rows = check(checks=[*asks.values()], environment="locked", status=1 if names else 0)["checks"]
+        return [row["argv"][-1] for row in rows if row["exit"]] == [*names]
+
+    assert fail()
+    (shop / "src/orders.py").write_text("wrong = 1")
+    assert fail("all", "changed")
+    git_out(shop, "add", "-A")  # The files are the same, and Git answers otherwise.
+    assert fail("all", "changed", "staged")
+
+    def held():
+        return [git_out(shop, *words) for words in (["for-each-ref"], ["status", "--porcelain=v2", "--branch"], ["config", "--local", "--list"], ["count-objects", "-v"])]
+
+    before = held()
+    assert check(checks=[[sys.executable, "tools/spoil.py"]])["success"] and held() == before
+
+
 def test_a_pass_that_cannot_be_kept_fails_nothing(shop, check):
     (shop / ".git/nicodeen").write_text("")
     report = check(checks=[ORDERS], environment="locked")

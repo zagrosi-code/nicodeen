@@ -130,11 +130,24 @@ def _ended(argv, ran, timeout, folder):
     return {"argv": argv, "exit": ran["returncode"], "seconds": ran["seconds"]} | ({"why": why, "output": run_counts.last_words(ran)} if why else {})
 
 
+def _lend_git(root, copy):
+    """Let Git answer in a copy as in the project: with its commits, branches and index, but in a repository without remotes and hooks that writes
+    only here. A linter that asks Git for the files would find none otherwise, and pass."""
+    own = copy / ".git"
+    provenance.git(root, "-c", "clone.defaultRemoteName=origin", "-c", "protocol.file.allow=always", "clone", "--quiet", "--mirror", "--shared",
+                   "--template=", "--config", "core.fsmonitor=false", "--", str(root), str(own))  # A monitor would outlive the copy.
+    provenance.git(own, "config", "core.bare", "false")
+    provenance.git(own, "config", "--remove-section", "remote.origin")
+    provenance.git_bytes(copy, "update-index", "-z", "--index-info", data=provenance.git_bytes(root, "ls-files", "--stage", "-z"))
+    provenance.git(copy, "update-index", "-q", "--refresh", check=False)  # The index knows no file by its time yet. It exits 1 where one differs.
+
+
 def in_copy(root, snapshot, argv, timeout, stop=None):
     """Run a command on a copy of the snapshot, with the packages that the project has installed."""
     with ThrowawayFolder(prefix="nicodeen-check-") as directory:
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
+        _lend_git(root, copy)
         mutation_workspace.link_packages(root, copy)
         ran = change_snapshot.probe(copy, argv, timeout, project=root, output_limit=run_counts.LIMIT, cancel_event=stop,
                                     packages=project_copy.editable_installs(root, argv))
@@ -148,7 +161,9 @@ def _run_checks(root, snapshot, checks, environment, args):
         # Bind inherited inputs without retaining their values or including variables stripped by probe().
         inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
                            and not project_copy.SECRET_NAME.search(name) and not project_copy.URL_CREDENTIALS.search(value))
-        shared = [str(root), snapshot.digest(), environment, args.timeout, platform.system(), platform.machine(), inherited]
+        # What Git can tell a check: every branch and tag, the commit and branch that are checked out, and what is staged.
+        git = [provenance.git(root, "for-each-ref"), provenance.git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=no")]
+        shared = [str(root), snapshot.digest(), git, environment, args.timeout, platform.system(), platform.machine(), inherited]
         keys = {argv: sha256(json.dumps([shared, argv, found]).encode()).hexdigest() for argv in checks if (found := inputs(root, argv))}
     common = Path(provenance.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
     store = common.resolve() / "nicodeen/checks.json"
