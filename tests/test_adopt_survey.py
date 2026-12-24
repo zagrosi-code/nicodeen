@@ -400,6 +400,10 @@ LEADS = {
         {"go.mod": "module x\nrequire github.com/labstack/echo/v4 v4.13.0\n", "api/cart.go": "package api\nfunc AddItem(c echo.Context) error { return nil }\nfunc RequireUser(next echo.HandlerFunc) echo.HandlerFunc { return next }\n",
          "web/web.go": 'package web\nimport (\n\t"github.com/labstack/echo/v4"\n\t"x/api"\n)\nfunc run() {\n\te := echo.New()\n\te.POST("/a", api.AddItem, api.RequireUser)\n}\n'},
         {"POST /a": ("api/cart.go:2", "api.RequireUser, api.AddItem")}),
+    "go, where two functions give different handlers one name": (
+        {"go.mod": "module shop\n", "api/api.go": "package api\nfunc (a *OrderAPI) List(c *gin.Context) {}\nfunc (a *AdminAPI) List(c *gin.Context) {}\n",
+         "web/web.go": 'package web\nimport "shop/api"\nfunc Shop() {\n\tg := gin.New()\n\torders := api.OrderAPI{DB: db}\n\tg.GET("/a", orders.List)\n}\nfunc Admin() {\n\tg := gin.New()\n\torders := api.AdminAPI{DB: db}\n\tg.GET("/b", orders.List)\n}\n'},
+        {"GET /a": ("api/api.go:2", "orders.List"), "GET /b": ("api/api.go:3", "orders.List")}),
     "fastapi, where the function stands right below": (
         {"models.py": "class Item(BaseModel):\n    title: str\n", "items.py": 'from models import Item\nrouter = FastAPI()\n@router.get("/a", response_model=Item)\ndef read(): ...\n'}, {"GET /a": ("", "")}),
     "flask": ({"views.py": "def add():\n    return 1\n", "app.py": 'from views import add\napp = Flask(__name__)\napp.add_url_rule("/a", view_func=add, methods=["POST"])\n'}, {"POST /a": ("views.py:1", "view_func=add")}),

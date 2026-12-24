@@ -77,7 +77,7 @@ def _behind(project: Project, door: _caller_checks.Door) -> tuple[str, str, str]
     inline = [bool(_scanned_code.INLINE.search(code.bare, *span)) for span in spans]
     leads = ", ".join(f"{WRAPS.match(code.bare, *span)[0]}…" if written else _places.plain(code, *span) for span, written in zip(spans, inline))
     decorates = door.opening is not None and code.bare[code.bare.rfind("\n", 0, door.opening) + 1:door.opening].lstrip().startswith("@")  # What answers stands right below.
-    place = None if not spans or inline[-1] or decorates else _place_of(project, door.file, code.bare[slice(*spans[-1])])
+    place = None if not spans or inline[-1] or decorates else _place_of(project, door.file, *spans[-1])
     if door.opening is None:
         leads = ""
     if not place or place[0] == door.file:
@@ -85,22 +85,23 @@ def _behind(project: Project, door: _caller_checks.Door) -> tuple[str, str, str]
     return f"{place[0]}:{project.sources.line(*place)}", project.sources.read(place[0]).block(place[1]), leads
 
 
-def _place_of(project: Project, file: str, text: str, further: bool = True) -> tuple[str, int] | None:
+def _place_of(project: Project, file: str, start: int, end: int, further: bool = True) -> tuple[str, int] | None:
     """Where the function or class stands that this part of a file names, also through one name that the file gives it."""
-    words = {match[0]: bool(re.match(r"\s*\(", text[match.end():])) for match in _project_code.WORD.finditer(text) if match[0] not in _project_code.NO_NAME}
     code = project.sources.read(file)
-    for word in reversed([word for word, calls in words.items() if not calls] or list(words)):  # `wrap(handler)` is about the one it does not call.
+    words = {match[0]: (bool(re.match(r"\s*\(", code.bare[match.end():end])), match.start())
+             for match in _project_code.WORD.finditer(code.bare, start, end) if match[0] not in _project_code.NO_NAME}
+    for word, at in reversed([(word, at) for word, (called, at) in words.items() if not called] or [(word, at) for word, (_, at) in words.items()]):  # `wrap(handler)` is about the one it does not call.
         parts = [part for part in re.split(r"\.|::", word) if part not in _project_code.RECEIVERS]
-        if place := project.sources.place(word, file):
+        if place := project.sources.place(word, file, at):
             return place
         given = re.search(rf"\b{parts[-1]}\s*=(?!=)\s*[^\n(]*(\()?", code.text) if parts and further else None
         if given:
-            held = code.text[given.start():code.end(given.start(1)) + 1 if given[1] else given.end()].partition("=")[2]
-            if named := NAMED_CLASS.search(held):  # `view = get_class("shop.views", "CartView")`
+            held = code.text.index("=", given.start()) + 1, code.end(given.start(1)) + 1 if given[1] else given.end()
+            if named := NAMED_CLASS.search(code.text, *held):  # `view = get_class("shop.views", "CartView")`
                 modules = project.sources.modules
                 module = modules.file(modules.python(named["module"], file), file)
                 return project.sources.place(named["name"], module) if module else None
-            if place := _place_of(project, file, held, False):
+            if place := _place_of(project, file, *held, False):
                 return place
     return None
 

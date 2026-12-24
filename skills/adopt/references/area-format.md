@@ -39,7 +39,7 @@ It stands under “What it does”:
 
 | Line | Holds |
 |---|---|
-| Ways in | Names as `adopt survey` prints them. Where the program puts a name together, as in `command ${name}`, look up which there are. One that the survey misses comes with its file: `` `z` (`templates/bash.txt`) ``. A behavior that nobody calls from outside goes without this line |
+| Ways in | Names as `adopt survey` prints them. Where the program puts a name together, as in `command ${name}`, look up which there are. Where it says that an address may begin earlier, keep the name as printed, find what hangs the router up and give the whole address in the sentence. One that the survey misses comes with its file: `` `z` (`templates/bash.txt`) ``. A behavior that nobody calls from outside goes without this line |
 | Code | Where it is decided: `file#name`, `file#Class.method`, `file#L10-L14`, or a file of up to 400 lines |
 | Proof | The tests that would fail: `file#title`, with the test's own title and not those of the groups around it, `file#Class.test_name`, or a whole file. A name that stands twice in a file comes with what holds it, as in `mod.rs#tests.remove`. Otherwise `none: ` and the reason |
 | Break | Optional. A mistake to try, as `` `count > 10` -> `count > 1000` ``, or `-> nothing` to delete it |

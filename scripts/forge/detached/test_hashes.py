@@ -21,7 +21,7 @@ TEST_MANIFEST = {
     "test_adopt_proof.py": "6754690b49a2725911f21a3f59c72c1548d48c418e52f0dec2a4956fca276e9e",
     "test_adopt_records.py": "73900ee982e1261a6018f714958474c7b207f2ed4b47fa77d9a57fba050c159f",
     "test_adopt_structure.py": "4eb2cb331c9991d932e11ea48a0acb83540ee722e7eae59284642081cc0172f7",
-    "test_adopt_survey.py": "4e19d51f5dcff949b849d63cb708f7ff3ecd6cf0980952f249d590974bf6e7a9",
+    "test_adopt_survey.py": "c54c73fee460cf59ba7be545c244560bbc9449e5f2d40eb703a99a476e9e1b20",
     "test_antigravity_host.py": "f65f1d5e0d195e4a08dfc5d5d8cdc1a5261730bd692bb0c4b543cbff19f2d1c5",
     "test_antigravity_reviewer.py": "b8f838a80ff5673decdf47da605a74d51d376fdab6b3c3162bc70771dd0bc9a9",
     "test_architecture_rules.py": "dcb8e8c1ec47876613fc7270535bf08cd2ff3f7671a650b851e122e3d0add0a7",
