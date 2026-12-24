@@ -555,6 +555,7 @@ def reanchored_pair(planning: Path, target: Path, section: str, old: dict, decla
 
 def progress_events(planning: Path) -> list:
     """Saved progress events; unreadable progress fails naming its file, so it can be repaired."""
+    from ..core import models
     from ..implement import state
 
     path = storage.progress_path(planning / "implementation")
@@ -563,7 +564,7 @@ def progress_events(planning: Path) -> list:
     try:
         saved = storage.load_json(path)
     except ValueError as exc:
-        raise state.MutableStateError(f"Cannot read progress: {exc}; repair it, then rerun this command.") from exc
+        raise models.MutableStateError(f"Cannot read progress: {exc}; repair it, then rerun this command.") from exc
     return state.validate_implementation_progress(saved, path).get("events", [])
 
 

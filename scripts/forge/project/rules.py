@@ -23,6 +23,7 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from . import lessons as _lessons
 from . import rule_sources as _rule_sources
+from .rule_limits import DEFAULT_LIMIT, LESSON_BUDGET, MAX_LIMIT
 
 if TYPE_CHECKING:
     from ..changes.integrity import FileChange
@@ -33,11 +34,9 @@ VERDICTS_PATH = RECORD.with_name("rule-verdicts.json")
 RULINGS_LOG = RECORD.with_name("rule-decisions.md")
 # DEC-010: the first implement-setup writes this key, so a run without it started before the gate and only warns.
 CONFIG_KEY = "rules_gate"
-STAGES = ("plan", "finish")
 VERDICTS = ("followed", "not_applicable", "conflicting", "requires_decision")
 RULED = frozenset({"conflicting", "requires_decision"})
 PASSING = frozenset({"no_rules", "ruled", "conforming"})
-DEFAULT_LIMIT, MAX_LIMIT = 8, 50
 MAX_VERDICT_BYTES = 1024 * 1024
 # The record holds the verdicts beside the words, touched paths and rule ids the check selected with.
 MAX_RECORD_BYTES = 4 * MAX_VERDICT_BYTES
@@ -581,19 +580,19 @@ def _within_budget(matched: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
             size = len(entry["text"].encode())
             if entry["verdict_required"]:
                 binding, bound = binding + 1, bound + size
-            elif size > _lessons.BUDGET:
+            elif size > LESSON_BUDGET:
                 warnings.append(f"{entry['source']}: the lesson on line {entry['line']} is left out: its {size:,} "
-                                f"bytes exceed the {_lessons.BUDGET:,}-byte lessons budget; split it into smaller "
+                                f"bytes exceed the {LESSON_BUDGET:,}-byte lessons budget; split it into smaller "
                                 "lessons.")
                 continue
-            elif used + size > _lessons.BUDGET:
+            elif used + size > LESSON_BUDGET:
                 left += 1
                 continue
             used += size
         kept.append(entry)
     if left:
         warnings.append(_left_out(left))
-    if bound > _lessons.BUDGET:
+    if bound > LESSON_BUDGET:
         warnings.append(_binding_over(binding, bound))
     return kept, warnings, len(matched) - len(kept)
 
@@ -602,16 +601,16 @@ def _left_out(count: int) -> str:
     one = count == 1
     return (f"{count} more lesson{'' if one else 's'} that need{'s' if one else ''} no verdict "
             f"match{'es' if one else ''} here but {'is' if one else 'are'} left out past the "
-            f"{_lessons.BUDGET:,}-byte lessons budget.")
+            f"{LESSON_BUDGET:,}-byte lessons budget.")
 
 
 def _binding_over(count: int, size: int) -> str:
     if count == 1:
         return (f"The MUST or MUST NOT lesson that matches here holds {size:,} bytes, past the "
-                f"{_lessons.BUDGET:,}-byte lessons budget; it is listed, as it needs a verdict. Shorten it to keep "
+                f"{LESSON_BUDGET:,}-byte lessons budget; it is listed, as it needs a verdict. Shorten it to keep "
                 "reviews within the budget.")
     return (f"The {count} MUST or MUST NOT lessons that match here hold {size:,} bytes, past the "
-            f"{_lessons.BUDGET:,}-byte lessons budget; all are listed, as each needs a verdict. Merge, shorten or "
+            f"{LESSON_BUDGET:,}-byte lessons budget; all are listed, as each needs a verdict. Merge, shorten or "
             "retire some, or narrow their paths, to keep reviews within the budget.")
 
 
@@ -631,7 +630,7 @@ def select_command(args: argparse.Namespace) -> int:
     cut = len(matched) if limit is None else limit
     selected, omitted = matched[:cut], matched[cut:]
     reason = {} if selected else {
-        "reason": f"the lessons that match are left out past the {_lessons.BUDGET:,}-byte lessons budget" if dropped
+        "reason": f"the lessons that match are left out past the {LESSON_BUDGET:,}-byte lessons budget" if dropped
         else "no rule matches the touched files or words" if rules else "no governing rule exists in the target"}
     return _output.print_json({"success": True, "status": "selected" if selected else "none", **reason,
                                "touched": current.touched, "rules": selected, "omitted": omitted,
@@ -816,7 +815,7 @@ def _loaded_as(match: dict[str, Any]) -> dict[str, Any]:
 def _omitted(count: int, binding: int) -> str:
     one = count == 1
     return (f"{count} lesson{'' if one else 's'} that appl{'ies' if one else 'y'} here"
-            f"{f' ({binding} MUST or MUST NOT)' if binding else ''} did not fit the {_lessons.BUDGET:,}-byte budget; "
+            f"{f' ({binding} MUST or MUST NOT)' if binding else ''} did not fit the {LESSON_BUDGET:,}-byte budget; "
             "work from the lessons returned and select once per start: a later start whose touched files and words "
             f"match fewer lessons can load {'it' if one else 'them'}.")
 
@@ -848,10 +847,10 @@ def lessons_command(args: argparse.Namespace) -> int:
     places = {(lesson["source"], lesson["line"]): lesson for lesson in lessons}
     sizes = {place: len(lesson["text"].encode()) for place, lesson in places.items()}
     # A lesson larger than the budget never loads, so no narrower call would reach it.
-    fitting = [lesson for place, lesson in places.items() if sizes[place] <= _lessons.BUDGET]
+    fitting = [lesson for place, lesson in places.items() if sizes[place] <= LESSON_BUDGET]
     warnings += [f"{place[0]}: lesson '{lesson['title']}' never loads: its {sizes[place]:,} bytes exceed the "
-                 f"{_lessons.BUDGET:,}-byte budget; split it into smaller lessons."
-                 for place, lesson in places.items() if sizes[place] > _lessons.BUDGET]
+                 f"{LESSON_BUDGET:,}-byte budget; split it into smaller lessons."
+                 for place, lesson in places.items() if sizes[place] > LESSON_BUDGET]
     # An unscoped lesson matches by its title and by the `applies_when` that says when it holds.
     matched, _ = select([{**lesson, "title": f"{lesson['title']}\n{lesson['applies_when']}"} for lesson in fitting],
                         current.touched, current.context, None, current.folders)
@@ -864,21 +863,21 @@ def lessons_command(args: argparse.Namespace) -> int:
     # A MUST or MUST NOT lesson that applies here never gives way to an advisory one.
     ranked = {place: match for place, match, _ in sorted(found, key=lambda row: not row[2])}
     binding = {place for place, _, required in found if required}
-    whole = sum(sizes.values()) <= _lessons.BUDGET
+    whole = sum(sizes.values()) <= LESSON_BUDGET
     chosen, used = [], 0
     if whole:
         chosen = [*ranked.items(), *((place, {"by": "store"}) for place in places if place not in ranked)]
         used = sum(sizes.values())
     else:
         for place, match in ranked.items():
-            if used + sizes[place] <= _lessons.BUDGET:
+            if used + sizes[place] <= LESSON_BUDGET:
                 chosen.append((place, match))
                 used += sizes[place]
     omitted = len(ranked) - len(chosen) if not whole else 0
     left = len(binding.difference(place for place, _ in chosen))
     return _output.print_json({
         "success": True, "status": "none" if not chosen else "all" if whole else "selected",
-        "budget": _lessons.BUDGET, "used": used, "store": {"files": read, "lessons": len(lessons)},
+        "budget": LESSON_BUDGET, "used": used, "store": {"files": read, "lessons": len(lessons)},
         "touched": current.touched,
         "lessons": [{key: places[place][key] for key in ("title", "source", "line", "text")} | {"match": match}
                     for place, match in chosen],
@@ -895,48 +894,3 @@ def add_lesson_command(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         return _output.print_json({"success": False, "error": str(exc)}, 1)
     return _output.print_json(report)
-
-
-def add_commands(sub: Any, invoke_command: Any) -> None:
-    command = sub.add_parser("rules", help="Select the rules covering touched files; check one verdict per MUST rule.")
-    actions = command.add_subparsers(dest="rules_action", required=True)
-    descriptions = {"select": "Print, as JSON, the rules, ADRs and lessons that cover the touched files and words, "
-                              "MUST and MUST NOT ones first.",
-                    "check": "Check one verdict per MUST or MUST NOT rule the plan's change selects at a stage."}
-    for action in ("select", "check"):
-        parser = actions.add_parser(action, description=descriptions[action])
-        parser.set_defaults(func=invoke_command, handler=("project.rules", f"{action}_command"))
-        parser.add_argument("--planning-dir", required=action == "check",
-                            help="The plan's folder, whose section titles add words; goes with --stage.")
-        parser.add_argument("--stage", choices=STAGES, required=action == "check",
-                            help="plan adds the files the plan's sections own; finish adds the files its change "
-                                 "touched.")
-        parser.add_argument("--target-dir",
-                            help="The project folder; the plan's target, else the current folder, by default.")
-        parser.add_argument("--words", default="", help="Text whose words unscoped rules match by title.")
-        parser.add_argument("--limit", default=str(DEFAULT_LIMIT), help=f"Rules to select, 1 to {MAX_LIMIT}, or all.")
-        parser.add_argument("--touched", action="append", default=[], help="A touched path; repeatable.")
-        if action == "check":
-            parser.add_argument("--verdicts", required=True, help='JSON file holding {"verdicts": [...]}.')
-    lessons = sub.add_parser("lessons", help="Load the lessons a change needs, or add one.").add_subparsers(
-        dest="lessons_action", required=True)
-    addition = lessons.add_parser("add", description="Write one lesson, once it is known to load and is not said already.")
-    addition.set_defaults(func=invoke_command, handler=("project.rules", "add_lesson_command"))
-    addition.add_argument("--target-dir", help="The project folder that keeps the lessons; the current folder by default.")
-    addition.add_argument("--title", required=True, help="The rule in one sentence.")
-    addition.add_argument("--applies-when", required=True, help="The work this matters for.")
-    addition.add_argument("--retire-when", required=True, help="What makes it needless.")
-    addition.add_argument("--text", default="", help="The reason, and the right way.")
-    addition.add_argument("--paths", help="Globs the rule covers, separated by commas; ! excludes.")
-    addition.add_argument("--level", choices=_rule_sources.LEVELS, help="Make it a rule that plan review and Finish check. Needs --id.")
-    addition.add_argument("--id", help="A short name no other rule has.")
-    addition.add_argument("--file", help="The area it belongs to, such as jobs for lessons/jobs.md. Defaults to lessons.md.")
-    selection = lessons.add_parser(
-        "select", description="Print, as JSON, the lessons that apply to the touched files and words, MUST and "
-                              f"MUST NOT ones first, within {_lessons.BUDGET:,} bytes of lesson text.")
-    selection.set_defaults(func=invoke_command, handler=("project.rules", "lessons_command"))
-    selection.add_argument("--target-dir",
-                           help="The project folder that keeps the lessons; the current folder by default.")
-    selection.add_argument("--touched", action="append", default=[], help="A touched path; repeatable.")
-    selection.add_argument("--words", action="append", default=[],
-                           help="Text whose words unscoped lessons match by title and applies_when; repeatable.")

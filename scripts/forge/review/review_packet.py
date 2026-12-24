@@ -19,7 +19,7 @@ from ..checks import mutable_inputs, verification
 from ..core import markdown, output, redaction, storage
 from ..delivery import attestation, attestation_records
 from ..delivery.attestation_records import EvidenceError
-from ..implement import actions, state, state_first, usage
+from ..implement import actions, session_links, state, state_first
 from ..plan import artifacts
 from ..plan.ownership import extract_section_owned_paths
 from ..project import journeys
@@ -186,7 +186,7 @@ def _built_for(target: Path) -> str:
     change may not hold the packet. A linked worktree's own folder need not carry the repository's name; the one holding
     its Git data does."""
     try:
-        common = usage._common_dir(target)
+        common = session_links.git_common_dir(target)
         if common is None:  # outside Git
             return _code(_folder_name(target))
         holder = common.parent if common.name in (".git", ".bare") else common  # `app/.git`, or a bare `app.git`
@@ -671,8 +671,8 @@ def _in_repository(folder: Path, place: Path) -> bool:
     in another checkout of the repository or, outside Git, in `place` itself."""
     if storage.holds(exhibits.repository(place), folder):
         return True
-    checkout = usage._common_dir(next((part for part in (folder, *folder.parents) if part.is_dir()), None))
-    common = usage._common_dir(place)
+    checkout = session_links.git_common_dir(next((part for part in (folder, *folder.parents) if part.is_dir()), None))
+    common = session_links.git_common_dir(place)
     return checkout is not None and common is not None and checkout.samefile(common)
 
 

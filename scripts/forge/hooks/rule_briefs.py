@@ -18,6 +18,7 @@ from ..core import command_args as _command_args
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
+from ..project import rule_limits as _rule_limits
 from ..project import rule_sources as _rule_sources
 from ..project import rules as _rules
 from . import hook_calls as _hook_calls
@@ -352,7 +353,7 @@ def answer(event: dict[str, Any], *, host: str | None, target: str, session_limi
         _debug(f"rule source skipped: {warning}")
     picked = []
     for relative in files:
-        selected, omitted = _rules.select(rules, [relative], "", _rules.DEFAULT_LIMIT)
+        selected, omitted = _rules.select(rules, [relative], "", _rule_limits.DEFAULT_LIMIT)
         if selected:
             picked.append((relative, selected, omitted))
         else:

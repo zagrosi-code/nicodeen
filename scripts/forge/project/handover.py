@@ -43,19 +43,6 @@ NEEDED = (("goal", r"goal|aim|what this is for", "Say what the work is for, in t
 PAST = re.compile(r"(?:\bnot|n['\u2019]t) work|\b(?:dead end|tried|ruled out|failed|failures?\b|removed|gave up)", re.IGNORECASE)
 
 
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("handover", help="Leave a note for the next session, or show the last one with what changed since.")
-    actions = parser.add_subparsers(dest="handover_action", required=True)
-    save = actions.add_parser("save", help="Save the note of this branch, in a folder that Git ignores.")
-    save.add_argument("--target-dir", default=".")
-    save.add_argument("--note", required=True, help="The file that holds it, or - for standard input.")
-    show = actions.add_parser("show", help="Show the note of this branch, and what changed since.")
-    show.add_argument("--target-dir", default=".")
-    show.add_argument("--branch", help="Show the note of this branch instead.")
-    for action in (save, show):
-        action.set_defaults(func=invoke_command, handler=("project.handover", "run"))
-
-
 def _root(target: Path) -> tuple[Path, bool]:
     """The top of the project, and whether Git keeps it."""
     try:

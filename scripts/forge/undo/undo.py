@@ -28,33 +28,6 @@ from .undo_save import CLOSED, load_states, read_states, save
 from .undo_store import RESCUE, Store, UndoError, locate_store, still_there, store_beside
 
 
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("undo", help="List a project's saved states, or put files back as one of them holds them.")
-    actions = parser.add_subparsers(dest="undo_action", required=True)
-    for action, text in (("list", "Show the saved states, newest first, and what changed after each."),
-                         ("show", "Show what going back would change, without changing it."),
-                         ("restore", "Save the present state, then put the files back."),
-                         ("save", "Save the present state now.")):
-        command = actions.add_parser(action, help=text)
-        command.add_argument("--target-dir", default=".", help="The project folder; in a Git work tree, any folder of it.")
-        command.set_defaults(func=invoke_command, handler=("undo.undo", "run"))
-        if action == "save":
-            command.add_argument("--label", default="", help="What the state is, for the list.")
-        if action in ("show", "restore"):
-            command.add_argument("id", nargs="?", type=int,
-                                 help="A saved state from the list; by default, the start of the last turn that changed files.")
-            command.add_argument("--passed", action="store_true",
-                                 help="The newest saved state in which the finish check passed.")
-            command.add_argument("--path", dest="only", action="append", default=[], metavar="PATH",
-                                 help="Only this file or folder; repeat for more, each of which goes back to the last turn that "
-                                      "changed it.")
-        if action == "show":
-            command.add_argument("--diff", action="store_true", help="Add the changes as a patch, to undo part of a file by hand.")
-    from . import lost_files
-
-    lost_files.add_command(actions, invoke_command)
-
-
 def run(args: argparse.Namespace) -> int:
     try:
         payload, text = _answer(args)

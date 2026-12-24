@@ -11,37 +11,11 @@ import subprocess
 
 from ..checks.debt import ratchet as ratchet
 from ..core import markdown, output, storage, wording
+from .review_cli import MANUAL, METHODS
 
 NOTES = Path("implementation/code_review/prevention.json")
-MANUAL = ("judgement", "deferred")
-METHODS = ("architecture", "types", "static", "regression", *MANUAL)
 DETAILS = ("cause", "area", "owner", "gap", "expect_failure")
 ERRORS = (ValueError, OSError, RuntimeError, subprocess.SubprocessError)
-
-
-def add_commands(sub, invoke_command) -> None:
-    command = sub.add_parser("prevention", help="Link corrections to checks and compare project diagnostics.")
-    actions = command.add_subparsers(dest="prevention_action", required=True)
-    status_parser = actions.add_parser("status", help="Show current and stale links and recurring causes.")
-    status_parser.set_defaults(func=invoke_command, handler=("review.prevention", "status"))
-    parser = actions.add_parser("record", help="Link a confirmed finding to a control or explain the remaining work.")
-    parser.set_defaults(func=invoke_command, handler=("review.prevention", "record"))
-    for action in (status_parser, parser):
-        action.add_argument("--planning-dir", required=True)
-        action.add_argument("--target-dir")
-    parser.add_argument("--report", required=True, help="Saved review passed to review-findings check.")
-    parser.add_argument("--finding", required=True, help="Confirmed finding ID in the review, e.g. F1.")
-    parser.add_argument("--method", required=True, choices=METHODS)
-    for field in ("cause", "area", "owner"):
-        parser.add_argument(f"--{field}", required=True)
-    parser.add_argument("--gap", required=True, help="Remaining risk, or reason and removal condition for a deferral.")
-    parser.add_argument("--expect-failure", required=True, help="Exact output line identifying the counterexample.")
-    parser.add_argument("--section", help="Section with the captured rerun, required for automated checks.")
-    parser.add_argument("--expect-pass", help="Exact line reporting the passing control on the rerun.")
-    parser = actions.add_parser("ratchet", help="Fail on new project diagnostics, even when others were fixed.")
-    parser.set_defaults(func=invoke_command, handler=("review.prevention", "ratchet"))
-    parser.add_argument("--baseline", required=True, help="Approved project diagnostics JSON.")
-    parser.add_argument("--current", required=True, help="Current diagnostics JSON from the same project check.")
 
 
 def _digest(value) -> str:

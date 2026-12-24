@@ -41,16 +41,6 @@ DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", 
         "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none")
 
 
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("conflicts", help="Where a merge clashes and what each side wanted; once it is resolved, what either side lost.")
-    command.add_argument("--target-dir", default=".")
-    command.add_argument("--base", help="The branch that comes in. Defaults to the remote's default branch.")
-    finished = command.add_mutually_exclusive_group()
-    finished.add_argument("--commit", help="Check this finished merge commit, or a squashed one with the branch it took in as --base.")
-    finished.add_argument("--before", help="Check a finished rebase: the commit where the branch stood before it, such as `@{1}` right after it.")
-    command.set_defaults(func=invoke_command, handler=("pull_requests.pr_conflicts", "run"))
-
-
 def _changes(git: Git, *between: str) -> _loss.Changes:
     """What changed from one commit to another, to the index, or to the files on disk that Git knows."""
     ran = _integrity._checked(git.run(*DIFF, *between, fetch=True), "compare the sides")

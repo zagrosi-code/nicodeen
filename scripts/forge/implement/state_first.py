@@ -18,13 +18,13 @@ from typing import Any
 from ..checks import mutable_inputs, verification
 from ..core import markdown, output, policy, storage, wording
 from ..core.command_args import command
+from ..core.policy import STATUS_FILE
 from ..plan import artifacts, sections
 
 PLAN = "plan.md"
-STATUS = "status.json"
 NOTES = "notes.md"
 SNAPSHOT = "implementation/state-snapshot.json"
-BOOKKEEPING = (STATUS, NOTES, "implementation")  # Never observed: edits here never stale a receipt.
+BOOKKEEPING = (STATUS_FILE, NOTES, "implementation")  # Never observed: edits here never stale a receipt.
 MODE_RE = re.compile(r'"mode"\s*:\s*"(state-first|direct)"')
 STATES = ("pending", "active", "done")
 FILE_COLUMNS = {"files", "owns", "owned files"}
@@ -53,7 +53,7 @@ def record_mode(planning_dir: Path) -> str | None:
     be read, or broken JSON without that key, raises its error: taken for none, it would let a second plan be written
     over the run.
     """
-    path = storage.looked_up(planning_dir / STATUS)
+    path = storage.looked_up(planning_dir / STATUS_FILE)
     if not path.is_file() or path.is_symlink():
         return None
     try:
@@ -168,7 +168,7 @@ def draft(spec_file: Path) -> str:
 
 
 def load_status(planning_dir: Path) -> dict[str, Any]:
-    path = planning_dir / STATUS
+    path = planning_dir / STATUS_FILE
     status = storage.load_json(path) if path.is_file() and not path.is_symlink() else None
     sections = status.get("sections") if isinstance(status, dict) else None
     if (not isinstance(status, dict) or status.get("version") != 1 or status.get("mode") != "state-first"
@@ -220,7 +220,7 @@ def write_status(planning_dir: Path, status: dict[str, Any], tree: dict[str, str
     """Save state with the tree it describes, so status can list later edits."""
     tree = tree or observe_tree(planning_dir, target_dir(planning_dir, status))
     status["updated_at"] = storage.now_iso()
-    storage.write_json(planning_dir / STATUS, status)
+    storage.write_json(planning_dir / STATUS_FILE, status)
     storage.write_json(planning_dir / SNAPSHOT, {"version": 1, "written_at": status["updated_at"], "files": tree})
 
 
@@ -733,7 +733,7 @@ def options_used(args: argparse.Namespace) -> bool:
 def _existing_plan(planning_dir: Path) -> str | None:
     from ..plan import artifacts
 
-    for name in ("sections", STATUS, *policy.LEGACY_PLAN_FILES, "zagrosi_plan_config.json", "deep_plan_config.json"):
+    for name in ("sections", STATUS_FILE, *policy.LEGACY_PLAN_FILES, "zagrosi_plan_config.json", "deep_plan_config.json"):
         if (planning_dir / name).exists() or (planning_dir / name).is_symlink():
             return name
     plan = artifacts.plan_file(planning_dir)
@@ -785,7 +785,7 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
             errors, added, removed = (list(plan["errors"]), [], []) if plan["errors"] else _sync(status, plan)
             if first or added or removed:
                 if first:
-                    created.append(STATUS)
+                    created.append(STATUS_FILE)
                 write_status(planning_dir, status)
             if not (planning_dir / NOTES).exists():
                 created.append(NOTES)

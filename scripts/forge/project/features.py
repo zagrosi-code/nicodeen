@@ -8,23 +8,10 @@ from subprocess import TimeoutExpired
 import unicodedata
 
 from ..core import output, policy, storage, wording
-
-MAP = ".nicodeen/features.json"
+from ..core.policy import FEATURE_MAP
 BINDING = {"plan", "section", "journey"}
 FIELDS = BINDING | {"name", "aliases", "entry", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
-
-
-def add_commands(sub, invoke_command):
-    command = sub.add_parser("features", help="Find a project entry point and its current journey evidence.")
-    actions = command.add_subparsers(dest="feature_action", required=True)
-    for action, help_text in (("check", "Check the map's paths and journey references without running checks."),
-                              ("lookup", "Find a name, alias or exact UI route without running the driver.")):
-        parser = actions.add_parser(action, help=help_text)
-        parser.set_defaults(func=invoke_command, handler=("project.features", "run"))
-        parser.add_argument("--target-dir", default=".", help=f"Project root holding {MAP}.")
-        if action == "lookup":
-            parser.add_argument("query", help="Full feature name, alias or route.")
 
 
 def _key(text: str) -> str:
@@ -78,7 +65,7 @@ def _declaration(target: Path, row: dict) -> dict | None:
 
     def require(path):
         if not _check_managed_path(target, path, single_link=True):
-            raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {MAP}.")
+            raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {FEATURE_MAP}.")
 
     def resolve(field):
         try:
@@ -111,7 +98,7 @@ def _load_map(target: Path) -> tuple[list[dict], dict[str, list[dict]]]:
     from ..team import team_git
     from ..checks import verification
 
-    path = target / MAP
+    path = target / FEATURE_MAP
     if not verification._check_managed_path(target, path, single_link=True):
         return [], {}
     raw = storage.read_no_follow(str(path), 256 * 1024)
@@ -161,7 +148,7 @@ def _report(target: Path, query: str | None) -> dict:
 
     rows, index = _load_map(target)
     if not rows:
-        return {"status": "unconfigured", "error": f"No {MAP} in this project."}
+        return {"status": "unconfigured", "error": f"No {FEATURE_MAP} in this project."}
     names = [row["name"] for row in rows]
     selected = rows
     if query is not None:
@@ -226,7 +213,7 @@ def lookup(target: Path, query: str | None) -> dict:
     try:
         report = _report(storage.existing_path(target), query)
     except (ValueError, RecursionError, TypeError) as exc:
-        report = {"status": "invalid", "error": f"Check {MAP} and its journey declarations: {exc}"}
+        report = {"status": "invalid", "error": f"Check {FEATURE_MAP} and its journey declarations: {exc}"}
     except (OSError, RuntimeError, TimeoutExpired) as exc:
         report = {"status": "unavailable", "error": str(exc)}
     success = report["status"] in {"matched", "valid"}

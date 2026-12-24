@@ -359,7 +359,7 @@ def _made(unit_dir: Path, req_id: str) -> str | None:
     texts.update({name: storage.read_text(unit_dir / name) for name in policy.PLAN_FILES if storage.has_record(unit_dir / name)})
     if mode := state_first.record_mode(unit_dir):
         if mode == "direct":  # Passing one marks it as proven, which makes it no other check.
-            reds = storage.load_json(unit_dir / state_first.STATUS).get("reds")
+            reds = storage.load_json(unit_dir / policy.STATUS_FILE).get("reds")
             checks = [{**red, "proven": None} if isinstance(red, dict) else red for red in reds or []]
         else:
             checks = [entry.get("red") for entry in state_first.load_status(unit_dir)["sections"].values()]
@@ -600,7 +600,7 @@ def _reworked(unit_dir: Path, change: Change, before: str) -> bool:
     if _made(unit_dir, str(change.id)) == before:
         raise ValueError(f"{change.split} still has the plan and failing checks it had when {change.id} was settled: rework "
                          "it first")
-    status = storage.load_json(unit_dir / state_first.STATUS)
+    status = storage.load_json(unit_dir / policy.STATUS_FILE)
     tree = state_first.observe_tree(unit_dir, state_first.target_dir(unit_dir, status))
     if error := state_first.final_error(unit_dir, status, tree):
         raise ValueError(f"{change.split} is not reworked yet. {error}")

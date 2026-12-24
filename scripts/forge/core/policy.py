@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import re
 
+FEATURE_MAP = ".nicodeen/features.json"
+
+STATUS_FILE = "status.json"
+
+PLAN_CONFIGS = ("zagrosi_plan_config.json", "deep_plan_config.json")
+
 SPLIT_RE = re.compile(r"^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 SECTION_RE = re.compile(r"^section-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")

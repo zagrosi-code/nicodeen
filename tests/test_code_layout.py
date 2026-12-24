@@ -16,7 +16,6 @@ CEILINGS = {
     "brief": 650,
     "browser": 650,
     "build_measurements": 550,
-    "cli": 1_050,
     "compatibility": 900,
     "context": 600,
     "debugging": 750,
@@ -44,14 +43,13 @@ CEILINGS = {
     "review_map": 900,
     "review_packet": 800,
     "rule_sources": 650,
-    "rules": 950,
+    "rules": 900,
     "scheduling": 600,
     "sealed": 900,
     "security_doors": 1_050,
     "state": 550,
     "state_first": 850,
     "transaction_io": 850,
-    "usage": 600,
     "validation": 700,
     "why": 800,
 }
@@ -62,13 +60,12 @@ CYCLES = [
     "lessons rule_sources",
     "event_intake outcomes",
     "team_inbox team_state",
-    "pr_split pull_requests",
     "actions architecture artifacts attestation attestation_records before_runs brief build_measurements carried "
-    "change_snapshot compatibility context context_links debugging differential direct example_rounds features "
-    "flights gates group_evidence integrity journeys ledger mutable_inputs mutation mutation_plan mutation_stryker "
-    "own_change planning_contract projects proof_inputs provenance reanchor red_runs resume review_findings "
-    "review_map rules scheduling scoring sealed state state_first status team_plans team_workflow traceability "
-    "usage validation verification verification_allowance wrong_versions",
+    "change_snapshot command_guard compatibility context context_links debugging differential direct example_rounds "
+    "features flights gates group_evidence integrity journeys ledger mutable_inputs mutation mutation_plan "
+    "mutation_stryker own_change planning_contract projects proof_inputs provenance reanchor red_runs resume "
+    "review_findings review_map rules scheduling scoring sealed session_links state state_first status team_plans "
+    "team_workflow traceability usage validation verification verification_allowance wrong_versions",
 ]
 # The loader in scripts/zagrosi_skills.py sets these on the package, so they name no module.
 LOADER_NAMES = {"CLI_PATH", "MODULE_NAMES", "verify_sources", "exact_handoff_cli_shape", "selects_handoff"}

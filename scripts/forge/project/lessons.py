@@ -19,16 +19,13 @@ import unicodedata
 from ..core import markdown as _markdown
 from ..core import policy as _policy
 from ..core import storage as _storage
+from . import rule_limits as _rule_limits
 from . import rule_sources as _rule_sources
+from .rule_limits import LESSON_BYTES, LESSON_ENTRIES
 
 # DEC-003: a Forge-era target keeps its lessons in `.forge`; receipts ignore the store's files.
 PATHS = tuple(f"{state}/lessons.md" for state in _policy.STATE_DIRS)
 FOLDERS = tuple(f"{state}/lessons" for state in _policy.STATE_DIRS)
-# Each file stays small enough to read and edit whole: retire, merge or move entries before adding to a full one.
-MAX_ENTRIES = 30
-MAX_BYTES = 12_000
-# DEC-002: the most `lessons select` loads at once, what one full file holds.
-BUDGET = MAX_BYTES
 FIELDS = ("applies_when", "retire_when")
 # Rule fields count only in the `name: value` lines directly under the title, so prose further down never parses
 # as one.
@@ -157,8 +154,8 @@ def _read(target_dir: Path, name: str, most: int | None = None) -> _File:
     # Count the bytes every checkout shares: no byte order mark, LF line endings.
     data = data.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
     problems = []
-    if len(data) > MAX_BYTES:
-        problems.append(f"{name} has {len(data)} bytes; the cap is {MAX_BYTES}. Retire or merge entries.")
+    if len(data) > LESSON_BYTES:
+        problems.append(f"{name} has {len(data)} bytes; the cap is {LESSON_BYTES}. Retire or merge entries.")
     try:
         text: str | None = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -246,7 +243,7 @@ def _fields(title: str, lines: list[str], title_line: int) -> tuple[dict[str, st
                        "starting with a letter or digit.")
     if value := fields.get("level"):
         level = " ".join(value.upper().split())
-        if level not in _rule_sources.LEVELS:
+        if level not in _rule_limits.LEVELS:
             defects.append(f"Lesson '{title}' has level {value!r}; use MUST, MUST NOT, SHOULD or SHOULD NOT.")
         elif "id" not in fields:
             defects.append(f"Lesson '{title}' has a level but no id.")
@@ -305,10 +302,10 @@ def check(target_dir: Path) -> dict[str, Any] | None:
     listed, full = [], False
     for file in store.files:
         problems.extend(file.problems)
-        if len(file.entries) > MAX_ENTRIES:
-            problems.append(f"{file.path} has {len(file.entries)} entries; the cap is {MAX_ENTRIES}. "
+        if len(file.entries) > LESSON_ENTRIES:
+            problems.append(f"{file.path} has {len(file.entries)} entries; the cap is {LESSON_ENTRIES}. "
                             "Retire or merge entries.")
-        full = full or len(file.entries) > MAX_ENTRIES or file.size > MAX_BYTES
+        full = full or len(file.entries) > LESSON_ENTRIES or file.size > LESSON_BYTES
         warnings += [*file.warnings, *(warning for entry in file.entries for warning in entry["warnings"])]
         problems.extend(problem for entry in file.entries for problem in entry["problems"])
         listed.append({"path": file.path, "entries": len(file.entries), "bytes": file.size})
@@ -422,7 +419,7 @@ def add(target_dir: Path, title: str, *, file: str | None = None, text: str = ""
             raise ValueError("The lesson must read as one entry: a plain title, no heading in its text, and no comment or code block left open in it or before it.")
         if problems := entries[-1]["problems"] + entries[-1]["warnings"]:
             raise ValueError(" ".join(problems))
-        if len(entries) > MAX_ENTRIES or len(after.encode()) > MAX_BYTES:
+        if len(entries) > LESSON_ENTRIES or len(after.encode()) > LESSON_BYTES:
             raise ValueError(f"{name} is full. {FULL.format(folder=f'{state}/lessons')}")
         path = target_dir / name
         path.parent.mkdir(parents=True, exist_ok=True)

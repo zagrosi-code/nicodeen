@@ -8,11 +8,12 @@ import uuid
 
 from ..core import policy, session as command_session, storage
 from ..install import hosts
+from ..core.models import TeamError
 from . import team_dependencies, team_inbox
 from .team_config import LocalTeam, marker_file
 from .team_git import GitBoard, Repository, Snapshot, _run, local_state
-from .team_state import (TeamError, is_plain_text, new_board, normalize_paths, paths_cover, require_session,
-                         validate_session, with_session, without_session)
+from .team_state import (is_plain_text, new_board, normalize_paths, paths_cover, require_session, validate_session,
+                         with_session, without_session)
 
 _KEEP_PLAN = object()
 _KEEP_DEPENDENCIES = object()

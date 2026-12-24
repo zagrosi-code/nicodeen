@@ -15,14 +15,11 @@ from ..core import quality as _quality
 from ..core import quality_profiles as _quality_profiles
 from ..core import storage as _storage
 from ..core import wording as _wording
+from ..core.models import MutableStateError
 from ..plan import sections as _sections
 
 if TYPE_CHECKING:
     from ..checks.mutable_inputs import Moved
-
-
-class MutableStateError(ValueError):
-    """Saved mutable workflow data cannot safely be read or replaced."""
 
 
 class TargetUnsure(MutableStateError):

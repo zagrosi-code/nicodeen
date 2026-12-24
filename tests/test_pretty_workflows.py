@@ -59,7 +59,7 @@ def test_redirected_pretty_preserves_results_and_exit_codes(forge, monkeypatch, 
 def test_redirected_inbox_preserves_recipient_and_message(forge, monkeypatch):
     request = {"id": "1", "state": "requested", "commit": "abc", "author": "Alex",
                "accepted_by": None, "recipient": "Sam", "text": "Check café.py", "result": None}
-    monkeypatch.setattr(forge.team_cli, "_dispatch", lambda args: {"success": True, "inbox": [request]})
+    monkeypatch.setattr(forge.team_commands, "_dispatch", lambda args: {"success": True, "inbox": [request]})
     code, text = redirected(forge, "cp1252", "team", "inbox", "--session", "s", "--generation", "g", "--pretty")
     assert code == 0 and "Alex -> Sam: Check café.py" in text
 

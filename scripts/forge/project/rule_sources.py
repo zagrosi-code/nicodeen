@@ -29,7 +29,6 @@ OWN_RULE_FOLDER = ".nicodeen/rules"
 MAX_BYTES = 256 * 1024
 MAX_DEPTH = 32
 DECISION_CHARS = 500
-LEVELS = ("MUST", "MUST NOT", "SHOULD", "SHOULD NOT")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # DEC-005: statuses that keep an ADR or rule file from governing win over those that let it govern.
 # adr-tools spells a supersession "Superceded".

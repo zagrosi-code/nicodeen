@@ -29,11 +29,11 @@ def _no_brief(planning: Path) -> dict[str, Any]:
     """What `resume` answers where `run_view` finds no brief: for a file in a run, `resume` on the run's folder; else
     the `status` command, named only once it has read the run. Where `status` cannot, its refusal is the answer."""
     from ..plan import gates
-    from ..team import team_workflow
+    from ..team import command_guard
 
     answer = {"success": False, "error_code": "no-resume-brief", "error": f"No resume brief for {planning}."}
     run = _run_folder(planning)
-    team_workflow.check_records(run)  # As for a command given the run's folder.
+    command_guard.check_records(run)  # As for a command given the run's folder.
     if run != planning and run_view(run):
         hint, command = "Pass its run's folder.", ["resume", "--planning-dir", str(run)]
     else:

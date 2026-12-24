@@ -10,7 +10,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from itertools import chain
 
-from ..core import markdown
+from ..core import markdown, models
 from ..team import team_state
 
 
@@ -287,7 +287,7 @@ class Index:
         for row in rows:
             try:
                 row["peers"] = self._peers(row["path"])
-            except team_state.TeamError:
+            except models.TeamError:
                 row["peers"] = []
                 gaps.append(f"{row['path']}: cannot compare this path with team reservations.")
         if any(row["confidence"] == "uncertain" for row in rows):

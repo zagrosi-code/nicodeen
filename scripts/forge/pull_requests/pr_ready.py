@@ -115,16 +115,6 @@ def kind(path: str) -> str:
             else "code" if suffix in _leftovers.HASH or suffix in _leftovers.SLASH else "docs" if suffix in _finish_check.DOCS else "other")
 
 
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("ready", help="Check this branch and its pull request text before a reviewer sees them.")
-    command.add_argument("--target-dir", default=".")
-    command.add_argument("--base", help="The branch it goes into. Defaults to the remote's default branch.")
-    command.add_argument("--body-file", help="The pull request text, in Markdown.")
-    command.add_argument("--title", default="")
-    command.add_argument("--since", help="The commit reviewers saw: also check what changed after it.")
-    command.set_defaults(func=invoke_command, handler=("pull_requests.pr_ready", "run"))
-
-
 def _git(root: Path, *args: str) -> str:
     return _provenance.git(root, *args, check=False) or ""
 

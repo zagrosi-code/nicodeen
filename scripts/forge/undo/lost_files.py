@@ -115,19 +115,6 @@ def _matches(name: str, want: str) -> bool:
     return want in (".", name, last) or name.startswith(f"{want}/") or fnmatchcase(name, want) or fnmatchcase(last, want)
 
 
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("find", help="Look for lost versions of a file in saved states, Git, session records and "
-                                              "editor history, and copy them into a new folder.")
-    command.add_argument("wanted", nargs="+", metavar="FILE",
-                         help="A path from the project folder or from the top of its Git work tree, a folder, a bare name or a glob.")
-    command.add_argument("--target-dir", default=".", help="The project folder, even one that is gone.")
-    command.add_argument("--out", help="A new or empty folder for the copies; a temporary one by default.")
-    command.add_argument("--days", type=int, default=DAYS, help="How many days of session records to read.")
-    command.add_argument("--limit", type=int, default=VERSIONS, help="How many versions of each file to copy, 0 for all. The newest of "
-                                                                     "each day and of each place come besides.")
-    command.set_defaults(func=invoke_command, handler=("undo.lost_files", "run"))
-
-
 # Where to look. Each place yields what it saw; one that cannot be read is reported, and the others still count.
 
 def _states(search: Search) -> Iterator[Seen]:

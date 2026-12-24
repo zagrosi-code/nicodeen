@@ -12,9 +12,9 @@ import subprocess
 from typing import Any, NamedTuple
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, models, output, readable_run, storage, wording
+from ..core import markdown, models, output, policy, readable_run, storage, wording
 from ..core.command_args import command
-from ..implement import actions, state, state_first, usage
+from ..implement import actions, state, state_first
 from ..plan import ownership, sections
 from . import brief, journeys, projects
 
@@ -313,7 +313,7 @@ def _section(name: str, unit: _Records) -> dict[str, Any]:
 
 def planned_unit(unit_dir: Path) -> Unit:
     progress = sections.check_section_progress(unit_dir)
-    if progress["state"] == "no_index" and not any((unit_dir / name).is_file() for name in usage.PLAN_CONFIGS):
+    if progress["state"] == "no_index" and not any((unit_dir / name).is_file() for name in policy.PLAN_CONFIGS):
         return Unit("unplanned", {}, {})
     if progress["state"] == "invalid_index":
         raise ValueError(f"{unit_dir / 'sections/index.md'} is invalid: {'; '.join(progress.get('errors', []))}")
@@ -349,7 +349,7 @@ def _final_passed(unit_dir: Path, mode: str) -> bool:
     it lists was done and, for Direct, its review. Its tree is not hashed here: the unit's own status says whether that
     suite still matches."""
     try:
-        saved = storage.load_json(unit_dir / state_first.STATUS)
+        saved = storage.load_json(unit_dir / policy.STATUS_FILE)
     except (OSError, ValueError):
         return False
     final = saved.get("final") if isinstance(saved, dict) else None

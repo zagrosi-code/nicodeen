@@ -14,7 +14,7 @@ def _gated_plan(planning: Path) -> Path | None:
     """The plan whose implementation the Stop gate checks for a path, the one `status` reads there; None where there is
     none, as in a run of another kind. A path the system cannot follow raises its error."""
     from ..implement import direct, state_first, status
-    from ..team import team_workflow
+    from ..team import command_guard
 
     _storage.looked_up(planning)
     if planning.name == "sections" and not os.path.lexists(planning):
@@ -23,7 +23,7 @@ def _gated_plan(planning: Path) -> Path | None:
     os.stat(f"{found}/")  # Refuses a file or a link that leads nowhere, as to a volume not mounted now.
     plan = status.planning_folder(str(planning)) if found == planning else None
     # A prepared plan that no longer validates, such as one moved away, cannot be checked either.
-    team_workflow.prepared_plans([planning, *([plan] if plan else [])])
+    command_guard.prepared_plans([planning, *([plan] if plan else [])])
     if plan is None or status.detached(str(plan)) or direct.active(plan) or state_first.active(plan):
         return None
     if not os.path.lexists(plan / "implementation"):
@@ -40,12 +40,12 @@ def stop_check(planning: Path) -> tuple[str | None, str | None]:
     from ..implement import actions, carried, state
     from ..checks import mutable_inputs, verification
     from ..plan import sections
-    from ..team import team_workflow
+    from ..team import command_guard
 
     if (planning := _gated_plan(planning)) is None:
         return None, None
     # As status refuses one, in a Debug case's folder too: whatever a record it cannot read holds may be work.
-    team_workflow.check_records(planning)
+    command_guard.check_records(planning)
     records = planning / "implementation"
     started = _storage.has_record(state.implementation_state_path(planning))
     progress = _storage.progress_path(records)

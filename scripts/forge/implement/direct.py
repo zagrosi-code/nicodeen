@@ -18,7 +18,7 @@ from typing import Any
 
 from ..changes import diffs, integrity
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, storage, wording
+from ..core import markdown, output, policy, storage, wording
 from ..core.command_args import command
 from ..plan import artifacts, sections
 from . import state_first
@@ -57,7 +57,7 @@ def _captured(value: Any) -> bool:
 
 
 def load(planning_dir: Path) -> dict[str, Any]:
-    path = planning_dir / state_first.STATUS
+    path = planning_dir / policy.STATUS_FILE
     record = storage.load_json(path) if path.is_file() and not path.is_symlink() else None
     if (not isinstance(record, dict) or record.get("version") != 1 or record.get("mode") != MODE
             or not all(isinstance(record.get(key), str) and record[key]

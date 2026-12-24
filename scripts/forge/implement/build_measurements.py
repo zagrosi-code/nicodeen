@@ -440,7 +440,8 @@ def _read_checks(planning, names, observations):
 
 
 def _groups(files, planning, known, observations):
-    from ..team import group_evidence, team_git, team_plans, team_state
+    from ..core import models
+    from ..team import group_evidence, team_git, team_plans
 
     if not files:
         return []
@@ -455,7 +456,7 @@ def _groups(files, planning, known, observations):
             canonical = planning.relative_to(repo.root).as_posix()
             records, _ = team_plans._bundle(repo, canonical)
             digest = team_plans._digest(records)
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError(f"Reading a group requires its committed plan: {exc}") from exc
     groups = []
     for file in files:

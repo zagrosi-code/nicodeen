@@ -55,24 +55,6 @@ RISKS = {
 }
 
 
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("pr", help="Check a pull request before review, read what blocks it, or sort the open ones. It never posts.")
-    actions = parser.add_subparsers(dest="pr_action", required=True)
-    from . import pr_conflicts, pr_ready, pr_split
-
-    for module in (pr_ready, pr_split, pr_conflicts):
-        module.add_command(actions, invoke_command)
-    for action, text in (("status", "Failing checks, open review threads and conflicts of one pull request."),
-                         ("queue", "The open pull requests, sorted by who has to act and what to read first.")):
-        command = actions.add_parser(action, help=text)
-        command.add_argument("--target-dir", default=".")
-        command.add_argument("--repo", help="OWNER/NAME, or HOST/OWNER/NAME. Defaults to this repository's remote.")
-        if action == "status":
-            command.add_argument("number", nargs="?", type=int, help="Defaults to the pull request of the current branch.")
-            command.add_argument("--logs", action="store_true", help="Add the end of each failing GitHub Actions job's log.")
-        command.set_defaults(func=invoke_command, handler=("pull_requests.pull_requests", "run"))
-
-
 # Talking to GitHub.
 
 def _gh(host: str, *args: str) -> str:

@@ -449,7 +449,7 @@ def _plan_target(planning: Path) -> Path | None:
     none or cannot be read, so a damaged plan never stops a capture."""
     try:
         if state_first.record_mode(planning):
-            status = storage.load_json(planning / state_first.STATUS)
+            status = storage.load_json(planning / policy.STATUS_FILE)
             named = status.get("target_dir") if isinstance(status, dict) else None
             return state_first.target_dir(planning, status) if isinstance(named, str) and named else None
         return mutable_inputs.target_directory(planning) if load_implementation_config(planning).get("target_dir") else None

@@ -665,8 +665,8 @@ def test_finish_learns_from_the_run() -> None:
                  "Receipts ignore the lessons file", "expand your reservation", "`lessons` gate",
                  "Retire each entry whose `retire_when` holds"):
         assert rule in learn, rule
-    lessons = load_zagrosi_module().lessons
-    assert f"{lessons.MAX_ENTRIES} entries and {lessons.MAX_BYTES:,} bytes" in learn
+    limits = load_zagrosi_module().rule_limits
+    assert f"{limits.LESSON_ENTRIES} entries and {limits.LESSON_BYTES:,} bytes" in learn
     research = " ".join((ROOT / "skills/plan/references/research.md").read_text(encoding="utf-8").split())
     # Finish edits the file, so plans quote it; anyone with write access can add an entry.
     for rule in ("`.nicodeen/lessons.md`", "Forge-era `.forge/lessons.md`", "`applies_when` matches", "`retire_when`", "never link the file",
@@ -821,7 +821,7 @@ def test_debug_and_implement_reach_the_learning_loop() -> None:
 
 def test_lessons_load_through_lessons_select() -> None:
     forge = load_zagrosi_module()
-    parser, budget = forge.cli.build_parser(), forge.lessons.BUDGET
+    parser, budget = forge.cli.build_parser(), forge.rule_limits.LESSON_BUDGET
     # Every documented command parses to the selection that keeps each load within its budget.
     prefix = 'python3 "{plugin_root}/scripts/zagrosi_skills.py" lessons select '
     lines = [line for path in (*ROOT.glob("skills/**/*.md"), *ROOT.glob("docs/*.md"))

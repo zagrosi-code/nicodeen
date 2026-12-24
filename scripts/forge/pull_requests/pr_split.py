@@ -47,17 +47,6 @@ print(*sys.path, sep="\\n")"""
 PACKAGES = re.compile(_pull_requests.RISKS["dependencies"] + r"|(?:^|/)(?:package-lock\.json|[\w-]+\.lock|[\w-]+-lock\.yaml|go\.sum)$")
 
 
-def add_command(actions, invoke_command) -> None:
-    command = actions.add_parser("split", help="Check a branch that was split into steps: nothing is lost, and each step works alone.")
-    command.add_argument("--target-dir", default=".")
-    command.add_argument("--whole", required=True, help="The branch that was split.")
-    command.add_argument("--step", dest="steps", action="append", required=True, help="A step's branch. Repeat, in the order they land.")
-    command.add_argument("--base", help="The branch they go into. Defaults to the remote's default branch.")
-    command.add_argument("--timeout", type=float, default=900, help="Seconds the check may take on one step.")
-    command.add_argument("command_argv", nargs=argparse.REMAINDER, help="The check to run on each step, after --.")
-    command.set_defaults(func=invoke_command, handler=("pull_requests.pr_split", "run"))
-
-
 def _start(root: Path, into: str, tips: dict[str, str]) -> str:
     """The newest commit of the base that the whole or a step holds, so that later work on the base counts for none of them."""
     starts = []

@@ -27,6 +27,7 @@ SHARED_DIRECTORY = ".forge-shared-documents"
 
 
 def shared_documents(meta: dict) -> list[str]:
+    from ..core import models
     from ..team import team_state
 
     if "shared_documents" not in meta:
@@ -40,7 +41,7 @@ def shared_documents(meta: dict) -> list[str]:
                     or any(part.casefold() in {".git", "implementation", "node_modules", SHARED_DIRECTORY}
                            for part in name.split("/"))):
                 raise ValueError("shared_documents requires explicit portable Markdown paths outside private directories.")
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError("Invalid shared_documents path: " + str(exc)) from exc
     if len({team_state._portable(name) for name in names}) != len(names):
         raise ValueError("shared_documents repeats a portable path.")
@@ -74,7 +75,8 @@ class SharedDocuments:
 
 def _shared_paths(planning: Path, plan_metadata: dict | None) -> SharedDocuments | None:
     from . import artifacts
-    from ..team import team_git, team_plans, team_state
+    from ..core import models
+    from ..team import team_git, team_plans
 
     if plan_metadata is None:
         descriptor = artifacts.compact_plan_descriptor(planning)
@@ -86,14 +88,14 @@ def _shared_paths(planning: Path, plan_metadata: dict | None) -> SharedDocuments
     if marker.exists():
         try:
             prepared = team_plans.validate(planning)
-        except team_state.TeamError as exc:
+        except models.TeamError as exc:
             raise ValueError(str(exc)) from exc
         return SharedDocuments(names, prepared["path"], planning / SHARED_DIRECTORY)
     if any(part == ".git" for part in planning.parts):
         raise ValueError("A private prepared plan requires its bound marker for shared documents.")
     try:
         git_root = Path(team_git._path_output(planning, "rev-parse", "--show-toplevel")).resolve()
-    except team_state.TeamError as exc:
+    except models.TeamError as exc:
         raise ValueError("Shared documents require a plan inside a Git worktree.") from exc
     if any((git_root / name).is_relative_to(planning) for name in names):
         raise ValueError("shared_documents names documents outside the planning directory.")
@@ -239,11 +241,12 @@ def linked_contracts(
                 if path.stat().st_size > MAX_SOURCE_BYTES:
                     raise ValueError(f"Linked contract exceeds the {MAX_SOURCE_BYTES}-byte limit: {path}")
                 if shared_file:
-                    from ..team import team_plans, team_state
+                    from ..core import models
+                    from ..team import team_plans
 
                     try:
                         texts[path] = team_plans._read(path, MAX_SOURCE_BYTES).decode("utf-8")
-                    except team_state.TeamError as exc:
+                    except models.TeamError as exc:
                         raise ValueError(str(exc)) from exc
                 else:
                     texts[path] = _storage.read_text(path)

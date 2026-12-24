@@ -11,7 +11,7 @@ import stat
 import tempfile
 from urllib.parse import unquote, urlsplit
 
-from ..core import markdown, policy, storage
+from ..core import markdown, models, policy, storage
 from ..implement import actions
 from ..plan import artifacts, context_links
 from . import team_git, team_state
@@ -33,7 +33,7 @@ _EXCLUDED_DIRS = {'implementation', '.git', '.zagrosi-project', '.deep-project',
 
 
 def _fail(message, code='team-plan-invalid'):
-    raise team_state.TeamError(code, message)
+    raise models.TeamError(code, message)
 
 
 def _json(value):
@@ -432,7 +432,7 @@ def validate(planning, target=None):
     try:
         return _validate(storage.absolute_path_no_follow(planning), target)
     except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
-        raise team_state.TeamError('team-plan-invalid', 'Could not validate the prepared plan; preserve its files before recovery.') from exc
+        raise models.TeamError('team-plan-invalid', 'Could not validate the prepared plan; preserve its files before recovery.') from exc
 
 
 def prepare(planning, target):
@@ -490,4 +490,4 @@ def prepare(planning, target):
                                                        '--sections-dir', str(workspace / 'sections'))},
                 'next_action': 'Reserve a task for this prepared plan, then run the normal implementation admission checks.'}
     except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
-        raise team_state.TeamError('team-plan-invalid', 'Could not prepare the committed plan; preserve its files and inspect the canonical contract.') from exc
+        raise models.TeamError('team-plan-invalid', 'Could not prepare the committed plan; preserve its files and inspect the canonical contract.') from exc

@@ -88,9 +88,9 @@ def left_alone(present: Present, states: list[dict[str, Any]], names: list[str])
 
 
 def current_session() -> str | None:
-    from ..implement import usage
+    from ..implement import session_links
 
-    current = usage._session()
+    current = session_links.host_session()
     return current[1] if current else None
 
 

@@ -11,7 +11,7 @@ from ..changes import change_snapshot, impact
 from ..changes.provenance import git, repo_root
 from ..core import output
 from ..team import team
-from ..team.team_state import TeamError
+from ..core.models import TeamError
 
 EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?"
                     r"(?:class|interface|function|type|const|let|var|enum)\s+([\w$]+)", re.MULTILINE)

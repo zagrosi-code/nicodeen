@@ -11,44 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from ..core import output, storage, wording
-
-ROLES = ("lookup", "research", "section-review", "whole-review", "test-author", "debug", "user-test", "writer")
+from .review_cli import PREFERENCES, ROLES
 TIERS = ("fast", "economy", "mid", "capable")
-PREFERENCES = ("balanced", "speed", "cost", "quality")
-LEVELS = ("low", "medium", "high")
 SCHEMA = "nicodeen-model-route-v1"
 DEFAULT = "host default"
-
-
-def add_command(sub, invoke) -> None:
-    parser = sub.add_parser("route-model", help="Select one model, record a host result or run one approved packet review.")
-    parser.add_argument("--role", choices=ROLES, required=True)
-    parser.add_argument("--task", help="Stable task or section label for this delegation.")
-    parser.add_argument("--complexity", choices=LEVELS, default="low")
-    parser.add_argument("--risk", choices=LEVELS, default="low")
-    parser.add_argument("--preference", choices=PREFERENCES)
-    parser.add_argument("--policy", help="Explicit JSON with preference, tiers and role overrides.")
-    parser.add_argument("--model", help="Explicit choice, overriding the policy. Defaults to the active host.")
-    parser.add_argument("--provider", help="Pair with --model for a specific reviewer.")
-    parser.add_argument("--available-model", action="append", help="Exact model the host permits, repeatable.")
-    parser.add_argument("--retry-of", help="A saved failed first attempt for the same task.")
-    parser.add_argument("--allow-escalation", action="store_true", help="Approve the single retry.")
-    parser.add_argument("--output", help="Save the route or the packet review with its route.")
-    packet = parser.add_argument_group("external read-only packet")
-    packet.add_argument("--allow-provider", help="One provider the user and host permit to receive this packet.")
-    packet.add_argument("--input", help="Send this bounded packet once. Omit for selection only.")
-    packet.add_argument("--adapter", help="Explicit adapter for a custom provider.")
-    packet.add_argument("--timeout", type=float, default=120)
-    observation = parser.add_argument_group("host observation")
-    observation.add_argument("--outcome", choices=("succeeded", "failed"))
-    observation.add_argument("--observed-model", help="Exact model ID reported by the host, if known.")
-    observation.add_argument("--seconds", type=float)
-    observation.add_argument("--input-tokens", type=int)
-    observation.add_argument("--output-tokens", type=int)
-    cost = observation.add_mutually_exclusive_group()
-    cost.add_argument("--cost-usd", type=float)
-    cost.add_argument("--estimated-cost-usd", type=float)
-    parser.set_defaults(func=invoke, handler=("review.routing", "run"))
 
 
 def _identifier(value: Any) -> bool:

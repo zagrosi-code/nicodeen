@@ -47,19 +47,6 @@ BROKEN = {".py": 'raise RuntimeError("broken on purpose")\n', ".rb": 'raise "bro
 Row = tuple[str, int, list[_line_mutants.Mistake]]  # A file, a line, and the mistakes to try there.
 
 
-def add_commands(sub, invoke_command) -> None:
-    parser = sub.add_parser("test-gaps", help="Make small mistakes in changed lines, in a copy, and list those no test notices.")
-    parser.add_argument("--target-dir", default=".")
-    parser.add_argument("--base", help="Where the change starts. Defaults to where the branch left the default branch.")
-    parser.add_argument("--file", dest="places", action="append", default=[], metavar="PATH[:FIRST-LAST]",
-                        help="Try this whole file, or these lines of it, instead of the change. Repeat for more.")
-    parser.add_argument("--budget", type=float, default=100, help="Seconds to spend. The default ends before Claude Code stops a command.")
-    parser.add_argument("--keep-env", action="append", default=[], metavar="NAME",
-                        help="Pass this variable to the copy although its name looks secret; repeat for more.")
-    parser.add_argument("command_argv", nargs=argparse.REMAINDER, help="The test command, after --.")
-    parser.set_defaults(func=invoke_command, handler=("testing.mutation_gaps", "run"))
-
-
 class Source(NamedTuple):
     """The text of a file, and what gives exactly the same bytes back."""
     text: str
