@@ -665,10 +665,12 @@ def _tidy(store: Store, saved: dict[str, Any]) -> None:
     """Drop states past the limits, with the content only they held; failing to is no reason to fail a save. The newest
     stays, and so do those of an undo that has not finished."""
     states, newest, stopped = saved["states"], saved["states"][-1], _stopped(saved)
-    spared = {newest["id"], stopped.get("first"), *(goal for goal, _ in stopped.get("picks", ()))}
     oldest = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
+    recent = {state["id"] for state in states if datetime.fromisoformat(state["at"]) >= oldest}
+    spared = {newest["id"], stopped.get("first"), *(goal for goal, _ in stopped.get("picks", ())),
+              *(state["id"] for state in states if state["kind"] == "aside" and state["id"] in recent)}  # Only they hold that work.
     keep = [state for number, state in enumerate(states, KEEP - len(states))
-            if state["id"] in spared or number >= 0 and datetime.fromisoformat(state["at"]) >= oldest]
+            if state["id"] in spared or number >= 0 and state["id"] in recent]
     try:
         full = newest["id"] % TIDY_EVERY == 0 and _older(store, newest) > STORE_LIMIT
         if full:
@@ -1363,6 +1365,7 @@ def _title(state: dict[str, Any]) -> str:
     said = {"turn": f"before “{label}”" if label else "before a prompt",
             "command": f"before running “{label}”" if label else "before a command",
             "passed": f"passed {label}",
+            "aside": f"with {label}",
             "saved": f"saved as “{label}”" if label else "saved by hand"}.get(state["kind"], label)
     return " · ".join((str(state["id"]), _output.when(datetime.fromisoformat(state["at"])), said)) + (
         " (taken back)" if state.get("undone") else "")

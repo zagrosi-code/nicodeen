@@ -203,6 +203,8 @@ def _next(planning_dir: Path, record: dict[str, Any], current: dict[str, str] | 
     def direct(stage: str, *extra: str) -> list[str]:
         return command("direct", "--planning-dir", str(planning_dir), "--stage", stage, *extra)
 
+    if waits := questions.stopping(planning_dir):
+        return f"stop: {waits}. Never answer for them; report what waits", None
     if not record["scope"].get("within", True):
         return (("the change outgrew Direct: convert in place, or undo the growth and rerun the stage, which "
                  "measures scope again"), direct("convert"))
@@ -311,6 +313,8 @@ def run(args: argparse.Namespace) -> int:
     if not active(planning_dir):
         return state_first.failure(planning_dir, "direct-record", f"{planning_dir} holds no Direct record; begin with "
                                    "direct --stage start --request '<the change>'.")
+    if args.stage != "convert" and (waits := questions.stopping(planning_dir)):
+        return state_first.failure(planning_dir, "direct-waiting", f"{args.stage} waits: {waits}")
     try:
         with verification._verification_lock(planning_dir):
             record = load(planning_dir)

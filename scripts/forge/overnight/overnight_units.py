@@ -1,11 +1,13 @@
 """Choose what a run builds next, notice when that goes nowhere, and leave the user a question instead of trying on."""
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 import re
 from typing import Any, NamedTuple
 
+from ..checks import compatibility as _compatibility
 from ..checks import mutable_inputs as _mutable_inputs
 from ..checks import red_runs as _red_runs
 from ..checks import verification as _verification
@@ -14,6 +16,7 @@ from ..core import storage as _storage
 from ..implement import state as _state
 from ..implement import state_first as _state_first
 from ..project import ledger as _ledger
+from ..project import projects as _projects
 from ..project import questions as _questions
 
 RULED = ("blocked", "disputed")
@@ -34,7 +37,8 @@ class Standing(NamedTuple):
     recorded: list[str]
     left: dict[str, str]  # Each section that is not recorded, and how it stands.
     asked: list[str]
-    mark: str  # The same whenever the unit stands exactly here.
+    mark: str  # The same whenever the ledger counts exactly this much.
+    begun: str = ""  # The same whenever there is nothing more to show for what it does not count yet.
 
 
 def choose(project: Path) -> Step:
@@ -54,26 +58,35 @@ def standing(project: Path, name: str | None) -> Standing:
     if name is None:
         return Standing("project", [], {}, sorted(questions), _mutable_inputs.digest([choose(project).action]))
     unit = _ledger.read_unit(project / name)
-    asked = sorted(key for key, question in questions.items() if any(held.partition("/")[0] == name for held in question["blocks"]))
+    asked = sorted(key for key, question in questions.items() if name in _questions.units(question["blocks"]))
+    built, begun = _begun(project / name, unit.state)
     counted = [unit.state, unit.finished, {section: [entry["status"], entry["state"]] for section, entry in unit.sections.items()},
-               [key for key in asked if questions[key]["state"] == "open"], _begun(project / name, unit.state)]
+               [key for key in asked if questions[key]["state"] == "open"], built]
     return Standing("done" if unit.finished else unit.state,
                     [section for section, entry in unit.sections.items() if entry["status"] == "recorded"],
                     {section: entry["status"] for section, entry in unit.sections.items() if entry["status"] != "recorded"},
-                    asked, _mutable_inputs.digest(counted))
+                    asked, _mutable_inputs.digest(counted), _mutable_inputs.digest(begun))
 
 
-def _begun(unit_dir: Path, state: str) -> Any:
-    """What a unit has so far that its state does not say: a plan's documents before it is admitted, or how far a Direct
-    or state-first build is by its own record."""
-    if state == "planning":
-        return sorted(path.relative_to(unit_dir).as_posix() for path in unit_dir.rglob("*.md"))
-    if state != "untracked":
-        return None
-    saved = _storage.load_json(unit_dir / _state_first.STATUS)
-    rows, final = saved.get("sections") or {}, saved.get("final") or {}
-    return [{name: row.get("state") for name, row in rows.items()}, len(saved.get("reds") or ()), final.get("outcome"),
-            bool(saved.get("review"))]
+def whole(project: Path) -> str:
+    """The same whenever every unit stands exactly here."""
+    return _mutable_inputs.digest([standing(project, unit).mark for unit in _projects.read_manifest(project, []).splits])
+
+
+def _begun(unit_dir: Path, state: str) -> tuple[Any, Any]:
+    """What a Direct or state-first build has done by its own record, which the ledger does not break down; and what any
+    unit has begun: a plan's documents before it is admitted, tests that fail so far, or steps of a section."""
+    if state == "untracked":
+        saved = _storage.load_json(unit_dir / _state_first.STATUS)
+        final = saved.get("final") or {}
+        return ([{name: row.get("state") for name, row in (saved.get("sections") or {}).items()}, final.get("outcome"),
+                 bool(saved.get("review"))], len(saved.get("reds") or ()))
+    if state in ("missing", "unplanned", "planning"):
+        return None, sorted(path.relative_to(unit_dir).as_posix() for path in unit_dir.rglob("*.md"))
+    try:
+        return None, len(_compatibility.progress_events(unit_dir))
+    except (OSError, ValueError):  # The ledger says so in the unit's state.
+        return None, None
 
 
 def tried(standing: Standing) -> list[str]:
@@ -83,15 +96,31 @@ def tried(standing: Standing) -> list[str]:
     return [] if standing.state == "done" else [SUITE]
 
 
-def proven(root: Path, unit_dir: Path) -> set[str]:
-    """The files of the checkout that the unit's recorded sections were proven with."""
-    found = set()
-    for record in _state.load_implementation_state(unit_dir)["completed_sections"].values():
-        snapshot = record.get("input_snapshot") or {}
-        named = {*(snapshot.get("code") or {}), *(record.get("files_changed") or ()), *(record.get("test_files") or ())}
-        paths = (Path(snapshot.get("target_dir") or root, name) for name in named)
-        found |= {path.relative_to(root).as_posix() for path in paths if path.is_relative_to(root)}
-    return found
+def proven(root: Path, project: Path, names: Collection[str]) -> set[str]:
+    """Which of these files of the checkout still are what some section was recorded with, itself or as part of a folder."""
+    same = set()
+    for unit in _projects.read_manifest(project, []).splits:
+        with suppress(OSError, ValueError):  # Records that cannot be read prove nothing.
+            for record in _state.load_implementation_state(project / unit)["completed_sections"].values():
+                code, target = _mutable_inputs.hashed_code(record), Path((record.get("input_snapshot") or {}).get("target_dir") or root)
+                for path, saved in code.items() if target.is_relative_to(root) else ():
+                    name = (target / path).relative_to(root).as_posix()
+                    if any(_within(one, name) for one in names) and _mutable_inputs.code_observations(target, [path])[path] == saved:
+                        same.add(name)
+    return {one for one in names if any(_within(one, name) for name in same)}
+
+
+def halfway(project: Path, unit: str, at: Standing) -> bool:
+    """Whether what a unit left in the checkout may be half of something: a section has begun and is not recorded, or none
+    is recorded at all. Else its changes belong to what is recorded, whether or not a record names each file."""
+    if not at.recorded:
+        return True
+    begun = {event["section"] for event in _compatibility.progress_events(project / unit)}
+    return any(name in begun or receipts for name, receipts in _receipts(project / unit, at.left).items())
+
+
+def _within(name: str, folder: str) -> bool:
+    return folder in (".", name) or name.startswith(f"{folder}/")
 
 
 def _receipts(unit_dir: Path, sections: Collection[str]) -> dict[str, list[dict[str, Any]]]:
@@ -142,6 +171,41 @@ def flipping(unit_dir: Path, sections: Collection[str], since: str) -> dict[str,
     return found
 
 
+def verdict(unit_dir: Path, entry: Mapping[str, Any], rounds: Sequence[Mapping[str, Any]], before: Standing,
+            after: Standing) -> dict[str, Any]:
+    """What a unit's own records say about a session: the checks that fail now, those that passed and then failed on the same
+    files, and whether it got anywhere; and why the next session would get no further. `rounds` are those before."""
+    earlier, trying = [old for old in rounds if old["unit"] == entry["unit"] and "now" in old], tried(after)
+    fails = {name: failed for name, failed in failing(unit_dir, trying).items() if failed["at"] >= entry["started_at"]}
+    flips = flipping(unit_dir, [*after.recorded, *after.left, SUITE], entry["started_at"])
+    seen, here = {entry["was"]}, entry["was"]
+    for old in reversed(earlier):
+        if old["now"] != here:  # Something else changed the unit in between, such as the user's answer.
+            break
+        seen.add(here := old["was"])
+    moved = bool(entry["ruled"]) or after.mark not in seen
+    judged: Mapping[str, Any] = next((old for old in reversed(earlier) if "moved" in old), {"moved": True, "failing": {}})
+    again = sum(old["whole"] == entry["whole"] and old.get("moved", False) for old in rounds)
+    if flipped := next((flips[name] for name in trying if name in flips), None):
+        why = f"`{flipped}` passed and then failed on the very same files."
+    elif same := next((failed for name, failed in fails.items() if judged["failing"].get(name, {}).get("mark") == failed["mark"]), None):
+        why = f"`{same['command']}` failed the same way in two sessions in a row: {same['said']}"
+    elif not moved and (not judged["moved"] or entry["how"] == "finished" and after.begun == before.begun):
+        why = f"{'a whole session' if judged['moved'] else 'two sessions in a row'} brought it no further. " + next(
+            (f"`{failed['command']}` fails: {failed['said']}" for failed in fails.values()), _said(entry))
+    elif again > 1:
+        why = f"the project was in the same place {again + 1} times: what is built here undoes something else, and the other way round."
+    else:
+        why = None
+    return {"failing": fails, "flips": flips, "moved": moved, "stuck": why}
+
+
+def _said(entry: Mapping[str, Any]) -> str:
+    """What a session that got nowhere said last, or the error it ended with."""
+    words = _output.printable_text(" ".join((entry["error"] or entry["said"]).split()))
+    return f"It said: “{words[:299] + '…' if len(words) > 300 else words}”" if words else "It said nothing."
+
+
 def _ask(project: Path, name: str, kind: str, text: str, held: str, options: list[dict[str, str]]) -> str:
     _questions.save(project, {"name": name, "kind": kind, "topic": kind, "question": text, "options": options, "requirements": [],
                               "blocks": [held], "state": "open", "asked_at": _storage.now_iso(), "answer": None})
@@ -153,14 +217,16 @@ def park(project: Path, unit: str, why: str) -> str:
     return _ask(project, f"{unit.lower()}-stuck", "stuck", f"{unit} got stuck: {why} How should it go on?", unit, [AGAIN])
 
 
-def rulings(project: Path, unit: str, *, new: bool) -> list[str]:
-    """Ask about each section that a session ended blocked or disputed. After a session, that includes one the user
-    has ruled on before: it could not go on with the answer. `new` asks only about those never asked about."""
-    unit_dir, asked = project / unit, []
-    entries = {name: entry["status"] for name, entry in _ledger.read_unit(unit_dir).sections.items() if entry["status"] in RULED}
-    for section, found in _state.unproven_sections(unit_dir, entries).items():
+def rulings(project: Path, unit: str, since: str | None = None) -> list[str]:
+    """Ask about each section that ended blocked or disputed, unless the user was asked about that already. One that a
+    session has ended the same way `since` they answered could not go on with their answer."""
+    unit_dir, asked, known = project / unit, [], _questions.load(project)
+    ended = [name for name, entry in _ledger.read_unit(unit_dir).sections.items() if entry["status"] in RULED]
+    at = {event["section"]: event["timestamp"] for event in _compatibility.progress_events(unit_dir)} if ended else {}
+    for section, found in _state.unproven_sections(unit_dir, ended).items():
         name = f"{unit}-{section.removeprefix('section-')}".lower()
-        if not (new and name in _questions.load(project)):
-            asked.append(_ask(project, name, "ruling", f"{unit}'s {section} is {found['outcome']}: {found['reason']} How should it go on?",
-                              f"{unit}/{section}", []))
+        text = f"{unit}'s {section} is {found['outcome']}: {found['reason']} How should it go on?"
+        before = known.get(name)
+        if not before or before["question"] != text or before["state"] == "answered" and since and at[section] >= since:
+            asked.append(_ask(project, name, "ruling", text, f"{unit}/{section}", []))
     return asked

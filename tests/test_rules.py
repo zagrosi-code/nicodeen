@@ -1495,7 +1495,7 @@ def test_decision_rows_without_a_decision_id_are_not_logged(forge, tmp_path):
 
 @pytest.mark.parametrize("cell, text", [
     (" `default` ", "default"), ("**user**", "user"), ("**`a`**", "a"), ("throws `TypeError`", "throws `TypeError`"),
-    ("`a` or `b`", "`a` or `b`"), ("_Use_ `x`", "Use_ `x`"), ("", "")])
+    ("`a` or `b`", "`a` or `b`"), ("_Use_ `x`", "Use_ `x`"), ("``DEC-001``", "DEC-001"), ("`` a`b ``", "a`b"), ("", "")])
 def test_a_cell_loses_the_marks_around_it_and_keeps_those_of_a_name(forge, cell, text):
     assert forge.decisions.clean(cell) == text
 

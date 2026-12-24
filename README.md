@@ -28,7 +28,7 @@ pull requests ready. It works in Claude Code, Codex and
 | find out why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
 | review this pull request | What breaks, and the caller it breaks; no edits | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
 | write the tests my cart is missing | The lines no test guards, then those tests | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
-| undo your last turn | Your files back, lost ones too | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
+| undo your last turn | Your files back, once undo is on | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
 | keep agents from losing my files | Risky commands refused, each turn saved, no “done” while tests fail | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
 | try this app as a new customer | Where people get stuck; confirmed bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
@@ -38,7 +38,7 @@ pull requests ready. It works in Claude Code, Codex and
 | explain this change | Plain words, with the lines that prove them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
 | split this PRD into parts | Ordered specs that trace every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
-| keep building tonight without questions | Progress, and one page to answer by morning | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/overnight) |
+| keep building tonight without questions | Progress, and one page of results and questions | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/overnight) |
 | carry on where we left off | The saved plan or note, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
 Prefer commands? Type `/nicodeen:review` in Claude Code, `$nicodeen:review` in Codex.

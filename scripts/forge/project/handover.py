@@ -93,15 +93,16 @@ def _branch(root: Path) -> str | None:
 
 def _dirty(root: Path, known: Collection[str] = ()) -> list[str]:
     """Every file that differs from the last commit. When there are too many, a new folder stands for its files, but for known ones."""
-    def listed(untracked: str) -> list[str]:
-        said = _git(root, "status", "--porcelain=v1", "-z", f"--untracked-files={untracked}", "--ignore-submodules=none", "--no-renames")
-        return [entry[3:] for entry in said.split("\0") if entry]
-
-    names = listed("all")
+    names = _changed(root)
     if len(names) <= MANY:
         return names
-    folders = tuple(name for name in listed("normal") if name.endswith("/") and not any(file.startswith(name) for file in known))
+    folders = tuple(name for name in _changed(root, "normal") if name.endswith("/") and not any(file.startswith(name) for file in known))
     return [*folders, *(name for name in names if not name.startswith(folders))]
+
+
+def _changed(root: Path, untracked: str = "all") -> list[str]:
+    said = _git(root, "status", "--porcelain=v1", "-z", f"--untracked-files={untracked}", "--ignore-submodules=none", "--no-renames")
+    return [entry[3:] for entry in said.split("\0") if entry]
 
 
 def _place(root: Path, branch: str | None, commit: str | None) -> Path:

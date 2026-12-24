@@ -111,6 +111,35 @@ def test_nothing_starts_before_the_user_agrees_to_exactly_what_it_may_do(house):
     assert other["next_command"].split()[-1] != agreed
 
 
+def test_a_yes_covers_no_other_limit_host_or_way_to_work(house):
+    agreed = house.approved("--until", "07:00")
+    for more in (["--max-usd", "50"], ["--max-tokens", "1000"], ["--session-usd", "5"], ["--model", "opus"], ["--each", "section"],
+                 ["--sandbox"], ["--until", "08:00"], ["--host", "codex"], ["--host", "codex", "--network"]):
+        code, said = house.start(*agreed, *more)
+        assert code == 1 and "That approval is for something else" in said["error"], (more, said)
+    assert not house.calls()
+
+
+def test_a_repository_with_a_team_board_is_left_to_the_team(house):
+    (house.root / ".nicodeen").mkdir()
+    (house.root / ".nicodeen/team.json").write_text("{}", encoding="utf-8")
+    commit(house.root, "Join the team")
+    code, said = house.start()
+    assert code == 1 and "team board, where work is claimed" in said["error"]
+
+
+def test_what_the_users_own_settings_let_out_of_a_sandbox_is_named(house, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    for path, sandbox in ((tmp_path / "claude/settings.json", {"excludedCommands": ["docker *"], "enabled": True}),
+                          (house.root / ".claude/settings.json", {"network": {"allowedDomains": ["example.com"]}})):
+        path.parent.mkdir()
+        path.write_text(json.dumps({"sandbox": sandbox, "permissions": {"allow": ["Bash(secret *)"]}}), encoding="utf-8")
+    commit(house.root, "Settings")
+    notes = " ".join(house.start("--sandbox")[1]["notes"])
+    assert "Your own Claude Code settings let more out of the sandbox: `docker *`, example.com." in notes and "secret" not in notes
+    assert "out of the sandbox" not in " ".join(house.start()[1]["notes"])
+
+
 def test_a_run_goes_on_by_itself_and_tells_what_it_did(house):
     git(house.root, "branch", "-m", "main")
     git(house.root, "branch", "overnight/project")  # The last run's, merged since.
@@ -245,7 +274,8 @@ def test_a_changed_policy_needs_the_users_yes_again(house):
     config(house.root, {"security": "decide"})
     commit(house.root, "Again")
     code, said = house.start(*go)
-    assert code == 1 and said["changed_since_last_run"] == ["security: decide (was wait)"]
+    assert code == 1 and said["changed_since_last_run"] == [
+        "sign-in, permissions, secrets and personal data: it decides by itself and logs it"]
 
 
 def test_a_codex_run_works_in_its_sandbox_and_leaves_the_commit_to_the_run(house):

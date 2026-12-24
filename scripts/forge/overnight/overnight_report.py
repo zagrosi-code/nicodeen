@@ -10,6 +10,7 @@ from typing import Any
 
 from ..changes import provenance as _provenance
 from ..core import headless as _headless
+from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core.command_args import command
@@ -28,14 +29,15 @@ from . import unattended as _unattended
 from .overnight_guard import Night
 
 PROOFS = {"proven": "a test failed before the change and passes now", "checked": "its check ran and passed",
-          "claimed": "a session says so, and nothing was run"}
+          "claimed": "the agent says so, and no check showed it"}
 UNREAD = "its records cannot be read"
 NOT_BUILT = {"changed": "to build again: you changed it", "failing": "its check fails now", "blocked": "blocked", "in-progress": "begun",
              "stale": "to check again: its files changed since", "uncovered": "no section builds it",
              "invalid": "to record again: its plan changed", "unreadable": UNREAD}
 UNITS = {"missing": "not started", "unplanned": "not started", "planning": "being planned", "finishing": "last checks open",
          "unreadable": UNREAD}
-ENDED = {"complete": "everything is built", "waiting": "everything left waits for your answer"}  # Else in the run's own words.
+ENDED = {"complete": "nothing was left to build", "waiting": "everything left waits for your answer"}  # Else in the run's own words.
+OUTSIDE = ("account", "error", "failed", "moved")  # What ended a run, where another start alone would end the same way.
 ROWS = 8  # In each part of the text, so that all of it stays one page; the JSON has every row.
 
 
@@ -66,7 +68,7 @@ def _units(project: Path, ledger: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _decided(root: Path, project: Path, state: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+def _decided(project: Path, state: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """What the agent decided by itself: during the run, or all of it where there was none."""
     known = set(state["decided"]) if state else set()
     return [{"id": row["ID"], "unit": name.partition("/")[0], "requirements": row["REQ"], "decision": row["Decision"],
@@ -75,11 +77,11 @@ def _decided(root: Path, project: Path, state: Mapping[str, Any] | None) -> list
             if name not in known and (state or row["Decided by"] == "default")]
 
 
-def _assumed(project: Path, questions: Mapping[str, Mapping[str, Any]], units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _assumed(project: Path, questions: Mapping[str, dict[str, Any]], units: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The questions the build went on without an answer to, and what another answer would build again."""
     owner = {row["id"]: unit["unit"] for unit in units for row in unit["requirements"]}
     return [{**question, "would_build_again": [name for unit in dict.fromkeys(filter(None, map(owner.get, question["requirements"])))
-                                               for name in _answers._built(project / unit, question["requirements"])]}
+                                               for name in _answers.would_build_again(project, unit, question)]}
             for question in questions.values() if question["state"] == "assumed"]
 
 
@@ -91,7 +93,7 @@ def _now(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, Any]:
     if ended:
         return {"state": "over", **facts, "ended_at": ended["at"], "how": ended["how"], "said": ended["said"]}
     if not _unattended.running(root):
-        alone = bool(rounds) and _headless.running(_overnight_run.session_folder(folder, len(rounds)))
+        alone = bool(rounds) and _headless.running(_unattended.session_folder(folder, len(rounds)))
         return {"state": "cut off", **facts, "session_still_works": alone}
     if state["waiting"]:
         return {"state": "waiting", **facts, "until": state["waiting"]["until"], "why": state["waiting"]["why"]}
@@ -105,10 +107,11 @@ def _commits(root: Path, start: str | None) -> int:
 
 
 def _cost(state: Mapping[str, Any]) -> dict[str, Any]:
-    rounds = state["rounds"]
+    rounds, tells = state["rounds"], state["asked"]["host"] == "claude"
     return {"sessions": len(rounds), "tokens": sum(entry.get("tokens") or 0 for entry in rounds),
-            "dollars": round(sum(entry.get("dollars") or 0 for entry in rounds), 2) if state["asked"]["host"] == "claude" else None,
-            "silent": sum(entry["dollars"] is None for entry in rounds if "ended_at" in entry) if state["asked"]["host"] == "claude" else 0,
+            "dollars": round(sum(entry.get("dollars") or 0 for entry in rounds), 2) if tells else None,
+            "silent": sum(entry["dollars"] is None for entry in rounds if "ended_at" in entry) if tells else 0,
+            "paid_credits": sum(bool(entry.get("extra")) for entry in rounds),
             "not_counted_yet": sum("ended_at" not in entry for entry in rounds), "billed_to": state["billed_to"]}
 
 
@@ -128,51 +131,79 @@ def _refused(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, in
 
 
 def _beyond(root: Path, text: str, approved: Mapping[str, Any]) -> list[str]:
-    """What in a refused command the run was not approved for: nothing where only the way it was written was refused."""
-    event = {"tool_name": "Bash", "tool_input": {"command": text}, "cwd": str(root)}
+    """What in a refused command the run was not approved for, or what the guard never lets anyone run: nothing where only the
+    way it was written was refused."""
+    event, whole = {"tool_name": "Bash", "tool_input": {"command": text}, "cwd": str(root)}, " ".join(text.split())[:200]
     try:
-        call = Night(_guardrails._Context(event, root, "claude"), _guardrails, approved)
-        return list(dict.fromkeys(found.what for found in call.beyond()))
+        call = _guardrails._Context(event, root, "claude")
+        found = dict.fromkeys(beyond.what or whole for beyond in Night(call, _guardrails, approved).beyond())
+        return [*found] or ([whole] if call.findings() else [])
     except GuardError:  # Shell that the guard cannot follow, whatever it runs.
         return []
 
 
+def _given(folder: Path, project: Path) -> dict[str, str]:
+    """What the user answered that the run has yet to take in."""
+    told = map(_storage.load_json, _storage.entries(folder / _unattended.ANSWERS, "*.json"))
+    return {answer["question"]["name"]: answer["text"] for answer in told if Path(answer["root"]) == project}
+
+
+def _refused_answers(state: Mapping[str, Any], questions: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The answers that found no place, but for those that the user has given in another way since."""
+    return [row for row in state["refused_answers"]
+            if ((questions.get(row["name"]) or {}).get("answer") or {}).get("at", "") < row["at"]]
+
+
+def _set_aside(root: Path, state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    found = []
+    for unit, asides in state["aside"].items():
+        for aside in asides:
+            back = _tree.bring_back(root, aside)
+            found.append({"unit": unit, "state": aside["state"], "files": aside["files"], "bring_back": back["command"],
+                          "changed_since": back["since"], "look": back["look"]})
+    return found
+
+
 def report(root: Path, project: Path) -> dict[str, Any]:
     folder = _unattended.folder(root)
-    if (state := _overnight_run.load(folder)) and Path(state["project"]) != project:
+    if (state := _unattended.load(folder)) and Path(state["project"]) != project:
         state = None  # The last run built another project.
-    found, questions = _ledger.project_ledger(project), _questions.load(project)
+    found, questions, given = _ledger.project_ledger(project), _questions.load(project), _given(folder, project)
     units = _units(project, found["ledger"])
-    rounds = state["rounds"] if state else []
+    rounds, uncommitted = (state["rounds"], _tree.dirty(root, project)) if state else ([], [])
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
-               "waits_for_you": [question for question in questions.values() if question["state"] == "open"],
-               "units": units, "assumed": _assumed(project, questions, units), "decided": _decided(root, project, state),
+               "complete": found["next_action"].startswith("project complete") and not uncommitted and not given,
+               "waits_for_you": [question for name, question in questions.items() if question["state"] == "open" and name not in given],
+               "answered": given, "units": units, "assumed": _assumed(project, questions, units), "decided": _decided(project, state),
                "refused": _refused(root, folder, state) if state else {},
                "put_back": [text for entry in rounds for text in entry.get("put_back", ())],
-               "not_taken_in": state["refused_answers"] if state else [],
+               "not_taken_in": _refused_answers(state, questions) if state else [],
                "not_in_git": _copies.changed(root, folder, state["unsaved"]["taken"]) if state else [],
-               "set_aside": [{"unit": entry["unit"], **entry["aside"], "bring_back": _tree.bring_back(root, entry["aside"])}
-                             for entry in rounds if entry.get("aside")],
+               "not_copied": state["unsaved"]["left"] if state and rounds else [],
+               "set_aside": _set_aside(root, state) if state else [],
                "flaky": sorted({text for entry in rounds for text in entry.get("flips", {}).values()}),
-               "uncommitted": _tree.dirty(root, project) if state else [], "cost": _cost(state) if state else None,
-               "answer_with": _question_cli.how_to_answer(project)}
-    return {**payload, **_next(root, project, state, payload, found)}
+               "uncommitted": uncommitted, "git_refused": rounds[-1].get("commit_error") if uncommitted and rounds else None,
+               "cost": _cost(state) if state else None, "answer_with": _question_cli.how_to_answer(project)}
+    return {**payload, **_next(project, state, payload, found)}
 
 
-def _next(root: Path, project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, Any],
-          found: Mapping[str, Any]) -> dict[str, Any]:
-    run, waits = payload["run"] or {}, payload["waits_for_you"]
+def _next(project: Path, state: Mapping[str, Any] | None, payload: Mapping[str, Any], found: Mapping[str, Any]) -> dict[str, Any]:
+    run, waits, action = payload["run"] or {}, payload["waits_for_you"], found["next_action"]
     if run.get("state") in ("going on", "waiting"):
         return {"next_action": "leave it to work, or end it", "next_command": _output.shell_command(
             command("overnight", "stop", "--path", str(project)))}
-    if found["next_action"].startswith("project complete"):
+    if payload["complete"]:
         since = f"{state['from'][:12]}..HEAD" if state and state["from"] else "HEAD"
         return {"next_action": "read what changed, then merge it", "next_command": f"git log --stat {since}"}
+    if action.startswith("project complete") and payload["uncommitted"]:
+        return {"next_action": "commit what is left, then read what changed and merge it", "next_command": "git status"}
     if state is None:
-        return {"next_action": "answer what waits for you" if waits else found["next_action"],
+        return {"next_action": "answer what waits for you" if waits else action,
                 "next_command": payload["answer_with"] if waits else found.get("next_command")}
     said = ("start it again, and it goes on where it was" if run["state"] == "cut off" else
-            "answer what waits for you, then let it go on" if waits else f"let it go on. The next step is to {found['next_action']}")
+            "answer what waits for you, then let it go on" if waits else
+            "settle what ended it, then let it go on" if run["how"] in OUTSIDE else
+            f"{action}, then let it go on" if run["said"] == action else "let it go on")  # A step that is the user's own.
     return {"next_action": said, "next_command": _output.shell_command(state["command"])}
 
 
@@ -186,7 +217,12 @@ def _part(title: str, lines: list[str], most: int = ROWS) -> list[str]:
 def _headline(payload: Mapping[str, Any]) -> str:
     units, waits = payload["units"], payload["waits_for_you"]
     built = sum(unit["finished"] for unit in units)
-    said = "Everything is built" if built == len(units) else f"{built} of {_output.plural(len(units), 'unit')} built"
+    if payload["complete"]:
+        said = "Everything is built"
+    elif built < len(units):
+        said = f"{built} of {_output.plural(len(units), 'unit')} built"
+    else:
+        said = "Every unit is built, but not all of it is committed" if payload["uncommitted"] else "Every unit is built, but more is to do"
     if waits:
         said += f", {_output.plural(len(waits), 'question')} for you"
     return f"{said}."
@@ -212,11 +248,12 @@ def _run_line(run: Mapping[str, Any]) -> str:
 
 
 def _unit_line(unit: Mapping[str, Any]) -> str:
-    rows = unit["requirements"]
+    rows, sections = unit["requirements"], unit["sections"]
     if unit["finished"] or any(row["proof"] for row in rows):
         said = ", ".join(f"{row['id']} {row['proof'] or NOT_BUILT.get(row['state'], 'not built yet')}" for row in rows) or "done"
+        said += f"; {UNITS['finishing']}" if unit["state"] == "finishing" else ""
     else:
-        said = UNITS.get(unit["state"], f"{unit['recorded']} of {_output.plural(unit['sections'], 'section')} built")
+        said = UNITS.get(unit["state"], f"{unit['recorded']} of {_output.plural(sections, 'section')} built" if sections else "begun")
     return f"{unit['unit']}: {said}" + (f"; waits for {', '.join(unit['waits_for'])}" if unit["waits_for"] else "")
 
 
@@ -227,7 +264,9 @@ def _text(payload: dict[str, Any]) -> list[str]:
     if waits := payload["waits_for_you"]:
         lines += ["", "Waits for you", *(f"  {line}" for question in waits[:ROWS] for line in _question_cli.shown(question))]
         lines += [f"  … and {len(waits) - ROWS} more: `question list` shows all"] if len(waits) > ROWS else []
-        lines += ["  Answer in a word, here or in the chat:", f"    {payload['answer_with']}"]
+        such = next((f"{question['name']} b" for question in waits if len(question["options"]) > 1), f"{waits[0]['name']}: your words")
+        lines += [f"  Answer in the chat, such as “{such}”, or run:", f"    {payload['answer_with']}"]
+    lines += _part("Answered. The next session goes by it", [f"{name}: “{text}”" for name, text in payload["answered"].items()])
     lines += _part("Built", [_unit_line(unit) for unit in payload["units"]], 2 * ROWS)
     used = {row["proof"] for unit in payload["units"] for row in unit["requirements"]}
     lines += [f"  {proof.capitalize()}: {meaning}." for proof, meaning in PROOFS.items() if proof in used]
@@ -239,13 +278,18 @@ def _text(payload: dict[str, Any]) -> list[str]:
         lines += [*_part("Decided for you", [*assumed, *decided]),
                   "  Change one the way you answer: its name or DEC-* id, then what you want instead."]
     refused = [f"`{text}`" + (f", {times} times" if times > 1 else "") for text, times in payload["refused"].items()]
-    lines += _part("Refused, since the run was not allowed to. Start the next one with --allow for what it may do", refused)
+    lines += _part("Refused, since you had not agreed to it. Start the next run with --allow for what it may do", refused)
     lines += _part("Put back, since only you change it", payload["put_back"])
     lines += _part("Changed since the run began, and not in Git. The copy is from before",
                    [f"{row['path']} {row['how']}: {row['copy']}" for row in payload["not_in_git"]])
+    lines += _part("Not in Git and too big to copy, so look yourself whether they are as they were", payload["not_copied"])
     lines += _part("Your answer could not be taken in", [f"{row['name']}: {row['error']}" for row in payload["not_taken_in"]])
-    aside = [f"{_output.plural(len(row['files']), 'file')} of {row['unit']}: {row['bring_back']}" for row in payload["set_aside"]]
-    lines += _part("Set aside, unfinished", aside)
+    lines += _part("Set aside, unfinished. The unit's next session hears of it", [line for row in payload["set_aside"] for line in (
+        *([f"{_output.plural(len(row['files']) - len(row['changed_since']), 'file')} of {row['unit']}: {row['bring_back']}"]
+          if row["bring_back"] else []),
+        *([f"{_markdown.some(row['changed_since'])} of {row['unit']}, changed since: {row['look']}"] if row["look"] else []))])
+    if refusal := payload["git_refused"]:
+        lines += _part("Git refused to commit the last work", [_output.printable_text(" ".join(refusal.split()))[:300]])
     lines += _part("Not committed yet; the next session goes on from it", payload["uncommitted"])
     lines += _part("Checks that passed and then failed on the same files", [f"`{text}`" for text in payload["flaky"]])
     if cost := payload["cost"]:
@@ -258,8 +302,10 @@ def _cost_line(cost: Mapping[str, Any]) -> str:
         return "The first session is not counted yet."
     said = f"{_output.plural(counted, 'session')}, {cost['tokens']:,} tokens"
     if cost["dollars"] is not None:
-        said += f", {cost['dollars']:.2f} dollars at list price" + (f", billed to {cost['billed_to']}" if cost["billed_to"] else
-                                                                   ", which your plan does not charge")
+        said += f", {cost['dollars']:.2f} dollars at list price" + (
+            f", billed to {cost['billed_to']}" if cost["billed_to"] else
+            f", {_output.plural(cost['paid_credits'], 'session')} of it partly on paid usage credits" if cost["paid_credits"] else
+            ", which your plan does not charge")
     if cost["silent"]:
         said += f". {_output.plural(cost['silent'], 'session')} ended too early to say what it cost"
     return f"{said}." + (" The latest one is not counted yet." if cost["not_counted_yet"] else "")

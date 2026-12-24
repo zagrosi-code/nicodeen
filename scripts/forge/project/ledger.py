@@ -12,7 +12,7 @@ import subprocess
 from typing import Any, NamedTuple
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, models, output, storage
+from ..core import markdown, models, output, quality, storage
 from ..core.command_args import command
 from ..implement import actions, state, state_first, usage
 from ..plan import ownership, sections
@@ -429,7 +429,8 @@ def _unit_commands(project_dir: Path, split: str, unit: Unit) -> dict[str, list[
     return commands
 
 
-def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Manifest) -> dict[str, Any]:
+def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Manifest,
+              held: dict[str, set[str]]) -> dict[str, Any]:
     ownership = manifest.ownership
     row = {"unit": split, "state": unit.state, "requirements": sorted(ownership.requirements.get(split, ())),
            "depends_on": ownership.dependencies.get(split, []), "commands": _unit_commands(project_dir, split, unit)}
@@ -439,20 +440,20 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
         row["finished"] = unit.finished
     if unit.error:
         row["error"] = unit.error
-    needs = sections.dependency_graph(project_dir / split) if unit.sections else {}
-    if waits := questions.holding(project_dir, split, {name: needs.get(name, []) for name, entry in unit.sections.items()
-                                                       if entry["status"] != "recorded"}):
-        row["waits_for"] = waits
+    left = [name for name, entry in unit.sections.items() if entry["status"] != "recorded"] if held else []
+    needs = sections.dependency_graph(project_dir / split) if left else {}
+    if waits := questions.holding(held, split, {name: needs.get(name, []) for name in left}):
+        row.update(waits_for=waits, begun=len(left) < len(unit.sections))
     return row
 
 
 def workable(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The units with work left that can go on. One that needs the user's answer first cannot, and neither can those
-    that depend on it while nothing of it is built; what an answer changes later is for the changed requirement to say."""
+    that depend on it while no section of it is built; what an answer changes later is for the changed requirement to say."""
     left = {unit["unit"]: unit for unit in units if unit["state"] != "done" and not unit.get("finished")}
     stopped = {name for name, unit in left.items() if unit.get("waits_for")}
     while more := {name for name, unit in left.items() if name not in stopped and any(
-            other in stopped and left[other]["state"] in NOT_STARTED for other in unit["depends_on"])}:
+            other in stopped and not left[other].get("begun") for other in unit["depends_on"])}:
         stopped |= more
     return [unit for name, unit in left.items() if name not in stopped]
 
@@ -537,6 +538,10 @@ def _evidence_action(project_dir: Path,
                         row["commands"]["status"]
                 reason = "its record no longer validates" if len(names) == 1 else "their records no longer validate"
                 return f"record {split}'s {listed} again: {reason}", row["commands"]["status"]
+            for name, found in state.unproven_sections(project_dir / split, names).items():
+                if ruling := questions.ruled(project_dir, f"{split}/{name}", found["reason"]):
+                    return (f"reopen {split}'s {name} with implement-progress --stage started, and go on by the user's ruling: "
+                            f"“{ruling}”"), row["commands"]["status"]
             return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
     return None
 
@@ -608,9 +613,14 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         if compared := projects.compare_brief(project_dir, manifest, findings):
             changes, unsaved = compared.changes, compared.unsaved
         changed = {(change.split, change.id): change for change in changes}
+        try:
+            held = questions.holds(project_dir)
+        except (OSError, ValueError) as exc:  # It may hold back any of them.
+            held = {}
+            findings.append(quality.finding("high", "invalid-question", str(exc), project_dir / questions.FOLDER))
         for split in manifest.splits:
             unit = read_unit(project_dir / split)
-            row = _unit_row(project_dir, split, unit, manifest)
+            row = _unit_row(project_dir, split, unit, manifest, held)
             units.append((split, unit, row))
             for req_id in row["requirements"]:
                 requirement = _requirement(req_id, split, unit, changed.get((split, req_id)))
@@ -621,9 +631,9 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
                             for req_id in manifest.source_ids if req_id not in manifest.ownership.owners)
     rows = [row for _, _, row in units]
     if blocking := [item for item in findings if item.severity in {"critical", "high"}]:
-        broken = "session" if blocking[0].code == "invalid-project-session" else "manifest"
+        broken = {"invalid-project-session": "session", "invalid-question": "question"}.get(blocking[0].code, "manifest")
         action, argv = (f"repair the project {broken}: {blocking[0].message}",
-                        command("lint-project-manifest", "--planning-dir", str(project_dir)))
+                        None if broken == "question" else command("lint-project-manifest", "--planning-dir", str(project_dir)))
     else:
         unchecked = [f"{split}'s {name}" for split, unit, row in units if row["state"] == "done"
                      for name, entry in unit.sections.items() if entry["state"] == "unchecked"]

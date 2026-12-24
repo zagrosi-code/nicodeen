@@ -11,18 +11,20 @@ is up. What only the user can decide is saved as a question, and the rest goes o
 It is a run they ask for, so build nothing in this session: it would fill up, forget, and stop at the first limit. They
 may be on their way out, so show them the preview before you read any code.
 
-1. A run needs Git, a clean checkout and a brief [split into units](../../project/SKILL.md). It commits on the branch
-   checked out here, or on a new one where that is the project's main branch. A plan on its own is one session's work:
-   do it by the last part of this page.
+1. A run needs Git, a clean checkout, no team board and a brief [split into units](../../project/SKILL.md). It commits on
+   the branch checked out here, or on a new one where that is the project's main branch. A plan on its own is one
+   session's work: do it by the last part of this page.
 2. Run `{helper} --pretty overnight start --path "{project_dir}"`. It starts nothing: it shows what the run may do, what it
    leaves to the user, when it ends and what to know before. Add options only for what the user said, such as
    `--until 07:00`, `--allow "npm install"`, `--sandbox` or `--max-usd 50`; `--help` lists them.
 3. In one message, show them that preview, with every command and note, and ask for their yes. Ask in the same message what
    the night would otherwise wait for: at most five [costly choices](elicitation.md) that the brief and the specs of the
    units left leave open.
-4. On their yes to this very preview, log their answers, commit, and run its `next_command`. What they said before they
-   saw it is no yes to it. Where nobody can answer, end with the preview: they can run that command themselves.
-5. Tell them to work in another checkout, and how to look and to stop: `overnight report` and `overnight stop`.
+4. On their yes to this very preview, log their answers and run its `next_command`, which commits them on the run's branch.
+   What they said before they saw it is no yes to it. Where nobody can answer, end with the preview: they can run that
+   command themselves.
+5. Tell them to work in another copy of the project until it ends, and to ask, answer and stop here: `overnight report`,
+   `question answer` and `overnight stop`.
 
 `question policy` says who decides what. The levels are the user's. Change one only when they ask, in
 `.nicodeen/config.json`: `{"decisions": {"dependencies": "wait"}}`.
@@ -39,17 +41,19 @@ The user answers in a word. Save exactly what they said, a letter or their own w
 {helper} question answer return-shipping b --path "{project_dir}"
 ```
 
-It goes into the brief and the unit's spec, and names what has to be built again. A `DEC-*` id in place of the name changes
-a decision made for them. Then offer the next run.
+It goes into the brief and the unit's spec, and names what has to be built again: nothing where they confirm what was
+assumed. A `DEC-*` id as the name changes a decision made for them. Where a run goes on in another checkout, give the
+answer there as well, with the command in `also`. Then offer the next run.
 
 ## Work in a session nobody watches
 
 Your prompt names one unit, the commands you may run and when the run ends. The user agreed to all of it, so plan, build
 and commit without asking. Where another page tells you to ask the user or to stop for them, do this instead.
 
-- **One unit.** Take it through [Plan](../../plan/SKILL.md) and [Implement](../../implement/SKILL.md) to its last postflight,
-  then stop. The next unit gets a fresh session. Files that a session before you left unfinished are yours: read them
-  and `status` first.
+- **One unit,** or the one step that your prompt names. Take a unit through [Plan](../../plan/SKILL.md) and
+  [Implement](../../implement/SKILL.md) to its last postflight, then stop. The next one gets a fresh session. Files that a
+  session before you left unfinished are yours: read them and `status` first. Subagents work in this folder, never in
+  their own worktree.
 - **Nobody answers.** Use no question tool and end on no question. Save what only the user can decide:
 
   ```bash
@@ -78,5 +82,5 @@ and commit without asking. Where another page tells you to ask the user or to st
   Leave its files as they are, uncommitted: the run sets them aside. Once your prompt quotes the user's ruling, start it
   again with `--stage started` and go by that.
 - **Commit** each proven section with the project's folder. Never push. Take back your own work with `git restore` or
-  `git revert`.
+  `git revert`. In Codex the run commits after you, so take an edit back by editing.
 - **End** in ten lines at most: what works and which check showed it, what waits, what was refused.

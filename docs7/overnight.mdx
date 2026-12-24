@@ -11,8 +11,8 @@ everything that doesn't depend on the answer, and tells you in the morning.
 Use nicodeen to keep building planning/shop until 7:00 and don't stop for questions.
 ```
 
-You need a Git project and a brief that is [split into units](/large-projects). Each unit gets a fresh session, so
-none works from a full, forgetful memory.
+You need a Git project without a [team board](/team), and a brief that is [split into units](/large-projects). Each unit
+gets a fresh session, so none works from a full, forgetful memory.
 
 ## Agree to what it may do
 
@@ -36,9 +36,10 @@ It ends
   - when everything is built, or waits for your answer
 ```
 
-Say what else it needs, such as “it may run `npm install`”. Then plug the computer in, leave the lid open and work in
-another copy of the project. The run goes on when you close the terminal, waits when your plan's usage runs out, and
-goes on after the reset. After a crash or a restart, the same command picks it up.
+Say what else it needs, such as “it may run `npm install`”. Then plug the computer in and leave the lid open. Until the
+run ends, work in another copy of the project, but ask, answer and stop here. It goes on when you close the terminal.
+When your plan's usage runs out, it waits, and goes on after the reset if that comes before its end. After a crash or a
+restart, the same command picks it up.
 
 ## Read the report
 
@@ -81,7 +82,7 @@ Use nicodeen: return-shipping b. And receipts as plain text, not PDF.
 ```
 
 The answer goes into your brief, and only what it changes is built again. A decision it took for you changes the
-same way. During a run, the answer is taken in after the current session. Then say “keep building” again.
+same way. During a run, the answer is taken in after the current session. After a run, say “keep building” again.
 
 ## Choose who decides what
 
@@ -108,15 +109,15 @@ aside, with the command that brings them back, and the next unit goes on.
 
 ## Keep it safe
 
-Claude Code runs only the commands you agreed to, whatever your own settings allow. Files that Git ignores and nothing
-could bring back, such as a local database, are copied first, and no session may delete them.
+Claude Code runs only the commands you agreed to, whatever your own settings allow. Files that Git ignores and no tool
+could make again, such as a local database, are copied first, up to 200 MB, and the report names each that changed.
 
 A test can still do whatever its code does. For a stricter line, add “in a sandbox”: every command may then write only
 in the project and reach no network. Codex always works like that. Its sandbox can't commit, so the run commits after
 each session.
 
-On a plan you pay nothing extra, and it never goes on with paid credits unless your policy leaves `money` to it. With an
-API key, it asks for a limit first.
+On a plan you pay nothing extra. Claude Code never goes on with paid credits unless your policy leaves `money` to it;
+Codex doesn't say when it uses them. With an API key, it asks for a limit first.
 
 ## Run it by hand
 

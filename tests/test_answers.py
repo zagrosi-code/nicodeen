@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from attestation_support import forge, run
+from attestation_support import commit, forge, git, run
 from test_changed_requirements import edit, planned, replan, specified, written
 from test_compact_plan import SECTION, make_plan
-from test_project_ledger import AUTH, BILLING, build_auth, ledger, tree
+from test_project_ledger import AUTH, BILLING, SECOND, build_auth, ledger, plan_auth, project_repo, record, tree
 from test_questions import ask
 
 CUSTOMER, SHOP = "The customer pays return shipping.", "The shop pays return shipping."
@@ -106,11 +106,25 @@ def test_a_decision_made_for_the_user_is_taken_back(shop):
     code, said = answer("DEC-007", "Amounts", "are", "whole", "cents.", path=project)
     assert code == 0 and said["answered"] == f"{BILLING}-dec-007", said
     assert lines(project / BILLING / "spec.md", f"{BILLING}-dec-007")[0].startswith(
-        f"- REQ-002: Amounts are whole cents. Not: Amounts are floats ({BILLING}-dec-007, answered ")
+        f"- REQ-002: On “Amounts are floats”: Amounts are whole cents. ({BILLING}-dec-007, answered ")
     assert ledger(forge(), project)[1]["REQ-002"]["change"]["respecified"]
     assert question(project, f"{BILLING}-dec-007")["question"] == "DEC-007: Amounts are floats"
     code, said = answer("DEC-008", "No", "way.", path=project)
     assert code == 1 and "has a DEC-008" in said["error"]
+
+
+def test_a_decision_can_be_kept_and_one_about_no_requirement_asks_for_it(shop):
+    _, project = shop
+    planned(project, BILLING)
+    plan = project / BILLING / "sections" / f"{SECTION}.md"
+    plan.write_text(plan.read_text() + LOG + LOG.splitlines()[-1].replace("DEC-007 | REQ-002", "DEC-008 | -") + "\n")
+    spec = (project / BILLING / "spec.md").read_bytes()
+    code, said = answer("dec-007", "a", path=project)
+    assert code == 0 and said["again"] == [] and (project / BILLING / "spec.md").read_bytes() == spec
+    code, said = answer("DEC-008", "Whole", "cents.", path=project)
+    assert code == 1 and "Add --requirement with the one it is about: REQ-002." in said["error"], said
+    code, said = run(forge(), "question", "answer", "DEC-008", "Whole cents.", "--path", str(project), "--requirement", "REQ-002")
+    assert code == 0 and lines(project / "requirements.md", f"{BILLING}-dec-008")
 
 
 def test_every_common_style_of_brief_takes_an_answer_and_nothing_else_changes():
@@ -124,13 +138,23 @@ def test_every_common_style_of_brief_takes_an_answer_and_nothing_else_changes():
                                              "- {id}: {says}.", "- **{says} ({id}):** yes."), ("{}:", "**{}**"), ("\n\n", "\n"))
     for style in styles:
         text = written(groups, *style)
-        after = answers._in_brief(text, line)
-        for again in (after, answers._in_brief(after, line.replace(SHOP, CUSTOMER))):
+        after = answers._under_heading(text, line)
+        for again in (after, answers._under_heading(after, line.replace(SHOP, CUSTOMER))):
             changed, loose = brief.differences(*(brief.wordings(brief.passages(item), ids) for item in (text, again)))
             assert (set(changed), loose) == ({"REQ-002"}, {}), (style, again)
         blocks = runtime.context.context_blocks
         told = answers._in_spec(text, line, ["REQ-002"])
         assert [block[1:] for block in blocks(told) if block[1] != line] == [block[1:] for block in blocks(text)], (style, told)
+        named = {block[1]: set(block[2]) for block in blocks(told)}[line]
+        assert named == {"REQ-002"} or style[1].startswith(("**", "{id}", "- ")) and "REQ-002" in named, (style, told)
+
+
+def test_the_answer_stands_beside_what_the_spec_asks_for_and_not_what_it_leaves_out(shop):
+    _, project = shop
+    spec = project / BILLING / "spec.md"
+    spec.write_text("# Billing\n\n## Requirements\n\nREQ-002: Bill users.\n\n## Out of scope\n\nREQ-002 covers no refunds.\n")
+    answer("return-shipping", "b", path=project)
+    assert spec.read_text().index(SHOP) < spec.read_text().index("## Out of scope")
 
 
 def test_an_answer_that_would_be_swallowed_is_refused_and_leaves_everything(shop):
@@ -170,13 +194,85 @@ def test_an_answer_during_a_run_waits_for_its_session_to_end(shop):
     assert kept["text"] == SHOP and kept["question"]["name"] == "return-shipping"
 
 
+@pytest.mark.parametrize("words, text", [
+    (("B",), SHOP), (("b.",), SHOP), (("(b)",), SHOP), (("b)",), SHOP), (("option", "b"), SHOP), (("the shop pays RETURN shipping",), SHOP),
+    (("A", "refund", "for", "all."), "A refund for all."), (("I", "pay."), "I pay."), (("7", "days."), "7 days.")])
+def test_a_letter_or_a_few_words_say_it(shop, words, text):
+    _, project = shop
+    assert answer("return-shipping", *words, path=project)[1].get("answer") == text
+
+
 @pytest.mark.parametrize("words, said", [
-    (("c",), "has the answers a, b: give one, or your own words"), (("??",), "Answer with a letter, or in your own words"),
-    (("Yes. (x, answered 2026-01-01)",), "without the note that ends an answer")])
+    (("c",), "has the answers a, b: give one, or your own words"), (("2",), "has the answers a, b"), (("??",), "Answer with a letter, or in your own words"),
+    (("b,", "but", "only", "for", "members"), "say all of it in words: “The shop pays return shipping, …”"),
+    (("As", "in", "REQ-009."), "has no REQ-009"), (("Yes. (x, answered 2026-01-01)",), "without the note that ends an answer")])
 def test_an_answer_that_says_nothing_is_refused(shop, words, said):
     _, project = shop
     code, payload = answer("return-shipping", *words, path=project)
     assert code == 1 and said in payload["error"]
+
+
+def test_an_answer_for_one_section_leaves_the_proof_of_the_others(tmp_path):
+    """The section that waited is told in its own file; a line in the spec would be news to what was built without it."""
+    runtime = forge()
+    repo, project = specified(runtime, tmp_path)
+    unit = plan_auth(repo, project, SECOND)
+    record(runtime, repo, unit)
+    spec, state = (unit / "spec.md").read_bytes(), ledger(runtime, project)[1]["REQ-001"]["state"]
+    ask(unit, "return-shipping", "money", "--requirement", "REQ-001", "--blocks", SECOND)
+    code, said = answer("return-shipping", "b", path=project)
+    assert code == 0 and said["again"] == [], said
+    section = unit / "sections" / f"{SECOND}.md"
+    assert (unit / "spec.md").read_bytes() == spec and lines(section)[0].startswith(f"- {SHOP} (return-shipping, ")
+    assert ledger(runtime, project)[1]["REQ-001"]["state"] == state and "change" not in ledger(runtime, project)[1]["REQ-001"]
+    assert not runtime.questions.waiting(unit, [SECTION, SECOND])
+    answer("return-shipping", "a", path=project)  # A changed mind stands where the first answer did.
+    assert (unit / "spec.md").read_bytes() == spec and CUSTOMER in lines(section)[0] and len(lines(section)) == 1
+
+
+def test_a_plan_without_a_spec_notes_the_answer(tmp_path):
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    plan = repo / "planning/labels"
+    assert run(runtime, "direct", "--stage", "start", "--planning-dir", str(plan), "--target-dir", str(repo),
+               "--request", "Trim the labels.")[0] == 0
+    ask(plan, repo=repo)
+    code, said = answer("return-shipping", "b", path=plan)
+    assert code == 0, said
+    assert SHOP in str(run(runtime, "status", "--path", str(plan))[1]["notes"])
+
+
+def test_an_answer_about_a_unit_that_got_stuck_goes_to_its_next_session(shop):
+    _, project = shop
+    name = forge().overnight_units.park(project, BILLING, "`pytest` failed the same way twice.")
+    before = tree(project)
+    code, said = answer(name, "a", path=project)
+    assert code == 0 and said["next_action"] == f"go on with {BILLING} by that answer"
+    assert set(tree(project)) == set(before) and lines(project / "requirements.md", name) == []
+
+
+def test_the_answer_already_given_drops_another_that_a_run_has_not_taken_in(shop):
+    _, project = shop
+    runtime = forge()
+    answer("return-shipping", "a", path=project)
+    folder = runtime.unattended.folder(project)
+    with runtime.storage.file_lock(folder / "run"):
+        answer("return-shipping", "b", path=project)
+        assert (folder / "answers/return-shipping.json").is_file()
+        assert answer("return-shipping", "a", path=project)[1]["next_action"] == "nothing: that was your answer already"
+    assert not (folder / "answers/return-shipping.json").exists() and question(project)["answer"]["text"] == CUSTOMER
+
+
+def test_a_run_in_another_checkout_is_named(shop):
+    repo, project = shop
+    runtime = forge()
+    commit(repo, "Ask")
+    other = repo.parent / "night"
+    git(repo, "worktree", "add", "-q", "-b", "night", str(other))
+    with runtime.storage.file_lock(runtime.unattended.folder(other) / "run"):
+        code, said = answer("return-shipping", "b", path=project)
+    there = str((other / project.relative_to(repo)).resolve())
+    assert code == 0 and [there in line and line.count("return-shipping b") for line in said["also"]] == [1], said
 
 
 def test_the_question_finds_its_project(shop, monkeypatch):
@@ -204,6 +300,9 @@ def test_a_plan_on_its_own_takes_the_answer_into_its_spec(tmp_path):
 def test_line_endings_stay(shop):
     _, project = shop
     brief = project / "requirements.md"
-    brief.write_bytes(brief.read_bytes().replace(b"\n", b"\r\n"))
+    was = brief.read_bytes()
+    brief.write_bytes(was.replace(b"\n", b"\r\n"))
     assert answer("return-shipping", "b", path=project)[0] == 0
     assert brief.read_bytes().count(b"\n") == brief.read_bytes().count(b"\r\n") > 6
+    brief.write_bytes(mixed := was.replace(b"\n", b"\r\n", 1))
+    assert answer("return-shipping", "a", path=project)[0] == 0 and brief.read_bytes().startswith(mixed)

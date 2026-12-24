@@ -18,11 +18,6 @@ TOPICS = {
     "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|updat\w* nicodeen|nicodeen updates?|launchagent",
                 ["auto-update status", "auto-update install", "auto-update check", "auto-update uninstall"],
                 "Set up nicodeen's daily updates for Codex and Claude Code on this Mac, and check that they run."),
-    "overnight": (r"overnight|unattended|tonight|(?:all|through the|by|every) night|morning report|while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep|away|gone|out)\b|"
-                  r"(?:keep|go(?:es)?|continue) (?:on )?(?:build|work|cod)ing|(?:without|don'?t|never|not) (?:\w+ ){0,2}(?:stop\w*|ask\w*|wait\w*) (?:for|me)\b|"
-                  r"who decides|(?:what|which) (?:\w+ ){0,3}(?:decide|ask me)",
-                  ["overnight start", "overnight report", "overnight stop", "question answer", "question policy"],
-                  "Use nicodeen to keep building this project until 7:00 and don't stop for questions."),
     "undo": (r"undo\w*|undid|roll(?:ed|ing)?[- ]?back|revert\w*|recover\w*|restor\w*|lost (?:\w+ ){0,2}(?:files?|work|changes?|edits?)|"
              r"deleted (?:\w+ ){0,2}files?|take (?:\w+ ){0,3}back",
              ["undo show", "undo restore", "undo list", "undo find", "undo save"],
@@ -64,6 +59,13 @@ TOPICS = {
                "Use nicodeen to review this change without editing it. Show me the caller each finding breaks."),
     "debug": (r"debug\w*|bug|crash\w*|fail\w*|broken|regression", ["debug-record"],
               "Use nicodeen to find out why this test fails. Reproduce it and show me the cause before you fix it."),
+    "overnight": (r"overnight|unattended|tonight|morning report|(?:build|work|cod|go)(?:ing)? (?:\w+ ){0,3}(?:all|through the|by) night|"
+                  r"while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep|away|gone|out)\b|"
+                  r"(?:build|work|cod)ing (?:\w+ ){0,5}(?:until|till|without (?:me|stopping|questions))|"
+                  r"(?:don'?t|never) (?:stop|wait) (?:for|to ask)|without (?:stopping|waiting) for|"
+                  r"who decides|what (?:\w+ )?(?:you|it|the agent) (?:decides?|asks? me)",
+                  ["overnight start", "overnight report", "overnight stop", "question answer", "question policy"],
+                  "Use nicodeen to keep building this project until 7:00 and don't stop for questions."),
     "user-testing": (r"user[- ]?test\w*|dogfood\w*|qa", [],
                      "Use nicodeen to try this app the way a new customer would, and tell me where they get stuck."),
     "design": (r"redesign\w*|design\w*(?! (?:\w+ ){0,3}(?:schemas?|databases?|tables?|apis?|endpoints?|protocols?|modules?|class(?:es)?|services?|architecture|queues?|algorithms?)\b)|ui|ux|landing pages?|websites?|web pages?|look and feel|typograph\w*|responsive|dashboards?",

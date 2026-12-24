@@ -17,6 +17,7 @@ from ..core import storage as _storage
 from ..plan import artifacts as _artifacts
 from ..plan import planning_contract as _planning_contract
 from ..plan import sections as _sections
+from ..project import questions as _questions
 from . import actions as _actions
 from . import debugging as _debugging
 from . import resume as _resume
@@ -238,7 +239,9 @@ def status_payload(path_text: str, *, check_fresh: bool = True) -> dict[str, Any
                                    brief["next_action"] if brief else
                                    _resume.start_action(planning_dir, section, target, check_fresh))
                 elif readiness["remaining_sections"] and not readiness["ready_sections"]:
-                    next_action = "resolve blocked section dependencies"
+                    waits = _questions.waiting(planning_dir, readiness["remaining_sections"])
+                    brief = _resume.resume_brief(planning_dir, next(iter(waits)), target_dir=target) if waits else None
+                    next_action = brief["next_action"] if brief else "resolve blocked section dependencies"
                 elif not readiness["remaining_sections"]:
                     details.update(_actions.implementation_commands(planning_dir, target_dir=target))
                     next_action = details["next_action"]

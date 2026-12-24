@@ -12,10 +12,12 @@ from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core.command_args import command
+from ..plan import artifacts as _artifacts
+from ..plan import decisions as _decisions
 from ..plan import sections as _sections
 from . import decision_policy as _decision_policy
 from . import projects as _projects
-from .questions import FOLDER, WHOLE, Place, load, place, save
+from .questions import FOLDER, WHOLE, Place, load, place, save, units
 
 NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 LETTERS = "abcdefghi"
@@ -39,31 +41,39 @@ def find(path: str | None, name: str | None = None) -> Place:
     return Place(roots[0])
 
 
-def _requirements(here: Place) -> dict[str, str | None]:
+def requirements(here: Place) -> dict[str, str | None]:
     """Each requirement and the unit that owns it."""
     if here.project:
         return dict.fromkeys((manifest := _projects.read_manifest(here.root, [])).source_ids) | {
             name: unit for unit, names in manifest.ownership.requirements.items() for name in names}
-    spec = here.root / "spec.md"
-    return dict.fromkeys(_markdown.requirement_ids(_storage.read_text(spec)) if spec.is_file() else [])
+    spec = _artifacts.requirement_source_spec(here.root)
+    return dict.fromkeys(_markdown.requirement_ids(_storage.read_text(spec)) if spec else [])
 
 
-def _held(here: Place, given: list[str], owners: list[str]) -> list[str]:
-    """What the question holds back, spelled out and checked: a name that matches nothing would hold back nothing."""
-    units = _projects.read_manifest(here.root, []).splits if here.project else []
+def _held(here: Place, given: list[str], owners: list[str], before: list[str]) -> list[str]:
+    """What the question holds back, spelled out and checked: a name that matches nothing would hold back nothing. Each
+    unit whose requirement it settles is among it, and so is what it held back before, if only by a section."""
+    known = _projects.read_manifest(here.root, []).splits if here.project else []
     held = []
-    for name in given or ([here.unit] if here.unit else owners if here.project else [WHOLE]):
+    for name in given or ([here.unit] if here.unit and not before else []):
         unit, _, section = name.rpartition("/")
-        if name in units or name == WHOLE and not here.project:
+        if name in known or name == WHOLE and not here.project:
             held.append(name)
             continue
         unit = unit or here.unit or ""
-        known = _sections.check_section_progress(here.plan(unit)).get("sections", []) if not here.project or unit in units else []
-        if section not in known:
+        planned = _sections.check_section_progress(here.plan(unit)).get("sections", []) if not here.project or unit in known else []
+        if section not in planned:
             what = f"unit or UNIT/section of {here.root}" if here.project else f"section of {here.root}"
             raise ValueError(f"--blocks {name}: there is no such {what}.")
         held.append(f"{unit}/{section}" if unit else section)
-    return held
+    if not here.project:
+        return held or before or [WHOLE]
+    now = units(held)
+    held += [name for name in before if units([name]).isdisjoint(now)]
+    held += [unit for unit in owners if unit not in units(held)]
+    if not held:
+        raise ValueError("No unit owns what this settles yet: name what waits for it with --blocks.")
+    return list(dict.fromkeys(held))
 
 
 def _option(text: str) -> dict[str, str]:
@@ -86,31 +96,37 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
     levels = _policy_here(args)
     if args.topic not in levels:
         raise ValueError(f"--topic {args.topic}: the topics here are {', '.join(levels)}.")
-    if (level := levels[args.topic]) == "decide":
-        return {"asked": False, "level": level, "next_action": f"decide it yourself, and log it as a DEC-* row: "
-                                                               f"{_decision_policy.decided_by(args.topic)}"}
-    if not NAME.fullmatch(args.name) or len(args.name) > 40:
-        raise ValueError(f"{args.name}: name the question in a few lowercase words joined by hyphens, such as return-shipping.")
-    here, text = place(Path(args.path)), " ".join(args.question.split())
+    level, here, text = levels[args.topic], place(Path(args.path)), " ".join(args.question.split())
     if before := load(here.root).get(args.name):
         if before["question"] != text:
             raise ValueError(f"Another question has the name {args.name}: “{before['question']}” Choose another name.")
         if before["state"] == "answered":
             return {"asked": False, "level": level, "answer": before["answer"]["text"], "next_action": "go by the answer the user gave"}
-        if before["state"] == "open" and level != "wait":
-            raise ValueError(f"{args.name} waits for the user's answer: asking it again under another topic does not change that.")
-    options = [_option(option) for option in args.option]
+        if level == "decide" or before["state"] == "open" and level == "assume":
+            raise ValueError(f"{args.name} was asked before, and the user has yet to answer: another topic does not change that.")
+    elif level == "decide":
+        return {"asked": False, "level": level, "next_action": f"decide it yourself, and log it as a DEC-* row: "
+                                                               f"{_decision_policy.decided_by(args.topic)}"}
+    if not NAME.fullmatch(args.name) or len(args.name) > 40 or _decisions.DECISION_ID_RE.fullmatch(args.name.upper()):
+        raise ValueError(f"{args.name}: name the question in a few lowercase words joined by hyphens, such as return-shipping.")
+    earlier = before or {"options": [], "requirements": [], "blocks": []}
+    # The user may have read the options with their letters, and something may be built on the first of them.
+    known = [option["answer"] for option in earlier["options"]]
+    options = [*earlier["options"], *(option for option in map(_option, args.option) if option["answer"] not in known)]
     if not all(option["answer"] for option in options) or len(options) > len(LETTERS):
         raise ValueError(f"Give up to {len(LETTERS)} options, each a whole statement that could stand in the brief.")
-    owners, settles = _requirements(here), list(dict.fromkeys(args.requirement))
-    if unknown := [requirement for requirement in settles if requirement not in owners]:
+    owners, settles = requirements(here), list(dict.fromkeys([*earlier["requirements"], *args.requirement]))
+    if unknown := [requirement for requirement in args.requirement if requirement not in owners]:
         raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement.")
-    if level == "assume" and not (options and settles):
-        raise ValueError("To go on with your recommendation, give it as the first --option, and name the --requirement it settles: "
-                         "a different answer then says exactly what to build again.")
+    if owners and not settles:
+        mine = [name for name, unit in owners.items() if unit == here.unit] or list(owners)
+        raise ValueError(f"Name the --requirement it settles, one of {_markdown.some(mine, 12)}: the answer is written beside it, "
+                         "and says exactly what to build again.")
+    if level == "assume" and not options:
+        raise ValueError("To go on with your recommendation, give it as the first --option.")
     question = {"name": args.name, "kind": "choice", "topic": args.topic, "question": text, "options": options,
                 "requirements": settles,
-                "blocks": _held(here, args.blocks, list(dict.fromkeys(filter(None, map(owners.get, settles))))),
+                "blocks": _held(here, args.blocks, list(dict.fromkeys(filter(None, map(owners.get, settles)))), earlier["blocks"]),
                 "state": "assumed" if level == "assume" else "open",
                 "asked_at": before["asked_at"] if before else _storage.now_iso(), "answer": None}
     path = save(here.root, question)
@@ -129,7 +145,7 @@ def shown(question: Mapping[str, Any]) -> list[str]:
     about = ", ".join(filter(None, [question["topic"], *question["requirements"]]))
     held = f"; holds back {_listed(question)}" if question["blocks"] and question["state"] == "open" else ""
     lines = [f"{question['name']} ({about}{held})", f"  {question['question']}"]
-    for letter, option in zip(LETTERS, question["options"]):
+    for letter, option in zip(LETTERS, question["options"], strict=False):
         note = "" if letter != "a" else " (assumed for now)" if question["state"] == "assumed" else " (recommended)"
         lines.append(f"    {letter}  {option['answer']}{note}" + (f" {option['changes']}" if option["changes"] else ""))
     return lines if question["options"] else [*lines, "    Answer in your own words."]
@@ -148,7 +164,9 @@ def _text(payload: dict[str, Any]) -> list[str]:
     for state, title in (("open", "Waiting for you"), ("assumed", "Assumed until you say otherwise")):
         if rows := [question for question in payload["questions"] if question["state"] == state]:
             lines += [f"{title}: {len(rows)}", *(line for question in rows for line in ["", *shown(question)]), ""]
-    return [*lines, "Answer with a letter or your own words in quotes:", f"  {payload['answer_with']}"] if lines else ["No question waits for you."]
+    if not lines:
+        return ["No question waits for you."]
+    return [*lines, "Answer with a letter or your own words in quotes:", f"  {payload['answer_with']}"]
 
 
 def run(args: argparse.Namespace) -> int:
@@ -175,10 +193,11 @@ def add_commands(sub, invoke_command) -> None:
     asked.add_argument("--path", required=True, help="The project, unit or plan folder it is about.")
     asked.add_argument("--topic", required=True, help="What it is about, from `question policy`, such as money or interface.")
     asked.add_argument("--question", required=True)
-    asked.add_argument("--option", action="append", default=[],
-                       help=f"A whole statement that could stand in the brief, then '{MARK.strip()}' and what it changes. The first is your recommendation.")
-    asked.add_argument("--requirement", action="append", default=[], help="A REQ-* it settles; repeat for each.")
-    asked.add_argument("--blocks", action="append", default=[], help="A UNIT or UNIT/section that waits for it; repeat for each.")
+    asked.add_argument("--option", action="append", default=[], help="A whole statement that could stand in the brief, then "
+                       f"'{MARK.strip()}' and what it changes. The first is your recommendation.")
+    asked.add_argument("--requirement", action="append", default=[], help="A REQ-* it settles; repeat for each. Its unit waits.")
+    asked.add_argument("--blocks", action="append", default=[],
+                       help="Only this UNIT/section of it waits, or another UNIT does, too; repeat for each.")
     listed = actions.add_parser("list", help="What waits for the user, and what was assumed for now.")
     listed.add_argument("--path", help="The project or plan folder; needed only when the repository has several.")
     listed.add_argument("--all", action="store_true", help="Answered ones too.")
@@ -186,6 +205,7 @@ def add_commands(sub, invoke_command) -> None:
     told.add_argument("name", help="The question's name, or a decision's DEC-* id.")
     told.add_argument("answer", nargs="+", help="A letter, or your own words.")
     told.add_argument("--path", help="The project, unit or plan folder; needed only when several have a question of that name.")
+    told.add_argument("--requirement", action="append", default=[], help="The REQ-* it is about, where the question names none.")
     told.set_defaults(func=invoke_command, handler=("project.answers", "run"))
     policy = actions.add_parser("policy", help="Say in plain words who decides what here.")
     policy.add_argument("--path", help="A folder of the repository; this one otherwise.")

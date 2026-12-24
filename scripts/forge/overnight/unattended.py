@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 import shlex
 from typing import Any
 
+from ..core import headless as _headless
 from ..core import output as _output
 from ..core import storage as _storage
 
@@ -20,7 +22,8 @@ UNSAFE = re.compile(r"(?:^|[\s/:_-])(?:deploy|publish|release|upload|push|reset|
                     r"(?:$|[\s:._A-Z-])")
 # Programs whose arguments are further tasks: `make test deploy` does both.
 TASKS = ("make", "gmake", "gradle", "gradlew", "mvn", "mvnw", "ant", "rake", "just", "task", "nox", "invoke", "bazel")
-ANSWERS = "answers"  # There too: what the user answered while a session ran, which the runner takes in after it.
+STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
+ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
 
 def folder(target: Path) -> Path:
@@ -44,6 +47,54 @@ def running(target: Path) -> Path | None:
             return None
     except TimeoutError:
         return place
+
+
+def load(folder: Path) -> dict[str, Any] | None:
+    """The state of the last run over a checkout."""
+    path = folder / STATE
+    return _storage.load_json(path) if path.is_file() else None
+
+
+def session_folder(folder: Path, number: int) -> Path:
+    return folder / ROUNDS / f"{number:04d}"
+
+
+def at_work(target: Path) -> bool:
+    """Whether a session of a run builds here, or is about to, so that what the user says has to wait until it is over."""
+    try:
+        place = folder(target)
+    except (OSError, ValueError):
+        return False
+    state = load(place)
+    if state and state["ended"]:
+        return False
+    return bool(running(target) or state and _headless.running(session_folder(place, len(state["rounds"]))))  # It can outlive its run.
+
+
+@contextmanager
+def alone(target: Path, otherwise: Path) -> Iterator[Path]:
+    """One answer at a time, and none while a run takes some in: each would write the brief without the others. Gives the
+    folder of the runs here, or `otherwise` where there is no Git, and so no run."""
+    try:
+        place = folder(target)
+    except (OSError, ValueError):
+        place = otherwise
+    with _storage.file_lock(place / "answer"):
+        yield place
+
+
+def elsewhere(target: Path) -> list[Path]:
+    """The same folder in each other checkout of this repository in which a run is going on."""
+    try:
+        said = [_storage.git(asked, target) for asked in (["rev-parse", "--show-toplevel"], ["worktree", "list", "--porcelain"])]
+    except OSError:  # No Git.
+        return []
+    if any(answer.returncode for answer in said):
+        return []
+    own = Path(said[0].stdout.removesuffix("\n"))
+    others = [Path(line.removeprefix("worktree ")) for line in said[1].stdout.split("\n") if line.startswith("worktree ")]
+    return [other / target.relative_to(own) for other in others
+            if not _storage.same_file(other, own) and other.is_dir() and running(other)]
 
 
 def approval() -> dict[str, Any] | None:

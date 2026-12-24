@@ -68,6 +68,7 @@ class Ending:
     denied: tuple[tuple[str, str], ...] = ()  # The tool of each refused call, and what it was about.
     error: str = ""
     extra: bool = False
+    worked: bool = False  # It used a tool, so that what failed later is about its work and not about how it was started.
 
 
 def program(host: str) -> str:
@@ -143,11 +144,20 @@ def running(folder: Path) -> bool:
     return False
 
 
+def last_word(folder: Path) -> float:
+    """When a session last printed something, as a file's time; 0 for one that never began."""
+    try:
+        return (folder / OUT).stat().st_mtime
+    except FileNotFoundError:
+        return 0
+
+
 class Watch:
     """What a Claude Code session has done so far. Each look reads on from the last one."""
 
     def __init__(self, folder: Path):
         self.path, self.read = folder / OUT, 0
+        self.over: float | None = None  # Since when it has said nothing after the result of a turn.
         self.paying = False  # Usage credits pay for it, now that the plan has run out.
         self.used: set[str] = set()  # The tools that did something for it. A host may refuse a wrong call before hooks see it.
         self._calls: dict[str, str] = {}
@@ -162,10 +172,9 @@ class Watch:
         said = said[:said.rfind(b"\n") + 1]
         self.read += len(said)
         for event in _parsed(said.decode("utf-8", "replace").split("\n")):
+            self.over = time.monotonic() if event.get("type") == "result" else None
             self.paying |= bool((event.get("rate_limit_info") or {}).get("isUsingOverage"))
-            message = event.get("message")
-            content = message.get("content") if isinstance(message, dict) else None
-            for part in content if isinstance(content, list) else ():
+            for part in _content(event):
                 if part.get("type") == "tool_use":
                     self._calls[part["id"]] = part["name"]
                 elif (part.get("type") == "tool_result" and (name := self._calls.pop(part["tool_use_id"], None))
@@ -253,6 +262,13 @@ def _parsed(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
                 yield event
 
 
+def _content(event: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What a message of a Claude Code session is made of, such as text and calls of tools."""
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return [part for part in content if isinstance(part, dict)] if isinstance(content, list) else []
+
+
 def _events(path: Path) -> Iterator[dict[str, Any]]:
     try:
         with path.open(encoding="utf-8", errors="replace") as stream:
@@ -279,7 +295,8 @@ def _failed(ending: Ending, error: str, now: datetime, status: int | None = None
 def _claude(events: Iterator[dict[str, Any]], now: datetime) -> Ending:
     seen, result, limited = Ending(), None, False
     for event in events:
-        seen = replace(seen, session=event.get("session_id") or seen.session)
+        seen = replace(seen, session=event.get("session_id") or seen.session, worked=seen.worked or any(
+            part.get("type") == "tool_use" for part in _content(event)))
         if event.get("type") == "rate_limit_event":
             info = event.get("rate_limit_info") or {}
             limited = info.get("status") == "rejected"
@@ -314,6 +331,8 @@ def _codex(events: Iterator[dict[str, Any]], now: datetime) -> Ending:
             seen = replace(seen, said=str(item.get("text") or ""))
         elif kind == "item.completed" and item.get("status") == "declined":
             seen = replace(seen, denied=(*seen.denied, ("Bash", str(item.get("command") or item.get("type")))))
+        elif kind == "item.completed" and item.get("type") not in ("reasoning", "error"):
+            seen = replace(seen, worked=True)
         elif kind in ("turn.completed", "turn.failed"):
             usage = event.get("usage") or {}
             tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)

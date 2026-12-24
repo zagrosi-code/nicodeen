@@ -15,6 +15,7 @@ from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
 from ..hooks import hooks as _hooks
+from ..install import hosts as _hosts
 from ..plan import evidence as _evidence
 from ..plan import sections as _sections
 from ..project import projects as _projects
@@ -50,7 +51,7 @@ def refused(decisions: Mapping[str, str]) -> tuple[str, ...]:
 
 def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Path]) -> dict[str, Any]:
     """Claude Code's settings for the sessions of a run, on top of the user's own, of which a refusal here outranks any
-    permission. `held` are files only the user changes. The guard refuses the other commands that those settings allow."""
+    permission. `held` are files and folders only the user changes. The guard refuses the other commands that those settings allow."""
     allowed = [shlex.join(words) for _, words in map(_unattended.in_folder, asked["commands"] or asked["outside"])]
     hooks: dict[str, list[dict[str, Any]]] = {}
     for hook in ("guard", *_hooks.UNDO):
@@ -59,12 +60,27 @@ def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Pat
         "permissions": {
             "allow": ["Skill", *(f"Bash({command} *)" for command in (*HELPER, *GIT, *allowed))],
             "deny": ["mcp__*", *(f"Bash({command} *)" for command in refused(asked["decisions"])),
-                     *(f"Edit({_under(path)})" for path in held)]},
+                     *(f"Edit({_under(path)}{end})" for path in held for end in ("", "/**"))]},
         "disableAllHooks": False, "hooks": hooks,
         **({"sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
                         "excludedCommands": [f"{command} *" for command in allowed],
                         "filesystem": {"denyWrite": [str(folder)]}, "network": {"allowLocalBinding": True}}}
            if asked["sandbox"] else {})}
+
+
+def let_out(root: Path) -> list[str]:
+    """What the user's own settings leave out of Claude Code's sandbox: commands, and the sites that others reach from in it."""
+    found: list[str] = []
+    for path in (_hosts.claude_config_dir() / "settings.json", root / ".claude/settings.json", root / ".claude/settings.local.json"):
+        sandbox = _inner(_storage.load_json(path) if path.is_file() else {}, "sandbox")
+        found += [f"`{command}`" for command in sandbox.get("excludedCommands") or []]
+        found += _inner(sandbox, "network").get("allowedDomains") or []
+    return list(dict.fromkeys(found))
+
+
+def _inner(settings: Any, name: str) -> dict[str, Any]:
+    found = settings.get(name) if isinstance(settings, dict) else None
+    return found if isinstance(found, dict) else {}
 
 
 def command(asked: Mapping[str, Any], root: Path, folder: Path, dollars: float | None) -> list[str]:

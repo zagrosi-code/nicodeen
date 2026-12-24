@@ -1,8 +1,9 @@
 """Keep a run that nobody watches on its own branch: what a session left there, and what was never its to change."""
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
+import time
 from typing import Any
 
 from ..changes import provenance as _provenance
@@ -17,12 +18,24 @@ from ..project import questions as _questions
 from ..undo import undo as _undo
 
 PATHS = 200  # Per Git command, well under every system's limit.
+WAIT = 3  # Seconds that a Git command of someone else may take before its lock looks left behind.
 RECORDS = PurePosixPath(_questions.FOLDER).parts[0]
 
 
 def tip(root: Path) -> tuple[str | None, str | None]:
     """The branch checked out here, and its last commit."""
     return _handover._branch(root), _provenance.commit_id(root, "HEAD")
+
+
+def locked(root: Path) -> Path | None:
+    """The lock that a Git command takes to write its index, where it stays for longer than most commands do."""
+    lock = root / str(_provenance.git(root, "rev-parse", "--git-path", "index.lock")).removesuffix("\n")
+    until = time.monotonic() + WAIT
+    while lock.exists():
+        if time.monotonic() > until:
+            return lock
+        time.sleep(.1)
+    return None
 
 
 def shared(root: Path, branch: str) -> bool:
@@ -41,28 +54,42 @@ def own(root: Path, project: Path) -> list[str]:
 
 
 def dirty(root: Path, project: Path) -> list[str]:
-    """Every file that differs from the last commit, but for the project's own."""
+    """Every file that differs from the last commit, but for the project's own. Another repository in here ends with a slash."""
     mine = own(root, project)
-    return [name for name in _handover._dirty(root) if not any(name == path or name.startswith(f"{path}/") for path in mine)]
+    return [name for name in _handover._changed(root) if not _in(name, mine)]
 
 
 def marks(root: Path, names: Collection[str]) -> dict[str, str]:
     """What stands at each path, so that a later look can tell whether anyone changed it."""
-    return {name: _handover._mark(root / name, False) for name in names}
+    return {name: _handover._mark(root / name, len(names) > _handover.MANY) for name in names}
 
 
-def commit(root: Path, message: str, project: Path | None = None) -> str | None:
-    """Commit everything that Git does not ignore, or only what is a project's own. Returns why not, such as what a hook said."""
+def touched(path: Path, moment: float) -> bool:
+    """Whether what stands at a path was written after this time."""
     try:
-        paths = [path for path in (own(root, project) if project else ["."])
-                 if _provenance.git(root, "--literal-pathspecs", "status", "--porcelain", "--", path)]
-        if paths:
-            _literally(root, paths, "add", "--all")
-            _provenance.git(root, "--literal-pathspecs", "commit", "--quiet", "--message", message, *(["--", *paths] if project else []),
-                            timeout=1800)
+        return path.lstat().st_mtime > moment
+    except FileNotFoundError:
+        return False
+
+
+def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] = ()) -> str | None:
+    """Commit every change that Git does not ignore, or only what is a project's own `also` with some other files. Returns why
+    not, such as what a hook said. Another repository in here stays out of it: Git would keep its name, and none of its files."""
+    try:
+        if project:
+            _provenance.git(root, "reset", "--quiet")  # What a session had staged of the rest is not for this commit.
+        only = [*own(root, project), *also] if project else None
+        _literally(root, [name for name in _handover._changed(root) if not name.endswith("/") and (only is None or _in(name, only))],
+                   "add", "--all")
+        if _provenance.git(root, "diff", "--cached", "--quiet", check=False) is None:
+            _provenance.git(root, "commit", "--quiet", "--message", message, timeout=1800)
     except ValueError as exc:
         return str(exc)
     return None
+
+
+def _in(name: str, paths: Iterable[str]) -> bool:
+    return any(name == path or name.startswith(f"{path}/") for path in paths)
 
 
 def _literally(root: Path, names: Collection[str], *args: str) -> str:
@@ -72,29 +99,45 @@ def _literally(root: Path, names: Collection[str], *args: str) -> str:
                    for start in range(0, len(listed), PATHS))
 
 
-def set_aside(root: Path, project: Path, label: str, proven: Collection[str] = ()) -> dict[str, Any] | None:
-    """Take a session's unfinished changes out of the way of the next unit, but for what is proven. `undo` keeps them."""
-    if not set(dirty(root, project)).difference(proven):
+def saved(root: Path, project: Path, label: str, proven: Collection[str] = ()) -> dict[str, Any] | None:
+    """Have `undo` keep a session's unfinished changes, but for what is proven, so that `clear` can take them out of the way.
+    None where there are none, or none that it can keep."""
+    if not (names := [name for name in dirty(root, project) if name not in proven and not name.endswith("/")]):
         return None
-    state, facts, _ = _undo.save(root, "undo", label)
-    names = [name for name in dirty(root, project) if name not in facts["left_out"] and name not in proven and not name.endswith("/")]
+    state, facts, _ = _undo.save(root, "aside", label)
+    names = [name for name in names if name not in facts["left_out"]]
+    return {"state": state["id"], "files": names, "at": tip(root)[1]} if names else None
+
+
+def clear(root: Path, names: Collection[str]) -> None:
+    """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was."""
     _literally(root, names, "reset", "--quiet", "HEAD")
     committed = set(_literally(root, names, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD").split("\0"))
-    _literally(root, [name for name in names if name in committed], "checkout", "--quiet", "HEAD")
-    for name in names:
-        if name not in committed:
-            (root / name).unlink(missing_ok=True)
-            for folder in (root / name).parents:
-                if folder == root or any(folder.iterdir()):
-                    break
+    for path in (root / name for name in names if name not in committed):
+        path.unlink(missing_ok=True)
+        for folder in path.parents:
+            if folder == root or folder.is_dir() and any(folder.iterdir()):
+                break
+            if folder.is_dir():
                 folder.rmdir()
-    return {"state": state["id"], "files": names}
+    _literally(root, [name for name in names if name in committed], "checkout", "--quiet", "HEAD")
 
 
-def bring_back(root: Path, aside: Mapping[str, Any]) -> str:
-    """The command that puts just these files back, whatever was built since."""
-    return _output.shell_command(command("undo", "restore", str(aside["state"]), "--target-dir", str(root),
-                                         *(f"--path={name}" for name in aside["files"])))
+def bring_back(root: Path, aside: Mapping[str, Any]) -> dict[str, Any]:
+    """The command that puts back those of the files that nobody has changed since, and those that someone did, with the
+    command that shows what they were: putting them back whole would take away what was built since."""
+    since = {*_handover._changed(root), *aside["files"]}
+    if aside["at"] and _provenance.commit_id(root, aside["at"]):
+        since = {*_handover._changed(root),
+                 *_literally(root, aside["files"], "diff", "--name-only", "-z", "--no-renames", aside["at"], "HEAD").split("\0")}
+
+    def said(action: str, names: list[str], *more: str) -> str | None:
+        return _output.shell_command(command("undo", action, str(aside["state"]), *more, "--target-dir", str(root),
+                                             *(f"--path={name}" for name in names))) if names else None
+
+    changed = [name for name in aside["files"] if name in since]
+    return {"command": said("restore", [name for name in aside["files"] if name not in since]), "since": changed,
+            "look": said("show", changed, "--diff")}
 
 
 class Kept:
@@ -109,13 +152,18 @@ class Kept:
         files = [root / _usage.CONFIG, Path(_guardrails.config_path(root)), _projects.read_manifest(project, []).source]
         return cls(project, {"files": {str(path): cls._content(path) for path in files if path}, "questions": _questions.load(project)})
 
-    def put_back(self, aside: Path) -> list[str]:
+    def paths(self) -> list[Path]:
+        """The files that a session may not write to; the questions it asks go through the helper."""
+        return [*map(Path, self.held["files"]), _questions.Place(self.project).folder]
+
+    def put_back(self, aside: Path, levels: Mapping[str, str], ended: float | None = None) -> list[str]:
         """Undo what changed of that while a session ran, and say what it was. The changed files go into the folder
-        `aside`: the user may have edited one."""
+        `aside`: the user may have edited one. `levels` is the policy that says which questions may be assumed. What was
+        written after the session `ended`, where that was a while ago, is the user's and stays."""
         found = []
         for name, content in self.held["files"].items():
             path = Path(name)
-            if (now := self._content(path)) != content:
+            if (now := self._content(path)) != content and not (ended and touched(path, ended)):
                 if now is not None:
                     _storage.write_bytes(aside / path.name, now.encode("latin-1"))
                 if content is None:
@@ -123,17 +171,29 @@ class Kept:
                 else:
                     _storage.write_bytes(path, content.encode("latin-1"))
                 found.append(f"{path.name} changed: {aside / path.name} is that version" if now is not None else f"{path.name} was gone")
+        return [*found, *self._questions_back(aside, levels, ended)]
+
+    def _questions_back(self, aside: Path, levels: Mapping[str, str], ended: float | None) -> Iterator[str]:
         folder, before = _questions.Place(self.project).folder, self.held["questions"]
+        theirs = {path for path in _storage.entries(folder, "*.json") if ended and touched(path, ended)}
         for path in _storage.entries(folder, "*.json"):
-            if path.stem not in before and self._state(path) == "answered":
-                _storage.write_json(path, {**_storage.load_json(path), "state": "open", "answer": None})
-                found.append(f"a session answered its own question {path.stem}")
+            if path in theirs:
+                continue
+            now, earlier = self._question(path), before.get(path.stem)
+            if now is None and earlier is None:
+                _storage.write_bytes(aside / path.name, path.read_bytes())
+                path.unlink()
+                yield f"{path.name} was no question that anyone could read: {aside / path.name} is that file"
+            elif now and now["state"] != "open" and (
+                    earlier is None and (now["state"] == "answered" or levels.get(now["topic"]) != "assume")):
+                _questions.save(self.project, {**now, "state": "open", "answer": None})
+                yield f"a session {now['state']} what only you can say about {path.stem}"
         for name, question in before.items():
-            now = self._state(folder / f"{name}.json")
-            if now is None or now == "answered" != question["state"]:
+            now = self._question(path := folder / f"{name}.json")
+            if path not in theirs and (now is None or not _questions.only_added(question, now)):
+                gone = not path.exists()
                 _questions.save(self.project, question)
-                found.append(f"a session {'removed' if now is None else 'answered'} the question {name}")
-        return found
+                yield f"the question {name} was {'gone' if gone else 'changed'}"
 
     @staticmethod
     def _content(path: Path) -> str | None:
@@ -141,9 +201,9 @@ class Kept:
         return path.read_bytes().decode("latin-1") if path.is_file() else None
 
     @staticmethod
-    def _state(path: Path) -> str | None:
+    def _question(path: Path) -> dict[str, Any] | None:
         try:
             question = _storage.load_json(path)
         except (OSError, ValueError):
             return None
-        return question.get("state") if isinstance(question, dict) else None
+        return question if _questions.sound(question, path.stem) else None

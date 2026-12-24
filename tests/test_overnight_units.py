@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import shlex
 
 import pytest
 
 from attestation_support import commit, git, run
 from test_answers import answer
-from test_overnight_run import AUTH, BILLING, REPORTS, Night
+from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
 from test_project_ledger import SECTION, capture, finish, plan_auth, record
 from test_questions import ask
 
@@ -88,7 +89,8 @@ def test_what_a_blocked_section_left_does_not_fail_the_units_that_go_on(tmp_path
         return night.build(BILLING, REPORTS)()
 
     end, rounds = night.go(proves_one_and_blocks_the_other, billing)
-    assert end.how == "waiting" and rounds[0]["aside"]["files"] == ["tests/test_tokens.py"] and "parked" not in rounds[0]
+    assert end.how == "waiting" and "parked" not in rounds[0]
+    assert [aside["files"] for aside in night.state()["aside"][AUTH]] == [["tests/test_tokens.py"]]
     assert git(night.root, "show", "--format=", "--name-only", rounds[0]["to"], "--", "src", "tests").splitlines() == [
         "src/auth.py", "tests/test_auth.py"]
     assert answer(f"{AUTH}-02-tokens", "Tokens", "last", "a", "day.", path=night.project)[0] == 0
@@ -107,8 +109,8 @@ def test_what_a_blocked_section_left_does_not_fail_the_units_that_go_on(tmp_path
 def test_a_section_blocked_before_the_run_is_asked_about_and_the_rest_is_built(night):
     blocks(night)()
     commit(night.root, "Blocked")
-    end, rounds = night.go(night.build(BILLING, REPORTS))
-    assert end.how == "waiting" and [entry["unit"] for entry in rounds] == [BILLING]
+    end, rounds = night.go(night.build(REPORTS))
+    assert end.how == "waiting" and [entry["unit"] for entry in rounds] == [REPORTS], "Billing needs what is blocked."
 
 
 def test_a_section_blocked_just_before_the_plan_ran_out_is_asked_about(night):
@@ -129,7 +131,55 @@ def test_a_unit_whose_suite_fails_names_the_check(night):
 
     _, rounds = night.go(suite, night.build(BILLING, REPORTS))
     asked = night.question(rounds[0]["parked"])["question"]
-    assert "nothing that the ledger counts changed" in asked and "fails: check exited 1" in asked
+    assert "a whole session brought it no further. `" in asked and "fails: check exited 1" in asked
+
+
+def test_a_ruling_that_no_session_got_to_yet_is_not_asked_for_again(night):
+    blocks(night)()
+    commit(night.root, "Blocked")
+    night.go(night.build(REPORTS))
+    name = f"{AUTH}-01-normalize"
+    assert answer(name, "Leave", "that", "check", "out.", path=night.project)[0] == 0
+    commit(night.root, "Answer")
+    _, rounds = night.go(nothing(how="budget"), nothing(how="budget"))
+    assert night.question(name)["answer"]["text"] == "Leave that check out." and rounds[1]["parked"] == f"{AUTH}-stuck"
+
+
+def test_two_sessions_that_got_nowhere_count_though_the_plan_ran_out_in_between(night):
+    _, rounds = night.go(nothing(how="budget"), nothing(how="limit", resets_at=night.now + 60), nothing(how="budget"),
+                         night.build(REPORTS))
+    assert "two sessions in a row brought it no further. It said nothing." in night.question(rounds[2]["parked"])["question"]
+
+
+def test_ever_more_pages_or_failing_tests_are_no_progress(tmp_path, monkeypatch):
+    night = Night(tmp_path, monkeypatch)
+    failing = []
+
+    def writes_a_page():
+        (night.project / AUTH / f"thoughts-{len(night.prompts)}.md").write_text("Hm.\n", encoding="utf-8")
+
+    def adds_a_failing_test():
+        failing.append({"section": "a"})
+        (night.project / REPORTS / "status.json").write_text(json.dumps({"version": 1, "mode": "state-first", "reds": failing}),
+                                                             encoding="utf-8")
+
+    _, rounds = night.go(writes_a_page, writes_a_page, adds_a_failing_test, adds_a_failing_test, adds_a_failing_test)
+    assert [entry.get("parked") for entry in rounds] == [None, f"{AUTH}-stuck", None, None, f"{REPORTS}-stuck"]
+
+
+def test_units_that_undo_each_other_are_noticed(tmp_path, monkeypatch):
+    night = Night(tmp_path, monkeypatch)
+
+    def builds(unit, undoes):
+        def session():
+            (night.project / undoes / "status.json").unlink(missing_ok=True)
+            return night.build(unit)()
+        return session
+
+    there, back = builds(AUTH, BILLING), builds(BILLING, AUTH)
+    end, rounds = night.go(*[there, back] * 3, there, night.build(REPORTS))
+    asked = night.question(rounds[5]["parked"])["question"]
+    assert end.how == "waiting" and "the project was in the same place 3 times: what is built here undoes something else" in asked
 
 
 def test_each_session_can_take_one_step_only(tmp_path, monkeypatch):

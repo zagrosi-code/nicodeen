@@ -101,6 +101,8 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("Is my app safe to launch?", "security"), ("Did I leak any API keys?", "security"), ("Keep the agent away from my secrets", "guardrails"),
     ("Can it build overnight?", "overnight"), ("Keep building tonight and don't stop for questions", "overnight"),
     ("Can you work while I'm asleep?", "overnight"), ("What may you decide without asking me?", "overnight"),
+    ("Can it fix bugs without waiting for me?", "overnight"), ("Undo what it did overnight", "undo"),
+    ("Continue building the plan I started", "resume"), ("Block force pushes without asking me", "guardrails"),
     ("Where did we leave off?", "resume"), ("Stop the agent from deleting my database", "guardrails"),
     ("Remember that dates are in UTC", "agents-md"), ("Remove the slop from my branch", "cleanup"),
 ])

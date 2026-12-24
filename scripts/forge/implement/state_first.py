@@ -19,6 +19,7 @@ from ..checks import mutable_inputs, verification
 from ..core import markdown, output, policy, storage
 from ..core.command_args import command
 from ..plan import artifacts, sections
+from ..project import questions
 
 PLAN = "plan.md"
 STATUS = "status.json"
@@ -383,7 +384,9 @@ def summary(planning_dir: Path, status: dict[str, Any], plan: dict[str, Any]) ->
     missing = [name for name in rows if name not in status["sections"]]
     removed = orphaned(status, plan)
     next_section = next((name for name in rows if status["sections"].get(name, {}).get("state") != "done"), None)
-    if plan["errors"]:
+    if waits := questions.stopping(planning_dir):
+        action = f"stop: {waits}. Never answer for them; report what waits"
+    elif plan["errors"]:
         action = f"fix {PLAN}: {plan['errors'][0]} Then rerun plan-setup."
     elif removed:
         action = f"restore the {PLAN} rows of {', '.join(removed)}; started sections cannot leave the plan"
@@ -565,6 +568,8 @@ def progress(args: argparse.Namespace, planning_dir: Path) -> int:
     example = f"implement-progress --planning-dir {planning_dir} --section {args.section}"
     if problem := _progress_problem(args, argv, example):
         return failure(planning_dir, "state-first-progress", problem)
+    if waits := questions.stopping(planning_dir):
+        return failure(planning_dir, "state-first-waiting", f"{args.section} waits: {waits}")
     try:
         with verification._verification_lock(planning_dir):
             return _progress(args, planning_dir, argv)
@@ -666,6 +671,8 @@ def finish(args: argparse.Namespace, planning_dir: Path) -> int:
                        f"--planning-dir {planning_dir} -- python -m pytest")
     if problem := _timeout_problem(args.timeout):
         return failure(planning_dir, "state-first-finish", problem)
+    if waits := questions.stopping(planning_dir):
+        return failure(planning_dir, "state-first-waiting", f"The final suite waits: {waits}")
     try:
         with verification._verification_lock(planning_dir):
             status = load_status(planning_dir)

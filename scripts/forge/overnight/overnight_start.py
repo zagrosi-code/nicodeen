@@ -20,6 +20,7 @@ from .. import CLI_PATH
 from ..changes import provenance as _provenance
 from ..checks import mutable_inputs as _mutable_inputs
 from ..core import headless as _headless
+from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core.command_args import command
@@ -27,6 +28,7 @@ from ..install import hosts as _hosts
 from ..project import decision_policy as _decision_policy
 from ..project import ledger as _ledger
 from ..project import question_cli as _question_cli
+from ..team import team as _team
 from . import overnight as _overnight
 from . import overnight_copies as _copies
 from . import overnight_run as _overnight_run
@@ -48,7 +50,7 @@ def place(path: str | None) -> tuple[Path, Path]:
     """The checkout, and the project in it: the one given, the last run's, or the only one here."""
     if path is None:
         root = _provenance.repo_root(Path.cwd())
-        if (last := _overnight_run.load(_unattended.folder(root))) and Path(last["project"]).is_dir():
+        if (last := _unattended.load(_unattended.folder(root))) and Path(last["project"]).is_dir():
             return root, Path(last["project"])
     here = _question_cli.find(path)
     if not here.project:
@@ -150,10 +152,15 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
     """Refuse what cannot go well. Returns what is billed for the tokens, where that is not a plan."""
     if os.environ.get("CODEX_SANDBOX") or os.environ.get("SANDBOX_RUNTIME"):
         raise ValueError("This command itself runs in a sandbox, which its sessions could not leave: run it in a terminal of your own.")
-    last, dirty = _overnight_run.load(folder), _tree.dirty(root, project)
-    if dirty and not (last and (not last["ended"] or _tree.marks(root, dirty) == last["left"])):
-        raise ValueError(f"Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: "
-                         f"{', '.join(dirty[:5])}{' and more' if len(dirty) > 5 else ''}.")
+    if _team.configured(root):
+        raise ValueError("This repository has a team board, where work is claimed before it begins. A session that nobody watches can "
+                         "claim nothing, so build here while you are there.")
+    if own := _overnight_run.of_the_user(root, folder, _unattended.load(folder), _tree.dirty(root, project)):
+        raise ValueError("Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: "
+                         f"{_markdown.some(own)}.")
+    if lock := _tree.locked(root):
+        raise ValueError(f"Git's own lock is there, so a run could commit nothing: {lock}. If no Git command is at work here, one was "
+                         "cut off: delete that file.")
     for argv in asked["commands"] or asked["outside"]:
         for text in _session.refused(asked["decisions"]):
             if _unattended.covers(text.split(), _unattended.in_folder(argv)[1]):
@@ -183,10 +190,12 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
             notes.append(f"Sessions may not run {_unattended.listed(others[:SHOWN])}{more}. If a unit needs one, add it with --allow.")
         if not any(INSTALLS.intersection(argv) for argv in commands):
             notes.append('Sessions cannot install packages. If a unit needs new ones, add that, such as --allow "npm install".')
-        notes.append("A check runs the project's code, which sessions write: these rules do not limit what a test does."
-                     + (" --sandbox does." if asked["host"] == "claude" else ""))
-        if asked["host"] == "claude":
-            notes.append("What your own Claude Code settings allow does not count here: name what a unit needs with --allow.")
+        notes.append("Tests run code that the agent wrote, and nothing here limits what that does. --sandbox would.")
+        notes.append("Commands that your own Claude Code settings allow do not count here: name what a unit needs with --allow.")
+    if asked["sandbox"] and (out := _session.let_out(root)):
+        notes.append(f"Your own Claude Code settings let more out of the sandbox: {_markdown.some(out)}.")
+    if asked["host"] == "codex":
+        notes.append("Codex runs without your config.toml, so its own default model works unless you name one with --model.")
     taken, left = _copies.ignored(root, _tree.own(root, root / asked["project"]))
     if taken:
         notes.append(f"Git ignores {_output.plural(len(taken), 'file')} that it could not bring back: {', '.join(taken[:3])}"
@@ -205,7 +214,7 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
     else:
         notes.append("It waits when your plan's usage runs out, and goes on after the reset. Codex does not say when it uses paid credits.")
     notes.append("The computer stays awake by itself, but needs its power supply and an open lid.")
-    notes.append("Work in another checkout until the run ends.")
+    notes.append(f"Until it ends, work in another copy of the project. Ask, answer and stop here, in {root}.")
     return notes
 
 
@@ -236,11 +245,11 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
                    + ("" if asked["network"] else ", and reaches no network"))
     if asked["outside"]:
         may.append(f"run outside that sandbox: {_unattended.listed(asked['outside'])}, with any arguments")
-    last = _overnight_run.load(folder)
-    error = ("Nothing has started. This is what the run may do; start it with next_command once the user agrees." if not given else
-             "That approval is for something else: what the run may do changed since, or the code is mistyped. Look again, then use "
-             "next_command.")
+    last = _unattended.load(folder)
+    error = ("Nothing has started yet." if not given else
+             "That approval is for something else: what the run may do changed since, or the code is mistyped.")
     return {"success": False, "error_code": APPROVAL, "error": error, "project": str(project), "host": asked["host"],
+            "next_action": "show the user all of this, and run next_command once they agree to it",
             "units_left": left, "first_step": step.action, "may": may, "policy": _decision_policy.described(asked["decisions"]),
             "never": ["answer a question for you, change your brief or .nicodeen/config.json, rewrite commits or leave the branch",
                       *(["push, release, deploy or publish"] if _session.refused(asked["decisions"]) else [])],
@@ -252,7 +261,8 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
 def _changed(before: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
     """What this run may do that the last one could not, or the other way round."""
     old, new = ([_output.pretty_command(argv) for argv in asked["commands"] or []] for asked in (before, now))
-    return [*(f"{topic}: {level} (was {before['decisions'].get(topic)})" for topic, level in now["decisions"].items()
+    topics = _decision_policy.about(now["decisions"])
+    return [*(f"{topics[topic]}: it {_decision_policy.LEVELS[level]}" for topic, level in now["decisions"].items()
               if before["decisions"].get(topic) != level),
             *(f"now allowed: {text}" for text in new if text not in old),
             *(f"no longer allowed: {text}" for text in old if text not in new)]
@@ -263,7 +273,7 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     folder = _unattended.folder(root)
     if _unattended.running(root):
         raise ValueError("A run is going on here already: `overnight report` shows it, `overnight stop` ends it.")
-    again, given, last = _again(args, project), (args.approve or "").lower(), _overnight_run.load(folder)
+    again, given, last = _again(args, project), (args.approve or "").lower(), _unattended.load(folder)
     # A run that was cut off goes on under what was approved for it, whatever its sessions wrote since.
     cut_off = last is not None and not last["ended"] and last["command"][2:] == [*again[2:], "--approve", given]
     asked = last["asked"] if last and cut_off else _asked(args, root, project)
@@ -296,7 +306,7 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
         process = _headless.spawn([sys.executable, str(CLI_PATH), *argv], root, _headless.environment(os.environ),
                                   subprocess.DEVNULL, log, log)
     until = time.monotonic() + STARTING
-    while not ((state := _overnight_run.load(folder)) and state["approved"] == digest and not state["ended"] and _unattended.running(root)):
+    while not ((state := _unattended.load(folder)) and state["approved"] == digest and not state["ended"] and _unattended.running(root)):
         if process.poll() is not None or time.monotonic() > until:
             said = path.read_text(encoding="utf-8", errors="replace").strip()[-1000:] or "it said nothing"
             raise ValueError(f"The run {'did not start' if process.poll() is None else 'is over already'}: {said}")
@@ -309,9 +319,9 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
 def stop(args: argparse.Namespace) -> dict[str, Any]:
     root, project = place(args.path)
     folder = _unattended.folder(root)
-    state = _overnight_run.load(folder)
+    state = _unattended.load(folder)
     if not _unattended.running(root):
-        session = _overnight_run.session_folder(folder, len(state["rounds"])) if state and state["rounds"] else None
+        session = _unattended.session_folder(folder, len(state["rounds"])) if state and state["rounds"] else None
         if session and _headless.running(session):  # The runner was killed, and its last session went on alone.
             _headless.stop(session)
             return {"success": True, "stopped": True, "next_command": _report(project)}
@@ -341,8 +351,8 @@ def _text(payload: dict[str, Any]) -> list[str]:
                        ("notes", "Good to know"), ("changed_since_last_run", "New since the last run")):
         if payload.get(key):
             lines += ["", title, *(f"  - {line}" for line in payload[key])]
-    return [*lines, "", "Each session is this command, with its own prompt", f"  {payload['session_command']}", "", payload["error"],
-            f"  {payload['next_command']}"]
+    return [*lines, "", "Each session is this command, with its own prompt", f"  {payload['session_command']}", "",
+            f"{payload['error']} If you agree to all of this, start it with:", f"  {payload['next_command']}"]
 
 
 def run(args: argparse.Namespace) -> int:

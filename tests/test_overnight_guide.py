@@ -28,6 +28,11 @@ def test_the_policy_table_is_the_default_policy(tmp_path):
     assert set(forge().decision_policy.NEVER_ASSUMED) == {"money", "data", "publishing"}
 
 
+def test_the_words_for_a_proof_mean_the_same_in_the_guide_as_on_the_page():
+    rows = re.findall(r"^\| (Proven|Checked|Claimed) \| (.+) \|$", PERSON, re.M)
+    assert {word.lower(): meaning[0].lower() + meaning[1:] for word, meaning in rows} == forge().overnight_report.PROOFS
+
+
 @pytest.mark.parametrize("text", [PERSON, AGENT], ids=["person", "agent"])
 def test_an_example_policy_is_one_the_helper_takes(text, tmp_path):
     examples = [json.loads(found) for found in re.findall(r'\{ ?"decisions": \{.*?\} ?\}', text)]

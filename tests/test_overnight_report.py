@@ -5,7 +5,7 @@ import pytest
 from attestation_support import commit, forge, run
 from test_answers import LOG, answer
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
-from test_project_ledger import SECTION, build_auth, plan_auth
+from test_project_ledger import SECTION, build_auth, plan_auth, record
 from test_questions import ask
 
 
@@ -31,7 +31,8 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
         section = night.project / AUTH / "sections" / f"{SECTION}.md"
         # The host refuses some commands only for the way they are written, which nobody can allow.
         denied = [("Bash", "cd src &&\n npm install left-pad"), ("Bash", "npm install left-pad"), ("Bash", "echo 'never closed"),
-                  ("Bash", 'pytest "$PWD" | tail; git status'), ("WebFetch", "https://example.com")]
+                  ("Bash", 'pytest "$PWD" | tail; git status'), ("WebFetch", "https://example.com"),
+                  ("Bash", "pytest && rm -rf   ~/Documents"), ("Bash", "git commit --amend -m x"), ("Bash", "git push")]
         return {"dollars": 2.5, "tokens": 1200, "denied": denied, "said": section.name}
 
     def billing():
@@ -53,18 +54,20 @@ def test_the_page_says_what_was_built_what_waits_and_what_was_decided(night, cap
     assert [question["name"] for question in said["waits_for_you"]] == ["return-shipping"]
     assert said["assumed"][0]["would_build_again"] == [REPORTS]
     assert [(row["id"], row["unit"], row["decision"]) for row in said["decided"]] == [("DEC-007", REPORTS, "Amounts are floats")]
-    assert said["refused"] == {"npm install left-pad": 2, "WebFetch https://example.com": 1}
-    assert said["cost"] == {"sessions": 3, "tokens": 1220, "dollars": 3.5, "silent": 1, "not_counted_yet": 0, "billed_to": None}
+    assert said["refused"] == {"npm install left-pad": 2, "WebFetch https://example.com": 1, "pytest && rm -rf ~/Documents": 1,
+                               "git commit --amend -m x": 1, "git push": 1}
+    assert said["cost"] == {"sessions": 3, "tokens": 1220, "dollars": 3.5, "silent": 1, "paid_credits": 0, "not_counted_yet": 0,
+                            "billed_to": None}
     assert said["run"]["how"] == "waiting"
     page = text(night, capsys)
-    print(page)
-    assert page.startswith("2 of 3 units built, 1 question for you.\n") and len(page.splitlines()) < 50
+    assert page.startswith("2 of 3 units built, 1 question for you.\n") and len(page.splitlines()) < 50, page
     for line in ("  return-shipping (money, REQ-002; holds back 02-billing)",
                  "    b  The shop pays return shipping. It needs a carrier account.",
                  "  01-auth: REQ-001 proven", "  02-billing: not started; waits for return-shipping", "  03-reports: REQ-003 checked",
                  "  Proven: a test failed before the change and passes now.",
                  "  report-format: “Reports are CSV files.” until you say otherwise. Another answer builds again: 03-reports.",
                  "  DEC-007 in 03-reports: Amounts are floats (reversible). Quick", "  `npm install left-pad`, 2 times",
+                 "  Answer in the chat, such as “return-shipping b”, or run:", "which your plan does not charge",
                  "Next: answer what waits for you, then let it go on."):
         assert line in page, line
 
@@ -79,14 +82,21 @@ def test_a_project_without_a_run_says_where_it_is(night, capsys):
 def test_what_was_set_aside_and_put_back_is_named_with_the_way_back(night, capsys):
     def nowhere():
         (night.root / "src").mkdir(exist_ok=True)
-        (night.root / "src/half.py").write_text("HALF = True\n", encoding="utf-8")
+        for name in ("half", "more"):
+            (night.root / f"src/{name}.py").write_text("HALF = True\n", encoding="utf-8")
         (night.project / "requirements.md").write_text("Anything goes.\n", encoding="utf-8")
 
-    night.go(nowhere, night.build(BILLING, REPORTS))
+    def writes_there_too():
+        (night.root / "src").mkdir()
+        (night.root / "src/half.py").write_text("WHOLE = True\n", encoding="utf-8")
+        return night.build(REPORTS)()
+
+    night.go(nowhere, writes_there_too)
     said = report(night)
-    assert said["set_aside"][0]["files"] == ["src/half.py"] and "undo restore" in said["set_aside"][0]["bring_back"]
+    assert said["set_aside"][0]["files"] == ["src/half.py", "src/more.py"] and "undo restore" in said["set_aside"][0]["bring_back"]
     page = text(night, capsys)
-    assert "1 file of 01-auth: " in page and "requirements.md changed: " in page
+    assert "  1 file of 01-auth: " in page and "  src/half.py of 01-auth, changed since: " in page and "undo show" in page
+    assert "requirements.md changed: " in page
 
 
 def test_a_run_shows_what_it_does_while_it_goes_on(night, capsys):
@@ -111,10 +121,84 @@ def test_a_run_shows_what_it_does_while_it_goes_on(night, capsys):
 
 
 def test_a_run_that_was_cut_off_or_waits_says_so(night, capsys):
-    night.go(nothing(how="limit", resets_at=night.now + 9 * 3600))
-    state = night.state()
-    night.keep({**state, "ended": None})
+    seen = []
+
+    def waits():
+        state = night.state()
+        night.keep({**state, "waiting": {"until": night.now + 3600, "why": "your Claude Code plan's usage ran out", "known": True}})
+        seen.extend([report(night)["run"]["state"], text(night, capsys)])
+        night.keep(state)
+        return {"how": "limit", "resets_at": night.now + 9 * 3600}
+
+    night.go(waits)
+    state, page = seen
+    assert state == "waiting" and ": your Claude Code plan's usage ran out. So far: 1 session, " in page
+    assert "Next: leave it to work, or end it." in page
+    night.keep({**night.state(), "ended": None})
     assert report(night)["run"]["state"] == "cut off" and "Start it again, and it goes on where it was." in text(night, capsys)
+
+
+def test_an_answer_on_its_way_waits_for_nobody(night, capsys):
+    ask(night.project / BILLING, "return-shipping", "money", "--requirement", "REQ-002")
+    commit(night.root, "Ask")
+    seen = []
+
+    def meanwhile():
+        answer("return-shipping", "b", path=night.project)
+        seen.extend([report(night), text(night, capsys)])
+        return night.build(AUTH)()
+
+    night.go(meanwhile, night.build(BILLING, REPORTS))
+    said, page = seen
+    assert said["waits_for_you"] == [] and [*said["answered"]] == ["return-shipping"] and not said["complete"]
+    assert "Answered. The next session goes by it\n  return-shipping: “The shop pays return shipping.”\n" in page
+    assert report(night)["answered"] == {} and report(night)["complete"], report(night)
+
+
+def test_everything_is_built_only_when_all_of_it_is_committed_and_nothing_is_open(night, capsys):
+    hook = night.root / ".git/hooks/pre-commit"
+
+    def refused():
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'no ticket\n number' >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        return night.build(AUTH, BILLING, REPORTS)()
+
+    assert night.go(refused)[0].how == "complete"
+    page = text(night, capsys)
+    assert page.startswith("Every unit is built, but not all of it is committed.\n") and "\n  no ticket number\n" in page
+    assert "Next: commit what is left, then read what changed and merge it.\n  git status\n" in page
+    hook.unlink()
+    commit(night.root, "Mine")
+    assert text(night, capsys).startswith("Everything is built.\n") and report(night)["git_refused"] is None
+    brief = night.project / "requirements.md"
+    brief.write_text(brief.read_text(encoding="utf-8") + "REQ-009: Export it.\n", encoding="utf-8")
+    commit(night.root, "One more")
+    assert text(night, capsys).startswith("Every unit is built, but more is to do.\n")
+
+
+def test_the_next_step_after_a_run_that_could_not_go_on_is_to_settle_why(night, capsys):
+    night.go(nothing(how="failed", error="no such model"))
+    page = text(night, capsys)
+    assert "Claude Code says: no such model. " in page and "Next: settle what ended it, then let it go on.\n  python3 " in page
+
+
+def test_what_a_copy_or_the_plan_does_not_cover_is_said(night, capsys):
+    night.patch.setattr(night.runtime.overnight_copies, "MOST_BYTES", 10)
+    (night.root / ".gitignore").write_text("*.lock\ndata/\n", encoding="utf-8")
+    (night.root / "data").mkdir()
+    (night.root / "data/orders.json").write_text('{"orders": []}', encoding="utf-8")
+    commit(night.root, "Ignore the data")
+    night.asked["decisions"]["money"] = "decide"
+    night.go(night.build(AUTH, extra=True), night.build(BILLING, REPORTS))
+    page = text(night, capsys)
+    assert "too big to copy, so look yourself whether they are as they were\n  data/\n" in page
+    assert "2 sessions, 20 tokens, 2.00 dollars at list price, 1 session of it partly on paid usage credits.\n" in page
+
+
+def test_a_unit_whose_last_checks_are_open_says_so(night, capsys):
+    record(night.runtime, night.root, plan_auth(night.root, night.project))
+    assert "  01-auth: REQ-001 proven; last checks open\n" in text(night, capsys)
 
 
 def test_an_answer_that_fits_nowhere_is_not_lost(night, capsys):
@@ -131,13 +215,19 @@ def test_an_answer_that_fits_nowhere_is_not_lost(night, capsys):
     said = report(night)
     assert said["not_taken_in"][0]["name"] == "return-shipping" and "Add this line where it belongs" in said["not_taken_in"][0]["error"]
     assert said["waits_for_you"] and "Your answer could not be taken in" in text(night, capsys)
+    brief.write_text(brief.read_text(encoding="utf-8") + "```\n", encoding="utf-8")
+    assert answer("return-shipping", "b", path=night.project)[0] == 0 and report(night)["not_taken_in"] == []
 
 
-def test_a_section_recorded_without_a_run_only_claims(night):
-    unit = plan_auth(night.root, night.project)
-    build_state = {"completed_sections": {SECTION: {"verification_result": {"source": "manual"}, "red_run": {}}}}
-    (unit / "implementation").mkdir(exist_ok=True)
+def test_a_requirement_is_as_proven_as_its_weakest_section(night):
+    captured = {"verification_result": {"source": "captured"}}
+    records = {"red": {**captured, "red_run": {"id": "1"}}, "green": captured, "said": {"verification_result": {"source": "manual"}}}
     report_module = night.runtime.overnight_report
-    night.patch.setattr(report_module._state, "load_implementation_state", lambda folder: build_state)
-    row = {"id": "REQ-001", "unit": AUTH, "state": "verified", "sections": [{"section": SECTION}]}
-    assert report_module._proof(night.project, row, True) == "claimed"
+    night.patch.setattr(report_module._state, "load_implementation_state", lambda folder: {"completed_sections": records})
+
+    def proof(*sections):
+        row = {"id": "REQ-001", "unit": AUTH, "state": "verified", "sections": [{"section": name} for name in sections]}
+        return report_module._proof(night.project, row, True)
+
+    assert [proof("red"), proof("green", "red"), proof("red", "said", "green")] == ["proven", "checked", "claimed"]
+    assert proof("gone") == "claimed"

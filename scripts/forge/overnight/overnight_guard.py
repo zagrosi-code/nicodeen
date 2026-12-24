@@ -53,8 +53,8 @@ NO_COPY = ("the user answers a question about it: save one with `question ask --
 
 
 class Beyond(NamedTuple):
-    """What a call would do that the run may not, why not, and what to do instead."""
-    what: str
+    """What a call would do that the run may not, or None for all of it, why not, and what to do instead."""
+    what: str | None
     why: str
     how: str
 
@@ -88,7 +88,7 @@ class Night:
     def _command(self, shell: Shell) -> Iterator[Beyond]:
         words = [shell.text(index) for index in range(len(shell.argv))]
         if not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or words[:1] == ["unset"] and _unattended.MARKER in words:
-            yield Beyond("env", "a command here keeps the mark that ties it to this run", "leave the environment as it is")
+            yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
         elif any(_unattended.covers(command, words) or self._covers_in_folder(shell, command, words) for command in self.allowed):
             self.covered += filter(None, shell.argv)  # What `npx` runs for it is approved with it.
             if shell.cwd and not self.context.inside(shell.cwd, self.context.target) and not self.context.in_temp(shell.cwd):
@@ -117,22 +117,24 @@ class Night:
     def _files(self, shell: Shell) -> Iterator[Beyond]:
         """What a command would do to files that a run leaves alone. Paths that nobody can tell from its words pass."""
         for target in filter(lambda target: target.path, self._gone(shell)):
-            yield from self._change(target.shown, target.path)
+            yield from self._change(target.shown, target.path, gone=True)
             if lost := self._among(self.approved["unsaved"], target.path, below=True):
-                yield Beyond(f"{shell.program} {lost}", f"Git has no copy of {lost}, so nobody could take it back", NO_COPY)
+                yield Beyond(None, f"Git has no copy of {lost}, so nobody could take it back", NO_COPY)
         for target in filter(lambda target: target.path, self._changed(shell)):
             yield from self._change(target.shown, target.path)
 
-    def _change(self, shown: str, path: str | None) -> Iterator[Beyond]:
-        """Why a path is not this run's to change."""
+    def _change(self, shown: str, path: str | None, gone: bool = False) -> Iterator[Beyond]:
+        """Why a path is not this run's to change, or to delete with all that lies in it."""
         context = self.context
         if path is None or not context.inside(path, context.target):
             if path is None or not (context.in_temp(path) or path.startswith("/dev/")):
-                yield Beyond(f"change {shown}", f"this run changes files only in {context.target}, not {shown}", ONLY_THE_USER)
+                yield Beyond(None, f"this run changes files only in {context.target}, not {shown}", ONLY_THE_USER)
         elif ".git" in (parts := re.split(r"[/\\]", context.path.relpath(path, context.target).casefold())) and parts[-1] != "index.lock":
-            yield Beyond(f"change {shown}", f"only Git itself changes its own folder, not {shown}", ONLY_THE_USER)
+            yield Beyond(None, f"only Git itself changes its own folder, not {shown}", ONLY_THE_USER)
+        elif held := self._among(self.approved.get("held", ()), path, below=gone):
+            yield Beyond(None, f"only the user changes {held}", "ask with the helper's `question ask`, and go on with the rest")
         elif os.path.lexists(path) and (lost := self._among(self.approved.get("uncopied", ()), path)):
-            yield Beyond(f"change {lost}", f"Git has no copy of {lost}, and it was too big for the run to keep one", NO_COPY)
+            yield Beyond(None, f"Git has no copy of {lost}, and it was too big for the run to keep one", NO_COPY)
 
     def _among(self, names: list[str], path: str, below: bool = False) -> str | None:
         """Which of these files the path is, or lies in where a name ends in a slash; with `below`, also one that lies in it."""
@@ -181,7 +183,7 @@ class Night:
         elif call.command == "commit":
             if (any("hookspath" in option.lower() for option in call.options) or any(map(_rewrites, words))
                     or any(map(SKIPS.fullmatch, shell.environment))):
-                yield Beyond("git commit", "a commit here neither replaces another one nor steps around the project's own checks",
+                yield Beyond(None, "a commit here neither replaces another one nor steps around the project's own checks",
                              "commit without that option or variable")
         elif call.command == "add" and any(word and re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*|--f(?:o(?:r(?:ce?)?)?)?", word) for word in words):
             yield Beyond("git add --force", "`git add --force` would commit what this project keeps out of Git", ONLY_THE_USER)

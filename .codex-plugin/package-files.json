@@ -582,6 +582,7 @@
   "tests/test_overnight_report.py",
   "tests/test_overnight_run.py",
   "tests/test_overnight_start.py",
+  "tests/test_overnight_tree.py",
   "tests/test_overnight_units.py",
   "tests/test_owned_verification.py",
   "tests/test_packet_coverage_output.py",
