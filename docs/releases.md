@@ -10,6 +10,13 @@ Say “use nicodeen to keep building tonight and don't stop for questions”, an
 - **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
 - **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
 
+## 0.11.3 — finds old names in your instructions
+
+- `doc-check` points out calls to the old skill `usertest` in `AGENTS.md`, `CLAUDE.md` and other instruction files, and names its new name, `user-testing`. On a Mac, the automatic updater reminds you once. Neither edits your files: [what to change](upgrading.md#check-saved-instructions-from-before-0110).
+- On a busy computer, `design check` no longer says that the focus leaves a dialog which takes it back a moment later.
+- When macOS refuses the schedule for automatic updates, `auto-update install` still shows what its check found.
+- A release now needs a green test run of exactly its commit on main, and the npm workflow looks again before it publishes.
+
 ## 0.11.2 — a quicker start, and code in folders
 
 - Every command and hook starts with less work. nicodeen checks its own files before it runs any of them, and it now walks to each folder once instead of to every file. On a Mac, the guard's answer to a tool call takes about an eighth less processor time.
