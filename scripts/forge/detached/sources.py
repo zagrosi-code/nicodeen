@@ -244,6 +244,7 @@ TEST_MANIFEST = {
     "test_verification_receipts.py": "39f057121af3bb37c8f5a09d81c05b86e67bef0d9296359862e9f03d07810564",
     "test_verification_repositories.py": "5565d461f972cf509c4a1fba51258a723aa981a2e8aa4703dc27abc9450daed8",
     "test_verification_symlinks.py": "ea52bbc28c02634453a3cc5ed59adb41d0e7e8b0b0fa813ce82cbd2322454485",
+    "test_version_ranges.py": "f7651569e0cafd9e3fabf614cdc9759bfb729a9e5cc3aa6a51b22e813ff63313",
     "test_workflow_admission.py": "57ced365ac021268cbe2545879c1451851aecd70f4baba0debd0eec3c217a4ab",
     "test_workflow_efficiency.py": "bc4c263fa817418c74857f610ce17612a8dfa940c6bebc49ee1178440e77d5ed",
     "test_workflow_handoff.py": "d3992d6b005baeaef3c8bfe6e31e2619f567814fcfe425d8bf6e1c6fb3123e3d",
