@@ -107,6 +107,14 @@ def test_capability_topics_are_discoverable(question, topic, tmp_path):
     assert {"help", "review", "user-testing", "debug", "nicodeen", "design"} <= set(result["skills"])
 
 
+def test_a_missing_gh_is_named_where_it_is_needed(tmp_path, capsys, monkeypatch):
+    runtime = load_zagrosi_module()
+    monkeypatch.setattr(runtime.capabilities.shutil, "which", lambda name, **options: None if name == "gh" else f"/bin/{name}")
+    for question, words in (("Build issue 42", "Issues are read through it."), ("Get my PR ready", "A remote status refresh")):
+        assert runtime.entrypoint.main(["help", "--target-dir", str(tmp_path), "--question", question]) == 0
+        assert f"GitHub CLI is missing from PATH. {words}" in " ".join(json.loads(capsys.readouterr().out)["prerequisites"])
+
+
 def test_state_first_discovery_and_pretty_next_step(tmp_path):
     plan = tmp_path / ".planning"
     plan.mkdir()

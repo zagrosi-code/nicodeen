@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/nicodeen?style=flat-square&labelColor=14171a&color=545b61)](https://www.npmjs.com/package/nicodeen)
 [![License](https://img.shields.io/badge/license-MIT-545b61?style=flat-square&labelColor=14171a)](LICENSE)
 
-<p><a href="examples/first-task/README.md"><picture>
+<p><a href="https://nicodeen.zagrosi.com"><picture>
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-dark.avif">
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (max-width:600px)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-phone-light.avif">
   <source type="image/avif" media="(prefers-reduced-motion:no-preference) and (prefers-color-scheme:dark)" srcset="https://raw.githubusercontent.com/zagrosi-code/nicodeen/b39faef801cb/hero-dark.avif">
@@ -20,7 +20,7 @@
 agent try to break it. Free and open source, for Claude Code, Codex and
 [eight other coding CLIs](docs/provider-workflows.md).
 
-[Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Prompts to copy](https://zagrosi-code-nicodeen.docs7.io/prompts) · [For agents](#for-agents)
+[Website](https://nicodeen.zagrosi.com) · [Install](#install) · [Guides](https://zagrosi-code-nicodeen.docs7.io/) · [Prompts](https://zagrosi-code-nicodeen.docs7.io/prompts) · [For agents](#for-agents)
 
 ## Say what you need
 
@@ -36,10 +36,11 @@ agent try to break it. Free and open source, for Claude Code, Codex and
 | check this app is safe to launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
 | design our landing page | A page with a story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
+| build issue 42 | A pull request that closes it, or all open ones sorted | [`issues`](https://zagrosi-code-nicodeen.docs7.io/issues) |
 | get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, and the lines proving them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
-| build this plan with four agents at once | Parts in parallel, checked, merged | [`implement`](https://zagrosi-code-nicodeen.docs7.io/parallel) |
+| build this plan with four agents | Parts in parallel, checked, merged | [`implement`](https://zagrosi-code-nicodeen.docs7.io/parallel) |
 | split this PRD into parts | Ordered specs tracing every requirement | [`project`](https://zagrosi-code-nicodeen.docs7.io/large-projects) |
 | carry on where we left off | The saved plan, in any session | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/resume) |
 
@@ -101,9 +102,9 @@ changed line. Mistakes planted in either fail a test.
 
 - [Sealed tests and a mutation gate](https://zagrosi-code-nicodeen.docs7.io/verification),
   [attestations](docs/attestations.md), or a [page for approvers](docs/review-packet.md).
-- `standard` or `deep` depth (default: `lean`); for small changes, [Direct](skills/implement/references/direct.md).
+- `standard`, `deep` or [Direct](skills/implement/references/direct.md) depth (default: `lean`).
 - “Independent Codex and Claude reviews, one writer” ([setup](https://zagrosi-code-nicodeen.docs7.io/models)).
-- Shared plans and reserved files for teams, with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
+- Shared plans for a team, with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
 
 ## For agents
 
@@ -113,19 +114,19 @@ what needs your user's yes. Add `.md` to any guide's address for plain text;
 
 ## Privacy and data
 
-nicodeen has no telemetry, accounts or servers; its helper is a standard-library
+nicodeen has no telemetry, accounts or servers; its helper is a
 Python script on your machine. [Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
 
 - **Local:** plans, records, notes and undo copies stay in your project and its `.git`.
-- **Teams (opt-in):** after you join, commands fetch `refs/heads/nicodeen/team` from your
-  remote, and team updates push [what teammates see](docs/collaboration.md#what-teammates-see).
+- **Teams (opt-in):** commands fetch `refs/heads/nicodeen/team` from your
+  remote, and updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or model server you
   choose. Custom `--adapter` programs run with your permissions. Keep credentials out of
   packets.
-- **Design:** checks open your page in a hidden browser with an empty profile;
+- **Design:** checks open your page in a hidden browser without your profile;
   `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
-  which never push, run checks or call models; other commands keep your host's prompt.
+  which never push, run checks or call models.
 
 [Get help](https://github.com/zagrosi-code/nicodeen/issues) · [Contribute](AGENTS.md) · [Attribution](NOTICE.md)
 

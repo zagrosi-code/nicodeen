@@ -76,6 +76,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["pr ready --target-dir . --pretty"],
     },
     {
+        "name": "issues", "phase": "utility",
+        "summary": "Work on GitHub issues",
+        "aliases": [], "examples": ["issues list --target-dir . --pretty"],
+    },
+    {
         "name": "handover", "phase": "utility",
         "summary": "Leave or read a note",
         "aliases": [], "examples": ["handover show --target-dir . --pretty"],
