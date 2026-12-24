@@ -31,8 +31,8 @@ use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
 `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
 pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
-Read project instructions, edits and artifacts. Preserve unrelated work. Use [workflow brief](../../docs/workflow.md)
-with `--file PATH` to check callers and suggest depth.
+Choose the shortest route that completes the request. Read the repository's instructions, working tree,
+callers/tests and nicodeen artifacts first. Preserve unrelated work.
 
 ## Route once
 

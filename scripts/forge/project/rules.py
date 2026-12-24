@@ -833,6 +833,12 @@ def _lessons_text(report: dict[str, Any]) -> list[str]:
     return _output.printable_lines(lines + ([f"Next: {report['next_action']}"] if "next_action" in report else []))
 
 
+def matching_lessons(lessons: list[dict[str, Any]], current: Scope) -> list[dict[str, Any]]:
+    """The lessons that apply, ranked as rules are. An unscoped one matches by its title and by the `applies_when` that says when it holds."""
+    titled = [{**lesson, "title": f"{lesson['title']}\n{lesson['applies_when']}"} for lesson in lessons]
+    return select(titled, current.touched, current.context, None, current.folders)[0]
+
+
 def lessons_command(args: argparse.Namespace) -> int:
     """The lessons one context needs, within a budget no call exceeds: every lesson that can load when all fit;
     otherwise the lessons that apply, MUST and MUST NOT ones first, keeping each that fits what is left. Each group
@@ -851,10 +857,8 @@ def lessons_command(args: argparse.Namespace) -> int:
     warnings += [f"{place[0]}: lesson '{lesson['title']}' never loads: its {sizes[place]:,} bytes exceed the "
                  f"{_lessons.BUDGET:,}-byte budget; split it into smaller lessons."
                  for place, lesson in places.items() if sizes[place] > _lessons.BUDGET]
-    # An unscoped lesson matches by its title and by the `applies_when` that says when it holds.
-    matched, _ = select([{**lesson, "title": f"{lesson['title']}\n{lesson['applies_when']}"} for lesson in fitting],
-                        current.touched, current.context, None, current.folders)
-    found = [((item["source"], item["line"]), _loaded_as(item["match"]), item["verdict_required"]) for item in matched]
+    found = [((item["source"], item["line"]), _loaded_as(item["match"]), item["verdict_required"])
+             for item in matching_lessons(fitting, current)]
     seen = {place for place, _, _ in found}
     # Lessons that apply across the project follow the matched ones in each group.
     found += [((lesson["source"], lesson["line"]), {"by": "root"}, lesson["level"] in BINDING) for lesson in fitting

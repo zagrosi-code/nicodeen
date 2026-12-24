@@ -420,29 +420,3 @@ def prepare(args) -> int:
                 *([f"  made of {' '.join(row['colours'])}; edges {', '.join(f'{side} {colour}' for side, colour in row['edges'].items())}"] if "edges" in row else []))])
 
     return _answer(work, args)
-
-
-def stress(args) -> int:
-    def work(args):
-        from . import design_stress
-        with served(args.page, args.root) as url, _browser.Browser(args.browser) as browser:
-            report = design_stress.stress(browser, url)
-        failed = bool(report["findings"])
-        return _print({"success": not failed, **report}, int(failed), lambda data: [
-            f"{len(data['frames'])} frames, {len(data['findings'])} possible collisions.",
-            *(f"{item['phase']} at {item['width']} px, {item['ms']} ms: {item['at']}" for item in data["findings"])])
-
-    return _answer(work, args)
-
-
-def diversity(args) -> int:
-    def work(args):
-        from . import design_stress
-        with ExitStack() as stack, _browser.Browser(args.browser) as browser:
-            urls = [stack.enter_context(served(page, args.root)) for page in args.pages]
-            report = design_stress.diversity(browser, urls, args.prefer)
-        return _print({"success": True, **report}, 0, lambda data: [
-            data["review"], *("Inspect " + " and ".join(row["briefs"]) for row in data["pairs"] if row["similar"]),
-            f"Human preference: {data['preference'] or 'unrecorded'}"])
-
-    return _answer(work, args)

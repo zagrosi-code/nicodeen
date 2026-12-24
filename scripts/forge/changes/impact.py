@@ -7,6 +7,7 @@ import posixpath
 import re
 import sys
 from collections import defaultdict, deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import chain
 
@@ -23,8 +24,12 @@ class Link:
     kind: str = "import"
     exports: tuple[str, ...] = ()
     uncertain: bool = False
+    module: str = ""  # As the import names it, where that is no path from the file itself.
 
 
+# Node's own modules whose names a project may well give to a file of its own.
+_NODE = frozenset("assert buffer cluster console constants crypto dns domain events fs http https module net os path process querystring readline "
+                  "stream test timers tls url util vm zlib".split())
 _TS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx")
 _IDENTIFIER = r"[\w$]++"
 # Match comments and literals before declarations so quoted examples cannot
@@ -36,6 +41,7 @@ _JS = re.compile(
     rf"(?P<items>(?:{_IDENTIFIER}\s*,\s*)?(?:\{{[^{{}}]{{0,16384}}\}}|\*(?:\s+as\s+{_IDENTIFIER})?|{_IDENTIFIER}))"
     r"""(?:\s*from\s*['"](?P<module>[^'"\n]+)['"])?"""
     r"""|\b(?:import|require)\s*\(\s*['"](?P<dynamic>[^'"\n]+)['"]"""
+    r"""|\bimport\s*['"](?P<bare>[^'"\n]+)['"]"""
     rf"|(?<![\w$])(?P<namespace>{_IDENTIFIER})\s*\.\s*(?P<member>{_IDENTIFIER})"
 )
 
@@ -67,6 +73,19 @@ def exported_aliases(source):
             yield from (alias for _, alias in _items(match["items"]))
 
 
+def _package(module):
+    return "/".join(module.split("/")[:2]) if module.startswith("@") else module.split("/")[0]
+
+
+def _may_mean(link, path):
+    """Whether an import that leads to no file here may mean this one, as from a folder that only a setting puts on the search path."""
+    *folders, name = path.split("/")
+    name = name.split(".")[0]
+    if name in ("__init__", "index"):  # It goes by the folder it stands for.
+        name = next((folder for folder in reversed(folders) if folder not in ("src", "lib", "dist")), name)
+    return bool(link.module) and posixpath.basename(link.module).split(".")[0] == name
+
+
 def _targets(entry):
     if isinstance(entry, str):
         yield entry
@@ -91,9 +110,11 @@ class Index:
         self.sessions = sessions
         self.incoming = defaultdict(list)
         self.unresolved = defaultdict(list)
+        self.loose = []
         self.members = defaultdict(dict)
         self.modules = defaultdict(set)
         self.packages = defaultdict(list)
+        self.installed = set(_NODE)
         self.aliases = {}
         self.exports = {}
         self.gaps = []
@@ -119,6 +140,8 @@ class Index:
                     data = json.loads(text)
                     if filename == "package.json" and isinstance(data.get("name"), str):
                         self.packages[data["name"]].append((folder, data))
+                    if filename == "package.json":
+                        self.installed.update(*(data.get(table, ()) for table in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")))
                     if filename == "tsconfig.json":
                         options = data.get("compilerOptions", {})
                         root = posixpath.join(folder, options.get("baseUrl", ""))
@@ -128,11 +151,16 @@ class Index:
 
     def _link(self, targets, link):
         if not targets:
+            self.loose.append(link)
             if link.name != "*":
                 self.unresolved[(link.path.endswith(".py"), link.name)].append(link)
             return
         for target in targets:
             self.incoming[target].append((link, len(targets) > 1))
+
+    def _standard(self, module):
+        """A standard-library import that has no local match is not an unresolved use of every project export with that name."""
+        return module.partition("/")[0] in sys.stdlib_module_names and module not in self.modules
 
     def _python(self, path, source):
         try:
@@ -155,13 +183,12 @@ class Index:
                 self.members[path].setdefault(key, -node.lineno)
             elif isinstance(node, ast.Import):
                 for name in node.names:
-                    self._link(self.modules.get(name.name.replace(".", "/")),
-                               Link(path, name.lineno, "*", name.asname or name.name, "namespace"))
+                    module = name.name.replace(".", "/")
+                    if not self._standard(module):
+                        self._link(self.modules.get(module), Link(path, name.lineno, "*", name.asname or name.name, "namespace", module=module))
             elif isinstance(node, ast.ImportFrom):
                 module = (node.module or "").replace(".", "/")
-                # A standard-library import which has no local match is not
-                # an unresolved use of every project export with that name.
-                if not node.level and module.partition("/")[0] in sys.stdlib_module_names and module not in self.modules:
+                if not node.level and self._standard(module):
                     continue
                 if node.level:
                     base = posixpath.dirname(path)
@@ -169,10 +196,12 @@ class Index:
                 for name in node.names:
                     local = name.asname or name.name
                     exports = (local,) if node in top else ()
-                    self._link(self.modules.get(module), Link(path, name.lineno, name.name, local,
-                               "import", exports, uncertain=name.name == "*"))
                     submodule = posixpath.join(module, name.name)
-                    self._link(self.modules.get(submodule), Link(path, name.lineno, "*", local, "namespace"))
+                    whole, part = self.modules.get(module), self.modules.get(submodule)
+                    known = node.level or whole or part  # Where one of the two is here, the other is no import that leads nowhere.
+                    self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*",
+                               module="" if known else module))
+                    self._link(part, Link(path, name.lineno, "*", local, "namespace", module="" if known else submodule))
 
     def _bases(self, folder, module):
         if module.startswith("."):
@@ -187,7 +216,7 @@ class Index:
         for pattern, targets in aliases.items():
             for target in _paths(pattern, targets, module):
                 yield posixpath.join(root, target)
-        package = "/".join(module.split("/")[:2]) if module.startswith("@") else module.split("/")[0]
+        package = _package(module)
         subpath = module[len(package):].lstrip("/")
         for package_root, meta in self.packages.get(package, []):
             exports = meta.get("exports")
@@ -216,6 +245,11 @@ class Index:
                         matches.add(name)
         return matches
 
+    def _outer(self, module):
+        """What an import calls its module when it leads nowhere: nothing for a path from the file itself or for an installed package."""
+        name = _package(module)
+        return "" if module.startswith(".") or name in self.installed and name not in self.packages else module
+
     def _typescript(self, path, source):
         aliases = defaultdict(list)
         links = []
@@ -226,7 +260,10 @@ class Index:
             if match["namespace"]:
                 self.members[path].setdefault(match["namespace"] + "." + match["member"], line)
             elif match["dynamic"]:
-                self._link(self._resolve(path, match["dynamic"]), Link(path, line, "*", "*", "dynamic", uncertain=True))
+                self._link(self._resolve(path, match["dynamic"]), Link(path, line, "*", "*", "dynamic", uncertain=True,
+                           module=self._outer(match["dynamic"])))
+            elif match["bare"]:
+                self._link(self._resolve(path, match["bare"]), Link(path, line, "", "", "effect", module=self._outer(match["bare"])))
             elif match["action"]:
                 module = match["module"]
                 exporting = match["action"] == "export"
@@ -243,13 +280,15 @@ class Index:
             kind = "reexport" if exporting else "namespace" if namespace else "import"
             exports = (local,) if exporting else tuple(aliases[local])
             self._link(self._resolve(path, module), Link(path, line, name, local, kind, exports,
-                       uncertain=exporting and name == "*"))
+                       uncertain=exporting and name == "*", module=self._outer(module)))
 
     def _peers(self, path):
         return [{"name": row["name"], "id": row["id"], "stale": row.get("stale", False)}
                 for row in self.sessions if team_state.paths_cover(row["paths"], [path])]
 
-    def analyze(self, path: str, symbol: str) -> dict:
+    def analyze(self, path: str, symbol: str, *, by_name: bool = True) -> dict:
+        """Who uses a name of a module, through re-exports too. An import that leads to no file here counts `by_name` alone, or else
+        only when it calls its module by the right name."""
         if path not in self.files or not symbol or not symbol.strip():
             raise ValueError("Supply an existing source path and a nonempty export name.")
         pending = deque([(path, symbol, False)])
@@ -265,7 +304,7 @@ class Index:
             if (source, name, uncertain) in seen:
                 continue
             seen.add((source, name, uncertain))
-            unresolved = self.unresolved.get((source.endswith(".py"), name), ())
+            unresolved = [link for link in self.unresolved.get((source.endswith(".py"), name), ()) if by_name or _may_mean(link, source)]
             incoming = self.incoming.get(source, ())
             for link, ambiguous in chain(incoming, ((link, True) for link in unresolved)):
                 if link.path == path or link.name not in (name, "*"):
@@ -295,6 +334,28 @@ class Index:
         gaps.append("Static imports cannot prove runtime use, reflection, external consumers or test coverage.")
         return {"path": path, "symbol": symbol, "callers": rows, "gaps": gaps,
                 "tests": sorted({row["path"] for row in rows if markdown.is_test_path(row["path"])})}
+
+    def importers(self, path: str, offered: Iterable[str]) -> list[dict]:
+        """The files that import a module, with the names they take from it, and those that get a name of it, or one `offered`, through
+        another module. An import that leads to no file here is uncertain, and counts only when it calls its module by this one's name."""
+        direct = [*self.incoming.get(path, ()), *((link, True) for link in self.loose if _may_mean(link, path))]
+        names, rows = {*offered, *(link.name for link, _ in direct)}, {}
+        for link, _ in direct:
+            if link.kind == "namespace":
+                within = link.local + "."
+                names |= {member.removeprefix(within).split(".")[0] for member in self.members[link.path] if member.startswith(within)}
+        for name in sorted(names - {"", "*"}):
+            for found in self.analyze(path, name, by_name=False)["callers"]:
+                row = rows.setdefault(found["path"], {"path": found["path"], "line": found["line"], "uses": [], "confidence": found["confidence"]})
+                row["line"] = min(row["line"], found["line"])
+                row["uses"] += [name] if name not in row["uses"] else []
+                if found["confidence"] == "static":
+                    row["confidence"] = "static"
+        for link, unsure in direct:
+            row = rows.setdefault(link.path, {"path": link.path, "line": link.line, "uses": [], "confidence": "uncertain"})
+            if not unsure:
+                row["confidence"] = "static"  # Whatever it takes, it does import this.
+        return [rows[name] for name in sorted(rows) if name != path]
 
 
 def analyze(files: dict[str, str], path: str, symbol: str, sessions: list[dict]) -> dict:

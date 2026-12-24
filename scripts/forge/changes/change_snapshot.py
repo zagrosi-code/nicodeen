@@ -7,7 +7,7 @@ import ntpath
 import os
 import re
 import stat
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 
@@ -50,7 +50,7 @@ def _path(name: str) -> Path:
     return path
 
 
-def _relevant(path):
+def is_source(path):
     return path.suffix in SOURCE_SUFFIXES or path.name in {"package.json", "tsconfig.json"}
 
 
@@ -61,6 +61,7 @@ class Snapshot:
     executable: set[str] = field(default_factory=set)
     gaps: list[str] = field(default_factory=list)
     links: dict[str, str] = field(default_factory=dict)  # Where each leads, such as CLAUDE.md to AGENTS.md: always to something in here.
+    names: set[str] = field(default_factory=set)  # Every file, also one that `only` left out.
 
     def content(self, name):
         """What Git holds for a name, which for a link is where it leads; None where there is nothing."""
@@ -72,10 +73,10 @@ class Snapshot:
                 if self.content(name) != other.content(name)} | (self.executable ^ other.executable)
 
     def sources(self):
-        self.gaps.extend(f"Skipped link {name}." for name in self.links if _relevant(Path(name)))
+        self.gaps.extend(f"Skipped link {name}." for name in self.links if is_source(Path(name)))
         result = {}
         for name, data in self.files.items():
-            if not _relevant(Path(name)):
+            if not is_source(Path(name)):
                 continue
             try:
                 result[name] = data.decode("utf-8-sig")
@@ -233,7 +234,7 @@ def _keep_links(snapshot: Snapshot, links: dict[str, str]) -> None:
             snapshot.gaps.append(f"Skipped link {name}. It leads out of the project or to something that Git does not list.")
 
 
-def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snapshot:
+def read(root: Path, revision: str | None = None, *, only: Callable[[Path], bool] | None = None) -> Snapshot:
     name, rows, gaps = _rows(root, revision)
     result = Snapshot(name, gaps=gaps)
     blobs, links = {}, set()
@@ -244,7 +245,9 @@ def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snap
             mode, kind, oid, length = meta.split()
         name = row.decode()
         path = _path(name)
-        if sources_only and not _relevant(path):
+        if only and not only(path):
+            if revision is not None or os.path.lexists(root / path):  # Git still lists a file that was deleted and not staged.
+                result.names.add(name)
             continue
         if revision is None:
             file = root / path
@@ -255,19 +258,20 @@ def read(root: Path, revision: str | None = None, *, sources_only=False) -> Snap
             except PermissionError:
                 look_up_entry(file)  # Names the closed folder.
                 raise
-            link = stat.S_ISLNK(info.st_mode) and not sources_only
+            link = stat.S_ISLNK(info.st_mode) and not only
             if not link and (not stat.S_ISREG(info.st_mode) or file.resolve() != file):
                 result.gaps.append(f"Skipped link or special file {name}.")
                 continue
             size = info.st_size
             executable = not link and bool(info.st_mode & stat.S_IXUSR)
         else:
-            link = mode == b"120000" and not sources_only
+            link = mode == b"120000" and not only
             if not link and (mode not in (b"100644", b"100755") or kind != b"blob"):
                 result.gaps.append(f"Skipped link or submodule {name}.")
                 continue
             size = int(length)
             executable = mode == b"100755"
+        result.names.add(name)
         if link:
             links.add(name)
         total += size

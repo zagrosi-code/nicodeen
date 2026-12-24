@@ -234,7 +234,6 @@ LOCK_SITES = {
     ("installation.py", "install_codex"): set(),
     ("integrity.py", "integrity_scan"): {"code_review/integrity.json.lock"},
     ("lessons.py", "add"): set(),  # In the folder of the briefs, which Git ignores.
-    ("maintenance.py", "trial"): set(),  # An external, operator-owned trial folder, never the plan.
     ("plugin_cache.py", "materialize_plugin_cache"): set(),
     ("reanchor.py", "_reanchor"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("reanchor.py", "_restore"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
@@ -245,6 +244,7 @@ LOCK_SITES = {
     **{("undo.py", name): set() for name in ("current", "open_store", "restore", "save", "show")},  # Its store, outside any plan.
     ("usage.py", "_add"): set(),
     ("verification.py", "_verification_lock"): {".mutable-state.lock"},
+    ("workflow_checks.py", "_run_checks"): set(),  # In Git's own folder, beside undo's store.
     ("workflows.py", "_mutable_lifecycle"): {".mutable-state.lock"},
 }
 

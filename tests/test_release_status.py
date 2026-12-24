@@ -1,22 +1,47 @@
-"""A green CI run alone cannot prove a release reached consumers."""
-import importlib
+"""A green CI run alone cannot prove that a release reached the people who use it."""
+from hashlib import sha256
 import json
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from forge_test_helpers import ROOT
 
+HERE = "a" * 40
+
 
 @pytest.fixture
-def release_status(monkeypatch):
+def tool(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
-    assert (ROOT / "tools/release_status.py").exists()
-    return importlib.import_module("release_status")
+    import release_status
+    return release_status
 
 
-def test_release_rollup_checks_every_surface_and_refuses_stale_evidence(release_status):
-    tool = release_status
+@pytest.fixture
+def released(tool, monkeypatch):
+    """A release that everybody has, as the outside world answers for it. Returns what a test may change, and the report."""
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    world = {"main": HERE, "tag": HERE, "release": {"tag_name": f"v{version}", "published_at": "2026-12-24", "draft": False, "prerelease": False, "html_url": "release"},
+             "npm": {"name": "nicodeen", "version": version, "dist": {"integrity": "sha512"}}, "guide": f"These guides describe nicodeen release {version}."}
+
+    def api(path):
+        if path.startswith("/releases/"):
+            return world["release"]
+        return {"sha": world["main" if path == "/commits/main" else "tag"]}
+
+    monkeypatch.setattr(tool, "run", lambda *args: HERE)
+    monkeypatch.setattr(tool, "api", api)
+    monkeypatch.setattr(tool, "validated", lambda sha: {"html_url": "green"})
+    monkeypatch.setattr(tool, "_text", lambda url: json.dumps(world["npm"]) if "npmjs" in url else world["guide"])
+    monkeypatch.setattr(tool.common, "release_files", lambda commit, folder: ({version}, {"SKILL.md": sha256(b"released").digest()}))
+
+    def states(**roots):
+        args = SimpleNamespace(**{"context7": None, "codex_root": None, "claude_root": None} | roots)
+        return {name: row["state"] for name, row in tool.inspect(args)["checks"].items()}
+    return world, states
+
+
+def test_everything_has_to_be_verified_and_one_outage_hides_nothing_else(tool):
     checks = {name: lambda: "evidence" for name in tool.SURFACES}
     assert tool.collect(checks)["complete"]
     for name in tool.SURFACES:
@@ -27,34 +52,57 @@ def test_release_rollup_checks_every_surface_and_refuses_stale_evidence(release_
     assert report["checks"]["docs7"]["state"] == "verified"
 
 
-def test_context_evidence_must_identify_the_same_release_and_project(release_status, tmp_path):
+@pytest.mark.parametrize(("surface", "part", "change"), [
+    ("main", "main", "b" * 40), ("github", "tag", "b" * 40), ("github", "release", {"draft": True}), ("github", "release", {"prerelease": True}),
+    ("github", "release", {"tag_name": "v0.0.1"}), ("npm", "npm", {"version": "0.0.1"}), ("npm", "npm", {"dist": {"integrity": ""}}),
+    ("docs7", "guide", "These guides describe nicodeen release 0.0.1.")])
+def test_what_is_not_this_release_is_pending(released, surface, part, change):
+    world, states = released
+    assert states()[surface] == "verified"
+    world[part] = world[part] | change if isinstance(change, dict) else change
+    assert states()[surface] == "pending"
+
+
+def test_an_installation_is_compared_file_by_file_and_never_with_this_checkout(released, monkeypatch, tmp_path):
+    _, states = released
+    (tmp_path / "SKILL.md").write_bytes(b"released")
+    assert states(codex_root=str(tmp_path))["codex"] == "verified" and states()["claude"] == "pending"
+    (tmp_path / "SKILL.md").write_bytes(b"changed")
+    assert states(codex_root=str(tmp_path))["codex"] == "unavailable"
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr("release_status.common.verify_package", lambda root, release: None)  # The checkout has every file of its own.
+    assert [states(claude_root=root)["claude"] for root in ("", ".", str(ROOT))] == ["unavailable"] * 3
+
+
+def test_an_excerpt_must_name_this_release_and_come_from_the_guide(tool, tmp_path):
     path = tmp_path / "context.json"
-    data = {"library": "/zagrosi-code/nicodeen", "text": "nicodeen release 0.12.0", "source": "https://github.com/zagrosi-code/nicodeen/blob/main/docs7/workflow.mdx"}
+    data = {"library": "/zagrosi-code/nicodeen", "text": "nicodeen release 0.12.0", "source": "https://github.com/zagrosi-code/nicodeen/blob/main/docs7/index.mdx"}
     path.write_text(json.dumps(data))
-    assert release_status.indexed(path, "0.12.0")
+    assert tool.indexed(path, "0.12.0")
     for change in ({"text": "nicodeen release 0.12.01"}, {"source": "https://example.org"}, {"library": "/other/nicodeen"}):
         path.write_text(json.dumps(data | change))
-        assert not release_status.indexed(path, "0.12.0")
+        assert not tool.indexed(path, "0.12.0")
 
 
-def test_market_requires_both_the_listing_and_host_version(release_status):
+def test_market_requires_both_the_listing_and_host_version(tool):
     def read(path):
         return json.loads((ROOT / path).read_text(encoding="utf-8"))
     for host in ("codex", "claude"):
-        assert release_status.market(host, read("package.json")["version"], read)
-        assert not release_status.market(host, "0.0.1", read)
-        assert not release_status.market(host, "0.0.1", lambda _: {"plugins": []})
+        assert tool.market(host, read("package.json")["version"], read)
+        assert not tool.market(host, "0.0.1", read)
+        assert not tool.market(host, "0.0.1", lambda _: {"plugins": []})
 
 
-def test_green_historical_commit_does_not_verify_a_different_main(release_status, monkeypatch):
-    from types import SimpleNamespace
+def test_the_guide_that_is_asked_for_names_the_release_and_answers_a_named_client(tool, monkeypatch):
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    assert tool._mentions((ROOT / "docs7/index.mdx").read_text(encoding="utf-8"), version)
+    asked = []
 
-    tool = release_status
-    monkeypatch.setattr(tool, "run", lambda *args: "a" * 40)
-    monkeypatch.setattr(tool, "api", lambda path: {"sha": "b" * 40})
-    monkeypatch.setattr(tool, "validated", lambda sha: {"html_url": "green"})
-    monkeypatch.setattr(tool, "_text", lambda url: "{}")
-    args = SimpleNamespace(context7=None, codex_root=None, claude_root=None)
-    assert "main" in tool.inspect(args)["next"]
-    monkeypatch.setattr(tool, "api", lambda path: {"sha": "a" * 40})
-    assert "main" not in tool.inspect(args)["next"]
+    def answer(request, timeout):
+        asked.append(request)
+        raise OSError("offline")
+
+    monkeypatch.setattr(tool, "urlopen", answer)
+    with pytest.raises(OSError, match="offline"):
+        tool._text(tool.DOCS)
+    assert asked[0].full_url == tool.DOCS and "Python" not in asked[0].get_header("User-agent", "Python")

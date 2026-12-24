@@ -81,11 +81,11 @@ the scenes, `still.js` brings a photograph to life, `take.js` flies through many
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design look index.html --out {scratch}
 ```
 
-Keep scroll captures in `{scratch}`. Never ship them. Use `--at .35` between stops. Read the `film` sheets
-first, answer the questions, improve the weakest detail and repeat up to three times.
+It scrolls the page as a reader would and saves what it saw in `{scratch}`, which you never ship. `--at .35` shows a place between its stops. Read the `film` sheets
+first and answer the questions it prints. Then fix the cheapest-looking thing and look again, three rounds at most.
 
-Give every state's sheets and the Visitor line, without your reasoning, to a fresh `nicodeen:design-critic`
-or a subagent with [its brief](../../agents/design-critic.md). Verify each finding against the picture.
+You no longer see your own page, so hand the sheets of every state and the Visitor line, never your reasons, to a fresh `nicodeen:design-critic`, or to a
+subagent with [its brief](../../agents/design-critic.md). Check each finding against the picture first: critics invent faults.
 
 ## 6. Check
 
@@ -96,9 +96,6 @@ python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design check index.ht
 With [`design.json`](references/product.md), both take `--plan design.json` in place of the page. It measures 30 widths, contrast on the drawn pixels, each stop of the scroll,
 the keyboard, every button, reduced motion, lost scripts and each claim against its source. Fix every FAIL and decide each WARN. Exceptions
 go under `accept`, with a reason.
-
-Run `design stress PAGE` on motion. Compare unrelated briefs with [design diversity](../../docs/design-stress.md).
-Only humans decide preference.
 
 ## 7. Show
 

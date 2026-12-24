@@ -107,7 +107,12 @@ with sqlite3.connect(':memory:') as db:
     assert "queries 2 → 102 (limit 2, regression)" in body(repo)
 
 
-def test_peak_memory_budget_requires_measured_bytes(page):
-    _, script, measure = page
-    script.write_text(script.read_text().replace("queries=2", "memory_bytes=512, queries=2"))
-    assert measure("--max-memory-bytes", "511")["status"] == "error"  # baseline did not measure it
+def test_the_highest_peak_of_memory_counts_though_it_varies(page):
+    repo, script, measure = page
+    script.write_text(script.read_text().replace("queries=2", "queries=2, memory_bytes=500 + peak").replace(
+        "print(", "Path('peak').open('a').write('x')\npeak = Path('peak').stat().st_size\nprint("))
+    assert "for memory_bytes" in measure("--max-memory-bytes", "900")["error"]  # The base did not measure it.
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qam", "measure the peak")
+    report = measure("--max-memory-bytes", "503")
+    assert report["status"] == "passed" and report["counters"]["memory_bytes"] == {"before": 503, "after": 503, "limit": 503, "status": "passed"}
+    assert measure("--max-memory-bytes", "502")["status"] == "regression"

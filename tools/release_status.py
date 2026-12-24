@@ -1,4 +1,4 @@
-"""One read-only checklist for a stable release, its discovery paths and installed copies."""
+"""Say how far a stable release has come: main, GitHub, npm, both marketplaces, the guides, Context7 and your installations."""
 import argparse
 import base64
 from functools import lru_cache
@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from release_gate import ROOT, api, run, validated
 
@@ -15,7 +15,25 @@ sys.path.insert(0, str(ROOT / "scripts/forge"))
 from stable_update import common
 
 SURFACES = ("main", "github", "npm", "codex_market", "claude_market", "docs7", "context7", "codex", "claude")
-DOCS = "https://zagrosi-code-nicodeen.docs7.io/workflow"
+DOCS = "https://zagrosi-code-nicodeen.docs7.io/"
+GUIDE = """\
+Run it in a checkout of the commit you release, as often as you like: it only reads. Run tools/release_gate.py first.
+Once the owner agrees, run that again with --create: it makes the tag and the GitHub release, which starts npm.
+
+  main           this commit is the tip of main, and its last push passed validation
+  github         the tag leads to this commit, and its release is published and stable
+  npm            the latest version is this one
+  codex_market   the listing on main leads to the plugin, whose manifest has this version. The copy of the listing that a
+  claude_market  host keeps can be older
+  docs7          the first page of the guides names this release
+  context7       your excerpt names it. Ask Context7 for "nicodeen release" in /zagrosi-code/nicodeen and save library, text
+                 and source, the link to docs7/index.mdx, as a JSON file. Nothing proves where a file like that comes from
+  codex, claude  the packaged files in the folder you name are those of this commit. Name the version's own folder, not the
+                 cache above it. To see what a session loaded, restart the host and ask it
+
+Each is verified, pending (not there yet, or you gave nothing to look at) or unavailable, with the reason. The exit code is
+1 until all are verified, and "next" lists the rest. Repeat only the step that failed: a guide that is late is no reason to
+publish on npm again."""
 
 
 def collect(checks):
@@ -32,7 +50,7 @@ def collect(checks):
 
 
 def _text(url):
-    with urlopen(url, timeout=20) as response:
+    with urlopen(Request(url, headers={"User-Agent": "nicodeen-release-status"}), timeout=20) as response:  # Docs7 refuses Python's own name.
         return response.read(2 << 20).decode()
 
 
@@ -46,7 +64,7 @@ def indexed(path, version):
     item = json.loads(path.read_text(encoding="utf-8"))
     source = item["source"]
     if (item["library"] == "/zagrosi-code/nicodeen" and _mentions(item["text"], version)
-            and re.fullmatch(r"https://github.com/zagrosi-code/nicodeen/blob/(?:main|[a-f0-9]{40})/docs7/workflow\.mdx", source)):
+            and re.fullmatch(r"https://github.com/zagrosi-code/nicodeen/blob/(?:main|[a-f0-9]{40})/docs7/index\.mdx", source)):
         return {"source": source, "method": "operator-supplied Context7 excerpt"}
     return None
 
@@ -99,10 +117,13 @@ def inspect(args):
             raise ValueError("Release manifests disagree with package.json.")
         return common.Release(tag, version, sha, hashes)
 
-    def installed(path):
-        if path is not None:
-            common.verify_package(path, package())
-            return {"files": len(package().hashes), "commit": sha, "method": "installation bytes"}
+    def installed(root):
+        if root is None:
+            return None
+        if not root or Path(root).resolve() == ROOT:  # An unset variable, or a relative path from here, would compare this checkout with itself.
+            raise ValueError("Name the folder of an installed copy, not this checkout.")
+        common.verify_package(root, package())
+        return {"files": len(package().hashes), "commit": sha, "method": "installation bytes"}
 
     report = collect({
         "main": current_main,
@@ -119,10 +140,10 @@ def inspect(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context7", type=Path, help="Saved Context7 snippet with library, text and source.")
-    for host in ("codex", "claude"):
-        parser.add_argument(f"--{host}-root", type=Path, help="Root of the installed plugin reported by this host.")
+    parser = argparse.ArgumentParser(description=__doc__, epilog=GUIDE, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--context7", type=Path, metavar="FILE", help="what Context7 answered, saved as JSON")
+    for host, name in (("codex", "Codex"), ("claude", "Claude Code")):
+        parser.add_argument(f"--{host}-root", metavar="FOLDER", help=f"the plugin as {name} installed it")
     report = inspect(parser.parse_args())
     print(json.dumps(report, indent=2))
     sys.exit(0 if report["complete"] else 1)

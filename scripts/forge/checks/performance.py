@@ -83,7 +83,7 @@ def compare_snapshots(args, base, head):
     counters = {}
     for key, maximum in budgets.items():
         a, b = ({row[key] for row in samples} for samples in (before, after))
-        stable = len(a) == len(b) == 1
+        stable = len(a) == len(b) == 1 or key == "memory_bytes"  # A peak differs a little from run to run: the highest one counts.
         counters[key] = {"before": max(a), "after": max(b), "limit": maximum,
                          "status": "inconclusive" if not stable else "regression" if max(b) > maximum else "passed"}
     timing = _time(before, after, limit)

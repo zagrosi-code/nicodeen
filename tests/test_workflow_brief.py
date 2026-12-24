@@ -1,26 +1,43 @@
-"""Exercise decisions and learning across real checkouts through the public command."""
+"""What `workflow brief` says before an edit: who uses the files, what covers them, and what it could not trace."""
 import json
+from contextlib import nullcontext
+from unittest.mock import Mock
 
 import pytest
 
-from forge_test_helpers import git_out, run_raw
+from forge_test_helpers import git_out, load_zagrosi_module, run_raw
+
+NOTE = "## Goal\nCancel an order by its number.\n\n## Decided\nThe owner keeps `load_order` in src/orders.py as it is.\n\n## Next\nRun the tests."
+LESSON = "## {}\napplies_when: {}\nretire_when: orders are gone\n"
+
+
+def write(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def commit(root):
+    git_out(root, "add", "-A")
+    git_out(root, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "change")
 
 
 @pytest.fixture
 def shop(tmp_path):
     git_out(tmp_path, "init", "-q", "-b", "main")
-    for name, source in {
+    write(tmp_path, {
         "src/orders.py": "def load_order(): return 1\n",
         "src/forms.py": "class Form: pass\n\ndef load_form(): return Form()\n",
         "tests/test_order.py": "from src.orders import load_order\nassert load_order()\n",
         "ui.py": "from src.orders import load_order\nprint(load_order())\n",
-    }.items():
-        path = tmp_path / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(source)
-    git_out(tmp_path, "add", ".")
-    git_out(tmp_path, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "start")
+    })
+    commit(tmp_path)
     return tmp_path
+
+
+@pytest.fixture(scope="module")
+def module():
+    return load_zagrosi_module().workflow_brief
 
 
 def workflow(root, action, *argv, status=0):
@@ -29,116 +46,146 @@ def workflow(root, action, *argv, status=0):
     return json.loads(result.stdout)
 
 
-def test_forecast_uses_accepted_patterns_and_real_callers_before_editing(shop):
-    (shop / "src/forms.py").write_text("class Unreviewed: pass\n")
-    brief = workflow(shop, "brief", "--file", "src/orders.py")
-    assert {x["path"] for x in brief["callers"]} >= {"ui.py", "tests/test_order.py"}
-    assert "tests/test_order.py" in brief["tests"]
-    assert "Form" in str(brief["examples"]) and "Unreviewed" not in str(brief["examples"])
-    assert "snake_case" in brief["conventions"]
-    assert brief["route"] == "lean"
-    risky = workflow(shop, "brief", "--file", "migrations/001.sql")
-    assert risky["deployment"] and risky["route"] == "deep"
+def brief(root, *files, status=0):
+    return workflow(root, "brief", *(part for name in files for part in ("--file", name)), status=status)
 
 
-def test_checkpoints_cross_worktrees_and_changed_files_invalidate_checked_state(shop, tmp_path):
-    other = tmp_path.parent / (tmp_path.name + "-peer")
-    git_out(shop, "worktree", "add", "--detach", str(other))
-    args = ("--file", "src/orders.py")
-    workflow(shop, "checkpoint", *args, "--owner", "claude", "--progress", "checked", "--decision", "keep the interface",
-             "--check", "pytest")
-    peer = workflow(other, "brief", *args)["worktrees"][0]
-    assert peer["owner"] == "claude" and peer["decision"] == "keep the interface"
-    assert peer["progress"] == "checked" and not peer["invalidated"]
-    (other / "ui.py").write_text("# changed")
-    assert workflow(other, "brief", *args)["worktrees"][0]["invalidated"] == ["pytest"]
+def users(report):
+    """The files that the answer names as users, each with how sure it is."""
+    return {row["path"]: row["confidence"] for row in report["callers"]}
 
 
-def test_repeat_corrections_need_distinct_cases_and_explicit_adoption(shop):
-    def event(kind, case):
-        workflow(shop, "record", kind, "--case", case, "--rule", "use shared Form", "--source", "user", "--file", "src/orders.py")
-    def advice():
-        return workflow(shop, "brief", "--file", "src/orders.py")
-    event("correction", "a")
-    event("correction", "a")
-    assert not advice()["proposals"]
-    event("correction", "b")
-    assert advice()["proposals"][0]["state"] == "proposed"
-    event("adopt", "c")
-    event("clean", "d")
-    event("correction", "e")
-    rule = advice()["proposals"][0]
-    assert (rule["state"], rule["recurrences"], rule["opportunities"]) == ("adopted", 1, 2)
-    event("rework", "f")
-    assert advice()["route"] == "standard"
-    assert not (shop / "AGENTS.md").exists()
+def test_a_brief_names_the_users_the_tests_and_accepted_examples(shop):
+    write(shop, {"src/forms.py": "class Unreviewed: pass\n", "bench/orders.py": "import time\n", "bench/forms.py": "import time\n",
+                 "tests/orders.test.js": "", "tests/shop/test_orders.py": "", "tests/test_orders_of_magnitude.py": ""})
+    report = brief(shop, "src/orders.py")
+    assert report["callers"] == [{"path": "ui.py", "line": 1, "uses": ["load_order"], "confidence": "static"}]
+    assert report["tests"] == [{"path": "tests/test_order.py", "why": "imports it"}, {"path": "tests/orders.test.js", "why": "has its name"},
+                               {"path": "tests/shop/test_orders.py", "why": "has its name"}]
+    assert report["workloads"] == ["bench/orders.py"]
+    assert report["examples"] == [{"path": "src/forms.py", "symbols": ["Form", "load_form"], "imported_by": 0}]  # As accepted, not as on disk.
+    assert (report["depth"], report["rollout"], report["more"], report["gaps"]) == ("lean", [], {}, [])
+    text = run_raw("--pretty", "workflow", "brief", "--target-dir", str(shop), "--file", "src/orders.py").stdout
+    assert text.startswith("Suggested depth: lean. Few files change, few import them") and "\nUsed by\n  ui.py:1 uses load_order\n" in text
 
 
-def test_edit_in_sending_checkout_invalidates_report_for_unchanged_peer(shop):
-    peer = shop.parent / "reader"
-    git_out(shop, "worktree", "add", "--detach", str(peer))
-    scope = ("--file", "src/orders.py")
-    workflow(shop, "checkpoint", *scope, "--owner", "codex", "--progress", "passing", "--check", "orders")
-    (shop / "ui.py").write_text("# sender changed\n")
-    report, = workflow(peer, "brief", *scope)["worktrees"]
-    assert report["invalidated"] == ["orders"] and report["source_changed"]
-    git_out(shop, "worktree", "remove", str(peer))
+def test_a_user_is_found_however_it_imports_the_file(shop):
+    write(shop, {
+        "src/settings.py": "LIMIT = 3\nLOW, HIGH = 1, 9\n", "limits.py": "from src.settings import LIMIT\n", "quiet.py": "import src.settings\n",
+        "src/__init__.py": "from .settings import *\n", "range.py": "from src import HIGH\n",
+        "web/Button.tsx": "const Button = () => null;\nexport default Button;\n", "web/Page.tsx": "import Button from './Button';\n",
+        "web/shades.js": "module.exports = { dark: 1 };\n", "web/theme.js": "const shades = require('./shades');\n",
+        "web/polyfill.ts": "globalThis.x = 1;\n", "web/main.ts": "import './polyfill';\n"})
+    report = brief(shop, "src/settings.py", "web/Button.tsx", "web/shades.js", "web/polyfill.ts")
+    assert {path for path, sure in users(report).items() if sure == "static"} == {"limits.py", "quiet.py", "src/__init__.py", "web/Page.tsx", "web/theme.js",
+                                                                                  "web/main.ts"}
+    assert users(report)["range.py"] == "uncertain"  # It gets the name through a wildcard.
+    assert report["gaps"] == []
 
 
-def test_new_commands_are_in_the_helper_catalog():
-    rows = json.loads(run_raw("commands", "--verbose").stdout)["commands"]
-    assert {"workflow", "design"} <= {row["name"] for row in rows}
+def test_a_file_that_only_uses_the_same_name_is_no_user(shop):
+    write(shop, {
+        "src/clock.py": "timezone = 'UTC'\ndef now(): return timezone\n", "views.py": "from django.utils import timezone\nfrom arrow import now\n",
+        "job.py": "from company.clock import now\n",
+        "package.json": '{"dependencies": {"redis": "5"}}', "web/redis.ts": "export const createClient = 1;\n", "web/events.ts": "export class EventEmitter {}\n",
+        "web/cache.ts": "import { createClient } from 'redis';\nimport { EventEmitter } from 'events';\n", "web/tasks.ts": "import { EventEmitter } from '~/events';\n"})
+    report = brief(shop, "src/clock.py", "web/redis.ts", "web/events.ts")
+    assert users(report) == {"job.py": "uncertain", "web/tasks.ts": "uncertain"}  # Their imports name the module, though no file here answers.
+    assert report["depth"] == "lean"
 
 
-def test_reexported_python_and_typescript_names_find_downstream_consumers(shop):
-    for path, text in {
-        "src/__init__.py": "from .orders import load_order as fetch",
-        "payments/client.py": "from src import fetch\nfetch()",
-        "user.ts": "export class User {}",
-        "entry.ts": "export { User as Member } from './user'",
-        "tests/member.ts": "import { Member } from '../entry'\nnew Member()",
-    }.items():
-        (shop / path).parent.mkdir(exist_ok=True)
-        (shop / path).write_text(text)
-    brief = workflow(shop, "brief", "--file", "src/__init__.py", "--file", "entry.ts")
-    assert {row["path"] for row in brief["callers"]} >= {"payments/client.py", "tests/member.ts"}
-    assert brief["route"] == "deep" and "tests/member.ts" in brief["tests"]
+def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
+    write(shop, {"src/broken.py": "def (", "main.go": "package main\n", "docs/use.md": "Use it.\n"})
+    report = brief(shop, "src/ordrs.py", "src/forms.py", "main.go", "src/broken.py", "docs/use.md", "docs")
+    assert report["reason"] == "Few files change, but who uses docs, main.go, src/broken.py and 2 more is unknown."
+    assert report["gaps"] == [
+        "A folder, so name the files in it to have them traced: docs.", "Not traced, as only imports in Python, JavaScript and TypeScript are read: main.go.",
+        "Imported by nothing here, so search for what starts it or loads it by name: src/broken.py, src/forms.py.",
+        "Not in this project, so nothing was traced: src/ordrs.py.", "There is src/orders.py: check the spelling.", "1 more like these."]
 
 
-def test_missing_main_and_unborn_history_offer_no_accepted_precedents(shop):
+def test_a_deleted_file_still_has_its_users(shop):
+    (shop / "src/orders.py").unlink()
+    report = brief(shop, "src/orders.py")
+    assert list(users(report)) == ["ui.py"] and [row["path"] for row in report["tests"]] == ["tests/test_order.py"] and report["gaps"] == []
+
+
+def test_names_passed_on_by_two_wildcards_are_said_to_be_unknown(shop):
+    write(shop, {"web/user.ts": "export class User {}\n", "web/entry.ts": "export * from './user';\n", "web/index.ts": "export * from './entry';\n",
+                 "web/page.ts": "import { User } from './index';\n"})
+    report = brief(shop, "web/entry.ts")
+    assert list(users(report)) == ["web/index.ts"] and "Not every name that web/entry.ts offers is known" in report["gaps"][0]
+
+
+@pytest.mark.parametrize("files,depth,kinds", [
+    (["package.json"], "lean", ["dependencies"]), (["requirements/base.txt", "dev-requirements.txt", "setup.cfg"], "lean", ["dependencies"]),
+    (["go.mod", "uv.lock", "CMakeLists.txt"], "lean", ["dependencies"]), (["docker-compose.yml"], "lean", ["CI or deployment"]),
+    (["billing/charge.py"], "deep", ["payments"]), (["src/login.ts"], "deep", ["sign-in or permissions"]),
+    (["src/auth_service.py"], "deep", ["sign-in or permissions"]), (["migrations/001.sql"], "deep", ["database schema"]),
+    (["tests/test_login.py", "tests/billing/test_charge.py"], "lean", []), (["README.md"], "lean", []),
+    ([f"src/part{number}.py" for number in range(5)], "standard", []), ([f"tests/test_part{number}.py" for number in range(5)], "lean", [])])
+def test_only_what_is_edited_decides_the_depth_and_the_rollout_notes(module, files, depth, kinds):
+    rollout = module._rollout(files)
+    assert [row["kind"] for row in rollout] == kinds
+    assert module._depth(files, [], rollout, [])[0] == depth
+
+
+def test_every_kind_of_risk_that_sorts_pull_requests_has_its_rollout_note(module):
+    assert module.ROLLOUT.keys() == module.pull_requests.RISKS.keys() and set(module.DEEP) < module.ROLLOUT.keys()
+
+
+def test_money_in_a_caller_leaves_the_depth_and_much_use_raises_it(shop):
+    write(shop, {f"billing/part{number:03}.py": "from src.forms import load_form\n" for number in range(5)})
+    assert brief(shop, "src/forms.py")["depth"] == "lean"
+    write(shop, {f"billing/part{number:03}.py": "from src.forms import Form, load_form\nload_form()\nForm()\n" for number in range(300)})
+    result = run_raw("workflow", "brief", "--target-dir", str(shop), "--file", "src/forms.py")
+    report = json.loads(result.stdout)
+    assert (report["depth"], report["reason"]) == ("standard", "300 code files import what changes.")
+    assert len(report["callers"]) == 12 and report["more"] == {"callers": 288} and len(result.stdout) < 4000
+
+
+def test_a_large_file_that_is_no_source_is_not_read(shop):
+    with (shop / "tour.mp4").open("wb") as film:
+        film.truncate(129 << 20)
+    assert list(users(brief(shop, "src/orders.py"))) == ["ui.py"]
+
+
+def test_the_brief_shows_notes_of_other_checkouts_and_the_lessons_that_match(shop):
+    peer = shop.parent / f"{shop.name}-peer"
+    git_out(shop, "worktree", "add", "-qb", "cancel", str(peer))
+    (shop.parent / f"{shop.name}.md").write_text(NOTE)
+    assert run_raw("handover", "save", "--target-dir", str(peer), "--note", str(shop.parent / f"{shop.name}.md")).returncode == 0
+    write(shop, {".nicodeen/lessons.md": LESSON.format("Cancel twice in a test of `src/orders.py`", "changing orders") + LESSON.format("Pin the clock", "testing time")})
+    report = brief(shop, "src/orders.py")
+    note, = report["notes"]
+    assert (note["branch"], note["names"]) == ("cancel", ["src/orders.py"]) and note["path"].startswith(str(peer.resolve()))
+    assert (note["goal"], note["decided"]) == ("Cancel an order by its number.", "The owner keeps `load_order` in src/orders.py as it is.")
+    assert report["lessons"] == [{"title": "Cancel twice in a test of `src/orders.py`", "source": ".nicodeen/lessons.md:1"}]
+
+
+def test_without_an_accepted_branch_there_are_no_examples(shop):
     git_out(shop, "branch", "-m", "topic")
-    fresh = shop.parent / "unborn"
+    fresh = shop.parent / f"{shop.name}-unborn"
     fresh.mkdir()
     git_out(fresh, "init", "-q", "-b", "main")
     for checkout in (shop, fresh):
-        brief = workflow(checkout, "brief", "--file", "src/orders.py")
-        assert brief["base"] is None and not brief["examples"] and brief["gaps"]
+        report = brief(checkout, "src/orders.py")
+        assert report["base"] is None and not report["examples"] and "No accepted branch is known here" in str(report["gaps"])
+    assert workflow(shop, "brief", "--file", "src/orders.py", "--base", "topic")["examples"]
 
 
-@pytest.mark.parametrize("name,expected", [("requirements.txt", "deep"), ("CMakeLists.txt", "deep"),
-                                          ("clock.py", "lean"), ("uv.lock", "deep"), ("README.md", "direct")])
-def test_workflow_route_treats_build_inputs_separately_from_prose(shop, name, expected):
-    assert workflow(shop, "brief", "--file", name)["route"] == expected
-
-
-def test_brief_never_refreshes_the_team_board_implicitly(shop, monkeypatch):
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from forge_test_helpers import load_zagrosi_module
-
-    module = load_zagrosi_module().workflow_brief
-    context = {}
+def test_reservations_come_from_the_board_as_last_seen(shop, module, monkeypatch):
     observe = Mock(return_value=None)
     monkeypatch.setattr(module.team, "configured", lambda root: True)
-    monkeypatch.setattr(module.team, "workspace", lambda root: nullcontext(context))
+    monkeypatch.setattr(module.team, "workspace", lambda root: nullcontext("board"))
     monkeypatch.setattr(module.team, "_observe", observe)
-    module.brief(shop, SimpleNamespace(workflow_files=["ui.py"], high_risk=False, base=None))
-    observe.assert_called_once_with(context, offline=True)
+    monkeypatch.setattr(module.team, "roster", lambda observed: {"sessions": [{"name": "Ann", "paths": ["ui.py"]}, {"name": "Bo", "paths": ["src"]}]})
+    report = module._brief(shop, ["src/orders.py"], None)
+    observe.assert_called_once_with("board", offline=True)
+    assert report["reserved"] == {"src/orders.py": ["Bo"]} and report["callers"][0]["reserved_by"] == ["Ann"]
+    assert "Run team status" in report["gaps"][0]
 
 
-@pytest.mark.parametrize("path,source", [("entry.ts", "export * from './user'"), ("src/__init__.py", "from .orders import *")])
-def test_wildcard_exports_are_explicitly_uncertain(shop, path, source):
-    (shop / path).write_text(source)
-    brief = workflow(shop, "brief", "--file", path)
-    assert brief["route"] == "standard" and any("wildcard" in gap.lower() for gap in brief["gaps"])
+@pytest.mark.parametrize("argv,said", [(("--file", "../other.py"), "outside"), (("--file", "ui.py", "--base", "nowhere"), "nowhere names no commit here")])
+def test_a_path_outside_and_an_unknown_base_are_refused(shop, argv, said):
+    assert said in workflow(shop, "brief", *argv, status=1)["error"]

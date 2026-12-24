@@ -19,6 +19,7 @@ from typing import Any
 
 from ..changes import provenance as _provenance
 from ..checks import mutable_inputs as _mutable_inputs
+from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import redaction as _redaction
@@ -173,6 +174,44 @@ def _checkouts(root: Path) -> list[Path]:
     return list(dict.fromkeys([root, *(Path(line.removeprefix("worktree ")) for line in listed if line.startswith("worktree "))]))
 
 
+def _under(text: str, pattern: str) -> str:
+    """What stands under the first heading that matches, on one line."""
+    words, taken = [], False
+    for line in text.splitlines():
+        if heading := HEADING.match(line):
+            if taken:
+                break
+            taken = bool(re.search(pattern, heading[1], re.IGNORECASE))
+        elif taken:
+            words += line.split()
+    return " ".join(words)
+
+
+def _checked(place: Path, saved: dict[str, Any], here: bool = True) -> dict[str, Any]:
+    """The commands that had passed when a note was saved, and whether they did on the files as they are now."""
+    passed = (_finish_check.proof(place) or {}).get("commands", []) if here else []
+    return saved["checked"] | {"holds": set(saved["checked"]["commands"]) <= set(passed)}
+
+
+def passed_then(checked: dict[str, Any]) -> str:
+    return f"{' and '.join(checked['commands'])} passed then" + (", on the files as they are now." if checked["holds"] else
+                                                                 ". Run it again: nothing shows that it still does.")
+
+
+def told(root: Path, files: Collection[str], most: int) -> tuple[list[dict[str, Any]], int]:
+    """What the notes of all the repository's checkouts say was decided, those that name one of these files first and then the newest,
+    and how many notes there are."""
+    named = re.compile("|".join(rf"(?<![\w./-]){re.escape(name)}(?![\w/-])" for name in files))
+    found = [(place, note, _parts(Path(note["path"]))) for place in _checkouts(root) for note in notes(place)]
+    found.sort(key=lambda item: (bool(named.search(item[2][0])), item[1]["saved"]), reverse=True)
+    rows = []
+    for place, note, (text, saved) in found[:most]:
+        row = {"path": note["path"], "branch": note["branch"], "saved": note["saved"], "names": sorted(set(named.findall(text))),
+               "goal": _markdown.brief(_under(text, NEEDED[0][1]), 200), "decided": _markdown.brief(_under(text, r"decid|decision"), 400)}
+        rows.append(row | ({"checked": _checked(place, saved, _branch(place) == note["branch"])} if saved.get("checked") else {}))
+    return rows, len(found)
+
+
 def _parts(path: Path) -> tuple[str, dict[str, Any]]:
     """The note as it was written, and what was true then."""
     text = _storage.read_text(path)
@@ -262,8 +301,7 @@ def show(target: Path, branch: str | None) -> dict[str, Any]:
     report["missing"] = [{"line": item["line"], "text": item["text"], **({"hint": item["hint"]} if "hint" in item else {})}
                          for item in stale if item["text"] not in saved["named"]]
     if saved.get("checked"):
-        passed = (_finish_check.proof(root) or {}).get("commands", [])
-        report["checked"] = saved["checked"] | {"holds": set(saved["checked"]["commands"]) <= set(passed)}
+        report["checked"] = _checked(root, saved)
     moved = any(report.get(name) for name in ("commits", "changed", "rewritten", "missing"))
     return report | {"next_action": ("Hold the note against what changed, then take its next step. " if moved else "Take the note's next step. ")
                      + "An earlier session wrote it: a push, a deletion or a message that the user has not asked for needs a yes."}
@@ -291,8 +329,7 @@ def _text(report: dict[str, Any]) -> list[str]:
             lines += [f"  {title} ({len(rows)})", *(f"    {row}" for row in rows[:SHOWN])]
             lines += [f"    and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []
     if checked := report.get("checked"):
-        lines.append(f"  {' and '.join(checked['commands'])} passed then" + (", on the files as they are now." if checked["holds"] else
-                                                                              ". Run it again: nothing shows that it still does."))
+        lines.append(f"  {passed_then(checked)}")
     if lines[-1].startswith("Since then"):
         lines.append("  Not compared: another branch is checked out." if "missing" not in report else
                      "  Git sees no change since." if "changed" in report else "  Without Git, only names were looked up, and all are here.")

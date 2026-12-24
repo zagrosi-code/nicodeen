@@ -89,7 +89,11 @@ COVER = """async png => {
   return off / (W * H);
 }"""
 FULL = 0.45  # On pages people praise, the fullest moment of a scene covers 60% of the screen or more.
-MOVE = f"top => {{ {READER} reader.scrollTo({{top, behavior: 'instant'}}); }}"
+MOVE = f"(top, behavior = 'instant') => {{ {READER} reader.scrollTo({{top, behavior}}); }}"
+SLOW_PHONE = {"Emulation.setCPUThrottlingRate": {"rate": 4},  # A quarter as fast as this computer, on a poor line, in bytes a second.
+              "Network.emulateNetworkConditions": {"offline": False, "latency": 240, "downloadThroughput": 256_000, "uploadThroughput": 128_000}}
+SHOWS = "() => performance.getEntriesByName('first-contentful-paint').length > 0"
+LONG = 20  # Seconds that someone waits at most for a first word or picture.
 # Slows a page's clock, so that a film taken frame by frame plays at the page's own speed, and sets it to where a part of the film begins.
 SLOW = """(rate, start) => {
   const now = performance.now.bind(performance), date = Date.now, first = date(), frame = requestAnimationFrame.bind(globalThis), wait = setTimeout.bind(globalThis), again = setInterval.bind(globalThis);
@@ -146,6 +150,45 @@ def shown(browser: _browser.Browser, url: str, size: View, how: dict[str, Any], 
         yield page
     finally:
         page.close()
+
+
+def started(page: _browser.Page, sign: str = "() => !!document.body", tries: int = 60) -> bool:
+    """Whether there is a page yet: what its head asks for may hold it back for seconds."""
+    for _ in range(tries):
+        if page.evaluate(sign):
+            return True
+        page.browser.listen(0.05)
+    return False
+
+
+def hurried(browser: _browser.Browser, url: str, how: dict[str, Any]) -> Iterator[tuple[_browser.Page, int]]:
+    """What two visitors see who scroll while the page still arrives, moment by moment, with the width of their screen: one at
+    a laptop, and one on a slow phone, who flicks down and back and then turns it. Both go once something shows."""
+    for size, slow, flicks, pause in ((VIEWS[-1], {}, (1.6,), 0.4), (VIEWS[0], SLOW_PHONE, (0.8, 0.1, 1.5, 0), 0)):
+        with closing(browser.page()) as page:
+            page.viewport(size.width, size.height, touch=size.touch)
+            design_plan.ready(page, how)
+            for method, params in slow.items():
+                page.call(method, params)
+            page.call("Page.navigate", {"url": url})
+            browser.listen(0 if slow else 0.8)
+            if not started(page, SHOWS, LONG * 20):
+                return
+            for screens in flicks:
+                page.evaluate(MOVE, round(size.height * screens))
+                browser.listen(pause)
+                page.frame()
+                yield page, size.width
+            if slow:
+                page.evaluate(MOVE, size.height, "smooth")
+                browser.listen(0.05)
+                page.viewport(size.height, size.width, touch=True)
+                browser.listen(0.3)  # As long as a phone takes to turn its picture.
+                page.frame()
+                yield page, size.height
+                page.evaluate(MOVE, 0)
+                page.frame()
+                yield page, size.height
 
 
 def without(page: _browser.Page, lacks: str) -> None:

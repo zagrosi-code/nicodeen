@@ -309,15 +309,6 @@ MOVING = """() => document.getAnimations().filter(a => a.playState === "running"
 })"""
 
 
-def _started(page: _browser.Page) -> bool:
-    """Whether there is a page yet: what its head asks for may hold it back for seconds."""
-    for _ in range(60):
-        if page.evaluate("() => !!document.body"):
-            return True
-        page.browser.listen(0.05)
-    return False
-
-
 def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
     """Load with scripts off, then with the script files lost on the way, then before any picture has arrived."""
     size, told = _look.VIEWS[-1], False
@@ -332,26 +323,23 @@ def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str
             page.call("Page.navigate", {"url": url})
             browser.listen(1.5)
             if missing == "pictures":
-                rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if _started(page) else []
+                rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if _look.started(page) else []
                 for row, ratio in zip(rows, _compare(page, lab, rows) if rows else []):
                     if ratio and ratio[1] < 1.8:
                         found.add("waits-for-picture", row["at"], f"“{row['text']}” has {ratio[1]:.1f} to 1 without it", size.width, row["lines"][0])
-            elif not told and _started(page) and (told := (unseen := page.evaluate(UNSEEN))["share"] > 0.12):
+            elif not told and _look.started(page) and (told := (unseen := page.evaluate(UNSEEN))["share"] > 0.12):
                 found.add("waits-for-script", "page", f"{unseen['share']:.0%} of the text, from “{unseen['first']}” on{', when a script file is lost' if missing else ''}", size.width)
 
 
 def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
-    """Load once for someone in a hurry, once at rest, and once for a reader who asked for less motion."""
+    """Load for people in a hurry, once at rest, and once for a reader who asked for less motion."""
     size = _look.VIEWS[-1]
-    with closing(browser.page()) as page:
-        page.viewport(size.width, size.height)
-        design_plan.ready(page, how)
-        page.call("Page.navigate", {"url": url})
-        browser.listen(0.8)
-        if _started(page):
-            page.evaluate(_look.MOVE, round(size.height * 1.6))  # The first screen is still arriving, and they are off already.
-            browser.listen(0.4)
-            found.take(page.evaluate(probe(), "clashes"), size.width)
+    widths = set()
+    for page, width in _look.hurried(browser, url, how):
+        found.take(page.evaluate(probe(), "clashes"), width)
+        widths.add(width)
+    if (phone := _look.VIEWS[0].width) not in widths:
+        found.add("heavy-start", "page", f"a slow phone shows nothing for {_look.LONG} s", phone)
     with _look.shown(browser, url, size, how, settle=False) as page:
         browser.listen(1.2)
         for item in page.evaluate(MOVING):

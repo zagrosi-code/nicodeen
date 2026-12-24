@@ -1,134 +1,227 @@
-"""Read accepted examples and forecast the cost and reach of a proposed edit."""
+"""Say before an edit who uses the files, what covers them and what a rollout has to mind, with what could not be traced."""
 import ast
-from collections import Counter
-from pathlib import PurePosixPath
+from collections.abc import Iterable
+from difflib import get_close_matches
+import os
+from pathlib import Path, PurePosixPath
 import re
+from typing import Any
 
-from ..changes import change_snapshot, impact, leftovers
-from ..core import markdown
-from ..project import features, workflow_history
+from ..changes import change_snapshot, impact, integrity, leftovers, provenance
+from ..core import markdown, output
+from ..project import features, handover, lessons, rules
+from ..pull_requests import pr_split, pull_requests
 from ..review import review_diff
-from ..team import team
-from ..team.team_state import TeamError
+from ..team import team, team_state
+from . import dependency_advice
 
-DEPLOY = {
-    r"(^|/)(migrations?|schema)(/|\.)|\.sql$": "Check data migration order, rollback and compatibility with the previous application.",
-    r"(^|/)(deploy|infra|\.github/workflows)/|Dockerfile|\.tf$": "Check deployment targets, rollout and rollback.",
-    r"(^|/)(auth|permissions|billing|payments)(/|\.)": "Check privilege or money boundaries and existing callers.",
-    r"(^|/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pyproject\.toml|requirements[\w.-]*\.(?:in|txt)|"
-    r"CMakeLists\.txt|pnpm-lock\.yaml|[^/]+\.lock)$": "Check dependency constraints, build and installation.",
+MOST = {"callers": 12, "tests": 12, "workloads": 5, "features": 5, "notes": 3, "lessons": 5}  # What the answer names of each; it counts the rest.
+EXAMPLES = 5
+FILES, CALLERS = 4, 5  # Code files that a lean change edits, and that import what it edits, at most.
+# What a rollout has to mind for each kind of path. The kinds are those that sort the open pull requests.
+ROLLOUT = {
+    "sign-in or permissions": "Check who may do what before and after, for each existing caller.",
+    "payments": "Check amounts, existing callers and a payment that is under way.",
+    "database schema": "Check the order of the migration, the way back, and that the version now running still works with it.",
+    "CI or deployment": "Check where it deploys, in which order, and the way back.",
+    "dependencies": "Check version limits, the build and a fresh installation.",
 }
+DEEP = ("sign-in or permissions", "payments", "database schema")
+BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, dependency_advice.REQUIREMENTS.pattern, dependency_advice.OTHERS.pattern,
+                              r"(?:^|/)(?:CMakeLists\.txt|Makefile)$")))
+PROSE = (".md", ".mdx", ".rst", ".txt")
+WORKLOAD = re.compile(r"(?<![a-z0-9])(?:bench(?:mark)?s?|perf|workloads?)(?![a-z0-9])", re.IGNORECASE)
+WILDCARD = re.compile(r"^\s*(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s+)\*", re.MULTILINE)
 
 
-def _symbols(name, text, *, reexports=False):
-    if name.endswith(".py"):
-        if reexports:
-            return [symbol for symbol in review_diff._definitions(text) if not symbol.startswith("_")]
-        return [node.name for node in ast.parse(text).body
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and not node.name.startswith("_")]
-    symbols = review_diff.EXPORT.findall(text)
-    return sorted(set(symbols).union(impact.exported_aliases(text))) if reexports else symbols
+def _symbols(path: str, text: str) -> list[str]:
+    """What a module offers others, in its own order. Python that does not parse raises."""
+    if not path.endswith(".py"):
+        return list(dict.fromkeys([*review_diff.EXPORT.findall(text), *impact.exported_aliases(text)]))
+    assigned = [name.id for node in ast.parse(text).body if isinstance(node, (ast.Assign, ast.AnnAssign))
+                for target in getattr(node, "targets", None) or [node.target] for name in ast.walk(target) if isinstance(name, ast.Name)]
+    return [name for name in dict.fromkeys([*review_diff._definitions(text), *assigned]) if not name.startswith("_")]
 
 
-def _patterns(index, sources, paths, gaps):
-    """Rank local precedents by direct use, keeping the import graph out of the response."""
-    conventions, layers, examples = Counter(), Counter(), []
-    folders = {PurePosixPath(path).parent for path in paths}
-    for path, text in sources.items():
-        if markdown.is_test_path(path) or PurePosixPath(path).parent not in folders:
+def _namesakes(path: str, names: Iterable[str]) -> list[str]:
+    """The tests or benchmarks that go by a module's name, as tests/test_orders.py and bench/orders.py do for src/orders.py."""
+    plain = {name: WORKLOAD.sub("", name).strip("/") for name in names if name != path}
+    return [name for name, bare in plain.items() if pr_split._subject(bare) == pr_split._subject(path) and pr_split._belongs(bare, path)]
+
+
+def _examples(index: impact.Index, accepted: dict[str, str], files: list[str]) -> list[dict[str, Any]]:
+    """The accepted modules beside the edited ones, those that most files here import first."""
+    folders, found = {*files, *(PurePosixPath(path).parent.as_posix() for path in files)}, []  # A folder may be named itself.
+    for path, text in accepted.items():
+        if path in files or markdown.is_test_path(path) or PurePosixPath(path).parent.as_posix() not in folders:
             continue
         try:
-            symbols = _symbols(path, text)
-        except SyntaxError:
-            gaps.append(f"Could not parse accepted example {path}.")
+            names = _symbols(path, text)
+        except (SyntaxError, ValueError, RecursionError):
             continue
-        for symbol in symbols:
-            if "_" in symbol:
-                conventions["snake_case"] += 1
-            elif not symbol.islower():
-                conventions["PascalCase" if symbol[0].isupper() else "camelCase"] += 1
-        incoming = {link.path for link, _ in index.incoming.get(path, ())}
-        layers.update(str(PurePosixPath(caller).parent) for caller in incoming)
-        if symbols:
-            examples.append({"path": path, "symbols": symbols[:8], "imported_by": len(incoming)})
-    return {"conventions": dict(conventions.most_common()), "caller_folders": dict(layers.most_common(6)),
-            "examples": sorted(examples, key=lambda item: (-item["imported_by"], item["path"]))[:8]}
+        if names:
+            found.append({"path": path, "symbols": names[:4], "imported_by": len({link.path for link, _ in index.incoming.get(path, ())})})
+    return sorted(found, key=lambda item: (-item["imported_by"], item["path"]))[:EXAMPLES]
 
 
-def _forecast(index, sources, paths, gaps):
-    callers = {}
-    wildcard = False
-    for path in paths:
+def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gaps: list[str]) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    """The files that use an edited one, by path, and the edited ones that are used."""
+    callers: dict[str, dict[str, Any]] = {}
+    used = set()
+    for path in files:
         if path not in sources:
-            if PurePosixPath(path).suffix not in change_snapshot.SOURCE_SUFFIXES:
-                gaps.append(f"Static import analysis does not cover {path}.")
             continue
-        if re.search(r"(?m)^\s*(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s+)\*", sources[path]):
-            wildcard = True
-            gaps.append(f"Inspect wildcard exports of {path}. Static tracing may miss consumers.")
+        text, passed_on = sources[path], any(link.name == "*" and link.kind in ("import", "reexport") for link, _ in index.incoming.get(path, ()))
         try:
-            symbols = _symbols(path, sources[path], reexports=True)
-        except SyntaxError:
-            gaps.append(f"Check callers of {path} manually. Could not parse source.")
-            continue
-        for symbol in symbols:
-            result = index.analyze(path, symbol)
-            gaps.extend(result["gaps"])
-            for caller in result["callers"]:
-                callers[caller["path"], caller["line"], caller["symbol"]] = caller
-    return list(callers.values()), wildcard
+            offered, whole = _symbols(path, text), not WILDCARD.search(text)
+        except (SyntaxError, ValueError, RecursionError):
+            offered, whole = [], False
+        if passed_on and not whole:
+            gaps.append(f"Not every name that {path} offers is known, so a file that gets one through the wildcard of another module is not listed.")
+        for row in index.importers(path, offered):
+            used.add(path)
+            known = callers.setdefault(row["path"], row | {"uses": []})
+            known["uses"] += [name for name in row["uses"] if name not in known["uses"]]
+            known["confidence"] = "static" if "static" in (known["confidence"], row["confidence"]) else "uncertain"
+    return callers, used
 
 
-def _route(files, callers, history, risks, high_risk, wildcard):
-    if high_risk or risks:
-        return "deep", "Explicit risk or deployment boundary."
-    if (wildcard or len(files) > 4 or len(callers) > 5 or any(row["confidence"] == "uncertain" for row in callers)
-            or history["outcomes"].count("rework") > len(history["outcomes"]) / 4):
-        return "standard", "Broad or uncertain reach, or frequent rework on these files."
-    if len(files) == 1 and not callers and files[0].endswith((".md", ".txt")):
-        return "direct", "One bounded prose edit without known callers."
-    return "lean", "Limited reach and no known escalation."
+def _why_unknown(root: Path, path: str, accepted: set[str]) -> str | None:
+    """Why nobody can say who uses a file that no import leads to; None where that is no question."""
+    if not os.path.lexists(root / path) and path not in accepted:
+        return "Not in this project, so nothing was traced"
+    if (root / path).is_dir():
+        return "A folder, so name the files in it to have them traced"
+    if markdown.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
+        return None
+    if PurePosixPath(path).suffix in change_snapshot.SOURCE_SUFFIXES:
+        return "Imported by nothing here, so search for what starts it or loads it by name"
+    return "Not traced, as only imports in Python, JavaScript and TypeScript are read"
 
 
-def brief(root, args):
-    paths = workflow_history.paths(args)
-    start = leftovers.start_of(root, args.base)
-    accepted = (change_snapshot.read(root, start.commit, sources_only=True) if start.tip
-                else change_snapshot.Snapshot("unavailable"))
-    current = change_snapshot.read(root)
-    history = workflow_history.history(root, paths, current)
-    gaps = history.pop("gaps")
-    if start.note:
-        gaps.append(start.note)
+def _rollout(files: list[str]) -> list[dict[str, Any]]:
+    patterns = {kind: re.compile(pattern, re.IGNORECASE) for kind, pattern in pull_requests.RISKS.items()} | {"dependencies": BUILDS}
+    rows = [{"kind": kind, "files": [path for path in files if patterns[kind].search(path) and not markdown.is_test_path(path)], "note": note}
+            for kind, note in ROLLOUT.items()]
+    return [row for row in rows if row["files"]]
+
+
+def _depth(files: list[str], callers: list[dict[str, Any]], rollout: list[dict[str, Any]], unknown: list[str]) -> tuple[str, str]:
+    """The depth to suggest, and why. It is advice: lean unless what is edited, or how much imports it, says otherwise."""
+    if risky := [f"{markdown.some(row['files'], 3)} ({row['kind']})" for row in rollout if row["kind"] in DEEP]:
+        return "deep", f"By their paths, these need care: {'; '.join(risky)}."
+    code = [path for path in files if PurePosixPath(path).suffix in integrity.CODE_SUFFIXES and not markdown.is_test_path(path)]
+    if len(code) > FILES:
+        return "standard", f"{len(code)} code files change."
+    if (using := sum(row["confidence"] == "static" for row in callers)) > CALLERS:
+        return "standard", f"{using} code files import what changes."
+    if unknown:
+        return "lean", f"Few files change, but who uses {markdown.some(unknown, 3)} is unknown."
+    return "lean", f"Few files change{', few import them' if callers else ''} and no path speaks of money, sign-in or stored data."
+
+
+def _board(root: Path, gaps: list[str]) -> list[dict[str, Any]]:
+    """The sessions on the team board as this computer last saw it."""
     try:
-        if team.configured(root):
-            with team.workspace(root) as context:
-                board = team.roster(team._observe(context, offline=True))
-            gaps.append("Check current reservations with team status. The brief only reads the local board cache.")
-        else:
-            board = team.roster(None)
-    except (OSError, TeamError):
-        board = {"status": "unavailable", "sessions": []}
-        gaps.append("Check team reservations before editing.")
-    trusted, working = accepted.sources(), current.sources()
-    index = impact.Index(working, board["sessions"])
-    examples = _patterns(index if working == trusted else impact.Index(trusted, []), trusted, paths, gaps)
-    callers, wildcard = _forecast(index, working, paths, gaps)
-    affected = set(paths) | {row["path"] for row in callers}
-    deployment = [note for pattern, note in DEPLOY.items() if any(re.search(pattern, name, re.I) for name in affected)]
-    route, reason = _route(paths, callers, history, deployment, args.high_risk, wildcard)
+        if not team.configured(root):
+            return []
+        gaps.append("Reservations are those that this computer last saw. Run team status for the current ones.")
+        with team.workspace(root) as context:
+            return team.roster(team._observe(context, offline=True))["sessions"]
+    except (OSError, team_state.TeamError) as exc:
+        gaps.append(f"The team board cannot be read, so check the reservations before you edit: {exc}")
+        return []
+
+
+def _features(root: Path, affected: set[str], gaps: list[str]) -> list[str]:
     try:
-        rows, _ = features._load_map(root)
-    except (OSError, ValueError):
-        rows = []
-        gaps.append("Check the feature map before editing.")
-    tests = sorted(name for name in affected if markdown.is_test_path(name))
-    workloads = sorted(name for name in current.files if re.search(r"(^|/)(benchmarks?|perf|workloads?)[/_.-]", name, re.I)
-                       and any(PurePosixPath(target).stem.lower() in name.lower() for target in affected))
-    return {"route": route, "reason": reason, "base": start.commit if start.tip else None,
-            "board": board["status"], "board_observed_at": board.get("observed_at"),
-            "reservations": [{key: row.get(key) for key in ("name", "paths", "stale")} for row in board["sessions"]],
-            "features": [row["name"] for row in rows if affected.intersection(features._sources(row))],
-            "deployment": deployment, "tests": tests, "workloads": workloads, "callers": callers,
-            "risks": [f"Retest {path} against the changed interface." for path in sorted(affected - set(paths))],
-            "gaps": sorted(set(gaps + current.gaps + accepted.gaps)), **examples, **history}
+        return [row["name"] for row in features._load_map(root)[0] if affected.intersection(features._sources(row))]
+    except (OSError, ValueError) as exc:
+        gaps.append(f"The feature map cannot be read: {exc}")
+        return []
+
+
+def _brief(root: Path, given: list[str], base: str | None) -> dict[str, Any]:
+    current = rules.scope(None, root, None, "", given)
+    files, gaps = current.touched, []
+    start = leftovers.start_of(root, base)
+    accepted = change_snapshot.read(root, start.commit, only=change_snapshot.is_source) if start.tip else change_snapshot.Snapshot("")
+    working = change_snapshot.read(root, only=change_snapshot.is_source)
+    trusted, sources = accepted.sources(), working.sources()
+    # A deleted file stays in, so that whoever still imports it is found.
+    sources |= {path: trusted[path] for path in files if path in trusted and path not in sources}
+    index = impact.Index(sources, [])
+    found, used = _callers(index, sources, files, gaps)
+    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names))}
+    like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.names, 1, 0.8)}
+    gaps = [*(f"{why}: {markdown.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
+            *([f"There is {markdown.some(sorted(like))}: check the spelling."] if like else []), *gaps]
+    if start.note or not start.tip:
+        gaps.append(start.note if start.tip else "No accepted branch is known here, so nothing is shown as an example. Name one with --base.")
+    sessions = _board(root, gaps)
+
+    def peers(path: str) -> list[str]:
+        return [row["name"] for row in sessions if team_state.paths_cover(row["paths"], [path])]
+
+    others = [row | ({"reserved_by": names} if (names := peers(path)) else {}) for path, row in sorted(found.items()) if path not in files]
+    callers = sorted((row for row in others if not markdown.is_test_path(row["path"])), key=lambda row: row["confidence"])
+    tests = {path: "edited" for path in files if markdown.is_test_path(path)} | {row["path"]: "imports it" for row in others if markdown.is_test_path(row["path"])}
+    named = sorted(filter(markdown.is_test_path, working.names))
+    tests |= {name: "has its name" for path in files for name in _namesakes(path, named) if name not in tests}
+    measured = sorted(filter(WORKLOAD.search, working.names))
+    rollout = _rollout(files)
+    depth, reason = _depth(files, callers, rollout, list(unknown))
+    learned, warnings, _ = lessons.loadable(root)
+    titles = {(lesson["source"], lesson["line"]): lesson["title"] for lesson in learned}
+    notes, kept = handover.told(root, files, MOST["notes"])
+    parts = {"callers": callers, "tests": [{"path": path, "why": why} for path, why in tests.items()],
+             "workloads": list(dict.fromkeys([*(name for name in measured if name in found), *(name for path in files for name in _namesakes(path, measured))])),
+             "features": _features(root, {*files, *found}, gaps),
+             "lessons": [{"title": titles[row["source"], row["line"]], "source": f"{row['source']}:{row['line']}"}
+                         for row in rules.matching_lessons(learned, current)]}
+    more = {name: len(rows) - MOST[name] for name, rows in parts.items()} | {"notes": kept - len(notes)}
+    return {"success": True, "files": files, "depth": depth, "reason": reason, "base": start.commit if start.tip else None,
+            "reserved": {path: names for path in files if (names := peers(path))}, **{name: rows[:MOST[name]] for name, rows in parts.items()},
+            "examples": _examples(index, trusted, files), "rollout": rollout, "notes": notes,
+            "more": {name: count for name, count in more.items() if count > 0},
+            "gaps": leftovers.few(list(dict.fromkeys([*gaps, *index.gaps, *accepted.gaps, *working.gaps, *warnings])))}
+
+
+def _note(row: dict[str, Any]) -> list[str]:
+    return [f"{row['branch'] or 'no branch'}, saved {row['saved'][:16].replace('T', ' ')}: {row['path']}",
+            *([f"  names {markdown.some(row['names'])}"] if row["names"] else []), *([f"  for: {row['goal']}"] if row["goal"] else []),
+            *([f"  decided: {row['decided']}"] if row["decided"] else []), *([f"  {handover.passed_then(row['checked'])}"] if "checked" in row else [])]
+
+
+def _text(report: dict[str, Any]) -> list[str]:
+    if not report["success"]:
+        return [report["error"]]
+    lines = [f"Suggested depth: {report['depth']}. {report['reason']}"]
+
+    def part(title: str, name: str, rows: Iterable[str]) -> None:
+        if report[name]:
+            more = report["more"].get(name)
+            lines.extend(["", title, *(f"  {row}" for row in rows), *([f"  and {more} more"] if more else [])])
+
+    part("Reserved", "reserved", (f"{path} by {', '.join(names)}" for path, names in report["reserved"].items()))
+    part("Used by", "callers", (f"{row['path']}:{row['line']}" + (f" uses {markdown.some(row['uses'], 3)}" if row["uses"] else "")
+                                + (" (uncertain)" if row["confidence"] != "static" else "")
+                                + (f", reserved by {', '.join(row['reserved_by'])}" if "reserved_by" in row else "") for row in report["callers"]))
+    part("Tests", "tests", (f"{row['path']} ({row['why']})" for row in report["tests"]))
+    part("Benchmarks", "workloads", report["workloads"])
+    part("Features on the map", "features", report["features"])
+    part("Accepted examples beside it", "examples", (f"{row['path']}: {', '.join(row['symbols'])} (imported by {output.plural(row['imported_by'], 'file')})"
+                                                     for row in report["examples"]))
+    part("For the rollout", "rollout", (f"{markdown.some(row['files'], 3)} ({row['kind']}): {row['note']}" for row in report["rollout"]))
+    part("Notes of earlier sessions", "notes", (line for row in report["notes"] for line in _note(row)))
+    part("Lessons that match", "lessons", (f"{row['title']} ({row['source']})" for row in report["lessons"]))
+    part("Not covered", "gaps", report["gaps"])
+    return lines
+
+
+def run(args) -> int:
+    try:
+        report = _brief(provenance.repo_root(Path(args.target_dir)), args.files, args.base)
+    except (OSError, ValueError, RecursionError, rules.RuleError) as exc:
+        report = {"success": False, "error": str(exc)}
+    return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)

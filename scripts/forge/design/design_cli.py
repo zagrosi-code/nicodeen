@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 
-DIRECTIONS = ("editorial", "playful", "enterprise", "photography", "minimal", "typography")
-
 
 def add_design_commands(sub, invoke_command):
     from .design_type import FACES
@@ -17,14 +15,6 @@ def add_design_commands(sub, invoke_command):
         item.set_defaults(func=invoke_command, handler=("design.design", handler or name))
         item.add_argument("--browser", help="A Chromium-family browser; found on its own when left out.")
         return item
-
-    stress = command("stress", "Scroll during entrance, reverse, then interrupt and resize under load.")
-    stress.add_argument("page")
-    stress.add_argument("--root")
-    diversity = command("diversity", "Compare the six independent briefs in this order: " + ", ".join(DIRECTIONS))
-    diversity.add_argument("pages", nargs=len(DIRECTIONS))
-    diversity.add_argument("--root")
-    diversity.add_argument("--prefer", choices=DIRECTIONS, help="Optional preference from a human looking at the pages.")
 
     pictures = command("pictures", "Have the pictures a page needs made as one shoot, with Codex's image tool.")
     pictures.add_argument("list", help="A pictures.json: the look they share, and what each one shows.")

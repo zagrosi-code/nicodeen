@@ -1,21 +1,29 @@
-"""Compare manifest declarations with dated catalog evidence, without installing or contacting a registry."""
+"""Hold what the manifests ask for against a dated list of versions, without installing or asking a registry."""
 from datetime import date
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import tomllib
 
-from ..changes import change_snapshot
-from ..core import storage
-from .workflow_cli import local_path
+from ..changes import change_snapshot, provenance
+from ..core import markdown, output, storage
 
-RELEASE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+RELEASE = re.compile(r"\d+(?:\.\d+)*")
 REQUIREMENT = re.compile(r"^([\w.-]+)(?:\[[^]]+\])?\s*(.*)$")
-CLAUSE = re.compile(r"(\^|~=|~|>=|<=|==|!=|>|<|=)?\s*(\d+(?:\.\d+){0,2})")
+CLAUSE = re.compile(r"(\^|~=|~|>=|<=|==|!=|>|<|=)?\s*(\d+(?:\.\d+)*)")
+REQUIREMENTS = re.compile(r"(?:^|/)(?:[\w.-]*requirements[\w.-]*|requirements/[^/]+)\.(?:in|txt)$")
+# Files that name packages too, and that nothing here reads.
+OTHERS = re.compile(r"(?:^|/)(?:Cargo\.(?:toml|lock)|go\.(?:mod|sum)|Gemfile(?:\.lock)?|Pipfile(?:\.lock)?|composer\.(?:json|lock)|pom\.xml|setup\.(?:py|cfg)"
+                    r"|(?:build|settings)\.gradle(?:\.kts)?|environment\.ya?ml|npm-shrinkwrap\.json|pnpm-lock\.yaml|(?:yarn|poetry|pdm)\.lock|bun\.lockb?)$")
+ELSEWHERE = re.compile(r"-[er]\b|--(?:editable|requirement)\b|\.|[^-].*://")  # A requirement that is a file, a folder or an address.
+UNREADABLE = (ValueError, TypeError, AttributeError, KeyError, RecursionError)
+STALE = 7  # Days.
 
 
 def _version(value):
-    return tuple(map(int, value.split(".")))
+    """The numbers of a version, long enough to compare 5.2 with 5.2.0."""
+    parts = [int(part) for part in value.split(".")]
+    return tuple(parts + [0] * (6 - len(parts)))
 
 
 def _allows(version, constraint, ecosystem):
@@ -28,8 +36,7 @@ def _allows(version, constraint, ecosystem):
         if not match:
             return None
         op, raw = match.groups()
-        digits = _version(raw)
-        target = digits + (0,) * (3 - len(digits))
+        digits, target = [int(part) for part in raw.split(".")], _version(raw)
         if op in ("^", "~", "~="):
             if op == "^":
                 if ecosystem == "pypi":
@@ -44,7 +51,7 @@ def _allows(version, constraint, ecosystem):
             matches = version >= target and version[:width] == target[:width]
         elif ecosystem == "npm":
             # Compare the specified prefix. For example, >1 starts at 2.0.0 and <=1.2 includes 1.2.9.
-            prefix = version[:len(digits)]
+            prefix = list(version[:len(digits)])
             matches = {None: prefix == digits, "=": prefix == digits, ">=": prefix >= digits,
                        ">": prefix > digits, "<=": prefix <= digits, "<": prefix < digits}.get(op)
             if matches is None:
@@ -63,53 +70,60 @@ def _python_name(name):
     return re.sub("[-_.]+", "-", name).lower()
 
 
-def _declarations(path, data):
+def _is_read(path):
+    return path.name in ("package.json", "package-lock.json", "pyproject.toml", "uv.lock") or bool(REQUIREMENTS.search(path.as_posix()))
+
+
+def _declarations(path, data, gaps):
+    """What a manifest asks for: the registry, the package and the versions. The gaps gain what it asks for elsewhere."""
     if path.name == "package.json":
         manifest = json.loads(data)
         for table in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
             for name, spec in manifest.get(table, {}).items():
-                yield "npm", name, spec
+                yield "npm", name, spec.strip()
     elif path.name == "pyproject.toml":
         manifest = tomllib.loads(data.decode())
-        project = manifest.get("project", {})
+        project, tools = manifest.get("project", {}), manifest.get("tool", {})
         groups = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values(),
                   *manifest.get("dependency-groups", {}).values()]
         for group in groups:
             for spec in group:
                 if isinstance(spec, str) and (match := REQUIREMENT.match(spec)):
                     yield "pypi", _python_name(match[1]), match[2]
-    elif re.fullmatch(r"requirements[\w.-]*\.(?:in|txt)", path.name):
-        for line in data.decode().splitlines():
-            if match := REQUIREMENT.match(line.split("#")[0].strip()):
+        if {"dependencies", "dev-dependencies", "group"} & tools.get("poetry", {}).keys():
+            gaps.append(f"{path} lists packages for Poetry, which are not read.")
+    elif REQUIREMENTS.search(path.as_posix()):
+        lines = [re.split(r"(?:^|\s)#|\s--|\\$", line)[0].strip() for line in data.decode("utf-8-sig").splitlines()]
+        if skipped := sum(bool(ELSEWHERE.match(line)) for line in lines):
+            gaps.append(f"{path} holds {output.plural(skipped, 'requirement')} given as a file, a folder or an address, not read.")
+        for line in lines:
+            if not line.startswith(("-", ".")) and "://" not in line and (match := REQUIREMENT.match(line)):
                 yield "pypi", _python_name(match[1]), match[2]
 
 
-def _locked(files):
-    locks = {}
-    for name, data in files.items():
-        path = PurePosixPath(name)
-        if path.name == "package-lock.json":
-            entries = json.loads(data).get("packages", {})
-            for key, dep in entries.items():
-                if "node_modules/" in key and dep.get("version"):
-                    locks[path.parent / key] = dep["version"]
-        if path.name == "uv.lock":
-            versions = {}
-            for dep in tomllib.loads(data.decode()).get("package", []):
-                if "version" in dep:
-                    versions.setdefault(_python_name(dep["name"]), set()).add(dep["version"])
-            for package, releases in versions.items():
-                if len(releases) == 1:
-                    locks[path.parent / "pypi" / package] = next(iter(releases))
-    return locks
+def _locked(path, data):
+    """The versions that a lockfile holds, by the folder they apply to and the package."""
+    if path.name == "package-lock.json":
+        return {path.parent / key: dep["version"] for key, dep in json.loads(data).get("packages", {}).items() if "node_modules/" in key and dep.get("version")}
+    versions = {}
+    for dep in tomllib.loads(data.decode()).get("package", []) if path.name == "uv.lock" else []:
+        if "version" in dep:
+            versions.setdefault(_python_name(dep["name"]), set()).add(dep["version"])
+    return {path.parent / "pypi" / package: next(iter(releases)) for package, releases in versions.items() if len(releases) == 1}
+
+
+def _current(path, ecosystem, package, spec, locks):
+    """The version in use: an exact pin, or else what the nearest lockfile holds. No lockfile speaks for a requirements file."""
+    pin = re.fullmatch(r"==\s*(\d+(?:\.\d+)*)" if ecosystem == "pypi" else r"=?\s*(\d+\.\d+\.\d+)", spec)
+    if pin or REQUIREMENTS.search(path.as_posix()):
+        return pin[1] if pin else None
+    places = (parent / ("node_modules" if ecosystem == "npm" else ecosystem) / package for parent in path.parents)
+    return next((locks[place] for place in places if place in locks), None)
 
 
 def _describe(path, ecosystem, package, spec, locks, catalog):
     name = f"{ecosystem}:{package}"
-    key = "node_modules" if ecosystem == "npm" else ecosystem
-    current = next((locks[parent / key / package] for parent in path.parents if parent / key / package in locks), None)
-    if current is None and RELEASE.fullmatch(spec.removeprefix("==")):
-        current = spec.removeprefix("==")
+    current = _current(path, ecosystem, package, spec, locks)
     item = catalog.get(name, {})
     versions = sorted((s for s in item.get("versions", []) if RELEASE.fullmatch(s)), key=_version, reverse=True)
     deprecated = item.get("deprecated", {})
@@ -120,21 +134,52 @@ def _describe(path, ecosystem, package, spec, locks, catalog):
     status = ("unknown" if not latest or any(allowed is None for _, allowed in choices)
               else "compatible" if compatible == latest else "migration" if compatible else "blocked")
     outdated = bool(_version(current) < _version(latest)) if latest and current and RELEASE.fullmatch(current) else None
-    return {"file": str(path), "name": name, "constraint": spec, "current": current, "latest": latest,
+    return {"file": str(path), "name": name, "constraint": "a URL" if "://" in spec else spec, "current": current, "latest": latest,
             "compatible": compatible if status != "unknown" else None, "status": status, "outdated": outdated,
             "deprecated": deprecated.get(current), "migration": item.get("migration")}
 
 
-def compare(root, args):
-    evidence = json.loads(storage.read_no_follow(str(local_path(args.catalog)), 4 << 20))
+def _compare(root, raw):
+    held = storage.read_no_follow(str(storage.resolve_path(raw)), 4 << 20)
+    snapshot = change_snapshot.read(root, only=_is_read)
+    gaps, found, locks = list(snapshot.gaps), [], {}
+    for name, data in snapshot.files.items():
+        path = PurePosixPath(name)
+        try:
+            locks |= _locked(path, data)
+            found += [(path, *row) for row in _declarations(path, data, gaps)]
+        except UNREADABLE:
+            gaps.append(f"{name} cannot be read as the file that its name says.")
+    if unread := sorted(filter(OTHERS.search, snapshot.names)):
+        gaps.append(f"Not read: {markdown.some(unread)}.")
+    if found:
+        gaps.append("Which Python or Node a version needs is not compared.")
     try:
+        evidence = json.loads(held)
         age = (date.today() - date.fromisoformat(evidence["as_of"])).days
-        if age < 0 or not isinstance(evidence["packages"], dict):
-            raise ValueError("Use a dated packages object with no future dates.")
-        snapshot = change_snapshot.read(root)
-        locks = _locked(snapshot.files)
-        rows = [_describe(PurePosixPath(name), *dep, locks, evidence["packages"])
-                for name, data in snapshot.files.items() for dep in _declarations(PurePosixPath(name), data)]
-    except (TypeError, AttributeError, KeyError) as exc:
-        raise ValueError("Invalid dependency catalog, manifest or lockfile.") from exc
-    return {"as_of": evidence["as_of"], "stale": age > 7, "packages": rows, "gaps": snapshot.gaps}
+        if age < 0:
+            raise ValueError("a date to come")
+        packages = [_describe(*row, locks, evidence["packages"]) for row in found]
+    except UNREADABLE as exc:
+        raise ValueError(f"{raw} must be JSON with as_of, a date that has passed, and packages, each with its versions.") from exc
+    return {"success": True, "as_of": evidence["as_of"], "stale": age > STALE, "packages": packages, "gaps": gaps}
+
+
+def _text(report):
+    if not report["success"]:
+        return [report["error"]]
+    lines = [f"Versions as of {report['as_of']}" + (f", more than {STALE} days old: look them up again." if report["stale"] else "")]
+    for row in report["packages"]:
+        lines.append(f"  {row['file']}: {row['name']} {row['constraint'] or 'any version'}, {row['current'] or 'unknown'} in use, newest {row['latest'] or 'unknown'}"
+                     + {"migration": f", newest that fits {row['compatible']}", "blocked": ", none fits", "unknown": ", not compared"}.get(row["status"], "")
+                     + (f". {row['current']} is deprecated: {row['deprecated']}" if row["deprecated"] else "")
+                     + (f". To move: {row['migration']}" if row["migration"] else ""))
+    return [*lines, *(["Not covered", *(f"  {gap}" for gap in report["gaps"])] if report["gaps"] else [])]
+
+
+def run(args):
+    try:
+        report = _compare(provenance.repo_root(Path(args.target_dir)), args.catalog)
+    except (OSError, ValueError, RecursionError) as exc:
+        report = {"success": False, "error": str(exc)}
+    return output.print_json(markdown.shown(report), 0 if report["success"] else 1, text=_text)

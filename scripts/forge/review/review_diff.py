@@ -29,7 +29,7 @@ def _impact_lines(result):
 def impact_command(args):
     try:
         root = repo_root(Path(args.target_dir))
-        snapshot = change_snapshot.read(root, sources_only=True)
+        snapshot = change_snapshot.read(root, only=change_snapshot.is_source)
         files = snapshot.sources()
         if args.source not in files or not args.symbol.strip():
             raise ValueError("Supply a repository-relative source file and a nonempty symbol.")

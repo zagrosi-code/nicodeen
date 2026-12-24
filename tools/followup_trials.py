@@ -1,53 +1,61 @@
-"""A local, paired follow-up experiment. Keep the two implementations and the mapping away from the judge."""
+"""Give two versions of the same change to fresh editors, and their patches without names to a person who judges them."""
+import argparse
 from collections import Counter
 from difflib import unified_diff
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 from secrets import SystemRandom
-from tempfile import TemporaryDirectory
+import sys
 import time
 
-from ..changes import change_snapshot
-from ..checks.workflow_checks import command, command_identity
-from ..core import markdown, storage
-from ..plan.workflow_cli import local_path
+from coding_trial_process import runtime
+
+change_snapshot, provenance = runtime("forge/changes/change_snapshot.py"), runtime("forge/changes/provenance.py")
+workflow_checks = runtime("forge/checks/workflow_checks.py")
+markdown, storage = runtime("forge/core/markdown.py"), runtime("forge/core/storage.py")
+FROZEN = {"digest", "root", "original", "inputs"}  # What the record holds of each candidate.
+NONTRIVIAL = 24  # Characters of a line whose repetition counts.
 
 
-def _run(snapshot, argv, timeout):
-    with TemporaryDirectory(prefix="nicodeen-followup-") as parent:
-        work = Path(parent) / "copy"
-        snapshot.materialize(work)
-        result = change_snapshot.probe(work, list(argv), timeout)
-        if result["timed_out"] or result["returncode"] not in (0, 1):
-            raise ValueError("The check must complete with exit 0 for a pass or 1 for a failed assertion.")
-        return result["returncode"]
+def _run(root, snapshot, argv, timeout):
+    row = workflow_checks.in_copy(root, snapshot, argv, timeout)
+    if row["exit"] not in (0, 1):
+        raise ValueError(f"The check must end with 0 for a pass or 1 for a failure. {row['why']}: {row['output'][-300:]}")
+    return row["exit"]
+
+
+def _lines(snapshot, path, changed):
+    """A file's lines with their ends. Only a changed file has to be text that a patch can show."""
+    try:
+        return snapshot.files.get(path, b"").decode("utf-8", "strict" if changed else "replace").splitlines(keepends=True)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Inspect the change to {path} separately. It is not UTF-8.") from exc
 
 
 def _measure(before, after):
+    """The patch, and how much of it there is. Raises for a change that no patch without names can show."""
     patch, files = [], 0
     previous, current = Counter(), Counter()
-    for path in sorted(before.files.keys() | after.files.keys()):
-        data = [snapshot.files.get(path, b"") for snapshot in (before, after)]
-        if any(b"\0" in content for content in data):
-            if data[0] != data[1]:
-                raise ValueError(f"Inspect the binary change to {path} separately.")
-            continue
-        old, new = (content.decode("utf-8").splitlines() for content in data)
+    changed = before.differing(after)
+    for path in sorted({*before.files, *after.files, *changed}):
+        if path in changed and any(b"\0" in (snapshot.content(path) or b"") for snapshot in (before, after)):
+            raise ValueError(f"Inspect the binary change to {path} separately.")
+        old, new = (_lines(snapshot, path, path in changed) for snapshot in (before, after))
         if not markdown.is_test_path(path):
             for counts, lines in ((previous, old), (current, new)):
-                counts.update(line.strip() for line in lines if len(line.strip()) >= 24)
-        if before.files.get(path) != after.files.get(path) or (path in before.executable) != (path in after.executable):
+                counts.update(line.strip() for line in lines if len(line.strip()) >= NONTRIVIAL)
+        if path in changed:
             if markdown.is_test_path(path) and path in before.files:
                 raise ValueError(f"Keep original tests intact. Add a new test file instead of changing {path}.")
-            if old == new or (path in before.executable) != (path in after.executable):
+            if [line.splitlines() for line in old] == [line.splitlines() for line in new] or (path in before.executable) != (path in after.executable):
                 raise ValueError(f"The blind patch cannot represent this change to {path}. Inspect it separately.")
             files += 1
             source = f"a/{path}" if path in before.files else "/dev/null"
             target = f"b/{path}" if path in after.files else "/dev/null"
-            lines = [content.decode("utf-8").splitlines(keepends=True) for content in data]
-            for line in unified_diff(*lines, source, target):
+            for line in unified_diff(old, new, source, target):
                 patch.append(line.removesuffix("\n"))
                 if not line.endswith("\n"):
                     patch.append(r"\ No newline at end of file")
@@ -56,25 +64,27 @@ def _measure(before, after):
     return "\n".join(patch), {"files": files, "edited_lines": edits, "added_duplicate_lines": repeated}
 
 
-def _signature(argv):
-    identity = command_identity(argv)
-    if not identity:
-        raise ValueError("Use a known executable and pass external check files as absolute paths.")
-    return identity
+def _signature(root, argv):
+    if not (found := workflow_checks.inputs(root, argv)):
+        raise ValueError("Use a program that is installed outside the project, and name the check's own files by absolute path.")
+    return found
 
 
 def _freeze(root, args, rows, folder):
-    if len(rows) >= 2 or args.candidate in rows or not args.trial_command:
+    name = args.candidate or ""
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", name) or name.casefold() in ("blind", *map(str.casefold, rows)):
+        raise ValueError("Name each author with a short ID of its own in letters and digits, other than blind.")
+    if len(rows) >= 2 or not args.command:
         raise ValueError("Freeze two different candidates with the same original check.")
-    argv = list(command(json.loads(args.trial_command)))
-    inputs = _signature(argv)
+    argv = list(workflow_checks.command(json.loads(args.command)))
+    inputs = _signature(root, argv)
     if any(row["original"] != argv or row["inputs"] != inputs or row["root"] == str(root) for row in rows.values()):
         raise ValueError("Use different worktrees and an identical original check.")
     snapshot = change_snapshot.read(root)
-    if _run(snapshot, argv, args.timeout):
+    if _run(root, snapshot, argv, args.timeout):
         raise ValueError("The original check must pass before a candidate is frozen.")
-    snapshot.materialize(folder / args.candidate)
-    rows[args.candidate] = {"digest": snapshot.digest(), "root": str(root), "original": argv, "inputs": inputs}
+    snapshot.materialize(folder / name)
+    rows[name] = {"digest": snapshot.digest(), "root": str(root), "original": argv, "inputs": inputs}
     return {"frozen": len(rows), "digest": snapshot.digest()}
 
 
@@ -84,10 +94,10 @@ def _before(folder, name, row):
     if base.resolve() != base:
         raise ValueError("The frozen directory cannot be a link.")
     for file in base.rglob("*"):
+        path = file.relative_to(base).as_posix()
         if file.is_symlink():
-            raise ValueError("A frozen copy cannot contain links.")
-        if file.is_file():
-            path = file.relative_to(base).as_posix()
+            snapshot.links[path] = os.readlink(file).replace(os.sep, "/")
+        elif file.is_file():
             snapshot.files[path] = file.read_bytes()
             if file.stat().st_mode & 0o100:
                 snapshot.executable.add(path)
@@ -96,44 +106,44 @@ def _before(folder, name, row):
     return snapshot
 
 
-def _edit(root, folder, args, state, rows):
+def _edit(root, folder, args, state, rows, now):
     row = rows.get(args.candidate)
     if not row or row["root"] != str(root):
         raise ValueError("Use the original candidate worktree.")
-    if _signature(row["original"]) != row["inputs"]:
+    if _signature(root, row["original"]) != row["inputs"]:
         raise ValueError("The original check changed. Start a new trial.")
     before = _before(folder, args.candidate, row)
     current = change_snapshot.read(root)
     if current.gaps:
         raise ValueError("Cannot score an incomplete checkout.")
     if args.stage == "reveal":
-        if not args.trial_command or not args.task or not args.agent or args.agent in rows:
+        if not args.command or not args.task or not args.agent or args.agent in rows:
             raise ValueError("Supply a fresh editor ID, task and follow-up check.")
         if any(item.get("editor") == args.agent for item in rows.values()):
             raise ValueError("Give each copy to a different fresh editor.")
-        surprise = {"task": args.task, "check": list(command(json.loads(args.trial_command)))}
-        surprise["inputs"] = _signature(surprise["check"])
+        surprise = {"task": args.task, "check": list(workflow_checks.command(json.loads(args.command)))}
+        surprise["inputs"] = _signature(root, surprise["check"])
         if state.setdefault("surprise", surprise) != surprise or current.digest() != row["digest"] or "start" in row:
             raise ValueError("Reveal the same task once per unmodified candidate.")
-        if _run(before, surprise["check"], args.timeout) != 1:
+        if _run(root, before, surprise["check"], args.timeout) != 1:
             raise ValueError("The new behavior must be absent before revealing the task.")
         row.update(editor=args.agent, start=time.time())
         return {"task": args.task, "editor": args.agent}
     if "start" not in row or "result" in row:
         raise ValueError("Measure each revealed task once.")
-    duration = time.time() - row["start"]
+    duration = now - row["start"]
     if duration < 0:
         raise ValueError("Clock moved backwards during the trial.")
     if current.digest() == row["digest"]:
         raise ValueError("Measure only after the editor makes a change.")
     surprise = state["surprise"]
-    if _signature(surprise["check"]) != surprise["inputs"]:
+    if _signature(root, surprise["check"]) != surprise["inputs"]:
         raise ValueError("The follow-up check changed. Start a new trial.")
-    if _run(before, row["original"], args.timeout) or not _run(before, surprise["check"], args.timeout):
+    if _run(root, before, row["original"], args.timeout) or not _run(root, before, surprise["check"], args.timeout):
         raise ValueError("The checks no longer reproduce the frozen results.")
     diff, metrics = _measure(before, current)
-    regressions = _run(current, row["original"], args.timeout)
-    passed = not _run(current, state["surprise"]["check"], args.timeout)
+    regressions = _run(root, current, row["original"], args.timeout)
+    passed = not _run(root, current, surprise["check"], args.timeout)
     row["result"] = dict(metrics, seconds=round(duration, 2), regressions=regressions, followup_passed=passed)
     row["diff"] = sha256(diff.encode()).hexdigest()
     storage.write_bytes(folder / f"{args.candidate}.diff", diff.encode())
@@ -168,25 +178,48 @@ def _score(folder, args, state, rows):
 
 
 def trial(root, args):
-    folder = local_path(args.trial_dir)
-    if folder.resolve() != folder or storage.holds(root, folder) or storage.holds(folder, root):
-        raise ValueError("Use an external trial folder with no links.")
+    now = time.time()  # The editor's time ends here, not once the other candidate's check has left the record.
+    folder = storage.resolve_path(args.trial_dir)
+    if storage.holds(root, folder) or storage.holds(folder, root):
+        raise ValueError("Use an external trial folder.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / "trial.json"
-    if path.resolve() != path:
-        raise ValueError("The trial record cannot be a link.")
     with storage.file_lock(path):
-        state = storage.load_json(path) if path.exists() else {"rows": {}}
-        rows = state["rows"]
+        state = json.loads(storage.read_no_follow(str(path), 1 << 20)) if os.path.lexists(path) else {"rows": {}}
+        rows = state.get("rows") if isinstance(state, dict) else None
+        if not isinstance(rows, dict) or not all(isinstance(row, dict) and FROZEN <= row.keys() for row in rows.values()):
+            raise ValueError(f"{path} is no record of a trial. Start in an empty folder.")
         if args.stage == "freeze":
-            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", args.candidate or "") or args.candidate == "blind":
-                raise ValueError("Name the author with a short alphanumeric candidate ID.")
             result = _freeze(root, args, rows, folder)
         elif len(rows) != 2:
             raise ValueError("Freeze two candidates before revealing the follow-up.")
         elif args.stage in ("reveal", "measure"):
-            result = _edit(root, folder, args, state, rows)
+            result = _edit(root, folder, args, state, rows, now)
         else:
             result = _score(folder, args, state, rows)
         storage.write_json(path, state)
         return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, epilog="See examples/evals/followup-trials.md for the steps.")
+    parser.add_argument("stage", choices=("freeze", "reveal", "measure", "compare", "judge"))
+    parser.add_argument("--target-dir", type=Path, default=Path(), help="The candidate's worktree.")
+    parser.add_argument("--trial-dir", required=True, help="One private folder outside both worktrees, the same for every stage.")
+    parser.add_argument("--candidate", help="The author's ID.")
+    parser.add_argument("--agent", help="The ID of a fresh editor.")
+    parser.add_argument("--task", help="What the editor is to change.")
+    parser.add_argument("--command", help="The check of this stage, a JSON array.")
+    parser.add_argument("--preference", choices=("A", "B", "tie"))
+    parser.add_argument("--timeout", type=float, default=300, help="Seconds for each check (default 300).")
+    args = parser.parse_args(argv)
+    try:
+        report = {"success": True, **trial(provenance.repo_root(args.target_dir), args)}
+    except (OSError, ValueError, RecursionError) as exc:
+        report = {"success": False, "error": str(exc)}
+    print(json.dumps(markdown.shown(report), indent=2))
+    return 0 if report["success"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

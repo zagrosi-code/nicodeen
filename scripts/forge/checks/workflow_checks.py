@@ -72,7 +72,7 @@ def _own_tools(root, snapshot):
             or any(os.path.isabs(folder) and storage.holds(root, Path(folder)) for folder in os.get_exec_path()))
 
 
-def _inputs(root, argv):
+def inputs(root, argv):
     """The tool and each other file that a command names in full, by content. None where the tool is not found or is the project's own."""
     tool = shutil.which(argv[0])
     named = [Path(part) for part in (tool, *argv[1:]) if part and os.path.isabs(part)]
@@ -80,11 +80,11 @@ def _inputs(root, argv):
         return None
     if any(storage.holds(root, place) for place in (Path(tool).parent, Path(tool).resolve())):  # .venv/bin/python links to a shared one.
         return None
-    inputs = []
+    found = []
     for path in named:
         with path.open("rb") as stream:
-            inputs.append([str(path.resolve()), file_digest(stream, "sha256").hexdigest()])
-    return inputs
+            found.append([str(path.resolve()), file_digest(stream, "sha256").hexdigest()])
+    return found
 
 
 def _passed_lately(store):
@@ -108,7 +108,8 @@ def _ended(argv, ran, timeout):
     return row | {"why": why, "output": redaction.redact(said[-TAIL:], cut=len(said) > TAIL)}
 
 
-def _check(root, snapshot, argv, timeout, stop):
+def in_copy(root, snapshot, argv, timeout, stop=None):
+    """Run a command on a copy of the snapshot, with the packages that the project has installed."""
     with ThrowawayFolder(prefix="nicodeen-check-") as directory:
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
@@ -124,7 +125,7 @@ def _run_checks(root, snapshot, checks, environment, args):
         inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
                            and not mutation.SECRET_NAME.search(name) and not mutation.URL_CREDENTIALS.search(value))
         shared = [str(root), snapshot.digest(), environment, args.timeout, platform.system(), platform.machine(), inherited]
-        keys = {argv: sha256(json.dumps([shared, argv, inputs]).encode()).hexdigest() for argv in checks if (inputs := _inputs(root, argv))}
+        keys = {argv: sha256(json.dumps([shared, argv, found]).encode()).hexdigest() for argv in checks if (found := inputs(root, argv))}
     common = Path(provenance.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
     store = common.resolve() / "nicodeen/checks.json"
     lately, stop = _passed_lately(store) if keys else {}, threading.Event()
@@ -132,7 +133,7 @@ def _run_checks(root, snapshot, checks, environment, args):
     def check(argv):
         if keys.get(argv) in lately:
             return {"argv": argv, "exit": 0, "reused": True}
-        return _check(root, snapshot, argv, args.timeout, stop) | {"reused": False}
+        return in_copy(root, snapshot, argv, args.timeout, stop) | {"reused": False}
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         try:
