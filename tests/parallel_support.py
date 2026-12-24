@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
 from typing import NamedTuple
 
 from attestation_support import PLAN, commit, git, new_repository, run
-from forge_test_helpers import declare_test_command
+from forge_test_helpers import ROOT, declare_test_command
 from test_compact_plan import SECTION, make_plan
 from test_project_ledger import AUTH, UNITS, project_repo
 
@@ -31,6 +33,12 @@ class Part(NamedTuple):
     owns: tuple[str, ...]
     after: tuple[str, ...] = ()
     text: str = ""
+
+
+ONE, TWO, THREE, FOUR = "section-01-one", "section-02-two", "section-03-three", "section-04-four"
+PARTS = {ONE: Part(("src/one.py", "tests/test_one.py")), TWO: Part(("src/two.py", "tests/test_two.py")),
+         THREE: Part(("src/three.py", "tests/test_three.py"), after=(ONE,)), FOUR: Part(("src/four.py", "tests/test_four.py"), after=(TWO, THREE))}
+PAIR = {name: PARTS[name] for name in (ONE, TWO)}
 
 
 def there(*files: str) -> list[str]:
@@ -167,3 +175,34 @@ def commit_files(repo: Path, files: Iterable[Mapping[str, str]]) -> None:
         write_files(repo, changed)
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", f"change {number}")
+
+
+def build(runtime, repo: Path, *args: str, code: int = 0) -> dict:
+    return parallel(runtime, repo, "run", *args, code=code)
+
+
+@contextmanager
+def building(repo: Path, *args: str) -> Iterator[subprocess.Popen]:
+    """The command that builds, as a process of its own that can be killed."""
+    words = ["parallel", "run", "--planning-dir", str(repo / PLAN), "--target-dir", str(repo), *args]
+    with subprocess.Popen([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *words], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as coordinator:
+        try:
+            yield coordinator
+        finally:
+            coordinator.kill()
+
+
+def answer(coordinator: subprocess.Popen) -> dict:
+    return json.loads(coordinator.communicate(timeout=300)[0])
+
+
+def do_git(shown: str) -> str:
+    return subprocess.run(shlex.split(shown), capture_output=True, text=True, check=True).stdout
+
+
+def do(runtime, shown: str, answer: str = "", code: int = 0) -> dict:
+    """Run a command as it was shown, with an answer where it asks for one."""
+    words = [answer if word.startswith("<") else word for word in shlex.split(shown)]
+    got, said = run(runtime, *words[2:])
+    assert got == code, said
+    return said
