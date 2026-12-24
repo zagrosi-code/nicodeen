@@ -18,7 +18,7 @@ class Language:
     """How whole entries look in its files once what strings say is taken out. A group in a pattern is what the entry is called."""
     imports: str  # They bring names, and do nothing else that counts.
     defines: str
-    constants: str  # Only at the top of a file: in a class, such as an enum, their order may count.
+    constants: str  # Of one name, and only at the top of a file: in a class, such as an enum, their order may count
     marks: str  # What may stand over a definition, as it tells nobody else of it
     holds: str  # What may hold imports and definitions, besides the file
     lists: str  # Where a name alone is an entry
@@ -26,41 +26,44 @@ class Language:
 
 PUB = r"(?:pub(?:\([\w: ]+\))?\s+)?"
 PYTHON = Language(
-    imports=r"(?:from\s+(?!__future__)[\w.]+\s+)?import\s+\S",
+    imports=r"(?:from\s+(?!__future__)[\w.]+\s+)?import\s",
     defines=r"(?:async\s+)?(?:class|def)\s+(\w+)",
-    constants=r"([A-Z][A-Z\d_]*)\s*(?::[^=]+)?=(?!.* = )",
+    constants=r"([A-Z][A-Z\d_]*)\s*(?::[^=]+)?=(?!.*:=|\s*[\w.]+\s*=[^=])",
     marks=r"@(?:[A-Z][A-Z\d_]*|abstractmethod|classmethod|contextmanager|dataclass|property|staticmethod"
           r"|pytest\.(?:fixture|mark\.(?:asyncio|parametrize|skip|skipif|usefixtures|xfail)))(?:\(.*\))?$",
-    holds=r"class\b.*:$", lists=r"from\s+[\w.]+\s+import\s*\($|__all__\s*(?::[^=]+)?\+?=\s*[\[(]$")
+    holds=r"class\b", lists=r"from\s|__all__\s*(?::[^=]+)?\+?=\s*[\[(]$")
 SCRIPT = Language(
-    imports=r"import\s+[\w$\s,{}*]+\sfrom\s*\"+;?$|export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[\w$\s,]*\})\s*from\s*\"+;?$",
-    defines=r"(?:export\s+)?(?:(?:abstract\s+)?class|enum|interface|type)\s+([\w$]+)|(?:export\s+)?(?:async\s+)?function\s*\*?\s*([\w$]+).*\}$"
-            r"|(?:describe|it|test)(?:\.\w+)*\((\"+)",
-    constants=r"(?:export\s+)?const\s+([\w$]+)[^=]*=",
-    marks=r"(?!)", holds=r"describe\(.*\{$", lists=r"(?:import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?|export\s+(?:type\s+)?)\{$")
+    imports=r"import\s+[\w$\s,{}*]+\sfrom\s*\"|export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[\w$\s,]*\})\s*from\s*\"",
+    defines=r"(?:(?:abstract|async|const|declare|export)\s+)*(?:(?:class|enum|interface|type)\s+([\w$]+)|function\s*\*?\s*([\w$]+).*\}$)|(?:describe|it|test)(?:\.\w+)*\((\"+)",
+    constants=r"(?:export\s+)?const\s+([\w$]+)[^=]*=(?!\s*[\w$.]+\s*=[^=>])",
+    marks=r"(?!)", holds=r"describe\(", lists=r"import\s|export\s+(?:type\s+)?\{")
 RUST = Language(
-    imports=PUB + r"(?:mod|use)\s[^;]*;$",
-    defines=PUB + r"(?:(?:async|const|default|extern(?:\s+\"+)?|unsafe)\s+)*(?:(?:enum|fn|mod|struct|trait|type)\s+(\w+)|(impl\b[^{]*)).*[;}]$",
+    imports=PUB + r"(?:mod\s+\w+|use\s[^;]*);",
+    defines=PUB + r"(?:[\w\"]+\s+)*?(?:(?:enum|fn|mod|struct|trait|type)\s+(\w+)|(impl\b[^{]*)).*[;}]$",
     constants=PUB + r"(?:const|static)\s+(\w+)\s*:",
     marks=r"#\[(?:allow|cfg|derive|doc|ignore|inline|must_use|should_panic|test|tokio::test)\b.*\]$",
-    holds=PUB + r"(?:unsafe\s+)?(?:impl|mod)\b.*\{$", lists=PUB + r"use\s.*\{$")
+    holds=PUB + r"(?:unsafe\s+)?(?:impl|mod)\b", lists=PUB + r"use\s")
 LANGUAGES = {**dict.fromkeys(_changed_file.PYTHON, PYTHON), **dict.fromkeys(_integrity.JS_SUFFIXES - {".svelte", ".vue"}, SCRIPT), ".rs": RUST}
 ALIKE = {".json": ".js", ".toml": ".py"}  # Their strings and comments look as in the other.
 TEXTS = {".md", ".mdx"}
 
 NOTE, STRAY = "\1", "\0"  # What a comment is in the bare words of a line, and a quote that neither begins nor ends a string there.
-KEYED, NAMED = r"(\"+)\s*:\s*\S.*,$", r"(?:type\s+)?(?:\w+::)*(?:\"+|[\w$]+)(?:\s+as\s+[\w$]+)?,$"
-PLACED = re.compile(r"(?i:(?:exports|imports|middlewares?|migrations|phases|pipelines?|stages|steps)[\"']?\s*[:=])")  # Of what it holds, the order counts.
-CALLS = re.compile(r"[\w)\]]\s*\(|\b(?:await|yield)\b")  # One that reads on in a file, say, gets something else in another order.
-PAIR, TABLE = r"([\w-]+)(?:\s*\.\s*[\w-]+)*\s*=\s*\S", r"(\[[^\[\]]+\])"
+KEYED, NAMED = r"(\"+)\s*:\s*(?!-?\.?\d[\w.]*,$)\S.*,$", r".+,$"  # A number may be a limit, and of those the first one that fits counts.
+PLACED = re.compile(r"(?i:ordered|(?:exports|imports|middlewares?|migrations|phases|pipelines?|plugins|repositories|stages|steps)\W?\s*[:=])")  # Of what it holds, the order counts.
+CALLS = re.compile(r"\(|\bawait\b")  # Two that read on in one file, say, get something else in another order.
+PAIR = r"([\w-]+)(?:\s*\.\s*[\w-]+)*\s*=\s*\S"
 RULER = r"\|[|\s:-]*$"  # What stands between the head of a table and its rows
-ROW, ITEM = rf"(?!{RULER})\|([^|]*)\|(?:.*\|)?$", r"([-*+]\s+\S.*)"
+ROW, ITEM = rf"(?!{RULER})\|([^|]*)\|(?:.*\|)?$", r"([-*+]\s.*\w.*)"
 WHOLE, BEGINS = re.compile(r"[\w$;})\]\"]$"), re.compile(r"[\w$@#}]|$")  # How a statement ends, and how a line begins that does not go on with the one above
-CHOICE = re.compile(r"[*?^$|+(){}\[\]<>\\]|/:|^\d")  # A key that is a pattern or a limit: of those the first that fits may count.
-BOUND = re.compile(r"(?<![\w$])([\w$]+)\s*(?:[,;)}]|$|from\b)")  # What an import calls the thing that it brings.
-NUMBER = re.compile(r"(?<![A-Za-z\d.])(?<!(?i:utf)[-_])(?:0[xX][\da-fA-F]+|(?:[A-Z]{1,8}[-_]?|[a-z]{1,8}(?=0\d))?\d+)(?![A-Za-z\d.])")  # It may be the next one of a row.
-GETS = re.compile(r"[\w$\"'-]+\s*[:=]\s*[\"']?(" + NUMBER.pattern + r")[\"']?\s*[,;)}]*$")  # A line that gives a number to a name
-MOST = 99  # Lines by which the same change may stand further up or down
+NESTED = re.compile(r"[(\[{][^(\[{]*?[)\]}]")  # Brackets with none inside
+AMISS = {"entry": r",.", **dict.fromkeys(("import", "definition"), r";.|\bconst\b[^<]*,|[:|&]\s*$")}  # Outside of all brackets: more than one, or a type where the body of a function still has to come
+CHOICE = re.compile(r"[^\w ./@:-]|/:|^\d")  # A key that may be a pattern or a limit too
+BOUND = re.compile(r"([\w$]+)\s*(?:[,;)}]|$|from\b)")  # What an import calls the thing that it brings
+WORD = re.compile(r"(?<![\w$.])[\w$]+")  # But for what is only looked up in something else
+NUMBER = re.compile(r"(?<![\d.])(?<!(?i:utf)-)(?:(?i:0x[\da-f]+)|(?:(?<![a-z])|(?=0\d))\d+)(?!\.?[^\W_])")  # It may be the next one of a row.
+COUNTED = re.compile(r"\d+(?:\.\d+)*(?!\.?[^\W_])")  # The same in a text, such as the 4.3 of a requirement
+GETS = re.compile(r"(?<![\w$\"'-])[\w$\"'-]+\s*[:=]\s*[\"']?(" + NUMBER.pattern + r")[\"']?\s*[,;)}]*$")  # A line that gives a number to a name
+MOST = 99  # Lines by which the same change may stand further up
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,7 @@ NONE = Line(-1, "", "")  # What stands above the first line, and below the last 
 class Entry(NamedTuple):
     sort: str
     names: set[str]  # What it is called, or what it brings
+    words: set[str]  # All that it speaks of
     numbers: set[str]  # Those that it takes, as the next one of a row might
 
 
@@ -85,7 +89,7 @@ def _read(text: str, cuts: Sequence[int], suffix: str) -> tuple[list[Line], list
     """The lines of a file, and before which of them it is cut. Nothing where it is cut inside a string or a comment."""
     words = bare = text
     if suffix not in TEXTS:
-        lexer, stray = _changed_file.lexer(ALIKE.get(suffix, suffix)), re.compile(r"[\"']" if suffix in {*_changed_file.PYTHON, ".toml"} else r"[\"`]|'(?!\w)")
+        lexer, stray = _changed_file.lexer(ALIKE.get(suffix, suffix)), re.compile(r"[\"`]|'(?!\w)")
         pieces, at = [], 0
         for token in lexer.finditer(text):
             pieces += [stray.sub(STRAY, text[at:token.start()]), (NOTE if token.lastgroup == "note" else '"') * len(token[0])]
@@ -95,20 +99,19 @@ def _read(text: str, cuts: Sequence[int], suffix: str) -> tuple[list[Line], list
     for line in words.split("\n"):
         marks += [len(lines)] * cuts.count(at)
         said = bare[at:at + len(line)].rstrip(f" \t\r{NOTE}")
-        shown = (line[:len(said)] or line).rstrip()
-        fence = suffix in TEXTS and shown.lstrip().startswith(("```", "~~~"))
-        lines.append(Line(len(shown[:len(shown) - len(shown.lstrip())].expandtabs()), shown.strip(), STRAY if fence else said.lstrip()))
+        shown = line[:len(said)] or line
+        example = shown.lstrip().startswith(("```", "~~~"))
+        lines.append(Line(len(shown[:len(shown) - len(shown.lstrip())].expandtabs()), shown.strip(), STRAY if example else said.lstrip()))
         at += len(line) + 1
     return (lines, marks) if len(marks) == len(cuts) else None
 
 
-def _groups(lines: Sequence[Line], edge: int, tables: bool) -> list[list[Line]]:
+def _groups(lines: Sequence[Line], edge: int) -> list[list[Line]]:
     """Lines in groups: one that stands at the edge, and those that belong to it. Nothing where the first or the last group is not whole."""
     found: list[list[Line]] = []
     inside = 0
     for line in filter(lambda line: line.words, lines):
-        in_table = tables and found and found[-1][0].bare.startswith("[") and line.bare[:1] not in ("[", "")
-        if inside or line.depth > edge or in_table:
+        if inside or line.depth > edge:
             if not found:
                 return []
             found[-1].append(line)
@@ -122,13 +125,21 @@ def _bare(group: Sequence[Line]) -> str:
     return " ".join(line.bare for line in group if line.bare)
 
 
+def _flat(bare: str) -> str:
+    """What stands outside of all brackets."""
+    while (less := NESTED.sub("", bare)) != bare:
+        bare = less
+    return bare
+
+
 def _patterns(held: str, suffix: str) -> Iterator[tuple[str, str]]:
     """What may stand below such a line, or at the top of a file, by its sort."""
     language = LANGUAGES.get(suffix)
+    yield "mark", rf"{language.marks if language else '(?!)'}|$"  # The last one is a comment.
     if suffix in TEXTS:
         yield from (("row", ROW), ("item", ITEM))
-    elif suffix == ".toml":
-        yield from (("table", TABLE), ("pair", PAIR))
+    elif suffix == ".toml" and held[-1:] in ("", "]"):
+        yield "pair", PAIR
     elif language in (PYTHON, None) and held:
         yield "entry", KEYED
     if language and re.match(language.lists, held):
@@ -141,64 +152,78 @@ def _patterns(held: str, suffix: str) -> Iterator[tuple[str, str]]:
 
 def _entry(group: Sequence[Line], held: str, suffix: str) -> Entry | None:
     """What stands there, or nothing where it is not plainly a whole one of a sort whose order says nothing."""
-    first, bare, lines = group[0], _bare(group), [line.words for line in group]
+    first, bare, text = group[0], _bare(group), " ".join(line.words for line in group if line.bare)
     sort, found = next(((sort, found) for sort, pattern in _patterns(held, suffix) if (found := re.match(pattern, bare))), ("", None))
-    if not found or not first.bare or STRAY in bare or sort in ("import", "definition") and not WHOLE.search(bare):
+    if not found or bare and not first.bare or STRAY in bare or sort in ("import", "definition") and not WHOLE.search(bare):
         return None
-    numbers = {*NUMBER.findall(" ".join(lines) if sort in ("entry", "item", "row") else first.words), *(number for line in lines for number in GETS.findall(line))}
+    if sort in AMISS and re.search(AMISS[sort], _flat(bare)):
+        return None
+    called = first.words[slice(*found.span(found.lastindex or 0))].strip("\"' ")
+    words = {*WORD.findall(text.replace("...", " "))}
+    if sort == "mark":
+        return Entry(sort, set(), words, set())
+    if sort in ("item", "row"):
+        return Entry(sort, {called}, set(), {*COUNTED.findall(text)})
+    numbers = {*NUMBER.findall(text if sort == "entry" else first.words), *(number for line in group for number in GETS.findall(line.words))}
     if sort in ("import", "name"):
-        brought = re.sub(r"(\w+)::\{\s*self\b", r"{\1", re.sub(r"^.*?\b(?:import|use)\b", "", bare))
-        return Entry(sort, {first.words, *BOUND.findall(brought)}, numbers)
-    called = first.words[slice(*found.span(found.lastindex or 0))].strip("\"'` ")
-    return None if sort == "entry" and (CHOICE.search(called) or CALLS.search(bare)) else Entry(sort, {called}, numbers)
+        packed = re.findall(r"(\w+)::\{", bare) if "self" in bare else ()
+        return Entry(sort, {*BOUND.findall(bare), *packed}, {*re.findall(r"(\w+)\.", bare.partition("import")[2])}, numbers)  # `import a.b` brings `a` too.
+    if sort == "entry" and (CHOICE.search(called) or CALLS.search(bare)):
+        return None
+    return Entry(sort, {called}, words if sort == "definition" else set(), numbers)
 
 
-def _entries(side: Sequence[Line], edge: int, held: str, suffix: str) -> list[Entry]:
-    """The entries of one side, or nothing where one is not plainly whole."""
-    marks = LANGUAGES[suffix].marks if suffix in LANGUAGES else r"(?!)"
-    found, led = [], False
-    for group in _groups(side, edge, suffix == ".toml"):
-        led = not (bare := _bare(group)) or bool(re.match(marks, bare))  # A comment or a mark speaks of what comes next.
-        if not led:
-            found.append(_entry(group, held, suffix))
-    return [] if led or not all(found) else found
+def _side(lines: Sequence[Line], edge: int, held: str, suffix: str) -> Entry | None:
+    """All that one side adds, as one entry. Nothing where that is not plainly whole ones of one sort."""
+    found = [_entry(group, held, suffix) for group in _groups(lines, edge)]
+    whole = [entry for entry in found if entry]
+    sorts = {entry.sort for entry in whole} - {"mark"}
+    if len(whole) < len(found) or len(sorts) != 1 or whole[-1].sort == "mark":
+        return None  # A comment or a mark at the end speaks of what comes next.
+    names, words, numbers = (set().union(*sets) for sets in list(zip(*whole, strict=True))[1:])
+    return Entry(sorts.pop(), names, words, numbers)
 
 
-def _meet(one: Sequence[Entry], other: Sequence[Entry]) -> bool:
-    """Whether both sides have a name or a number in common, or a key that is part of one of the other, as `/api` is of `/api/v2`: there the place may count."""
-    (names, numbers), (beside, others) = ((set().union(*(entry.names for entry in side)), set().union(*(entry.numbers for entry in side))) for side in (one, other))
-    parts = ((names, "\n".join(beside)), (beside, "\n".join(names))) if one[0].sort == "entry" else ()
-    return bool(names & beside or numbers & others) or any(name in text for keys, text in parts for name in keys)
+def _meet(one: Entry, other: Entry) -> bool:
+    """Whether one side speaks of a name of the other, takes the same number, or has a key that is part of one of the other, as `/api` is of `/api/v2`:
+    there the place may count."""
+    for side, beside in ((one, other), (other, one)):
+        keys = "\n".join(beside.names) if side.sort == "entry" else ""
+        if side.names & (beside.names | beside.words) or side.numbers & beside.numbers or any(name in keys for name in side.names):
+            return True
+    return False
 
 
 def _together(lines: Sequence[Line], start: int, middle: int, stop: int, suffix: str) -> bool:
     one, other, above, below = lines[start:middle], lines[middle:stop], lines[:start], lines[stop:]
     edge = min((line.depth for line in (*one, *other) if line.bare), default=0)
-    holders, depth = [], edge  # The lines that hold the place, from the nearest one out
-    for line in reversed(above):
+    holders, depth = [], edge  # The lines that hold the place, from the nearest one out, each with the one above it, which may say what it is called
+    for at, line in reversed([*enumerate(above)]):
         if line.bare and line.depth < depth:
-            holders.append(line)
+            holders += above[max(at - 1, 0):at + 1][::-1]
             depth = line.depth
-    mine, theirs = (_entries(side, edge, holders[0].bare if holders else "", suffix) for side in (one, other))
-    if not mine or not theirs or len({entry.sort for entry in (*mine, *theirs)}) > 1 or _meet(mine, theirs):
+    mine, theirs = (_side(side, edge, holders[0].bare if holders else "", suffix) for side in (one, other))
+    if not mine or not theirs or mine.sort != theirs.sort or _meet(mine, theirs):
         return False
-    sort, touched, follows = mine[0].sort, above[-1] if above else NONE, below[0] if below else NONE
+    sort, touched = mine.sort, above[-1] if above else NONE
     near, after = (next((line for line in side if line.bare), NONE) for side in (reversed(above), below))
     at = next((at for at in reversed(range(len(above))) if above[at].bare and above[at].depth <= edge and above[at].bare[0] not in ")]}"), 0)
     last = _bare(above[at:])  # The entry above
     if after.depth > edge or touched.words and not touched.bare or re.match(r"@|#\[", last):
         return False  # The last one goes on below, or what stands above speaks of the next line alone.
+    if any(line.words and not line.bare and (near.depth < edge or line.words.startswith(("//!", "/*!"))) for line in (*one, *other)):
+        return False  # A comment at the top of a file or a block may speak of all of it, and one of these does in Rust.
     if sort in ("row", "item") and not all(line.words for line in (*one, *other)):
         return False  # A blank line ends a table, and sets the items of a list apart.
     if sort == "row":
         return touched.words.startswith("|") and not re.match(RULER, after.words)
     if sort == "item":  # Below another one, and then no line may follow that goes on with the last item, or above the first one.
         beside = bool(re.match(ITEM, after.words))
-        return bool(re.match(ITEM, last)) and (beside or not follows.words) if touched.words else beside
-    if sort in ("entry", "name"):
+        return bool(re.match(ITEM, last)) and (beside or not below[0].words) if touched.words else beside
+    if sort == "entry":
         return not any(PLACED.search(line.words) for line in holders)
-    if sort in ("pair", "table"):
-        return sort == "pair" or after.bare[:1] in ("", "[")
+    if sort in ("name", "pair"):
+        return True
     return (near.depth < edge or bool(WHOLE.search(near.bare))) and bool(BEGINS.match(after.bare))
 
 
@@ -211,12 +236,10 @@ def together(before: bytes, one: bytes, other: bytes, after: bytes, name: str) -
     if not (read := _read("".join(parts), list(itertools.accumulate(map(len, parts)))[:3], suffix)):
         return False
     lines, (start, middle, stop) = read
-    head = suffix in TEXTS and lines[0].words == "---" and all(line.words != "---" for line in lines[1:start])
+    head = lines[0].words == "---" and all(line.words != "---" for line in lines[1:start])
     if head or sum(line.bare.count(STRAY) for line in lines[:start]) % 2:
         return False  # In the head of a page, inside an example, or inside a string of a kind that nobody knows here, such as a raw one
-    up = down = 0  # Git may show the same change a few lines further up or down.
+    up = 0  # Git shows a change as far down as it can stand, which may be a few lines too low.
     while up < min(start, MOST) and lines[start - up - 1] == lines[middle - up - 1] == lines[stop - up - 1]:
         up += 1
-    while down < min(len(lines) - stop, MOST) and lines[start + down] == lines[middle + down] == lines[stop + down]:
-        down += 1
-    return any(_together(lines, start + by, middle + by, stop + by, suffix) for by in range(-up, down + 1))
+    return any(_together(lines, start - by, middle - by, stop - by, suffix) for by in range(up + 1))

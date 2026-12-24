@@ -146,7 +146,7 @@ TEST_MANIFEST = {
     "test_packet_coverage_output.py": "01004e905e84c5210bb517716a468c003296bed32a35ba57af098d291cd8ba45",
     "test_parallel_choice.py": "d858ec5a49abde44fbf379e1d36ca08a6a1c0178370afac1c381ee9ddfbd8226",
     "test_parallel_claims.py": "8fd7b013dc0835f1620e93cf87db42217b80f347e5fe56c24874e1c8d0538446",
-    "test_parallel_entries.py": "5f6c75e36dd34ad66ccb135fcb48ac2f166b4edeb7ab209fd2699a4b2becbae7",
+    "test_parallel_entries.py": "5abcfe1e4a8602e52ccf119566398cb20337749993a7590a89155809c7af6970",
     "test_parallel_handout.py": "3b9783620834b960490d41a7efbe7f6c69268fbcef6b2b3d17c47961fd19f916",
     "test_parallel_merge.py": "a86a00ac4edaaaedcee9fd7b3cd6608e5a777e53291c524165b0ab0a15b35593",
     "test_parallel_ownership.py": "bf068ec0bca1449293e59c892e37da82549edb574fc5089c8369b1b18f9f330d",

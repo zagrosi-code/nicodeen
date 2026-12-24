@@ -4,9 +4,9 @@ sidebarTitle: Build with several agents
 description: Say "build this plan with four agents at once". nicodeen hands out the parts that don't meet in a file, gives each agent a Git worktree, checks its words against its diff and recorded test runs, and merges what holds.
 ---
 
-Several agents build a plan faster than one, until two of them rewrite the same file, a third reports tests
-that never ran, and you sort out the merge. nicodeen hands out the parts, checks every claim and brings the
-work together on your branch.
+Several agents build a plan faster than one, until two rewrite the same file, a third reports tests that never
+ran, and you sort out the merge. nicodeen hands out the parts, checks every claim and brings the work together
+on your branch.
 
 ```text
 Use nicodeen to build this plan with four agents at once.
@@ -20,8 +20,8 @@ Use nicodeen to build this plan with four agents at once.
 - Use nicodeen to stop the agents and keep their work.
 
 You need a finished [plan](/build#get-only-the-plan-first), or a [project](/large-projects) whose units have
-one. Commit your changes, and stay on the branch that the work should land on. Each agent is a session of its
-own on your subscription or API key, so four reach a usage limit about four times as soon.
+one. Commit your changes, and stay on the branch that the work should land on. Each agent is a session on your
+subscription or API key: four reach a usage limit four times as soon.
 
 ## What runs at once
 
@@ -61,7 +61,7 @@ result, with those of parts that came in meanwhile. If one fails, the merge is t
 ## What you decide
 
 You hear at once of a question, a file outside a part, a part that still fails after two more tries, or a
-usage limit. The others go on while you settle it, with the commands that come with it:
+usage limit. The others go on while you settle it:
 
 ```text
 2 of 9 sections are in, 3 being built, 1 handed out, 3 not handed out
@@ -74,9 +74,9 @@ Yours to decide:
     To send it back: …
 ```
 
-Your agent answers what the plan and the code can answer, and asks you the rest. Imports, functions and keys
-that two parts added at one place all stay. Any other clash goes to the later agent, and nicodeen names each
-line that got lost.
+Your agent asks you only what the plan and the code can't answer. Lines that two parts added at one place both
+stay only if their order plainly means nothing, as with most imports and functions in Python, TypeScript and
+Rust, or keys in JSON. Any other clash goes to the later agent, and nicodeen names each line that got lost.
 
 ## When something stops
 
@@ -111,9 +111,8 @@ python3 "$helper" parallel stop --planning-dir planning/shop --pretty
 | `--setup "make venv"` | Prepares each worktree with your command, not the usual install |
 | `-- --allowedTools "Bash(make *)"` | Hands what follows `--` to the one `--host` beside it, here a permission |
 
-A new worktree has no ignored files. List settings that the tests need, such as `.env.test`, in
-`.worktreeinclude` at the project's root. `parallel clean` removes worktrees that are left, and
-`parallel stop --give-up` frees parts.
+A new worktree has no ignored files. List settings the tests need, such as `.env.test`, in the project's
+`.worktreeinclude`. `parallel clean` removes worktrees that are left, and `parallel stop --give-up` frees parts.
 
 ## What the agents may do alone
 

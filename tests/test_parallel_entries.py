@@ -31,6 +31,12 @@ def joined(runtime, name: str, before: str, one: str, two: str, after: str, quot
     return sides
 
 
+def stand(runtime, name: str, before: str, one: str, two: str, after: str) -> list[bool]:
+    """What the rule says to a clash as it is here, without a merge that shows it a few lines further down. `´` stands for a single quote."""
+    before, one, two, after = (text.replace("'", '"').replace("´", "'").encode() for text in (before, one, two, after))
+    return [runtime.parallel_entries.together(before, *sides, after, name) for sides in ((one, two), (two, one))]
+
+
 CLASS, VIEW = "class A:\n    def a(self):\n        x()\n", "def a():\n    x()\n\n\n"
 
 
@@ -52,9 +58,8 @@ CLASS, VIEW = "class A:\n    def a(self):\n        x()\n", "def a():\n    x()\n\
     ("a.json", "{\n  'a': '^1',\n", "  'b': 'utf-8',\n", "  'c:d': 'utf-8',\n", "  'd': '^1'\n}\n"),
     ("tsconfig.json", "{\n  // the ' in it\n  'a': 'x',\n", "  'b': true,\n", "  'c': false,\n", "  'd': 'w'\n}\n"),
     ("a.toml", "[a]\nx = 'p'\n", "y = 'q'\n", "z = 'r'\n", ""),
-    ("a.toml", "[a]\nx = 'p'\n", "\n[b]\ny = 'q'\n", "\n[c]\n\nz = 'r'\n", ""),
     # Whole functions, classes, tests and constants
-    ("a.py", "def a():\n    x()\n", "\n\ndef b():\n    y(2)\n", "\n\nasync def b_c():\n    z(2)\n", ""),
+    ("a.py", "def a():\n    x()\n", "\n\ndef b():\n    return y(2), w\n", "\n\nasync def b_c():\n    z(2)\n", ""),
     ("a.py", CLASS, "\n    def b(self):\n        y()\n", "\n    @property\n    def c(self):\n        z()\n", ""),
     ("a.py", VIEW, "@pytest.mark.parametrize('b', [\n    1,\n])\ndef test_b(b):\n    y()\n\n\n", "# and why\ndef test_c():\n    z()\n\n\n", "def z():\n    w()\n"),
     ("a.py", "A = 'a'\n", "B = f('b')\n", "C: str = f('c')\n", ""),
@@ -63,9 +68,11 @@ CLASS, VIEW = "class A:\n    def a(self):\n        x()\n", "def a():\n    x()\n\
     ("a.rs", "mod tests {\n", "    #[test]\n    fn b() {\n        y();\n    }\n\n", "    #[test]\n    fn c() {\n        z();\n    }\n\n", "    #[test]\n    fn z() {}\n}\n"),
     ("a.rs", "fn a() {}\n", "\nimpl A for B {\n    fn b() {}\n}\n", "\nimpl A for C {\n    fn b() {}\n}\n", ""),
     ("a.rs", "const A: &str = 'a';\n", "const B: &str = 'b';\n", "pub static C: &str = 'c';\n", ""),
+    ("a.ts", "a();\n", "export const b: Map<string, X> = new Map();\n", "export const c = <T, U>(d: T, e: U) => [d, e];\n", ""),
     # Texts
     ("a.md", "---\ntitle: a\n---\n\n- a\n", "- b\n", "- c\n  goes on\n", "\nThe end.\n"),
     ("a.md", "## A\n\n", "- b\n", "- c\n", "- d\n"),
+    ("a.md", "- a\n", "- b\n", "- c\n", "- d\n"),
     ("a.md", "| a | b |\n| - | - |\n", "| c | d |\n", "| e | |\n", ""),
 ))
 def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name, before, one, two, after):
@@ -79,13 +86,17 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.py", "if a:\n    x()\n", "if b:\n    y()\n", "if c:\n    z()\n", ""),
     ("a.js", "a();\n", "b();\n", "c();\n", ""),
     ("a.js", "a();\n", "\nfunction b() {\n}\nend = 5;\n", "\nfunction c() {\n}\n", ""),
+    ("a.js", "a();\n", "const b = x(); b();\n", "const c = y;\n", ""),
+    ("a.js", "a();\n", "const b = x,\n  c = y;\n", "const c = z;\n", ""),
+    ("a.py", "import a\n", "import b; b.start()\n", "import c\n", ""),
+    ("a.py", "A = a\n", "B = b; b.start()\n", "C = c\n", ""),
     ("a.js", "function a() {\n  x();\n", "  function b() {\n    y();\n  }\n", "  function c() {\n    z();\n  }\n", "}\n"),
     # What counts at its place: the first or the last one that fits, all that it goes through, or the next of a row
     ("a.js", "app.use('/a', a);\n", "app.use(errors);\n", "app.use('/b', b);\n", ""),
     ("a.js", "app\n  .use('/a', a)\n", "  .use('/b', b)\n", "  .use('/c', c)\n", "  .listen();\n"),
     ("a.py", "app.add_middleware(A)\n", "app.add_middleware(B)\n", "app.add_middleware(C)\n", ""),
     ("a.py", "p.add_argument('a')\n", "p.add_argument('b')\n", "p.add_argument('c')\n", ""),
-    ("a.py", "MIDDLEWARE = [\n    'a',\n", "    'b',\n", "    'c',\n", "]\n"),
+    ("a.py", "PLUGINS = [\n    'a',\n", "    'b',\n", "    'c',\n", "]\n"),
     ("a.py", "STEPS = {\n    'a': a,\n", "    'b': b,\n", "    'c': c,\n", "}\n"),
     ("a.json", "{\n'steps': {\n'a': 'w',\n", "'b': 'x',\n", "'c': 'y',\n", "'d': 'z'\n}\n}\n"),
     ("a.py", "SHOWN = {\n    str: a,\n", "    int: b,\n", "    bool: c,\n", "}\n"),
@@ -104,11 +115,12 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.js", "switch (x) {\n  case a:\n    return x;\n", "  case b:\n    return y;\n", "  case c:\n    return z;\n", "}\n"),
     ("a.js", "const x = {\n  'a': 1,\n", "  'border-top': b,\n", "  'border-color': c,\n", "};\n"),
     ("a.ts", "export enum A {\n  A,\n", "  B,\n", "  C,\n", "}\n"),
-    ("a.rs", "enum A {\n    A,\n", "    B,\n", "    B(u8),\n", "}\n"),
+    ("a.rs", "enum A {\n    A,\n", "    B,\n", "    C,\n", "}\n"),
     ("a.rs", "struct A {\n    a: u8,\n", "    b: u8,\n", "    c: u8,\n", "}\n"),
     ("a.rs", "let x = A {\n    a: r.u8()?,\n", "    b: r.u8()?,\n", "    c: r.u8()?,\n", "};\n"),
     ("a.rs", "match x {\n    X::A => a(),\n", "    _ => b(),\n", "    X::C => c(),\n", "}\n"),
     ("a.rs", "mod a;\n", "#[macro_use]\nmod b;\n", "mod c;\n", ""),
+    ("a.py", "x = {\n    'a': a,\n", "    'b': (y := b),\n", "    'c': y,\n", "}\n"),
     ("a.py", "x = {\n    'a': f.read(1),\n", "    'b': f.read(2),\n", "    'c': f.read(3),\n", "}\n"),
     ("a.py", "x = {\n    'a': a,\n", "    '/b/{c}': b,\n", "    '/b/d': d,\n", "}\n"),
     ("a.json", "{\n", "  '/b/:c': 'b',\n", "  '/b/d': 'd',\n", "  'z': 'z'\n}\n"),
@@ -127,20 +139,26 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.js", "const x = `\nimport a from 'a';\n", "import b from 'b';\n", "import c from 'c';\n", "`;\n"),
     ("a.js", "/*\nimport a from 'a';\n", "import b from 'b';\n", "import c from 'c';\n", "*/\n"),
     ("a.tsx", "a();\n", "const b = <p>:(</p>;\n", "const c = d;\n", ""),
-    ("a.rs", "const A: &str = a;\n", "const B: &str = r'C:\\';\n", "const C: &str = c;\n", ""),
+    ("a.rs", "const A: &str = a;\n", "const B: &str = r'D:\\';\n", "const C: &str = c;\n", ""),
     ("a.rs", "let x = r#'\nuse a::A;\n", "use b::B;\n", "use c::C;\n", "'#;\n"),
     ("a.md", "```\n- a\n", "- b\n", "- c\n", "- d\n```\n"),
     ("a.md", "~~~\n- a\n", "- b\n", "- c\n", "- d\n~~~\n"),
+    ("a.md", "- a\n\n  ```\n  - b\n", "  - c\n", "  - d\n", "  - e\n  ```\n"),
     # What one side says speaks of the line that comes next, or that line is one of its own
     ("a.py", VIEW, "@login_required\n", "def b():\n    y()\n\n\n", "def z():\n    w()\n"),
     ("a.py", VIEW, "def c():\n    y()\n\n\n# z ends it.\n", "def b():\n    y()\n\n\n", "def z():\n    w()\n"),
     ("a.py", f"{VIEW}@app.get('/z')\n", "@staticmethod\ndef b():\n    y()\n\n\n", "@staticmethod\ndef c():\n    y()\n\n\n", "def z():\n    w()\n"),
     ("a.py", f"{VIEW}# z ends it.\n", "def b():\n    y()\n\n\n", "def c():\n    y()\n\n\n", "def z():\n    w()\n"),
     ("a.py", VIEW, "\n\ndef b():\n    y()\n", "\n\ndef c():\n    y()\n", "    # and more\n    z()\n"),
+    ("a.test.ts", "", "import a from 'a';\n", "/** @jest-environment jsdom */\nimport b from 'b';\n", "import c from 'c';\n"),
+    ("a.py", "x = {\n", "    'a': a,\n", "    # Those that ask for a name\n    'b': b,\n", "}\n"),
+    ("a.rs", "#![allow(dead_code)]\n", "mod a;\n", "//! What it is for\nmod b;\n", "mod c;\n"),
+    ("a.rs", "#![allow(dead_code)]\n", "mod a;\n", "/*! What it is for */\nmod b;\n", "mod c;\n"),
     ("a.rs", "fn a() {}\n\n", "#[cfg(test)]\n", "fn b() {}\n\n", "fn z() {}\n"),
     ("a.rs", "fn a() {}\n\n#[cfg(\n    test\n)]\n", "fn b() {}\n\n", "fn c() {}\n\n", "fn z() {}\n"),
     ("a.py", "NAMES = {\n    'a': a,\n", "    'b': b,\n    # The last one ends it.\n", "    'c': c,\n", "    'z': z,\n}\n"),
-    ("a.rs", "fn a() {}\n\n", "fn b<F>(f: F)\n", "fn c() {}\n\n", "where\n    F: Fn(),\n{\n}\n"),
+    ("a.rs", "fn a() {}\n\n", "fn b<F>(f: F, x: [u8; 2])\n", "fn c() {}\n\n", "where\n    F: Fn(),\n{\n}\n"),
+    ("a.ts", "a();\n\n", "function b(x: string): { c: d }\n", "function c() {\n  z();\n}\n", "function b(x: any) {\n}\n"),
     ("a.js", "const a = 1;\n", "const b = x\n", "const c = y\n", "  .z();\n"),
     ("a.js", "const a = 1;\n", "const b = x\n", "const c = y\n", "(z || w)();\n"),
     ("a.js", "const a =\n", "const b = x;\n", "const c = y;\n", "1;\n"),
@@ -150,10 +168,11 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.md", "How to go on:\n", "- a\n", "- b\n", "- c\n"),
     ("a.md", "How to go on:\n\n", "- a\n", "- b\n", "\nThe end.\n"),
     ("a.md", "| a | b |\n", "| - | - |\n", "| c | d |\n", ""),
-    ("a.md", "| a | b |\n", "| c | d |\n", "| e | f |\n", "| - | - |\n"),
+    ("a.md", "| a | b |\n", "| c | d |\n", "| e | f |\n", "| :-: | - |\n"),
     ("a.md", "The end.\n\n", "| c | d |\n", "| e | f |\n", ""),
     # No whole entry, or two of different kinds
-    ("a.json", "{\n", "  'b': 'x'\n", "  'c': 'y'\n", "}\n"),
+    ("a.json", "{\n", "  'b': ['x', 'y']\n", "  'c': ['z', 'w']\n", "}\n"),
+    ("a.json", "{\n  'a': 'x',\n", "  'b': 'y',\n", "    'c': 'z',\n", "  'd': 'w'\n}\n"),
     ("a.json", "{\n  'a': 'x'\n", "  ,'b': 'y',\n", "  'c': 'z',\n", "  'd': 'w'\n}\n"),
     ("a.py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "    z()\n", ""),
     ("a.py", "class A:\n    a = 1\n", "    B = 2\n\n\ndef b():\n    y()\n", "\n\ndef c():\n    z()\n", ""),
@@ -162,29 +181,38 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.js", "try {\n  a();\n", "} catch (b) {\n  x();\n", "  c();\n", "}\n"),
     ("a.ts", "a();\n\n", "function b(x: string): void;\n", "function c() {\n  z();\n}\n", "function b(x: any) {\n}\n"),
     ("a.py", "import a\n", "import b\n", "\n\ndef c():\n    z()\n", ""),
-    ("a.toml", "[a]\nx = 'p'\n", "\n[b]\ny = 'q'\n", "z = 'r'\n", ""),
+    ("a.toml", "[a]\nx = 'p'\n", "\n[a.b]\ny = 'q'\n", "\n[a]\nb.z = 'r'\n", ""),
     ("a.md", "- a\n", "\n## B\n\n- b\n", "- c\n", ""),
     ("a.md", "- a\n", "- b\n\n", "- c\n", "- d\n"),
     ("a.md", "| a | b |\n| - | - |\n", "| c | d |\n\n", "| e | f |\n", "The end.\n"),
     ("a.md", "Run every test once more\n", "with npm test and\n", "with make check and\n", "then push it.\n"),
     # One name twice, or two that may both be the next number
     ("a.py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "\n\ndef b(x):\n    z()\n", ""),
-    ("a.py", "A = 'a'\n", "B = C = 'b'\n", "C = 'c'\n", ""),
+    ("a.py", CLASS, "\n    def list(self):\n        y()\n", "\n    def b(self) -> list[str]:\n        z()\n", ""),
+    ("a.py", CLASS, "\n    def property(self):\n        y()\n", "\n    @property\n    def b(self):\n        z()\n", ""),
+    ("a.py", "A = 'a'\n", "A = A + 'b'\n", "B = A + 'c'\n", ""),
+    ("a.py", "A = 'a'\n", "A = 'b'\n", "B = f'{A}/c'\n", ""),
+    ("a.js", "a();\n", "const b = [...c];\n", "const c = d;\n", ""),
+    ("a.js", "a();\n", "const $b = c;\n", "const d = $b;\n", ""),
     ("a.py", "import a\n", "from b import x\n", "from c import x\n", ""),
-    ("a.py", "import a\n", "from b import (\n    x,\n)\n", "from c import y as x\n", ""),
-    ("a.ts", "import a from 'a';\n", "import b from 'b';\n", "import b from 'c';\n", ""),
-    ("a.rs", "use a::A;\n", "use b::c::{self, B};\n", "use d::c;\n", ""),
+    ("a.py", "import a\n", "from b import x\n", "import x.c\n", ""),
+    ("a.py", "import a\n", "from b import (x)\n", "from c import y as x\n", ""),
+    ("a.py", "from a import (\n    a,\n", "    b as c,\n", "    c,\n", ")\n"),
+    ("a.ts", "import a from 'a';\n", "import $b from 'b';\n", "import { c as $b } from 'c';\n", ""),
+    ("a.rs", "use a::A;\n", "use b::c::{B, self};\n", "use d::c;\n", ""),
     ("a.rs", "mod m0001_a;\n", "mod m0002_b;\n", "mod m0002_c;\n", ""),
     ("a.rs", "fn a() {}\n", "\nimpl A {\n    fn b() {}\n}\n", "\nimpl A {\n    fn c() {}\n}\n", ""),
     ("a.js", "a();\n", "\nexport default function b() {\n  x();\n}\n", "\nexport default function c() {\n  y();\n}\n", ""),
     ("a.js", "a();\n", "\nexport default class B {\n}\n", "\nexport default class C {\n}\n", ""),
     ("a.test.ts", "describe('a', () => {\n", "  it('does b', () => {\n    b();\n  });\n", "  it('does b', async () => {\n    c();\n  });\n", "});\n"),
     ("a.json", "{\n", "  'Sign in': 'a',\n", "  'Sign in': 'b',\n", "  'z': 'z'\n}\n"),
-    ("a.json", "{\n", "  // c\n    'b': 'b',\n", "  'b': 'c',\n", "  'z': 'z'\n}\n"),
+    ("a.json", "{\n  'a': 'a',\n", "  // c\n    'b': 'b',\n", "  'b': 'c',\n", "  'z': 'z'\n}\n"),
     ("a.toml", "[a]\n", "b = 'x'\n", "b.c = 'y'\n", ""),
     ("a.md", "| a | b |\n| - | - |\n", "| c | d |\n", "| c | e |\n", ""),
     ("a.md", "- ADR-1: a\n", "- ADR-2: b\n", "- ADR-2: c\n", ""),
-    ("a.py", "A = 0x08\n", "B = 0x10\n", "C = 0x10\n", ""),
+    ("a.md", "- M4.2. a\n", "- M4.3. b\n", "- M4.3. c\n", ""),
+    ("a.md", "| a | b |\n| - | - |\n", "| c | v2 |\n", "| d | v2 |\n", ""),
+    ("a.py", "A = 0x1E\n", "B = 0x1F\n", "C = 0x1F\n", ""),
     ("a.py", "A = {\n    'a': 1,\n", "    'b': [\n        'm0002_b',\n    ],\n", "    'c': [\n        'm0002_c',\n    ],\n", "}\n"),
     ("a.py", "class A(E):\n    code = 1001\n", "\n\nclass B(E):\n    code = 1002\n", "\n\nclass C(E):\n    code = 1002\n", ""),
     ("a.py", "def migrate_1_a():\n    x()\n", "\n\ndef migrate_2_b():\n    y()\n", "\n\ndef migrate_2_c():\n    z()\n", ""),
@@ -201,6 +229,8 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.java", "class A {\n  void a() {\n  }\n", "\n  @Order(2)\n  void b() {\n  }\n", "\n  @Order(2)\n  void c() {\n  }\n", "}\n"),
     ("a.php", "<?php\nuse A;\n", "use B;\n", "use C;\n", ""),
     ("a.sql", "INSERT a;\n", "INSERT b;\n", "INSERT c;\n", ""),
+    ("a.rb", "A = {\n  'a': a,\n", "  'b': b,\n", "  'c': c,\n", "}\n"),
+    ("a.svelte", "<script>\nimport a from 'a';\n", "import b from 'b';\n", "import c from 'c';\n", "\na();\n</script>\n"),
     ("a.vue", "<script>\nimport a from 'a';\n", "import b from 'b';\n", "import c from 'c';\n", "\na();\n</script>\n"),
     ("a.yml", "steps:\n  - run: a\n", "  - run: b\n", "  - run: c\n", ""),
 ))
@@ -216,6 +246,64 @@ def test_everything_else_goes_to_somebody_who_looks(runtime, name, before, one, 
 ))
 def test_a_single_quote_is_read_as_the_language_reads_it(runtime, name, before, one, two, after):
     assert joined(runtime, name, before, one, two, after, quote="'") == [True, True]
+
+
+@pytest.mark.parametrize(("name", "before", "beside", "after", "texts"), (
+    ("a.py", "import a\n", "import y.z\n", "", ("import b.c\n", "import y.b\n", "import b as c, d\n", "from .b import c\n", "from b.c import (\n    d,\n    e as f,\n)\n")),
+    ("a.py", CLASS, "\n    def z(self):\n        x()\n", "", [f"\n    @{mark}\n    def b(self):\n        y()\n" for mark in (
+        "abstractmethod", "classmethod", "contextmanager", "dataclass(frozen=True)", "property", "staticmethod", "NEEDS_2_X", "pytest.fixture", "pytest.fixture(scope='b')",
+        "pytest.mark.asyncio", "pytest.mark.skip", "pytest.mark.skipif(b, reason='c')", 'pytest.mark.usefixtures("b")', "pytest.mark.xfail(strict=True)")]),
+    ("a.py", CLASS, "\n    def z(self):\n        x()\n", "", (
+        "\n    def b(self):  # not as z\n        self.z.yz()\n", "\n    def b(self):\n        '''Says\nmore of it.'''\n        y()\n")),
+    ("a.py", "a()\n", "\nZ = 'z'\n", "", ("\nB_2X = 'b'\n", "\nB: dict[str, str] = {\n    'b': 'c',\n}\n", "\nB = [\n    b,\n]\n", "\nB = C == D\n", "\n\nclass B(A):\n    b = 1\n")),
+    ("a.py", "a()\n", "\n\ndef z():\n    x()\n", "\n\n@a\ndef c():\n    x()\n", ("\n\ndef b():\n    y()\n",)),
+    ("a.py", "__all__: tuple[str, ...] = (\n    'a',\n", "    'z',\n", ")\n", ("    'b',\n",)),
+    ("a.py", "__all__ += [\n    'a',\n", "    'z',\n", "]\n", ("    'b',\n",)),
+    ("a.py", "from .a.b import (\n    a,\n", "    z,\n", ")\n", ("    b,\n", "    b as c,\n")),
+    ("a.ts", "import a from 'a';\n", "import z from 'z';\n", "", ("import * as b from 'b'\n", "import { $z, c as d } from 'b';\n", "import type { B } from 'b';\n", "export * from 'b';\n",
+        "export * as $b from 'b';\n", "export type { B } from 'b';\n", "export { $b, c as d } from 'b'\n")),
+    ("a.ts", "a();\n", "\nconst z = x;\n", "", ("\nclass $B {\n}\n", "\nexport abstract class B<T> extends C {\n}\n", "\ndeclare enum B {\n  C,\n}\n", "\nconst enum B {\n  C,\n}\n",
+        "\ninterface B {\n  c: d;\n}\n", "\nexport type B = C & D;\n", "\nexport async function $b() {\n}\n", "\nfunction* b(): C {\n}\n", "\nconst $b = c.$z\n", "\nexport const b: C<D, E> = [\n  d,\n];\n",
+        "\nconst b = c => d;\n", "\nconst b = c == d;\n", "\ndescribe('b', () => {\n  c();\n});\n", "\ntest.only('b', () => {\n  c();\n});\n")),
+    ("a.js", "a();\n", "const z = x;\n", "$();\n", ("const b = c$\n",)),
+    *(("a.ts", f"{line}\n  a,\n", "  z,\n", "} from 'a';\n", ("  $b,\n", "  b as c,\n")) for line in ("import {", "import a, {", "import type {", "export {", "export type {")),
+    ("a.rs", "use a::A;\n", "use z::{Y, Z};\n", "", ("use z::{B, C as D};\n", "mod b;\n", "pub(in a::b) mod b;\n", "pub use b::*;\n")),
+    ("a.rs", "unsafe impl A for B {\n    fn a() {}\n", "\n    fn z() {}\n", "}\n", [f"\n    #[{mark}]\n    fn b() {{\n    }}\n" for mark in (
+        "allow(b)", "cfg(b)", "doc = 'b'", "ignore", "inline", "must_use", "should_panic", "test", "tokio::test")]),
+    ("a.rs", "fn a() {}\n", "\nfn z() {}\n", "", ("\n#[derive(B)]\npub struct B(u8);\n", "\nenum B {\n    C,\n}\n", "\nmod b {\n}\n", "\ntrait B {\n}\n", "\npub type B = C;\n", "\npub(crate) const unsafe fn b() {\n}\n",
+        "\nextern 'C' fn b() {\n}\n", "\nunsafe impl B {\n}\n", "\nconst B: C = d;\n")),
+    ("a.toml", "[a]\n  a = 'a'\n", "  z = 'z'\n", "", ("  b-c = 'b'\n", "  b . c.d-e = 'b'  # and why\n")),
+    ("a.toml", "[a]\na = 'a'\n", "z = 'z'\n", "\n[b]\n", ("b = [\n  'b',\n]\n",)),
+    ("a.json", "{\n  'a': 'a',\n", "  'z': '^1.20 120x 7s md5',\n", "  'c': 'c'\n}\n", (
+        "  '@b/c-d': '^1.20 121x 7s md5',\n", "  'b c': 'b',\n", "  'b.c:d': 'b',\n", "  // and why\n  'b': {\n    'z': [1, 2],\n    'c': 3\n  },\n", "  'b': { 'c': { 'd': 'e' }, 'f': 'g' },\n")),
+    ("a.py", "x = {\n# and why\n    'a': a,\n", "    'z': z,\n", "}\n", ("    'b': z,\n",)),
+    ("a.MD", "* a\n", "* z on docs7.io in 5s\n", "", ("* b on docs7.io in 5s\n", "+ b\n", "- [ ] b\n  - c\n", "* say 'b\n")),
+    ("a.mdx", "- a\n", "- z\n", "", ("- b\n",)),
+))
+def test_each_of_these_is_one_whole_entry(runtime, name, before, beside, after, texts):
+    assert [text for text in texts if stand(runtime, name, before, text, beside, after) != [True, True]] == []
+
+
+@pytest.mark.parametrize(("name", "before", "beside", "after", "texts"), (
+    ("a.json", "{\n  'a': 'a',\n", "  'y': 'y',\n", "  'z': 'z'\n}\n", [f"  '{key}': 'b',\n" for key in ("b*", "b?", "^b", "b$", "b|c", "b+", "(b)", "{b}", "[b]", "<b>", "\\\\b", "b,c", "/b/:c", "90")]),
+    ("a.py", "x = {\n    'a': a,\n", "    'z': z,\n", "}\n", [f"    'b': {value},\n" for value in ("b()", "await b", "(yield)", "(c := b)", "80", "-1.5", ".5", "1_000", "b, 'c': c")]),
+    *(("a.json", f"{{\n  '{key}': {{\n    'a': 'a',\n", "    'y': 'y',\n", "    'z': 'z'\n  }\n}\n", ("    'b': 'b',\n",)) for key in (
+        "exports", "imports", "middleware", "middlewares", "migrations", "phases", "pipeline", "pipelines", "plugins", "repositories", "stages", "steps", "orderedBy")),
+    ("a.py", "a()\n", "Z = z\n", "", ("B = C = b\n", "B = a.c = b\n", "B = [c := b]\n")),
+    ("a.py", "from a import (\n    a,\n", "    y, z\n", ")\n", ("    b, c\n",)),
+    ("a.py", "__all__ = [*x(\n    'a',\n", "    'z',\n", ")]\n", ("    'b',\n",)),
+    ("a.js", "a();\n", "const z = x;\n", "", ("const b = a.$c = b;\n", "const b = c, d = e;\n", "const b = <p>'</p>;\n", "const b = <p>`</p>;\n", "const b = <p>it´ </p>;\n")),
+    ("a.ts", "a();\n", "const z = x;\n", "", ("function b(): { c: d }\n", "function b(): C | { d: e }\n", "function b(): C & { d: e }\n")),
+    ("a.py", CLASS, "\n    def z(self):\n        x()\n", "", [f"\n    @{mark}\n    def b(self):\n        y()\n" for mark in ("b", "a.property", "propertyless", "pytest.mark.b", "pytest.fixture.b")]),
+    ("a.rs", "mod a;\n", "mod z;\n", "", ("#[cfg(b)] c!();\nmod b;\n", "#[path = 'z.rs']\nmod b;\n")),
+    ("a.md", "- a\n", "- a\n", "- a", ("- a\n",)),
+    ("a.md", "* a\n", "* z\n", "", ("* * *\n",)),
+    ("a.py", "x = OrderedDict({\n    'a': a,\n", "    'z': z,\n", "})\n", ("    'b': b,\n",)),
+    ("a.json", "{\n  'exports':\n  {\n    'a': 'a',\n", "    'y': 'y',\n", "    'z': 'z'\n  }\n}\n", ("    'b': 'b',\n",)),
+    ("a.toml", "[a]\na = {\n  a = 'a',\n", "  z = 'z'\n", "}\n", ("  b = 'b'\n",)),
+))
+def test_none_of_these_stands_beside_another_one(runtime, name, before, beside, after, texts):
+    assert [text for text in texts if stand(runtime, name, before, text, beside, after) != [False, False]] == []
 
 
 def free(node: ast.stmt, where: ast.AST) -> bool:
