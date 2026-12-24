@@ -11,6 +11,7 @@ import re
 import tomllib
 from typing import Any, NamedTuple
 
+from ..core import wording as _wording
 from ..project import rule_globs as _rule_globs
 from ..security import constants as _constants
 from ..security import project_code as _project_code
@@ -91,11 +92,11 @@ def by_constant(code: _scanned_code.Code, held: str, at: int) -> str:
     return f"${{{held}}}" if text is None else text
 
 
-def name_part(code: _scanned_code.Code, opening: int, skip: int = 0) -> tuple[int, int] | None:
+def name_part(code: _scanned_code.Code, opening: int, skip: int = 0, keys: tuple[str, ...] = ("name",)) -> tuple[int, int] | None:
     """Where a call names what it makes: behind Python's `name=`, or else first, unless that is another such word."""
     spans = code.parts(opening)[skip:]
     words = [re.compile(r"(\w+)\s*=(?![=>])\s*").match(code.bare, *span) for span in spans]
-    if word := next((word for word in words if word and word[1] == "name"), None):
+    if word := next((word for word in words if word and word[1] in keys), None):
         return word.end(), spans[words.index(word)][1]
     return spans[0] if spans and not words[0] else None
 
@@ -110,14 +111,11 @@ def first_name(code: _scanned_code.Code, opening: int, skip: int = 0) -> str:
     return first_name(code, start) if code.bare[start:end][:1] == "[" else called(code, start, end)
 
 
-def some(places: list[str]) -> str:
-    return ", ".join(places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
-
-
 def kebab(name: str) -> str:
     return re.sub(r"(?<=[a-z\d])(?=[A-Z])", "-", name).replace("_", "-").lower()
 
 
+some = functools.partial(_wording.some, most=3)  # The places that a gap names.
 HOLDS = re.compile(r"\$\{([\w$.:]+)\}")
 CLASSED = (".java", ".kt", ".scala", ".cs", ".php", ".rb", ".swift", ".dart", ".groovy")
 HOLDER = re.compile(r"\b(?:class|object|enum|interface|struct|record|module|trait)\s+([A-Z]\w*)")
@@ -155,7 +153,7 @@ class Project:
         """The text of a name in this file, or in the one that it is taken from."""
         code, (head, *rest) = self.sources.read(file), re.split(r"\.|::", name)
         text = _constants.text_of(code, name, at)
-        if text is not None or _constants.bound(code, head):
+        if text is not None or _constants.bound(code, head) or rest and _constants.changed(code, re.escape(".".join((head, *rest[:-1]))), rest[-1]):
             return text
         module, own = self.sources.modules.imports(file).get(head, ("", "")) if not file.endswith(".go") else ("", "")
         if file.endswith(".go"):  # The files of a package share their names.

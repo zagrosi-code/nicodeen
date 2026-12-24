@@ -13,6 +13,7 @@ from .scanned_code import PREFIX, Answer, Code, Scope, first_mark, scope_at
 
 DECORATOR = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)(?P<verb>\w+)[ \t]*(?P<open>\()?", re.MULTILINE)
 DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P<open>\()?")
+FURTHER = re.compile(r"\s*@")
 ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
 ADDED = re.compile(r"\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
 HTTP_METHODS = re.compile(r"\bmethods?\s*=\s*(?:[\[({][^\])}]*|[\"']\w+)")
@@ -23,6 +24,18 @@ DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<
 DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
 PLAIN_VIEW = re.compile(r"^(?:(?:include|RedirectView|TemplateView|static|serve)(?!\w)|admin(?:\.site\b|$))")
 TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
+
+
+def decorated(code: Code) -> Iterator[tuple[list[re.Match[str]], re.Match[str]]]:
+    """The decorators of a file, those above one function or class together, each time with what they stand above."""
+    group: list[re.Match[str]] = []
+    for mark in DECORATOR.finditer(code.bare):
+        group.append(mark)
+        after = code.until(mark.start("verb"))
+        if written := DEFINES.match(code.bare, after):
+            yield group, written
+        if written or not FURTHER.match(code.bare, after):
+            group = []
 
 
 def django_address(code: Code, start: int, end: int, sure: bool) -> str | None:
@@ -51,23 +64,16 @@ def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer,
     head = text[:re.search(r"^[ \t]+(?:@|(?:async\s+)?def\b)", text, re.MULTILINE).start()] if verbs else text
     code = Code(text, ".py")
     for verb, own in [(verb[1].upper(), f"{head}\n{code.block(first_mark(code, verb.start(1)))}") for verb in verbs] or [("ALL", text)]:
-        yield Door(verb, path, name, sources.line(name, at), own, f"{asks}\n{sources.in_front(own, answer.file)}", opening=opening)
+        yield Door(verb, path, name, sources.line(name, at), own, f"{asks}\n{sources.in_front(own, answer.file, answer.start)}", opening=opening)
 
 
 def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     text, bare = code.text, code.bare
     scopes = [Scope(match.end(), len(text), match["name"], given[1] if (given := PREFIX.search(text, match.end(), code.end(match.start("open")))) else "",
                     text[match.start():code.end(match.start("open")) + 1]) for match in PYTHON_ROUTERS.finditer(bare)]
-    group: list[re.Match[str]] = []
-    for mark in DECORATOR.finditer(bare):
-        group.append(mark)
-        after = code.end(mark.start("open")) + 1 if mark["open"] else mark.end()
-        if not (written := DEFINES.match(bare, after)):
-            if not re.match(r"\s*@", bare[after:after + 200]):
-                group = []
-            continue
+    for group, written in decorated(code):
         whole = code.block(group[0].start())
-        front = sources.in_front(whole, name)
+        front = sources.in_front(whole, name, group[0].start())
         # What a function takes that is no part of the address comes from the caller too, unless something else fills it in.
         takes = [bare[start:end] for start, end in code.parts(written.start("open"))] if written["open"] and written["kind"] == "def" else []
         sent = tuple(re.match(r"\**(\w*)", one)[1] for one in takes if not re.search(r"\b(?:Depends|Security|Annotated)\b", one))
@@ -84,10 +90,9 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             for path in paths if "=" not in bare[slice(*first)] else ():
                 address = join_address(scope.prefix, path or "/")
                 if written["kind"] == "class":
-                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name), scope.asks, one.start("open"))
+                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name, start=group[0].start()), scope.asks, one.start("open"))
                 else:
                     yield Door(_verbs(text[one.start("open"):code.end(one.start("open"))], ROUTED[one["verb"]]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", None, sent, opening=one.start("open"))
-        group = []
     for match in ADDED.finditer(bare):
         opening = match.start("open")
         spans = code.parts(opening)

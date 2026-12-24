@@ -141,6 +141,7 @@
   "scripts/forge/adopt/way.py",
   "scripts/forge/adopt/way_commands.py",
   "scripts/forge/adopt/way_groups.py",
+  "scripts/forge/adopt/way_hung.py",
   "scripts/forge/adopt/way_mounts.py",
   "scripts/forge/adopt/way_pages.py",
   "scripts/forge/adopt/way_patterns.py",

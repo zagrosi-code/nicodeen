@@ -12,6 +12,7 @@ import re
 
 from ..security import constants as _constants
 from ..security import go_names as _go_names
+from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from .way import Project, Way, called, first_name, kebab
@@ -24,7 +25,7 @@ COMMANDED = re.compile(r"\.\s*command\s*(?P<open>\()|\b(?:new\s+(?:\w+\.)?Comman
 HELD = re.compile(r"(?:(?:\b(?:const|let|var)\s+|(?<![\w$.]))(?P<name>[\w$]+)\s*(?::[^=\n]{1,80})?=|\bexport\s+default|\bmodule\.exports\s*=)\s*(?:await\s+)?$")
 
 CLICK = re.compile(r"\b(?:click|typer|flask|asyncclick|cloup)\b", re.IGNORECASE)
-GROUPED = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)group\b(?P<open>\()?[^\n]*\n(?:[ \t]*(?:@[^\n]*|\)[^\n]*|[^\n@]*=[^\n]*,?)\n)*?\s*(?:async\s+)?def\s+(?P<own>\w+)", re.MULTILINE)
+GROUPED = re.compile(r"^[ \t]*@(?:\w+\.)*group\b", re.MULTILINE)
 APP = re.compile(r"^[ \t]*(?P<own>\w+)\s*(?::[^=\n]{1,80})?=\s*(?:\w+\.)*(?P<maker>Typer|AppGroup)(?P<open>\()", re.MULTILINE)
 ADDS = re.compile(r"(?<![\w.])(?P<on>(?:\w+\.)*\w+)\.(?:add_typer|add_command)(?P<open>\()")
 
@@ -129,12 +130,12 @@ class Clicked:
             if not name.endswith(".py") or not (CLICK.search(text)) or not (GROUPED.search(text) or APP.search(text) or ADDS.search(text)):
                 continue
             code = project.sources.read(name)
-            for match in GROUPED.finditer(code.bare):
-                self.lost += [f"{name}:{code.line(match.start('own'))}"] if LAZY.search(match[0]) else []
+            for match, written in ((mark, written) for marks, written in _python_routes.decorated(code) for mark in marks if mark["verb"] == "group"):
+                self.lost += [f"{name}:{code.line(written.start('name'))}"] if LAZY.search(code.bare, match.start(), written.start()) else []
                 on = match["on"].rstrip(".").rpartition(".")[2]
-                own = self.names[name, match["own"]] = match["open"] and first_name(code, match.start("open")) or kebab(match["own"])
+                own = self.names[name, written["name"]] = match["open"] and first_name(code, match.start("open")) or kebab(written["name"])
                 if on and not CLICK.fullmatch(on):
-                    self.held[name, match["own"]] = (project.origin(name, on), own)
+                    self.held[name, written["name"]] = (project.origin(name, on), own)
             for match in APP.finditer(code.bare):
                 said = self.names[name, match["own"]] = first_name(code, match.start("open"))
                 if said and match["maker"] == "AppGroup":

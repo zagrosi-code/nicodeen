@@ -20,12 +20,10 @@ from .module_files import ModuleFiles
 from .route_files import OWN_TEST, is_addressed, makes_routes
 from .rust_paths import CRATE, RustPaths
 from .scanned_code import INLINE, Answer, Code, first_mark, written
-from .script_names import SELF, ScriptNames
+from .script_names import EXPORTS, SELF, ScriptNames
 
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
 TESTS = re.compile(r"\b(?:describe|it|test|expect|suite|beforeEach|supertest|pytest|unittest)\b\s*[.(]|\bassert\b|\btesting\.T\b|\bdef test_")
-EXPORTS = re.compile(r"(?<![\w$.])(?:export\s+(?:(?P<function>(?:async\s+)?function\b\s*\*?\s*(?P<named>[\w$]+))|(?:const|let|var|class)\s+(?P<name>[\w$]+)|(?P<default>default)\b(?:\s+(?:async\s+)?(?:function|class)\s+(?P<its>[\w$]+))?"
-                     r"|(?:const\s*)?(?P<list>\{))|(?:module\.)?exports\.(?P<common>[\w$]+)\s*=(?!=)|module\.exports\s*(?P<whole>=)(?!=))")
 FROM = re.compile(r"\s*(?:from\s*[\"']([^\"']+)[\"']|=\s*([\w$.]+))")
 NEEDED = re.compile(r"(?:^[ \t]*@|\b(?:Depends|Security|method_decorator)\(\s*)(\w+(?:\.\w+)*)", re.MULTILINE)
 
@@ -41,8 +39,8 @@ LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
 RECEIVERS = SELF | {"bind", "call", "as_view", "default"}  # Parts of a name that name no code of the project.
 MADE_ANSWER = re.compile(r"[)}]\s*\.\s*(\w+)\s*$")
-VALUE = re.compile(r"[ \t]*\w+\s*(?::[^=\n]+)?=(?!=)\s*(?:(?P<viewed>[\w.]+)\.as_view\()?")
-STEP = re.compile(r"[(\[{\n]")
+WRITTEN = re.compile(r"\s*(?:@|(?:async\s+)?def\b|class\b)")  # How a function or a class of Python begins.
+VIEWED = re.compile(r"[ \t]*\w+\s*(?::[^=\n]+)?=(?!=)\s*([\w.]+)\.as_view\(")
 
 
 def without_rust_tests(text: str) -> str:
@@ -83,7 +81,7 @@ class Sources:
                 elif not _changed_file.GENERATED.search(name):
                     self.code[name] = text
         self._read: dict[str, Code] = {}
-        self.modules = ModuleFiles(self.code, self.names, self.text)
+        self.modules = ModuleFiles(self.code, self.names, self.text, self.read)
         self.go = GoNames([name for name in self.code if name.endswith(".go")], self.names, self.text, self.read)
         self.scripts = ScriptNames(self.modules, self.read, lambda name, file: self._defined.get(name, {}).get(file, []))
 
@@ -122,7 +120,7 @@ class Sources:
         return found
 
     @functools.cached_property
-    def _rust(self) -> RustPaths:
+    def rust(self) -> RustPaths:
         crates = {own[1]: PurePosixPath(name).parent.as_posix().removeprefix(".") for name in self.names if PurePosixPath(name).name == "Cargo.toml" and (own := CRATE.search(self.text(name)))}
         return RustPaths((name for name in self.code if name.endswith(".rs")), crates, self.read, lambda name: [(file, at) for file, places in self._defined.get(name, {}).items() if file.endswith(".rs") for at in places])
 
@@ -131,12 +129,12 @@ class Sources:
         don't say it, or name several."""
         words = re.split(r"\s*(?:\??\.|::)\s*", word)
         if near.endswith(".rs"):
-            found = self._rust.places(words[word.startswith("self."):], near)
+            found = self.rust.places(words, near, at)
         elif near.endswith(".go"):
             found = self.go.places(words, near, at)
         else:
             named = [part for part in words if part not in RECEIVERS]
-            found = self.scripts.places(named, near, words[0] in SELF) if named else []
+            found = self.scripts.places(named, near, words[0] in SELF, at=at) if named else []
         return found[0] if len(found) == 1 else None
 
     @functools.cached_property
@@ -158,19 +156,16 @@ class Sources:
             return Answer()
         code = self.read(place[0])
         start = first_mark(code, place[1])
-        if not code.python or not (value := VALUE.match(code.bare, start)):
-            return Answer(code.block(start), file=place[0])
-        if further and value["viewed"] and (viewed := self._answer(self.place(value["viewed"], place[0]), False)).text:
+        if not code.python or WRITTEN.match(code.bare, start):
+            return Answer(code.block(start), file=place[0], start=start)
+        if further and (value := VIEWED.match(code.bare, start)) and (viewed := self._answer(self.place(value[1], place[0], start), False)).text:
             return viewed  # `orders = Orders.as_view("orders")`
-        at = value.end("viewed") if value["viewed"] else value.end()
-        while (step := STEP.search(code.bare, at)) and step[0] != "\n":
-            at = code.end(step.start()) + 1
-        return Answer(code.text[start:step.start() if step else len(code.text)], file=place[0])
+        return Answer(code.text[start:code.until(place[1])], file=place[0], start=start)
 
-    def in_front(self, text: str, near: str) -> str:
-        """What the decorators and dependencies of a Python function do, which its own code only names."""
+    def in_front(self, text: str, near: str, at: int) -> str:
+        """What the decorators and dependencies of a Python function do that stands at this place, which its own code only names."""
         words = dict.fromkeys(match[1] for match in NEEDED.finditer(text)) if near.endswith(".py") else ()
-        return "\n".join(filter(None, (self.definition(word, near).text for word in words)))
+        return "\n".join(filter(None, (self.definition(word, near, at).text for word in words)))
 
     def follow(self, name: str, code: Code, spans: list[tuple[int, int]]) -> Answer:
         """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
@@ -192,7 +187,7 @@ class Sources:
                 if word in answers:
                     own.append(found.text)
                     file, missing = found.file or file, word
-                    front.append(self.in_front(found.text, found.file))
+                    front.append(self.in_front(found.text, found.file, found.start))
                 else:
                     front.append(found.text)
         return Answer("\n".join(filter(None, own)), "\n".join(filter(None, front)), None if any(own) else missing, file)
@@ -206,7 +201,8 @@ class Sources:
                 source = FROM.match(code.text, close + 1)
                 for start, end in code.parts(match.start("list")):
                     own, _, given = code.text[start:end].partition(" as ")
-                    text = self.definition(source[2] if source and source[2] else (given if source else own).strip() or own.strip(), name).text
+                    found = self.scripts.exported(name, given.strip() or own.strip()) if not source or source[1] else []
+                    text = (self.definition(source[2], name, start) if source and source[2] else self._answer(found[0] if len(found) == 1 else None)).text
                     yield given.strip() or own.strip(), start, Answer(code.text[match.start():source.end() if source else close + 1] + "\n" + text, missing=None if text else own.strip())
                 continue
             answer = Answer(code.block(match.start()))

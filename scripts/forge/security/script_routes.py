@@ -59,7 +59,9 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
                 prefix = "".join(addresses(code, *spans[0], True)[:1])
             elif link in ("use", "guard") and spans and code.bare[spans[0][0]] not in "\"'`":
                 asks += code.text[at:code.end(opening) + 1]
-        yield Scope(0, 0, match["name"] or "", prefix, asks), match.end() - 1, end + 1
+        if (name := match["name"]) and (later := re.search(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*prefix\s*(\()", code.bare)) and (spans := code.parts(later.start(1))):
+            prefix = "".join(addresses(code, *spans[0], True)[:1])  # Koa's `router.prefix("/users")` holds for all routes of the router.
+        yield Scope(0, 0, name or "", prefix, asks), match.end() - 1, end + 1
 
 
 def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], list[tuple[int, int]]]:
@@ -79,7 +81,7 @@ def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         span = match.start("open"), code.end(match.start("open")) + 1
         entries = code.entries(span[0])
         within = code.text[slice(*(entries.get("options") or entries.get("config") or (0, 0)))]  # A site that shows what an API takes lists methods and paths as well, and nothing that answers.
-        if "method" in entries and entries.keys() & {"path", "url"} and ("handler" in entries or HANDLED.search(within if within[:1] in ("", "{") else sources.definition(within, name).text)):
+        if "method" in entries and entries.keys() & {"path", "url"} and ("handler" in entries or HANDLED.search(within if within[:1] in ("", "{") else sources.definition(within, name, span[0]).text)):
             places, rest = _entry(code, span)
             behind = sources.follow(name, code, rest) if rest[-1] != span else Answer()
             yield from (Door(verb, one, name, sources.line(name, span[0]), f"{code.text[slice(*span)]}\n{behind.text}", behind.front, behind.missing, opening=span[0]) for verb, one in places)
@@ -136,7 +138,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             elif link == "route" and shape == "{":
                 places, rest = _entry(code, first)
             elif link == "openapi" and rest:
-                about = code.text[slice(*first)] + sources.definition(code.bare[slice(*first)], name).text
+                about = code.text[slice(*first)] + sources.definition(code.bare[slice(*first)], name, first[0]).text
                 found = re.search(r"\bmethod\s*:\s*[\"'`](\w+)", about), re.search(r"\bpath\s*:\s*[\"'`]([^\"'`]+)", about)
                 places = [(found[0][1].upper(), found[1][1])] if found[0] and found[1] else []
             elif link == "route" and not rest:

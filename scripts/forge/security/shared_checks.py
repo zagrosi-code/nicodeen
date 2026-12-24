@@ -46,7 +46,7 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
             elif found := HANDED_ON.search(code.text):
                 rows.append({"file": name, "line": sources.line(name, found.start()), "text": f"{found[0]}{note}", "fingerprint": hashed(found[0], whole)})
             else:
-                row(name, 0, "\n".join(sources.definition(word, name).text for word in dict.fromkeys(WORD.findall(code.bare)) if word not in NO_NAME), note, whole=whole)
+                row(name, 0, "\n".join(sources.definition(word, name, at).text for word, at in {match[0]: match.start() for match in WORD.finditer(code.bare)}.items() if word not in NO_NAME), note, whole=whole)
             continue
         for match in IN_FRONT.finditer(code.text):
             opening = match.start("open") if match["open"] else match.start("call") if match["call"] else None
@@ -58,7 +58,7 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
                 row(name, match.start(), match["set"] or match["classes"] or match["django"])
             elif match["given"] or match["made"]:
                 if asks := re.search(r"\b(?:dependencies|auth)\s*=[\s\S]*", code.text[opening:code.end(opening)]):
-                    row(name, match.start(), asks[0], whole=f"{asks[0]}\n{sources.in_front(asks[0], name)}")
+                    row(name, match.start(), asks[0], whole=f"{asks[0]}\n{sources.in_front(asks[0], name, opening)}")
             else:
                 spans = code.parts(opening)
                 under = (addresses(code, *spans[0], False) or [""])[0].rstrip("/*") if spans else ""

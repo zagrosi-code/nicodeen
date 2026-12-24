@@ -1,5 +1,7 @@
 """Which function a name leads to: the one that the project's own imports, exports and types name, and never a neighbour that is only called the same."""
 
+import re
+
 import pytest
 from adopt_support import forge
 from test_undo import write
@@ -77,3 +79,107 @@ def test_a_name_that_the_project_does_not_explain_leads_nowhere(tmp_path, files,
     write(tmp_path, files)
     [door] = forge.security_scan.scan(tmp_path)[0]["doors"]
     assert (door["check"], door["not_found"]) == (None, name)
+
+
+ASKS = "if (!req.user) return res.status(401).end();"
+GIN = "package main\n\nimport \"github.com/gin-gonic/gin\"\n\n"
+GO_ASKS = "(c *gin.Context) {\n\tif c.GetHeader(\"Authorization\") == \"\" {\n\t\tc.AbortWithStatus(401)\n\t}\n}\n"
+
+
+def js(**files: str) -> dict[str, str]:
+    """An Express application whose files are named without their ending: `orders` is src/orders.ts."""
+    return PACKAGE | {f"src/{name.replace('__', '/')}.ts": text for name, text in files.items()}
+
+
+# Two functions of one name, only one of which asks who is calling. What each address says: whether its function asks, or the name whose function nothing in the project shows.
+TWO_OF_A_NAME = {
+    "a parameter of each function": (
+        js(routes="import { Admin } from './admin';\nimport type { Orders } from './orders';\nexport function adminRoutes(app, c: Admin) {\n  app.get('/admin', c.list);\n}\nexport const orderRoutes = (app, c: Orders) => {\n  app.get('/orders', c.list);\n};\n",
+           admin=f"export class Admin {{\n  list = (req, res) => {{ {ASKS} }};\n}}\n", orders="export class Orders {\n  list = (req, res) => { res.json([]); };\n}\n"),
+        {"/admin": True, "/orders": False}),
+    "a field that each class is given": (
+        js(routes="import { Admin } from './admin';\nimport { Orders } from './orders';\nexport class AdminRoutes {\n  constructor(private readonly c: Admin) {\n    router.get('/admin', this.c.list);\n  }\n}\n"
+                  "export class OrderRoutes {\n  constructor(private readonly c: Orders) {\n    router.get('/orders', this.c.list);\n  }\n}\n",
+           admin=f"export class Admin {{\n  list = (req, res) => {{ {ASKS} }};\n}}\n", orders="export class Orders {\n  list = (req, res) => { res.json([]); };\n}\n"),
+        {"/admin": True, "/orders": False}),
+    "a parameter of each function in Python": (
+        {"shop/__init__.py": "", "shop/users.py": "class Users:\n    async def list(self, request):\n        if not request.state.user:\n            raise HTTPException(status_code=401)\n", "shop/orders.py": "class Orders:\n    async def list(self):\n        return []\n",
+         "shop/routes.py": "from fastapi import FastAPI\nfrom shop.users import Users\nfrom shop.orders import Orders\n\ndef user_routes(app: FastAPI, c: Users = Users()):\n    app.add_api_route('/users', c.list, methods=['GET'])\n\n"
+                           "def order_routes(app: FastAPI, c: Orders = Orders()):\n    app.add_api_route('/orders', c.list, methods=['GET'])\n"},
+        {"/users": True, "/orders": False}),
+    "a variable of each function": (
+        js(routes="const { Users } = require('./users');\nexports.userRoutes = (app) => {\n  const handler = new Users();\n  app.get('/users', handler.list);\n};\nexports.orderRoutes = (app) => {\n  const handler = container.resolve('orders');\n  app.get('/orders', handler.list);\n};\n",
+           users=f"class Users {{\n  list(req, res) {{ {ASKS} }}\n}}\nmodule.exports = {{ Users }};\n"),
+        {"/users": True, "/orders": "handler.list"}),
+    "what each function requires": (
+        js(routes="exports.users = (app) => {\n  const { list } = require('./users');\n  app.get('/users', list);\n};\nexports.orders = (app) => {\n  const { list } = require('./orders');\n  app.get('/orders', list);\n};\n",
+           users="exports.list = (req, res) => res.json([]);\n", orders=f"exports.list = (req, res) => {{ {ASKS} }};\n"),
+        {"/users": False, "/orders": True}),
+    "a function that a module keeps for itself": (
+        js(app="import { getUser } from './users';\napp.get('/users/:id', getUser);\n", users__index="export * from './session';\nexport * from './people';\n",
+           users__session=f"const getUser = (req, res) => {{ {ASKS} }};\nexport const signOut = (req, res) => getUser(req, res);\n", users__people="export const getUser = (req, res) => res.json(db.one(req.params.id));\n"),
+        {"/users/:id": False}),
+    "a function that its module hands out bare and, in an object, behind a check": (
+        js(app="import { remove } from './orders';\napp.delete('/orders/:id', remove);\n",
+           orders=f"const requireUser = (next) => (req, res) => {{ {ASKS} next(req, res); }};\nexport async function remove(req, res) {{\n  await db.orders.delete(1);\n}}\nexport default {{ remove: requireUser(remove) }};\n"),
+        {"/orders/:id": False}),
+    "an import that is only a comment": (
+        js(app="import { list } from './open';\n// import { list } from './closed';\napp.get('/orders', list);\n", open="export function list(req, res) { res.json([]); }\n", closed=f"export function list(req, res) {{ {ASKS} }}\n"),
+        {"/orders": False}),
+    "a method that a class takes from the one above it": (
+        js(orders=f"import {{ Base }} from './base';\nconst admin = {{\n  list(req, res) {{ {ASKS} }},\n}};\nexport class Orders extends Base {{\n  constructor() {{\n    super();\n    router.get('/orders', this.list);\n    router.get('/admin', admin.list);\n  }}\n}}\n",
+           base="export class Base {\n  list = (req, res) => { res.json([]); };\n}\n"),
+        {"/orders": False, "/admin": True}),
+    "a value that only holds under a condition": (
+        js(app="import { closed, open } from './orders';\nlet list = closed;\nif (process.env.DEMO) list = open;\napp.get('/orders', list);\n", orders=f"export const open = (req, res) => res.json([]);\nexport const closed = (req, res) => {{ {ASKS} }};\n"),
+        {"/orders": "list"}),
+    "two values that Go gives at once": (
+        {"go.mod": "module shop\n", "main.go": f'{GIN}func main() {{\n\tr := gin.New()\n\tusers, orders := NewUsers(), NewOrders()\n\tr.GET("/users", users.List)\n\tr.GET("/orders", orders.List)\n}}\n\ntype Users struct{{}}\ntype Orders struct{{}}\n\n'
+                   f"func NewUsers() *Users {{ return &Users{{}} }}\nfunc NewOrders() *Orders {{ return &Orders{{}} }}\n\nfunc (h *Users) List{GO_ASKS}\nfunc (h *Orders) List(c *gin.Context) {{ c.JSON(200, nil) }}\n"},
+        {"/users": True, "/orders": False}),
+    "a variable of Go that another package makes": (
+        {"go.mod": "module shop\n", "main.go": 'package main\n\nimport (\n\t"github.com/gin-gonic/gin"\n\t"shop/users"\n\t"example.com/other/orders"\n)\n\nfunc main() {\n\tr := gin.New()\n\t{\n\t\th := users.New()\n\t\tr.GET("/users", h.List)\n\t}\n\t{\n\t\th := orders.New()\n\t\tr.GET("/orders", h.List)\n\t}\n}\n',
+         "users/users.go": f'package users\n\nimport "github.com/gin-gonic/gin"\n\ntype API struct{{}}\n\nfunc New() *API {{ return &API{{}} }}\n\nfunc (h *API) List{GO_ASKS}'},
+        {"/users": True, "/orders": "h.List"}),
+    "a parameter of Go beside a function": (
+        {"go.mod": "module shop\n", "main.go": f'{GIN}func main() {{\n\tr := gin.New()\n\tadd(r, open)\n\tr.GET("/admin", list)\n}}\n\nfunc add(r *gin.Engine, list gin.HandlerFunc) {{\n\tr.GET("/orders", list)\n}}\n\nfunc open(c *gin.Context) {{ c.JSON(200, nil) }}\n\nfunc list{GO_ASKS}'},
+        {"/admin": True, "/orders": "list"}),
+    "a method of Rust beside a function": (
+        {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n', "src/handlers.rs": "pub async fn list() -> &'static str { \"orders\" }\n",
+         "src/main.rs": "mod handlers;\nuse axum::{routing::get, Router};\nuse crate::handlers::*;\n\nstruct Admin;\n\nimpl Admin {\n    async fn list(user: Option<User>) -> StatusCode {\n        if user.is_none() { return StatusCode::UNAUTHORIZED; }\n        StatusCode::OK\n    }\n}\n\n"
+                        "async fn main() {\n    let app = Router::new().route(\"/orders\", get(list)).route(\"/admin\", get(Admin::list));\n}\n"},
+        {"/orders": False, "/admin": True}),
+}
+
+
+@pytest.mark.parametrize("case", TWO_OF_A_NAME)
+def test_a_name_means_what_it_stands_for_where_it_is_used(tmp_path, case):
+    files, expected = TWO_OF_A_NAME[case]
+    write(tmp_path, files)
+    assert {door["path"]: door.get("not_found") or bool(door["check"]) for door in forge.security_scan.scan(tmp_path)[0]["doors"]} == expected
+
+
+# A name marked with @@, and the place that gives it its value with >><<, if one does.
+IN_FORCE = {
+    "the closest block": (".ts", "const list = 1;\nfunction a() {\n  const >>list<< = 2;\n  use(@@list);\n}\n"),
+    "the file, behind that block": (".ts", "const >>list<< = 1;\nfunction a() {\n  const list = 2;\n}\nuse(@@list);\n"),
+    "the last before it": (".py", "handler = open\n>>handler<< = wrap(closed)\nuse(@@handler)\nhandler = other\n"),
+    "what a value names itself stood for before": (".ts", "import { >>list<< } from './orders';\nfunction a() {}\nlist = wrap(@@list);\n"),
+    "a parameter with a type": (".ts", "import { list } from './orders';\nconst add = (app, >>list<<: Handler) => {\n  app.get('/', @@list);\n};\n"),
+    "a parameter that has a value of its own": (".py", "from shop import orders\n\ndef add(app, >>orders<<: Orders = Orders()):\n    app.route(@@orders)\n"),
+    "what a loop takes in turn": (".ts", "import { router } from './shop';\nfor (const >>router<< of all) app.use(@@router);\n"),
+    "an entry of the same name": (".ts", "import { >>list<< } from './orders';\nconst routes = { list: open };\nuse(@@list);\n"),
+    "a function behind its use": (".ts", "app.register(@@orders);\nasync function >>orders<<(app) {}\n"),
+    "Go's variable in front of its package": (".go", 'import "shop/orders"\nfunc main() {\n\t>>orders<< := orders.New()\n\tr.GET("/", @@orders.List)\n}\n'),
+    "Go's package before that variable": (".go", 'import "shop/orders"\nfunc main() {\n\torders := @@orders.New()\n}\n'),
+    "a variable that only a header has": (".go", "func a(>>user<< *User) {\n\tif user := find(); user != nil {\n\t}\n\tuse(@@user)\n}\n"),
+}
+
+
+@pytest.mark.parametrize("case", IN_FORCE)
+def test_the_binding_in_force_decides(case):
+    suffix, marked = IN_FORCE[case]
+    used, given = re.sub(">>|<<", "", marked), re.sub("@@|<<", "", marked)
+    code, at = forge.scanned_code.Code(used.replace("@@", ""), suffix), used.index("@@")
+    found = forge.constants.in_force(code, re.match(r"\w+", code.text[at:])[0], at)
+    assert (found[1] if found else -1) == given.find(">>")

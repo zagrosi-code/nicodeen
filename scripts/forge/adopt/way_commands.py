@@ -25,6 +25,7 @@ RUNS = re.compile(r"\bfn\s+(?:run|exec|execute|call|handle|process|invoke|start|
 ARM = re.compile(r"\b(?P<enum>\w+)::(?P<name>[A-Z]\w*)\b\s*(?:\{[^{}]*\}|\([^()]*\))?\s*(?:if\b[^=\n]*)?=>\s*(?P<does>\{?\s*(?:(?P<calls>(?:\w+::)+[a-z_]\w*|[a-z_]\w*)\s*(?:::<[^>]*>\s*)?\()?)")
 STEP = re.compile(r"[(\[{,\n}]")
 ALONE = re.compile(r"(?:^|/)(?:management/commands|src/bin)/|(?:^|/)cmd/[^/]+/main\.go$|\.rake$|(?:^|/)Rakefile$")  # Programs of their own, no part of another.
+NAMES = ("name", "id", "dag_id", "actor_name")  # By which a decorator says what its command or job is called.
 GIVEN = re.compile(r"[a-zA-Z]{0,2}[\"']")
 MADE = re.compile(r"(?<![\w.@])(?:\w+\.)*(?P<on>\w+)\.command\s*(?P<open>\()")
 FUNCTION = re.compile(r"\s*\(\s*(?:\w+\.)*(?P<own>\w+)\s*\)")
@@ -43,23 +44,20 @@ def decorated(project: Project) -> Iterator[Way]:
             if given := FUNCTION.match(code.bare, code.end(made.start("open")) + 1):
                 own = first_name(code, made.start("open")) or kebab(given["own"])
                 yield Way("command", f"command {clicked.name(name, made['on'], '', own)}", name, code.line(made.start()), code.block(made.start()))
-        seen = set()
-        for mark in _python_routes.DECORATOR.finditer(code.bare):
-            kind, needs = _patterns.DECORATED.get(mark["verb"], (None, None))
-            if kind is None or not (needs.search(text) or needs.search(project.packages)):
-                continue
-            after = code.end(mark.start("open")) + 1 if mark["open"] else mark.end()
-            written = re.compile(r"(?:\s*@[^\n]*(?:\n(?![ \t]*(?:@|(?:async\s+)?def\b))[^\n]*)*)*\s*(?:async\s+)?def\s+(\w+)").match(code.bare, after)
-            if not written or (kind, written.start(1)) in seen:
-                continue
-            seen.add((kind, written.start(1)))
-            place = name_part(code, mark.start("open")) if mark["open"] else None
-            if place and kind != "command" and not GIVEN.match(code.bare, place[0]) and "=" not in code.bare[mark.start("open"):place[0]]:
-                place = None  # What a job is given first may be when it runs.
-            own = place and called(code, *place) or (kebab(written[1]) if kind == "command" else written[1])
-            group = mark["on"].rstrip(".").rpartition(".")[2]
-            own = clicked.name(name, group, written[1], own) if kind == "command" else own
-            yield Way(kind, f"{kind} {own}", name, code.line(mark.start("verb")), code.block(mark.start()))
+        for marks, written in _python_routes.decorated(code):
+            seen = set()
+            for mark in marks if written["kind"] == "def" else ():
+                kind, needs = _patterns.DECORATED.get(mark["verb"], (None, None))
+                if kind is None or kind in seen or not (needs.search(text) or needs.search(project.packages)):
+                    continue
+                seen.add(kind)
+                place = name_part(code, mark.start("open"), keys=NAMES) if mark["open"] else None
+                if place and "=" not in code.bare[mark.start("open"):place[0]] and (mark["verb"] == "scheduled_job" or kind != "command" and not GIVEN.match(code.bare, place[0])):
+                    place = None  # What a job is given first may be when it runs.
+                own = place and called(code, *place) or (kebab(written["name"]) if kind == "command" else written["name"])
+                group = mark["on"].rstrip(".").rpartition(".")[2]
+                own = clicked.name(name, group, written["name"], own) if kind == "command" else own
+                yield Way(kind, f"{kind} {own}", name, code.line(mark.start("verb")), code.block(mark.start()))
 
 
 def programs(project: Project, parts: list[str]) -> Iterator[Way]:

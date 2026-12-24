@@ -13,10 +13,11 @@ from pathlib import PurePosixPath
 import posixpath
 import re
 import sys
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..changes import integrity as _integrity
 from ..testing import line_mutants as _line_mutants
+from .scanned_code import Code
 
 SCRIPTS = _integrity.JS_SUFFIXES
 FRAMES = frozenset({".vue", ".svelte", ".astro"})
@@ -32,7 +33,16 @@ STARS = re.compile(r"\bexport\s*\*\s*from\s*[\"'](?P<script>[^\"'\n]+)[\"']|^[ \
 PACKAGED = re.compile(r"(?:@[^/]+/)?[^/]+")
 CONFIGS = ("tsconfig.json", "jsconfig.json", "tsconfig.base.json")
 BUILT = re.compile(r"^(?:dist|build|lib|out|es|esm|cjs)/(?:(?:esm|cjs|es|umd|src)/)*")
+LAST = re.compile(r"[\s\S]*\b(?P<word>import|export)\b")
 Given = tuple[str, str]  # The module that a name comes from and what it is called there.
+
+
+class Statement(NamedTuple):
+    """One import, or an export of what another module has: from where to where it goes and what gives each name in it."""
+    start: int
+    end: int
+    exported: bool
+    names: dict[str, Given]
 
 
 def _held(text: str) -> dict[str, Any]:
@@ -68,10 +78,10 @@ def _matched(path: str, given: Mapping[str, Any]) -> Iterator[tuple[Any, str]]:
 
 
 class ModuleFiles:
-    """The modules of a project: `code` holds its files, `names` all that it has and `text` reads one."""
+    """The modules of a project: `code` holds its files, `names` all that it has, `text` reads one and `read` gives its code."""
 
-    def __init__(self, code: Mapping[str, str], names: list[str], text: Callable[[str], str]) -> None:
-        self.code, self.text = code, text
+    def __init__(self, code: Mapping[str, str], names: list[str], text: Callable[[str], str], read: Callable[[str], Code]) -> None:
+        self.code, self.text, self.read = code, text, read
         self.names = {name for name in names if SETTINGS.search(name)}
         self.needs = [name for name in names if NEEDS.search(name)]
         self.files: dict[str, list[str]] = defaultdict(list)
@@ -80,7 +90,6 @@ class ModuleFiles:
             self.files[MODULE.sub("", name)].append(name)
             if name.endswith(".py"):
                 self.folders.update(_above(name))
-        self._imports: dict[str, dict[str, Given]] = {}
 
     def file(self, module: str, near: str) -> str | None:
         """The file of a module, which `near` imports. Where a script has it as well as a component, that is the script."""
@@ -88,28 +97,49 @@ class ModuleFiles:
         found = [name for name in self.files.get(module[1:], ()) if PurePosixPath(name).suffix in kind and name != near] if module.startswith("/") else []
         return min(found, key=lambda name: (PurePosixPath(name).suffix in FRAMES, len(name), name), default=None)
 
+    @functools.cache
+    def _statements(self, near: str) -> list[Statement]:
+        """The imports of a file and what it hands on of other modules."""
+        found, code = [], self.read(near)
+        text = code.text
+        for match in IMPORTS.finditer(text):
+            start, exported, listed, names = match.start(), False, "", {}
+            if code.bare[max(start, match.start(1) - 1, match.start("module"), match.start("whole"))] == "_":  # It stands in a string.
+                continue
+            if match["script"]:
+                last = LAST.match(text, start, match.end("names"))  # What declares a type can stand in front, with no sign between them.
+                start, begins = (last.start("word"), last.end()) if last else (start, match.start("names"))
+                exported, module = text.startswith("export", start), self.script(match["script"], near)
+                head, _, listed = text[begins:match.end("names")].partition("{")
+                names |= {one["name"]: (module, match["part"] or "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head.replace("*", "")))}
+            elif match["module"]:
+                module, listed = self.python(match["module"], near), match["taken"]
+            else:
+                for path, _, alias in (re.sub(r"\s+as\s+", " as ", one.strip()).partition(" as ") for one in match["whole"].split(",")):
+                    names |= {one: (self.python(module, near), "") for one, module in ([(alias, path)] if alias else [(path.partition(".")[0],) * 2, (path, path)])}
+            names |= {one["alias"] or one["name"]: (module, one["name"]) for one in IMPORTED.finditer(listed)}
+            found.append(Statement(start, match.end(), exported, names))
+        return found
+
+    @functools.cache
     def imports(self, near: str) -> dict[str, Given]:
         """The names that a file imports or hands on, each with its module and what it is called there: "default" is what a script hands out as a whole,
         and "" a module of Python itself. A module of the project's own begins with a slash."""
-        if near not in self._imports:
-            names = self._imports[near] = {}
-            for match in IMPORTS.finditer(self.code[near] if near in self.code else self.text(near)):
-                if match["script"]:
-                    module = self.script(match["script"], near)
-                    head, _, listed = match["names"].partition("{")
-                    names |= {one["name"]: (module, match["part"] or "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head.replace("*", "")))}
-                elif match["module"]:
-                    module, listed = self.python(match["module"], near), re.sub(r"#[^\n]*", "", match["taken"])
-                else:
-                    listed = ""
-                    for path, _, alias in (one.strip().partition(" as ") for one in match["whole"].split(",")):
-                        names[alias.strip() or path.partition(".")[0]] = names[alias.strip() or path.strip()] = (self.python(path.strip(), near), "")
-                names |= {one["alias"] or one["name"]: (module, one["name"]) for one in IMPORTED.finditer(re.sub(r"/[/*].*", "", listed))}
-        return self._imports[near]
+        return {name: given for one in self._statements(near) for name, given in one.names.items()}
 
+    def imported(self, near: str, name: str, at: int) -> Given | None:
+        """What the import at a place of a file gives a name."""
+        return next((one.names.get(name) for one in self._statements(near) if one.start <= at < one.end), None)
+
+    @functools.cache
+    def exported(self, near: str) -> dict[str, Given]:
+        """What a script hands on of other modules, by its name there."""
+        return {name: given for one in self._statements(near) if one.exported for name, given in one.names.items()}
+
+    @functools.cache
     def stars(self, near: str) -> list[str]:
         """The modules of which a file hands on everything."""
-        return [self.script(match["script"], near) if match["script"] else self.python(match["module"], near) for match in STARS.finditer(self.code.get(near, ""))]
+        return [self.script(match["script"], near) if match["script"] else self.python(match["module"], near) for match in STARS.finditer(self.read(near).text)]
 
     def python(self, dotted: str, near: str) -> str:
         """The module that Python finds under `shop.orders`, or under `..orders`."""

@@ -26,6 +26,9 @@ _BRACKET = re.compile(r"[()\[\]{}]")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 _STEP = re.compile(r"[,(\[{]")
 _END = re.compile(r"[;()\[\]{}]")
+_STOP = re.compile(r"[;()\[\]{}\n]")
+_OPEN = re.compile(r"(?:[-=.,?:&|+*/%<>!\\]|\b(?:await|new|and|or|not|in))[ \t]*$")  # What ends a line that goes on in the next,
+_ON = re.compile(r"\s*(?:[-=.,?:&|+*/%<>{]|(?:as|satisfies|instanceof|in|and|or)\b)")  # and what begins one that goes on with the line above.
 _LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
 _CALLED = re.compile(r"(?P<on>[\w$]*|\))\s*[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # What stands in front of a call: its router, or the end of the call before it.
 _KEY = re.compile(r"(?:async\s+)?[\"']?([\w$]+)[\"']?\s*(?::\s*)?")
@@ -195,6 +198,18 @@ class Code:
                 break
         return self.text[start:min(at, limit) if step else limit]
 
+    def until(self, start: int) -> int:
+        """Where the value or the statement ends that goes on here."""
+        at = start
+        while step := _STOP.search(self.bare, at):
+            if step[0] in "([{":
+                at = self.end(step.start()) + 1
+            elif step[0] == "\n" and (_OPEN.search(self.bare, max(start, step.start() - 40), step.start()) or not self.python and _ON.match(self.bare, step.end())):
+                at = step.end()
+            else:
+                return step.start()
+        return len(self.bare)
+
     def _indented(self, start: int, longest: int) -> str:
         first = self.text.rfind("\n", 0, start) + 1
         at, depth, opened = first, None, False
@@ -259,6 +274,7 @@ class Answer(NamedTuple):
     front: str = ""
     missing: str | None = None  # The name of the function that answers, when its code was not found.
     file: str = ""
+    start: int = 0  # Where in that file its code begins.
 
 
 def hashed(*texts: str) -> str:

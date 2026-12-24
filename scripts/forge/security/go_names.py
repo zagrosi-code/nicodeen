@@ -13,9 +13,11 @@ import posixpath
 import re
 from typing import NamedTuple
 
+from . import constants as _constants
 from .scanned_code import Code
 
 Place = tuple[str, int]  # A file and where in it.
+Block = tuple[int, int]
 IMPORT = re.compile(r"^\s*(?:import\s+)?(?:(?P<alias>\w+)\s+)?\"(?P<path>[^\"\n]+)\"\s*$", re.MULTILINE)
 MODULE = re.compile(r"^module\s+\"?([^\s\"]+)", re.MULTILINE)
 FUNCTION = re.compile(r"^func\s+(?:\(\s*(?:\w+\s+)?\*?(?P<type>\w+)(?:\[[^\]\n]*\])?\s*\)\s*)?(?P<name>\w+)\s*(?:\[[^\]\n]*\]\s*)?(?P<open>\()", re.MULTILINE)
@@ -23,6 +25,8 @@ STRUCT = re.compile(r"^(?:type\s+|\t)(?P<name>\w+)(?:\[[^\]\n]*\])?\s+struct\s*(
 RESULT = re.compile(r"\s*(?:\(\s*(?:\w+\s+)?)?\*?(?P<type>[A-Za-z_][\w.]*)")
 EMBEDDED = re.compile(r"^\s*\*?(?P<type>(?:\w+\.)?\w+)\s*(?:_*`[^`\n]*`)?\s*$", re.MULTILINE)
 TYPED = r"[ \t]+(?:\.\.\.)?\*?(?P<type>[A-Za-z_][\w.]*)"
+KIND = re.compile(rf"(?:\s*,\s*\w+)*{TYPED}")  # What stands behind a name that is given a type: `list, get Handler`.
+GIVEN = re.compile(r"\w+(?P<more>(?:[ \t]*,[ \t]*[\w*.]+)*)[ \t]*:?=(?!=)[ \t]*")
 RETURN = re.compile(r"\breturn[ \t]+")
 STEPS = 8
 
@@ -77,14 +81,15 @@ class GoNames:
         return found
 
     def places(self, words: list[str], near: str, at: int | None = None, steps: int = STEPS) -> list[Place]:
-        """Where the function is written that a file calls so at this place, or at its end."""
+        """Where the function is written that a file calls so at this place, or at its top."""
         *front, name = words
-        code = self.read(near)
-        at = len(code.bare) if at is None else at
+        given = self._variable(near, words[0], at)
         if not front:
-            made = [match.start() for match in re.finditer(rf"\b{re.escape(name)}\s*:?=\s*func\b", code.bare[:at]) if match.start() > self._function(code, at)]
-            return [(near, made[-1])] if made else list(self.functions(PurePosixPath(near).parent.as_posix()).get(("", name), ()))
-        if len(front) == 1 and front[0] in self.imports(near):
+            if not given:
+                return list(self.functions(PurePosixPath(near).parent.as_posix()).get(("", name), ()))
+            value = self.value(near, given[0])
+            return [(near, given[0])] if value and re.match(r"func\b", self.read(near).bare[value[0]:value[1]]) else self.function(near, *value, steps - 1) if value and steps else []
+        if len(front) == 1 and not given and front[0] in self.imports(near):
             folder = self.package(front[0], near)
             return list(self.functions(folder).get(("", name), ())) if folder else []
         return self.method(self.kind(front, near, at, steps), name)
@@ -107,32 +112,43 @@ class GoNames:
         folder = self.package(package, near) if dot else PurePosixPath(near).parent.as_posix()
         return Kind(folder, name) if folder is not None else Kind(self.imports(near).get(package, package), name, False)
 
-    def kind(self, words: list[str], near: str, at: int, steps: int = STEPS) -> Kind | None:
+    def kind(self, words: list[str], near: str, at: int | None, steps: int = STEPS) -> Kind | None:
         """The type of a variable at a place, or of a field in it."""
-        found = self._variable(words[0], near, at, steps - 1) if steps else None
+        found = self._kind(words[0], near, at, steps - 1) if steps else None
         for word in words[1:]:
             file, held = self.structs(found.package).get(found.name, ("", "")) if found and found.own else ("", "")
             field = re.search(rf"^\s*(?:\w+\s*,\s*)*{re.escape(word)}(?:\s*,\s*\w+)*{TYPED}|^\s*\*?(?P<whole>(?:\w+\.)?{re.escape(word)})\s*(?:_*`[^`\n]*`)?\s*$", held, re.MULTILINE)
             found = self.named(field["type"] or field["whole"], file) if field else None
         return found
 
-    @staticmethod
-    def _function(code: Code, at: int) -> int:
-        """Where the function begins that stands around a place."""
-        return max(code.bare.rfind("\nfunc ", 0, at) + 1, 0)
+    def _variable(self, file: str, name: str, at: int | None) -> tuple[int, int] | None:
+        """The place that gives a variable or a parameter of this name what it stands for at a place of a file, or at its top."""
+        code = self.read(file)
+        how, start, end = _constants.in_force(code, name, at) or ("", 0, 0)
+        return (start, end) if how not in ("", "imported") and not re.search(r"\b(?:func|type)\s*$", code.bare[max(0, start - 10):start]) else None
 
-    def _variable(self, name: str, near: str, at: int, steps: int) -> Kind | None:
-        code, word = self.read(near), re.escape(name)
-        start = self._function(code, at)
-        given = re.compile(rf"(?<![\w.]){word}[ \t]*(?:,[ \t]*\w+[ \t]*)*:?=(?!=)[ \t]*(?P<value>)|\bvar[ \t]+{word}{TYPED}|[(,]\s*{word}(?:\s*,\s*\w+)*{TYPED.replace('type', 'taken')}")
-        for match in reversed(list(given.finditer(code.bare, start, at))):
-            if found := self.valued(near, match.end("value"), None, steps) if match["value"] is not None else self.named(match["type"] or match["taken"], near):
-                return found
-        for file in self.folders.get(PurePosixPath(near).parent.as_posix(), ()):  # A variable of the package.
-            own = re.search(rf"^(?:var[ \t]+|\t){word}\b(?:[ \t]+\*?(?P<type>[A-Za-z_][\w.]*))?[ \t]*(?:=(?!=)[ \t]*(?P<value>)|$)", self.read(file).bare, re.MULTILINE)
-            if own and (own["type"] or own["value"] is not None):
-                return self.named(own["type"], file) if own["type"] else self.valued(file, own.end("value"), None, steps)
-        return None
+    def value(self, file: str, start: int) -> Block | None:
+        """What a variable is given whose name begins here: in `users, orders := NewUsers(), NewOrders()` the value at its own place. Of what one call gives
+        to several only the first is known."""
+        code = self.read(file)
+        if not (given := GIVEN.match(code.bare, start)):
+            return None
+        before = re.search(r"(?:[\w*.]+[ \t]*,[ \t]*)*$", code.bare[code.bare.rfind("\n", 0, start) + 1:start])[0].count(",")
+        values = [(given.end(), self._until(code, given.end()))]
+        while code.bare[values[-1][1]:values[-1][1] + 1] == ",":
+            values.append((values[-1][1] + 1, self._until(code, values[-1][1] + 1)))
+        return values[before] if before < len(values) in (1 - before, before + given["more"].count(",") + 1) else None
+
+    def _kind(self, name: str, near: str, at: int | None, steps: int) -> Kind | None:
+        """The type of a variable at a place of a file: one of the function around it, or one of the package."""
+        files = [near, *(file for file in self.folders.get(PurePosixPath(near).parent.as_posix(), ()) if file != near)]
+        file, given = next(((file, given) for file in files if (given := self._variable(file, name, at if file == near else None))), (near, None))
+        if not given:
+            return None
+        if typed := KIND.match(self.read(file).bare, given[1]):
+            return self.named(typed["type"], file)
+        value = self.value(file, given[0])
+        return self.valued(file, *value, steps) if value else None
 
     def valued(self, near: str, start: int, end: int | None = None, steps: int = STEPS) -> Kind | None:
         """The type of what stands here: `&Handler{db}`, `orders.New(db)`, `server.orders`."""

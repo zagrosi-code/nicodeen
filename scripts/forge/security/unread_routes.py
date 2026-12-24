@@ -13,8 +13,6 @@ from .route_files import JS, ROUTE_CALL
 from .security_doors import READERS
 from .unread_calls import unread_calls
 
-SHOWN = 5  # Files that a gap names.
-
 # Servers whose routes this list leaves out: what they are, the files that show one, what stands in them, and how to list the routes.
 _SCRIPT = r".*\.[cm]?[jt]sx?$"
 _MANIFEST = (r"(?:^|/)(?:package|composer)\.json$|(?:^|/)(?:Gemfile|go\.mod|Cargo\.toml|pyproject\.toml|requirements[\w.-]*\.txt|project\.clj|deps\.edn|pubspec\.yaml)$")
@@ -50,10 +48,6 @@ ROUTE_FILE = re.compile(r"(?:^|/)routes?/(?!\+)[^/]+\.[cm]?[jt]s$|(?:^|/)routes?
 ANY_ROUTE = re.compile(r"\b(?:app|router|server|fastify)\s*\[\s*[\w.]+(?:\(\))?\s*\]\s*\(")  # `router[method](path, handler)`
 
 
-def _some(names: list[str]) -> str:
-    return ", ".join(names[:SHOWN]) + (f" and {len(names) - SHOWN} more" if len(names) > SHOWN else "")
-
-
 def _holds(sources: Sources, name: str, pattern: re.Pattern[str]) -> re.Match[str] | None:
     """Where a file says this, and not in a comment if the file is of a kind whose routes are read."""
     text = sources.code.get(name)
@@ -78,10 +72,10 @@ def unread(sources: Sources, found: list[Door], aside: re.Pattern[str] | None = 
     if silent := [f"{name} (see {', '.join(calls[name][:3])})" if name in calls else name for name in sources.code if not (aside and aside.search(name))
                   and (name in calls or name not in files and ROUTE_FILE.search(name) and _holds(sources, name, ROUTE_CALL)
                        or PurePosixPath(name).suffix.lower() in JS and _holds(sources, name, ANY_ROUTE))]:
-        rows.append(f"Not every route could be read in {_some(silent)}: list them by hand.")
+        rows.append(f"Not every route could be read in {_wording.some(silent)}: list them by hand.")
     if sources.large:
-        rows.append(f"Files larger than 1 MiB: {_some(sources.large)}.")
+        rows.append(f"Files larger than 1 MiB: {_wording.some(sources.large)}.")
     code = [name for name in sources.code if PurePosixPath(name).suffix.lower() in _integrity.CODE_SUFFIXES]
     if code and not found:
-        rows.append(f"No route was found in {_wording.plural(len(code), 'code file')}" + (f", though {_some(listens)} listens for requests: list them by hand." if listens else "."))
+        rows.append(f"No route was found in {_wording.plural(len(code), 'code file')}" + (f", though {_wording.some(listens)} listens for requests: list them by hand." if listens else "."))
     return rows

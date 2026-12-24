@@ -15,6 +15,7 @@ from ..changes import integrity as _integrity
 from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
 from ..security import caller_checks as _caller_checks
+from ..security import constants as _constants
 from ..security import project_code as _project_code
 from ..security import python_routes as _python_routes
 from ..security import scanned_code as _scanned_code
@@ -23,6 +24,7 @@ from ..security import unread_routes as _unread_routes
 from . import code_places as _places
 from . import way_commands as _commands
 from . import way_groups as _groups
+from . import way_hung as _hung
 from . import way_mounts as _mounts
 from . import way_pages as _pages
 from . import way_patterns as _patterns
@@ -38,7 +40,7 @@ FIELDS = re.compile(rf"\btype\s+(?:Query|Mutation|Subscription)\b|{ROOTS.pattern
 SAID = re.compile(r"\"\"\"[\s\S]*?\"\"\"|\"(?:[^\"\\\n]|\\.)*\"|#[^\n]*")  # What a schema only tells its reader.
 SCHEMA_WORD = re.compile(r"\b(?:type|schema)\b")
 SCHEMA = 8 << 20  # A schema that a tool wrote can be long.
-STAR = re.compile(r"\bexport\s*\*\s*(?:as\s+(?P<name>\w+)\s+)?from\s*[\"'](?P<module>[^\"']+)[\"']")
+STAR = re.compile(r"\bexport\s*\*\s*as\s+(?P<name>\w+)\s+from\b")
 PUBLIC = {".go": re.compile(r"^(?:func|type)\s+(?P<name>[A-Z]\w*)", re.MULTILINE),
           ".rs": re.compile(r"^pub\s+(?:(?:async|unsafe|const)\s+)*(?:fn|struct|enum|trait|type|mod|use)\s+(?P<name>[\w:]+)", re.MULTILINE)}
 APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?P<app>\w+)\.urls\b")  # What a Django app configuration hands out.
@@ -90,19 +92,16 @@ def _place_of(project: Project, file: str, start: int, end: int, further: bool =
     code = project.sources.read(file)
     words = {match[0]: (bool(re.match(r"\s*\(", code.bare[match.end():end])), match.start())
              for match in _project_code.WORD.finditer(code.bare, start, end) if match[0] not in _project_code.NO_NAME}
-    for word, at in reversed([(word, at) for word, (called, at) in words.items() if not called] or [(word, at) for word, (_, at) in words.items()]):  # `wrap(handler)` is about the one it does not call.
-        parts = [part for part in re.split(r"\.|::", word) if part not in _project_code.RECEIVERS]
+    for word, at in reversed([(word, at) for word, (calls, at) in words.items() if not calls] or [(word, at) for word, (_, at) in words.items()]):  # `wrap(handler)` is about the one it does not call.
         if place := project.sources.place(word, file, at):
-            return place
-        given = re.search(rf"\b{parts[-1]}\s*=(?!=)\s*[^\n(]*(\()?", code.text) if parts and further else None
-        if given:
-            held = code.text.index("=", given.start()) + 1, code.end(given.start(1)) + 1 if given[1] else given.end()
-            if named := NAMED_CLASS.search(code.text, *held):  # `view = get_class("shop.views", "CartView")`
-                modules = project.sources.modules
-                module = modules.file(modules.python(named["module"], file), file)
+            there, modules = project.sources.read(place[0]), project.sources.modules
+            if there.python and (named := NAMED_CLASS.search(there.text, place[1], there.until(place[1]))):  # `view = get_class("shop.views", "CartView")`
+                module = modules.file(modules.python(named["module"], place[0]), place[0])
                 return project.sources.place(named["name"], module) if module else None
-            if place := _place_of(project, file, *held, False):
-                return place
+            return place
+        given = _constants.in_force(code, word, at) if further else None
+        if given and _constants.settled(code, word, given, at) and (start := _constants.value(code, given[2])) and (place := _place_of(project, file, start, code.until(start), False)):
+            return place  # `let list = get(orders::list);`
     return None
 
 
@@ -117,7 +116,7 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
                 line = code.line(match.start())
                 if len(spans) > 1 and (name, line) not in doors and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := _python_routes.django_address(code, *spans[0], True)):
                     for front in mounts.over(name, match.start("open")) or [""]:
-                        yield Way("route", f"GET {_mounts.under(front, path)}", name, line, code.text[match.start():code.end(match.start("open")) + 1])
+                        yield Way("route", f"GET {_hung.under(front, path)}", name, line, code.text[match.start():code.end(match.start("open")) + 1])
 
 
 def _routes(project: Project) -> Iterator[Way]:
@@ -159,8 +158,8 @@ def _routes(project: Project) -> Iterator[Way]:
 def _listed(code: _scanned_code.Code, match: re.Match[str]) -> list[str]:
     """The queues of a call that listens to several, `subscribe(["orders", "refunds"])`, or "" for the one that it names."""
     at = match.start("held" if "held" in match.re.groupindex else "name")
-    opened = re.compile(r"[\[{]\s*[\"'`]?$").search(code.bare, max(0, at - 100), at)
-    return [f"queue {own}" for span in code.parts(opened.start()) if (own := called(code, *span))] if opened else [""]
+    opened = re.compile(r"(?:[\[{]|(?<=KafkaConsumer)\()\s*[\"'`]?$").search(code.bare, max(0, at - 100), at)
+    return [f"queue {own}" for span in code.parts(opened.start()) if not re.match(r"\w+\s*=|\*", code.bare[slice(*span)]) and (own := called(code, *span))] if opened else [""]
 
 
 def _declared(project: Project) -> Iterator[Way]:
@@ -236,10 +235,10 @@ def _handed_out(project: Project, file: str, seen: set[str]) -> Iterator[tuple[s
     code = project.sources.read(file)
     for own, at, answer in project.sources.exports(file):
         yield own, file, code.line(at), answer.text
-    for star in STAR.finditer(code.text):
-        if star["name"]:
-            yield star["name"], file, code.line(star.start()), ""
-        elif star["module"].startswith(".") and (other := _entry(project, str(PurePosixPath(file).parent), star["module"])) and other not in seen:
+    for star in STAR.finditer(code.bare):
+        yield star["name"], file, code.line(star.start()), ""
+    for module in project.sources.modules.stars(file):
+        if (other := project.sources.modules.file(module, file)) and other not in seen:
             yield from _handed_out(project, other, seen)
 
 

@@ -40,6 +40,8 @@ DECLARED = {
     "click": ({"cli.py": 'import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\n@db.command()\ndef migrate_all(): ...\n@cli.command("send-mail")\n@click.option("--to")\ndef send(to): ...'},
               ["command db migrate-all", "command send-mail"]),
     "click, where a function is given to a group": ({"cli.py": 'import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\ndef purge_all(): ...\ndef clean_up(): ...\ndb.command("purge")(purge_all)\ncli.command()(clean_up)\n'}, ["command db purge", "command clean-up"]),
+    "click, with options over several lines": ({"cli.py": 'import click\n@click.group(\n    name="shop",\n    help="Manage the shop.",\n    short_help="Shop",\n    invoke_without_command=True,\n    no_args_is_help=True,\n    chain=False,\n    context_settings={\n        "auto_envvar_prefix": "SHOP",\n    },\n)\ndef cli(): ...\n'
+                                                         '@cli.group()\n@click.option(\n    "--region",\n    default="eu",\n    help="Region",\n)\ndef orders(region): ...\n@orders.command("ls")\ndef list_orders(): ...\n'}, ["command orders ls"]),
     "typer": ({"cli.py": "import typer\napp = typer.Typer()\n@app.command()\ndef clean_up(): ..."}, ["command clean-up"]),
     "django command": ({"shop/management/commands/close_orders.py": "class Command(BaseCommand):\n    pass"}, ["command close_orders"]),
     "cobra": ({"go.mod": "module x\nrequire github.com/spf13/cobra v1.9.0", "cmd/add.go": 'var add = &cobra.Command{\n\tUse:   "add [name]",\n\tShort: "Add",\n}'}, ["command add"]),
@@ -81,6 +83,13 @@ DECLARED = {
     "kafka": ({"package.json": '{"dependencies": {"kafkajs": "3"}}', "c.ts": 'await consumer.subscribe({ topic: "orders", fromBeginning: true })'}, ["queue orders"]),
     "kafka, several topics in one call": ({"package.json": '{"dependencies": {"kafkajs": "3"}}', "c.ts": 'await consumer.subscribe({ topics: ["orders", "refunds"] })', "requirements.txt": "kafka-python==3", "c.py": 'from kafka import KafkaConsumer\nconsumer = KafkaConsumer()\nconsumer.subscribe(["mails", "lines"])\n',
                                            "C.java": 'class C { @KafkaListener(topics = {"stock", "prices"}) void on(String m) {} }'}, ["queue orders", "queue refunds", "queue mails", "queue lines", "queue stock", "queue prices"]),
+    "kafka, topics that the consumer is made with": ({"a.py": 'from kafka import KafkaConsumer\none = KafkaConsumer("orders", "refunds", bootstrap_servers="x")\n', "b.py": 'from aiokafka import AIOKafkaConsumer\ntwo = AIOKafkaConsumer(\n    "clicks",\n    "views",\n    bootstrap_servers="x",\n)\n',
+                                                       "c.py": 'from confluent_kafka import Consumer\nTOPICS = ["stock"]\nthree = Consumer({"group.id": "g"})\nthree.subscribe(TOPICS)\n'},
+                                                      ["queue orders", "queue refunds", "queue clicks", "queue views", "queue ${TOPICS}"]),
+    "node-schedule": ({"package.json": '{"dependencies": {"node-schedule": "3"}}', "c.js": 'schedule.scheduleJob("nightly", "0 1 * * *", close);\nschedule.scheduleJob("0 2 * * *", clean);\n'}, ["schedule nightly", "schedule 0 2 * * *"]),
+    "names behind other words than name": ({"a.py": 'import dramatiq\n@dramatiq.actor(queue_name="low", actor_name="resize")\ndef resize_image(path): ...\n', "b.py": 'from apscheduler.schedulers.blocking import BlockingScheduler\nsched = BlockingScheduler()\n@sched.scheduled_job("interval", seconds=5)\ndef purge(): ...\n'
+                                                                                                                                                                       '@sched.scheduled_job("cron", id="nightly", hour=2)\ndef report(): ...\n', "c.py": 'from airflow.decorators import dag\n@dag(dag_id="orders_hourly", schedule="@hourly")\ndef etl(): ...\n@dag(schedule="@weekly")\ndef weekly(): ...\n'},
+                                           ["job resize", "schedule purge", "schedule nightly", "schedule orders_hourly", "schedule weekly"]),
     "kafka listener": ({"C.java": 'class C { @KafkaListener(topics = "orders", groupId = "a") void on(String m) {} }'}, ["queue orders"]),
     "socket.io": ({"package.json": '{"dependencies": {"socket.io": "5"}}', "s.ts": 'socket.on("disconnect", x); socket.on("move", y)'}, ["message move"]),
     "grpc": ({"a.proto": "service Orders {\n  rpc Get (Id) returns (Order);\n}\nservice Users {\n  rpc Get (Id) returns (User);\n}"}, ["rpc Orders.Get", "rpc Users.Get"]),
@@ -114,6 +123,8 @@ DECLARED = {
     "sql that drops": ({"db/1.sql": "create table orders (id int); create table old (id int);", "db/2.sql": "-- create table never (id int);\ndrop table if exists old;"}, ["table orders"]),
     "npm library": ({"package.json": '{"name": "kit", "main": "./dist/index.js"}', "src/index.ts": 'export { open } from "./open";\nexport * from "./shut";', "src/open.ts": "export function open() {}\nexport function hidden() {}",
                      "src/shut.ts": "export const shut = () => {}"}, ["export open", "export shut"]),
+    "npm library, whose files name each other from the top": ({"package.json": '{"name": "kit", "main": "./dist/index.js"}', "tsconfig.json": '{"compilerOptions": {"baseUrl": ".", "paths": {"~/*": ["src/*"]}}}', "src/index.ts": 'export * from "~/lib/open";\nexport * from "src/lib/shut";\n',
+                                                               "src/lib/open.ts": "export function open() {}\nfunction hidden() {}\n", "src/lib/shut.ts": "export const shut = () => {}\n"}, ["export open", "export shut"]),
     "a private package is no library": ({"package.json": '{"private": true, "main": "index.js"}', "index.js": "export const x = () => 1"}, []),
     "python library": ({"pyproject.toml": '[project]\nname = "kit"', "src/kit/__init__.py": 'from .core import open_all, _hidden\n', "src/kit/core.py": "def open_all(): ...\n"}, ["export open_all"]),
     "python library with a list": ({"pyproject.toml": '[project]\nname = "kit"', "kit/__init__.py": '__all__ = ["shut"]\nfrom .core import open_all, shut\n'}, ["export shut"]),
@@ -503,6 +514,12 @@ def test_commands_that_only_the_running_program_adds_are_told(tmp_path):
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [way.name for way in ways] == ["command pack"]
     assert "Which commands cli.py:8, cli.py:6 adds is only known when it runs: they show here without the group in front of them." in gaps
+
+
+def test_commands_that_their_own_file_adds_are_under_their_group(tmp_path):
+    write(tmp_path, {"cli.py": "import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\n@click.command()\ndef initdb(): ...\n@click.command()\ndef purge(): ...\ncli.add_command(initdb)\ndb.add_command(purge)\n"})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert sorted(way.name for way in ways) == ["command db purge", "command initdb"] and gaps == []
 
 
 def test_tables_that_only_alembics_steps_make_are_told(tmp_path):

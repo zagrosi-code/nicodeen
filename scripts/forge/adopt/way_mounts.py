@@ -1,17 +1,15 @@
 """Find under which address a program hangs each of its routers, so that a route shows the address that a caller uses.
 
-`app.use("/shop", shop)` in one file says where the routes of another begin. `Mounts` follows such calls from a route up to
-the program's top: in JavaScript and Python by the names that a file imports, in Go and Rust by the functions that are given
-a router or make one. Where that way is not certain, `whole` says so of the route, and `lost` names the calls that hang up what was not found."""
+`app.use("/shop", shop)` in one file says where the routes of another begin. `Mounts` reads such calls: in JavaScript and Python by the names that a file
+imports, in Go and Rust by the functions that are given a router or make one. `Hangers` follows them from a route up to the program's top. Where that way
+is not certain, `whole` says so of the route, and `lost` names the calls that hang up what was not found."""
 
 from __future__ import annotations
 
 from collections import defaultdict
-import functools
+from collections.abc import Iterator
 from pathlib import PurePosixPath
 import re
-import sys
-from typing import NamedTuple
 
 from ..security import addresses as _addresses
 from ..security import constants as _constants
@@ -23,20 +21,23 @@ from ..security import rust_routes as _rust_routes
 from ..security import scanned_code as _scanned_code
 from ..security import script_names as _script_names
 from ..security import script_routes as _script_routes
-from ..security.caller_checks import Door
 from .way import Project
-from .way_routers import PY_ROUTER, Routers, nest
+from .way_hung import Hangers, Part
 
 SCRIPT = re.compile(r"\.\s*(?P<how>use|route|register|group)\s*(?P<open>\()")
-PYTHON = re.compile(r"\.\s*(?P<how>include_router|register_blueprint|add_router|add_routes|add_subapp|mount)\s*(?P<open>\()|\b(?P<table>(?:re_)?path|url|Mount)\s*(?P<opened>\()")
-RUST = re.compile(r"\.\s*(?P<how>nest|merge|configure|service|mount)\s*(?P<open>\()|\bweb::scope\s*(?P<scope>\()")
-USED = {".py": re.compile(r"\binclude|\bregister_blueprint\b|\badd_route(?:r|s)\b|\badd_subapp\b|\bmount\(|\bMount\(|\.urls\b|=\s*(?:\w+\.)*\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Application)\("), ".rs": re.compile(r"\.\s*(?:nest|merge|configure|service|mount)\s*\(")}
+PYTHON = re.compile(r"\.\s*(?P<how>include_router|register_blueprint|add_namespace|add_router|add_routes|add_subapp|mount)\s*(?P<open>\()|\b(?P<table>(?:re_)?path|url|Mount)\s*(?P<opened>\()")
+RUST = re.compile(r"\.\s*(?P<how>nest(?:_service)?|merge|configure|service|mount)\s*(?P<open>\()|\bweb::scope\s*(?P<scope>\()")
+USED = {".py": re.compile(r"\binclude|\bregister_blueprint\b|\badd_route(?:r|s)\b|\badd_subapp\b|\bmount\(|\bMount\(|\.urls\b|=\s*(?:\w+\.)*\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Application|Api)\(|\badd_namespace\b"), ".rs": re.compile(r"\.\s*(?:nest(?:_service)?|merge|configure|service|mount)\s*\(")}
 SCRIPT_USED = (".use(", ".route(", ".register", ".group(", "xpress(", "Router(", "astify(", "Hono(", "Koa(", "(app)", "(app,", "(router)", "(router,", "(server)", "(server,")  # Far faster than a pattern, for the many files that have none.
 REQUIRED = re.compile(r"(?:await\s+)?(?:require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)(?:\s*\.\s*(?P<name>[\w$]+))?")
 NAMED = re.compile(r"(?:await\s+)?(?:new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?![\w$])(?!\s*=>)")
-PREFIXED = re.compile(r"(?:url_)?prefix\s*=(?!=)\s*")
+GIVEN = re.compile(r"(?P<what>[^\n;,]+)")
+TYPED = re.compile(r"\s*\??:\s*(?P<what>\w[\w.]*)(?=\s*[,)=])")  # `orders: OrdersRoutes`
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
+WRITTEN = re.compile(r"(?:async\s+)?function\b|class\b")
 INCLUDE = re.compile(r"(?:\w+\.)*include\s*(\()")
+REST = re.compile(r"\b(?P<name>\w+)\s*=\s*(?:\w+\.)*Api\s*(?P<open>\()")  # Flask-RESTful's, which stands on an app or a blueprint.
+LANGUAGES = re.compile(r"(?<![\w.])i18n_patterns\s*(?P<open>\()")
 URLS = re.compile(r"(?:self\.)?(?P<word>\w+(?:\.\w+)*?)\.(?:get_)?urls\b")
 GO_FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\((?P<takes>[^{}]*?)\)[^{}\n]*\{", re.MULTILINE)
 GO_CALL = re.compile(r"(?:(?<![\w.])(?P<word>[A-Za-z_]\w*(?:\.\w+)*)|(?<=[)}])\s*\.\s*(?P<last>\w+))\s*(?P<open>\()")  # `users.Register(`, and the last of `users.New(db).Register(`
@@ -44,50 +45,23 @@ GO_STRIPPED = re.compile(r"http\.StripPrefix\s*(?P<open>\()")
 GO_GROUP = re.compile(r"(?P<on>\w+(?:\.\w+)*?)(?:\.(?:Group|PathPrefix|Party)\s*(?P<open>\()|\s*$)")
 GO_KEPT = re.compile(r"\b(?P<name>\w+)\s*:?=\s*func\(\s*\)\s*(?P<open>\{)")  # `addLines := func() {`
 GO_HANDED = re.compile(r"[(,]\s*\w+\.Group(?P<open>\()\s*\"[^\"\n]*\"\s*\)\s*[,)]")
+ALLOWED = re.compile(r"[\w$.]+\.allowedMethods\s*\(")  # Of Koa, which answers for the methods that no route has.
+KOA = re.compile(r"(?P<on>[\w$.]+)\.(?:routes|middleware)")  # What a router of Koa gives for the app to use.
 CALLED = re.compile(r"(?:(?<![\w$.])(?P<word>[A-Za-z_$][\w$]*(?:\.[\w$]+)*)|\brequire\(\s*[\"'`](?P<path>[^\"'`\n]+)[\"'`]\s*\)(?:\.default)?)\s*$")
-GIVES_TEXT = re.compile(r"(?:\breturn\b|=>)\s*[(\s]*[\"'`]")
+GIVES = re.compile(r"(?:\breturn\b|=>)[(\s]*(?P<what>[^;\n{]*)")
+TEXT = re.compile(r"get(?:OrThrow|String)?|join|resolve|concat|String|toString|format|replace\w*|trim|str|string|env|\w*(?:[pP]refix|[pP]ath|[uU]rl|URL|[bB]ase|[rR]oot)|[A-Z][A-Z\d]*_[A-Z\d_]+")  # Names of what gives a text, and no function.
+RUST_WEB = re.compile(r"\b(?:axum|actix_web|rocket)\b")
 RUST_NAME = re.compile(r"(?:self\.)?(?:\w+::)*\w+(?![\w!:])")
+LET = re.compile(r"\blet\s+(?:mut\s+)?$")
+RUST_MADE = re.compile(r"(?P<type>(?:\w+::)*[A-Z]\w*)::\w+\s*(?P<open>\()")  # `orders::Api::new().router()`
+RUST_LISTED = re.compile(r"(?:\w+::)*routes!\s*(?P<open>[\[(])")
 
 
-class Hung(NamedTuple):
-    """One call that hangs routes under an address: those of a router, those in a part of a file or all of a file."""
-    near: str  # The file of the call,
-    at: int  # and where in it that is.
-    path: str
-    router: str | None = None
-    start: int = 0
-    end: int = sys.maxsize
-    shown: bool = False  # Whether the door finder has put this address in front already,
-    inline: bool = False  # and whether it does so at any depth.
-    replaces: bool = False  # Flask lets go of the address that a blueprint begins with.
-    stood: str = ""  # What the door finder put in front as the routes stand below it, which `path` holds as well.
-    on: str | None = None  # The router on which the call hangs them, where it does not stand on that itself: `addOrders(app)`.
-    sure: bool = True  # Whether the code proves the address, and that these are the routes.
-
-
-class Part(NamedTuple):
-    """The routes that a call hangs up."""
-    file: str
-    router: str | None = None
-    start: int = 0
-    end: int = sys.maxsize
-    sure: bool = True
-
-
-def under(prefix: str, path: str) -> str:
-    """An address below another, with the slash at its end that the project writes."""
-    return f"{prefix.rstrip('/')}/{path.strip('/')}{'/' if path.endswith('/') else ''}" if path.strip("/") else prefix or "/"
-
-
-class Mounts:
-    """Where every router of a project hangs."""
+class Mounts(Hangers):
+    """Where every router of a project hangs, as the code of each language says it."""
 
     def __init__(self, project: Project) -> None:
-        self.project, self.sources, self.modules = project, project.sources, project.sources.modules
-        self.hung: dict[str, list[Hung]] = defaultdict(list)
-        self.routers = Routers(project)
-        self.lost: list[tuple[str, int]] = []  # The files and lines of calls that hang up what was not found,
-        self.handed: list[tuple[str, Part | None]] = []  # and the files that hand a group of routes to a function.
+        super().__init__(project)
         self.takers: dict[str, list[tuple[Part, list[str]]]] = defaultdict(list)  # Go's functions that are given a router, with the names of what they take.
         readers = {".py": self._python, ".rs": self._rust, **dict.fromkeys(_route_files.JS, self._script)}
         for name, text in self.sources.code.items():
@@ -106,99 +80,11 @@ class Mounts:
                     self.takers[match["name"]].append((Part(name, None, match.start(), code.end(match.end() - 1) + 1), [own[0] if own[0] in routers else "" for own in takes]))
         for name in groups:
             self._go(name, self.sources.read(name))
-        self.nest = nest(project)
-
-    def addresses(self, door: Door) -> list[str]:
-        """Each address under which a route answers."""
-        code, suffix = self.sources.read(door.file), PurePosixPath(door.file).suffix.lower()
-        own = self.project.known(door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}", door.file, code.start(door.line) if door.opening is None else door.opening)
-        if door.opening is None and suffix != ".rs":
-            return [under(self.nest.prefix, own)] if self.nest.prefix and suffix in _route_files.JS and _script_routes.BASE.search(code.bare) else [own]
-        at = code.start(door.line) if door.opening is None else door.opening
-        on = self._on(door.file, at)
-        begins, shown = self._begins(door.file, on)
-        if shown and any(one.replaces for one in self._covering(door.file, at, on)):
-            own = f"/{own.removeprefix(begins).lstrip('/')}"
-        if stood := next((one.stood for one in self._covering(door.file, at, on) if one.stood), ""):
-            own = f"/{own.removeprefix(stood).lstrip('/')}"
-        return list(dict.fromkeys(under(front, own) if front else own for front in self.over(door.file, at, door.opening is not None))) or [own]
-
-    def whole(self, door: Door) -> bool:
-        """Whether nothing stands in front of a route but what `addresses` says: its router was followed to one that the program starts."""
-        if door.opening is None or door.file.endswith(".rs"):
-            return self.nest.sure or not PurePosixPath(door.file).suffix.lower() in _route_files.JS or not _script_routes.BASE.search(self.sources.read(door.file).bare)
-        return self._certain(door.file, door.opening)
-
-    def _certain(self, file: str, at: int, on: str | None = None, seen: tuple[Hung, ...] = ()) -> bool:
-        held = [one for one in self._covering(file, at, self._on(file, at, on)) if one not in seen]
-        return all(one.sure and self._certain(one.near, one.at, one.on, (*seen, one)) for one in held) if held else not self.routers.handed(file, self.routers.written(file, at) if on is None else on, at)
-
-    def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None) -> list[str]:
-        """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already."""
-        on = self._on(file, at, on)
-        begins, shown = self._begins(file, on)
-        begins = "" if door and shown else begins
-        found = []
-        for one in self._covering(file, at, on):
-            if one not in seen:
-                path = "" if door and one.shown else one.path
-                path = under(path, begins) if begins and not one.replaces else path
-                found += [under(front, path) if path else front for front in self.over(one.near, one.at, door and one.inline, (*seen, one), one.on) or [""]]
-        return list(dict.fromkeys(found)) or ([begins] if begins else [])
-
-    def elsewhere(self, doors: list[Door]) -> list[str]:
-        """The files that hand a group to a function in which no route was found."""
-        return sorted({near for near, part in self.handed if not part or not any(door.file == part.file and part.start <= (door.opening or 0) < part.end for door in doors)})
-
-    def _on(self, file: str, at: int, on: str | None = None) -> str:
-        """The router on which a call stands, or the one that it names: its name, or for a script's that has none the place where it is made."""
-        if file.endswith(".rs"):
-            return ""
-        code = self.sources.read(file)
-        on, start = (on.rpartition(".")[2], 0) if on is not None else code.before(at)[:2]
-        if file.endswith(".go"):  # A group is a part of the router on which it stands.
-            return _scanned_code.scope_at(self.routers.go_scopes(file), on, at).on or on
-        return on if on or file.endswith(".py") else next((scope.name or str(opening) for scope, opening, _ in _script_routes.script_scopes(code) if opening == start), "")
-
-    def _covering(self, file: str, at: int, on: str) -> list[Hung]:
-        """The calls that hang up what stands here: its router where they name that wherever it is used, else the smallest part around this place, else the file."""
-        there = [one for one in self.hung.get(file, ()) if one.start <= at < one.end]
-        origin, name = self.project.origin(file, on) if on else (file, "")
-        if named := [one for one in (there if origin == file else self.hung.get(origin, ())) if name and one.router == name and one.end == sys.maxsize]:
-            return named
-        parts = [one for one in there if one.router is None or one.router == name]
-        smallest = min((one.end - one.start for one in parts), default=0)
-        return [one for one in parts if one.end - one.start == smallest]
-
-    def _begins(self, file: str, on: str) -> tuple[str, bool]:
-        """The address with which a router begins, and whether the door finder put it in front of what this file adds to the router."""
-        made, name = self.project.origin(file, on)
-        begins, shown = self._beginnings(made).get(name, ("", False))
-        return begins, shown and made == file
-
-    @functools.cache
-    def _beginnings(self, file: str) -> dict[str, tuple[str, bool]]:
-        code, found = self.sources.read(file), {}
-        for match in PY_ROUTER.finditer(code.bare) if file.endswith(".py") else ():
-            if given := _scanned_code.PREFIX.search(code.text, match.end(), code.end(match.start("open"))):
-                found[match["name"]] = given[1], True
-            elif given := next((path for start, end in code.parts(match.start("open")) if (key := PREFIXED.match(code.bare, start, end)) for path in _addresses.addresses(code, key.end(), end, True)), ""):
-                found[match["name"]] = self.project.known(given, file, match.end()), False  # `APIRouter(prefix=f"{settings.API}/users")`
-        if PurePosixPath(file).suffix.lower() in _route_files.JS:
-            found = {scope.name or str(opening): (self.project.known(scope.prefix, file, opening), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix}
-        return found
-
-    def _hang(self, part: Part | None, near: str, at: int, paths: list[str], sure: bool = True, **more: bool | str) -> None:
-        if part:
-            self.hung[part.file] += [Hung(near, at, self.project.known(path, near, at), *part[1:4], sure=sure and part.sure, **more) for path in paths]
-
-    def _lose(self, near: str, at: int) -> None:
-        self.lost.append((near, self.sources.line(near, at)))
 
     def _bound(self, code: _scanned_code.Code, start: int, end: int) -> bool:
-        """Whether what a call hangs up is a parameter or what a loop takes in turn, which may be any router."""
+        """Whether what a call hangs up is a parameter, what a loop takes in turn or a part of what a call gives, which may be any router."""
         word = NAMED.match(code.bare, start, end)
-        return bool(word) and (_constants.in_force(code, re.split(r"\W", word["word"])[0], start) or ("",))[0] == "bound"
+        return bool(word) and (_constants.in_force(code, re.split(r"\W", word["word"])[0], start) or ("",))[0] in ("bound", "taken")
 
     def _foreign(self, name: str, word: str) -> bool:
         """Whether a file takes a name from a package, whose code is not the project's."""
@@ -210,13 +96,35 @@ class Mounts:
         if paths := _addresses.addresses(code, start, end, code.bare[start] in "\"'`"):
             return paths, True
         told = [path for path in (self.project.known(path, name, start) for path in _addresses.addresses(code, start, end, True)) if path.startswith("/")]
-        word = NAMED.match(code.bare, start, end)
-        if told or not word:
-            return told, True
-        place, called = self.sources.place(word["word"], name), code.bare[word.end():end].strip()
-        if place:
-            return [], not called or not GIVES_TEXT.search(self.sources.read(place[0]).block(place[1]))
-        return [], bool(called) or self._foreign(name, word["word"]) or "." not in word["word"] and not self.modules.imports(name).get(word["word"]) and not self._bound(code, start, end)
+        return told, bool(told) or self._runs(name, start, end)
+
+    def _runs(self, file: str, start: int, end: int, steps: int = 4) -> bool:
+        """Whether what stands here is for certain what runs in front of the routes, and no text."""
+        code = self.sources.read(file)
+        word = None if _script_names.FUNCTION.match(code.bare, start, end) else NAMED.match(code.bare, start, end)
+        if not word or not steps:
+            return bool(steps)
+        flat = code.flat(start, end)
+        called, dotted = flat[word.end() - start:].strip(), "." in word["word"]
+        if place := self.sources.place(word["word"], file, start):
+            there = self.sources.read(place[0])
+            named = re.compile(r"[\w$]+").match(there.bare, place[1])
+            value = _constants.value(there, named.end()) if named else None
+            if value is not None or _script_names.NAMED.match(there.bare, place[1]) and not WRITTEN.match(there.bare, place[1]):  # `const base = config.get("base")`
+                value = place[1] if value is None else value
+                if not _script_names.FUNCTION.match(there.bare, value):
+                    return self._runs(place[0], value, there.until(value), steps - 1)
+            return not called or not any(self._text(one["what"]) for one in GIVES.finditer(there.block(place[1])))
+        how, _, given = _constants.in_force(code, word["word"], start) or ("", 0, 0)
+        if how == "assigned" and (value := _constants.value(code, given)) is not None:
+            return self._runs(file, value, code.until(value), steps - 1)
+        alone = how != "imported" and (not dotted or bool(called))  # What a file of the project gives, and was not found there, may be a text.
+        return how not in ("bound", "taken") and (alone or self._foreign(file, word["word"])) and not self._text(flat)
+
+    @staticmethod
+    def _text(what: str) -> bool:
+        """Whether an expression looks like one for a text: `"/v1" + path`, `config.get("base")`, `process.env.BASE`."""
+        return not _script_names.FUNCTION.match(what) and (bool(re.search(r"[\"'`?]", what)) or any(TEXT.fullmatch(one) for one in re.findall(r"[\w$]+", what)))
 
     def _give(self, name: str, code: _scanned_code.Code) -> None:
         """`addOrders(app)` and `require("./orders")(app)`: a function that is given a router adds its routes to that one."""
@@ -229,7 +137,7 @@ class Mounts:
             number = next(at for at, (start, end) in enumerate(code.parts(opening)) if start <= given.start() < end)
             file = self.modules.file(self.modules.script(call["path"], name), name) if call["path"] else None
             whole = _script_names.WHOLE.search(self.sources.read(file).bare) if file else None
-            if place := (file, whole.end()) if file and whole else self.sources.place(call["word"], name) if call["word"] else None:
+            if place := (file, whole.end()) if file and whole else self.sources.place(call["word"], name, call.start("word")) if call["word"] else None:
                 if taken := self._taken(*place, number):
                     self._hang(part := self._extent(*place)._replace(router=taken), name, opening, [""], on=given[0])
                     self._expect(part, taken)
@@ -249,33 +157,22 @@ class Mounts:
         takes = takes[1:] if takes[:1] in (["self"], ["cls"]) else takes
         return word[0] if number < len(takes) and (word := re.match(r"[\w$]+", takes[number])) else ""
 
-    def _extent(self, file: str, at: int) -> Part:
-        """The function, class or statement that begins here, with the marks above it."""
-        code = self.sources.read(file)
-        start = _scanned_code.first_mark(code, at)
-        end = start + len(code.block(start))
-        if end - start >= _scanned_code.BODY_CHARS and not code.python:  # A long list of routes in one function.
-            end = max([end, *(close + 1 for opening, close in code.closing.items() if start < opening < end)])
-        elif end - start >= _scanned_code.BODY_CHARS:
-            after = re.compile(r"^(?=[^\s#)\]}])", re.MULTILINE).search(code.bare, end)
-            end = after.start() if after else len(code.bare)
-        return Part(file, None, start, end)
-
-    def _meant(self, word: str, near: str, steps: int = 5) -> Part | None:
-        """The routes that a name of a script or of Python code stands for; None where it is not the project's own."""
+    def _meant(self, word: str, near: str, steps: int = 5, at: int | None = None) -> Part | None:
+        """The routes that a name of a script or of Python code stands for at a place, or at a file's top; None where it is not the project's own."""
         names = [name for name in re.split(r"\s*\.\s*", word) if name not in ("this", "self")]
         if not names or not steps:
             return None
-        module, own = self.modules.imports(near).get(names[0], ("", ""))
+        how, start, _ = _constants.in_force(self.sources.read(near), names[0], at) or ("", 0, 0)
+        module, own = (self.modules.imported(near, names[0], start) if how == "imported" else None if how else self.modules.imports(near).get(names[0])) or ("", "")
         if not module:
-            return self._within(near, names, steps)
+            return self._within(near, names, steps, at)
         file, inside = self.modules.file(f"{module}/{own}", near) if own not in ("", "default") else None, names[1:]
         if not file:
             file, inside = self.modules.file(module, near), [*names[1:], own]
         return (self._within(file, inside, steps) or Part(file, sure=not any(name not in ("", "default") for name in inside))) if file else None
 
-    def _within(self, file: str, names: list[str], steps: int) -> Part | None:
-        """What the first of these names that a file knows stands for there: a router, a function, a list, or what it takes from another file."""
+    def _within(self, file: str, names: list[str], steps: int, at: int | None = None) -> Part | None:
+        """What the first of these names that a file knows stands for at a place, or at its top: a router, a function, a list, or what it takes from another file."""
         code = self.sources.read(file)
         names = [name for name in names if name not in ("", "default", "urlpatterns")]
         if not names and (given := _project_code.DEFAULT.search(code.text)) and given["same"]:
@@ -283,16 +180,19 @@ class Mounts:
         for name in names:
             if name in self.routers.named(file):
                 return Part(file, name)
-            if name in self.modules.imports(file):
-                return self._meant(name, file, steps - 1)
-            given = re.search(rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n,{{}}]{{1,80}})?[:=](?!=)\s*(?P<what>[^\n;,]+)", code.text)
+            how, _, end = _constants.in_force(code, name, at) or ("", 0, 0)
+            if name in self.modules.imports(file) and how in ("", "imported"):
+                return self._meant(name, file, steps - 1, at)
+            value = _constants.value(code, end) if how == "assigned" else None
+            given = GIVEN.match(code.text, value) if value is not None else TYPED.match(code.text, end) if how == "bound" else re.search(
+                rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n,{{}}]{{1,80}})?[:=](?!=)\s*(?P<what>[^\n;,]+)", code.text) if not how else None
             if given and (found := REQUIRED.match(given["what"])):
                 return self._required(found, file)
-            if given and (found := NAMED.match(given["what"])) and found["word"] not in _project_code.NO_NAME and (part := self._meant(found["word"], file, steps - 1)):
+            if given and (found := NAMED.match(given["what"])) and found["word"] not in _project_code.NO_NAME and (part := self._meant(found["word"], file, steps - 1, given.start("what"))):
                 return part
             if given and given["what"].startswith("[") and code.python:
                 return Part(file, None, given.start("what"), code.end(given.start("what")) + 1)
-            if place := self.sources.place(name, file):
+            if place := self.sources.place(name, file, at):
                 return self._extent(*place)
         return None
 
@@ -308,44 +208,72 @@ class Mounts:
             opening = match.start("open")
             if not (spans := code.parts(opening)):
                 continue
-            hung, sure = spans[1:], True
             if match["how"] == "register":
-                prefix = code.entries(hung[0][0]).get("prefix") if hung and code.bare[hung[0][0]] == "{" else None
-                sure = bool(prefix) or not hung or code.bare[hung[0][0]] == "{"
-                paths, hung = _addresses.addresses(code, *prefix, True) if prefix else [""], spans[:1]
-            elif match["how"] == "use" and not hung:
+                for start, end, paths, sure in self._registered(code, spans):
+                    self._hang_script(name, code, match, paths, sure, start, end)
+                continue
+            hung, sure = spans[1:], True
+            if match["how"] == "use" and not hung:
                 paths, hung = [""], spans
             else:
                 paths, sure = self._front(name, code, *spans[0])
                 paths, hung = (paths, hung) if paths else ([""], spans)
-            if not hung:
-                continue
-            start, end = hung[-1]
-            if code.bare[start] == "[" and (listed := code.parts(start)):
-                start, end = listed[-1]
-            written, on = code.text[start:end], code.before(opening)[0]
-            routes = not on or on in made or bool(_script_routes.ROUTERS.match(on))  # And not a page's `route` or a registry's `register`.
-            if found := REQUIRED.match(written):
-                part = self._required(found, name)
-            elif self._bound(code, start, end):
-                part = None
-                if routes and (paths != [""] or match["how"] != "use"):
-                    self._lose(name, opening)
-            else:
-                word = NAMED.match(written)
-                part = self._meant(word["word"], name) if word and word["word"] not in _project_code.NO_NAME else None
-                if not part and (not word or word["word"] in _project_code.NO_NAME or _route_files.MADE.match(written)):
-                    part = Part(name, None, start, end)
-                if not part and routes and match["how"] == "route" and len(spans) == 2:
-                    self._lose(name, opening)
-            if part and not part.router and match["how"] == "register" and routes:  # `fastify.register(orders)`
-                whole = _script_names.WHOLE.search(self.sources.read(part.file).bare) if not part.start else None
-                self._expect(part, self._taken(part.file, whole.end() if whole else part.start, 0) or "fastify")
-            self._hang(part, name, opening, paths, sure, shown=match["how"] in ("use", "route") and len(spans) > 1 and written in made and bool(_addresses.addresses(code, *spans[0], False)))
+            hung = [one for start, end in hung for one in (code.parts(start) if code.bare[start] == "[" else [(start, end)]) if not ALLOWED.match(code.bare, *one)]
+            for start, end in hung[:-1]:  # `app.use("/shop", carts, orders)`, where what is no router runs in front of the last.
+                word = NAMED.fullmatch(code.bare, start, end)
+                if word and not self._bound(code, start, end) and (part := self._meant(word["word"], name, at=start)) and part.router:
+                    self._hang(part, name, opening, paths, sure, shown=self._shown(code, spans, start, end, made))
+            for start, end in hung[-1:]:
+                self._hang_script(name, code, match, paths, sure, start, end, shown=match["how"] in ("use", "route") and self._shown(code, spans, start, end, made))
+
+    @staticmethod
+    def _shown(code: _scanned_code.Code, spans: list[tuple[int, int]], start: int, end: int, made: set[str]) -> bool:
+        """Whether the door finder puts the address of this call in front of the routes on such a router of the same file."""
+        return len(spans) > 1 and code.text[start:end] in made and bool(_addresses.addresses(code, *spans[0], False))
+
+    @staticmethod
+    def _registered(code: _scanned_code.Code, spans: list[tuple[int, int]]) -> Iterator[tuple[int, int, list[str], bool]]:
+        """What `register(shop, { prefix: "/shop" })` of Fastify and `register({ plugin: shop, routes: { prefix: "/shop" } })` of hapi hang up, and where."""
+        for start, end in code.parts(spans[0][0]) if code.bare[spans[0][0]] == "[" else spans[:1]:
+            own = code.entries(start) if code.bare[start] == "{" else {}
+            given = own if "plugin" in own else code.entries(spans[1][0]) if len(spans) > 1 and code.bare[spans[1][0]] == "{" else {}
+            routes = given.get("routes", (0, 0))
+            prefix = given.get("prefix") or (code.entries(routes[0]).get("prefix") if code.bare[routes[0]:routes[1]].startswith("{") else None)
+            yield *(own.get("plugin") or (start, end)), _addresses.addresses(code, *prefix, True) if prefix else [""], bool(prefix) or len(spans) < 2 or code.bare[spans[1][0]] == "{"
+
+    def _hang_script(self, name: str, code: _scanned_code.Code, match: re.Match[str], paths: list[str], sure: bool, start: int, end: int, shown: bool = False) -> None:
+        """Hang what this part of a script names: a router, the function or class that makes one, or what is written there."""
+        written, opening, on = code.text[start:end], match.start("open"), code.before(match.start("open"))[0]
+        routes = not on or on in self.routers.made(code) or bool(_script_routes.ROUTERS.match(on))  # And not a page's `route` or a registry's `register`.
+        if found := REQUIRED.match(written):
+            part = self._required(found, name)
+        elif self._bound(code, start, end):
+            part = None
+            if routes and (paths != [""] or match["how"] != "use"):
+                self._lose(name, opening)
+        else:
+            word = NAMED.match(written)
+            part = self._meant(word["word"], name, at=start) if word and word["word"] not in _project_code.NO_NAME else None
+            if word and (not part or not part.sure) and (router := KOA.fullmatch(word["word"])):  # `app.use(orders.routes())`
+                part = self._meant(router["on"], name, at=start) or part
+            if not part and (not word or word["word"] in _project_code.NO_NAME or _route_files.MADE.match(written)):
+                part = Part(name, None, start, end)
+            if not part and routes and match["how"] == "route" and len(code.parts(opening)) == 2:
+                self._lose(name, opening)
+        if part and not part.router and match["how"] == "register" and routes:  # `fastify.register(orders)`
+            whole = _script_names.WHOLE.search(self.sources.read(part.file).bare) if not part.start else None
+            self._expect(part, self._taken(part.file, whole.end() if whole else part.start, 0) or "fastify")
+        self._hang(part, name, opening, paths, sure, shown=shown)
 
     def _python(self, name: str, code: _scanned_code.Code) -> None:
         """`app.include_router(shop.router, prefix="/shop")`, `path("shop/", include("shop.urls"))` and their like."""
         self._give(name, code)
+        for match in REST.finditer(code.bare):
+            if (spans := code.parts(match.start("open"))) and (on := re.compile(r"\w+$").match(code.bare, spans[0][0], spans[0][1])):  # `api = Api(blueprint)`
+                self._hang(Part(name, match["name"]), name, match.start("open"), [""], on=on[0])
+        for match in LANGUAGES.finditer(code.bare):
+            if "prefix_default_language" not in code.bare[match.start("open"):code.end(match.start("open"))]:
+                self._hang(Part(name, None, match.end("open"), code.end(match.start("open"))), name, match.start("open"), ["/${language}"])
         for match in PYTHON.finditer(code.bare):
             opening = match.start("open") if match["open"] else match.start("opened")
             plain, given = [], {}
@@ -356,9 +284,9 @@ class Mounts:
                     given[key[1]] = (key.end(), end)
                 else:
                     plain.append((start, end))
-            by_name = match["how"] in ("include_router", "register_blueprint", "add_routes")
-            prefix = given.get("prefix") or given.get("url_prefix") if by_name else plain.pop(0) if plain else None
-            hung = plain[0] if plain else next((given[key] for key in ("router", "blueprint", "app", "routes", "view") if key in given), None)
+            by_name = match["how"] in ("include_router", "register_blueprint", "add_routes", "add_namespace")
+            prefix = given.get("path" if match["how"] == "add_namespace" else "prefix") or given.get("url_prefix") if by_name else plain.pop(0) if plain else None
+            hung = plain[0] if plain else next((given[key] for key in ("router", "blueprint", "app", "routes", "view", "ns") if key in given), None)
             if not hung or not by_name and not prefix:
                 continue
             table = match["table"] not in (None, "Mount")
@@ -370,7 +298,7 @@ class Mounts:
             paths = _addresses.addresses(code, *prefix, True)[:1] if prefix else [""]
             if table:  # `^shop/$` is a pattern.
                 paths = [path if "${" in path else path.lstrip("^").partition("$")[0] for path in paths]
-            self._hang(part, name, opening, paths, sure, replaces=match["how"] == "register_blueprint" and bool(prefix))
+            self._hang(part, name, opening, paths, sure, replaces=match["how"] in ("register_blueprint", "add_namespace") and bool(prefix))
 
     def _python_part(self, name: str, code: _scanned_code.Code, start: int, end: int) -> Part | None:
         if code.bare[start] in "[(":
@@ -378,7 +306,7 @@ class Mounts:
         if (written := re.match(r"[\"']([\w.]+)\.(\w+)[\"']", code.text[start:end])) and (file := self.modules.file(self.modules.python(written[1], name), name)):
             return self._within(file, [written[2]], 4) or Part(file)  # `api.add_router("/events/", "events.api.router")`
         word = NAMED.match(code.text, start, end)
-        return self._meant(word["word"], name) if word else None
+        return self._meant(word["word"], name, at=start) if word else None
 
     def _listed(self, name: str, code: _scanned_code.Code, start: int, end: int) -> Part | None:
         """What Django's `include(…)` or `app.urls` hangs up."""
@@ -393,7 +321,7 @@ class Mounts:
             file = self.modules.file(self.modules.python(module[1], name), name)
             return Part(file) if file else None
         if urls := URLS.match(code.bare, start, end):
-            return self._configured(urls["word"].rpartition(".")[2], name) or self._meant(urls["word"], name)
+            return self._configured(urls["word"].rpartition(".")[2], name) or self._meant(urls["word"], name, at=start)
         return self._python_part(name, code, start, end) if include else None
 
     def _configured(self, word: str, near: str) -> Part | None:
@@ -473,26 +401,42 @@ class Mounts:
         for match in RUST.finditer(code.bare):
             opening = match.start("scope") if match["scope"] else match.start("open")
             spans = code.parts(opening)
-            path = _addresses.addresses(code, *spans[0], True)[:1] if spans and (match["scope"] or match["how"] in ("nest", "mount")) else [""]
+            path = _addresses.addresses(code, *spans[0], True)[:1] if spans and (match["scope"] or match["how"] in ("nest", "nest_service", "mount")) else [""]
             if match["scope"]:
                 links = [opened for _, _, opened in code.links(code.end(opening) + 1)]
                 self._hang(Part(name, None, match.start(), code.end(links[-1] if links else opening) + 1), name, match.start() - 1, path, shown=True, inline=True)
                 continue
-            for start, end in spans[1:2] if match["how"] in ("nest", "mount") else spans[:1]:
-                listed = re.match(r"(?:\w+::)*routes!\s*(?P<open>[\[(])", code.bare[start:end])
-                for first, last in code.parts(start + listed.start("open")) if listed else [(start, end)]:
-                    self._hang_rust(name, code, opening, path, shown if match["how"] == "nest" else None, first, last)
+            for start, end in spans[1:2] if match["how"] in ("nest", "nest_service", "mount") else spans[:1]:
+                self._hang_rust((name, opening), path, shown if match["how"] == "nest" else None, name, start, end)
 
-    def _hang_rust(self, name: str, code: _scanned_code.Code, at: int, path: list[str], shown: set[int] | None, start: int, end: int) -> None:
+    def _hang_rust(self, call: tuple[str, int], path: list[str], shown: set[int] | None, name: str, start: int, end: int, steps: int = 3) -> None:
         """Hang what this part of a file names. `shown` says where the parts begin in front of which the door finder has put such an address already."""
-        word = RUST_NAME.match(code.bare, start, end)
-        if not word:
+        code = self.sources.read(name)
+        if listed := RUST_LISTED.match(code.bare, start, end):
+            for first, last in code.parts(listed.start("open")) if steps else ():
+                self._hang_rust(call, path, shown, name, first, last, steps - 1)
             return
-        given = re.search(rf"\blet\s+(?:mut\s+)?{word[0]}\b[^=;]*=\s*(?P<what>(?:self\.)?(?:\w+::)*\w+)", code.bare) if word[0].isidentifier() else None
-        meant = (given["what"] if given else word[0]).replace("self.", "Self::")
-        if place := self.sources.place(meant, name) if not meant.endswith("::new") else (name, given.start()) if given else None:
-            self._hang(self._extent(*place), name, at, path, shown=place[0] == name and place[1] in (shown or ()))
-        elif given:  # `let users = make!();`
-            self._hang(self._extent(name, given.start()), name, at, path, shown=given.start() in (shown or ()))
-        elif shown is not None:  # `.nest("/users", Router::new().route(…))`
-            self._hang(Part(name, None, start, end), name, at, path, shown=True, inline=True)
+        if not (word := RUST_NAME.match(code.bare, start, end)):
+            return
+
+        def hang(file: str, at: int) -> None:
+            self._hang(part := self._extent(file, at), *call, path, shown=file == call[0] and at in (shown or ()))
+            there = self.sources.read(file)
+            for listed in RUST_LISTED.finditer(there.bare, part.start, part.end) if ".mount" not in there.bare[part.start:part.end] else ():  # Rocket's `fn routes() -> Vec<Route>`
+                self._hang_rust(call, path, None, file, listed.start(), code.end(listed.start("open")) + 1, steps - 1) if steps else None
+
+        how, at, stop = _constants.in_force(code, word[0], start) or ("", 0, 0)
+        value = _constants.value(code, stop) if how == "assigned" else None
+        given = RUST_NAME.match(code.bare, value) if value is not None else word
+        made = RUST_MADE.match(code.bare, value if value is not None else start)
+        own = next((place for link, _, _ in code.links(code.end(made.start("open")) + 1) if (place := self.sources.place(f"{made['type']}::{link}", name, start))), None) if made else None
+        place = own or (self.sources.place(given[0], name, given.start()) if given and not given[0].endswith("::new") else None)
+        if place:
+            hang(*place)
+        elif value is not None:  # `let mut users = Router::new(); users = users.route(…);`
+            for one in [at, *(begins for _, begins, _ in _constants.rivals(code, word[0], (how, at, stop)))]:
+                hang(name, let.start() if (let := LET.search(code.bare, max(0, one - 20), one)) else one)
+        elif how in ("bound", "taken") or path != [""] and "::" in word[0] and self.sources.rust.own(word[0].split("::"), name):
+            self._lose(*call) if RUST_WEB.search(code.bare) else None  # Many a type has a `merge` or a `service` of its own.
+        elif path != [""] and shown is None and "Router::new" in word[0] or shown is not None:  # `.nest("/users", Router::new().route(…))`
+            self._hang(Part(name, None, start, end), *call, path, shown=shown is not None, inline=shown is not None)
