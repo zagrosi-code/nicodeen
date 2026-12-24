@@ -196,6 +196,7 @@ def test_whole_entries_whose_order_says_nothing_stand_side_by_side(runtime, name
     ("a.js", "a();\n", "const $b = c;\n", "const d = $b;\n", ""),
     ("a.py", "import a\n", "from b import x\n", "from c import x\n", ""),
     ("a.py", "import a\n", "from b import x\n", "import x.c\n", ""),
+    ("__init__.py", "from .a import a\n", "from .b import c\n", "from .c import d\n", ""),
     ("a.py", "import a\n", "from b import (x)\n", "from c import y as x\n", ""),
     ("a.py", "from a import (\n    a,\n", "    b as c,\n", "    c,\n", ")\n"),
     ("a.ts", "import a from 'a';\n", "import $b from 'b';\n", "import { c as $b } from 'c';\n", ""),

@@ -167,7 +167,8 @@ def _entry(group: Sequence[Line], held: str, suffix: str) -> Entry | None:
     numbers = {*NUMBER.findall(text if sort == "entry" else first.words), *(number for line in group for number in GETS.findall(line.words))}
     if sort in ("import", "name"):
         packed = re.findall(r"(\w+)::\{", bare) if "self" in bare else ()
-        return Entry(sort, {*BOUND.findall(bare), *packed}, {*re.findall(r"(\w+)\.", bare.partition("import")[2])}, numbers)  # `import a.b` brings `a` too.
+        path = {*re.findall(r"\w+(?=\.|\s+import\b)", bare)}  # `import a.b` brings `a` too, and so does `from .a import b` in the file of a package.
+        return Entry(sort, {*BOUND.findall(bare), *packed}, path, numbers)
     if sort == "entry" and (CHOICE.search(called) or CALLS.search(bare)):
         return None
     return Entry(sort, {called}, words if sort == "definition" else set(), numbers)
