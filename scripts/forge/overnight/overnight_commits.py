@@ -14,24 +14,25 @@ from ..undo import undo_scan as _undo_scan
 from . import overnight_tree as _tree
 from . import overnight_units as _units
 
-_COMMIT = re.compile(r"\x01([0-9a-f]{40,64})\0([0-9a-f]*)[^\0]*\0(\d+)\0")
+_COMMIT = re.compile(r"\x01([0-9a-f]{40,64})\0([0-9a-f]*)[^\0]*\0(\d+)\0([^\0]*)\0")
 _CHANGE = re.compile(r":(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\0([^\0]+)\0")
 _PLAIN = re.compile(r"(?:[^\W_]|\.)[^*?\[\\]*")  # A name that Git takes as it stands, for a file and not for a pattern.
 
 
-def made(root: Path, since: str | None, ended: float | None = None) -> list[dict[str, Any]]:
+def made(root: Path, since: str | None, ended: float | None = None, own: str | None = None) -> list[dict[str, Any]]:
     """The commits that this branch has got since one, oldest first: which one stood before each, and what every file it changed
-    was then and is after it. What came once a session had `ended`, where that was a while ago, is the user's own."""
+    was then and is after it. What came once a session had `ended`, where that was a while ago, is the user's, but for the commit
+    that has a title of the run's `own`: a hook can add to that."""
     if (head := _tree.tip(root)[1]) in (None, since):
         return []
     said = _provenance.git(root, "log", "--reverse", "--first-parent", "-m", "--raw", "--no-abbrev", "--no-renames", "-z",
-                           "--format=%x01%H%x00%P%x00%ct%x00", f"{since}..{head}" if since else str(head))
+                           "--format=%x01%H%x00%P%x00%ct%x00%s%x00", f"{since}..{head}" if since else str(head))
     _, *parts = _COMMIT.split(str(said))
     return [{"commit": commit, "since": before or _nothing(root), "files": {
                 name: [f"{was} {old}" if int(was) else None, f"{now} {new}" if int(now) else None]
                 for was, now, old, new, name in _CHANGE.findall(changes)}}
-            for commit, before, at, changes in zip(parts[::4], parts[1::4], parts[2::4], parts[3::4], strict=True)
-            if ended is None or int(at) <= ended]
+            for commit, before, at, title, changes in zip(*(parts[start::5] for start in range(5)), strict=True)
+            if ended is None or int(at) <= ended or own and own.strip() in title]
 
 
 def _nothing(root: Path) -> str:
@@ -39,20 +40,41 @@ def _nothing(root: Path) -> str:
     return (_provenance.git_bytes(root, "hash-object", "-t", "tree", "-w", "--stdin", data=b"") or b"").decode().strip()
 
 
-def owed(root: Path, word: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """What commits took in, whoever made them, since a run wrote down which files it owes a `word`, by the project and the unit that
-    each is for."""
-    files = word["files"]
-    return [{"project": project, "unit": unit, **commit, "files": {
-                name: steps for name, steps in commit["files"].items() if files.get(name) == [project, unit]}}
-            for commit in (made(root, word["at"]) if files else ())
-            for project, unit in dict.fromkeys((*files[name],) for name in commit["files"] if name in files)]
+def owed(root: Path, word: Mapping[str, Any], ended: float | None = None) -> list[dict[str, Any]]:
+    """What commits took in since a run wrote down which files it owes a `word`, by whose work each is. That says what the run was
+    going to call its next commit, too: where it was cut off, `ended` is as in `made`. Nothing where what stood here then is no
+    part of this branch, such as on another one."""
+    files, at = word["files"], word["at"]
+    if not files or at and not _provenance.is_ancestor(root, at, "HEAD"):
+        return []
+    return [{"project": project, "unit": unit, "doubt": doubt, **commit, "files": {
+                name: steps for name, steps in commit["files"].items() if files.get(name) == [project, unit, doubt]}}
+            for commit in made(root, at, ended, word["title"])
+            for project, unit, doubt in dict.fromkeys((*files[name],) for name in commit["files"] if name in files)]
 
 
 def without(rows: Iterable[Mapping[str, Any]], key: tuple[str, str | None], names: Collection[str]) -> list[dict[str, Any]]:
     """These commits, but for files that need no word any more in those of one unit, which `key` names with its project."""
     kept = ({**row, "files": {name: steps for name, steps in row["files"].items()
                               if name not in names or (row["project"], row["unit"]) != key}} for row in rows)
+    return [row for row in kept if row["files"]]
+
+
+def strike(root: Path, rows: Iterable[Mapping[str, Any]], key: tuple[str, str | None], stood: Mapping[str, Any],
+           names: Collection[str]) -> list[dict[str, Any]]:
+    """These commits without what the last check of one unit passed with, as far as it tells that of these files: all that they had
+    made of one by then, or until it was like that again. What is left of a file begins with what the check found, which no
+    commit may have."""
+    then, now = (_tree.contents(root, tree, names) for tree in (stood["tree"], "HEAD"))
+    later = {commit["commit"] for commit in made(root, stood["at"])}
+    kept = [{**row, "files": {**row["files"]}} for row in rows]
+    for name in names:
+        found, steps = then.get(name), [row for row in kept if (row["project"], row["unit"]) == key and name in row["files"]]
+        over = [now.get(name) == found or row["commit"] not in later or row["files"][name][1] == found for row in steps]
+        while any(over):
+            del steps[0]["files"][name], steps[0], over[0]
+        if steps:
+            steps[0]["files"][name] = [found, steps[0]["files"][name][1]]
     return [row for row in kept if row["files"]]
 
 
@@ -114,13 +136,14 @@ class _Files:
     def back(self, key: tuple[str, str | None], rows: list[Mapping[str, Any]]) -> dict[str, str | None]:
         """How to take back what a unit's commits left. No command does that where it would take more along: what someone else has
         changed there since or put in the place, what is not committed yet or ignored by Git, or what a section was recorded with
-        before it was changed again."""
+        before it was changed again. Nor where proven code may need it, since nobody knows what its check ran on."""
         names = sorted({name for row in rows for name in row["files"]})
         if len(names) > _tree.SHOWN:
             return {"take_back": None, "look": shlex.join(["git", "show", *(row["commit"][:12] for row in rows)])}
         before = {name: self.left[name][0]["files"][name][0] for name in names}
         theirs = self.here.keys() & {*names}
-        whole = (all(self._alone(name, key) for name in names)
+        whole = (not any(row["doubt"] for row in rows)
+                 and all(self._alone(name, key) for name in names)
                  and all(place in theirs for name in names for place in _tree.standing(self.root, name))
                  # Git can know a file by two names that this disk takes for one: `Ä.md` and `ä.md`.
                  and not _tree.within(self.root, [*_tree.dirty(self.root, None), *(_tree.tracked(self.root, ["."]) - {*names})], names)

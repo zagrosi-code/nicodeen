@@ -98,15 +98,15 @@ def test_the_last_check_of_a_unit_is_read_from_either_kind_of_record(night):
     says from before its check, and a check of one that was begun again says nothing of when that was."""
     units, moment, later = night.runtime.overnight_units, "2026-12-24T10:00:00+00:00", {"at": "2026-12-24T10:02:00+00:00"}
     record(night.runtime, night.root, night.unit)
-    check, written = units.last_record(night.project, AUTH)
-    assert 0 < time.time() - check < 600 and check <= written <= time.time()
+    found, written = units.checks(night.project, AUTH)
+    assert [*found] == [SECTION] and 0 < time.time() - found[SECTION] < 600 and found[SECTION] <= written <= time.time()
     at = datetime.fromisoformat(moment).timestamp()
-    for sections, found in (({"1": {"completed_at": moment}, "2": {"completed_at": None}}, (at, at + 1)), ({}, (0, 0)),
-                            ({"1": {"completed_at": moment, "state": "done", "check": later}}, (at, at + 121)),
-                            ({"1": {"completed_at": moment, "state": "active", "check": later}}, (at, at + 1)),
-                            ({"1": {"completed_at": "soon"}}, (0, 0)), ({"1": "done"}, (0, 0))):
+    for sections, found in (({"1": {"completed_at": moment}, "2": {"completed_at": None}}, ({"1": at}, at + 1)), ({}, ({}, 0)),
+                            ({"1": {"completed_at": moment, "state": "done", "check": later}}, ({"1": at}, at + 121)),
+                            ({"1": {"completed_at": moment, "state": "active", "check": later}}, ({"1": at}, at + 1)),
+                            ({"1": {"completed_at": "soon"}}, ({}, 0)), ({"1": "done"}, ({}, 0))):
         (night.project / BILLING / "status.json").write_text(json.dumps({"version": 1, "sections": sections}), encoding="utf-8")
-        assert units.last_record(night.project, BILLING) == found
+        assert units.checks(night.project, BILLING) == found
 
 
 def test_a_check_that_takes_its_time_does_not_look_like_a_change_after_it(night, capsys, monkeypatch):
@@ -119,8 +119,9 @@ def test_a_check_that_takes_its_time_does_not_look_like_a_change_after_it(night,
     slow = "import pathlib, time; time.sleep(2.1); pathlib.Path('src/__pycache__').mkdir(); print('3 passed')"
     code, said = progress(cli(night.runtime, capsys), planning, "section-01-trim", "done", "--notes", "Done.", "--", sys.executable, "-c", slow)
     assert code == 0, said
-    check, written = night.runtime.overnight_units.last_record(planning.parent, planning.name)
-    assert check + 2 < written <= time.time() and not night.runtime.overnight_tree.may_have_changed(night.root, "src/labels.py", written)
+    found, written = night.runtime.overnight_units.checks(planning.parent, planning.name)
+    assert max(found.values()) + 2 < written <= time.time()
+    assert not night.runtime.overnight_tree.may_have_changed(night.root, "src/labels.py", written)
 
 
 def test_a_unit_that_got_stuck_on_a_check_is_done_once_other_units_cured_it(night):
@@ -288,6 +289,18 @@ def test_receipts_that_nobody_can_read_leave_their_unit_to_the_user_and_the_rest
     assert answer(rounds[0]["parked"], "a", path=night.project)[0] == 0
     commit(night.root, "Answer")
     assert night.go(nothing())[0].how == "waiting"
+
+
+def test_a_ruling_is_answered_though_a_session_had_given_its_own_question_that_name(night):
+    name = f"{AUTH}-01-normalize"
+    assert ask(night.project / BILLING, name, "money", "--requirement", "REQ-002")[0] == 0
+    commit(night.root, "Ask")
+    _, rounds = night.go(blocks(night), night.build(REPORTS))
+    assert rounds[0]["asked"] == [f"{name}-run"] and answer(f"{name}-run", "Use", "a", "test", "key.", path=night.project)[0] == 0
+    commit(night.root, "Answer")
+    night.go(nothing(how="stopped"))
+    assert "“Use a test key.”" in night.prompts[-1]
+    assert night.question(f"{name}-run")["state"] == "answered" and night.question(name)["state"] == "open"
 
 
 def test_a_ruling_that_no_session_got_to_yet_is_not_asked_for_again(night):

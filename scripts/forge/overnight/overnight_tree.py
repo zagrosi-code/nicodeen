@@ -153,6 +153,11 @@ def noted(root: Path, names: Iterable[str]) -> str:
         return git("write-tree", "--missing-ok").strip()  # A clone can leave out what this checkout never needed.
 
 
+def kept(root: Path, tree: str) -> bool:
+    """Whether Git still has a tree that no commit has."""
+    return _provenance.git(root, "cat-file", "-e", tree, check=False) is not None
+
+
 def differing(root: Path, tree: str, other: str) -> set[str]:
     return {*str(_provenance.git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, other)).split("\0")} - {""}
 

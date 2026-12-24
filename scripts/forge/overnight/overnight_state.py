@@ -50,14 +50,15 @@ def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], dig
     state = {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "billed_to": billed_to, "command": command,
              "started_at": _storage.now_iso(), "ends": ends,
              "from": _tree.tip(root)[1], "decided": sorted(decided(project)), "ours": [], "rounds": [], "waiting": None,
-             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": [], "owed": {"at": None, "files": {}},
-             "unfinished": None, "others": {"at": None, "files": {}}, "stood": {"check": 0, "at": None, "tree": None},
-             "git_refused": None, "unsaved": _copies.make(root, _tree.own(root, project), folder)}
+             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": [], "git_refused": None,
+             "owed": {"at": None, "title": None, "files": {}}, "unfinished": None, "others": {"at": None, "files": {}},
+             "stood": {"unit": None, "from": {}, "checks": {}, "at": None, "tree": None},
+             "unsaved": _copies.make(root, _tree.own(root, project), folder)}
     if last:  # What it knows of every project here.
         state.update({name: last[name] for name in ("aside", "unproven", "refused_answers")})
         if owed := last["owed"]["files"]:  # What the user has committed since is theirs.
             left = {*_tree.dirty(root, None)}
-            state["owed"] = {"at": state["from"], "files": {name: whose for name, whose in owed.items() if name in left}}
+            state["owed"] = {**state["owed"], "at": state["from"], "files": {name: whose for name, whose in owed.items() if name in left}}
     if last and last["asked"]["project"] == asked["project"]:
         same_night = datetime.now(timezone.utc) - datetime.fromisoformat(last["ended"]["at"]) < NIGHT
         state.update({name: last[name] for name in ("unfinished", "others", "stood", "git_refused", *(["ours"] if same_night else []))})
@@ -78,14 +79,27 @@ def unsaved(state: Mapping[str, Any]) -> list[str]:
     return [*state["unsaved"]["taken"], *state["unsaved"]["left"]]
 
 
+def over(folder: Path, state: Mapping[str, Any]) -> float | None:
+    """Until when a run that was cut off had its sessions: what came here later is the user's. None while one still works."""
+    places = [_unattended.session_folder(folder, number) for number in range(len(state["rounds"]), 0, -1)]
+    if places and _headless.running(places[0]):
+        return None
+    return next(filter(None, map(_headless.last_word, places)), datetime.fromisoformat(state["started_at"]).timestamp())
+
+
 def of_the_user(root: Path, folder: Path, last: Mapping[str, Any] | None, names: list[str]) -> list[str]:
-    """Which of these changed files no session of the last run left behind, or may not have: after one that was cut off, nobody can
+    """Which of these changed files the last run did not leave behind, or may not have: after one that was cut off, nobody can
     always tell."""
     if last is None or not last["ended"] and not last["rounds"]:
         return names
     others = [name for name, mark in _tree.marks(root, names).items() if last["left"].get(name) != mark]  # Not as the run left it.
     if last["ended"]:
         return others
-    place = _unattended.session_folder(folder, len(last["rounds"]))
-    return [] if _headless.running(place) else [
-        name for name in others if _tree.may_have_changed(root, name, _headless.last_word(place))]
+    if (ended := over(folder, last)) is None:
+        return []
+    theirs = [name for name in others if _tree.may_have_changed(root, name, ended)]
+    with suppress(OSError, ValueError):  # Git threw that tree away, or nobody may write into its folder.
+        if theirs and (tree := last["stood"]["tree"]):  # It can have been cut off while it put files back as a check had found them.
+            differ = _tree.differing(root, tree, _tree.noted(root, theirs))
+            return [name for name in theirs if name in differ or name.endswith("/")]
+    return theirs

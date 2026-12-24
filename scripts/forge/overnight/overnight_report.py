@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 from ..changes import provenance as _provenance
-from ..core import headless as _headless
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core import wording as _wording
@@ -97,9 +96,8 @@ def _now(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, Any]:
     if ended:
         return {"state": "over", **facts, "ended_at": ended["at"], "how": ended["how"], "said": ended["said"]}
     if not _unattended.running(root):
-        last = _unattended.session_folder(folder, len(rounds))
-        return {"state": "cut off", **facts, "session_still_works": bool(rounds) and _headless.running(last),
-                "until": _headless.last_word(last) or datetime.fromisoformat(state["started_at"]).timestamp()}
+        over = _state.over(folder, state)
+        return {"state": "cut off", **facts, "session_still_works": over is None, "until": over or datetime.now().timestamp()}
     if state["waiting"]:
         return {"state": "waiting", **facts, "until": state["waiting"]["until"], "why": state["waiting"]["why"]}
     here = rounds[-1] if rounds and "ended_at" not in rounds[-1] else None
@@ -183,7 +181,8 @@ def report(root: Path, project: Path) -> dict[str, Any]:
     yours = _state.of_the_user(root, folder, state, uncommitted) if state and not _unattended.running(root) else []
     uncommitted = [name for name in uncommitted if name not in yours]
     # One that was cut off right after a commit of its own had no time to name what is in that.
-    unproven = [*last["unproven"], *([] if last["ended"] else _overnight_commits.owed(root, last["owed"]))] if last else []
+    unproven = [*last["unproven"], *([] if last["ended"] else _overnight_commits.owed(
+        root, last["owed"], _state.over(folder, last)))] if last else []
     payload = {"success": True, "project": str(project), "run": _now(root, folder, state) if state else None,
                "elsewhere": away._asdict() if state and (away := _branch.away(root, state, also_held=not state["ended"])) else None,
                "also_built_in": str(other) if (other := _unattended.built_elsewhere(root, project)) else None,

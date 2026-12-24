@@ -325,17 +325,19 @@ def test_a_run_that_was_killed_goes_on_where_it_was(night):
     assert night.state()["ends"] == state["ends"] and rounds[0]["how"] == "finished"
 
 
-def killed_after(night, session=lambda: None):
-    """A night whose computer goes off while its first session works, and whose session never comes back."""
+def killed_after(night, *sessions):
+    """A night whose computer goes off while the last of these sessions works, and whose session never comes back."""
+    *before, last = sessions or [lambda: None]
+
     def dies():
-        session()
+        last()
         raise Killed
 
     with pytest.raises(Killed):
-        night.go(dies)
+        night.go(*before, dies)
     night.ending = night.ended(how="cut", session=None)
     time.sleep(.05)  # What the session changed is older than its last word, and what the user does next is newer.
-    (night.folder / "rounds/0001/out.jsonl").touch()
+    (night.folder / f"rounds/{len(before) + 1:04}/out.jsonl").touch()
     time.sleep(.05)
 
 

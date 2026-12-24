@@ -78,6 +78,7 @@ class Runner(_work.Work):
         """End a run that was cut off, before one with other options begins: what its last session left is judged, put back and
         committed as this run would have done it."""
         end = None
+        self._catch_up()
         if self.rounds and "ended_at" not in self.rounds[-1] and self.project.is_dir():
             if _headless.running(self._place(self.rounds[-1])):
                 raise ValueError("A session of the last run is still at work, under what was approved then: `overnight stop` ends it.")
@@ -97,13 +98,19 @@ class Runner(_work.Work):
                             return False
                     self.commit_rest()
                     self.state["to"] = _tree.tip(self.root)[1]
-                    self.state["left"] = _tree.marks(self.root, _tree.dirty(self.root, None, self.never))
+                    self._note_left()
                     self.state["ours"] = _state.ours(self.project, self.state)
             self.state.update(waiting=None, ended={"at": _storage.now_iso(), "how": end.how, "said": end.said})
             self.save()
         return True
 
+    def _catch_up(self) -> None:
+        """Name what is in the last commit of a run that was cut off right after it. What was committed since is the user's."""
+        if not self._strayed():
+            self._pay(_state.over(self.folder, self.state))
+
     def _go(self) -> NoReturn:
+        self._catch_up()
         if self.rounds and "ended_at" not in self.rounds[-1]:
             self._adopt(going_on=True)
         if waiting := self.state["waiting"]:

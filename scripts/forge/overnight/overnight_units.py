@@ -145,20 +145,23 @@ def proven(root: Path, project: Path, names: Collection[str], after: float = 0) 
     return unchanged(root, hashed(root, project, after), names)
 
 
-def last_record(project: Path, unit: str) -> tuple[float, float]:
-    """When the check of the last section that a unit recorded had passed, and when that was written down; zeros where none was.
-    Nothing had changed in between: a record is refused then."""
+def checks(project: Path, unit: str | None) -> tuple[dict[str, float], float]:
+    """When the check of each section that a unit has recorded had passed, and when the last of that was written down. Nothing had
+    changed in between: a record is refused then."""
+    if unit is None:
+        return {}, 0
     with suppress(OSError, ValueError, AttributeError, TypeError):  # Nothing that cannot be read tells anything.
         path = project / unit / _policy.STATUS_FILE
         if path.is_file():
-            rows = (_storage.load_json(path).get("sections") or {}).values()
+            rows = _storage.load_json(path).get("sections") or {}
         else:
             path = _state.implementation_state_path(project / unit)
-            rows = _state.load_implementation_state(project / unit)["completed_sections"].values()
-        if closed := [row for row in rows if row.get("completed_at")]:
+            rows = _state.load_implementation_state(project / unit)["completed_sections"]
+        if closed := {name: row for name, row in rows.items() if row.get("completed_at")}:
             # A state-first build writes to the same file later on, too. Its own words leave out what is less than a second.
-            return max(map(_checked, closed)), min(path.stat().st_mtime, max(map(_written, closed)) + 1)
-    return 0, 0
+            written = min(path.stat().st_mtime, max(map(_written, closed.values())) + 1)
+            return {name: _checked(row) for name, row in closed.items()}, written
+    return {}, 0
 
 
 def _written(record: Mapping[str, Any]) -> float:
@@ -275,10 +278,16 @@ def _said(entry: Mapping[str, Any]) -> str:
     return f"It said: “{words[:299] + '…' if len(words) > 300 else words}”" if words else "It said nothing."
 
 
+def _named(known: Mapping[str, Mapping[str, Any]], name: str, kind: str) -> str:
+    """What a question of the run itself is called: a session can have given one of its own that name."""
+    while (known.get(name) or {"kind": kind})["kind"] != kind:
+        name += "-run"
+    return name
+
+
 def _ask(project: Path, name: str, kind: str, text: str, held: str, options: list[dict[str, str]], by: str | None) -> str:
     known = _questions.load(project)
-    while (known.get(name) or {"kind": kind})["kind"] != kind:  # A session gave its own question that name.
-        name += "-run"
+    name = _named(known, name, kind)
     if by is None or known.get(name, {}).get("asked_by") != by:
         _questions.save(project, {"name": name, "kind": kind, "topic": kind, "question": text, "options": options, "requirements": [],
                                   "blocks": [held], "state": "open", "asked_at": _storage.now_iso(), "asked_by": by, "answer": None})
@@ -316,7 +325,7 @@ def rulings(project: Path, unit: str, before: Standing | None = None, by: str | 
     ended = [name for name, entry in _unit_evidence.read_unit(unit_dir).sections.items() if entry["status"] in RULED]
     steps, had = _steps(unit_dir) if ended else {}, before.begun if before and isinstance(before.begun, dict) else {}
     for section, found in _state.unproven_sections(unit_dir, ended).items():
-        name = f"{unit}-{section.removeprefix('section-')}".lower()
+        name = _named(known, f"{unit}-{section.removeprefix('section-')}".lower(), "ruling")
         text = f"{unit}'s {section} is {found['outcome']}: {found['reason']} How should it go on?"
         again, question = before is not None and steps[section] > had.get(section, 0), known.get(name)
         if (not question or question["question"] != text or question["state"] == "answered" and again
