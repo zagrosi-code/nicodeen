@@ -18,7 +18,8 @@ GO_ROUTERS = re.compile(r"^(?:r|e|g|api|v\d|app|mux|http|router|\w*(?:[rR]outer|
 GO_METHOD = re.compile(r"^(?:http\.Method(\w+)|\"([A-Z]+)\")$")
 
 
-def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+def go_scopes(code: Code) -> list[Scope]:
+    """The routers and groups that a file makes or is given, each with the address it begins with there."""
     text, bare = code.text, code.bare
     scopes: list[Scope] = []
     for match in GO_MADE.finditer(bare):
@@ -33,6 +34,11 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         # A group of routes: what its making asks holds for all of them.
         asks = parent.asks + (text[match.start("on"):code.end(opening) + 1] if match["group"] else "")
         scopes.append(Scope(match.start(), end, match["name"] or match["inner"], join_address(parent.prefix, own[0]) if own else parent.prefix, asks))
+    return scopes
+
+
+def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+    text, bare, scopes = code.text, code.bare, go_scopes(code)
     for match in GO_ON.finditer(bare):
         on = match["on"].rpartition(".")[2]
         scope = scope_at(scopes, on, match.start())

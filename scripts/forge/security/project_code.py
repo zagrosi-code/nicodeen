@@ -37,6 +37,12 @@ NO_NAME = frozenset("async await function func fn new null nil None undefined tr
 RECEIVERS = frozenset({"this", "self", "bind", "call", "as_view", "default"})  # Parts of a name that name no code of the project.
 
 
+def script_module(path: str, near: str) -> str:
+    """What a script imports, without its ending. A path from the project's top begins with a slash."""
+    module = re.sub(r"\.[cm]?[jt]sx?$", "", path)
+    return posixpath.normpath(f"/{PurePosixPath(near).parent.as_posix()}/{module}") if module.startswith(".") else re.sub(r"^(?:@/|~/|#/?|/)+(?:src/)?", "", module)
+
+
 class Sources:
     """The project's own code, apart from its tests and what tools generate."""
 
@@ -84,8 +90,7 @@ class Sources:
             folder = f"/{PurePosixPath(near).parent.as_posix()}".removesuffix("/.")
             for match in IMPORTS.finditer(self.code[near]):
                 if match["script"]:
-                    module = re.sub(r"\.[cm]?[jt]sx?$", "", match["script"])
-                    module = posixpath.normpath(f"{folder}/{module}") if module.startswith(".") else re.sub(r"^(?:@/|~/|#/?|/)+(?:src/)?", "", module)
+                    module = script_module(match["script"], near)
                     head, _, listed = match["names"].partition("{")
                     names |= {one["name"]: (module, "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head.replace("*", "")))}
                 else:
@@ -107,10 +112,12 @@ class Sources:
         ends = (f"/{module.lstrip('/')}", *([posixpath.normpath(f"/{module}/{own}")] if part else []))
         there = [[place for place in self._defined.get(name, []) if f"/{MODULE.sub('', place[0])}".endswith(ends)] for name in (words[-1:] if part else [own, "default"])] if module else []
         named = [place for place in places if part and words[-2] in (PurePosixPath(place[0]).stem, PurePosixPath(place[0]).parent.name)]
-        # `orders := api.OrderAPI{DB: db}` says in which package the methods of `orders` stand.
-        made = re.search(rf"\b{re.escape(words[0])}\s*:?=\s*&?(\w+)\.\w+\s*[{{(]", self.code[near]) if part and near.endswith(".go") else None
-        packed = [place for place in places if made and PurePosixPath(place[0]).parent.name == made[1]]
-        for some in (*there, packed, [place for place in places if place[0] == near], [place for place in places if PurePosixPath(place[0]).parent == folder], named, places):
+        # `orders := api.OrderAPI{DB: db}` says in which package the methods of `orders` stand and, as `api.NewOrderAPI(db)` does, on which type.
+        made = re.search(rf"\b{re.escape(words[0])}\s*:?=\s*&?(?:(\w+)\.)?(\w+)\s*[{{(]", self.code[near]) if part and near.endswith(".go") else None
+        packed = [place for place in places if made and PurePosixPath(place[0]).parent.name == (made[1] or folder.name)]
+        typed = [place for place in packed if re.match(rf"func\s*\(\s*\w*\s*\*?{made[2].removeprefix('New')}\b", self.code[place[0]][place[1]:place[1] + 200])]
+        for some in (*there, typed, [place for place in packed if place in named], packed if len(packed) == 1 else [], [place for place in places if place[0] == near],
+                     [place for place in places if PurePosixPath(place[0]).parent == folder], named, places):
             if some:
                 return some[0] if len(some) == 1 else None
         return None

@@ -118,7 +118,7 @@ def changed(root: Path) -> Counter[str]:
 
 
 class _Tests:
-    """What the tests name: words and addresses."""
+    """What the tests name: words, addresses and what they type."""
 
     def __init__(self, project: Project) -> None:
         self.code = project.sources.code
@@ -126,9 +126,19 @@ class _Tests:
         self.text = "\n".join([*project.sources.tests.values(), *within])
         self.names = {word.lower() for word in re.findall(r"[A-Za-z_]\w{2,}", self.text)}
         self.addresses = defaultdict(set)
-        for path in set(re.findall(r"[\w.{}$:<>*-]*/[\w./{}$:<>*-]+", self.text)):
+        for path in set(re.findall(r"(?<![\w.{}$:<>*-])[\w.{}$:<>*-]*/[\w./{}$:<>*-]+", self.text)):
             for part in path.split("/"):
                 self.addresses[part.lower()].add(path)
+        self.called = set(re.findall(r"(?<=[\"':])[\w-]+(?=[\"'])", self.text))  # How Django's `reverse("shop:cart")` names a route.
+        self.handed = set(re.findall(r"\binvoke\(\s*(?:\w+\.)*(\w+)", self.text))
+        self.typed: set[tuple[str, str]] = set()  # Each word in a string, alone and with the one before it: `["user", "delete"]`.
+        last = ""
+        for line in self.text.splitlines():
+            for word in re.findall(r"[^\s,()\[\]]+", " ".join(re.split(r"[\"'`]", line)[1:-1])):
+                if not word.startswith("-"):
+                    word = word.rpartition("/")[2]
+                    self.typed |= {("", word), (last, word)}
+                    last = word
 
     def name(self, way: Way) -> bool:
         """Whether a test names this way in: its address, the function behind it or, where that has no name of its own, its file."""
@@ -138,13 +148,14 @@ class _Tests:
         if handler in self.names:
             return True
         own = way.own
-        if way.kind == "command":  # A test runs it by its name, in a string, or hands its function over. A test's own function `add` says nothing.
-            own, spelled = re.escape(own.rpartition(" ")[2]), own.rpartition(" ")[2].replace("-", "_").lower()
-            return "_" in spelled and spelled in self.names or bool(re.search(rf"[\"'`](?:[^\"'`\n]*[\s/])?{own}(?:\s[^\"'`\n]*)?[\"'`]|\binvoke\(\s*(?:\w+\.)*{own}\b", self.text))
+        if way.kind == "command":  # A test types its name, behind the command it belongs to, or hands its function over. A test's own function `add` says nothing.
+            *_, above, last = "", *own.split()
+            spelled = last.replace("-", "_").lower()
+            return "_" in spelled and spelled in self.names or (above, last) in self.typed or last in self.handed
         stem = PurePosixPath(file or way.file).stem.lower()
         if not handler and stem not in COMMON and len(stem) > 3 and (stem in self.names or stem.replace("-", "_") in self.names):
             return True
-        if (called := NAMED.search(way.text)) and re.search(rf"[\"':]{re.escape(called[1])}[\"']", self.text):
+        if (called := NAMED.search(way.text)) and called[1] in self.called:
             return True
         if "/" not in own:
             return own.lower().replace("-", "_") in self.names or own.lower() in self.names

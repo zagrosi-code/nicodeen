@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import fnmatch
+import functools
 import json
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import tomllib
 from typing import Any, NamedTuple
@@ -16,6 +19,9 @@ from ..testing import line_mutants as _line_mutants
 
 ASIDE = re.compile(r"(?:^|/)(?:docs?|examples?|samples?|demos?|sandbox|fixtures?|benchmarks?|playgrounds?|\.storybook)/", re.IGNORECASE)
 MANIFESTS = re.compile(r"(?:^|/)(?:package\.json|pyproject\.toml|setup\.(?:py|cfg)|requirements[\w.-]*\.txt|Pipfile|go\.mod|Cargo\.toml|Gemfile|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|[\w.-]+\.csproj|mix\.exs)$")
+
+
+VENDORED = re.compile(r"(?:^|/)(?:third_party|node_modules)/|^vendor/|/vendor/[\w-]+\.[\w.-]+/")  # Other people's code. A shop may have a folder `vendor` of its own.
 
 
 class Way(NamedTuple):
@@ -36,8 +42,8 @@ class Way(NamedTuple):
 
     @property
     def own(self) -> str:
-        """What follows the kind or the method: an address, or a name of the project's own."""
-        return self.label.partition(" ")[2]
+        """What follows the kind or the method: an address, or a name of the project's own, without the number of a second one."""
+        return re.sub(r" \(\d+\)$", "", self.label.partition(" ")[2])
 
     def as_dict(self) -> dict[str, Any]:
         return {"kind": self.kind, "name": self.name, "file": self.file, "line": self.line, **({"behind": self.behind} if self.behind else {})}
@@ -69,14 +75,48 @@ class Project:
 
     def __init__(self, root: Path) -> None:
         self.sources = _project_code.Sources(root)
-        self.manifests = {name: self.sources.text(name) for name in self.sources.names if MANIFESTS.search(name) and not ASIDE.search(name)}
+        self.names = [name for name in self.sources.names if not VENDORED.search(name)]
+        self.manifests = {name: self.sources.text(name) for name in self.names if MANIFESTS.search(name) and not ASIDE.search(name)}
         self.packages = "\n".join(self.manifests.values())
         self.doors = _doors.doors(self.sources)
+        self.gaps: list[str] = []  # What a finder could not read.
 
     def text(self, name: str) -> str:
         if name in self.sources.code:
             return self.sources.read(name).text
         return _line_mutants.code(self.sources.text(name), PurePosixPath(name).suffix.lower(), strings=True)
+
+    def above(self, name: str) -> str:
+        """What the package.json files in a file's folder and above it hold, or all manifests where none stands there."""
+        folders = {parent.as_posix() for parent in PurePosixPath(name).parents}
+        held = [text for manifest, text in self.manifests.items() if manifest.endswith("package.json") and PurePosixPath(manifest).parent.as_posix() in folders]
+        return "\n".join(held) or self.packages
+
+    @functools.cached_property
+    def _modules(self) -> dict[str, list[tuple[str, str]]]:
+        """The code files by the last part of what an import calls them."""
+        found = defaultdict(list)
+        for name in self.sources.code:
+            path = f"/{_project_code.MODULE.sub('', name)}"
+            found[path.rpartition("/")[2]].append((path, name))
+        return found
+
+    def imported(self, module: str, near: str) -> str | None:
+        """The file that an import names, the nearest where several would do; None for what is not the project's own."""
+        end = f"/{module.strip('/')}"
+        found = [name for path, name in self._modules.get(end.rpartition("/")[2], ()) if name != near and (path == end if module.startswith("/") else path.endswith(end))]
+        return max(found, key=lambda name: len(posixpath.commonprefix([name, near])), default=None)
+
+    def origin(self, file: str, name: str) -> tuple[str, str]:
+        """The file in which a name that this one uses is given its value, and what it is called there."""
+        for _ in range(4):
+            module, own = self.sources._imported(file).get(name, ("", ""))
+            if not module or not own or not (other := self.imported(module, file)):
+                break
+            if own == "default" and (given := _project_code.DEFAULT.search(self.sources.code[other])) and given["same"]:
+                own = given["same"]
+            file, name = other, own
+        return file, name
 
     def table(self, name: str) -> dict[str, Any]:
         """What a manifest in TOML or JSON holds, or nothing where it can't be read."""

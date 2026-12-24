@@ -26,7 +26,7 @@ CHECK = re.compile("|".join((
     r"\bget(?:Session|Identity|Principal|Viewer)\(\s*(?:\)|\{|(?:Astro\.)?(?:req|request|ctx|c|event|context|cookies|headers)\b(?!\.(?:param|query|body)))",
     r"\bget_(?:current|auth|login|server|user)_(?:session|identity)\b|\bget_jwt(?:_identity)?\b|\bgetAuth\(\s*(?:req|request|c|ctx|context|event)\b",
     r"\bget_?[A-Za-z_]*?(?i:user|account|auth)(?:_?(?i:id|info|claims|context|token|details|profile|from\w*|or\w*))?\(\s*(?:\)|(?:Astro\.)?(?:req|request|ctx|c|event|headers|cookies|token|auth|r)\b(?!\.(?:param|query|body)))",
-    r"\b\w*[cC]urrent_?[uU]ser\b|\b\w*(?:User|Auth|Claims|Session|Account|Identity|Principal)\w*From(?:Context|Request|Ctx)\b|\b(?:Claims|Identity)\b|\bclaims(?:\.(?:sub|get|role|user|email|scope)|\[)|\bvalidateRequest\(\s*\)|\b[aA]uth\s*\(|,\s*\[?\s*(?:\w+\.)*[aA]uth\s*[,\]]",
+    r"\badmin_view\(|\b\w*[cC]urrent_?[uU]ser\b|\b\w*(?:User|Auth|Claims|Session|Account|Identity|Principal)\w*From(?:Context|Request|Ctx)\b|\b(?:Claims|Identity)\b|\bclaims(?:\.(?:sub|get|role|user|email|scope)|\[)|\bvalidateRequest\(\s*\)|\b[aA]uth\s*\(|,\s*\[?\s*(?:\w+\.)*[aA]uth\s*[,\]]",
     r"\b[aA]uth(?:enticat(?!ion)\w*|ori[sz](?!ation[\"']?\s*:)\w*|ed\w*|_?(?:[uU]ser|[gG]uard|[mM]iddleware|[cC]ontext|[aA]ction|[iI]nfo)\w*)",
     r"\bauth\??\.(?!sign|create|delete|update|reset|send|exchange|set|on[A-Z]|admin\b|refresh|resend|handler|invite|link|list|generate|log[io]|register|verifyOtp|config|options|api\.sign)\w+",
     r"\b(?:ctx|context|request|req|event|locals|g|state|var)\??\.(?:auth|user|currentUser|userId|user_id|jwt|identity|principal|viewer|"

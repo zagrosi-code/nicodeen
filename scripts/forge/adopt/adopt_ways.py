@@ -5,7 +5,7 @@ rows of `way_patterns`. What it can't read, `find` says in its gaps, so that no 
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -17,99 +17,33 @@ from ..core import wording as _wording
 from ..security import caller_checks as _caller_checks
 from ..security import project_code as _project_code
 from ..security import python_routes as _python_routes
-from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
-from ..security import security_data as _data
 from ..security import unread_routes as _unread_routes
 from . import code_places as _places
 from . import way_commands as _commands
+from . import way_groups as _groups
+from . import way_mounts as _mounts
+from . import way_pages as _pages
 from . import way_patterns as _patterns
+from . import way_tables as _tables
 from .way import ASIDE, Project, Way, kebab
 
 # Every kind, in the order a person would tell them: what is seen, what is called, what runs by itself, what is kept.
 KINDS = ("page", "screen", "route", "webhook", "action", "procedure", "query", "mutation", "subscription", "rpc", "message", "command", "schedule", "job", "queue", "export", "table")
 WEBHOOK = re.compile(r"web_?-?hooks?\b|(?:^|/)hooks?/", re.IGNORECASE)
-CLASS = re.compile(r"^[ \t]*class\s+(?P<name>\w+)\s*\((?P<bases>[^)]*)\)\s*:", re.MULTILINE)
-MODEL = re.compile(r"(?:^|\.)(?:models|db)\.Model$|^(?:TimeStampedModel|MPTTModel)$")
-KEEPS = re.compile(r"^\s+\w+\s*(?::[^=\n]+)?=\s*models\.(?:\w+Field|ForeignKey)\(", re.MULTILINE)  # A column, whatever the class is made from.
-UNKEPT = re.compile(r"^\s+(?:abstract|proxy)\s*=\s*True\b", re.MULTILINE)
 FIELDS = re.compile(r"\btype\s+(?P<kind>Query|Mutation|Subscription)\b[^{]*(?P<open>\{)|\bextend\s+type\s+(?P<more>Query|Mutation|Subscription)\b[^{]*(?P<opened>\{)")
 STAR = re.compile(r"\bexport\s*\*\s*(?:as\s+(?P<name>\w+)\s+)?from\s*[\"'](?P<module>[^\"']+)[\"']")
 PUBLIC = {".go": re.compile(r"^(?:func|type)\s+(?P<name>[A-Z]\w*)", re.MULTILINE),
           ".rs": re.compile(r"^pub\s+(?:(?:async|unsafe|const)\s+)*(?:fn|struct|enum|trait|type|mod|use)\s+(?P<name>[\w:]+)", re.MULTILINE)}
-MOUNTED = re.compile(r"\.(?:include_router|register_blueprint)\s*(?P<router>\()|\b(?:re_)?path(?P<django>\()|\burl(?P<old>\()")
-INCLUDED = re.compile(r"\binclude\(\s*[\"'](?P<module>[\w.]+)[\"']")
 APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?P<app>\w+)\.urls\b")  # What a Django app configuration hands out.
-PLAIN_VIEW = re.compile(r"(?:\w+\.)*(?:TemplateView|RedirectView)\b")  # Django's own, which need no code and are no door to guard.
+PLAIN_VIEW = re.compile(r"(?<![\w.])(?:\w+\.)*(?:(?:TemplateView|RedirectView)\b|site\.urls\b)")  # Django's own, which need no code and are no door to guard.
 ADDRESS = re.compile(r"[rRfFbB]{0,2}[\"'`]")
 WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # What a function that is written there is handed to: `wrap(async (req) => …)`.
 ON_ERROR = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+(?:\s*:[^,()]+)?(?:\s*,\s*\w+(?:\s*:[^,()]+)?){3}\s*\)")  # Express calls a function of four only when something failed.
+SERVICE = re.compile(r"^[ \t]*service\s+(\w+)", re.MULTILINE)
+NUMBERED = frozenset(("command", "schedule", "job", "queue", "rpc"))  # Two of one name in a file are two ways in.
 COVERED = {"GraphQL fields": ("query", "mutation"), "gRPC services": ("rpc",), "Messages over a socket": ("message",)}
-
-
-def key(name: str) -> str:
-    """A table's or model's name as both would write it: `order_items` and `OrderItem` are one."""
-    return re.sub(r"(?<=\w{2})(?:es|s)$", "", re.sub(r"[\W_]", "", name.rpartition(".")[2]).lower())
-
-
-def _address(path: str) -> str:
-    """The address a page's place stands for, without the folders that only group files."""
-    return "/" + "/".join(part for part in path.split("/") if part and not re.fullmatch(r"\(.*\)|@\w+|index|_\w*", part))
-
-
-def _under(prefix: str, path: str) -> str:
-    """An address below another, with the slash at its end that the project writes."""
-    return f"{prefix.rstrip('/')}/{path.strip('/')}{'/' if path.endswith('/') else ''}" if path.strip("/") else prefix or "/"
-
-
-def _mounts(project: Project) -> dict[str, list[str]]:
-    """Under which addresses other files hang the routes of a file: `app.use("/users", users)` and its like."""
-    sources, found = project.sources, dict[str, list[tuple[str, str]]]()
-    modules = {f"/{_project_code.MODULE.sub('', name)}": name for name in sources.code}
-
-    def behind(word: str, near: str) -> str | None:
-        module, own = sources._imported(near).get(word.partition(".")[0], ("", ""))
-        ends = tuple(f"/{end.strip('/')}" for end in (f"{module}/{own}", module) if module)
-        return next((name for end in ends for path, name in modules.items() if path.endswith(end) and name != near), None)
-
-    def configured(word: str, near: str) -> str | None:
-        """The file of the Django app that a name was given: `self.basket = apps.get_app_config("basket")`."""
-        label = re.search(rf"\b{word}\s*=\s*[\w.]*\bget_app_config\(\s*[\"'](\w+)[\"']", sources.code[near])
-        said = re.compile(rf"^\s+label\s*=\s*[\"']{label[1]}[\"']", re.MULTILINE) if label else None
-        return next((name for name, text in sources.code.items() if name.endswith("apps.py") and said.search(text)), None) if said else None
-
-    for name, text in sources.code.items():
-        suffix = PurePosixPath(name).suffix.lower()
-        if suffix in _route_files.JS and ".use(" in text:
-            code = sources.read(name)
-            for match in _script_routes.MOUNT.finditer(code.bare):
-                spans = code.parts(match.start("open"))
-                word = code.text[slice(*spans[-1])] if len(spans) > 1 else ""
-                if re.fullmatch(r"[\w$.]+", word) and (file := behind(word, name)):
-                    found.setdefault(file, []).extend((name, path) for path in _scanned_code.addresses(code, *spans[0], False))
-        elif suffix == ".py" and re.search(r"\binclude|\bregister_blueprint\b|\.urls\b", text):
-            code = sources.read(name)
-            for match in MOUNTED.finditer(code.bare):
-                spans = code.parts(match.start(match.lastgroup))
-                if match["router"]:
-                    prefix = _scanned_code.PREFIX.search(code.text, match.start(), code.end(match.start("router")))
-                    file, path = behind(code.text[slice(*spans[0])], name) if spans else None, prefix[1] if prefix else ""
-                elif len(spans) > 1 and (held := INCLUDED.match(code.text, spans[1][0]) or APP_URLS.match(code.text, spans[1][0])):
-                    file = configured(held["app"], name) if "app" in held.groupdict() else next(
-                        (one for path, one in modules.items() if path.endswith(f"/{held['module'].replace('.', '/')}")), None)
-                    path = (re.search(r"[\"']\^?([^\"'$]*)", code.text[slice(*spans[0])]) or ["", ""])[1]
-                else:
-                    continue
-                if file and path:
-                    found.setdefault(file, []).append((name, path))
-
-    def under(file: str, seen: tuple[str, ...] = ()) -> list[str]:
-        """Each address a file hangs under, with those its parent hangs under in front."""
-        return list(dict.fromkeys(_under(before, path) for parent, path in found.get(file, ()) if parent not in seen
-                                  for before in under(parent, (*seen, file)) or [""]))
-
-    return {file: under(file) for file in found}
 
 
 def _given(code: _scanned_code.Code, door: _caller_checks.Door) -> list[tuple[int, int]]:
@@ -161,22 +95,27 @@ def _place_of(project: Project, file: str, text: str, further: bool = True) -> t
     return None
 
 
-def _plain(project: Project) -> Iterator[tuple[str, str, int, str]]:
-    """The addresses for which Django only fills a template or sends the visitor elsewhere."""
+def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
+    """The addresses for which Django only fills a template, sends the visitor elsewhere or shows its admin."""
+    doors = {(door.file, door.line) for door in project.doors}
     for name, text in project.sources.code.items():
         if name.endswith(".py") and PLAIN_VIEW.search(text) and _python_routes.DJANGO_FILE.search(text):
             code = project.sources.read(name)
             for match in _python_routes.DJANGO.finditer(code.bare):
                 spans = code.parts(match.start("open"))
-                if len(spans) > 1 and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := re.match(r"[rRfF]?[\"']\^?/?([^\"'$]*)", code.text[slice(*spans[0])])):
-                    yield f"/{path[1]}", name, code.line(match.start()), code.text[match.start():code.end(match.start("open")) + 1]
+                line = code.line(match.start())
+                if len(spans) > 1 and (name, line) not in doors and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := re.match(r"[rRfF]?[\"']\^?/?([^\"'$]*)", code.text[slice(*spans[0])])):
+                    for front in mounts.over(name, match.start("open")) or [""]:
+                        yield Way("route", f"GET {_mounts.under(front, f'/{path[1]}')}", name, line, code.text[match.start():code.end(match.start("open")) + 1])
 
 
 def _routes(project: Project) -> Iterator[Way]:
-    mounts, doors = _mounts(project), {(door.file, door.line) for door in project.doors}
-    for path, name, line, text in _plain(project):
-        for address in [_under(prefix, path) for prefix in mounts.get(name, ())] or [path] if (name, line) not in doors else ():
-            yield Way("route", f"GET {address}", name, line, text)
+    mounts = _mounts.Mounts(project)
+    yield from _plain(project, mounts)
+    if files := [file for file in mounts.unhung(project.doors) if not ASIDE.search(file)]:
+        project.gaps.append(f"The addresses in {_some(files)} may lack what stands in front of them: no call was found that hangs up their routers.")
+    if files := [file for file in mounts.elsewhere(project.doors) if not ASIDE.search(file)]:
+        project.gaps.append(f"Routes that are added to a group elsewhere are not in this list: read what is hung below it in {_some(files)}.")
     for door in project.doors:
         if APP_URLS.match(door.text):
             continue  # It only hangs another file's routes under an address.
@@ -184,6 +123,8 @@ def _routes(project: Project) -> Iterator[Way]:
         text = f"{door.text}\n{door.front}\n{code.text[door.opening:code.end(door.opening)] if door.opening is not None else ''}"  # Django's tests ask by the name that stands there.
         if "rocedure" in door.method:
             yield Way("procedure", f"procedure {door.path}", door.file, door.line, text)
+        elif door.method in ("Query", "Mutation", "Subscription"):  # A resolver of NestJS.
+            yield Way(door.method.lower(), f"{door.method.lower()} {door.path}", door.file, door.line, text)
         elif not door.method.replace("|", "").isupper():
             yield Way("message" if door.method == "message" else "action", door.name, door.file, door.line, text)
         elif not door.path.startswith(("/", "$", "*")) and re.search(r"\basynq\b", project.sources.code[door.file]):
@@ -191,23 +132,14 @@ def _routes(project: Project) -> Iterator[Way]:
         else:
             kind = "webhook" if WEBHOOK.search(door.path) else "route"
             method = {"LOADER": "GET", "LOAD": "GET", "ACTION": "POST", "ACTIONS": "POST"}.get(door.method, door.method)
-            own = door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}"
             behind, held, leads = _behind(project, door)
-            for path in [_under(prefix, own) for prefix in mounts.get(door.file, ())] or [own]:
+            for path in mounts.addresses(door):
                 yield Way(kind, f"{method} {path}", door.file, door.line, text if held in text else f"{text}\n{held}", behind, leads)
-
-
-def _pages(project: Project) -> Iterator[Way]:
-    for name in project.sources.names:
-        for files, needs in _patterns.PAGES if name not in project.sources.tests else ():
-            if (found := files.search(name)) and needs.search(project.packages):
-                yield Way("page", f"page {_address(found['path'] or '')}", name, 1, project.sources.code.get(name, "")[:_scanned_code.BODY_CHARS])
-                break
 
 
 def _declared(project: Project) -> Iterator[Way]:
     """What the rows of `way_patterns` find."""
-    for name in project.sources.names:
+    for name in project.names:
         if name in project.sources.tests or _recognize_tests.is_test_path(name):
             continue
         rows = [(row, placed) for row in _patterns.ROWS if (placed := row.files.search(name))]
@@ -218,6 +150,7 @@ def _declared(project: Project) -> Iterator[Way]:
         text = project.text(name)
         code = project.sources.read(name) if name in project.sources.code else None
         for row, placed in rows:
+            around: list[tuple[int, str]] = []  # The commands whose declaration this one stands in.
             for match in row.content.finditer(text):
                 given = {**placed.groupdict(), **{group: own for group, own in match.groupdict().items() if own}}
                 own = " ".join((given.get("other") or given.get("name") or "").split()).strip("/ ")
@@ -226,50 +159,23 @@ def _declared(project: Project) -> Iterator[Way]:
                 if not own and row.kind != "route":
                     continue
                 called = f"{row.kind} {own}"
-                if row.kind == "page":
-                    called = f"page /{own}"
-                elif row.kind == "route":  # Everything in a folder.
+                if row.kind == "route":  # Everything in a folder.
                     called = f"GET /{own.removesuffix('*').strip('/')}/*".replace("//", "/")
-                elif name.endswith(".go") and row.kind == "command" and "cmd:" in match[0]:
-                    called = f"command {kebab(own)}"
+                elif row.kind == "rpc" and (services := SERVICE.findall(text, 0, match.start())):
+                    called = f"rpc {services[-1]}.{own}"
+                elif row.kind == "command" and code:
+                    while around and around[-1][0] < match.start():
+                        around.pop()
+                    own = f"{around[-1][1] if around else ''} {kebab(own) if 'cmd:' in match[0] else own}".strip()
+                    called = f"command {own}"
+                    if opened := re.compile(r"[({]").search(code.bare, match.start(), match.end()):
+                        around.append((code.end(opened.start()), own))
                 yield Way(row.kind, called, name, text.count("\n", 0, match.start()) + 1, code.block(match.start()) if code else match[0])
-
-
-def _tables(project: Project) -> Iterator[Way]:
-    """Tables that Django's kind of models and SQL files make, as the last file leaves them."""
-    classes = []
-    for name, text in project.sources.code.items():
-        if name.endswith(".py"):
-            for match in CLASS.finditer(text):
-                bases = [base.strip() for base in match["bases"].split(",")]
-                own = any(MODEL.search(base) for base in bases) or "models." in text and not match["name"].endswith("Mixin") and bool(KEEPS.search(project.sources.read(name).block(match.start())))
-                classes.append((match["name"], bases, name, match.start(), own))
-    kept = {name for name, _, _, _, own in classes if own}
-    while more := {name for name, bases, _, _, _ in classes if name not in kept and any(base.rpartition(".")[2] in kept for base in bases)}:
-        kept |= more
-    for name, bases, file, at, own in classes:
-        code = project.sources.read(file)
-        if (own or any(base.rpartition(".")[2] in kept - {name} for base in bases)) and not UNKEPT.search(block := code.block(at)):
-            yield Way("table", f"table {name}", file, code.line(at), block)
-    made: dict[str, Way] = {}
-    for name in project.sources.names:
-        if not name.endswith(".sql") or _recognize_tests.is_test_path(name):
-            continue
-        text = project.text(name)
-        events = sorted((match.start(), kind, match) for kind in ("table", "drop") for match in _data.EVENTS[kind].finditer(text))
-        for at, kind, match in events:
-            if kind == "table":
-                own = match["name"].strip('"')
-                made[own.lower()] = Way("table", f"table {own}", name, text.count("\n", 0, at) + 1, text[at:at + 2000].partition(";")[0])
-            else:
-                for word in re.findall(r"\w+", match["rest"]):
-                    made.pop(word.lower(), None)
-    yield from made.values()
 
 
 def _fields(project: Project) -> Iterator[Way]:
     """What a GraphQL schema lets a caller ask for and change."""
-    for name in project.sources.names:
+    for name in project.names:
         if not re.search(r"\.(?:graphqls?|gql|[jt]s)$", name) or name in project.sources.tests or not FIELDS.search(raw := project.sources.text(name)):
             continue
         code = _scanned_code.Code(re.sub(r"#[^\n]*|\"\"\"[\s\S]*?\"\"\"", lambda match: re.sub(r"[^\n]", " ", match[0]), raw).replace("`", " "), ".go")
@@ -342,32 +248,39 @@ def _line_of(project: Project, file: str, own: str) -> int:
     return project.sources.line(file, found.start()) if found else 1
 
 
+def _some(files: list[str]) -> str:
+    return ", ".join(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+
+
 def _once(ways: list[Way]) -> list[Way]:
-    """Each way in once, under a name that no other has: where several files use the same, each says its file."""
+    """Each way in once, under a name that no other has: where one file uses the same twice, a number tells them apart, and where several do, each says its file."""
     pages = {way.file for way in ways if way.kind == "page"}
     shown = {way.name.removeprefix("page ") for way in ways if way.kind == "page"}
-    kept: dict[tuple[str, str], Way] = {}
-    tables: set[str] = set()
-    for way in ways:
+    kept: dict[tuple[str, str, int], Way] = {}
+    files: dict[str, set[str]] = defaultdict(set)
+    for way in _tables.without_doubles(ways):
         if way.name.startswith("GET ") and way.kind == "route" and (way.file in pages or re.search(r"\+page\.server\.[jt]s$", way.file) and way.name[4:] in shown):
             continue  # The code that fills a page is a part of it.
-        if way.kind == "table" and way.file.endswith(".sql") and key(way.name[6:]) in tables:
-            continue  # A migration of a model that is listed already.
-        if way.kind == "table":
-            tables.add(key(way.name[6:]))
-        kept.setdefault((way.name, way.file), way)
-    names = Counter(name for name, _ in kept)
-    return [way._replace(name=f"{way.name} in {way.file}") if names[way.name] > 1 else way for way in kept.values()]
+        kept.setdefault((way.name, way.file, way.line if way.kind in NUMBERED else 0), way)
+        files[way.name].add(way.file)
+    times: Counter[tuple[str, str]] = Counter()
+    named = []
+    for way in sorted(kept.values(), key=lambda way: way.line):
+        times[way.name, way.file] += 1
+        number = times[way.name, way.file]
+        named.append(way._replace(name=way.name + (f" ({number})" if number > 1 else "") + (f" in {way.file}" if len(files[way.name]) > 1 else "")))
+    return named
 
 
-FINDERS = (_pages, _routes, _fields, _declared, _commands.decorated, _commands.subcommands, _exports, _tables)
+FINDERS = (_pages.pages, _routes, _fields, _declared, _groups.argued, _groups.scripted, _groups.compiled, _groups.raked, _commands.decorated, _commands.subcommands, _exports, _tables.tables)
 
 
 def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     """The project, every way in by kind and place, and what this could not read."""
     project = Project(root)
     found = [way for finder in FINDERS for way in finder(project)]
-    found += _commands.programs(project, [way.file for way in found if way.kind == "command"])
+    named = {(way.name, way.file) for way in found}
+    found += [way for way in _commands.programs(project, [way.file for way in found if way.kind == "command"]) if (way.name, way.file) not in named]
     aside = [way for way in found if ASIDE.search(way.file)]
     ways = _once([way for way in found if not ASIDE.search(way.file)] or found)
     ways.sort(key=lambda way: (KINDS.index(way.kind), way.file, way.line))
@@ -376,7 +289,8 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
             if not (gap.startswith("No route was found") and "listens" not in gap) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
     for what, files, content, how in _patterns.GAPS:
         if held := [name for name, text in project.sources.code.items() if files.search(name) and content.search(text) and not ASIDE.search(name)]:
-            gaps.append(f"{what} are not in this list: {how} in {', '.join(held[:3])}{f' and {len(held) - 3} more' if len(held) > 3 else ''}.")
+            gaps.append(f"{what} are not in this list: {how} in {_some(held)}.")
+    gaps += project.gaps
     if aside and len(aside) < len(found):
         folders = sorted({ASIDE.search(way.file)[0].strip("/") for way in aside})
         gaps.append(f"{_wording.plural(len(aside), 'way')} in under {', '.join(folders)} left out: they show the product, they are not it.")

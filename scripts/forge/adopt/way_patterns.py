@@ -1,4 +1,4 @@
-"""How projects declare pages, commands, jobs, queues and tables: one row for each framework, read by `adopt_ways`.
+"""How projects declare screens, commands, jobs, queues and tables: one row for each framework, read by `adopt_ways`.
 
 A row names the kind, the files it can stand in, a package that has to be in the file or the project's manifests, and the
 text that declares it. The text's group `name` is what the project calls it; without one, the group `name` of the file is."""
@@ -24,10 +24,6 @@ _BELOW = r"\s*(?:@[^\n]*\n\s*)*(?:(?:public|private|protected|static|final|suspe
 _PLACED = r"(?P<name>[\w.-]+)"
 
 ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content, re.MULTILINE)) for kind, files, needs, content in (
-    # Pages whose address stands in the code. Those whose place is their address are in PAGES.
-    ("page", JS, r"", rf"<\w*Route\b(?:[^>=]|=(?!>)|=>)*?\bpath=(?:\{{\s*)?{_Q}{_NAME}{_Q}"),
-    ("page", JS, r"react-router|vue-router|@angular/router|@solidjs/router", rf"\bpath\s*:\s*{_Q}{_NAME}{_Q}\s*,[^{{}}]*?\b(?:element|[cC]omponent|lazy|loadComponent|loadChildren)\s*[:(]"),
-    ("page", JS, r"", rf"\bcreate(?:Lazy)?FileRoute\(\s*{_Q}{_NAME}{_Q}"),
     ("screen", JS, r"", rf"<\w+\.Screen\b[^>]*?\bname=(?:\{{\s*)?{_Q}{_NAME}{_Q}"),
     ("screen", r"\.dart$", r"", rf"\bGoRoute\([^()]*?\bpath:\s*{_Q}{_NAME}{_Q}"),
 
@@ -37,19 +33,14 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content,
     ("route", GO, r"", r"\.Static(?:FS)?\(\s*\"(?P<name>[^\"\n]*)\"\s*,"),
     ("route", r"\.rs$", r"", r"\.nest_service\(\s*\"(?P<name>[^\"\n]*)\"\s*,\s*ServeDir::|\bFiles::new\(\s*\"(?P<other>[^\"\n]*)\"\s*,"),
 
-    ("command", JS, r"\b(?:commander|yargs|cac|sade|caporal|gluegun|vorpal)\b", rf"\.command\(\s*\[?\s*{_Q}(?P<name>[\w:-]+)"),
     ("command", JS, r"\bcitty\b", rf"\bdefineCommand\(\s*\{{\s*meta\s*:\s*\{{[^}}]*?\bname\s*:\s*{_Q}{_NAME}"),
     ("command", r"(?:^|/)src/commands/(?P<name>.+)\.[jt]s$", r"", r"\bextends\s+(?:\w*Command)\b"),
-    ("command", PY, r"", rf"\.add_parser\(\s*{_Q}(?P<name>[\w:.-]+)"),
     ("command", r"(?:^|/)management/commands/(?P<name>[a-z]\w*)\.py$", r"", r"^class Command\b"),
-    ("command", GO, r"\bspf13/cobra\b", r"\bcobra\.Command\{[^{}]*?\bUse:\s*[\"`](?P<name>[\w:-]+)"),
-    ("command", GO, r"\burfave/cli\b", r"(?<!Flag)\{\s*Name:\s*\"(?P<name>[\w:-]+)\""),
     ("command", GO, r"\balecthomas/kong\b", r"^\s*(?P<name>[A-Z]\w*)\s[^`\n]*`[^`\n]*\bcmd:\""),
     ("command", r"(?:^|/)cmd/(?P<name>[\w.-]+)/main\.go$", r"", r"^func main\("),
     ("command", r"(?:^|/)src/bin/(?P<name>[\w-]+)(?:/main)?\.rs$", r"", r"\bfn main\b"),
     ("command", r"\.rs$", r"\bclap\b", r"\.subcommand\(\s*(?:clap::)?(?:Command|App|SubCommand)::(?:new|with_name)\(\s*\"(?P<name>[\w-]+)"),
     ("command", RB, r"\bThor\b|\bthor\b", rf"^\s*desc\s+{_Q}(?P<name>[\w:-]+)[^\"'\n]*{_Q}\s*,"),
-    ("command", r"(?:\.rake|(?:^|/)Rakefile)$", r"", r"^\s*task\s*\(?\s*[:\"']?(?P<name>[\w:]+)"),
     ("command", PHP, r"", rf"\$signature\s*=\s*{_Q}(?P<name>[\w:-]+)|#\[AsCommand\(\s*(?:name\s*:\s*)?{_Q}(?P<other>[\w:-]+)"),
     ("command", JVM, r"\bpicocli\b", r"@(?:CommandLine\.)?Command\([^)]*?\bname\s*=\s*\"(?P<name>[^\"]+)\""),
     ("command", r"\.cs$", r"\bSystem\.CommandLine\b", r"\bnew\s+Command\(\s*\"(?P<name>[\w:-]+)\""),
@@ -104,7 +95,7 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content,
     ("message", JS, r"\bsocket\.io\b", rf"\bsocket\.on\(\s*{_Q}(?!(?:dis)?connect|error){_NAME}"),
     ("rpc", r"\.proto$", r"", r"^\s*rpc\s+(?P<name>\w+)\s*\("),
 
-    ("table", r"\.prisma$", r"", r"^\s*model\s+(?P<name>\w+)\s*\{"),
+    ("table", r"\.prisma$", r"", r"^\s*model\s+(?P<name>\w+)\s*\{(?:[^}]*?@@map\(\s*(?:name\s*:\s*)?\"(?P<other>[^\"\n]+)\")?"),
     ("table", JS, r"\bdrizzle-orm\b", rf"\b(?:pg|mysql|sqlite)Table\(\s*{_Q}{_NAME}"),
     ("table", JS, r"\bsequelize\b", rf"\bsequelize\.define\(\s*{_Q}{_NAME}"),
     ("table", JS, r"\bmongoose\b", rf"\bmodel(?:<[^()]*>)?\(\s*{_Q}(?P<name>\w+){_Q}\s*,"),
@@ -125,16 +116,6 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content,
     ("table", r"\.kt$", r"", r"\bobject\s+\w+\s*:\s*\w*Table\(\s*\"(?P<name>\w+)\""),
 ))
 
-# Files whose place is the address of a page, and what the project has to use for that to hold.
-PAGES = tuple((re.compile(files), re.compile(needs)) for files, needs in (
-    (r"(?:^|/)app/(?:(?P<path>.*)/)?page\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/"),
-    (r"(?:^|/)pages/(?P<path>(?!api/|_\w+\.).+?)\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/"),
-    (r"(?:^|/)pages/(?P<path>.+?)\.vue$", r"\"nuxt3?\""),
-    (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page\.(?:svelte|md)$", r""),
-    (r"(?:^|/)src/pages/(?P<path>.+?)\.(?:astro|mdx?)$", r"\"astro\""),
-    (r"(?:^|/)app/routes/(?P<path>.+?)(?:/route)?\.[jt]sx$", r"@remix-run/|@react-router/"),
-    (r"(?:^|/)app/(?P<path>(?!_layout|\+)(?:[^/]+/)*(?!_layout|\+)[^/]+?)\.[jt]sx$", r"\"expo-router\"")))
-
 # What a Python decorator above a function says it is, by the last part of its name, and a package that has to be there.
 DECORATED = {
     "command": ("command", re.compile(r"\b(?:click|typer|flask|asyncclick|cloup)\b", re.IGNORECASE)),
@@ -147,5 +128,5 @@ GAPS = tuple((what, re.compile(files), re.compile(content), how) for what, files
     ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
     ("Commands and jobs of a shell script", r"\.(?:sh|bash|zsh|ps1)$", r"\bcase\s+[\"']?\$\{?1\b|\bgetopts\b|^param\(", "read what each argument does"),
-    ("Routes that are added to a group elsewhere", GO, r"[(,]\s*\w+\.Group\(\s*\"[^\"\n]*\"\s*\)\s*[,)]", "read what is hung below it"),
+    ("Addresses in front of pages that loadChildren brings in", r"\.ts$", r"\bloadChildren\s*:", "read each loadChildren"),
     ("Handlers of a bot", r"\.(?:py|[cm]?[jt]s)$", r"\b(?:discord|telegram|telebot|aiogram|slack_bolt|@slack/bolt|grammy|telegraf)\b", "read each command and event it answers")))

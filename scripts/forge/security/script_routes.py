@@ -7,11 +7,12 @@ from collections.abc import Iterator
 
 from .caller_checks import PUBLIC, Door
 from .project_code import Sources
-from .route_files import FILE_ROUTES, MADE, METHODS
+from .route_files import FILE_ROUTES, MADE, METHODS, place_address
 from .scanned_code import BODY_CHARS, PREFIX, Code, Scope, addresses, join_address
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
+HANDED = re.compile(r"\.\s*(?:register|group)\s*\(\s*(?:[\"'`][^\"'`\n]*[\"'`]\s*,\s*)?(?:async\b\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?P<name>[\w$]+)\s*(?:[,):]|=>)")  # `fastify.register(async (api) => …)`
 ROUTERS = re.compile(r"^(?:app|router|server|fastify|hono|\w*(?:Router|Routes|App))$")
 CLIENTS = re.compile(r"^(?:\$|jQuery|http|rest|msw|axios|superagent|request|mock\w*|\w*[cC]lient)$")  # These ask a server.
 ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$]*)(?=\s*\??\.\s*(?:{'|'.join(METHODS)}|route|on|use|openapi|guard|basePath|withTypeProvider)\s*[(<])")
@@ -41,10 +42,8 @@ BASE = re.compile(r"@(?P<kind>\w*Controller|Route|Resolver|WebSocketGateway)\s*(
 MARK = re.compile(r"@(?P<verb>Get|Post|Put|Patch|Delete|All|Sse|Query|Mutation|Subscription|SubscribeMessage)\s*(?P<open>\()?")
 
 
-def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
-    """`app.get("/users", …)`, `router.route("/users").get(…)`, `fastify.route({ method, url, handler })` and their like."""
-    made = {match["name"]: Scope(0, 0, match["name"]) for match in TYPED.finditer(code.text)}
-    chains: list[tuple[int, Scope, int]] = []  # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither.
+def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
+    """The routers that a script makes, each with the address it begins with and what its making asks, and where the call that makes it opens and ends."""
     for match in MADE.finditer(code.text):
         end = code.closing.get(match.end() - 1)
         if end is None:
@@ -57,10 +56,18 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 prefix = "".join(addresses(code, *spans[0], True)[:1])
             elif link in ("use", "guard") and spans and code.bare[spans[0][0]] not in "\"'`":
                 asks += code.text[at:code.end(opening) + 1]
-        scope = Scope(0, 0, match["name"] or "", prefix, asks)
-        chains.append((2, scope._replace(asks=""), end + 1))
-        if match["name"]:
-            made[match["name"]] = scope
+        yield Scope(0, 0, match["name"] or "", prefix, asks), match.end() - 1, end + 1
+
+
+def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+    """`app.get("/users", …)`, `router.route("/users").get(…)`, `fastify.route({ method, url, handler })` and their like."""
+    made = {match["name"]: Scope(0, 0, match["name"]) for match in TYPED.finditer(code.text)}
+    chains: list[tuple[int, Scope, int]] = []  # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither.
+    for scope, _, end in script_scopes(code):
+        chains.append((2, scope._replace(asks=""), end))
+        if scope.name:
+            made[scope.name] = scope
+    handed = {match["name"] for match in HANDED.finditer(code.text)}
     mounted: dict[str, list[Scope]] = {}
     for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`, and there can be several.
         spans = code.parts(match.start("open"))
@@ -70,7 +77,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     for match in ON.finditer(code.bare):
         on = match["on"]
         if not CLIENTS.match(on) or on in made:
-            sure = 2 if on in made else 1 if ROUTERS.match(on) else 0
+            sure = 2 if on in made else 1 if ROUTERS.match(on) or on in handed else 0
             chains.extend((sure, scope, match.end()) for scope in mounted.get(on) or [made.get(on, Scope(0, 0, on))])
     for sure, scope, start in chains:
         path: list[str] | None = None
@@ -126,10 +133,7 @@ def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         if not (found := place.search(name)) or not (shown := needs.search(code.text)):
             continue
         given = found.groupdict()
-        parts = (given["path"] or "").split("/")
-        if "loader" in answers:  # Remix parts folders with dots as well, and keeps a folder's own page in `route`.
-            parts = [part.removesuffix("_") for part in re.split(r"[/.](?![^\[]*\])", (given["path"] or "").removesuffix("/route"))]
-        path = join_address(prefix, "/" + "/".join(part for part in parts if part and not re.fullmatch(r"\(.*\)|@\w+|index|_\w*", part)))
+        path = join_address(prefix, place_address(given["path"] or "", "loader" in answers))
         doors = [Door(answers[""], path, name, sources.line(name, shown.end()), code.text[:BODY_CHARS])] if "" in answers else [
             Door((given.get("verb") or answers[exported]).upper(), path, name, sources.line(name, at), *answer[:3])
             for exported, at, answer in sources.exports(name) if exported in answers]

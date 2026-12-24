@@ -42,6 +42,13 @@ GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Grou
 ROUTE_CALL = re.compile(r"\.\s*(?:get|post|put|patch|delete|GET|POST|PUT|PATCH|DELETE)\(\s*[\"'`]/")
 
 
+def place_address(path: str, dots: bool) -> str:
+    """The address that a file's place stands for, without the folders that only group files. With `dots`, as in Remix, a dot parts folders as well
+    unless it stands in brackets, and a folder's own page stands in `route`."""
+    parts = [re.sub(r"[\[\]]", "", part.removesuffix("_")) for part in re.split(r"[/.](?![^\[]*\])", path.removesuffix("/route"))] if dots else path.split("/")
+    return "/" + "/".join(part for part in parts if part and not re.fullmatch(r"\(.*\)|@\w+|index|_\w*", part))
+
+
 def is_addressed(name: str) -> bool:
     """Whether a file's place is its address, and it stands neither among tests nor in what a tool made."""
     for place, _, _, _ in FILE_ROUTES:

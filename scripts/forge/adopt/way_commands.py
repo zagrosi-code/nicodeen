@@ -10,6 +10,7 @@ from ..security import python_routes as _python_routes
 from ..security import scanned_code as _scanned_code
 from . import way_patterns as _patterns
 from .way import Project, Way, kebab
+from .way_groups import Clicked
 
 SCRIPT = re.compile(r"\bArgumentParser\(")
 STARTED = re.compile(r"^if\s+__name__\s*==\s*[\"']__main__[\"']", re.MULTILINE)
@@ -29,24 +30,25 @@ NAMED = re.compile(r"\bname\s*=\s*[\"']([^\"']+)|^\s*\(\s*[\"']([\w:.-]+)")
 
 def decorated(project: Project) -> Iterator[Way]:
     """Python functions that a decorator turns into a command or a job."""
-    names = "|".join(_patterns.DECORATED)
+    names, clicked = "|".join(_patterns.DECORATED), Clicked(project)
     for name, text in project.sources.code.items():
         if not name.endswith(".py") or not re.search(rf"^[ \t]*@(?:\w+\.)*(?:{names})\b", text, re.MULTILINE):
             continue
         code = project.sources.read(name)
-        groups = {found[2]: found[1] != "click." for found in re.finditer(r"^[ \t]*@(\w+\.)group\b[^\n]*\n(?:[ \t]*@[^\n]*\n)*\s*def\s+(\w+)", code.bare, re.MULTILINE)}
+        seen = set()
         for mark in _python_routes.DECORATOR.finditer(code.bare):
             kind, needs = _patterns.DECORATED.get(mark["verb"], (None, None))
             if kind is None or not (needs.search(text) or needs.search(project.packages)):
                 continue
             after = code.end(mark.start("open")) + 1 if mark["open"] else mark.end()
             written = re.compile(r"(?:\s*@[^\n]*(?:\n(?![ \t]*(?:@|(?:async\s+)?def\b))[^\n]*)*)*\s*(?:async\s+)?def\s+(\w+)").match(code.bare, after)
-            if not written:
+            if not written or (kind, written.start(1)) in seen:
                 continue
+            seen.add((kind, written.start(1)))
             said = NAMED.search(code.text[mark.start("open"):after]) if mark["open"] else None
             own = next(filter(None, said.groups())) if said else kebab(written[1]) if kind == "command" else written[1]
             group = mark["on"].rstrip(".").rpartition(".")[2]
-            own = f"{kebab(group)} {own}" if kind == "command" and groups.get(group) else own
+            own = clicked.name(name, group, written[1], own) if kind == "command" else own
             yield Way(kind, f"{kind} {own}", name, code.line(mark.start("verb")), code.block(mark.start()))
 
 

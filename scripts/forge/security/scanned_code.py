@@ -60,6 +60,11 @@ class Code:
         return self._starts[line - 1]
 
     @functools.cached_property
+    def opening(self) -> dict[int, int]:
+        """Where the bracket opens that closes at each place."""
+        return {close: opening for opening, close in self.closing.items()}
+
+    @functools.cached_property
     def _long(self) -> list[tuple[int, int]]:
         return _line_mutants.long_strings(self.text, self.suffix)
 

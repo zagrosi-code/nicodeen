@@ -30,7 +30,8 @@ _COMMENT = {**dict.fromkeys(_RUBY, r"#(?!\{)[^\n]*|^=begin[\s\S]*?^=end"), ".php
 _STRING = r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|'
 _WORD = r"'(?:\\.|[^'\\\n])*'"
 _LETTER = r"'(?:\\[^'\n]{1,8}|[^'\\\n])'"
-_PATTERN = r"|(?:(?<=[=(,:\[!&|?{};\n~])[ \t]*|(?<==>)[ \t]*|(?<=\breturn )|(?<=\bif )|(?<=\bunless )|(?<=\bwhen )|(?<=\band )|(?<=\bor ))/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/"
+# Behind a closing brace or on a line of its own, `/>` ends an element.
+_PATTERN = r"|(?:(?<=[=(,:\[!&|?{;~])[ \t]*|(?<=[}\n])[ \t]*(?!/>(?:[\s<)};,]|$))|(?<==>)[ \t]*|(?<=\breturn )|(?<=\bif )|(?<=\bunless )|(?<=\bwhen )|(?<=\band )|(?<=\bor ))/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/"
 _PERCENT = r"|(?<![\w)\]])%[rqQwWiI](?:\{[^{}\n]*\}|\[[^\[\]\n]*\]|\([^()\n]*\)|(?P<mark>[|!/])[^\n]*?(?P=mark))"  # Ruby's %r{…} and %w[…]
 _TAGGED = {**dict.fromkeys(_RUBY, r"<<(?:[~-][\"'`]?|[\"'`]|(?=[A-Z]))(?P<tag>\w+)"), ".php": r"<<<[ \t]*[\"']?(?P<tag>\w+)",
            **dict.fromkeys(_SHELL, r"(?<!<)<<-?[ \t]*[\"'\\]?(?P<tag>[A-Za-z_]\w*)")}  # A text that runs from the next line to the one with its tag.
