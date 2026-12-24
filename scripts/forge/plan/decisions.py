@@ -7,6 +7,7 @@ from collections.abc import Collection, Iterable
 from pathlib import Path
 
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
 from ..core import policy as _policy
 from ..core import quality as _quality
@@ -45,7 +46,7 @@ def decision_findings(
     findings: list[_models.Finding] = []
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
-        for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
+        for names, rows, _ in _logs(_markdown_layout.markdown_visible_lines(text)[0]):
             indexes = columns(names)
             missing = [name for name, index in indexes.items() if index < 0]
             if missing:
@@ -72,7 +73,7 @@ def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection
     logged: dict[str, tuple[dict[str, str], list[str]]] = {}
     seen: dict[str, set[tuple[str, ...]]] = {}
     for path, text in records:
-        for names, rows, _ in _logs(_markdown.markdown_visible_lines(text)[0]):
+        for names, rows, _ in _logs(_markdown_layout.markdown_visible_lines(text)[0]):
             indexes = columns(names)
             missing = [name for name, index in indexes.items() if index < 0]
             for row in rows:
@@ -87,7 +88,7 @@ def logged_rows(records: Iterable[tuple[Path, str]], requirement_ids: Collection
 
 def logged_only_requirements(text: str) -> set[str]:
     """REQ-* IDs that text names only in decision logs, which cite requirements but never declare them."""
-    lines = _markdown.markdown_visible_lines(text)[0]
+    lines = _markdown_layout.markdown_visible_lines(text)[0]
     logged: set[str] = set()
     for _, _, span in _logs(lines):
         logged.update(_markdown.requirement_ids("\n".join(lines[span])))
@@ -179,7 +180,7 @@ def tables(lines: list[str]) -> list[tuple[list[str], list[list[str]], slice]]:
             continue
         rows = []
         for row in lines[number + 1:]:
-            if not row.strip() or _markdown.atx_heading(row) or BLOCK_START_RE.match(row):
+            if not row.strip() or _markdown_layout.atx_heading(row) or BLOCK_START_RE.match(row):
                 break
             rows.append(_cells(row))
         found.append((_cells(line), rows, slice(number - 1, number + 1 + len(rows))))

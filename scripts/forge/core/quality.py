@@ -9,10 +9,12 @@ import json
 import re
 
 from . import markdown as _markdown
+from . import markdown_layout as _markdown_layout
 from . import models as _models
 from . import output as _output
 from . import policy as _policy
 from . import quality_profiles as _quality_profiles
+from . import recognize_tests as _recognize_tests
 from . import session as _session
 from . import storage as _storage
 from . import term_groups as _term_groups
@@ -216,7 +218,7 @@ def shared_term_texts(groups: dict[str, list[str]], text: str, shared: str) -> l
 
 
 def test_discovery_evidence(text: str, terms: list[str]) -> bool:
-    blocks, lines = _markdown.split_markdown_fences_with_closure(_markdown.visible_markdown(text))
+    blocks, lines = _markdown.split_markdown_fences_with_closure(_markdown_layout.visible_markdown(text))
     if any(not closed for _, _, closed in blocks):
         return False
     legacy = []
@@ -228,7 +230,7 @@ def test_discovery_evidence(text: str, terms: list[str]) -> bool:
         match = re.fullmatch(r"(?i)test discovery:\s*(\S.*)", line)
         if not match or re.search(r"(?i)\b(?:pending|tbd|todo)\b", match[1]):
             continue
-        if any(_markdown.is_test_path(path.strip("`")) for path in _policy.FILE_PATH_RE.findall(match[1])) or re.search(
+        if any(_recognize_tests.is_test_path(path.strip("`")) for path in _policy.FILE_PATH_RE.findall(match[1])) or re.search(
             r"\b(?:test_[A-Za-z0-9_]+|Test[A-Z][A-Za-z0-9_]*)\b(?![.:])", match[1],
         ):
             return True

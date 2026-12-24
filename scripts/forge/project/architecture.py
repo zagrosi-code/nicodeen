@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import unquote
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import models as _models
 from ..core import quality as _quality
 from ..core import storage as _storage
@@ -83,7 +83,7 @@ def _rows(text: str) -> list[dict[str, str]] | None:
     """The rows of every table whose header names Decision, Brief, Rules and Unenforced; None without one. A Brief
     cell keeps its code spans, which cleaning a cell would strip."""
     found: list[dict[str, str]] | None = None
-    for header, rows, _ in _decisions.tables(_markdown.markdown_visible_lines(text)[0]):
+    for header, rows, _ in _decisions.tables(_markdown_layout.markdown_visible_lines(text)[0]):
         indexes = _decisions.columns(_decisions.header_names(header), COLUMNS)
         if min(indexes.values()) >= 0:
             brief = indexes["Brief"]

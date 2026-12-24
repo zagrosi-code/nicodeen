@@ -12,7 +12,7 @@ import re
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ..checks import mutable_inputs
-from ..core import markdown, policy, storage
+from ..core import markdown, markdown_layout, policy, storage
 from ..implement import state_first
 from ..plan import artifacts, decisions
 
@@ -148,7 +148,7 @@ class _Outline:
         self.inside = 0  # How many quotes and items hold the block right above.
         self.stated: frozenset[str] = frozenset()
         self.steps: Counter[_Block | None] = Counter()
-        lines, raw = markdown.markdown_lines(text), markdown.LINE_ENDING.split(text)
+        lines, raw = markdown_layout.markdown_lines(text), markdown_layout.LINE_ENDING.split(text)
         self.captions = Counter(_plain(line.text) for line in lines if _is_caption(line.text.strip()))
         kind, table = "blank", False
         for number, line in enumerate(lines, 1):
@@ -160,7 +160,7 @@ class _Outline:
             if kind in {"blank", "break"}:
                 continue
             if kind == "heading":
-                if heading := markdown.atx_heading(line.text):
+                if heading := markdown_layout.atx_heading(line.text):
                     self.add(number, heading[1], len(line.opened) + line.kept, level=2 * heading[0])
                 elif not (self.open and self.open[-1][2] is self.blocks[-1]):  # A line's underline; an item heads its own.
                     self.head(self.blocks[-1], line.kept, 2 if body.startswith("=") else 4)
@@ -355,7 +355,7 @@ def _made(unit_dir: Path, req_id: str) -> str | None:
     Direct or state-first unit's failing checks. None before there is any."""
     texts = {path.name: storage.read_text(path) for path in storage.entries(unit_dir / "sections", "*.md")}
     naming = {name: text for name, text in texts.items()
-              if name != "index.md" and req_id in markdown.requirement_ids(markdown.visible_markdown(text))}
+              if name != "index.md" and req_id in markdown.requirement_ids(markdown_layout.visible_markdown(text))}
     texts.update({name: storage.read_text(unit_dir / name) for name in policy.PLAN_FILES if storage.has_record(unit_dir / name)})
     if mode := state_first.record_mode(unit_dir):
         if mode == "direct":  # Passing one marks it as proven, which makes it no other check.

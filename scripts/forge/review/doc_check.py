@@ -30,7 +30,6 @@ from urllib.parse import unquote
 from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import storage as _storage
 from ..core import wording as _wording
@@ -252,7 +251,7 @@ class Report:
         """One finding; `path` names a file that Git may ignore, which then explains why it is not here."""
         if (kind, line, text) not in self.told:
             self.told.add((kind, line, text))
-            self.findings.append({"kind": kind, "page": self.page, "line": line, "text": _markdown.brief(text, 200), "path": path} | ({"hint": hint} if hint else {}))
+            self.findings.append({"kind": kind, "page": self.page, "line": line, "text": _wording.brief(text, 200), "path": path} | ({"hint": hint} if hint else {}))
 
 
 def _plain(name: str) -> str:
@@ -336,7 +335,7 @@ def _cite(report: Report, project: Project, path: str, first: int, last: int, nu
         return
     for name in (name for name, telling in names.items() if telling):
         if places := [str(at) for at, line in enumerate(lines, 1) if re.search(rf"\b{re.escape(name)}\b", line)]:
-            report.add("moved-line", number, f"{shown} beside `{name}`", f"it is at line {_markdown.some(places, 4)}")
+            report.add("moved-line", number, f"{shown} beside `{name}`", f"it is at line {_wording.some(places, 4)}")
             return
 
 
@@ -501,7 +500,7 @@ def _instructions(project: Project, page: str, text: str, report: Report) -> dic
             report.checked["imports"] += 1
             if not project.has(posixpath.normpath(posixpath.join(posixpath.dirname(page), name))):
                 report.add("broken-import", number, "@" + name, project.elsewhere(name))
-    hooks = [{"line": number, "text": _markdown.brief(line, 200), "option": option} for number, line, language in _units(text) if not language
+    hooks = [{"line": number, "text": _wording.brief(line, 200), "option": option} for number, line, language in _units(text) if not language
              for option, pattern in HOOKS if pattern.search(line)]
     return {"page": page, "lines": len(lines), "bytes": len(text.encode()), "long": len(lines) > READ_LINES, "could_be_hooks": hooks}
 
@@ -523,7 +522,7 @@ def _twice(texts: dict[str, str]) -> list[dict[str, Any]]:
             if language or len(rule) < 40 or rule.startswith(("#", "|")):
                 continue
             if (first := seen.setdefault(rule.lower(), (page, number)))[0] != page:
-                found.append({"page": page, "line": number, "text": _markdown.brief(rule, 200), "also": f"{first[0]}:{first[1]}"})
+                found.append({"page": page, "line": number, "text": _wording.brief(rule, 200), "also": f"{first[0]}:{first[1]}"})
     return found
 
 
@@ -604,4 +603,4 @@ def run(args: argparse.Namespace) -> int:
         report = check(root, pages)
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

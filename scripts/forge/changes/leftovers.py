@@ -23,8 +23,8 @@ import tomllib
 from typing import Any
 
 from ..checks import mutable_inputs as _mutable_inputs
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
 from ..testing import mutation as _mutation
 from . import change_snapshot as _change_snapshot
@@ -230,7 +230,7 @@ class Finding:
     text: str
 
     def as_dict(self) -> dict[str, Any]:
-        return {"kind": self.kind, "path": self.path, "line": self.line, "text": _markdown.brief(self.text, 200)}
+        return {"kind": self.kind, "path": self.path, "line": self.line, "text": _wording.brief(self.text, 200)}
 
 
 @dataclass(frozen=True)
@@ -255,7 +255,7 @@ class Changed:
 
     def __post_init__(self) -> None:
         self.suffix = PurePosixPath(self.path).suffix.lower()
-        self.test = _markdown.is_test_path(self.path)
+        self.test = _recognize_tests.is_test_path(self.path)
         self.code = self.suffix in HASH or self.suffix in SLASH
         self.awaits: dict[int, bool] = {}
 
@@ -656,7 +656,7 @@ def _repeats(files: list[Changed], texts: dict[str, bytes], length: int) -> Iter
     named: dict[tuple[str, str], list[tuple[str, int, set[str]]]] = {}
     for name, data in texts.items():
         suffix = PurePosixPath(name).suffix.lower()
-        if (suffix not in _integrity.CODE_SUFFIXES or suffix == ".pyi" or GENERATED.search(name) or _markdown.is_test_path(name)
+        if (suffix not in _integrity.CODE_SUFFIXES or suffix == ".pyi" or GENERATED.search(name) or _recognize_tests.is_test_path(name)
                 or _mutable_inputs.in_tool_folder(name) or _mutation.GENERATED.search(data[:2000])):
             continue
         text = split_lines(data)
@@ -698,7 +698,7 @@ def _repeats(files: list[Changed], texts: dict[str, bytes], length: int) -> Iter
                 other = next((place for place in places if place[0] != path and not _twins(place[0], path) and _alike(body, place[2])), None)
                 if other:
                     paired.add(other[:2])
-                    yield Finding("repeats", path, number, f"{_markdown.brief(changed[path][0].line(number), 80)} is also defined in {other[0]}:{other[1]}")
+                    yield Finding("repeats", path, number, f"{_wording.brief(changed[path][0].line(number), 80)} is also defined in {other[0]}:{other[1]}")
 
 
 def _twins(one: str, other: str) -> bool:
@@ -969,4 +969,4 @@ def run(args: argparse.Namespace) -> int:
         report = scan(root, args.base, args.head, whole=args.all)
     except (OSError, ValueError, _integrity.IntegrityError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

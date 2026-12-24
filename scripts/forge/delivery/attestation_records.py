@@ -12,7 +12,7 @@ import stat
 
 from ..checks import compatibility, mutable_inputs
 from ..checks.red_runs import plan_folder, precedes, red_problem, saved_path
-from ..core import markdown, models, storage
+from ..core import markdown, markdown_layout, models, storage
 from ..implement import state, state_first
 from ..implement.actions import NOT_REVIEWED, WHOLE_CHANGE_RULINGS
 from ..plan import artifacts, planning_contract, sections
@@ -335,7 +335,7 @@ def collect(planning: Path, target: Path, *, external: bool = False) -> dict:
         record = completed.get(name)
         if name in pending or not isinstance(record, dict):
             continue
-        covered = markdown.requirement_ids(markdown.visible_markdown(texts[(planning / "sections" / f"{name}.md").resolve()]))
+        covered = markdown.requirement_ids(markdown_layout.visible_markdown(texts[(planning / "sections" / f"{name}.md").resolve()]))
         green = _run(record.get("verification_result"), f"{name} verification")
         start = run_start(green) or record.get("completed_at")
         green_start = moment(start) if start is not None else None

@@ -11,7 +11,7 @@ import stat
 import tempfile
 from urllib.parse import unquote, urlsplit
 
-from ..core import markdown, models, policy, storage
+from ..core import models, plan_blocks, policy, storage
 from ..implement import actions
 from ..plan import artifacts, context_links
 from . import team_git, team_state
@@ -250,7 +250,7 @@ def _bundle(repo, canonical, *, committed_only=False):
         content.update(_blobs(repo, wanted, entries))
         pending = set()
         if plan in wanted:
-            meta, _ = markdown.parse_forge_meta(content[plan].decode('utf-8'))
+            meta, _ = plan_blocks.parse_forge_meta(content[plan].decode('utf-8'))
             shared = context_links.shared_documents(meta or {})
             if shared:
                 prefix = '' if canonical == '.' else canonical + '/'
@@ -261,7 +261,7 @@ def _bundle(repo, canonical, *, committed_only=False):
         for name in wanted:
             pending.update(_links(name, content[name], canonical, shared))
             if name == plan:
-                meta, errors = markdown.parse_forge_meta(content[name].decode('utf-8'))
+                meta, errors = plan_blocks.parse_forge_meta(content[name].decode('utf-8'))
                 if (errors or not meta or meta.get('artifact_type') != 'compact_plan'
                         or not isinstance(meta.get('depth_mode'), str) or meta['depth_mode'] not in policy.DEPTH_MODES):
                     _fail('Shared preparation requires explicit supported compact-plan metadata.')
@@ -270,7 +270,7 @@ def _bundle(repo, canonical, *, committed_only=False):
                     _fail('A shared compact plan requires an internal source specification.')
                 pending.add(source)
             if name == 'sections/index.md':
-                sections, errors = markdown.parse_numbered_manifest(content[name].decode('utf-8'), 'SECTION_MANIFEST', policy.SECTION_RE, prefix='section-')
+                sections, errors = plan_blocks.parse_numbered_manifest(content[name].decode('utf-8'), 'SECTION_MANIFEST', policy.SECTION_RE, prefix='section-')
                 if errors or not sections:
                     _fail('The shared plan section manifest is incomplete or invalid.')
                 pending.update(f'sections/{section}.md' for section in sections)

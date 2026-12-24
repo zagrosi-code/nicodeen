@@ -12,7 +12,7 @@ import subprocess
 from typing import Any, NamedTuple
 
 from ..checks import compatibility, mutable_inputs, red_runs, verification
-from ..core import markdown, storage
+from ..core import recognize_tests, storage
 from . import state
 
 
@@ -43,7 +43,7 @@ def changed_source(record: dict[str, Any]) -> list[str]:
     """The files a completion record hashed, without its tests: those recorded as such or named like some. A section with
     nothing else changed only them."""
     names, tests = mutable_inputs.hashed_code(record), record.get("test_files") or []
-    return [name for name in names if name not in tests and not markdown.is_test_path(name)] or list(names)
+    return [name for name in names if name not in tests and not recognize_tests.is_test_path(name)] or list(names)
 
 
 def _code_came(planning_dir: Path, record: dict[str, Any], target_dir: Path) -> bool:

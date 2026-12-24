@@ -9,7 +9,7 @@ import os
 import re
 import stat
 
-from ..core import markdown as _markdown
+from ..core import command_args as _command_args
 from ..core import models as _models
 from ..core import storage as _storage
 from . import detached_contract as _detached_contract
@@ -379,7 +379,7 @@ def detached_artifact_relative(implementation_root: Path, raw_path: str) -> str:
 
 
 def detached_review_rows(root_fd: int, implementation_root: Path, section: str, values: list[str]) -> list[dict[str, Any]]:
-    relative_paths = sorted({detached_artifact_relative(implementation_root, value) for value in _markdown.normalize_repeated(values)})
+    relative_paths = sorted({detached_artifact_relative(implementation_root, value) for value in _command_args.normalize_repeated(values)})
     required = {
         f"code_review/{section}-review.md",
         f"code_review/{section}-decisions.md",
@@ -400,7 +400,7 @@ def detached_review_rows(root_fd: int, implementation_root: Path, section: str, 
 
 def detached_evidence_rows(root_fd: int, implementation_root: Path, values: list[str]) -> list[dict[str, Any]]:
     parsed: dict[str, str] = {}
-    for value in _markdown.normalize_repeated(values):
+    for value in _command_args.normalize_repeated(values):
         name, separator, raw_path = value.partition("=")
         if not separator or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name):
             raise _models.DetachedImplementationError(
@@ -436,7 +436,7 @@ def detached_evidence_rows(root_fd: int, implementation_root: Path, values: list
 
 
 def detached_section_evidence_values(section: str, values: list[str]) -> list[str]:
-    normalized = _markdown.normalize_repeated(values)
+    normalized = _command_args.normalize_repeated(values)
     reserved_names = {name for name, _ in _detached_contract.REQUIRED_PRIVILEGED_SECTION_EVIDENCE.values()}
     reserved_paths = {path for _, path in _detached_contract.REQUIRED_PRIVILEGED_SECTION_EVIDENCE.values()}
     for value in normalized:

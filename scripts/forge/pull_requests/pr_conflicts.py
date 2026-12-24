@@ -21,7 +21,6 @@ from typing import Any
 from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import redaction as _redaction
 from ..core import wording as _wording
@@ -402,7 +401,7 @@ def _text(report: dict[str, Any]) -> list[str]:
                         (report.get("markers"), "Conflict markers left over"),
                         (report["generated"], "Not compared, because a tool writes them. Make them anew with it"),
                         (report.get("not_added"), "Not added yet")):
-        lines += ["", f"{said}: {_markdown.some(names)}"] if names else []
+        lines += ["", f"{said}: {_wording.some(names)}"] if names else []
     return _wording.printable_lines([*lines, "", f"Next: {report['next_action']}"])
 
 

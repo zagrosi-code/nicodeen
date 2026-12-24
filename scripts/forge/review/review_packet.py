@@ -16,7 +16,7 @@ import tempfile
 
 from ..changes import integrity, provenance
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, redaction, storage
+from ..core import markdown, markdown_layout, output, redaction, storage
 from ..delivery import attestation, attestation_records
 from ..delivery.attestation_records import EvidenceError
 from ..implement import actions, session_links, state, state_first
@@ -205,7 +205,7 @@ def _direction(planning: Path) -> dict[str, str]:
     plan = artifacts.implementation_plan_path(planning)
     if plan is None:
         return {}
-    visible, _ = markdown.markdown_visible_lines(storage.read_text(plan))
+    visible, _ = markdown_layout.markdown_visible_lines(storage.read_text(plan))
     bodies = [body for heading, body in markdown.markdown_h2_sections("\n".join(visible))
               if heading.casefold() == "product direction"]
     if len(bodies) != 1:

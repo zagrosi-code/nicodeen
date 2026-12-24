@@ -13,7 +13,7 @@ import shlex
 import subprocess
 from typing import Any
 
-from ..core import markdown, storage
+from ..core import evidence_text, storage
 from .mutable_inputs import captured_in
 from .verification import NO_VERDICT, _argv, _check_managed_path, receipt_path
 
@@ -354,7 +354,7 @@ def _waiver_problem(waiver: Any, record: dict) -> str | None:
     reason = waiver.get("reason")
     # A placeholder dressed in punctuation, such as `N/A.`, `TBD…` or `— none —`, says nothing either.
     if (not isinstance(reason, str) or not reason.strip().isprintable()
-            or not markdown.substantive(EDGES.sub("", reason))):
+            or not evidence_text.substantive(EDGES.sub("", reason))):
         return "give the waiver a REASON, one printable line saying why no captured check can fail first"
     if waiver["kind"] == "docs":
         listed = [record.get(key) or [] for key in ("files_changed", "test_files")]

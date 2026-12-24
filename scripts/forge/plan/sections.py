@@ -7,6 +7,7 @@ from typing import Any
 import re
 
 from ..core import markdown as _markdown
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import session as _session
 from ..core import storage as _storage
@@ -34,8 +35,8 @@ def _check_section_progress(planning_dir: Path, observe) -> dict[str, Any]:
         return {"state": "no_index", "sections_dir": str(sections_dir)}
 
     text = _storage.read_text(index_path)
-    config, config_errors = _markdown.parse_project_config(text)
-    sections, manifest_errors = _markdown.parse_numbered_manifest(text, "SECTION_MANIFEST", _policy.SECTION_RE, prefix="section-")
+    config, config_errors = _plan_blocks.parse_project_config(text)
+    sections, manifest_errors = _plan_blocks.parse_numbered_manifest(text, "SECTION_MANIFEST", _policy.SECTION_RE, prefix="section-")
     errors = config_errors + manifest_errors
     if not errors:
         _, dependency_errors = section_dependency_analysis(text, sections)

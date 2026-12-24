@@ -60,7 +60,7 @@ def _index(rows) -> dict[str, list[dict]]:
 def _declaration(target: Path, row: dict) -> dict | None:
     from ..changes import change_snapshot
     from . import journeys
-    from ..core import markdown
+    from ..core import plan_blocks
     from ..checks.verification import _check_managed_path
 
     def require(path):
@@ -84,8 +84,8 @@ def _declaration(target: Path, row: dict) -> dict | None:
     folder = planning / "sections"
     index = folder / "index.md"
     require(index)
-    members, _ = markdown.parse_numbered_manifest(storage.read_text(index), "SECTION_MANIFEST",
-                                                  policy.SECTION_RE, prefix="section-")
+    members, _ = plan_blocks.parse_numbered_manifest(storage.read_text(index), "SECTION_MANIFEST",
+                                                     policy.SECTION_RE, prefix="section-")
     for member in members:
         require(folder / f"{member}.md")
     cases = journeys.for_section(planning, section)

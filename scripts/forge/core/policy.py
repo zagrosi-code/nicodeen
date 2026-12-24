@@ -128,3 +128,7 @@ SKILL_REFS = tuple(skill_ref(role) for role in SKILLS)
 
 # A split's next command may name the plan skill the way earlier releases did.
 PLAN_INVOCATIONS = (skill_ref("plan"), "zagrosi-plan")
+
+
+def is_lean_depth(depth: str | None) -> bool:
+    return depth in {"lean", "fast"}

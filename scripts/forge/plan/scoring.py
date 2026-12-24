@@ -7,7 +7,7 @@ from typing import Any
 import argparse
 import json
 
-from ..core import markdown as _markdown
+from ..core import evidence_text as _evidence_text
 from ..core import models as _models
 from ..core import quality as _quality
 from ..core import quality_profiles as _quality_profiles
@@ -189,7 +189,7 @@ def implementation_readiness_analysis(
         text = _storage.read_text(path)
         metrics = _sections.section_metrics(section, path, deps)
         section_payloads.append(metrics)
-        verified = _markdown.has_verification(text)
+        verified = _evidence_text.has_verification(text)
         terms = {key: value for key, value in _term_groups.READINESS_TERMS.items() if not verified or key not in {"tdd", "commands"}}
         if metrics["file_count"] and (shared or _ownership.declares_ownership(text)):
             terms.pop("ownership", None)  # The section's owned file list is its ownership.
@@ -210,7 +210,7 @@ def implementation_readiness_analysis(
             )
         if not verified:
             findings.append(_quality.finding("medium", "missing-verification", f"{section} needs a regression case and command, or justified inspection with an expected result.", path,
-                                             _markdown.verification_hint(text)))
+                                             _evidence_text.verification_hint(text)))
     return findings, {
         "planning_dir": str(planning_dir),
         "section_progress": progress,

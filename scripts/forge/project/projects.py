@@ -10,6 +10,7 @@ import re
 
 from ..core import markdown as _markdown
 from ..core import models as _models
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import quality as _quality
 from ..core import storage as _storage
@@ -315,7 +316,7 @@ def project_requirement_source(planning_dir: Path, meta: dict[str, Any] | None) 
 def requirement_source(planning_dir: Path) -> Path | None:
     """The project's requirements file, as its sessions and its manifest's metadata name it."""
     manifest = planning_dir / "project-manifest.md"
-    meta = _markdown.parse_forge_meta(_storage.read_text(manifest))[0] if _storage.has_record(manifest) else None
+    meta = _plan_blocks.parse_forge_meta(_storage.read_text(manifest))[0] if _storage.has_record(manifest) else None
     return project_requirement_source(planning_dir, meta)
 
 
@@ -460,14 +461,14 @@ def read_manifest(planning_dir: Path, findings: list[_models.Finding]) -> Manife
     path = planning_dir / "project-manifest.md"
     text = _storage.read_text(path)
     meta: dict[str, Any] | None = None
-    if _markdown.has_meta_marker(text):
-        meta, meta_errors = _markdown.parse_forge_meta(text)
+    if _plan_blocks.has_meta_marker(text):
+        meta, meta_errors = _plan_blocks.parse_forge_meta(text)
         for error in meta_errors:
             findings.append(_quality.finding("low", "metadata", error, path))
     if meta and meta.get("artifact_type") != "project_manifest":
         findings.append(_quality.finding("medium", "metadata-type", f"{_policy.META_BLOCKS[0][0]} artifact_type should be project_manifest.", path))
 
-    splits, manifest_errors = _markdown.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
+    splits, manifest_errors = _plan_blocks.parse_numbered_manifest(text, "SPLIT_MANIFEST", _policy.SPLIT_RE)
     for error in manifest_errors:
         findings.append(_quality.finding("critical", "manifest-format", error, path))
     rows = project_manifest_rows(text)

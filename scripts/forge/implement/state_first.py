@@ -16,7 +16,7 @@ import subprocess
 from typing import Any
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, policy, storage, wording
+from ..core import markdown, markdown_layout, output, policy, recognize_tests, storage, wording
 from ..core.command_args import command
 from ..core.policy import STATUS_FILE
 from ..plan import artifacts, sections
@@ -87,7 +87,7 @@ def _regular_text(path: Path) -> str:
 def parse_plan(planning_dir: Path) -> dict[str, Any]:
     plan: dict[str, Any] = {"goal": "", "acceptance": [], "sections": [], "req_ids": [], "errors": []}
     try:
-        text = markdown.visible_markdown(_regular_text(planning_dir / PLAN))
+        text = markdown_layout.visible_markdown(_regular_text(planning_dir / PLAN))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         plan["errors"].append(f"{PLAN} is missing or unreadable ({exc}); rerun plan-setup to draft it from the brief.")
         return plan
@@ -156,8 +156,8 @@ def _invalid_paths(paths: list[str]) -> list[str]:
 
 def draft(spec_file: Path) -> str:
     brief = storage.read_text(spec_file)
-    title = next((heading[1] for line in markdown.visible_markdown(brief).split("\n")
-                  if (heading := markdown.atx_heading(line)) and heading[0] == 1 and heading[1]), None)
+    title = next((heading[1] for line in markdown_layout.visible_markdown(brief).split("\n")
+                  if (heading := markdown_layout.atx_heading(line)) and heading[0] == 1 and heading[1]), None)
     acceptance = [f"- {req_id}: TODO observable result" for req_id in markdown.requirement_ids(brief)]
     return (f"# Plan: {title or spec_file.stem}\n\n"
             f"Brief: `{spec_file.name}`. Replace every TODO, then rerun plan-setup.\n\n"
@@ -231,7 +231,7 @@ def append_note(planning_dir: Path, label: str, event: str, text: str) -> None:
         raise ValueError(f"{path} must be a regular file.")
     # Headings inside a note would split it when status reads the log back.
     text = "\n".join(line.replace("#" * heading[0], "###", 1)
-                     if (heading := markdown.atx_heading(line)) and heading[0] <= 2 else line
+                     if (heading := markdown_layout.atx_heading(line)) and heading[0] <= 2 else line
                      for line in text.strip().split("\n"))
     with path.open("a", encoding="utf-8") as handle:
         if handle.tell() == 0:
@@ -250,7 +250,7 @@ def latest_notes(planning_dir: Path) -> list[dict[str, str | None]]:
     text = _regular_text(path) if path.exists() or path.is_symlink() else ""
     lines = text.split("\n")
     entries = [(index, heading[1]) for index, line in enumerate(lines)
-               if (heading := markdown.atx_heading(line)) and heading[0] == 2]
+               if (heading := markdown_layout.atx_heading(line)) and heading[0] == 2]
     if not entries:
         body = text.replace(NOTES_HEADER, "").strip()
         return [{"heading": None, "text": _clip(body)}] if body else []
@@ -550,7 +550,7 @@ def _edited_sources(row: dict[str, Any], entry: dict[str, Any], tree: dict[str, 
     """Non-test files the row covered when the section became active that have changed since."""
     current = _row_tree(tree, row["files"])
     return sorted(name for name, digest in entry["origin"].items()
-                  if not markdown.is_test_path(name) and current.get(name) != digest)
+                  if not recognize_tests.is_test_path(name) and current.get(name) != digest)
 
 
 def _attribute(planning_dir: Path, entry: dict[str, Any], tree: dict[str, str]) -> None:
@@ -759,7 +759,7 @@ def plan_setup(args: argparse.Namespace, spec_file: Path) -> int:
     planning_dir = spec_file.parent
     target = storage.resolve_path(args.target_dir or os.getcwd())
     first = not active(planning_dir)
-    if not markdown.is_lean_depth(args.depth):
+    if not policy.is_lean_depth(args.depth):
         return failure(planning_dir, "state-first-depth", "State-first plans use lean depth; use the standard plan for "
                        "standard or deep work.")
     if getattr(args, "for_detached", False):

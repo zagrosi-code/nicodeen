@@ -20,9 +20,9 @@ import shlex
 import subprocess
 from typing import Any
 
-from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
+from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from . import diffs as _diffs
 from . import git_listing as _git_listing
@@ -267,7 +267,7 @@ def _file_class(path: str) -> str | None:
         return "config"
     if suffix in CODE_SUFFIXES:
         # Cypress names specs `*.cy.ts`, which the shared test-path rule does not cover.
-        return "test" if _markdown.is_test_path(path) or ".cy." in name else "code"
+        return "test" if _recognize_tests.is_test_path(path) or ".cy." in name else "code"
     return None
 
 
@@ -475,7 +475,7 @@ def _leaves_suite(old: str, new: str) -> bool:
     such as `test_*.py` or `*.test.ts`, or into Go's ignored `testdata` folders."""
     old_path, new_path = PurePosixPath(old), PurePosixPath(new)
     return (_file_class(new) != "test"
-            or (_markdown.is_test_path(old_path.name) and not _markdown.is_test_path(new_path.name))
+            or (_recognize_tests.is_test_path(old_path.name) and not _recognize_tests.is_test_path(new_path.name))
             or ("testdata" in new_path.parts[:-1] and "testdata" not in old_path.parts[:-1]))
 
 

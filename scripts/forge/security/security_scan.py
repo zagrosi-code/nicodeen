@@ -15,8 +15,8 @@ from typing import Any
 
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
 from ..core import storage as _storage
 from ..core import wording as _wording
@@ -177,7 +177,7 @@ def secrets_in(name: str, text: str, *, code: bool) -> list[tuple[int, str, str]
                   if not WORDS.match(match["value"]) and not MADE_UP.search(match["value"])}
     lines: dict[int, tuple[str, str]] = {}
     for at, (what, secret) in sorted(found.items()):
-        lines.setdefault(text.count("\n", 0, at) + 1, (what + (" in a test" if _markdown.is_test_path(name) else ""), secret))
+        lines.setdefault(text.count("\n", 0, at) + 1, (what + (" in a test" if _recognize_tests.is_test_path(name) else ""), secret))
     return [(line, what, secret) for line, (what, secret) in lines.items()]
 
 
@@ -218,7 +218,7 @@ def _risks(sources: _doors.Sources, answering: set[str]) -> Iterator[dict[str, A
         kinds = [(kind, pattern, why) for kind, pattern, why in RISKS
                  if (RISK_FILES[kind].search(name) if kind in RISK_FILES else name in answering if kind == "trusts-caller" else code)
                  and not (kind in ("debug-on", "known-secret", "weak-cookie") and DEVELOPMENT.search(name))]
-        if not kinds or _markdown.is_test_path(name):
+        if not kinds or _recognize_tests.is_test_path(name):
             continue
         text = sources.code.get(name) or sources.text(name)
         running: list[str] = []  # Its lines without comments, made when one is wanted.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 
-from ..core import markdown as _markdown
+from ..core import command_args as _command_args
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
@@ -90,19 +90,19 @@ def _record(args: argparse.Namespace) -> int | Callable[[], int]:
     if error := _state.reopen_error(planning_dir, args.section):
         return _output.print_json({"success": False, "error_code": "section-unproven", "error": error, "section": args.section}, 1)
     depth = _artifacts.planning_depth(planning_dir)
-    compact = _markdown.is_lean_depth(depth)
-    verification = _markdown.normalize_repeated(args.verification)
+    compact = _policy.is_lean_depth(depth)
+    verification = _command_args.normalize_repeated(args.verification)
     verification_result = verification_evidence.section_result(args, planning_dir, target_dir)
     review_status = getattr(args, "review_status", None)
     section_record = {
         "completed_at": _storage.now_iso(),
         "commit": args.commit,
         "notes": args.notes,
-        "files_changed": _markdown.normalize_repeated(args.files_changed),
-        "test_files": _markdown.normalize_repeated(args.test_files),
-        "review_artifacts": _markdown.normalize_repeated(args.review_artifacts),
+        "files_changed": _command_args.normalize_repeated(args.files_changed),
+        "test_files": _command_args.normalize_repeated(args.test_files),
+        "review_artifacts": _command_args.normalize_repeated(args.review_artifacts),
         "review_status": review_status,
-        "evidence_rows": _markdown.normalize_repeated(getattr(args, "evidence_rows", [])),
+        "evidence_rows": _command_args.normalize_repeated(getattr(args, "evidence_rows", [])),
         "verification": verification,
         "verification_result": verification_result,
         "compatibility": compatibility.completion_evidence(planning_dir, target_dir, args.section),
@@ -110,7 +110,7 @@ def _record(args: argparse.Namespace) -> int | Callable[[], int]:
         "input_snapshot": _state.contract_snapshot(
             planning_dir, args.section,
             target_dir=target_dir,
-            files=_markdown.normalize_repeated(args.files_changed + args.test_files),
+            files=_command_args.normalize_repeated(args.files_changed + args.test_files),
         ),
     }
     section_record.update({key: getattr(args, key) for key in ("model", "review_model") if getattr(args, key, None)})

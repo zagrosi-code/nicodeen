@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import storage as _storage
 
 ADR_FOLDERS = ("docs/adr", "doc/adr", "docs/decisions")
@@ -362,7 +362,7 @@ def visible_lines(source: str, text: str, offset: int = 0) -> tuple[list[str], l
     """`text`'s lines with comments, fenced code and indented code blanked, as `markdown_visible_lines` gives them,
     and a warning naming a comment or fence that never closes, as nothing after it counts; `offset` is the count of
     lines before `text` in `source`."""
-    lines, unclosed = _markdown.markdown_visible_lines(text)
+    lines, unclosed = _markdown_layout.markdown_visible_lines(text)
     return lines, [f"{source} line {offset + index + 1} opens a {kind} that never closes, so nothing after it counts."
                    for kind, index in unclosed]
 
@@ -371,7 +371,7 @@ def _section(lines: list[str], title: re.Pattern[str]) -> str:
     """The text under the first level-two heading whose title matches, up to the next heading of level one or two."""
     collected: list[str] | None = None
     for line in lines:
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading and heading[0] <= 2:
             if collected is not None:
                 break
@@ -400,7 +400,7 @@ def _adr_status(header: dict[str, Any], lines: list[str]) -> Any:
     if (status := _header_value(header, "status")) is not None:
         return status
     for line in lines:
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading and heading[0] >= 2:
             break
         if (match := STATUS_LINE.match(line)) and match[1].strip(" \t"):
@@ -465,7 +465,7 @@ def _adr(target_dir: Path, relative: str, numbered: bool) -> tuple[dict[str, Any
     paths = _paths(_header_value(header, "paths"), "paths")
     stem = _stem(relative)
     found = next(((index, heading[1]) for index, line in enumerate(lines)
-                  if (heading := _markdown.atx_heading(line)) and heading[0] == 1), None)
+                  if (heading := _markdown_layout.atx_heading(line)) and heading[0] == 1), None)
     title = NUMBERING.sub("", found[1]).strip() if found else ""
     title = title or NUMBERING.sub("", stem).replace("-", " ").replace("_", " ").strip() or stem
     decision = _section(lines, DECISION_HEADING) or "\n".join(lines[found[0] + 1:] if found else lines)
@@ -522,7 +522,7 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]] | 
     top: int | None = None  # the content column of the last list item at the top of the Rules section
     for index, line in enumerate(lines):
         number = offset + index + 1
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading:
             current = top = None
             if heading[0] <= 3:
@@ -531,9 +531,9 @@ def _rule_file(target_dir: Path, relative: str) -> tuple[list[dict[str, Any]] | 
         if not in_rules:
             continue
         expanded = line.expandtabs(4)
-        indent, column = _markdown.line_indent(expanded), _markdown.list_item_content(expanded)
+        indent, column = _markdown_layout.line_indent(expanded), _markdown_layout.list_item_content(expanded)
         nested = top is not None and indent >= top
-        match, quoted = RULE_ITEM.match(line), _markdown.opened_containers(expanded)[0]
+        match, quoted = RULE_ITEM.match(line), _markdown_layout.opened_containers(expanded)[0]
         # The Markdown reader's list items; four columns in, a marker is code or a paragraph's text.
         if match or (column is not None and indent <= 3 and not nested):
             if not nested:

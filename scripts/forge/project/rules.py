@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import output as _output
 from ..core import policy as _policy
 from ..core import storage as _storage
@@ -257,7 +257,7 @@ def _titles(sections: list[Path]) -> str:
     titles = []
     for section in sections:
         lines, _ = _rule_sources.visible_lines(section.name, _storage.read_text(section))
-        titles.append(next((heading[1] for line in lines if (heading := _markdown.atx_heading(line))
+        titles.append(next((heading[1] for line in lines if (heading := _markdown_layout.atx_heading(line))
                             and heading[0] == 1 and heading[1]), section.stem))
     return "\n".join(titles)
 
@@ -325,7 +325,7 @@ def _quotable(planning_dir: Path, target_dir: Path, stage: str, current: Scope) 
         paths = [*current.sections, planning_dir / "sections" / "index.md",
                  _artifacts.implementation_plan_path(planning_dir)]
         lines = [line for path in dict.fromkeys(paths) if path is not None and path.is_file()
-                 for line in _markdown.visible_markdown(_storage.read_text(path)).split("\n")]
+                 for line in _markdown_layout.visible_markdown(_storage.read_text(path)).split("\n")]
         sides, where = {"plan": lines}, SIDES["plan"]
     elif current.changes is not None:
         hunks = [hunk for change in current.changes for hunk in change.hunks]

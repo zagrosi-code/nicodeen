@@ -14,8 +14,8 @@ from typing import Any, NamedTuple
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
 from ..core import child_process as _child_process
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
@@ -63,7 +63,7 @@ def _gh(host: str, *args: str) -> str:
     result = _child_process.execute([gh, *args], Path(gh).parent, timeout=60, output_limit=8 * 1024 * 1024,
                                     env={"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_HOST": host})
     if result["returncode"]:
-        reason = _markdown.brief(result.get("stderr") or "", 300)
+        reason = _wording.brief(result.get("stderr") or "", 300)
         raise ValueError(f"GitHub did not answer: {reason or 'check gh auth status, the network and rate limits'}")
     if result.get("stdout_truncated") and "graphql" in args:  # Of a log only the end is read, which is what remains.
         raise ValueError("GitHub's answer is longer than this command reads.")
@@ -135,7 +135,7 @@ def _own(root: Path, places: list[tuple[str, str, str]]) -> tuple[tuple[str, str
     best = min(found)[0]
     own, *others = [(place, number) for rank, place, number in found if rank == best]
     if others and not best[1]:  # Of closed ones the newest counts.
-        named = _markdown.some([f"{'/'.join(place[1:])}#{number}" for place, number in (own, *others)])
+        named = _wording.some([f"{'/'.join(place[1:])}#{number}" for place, number in (own, *others)])
         raise ValueError(f"Several open pull requests come from a branch {branch}: {named}. Give the number of the one you mean.")
     return own
 
@@ -193,7 +193,7 @@ def _beyond(connection: dict[str, Any]) -> int:
 
 def _said(comment: dict[str, Any]) -> dict[str, Any]:
     author = comment.get("author") or {}
-    text = _markdown.shown(comment["body"]).strip()
+    text = _wording.shown(comment["body"]).strip()
     return {"by": author.get("login") or "deleted account", "bot": author.get("__typename") == "Bot", "at": comment.get("createdAt") or
             comment.get("submittedAt"), "text": text[:SAID] + ("\u2026" if len(text) > SAID else ""), "url": comment["url"]}
 
@@ -204,7 +204,7 @@ def _log(host: str, owner: str, name: str, job: int) -> str:
     end = next((at for at in range(len(lines) - 1, -1, -1) if lines[at].startswith("##[error]")), len(lines) - 1)
     text = "\n".join(lines[:end + 1])
     # What is cut off here may have held the start of a secret, so the cut comes well before the part that is shown.
-    return _redaction.redact(_markdown.shown(text[-10 * LOG:]), cut=len(text) > 10 * LOG)[-LOG:]
+    return _redaction.redact(_wording.shown(text[-10 * LOG:]), cut=len(text) > 10 * LOG)[-LOG:]
 
 
 def status(root: Path, name: str | None, number: int | None, logs: bool) -> dict[str, Any]:
@@ -258,13 +258,13 @@ def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
     checks = _checks(pull)
     files = pull["files"]["nodes"]
     paths = [item["path"] for item in files if not _leftovers.GENERATED.search(item["path"])]
-    risks = [name for name, pattern in RISKS.items() if any(re.search(pattern, path, re.IGNORECASE) and not _markdown.is_test_path(path) for path in paths)]
-    if any(item["changeType"] == "DELETED" and _markdown.is_test_path(item["path"]) for item in files):
+    risks = [name for name, pattern in RISKS.items() if any(re.search(pattern, path, re.IGNORECASE) and not _recognize_tests.is_test_path(path) for path in paths)]
+    if any(item["changeType"] == "DELETED" and _recognize_tests.is_test_path(item["path"]) for item in files):
         risks.append("deleted tests")
-    code = sum(item["additions"] + item["deletions"] for item in files if item["path"] in paths and not _markdown.is_test_path(item["path"])
+    code = sum(item["additions"] + item["deletions"] for item in files if item["path"] in paths and not _recognize_tests.is_test_path(item["path"])
                and not item["path"].lower().endswith(tuple(_finish_check.DOCS)))
     # Rust keeps its tests in the file they test, where a path does not show them.
-    tested = any(_markdown.is_test_path(path) or path.endswith(".rs") for path in paths)
+    tested = any(_recognize_tests.is_test_path(path) or path.endswith(".rs") for path in paths)
     open_threads = sum(not thread["isResolved"] for thread in pull["reviewThreads"]["nodes"])
     unread = [f"{_wording.plural(count, what)} not read" for count, what in (
         (max(0, pull["changedFiles"] - len(files)), "file"), (_beyond(pull["reviewThreads"]), "older thread")) if count]
@@ -306,10 +306,10 @@ def _queue_text(report: dict[str, Any]) -> list[str]:
         if rows := [row for row in report["pulls"] if row["pile"] == pile]:
             lines += ["", f"{pile.capitalize()} ({len(rows)})"]
         for row in rows:
-            lines.append(f"  #{row['number']} {_markdown.brief(row['title'], 80)} ({row['author']}, {row['opened']}, {_wording.plural(row['lines'], 'line')})"
+            lines.append(f"  #{row['number']} {_wording.brief(row['title'], 80)} ({row['author']}, {row['opened']}, {_wording.plural(row['lines'], 'line')})"
                          + (f": {', '.join(row['why'])}" if row["why"] else ""))
-            also = [f"look at {_markdown.some(row['look_at'])}"] if row["look_at"] else []
-            also += [f"changes files that {_markdown.some([f'#{number}' for number in row['same_files_as']])} change{'s' * (len(row['same_files_as']) == 1)} too"] if row["same_files_as"] else []
+            also = [f"look at {_wording.some(row['look_at'])}"] if row["look_at"] else []
+            also += [f"changes files that {_wording.some([f'#{number}' for number in row['same_files_as']])} change{'s' * (len(row['same_files_as']) == 1)} too"] if row["same_files_as"] else []
             lines += [f"    {'; '.join(also)}"] if also and pile != "waiting for the author" else []
     return lines + ["", report["note"]]
 
@@ -359,4 +359,4 @@ def run(args: argparse.Namespace) -> int:
         report = {"success": False, "error": "GitHub's answer was not what this version of nicodeen reads."}
     except (OSError, ValueError) as exc:
         report = {"success": False, "error": str(exc)}
-    return _output.print_json(_markdown.shown(report), 0 if report["success"] else 1, text=_text)
+    return _output.print_json(_wording.shown(report), 0 if report["success"] else 1, text=_text)

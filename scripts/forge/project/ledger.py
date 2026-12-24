@@ -12,7 +12,8 @@ import subprocess
 from typing import Any, NamedTuple
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, models, output, policy, readable_run, storage, wording
+from ..core import (evidence_text, markdown, markdown_layout, models, output, policy, readable_run, recognize_tests,
+                    storage, wording)
 from ..core.command_args import command
 from ..implement import actions, state, state_first
 from ..plan import ownership, sections
@@ -330,7 +331,7 @@ def planned_unit(unit_dir: Path) -> Unit:
     for name in recording["section_progress"].get("sections", []):
         path = unit_dir / "sections" / f"{name}.md"
         text = storage.read_text(path) if path.is_file() else ""
-        covers[name] = set(markdown.requirement_ids(markdown.visible_markdown(text)))
+        covers[name] = set(markdown.requirement_ids(markdown_layout.visible_markdown(text)))
         entries[name] = _section(name, records)
     if not recording["sections_recorded_complete"]:
         return Unit("building", entries, covers)
@@ -390,8 +391,8 @@ def _affects(project_dir: Path, split: str, entries: list[dict[str, Any]], manif
     after = {split}
     while more := {name for name, needs in manifest.ownership.dependencies.items() if name not in after and after & set(needs)}:
         after |= more
-    return {"files": [path for path in owned if not markdown.is_test_path(path)],
-            "tests": [path for path in owned if markdown.is_test_path(path)],
+    return {"files": [path for path in owned if not recognize_tests.is_test_path(path)],
+            "tests": [path for path in owned if recognize_tests.is_test_path(path)],
             "units": [name for name in manifest.splits if name in after - {split}]}
 
 
@@ -952,7 +953,7 @@ def settle(args) -> int:
             raise ValueError(f"{project} holds no project-manifest.md: project-settle settles changes in a project's brief.")
         if session := projects.session_finding(project):
             raise ValueError(session.message)
-        if args.same_meaning is not None and not markdown.substantive(args.same_meaning):
+        if args.same_meaning is not None and not evidence_text.substantive(args.same_meaning):
             raise ValueError("--same-meaning needs the user's own words: only they can rule that the meaning is the same.")
         if args.same_meaning is not None and args.touches:
             raise ValueError("--touches goes with --respecified: a change that keeps the meaning touches no requirement.")

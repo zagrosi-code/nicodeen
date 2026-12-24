@@ -51,3 +51,7 @@ PROJECT_WORD_BUDGETS = {
     "standard": {"manifest": 700, "spec": 500},
     "deep": {"manifest": 1000, "spec": 800},
 }
+
+
+def budgets(depth: str) -> dict[str, int]:
+    return WORD_BUDGETS.get(depth, WORD_BUDGETS["standard"])

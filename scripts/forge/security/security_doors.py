@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from ..changes import integrity as _integrity
 from ..changes import leftovers as _leftovers
 from ..changes import provenance as _provenance
-from ..core import markdown as _markdown
+from ..core import recognize_tests as _recognize_tests
 from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..plan import evidence as _evidence
@@ -450,7 +450,7 @@ class Sources:
                     self.large.append(name)
                 if _addressed(name):
                     self.code[name] = text
-                elif _markdown.is_test_path(name) and (_markdown.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not _makes_routes(name, text)):
+                elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not _makes_routes(name, text)):
                     self.tests[name] = text
                 elif not _leftovers.GENERATED.search(name):
                     self.code[name] = text
@@ -584,7 +584,7 @@ def _addressed(name: str) -> bool:
     for place, _, _, _ in FILE_ROUTES:
         if found := place.search(name):
             before = f"{name[:found.start()]}/x"
-            return not (_markdown.is_test_path(before) or _leftovers.GENERATED.search(before) or OWN_TEST.search(name) or "node_modules/" in name)
+            return not (_recognize_tests.is_test_path(before) or _leftovers.GENERATED.search(before) or OWN_TEST.search(name) or "node_modules/" in name)
     return False
 
 

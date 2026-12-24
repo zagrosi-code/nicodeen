@@ -743,7 +743,7 @@ def test_unhashable_compact_depth_has_a_structured_rejection(forge, repositories
     planning = commit_plan(root)
     plan = planning / 'codex-plan.md'
     text = plan.read_text(encoding='utf-8')
-    metadata, _ = forge.markdown.parse_forge_meta(text)
+    metadata, _ = forge.plan_blocks.parse_forge_meta(text)
     metadata['depth_mode'] = []
     plan.write_text('<!-- FORGE_META\n' + json.dumps(metadata) + '\nEND_FORGE_META -->\n'
                     + text.split('END_FORGE_META -->\n', 1)[1], encoding='utf-8')

@@ -20,7 +20,7 @@ import unicodedata
 
 from ..checks import mutable_inputs, verification, verification_allowance
 from ..core import command_args, output, storage, wording
-from ..core.markdown import is_test_path
+from ..core.recognize_tests import is_test_path
 from ..core.policy import ENV_PREFIXES, PLAN_OUTPUTS, STATE_DIRS
 from ..plan import sections
 from ..testing import proof_inputs, wrong_versions

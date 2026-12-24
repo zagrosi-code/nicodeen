@@ -8,7 +8,8 @@ import argparse
 import hashlib
 import json
 
-from ..core import markdown as _markdown
+from ..core import command_args as _command_args
+from ..core import evidence_text as _evidence_text
 from ..core import models as _models
 from ..core import policy as _policy
 from ..core import quality as _quality
@@ -330,7 +331,7 @@ def compact_section_evidence(record: dict[str, Any]) -> str:
         ("review_artifacts", "review"),
         ("verification", "verification"),
     ):
-        values = _markdown.normalize_repeated(record.get(key, [])) if isinstance(record, dict) else []
+        values = _command_args.normalize_repeated(record.get(key, [])) if isinstance(record, dict) else []
         rendered = _wording.compact_values(values, label)
         if rendered:
             parts.append(rendered)
@@ -341,7 +342,7 @@ def review_deferrable(planning_dir: Path) -> bool:
     """Only a lean plan with several sections leaves its section reviews to the whole-change review."""
     from ..plan.artifacts import planning_depth
 
-    return (_markdown.is_lean_depth(planning_depth(planning_dir))
+    return (_policy.is_lean_depth(planning_depth(planning_dir))
             and len(_sections.check_section_progress(planning_dir).get("sections", [])) > 1)
 
 
@@ -374,7 +375,7 @@ def completion_evidence_findings(planning_dir: Path, section: str, record: Any, 
             legacy_review = _storage.read_text(review_path)
     status = record.get("review_status")
     if status is None:
-        passing_review = _markdown.passing_review(legacy_review, allow_legacy=True)
+        passing_review = _evidence_text.passing_review(legacy_review, allow_legacy=True)
     else:
         passing_review = isinstance(status, str) and status in {"pass", "fixed"}
     from ..checks.verification import result_error

@@ -16,7 +16,7 @@ import stat
 import subprocess
 import uuid
 
-from ..core import markdown, output, redaction, storage, wording
+from ..core import command_args, evidence_text, output, recognize_tests, redaction, storage, wording
 from ..plan import sections
 from . import mutable_inputs, run_counts, verification_allowance
 
@@ -96,7 +96,7 @@ def result_error(result) -> str | None:
             return "Captured verification requires a command and exit code zero."
     elif source in ("attestation", "inspection"):
         evidence = result.get("evidence")
-        if not isinstance(evidence, list) or not any(markdown.substantive(value) for value in evidence):
+        if not isinstance(evidence, list) or not any(evidence_text.substantive(value) for value in evidence):
             return "Attestation and inspection require substantive evidence."
     else:
         return "Unknown verification evidence source."
@@ -182,7 +182,7 @@ def section_result(args, planning_dir: Path, target_dir: Path) -> dict:
         return receipt
     return {"version": 1, "source": getattr(args, "verification_source", None),
             "outcome": getattr(args, "verification_outcome", None),
-            "evidence": markdown.normalize_repeated(args.verification),
+            "evidence": command_args.normalize_repeated(args.verification),
             "planning_dir": str(storage.real_path(planning_dir))}  # Ties it to its failing runs once the plan moves.
 
 
@@ -207,7 +207,7 @@ def declared_command(declared: str) -> tuple[list[str], list[str]]:
     syntax = next((word for word in words if word and set(word) <= set(lexer.punctuation_chars)), None)
     if syntax:
         raise ValueError(f"Declared test_command uses shell syntax {syntax!r}; declare one program, such as sh -c '...'.")
-    split = next((index for index, word in enumerate(words) if not markdown.ENV_ASSIGNMENT.fullmatch(word)), len(words))
+    split = next((index for index, word in enumerate(words) if not recognize_tests.ENV_ASSIGNMENT.fullmatch(word)), len(words))
     if split == len(words):
         raise ValueError("Declared test_command names no command to capture.")
     return words[:split], words[split:]
@@ -230,7 +230,7 @@ def host_shell_inputs(environment: list[str]) -> str:
 def runs_declared_command(command: list[str], declared: list[str]) -> bool:
     """Only the program may differ: by directory, Windows suffix or Python version."""
     return (len(command) == len(declared) and command[1:] == declared[1:]
-            and markdown.program_name(command[0]) == markdown.program_name(declared[0]))
+            and recognize_tests.program_name(command[0]) == recognize_tests.program_name(declared[0]))
 
 
 def integration_report(planning_dir: Path, target_dir: Path) -> dict:
@@ -404,7 +404,7 @@ def implement_verify(args) -> int:
                         result["outcome"] = "failed"
             else:
                 result = {"source": args.source, "outcome": args.outcome,
-                          "evidence": markdown.normalize_repeated(args.evidence)}
+                          "evidence": command_args.normalize_repeated(args.evidence)}
             result.update(version=1, completed_at=storage.now_iso(), snapshot=before, **identity)
             error, changed = _receipt_status(result, planning, target, args.section)
             if command and result["outcome"] == "failed" and not result.get("error"):

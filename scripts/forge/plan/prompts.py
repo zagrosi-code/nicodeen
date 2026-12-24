@@ -11,9 +11,10 @@ import re
 from ..core import markdown as _markdown
 from ..core import output as _output
 from ..core import policy as _policy
-from . import prompt_texts as _prompt_texts
+from ..core import word_budgets as _word_budgets
 from ..core import quality as _quality
 from ..core import storage as _storage
+from . import prompt_texts as _prompt_texts
 from . import artifacts as _artifacts
 from . import sections as _sections
 from . import traceability as _traceability
@@ -40,7 +41,7 @@ def deep_plan_generate_section_prompts(args: argparse.Namespace) -> int:
 
     prompts: list[str] = []
     depth = _artifacts.planning_depth(planning_dir, args.depth)
-    budgets = _markdown.word_budgets(depth)
+    budgets = _word_budgets.budgets(depth)
     canonical = _artifacts.compact_plan_descriptor(planning_dir)
     canonical_path = canonical["path"] if canonical else None
     plan_path = _artifacts.implementation_plan_path(planning_dir) or canonical_path or planning_dir / "codex-plan.md"

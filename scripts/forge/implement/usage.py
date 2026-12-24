@@ -166,7 +166,7 @@ def _sequence(start: datetime, closed: dict[str, datetime], remaining: list[str]
 
 
 def _ordinary_stages(planning: Path, now: datetime) -> list[Stage]:
-    from ..core import markdown, policy
+    from ..core import plan_blocks, policy
     from . import state
 
     config = _json(planning / "zagrosi_plan_config.json") or _json(planning / "deep_plan_config.json")
@@ -198,8 +198,8 @@ def _ordinary_stages(planning: Path, now: datetime) -> list[Stage]:
             closed.setdefault(name, at)
     index = planning / "sections" / "index.md"
     # Only the section order matters here, so a plan still being repaired keeps its lines.
-    manifest = (markdown.parse_numbered_manifest(_storage.read_text(index), "SECTION_MANIFEST", policy.SECTION_RE,
-                                                 prefix="section-")[0] if index.is_file() else [])
+    manifest = (plan_blocks.parse_numbered_manifest(_storage.read_text(index), "SECTION_MANIFEST", policy.SECTION_RE,
+                                                    prefix="section-")[0] if index.is_file() else [])
     for name in manifest:
         receipt = _json(planning / "implementation" / "verification" / f"{name}.json")
         if at := _moment(receipt.get("started_at")):

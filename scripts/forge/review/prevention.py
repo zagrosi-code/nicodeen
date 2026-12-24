@@ -10,7 +10,7 @@ import re
 import subprocess
 
 from ..checks.debt import ratchet as ratchet
-from ..core import markdown, output, storage, wording
+from ..core import evidence_text, output, storage, wording
 from .review_cli import MANUAL, METHODS
 
 NOTES = Path("implementation/code_review/prevention.json")
@@ -25,7 +25,7 @@ def _digest(value) -> str:
 def _text(value) -> bool:
     from ..core import redaction
 
-    return (markdown.substantive(value) and len(value) <= 500 and value.isprintable()
+    return (evidence_text.substantive(value) and len(value) <= 500 and value.isprintable()
             and value == value.strip() and redaction.redact(value) == value)
 
 

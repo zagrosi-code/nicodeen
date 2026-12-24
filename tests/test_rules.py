@@ -504,7 +504,7 @@ def test_comment_and_code_span_openers_in_indented_code_are_text(forge, tmp_path
     assert warnings == []
     # Indented code may also open the page, with no blank line before it.
     for text in (opener + "REQ-001\n", "    <!--\n\nREQ-001\n"):
-        assert forge.markdown.visible_markdown(text) == text, text
+        assert forge.markdown_layout.visible_markdown(text) == text, text
 
 
 @pytest.mark.parametrize(("example", "ids", "warnings"), [

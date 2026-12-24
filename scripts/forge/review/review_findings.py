@@ -12,7 +12,7 @@ import re
 import subprocess
 
 from ..checks import mutable_inputs, verification, verification_allowance
-from ..core import markdown, output, redaction, storage
+from ..core import evidence_text, markdown_layout, output, redaction, storage
 from ..delivery.attestation_records import EvidenceError
 from .review_map import RECORDS, _plural
 
@@ -45,7 +45,7 @@ _EVIDENCE = re.compile(r"[ \t]*[-*+][ \t]+[*_]{0,2}(?P<label>Quote|Receipt)[*_]{
 _LEADING_SEVERITY = re.compile(r"^[`*_ \t\[(]*(" + "|".join(SEVERITIES)
                                + r")(?![\w-])[`*_\])]*[ \t]*[:\u2013\u2014-]?[ \t]*", re.IGNORECASE)
 # A bullet such as `none (no saved run)` or `n/a: quote only` that cites nothing.
-_PLACEHOLDER = re.compile("(?:" + "|".join(re.escape(word) for word in sorted(markdown.PLACEHOLDERS) if word)
+_PLACEHOLDER = re.compile("(?:" + "|".join(re.escape(word) for word in sorted(evidence_text.PLACEHOLDERS) if word)
                           + r")(?![\w/])[ \t.]*(?:$|[:(\u2013\u2014-])", re.IGNORECASE)
 _LOCATION = re.compile(r"(?P<path>[^\s`'\"*()\[\]<>:]+):(?P<start>\d+)(?:-(?P<end>\d+))?(?!\w|\.\w)")
 _CITED = re.compile(r"(?P<path>[^`]+?):(?P<start>\d+)(?:-(?P<end>\d+))?")
@@ -172,14 +172,14 @@ def parse(text: str) -> tuple[list[Parsed], bool, int]:
         if match := _ITEM.match(line):
             current = Parsed(match["text"])
             found.append(current)
-        elif markdown.atx_heading(line):
+        elif markdown_layout.atx_heading(line):
             current = None
         elif _bullet_finding(line):
             current, listed, unread = None, True, unread + 1
         elif current is not None and (match := _EVIDENCE.match(line)):
             raw = match["value"].strip()
             value = _code(raw)
-            if value and (value.strip(" -\u2014.").lower() in markdown.PLACEHOLDERS
+            if value and (value.strip(" -\u2014.").lower() in evidence_text.PLACEHOLDERS
                           or not raw.startswith("`") and _PLACEHOLDER.match(raw)):
                 continue
             if match["label"].lower() == "receipt":
@@ -374,7 +374,7 @@ def _diagnostic_error(run: dict, expected: str | None) -> str | None:
 
 
 def _valid_diagnostic(value: str) -> bool:
-    return (MIN_QUOTE <= len(value) <= 500 and value.isprintable() and markdown.substantive(value)
+    return (MIN_QUOTE <= len(value) <= 500 and value.isprintable() and evidence_text.substantive(value)
             and value == value.strip() and redaction.REDACTED not in value and redaction.redact(value) == value)
 
 

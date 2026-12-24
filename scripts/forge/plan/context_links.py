@@ -10,7 +10,7 @@ import stat
 import re
 from urllib.parse import unquote, urlsplit
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import session as _session
 from ..core import storage as _storage
 
@@ -138,19 +138,19 @@ def markdown_target(link: str) -> tuple[str, str] | None:
 
 def local_links(text: str, *, line_spans: list[tuple[int, int]] | None = None) -> list[str]:
     """Lex the full source; optional line selection cannot activate comments/code."""
-    text = _markdown.visible_markdown(text)
+    text = _markdown_layout.visible_markdown(text)
     links = []
     offset = skip = 0
     fence = None
     for number, line in enumerate(text.splitlines(keepends=True), 1):
         start, offset = offset, offset + len(line)
         if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
+            if _markdown_layout.markdown_fence_closes(line, *fence):
                 fence = None
             continue
         if skip >= offset:
             continue
-        opening = _markdown.markdown_fence_opening(line) if skip <= start else None
+        opening = _markdown_layout.markdown_fence_opening(line) if skip <= start else None
         if opening:
             fence = opening[:2]
             continue
@@ -159,7 +159,7 @@ def local_links(text: str, *, line_spans: list[tuple[int, int]] | None = None) -
             if position < skip:
                 continue
             if token[0].startswith("`"):
-                if (close := _markdown.code_span_end(text, token[0], start + token.end(), offset)) is not None:
+                if (close := _markdown_layout.code_span_end(text, token[0], start + token.end(), offset)) is not None:
                     skip = close
             else:
                 link = LINK.match(text, position)
@@ -178,14 +178,14 @@ def heading_contract(text: str, anchor: str) -> tuple[int, int]:
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
+            if _markdown_layout.markdown_fence_closes(line, *fence):
                 fence = None
             continue
-        opening = _markdown.markdown_fence_opening(line)
+        opening = _markdown_layout.markdown_fence_opening(line)
         if opening:
             fence = opening[:2]
             continue
-        if heading := _markdown.atx_heading(line):
+        if heading := _markdown_layout.atx_heading(line):
             slug = re.sub(r"[^\w\s-]", "", heading[1].lower()).replace(" ", "-")
             count = counts.get(slug, 0)
             counts[slug] = count + 1

@@ -8,7 +8,6 @@ from typing import Any
 import argparse
 import os
 
-from ..core import markdown as _markdown
 from ..core import models as _models
 from ..core import output as _output
 from ..core import policy as _policy
@@ -111,7 +110,7 @@ def plan_preflight_report(spec_file: Path, args: argparse.Namespace) -> dict[str
     jobs: list[tuple[str, list[str], bool]] = [
         ("doctor", _gates.append_strict(["doctor", "--plugin-root", str(plugin_root)], mode), True),
     ]
-    if getattr(args, "write_evidence", False) or not _markdown.is_lean_depth(depth):
+    if getattr(args, "write_evidence", False) or not _policy.is_lean_depth(depth):
         jobs.insert(1, ("codebase-evidence", evidence_command, False))
     gates = [
         _gates.direct_gate("spec-file", ok, {"path": str(spec_file), "error": error if error else None}),
@@ -131,7 +130,7 @@ def _plan_gate_jobs(planning_dir: Path, args: argparse.Namespace) -> list[tuple[
     mode = _gates.effective_flight_mode(args)
     depth = _artifacts.planning_depth(planning_dir, getattr(args, "depth", _policy.DEFAULT_DEPTH) or _policy.DEFAULT_DEPTH)
     profile = getattr(args, "profile", "solo")
-    compact = _markdown.is_lean_depth(depth)
+    compact = _policy.is_lean_depth(depth)
     jobs: list[tuple[str, list[str], bool]] = []
     if _artifacts.interview_artifact(planning_dir, "plan"):
         jobs.append(("lint-interview", _gates.append_strict(["lint-interview", "--phase", "plan", "--planning-dir", str(planning_dir), "--profile", profile], mode), True))
@@ -164,7 +163,7 @@ def _run_plan_gates(planning_dir: Path, args: argparse.Namespace, jobs) -> list[
     context = _session._CLI_CONTEXT.get()
     previous_inputs = context.get("score_inputs") if context is not None else None
     reuse = (
-        not _markdown.is_lean_depth(depth) and not getattr(args, "write_report", False)
+        not _policy.is_lean_depth(depth) and not getattr(args, "write_report", False)
         and context is not None and context["texts"] is not None
         and _gates.local_gate_available("forge-score", ["forge-score", "--planning-dir", str(planning_dir)])
     )

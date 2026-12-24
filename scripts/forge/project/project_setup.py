@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 
-from ..core import markdown as _markdown
 from ..core import output as _output
+from ..core import plan_blocks as _plan_blocks
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..plan import artifacts as _artifacts
@@ -100,7 +100,7 @@ def create_split_folders(args: argparse.Namespace) -> int:
     if not _storage.has_record(manifest_path):
         return _output.print_json({"success": False, "error": f"Missing manifest: {manifest_path}"}, 1)
 
-    splits, errors = _markdown.parse_numbered_manifest(_storage.read_text(manifest_path), "SPLIT_MANIFEST", _policy.SPLIT_RE)
+    splits, errors = _plan_blocks.parse_numbered_manifest(_storage.read_text(manifest_path), "SPLIT_MANIFEST", _policy.SPLIT_RE)
     if errors:
         return _output.print_json({"success": False, "errors": errors}, 1)
 

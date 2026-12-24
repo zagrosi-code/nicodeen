@@ -16,7 +16,7 @@ import tempfile
 from typing import NamedTuple
 
 from ..checks import mutable_inputs
-from ..core import markdown, output, storage, wording
+from ..core import markdown, markdown_layout, output, storage, wording
 from ..project import journeys
 from . import artifacts, planning_contract
 
@@ -598,7 +598,7 @@ def _lines(paths: list[Path]) -> list[str]:
     """Visible, unfenced Markdown lines."""
     lines: list[str] = []
     for path in paths:
-        lines += markdown.split_markdown_fences_with_closure(markdown.visible_markdown(storage.read_text(path)))[1]
+        lines += markdown.split_markdown_fences_with_closure(markdown_layout.visible_markdown(storage.read_text(path)))[1]
     return lines
 
 

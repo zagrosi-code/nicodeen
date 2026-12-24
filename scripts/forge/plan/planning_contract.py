@@ -5,7 +5,9 @@ import json
 import os
 import re
 
+from ..core import evidence_text as _evidence_text
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import term_groups as _term_groups
@@ -20,10 +22,10 @@ def _unfenced(lines: list[str]) -> list[int]:
     fence = None
     for number, line in enumerate(lines, 1):
         if fence:
-            if _markdown.markdown_fence_closes(line, *fence):
+            if _markdown_layout.markdown_fence_closes(line, *fence):
                 fence = None
             continue
-        opening = _markdown.markdown_fence_opening(line)
+        opening = _markdown_layout.markdown_fence_opening(line)
         if opening:
             fence = opening[:2]
         else:
@@ -33,7 +35,7 @@ def _unfenced(lines: list[str]) -> list[int]:
 
 def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
     """Keep source line positions; fenced examples cannot declare requirements."""
-    lines = _markdown.visible_markdown(text).splitlines()
+    lines = _markdown_layout.visible_markdown(text).splitlines()
     requirements: dict[str, set[int]] = {}
     for number in _unfenced(lines):
         for req_id in _markdown.requirement_ids(lines[number - 1]):
@@ -43,7 +45,7 @@ def visible_source(text: str) -> tuple[list[str], dict[str, set[int]]]:
 
 def meaningful_lines(lines: list[str]) -> set[int]:
     """The brief line numbers a link may cover: neither blank nor a fence's opening line."""
-    return {number for number, line in enumerate(lines, 1) if line.strip() and not _markdown.markdown_fence_opening(line)}
+    return {number for number, line in enumerate(lines, 1) if line.strip() and not _markdown_layout.markdown_fence_opening(line)}
 
 
 def links_brief(planning_dir: Path, path: str, source: Path) -> bool:
@@ -52,7 +54,7 @@ def links_brief(planning_dir: Path, path: str, source: Path) -> bool:
 
 
 def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None:
-    headings = _markdown.markdown_h2_sections(_markdown.visible_markdown(text))
+    headings = _markdown.markdown_h2_sections(_markdown_layout.visible_markdown(text))
     contracts = [body for title, body in headings if title.casefold() == "contract"]
     if not contracts:
         return None
@@ -61,7 +63,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
     errors = ["Contract must have one heading and closed fences."] if len(contracts) != 1 or any(not closed for _, _, closed in blocks) else []
     rows: list[tuple[str, list[str]]] = []
     for line in prose:
-        heading = _markdown.atx_heading(line)
+        heading = _markdown_layout.atx_heading(line)
         if heading and heading[0] == 3 and re.fullmatch(r"REQ-[A-Z0-9][A-Z0-9-]*", heading[1]):
             rows.append((heading[1], []))
         elif rows:
@@ -91,7 +93,7 @@ def analyze_contract(source: Path, text: str, planning_dir: Path) -> dict | None
                 source_spans[req_id] = first, last
         if not link:
             errors.append(f"{req_id} needs a valid Source: path.md#L1-L2 in the selected brief.")
-        gaps = _markdown.verification_gaps(contract)
+        gaps = _evidence_text.verification_gaps(contract)
         if not re.search(r"(?im)^Behavior:\s*\S", contract):
             gaps.insert(0, "Add a `Behavior:` line.")
         if gaps:
@@ -146,7 +148,7 @@ def spec_delta_requirements(planning_dir: Path) -> set[str]:
     unfenced = _unfenced(lines)
     # Headings inside fenced examples neither open nor close the block.
     headings = {number: heading for number in unfenced
-                if (heading := _markdown.atx_heading(lines[number - 1])) and heading[0] <= 2}
+                if (heading := _markdown_layout.atx_heading(lines[number - 1])) and heading[0] <= 2}
     start = max((number for number, (level, title) in headings.items()
                  if level == 2 and title.casefold() == "spec deltas"), default=None)
     if start is None:

@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Any
 import unicodedata
 
-from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import policy as _policy
 from ..core import storage as _storage
+from ..core import wording as _wording
 from . import rule_limits as _rule_limits
 from . import rule_sources as _rule_sources
 from .rule_limits import LESSON_BYTES, LESSON_ENTRIES
@@ -267,10 +268,10 @@ def _entries(text: str, name: str, owners: dict[str, tuple[str, str]]) -> tuple[
     starts with that file's name."""
     entries: list[dict[str, Any]] = []
     prefix = "" if name in PATHS else f"{name}: "
-    shown = [line.rstrip() for line in _markdown.LINE_ENDING.split(_markdown.visible_markdown(text))]
+    shown = [line.rstrip() for line in _markdown_layout.LINE_ENDING.split(_markdown_layout.visible_markdown(text))]
     visible, warnings = _rule_sources.visible_lines(name, text)
     headings = [(index, heading[1]) for index, line in enumerate(visible)
-                if (heading := _markdown.atx_heading(line)) and heading[0] == 2]
+                if (heading := _markdown_layout.atx_heading(line)) and heading[0] == 2]
     for (start, title), end in zip(headings, [*(index for index, _ in headings[1:]), len(visible)]):
         rest = visible[start + 1:end]
         fields, defects, notes = _fields(title, rest, start + 1)
@@ -374,7 +375,7 @@ def _unfit(words: str) -> str | None:
     from ..core import redaction as _redaction
 
     if (plain := _redaction.redact(words)) != words:
-        return f"This looks like it holds a secret, and lessons are shared with the project: {_markdown.brief(plain, 200)}"
+        return f"This looks like it holds a secret, and lessons are shared with the project: {_wording.brief(plain, 200)}"
     if any(unicodedata.category(char) == "Cc" and char not in "\n\t" for char in words):
         return "This holds control characters, which a terminal would act on; leave them out."
     return None
@@ -402,7 +403,7 @@ def add(target_dir: Path, title: str, *, file: str | None = None, text: str = ""
         likeness = sorted(((difflib.SequenceMatcher(None, title.casefold(), entry["title"].casefold()).ratio(), item.path, entry)
                            for item in files.values() for entry in item.entries), key=lambda row: -row[0])
         if same := next((f"{path}:{entry['line']} {entry['title']}" for _, path, entry in likeness if _sense(entry["title"]) == _sense(title)), None):
-            raise ValueError(f"The lessons already say this; edit that entry instead: {_markdown.shown(same)}")
+            raise ValueError(f"The lessons already say this; edit that entry instead: {_wording.shown(same)}")
         near = [f"{path}:{entry['line']} {entry['title']}" for score, path, entry in likeness if score >= 0.5][:3]
         kept = files.get(name)
         if kept and (kept.text is None or kept.problems):
@@ -427,4 +428,4 @@ def add(target_dir: Path, title: str, *, file: str | None = None, text: str = ""
         held = path.read_bytes().rstrip() if before else b""
         ending = b"\r\n" if b"\r\n" in held else b"\n"
         _storage.write_bytes(path, held + (ending * 2 if held else b"") + added.encode().replace(b"\n", ending))
-        return _markdown.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})
+        return _wording.shown({"success": True, "path": name, "line": entries[-1]["line"], "text": entries[-1]["text"], "near": near})

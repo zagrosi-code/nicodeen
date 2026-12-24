@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
 from ..checks import mutable_inputs, verification
-from ..core import markdown, storage
+from ..core import recognize_tests, storage
 from ..core.child_process import execute
 from ..core.policy import ENV_PREFIXES, PRODUCT
 from ..plan import gates
@@ -194,7 +194,7 @@ def changed_lines(planning: Path | None, target: Path, archive: Archive, exact: 
         path = target / name
         if not (PurePosixPath(name).suffix.lower() in SOURCES and name not in archive.files
                 and not any(name.startswith(folder + "/") for folder in archive.folders)
-                and not markdown.is_test_path(name) and not _left_out(name, prefix) and not _private(name)
+                and not recognize_tests.is_test_path(name) and not _left_out(name, prefix) and not _private(name)
                 and path.is_file() and not path.is_symlink()):
             return False
         if _generated(target, name, base, before):

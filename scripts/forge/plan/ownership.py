@@ -6,6 +6,7 @@ import re
 import shlex
 
 from ..core import markdown as _markdown
+from ..core import markdown_layout as _markdown_layout
 from ..core import policy as _policy
 from ..core import session as _session
 
@@ -49,9 +50,9 @@ def ownership_declaration_end(text: str) -> int | None:
     offset = 0
     for line in text.splitlines(keepends=True):
         if active_fence:
-            if _markdown.markdown_fence_closes(line, *active_fence):
+            if _markdown_layout.markdown_fence_closes(line, *active_fence):
                 active_fence = None
-        elif opening := _markdown.markdown_fence_opening(line):
+        elif opening := _markdown_layout.markdown_fence_opening(line):
             active_fence = opening[:2]
         elif match := OWNERSHIP_DECLARATION_RE.search(line):
             return offset + match.end()

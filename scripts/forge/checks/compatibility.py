@@ -11,7 +11,7 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
-from ..core import markdown, output, policy, storage
+from ..core import evidence_text, markdown, markdown_layout, output, policy, storage
 from . import mutable_inputs
 
 if TYPE_CHECKING:
@@ -44,7 +44,7 @@ def _paths_overlap(first: PurePath, second: PurePath) -> bool:
 
 
 def parse_declaration(text: str) -> dict | None:
-    bodies = [body for title, body in markdown.markdown_h2_sections(markdown.visible_markdown(text))
+    bodies = [body for title, body in markdown.markdown_h2_sections(markdown_layout.visible_markdown(text))
               if title.casefold() == "compatibility"]
     if not bodies:
         return None
@@ -63,7 +63,7 @@ def parse_declaration(text: str) -> dict | None:
     if not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1:
         raise ValueError("Compatibility requires an object with version 1.")
     if value.get("mode") == "not_required":
-        if set(value) != {"version", "mode", "reason"} or not markdown.substantive(value.get("reason")):
+        if set(value) != {"version", "mode", "reason"} or not evidence_text.substantive(value.get("reason")):
             raise ValueError("Compatibility not_required needs a substantive reason.")
         return value
     if value.get("mode") != "required" or set(value) - {"source_moves"} != {
@@ -74,7 +74,7 @@ def parse_declaration(text: str) -> dict | None:
     if (not isinstance(provenance, dict) or set(provenance) != {"source", "author"}
             or not isinstance(provenance["source"], str)
             or provenance["source"] not in {"existing", "independent", "writer", "external"}
-            or not markdown.substantive(provenance["author"])):
+            or not evidence_text.substantive(provenance["author"])):
         raise ValueError("Compatibility check_provenance needs a derivation source and author attestation.")
     for field in ("source_paths", "check_paths"):
         paths = value[field]
@@ -347,7 +347,7 @@ def _carries(before, entry: dict, earlier: list, origin: dict, recorded: dict) -
 def _validate_records(pair: dict, identity: dict) -> None:
     """The origin, prior attempts and captured stages a pair keeps beside its contract binding."""
     origin = pair.get("origin")
-    if (not isinstance(origin, dict) or not markdown.substantive(origin.get("captured_at"))
+    if (not isinstance(origin, dict) or not evidence_text.substantive(origin.get("captured_at"))
             or not _hashes(origin.get("source"), identity["declaration"]["source_paths"])):
         raise ValueError("Compatibility origin is malformed; it cannot be reset automatically.")
     history = pair.get("prior_attempts")

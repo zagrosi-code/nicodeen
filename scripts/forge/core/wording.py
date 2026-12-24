@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -83,3 +84,29 @@ def compact_values(values: list[str], label: str, limit: int = 2) -> str | None:
     suffix = f", +{len(values) - limit} more" if len(values) > limit else ""
     rendered = ", ".join(f"`{Path(item).name if label == 'review' else item}`" for item in shown)
     return f"{label}: {rendered}{suffix}"
+
+
+def shown(value: Any) -> Any:
+    """What a report may print of words it did not write, alone or inside lists and mappings: no secret, and no character that moves
+    the cursor, hides text or turns it round. Secrets go last, so that a hidden character inside one does not save it."""
+    if isinstance(value, dict):
+        return {key: shown(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [shown(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    from . import redaction
+
+    text = redaction.ANSI.sub("", value.replace("\r\n", "\n"))
+    return redaction.redact("".join(char if char.isprintable() or char == "\n" else " " if char.isspace() else "" for char in text))
+
+
+def brief(text: str, limit: int) -> str:
+    """`shown` words on one line; the cut comes last, so it never leaves half a secret that nothing recognizes."""
+    line = " ".join(shown(text).split())
+    return line if len(line) <= limit else line[:limit - 3].rstrip() + "..."
+
+
+def some(names: Sequence[str], most: int = 5) -> str:
+    """The first few of a list, and how many more there are."""
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")

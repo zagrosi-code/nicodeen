@@ -33,7 +33,6 @@ CEILINGS = {
     "ledger": 1_100,
     "leftovers": 1_000,
     "lost_files": 600,
-    "markdown": 900,
     "mutable_inputs": 800,
     "mutation": 1_000,
     "projects": 650,

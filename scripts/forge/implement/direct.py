@@ -18,7 +18,7 @@ from typing import Any
 
 from ..changes import diffs, integrity
 from ..checks import mutable_inputs, verification
-from ..core import markdown, output, policy, storage, wording
+from ..core import output, policy, recognize_tests, storage, wording
 from ..core.command_args import command
 from ..plan import artifacts, sections
 from . import state_first
@@ -366,7 +366,7 @@ def _start(args: argparse.Namespace, planning_dir: Path) -> int:
 def _gate(stage: str, record: dict[str, Any], measured: dict[str, Any], argv: list[str], digest: str) -> str | None:
     """Why this stage cannot run yet; None when it may capture."""
     if stage == "baseline":
-        edited = [path for path in measured["files"] if not markdown.is_test_path(path)]
+        edited = [path for path in measured["files"] if not recognize_tests.is_test_path(path)]
         return (f"Non-test files changed since start ({', '.join(edited)}); a baseline must pass on the original "
                 "source. Capture a failing red instead.") if edited else None
     if stage == "green":
@@ -499,7 +499,7 @@ def _convert(planning_dir: Path, record: dict[str, Any]) -> int:
     entry: dict[str, Any] = {"state": "done" if done else "active", "stage": stage,
                              "host": state_first.host(), "updated_at": storage.now_iso(), "files": files,
                              # Files Direct already changed count as edited, so no later baseline certifies them.
-                             "origin": {path: "" for path in files if not markdown.is_test_path(path)}}
+                             "origin": {path: "" for path in files if not recognize_tests.is_test_path(path)}}
     if red:
         entry["red"] = {"command": shlex.join(red["command"]), "result": red["result"], "at": red["at"]}
     if isinstance(record.get("baseline"), dict):

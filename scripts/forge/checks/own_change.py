@@ -16,7 +16,7 @@ import tempfile
 from typing import Any
 
 from ..changes import diffs
-from ..core import markdown, storage
+from ..core import recognize_tests, storage
 from ..implement import carried, state
 from ..plan import ownership, sections
 from ..project import ledger
@@ -26,7 +26,7 @@ from . import compatibility, mutable_inputs, red_runs
 
 def is_test(name: str) -> bool:
     """Whether a file is a test, or in a folder of tests or of their data, such as `e2e`, by its name."""
-    return markdown.is_test_path(name) or any(map(red_runs._test_data, PurePosixPath(name).parts[:-1]))
+    return recognize_tests.is_test_path(name) or any(map(red_runs._test_data, PurePosixPath(name).parts[:-1]))
 
 
 def resolved(target: Path, name: str) -> str | None:
