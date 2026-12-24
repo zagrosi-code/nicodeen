@@ -11,7 +11,7 @@ PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport c
 <canvas id=chart width=600 height=160></canvas><img src=map.svg width=200 height=100 alt="The harbour"><p class=note>Saved as you go.</p></main>
 <script>const pen = chart.getContext("2d"); pen.fillStyle = "#3a6"; [30, 60, 45, 90].forEach((v, i) => pen.fillRect(i * 100, 160 - v, 60, v));</script></html>"""
 STYLE = """:root{--brand:#1f6feb;--line:#dfe3ea}*{box-sizing:border-box;margin:0;padding:0}body{font:16px/24px sans-serif;color:#16181d}
-.bar{display:flex;justify-content:space-between;padding:12px 24px;border-bottom:1px solid var(--line)}main{width:min(100%,960px);margin:0 auto;padding:32px 24px}h1{margin:0 0 8px;font-size:32px;line-height:40px}h2{font-size:18px}
+.bar{display:flex;justify-content:space-between;padding:12px 24px;border-bottom:1px solid var(--line)}main{width:min(100%,960px);margin:0 auto;padding:32px 24px}h1{margin:0 0 8px;font-size:32px;line-height:40px}h2{font-size:1.125rem}
 .button{width:96px;height:40px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit}.primary{background:var(--brand);color:#fff}.lead{margin:0 0 24px}
 .people{list-style:none;margin:0 0 32px}.person{display:flex;justify-content:space-between;align-items:center;height:64px;border-top:1px solid var(--line)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:0 0 32px}.card{padding:20px;border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 3px #0001}canvas{max-width:100%;display:block}"""
@@ -36,7 +36,7 @@ FAULTS = {
     "nothing": ({}, [], []),
     "names, wrappers and notes": ({"index.html": PAGE.replace("lead", "intro").replace("<ul", "<!-- note --><div class=box><ul").replace("</ul>", "</ul></div>"), "styles.css": STYLE.replace("lead", "intro") + "/* note */"}, [], []),
     "what nobody sees": (swap("page", "<p class=note>", "<p hidden>Secret</p><p class=note>"), [], []),
-    "another unit": (add("h2{font-size:1.125rem}"), [], []),
+    "another unit": (add("h2{font-size:18px}"), [], []),
     "a phone's rule on a laptop": (add("@media(max-width:600px){h1{font-size:24px}}"), [], []),
     "a colour that is used twice": ({"styles.css": swap("style", "#1f6feb", "#2673ed")["styles.css"] + "h1{border-top:4px solid var(--brand);margin-top:-4px}"},
                                     ["button.primary “Invite”: background-color #1f6feb → #2673ed", "h1 “Team”: border none → top 4px solid #2673ed, right none, bottom none, left none, margin 0px 0px 8px → -4px 0px 8px, 40 → 44 px tall"], []),
@@ -57,7 +57,7 @@ FAULTS = {
                  ["3 × article.card (such as “Starter”, “Quay” and “Port”): box-shadow #000000 at 7% 0px 1px 3px 0px → #000000 at 20% 0px 8px 24px 0px"], []),
     "a ground": (add(".card{background:linear-gradient(120deg,#fff,#f2f6ff 40%,#e8eefc)}"),
                  ["3 × article.card (such as “Starter”, “Quay” and “Port”): background-image none → linear-gradient(120deg, #ffffff, #f2f6ff 40%, #e8eefc)"], []),
-    "the size all others follow": (add("html{font-size:17px}h2{font-size:1.125rem}"), ["html: font-size 16px → 17px"], []),
+    "the size all others follow": (add("html{font-size:17px}"), ["html: font-size 16px → 17px"], []),
     "a typeface": (swap("style", "24px sans-serif", "24px serif"), ["body: font-family sans-serif → serif"], []),
     "words a rule adds": (add(".note::before{content:'Note '}"), ["main > p.note::before “Note”: new"], []),
     "a field": (swap("page", "<p class=note>", "<input value=Ada><p class=note>"), ["input “Ada”: new"], []),

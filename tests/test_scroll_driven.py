@@ -94,3 +94,33 @@ def test_what_runs_with_its_own_place_on_the_screen_is_read_at_the_same_place(si
     assert own == ["div.news “Open today”: new"], own
     own, _, _ = site(plain(page.format("<div class=news>Open today</div>"), style % "#7a7a7a"), plain(page.format("<div class=news>Open today</div>").replace("* -.09", "* -.2"), style % "#7a7a7a"))
     assert len(own) == 2 and all("transform translateY(" in line or "transform translate(" in line for line in own), own
+
+
+NEWS = "<div class=news>Open today</div>"
+# A button that comes on the way down, a hint that goes as soon as somebody scrolls, and a list that is loaded where it comes into sight.
+COMES = """<h1>Boats</h1>{0}<p class=hint>Scroll</p><section>One</section><section>Two</section><section>Three</section><ul></ul><section>Four</section>
+<script>const up = document.createElement("a"); up.className = "up"; up.textContent = "Up"; let more = false;
+  addEventListener("scroll", () => {{ document.querySelector(".hint")?.remove(); scrollY > 900 ? document.body.append(up) : up.remove();
+    if (!more && scrollY > 1500) {{ more = true; document.querySelector("ul").innerHTML = "<li>Ada</li><li>Ben</li>"; }} }});</script>"""
+FOUND = "section{height:900px;padding:40px}.news{height:64px;background:#fea}.hint{position:fixed;left:20px;bottom:20px;color:%s}.up{position:fixed;right:20px;bottom:20px;padding:12px;background:%s;color:#fff}li{padding:%s}"
+
+
+def test_what_a_script_puts_on_the_page_or_takes_from_it_on_the_way_is_compared_like_the_rest(site):
+    looks, news = FOUND % ("#777777", "#0066cc", "8px"), "div.news “Open today”: new"
+    old = plain(COMES.format(""), looks)
+    assert site(old, plain(COMES.format(NEWS), looks))[0] == [news]
+    assert site(old, plain(COMES.format(NEWS), FOUND % ("#cc3333", "#cc3333", "12px")))[0] == [
+        "2 × li (such as “Ada” and “Ben”): padding 8px → 12px, 8 px taller", news, "a.up “Up”: background-color #0066cc → #cc3333", "p.hint “Scroll”: color #777777 → #cc3333, until somebody scrolls the page"]
+    for was, now, said in (("scrollY > 900", "scrollY > 90000", "a.up “Up”: gone"), ('document.querySelector(".hint")?.remove();', "", "p.hint “Scroll”: shown now"), ("<li>Ben</li>", "", "li:nth-of-type(2) “Ben”: gone")):
+        assert site(old, plain(COMES.format(NEWS).replace(was, now), looks))[0] == [news, said]
+
+
+def test_a_look_that_lasts_until_somebody_scrolls_is_told_as_that(site):
+    tabs = """<nav><a class="{0}">One</a><a class="{1}">Two</a></nav>{2}<h1>Boats</h1><section>A</section><section>B</section><section>C</section>
+<script>addEventListener("scroll", () => document.querySelectorAll("a").forEach((one, i) => one.classList.toggle("on", i === (scrollY > 900 ? 1 : 0))))</script>"""
+    looks = "nav{position:sticky;top:0;background:#fff}a{color:#777}.on{color:#0066cc}section{height:900px}.news{height:48px}"
+    old, until = plain(tabs.format("on", "", ""), looks), "until somebody scrolls the page"
+    marks = [f"a “One”: color #0066cc → #777777, {until}", f"a.on “Two”: color #777777 → #0066cc, {until}"]
+    assert site(old, plain(tabs.format("", "on", ""), looks))[0] == marks
+    assert site(old, plain(tabs.format("", "on", NEWS), looks))[0] == ["div.news “Open today”: new", *marks]
+    assert site(old, plain(tabs.format("on", "", NEWS), looks))[0] == ["div.news “Open today”: new"]

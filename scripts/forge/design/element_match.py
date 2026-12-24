@@ -6,11 +6,13 @@ from collections.abc import Hashable
 from difflib import SequenceMatcher
 import re
 
-from .compare_visit import Kin, Visit
+from .compare_visit import Kin, Visit, unbroken
 
 COUNTED = re.compile(r"\d{3,}|[:«]r|_r_")  # An id that a library counts out is another one after the next change.
 ALIKE = 0.34  # Of the words, classes and parts of two elements, how much they share when one may be the other rewritten.
-WIDE = 80  # Neighbours that are compared one by one; in a longer row only equal ones find each other.
+LEVEL = 0.3  # What the same tag and classes count for, or the same parts in rows that have the same.
+DIGIT = re.compile(r"\d")
+WIDE = 80  # Neighbours that are compared one by one. In a longer row those with the same tag and classes find each other in their order.
 
 
 class Pairs(dict[int, int]):
@@ -26,7 +28,7 @@ class _Tree:
 
     def __init__(self, seen: Visit, known: dict[Hashable, int]):
         self.kin = seen.kin
-        self.words = {at: row.words for stop in reversed(seen.stops) for at, row in stop.rows.items()} | {at: row.words for at, row in seen.rows.items()}
+        self.words = {at: unbroken(row.words) if (row := seen.first(at)) else "" for at in seen.kin}
         self.below: dict[int, list[int]] = defaultdict(list)
         for at, kin in self.kin.items():
             self.below[kin.up].append(at)
@@ -91,7 +93,7 @@ class _Match:
         """Pair two rows of neighbours: the same ones first, then those left between them by less and less."""
         if not olds or not news:
             return []
-        if level == 4:
+        if level == 4 or level == 3 and max(len(olds), len(news)) <= WIDE:
             return self.alike(olds, news)
         keys = [[(level, at, side) if (key := self.key(tree, at, level)) is None else key for at in row] for side, (tree, row) in enumerate(((self.old, olds), (self.new, news)))]
         found, i, j = [], 0, 0
@@ -104,21 +106,35 @@ class _Match:
         return found
 
     def alike(self, olds: list[int], news: list[int]) -> list[tuple[int, int]]:
-        """Pair neighbours that were rewritten: the same tag in the same place, or much of the same in it."""
+        """Pair neighbours that were rewritten, in their order, so that they have most in common: much of the same in them, their tag and classes, or the same parts where there are as many as before."""
         def shape(tree: _Tree, at: int) -> tuple[str, ...]:
             return tree.kin[at].tag, *(tree.kin[kid].tag for kid in tree.below[at])
 
-        if [shape(self.old, at) for at in olds] == [shape(self.new, at) for at in news]:
-            return list(zip(olds, news))
-        found, rest = [], news
-        for old in olds if len(olds) <= WIDE and len(news) <= WIDE else []:
-            bag = self.old.bag(old)
-            for index, new in enumerate(rest):
-                other = self.new.bag(new)
-                if self.old.kin[old].tag == self.new.kin[new].tag and 2 * (bag & other).total() >= ALIKE * (bag.total() + other.total()):
-                    found.append((old, new))
-                    rest = rest[index + 1:]
-                    break
+        level = [shape(self.old, at) for at in olds] == [shape(self.new, at) for at in news]
+        if len(olds) > WIDE or len(news) > WIDE:
+            return list(zip(olds, news)) if level else []
+        bags = [[tree.bag(at) for at in row] for tree, row in ((self.old, olds), (self.new, news))]
+        often = Counter(word for row in bags for bag in row for word in bag)
+
+        def weight(bag: Counter[str]) -> float:  # What all rows say tells none of them, and a number less than a name.
+            return sum(count * min(1, 2 / often[word]) * (0.25 if DIGIT.search(word) else 1) for word, count in bag.items())
+
+        whole = [[weight(bag) for bag in row] for row in bags]
+        best = [[0.0] * (len(news) + 1) for _ in range(len(olds) + 1)]  # The most that the rows from here on can have in common.
+        common = [[0.0] * len(news) for _ in olds]
+        for i, old in reversed([*enumerate(olds)]):
+            for j, new in reversed([*enumerate(news)]):
+                if self.old.kin[old].tag == self.new.kin[new].tag:
+                    share = 2 * weight(bags[0][i] & bags[1][j]) / (whole[0][i] + whole[1][j] or 1)
+                    common[i][j] = share + LEVEL if level or self.key(self.old, old, 3) == self.key(self.new, new, 3) else share if share >= ALIKE else 0
+                best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + common[i][j] if common[i][j] else 0)
+        found, i, j = [], 0, 0
+        while i < len(olds) and j < len(news):
+            if common[i][j] and best[i][j] == best[i + 1][j + 1] + common[i][j]:
+                found.append((olds[i], news[j]))
+                i, j = i + 1, j + 1
+            else:
+                i, j = (i + 1, j) if best[i][j] == best[i + 1][j] else (i, j + 1)
         return found
 
     def rejoin(self) -> None:

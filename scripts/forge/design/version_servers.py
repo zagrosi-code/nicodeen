@@ -64,6 +64,7 @@ class LeftOut:
     folders: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     asked: set[str] = field(default_factory=set)  # Those of its files that a page asked for in vain and can do without.
+    behind: dict[str, str] = field(default_factory=dict)  # Repositories in this one that changed and that the old version has only as they are now, and why.
 
     def __str__(self) -> str:
         """What to add when a server or a page in the copies fails."""
@@ -86,7 +87,7 @@ def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind
         if provenance.commit_id(repo, "HEAD"):
             rehearsal._git(now, setup, "read-tree", "HEAD")  # A build may ask Git which commit this is.
         notes, left = _copied(repo, now, before, submodules)
-        print(f"Starting {wording.printable_text(command)} in a copy of each version. That may take some minutes.", file=sys.stderr, flush=True)
+        print(f"Starting {wording.printable_text(redaction.redact(command))} in a copy of each version. That may take some minutes.", file=sys.stderr, flush=True)
         with _Server(command, before / inside, before.parent / "before.log", watch) as first, _Server(command, now / inside, now.parent / "now.log", watch) as second:
             yield _addresses(left, first, second), notes, left
 
@@ -105,8 +106,7 @@ def _copied(repo: Path, now: Path, before: Path, submodules: dict[str, str]) -> 
         elif source.is_dir() and not storage.linked(source):
             if not name.endswith("/"):  # A repository in this one. Git knows its commit, and the files are here only as they are now.
                 if commit := submodules.get(name):
-                    notes.append(f"{name} changed, but the commit that it was at is not here. Both versions got it as it is now, so what that did was not compared. "
-                                 f"Fetch it with `git -C {name} fetch origin {commit}`.")
+                    left.behind[name] = f"changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C {name} fetch origin {commit}`."
                 for copy in (now,) if submodules.get(name) == "" else (before, now):
                     shutil.copytree(source, copy / name, symlinks=True, ignore=shutil.ignore_patterns(".git", *INSTALLED), dirs_exist_ok=True)
         elif os.path.lexists(source):

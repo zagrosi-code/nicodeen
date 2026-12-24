@@ -123,8 +123,8 @@ def test_a_submodule_whose_old_commit_is_elsewhere_is_the_same_in_both_copies_an
         commit(repo)
     here = [(copy / "theme/theme.css") for copy in copies]
     assert SERVERS._copied(shop, *copies, {"theme": ""})[0] == [] and [file.is_file() for file in here] == [True, False]  # The old version has its own already.
-    (note,) = SERVERS._copied(shop, *copies, {"theme": "a1b2c3"})[0]
-    assert note.startswith("theme changed, but the commit that it was at is not here.") and note.endswith("Fetch it with `git -C theme fetch origin a1b2c3`.") and all(file.is_file() for file in here)
+    behind = SERVERS._copied(shop, *copies, {"theme": "a1b2c3"})[1].behind
+    assert behind == {"theme": "changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C theme fetch origin a1b2c3`."} and all(file.is_file() for file in here)
 
 
 def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_copy(tmp_path):

@@ -1,26 +1,30 @@
 // Lists what a page shows, so that two versions of it can be compared. compare_visit.py runs it and pins this file by its digest.
-// The first call in a page gives every element. Later ones give those in sight that are new or no longer as they were then. `base` is what the site's address has after its host.
-(meant = [], base = "") => {
+// The first call in a page gives every element. Later ones give those in sight that are new or no longer as they were then. `wrote` is what `design_wrote.js` holds, and `source` and `stale`
+// are what that asks for. `base` is what the site's address has after its host. A call for the `opening` of a page, before anybody scrolls it, does not count as the first.
+(wrote, source = "", stale = [], meant = [], base = "", opening = false) => {
   const INHERITED =
       "color font-family font-size font-weight font-style font-stretch font-variant font-feature-settings font-variation-settings line-height letter-spacing word-spacing " +
-      "text-transform text-align text-indent text-shadow white-space word-break overflow-wrap hyphens list-style-type",
+      "text-transform text-align text-indent text-shadow text-wrap text-underline-offset white-space word-break overflow-wrap hyphens list-style-type list-style-position list-style-image " +
+      "border-collapse border-spacing direction writing-mode tab-size color-scheme accent-color",
     OWN =
       "background-color background-image border border-radius outline box-shadow opacity filter backdrop-filter mix-blend-mode clip-path mask-image rotate scale " +
       "text-decoration text-overflow object-fit object-position display position float flex-direction flex-wrap flex-grow flex-shrink order justify-content align-items align-content " +
-      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count column-width picture rows cols title options",
+      "justify-items align-self justify-self grid-auto-flow grid-area overflow z-index box-sizing vertical-align aspect-ratio column-count column-width column-rule column-span clear zoom appearance " +
+      "table-layout border-image -webkit-line-clamp shape-outside picture ink rows cols title options rest",
     // As they are written, for a share of the page or `auto` says more than the pixels it comes to.
     WRITTEN = "transform translate padding margin inset width height min-width min-height max-width max-height flex-basis row-gap column-gap grid-template-columns grid-template-rows",
     SIDES = ["top", "right", "bottom", "left"],
     SKIP = ["script", "style", "noscript", "template", "link", "meta", "title", "base", "br", "wbr", "source", "track", "param", "map", "head"],
     DRAWN = ["img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"],
-    INK = ("fill stroke stroke-width stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin fill-opacity stroke-opacity opacity fill-rule stop-color stop-opacity display visibility " +
-      "transform text-anchor filter clip-path mask offset-distance d x y width height cx cy r rx ry font-size font-family font-weight").split(" "),
+    INK = "fill stroke stroke-width stroke-linecap stroke-linejoin fill-opacity stroke-opacity stop-color stop-opacity font-size font-family font-weight".split(" "),
+    SHAPE = "stroke-dasharray stroke-dashoffset opacity fill-rule display visibility transform text-anchor filter clip-path mask offset-distance d x y width height cx cy r rx ry".split(" "),
     MUTE = /^(class|id|style|role|focusable|tabindex|(data|aria|xmlns)\b.*)$/;
   const names = [INHERITED, OWN, WRITTEN].map(list => list.split(" "));
   // What earlier calls found stays with the page, in the world this runs in.
-  const kept = (globalThis.nicodeenSeen ??= { numbers: new WeakMap(), count: 0, looks: new Map(), first: null, known: new Set() }),
-    first = !kept.first;
+  const kept = (globalThis.nicodeenSeen ??= { numbers: new WeakMap(), count: 0, from: new Map(), looks: new Map(), first: null, known: new Set(), wrote: wrote(source, stale, names.flat()), told: 0 }),
+    first = !kept.first, { digest } = kept.wrote;
   if (first) kept.first = new Map();
+  kept.wrote.begin();
   const root = document.documentElement,
     scroller = document.scrollingElement ?? root, // A page of the old kind may name none.
     READER = [document.body, ...document.querySelectorAll("body *")]
@@ -32,7 +36,6 @@
     kids = e => [...(e instanceof Element ? children.call(e) : e.children)];
   const clean = text => String(text ?? "").replace(/\s+/g, " ").trim(),
     fits = el => meant.reduce((bits, one, index) => el.closest(one) ? bits + 2 ** index : bits, 0);
-  const digest = text => { let sum = 0; for (let i = 0; i < text.length; i++) sum = (Math.imul(sum, 31) + text.charCodeAt(i)) | 0; return `${text.length} ${(sum >>> 0).toString(36)}`; };
   const cut = text => (text.length <= 600 ? text : `${text.slice(0, 600)}… ${digest(location.port ? text.replaceAll(location.host, "") : text)}`);
   const here = address => String(address ?? "").replaceAll(location.origin + base, "").replaceAll(location.origin, "").replace(/blob:[^"') ]*/g, "blob:"); // Two versions may lie at two addresses.
   const round = value => Math.round(value * 100) / 100;
@@ -44,23 +47,29 @@
     if (el.localName === "select") return [...el.selectedOptions].map(one => one.label).join(", ");
     return ["range", "color", "file", "hidden"].includes(el.type) ? "" : el.value || el.placeholder;
   };
+  // Where somebody has words go on in the next line is part of them.
+  const text = el => clean([...el.childNodes].map(node => (node.nodeType === 3 ? node.data : node.localName === "br" && getComputedStyle(node).display !== "none" ? " ↵ " : " ")).join("")).replace(/^(?:↵ ?)+|(?: ?↵)+$/g, "");
   const words = el =>
-    cut(clean(
-      ["input", "select", "textarea"].includes(el.localName) ? typed(el)
-        : el.localName === "svg" ? [...el.querySelectorAll("text")].map(one => one.textContent).join(" ")
-          : drawn(el) ? here(el.currentSrc || el.src || el.data) : [...el.childNodes].map(node => (node.nodeType === 3 ? node.data : " ")).join("")));
+    cut(["input", "select", "textarea"].includes(el.localName) ? clean(typed(el))
+      : el.localName === "svg" ? clean([...el.querySelectorAll("text")].map(one => one.textContent).join(" "))
+        : drawn(el) ? clean(here(el.currentSrc || el.src || el.data)) : text(el));
   // What an element draws by its own account: the parts of a drawing with their ink, but not what they take from the text around it, or the size of a picture before anything stretches it.
   // A part that holds a piece of page is read as one.
-  const source = part => part.getAttribute("href") ?? part.getAttribute("xlink:href") ?? "", whole = href => { try { return here(new URL(href, document.baseURI)); } catch { return href; } };
+  const address = part => part.getAttribute("href") ?? part.getAttribute("xlink:href") ?? "", whole = href => { try { return here(new URL(href, document.baseURI)); } catch { return href; } };
   const parts = (el, known = new Set([el])) => [...el.querySelectorAll("*")].filter(part => !part.closest("foreignObject")).flatMap(part => {
-    const other = part.localName === "use" && document.getElementById(source(part).replace("#", ""));
+    const other = part.localName === "use" && document.getElementById(address(part).replace("#", ""));
     return other && !known.has(other) ? [part, ...parts(other, known.add(other))] : [part];
   });
-  const ink = (part, around) => {
-    const s = getComputedStyle(part), given = [s.color, ...INK.slice(-3).map(name => around.getPropertyValue(name))];
-    return [part.localName, ...INK.map(name => { const value = s.getPropertyValue(name); return given.includes(value) ? "" : value.replace(/url\(.*?\)/g, "url"); }),
-      // An id is another one after the next build, and what lies behind it is among the parts.
-      ...[...part.attributes].filter(({ name }) => !MUTE.test(name) && !INK.includes(name)).map(({ name, value }) => `${name}=${name.endsWith("href") ? value.replace(/^#.*|^[^#]*(?=#)/, "") : value}`)].join();
+  // A part's shape, and its ink with whatever else a rule gives it.
+  const strokes = (part, around) => {
+    const s = getComputedStyle(part), given = [s.color, ...INK.slice(-3).map(name => around.getPropertyValue(name))], shape = [part.localName], ink = [];
+    for (const name of [...INK, ...SHAPE]) {
+      const value = s.getPropertyValue(name);
+      (INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name)) ? ink : shape).push(given.includes(value) ? "" : value.replace(/url\(.*?\)/g, "url"));
+    }
+    // An id is another one after the next build, and what lies behind it is among the parts.
+    for (const { name, value } of part.attributes) if (!MUTE.test(name) && !INK.includes(name)) shape.push(`${name}=${name.endsWith("href") ? value.replace(/^#.*|^[^#]*(?=#)/, "") : value}`);
+    return [shape.join(), ink.join()];
   };
   // Whether a part is put away for now. What others draw with is never in sight itself.
   const away = (part, el) => {
@@ -71,49 +80,44 @@
   };
   const picture = el => {
     if (el.localName === "svg") {
-      const every = parts(el), all = every.length > 4000 ? every : every.filter(part => !away(part, el)), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(source).filter(href => !/^(#|data:|$)/.test(href));
-      return [digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...(all.length > 4000 ? [el.innerHTML] : all.map(part => ink(part, around)))].join("\n")), ...new Set(files.map(whole))].join(" ");
+      const every = parts(el), all = every.length > 4000 ? every : every.filter(part => !away(part, el)), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(address).filter(href => !/^(#|data:|$)/.test(href));
+      const drawn = all.length > 4000 ? [[el.innerHTML, ""]] : all.map(part => strokes(part, around));
+      return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), digest([...new Set(drawn.map(([, ink]) => ink))].sort().join("\n"))];
     }
     const [w, h] = { img: [el.naturalWidth, el.naturalHeight], video: [el.videoWidth, el.videoHeight], canvas: [el.width, el.height] }[el.localName] ?? [];
-    return w === undefined ? "" : `${w} × ${h}`;
+    return [w === undefined ? "" : `${w} × ${h}`, ""];
   };
-  // On how many lines an element's own words stand, and where in its box.
+  // On how many lines an element's own words stand, where along them, and how far down in its box.
   const lines = (el, box) => {
-    const range = document.createRange(), tops = [], places = [];
+    const range = document.createRange(), tops = [], along = [], down = [];
     for (const node of el.childNodes)
       if (node.nodeType === 3 && node.data.trim()) {
         range.selectNodeContents(node);
         for (const r of range.getClientRects()) if (r.width) {
           if (!tops.some(top => Math.abs(top - r.top) < r.height / 2)) tops.push(r.top);
-          places.push(...[r.left - box.left, r.top - box.top, r.width].map(one => Math.round(one * 10)));
+          along.push(Math.round((r.left - box.left) * 10), Math.round(r.width * 10));
+          down.push(Math.round((r.top - box.top) * 10));
         }
       }
-    return [tops.length, digest(places.join())];
-  };
-
-  // The lengths that stand on an element itself, where a script puts those it works out.
-  const sums = el => {
-    const own = el.style, drawing = el.localName === "svg", has = name => own.getPropertyValue(name) || (drawing && el.hasAttribute(name));
-    if (!own?.length && !drawing) return "";
-    if ([...own].some(name => name.startsWith("--"))) return names[2].join(" ");
-    return names[2].filter(name => (name === "inset" ? SIDES : name === "padding" || name === "margin" ? SIDES.map(side => `${name}-${side}`) : [name]).some(has)).join(" ");
+    return [tops.length, digest(along.join()), digest(down.join())];
   };
 
   // Everything that decides how an element looks, but what is the same without effect, such as the colour of no border, is left out.
-  const look = (s, map, el) => {
+  const look = (s, rest, map, el) => {
     const get = name => s.getPropertyValue(name), ink = get("color"), edge = (kind, side) => {
       const on = `${kind}${side && `-${side}`}`, style = get(`${on}-style`), width = get(`${on}-width`), colour = get(`${on}-color`);
-      return style === "none" || style === "hidden" || width === "0px" ? "none" : `${width} ${style} ${colour === ink ? "currentcolor" : colour}`;
+      return style === "none" || style === "hidden" || width === "0px" ? "none" : `${width} ${style} ${colour === ink ? "currentcolor" : colour}${kind === "outline" && get("outline-offset") !== "0px" ? ` ${get("outline-offset")} away` : ""}`;
     };
     const painted = (kind, usual) => { const image = get(`${kind}-image`); return image === "none" ? image : here([image, ...Object.entries(usual).map(([part, value]) => [get(`${kind}-${part}`), value]).filter(([own, value]) => own !== value).map(([own]) => own)].join(" ")); };
-    const special = {
+    const shown = el && drawn(el) ? picture(el) : ["", ""], special = {
       border: () => { const all = SIDES.map(side => edge("border", side)); return new Set(all).size === 1 ? all[0] : all.map((one, i) => `${SIDES[i]} ${one}`).join(", "); },
-      outline: () => edge("outline", ""),
+      outline: () => edge("outline", ""), "column-rule": () => edge("column-rule", ""),
       "text-decoration": () => (get("text-decoration-line") === "none" ? "none" : ["line", "style", "thickness"].map(part => get(`text-decoration-${part}`)).join(" ") + (get("text-decoration-color") === ink ? "" : ` ${get("text-decoration-color")}`)),
       "aspect-ratio": () => get("aspect-ratio").replace(/^auto .*/, "auto"),  // The width and height a picture is given say it too.
-      "background-image": () => painted("background", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box"}),
+      "background-image": () => painted("background", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box", attachment: "scroll"}),
       "mask-image": () => painted("mask", {size: "auto", position: "0% 0%"}),
-      picture: () => (el && drawn(el) ? picture(el) : ""),
+      "font-family": () => kept.wrote.family(s),
+      picture: () => shown[0], ink: () => shown[1], rest: () => rest,
       rows: () => String(el?.localName === "textarea" ? el.rows : el?.localName === "select" ? el.size : ""),
       cols: () => String(el?.localName === "textarea" ? el.cols : el?.localName === "input" ? el.size : ""),
       title: () => (el === root ? clean(document.title) : ""),
@@ -128,7 +132,7 @@
     const length = name =>
       name === "inset" ? (get("position") === "static" ? "" : shorthand(SIDES.map(written)))
         : name === "padding" || name === "margin" ? shorthand(SIDES.map(side => written(`${name}-${side}`))) : written(name);
-    const value = [...names[0].map(name => (name === "line-height" ? written(name) : get(name))), ...names[1].map(name => special[name]?.() ?? get(name)), ...names[2].map(length)], key = value.join("\n");
+    const value = [...names[0].map(name => (name === "line-height" ? written(name) : special[name]?.() ?? get(name))), ...names[1].map(name => special[name]?.() ?? get(name)), ...names[2].map(length)], key = value.join("\n");
     if (!kept.looks.has(key)) { kept.looks.set(key, kept.looks.size); looks.push(value); }
     return kept.looks.get(key);
   };
@@ -137,7 +141,8 @@
   const number = (el, part = "") => {
     let own = kept.numbers.get(el);
     if (!own) kept.numbers.set(el, (own = {}));
-    return (own[part] ??= kept.count++);
+    if (own[part] === undefined) kept.from.set((own[part] = kept.count++), el);
+    return own[part];
   };
   const tell = (at, up, row, about) => {
     const text = JSON.stringify(row);
@@ -155,20 +160,23 @@
     const s = getComputedStyle(el), r = el.getBoundingClientRect(), at = number(el), place = s.position, whole = el === root || el === document.body;
     const pin = held.pin || place === "fixed" || place === "sticky", away = place === "fixed" ? null : place === "absolute" ? held.placed : held.clip,
       insides = whole || (s.overflowX === "visible" && s.overflowY === "visible") ? away : meet(away, box(r)), left = away ? meet(away, box(r)) : box(r);
-    const inSight = first || (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth), shows = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    // What was there at first and has no place any more was put away.
+    const inSight = first || (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) || !r.width && !r.height && /^\[[12]/.test(kept.first.get(at)), shows = el.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       waits = held.waits || (held.shows && asleep.has(el));
     if (inSight) {
       // Text kept for screen readers alone sits in a clipped box of a pixel or two.
       const see = !shows || r.width <= 2 && r.height <= 2 ? Number(waits && el.checkVisibility({ visibilityProperty: true }))
           : left[2] - left[0] > 0.5 && left[3] - left[1] > 0.5 && r.right + scrollX > 0 && r.bottom + scrollY > 0 ? 2 : 1,
         [x, y] = pin ? [0, 0] : held.inner ? [reader.scrollLeft + scrollX, reader.scrollTop + scrollY] : [scrollX, scrollY], said = words(el),
-        where = [round(r.left + x), round(r.top + y), round(r.width), round(r.height)];
-      tell(at, up, [see, pin ? 1 : 0, ...where, ...(said && see && !drawn(el) ? lines(el, r) : [0, ""]), sums(el), look(s, el.computedStyleMap(), el), said],
+        where = [round(r.left + x), round(r.top + y), round(r.width), round(r.height)], [way, rest] = kept.wrote.how(el, s);
+      tell(at, up, [see, pin ? 1 : 0, ...where, ...(said && see && !drawn(el) ? lines(el, r) : [0, "", ""]), look(s, rest, el.computedStyleMap(), el), said, way],
         () => [el.localName, el.getAttribute("id") ?? "", el.getAttribute("data-testid") ?? el.getAttribute("data-test") ?? "", clean(el.getAttribute("class")), clean(el.getAttribute("aria-label") ?? el.getAttribute("alt") ?? el.getAttribute("title")),
           fits(el)]);
       if (shows && !drawn(el)) for (const part of ["::before", "::after"]) {
         const own = getComputedStyle(el, part), content = own.content;
-        if (content !== "none" && content !== "normal" && own.display !== "none") tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, "", "", look(own), cut(here(clean(content.replace(/^"([^]*)"$/, "$1"))))], () => [part, "", "", "", "", fits(el)]);
+        if (content === "none" || content === "normal" || own.display === "none") continue;
+        const [way, rest] = kept.wrote.how(el, own, part);
+        tell(number(el, part), at, [see, pin ? 1 : 0, ...where, 0, "", "", look(own, rest), cut(here(clean(content.replace(/^"([^]*)"$/, "$1")))), way], () => [part, "", "", "", "", fits(el)]);
       }
     }
     const own = { pin, clip: insides, placed: place !== "static" || s.transform !== "none" ? insides : held.placed, inner: held.inner || (el === reader && reader !== scroller), shows, waits };
@@ -176,9 +184,13 @@
     if (el.shadowRoot) for (const kid of kids(el.shadowRoot)) read(kid, at, own);
     for (const kid of kids(el)) read(kid, at, own);
   })(root, -1, { pin: false, clip: null, placed: null, inner: false, shows: true, waits: false });
-  // What the page's own scripts draw comes from them, or from the numbers that the page keeps for them: as JSON, or beside the drawing.
-  const scripts = [...document.scripts].filter(one => !one.src && !/ld\+json|map|rules|template|text\/(?!javascript)/.test(one.type)).map(one => one.text);
-  for (const one of document.querySelectorAll("svg, canvas")) for (let el = one, far = 0; el && far < 3; el = el.parentElement, far++) scripts.push(...Object.values(el.dataset));
-  return { names, looks, kin, rows, scripts: digest(scripts.join("\n")), width: scroller.scrollWidth, height: Math.round(reader === scroller ? scroller.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight), top: reader === scroller ? scrollY : reader.scrollTop,
-    scale: visualViewport.scale }; // A phone shrinks a page that is wider than its screen.
+  // What was there at first and went since is told where a reader would look for it.
+  if (!first) for (const [at, text] of kept.first) if (!kept.from.get(at).isConnected) {
+    const [see, pin, x, y, ...more] = JSON.parse(text), from = pin ? y : y - scrollY - (reader === scroller ? 0 : reader.scrollTop);
+    if (see && from < innerHeight && from + more[1] > 0) rows.push([at, 0, pin, x, y, ...more]);
+  }
+  if (opening) kept.first = null;
+  const { ways, placed } = kept.wrote;
+  return { names, looks, kin, rows, ways: ways.slice(kept.told, (kept.told = ways.length)), placed, scripts: first ? kept.wrote.scripts() : "", width: scroller.scrollWidth, height: Math.round(reader === scroller ? scroller.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight), top: reader === scroller ? scrollY : reader.scrollTop,
+    screen: innerHeight, scale: visualViewport.scale }; // A phone shrinks a page that is wider than its screen.
 }

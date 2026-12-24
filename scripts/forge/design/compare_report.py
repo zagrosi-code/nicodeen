@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import takewhile
 import re
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from ..core import wording
@@ -197,9 +198,10 @@ def _on(screens: Iterable[str], among: dict[str, list[str]]) -> str:
     return "" if len(among) == 1 else f", on {listed(screens, 5)}" if len(screens) < len(among) else ", on every screen"
 
 
-def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit: Collection[str] = (), asked: Collection[str] = (), notes: list[str]) -> dict[str, Any]:
+def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit: Collection[str] = (), asked: Collection[str] = (), behind: Mapping[str, str] = MappingProxyType({}), notes: list[str]) -> dict[str, Any]:
     """The whole answer. Where somebody said what was `meant` to change, anything else fails it, as what is wrong now always does, and a screen that nobody could look at:
-    one that was `asked` for, or that something kept from being compared. The `unfit` are those of `meant` that fit nothing here."""
+    one that was `asked` for, or that something kept from being compared. So does what changed `behind` the pages and could not be compared, with the reason.
+    The `unfit` are those of `meant` that fit nothing here."""
     among, gate = _among(looks), bool(meant)
     wrong: dict[tuple[str, str], list[Look]] = {}
     for look in looks:
@@ -213,7 +215,7 @@ def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit:
     changes.sort(key=lambda change: (change["meant"], -sum(screen in through for screen in change["screens"]) * bool(own), -len(change["screens"])))
     stray = [*dict.fromkeys(screen for change in changes if gate and not change["meant"] for screen in change["screens"]),
              *(screen for screen in states["new"] if gate and not any(look.meant for look in looks if look.screen == screen))]
-    blocked = {look.screen: look.got.why for look in looks if look.got.state == "unread" or look.got.state == "absent" and look.screen in asked}
+    blocked = dict(behind) | {look.screen: look.got.why for look in looks if look.got.state == "unread" or look.got.state == "absent" and look.screen in asked}
     same = [screen for screen in among if not any(screen in found for found in states.values())]
     quiet = [look.files for look in looks if look.screen in same]
     return {

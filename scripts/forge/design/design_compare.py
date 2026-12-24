@@ -18,7 +18,7 @@ from . import design as _design
 from . import design_look as _look
 from .compare_report import Look, listed
 from .design_versions import OutOfReach, Versions, elsewhere, versions
-from .site_pages import Place
+from .site_pages import Place, shown
 
 SHOWN = {".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm"}  # Files that a page may show.
 RIGHT = "words => { try { document.createDocumentFragment().querySelector(words); return true; } catch { return false; } }"  # Whether they are a CSS selector.
@@ -51,7 +51,7 @@ def _plan(args, home: Path) -> design_plan.Plan | None:
 def _planned(plan: design_plan.Plan, chosen: list[str], both: Versions, running: bool) -> list[Place]:
     """The screens and states of a plan, or those of them that were named."""
     if missing := {*chosen} - {name for state in plan.states for name in (state.screen, state.label)}:
-        raise ValueError(f"{plan.path} has no screen named {listed(sorted(missing))}.")
+        raise ValueError(f"{plan.path} has no screen named {listed(sorted(map(shown, missing)))}.")
     places = []
     for state in plan.states:
         if chosen and not {state.screen, state.label} & {*chosen}:
@@ -75,12 +75,12 @@ def _named(pages: list[str], both: Versions, running: bool, home: str | None) ->
         if not file.is_relative_to(both.now.folder) and any((side.folder / page).is_file() for side in (both.now, both.before)):
             file = both.now.folder / page  # Where --after names a folder.
         if not file.is_relative_to(both.now.folder):
-            raise ValueError(f"{file} is not inside {both.now.folder}. Name the folder of the site with --root.")
+            raise ValueError(f"{shown(page)} is not inside {both.now.folder}. Name the folder of the site with --root.")
         if file.is_dir():
             raise ValueError(f"{page} is a folder. Name the pages in it, or give the folder that the site is served from with --root.")
         name = file.relative_to(both.now.folder).as_posix()
         if not file.is_file() and not (both.before.folder / name).is_file():
-            raise ValueError(f"There is no {page}, neither now nor before.")
+            raise ValueError(f"There is no {shown(page)}, neither now nor before.")
         places.append(site_pages.file_place(both.now.folder, name, home))
     return places
 
@@ -124,7 +124,7 @@ def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any
     if selectors:
         for words, fine in zip(selectors, share([right])[0]):
             if not fine:
-                raise ValueError(f"--meant {words} is neither a screen here nor a CSS selector. The screens: {listed(place.label for place in places)}.")
+                raise ValueError(f"--meant {shown(words)} is neither a screen here nor a CSS selector. The screens: {listed(place.label for place in places)}.")
     return screens, selectors
 
 
@@ -156,9 +156,9 @@ def _compare(args) -> int:
         raise ValueError("Widths run from 200 to 3840 pixels.")
     if args.after is None and (address := next((page for page in args.page if _design.ADDRESS.match(page)), None)) and not args.serve:
         if not args.before:
-            raise ValueError(f"{address} shows one version only. {version_servers.advice(storage.resolve_path('.'))}")
+            raise ValueError(f"{shown(address)} shows one version only. {version_servers.advice(storage.resolve_path('.'))}")
         if _design.ADDRESS.match(args.before) and urlsplit(args.before).path.strip("/"):
-            raise ValueError(f"{args.before} lies below a path of its server, so say with --after where the new version starts.")
+            raise ValueError(f"{shown(args.before)} lies below a path of its server, so say with --after where the new version starts.")
         args.after = f"{urlsplit(address).scheme}://{urlsplit(address).netloc}"
     if args.out:
         compare_page.ready(storage.resolve_path(args.out))
@@ -181,7 +181,7 @@ def _compare(args) -> int:
         places = _planned(plan, args.screen, both, running) if plan else _named(args.page, both, running, home) if args.page else _found(both, share, running, home, here.resolve())
         if running:
             version_servers.warm([side.address + place.path for place in places for side in (both.before, both.now) if side.address])
-        screens, selectors = _meant(args.meant, places, share)
+        screens, selectors = _meant([both.path_of(value) if _design.ADDRESS.match(value) else value for value in args.meant], places, share)
         sharp = compare_page.pictured(len(places) * (len(sizes) + 1)) if args.out else 0
 
         def look(place: Place, size: _look.View, dark: bool, light: tuple[compare_screen.Face, compare_screen.Face] | None, browser: _browser.Browser) -> Look | None:
@@ -195,7 +195,9 @@ def _compare(args) -> int:
             how = {**place.how, **({"dark": True} if dark else {}), **({"still": True} if args.still else {})}
             try:
                 with both.open(place.home) as (before, now, differing):
-                    got = compare_screen.compare(browser, before, now, size, how, start, path=place.path, whole=place.whole, meant=selectors, files=loaded, sharp=sharp, light=light)
+                    got = compare_screen.compare(browser, before, now, size, how, start, path=place.path, whole=place.whole, meant=selectors, files=loaded, served=running, sharp=sharp, light=light)
+                if got:
+                    both.met(got.asked)
             except OutOfReach as exc:
                 got = compare_screen.Screen("unread", str(exc))
             if got and both.left:
@@ -218,7 +220,7 @@ def _compare(args) -> int:
             said = "; ".join(f"{listed(dict.fromkeys(screens), 5)} {what.rstrip('.')}" for what, screens in [*why.items()][:3])
             raise (_browser.Unreachable if failed else ValueError)(f"Nothing was compared: {said}{'' if said.endswith('?') else '.'}{both.left or '' if failed else ''}")
         unfit = [words for index, words in enumerate(selectors) if not any(look.got.fits >> index & 1 for look in looks)]
-        data = compare_report.answer(looks, both.named, meant=args.meant, unfit=unfit, asked={place.label for place in places} if args.page else set(), notes=[*both.notes, *_aside(both, looks)])
+        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=both.left.behind if both.left else {}, asked={place.label for place in places} if args.page else set(), notes=[*both.notes, *_aside(both, looks)])
         if any(look.got.failed for look in looks) and str(both.left or ""):
             data["notes"].append(str(both.left).strip())
         if args.out:
@@ -230,7 +232,9 @@ def _aside(both: Versions, looks: list[Look]) -> list[str]:
     """What changed and no screen here shows, what a page went without, and what changed while they were looked at."""
     left = sorted(name for name in (both.changed or set()) - both.loaded - {look.own for look in looks} if PurePosixPath(name).suffix.lower() in SHOWN and not any(part.startswith(".") for part in PurePosixPath(name).parts))
     lost = sorted(name for name in both.absent if PurePosixPath(name).suffix.lower() in SHOWN)
+    old = [name for name in both.missing if both.left and name not in both.loaded]
     return [*([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
             *([f"Neither version has {listed(lost, 4)}, which a page asks for. If they lie elsewhere, name the folder the site is served from with --root."] if lost else []),
+            *([f"No old version was there of {listed(old, 4)}, which no page asked for by that name. {both.missing[old[0]]}"] if old else []),
             *([f"Left out of both copies, as Git ignores it, and so not compared: {listed(sorted(both.left.asked), 4)}."] if both.left and both.left.asked else []),
             *([f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {listed(sorted(both.restless))}. Run it again."] if both.restless else [])]

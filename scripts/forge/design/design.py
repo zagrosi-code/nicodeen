@@ -164,6 +164,9 @@ def _answer(work, args) -> int:
         return output.print_json({"success": False, "error_code": code, "error": str(exc)}, 126)
     except (ValueError, OSError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 2)
+    except KeyboardInterrupt:  # All that was started has ended by now.
+        print("Stopped.", file=sys.stderr)
+        return 130
 
 
 def _print(payload: dict, exit_code: int, lines) -> int:

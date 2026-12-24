@@ -49,9 +49,9 @@ class Place(NamedTuple):
         return {name.casefold() for name in (self.label, self.screen, self.path, file, *short) if name}
 
 
-def _shown(path: str) -> str:
-    """An address as an answer may hold it, without what may be a key in it. That is of no use to a reader either."""
-    where, *asks = re.split(r"(?=[?#])", path, maxsplit=1)
+def shown(words: str) -> str:
+    """An address, or whatever else somebody named a page or an element by, as an answer may hold it: without what may be a key in it. That is of no use to a reader either."""
+    where, *asks = re.split(r"(?=[?#])", words, maxsplit=1) if words.startswith("/") or "?" in words or "://" in words else [words]
     asks = [ASKED.sub(lambda one: f"{one[1]}…" if LONG.search(one[2]) or redaction.secret_name(one[1].strip("?&#;=")) else one[0], words) for words in asks]
     return redaction.redact("".join([MIXED.sub(lambda one: f"{one[0][:4]}…", where), *asks]))
 
@@ -60,8 +60,8 @@ def places(paths: Iterable[str]) -> list[Place]:
     """Pages of a running site by their addresses, each under a name of its own."""
     found, times = [], Counter()
     for path in dict.fromkeys(paths):
-        times[shown := _shown(path)] += 1
-        found.append(Place(shown if times[shown] == 1 else f"{shown} ({times[shown]})", path))
+        times[label := shown(path)] += 1
+        found.append(Place(label if times[label] == 1 else f"{label} ({times[label]})", path))
     return found
 
 

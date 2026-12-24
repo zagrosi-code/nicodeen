@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import re
 
 from .compare_elements import DRAWN, Fact, under
-from .compare_visit import Visit, clean, server_path
+from .compare_visit import Visit, clean, server_path, unbroken
 from .element_match import steady_id
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
@@ -65,6 +65,10 @@ def fact(one: Fact, tag: str = "") -> str:
         return "drawn differently"
     if one.name == "file":
         return "another file under the same name"
+    if one.name == "opening":
+        return "until somebody scrolls the page"
+    if one.name == "breaks":
+        return "its words lie elsewhere on their lines"
     if one.name == "lines":
         return f"{one.now} lines, was {one.before}" if one.now != "1" else f"1 line, was {one.before}"
     before, now = clean(one.before), clean(one.now)
@@ -77,6 +81,8 @@ def fact(one: Fact, tag: str = "") -> str:
         if cut(before) == cut(now):
             before, now = map(str.strip, _parted(before, now, ""))
         return f"“{cut(before)}” → “{cut(now)}”" if before and now else f"says “{cut(now)}”" if now else f"no longer says “{cut(before)}”"
+    if one.name == "font-family" and before.replace(" as it was", "") == now:
+        return "a typeface comes from another file under the same name"
     before, now = values(before, now)
     if before == now:  # Cut before the part that differs.
         before, now = "another value", "a new one"
@@ -93,9 +99,17 @@ def size(sizes: tuple[float, float, float, float]) -> str:
     return f"{number(h)} → {number(tall)} px tall" if abs(w - wide) < 0.5 else f"{number(w)} × {number(h)} → {number(wide)} × {number(tall)} px"
 
 
+def _rest(one: Fact) -> list[Fact]:
+    """Each property for itself of those that have no name of their own."""
+    if one.name != "rest":
+        return [one]
+    before, now = (dict(line.split(": ", 1) for line in text.split("\n") if line) for text in (one.before, one.now))
+    return [Fact(name, before.get(name, "not set"), now.get(name, "not set")) for name in sorted(before.keys() | now.keys()) if before.get(name) != now.get(name)]
+
+
 def facts(changed: list[Fact], tag: str) -> list[str]:
     """What is different about one element, the most telling first."""
-    said = [fact(one, tag) for one in changed if one.name != "place"]
+    said = [fact(part, tag) for one in changed if one.name != "place" for part in _rest(one)]
     return said if len(said) <= MOST else [*said[:MOST - 1], f"and {len(said) - MOST + 1} more properties"]
 
 
@@ -156,7 +170,7 @@ def says(seen: Visit, at: int, below: dict[int, list[int]]) -> str:
     if seen.kin[at].tag in ("html", "body", "main"):
         return ""
     for one in under(at, below):
-        kin, row = seen.kin[one], seen.rows.get(one)
+        kin, row = seen.kin[one], seen.first(one)
         if text := kin.label or (row.words if row and (kin.tag not in DRAWN or kin.tag in FIELDS | {"svg"}) else ""):
-            return cut(clean(text), 32)
+            return cut(clean(unbroken(text)), 32)
     return ""

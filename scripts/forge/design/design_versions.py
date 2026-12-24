@@ -18,8 +18,7 @@ from ..core import left_behind, storage
 from ..pull_requests import rehearsal
 from . import design as _design
 from . import version_servers
-from .compare_visit import clean
-from .site_pages import git_names, path_of
+from .site_pages import git_names, path_of, shown
 
 INSTALLED = version_servers.INSTALLED
 UNBUILT = {".ts", ".tsx", ".jsx", ".vue", ".svelte", ".astro", ".scss", ".sass", ".less"}  # A browser takes none of these as they are.
@@ -88,9 +87,9 @@ class Versions:
             name = path.relative_to(self.now.folder).as_posix()
             if path.suffix.lower() in UNBUILT:
                 raise OutOfReach(f"loads {name}, which no browser can run before it is built, so this site needs its server. {version_servers.advice(self.now.folder)}")
-            if why := self.missing.get(name):
+            if name in self.missing:
                 self.loaded.add(name)
-                raise OutOfReach(f"loads {name}, whose old version is out of reach: {why}")
+                raise self._lost(name)
             was = self.before.folder / name
             if not path.exists() and not was.exists():
                 self.absent.add(name)
@@ -102,6 +101,17 @@ class Versions:
                 found.append(name)
                 self.loaded |= changed
         return sorted(found)
+
+    def _lost(self, name: str) -> OutOfReach:
+        return OutOfReach(f"loads {name}, whose old version is out of reach: {self.missing[name]}")
+
+    def met(self, addresses: Iterable[str]) -> None:
+        """Make sure that a server had the old version of all that a page asked it for. It may give a file another folder, or a name with a number in it."""
+        for name in self.missing:
+            file = PurePosixPath(name)
+            if any(map(re.compile(rf"(?:^|/){re.escape(file.stem)}(?:[.-][\w-]{{6,}})?{re.escape(file.suffix)}(?![\w.-])").search, addresses)):
+                self.loaded.add(name)
+                raise self._lost(name)
 
     def _unlisted(self, path: Path, was: Path, name: str) -> set[str]:
         """The name of a file that Git lists as no change of this repository, if it changed all the same. What Git doesn't keep comes from the new version, if it is installed and not built."""
@@ -151,7 +161,7 @@ def _side(value: str) -> Version:
         return Version(address=f"{site.scheme}://{site.netloc}{site.path.rstrip('/')}")
     folder = storage.resolve_path(value)
     if not folder.is_dir():
-        raise ValueError(f"{value} is no folder and no address. To look at another branch, check it out beside this one with `git worktree add`, and name its folder.")
+        raise ValueError(f"{shown(value)} is no folder and no address. To look at another branch, check it out beside this one with `git worktree add`, and name its folder.")
     return Version(folder=folder)
 
 
@@ -162,7 +172,7 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
     if elsewhere(before, root):
         if serve:
             raise ValueError("--serve starts both versions from Git. Leave it out when --before names a folder or an address.")
-        yield Versions(_side(before), now, clean(before))
+        yield Versions(_side(before), now, shown(before))
         return
     if after:
         raise ValueError("--after goes with a --before that names a folder or an address: Git's versions are compared with the files as they are here.")
@@ -198,7 +208,7 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
             yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing, inner, notes, guessed, site=_called(repo))
             return
         with version_servers.both(repo, checkout, inside, serve, watch, submodules) as (addresses, told, left):
-            yield Versions(*(Version(address=address) for address in addresses), named, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
+            yield Versions(*(Version(address=address) for address in addresses), named, missing=missing, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
 
 
 def _called(repo: Path) -> str:

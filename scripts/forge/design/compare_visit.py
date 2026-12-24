@@ -1,6 +1,7 @@
 """One visit to one version of a page: what it shows at each stop of the scroll, as a list of its elements and as a picture."""
 from __future__ import annotations
 
+import base64
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -16,10 +17,13 @@ from . import design_look as _look
 from . import design_plan, page_script
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "3934efec0eaaf75a2ee826cd3e27d53b8e79c73c36711206d713d079fdcdc75d"
+SEEN, SEEN_SHA256 = "design_seen.js", "8d79c8fe76e84939e9af2c423e6029e912ca351ed03e989513fa2445cb9a5ae7"
+WROTE, WROTE_SHA256 = "design_wrote.js", "dbd46fa843e20974ba78969d5d3393dd1a2aee1783b8b1b83676e91f918bb6fb"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
+TRAIL = 1500  # And at a place that is only read, so that what trails behind the scroll has caught up.
 QUERY = re.compile(r"""((?:https?:/)?/[^\s?#"']*)\?[^\s)"']+""")
 PLACE = re.compile(r":\d+(?::\d+)?\b")  # Of a line in a script.
+VERSIONED = re.compile(r"""(["'][^"'\s?]*)\?[tv]=[\w.-]+(?=\\?["'&])""")  # What a server adds to the address of a file in a script, which is another one after each build.
 LONGEST = 40_000  # Pixels that are read through before the first stop.
 ROUND = 8  # The read-through takes a multiple of so many steps, for what moves by the clock is elsewhere after one step more, on a page that is only a little longer.
 
@@ -30,6 +34,11 @@ def server_path(address: str) -> str:
         return unquote(urlsplit(address).path)
     except ValueError:
         return ""
+
+
+def unbroken(words: str) -> str:
+    """Words without the marks of where somebody has them go on in the next line."""
+    return words.replace("↵ ", "")
 
 
 def clean(words: str) -> str:
@@ -48,6 +57,11 @@ class Kin(NamedTuple):
     meant: int  # Which of the selectors of what was meant to change fit it or what holds it, a bit for each.
 
 
+# Each property that is given to an element, with the rules in one, those that fit it by its place among others behind a colon, the custom properties that have a value of its own,
+# and a star where a script put it.
+Way = tuple[tuple[str, str], ...]
+
+
 class Row(NamedTuple):
     """What an element looks like at one moment. Places are pixels from the top of the page, or of the screen for what stays put while it scrolls."""
     see: int  # 2 in sight, 1 cut off by a box around it, 0 not drawn.
@@ -57,10 +71,11 @@ class Row(NamedTuple):
     w: float
     h: float
     lines: int
-    laid: str  # Where its own words lie in its box: the same for the same places.
-    sums: str  # The lengths that stand on the element itself, where a script puts those it works out, and not in a style sheet.
+    along: str  # Where its own words lie on their lines: the same for the same places.
+    down: str  # And how far down in its box.
     look: tuple[str, ...]
     words: str
+    way: Way  # How it is written, whatever that comes to.
 
 
 class Stop(NamedTuple):
@@ -80,14 +95,19 @@ class Visit:
     names: list[list[str]] = field(default_factory=list)  # Of what a look holds: inherited, its own, and lengths as they are written.
     kin: dict[int, Kin] = field(default_factory=dict)
     rows: dict[int, Row] = field(default_factory=dict)
+    opening: dict[int, Row] = field(default_factory=dict)  # Of those on the first screen that were not yet the same before anybody scrolled the page.
     looks: list[tuple[str, ...]] = field(default_factory=list)
+    ways: list[Way] = field(default_factory=list)
+    placed: set[str] = field(default_factory=set)  # The rules of the page that fit an element by its place among others.
     stops: list[Stop] = field(default_factory=list)
     width: int = 0
     height: int = 0
     status: int = 200  # What the server answered.
     base: str = ""  # What the version's address has after its host, where it lies below a path.
     host: str = ""  # And with that host.
-    scripts: str = ""  # The same for two pages whose own scripts are the same.
+    scripts: tuple[Any, ...] = ()  # The same for two pages that have the same scripts, and where these got the same to go by.
+    pictures: dict[str, int] = field(default_factory=dict)  # Those from the page's own server, by their path, with the same number for the same picture.
+    asked: set[str] = field(default_factory=set)  # All that the page asked its own server for.
     problems: dict[str, str] = field(default_factory=dict)  # What the console says, by the words that stay the same when a script grows by a line.
     missed: dict[str, bool] = field(default_factory=dict)  # What the page asked its own server for in vain, and whether it is a style or a script.
 
@@ -96,29 +116,43 @@ class Visit:
         """Which of those selectors fit an element here."""
         return reduce(or_, (one.meant for one in self.kin.values()), 0)
 
-    def read(self, page: HeldPage, meant: Sequence[str]) -> tuple[float, float, dict[int, Row]]:
-        """Where the page is, how large it is shown, and the rows that are new since it was first read."""
-        got = page.evaluate(page_script.read(SEEN, SEEN_SHA256), list(meant), self.base)
+    def read(self, page: HeldPage, meant: Sequence[str], source: str = "", stale: Sequence[str] = (), opening: bool = False) -> tuple[float, float, dict[int, Row]]:
+        """Where the page is, how large it is shown, and the rows that are new since it was first read. The first time it takes the page as its server sent it.
+        Of a page at its `opening` it keeps those on the first screen."""
+        script = f"(...rest) => ({page_script.read(SEEN, SEEN_SHA256)})({page_script.read(WROTE, WROTE_SHA256)}, ...rest)"
+        got = page.evaluate(script, source, list(stale), list(meant), self.base, opening)
         self.names = got["names"]
         self.looks += map(tuple, got["looks"])
+        self.ways += (tuple(map(tuple, way)) for way in got["ways"])
+        self.placed.update(got["placed"])
         self.kin.update((at, Kin(*about)) for at, *about in got["kin"])
-        rows = {at: Row(*seen, self.looks[look], words) for at, *seen, look, words in got["rows"]}
-        if not self.rows:
-            self.rows, self.width, self.height, self.scripts = rows, got["width"], got["height"], got["scripts"]
+        rows = {at: Row(*seen, self.looks[look], words, self.ways[way]) for at, *seen, look, words, way in got["rows"]}
+        if opening:
+            self.opening = {at: row for at, row in rows.items() if row.y < got["screen"] / got["scale"] and row.y + row.h > 0}
+        elif not self.rows:
+            self.rows, self.width, self.height, self.scripts = rows, got["width"], got["height"], (got["scripts"],)
         return got["top"], got["scale"], rows
 
     def at(self, stop: int) -> dict[int, Row]:
         """Every element as it was at one stop."""
         return {**self.rows, **self.stops[stop].rows}
 
+    def first(self, at: int) -> Row | None:
+        """An element as it was where it was read first, for a script may put it on the page further down."""
+        return next((rows[at] for rows in (self.rows, *(stop.rows for stop in self.stops), self.opening) if at in rows), None)
+
+    def replaced(self, old: Visit) -> list[str]:
+        """The paths of the pictures that are others than in the old version."""
+        return [path for path, number in self.pictures.items() if old.pictures.get(path, number) != number]
+
     def driven(self) -> dict[int, set[str]]:
-        """What the scroll drives: the properties of each element that are not the same at every stop, `words`, `there` for what comes and goes, and `new` for what was not on the page before."""
+        """What the scroll drives: the properties of each element that are not the same at every stop, `words`, `there` for what comes and goes, and `new` as well for what was not on the page before."""
         names, found, known = [name for part in self.names for name in part], defaultdict(set), dict(self.rows)
         for stop in self.stops:
             for at, row in stop.rows.items():
                 first = known.setdefault(at, row)
                 if at not in self.rows:
-                    found[at].add("new")
+                    found[at] |= {"new", "there"}
                 if bool(first.see) != bool(row.see):
                     found[at].add("there")
                 if first.words != row.words:
@@ -134,9 +168,10 @@ def _go(page: HeldPage, top: int, ms: float = REST) -> None:
 
 
 def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str, Any], start: float, *, path: str = "", whole: bool = True, meant: Sequence[str] = (),
-          places: Callable[[Visit], Iterable[int]] | None = None, fine: Collection[int] = ()) -> Visit:
+          places: Callable[[Visit], Iterable[int]] | None = None, fine: Collection[int] = (), stale: Sequence[str] = (), drawn: bool = True, served: bool = False) -> Visit:
     """Read the page that lies at `path` below the address of a version, as `design look` does: the whole of it, or only the screen a state leads to,
-    or at the `places` found for what it holds. At the stops numbered in `fine`, a sharper picture is taken too."""
+    or at the `places` found for what it holds. At the stops numbered in `fine`, a sharper picture is taken too, and none at all where it is not to be `drawn`.
+    The typefaces in the files `stale` are others in the new version. Of a page that is `served` by a program, only what it got tells whether its scripts and pictures are the same."""
     url, home, page = f"{site}{path}", urlsplit(site), HeldPage(browser, start)
     base = home.path if path else ""
     seen = Visit(base=base, host=f"{home.netloc}{base}")
@@ -150,8 +185,11 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
                 raise
             seen.status = answered  # With nothing but that, so the browser shows a page of its own.
             return seen
+        source = _source(page)
         page.advance(ENTRANCE)
-        if whole:  # Lazy pictures load and reveals run, so that what follows is the page as it stays.
+        if whole:
+            seen.read(page, meant, source, stale, opening=True)
+            # Lazy pictures load and reveals run, so that what follows is the page as it stays.
             opened, step = page.evaluate(_look.PLACE), round(size.height * 0.7)
             turns = -(-min(_look.height(page), LONGEST) // step)
             for turn in range(turns + -turns % ROUND):
@@ -159,15 +197,18 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             _go(page, opened)
         design_plan.reach(page, how)
         page.advance(REST)
-        seen.read(page, meant)
-        for number, _ in enumerate(_stops(page, size, whole, places and places(seen))):
-            picture = page.picture()
+        seen.read(page, meant, source, stale)
+        for number, _ in enumerate(_stops(page, size, whole, places and places(seen), REST if drawn else TRAIL)):
+            picture = page.picture() if drawn else b""
             seen.stops.append(Stop(*seen.read(page, meant), picture, page.capture(kind="webp", scale=2 if size.touch else 1.5) if number in fine else b""))
+        seen.opening = {at: row for at, row in seen.opening.items() if seen.rows.get(at) != row}
         seen.status = _status(page) or 200
         for note in page.problems():
             said, *frames = clean(note.replace(f"{home.scheme}://{seen.host}", "").replace(f"{home.scheme}://{home.netloc}", "")).split("\n")
             seen.problems.setdefault(PLACE.sub("", said), " ".join([said, *(frame.strip() for frame in frames[:1] if frame.strip().startswith("at "))]))
         seen.missed = _missed(page, home.netloc)
+        if served:
+            _given(seen, page, home.netloc)
         return seen
     except design_plan.LostStep as exc:
         exc.width = size.width
@@ -176,10 +217,22 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
         page.close()
 
 
+def _answers(page: HeldPage) -> list[dict[str, Any]]:
+    """What the server said when the page was asked for, and the one it went on to."""
+    return [event for event in page.events("Network.responseReceived") if event.get("type") == "Document" and event.get("frameId") == page.target]
+
+
 def _status(page: HeldPage) -> int:
-    """What the server answered to the page's address, or to the one it went on to."""
-    asked = [event["response"]["status"] for event in page.events("Network.responseReceived") if event.get("type") == "Document" and event.get("frameId") == page.target]
-    return asked[-1] if asked else 0
+    return asked[-1]["response"]["status"] if (asked := _answers(page)) else 0
+
+
+def _source(page: HeldPage) -> str:
+    """The page as its server sent it, before any script worked on it, or nothing where the browser no longer has it."""
+    try:
+        got = page.call("Network.getResponseBody", {"requestId": _answers(page)[-1]["requestId"]})
+    except (IndexError, _browser.BrowserError):
+        return ""
+    return base64.b64decode(got["body"]).decode("utf-8", "replace") if got["base64Encoded"] else got["body"]
 
 
 def _missed(page: HeldPage, host: str) -> dict[str, bool]:
@@ -192,12 +245,33 @@ def _missed(page: HeldPage, host: str) -> dict[str, bool]:
     return found
 
 
-def _stops(page: HeldPage, size: _look.View, whole: bool, places: Iterable[int] | None) -> Iterator[int]:
-    """Bring the page to each place in turn."""
+def _given(seen: Visit, page: HeldPage, host: str) -> None:
+    """Keep what the page got for its scripts to go by, and the pictures that came from its own server."""
+    goes_by = [("", hash(event["response"]["payloadData"].replace(host, ""))) for event in page.events("Network.webSocketFrameReceived")]
+    for event in page.events("Network.responseReceived"):
+        answer, kind = event["response"], event.get("type")
+        own, path = urlsplit(answer["url"]).netloc == host, server_path(answer["url"])
+        if own:
+            seen.asked.add(unquote(answer["url"]))
+        if kind not in ("XHR", "Fetch") and not (own and kind in ("Script", "Image", "Media")):
+            continue
+        try:
+            body = page.call("Network.getResponseBody", {"requestId": event["requestId"]})["body"]
+        except _browser.BrowserError:  # A film, or more than the browser keeps.
+            body = None
+        if kind in ("Image", "Media"):
+            seen.pictures[path] = hash(next((value for name, value in answer["headers"].items() if name.lower() == "content-length"), "") if body is None else body)
+        else:
+            goes_by.append((path, id(seen) if body is None else hash(VERSIONED.sub(r"\1", body.replace(host, "")))))
+    seen.scripts += tuple(sorted(goes_by))
+
+
+def _stops(page: HeldPage, size: _look.View, whole: bool, places: Iterable[int] | None, ms: float) -> Iterator[int]:
+    """Bring the page to each place in turn, and let it live there for so many milliseconds."""
     if places is None:
         yield from _look.walk(page, size, lambda _, top, __: _go(page, top)) if whole else [page.evaluate(_look.PLACE)]
         return
     for number, top in enumerate(places):
         if number or top != page.evaluate(_look.PLACE):  # As much time as in the other version, also where this one has no further to go.
-            _go(page, top)
+            _go(page, top, ms)
         yield top

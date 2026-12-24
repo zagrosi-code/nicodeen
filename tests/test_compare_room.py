@@ -22,7 +22,7 @@ def test_what_fills_the_room_beside_a_wider_menu_did_not_change(site):
         assert own[1:] == [] and own[0].startswith("aside.side “Menu”: width 200px → 240px") and not wrong, own
         assert any(line.startswith("Other elements moved") for line in followed)
     own, _, _ = site(app(ROOM, LOOKS, 200), app(ROOM, LOOKS.replace("height:2px", "height:4px"), 240))
-    assert len(own) == 3 and all("height 2px → 4px" in line for line in own[1:]), own
+    assert len(own) == 2 and own[0] == "2 × ::after (such as main > p.line::after and main > p.short::after): height 2px → 4px", own
 
 
 # Drawn by a script for the room it finds, as chart libraries do: a drawing in a frame of its own, a canvas, and pieces of the page laid over them.
@@ -84,9 +84,9 @@ def test_words_that_break_elsewhere_for_no_other_reason_are_told(site):
     page = "<p>One two@ three four</p><p id=last>%s</p>"
     for now, said in (("Fine", []), ("Well", ["#last “Well”: “Fine” → “Well”, moved up 24 px"])):  # Whether or not something else changed as well.
         own, _, _ = site(plain(page.replace("@", "<br>") % "Fine"), plain(page.replace("@", "") % now))
-        assert own == ["p “One two three four”: 48 → 24 px tall", *said], own
-    own, _, _ = site(plain(page.replace("@", "") % "Fine"), plain(page.replace("@", "") % "Fine", "p::first-letter{font-size:40px;line-height:48px}#last::first-letter{font-size:16px;line-height:24px}"))
-    assert len(own) == 1 and own[0].startswith("p “One two three four”: 24 → "), own
+        assert own == ["p “One two three four”: “One two ↵ three four” → “One two three four”, 48 → 24 px tall", *said], own
+    narrow = "p{width:60px}"  # Four lines, whatever holds two of the words together.
+    assert site(plain(page.replace("@", "") % "Fine", narrow), plain(page.replace("@ ", "&nbsp;") % "Fine", narrow))[0] == ["p “One two three four”: its words lie elsewhere on their lines"]
 
 
 def test_parts_of_a_drawing_that_are_put_away_are_not_compared(site):

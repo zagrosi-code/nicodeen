@@ -1,7 +1,7 @@
 """One screen at one width, before and now: two looks at each version, and what is different for certain."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -16,8 +16,9 @@ from .compare_visit import Kin, Row, Stop, Visit, clean, visit
 from .compare_words import names, says
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.
+FONTS = (".woff2", ".woff", ".ttf", ".otf")
 # Facts that may differ between two visits to one version, and the properties by which scripts move and fade things.
-RESTLESS = {"words", "title", "options", "there", "place", "picture", "lines", "transform", "translate", "rotate", "scale", "opacity", "inset", "clip-path", "filter"}
+RESTLESS = {"words", "title", "options", "there", "place", "picture", "lines", "breaks", "transform", "translate", "rotate", "scale", "opacity", "inset", "clip-path", "filter"}
 Unsteady = dict[int, set[str]]  # What differs about an element between two visits to one version, by its number.
 Face = tuple[int, ...]  # The same numbers for the same look: how each element looks, and then the picture of each stop.
 
@@ -68,6 +69,7 @@ class Screen:
     shots: list[Shot] = field(default_factory=list)
     faces: tuple[Face, Face] = ((), ())  # Before and now.
     missed: dict[str, bool] = field(default_factory=dict)  # What either version asked its own server for in vain, as in `Visit`.
+    asked: set[str] = field(default_factory=set)  # And all that it asked for.
 
 
 class Gone(NamedTuple):
@@ -95,30 +97,46 @@ class Apart:
     changes: list[Change] = field(default_factory=list)
     seen: dict[int, set[int]] = field(default_factory=dict)
     beyond: set[int] = field(default_factory=set)  # The changes that lie where no picture was taken.
+    early: set[int] = field(default_factory=set)  # Those that are there only until somebody scrolls the page.
 
     @classmethod
     def between(cls, pictures: Pictures, old: Visit, new: Visit, pairs: element_match.Pairs, files: Collection[str] | None = None, look: scroll_driven.Look = lambda *_: None) -> Apart:
-        """Compare two visits. `files` are the changed ones that the new page asked for, where that is known. `look` visits either version again."""
+        """Compare two visits. `files` are the changed ones that the new page asked for, styles and scripts among them where Git tells of these. `look` visits either version again."""
         found = cls(old, new, pairs)
         plain = all(file.lower().endswith(PLAIN) for file in files or ())  # A picture may have been replaced where none of ours shows it.
-        if plain and [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin:
+        if plain and [stop[:4] for stop in old.stops] == [stop[:4] for stop in new.stops] and list(old.rows.items()) == list(new.rows.items()) and old.kin == new.kin and old.opening == new.opening:
             return found
-        same = plain and files is not None and old.scripts == new.scripts
-        moments = [Moment(old, new, pairs, old.at(stop), new.at(stop), same) for stop in range(len(new.stops))]
+        same = plain and files is not None and old.scripts == new.scripts and _unheard(old) == _unheard(new)
+        moments = [Moment(old, new, pairs, old.at(stop), new.at(stop), same, tuple((one.top, one.top + pictures.size.height / one.scale) for one in (was, now)))
+                   for stop, (was, now) in enumerate(zip(old.stops, new.stops))]
         turns = [(0, list(Moment(old, new, pairs, old.rows, new.rows, same).changes()))]
         turns += [(stop + 1, list(moment.changes())) for stop, (moment, was, now) in enumerate(zip(moments, old.stops, new.stops)) if was.rows or now.rows]
-        shifted = old.height != new.height or any(was.top != now.top for was, now in zip(old.stops, new.stops))
+        shifted = old.height != new.height or any(was.top != now.top for was, now in zip(old.stops, new.stops)) or any(change.size or any(change.shift) for change in turns[0][1])
         if shifted:
             scroll_driven.sweep(old, new, moments, turns, pictures.size.height, look)
         found.changes = merged(changes for _, changes in turns)
         found.seen = pictures.visible(old, new, moments, found.changes, files)
         found.beyond = pictures.beyond(old, new, moments, found.changes, found.seen)
+        early = found._opening(Moment(old, new, pairs, old.rows | old.opening, new.rows | new.opening, same))
+        found.early |= {*range(len(found.changes), len(found.changes) + len(early))}
+        found.changes += early
         # A film that the scroll winds is at another picture then, too, unless a script or a picture may have changed.
         if shifted and same:
             own = [change for change in found.changes if change.kind == "own"]
             films = [change for change in own if change.facts == [Fact("picture", "", "")] and new.kin[change.now].tag in FILMS]
             for change in films if len(films) < len(own) else ():
                 change.kind = "then"
+        return found
+
+    def _opening(self, moment: Moment) -> list[Change]:
+        """What differs only until somebody scrolls the page, such as which link of a menu is marked as it opens. What the same scripts show further up or down goes by that."""
+        told = {(change.now, change.was): {fact.name for fact in change.facts} for change in self.changes}
+        found = []
+        for change in moment.changes() if self.old.opening or self.new.opening else ():
+            facts = [fact for fact in change.facts if fact.name not in told.get((change.now, change.was), ())]
+            if change.kind == "own" and facts and (change.now in self.new.opening or change.was in self.old.opening):
+                went = moment.redrawn and change.now is not None and moment.shift(change.now)[1]
+                found.append(Change("then", change.now, change.was, [Fact("scroll", "", "")]) if went else Change("own", change.now, change.was, [*facts, Fact("opening", "", "")]))
         return found
 
     def ends(self, size: _look.View, most: int) -> list[tuple[int, int]]:
@@ -142,7 +160,7 @@ class Apart:
         for change in self.changes:
             if change.kind == "held":
                 continue
-            facts = {fact.name for fact in change.facts} | ({"size"} if change.size else set()) | ({"place"} if any(change.shift) else set())
+            facts = {fact.name for fact in change.facts if fact.name != "opening"} | ({"size"} if change.size else set()) | ({"place"} if any(change.shift) else set())
             if change.was is None:  # What came has no number in the first visit, but what holds it has.
                 found[self.pairs.get(self.new.kin[change.now].up, -1)] |= {"inside", _sort(self.new.kin[change.now])}
             else:
@@ -159,6 +177,11 @@ class Apart:
                 for side, at in zip(found, (change.was, change.now)):
                     side[at] |= {"words", "size", "place", "picture"}
         return found
+
+
+def _unheard(seen: Visit) -> Counter[str]:
+    """The words on a page that nobody sees. A script may go by them, as one that draws a chart from a hidden table does."""
+    return Counter(row.words for row in seen.rows.values() if row.words and not row.see)
 
 
 def _sort(kin: Kin) -> str:
@@ -189,7 +212,7 @@ def _steady(apart: Apart, loose: tuple[Unsteady, Unsteady]) -> tuple[dict[int, C
         size, shift = None if own & {"size", "inside"} else change.size, (0, 0) if "place" in around else change.shift
         if (facts, size, shift) != (change.facts, change.size, change.shift):
             less.add(index)
-        if facts or size or change.kind == "moved" and any(shift):
+        if {fact.name for fact in facts} - {"opening"} or size or change.kind == "moved" and any(shift):
             kept[index] = Change(change.kind, change.now, change.was, facts, size, shift)
     return kept, less
 
@@ -220,11 +243,17 @@ def _reach(browser: _browser.Browser, look: Callable[..., Visit], site: str, **m
 
 
 def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how: dict[str, Any], start: float, *, path: str = "", whole: bool, meant: Sequence[str] = (),
-            files: Callable[[], list[str] | None] = lambda: None, sharp: int = 0, light: tuple[Face, Face] | None = None) -> Screen | None:
-    """Look at the screen that lies at `path` in both versions. `files` gives, once the new one is loaded, the changed files that it asked for, where that is known. Up to `sharp`
-    places of what changed come with pictures for people. In the dark, `light` is how both look in the light: a screen that has no look for the dark in either gives None."""
-    reach = partial(_reach, browser, partial(visit, browser, size=size, how=how, start=start, path=path, whole=whole, meant=meant))
-    now = reach(new)
+            files: Callable[[], list[str] | None] = lambda: None, served: bool = False, sharp: int = 0, light: tuple[Face, Face] | None = None) -> Screen | None:
+    """Look at the screen that lies at `path` in both versions. `files` gives, once the new one is loaded, the changed files that it asked for, where that is known, which it is not
+    where programs have `served` them. Up to `sharp` places of what changed come with pictures for people. In the dark, `light` is how both look in the light: a screen that has no look
+    for the dark in either gives None."""
+    fonts: list[str] = []  # Those that changed, once that is known.
+    seek = partial(_reach, browser, partial(visit, browser, size=size, how=how, start=start, path=path, whole=whole, meant=meant))
+
+    def reach(site: str, **more: Any) -> Visit | Gone:
+        return seek(site, stale=fonts if site == old else (), **more)
+
+    now = reach(new, served=served)
     if isinstance(now, Gone):
         was = reach(old)
         if isinstance(was, Gone):
@@ -232,12 +261,13 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
             return Screen("unread" if why.failed else "absent", f"cannot {why.verb} in either version: {why.reason}", failed=why.failed)
         return Screen("lost", f"can no longer {now}", failed=now.trouble and now.verb == "be opened", fits=was.fits)
     changed, as_lit = files(), light is not None and _face(now) == light[1]
+    fonts += [file for file in changed or () if file.lower().endswith(FONTS)]
     if changed == []:
         return None if as_lit else Screen(looked=False, faces=((), _face(now)), fits=now.fits)
     # Where only styles and pages changed, the elements tell of a look for the dark. A picture further down may have one of its own.
     if as_lit and changed and all(file.lower().endswith(PLAIN) for file in changed) and _face(reach(old, places=lambda _: [now.stops[0].top])) == light[0][:2]:
         return None
-    was = reach(old, places=lambda seen: beside(seen, now, element_match.match(seen, now), [stop.top for stop in now.stops]))
+    was = reach(old, places=lambda seen: beside(seen, now, element_match.match(seen, now), [stop.top for stop in now.stops]), served=served)
     if isinstance(was, Gone):
         if was.failed or was.answered not in (0, 404, 410):  # It may well have been there.
             return Screen("unread", f"cannot be compared, as the old version cannot {was}", failed=True, fits=now.fits)
@@ -247,7 +277,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     if as_lit and _face(was) == light[0]:
         return None
     pictures = Pictures(browser, size)
-    apart = Apart.between(pictures, was, now, element_match.match(was, now), changed, lambda side, tops: reach((old, new)[side], places=lambda _: tops))
+    apart = Apart.between(pictures, was, now, element_match.match(was, now), now.replaced(was) if served else changed, lambda side, tops: reach((old, new)[side], places=lambda _: tops, drawn=False))
     own = {index: at for index, at in apart.seen.items() if at and apart.changes[index].kind == "own"}
     stops, doubt = _chosen(own or apart.seen, sharp), _doubt(apart, changed is None)
     at, ends = [*range(len(now.stops))] if doubt else stops, apart.ends(size, sharp - len(stops))
@@ -267,12 +297,13 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
         (stop, was.stops[stop], now.stops[stop]) for stop in stops]
     screen = _told(apart, *_steady(apart, loose), shots, size)
     screen.faces, screen.fits, screen.trouble = (_face(was), _face(now)), was.fits | now.fits, _trouble([was, *again[:1]], [now, *again[1:]], size)
-    screen.state, screen.once, screen.missed = "changed" if screen.changes or screen.trouble else "same", missed if doubt else "", was.missed | now.missed
+    screen.state, screen.once = "changed" if screen.changes or screen.trouble else "same", missed if doubt else ""
+    screen.missed, screen.asked = was.missed | now.missed, was.asked | now.asked
     return screen
 
 
 def _face(seen: Visit | Gone) -> Face:
-    return () if isinstance(seen, Gone) else (hash(tuple(seen.rows.items())), *(hash(stop.picture) for stop in seen.stops))
+    return () if isinstance(seen, Gone) else (hash(tuple((at, *row[:-1]) for at, row in seen.rows.items())), *(hash(stop.picture) for stop in seen.stops))
 
 
 def _doubt(apart: Apart, served: bool) -> bool:
@@ -308,7 +339,7 @@ def _told(apart: Apart, kept: dict[int, Change], less: set[int], shots: list[tup
     for index, change in kept.items():
         if change.kind == "held":
             continue
-        if change.kind == "moved" or seen.get(index) or index in apart.beyond or not SPOKEN.isdisjoint(fact.name for fact in change.facts):
+        if change.kind == "moved" or seen.get(index) or index in apart.beyond | apart.early or not SPOKEN.isdisjoint(fact.name for fact in change.facts):
             numbers[index] = len(screen.changes)
             screen.changes.append(told(index, change))
         else:
@@ -316,7 +347,7 @@ def _told(apart: Apart, kept: dict[int, Change], less: set[int], shots: list[tup
     if not any(change.kind != "moved" for change in screen.changes):  # Nothing in sight is different.
         screen.changes.clear()
         numbers.clear()
-    screen.unsteady = list(dict.fromkeys(told(index, apart.changes[index]).name for index in sorted(less) if apart.changes[index].kind != "held" and (seen.get(index) or index in apart.beyond)))
+    screen.unsteady = list(dict.fromkeys(told(index, apart.changes[index]).name for index in sorted(less) if apart.changes[index].kind != "held" and (seen.get(index) or index in apart.beyond | apart.early)))
     for stop, *views in shots:
         sides: list[dict[int, Row]] = [seen.rows if stop is None else seen.at(stop) for seen in (was, now)]
         marks = []
