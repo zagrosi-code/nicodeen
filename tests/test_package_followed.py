@@ -447,4 +447,4 @@ def test_a_push_to_the_main_branch_itself(step):
 def test_what_pnpm_installs_or_adds_by_itself(step, change):
     report = step({"package.json": SHOP, "pnpm-lock.yaml": PNPM % ""}, change, answers=made("evil", KEPT))
     verdicts, text = said(report)
-    assert "npm:evil" in verdicts or not report["success"] and "packages of its own" in text, report
+    assert "npm:evil" in verdicts or not report["success"] and "(packageExtensions) may install other packages now" in text, report

@@ -155,7 +155,7 @@ TEST_MANIFEST = {
     "test_package_changes.py": "463e2fea28dc450198c76158351a8358249d8857e2d23f382dc026a6c54b40ec",
     "test_package_check.py": "97b16c11b715cc20ff010d6539b27d3006391318b0e2c8a7b985c32a59d5dcf2",
     "test_package_fits.py": "8cf9aaca30cf58148dd2703689f2d654753e04b696aa74d159b088b632080dd3",
-    "test_package_followed.py": "0680721fd84778abf24d489767a6cf785407fa859d52ee06fa4c3c8fb6d434e1",
+    "test_package_followed.py": "3a9b8b30a98dd4620c946df591b65339a1064606e8323b1a66e765a74b78d7fc",
     "test_package_fresh.py": "b11dcfec9c2672649c7a37311be65ae0d0deb36c295ab5fee35aa9670bf34aa5",
     "test_package_guide.py": "c9cd2054de1614146b662a271e46b60bc50e827cfeae7252bd9b56c8d0c3e597",
     "test_package_locks.py": "6bddaa8c6d55f59e2c963339a6ca35696e89a0ad7b276bae4d273aa3f59f636a",
