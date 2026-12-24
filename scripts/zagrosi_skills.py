@@ -305,7 +305,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "423b4a54f0f71a13c0231d877ff6189b20530f6d0a6a357bd8ad99e7b766a97f",
     "forge/detached/sources.py": "b24561393329dc21d5e68f92c9e5d91bf2ff03c15e487f2e46852a3aa14187b9",
-    "forge/detached/test_hashes.py": "ad648290ac84ca0d7ef1bd2286a47ebc10d4c8b8d58116aec650df06a5272d44",
+    "forge/detached/test_hashes.py": "589723c9d079813142a03b2247a857e693da58d3f98310140c08866935ca951e",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "0483a8a61c34add850a872717590575409db24813af947bf78ab03852130287f",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
@@ -704,6 +704,11 @@ def run_program() -> int:
         return main()
     except HostStop as stopped:
         return stopped.args[0]
+    except KeyboardInterrupt:
+        if sys.argv[1:3] == ["hooks", "run"]:  # Its launcher tells the host, and the guard blocks.
+            raise
+        print("Stopped.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

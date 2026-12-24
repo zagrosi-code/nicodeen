@@ -110,7 +110,7 @@ TEST_MANIFEST = {
     "test_held_page.py": "560f8630f7621187cca0b269f28918e522c5f33069af4ada224829098b0cbf96",
     "test_heldout_contracts.py": "fcca3c9af0a5cb85ce741015477c8d9a6555b47de45a2f061819a12002a850ab",
     "test_help.py": "3cea8f079daa3a8f515ee7c122984433ba25d1cd2403fe642f0ad6f1e18ed2da",
-    "test_helper_termination.py": "2038c162073fcdcab70b298aea040d18b18055ed8dc7e22a73f99c8885f96327",
+    "test_helper_termination.py": "c3f4ede5ed4cea448261907efdd728dc26997785991093a9a7b94e190fee8f3e",
     "test_hook_calls.py": "eec809780f37f6adfdd770f497e75f6df79008b045938764438d3f828967bd3a",
     "test_hooks.py": "798d94a45a46818bb02579f5bcc5b40807016e169ea394b656cacead1d9570c1",
     "test_host_aware_commands.py": "1652b7e3325c2012d1f3d7f212d0c59e0bb15903854bbca240245b335a0a91e8",
