@@ -226,8 +226,11 @@ def test_a_page_of_the_old_kind_that_names_nothing_that_scrolls_is_read(held, bo
     assert {"html", "body" if "<body" in body else "frameset"} <= {one.tag for one in seen.kin.values()} and len(seen.stops) == 1
 
 
-def test_a_page_that_sends_its_visitor_on_is_followed(held, tmp_path):
-    (tmp_path / "index.html").write_text("<p>Wait</p><script>setTimeout(() => location.replace('home.html'), 300)</script>")
+@pytest.mark.parametrize("wait", [300, 2500])
+def test_a_page_that_sends_its_visitor_on_is_followed(held, tmp_path, wait):
+    (tmp_path / "index.html").write_text(f"<p>Wait</p><script>setTimeout(() => location.replace('home.html'), {wait})</script>")
     (tmp_path / "home.html").write_text("<p id=out></p><script>setTimeout(() => out.textContent = 'Home', 200)</script>")
     with FORGE.design._site(tmp_path) as home:
-        assert words(visit(held, f"{home}/index.html"))["out"] == "Home"
+        seen = visit(held, f"{home}/index.html")
+        assert (words(seen)["out"], seen.landed) == ("Home", "/home.html")
+        assert visit(held, f"{home}/home.html").landed == ""

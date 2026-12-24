@@ -206,6 +206,8 @@ def _compare(args) -> int:
                     got = compare_screen.Screen("unread", f"loads {name}, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server.")
                 else:
                     both.left.asked.update(ignored)
+            if got and got.state == "led" and (args.page or plan):  # Somebody asked for this very page.
+                got.state = "unread"
             if size is sizes[-1] and light is None:
                 _design._step(place.label, places)
             return got and Look(place.label, size.width, bool(how.get("dark")), got, files, place.own, place.label in screens)
@@ -215,7 +217,7 @@ def _compare(args) -> int:
         dim = any(PurePosixPath(name).suffix.lower() in SHOWN - {".html", ".htm"} for name in (both.changed or set()) - both.loaded)
         again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and (dim or found.files != []) and found.got.state in ("changed", "same")]
         looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got): look(*job, browser) for place, found in again]))
-        if all(look.got.state in ("absent", "unread") or look.got.state == "lost" and look.got.failed for look in looks):
+        if all(look.got.state in ("absent", "led", "unread") or look.got.state == "lost" and look.got.failed for look in looks):
             failed, why = any(look.got.failed for look in looks), {look.got.why: [one.screen for one in looks if one.got.why == look.got.why] for look in looks}
             said = "; ".join(f"{listed(dict.fromkeys(screens), 5)} {what.rstrip('.')}" for what, screens in [*why.items()][:3])
             raise (_browser.Unreachable if failed else ValueError)(f"Nothing was compared: {said}{'' if said.endswith('?') else '.'}{both.left or '' if failed else ''}")

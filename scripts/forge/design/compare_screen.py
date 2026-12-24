@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 from . import browser as _browser
 from . import design_look as _look
-from . import design_plan, element_match, scroll_driven
+from . import design_plan, element_match, scroll_driven, site_pages
 from .compare_elements import Change, Fact, Moment, held_by, merged, stays, under
 from .compare_pixels import FILMS, SPOKEN, Box, Pictures, beside, holders, meets
 from .compare_visit import Kin, Row, Stop, Visit, clean, visit
@@ -56,7 +56,7 @@ class Told:
 @dataclass
 class Screen:
     """What became of a screen at one width."""
-    state: str = "same"  # Or `changed`, `new`, `lost`, `absent` from both versions, or `unread` where something kept it from being compared.
+    state: str = "same"  # Or `changed`, `new`, `lost`, `absent` from both versions, `led` to another page in both, or `unread` where something kept it from being compared.
     why: str = ""  # What keeps it from being opened or compared, as the end of a sentence that its name begins.
     once: str = ""  # What kept it from being looked at twice, so that nobody knows what differs from visit to visit.
     looked: bool = True  # Whether the old version had to be opened at all.
@@ -71,6 +71,7 @@ class Screen:
     faces: tuple[Face, Face] = ((), ())  # Before and now.
     missed: dict[str, bool] = field(default_factory=dict)  # What either version asked its own server for in vain, as in `Visit`.
     asked: set[str] = field(default_factory=set)  # And all that it asked for.
+    leads: str = ""  # Where the new version led by itself, as in `Visit`.
 
     def like(self, other: Screen) -> bool:
         """Whether by their elements both versions look as they did at another time, with the same changes. A shade of a pixel here and there may be another one on any visit."""
@@ -271,10 +272,12 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
             why = next((one for one in (now, was) if one.failed), now)
             return Screen("unread" if why.failed else "absent", f"cannot {why.verb} in either version: {why.reason}", failed=why.failed)
         return Screen("lost", f"can no longer {now}", failed=now.trouble and now.verb == "be opened", fits=was.fits)
+    if now.landed and not site_pages.itself(path, now.landed) and isinstance(was := reach(old), Visit) and was.landed == now.landed:
+        return Screen("led", f"leads to {site_pages.shown(now.landed)} in both versions. Name that page, or give design.json a state whose steps lead past it.", leads=now.landed)
     changed, as_lit = files(), light is not None and _face(now) == light.faces[1]
     fonts += [file for file in changed or () if file.lower().endswith(FONTS)]
     if changed == []:
-        screen = Screen(looked=False, faces=((), _face(now)), fits=now.fits)
+        screen = Screen(looked=False, faces=((), _face(now)), fits=now.fits, leads=now.landed)
         return None if light and screen.like(light) else screen
     # Where only styles and pages changed, the elements tell of a look for the dark. A picture further down may have one of its own.
     if as_lit and changed and all(file.lower().endswith(PLAIN) for file in changed) and _face(reach(old, places=lambda _: [now.stops[0].top])) == light.faces[0][:2]:
@@ -285,7 +288,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
             return Screen("unread", f"cannot be compared, as the old version cannot {was}", failed=True, fits=now.fits)
         shown = reach(new, places=lambda _: [now.stops[0].top], fine=[0]) if sharp or now.problems else now
         seen = [now, *([shown] if isinstance(shown, Visit) else [])]
-        return Screen("new", f"could not {was}", trouble=_trouble([], seen, size), shots=[Shot(b"", seen[-1].stops[0].fine, [])] if sharp else [], faces=((), _face(now)), fits=now.fits, missed=now.missed)
+        return Screen("new", f"could not {was}", trouble=_trouble([], seen, size), shots=[Shot(b"", seen[-1].stops[0].fine, [])] if sharp else [], faces=((), _face(now)), fits=now.fits, missed=now.missed, leads=now.landed)
     if as_lit and _face(was) == light.faces[0]:
         return None
     pictures = Pictures(browser, size)
@@ -310,7 +313,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     screen = _told(apart, *_steady(apart, loose), shots, size)
     screen.faces, screen.fits, screen.trouble = (_face(was), _face(now)), was.fits | now.fits, _trouble([was, *again[:1]], [now, *again[1:]], size)
     screen.state, screen.once = "changed" if screen.changes or screen.trouble else "same", missed if doubt else ""
-    screen.missed, screen.asked = was.missed | now.missed, was.asked | now.asked
+    screen.missed, screen.asked, screen.leads = was.missed | now.missed, was.asked | now.asked, now.landed
     return None if light and screen.like(light) else screen
 
 

@@ -160,6 +160,35 @@ def test_a_page_that_neither_version_shows_never_passes_for_one_that_did_not_cha
     assert (code, data["error"]) == (126, "Nothing was compared: /list?page=2 cannot be opened in either version: net::ERR_CONNECTION_REFUSED. Is its server running?")
 
 
+def test_a_page_that_leads_to_another_one_in_both_versions_was_not_compared(compare, tmp_path):
+    page = "<!doctype html><html lang=en><title>Shop</title><h1>Shop</h1>"
+    pages = {"/": "/en/", "/en/": f"{page}<a href=/account>Account</a><a href=/bills>Bills</a>", "/login": page, "/account": "/login?next=/account", "/bills": f"{page}<meta http-equiv=refresh content='0;url=/login'>"}
+    with server(lambda path: pages.get(path.split("?")[0], "")) as address:
+        both = ("--before", address, "--after", address, *WIDE)
+        code, data = compare(tmp_path, *both)
+        assert (code, data["same"], data["led"], data["blocked"]) == (0, ["/", "/login"], ["/account", "/bills"], {}), data
+        said = FORGE.compare_report.lines(data)
+        assert said[0].startswith("Nothing in sight changed on 2 screens, ") and said[-3:] == ["Not compared: /account and /bills lead to /login.", "Looked at / and /login at 800 px.", "/ leads to /en/."]
+        # Somebody asked for this very page, by its address or in a plan.
+        code, data = compare(tmp_path, "/account", *both)
+        assert (code, data["error"]) == (2, "Nothing was compared: /account leads to /login in both versions. Name that page, or give design.json a state whose steps lead past it.")
+        write(tmp_path, {"design.json": json.dumps({"version": 1, "screens": {"account": {"open": "/account", "states": {"past it": {"do": [{"wait": 100}]}}}}})})
+        code, data = compare(tmp_path, *both)
+        assert (code, data["same"], [*data["blocked"]]) == (1, ["account (past it)"], ["account"]), data
+
+
+@pytest.mark.parametrize("asked, there, leads, still", [
+    ("/", "/en/", "/en/", True), ("/", "/#/home", "/#/home", True), ("/", "/index.html", "", None), ("/about", "/About/index.php", "", None), ("/our%20team.html", "/our team", "", None), ("/about", "/en-gb/about/", "/en-gb/about/", True),
+    ("/en/about", "/about", "/about", True), ("/me", "/login?next=/me", "/login", False), ("/me", "/", "/", False), ("/account", "/account/login", "/account/login", False), ("/#/account", "/#/login", "/#/login", False),
+    ("/list?page=2", "/list?page=2&sort=new", "", None), ("/list?page=2", "/list", "", None), ("/shop.php?page=account", "/shop.php?page=login", "/shop.php?page=login", False), ("/app/", "/app/#!/start", "/app/#!/start", True)])
+def test_a_page_leads_elsewhere_where_its_address_names_another_one(asked, there, leads, still):
+    for base in ("", "/v1"):
+        assert FORGE.site_pages.led(f"http://localhost:5000{base}{asked}", f"http://127.0.0.1:5000{base}{there}", base) == leads
+    assert still is None or FORGE.site_pages.itself(asked, leads) == still
+    for other in (f"http://localhost:8000{asked}", f"https://login.example.com{asked}", "chrome-error://chromewebdata/"):
+        assert (elsewhere := FORGE.site_pages.led(f"http://localhost:5000{asked}", other)) and not FORGE.site_pages.itself(asked, elsewhere)
+
+
 def test_an_old_page_that_its_server_refused_is_no_new_one(compare, tmp_path):
     page = "<!doctype html><title>Shop</title><h1>Shop</h1>"
     old = {"/": page, "/prices": 500, "/orders": 403}

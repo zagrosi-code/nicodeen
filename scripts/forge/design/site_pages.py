@@ -8,7 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any, NamedTuple
-from urllib.parse import quote, urlsplit
+from urllib.parse import SplitResult, parse_qsl, quote, unquote, urlsplit
 
 from ..changes import provenance
 from ..core import redaction
@@ -23,6 +23,9 @@ PAGE = re.compile(r"<(?:!doctype html|html|head|body)\b", re.IGNORECASE)
 TEMPLATE = re.compile(r"\{%|<%|<\?(?!xml)")  # A server fills these in first.
 NAMED = re.compile(r"""\s(?:href|src|poster)\s*=\s*["']?(?![a-z]+:|//|#)([^"'\s>#?]+)""", re.IGNORECASE)  # Files of the same site.
 ASKED = re.compile(r"([?&#;][^=&#;]*=)([^&#;]*)")  # One of the things that an address asks for.
+SPARE = re.compile(r"(?:/index)?(?:\.(?:html?|php|aspx?))?/*$", re.IGNORECASE)  # What servers add to the path of a page or leave out of it, which makes it no other page.
+LOCALE = re.compile(r"(?:/[a-z]{2}(?:[-_][a-z\d]{2,4})?)*(?=/)")  # A language, or a country and a language, before the path of a page.
+LOOPBACK = {"127.0.0.1", "0.0.0.0", "::1"}  # What servers call this computer besides `localhost`.
 LONG = re.compile(r"\w{12}")
 MIXED = re.compile(r"\b(?=\w*\d\w*[A-Za-z]\w*\d)\w{16,}|\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b", re.IGNORECASE)  # No word that a person chose.
 # Where the links of a page lead on the same site. Those that end a visit or delete something are left alone.
@@ -69,6 +72,42 @@ def path_of(address: str) -> str:
     """What follows the host in an address, so that a page can be opened in both versions."""
     parts = urlsplit(address)
     return (parts.path or "/") + (f"?{parts.query}" if parts.query else "") + (f"#{parts.fragment}" if parts.fragment else "")
+
+
+def _route(address: SplitResult) -> str:
+    """What follows the `#`, where a script tells the pages of a site apart by it."""
+    return f"#{address.fragment}" if address.fragment.startswith(("/", "!/")) else ""
+
+
+def _plain(address: SplitResult) -> str:
+    """Which page of its server an address names, however that writes it."""
+    return "".join(SPARE.sub("", unquote(part)) for part in (address.path, _route(address).lstrip("#!"))).casefold()
+
+
+def _server(address: SplitResult) -> tuple[str | None, int | None]:
+    """The host and its port. An address that leads on to its encrypted twin stays where it is."""
+    return "localhost" if address.hostname in LOOPBACK else address.hostname, None if address.port in (80, 443) else address.port
+
+
+def led(asked: str, landed: str, base: str = "") -> str:
+    """Where a page had gone once it was open, if that is another one: by its path below the `base` of its version, or by its whole address."""
+    was, now = urlsplit(asked), urlsplit(landed)
+    if not now.scheme.startswith("http"):  # The browser shows a page of its own.
+        return "an address where nobody answers"
+    if _server(was) != _server(now) or not f"{now.path}/".startswith(f"{base}/"):
+        return f"{now.scheme}://{now.netloc.rpartition('@')[2]}{now.path}"
+    path, asks = now.path[len(base):] or "/", parse_qsl(now.query.casefold())
+    if _plain(was) != _plain(now):
+        return f"{path}{_route(now)}"
+    # A server may add to what was asked or drop it. Another value of the same is another page.
+    return "" if all(ask in asks or ask[0] not in dict(asks) for ask in parse_qsl(was.query.casefold())) else f"{path}?{now.query}"
+
+
+def itself(path: str, landed: str) -> bool:
+    """Whether a page that leads on is still the one that was asked for: a start page, wherever its site or its script has it, or any other with or without a language before its path."""
+    asked, there = urlsplit(path), urlsplit(landed)
+    was, now = _plain(asked), _plain(there if _route(asked) else there._replace(fragment=""))
+    return landed.startswith("/") and "?" not in landed and (not was or LOCALE.sub("", was, count=1) == LOCALE.sub("", now, count=1))
 
 
 def file_place(folder: Path, name: str, home: str | None = None) -> Place:
@@ -130,11 +169,15 @@ def pages(names: Iterable[str], folders: Sequence[Path], changed: Collection[str
 
 
 def _linked(site: str, path: str, browser: _browser.Browser) -> list[str]:
-    """Where a page's links lead in the same version. One may lie below a path of its own, beside the other."""
+    """Where a page leads in the same version, by itself and by its links. One may lie below a path of its own, beside the other."""
     base = urlsplit(site).path
     try:
         with _look.shown(browser, f"{site}{path}", _look.VIEWS[-1], {}, settle=False) as page:
-            return [link[len(base):] or "/" for link in page.evaluate(LINKS) if link == base or link.startswith(f"{base}/")]
+            landed = led(f"{site}{path}", page.evaluate("() => location.href"), base)
+            if landed and not landed.startswith("/"):
+                return []
+            links = [link[len(base):] or "/" for link in page.evaluate(LINKS) if link == base or link.startswith(f"{base}/")]
+            return links if not landed or itself(path, landed) else [landed, *links]
     except _browser.BrowserError:  # The comparison itself says what is wrong with it.
         return []
 

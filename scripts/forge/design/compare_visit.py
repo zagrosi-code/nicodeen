@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 from ..core import redaction
 from . import browser as _browser
 from . import design_look as _look
-from . import design_plan, page_script
+from . import design_plan, page_script, site_pages
 from .held_page import HeldPage
 
 SEEN, SEEN_SHA256 = "design_seen.js", "a8d627c73a7530bd42fab283285d6f4c8cd2d8c5993ee16dc77d3b7867743fc5"
@@ -103,6 +103,7 @@ class Visit:
     width: int = 0
     height: int = 0
     status: int = 200  # What the server answered.
+    landed: str = ""  # Where the page led by itself as it opened, if that is another one.
     base: str = ""  # What the version's address has after its host, where it lies below a path.
     host: str = ""  # And with that host.
     scripts: tuple[Any, ...] = ()  # The same for two pages that have the same scripts, and where these got the same to go by.
@@ -187,6 +188,7 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             return seen
         source = _source(page)
         page.advance(ENTRANCE)
+        landed = [page.evaluate("() => location.href")]
         if whole:
             seen.read(page, meant, source, stale, opening=True)
             # Lazy pictures load and reveals run, so that what follows is the page as it stays.
@@ -203,6 +205,9 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             seen.stops.append(Stop(*seen.read(page, meant), picture, page.capture(kind="webp", scale=2 if size.touch else 1.5) if number in fine else b""))
         seen.opening = {at: row for at, row in seen.opening.items() if seen.rows.get(at) != row}
         seen.status = _status(page) or 200
+        if not how.get("do"):  # Steps may well lead past it.
+            landed += (answer["response"]["url"] for answer in _answers(page)[-1:])  # It may have gone on later.
+            seen.landed = next(filter(None, (site_pages.led(url, one, base) for one in landed)), "")
         for note in page.problems():
             said, *frames = clean(note.replace(f"{home.scheme}://{seen.host}", "").replace(f"{home.scheme}://{home.netloc}", "")).split("\n")
             seen.problems.setdefault(PLACE.sub("", said), " ".join([said, *(frame.strip() for frame in frames[:1] if frame.strip().startswith("at "))]))
