@@ -96,9 +96,9 @@ workspaces. Without a lockfile nobody knows which versions you have, and it says
 packages of Cargo, Go and others, which it can't look up.
 
 Names and versions of public packages go to npm or PyPI and to the vulnerability database
-[OSV](https://osv.dev). A name that comes from your private registry or scope is never sent: it is
-listed as not checked, unless you say that it is public. [Files and
-privacy](/files-and-privacy#what-it-sends-and-when) has the rest.
+[OSV](https://osv.dev). A name that your settings, lockfiles or workflows tie to a private registry or
+scope stays here and is listed as not checked. If such a registry also passes public packages on, say
+which ones are public. [Files and privacy](/files-and-privacy#what-it-sends-and-when) has the rest.
 
 Before an install, what came along is checked in the lockfile. Python's tools need more care: to lock a
 package that has only its source, they run its setup code. nicodeen checks such packages first.

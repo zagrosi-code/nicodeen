@@ -25,6 +25,7 @@ PLACES = {
     "bunfig.toml": [("npm", "install.minimumReleaseAge", "s", "install.minimumReleaseAgeExcludes")], "uv.toml": [("pypi", "exclude-newer", "", "exclude-newer-package")],
     "pyproject.toml": [("pypi", "tool.uv.exclude-newer", "", "tool.uv.exclude-newer-package"), ("pypi", "tool.pdm.resolution.exclude-newer", "", "tool.pdm.resolution.exclude-newer-override")],
     "pdm.toml": [("pypi", "strategy.exclude-newer", "", "")], "poetry.toml": [("pypi", "solver.min-release-age", "d", "solver.min-release-age-exclude")]}
+LONGEST = datetime.timedelta(days=36500)  # A hundred years, which no release is older than. Python counts no further back than the year 1.
 BELOW = {".yarnrc.yml", "uv.toml", "pyproject.toml"}  # Those that an install in a folder below goes by too.
 
 
@@ -106,7 +107,7 @@ def refuses(waits: Collection[Wait], package: tuple[str, str], number: str, at: 
         if wait.ecosystem != ecosystem or not any(place in (_files.above(folder) if posixpath.basename(wait.file) in BELOW else (folder,)) for folder in folders):
             continue
         span = next((span for pattern, span in wait.but if _meant(pattern, ecosystem, name, number)), wait.span)
-        newest = now - span if isinstance(span, datetime.timedelta) else span
+        newest = now - min(span, LONGEST) if isinstance(span, datetime.timedelta) else span
         if newest and datetime.datetime.fromisoformat(at) > newest:
             return f"it came out on {at[:16].replace('T', ' ')} UTC, and {wait.key} in {wait.file} takes nothing newer than {newest.astimezone(datetime.UTC).strftime('%Y-%m-%d %H:%M')} UTC"
     return ""

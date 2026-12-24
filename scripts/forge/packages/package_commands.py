@@ -70,9 +70,9 @@ def _here(asked: _rows.Question, project: _projects.Project) -> list[_rows.Quest
     return [asked] if asked.range or not versions else [asked._replace(version=version, file=versions[version]) for version in _ranges.newest_first(asked.ecosystem, versions)]
 
 
-def _judge(project: _projects.Project, args: argparse.Namespace, said: Iterable[tuple[str, str]]) -> _verdicts.Judge:
+def _judge(project: _projects.Project, args: argparse.Namespace, said: Iterable[tuple[str, str]], before: _projects.Project | None = None) -> _verdicts.Judge:
     """What every command needs: the project, who supplies its names, and the registries, which are asked about public names alone. `said` holds the names that --public is about."""
-    sources = _sources.read(project, said=said if args.public else None)
+    sources = _sources.read(project, said=said if args.public else None, before=before)
     client = _client.Client(lambda ecosystem, name: sources.judge(ecosystem, name).word == "public")
     return _verdicts.Judge(project, sources, _facts.Library(client, _facts.cache_folder(), fresh=args.fresh))
 
@@ -129,7 +129,7 @@ def check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     questions = list(dict.fromkeys(row for asked in typed for row in _here(asked, project)))
     change, before, base = _changed(project, args) if args.changed else (_changes.Change([], [], []), project, None)
     questions += change.questions
-    bench = _judge(project, args, [asked[:2] for asked in typed])
+    bench = _judge(project, args, [asked[:2] for asked in typed], before if args.changed else None)
     bench.dropped = {row.name for row in before.wanted} - {row.name for row in project.wanted}
     verdicts = _worst(bench.answers(questions))
     _demands.tell(project, verdicts, _demands.broken(project, before))

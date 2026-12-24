@@ -98,11 +98,14 @@ def _listed(change: _changes.Change, project: _projects.Project, before: _projec
     now, was = ({lock.file: lock for lock in side.locks} if side else {} for side in (project, before))
     rows = []
     for row in change.questions:
+        if row.again:  # The same version, for which its lockfile only knows more files by now.
+            continue
         if row.version or row.local or (row.ecosystem, row.name) in change.apart or project.lock_in(row.ecosystem, posixpath.dirname(row.file)) is None:
             stays, had = (side.versions(locks[row.file], row.name) if side and row.file in locks else {} for side, locks in ((project, now), (before, was)))
-            # A version that others still hold was not left behind, unless the project itself went from it to one that they held as well.
-            rows.append({"package": f"{row.ecosystem}:{row.name}", "from": [version for version in row.before if version not in stays or row.version in had],
-                         "to": row.version or row.range or row.local})
+            # A version that others still hold was not left behind, unless the project itself went from it to another one.
+            left = [version for version in row.before if version not in stays or row.version in had] or [version for version in row.before if row.direct and version != row.version]
+            rows.append({"package": f"{row.ecosystem}:{row.name}", "from": left,
+                         "to": row.version or row.range or row.local, **({"note": row.note} if row.note else {})})
     here = {(row.ecosystem, row.name) for lock in (*project.locks, *project.unused) for row in lock.held}
     gone = sorted({f"{row.ecosystem}:{row.name} {row.version}".rstrip() for lock in was.values() for row in lock.held if (row.ecosystem, row.name) not in here})
     return {"moved": rows[:MOST], "moved_more": max(0, len(rows) - MOST), "gone": gone[:MOST], "gone_more": max(0, len(gone) - MOST)}
@@ -208,7 +211,7 @@ def end(root: Path, timeout: float | None = None) -> dict[str, Any]:
     if report["disagree"] or report["not_installed"] or report["left_over"]:
         return {**report, "checks": []}  # The checks would run with other packages than the lockfile names.
     report["gaps"] += [f"{file} names other versions than the checks ran with ({_wording.some(texts, 3)}), so they say nothing about those" for file, texts in disk.loose.items()]
-    report["gaps"] += [f"{row.lock.file} no longer holds {_wording.some([f'{name} {version}' for name, version in row.wanted.items()], 4)}, which something needs that was installed here by hand, "
+    report["gaps"] += [f"{row.lock.file} no longer holds {_wording.some([f'{name} {version}' for name, version in row.wanted.items()], 4)}, which the disk still has and something may need, "
                        "so the checks may pass only because of that" for row in left if row.wanted]
     if any(row.version and not row.local for row in change.questions) and not disk.seen:
         report["gaps"].append("no node_modules or virtual environment holds these packages here, so it is not known which versions the checks ran with")

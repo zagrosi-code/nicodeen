@@ -70,6 +70,19 @@ def test_a_flaw_that_was_there_before_stops_nothing(repo):
     assert row["verdict"] == "stop" and "1.0.5 has a known vulnerability" in row["reasons"][0] and row["instead"] == "1.1.0"
 
 
+def test_what_is_offered_instead_of_a_version_that_came_along_is_no_older_line(repo):
+    """Whoever brought it in asks for the new line; only a package that the project moved itself may stop at an older one."""
+    versions = {"1.0.3": "2020-01-01", "6.2.0": "2020-06-01", "10.2.6": "2025-02-01"}
+    answers, moved = made(versions=versions, records=flaw("helper", "7.0.0", weight="MODERATE")), lock({"react": "18.2.0", "helper": "10.2.6"})
+    repo.write({"package-lock.json": moved})
+    row, = repo("check", "--changed", answers=answers)["packages"]
+    assert row["came_along"] and row["verdict"] == "look first" and "instead" not in row
+    manifest = {**MANIFEST, "dependencies": {**MANIFEST["dependencies"], "helper": "^10.0.0"}}
+    repo.write({"package.json": manifest, "package-lock.json": lock({"react": "18.2.0", "helper": "10.2.6"}, manifest)})
+    row, = repo("check", "--changed", answers=answers)["packages"]
+    assert row["instead"] == "6.2.0"
+
+
 def test_a_manifest_that_no_lockfile_follows_yet(repo):
     repo.write({"package.json": {**MANIFEST, "dependencies": {**MANIFEST["dependencies"], "crossenv": "^7.0.0", "chart": "github:acme/chart"}}})
     report = repo("check", "--changed")

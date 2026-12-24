@@ -50,8 +50,8 @@ Nothing of a package runs. `npm:` or `pypi:` before a name says which registry y
 - **look first:** settle every reason before you install: read the install script, open the repository, compare the
   names. A licence, an abandoned project or a release of a few days is the user's call; say what you would do.
 - **stop:** don't install it. Say why, and offer the version under `instead`, or the package that was meant.
-- **not checked** never means fine: say which and why. Private names are never looked up in public; add `--public`
-  only once the user says that they are no secret. For Cargo, Go and other registries, look up age, source and
+- **not checked** never means fine: say which and why. Names of a private registry are not looked up; add `--public`
+  only once the user says they are no secret. For Cargo, Go and other registries, look up age, source and
   advisories yourself.
 
 ## Bring everything up to date
@@ -72,7 +72,7 @@ Start on a branch, with a clean tree and the locked packages installed.
    over many files or sessions gets [a plan](../plan/SKILL.md) with a section for each step.
 3. **Read the notes** of every version you pass: the official migration guide, then the releases. Hold each breaking
    change against what the project uses, and name the lines it touches or write “not used here”. Steps whose notes
-   touch nothing here can go as one: the edits and command of the first, with the versions of the last.
+   touch nothing here can go as one: the command of the first with the versions of the last, in ranges that allow them.
 4. **Ask the user** where a step changes what people see, needs a newer Node, Python or browser, changes a licence or
    gives a package up.
 5. **Move.** What has to go first is a step of its own. Settle what would come along: locking in Python may run

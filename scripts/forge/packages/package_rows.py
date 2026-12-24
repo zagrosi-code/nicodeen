@@ -16,7 +16,8 @@ PYTHON_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 LONGEST_NAME = 214  # npm's own limit; no name on PyPI comes near it.
 PUBLIC = {"npm": {"registry.npmjs.org", "registry.yarnpkg.com"}, "pypi": {"pypi.org", "pypi.python.org", "files.pythonhosted.org"}}
 # Open to everyone, so a name that comes from here is no secret; but these are not npm or PyPI, which cannot answer for it.
-OPEN = {"download.pytorch.org", "download-r2.pytorch.org", "test.pypi.org", "pypi.nvidia.com", "data.pyg.org", "npm.jsr.io"}
+ANYBODY = {"test.pypi.org", "pypi.anaconda.org"}  # Those where anybody may put a package of any name.
+OPEN = {"download.pytorch.org", "download-r2.pytorch.org", "pypi.nvidia.com", "data.pyg.org", "npm.jsr.io", *ANYBODY}
 TABLES = {"overrides", "resolutions", "pnpm.overrides"}  # Where a package.json may keep them. Each of npm, yarn, pnpm and bun reads its own.
 NESTED = {f"nested {table}" for table in TABLES}  # Those for the dependencies of one package, which say nothing about what the project itself asks for.
 REPLACING = {*TABLES, "override-dependencies"}  # What stands in for whatever range a package is asked for with.

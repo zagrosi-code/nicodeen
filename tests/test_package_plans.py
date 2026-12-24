@@ -66,6 +66,29 @@ def test_a_line_without_a_good_version_gets_no_stop(desk):
     assert (step["to"], step["passes"]) == ("3.0.0", ["2"])
 
 
+def test_a_package_that_only_has_pre_releases_moves_like_any_other(desk):
+    """Parts of OpenTelemetry never had a finished version, and each takes a single version of its API."""
+    days = {"1.37.0": "2025-09-01", "1.45.3": "2026-11-01"}
+    answers = made_for_python("telemetry-api", days, flaw("telemetry-api", mended="1.45.2", ecosystem="PyPI")) | made_for_python(
+        "telemetry-names", {"0.58b0": (days["1.37.0"], ["telemetry-api==1.37.0"]), "0.66b3": (days["1.45.3"], ["telemetry-api==1.45.3"])})
+    desk.write({"pyproject.toml": PYTHON % '"telemetry-api>=1.37", "telemetry-names>=0.58b0"', "uv.lock": uv_lock(**{"telemetry-api": "1.37.0", "telemetry-names": "0.58b0"})})
+    step, = desk("upgrade", "telemetry-api", answers=answers)["steps"]
+    assert (step["to"], step["along"]) == ("1.45.3", {"telemetry-names": "0.66b3"}), step
+    assert [step["to"] for step in desk("upgrade", "telemetry-names", answers=answers)["steps"]] == ["0.66b3"]
+    assert desk("upgrade", "telemetry-names", "--to", "0.66", answers=answers)["target"] == "0.66b3"
+
+
+def test_a_pre_release_in_use_goes_on_to_the_next_one(desk):
+    """Whoever chose a beta that leaks needs the next beta, and no snapshot, no other release and not the older line that the registry calls the latest."""
+    versions = {"5.0.0-beta.25": "2025-01-01", "5.0.0-beta.32": "2026-11-01", "0.0.0-manual.2824fa11": "2026-11-02", "6.0.0-alpha.1": "2026-11-03", "4.24.0": "2026-11-04"}
+    asking(desk, {"signin-kit": "^5.0.0-beta.25"}, {"signin-kit": "5.0.0-beta.25"})
+    answers = made("signin-kit", versions, flaw("signin-kit", "5.0.0-beta.0", "5.0.0-beta.32", weight="CRITICAL"))
+    step, = desk("upgrade", "signin-kit", answers=answers)["steps"]
+    assert step["to"] == "5.0.0-beta.32" and step["do"][0]["run"] == ["npm update signin-kit --package-lock-only --ignore-scripts"] and step["mends"]["worst"] == "critical"
+    text = desk("outdated", answers=answers, text=True)
+    assert "mended in 5.0.0-beta.32 -> 5.0.0-beta.32, together\n" in text and "npm:signin-kit 5.0.0-beta.25 -> 5.0.0-beta.32\n" in text, text
+
+
 def test_nobody_is_led_to_malware_that_was_asked_for(desk):
     asking(desk, {"helper": "^1.0.0"}, {"helper": "1.0.0"})
     answers = made("helper", {**TWO, "2.1.0": "2026-02-01"}, MALWARE)

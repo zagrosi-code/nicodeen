@@ -53,6 +53,42 @@ def test_another_owner_behind_the_same_host(step):
     assert "gitlab.com supplies it from another address now than before" in said(step({"pyproject.toml": PROJECT, "uv.lock": here}, {"uv.lock": there}))[1]
 
 
+PNPM = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      '@acme/ui':\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  '@acme/ui@1.0.0':\n    resolution: {integrity: sha512-a}\n"
+
+
+def test_a_name_that_only_the_lockfile_before_called_private(forge, tmp_path, monkeypatch, capsys):
+    """pnpm's lockfile names no registry, so moving to it loses the word that the name is no public one."""
+    desk = Desk(forge, tmp_path, monkeypatch, capsys)
+    before = {"package.json": SHOP, **held("https://npm.acme.dev/@acme/ui/-/ui-1.0.0.tgz")}
+    row, = step_of(desk)(before, {"pnpm-lock.yaml": PNPM}, gone=("package-lock.json",))["packages"]
+    assert row["verdict"] == "look first" and "@acme" not in desk.sent, row
+    assert row["reasons"] == ["its lockfile does not say who supplies it now, and npm.acme.dev did before",
+                              "it was not looked up, because npm.acme.dev supplied it (package-lock.json), as the base has it"]
+
+
+@pytest.mark.parametrize("before,after,gone,name", [
+    ({"libs/billing/pyproject.toml": '[project]\nname = "acme-billing"\n', "api/requirements.txt": "-e ../libs/billing\n"}, {"api/requirements.txt": "acme-billing==1.5.0\n"}, "libs/billing/pyproject.toml", "pypi:acme-billing"),
+    ({"package.json": {"workspaces": ["packages/*"], **SHOP}, "packages/ui/package.json": {"name": "@acme/ui", "version": "1.0.0"}}, {"package.json": SHOP, "pnpm-lock.yaml": PNPM}, "packages/ui/package.json", "npm:@acme/ui"),
+    ({"requirements.txt": "helper==1.0.3\nacme-billing==1.4.0\n", "Dockerfile": "ENV PIP_EXTRA_INDEX_URL=https://pypi.acme.dev/simple\n"},
+     {"requirements.txt": "helper==1.0.3\nacme-billing==1.5.0\n"}, "Dockerfile", "pypi:acme-billing")])
+def test_a_name_that_the_project_gave_away_is_not_asked_for_yet(forge, tmp_path, monkeypatch, capsys, before, after, gone, name):
+    """Somebody has to publish it first, and until then the public registry learns a name that is not there."""
+    desk = Desk(forge, tmp_path, monkeypatch, capsys)
+    verdicts, text = said(step_of(desk)(before, after, gone=(gone,)))
+    assert verdicts[name] == "not checked" and name.partition(":")[2] not in desk.sent and "as the base has it" in text
+    answers = made("@acme/ui", {"1.0.0": "2020-01-01"}) | made_for_python("acme-billing", {"1.5.0": "2020-01-01"})
+    assert desk("check", name, "--public", "--changed", "--base", "HEAD", answers=answers)["packages"][0]["verdict"] != "not checked"
+
+
+def test_the_registry_of_an_example_is_none_that_the_project_took_from(step):
+    """yarn 1 writes its own mirror of the public registry beside each package, and pnpm nothing."""
+    yarn = '# yarn lockfile v1\n\n\nhelper@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/helper/-/helper-1.0.0.tgz#x"\n'
+    shop = {**SHOP, "dependencies": {"helper": "^1.0.0"}}
+    before = {"package.json": shop, "yarn.lock": yarn, "examples/cn/package.json": {"name": "cn"}, "examples/cn/.npmrc": "registry=https://registry.example.cn\n"}
+    report = step(before, {"pnpm-lock.yaml": PNPM.replace("@acme/ui", "helper")}, gone=("yarn.lock",))
+    assert report["success"] and report["packages"] == [], report
+
+
 @pytest.mark.parametrize("before,after", [
     ({"package.json": SHOP, ".npmrc": f"registry={GITLAB % (7, 'npm/')}\n"}, {".npmrc": f"registry={GITLAB % (666, 'npm/')}\n"}),
     ({"requirements.txt": f"--extra-index-url {GITLAB % (7, 'pypi/simple')}\nhelper==1.0.3\n"}, {"requirements.txt": f"--extra-index-url {GITLAB % (666, 'pypi/simple')}\nhelper==1.0.3\n"})])

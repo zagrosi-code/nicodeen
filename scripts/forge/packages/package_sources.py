@@ -68,6 +68,7 @@ class Sources:
         self.judged: dict[Name, Source] = {}
         self.named: list[_registries.Named] | None = None  # What commands and images of the repository name, which is looked for only when it matters.
         self.lent: Sources | None = None  # For names that only the examples and tests of the project ask for: their own registries decide.
+        self.before: Sources | None = None  # What the project said before a change, which may have lost the word that a name is private.
 
     def _read_locks(self) -> None:
         """What the lockfiles prove, those that lie beside another one included."""
@@ -85,7 +86,7 @@ class Sources:
                 if not origin or mirrored and origin in _rows.PUBLIC["pypi"] and lock.tool in ("poetry", "pipenv"):
                     self.untold.add(held.ecosystem)
                 elif origin not in _rows.OPEN:
-                    if self.held.get(name, ("",))[0] in {"", *_rows.PUBLIC[held.ecosystem]}:
+                    if name not in self.held or origin in _rows.PUBLIC[held.ecosystem]:  # In public anywhere, a name is no secret.
                         self.held[name] = origin, held.file
                     self.others[held.ecosystem, _scope(held.name)].setdefault(origin, held.file)
         self.mixed = {ecosystem for (ecosystem, _), hosts in self.others.items() if hosts.keys() & _rows.PUBLIC[ecosystem]}  # Else one mirror may supply them all.
@@ -95,8 +96,16 @@ class Sources:
         key = ecosystem, _rows.python_name(name) if ecosystem == "pypi" else name
         if key not in self.judged:
             lent = self.lent if self.lent and key in self.lent.asked_in and key not in self.asked_in else None
-            self.judged[key] = lent.judge(*key) if lent else self._judge(*key)
+            self.judged[key] = self._since(key, lent.judge(*key) if lent else self._judge(*key))
         return self.judged[key]
+
+    def _since(self, key: Name, now: Source) -> Source:
+        """What the base said of a name that it knew, or of its scope, where nothing but silence calls it public now: no lockfile, no user, and no list of well-known packages."""
+        old = self.before
+        if old is None or now.word != "public" or key in (self.said or ()) or self.held.get(key, ("", ""))[0] in _rows.PUBLIC[key[0]] or _names.listed(*key):
+            return now
+        was = old.judge(*key) if key in old.own or key in old.asked_in or _scope(key[1]) else now
+        return was._replace(reason=f"{was.reason}, as the base has it") if was.word != "public" else now
 
     def installs(self, name: Name) -> set[str]:
         """The folders in which an install asks for a name, or would for one that nobody asks for yet."""
@@ -138,7 +147,7 @@ class Sources:
         listed = _names.listed(ecosystem, name)
         called, proven = self.said is not None and (key in self.said or listed), self.held.get(key)
         public = proven is not None and proven[0] in hosts and (called or not self._overruled(ecosystem))
-        if key in self.own and not public and not (listed and key in self.locked):  # A registry may have supplied an older copy of it, or somebody else's package of that name.
+        if key in self.own and not public and not ((listed or called) and key in self.locked):  # A registry may have supplied an older copy of it, or somebody else's package of that name.
             return Source("private", "it is this project's own package")
         if index := self.tied.get(key):
             return self._indexed(ecosystem, index, called)
@@ -182,7 +191,7 @@ class Sources:
             stands = both and line and line not in self.settings[2]
             if found and not stands:
                 return Source("private", f"{found[0]} supplied others ({found[1]})")
-            return Source("public", "") if line and line in self.settings[1] else self._beside(ecosystem, name)
+            return Source("public", "") if line and line in self.settings[1] and not _scope(name) else self._beside(ecosystem, name)
         if found and not both and ecosystem not in self.untold and not any(setting.host == found[0] and setting.key != DEFAULT for setting in every):
             return Source("private", f"{found[0]} supplied all others ({found[1]})")
         extra = next((setting for setting in every if setting.key == EXTRA and setting.host not in hosts | _rows.OPEN), None)
@@ -199,7 +208,7 @@ class Sources:
             if self.named is None:
                 self.named = _registries.read(self.project)
             for row in self.named:
-                if row.ecosystem == ecosystem and (row.scope in ("", _scope(name)) or row.scope == "@" and _scope(name)):
+                if row.ecosystem == ecosystem and row.host not in _rows.OPEN and (row.scope in ("", _scope(name)) or row.scope == "@" and _scope(name)):
                     return Source("unsure", f"{shown(row.host)} may supply it ({row.file})")
         return Source("public", "", self._open(ecosystem))
 
@@ -218,12 +227,13 @@ def shown(host: str) -> str:
     return "a registry whose address cannot be read" if host == UNREAD else host
 
 
-def read(project: _projects.Project, where: _places.Places | None = None, said: Iterable[Name] | None = None) -> Sources:
-    """The sources of a project's packages, from the environment, the project, the folders above it, the user's own files and the machine's."""
+def read(project: _projects.Project, where: _places.Places | None = None, said: Iterable[Name] | None = None, before: _projects.Project | None = None) -> Sources:
+    """The sources of a project's packages, from the environment, the project, the folders above it, the user's own files and the machine's. `before` is the project before a change."""
     where = where or _places.places()
-    if not project.lent:
-        return Sources(project, _places.layers(project, where), said)
-    mine = project.without_lent()
+    mine = project.without_lent() if project.lent else project
     found = Sources(mine, _places.layers(mine, where), said)
-    found.lent = Sources(project, _places.layers(project, where), said)
+    if project.lent:
+        found.lent = Sources(project, _places.layers(project, where), said)
+    if before:
+        found.before = read(before, where)
     return found

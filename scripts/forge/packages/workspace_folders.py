@@ -1,4 +1,4 @@
-"""Which folders a workspace takes in: the patterns of npm, pnpm, yarn, bun, Lerna and uv, each tried in one pass over a path."""
+"""Which folders a workspace takes in: the patterns of npm, pnpm, yarn, bun and uv, each tried in one pass over a path."""
 
 from __future__ import annotations
 

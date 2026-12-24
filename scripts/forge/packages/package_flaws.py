@@ -179,6 +179,11 @@ def _once(flaws: Iterable[Flaw]) -> list[Flaw]:
     return kept
 
 
+def news(found: Found, ecosystem: str, has: str) -> Found:
+    """The flaws that a version in use does not have as well: only these speak against another version. Malware always does."""
+    return found._replace(flaws=tuple(flaw for flaw in found.flaws if flaw.malware or not flaw.hits(ecosystem, has)))
+
+
 def in_version(found: Found, ecosystem: str, version: str) -> list[Flaw]:
     """Those of a name's flaws that a version has, the worst first."""
     return _once(flaw for flaw in found.flaws if flaw.hits(ecosystem, version))

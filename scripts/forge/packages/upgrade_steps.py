@@ -48,16 +48,10 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
         end = None
     ahead = [number for number in _ranges.newest_first(ecosystem, facts.releases)
              if (at := _ranges.parse(ecosystem, number)) and start and at > start and (end is None or at <= end)
-             and (number == to or not _ranges.early(ecosystem, number) and not facts.releases[number].yanked)]
-    good = [number for number in ahead if bench.good(facts, number, found, now)]
+             and (number == to or not facts.early(number, now) and not facts.releases[number].yanked)]
+    good = bench.best(facts, ahead, found, now)
     last = to or next(iter(good), "")
     result = Way()
-    near = [number for number in ahead if _ranges.line(ecosystem, number) == _ranges.line(ecosystem, now)]
-    tops = {**dict.fromkeys(ahead[:1], last or now), **dict.fromkeys([number for number in near[:1] if number != ahead[0]], last if last in near else now)}
-    for number, than in tops.items():  # The newest of all, and the newest that promises not to break anything.
-        if number != last and number not in good:
-            result.left_out.append(f"{number} is newer than {than}, but not yet a version to move to: {bench.unfit(facts, number, found, now)}")
-            result.ripening += [number] if bench.sound(facts, number, found, now) else []
     lines: dict[str, list[str]] = defaultdict(list)
     for number in reversed(ahead[ahead.index(last):] if last in ahead else []):
         lines[_ranges.line(ecosystem, number)].insert(0, number)
@@ -72,6 +66,12 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
     for index in kept:
         result.stops.append(Stop(stops[index][1], tuple(line for line, _ in stops[before:index])))
         before = index + 1
+    near = [number for number in ahead if _ranges.line(ecosystem, number) == _ranges.line(ecosystem, now)]
+    tops = {**dict.fromkeys(ahead[:1], last or now), **dict.fromkeys([number for number in near[:1] if number != ahead[0]], last if last in near else now)}
+    for number, than in tops.items():  # The newest of all, and the newest that promises not to break anything.
+        if number not in good and number not in {stop.version for stop in result.stops}:
+            result.left_out.append(f"{number} is newer than {than}, but not yet a version to move to: {bench.unfit(facts, number, found, now)}")
+            result.ripening += [number] if bench.young(facts, number) and bench.sound(facts, number, found, now) else []
     return result
 
 
@@ -159,7 +159,7 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
     speaking = sorted((reason for reason in verdicts[0].reasons if reason.kind in _verdicts.URGENT), key=lambda reason: -_verdicts.ORDER.index(reason.word))
     return {"in_use": [reason.text for reason in speaking], "target": versions[-1], "steps": rows,
             "held_back": [{"to": stop.version, "published": facts.releases[stop.version].at[:10], **({"passes": list(stop.passes)} if stop.passes else {}),
-                           "held_by": [other.shown(ecosystem, "of") for other in blocked]} for stop, blocked in shut],
+                           "held_by": [{**other.shown(ecosystem, "of"), **({"needed": True} if other.needed else {})} for other in blocked]} for stop, blocked in shut],
             "gaps": neighbours.gaps()}
 
 
@@ -174,7 +174,7 @@ def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, no
     if to in facts.releases and (ecosystem == "npm" or not re.fullmatch(r"\d+(?:\.\d+)?", to)):
         return to
     wanted = _asked_for(ecosystem, to)
-    fitting = [number for number in _ranges.newest_first(ecosystem, facts.releases) if _ranges.allows(ecosystem, wanted, number) and not _ranges.early(ecosystem, number)]
+    fitting = [number for number in _ranges.newest_first(ecosystem, facts.releases) if _ranges.allows(ecosystem, wanted, number) and not facts.early(number, now)]
     if not fitting:
         raise ValueError(f"{_verdicts.REGISTRIES[ecosystem]} has no version of {facts.name} for {to}. The newest is {facts.latest or 'not stated'}.")
     return next((number for number in fitting if bench.good(facts, number, found, now)), next((number for number in fitting if not _bad(found, ecosystem, number)), fitting[0]))

@@ -153,3 +153,11 @@ def test_a_setting_for_one_package_alone(desk):
     assert desk("upgrade", "helper", answers=answers)["target"] == "1.1.0"
     desk.write({"uv.toml": '[exclude-newer-package]\nother = "7 days"\n'})
     assert desk("upgrade", "helper", answers=answers)["target"] == "1.2.0"
+
+
+def test_a_time_longer_than_any_calendar(desk):
+    """Somebody took minutes for milliseconds, so the project waits for ever."""
+    manifest = {"dependencies": {"helper": "^1.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "1.0.0"}), "pnpm-workspace.yaml": "minimumReleaseAge: 2592000000\n"})
+    report = desk("outdated", answers=made(versions={"1.0.0": "2020-01-01", "1.1.0": "2026-01-01"}))
+    assert not report.get("error") and [(row["package"], row["newest"]) for row in report["waiting"]] == [("npm:helper", "1.1.0")], report

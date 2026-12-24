@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from typing import Any, NamedTuple
@@ -21,6 +22,7 @@ NEVER = "no newer version of it fits yet"  # So nobody answers for the step, and
 ALREADY = "that is so with the version in use too, so nothing changes for it"
 LINES = 8  # Of another package on PyPI whose newest versions are asked about.
 MOST = 60  # New packages that are looked up for one plan.
+QUOTED = re.compile(r"""["']([^"']+)["']""")  # The words that a marker compares with, the name of an extra among them.
 Demands = dict[str, list[str]]
 Name = tuple[str, str]  # Ecosystem and name.
 
@@ -37,8 +39,10 @@ def demands(bench: _verdicts.Judge, facts: _facts.Facts, version: str) -> Demand
         return {peer: [wanted] for peer, wanted in facts.releases[version].peers}
     _, lines, why = bench.library.page(facts.name, version)
     found, lowest = defaultdict(list), next(iter(bench.runtimes.oldest["pypi"]), "")
+    extras = {extra for row in bench.asked.get(("pypi", facts.name), ()) for extra in row.extras}  # `celery[redis]` asks for what goes with that one too.
     for line in lines:
-        if (row := _python.requirement(line, "", "")) and not row.local and "extra" not in row.marker and _python.ever(row.marker, lowest):
+        row = _python.requirement(line, "", "")
+        if row and not row.local and ("extra" not in row.marker or extras & {_rows.python_name(word) for word in QUOTED.findall(row.marker)}) and _python.ever(row.marker, lowest):
             found[row.name].append(row.range)
     return None if why else dict(found)
 
@@ -64,9 +68,17 @@ def brings(bench: _verdicts.Judge, moving: Iterable[tuple[_facts.Facts, str]]) -
     return [*lines, *([f"more than {MOST} packages would come along that stand in no lockfile yet, and only so many were looked up"] if cut else [])]
 
 
+def asked_of(bench: _verdicts.Judge, ecosystem: str, wanted: Demands | None, name: str) -> list[str]:
+    """The ranges in which a package asks for another one, by the names that the project installs this one under."""
+    return [text for called in bench.called(ecosystem, name) for text in (wanted or {}).get(called, ())]
+
+
 def beside_each_other(bench: _verdicts.Judge, ecosystem: str, name: str, other: str) -> bool:
-    """Whether code that gets one package gets the other too. npm's kind keeps the parts of a project apart, Python's tools put them all into one environment."""
-    return ecosystem == "pypi" or any(bench.beside(row, other) for row in bench.asked.get((ecosystem, name), ()))
+    """Whether code that gets one package gets the other too. npm's kind keeps the parts of a project apart, Python's tools give each of their lockfiles an environment of its own."""
+    if ecosystem == "npm":
+        return any(bench.beside(row, called) for row in bench.asked.get((ecosystem, name), ()) for called in bench.called(ecosystem, other))
+    mine, theirs = (bench.homes.get(called, {""}) for called in (name, other))
+    return "" in mine | theirs or bool(mine & theirs)
 
 
 def settle(bench: _verdicts.Judge, facts: Mapping[Name, _facts.Facts], has: Mapping[Name, str], asks: Mapping[Name, Demands | None], near: Mapping[Name, str]) -> dict[Name, str]:
@@ -83,10 +95,10 @@ def settle(bench: _verdicts.Judge, facts: Mapping[Name, _facts.Facts], has: Mapp
     def clash() -> tuple[Name, str] | None:
         for name in facts:
             for wanted, ranges in ((new if name in moving else asks).get(name) or {}).items():
-                other, old = (name[0], wanted), (asks.get(name) or {}).get(wanted)
+                other, old = (name[0], bench.real(name[0], wanted)), (asks.get(name) or {}).get(wanted)
                 if other not in facts or name not in moving and other not in moving or fits(other, ranges, moving.get(other, has[other])):
                     continue
-                if old and not fits(other, old, has[other]) or not beside_each_other(bench, *name, wanted):
+                if old and not fits(other, old, has[other]) or not beside_each_other(bench, *name, other[1]):
                     continue
                 shown = " or ".join(_verdicts.shown_range(name[0], text) for text in ranges)
                 if other in moving and (name not in moving or fits(other, ranges, has[other])):
@@ -103,7 +115,8 @@ def settle(bench: _verdicts.Judge, facts: Mapping[Name, _facts.Facts], has: Mapp
 class Other(NamedTuple):
     """Another package that bears on a step: `range` is what stands between the two, `ready` the version of it to move to, and `when` that has to happen, or else why there is none.
 
-    `about` names whom it concerns where that is another one that moves, and `blocks` says that no version of it lets the step happen as things are.
+    `about` names whom it concerns where that is another one that moves, and `blocks` says that no version of it lets the step happen as things are. `needed` is one
+    that the step asks for; without it, the other one is it that asks.
     """
 
     name: str
@@ -113,6 +126,7 @@ class Other(NamedTuple):
     when: str
     about: str = ""
     blocks: bool = False
+    needed: bool = False
 
     def shown(self, ecosystem: str, about: str) -> dict[str, Any]:
         """The row of a report, with `about` as the word for whom it concerns."""
@@ -176,11 +190,12 @@ class Neighbours:
         """The flaws of another package that the version in use does not have as well."""
         if other not in self.flaws:
             self.flaws[other] = _flaws.of(self.bench.library, self.ecosystem, other, now=True)
-        return _flaws.Found(tuple(flaw for flaw in self.flaws[other].flaws if flaw.malware or not has or not flaw.hits(self.ecosystem, has)))
+        return _flaws.news(self.flaws[other], self.ecosystem, has)
 
     def _takes(self, asked: Demands | None, name: str, version: str) -> bool:
         """Whether what a package asks for leaves room for this version of another one."""
-        return not asked or name not in asked or _ranges.suits(self.ecosystem, asked[name], version)
+        ranges = asked_of(self.bench, self.ecosystem, asked, name)
+        return not ranges or _ranges.suits(self.ecosystem, ranges, version)
 
     def _fits(self, other: str, number: str, moving: Mapping[str, str]) -> bool:
         """Whether a version of another package and all that moves work with each other; one of which nobody can say it does not."""
@@ -195,7 +210,7 @@ class Neighbours:
             return "", "its registry was not asked" if facts is None else "nobody says whether a newer version of it fits", False
         at, found = _ranges.parse(self.ecosystem, start), self._news(other, start)
         tries = [number for number in _ranges.newest_first(self.ecosystem, facts.releases) if at and (parsed := _ranges.parse(self.ecosystem, number)) and parsed > at
-                 and not _ranges.early(self.ecosystem, number) and not facts.releases[number].yanked]
+                 and not facts.early(number, start) and not facts.releases[number].yanked]
         good, sure = {number for number in tries if self.bench.good(facts, number, found, start)}, True
         if self.ecosystem == "pypi":  # Each version is a question of its own there, so only the newest of each line is asked about.
             tops = list({line(number): number for number in reversed(tries)}.values()) + list({line(number): number for number in reversed(tries) if number in good}.values())
@@ -219,7 +234,7 @@ class Neighbours:
             if ready:
                 then = {self.name: before, **{name: self.has[name] for name in along}}
                 when = BEFORE if refused == self.name and self._fits(other, ready, then) else TOGETHER
-            rows.append(Other(other, self.has[other], _shown(self.ecosystem, wanted[refused]), ready, when, refused if refused != self.name else "", blocks))
+            rows.append(Other(other, self.has[other], _shown(self.ecosystem, asked_of(self.bench, self.ecosystem, wanted, refused)), ready, when, refused if refused != self.name else "", blocks))
         return rows
 
     def needs(self, version: str, before: str, along: Mapping[str, str]) -> list[Other]:
@@ -229,18 +244,19 @@ class Neighbours:
         for about, number in moving.items():
             old = demands(self.bench, self.facts[about], before if about == self.name else self.has[about]) or {}
             new, release = demands(self.bench, self.facts[about], number) or {}, self.facts[about].releases.get(number)
-            for other, text, has, _, tool in self.bench.unmet(self.ecosystem, about, new, release.soft if release else ()):
+            for called, text, has, _, tool in self.bench.unmet(self.ecosystem, about, new, release.soft if release else ()):
+                other = self.bench.real(self.ecosystem, called)
                 if other in moving or other in found:
                     continue
                 if has and other in self.has:
                     ready, when, blocks = self._ready(other, moving, has) if self._takes(old, other, has) else ("", ALREADY, False)
                     if ready:
                         when = BEFORE if about == self.name and self._takes(old, other, ready) else TOGETHER
-                elif not has and other not in old:
-                    ready, when, blocks = *self._missing(other, new[other], tool), False
+                elif not has and called not in old:
+                    ready, when, blocks = *self._missing(called, new[called], tool), False
                 else:
                     continue
-                found[other] = Other(other, has, text if " or " in text else _verdicts.shown_range(self.ecosystem, text), ready, when, about if about != self.name else "", blocks)
+                found[other] = Other(other, has, text if " or " in text else _verdicts.shown_range(self.ecosystem, text), ready, when, about if about != self.name else "", blocks, True)
         return list(found.values())
 
     def _missing(self, other: str, ranges: list[str], tool: str) -> tuple[str, str]:
@@ -250,7 +266,7 @@ class Neighbours:
         if self.bench.sources.judge(self.ecosystem, other).word != "public":
             return "", f"{ADD}. Its registry was not asked which version fits"
         facts = self.bench.library.facts(self.ecosystem, other, "", ranges[-1])
-        fitting = (number for number in _ranges.newest_first(self.ecosystem, facts.releases) if _ranges.suits(self.ecosystem, ranges, number))
+        fitting = (number for number in _ranges.newest_first(self.ecosystem, facts.releases) if _ranges.suits(self.ecosystem, ranges, number) and not facts.early(number))
         ready = next((number for number in fitting if self.bench.good(facts, number, self._news(other))), "")
         return ready, ADD if ready else f"{ADD}. No version of it that fits is one to move to"
 
@@ -266,8 +282,8 @@ class Neighbours:
             if other not in self.has or other in found or not (types := self.facts.get(other)):
                 continue
             line, at = _ranges.line(self.ecosystem, version), _ranges.parse(self.ecosystem, self.has[other])
-            if number := next((number for number in _ranges.newest_first(self.ecosystem, types.releases) if _ranges.line(self.ecosystem, number) == line and at
-                               and (parsed := _ranges.parse(self.ecosystem, number)) and parsed > at and self.bench.good(types, number, _flaws.Found(), self.has[other])), ""):
+            if number := next((number for number in _ranges.newest_first(self.ecosystem, types.releases) if _ranges.line(self.ecosystem, number) == line and not types.early(number)
+                               and at and (parsed := _ranges.parse(self.ecosystem, number)) and parsed > at and self.bench.good(types, number, _flaws.Found(), self.has[other])), ""):
                 found[other] = number
         return found
 

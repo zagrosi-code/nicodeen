@@ -5,11 +5,11 @@
 Say “use nicodeen to check this package before we add it”, “use nicodeen to upgrade Next.js” or “use nicodeen to bring our dependencies up to date”. The [guide](https://zagrosi-code-nicodeen.docs7.io/packages) shows what you get.
 
 - **Before an install** you get one answer for each package: fine, look first, stop or not checked, and why. `packages check` asks npm or PyPI and the vulnerability database OSV whether the package exists, how old the version is that you would get, and whether it was given up or withdrawn, was published in another way than those before it, runs a script at install, has known vulnerabilities, fits your Node or Python, your other packages and your licence, or has nearly the name of a well-known one. Nothing of the package runs.
-- **What a branch brought in:** `packages check --changed` looks up every package that the lockfiles gained, those that came along with others included. Clean up and Review use it too.
+- **What a branch brought in:** `packages check --changed` looks up every package that the lockfiles gained, those that came along with others included, and names the lines in Dockerfiles, workflows and scripts that may install others. Clean up and Review use it too.
 - **Upgrades go in steps,** one major version at a time. `packages upgrade next` says what each step mends, which of your packages hold it back, which line to edit, which command of your package manager to run, and where your code uses the package. A version that one of your packages refuses has to wait, and so does one that is younger than your own settings allow. `packages outdated` puts a whole project in order: fix first, came along, move together, one at a time.
 - **Your own checks run before and after each step.** `packages step` tells what the step broke from what failed before. It stops when the lockfile doesn't fit the manifest or other packages than those in the lockfile are installed, because the checks would then prove nothing.
 - It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
-- **Private names stay private.** A name from a private registry or scope is never looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
+- **Private names stay private.** A name that your settings, lockfiles or workflows tie to a private registry or scope is not looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
 
 ## 0.11.10 — a new icon, and a page of its own
 

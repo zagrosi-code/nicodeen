@@ -12,6 +12,7 @@ from . import package_names as _names
 from . import package_neighbours as _neighbours
 from . import package_verdicts as _verdicts
 from . import supported_runtimes as _runtimes
+from . import versions_to_take as _choice
 
 SHOWN = 60
 ALIKE, NAMED = 3, 12  # From so many packages with the same answer on, they share one line, which names so many of them.
@@ -27,8 +28,10 @@ AFTER_UPGRADE = ("Read the notes from the version in use up to the first step, a
                  "to move before this step as a step of its own. Then run `packages step begin` with the project's own checks, make the edits and run the command, run `packages check --changed "
                  "--base HEAD`, install, mend the code, and run `packages step end`, which counts as the begin of the next step. Commit, and run this command again: it plans from the version "
                  "that you have by then.")
-HELD = ("What is held back waits for the packages named beside it, none of whose versions works with it: npm and Python's tools refuse that, the others only warn. Tell the user, who may "
-        "replace one of those or do without it, wait for a release of it, or go there all the same with")
+HELD = ("What is held back does not go with the packages named beside it, in no version of them that is out: npm and Python's tools refuse that, the others only warn. Tell the user, who "
+        "may replace one of the two or do without it, wait for a release that fits, or go there all the same with")
+NO_WAY = ("Where the command finds no versions that go together, nothing has moved: a package that came along may refuse one of them. Tell the user what it names, and where several "
+          "were to move, run it again without that one.")
 ONE_STEP = "`packages step begin`, the command, `packages check --changed --base HEAD`, and only then the install and `packages step end`, which counts as the begin of the next step"
 AFTER_RENEWAL = (f"Others brought this package in, and their ranges decide how far these commands can move it. Take them as one step: {ONE_STEP}. Where a version stays, "
                  "upgrade what brings it in; forcing a version with an override is the user's decision.")
@@ -37,6 +40,7 @@ KEPT = ("Where a line says who holds a copy that came along, or that what is new
 COPIES = "Other packages brought in copies of it with known faults, which the project's own request does not move."
 FORCED = "What the project's own overrides hold is the user's decision."
 STUCK = "No newer version is one to move to, and something speaks against the one in use: tell the user, and look for another package or do without it."
+RAISE = "Something speaks against the version in use, and what would replace it waits for a newer Node or Python: tell the user both, since only they can raise that."
 HASTE = ("Something speaks against the version in use, and against what is newer only that it came out so short a while ago. Tell the user both, who may wait and run this again. "
          "Where the fault cannot wait, read what that release changed, and plan it now with")
 WAITS = "What is newer is none to move to yet, as the reason beside it says: look again later."
@@ -46,7 +50,7 @@ AFTER_OUTDATED = {
     "fix_first": "Begin with what is to be fixed first.",
     "renew": f"Renew what came along with a fault, as one step: {ONE_STEP}. Where a version stays, upgrade what brings it in.",
     "kept": KEPT,
-    "together": f"What can move together stays inside its line and is one step: {ONE_STEP}.",
+    "together": f"What can move together stays inside its line and is one step: {ONE_STEP}. {NO_WAY}",
     "forced": FORCED,
     "patched": "What the project patches needs its patch made again for the new version.",
     "one_at_a_time": "Take the others one at a time with `packages upgrade NAME`.",
@@ -149,9 +153,11 @@ def _held(report: dict[str, Any]) -> list[str]:
 def nothing_newer(report: dict[str, Any], to: str) -> str:
     """What to say where a package has no step to take, up to the version that somebody asked for."""
     along, name, ripening = report.get("came_along") or {}, report["package"].partition(":")[2], report["ripening"]
-    raising = [line for line in report["left_out"] if f": {_verdicts.NEEDS} " in line]  # A newer Node or Python, which no waiting brings.
-    if report["in_use"] and not report["held_back"]:
-        lines = [f"{HASTE} `packages upgrade {name} --to {ripening[-1]}`." if ripening else STUCK]
+    raising = [line for line in report["left_out"] if f": {_choice.NEEDS} " in line]  # A newer Node or Python, which no waiting brings.
+    if to and report["in_use"] and not report["held_back"]:
+        lines = [f"{name} {report['now']} is the newest version for {_facts.said(to, 80)} to move to, and what speaks against it stays there. Newer ones may mend that: `packages upgrade {name}`."]
+    elif report["in_use"] and not report["held_back"]:
+        lines, raising = [f"{HASTE} `packages upgrade {name} --to {ripening[-1]}`." if ripening else RAISE if raising else STUCK], raising if ripening else []
     elif report["held_back"]:
         lines = _held(report)
     else:
@@ -162,14 +168,14 @@ def nothing_newer(report: dict[str, Any], to: str) -> str:
 
 def after_upgrade(report: dict[str, Any]) -> str:
     """What to do with a plan, which may lack what some look-ups did not tell."""
-    return " ".join([*([] if report["success"] else [AFTER_OUTDATED["offline"].replace("list", "plan")]), AFTER_UPGRADE, *_held(report), *([COPIES] if report.get("came_along") else [])])
+    return " ".join([*([] if report["success"] else [AFTER_OUTDATED["offline"].replace("list", "plan")]), AFTER_UPGRADE, NO_WAY, *_held(report), *([COPIES] if report.get("came_along") else [])])
 
 
 def after_outdated(report: dict[str, Any], whole: bool) -> str:
     """What to do with a list of outdated packages, which may lack what some look-ups did not tell."""
     along = report["came_along"]
     waits = [*(row["why"] for row in report["waiting"]), *(row.get("waits", "") for row in along.get("packages", []))]
-    told = {**report, "offline": not whole, "runtime": any(f"{_verdicts.NEEDS} {engine} " in why for why in waits for engine in _runtimes.ENGINES.values()),
+    told = {**report, "offline": not whole, "runtime": any(f"{_choice.NEEDS} {engine} " in why for why in waits for engine in _runtimes.ENGINES.values()),
             "renew": along.get("do"), "kept": _kept(along)}
     lines = [line for key, line in AFTER_OUTDATED.items() if told[key]]
     lines = lines or ["Every package that could be checked is at its newest good version." if report["current"]
@@ -250,7 +256,8 @@ def _beside(row: dict[str, Any]) -> str:
 
 def _holders(rows: list[dict[str, Any]]) -> list[str]:
     old = [row["package"].partition(":")[2] for row in rows if row["when"] == _neighbours.ALREADY]
-    return [*(f"  held by {row['package']} {row['has']}, which works with {row['of'] + ' ' if 'of' in row else ''}{row['range']}: {_beside(row)}"
+    return [*((f"  {row['of'] + ', which moves along, ' if 'of' in row else ''}needs {row['package']} {row['range']}, and this project has {row['has']}: {_beside(row)}" if "needed" in row else
+               f"  held by {row['package']} {row['has']}, which works with {row['of'] + ' ' if 'of' in row else ''}{row['range']}: {_beside(row)}")
               for row in rows if row["when"] != _neighbours.ALREADY),
             *([f"  not made for the version in use either, so nothing changes for {_wording.some(old, 6)}"] if old else [])]
 
@@ -259,7 +266,7 @@ def _faulty(title: str, rows: list[dict[str, Any]]) -> list[str]:
     """Packages with what speaks against the version in use, and the one that mends it."""
     lines = []
     for row in rows:
-        better = (f" -> {row['mended_by']}" if row["mended_by"] else "") + (f", {row['how']}" if "how" in row else "") + (f"; {row['waits']}" if "waits" in row else "")
+        better = f" -> {', '.join(filter(None, (row['mended_by'], row.get('how'), row.get('unsure'))))}" * bool(row["mended_by"]) + (f"; {row['waits']}" if "waits" in row else "")
         better += f", held by {_wording.some([each['package'] + ' (' + each['range'] + ')' for each in row['held_by']], 4)}" if "held_by" in row else ""
         why = "; ".join(reason.removeprefix(f"{row['has']} ") for reason in row["why"])
         lines.append(f"  {row['package']} {row['has'] or ''}: {why or 'no known fault'}{better}")
@@ -339,7 +346,8 @@ def outdated(report: dict[str, Any]) -> list[str]:
 
 def step(report: dict[str, Any]) -> list[str]:
     began, more = report.get("began"), report.get("moved_more", 0)
-    moved = [f"{row['package']} {' and '.join(row['from']) or 'new'} -> {row['to']}" for row in report.get("moved", [])]
+    moved = [f"{row['package']} " + (f"{' and '.join(row['from']) or 'new'} -> " if row["from"] != [row["to"]] else "") + row["to"] + (f" ({row['note']})" if "note" in row else "")
+             for row in report.get("moved", [])]
     lines = [f"The step began on {began['at']}" + (f" at {began['commit']}" if began["commit"] else "") + f", in {began['folder']}."] if began else []
     title = "Moved" if began else "Moved before the step began, so what that broke counts as broken before"
     lines += [f"{title} ({len(moved) + more}): {'; '.join(moved)}" + (f"; and {more} more" if more else "")] if moved else []

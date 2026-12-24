@@ -6,6 +6,7 @@ long had is news for the one that takes it now.
 
 from __future__ import annotations
 
+import functools
 import posixpath
 import re
 from collections import defaultdict
@@ -15,6 +16,7 @@ from typing import NamedTuple
 from ..core import wording as _wording
 from . import beside_manifests as _beside
 from . import locked_requests as _locked
+from . import named_registries as _registries
 from . import npm_manifests as _npm
 from . import one_project as _one
 from . import package_files as _files
@@ -26,8 +28,9 @@ from . import package_suppliers as _suppliers
 from . import version_ranges as _ranges
 
 LIMITS = {"constraints", "constraint-dependencies"}  # They only say which versions others may take.
-# A marker about these makes a request that lists compiled on another system rightly leave out. The version of Python is no such thing: it may be any that the project supports.
-SYSTEM = re.compile(r"\b(?:sys_platform|os_name|platform_\w+|implementation_name)\b")
+# A marker that means Windows alone: a list that was compiled on another system rightly leaves such a request out.
+WINDOWS = re.compile(r"""\b(?:sys_platform\s*==\s*["']win32|os_name\s*==\s*["']nt|platform_system\s*==\s*["']Windows)["']""")
+ANEW = "so every package that is installed anew can be another one than before"
 Name = tuple[str, str]  # Ecosystem and name.
 
 
@@ -68,6 +71,7 @@ class _Comparison:
         self.alone: dict[str, set[str]] = defaultdict(set)  # By what is missing, the packages of which nobody can tell what they bring along.
         self.apart: set[Name] = set()
         self.named: bytes | None = None  # The files that name an archive to install.
+        self.touched = sorted(before.changed | set(filter(self.changed, now.files.names)) | now.files.loose)  # The files that are new or changed.
 
     def changed(self, file: str) -> bool:
         """Whether a file is another one than in the base. One under an unusual name is known there only by what was read."""
@@ -149,7 +153,7 @@ class _Comparison:
         if row.kind in _rows.PINS:
             return answer == _locked.FOLLOWS
         if answer == _locked.LACKS:  # Compiled for one system, a requirements file leaves out what others need.
-            return SYSTEM.search(row.marker) is not None and lock.tool == "pip" and lock.whole and lock.file != row.file
+            return WINDOWS.search(row.marker) is not None and "or" not in row.marker.split() and lock.tool == "pip" and lock.whole and lock.file != row.file
         tied = project is self.before or row.index in self.ties.get((row.file, *row[:2]), {""})
         return lock.installs and answer == _locked.FOLLOWS and (tied or self._taken_over(lock, row))
 
@@ -172,7 +176,7 @@ class _Comparison:
             old = [other for other in known if _sign(other) == _sign(row) and set(row.extras) <= set(other.extras)]
             if old and not any(self.follows(then, other) for other in old):
                 continue  # The base left it as open.
-            self.ask(row)
+            self.ask(row, bool(old))
 
     def picked(self, row: _rows.Wanted, known: list[_rows.Wanted]) -> None:
         """Count a package as moved that the project asks for itself, although its lockfile held the new version for others already."""
@@ -197,11 +201,13 @@ class _Comparison:
         if new and lock and (known if not lock.whole else not self.changed(lock.file)) and self.only in ("", row.ecosystem):
             self.alone[f"{lock.file} does not hold what {row.file} asks for" if lock.whole else f"{lock.file} lists only what somebody wrote into it"].add(f"{row.name}[{','.join(new)}]")
 
-    def ask(self, row: _rows.Wanted) -> None:
+    def ask(self, row: _rows.Wanted, again: bool) -> None:
+        """Have judged what a request brings that no lockfile follows; `again` is one that the base had too, so the one version that it names may be there already."""
         lock, held = self.now.lock_of(row), self.now.installed(row)
         hidden = lock is not None and lock.file in self.now.hidden
         limited = lock is not None and not lock.installs and row.kind not in _rows.PINS
-        self.add(_rows.Question(row.ecosystem, row.name, row.range, row.grammar, held.version if held and (hidden or limited) else "", local=row.local, file=row.file), lock)
+        if not (again and lock and _one.pinned(row) in self._was(lock).versions.get(row[:2], ())):
+            self.add(_rows.Question(row.ecosystem, row.name, row.range, row.grammar, held.version if held and (hidden or limited) else "", local=row.local, file=row.file), lock)
         if row.local or row.kind in {*LIMITS, *_rows.NESTED, _npm.CONFIG} or self.only not in ("", row.ecosystem):
             return
         if _one.UNLOCKED.fullmatch(row.kind):
@@ -221,7 +227,7 @@ class _Comparison:
         for lines, others in ((now, was), (was, now)):
             for line, file in lines.items():
                 folder, ecosystem, key, host, _ = line
-                if self.only not in ("", ecosystem) or line in others or host in _rows.PUBLIC[ecosystem] | _rows.OPEN or key == _settings.LOST and lines is was:
+                if self.only not in ("", ecosystem) or line in others or host in _rows.PUBLIC[ecosystem] | _rows.OPEN - _rows.ANYBODY or key == _settings.LOST and lines is was:
                     continue
                 if key == _settings.LOST:
                     yield f"{file} could not be read, and it may name another registry now"
@@ -233,8 +239,16 @@ class _Comparison:
                     continue  # A folder that is new or has another name, with a registry that the project has long had.
                 one = key.removeprefix(_settings.NAMED) if key.startswith(_settings.NAMED) else ""
                 role = f"the index {one}" if one else f"a source of {f'{key} packages' if key.startswith('@') else 'packages'}"
-                yield (f"{file} {'names' if lines is now else 'no longer names'} {'another address at ' * moved}{_sources.shown(host)} as {role}{' now' * (lines is now)}, so "
-                       f"{'what is taken from it' if one else 'every package that is installed anew'} can be another one than before")
+                yield (f"{file} {'names' if lines is now else 'no longer names'} {'another address at ' * moved}{_sources.shown(host)} as {role}{' now' * (lines is now)}, "
+                       f"{'so what is taken from it can be another one than before' if one else ANEW}")
+
+    def commands(self) -> Iterator[str]:
+        """The registries that the commands, images and workflows of the repository name now and that none of them named before."""
+        top = self.now.rest[0]
+        touched = {(self.now.root.resolve() / file).relative_to(top).as_posix(): file for file in self.touched}
+        if new := {row[:3]: row for row in _registries.read(self.now) if row.file in touched and row.host not in _rows.OPEN - _rows.ANYBODY and self.only in ("", row.ecosystem)}:
+            for key in sorted(new.keys() - {row[:3] for row in _registries.read(self.before)}):
+                yield f"{touched[new[key].file]} names {_sources.shown(key[2])} as a source of {f'{key[1]} packages' if len(key[1]) > 1 else 'packages'} now, {ANEW}"
 
     def unseen(self) -> Iterator[str]:
         """The files that changed and that nobody read, or not all of them."""
@@ -249,15 +263,14 @@ class _Comparison:
         if aside := [file for file in self.now.aside if self.changed(file) and ours(file)]:
             yield f"{_wording.plural(len(aside), 'file')} in folders for tests or examples changed and {'was' if len(aside) == 1 else 'were'} not read: {_wording.some(aside, 4)}"
         yield from self._gone(ours)
-        touched = sorted(self.before.changed | {file for file in self.now.files.names if self.changed(file)} | self.now.files.loose)
-        yield from self._beside([file for file in touched if _beside.may(file) and file not in self.now.aside])
-        if copies := [file for file in touched if "node_modules" in file.split("/")[:-1] and self.only != "pypi"]:
+        yield from self._beside([file for file in self.touched if _beside.may(file) and file not in self.now.aside])
+        if copies := [file for file in self.touched if "node_modules" in file.split("/")[:-1] and self.only != "pypi"]:
             folders = sorted({file[:file.index("node_modules/") + 12] for file in copies})
             yield f"{_wording.plural(len(copies), 'file')} that Git tracks in {_wording.some(folders, 3)} changed, and nobody looked at that code"
         here = set(self.now.files.names)
-        if own := [file for file in touched if _files.OF_YARN.search(file) and file in here and self.only != "pypi"]:
+        if own := [file for file in self.touched if _files.OF_YARN.search(file) and file in here and self.only != "pypi"]:
             yield f"yarn runs {_wording.some(own, 3)} from this project at each command, and nobody looked at that code"
-        if archives := [file for file in touched if (kind := _files.archive(file)) and self.only in ("", kind) and file in here and self._taken(file)]:
+        if archives := [file for file in self.touched if _rows.ARCHIVE.search(file) and self.only in ("", _files.archive(file) or self.only) and self._taken(file)]:
             yield (f"{_wording.plural(len(archives), 'archive')} from which packages are installed changed, and nobody looked inside: {_wording.some(archives, 3)}"
                    + (". `yarn install --check-cache` compares those in yarn's cache with the registry" if any(file.endswith(".zip") for file in archives) else ""))
         if self.only:
@@ -268,21 +281,26 @@ class _Comparison:
                     if folder in self.before.changed or folder not in self.before.files.nested)
 
     def _beside(self, files: list[str]) -> Iterator[str]:
-        """The files that install something by themselves which none of them did in the base, each with the packages that it names."""
-        known = {row.name for row in (*self.now.wanted, *self.now.held) if row.ecosystem == "npm"}
-        new = {file: signs for file in files if (signs := {sign for sign in _beside.brings(self.now, file, known) if self.only in ("", sign[0])})}
-        old = set().union(*(_beside.brings(self.before, file, known) for file in files if new))
-        names = {file: sorted({shown for _, shown, _ in signs - old if re.fullmatch(r"\S{1,60}", shown)}) for file, signs in new.items() if signs - old}
-        lists = [f"{file} ({_wording.some(shown, 4)})" if shown else file for file, shown in names.items()]
-        if lists:
-            yield f"{_wording.some(lists, 4)} {'installs' if len(lists) == 1 else 'install'} packages of {'its' if len(lists) == 1 else 'their'} own, which are not read here, and that part changed"
+        """The places that may install something by themselves which none of these files did in the base."""
+        names = {row.name for row in (*self.now.wanted, *self.now.held) if row.ecosystem == "npm"}
+        programs = functools.cache(lambda: _beside.programs(self.now))
+        brings = functools.partial(_beside.brings, ours=lambda word: word in names or word in programs())
+        found = {file: {sign: place for sign, place in brings(self.now, file).items() if not self.only or sign[0] in ("", self.only)} for file in files}
+        new = {sign for signs in found.values() for sign in signs}
+        for file in sorted(files, key=lambda file: not found[file]):
+            if new:  # Each look at the base is a call of Git.
+                new -= brings(self.before, file).keys()
+        if places := [f"{file}{place}" for file, signs in found.items() for place in dict.fromkeys(place for sign, place in signs.items() if sign in new)]:
+            yield f"{_wording.some(places, 4)} may install other packages now, which are not read here"
 
     def _taken(self, file: str) -> bool:
-        """Whether an install takes this archive: a wheel, one in yarn's cache, or one that a manifest or a lockfile names. Others have files that end in `.tgz` too, such as Helm."""
+        """Whether an install takes this archive: a wheel, one in yarn's cache, or one that a manifest or a lockfile names. Others keep files in such archives too, such as Helm."""
+        if not _files.there(self.now.root / file):
+            return False
         if self.named is None:
             files = {row.file for row in (*self.now.wanted, *self.now.held) if row.local == "archive"}
             self.named = b"\n".join(self.now.data(name, _locks.LARGEST) for name in sorted(files))
-        return not file.endswith(".tgz") or posixpath.basename(file).encode() in self.named
+        return bool(_files.archive(file)) and not file.endswith(".tgz") or posixpath.basename(file).encode() in self.named
 
     def _gone(self, ours: Callable[[str], bool]) -> Iterator[str]:
         """Lockfiles that are gone while a manifest that they answered for is still there and has no other one."""
@@ -302,7 +320,7 @@ class _Comparison:
         self.asks()
         self.managers()
         alone = [f"what {_wording.some(sorted(names), 6)} {'brings' if len(names) == 1 else 'bring'} along was not checked, because {why}" for why, names in self.alone.items()]
-        still = [*self.registries(), *alone, *self.unseen()]
+        still = [*self.registries(), *self.commands(), *alone, *self.unseen()]
         gaps = [f"{file} is ignored by Git, so only the packages that the manifests name were compared" for file in self.now.hidden]
         gaps += [f"{why.replace('was not read', 'could not be read as it was before', 1)}. All that takes its place counts as new"
                  for file, why in self.before.unread.items() if file not in self.now.unread and _files.lockfile(file)]

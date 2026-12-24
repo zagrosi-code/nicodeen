@@ -146,14 +146,15 @@ def copy(name, version, folder="node_modules"):
     return {f"{folder}/{name}/package.json": {"name": name, "version": version}}
 
 
-def test_a_version_that_the_lockfile_held_for_somebody_else_already(desk):
-    """The lockfile holds the same two versions before and after the step, and the manifest gets the other one."""
+@pytest.mark.parametrize("others", ["1.0.0", "2.0.0"])
+def test_a_version_that_the_lockfile_held_for_somebody_else_already(desk, others):
+    """Another package holds one of the two versions all along, and the manifest goes from the one to the other."""
     def held(mine, theirs):
         lock = npm_lock({**MANIFEST, "dependencies": {"helper": f"^{mine}", "middle": "1.0.0"}}, {"helper": mine, "middle": "1.0.0"})
-        lock["packages"]["node_modules/middle/node_modules/helper"] = {"version": theirs, "resolved": f"https://registry.npmjs.org/helper/-/helper-{theirs}.tgz"}
+        lock["packages"] |= {"node_modules/middle/node_modules/helper": {"version": theirs, "resolved": f"https://registry.npmjs.org/helper/-/helper-{theirs}.tgz"}} if theirs != mine else {}
         return {"package.json": lock["packages"][""], "package-lock.json": lock}
 
-    desk.write(held("1.0.0", "2.0.0"))
+    desk.write(held("1.0.0", others))
     git(desk.root, "add", "-A")
     git(desk.root, "commit", "-qm", "two versions")
     begin(desk, "unit")
@@ -237,6 +238,31 @@ def test_what_no_lockfile_holds_moves_with_its_range(desk):
     begin(desk, "unit")
     desk.write({"pyproject.toml": built.replace(">=1", ">=2")})
     assert desk("step", "end")["moved"] == [{"package": "pypi:hatchling", "from": [], "to": ">=2"}]
+
+
+def wheels(version, *tags):
+    rows = ", ".join(f'{{ url = "https://files.pythonhosted.org/packages/x/gadget-{version}-{tag}.whl", hash = "sha256:{tag}" }}' for tag in tags)
+    return f'[[package]]\nname = "gadget"\nversion = "{version}"\nsource = {{ registry = "https://pypi.org/simple" }}\nwheels = [{rows}]\n'
+
+
+def test_a_version_of_which_a_lockfile_knows_more_files_has_not_moved(desk):
+    """uv adds the wheels that a publisher uploaded later, whatever package it was asked to move."""
+    desk.write({"pyproject.toml": PYTHON % '"helper>=1", "gadget"', "uv.lock": uv_lock(helper="1.0") + wheels("2.0.2", "linux")})
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "Python")
+    begin(desk, "unit")
+    desk.write({"uv.lock": uv_lock(helper="1.1") + wheels("2.0.2", "linux", "macos")})
+    assert desk("step", "end")["moved"] == [{"package": "pypi:helper", "from": ["1.0"], "to": "1.1"}]
+
+
+def test_another_archive_of_the_same_version_is_named_as_that(forge, desk):
+    begin(desk, "unit")
+    lock = npm_lock(MANIFEST, {"helper": "1.0.0", "deep": "3.0.0"})
+    lock["packages"]["node_modules/deep"]["resolved"] = "https://npm.example.org/deep/-/deep-3.0.0.tgz"
+    desk.write({"package-lock.json": lock})
+    report = desk("step", "end")
+    assert report["moved"] == [{"package": "npm:deep", "from": ["3.0.0"], "to": "3.0.0", "note": "npm.example.org supplies it now, and registry.npmjs.org did before"}]
+    assert "Moved (1): npm:deep 3.0.0 (npm.example.org supplies it now, and registry.npmjs.org did before)" in forge.package_reports.step(report)
 
 
 WEB = {"name": "web", "dependencies": {"helper": "^1.0.0"}}

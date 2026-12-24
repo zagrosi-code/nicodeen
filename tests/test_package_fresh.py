@@ -54,12 +54,14 @@ def test_two_lines_that_were_both_mended_today(desk):
     assert "--to 1.1.1`" in report["next_action"]
 
 
-@pytest.mark.parametrize("newest,records,why", [
-    ((FRESH, {"deprecated": "broken"}), {"vulns": []}, "its publisher advises against it"), ((FRESH, {"engines": {"node": ">=26"}}), {"vulns": []}, "it needs Node >=26"),
-    (FRESH, flaw("helper", "1.1.1", known="GHSA-dddd-eeee-ffff"), "it has a known vulnerability")])
-def test_a_fresh_version_that_no_waiting_makes_better(desk, newest, records, why):
+@pytest.mark.parametrize("newest,records,why,then", [
+    ((FRESH, {"deprecated": "broken"}), {"vulns": []}, "its publisher advises against it", "do without it"),
+    ((FRESH, {"engines": {"node": ">=26"}}), {"vulns": []}, "it needs Node >=26", "waits for a newer Node or Python: tell the user both"),
+    (FRESH, flaw("helper", "1.1.1", known="GHSA-dddd-eeee-ffff"), "it has a known vulnerability", "do without it")])
+def test_a_fresh_version_that_no_waiting_makes_better(desk, newest, records, why, then):
     report = one(desk, {**KEPT, "1.1.1": newest}, has="1.1.0", records=flaws(flaw("helper", "0", "1.1.1"), records), manifest={"engines": {"node": ">=20"}})
-    assert report["ripening"] == [] and report["left_out"][0].endswith(why) and "do without it" in report["next_action"]
+    assert report["ripening"] == [] and report["left_out"][0].endswith(why) and then in report["next_action"]
+    assert ("do without it" in report["next_action"]) != ("Node or Python" in report["next_action"])
 
 
 def test_a_newer_version_on_the_line_in_use_that_is_too_young(desk):

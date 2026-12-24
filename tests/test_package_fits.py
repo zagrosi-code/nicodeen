@@ -1,5 +1,7 @@
 """What an upgrade plan says of the packages around the one that moves: who holds it, what goes with it, what it newly needs, and what no command can move."""
 
+import json
+
 import pytest
 from forge_test_helpers import SCRIPT
 from package_fixtures import (
@@ -172,6 +174,80 @@ def test_a_peer_from_a_private_registry_is_not_looked_up(desk):
                 "yarn.lock": YARN["yarn 4"].partition("\n  dependencies")[0] + "\n"})
     row, = desk("upgrade", "helper", answers=made(versions={"1.0.0": "2020-01-01", "2.0.0": ("2026-01-01", {"peerDependencies": {"@acme/dom": "^1"}})}))["steps"]
     assert row["needs"][0]["when"] == "add it together with this step. Its registry was not asked which version fits" and "@acme" not in desk.sent and [name for name, _, _ in edits(row)] == ["helper"]
+
+
+def test_an_extra_that_the_project_asks_for_holds_too(desk):
+    """`celery[redis]` limits redis, and uv finds no solution past that. `celery` alone does not."""
+    asks = ["kombu>=5.3", 'redis!=4.5.5,<6.0.0,>=4.5.2; extra == "redis"', 'gadget<1; extra == "other-one"']
+    answers = made_for_python("celery", {"5.4.0": ("2024-04-17", asks)}) | made_for_python("redis", {"5.0.8": "2024-07-30", "5.2.1": "2024-12-06", "6.4.0": "2025-08-07"})
+    for wanted, stops in (("celery[redis]>=5.4", ["5.2.1"]), ("celery>=5.4", ["5.2.1", "6.4.0"])):
+        desk.write({"pyproject.toml": PYTHON % f'"{wanted}", "redis>=5,<6"', "uv.lock": uv_lock(celery="5.4.0", redis="5.0.8", kombu="5.3.0")})
+        report = desk("upgrade", "redis", answers=answers)
+        assert [step["to"] for step in report["steps"]] == stops, report
+        assert [row["package"] for held in report["held_back"] for row in held["held_by"]] == ["pypi:celery"] * (len(stops) == 1)
+
+
+def side_by_side(desk, native, plain):
+    """TypeScript 7 beside 6, as Microsoft advises: another package lies under the name `typescript`."""
+    manifest = {"name": "shop", "license": "MIT", "devDependencies": {"@typescript/native": f"npm:typescript@^{native}", "helper": "^1.0.0", "typescript": f"npm:@typescript/typescript6@^{plain}"}}
+    lock = npm_lock(manifest, {"helper": "1.0.0"})
+    lock["packages"] |= {f"node_modules/{place}": {"name": name, "version": version, "resolved": f"https://registry.npmjs.org/{name}/-/{name.split('/')[-1]}-{version}.tgz"}
+                         for place, name, version in (("@typescript/native", "typescript", native), ("typescript", "@typescript/typescript6", plain))}
+    desk.write({"package.json": manifest, "package-lock.json": lock})
+
+
+def test_a_peer_is_what_lies_under_its_name(desk):
+    peers = {"1.1.0": {"typescript": "^5.6.3 || ^6.0.0"}, "2.0.0": {"typescript": "^5.6.3 || ^6.0.0"}}
+    answers = beside("helper", {"1.0.0": "2020-01-01", "1.1.0": "2025-01-01", "2.0.0": "2026-01-01"}, peers)
+    answers |= made("typescript", {"6.0.2": "2026-03-01", "7.0.2": "2026-07-01"}) | made("@typescript/typescript6", {"6.0.2": "2026-07-01", "5.0.2": "2025-07-01"})
+    side_by_side(desk, "7.0.2", "6.0.2")
+    report = desk("upgrade", "helper", answers=answers)
+    assert [step["to"] for step in report["steps"]] == ["1.1.0", "2.0.0"] and report["held_back"] == [], report
+    assert [row["package"] for row in desk("outdated", answers=answers)["together"]["packages"]] == ["npm:helper"]
+    assert not any("typescript" in reason for reason in desk.check("helper@2.0.0", answers=answers)["reasons"])
+    side_by_side(desk, "6.0.2", "5.0.2")  # Now the package called typescript would fit, and the one under that name does not.
+    assert "it needs typescript ^5.6.3 || ^6.0.0, and this project has 5.0.2 (package.json)" in desk.check("helper@2.0.0", answers=answers)["reasons"]
+    held, = desk("upgrade", "helper", "--to", "2.0.0", answers=answers)["steps"][0]["needs"]
+    assert (held["package"], held["has"]) == ("npm:@typescript/typescript6", "5.0.2")
+
+
+def test_who_asks_for_the_name_of_an_alias_holds_what_lies_there(desk):
+    """`gadget` works with `typescript` 6 alone, and that is another package here, which must not pass it by."""
+    side_by_side(desk, "7.0.2", "6.0.2")
+    manifest = json.loads((desk.root / "package.json").read_text())
+    manifest["devDependencies"]["gadget"] = "^1.0.0"
+    desk.write({"package.json": manifest})
+    lock = json.loads((desk.root / "package-lock.json").read_text())
+    lock["packages"][""] = manifest
+    lock["packages"]["node_modules/gadget"] = {"version": "1.0.0", "resolved": "https://registry.npmjs.org/gadget/-/gadget-1.0.0.tgz"}
+    desk.write({"package-lock.json": lock})
+    answers = made(versions={"1.0.0": "2020-01-01"}) | beside("gadget", {"1.0.0": "2020-01-01"}, {"1.0.0": {"typescript": "^6.0.0"}})
+    answers |= made("typescript", {"7.0.2": "2026-07-01", "8.0.0": "2026-10-01"}) | made("@typescript/typescript6", {"6.0.2": "2026-07-01", "7.0.0": "2026-10-01"})
+    assert [step["to"] for step in desk("upgrade", "typescript", answers=answers)["steps"]] == ["8.0.0"]
+    report = desk("upgrade", "@typescript/typescript6", answers=answers)
+    assert report["steps"] == [] and [row["package"] for held in report["held_back"] for row in held["held_by"]] == ["npm:gadget"], report
+    assert {row["package"]: row.get("held_by") for row in desk("outdated", answers=answers)["one_at_a_time"]} == {"npm:typescript": None, "npm:@typescript/typescript6": ["gadget"]}
+
+
+@pytest.mark.parametrize("more,held", [({}, False), ({"b/pyproject.toml": '"gadget>=1", "helper>=1"'}, True), ({"requirements.txt": "gadget==1.0\n"}, True)])
+def test_a_python_project_beside_it_holds_nothing(desk, more, held):
+    """Each lockfile has an environment of its own. Where the same one answers for both packages, or nobody knows where a list is installed, one holds the other."""
+    files = {"a/pyproject.toml": '"helper>=1"', "b/pyproject.toml": '"gadget>=1"', **more}
+    desk.write({name: PYTHON % text if name.endswith(".toml") else text for name, text in files.items()} | {"a/uv.lock": uv_lock(helper="1.0"), "b/uv.lock": uv_lock(gadget="1.0", helper="1.0")})
+    answers = made_for_python("helper", {"1.0": "2020-01-01", "2.0": "2026-01-01"}) | made_for_python("gadget", {"1.0": ("2020-01-01", ["helper<2"])})
+    assert bool(desk("upgrade", "helper", answers=answers)["held_back"]) is held
+    row, = desk("outdated", answers=answers)["one_at_a_time"]
+    assert row["package"] == "pypi:helper" and row.get("held_by", []) == ["gadget"] * held
+
+
+def test_what_a_step_asks_for_is_no_holder(desk):
+    """The user waits for a release of the package itself then, and not of the one that is too new for it."""
+    shop(desk, "helper", "gadget", has={"gadget": "2.0.0"})
+    answers = beside("helper", TWO, {"2.0.0": {"gadget": "^1.0.0"}}) | made("gadget", TWO)
+    row, = desk("upgrade", "helper", answers=answers)["held_back"]
+    assert row["held_by"] == [{"package": "npm:gadget", "has": "2.0.0", "range": "^1.0.0", "ready": None, "when": NEVER, "needed": True}]
+    text = desk("upgrade", "helper", answers=answers, text=True)
+    assert f"  needs npm:gadget ^1.0.0, and this project has 2.0.0: {NEVER}\n" in text and "held by npm:gadget" not in text and "wait for a release that fits" in text
 
 
 def test_a_change_that_forgot_the_peer_says_so(step):

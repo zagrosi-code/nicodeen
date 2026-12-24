@@ -246,7 +246,7 @@ def _hatch_toml(text: str) -> Lines:
 
 def _requirements(text: str) -> Lines:
     """The lines with options, and the command in the first lines with which pip-compile wrote the file: it may leave the index out below."""
-    written = [(match[1], match[2]) for match in re.finditer(r"(?m)^#.*?\s--((?:extra-)?index-url|find-links)[= ](\S+)", text)]
+    written = [found for line in re.findall(r"(?m)^#.*", text) for found in re.findall(r"\s--((?:extra-)?index-url|find-links)[= ](\S+)", line)]
     for key, value in [*_python.requirements("", text).settings, *written]:
         yield from _pip_setting(key, value)
 

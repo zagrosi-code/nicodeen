@@ -216,7 +216,7 @@ def test_what_a_hand_installed_tool_needs_may_stay(desk):
     drop(desk, "py")
     report = desk("step", "end")
     assert report["success"] and report["gaps"] == [
-        "uv.lock no longer holds attrs 26.1.0, which something needs that was installed here by hand, so the checks may pass only because of that"], report
+        "uv.lock no longer holds attrs 26.1.0, which the disk still has and something may need, so the checks may pass only because of that"], report
 
 
 @pytest.mark.parametrize("files", [
@@ -230,19 +230,61 @@ def test_what_did_not_come_from_the_lockfile_is_no_left_over(desk, files):
     assert desk("step", "end")["left_over"] == []
 
 
+def test_a_list_that_somebody_wrote_gives_up_nothing(desk):
+    """`requests` asks for urllib3 itself, and a list written by hand does not say so."""
+    commit(desk, {"requirements.txt": "requests==2.31.0\nurllib3==1.26.18\n", **installed("requests", "2.31.0", needs=["urllib3<3"]), **installed("urllib3", "1.26.18")})
+    assert begin(desk, "unit")["success"]
+    drop(desk, "requests")
+    desk.write({"requirements.txt": "requests==2.32.5\n", **installed("requests", "2.32.5", needs=["urllib3<3"])})
+    report = desk("step", "end")
+    assert report["success"] and report["left_over"] == [] and report["gaps"][1:] == [
+        "requirements.txt no longer holds urllib3 1.26.18, which the disk still has and something may need, so the checks may pass only because of that"], report
+
+
+def test_an_environment_above_a_lockfile_may_be_there_for_something_else(desk):
+    """Poetry keeps the environments of its projects in a folder of its own, and the root has one for its tools."""
+    lock = '[[package]]\nname = "click"\nversion = "%s"\noptional = false\n\n[metadata]\nlock-version = "2.1"\npython-versions = ">=3.11"\ncontent-hash = "x"\n'
+    commit(desk, {"backend/pyproject.toml": PYTHON % '"click>=8"', "backend/poetry.lock": lock % "8.1.3", **installed("click", "8.1.7")})
+    report = begin(desk, "unit")
+    assert report["success"] and "not_installed" not in report and report["gaps"] == [
+        "backend/poetry.lock names other versions than the environment here holds (click 8.1.7 instead of 8.1.3). If the checks go by that file, install it and begin again"], report
+    desk.write({"backend/poetry.lock": lock % "8.2.0"})
+    report = desk("step", "end")
+    assert report["success"] and report["not_installed"] == [] and report["left_over"] == [], report
+    desk.write(installed("click", "8.1.7", folder="backend/.venv"))  # That one is there for nothing else.
+    assert begin(desk, "unit")["not_installed"] == ["click 8.1.7 instead of 8.2.0 in backend"]
+
+
 BUN = '{\n  "lockfileVersion": 1,\n  "workspaces": {"": {"name": "shop", "dependencies": {"mkdirp": "%s"}}},\n  "packages": {\n    "mkdirp": ["mkdirp@%s", "", {}, "sha512-x"],%s\n  }\n}\n'
 
 
 @pytest.mark.parametrize("folder", ["node_modules", "node_modules/.bun/node_modules"])
 def test_bun_leaves_what_nothing_needs_any_more(desk, folder):
-    """npm, pnpm and yarn take it away with their install."""
+    """npm and yarn take it away with their install. In the hidden folder, where only other packages look, it does no harm to the project's own code."""
     commit(desk, {"package.json": {"name": "shop", "dependencies": {"mkdirp": "0.5.6"}}, "bun.lock": BUN % ("0.5.6", "0.5.6", '\n    "minimist": ["minimist@1.2.8", "", {}, "sha512-y"],'),
                   **copy("mkdirp", "0.5.6"), **copy("minimist", "1.2.8", folder)})
     assert begin(desk, "unit")["success"]
     desk.write({"package.json": {"name": "shop", "dependencies": {"mkdirp": "1.0.4"}}, "bun.lock": BUN % ("1.0.4", "1.0.4", ""), **copy("mkdirp", "1.0.4")})
-    assert desk("step", "end")["left_over"] == [{"file": "bun.lock", "packages": ["minimist 1.2.8"], "command": "rm -rf node_modules && bun install --frozen-lockfile"}]
+    row = {"file": "bun.lock", "packages": ["minimist 1.2.8"], "command": "rm -rf node_modules && bun install --frozen-lockfile"}
+    assert desk("step", "end")["left_over"] == [row] * (folder == "node_modules")
     desk.write({f"{folder}/minimist/package.json": {"name": "minimist-fork", "version": "1.2.8"}})  # Another package under that name.
     assert desk("step", "end")["success"]
+
+
+PNPM = "lockfileVersion: '9.0'\n\nimporters:\n  .:\n    dependencies:\n      next:\n        specifier: %s\n        version: %s\n\npackages:\n%s"
+
+
+@pytest.mark.parametrize("folder", ["node_modules", "node_modules/.pnpm/node_modules"])
+def test_a_command_really_takes_away_what_pnpm_left(desk, folder):
+    """Up to pnpm 9 an install leaves it for a week, and the same command again does nothing. By default it lies where the project's own code never looks."""
+    held = "".join(f"  {name}:\n    resolution: {{integrity: sha512-x}}\n\n" for name in ("next@14.2.35", "busboy@1.6.0"))
+    commit(desk, {"package.json": {"name": "shop", "dependencies": {"next": "14.2.35"}}, "pnpm-lock.yaml": PNPM % ("14.2.35", "14.2.35", held), **copy("next", "14.2.35"), **copy("busboy", "1.6.0", folder)})
+    assert begin(desk, "unit")["success"]
+    desk.write({"package.json": {"name": "shop", "dependencies": {"next": "15.5.31"}}, "pnpm-lock.yaml": PNPM % ("15.5.31", "15.5.31", "  next@15.5.31:\n    resolution: {integrity: sha512-y}\n"),
+                **copy("next", "15.5.31")})
+    row = {"file": "pnpm-lock.yaml", "packages": ["busboy 1.6.0"], "command": "pnpm install --frozen-lockfile --config.modules-cache-max-age=0"}
+    report = desk("step", "end")
+    assert report["gone"] == ["npm:busboy 1.6.0"] and report["left_over"] == [row] * (folder == "node_modules") and report["success"] == (folder != "node_modules"), report
 
 
 @pytest.mark.parametrize("file,text,named", [

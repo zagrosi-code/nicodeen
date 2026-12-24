@@ -43,6 +43,14 @@ def one(desk, versions, *args, has=None, wanted="^1.0.0", records=None, manifest
     return desk("upgrade", "helper", "--fresh", *args, answers=made("helper", versions, records), **rest)
 
 
+def test_no_version_is_a_step_and_left_out_at_once(desk):
+    """A stop with a hole that the version in use has too is one to pass through on the way to where somebody wants to go."""
+    versions = {"0.1.0": "2020-01-01", "0.1.1": "2020-02-01", "0.2.0": "2020-03-01", "0.3.0": "2020-04-01"}
+    report = one(desk, versions, "--to", "0.2.0", wanted="^0.1.0", records=flaw("helper", mended="0.3.0"))
+    assert [step["to"] for step in report["steps"]] == ["0.1.1", "0.2.0"] and report["left_out"] == [], report
+    assert all("still has a known vulnerability" in step["look_first"][0] for step in report["steps"])
+
+
 def test_next_goes_one_major_at_a_time(shop):
     report = shop("upgrade", "next", answers=AUTH)
     assert (report["now"], report["target"]) == ("14.2.30", "16.5.3") and [step["to"] for step in report["steps"]] == ["14.2.35", "15.5.29", "16.5.3"]
@@ -319,6 +327,32 @@ def test_an_alias_and_a_patched_entry_keep_their_form(desk):
     (name, before, after), = edits(step)
     assert (name, before, after) == ("helper", manifest["dependencies"]["helper"], "1.1.0") and step["patched"] == {"helper": "package.json"}
     assert "  patched by this project (package.json): make the patch for helper again, or drop it" in desk("upgrade", "helper", answers=made(), text=True)
+
+
+def test_the_python_of_a_pipfile_counts(desk):
+    """pipenv takes no version that needs another Python than the one in `[requires]`."""
+    lock = {"_meta": {"requires": {"python_version": "3.10"}, "sources": [{"name": "pypi", "url": "https://pypi.org/simple", "verify_ssl": True}]}, "default": {"helper": {"version": "==1.0"}}, "develop": {}}
+    answers = made_for_python("helper", {"1.0": "2020-01-01", "1.4": "2025-01-01", "1.5": "2026-01-01"})
+    answers["pypi helper"]["releases"]["1.5"][0]["requires_python"] = ">=3.13"
+    for wanted, target in (('python_version = "3.10"', "1.4"), ('python_full_version = "3.13.2"', "1.5"), ("", "1.5")):
+        desk.write({"Pipfile": f'[packages]\nhelper = "*"\n\n[requires]\n{wanted}\n', "Pipfile.lock": lock})
+        assert desk("upgrade", "helper", answers=answers)["target"] == target
+        assert [row["to"] for row in desk("outdated", answers=answers)["together"]["packages"]] == [target]
+
+
+def test_a_bound_that_hides_the_mended_version_is_what_stands_in_the_way(desk):
+    versions = {"1.0.0": "2020-01-01", "2.0.0": "2026-01-01"}
+    report = one(desk, versions, "--to", "1", records=flaw("helper", mended="2.0.0"))
+    assert report["steps"] == [] and "helper 1.0.0 is the newest version for 1 to move to, and what speaks against it stays there" in report["next_action"], report
+    assert "`packages upgrade helper`" in report["next_action"] and "do without it" not in report["next_action"]
+
+
+def test_a_command_that_finds_no_versions_is_explained(desk):
+    """What came along may refuse what moves, and only the package manager knows all of that."""
+    desk.write({"pyproject.toml": PYTHON % '"boto3>=1.34", "helper>=1"', "uv.lock": uv_lock(boto3="1.34.1", helper="1.0", botocore="1.34.1", aiobotocore="2.13.1")})
+    answers = made_for_python("boto3", {"1.34.1": "2024-06-21", "1.42.1": "2025-12-16"}) | made_for_python("helper", {"1.0": "2020-01-01", "1.1": "2026-01-01"})
+    for args in (("upgrade", "boto3"), ("outdated",)):
+        assert "Where the command finds no versions that go together, nothing has moved" in desk(*args, answers=answers)["next_action"]
 
 
 def test_a_long_peer_range_still_holds_a_package_back(desk):

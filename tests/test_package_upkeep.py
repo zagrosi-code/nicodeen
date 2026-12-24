@@ -78,6 +78,57 @@ def test_a_flawed_version_that_a_member_of_the_workspace_asks_for(desk):
     assert [(row["package"], row["has"]) for row in report["fix_first"]] == [("npm:helper", "1.0.3")] and report["came_along"] == {}, report
 
 
+def test_an_arrow_leads_to_an_older_version_only_where_somebody_could_go_back_to_it(desk):
+    """What others brought in, and what is in use, does not go back to an older line: nobody asked for that one."""
+    versions = {"6.2.0": "2020-01-01", "10.2.5": "2025-01-01", "10.2.6": "2025-02-01", "11.0.8": ("2025-03-01", {"engines": {"node": ">=30"}})}
+    manifest = {"engines": {"node": ">=20"}, "dependencies": {"react": "^18.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"react": "18.3.1", "helper": "10.2.6"})})
+
+    def shown(first, **rest):
+        answers = made(versions=versions, records=flaw("helper", first, "11.0.8", weight="MODERATE", **rest))
+        row, = desk("outdated", "--fresh", answers=answers)["came_along"]["packages"]
+        shown.text = desk("outdated", answers=answers, text=True)
+        return row["mended_by"], row.get("how"), row.get("waits")
+
+    waits = "11.0.8 is out, but it needs Node >=30"
+    assert shown("7.0.0") == (None, None, waits) and shown("10.2.6") == ("10.2.5", "by going back", waits)
+    assert shown("7.0.0", known="MAL-2026-1") == ("6.2.0", "by going back", waits)  # Anything is better than malware.
+    assert f"  npm:helper 10.2.6: OSV lists it as malware (MAL-2026-1) -> 6.2.0, by going back; {waits}" in shown.text.splitlines()
+
+
+def test_newer_types_wait_for_the_package_that_they_describe(desk):
+    """`@types/express` 5 beside express 4 no longer builds, though both are fine by themselves."""
+    def project(version):
+        manifest = {"dependencies": {"helper": f"^{version}"}, "devDependencies": {"@types/helper": "^1.0.0"}}
+        desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": version, "@types/helper": "1.0.0"})})
+        return desk("outdated", answers=answers), desk("upgrade", "@types/helper", answers=answers)
+
+    answers = made("helper", {"1.0.0": "2020-01-01", "2.0.0": "2025-01-01"}) | made("@types/helper", {"1.0.0": "2020-01-01", "1.0.4": "2025-01-01", "2.0.3": "2026-01-01"})
+    behind, plan = project("1.0.0")
+    why = "it describes a newer helper than 1.0.0, which is in use, and moves along with that one"
+    assert [row["package"] for row in behind["one_at_a_time"]] == ["npm:helper"] and behind["together"]["packages"] == [{"package": "npm:@types/helper", "has": "1.0.0", "to": "1.0.4"}]
+    assert behind["waiting"] == [{"package": "npm:@types/helper", "has": "1.0.0", "newest": "2.0.3", "why": why}]
+    assert [step["to"] for step in plan["steps"]] == ["1.0.4"] and plan["left_out"][0].endswith(f"not yet a version to move to: {why}") and not plan["ripening"]
+    behind, plan = project("2.0.0")
+    assert [row["package"] for row in behind["one_at_a_time"]] == ["npm:@types/helper"] and [step["to"] for step in plan["steps"]] == ["1.0.4", "2.0.3"]
+
+
+def test_where_no_version_is_free_of_flaws_the_one_with_fewer_is_worth_a_step(desk):
+    """Pillow 13 mends all but one of the 57 flaws of Pillow 11, and nothing mends that one yet."""
+    worst, stays, comes = flaw("helper", mended="2.0.0", weight="CRITICAL"), flaw("helper", weight="MODERATE", known="GHSA-dddd-eeee-ffff"), flaw("helper", "2.0.0", known="GHSA-gggg-hhhh-jjjj")
+    versions = {"1.0.0": "2020-01-01", "1.1.0": "2021-01-01", "2.0.0": "2025-01-01"}
+    manifest = {"dependencies": {"helper": "^1.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "1.0.0"})})
+
+    def told(*flaws):
+        answers = made(versions=versions, records={"vulns": [row for each in flaws for row in each["vulns"]]})
+        row, = desk("outdated", "--fresh", answers=answers)["fix_first"]
+        return row["mended_by"], [step["to"] for step in desk("upgrade", "helper", answers=answers)["steps"]]
+
+    assert told(worst, stays) == ("2.0.0", ["1.1.0", "2.0.0"]) and told(worst) == ("2.0.0", ["1.1.0", "2.0.0"])
+    assert told(stays) == (None, []) and told(worst, comes) == (None, [])  # Nothing is won there, or one flaw comes for another.
+
+
 def test_the_catalogue_is_dated_and_holds_stable_versions(behind, forge):
     versions = {**KEPT, "2.0.0": ("2026-01-01", {"deprecated": "Use 2.0.1"}), "2.1.0-rc.1": "2026-01-02", "2.0.1": "2026-01-03"}
     report = behind("outdated", "helper", "--catalog", str(behind.root / "catalog.json"), answers=behind.answers | made(versions=versions))

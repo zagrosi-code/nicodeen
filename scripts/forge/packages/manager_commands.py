@@ -39,7 +39,8 @@ MANAGERS = {
     "npm": Manager("npm install --package-lock-only --ignore-scripts", "npm update {names} --package-lock-only --ignore-scripts", "npm ci",
                    "npm ls {names} --package-lock-only"),
     "pnpm": Manager("pnpm install --lockfile-only --ignore-scripts", "pnpm update -r {names} --lockfile-only --ignore-scripts --no-save",
-                    "pnpm install --frozen-lockfile", "pnpm why -r {names}"),
+                    "pnpm install --frozen-lockfile", "pnpm why -r {names}",
+                    clear="pnpm install --frozen-lockfile --config.modules-cache-max-age=0"),  # Up to pnpm 9 an install leaves it there for a week.
     "yarn": Manager("yarn install --mode=update-lockfile", "yarn up -R {names} --mode=update-lockfile", "yarn install --immutable", "yarn why {names}", True),
     "yarn 1": Manager("yarn install --ignore-scripts", "", "yarn install --frozen-lockfile", "yarn why {names}", True, fills=True),
     "bun": Manager("bun install --lockfile-only --ignore-scripts", "", "bun install --frozen-lockfile", "bun why {names}", True,
@@ -267,7 +268,8 @@ def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], bey
         lock, held, version, room = project.lock_of(row), project.installed(row), wanted[name], beyond.get(name, NOTHING)
         if row.kind not in DECIDING:
             row = next((pin for pin in deciding[name] if _decides(project, pin, lock, version)), row)
-        others = {text for text in (_ranges.lowest(row.grammar, row.range), held and held.version) if text}
+        above = "" if _ranges.allows(row.grammar, row.range, version) else _ranges.lowest(row.grammar, row.range)
+        others = {text for text in (above, held and held.version) if text}
         if not (held and held.version == version) and _ranges.newest_first(row.ecosystem, {version, *others})[0] == version:
             todo.append((lock, row))
         elif lock and held and lock.ecosystem == "npm" and _leads_on(row, held.version, room.newer):

@@ -339,6 +339,12 @@ def setup_cfg(file: str, text: str) -> list[_rows.Wanted]:
     return found
 
 
+def of_pipenv(data: dict[str, Any]) -> str:
+    """The Python that a Pipfile asks for: `3.10`, or `3.10.4` in full."""
+    full, short = (_table(data, "requires").get(f"python_{word}version") for word in ("full_", ""))
+    return f"=={full}" if isinstance(full, str) else f"=={short}.*" if isinstance(short, str) else ""
+
+
 def pipfile(file: str, data: dict[str, Any]) -> list[_rows.Wanted]:
     """What one Pipfile asks for: its two usual lists, and those that somebody named otherwise."""
     kinds = [kind for kind in data if kind not in ("requires", "scripts", "pipenv", "pipfile") and isinstance(data[kind], dict)]

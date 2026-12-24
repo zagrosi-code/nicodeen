@@ -29,6 +29,7 @@ PYTHON_VERSION = re.compile(
     r"v?(?:([0-9]+)!)?([0-9]+(?:\.[0-9]+)*)(?:[-_.]?(alpha|beta|preview|pre|rc|a|b|c)[-_.]?([0-9]+)?)?"
     r"(?:-([0-9]+)|[-_.]?(post|rev|r)[-_.]?([0-9]+)?)?(?:[-_.]?(dev)[-_.]?([0-9]+)?)?(?:\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?", re.I)
 PYTHON_LABELS = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}
+NUMBERED = re.compile(r"[^-]*-[a-zA-Z]+[.-]?[0-9]+(?:\+.*)?")  # `5.0.0-beta.25`, and no snapshot that is named after a commit or a day.
 PYTHON_CLAUSE = re.compile(r"(===|~=|==|!=|<=|>=|<|>)\s*(\S+)")
 POETRY_CLAUSE = re.compile(r"(\^|~=|~|===|==|!=|<=|>=|<|>|=)?(\S+)")
 POETRY_SPACED = re.compile(r"(\^|~=|~|===|==|!=|<=|>=|<|>|=)\s+")
@@ -252,10 +253,13 @@ def readable(ecosystem: str, text: str) -> bool:
     return _range(ecosystem, text) is not None
 
 
-def early(ecosystem: str, version: str) -> bool:
-    """Whether a version is a pre-release."""
-    parsed = parse(ecosystem, version)
-    return parsed is not None and parsed.early
+def early(ecosystem: str, version: str, has: str = "") -> bool:
+    """Whether a version is a pre-release, and none that goes on from `has`, a pre-release of the same release that somebody chose."""
+    parsed, chosen = parse(ecosystem, version), parse(ecosystem, has) if has else None
+    if parsed is None or not parsed.early:
+        return False
+    along = chosen is not None and chosen.early and chosen.release == parsed.release
+    return not along or ecosystem == "npm" and not (NUMBERED.fullmatch(version) and NUMBERED.fullmatch(has))
 
 
 def newest_first(ecosystem: str, versions: Iterable[str]) -> list[str]:

@@ -26,7 +26,7 @@ class Disk(NamedTuple):
     """How the packages on the disk differ from those in the lockfiles."""
 
     old: list[str]  # What plainly lags behind.
-    loose: dict[str, list[str]]  # By requirements file, what differs from it, where nobody can tell whether it was ever installed there.
+    loose: dict[str, list[str]]  # By requirements file or lockfile, what differs from it, where nobody can tell whether it was ever installed there.
     seen: bool  # Whether the disk holds any of the packages in question.
 
 
@@ -35,7 +35,7 @@ class Left(NamedTuple):
 
     lock: _rows.Lock
     packages: dict[str, str]
-    wanted: dict[str, str]  # Those that something asks for which somebody installed there by hand.
+    wanted: dict[str, str]  # Those that something there may need all the same.
 
 
 def of_npm(root: Path, file: str, name: str, *, along: bool = False, top: str = "") -> dict[str, Any]:
@@ -126,11 +126,16 @@ def _shared(project: _projects.Project) -> dict[str, tuple[list[_rows.Lock], lis
     return {folder: (locks, rows) for folder, (locks, rows) in found.items() if locks}
 
 
+def _belongs(lock: _rows.Lock, folder: str) -> bool:
+    """Whether the environment of a folder is surely that of a lockfile: a requirements file may stand in any folder below."""
+    return lock.tool == "pip" or posixpath.dirname(lock.file) == folder
+
+
 def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Name]], before: _projects.Project | None) -> Iterator[Copies]:
     """The same for Python, where lockfiles that share an environment may each hold a version of their own: a copy that suits one of those that moved is no old one.
 
-    What uv, Poetry, PDM or Pipenv locked stands in their environment. A requirements file may never have been installed there, unless the
-    environment has just what the file asked for before.
+    What uv, Poetry, PDM or Pipenv locked stands in the environment beside its lockfile; one in a folder above may be there for something else. A requirements file
+    may never have been installed there, unless the environment has just what the file asked for before.
     """
     was = {lock.file: _versions(lock) for lock in before.locks} if before else {}
     for folder, (locks, rows) in _shared(project).items():
@@ -139,8 +144,9 @@ def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Na
             asking = [lock for lock in locks if name in names.get(lock.file, ())]
             here, locked = {version for title, version, _ in rows if title == name[1]}, set().union(*(now[lock.file].get(name, set()) for lock in asking))
             given_up = set().union(*(was.get(lock.file, {}).get(name, set()) for lock in asking)) - locked
-            loose = all(lock.tool == "pip" for lock in asking) and (ruled or not here & given_up)
-            if before or not (loose and ruled):
+            apart = not any(_belongs(lock, folder) for lock in asking)
+            loose = apart or all(lock.tool == "pip" for lock in asking) and (ruled or not here & given_up)
+            if before or apart or not (loose and ruled):
                 yield folder, name[1], here, locked, asking[0].file if loose else ""
 
 
@@ -184,21 +190,22 @@ def _by_hand(rows: list[tuple[str, str, Path]], known: Collection[str], gone: Ma
 
 
 def left_over(project: _projects.Project, before: _projects.Project) -> list[Left]:
-    """What the lockfiles gave up and the disk still has in the version from then: the checks here find it, and a fresh install does not."""
+    """What the lockfiles gave up and the disk still has in the version from then, where the project's own code finds it: the checks here do too, and a fresh install does not have it."""
     found = []
     for lock in project.locks:
         gone = {}
         for name, (_, versions) in _given_up(project, [lock], before).items() if lock.ecosystem == "npm" else ():
-            copy = of_npm(project.root, lock.file, name, along=True, top=_top(lock))
+            copy = of_npm(project.root, lock.file, name, top=_top(lock))
             if copy.get("version") in versions and copy.get("name", name) == name:
                 gone[name] = copy["version"]
         found += [Left(lock, gone, {})] if gone else []
-    for locks, rows in _shared(project).values():
+    for folder, (locks, rows) in _shared(project).items():
         given_up = _given_up(project, locks, before)
         gone = {name: version for name, version, _ in rows if name in given_up and _suits("pypi", version, given_up[name][1])}
         known = {row.name for lock in locks for row in lock.held} | {name for _, name in project.names}
         kept = _by_hand(rows, known, gone) if gone else set()
         for lock in locks:
             mine = {name: version for name, version in sorted(gone.items()) if given_up[name][0] is lock}
-            found += [Left(lock, {name: mine[name] for name in mine if name not in kept}, {name: mine[name] for name in mine if name in kept})] if mine else []
+            stays = kept if lock.whole and _belongs(lock, folder) else mine.keys()  # What somebody wrote by hand does not say what comes along.
+            found += [Left(lock, {name: mine[name] for name in mine if name not in stays}, {name: mine[name] for name in mine if name in stays})] if mine else []
     return found

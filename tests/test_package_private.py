@@ -92,15 +92,23 @@ SECRET = "${{ secrets.%s }}"
 LINES = {
     "pypi": {
         "docker/Dockerfile": [f"FROM python:3.12\nENV PIP_EXTRA_INDEX_URL={INDEX}\n", f"RUN pip install --extra-index-url {INDEX} -r requirements.txt\n", f"RUN pip install -i {INDEX} gadget\n",
-                              'RUN ["pip", "install", "--index-url", "' + INDEX + '", "gadget"]\n', "ARG PIP_INDEX_URL\nENV PIP_INDEX_URL=$PIP_INDEX_URL\n"],
-        "compose.yaml": [f"services:\n  api:\n    environment:\n      - PIP_INDEX_URL={INDEX}\n"],
+                              'RUN ["pip", "install", "--index-url", "' + INDEX + '", "gadget"]\n', "ARG PIP_INDEX_URL\nENV PIP_INDEX_URL=$PIP_INDEX_URL\n", "ARG PIP_EXTRA_INDEX_URL\nRUN pip install -r requirements.txt\n",
+                              "ENV UV_DEFAULT_INDEX=${NEXUS}/simple\n", "RUN --mount=type=secret,id=pip,env=PIP_EXTRA_INDEX_URL pip install -r requirements.txt\n"],
+        "compose.yaml": [f"services:\n  api:\n    environment:\n      - PIP_INDEX_URL={INDEX}\n"], "deploy.yaml": [f"env:\n- name: PIP_INDEX_URL\n  value: {INDEX}\n"],
+        ".github/dependabot.yml": [f"registries:\n  acme:\n    type: python-index\n    url: {INDEX}\n"], "azure-pipelines.yml": ["steps:\n- task: PipAuthenticate@1\n  inputs:\n    artifactFeeds: acme\n"],
+        "bin/setup": [f"#!/bin/sh\npdm config pypi.url {INDEX}\n", "aws codeartifact login --tool pip --domain acme --repository internal\n"], ".env": [f"PIP_EXTRA_INDEX_URL={INDEX}\n"],
+        "docker/pip.conf.template": [f"[global]\nindex-url = {INDEX}\n"], "noxfile.py": ['def tests(session):\n    session.install("--extra-index-url", os.environ["NEXUS"], "gadget")\n'],
+        "tools/install.py": [f'run(["pip", "install", "--index-url", "{INDEX}", "gadget"])\n'],
         ".github/workflows/ci.yml": [f"env:\n  PIP_INDEX_URL: {INDEX}\n", f'env:\n  UV_DEFAULT_INDEX: "acme={INDEX}"\n', f"env:\n  PIP_INDEX_URL: {SECRET % 'INDEX'}\n",
                                      f"env:\n  PIP_INDEX_URL: https://{SECRET % 'USER'}:{SECRET % 'PASS'}@pypi.acme.dev/simple\n", f"env:\n  PIP_INDEX_URL: https://{SECRET % 'HOST'}/simple\n"],
-        "Makefile": [f"PYPI = {INDEX}\ninstall:\n\tpip install --index-url $(PYPI) gadget\n"], "tox.ini": [f"[testenv]\nsetenv =\n  PIP_INDEX_URL = {INDEX}\n"],
+        "Makefile": [f"PYPI = {INDEX}\ninstall:\n\tpip install --index-url $(PYPI) gadget\n", "install:\n\tpip install --index-url $(NEXUS)/simple gadget\n"], "tox.ini": [f"[testenv]\nsetenv =\n  PIP_INDEX_URL = {INDEX}\n"],
+        ".gitlab-ci.yml": ["build:\n  script: pip install --index-url ${CI_API_V4_URL}/groups/12/-/packages/pypi/simple gadget\n"],
         ".pip-tools.toml": [f'[tool.pip-tools]\nextra-index-url = ["{INDEX}"]\n'], "pyproject.toml": [f'[tool.pip-tools]\nindex-url = "{INDEX}"\n', f'[tool.pixi.pypi-options]\nextra-index-urls = ["{INDEX}"]\n'],
-        ".pre-commit-config.yaml": [f"repos:\n- repo: x\n  hooks:\n  - id: pip-compile\n    args: [--index-url={INDEX}, requirements.in]\n"], "deploy.sh": [f"poetry source add --priority=primary acme {INDEX}\n"]},
+        ".pre-commit-config.yaml": [f"repos:\n- repo: x\n  hooks:\n  - id: pip-compile\n    args: [--index-url={INDEX}, requirements.in]\n"], "deploy.sh": [f"poetry source add --priority=primary acme {INDEX}\n", f"poetry source add --priority supplemental acme {INDEX}\n"]},
     "npm": {
         ".github/workflows/ci.yml": [f"    with:\n      registry-url: '{PRIVATE}'\n", f"env:\n  NPM_CONFIG_REGISTRY: {PRIVATE}\n", f"env:\n  npm_config_registry: {SECRET % 'REGISTRY'}\n"],
+        ".github/dependabot.yml": [f"registries:\n  acme:\n    type: npm-registry\n    url: {PRIVATE}\n"], "renovate.json": ['{"npmrc": "registry=' + PRIVATE + '"}'],
+        "docker/npmrc": [f"registry={PRIVATE}\n"], ".npmrc.docker": ["registry=${NEXUS}/npm/\n"], "ci/setup.sh": ["aws codeartifact login --tool npm --domain acme --repository internal\n"],
         "Dockerfile": [f"RUN npm config set registry {PRIVATE}\n", f"RUN echo registry={PRIVATE} > .npmrc\n", f"RUN npm ci --registry={PRIVATE}\n", f'RUN yarn config set npmRegistryServer "{PRIVATE}"\n'],
         "package.json": ['{"scripts": {"setup": "npm install --registry ' + PRIVATE + '"}}']}}
 
@@ -122,15 +130,35 @@ def test_a_registry_that_only_a_command_an_image_or_a_workflow_names(judge, ecos
 
 @pytest.mark.parametrize("ecosystem,file,text", [
     ("pypi", "Dockerfile", "ENV PIP_INDEX_URL=https://pypi.org/simple\n"), ("pypi", "Dockerfile", "RUN pip install --extra-index-url https://download.pytorch.org/whl/cu121 torch\n"),
+    ("pypi", "Dockerfile", "RUN pip install --extra-index-url https://pypi.anaconda.org/scientific-python-nightly-wheels/simple numpy\n"),
     ("pypi", "ci.sh", "pip install --no-index --find-links=dist gadget\n"), ("pypi", "Dockerfile", f"# ENV PIP_INDEX_URL={INDEX}\n"), ("pypi", "tests/Dockerfile", f"ENV PIP_INDEX_URL={INDEX}\n"),
     ("pypi", "Dockerfile", "ARG INDEX=https://pypi.org/simple\nENV PIP_INDEX_URL=${INDEX}\n"), ("pypi", "README.md", f"pip install --index-url {INDEX} gadget\n"), ("pypi", "deploy.yml", "index: 0\nindex_url: search\n"),
-    ("npm", "Dockerfile", f"ENV REGISTRY={PRIVATE}\n"), ("npm", "deploy.yml", "with:\n  registry: https://ghcr.io\n"), ("npm", "release.yml", "with:\n  registry-url: https://registry.npmjs.org\n"),
+    ("npm", "Dockerfile", f"ENV REGISTRY={PRIVATE}\n"), ("npm", ".cargo/config.toml", '[source.acme]\nregistry = "https://cargo.acme.dev/index"\n'), ("npm", "deploy.yml", "with:\n  registry: https://ghcr.io\n"), ("npm", "release.yml", "with:\n  registry-url: https://registry.npmjs.org\n"),
     ("npm", "test.sh", 'LOCAL="http://localhost:4873"\npnpm_config_registry="$LOCAL" pnpm install\nnpm_config_registry=http://127.0.0.1:4873 npm ci\n'), ("npm", "docs.yml", "run: npm ci --registry https://npm.example.com\n"),
-    ("npm", "package.json", '{"publishConfig": {"registry": "' + PRIVATE + '"}}')])
+    ("npm", "package.json", '{"publishConfig": {"registry": "' + PRIVATE + '"}}'), ("npm", "Makefile", "registry = $(ACCOUNT).dkr.ecr.us-east-1.amazonaws.com\n"), ("npm", "src/run.ts", "const at = process.env.npm_config_registry;\n"),
+    ("npm", "yarn.lock", f'# yarn lockfile v1\n"@acme:registry {PRIVATE}"\n'), ("pypi", "weather.yaml", "uv_index: 5\n"), ("pypi", "Dockerfile", "RUN poetry source add --priority=supplemental PyPI && poetry install\n"),
+    ("pypi", "ci.sh", "aws codeartifact login --tool npm --domain acme --repository internal\n"), ("npm", "ci.sh", "aws codeartifact login --tool twine --domain acme --repository internal\n"),
+    ("pypi", "tasks.py", "NAMES = ['PIP_INDEX_URL', 'UV_DEFAULT_INDEX']\n"), ("pypi", ".github/workflows/ci.yml", "env:\n  UV_INDEX_STRATEGY: unsafe-best-match\n  PIP_NO_INDEX: 1\n")])
 def test_a_line_that_names_no_other_supplier(judge, ecosystem, file, text):
     judge({**(OF_NPM if ecosystem == "npm" else OF_PIP), file: text}, "gadget")
     repository(judge.root)
     assert judge({}, f"{ecosystem}:gadget") == {f"{ecosystem}:gadget": "public"}
+
+
+def test_an_environment_file_that_git_ignores(judge):
+    """A password stands in it, so nobody commits it, and the same address supplies this very computer."""
+    judge({**OF_PIP, "api/requirements.txt": "gadget\n", ".gitignore": ".env\n", "api/.env": f"PIP_EXTRA_INDEX_URL={INDEX.replace('//', '//bot:{WORD}@')}\n"}, "gadget")
+    repository(judge.root)
+    assert judge({}, "pypi:gadget", "pypi:requests") == {"pypi:gadget": "unsure", "pypi:requests": "public"}
+    assert judge.why({}, "pypi:gadget") == "pypi.acme.dev may supply it (api/.env)"
+
+
+@pytest.mark.parametrize("line", ["npm set @acme:registry URL", "npm config set -g @acme:registry URL", "npm config set @acme:registry=$NEXUS/npm/",
+                                  'echo "@acme:registry=${CI_API_V4_URL}/groups/7/-/packages/npm/" >> .npmrc'])
+def test_a_command_that_names_a_registry_for_one_scope(judge, line):
+    judge({**OF_NPM, ".gitlab-ci.yml": f"build:\n  script:\n    - {line.replace('URL', PRIVATE, 1) if line.endswith('URL') else line}\n"}, "gadget")
+    repository(judge.root)
+    assert judge({}, "@acme/ui", "@other/ui", "gadget") == {"@acme/ui": "unsure", "@other/ui": "public", "gadget": "public"}
 
 
 def test_a_registry_named_for_one_scope(judge):
@@ -150,6 +178,31 @@ def test_a_public_line_of_the_project_answers_for_a_registry_that_a_workflow_nam
 def test_a_public_supplier_in_a_lockfile_outweighs_what_a_command_names(judge):
     files = {**OF_NPM, "package-lock.json": lock(gadget="registry.npmjs.org"), "Dockerfile": f"RUN npm config set registry {PRIVATE}\n"}
     assert judge(files, "gadget", "other") == {"gadget": "public", "other": "unsure"}
+
+
+def test_a_public_line_says_nothing_about_a_scope(judge):
+    files = {**OF_NPM, ".npmrc": PUBLIC_LINE, "package-lock.json": '{"packages": {}}', "ci.sh": f'echo "@acme:registry={PRIVATE}" >> .npmrc\n'}
+    assert judge(files, "@acme/ui", "gadget") == {"@acme/ui": "unsure", "gadget": "public"}
+
+
+def test_every_index_in_the_header_of_a_compiled_list_counts(judge):
+    header = f"#\n# This file is autogenerated by pip-compile with Python 3.12\n#\n#    pip-compile --index-url=https://pypi.org/simple --extra-index-url={INDEX} --no-emit-index-url requirements.in\n#\n"
+    assert judge({"requirements.txt": f"{header}gadget==1.0\n"}, "pypi:gadget", "pypi:requests") == {"pypi:gadget": "unsure", "pypi:requests": "public"}
+
+
+@pytest.mark.parametrize("hosts", [("npm.acme.dev", "registry.npmjs.org"), ("registry.npmjs.org", "npm.acme.dev")])
+def test_a_name_that_one_of_two_lockfiles_has_in_public(judge, hosts):
+    """A colleague behind the company's mirror wrote the other one."""
+    files = {f"{folder}/package-lock.json": lock(gadget=host) for folder, host in zip("ab", hosts, strict=True)}
+    assert judge(files, "gadget") == {"gadget": "public"}
+
+
+def test_the_projects_own_name_that_the_user_calls_public(judge):
+    """JupyterLab: its examples take the published copies of its own packages, in a lockfile that names no registry."""
+    berry = '__metadata:\n  version: 8\n\n"gadget@npm:3.0.0":\n  version: 3.0.0\n  resolution: "gadget@npm:3.0.0"\n'
+    files = {"package.json": '{"name": "gadget"}', "bench/package.json": '{"dependencies": {"gadget": "3.0.0"}}', "bench/yarn.lock": berry}
+    assert judge(files, "gadget") == {"gadget": "private"} and judge({}, "gadget", public=True) == {"gadget": "public"}
+    assert judge({"bench/yarn.lock": ""}, "gadget", public=True) == {"gadget": "private"}
 
 
 @pytest.mark.parametrize("files", [

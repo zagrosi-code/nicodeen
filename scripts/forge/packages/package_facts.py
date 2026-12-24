@@ -77,6 +77,10 @@ class Facts:
     def known(self) -> bool:
         return not self.why
 
+    def early(self, number: str, has: str = "") -> bool:
+        """Whether a version is a pre-release that nobody gets unasked. Where the latest version is one itself, as with parts of OpenTelemetry, everybody does."""
+        return _ranges.early(self.ecosystem, number, has) and not _ranges.early(self.ecosystem, self.latest)
+
 
 # Saved answers of another shape are asked for again. A new field changes this by itself; raise the number where a field gets another meaning.
 FORMAT = " ".join(["1", *Release._fields, *Facts.__dataclass_fields__])
@@ -237,7 +241,7 @@ def notes(facts: Facts) -> list[str]:
     """Where the changes between versions are written up: the page that the publisher names, and the releases of its repository."""
     host = facts.repository.partition("/")[0]
     releases = f"https://{facts.repository}/{'-/' if host == 'gitlab.com' else ''}releases" if host in ("github.com", "gitlab.com") else ""
-    return [link for link in (facts.changes, releases) if link]
+    return [link for link in dict.fromkeys((facts.changes, releases)) if link]
 
 
 # Saved answers. They stand in the user's own cache folder, not in the project, whose files could otherwise bring good news about bad packages.

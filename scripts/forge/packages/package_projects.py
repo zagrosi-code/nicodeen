@@ -105,7 +105,7 @@ class _Reading:
             source = data[file] if file in data else self.table(file)
             if name == "pnpm-workspace.yaml":  # Where pnpm keeps its overrides since version 10.
                 settings[file] = {key: source.get(key) for key in ("overrides", _npm.CONFIG, "patchedDependencies")}
-            self.workspace("npm", file, _npm.workspaces({"workspaces": source.get("packages")} if name in ("pnpm-workspace.yaml", "lerna.json") else source))
+            self.workspace("npm", file, _npm.workspaces({"workspaces": source.get("packages")} if name == "pnpm-workspace.yaml" else source))
             if found := _npm.catalogs(source, source.get("workspaces")):
                 lists.setdefault(folder, {}).update(found)
                 listed[folder] = file
@@ -153,7 +153,9 @@ class _Reading:
                 for other in _python.dynamic(data):
                     self.take_in(file, other, waiting)
             elif name in ("Pipfile", "hatch.toml"):
-                self.asks(file, (_python.pipfile if name == "Pipfile" else _python.hatch)(file, self.table(file)))
+                data = self.table(file)
+                self.asks(file, (_python.pipfile if name == "Pipfile" else _python.hatch)(file, data))
+                self.supports(file, _python.of_pipenv(data) if name == "Pipfile" else "")
             else:
                 self.lines(file, name, waiting)
         self.found.wanted = [_python.supplied(row, self.found.source_of(row)) if row.ecosystem == "pypi" else row for row in self.found.wanted]
@@ -222,6 +224,7 @@ class _Reading:
         for lock in (*self.found.locks, *self.found.unused):
             if lock.ecosystem == "pypi":
                 chosen[posixpath.dirname(lock.file)] |= {(row.name, row.version) for row in lock.held}
+        sources = {source for file in self.found.requirements for source in self.found.sources_of(file) if source != file}
         for file, read in self.found.requirements.items():
             only = self.constrains(file)
             pins = [_rows.Held("pypi", row.name, version, file, sums=sums) for row, sums in zip(read.rows, read.sums, strict=True) if (version := pinned(row))]
@@ -229,7 +232,7 @@ class _Reading:
             written = not only and (copied or any(source in self.files for source in self.found.sources_of(file)))
             if read.written or written:
                 pins += [_rows.Held("pypi", row.name, "", file, "", row.local, row.mark) for row in read.rows if row.local]
-            if pins:
+            if pins and (only or file not in sources):  # What a tool wrote another file from only asks for packages.
                 self.found.locks.append(_rows.Lock(file, "pip", "pypi", pins, {}, whole=read.written or any(read.sums) or written, installs=not only))
             # Where another file says what is asked for, a line that pins nothing is one that somebody added to this one.
             self.found.wanted += [row._replace(kind="constraints") if only else row for row in read.rows if not written or not row.local and not pinned(row)]

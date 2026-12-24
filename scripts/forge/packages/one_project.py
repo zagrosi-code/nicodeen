@@ -126,12 +126,19 @@ class Project:
         return self._around
 
     def lock_in(self, ecosystem: str, folder: str) -> _rows.Lock | None:
-        """The lockfile that answers for the manifests of a folder: the nearest one that knows it."""
+        """The lockfile that answers for the manifests of a folder: that of its workspace, whatever an older one beside it says, or else the nearest one that knows it."""
         key = ecosystem, folder
         if key not in self._answering:
             places = {place: at for at, place in enumerate(above(folder))}
             known = [lock for lock in self.locks if lock.ecosystem == ecosystem and lock.file not in self.requirements and self._covers(lock, folder)]
-            self._answering[key] = min(known, key=lambda lock: places.get(posixpath.dirname(lock.file), len(places)), default=None)
+            home = self.workspace_of(ecosystem, folder)
+
+            def rank(lock: _rows.Lock) -> tuple[bool, int]:
+                place = posixpath.dirname(lock.file)
+                rules = place == home and (lock.tool != "pnpm" or folder in lock.members)  # pnpm lets each member keep one of its own.
+                return not rules, places.get(place, len(places))
+
+            self._answering[key] = min(known, key=rank, default=None)
         return self._answering[key]
 
     def lock_of(self, row: _rows.Wanted) -> _rows.Lock | None:

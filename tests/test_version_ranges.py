@@ -94,6 +94,16 @@ def test_the_lowest_version_a_range_allows(ranges, ecosystem, text, lowest):
     assert ranges.lowest(ecosystem, text) == lowest
 
 
+@pytest.mark.parametrize("ecosystem,version,has,early", [
+    ("npm", "5.0.0-beta.32", "", True), ("npm", "5.0.0-beta.32", "5.0.0-beta.25", False), ("npm", "5.0.0-rc.1", "5.0.0-beta.25", False), ("npm", "5.0.0-rc2", "5.0.0-rc1", False),
+    ("npm", "5.1.0-beta.1", "5.0.0-beta.25", True), ("npm", "5.0.0-beta.32", "4.24.0", True), ("npm", "5.0.0", "5.0.0-beta.25", False),
+    ("npm", "0.0.0-canary-9f3c1a2b-20240102", "0.0.0-canary-1a2b3c4d-20240101", True), ("npm", "5.0.0-manual.2824fa11", "5.0.0-beta.25", True),
+    ("pypi", "0.59b0", "0.58b0", True), ("pypi", "1.0rc2", "1.0b1", False), ("pypi", "1.0.dev5", "1.0.dev4", False), ("pypi", "banana", "", False)])
+def test_a_pre_release_leads_on_to_those_of_the_same_release(ranges, ecosystem, version, has, early):
+    """npm orders snapshots by the letters of a commit, which says nothing about which one is newer."""
+    assert ranges.early(ecosystem, version, has) is early
+
+
 def test_a_hostile_range_ends_quickly(ranges):
     for text in ("^" * 50_000, "1." * 50_000, " ||" * 50_000, ">=1 " * 50_000 + "x", "1.2.3-" + "a." * 50_000 + "!", "9" * 50_000 + ".0.0"):
         assert ranges.allows("npm", text, "1.0.0") is None

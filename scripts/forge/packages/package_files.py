@@ -21,12 +21,13 @@ from . import package_yaml as _yaml
 MANIFESTS = {"package.json": "npm", "package.yaml": "npm", "package.json5": "npm", "pyproject.toml": "pypi", "setup.cfg": "pypi", "setup.py": "pypi", "Pipfile": "pypi", "hatch.toml": "pypi"}
 REQUIREMENTS = re.compile(r"(?:.*[-_.])?(?:requirements|constraints)(?:[-_.].*)?\.(?:txt|in|lock)")  # Rye writes a `requirements.lock`.
 LISTS = {"requirements", "reqs", "constraints"}  # Folders of such files under any name, as in `requirements/base.txt`.
-SETTINGS = {"pnpm-workspace.yaml", ".yarnrc.yml", "lerna.json"}
+SETTINGS = {"pnpm-workspace.yaml", ".yarnrc.yml"}
 INDEXES = {".npmrc", ".yarnrc", "bunfig.toml", ".bunfig.toml", "uv.toml", "pdm.toml", "poetry.toml", "pip.conf", "pip.ini"}  # Files that only say which registries are asked.
 BESIDE = {"tox.ini", "tox.toml", "noxfile.py", ".pre-commit-config.yaml"}  # Files that install packages of their own.
 # Files that run commands, and all those that may hold one. A command may install packages of its own.
-RUNS = r"\.(?:sh|bash|zsh|ps1|cmd|bat|mk)$|(?:^|/)(?:Makefile|[jJ]ustfile|Procfile|Jenkinsfile|(?:[^/]*\.)?(?:Docker|Container)file(?:\.[^/]*)?|tox\.ini|\.husky/[^/_]+)$"
-COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:devcontainer\.json|package\.json|pyproject\.toml|tox\.toml)$")
+RUNS = "|".join((r"\.(?:sh|bash|zsh|ps1|cmd|bat|mk)$", r"(?:^|/)(?:Makefile|[jJ]ustfile|Procfile|Jenkinsfile|(?:[^/]*\.)?(?:Docker|Container)file(?:\.[^/]*)?|tox\.ini)$",
+                 r"(?:^|/)(?:\.husky/[^/_]+|(?:bin|ci|scripts?|tools|\.githooks)/[^/.]+)$"))
+COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:devcontainer\.json|package\.json|(?:pyproject|tox|hatch)\.toml)$")
 OF_YARN = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/.+\.[cm]?js$")  # Code that a project keeps and that yarn runs at each command.
 RUNTIMES = {".nvmrc": "npm", ".node-version": "npm", ".python-version": "pypi"}
 # Folders that stand in for other projects: what they ask for is no part of this one.
