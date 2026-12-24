@@ -138,6 +138,13 @@ def test_standard_library_import_is_not_a_project_caller():
     assert {row["path"]: row["confidence"] for row in rows} == {"real.py": "static", "ambiguous.py": "uncertain"}
 
 
+def test_a_module_of_a_folder_is_no_name_that_leads_nowhere():
+    """Without an __init__.py in `routers`, only the module is here, and its importer uses nothing that it does not name."""
+    files = {"app/utils.py": "def money(): return 1", "app/routers/items.py": "from utils import money", "app/main.py": "from routers import items"}
+    rows = load_zagrosi_module().impact.analyze(files, "app/utils.py", "money", [])["callers"]
+    assert [row["path"] for row in rows] == ["app/routers/items.py"]
+
+
 def test_imports_are_found_in_every_block_as_a_whole_walk_finds_them():
     source = """import a
 def one(x=lambda: 1):

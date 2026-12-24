@@ -133,7 +133,8 @@ class Index:
                 continue  # Python's own module has it, not the one here of the same name.
             # Where one of the two is here, the other is no import that leads nowhere.
             outer = "" if whole or part else module if node.level else self.modules.outer(module)
-            self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*", module=outer))
+            if whole or not part:
+                self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*", module=outer))
             self._link(part, Link(path, name.lineno, "*", local, "namespace", exports, module=submodule if outer and not file else ""))
 
     def _loads(self, path, source):
