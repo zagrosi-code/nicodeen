@@ -182,7 +182,7 @@ def stops(tall: int, high: int, stages: list[list[int]]) -> list[int]:
     return [*places[:MOST], *([end] if top >= end else [])]
 
 
-def walk(page: _browser.Page, size: View) -> Iterator[int]:
+def walk(page: _browser.Page, size: View, go: Callable[[_browser.Page, int, bool], None] = scroll) -> Iterator[int]:
     """Stop through the page, and yield each place once the reader is there. Pages grow as their pictures arrive, so every
     stop measures what is left."""
     last, count = -1, 0
@@ -192,7 +192,7 @@ def walk(page: _browser.Page, size: View) -> Iterator[int]:
         if top is None:
             return
         if top != page.evaluate(PLACE):
-            scroll(page, top, on_stage(top, stages))
+            go(page, top, on_stage(top, stages))
         yield top
         last, count = top, count + 1
 
@@ -218,7 +218,7 @@ def sheet(browser: _browser.Browser, pictures: list[Picture], *, columns: int, s
         for number, item in enumerate(pictures):  # One by one: a browser takes no message of more than 100 MB.
             page.evaluate("(number, data) => { const image = document.images[number]; image.src = `data:image;base64,${data}`; return image.decode(); }", number, base64.b64encode(item.data).decode())
         page.frame()
-        return page.capture()
+        return page.capture(small=True)
     finally:
         page.close()
 

@@ -21,6 +21,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -220,7 +221,7 @@ def _profile_home(browser: Path) -> str | None:
 class Browser:
     """One headless browser for the length of a `with` block."""
 
-    def __init__(self, explicit: str | None = None):
+    def __init__(self, explicit: str | None = None, more: Iterable[str] = ()):
         confined()
         self.path = locate(explicit)
         self._profile = ThrowawayFolder(prefix="nicodeen-browser-", dir=_profile_home(self.path))
@@ -231,7 +232,7 @@ class Browser:
         self._since: dict[str | None, float] = {}  # When the first of them was, by page.
         self._held: set[str] = set()  # Requests a state leaves without an answer.
         self._socket: _Socket | None = None
-        flags = [*FLAGS, f"--user-data-dir={self._profile.name}"]
+        flags = [*FLAGS, *more, f"--user-data-dir={self._profile.name}"]
         if sys.platform == "darwin":
             flags.append("--use-angle=metal")  # Some builds fall back to the processor when headless.
         if hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -471,46 +472,58 @@ class Page:
         self.evaluate("most => Promise.race([document.fonts.ready, new Promise(done => setTimeout(done, most))]).then(() => 0)", max(0, deadline - time.monotonic()) * 1000)
         self.frame()
 
+    def wait(self, seconds: float) -> None:
+        """Let the page go on for a while."""
+        self.browser.listen(seconds)
+
     def frame(self) -> None:
         """Wait for the page to draw what the last call changed."""
         self.evaluate("() => new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); "
                       "setTimeout(done, 500); })")
 
+    def waiting(self) -> set[str]:
+        """The requests that are still open. Streams do not count, nor do frames of other sites and the scripts of workers,
+        whose end is told elsewhere, nor requests that are meant to go unanswered."""
+        asked = {item["requestId"] for item in self.events("Network.requestWillBeSent")
+                 if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
+                 and not (item.get("type") == "Script" and item.get("loaderId") == "")
+                 and (item.get("type") != "Document" or item.get("frameId") == self.target)}
+        ended = {item["requestId"] for item in self.events("Network.loadingFinished", "Network.loadingFailed")}
+        # A script may leave an answer half read, and then it never ends: its first words are enough.
+        begun = {item["requestId"] for item in self.events("Network.responseReceived") if item.get("type") in ("Fetch", "XHR")}
+        return asked - ended - begun - self.browser._held
+
     def quiet(self, deadline: float) -> None:
-        """Wait until no request has been open for a moment, or the deadline. Streams do not count, nor do frames of other
-        sites and the scripts of workers, whose end is told elsewhere, nor requests that are meant to go unanswered."""
-        ended = ("Network.loadingFinished", "Network.loadingFailed")
+        """Wait until no request has been open for a moment, or the deadline."""
         while time.monotonic() < deadline:
-            open_requests = {item["requestId"] for item in self.events("Network.requestWillBeSent")
-                             if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media")
-                             and not (item.get("type") == "Script" and item.get("loaderId") == "")
-                             and (item.get("type") != "Document" or item.get("frameId") == self.target)}
-            open_requests -= {item["requestId"] for item in self.events(*ended)} | self.browser._held
-            # A script may leave an answer half read, and then it never ends: its first words are enough.
-            open_requests -= {item["requestId"] for item in self.events("Network.responseReceived") if item.get("type") in ("Fetch", "XHR")}
-            before = len(self.browser.events)
+            waiting, before = self.waiting(), len(self.browser.events)
             self.browser.listen(QUIET_SECONDS)
-            if not open_requests and not any(event["method"] == "Network.requestWillBeSent"
+            if not waiting and not any(event["method"] == "Network.requestWillBeSent"
                                              for event in self.browser.events[before:]):
                 return
 
     def evaluate(self, function: str, *args: Any, seconds: float = CALL_SECONDS, tools: bool = False) -> Any:
         """Call a JavaScript function in the page with JSON arguments and return its JSON result. With `tools` it may ask what the console can, such as who listens for a click."""
-        result = self.call("Runtime.evaluate", {
-            "expression": _calls(function, args), "awaitPromise": True,
-            "returnByValue": True, "userGesture": True, "includeCommandLineAPI": tools}, seconds)
+        return self._evaluate(function, args, seconds, includeCommandLineAPI=tools)
+
+    def _evaluate(self, function: str, args: Iterable[Any], seconds: float = CALL_SECONDS, **options: Any) -> Any:
+        result = self.call("Runtime.evaluate", {"expression": _calls(function, args), "awaitPromise": True, "returnByValue": True, "userGesture": True, **options}, seconds)
         if details := result.get("exceptionDetails"):
             raise BrowserError("Script error in the page: "
                                + str(details.get("exception", {}).get("description") or details.get("text"))[:500])
         return result["result"].get("value")
 
     def capture(self, box: tuple[float, float, float, float] | None = None, *, kind: str = "png",
-                transparent: bool = False) -> bytes:
-        """An image of the viewport, or of a box given as x, y, width and height from the top of the page."""
-        params: dict[str, Any] = {"format": kind, **({"quality": 84} if kind != "png" else {})}
+                transparent: bool = False, small: bool = False, scale: float = 1) -> bytes:
+        """An image of the viewport, or of a box given as x, y, width and height from the top of the page, `scale` pixels to one of the page.
+        A PNG that is written to a file is worth the time that makes it `small`; one that is only read comes several times faster without."""
+        params: dict[str, Any] = {"format": kind, **({"quality": 84} if kind != "png" else {"optimizeForSpeed": not small})}
         if box:
             x, y, width, height = box
-            params |= {"clip": {"x": x, "y": y, "width": width, "height": height, "scale": 1}, "captureBeyondViewport": True}
+            params |= {"clip": {"x": x, "y": y, "width": width, "height": height, "scale": scale}, "captureBeyondViewport": True}
+        elif scale != 1:
+            seen = self.call("Page.getLayoutMetrics")["cssVisualViewport"]
+            params["clip"] = {"x": seen["pageX"], "y": seen["pageY"], "width": seen["clientWidth"], "height": seen["clientHeight"], "scale": scale * seen["scale"]}
         if transparent:
             self.call("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
         try:
@@ -545,7 +558,7 @@ class Page:
 
         if finger:
             touch("touchStart", at(0))
-            self.browser.listen(0.7)
+            self.wait(0.7)
         else:
             mouse("mouseMoved", 0, button="none")
             mouse("mousePressed", 0, clickCount=1)
@@ -598,20 +611,34 @@ class Page:
 
 
 @contextmanager
-def crew(explicit: str | None = None, most: int = 4) -> Iterator[Callable[[Iterable[Callable[[Browser], Any]]], list[Any]]]:
-    """Browsers that share a list of jobs, because nearly all of the work is waiting for a page. The answers keep the jobs' order."""
+def crew(explicit: str | None = None, most: int = 4, more: Iterable[str] = ()) -> Iterator[Callable[[Iterable[Callable[[Browser], Any]]], list[Any]]]:
+    """Browsers that share a list of jobs, because nearly all of the work is waiting for a page. One starts when a job finds none idle.
+    The answers keep the jobs' order."""
     idle: queue.SimpleQueue[Browser] = queue.SimpleQueue()
+    turn, leaving, more = threading.Lock(), False, tuple(more)
+
+    def start() -> Browser:
+        own = Browser(explicit, more)
+        with turn:
+            if not leaving:
+                return running.enter_context(own)
+        own.close()
+        raise BrowserError("The browsers were closed while this one started.")
 
     def work(job: Callable[[Browser], Any]) -> Any:
-        own = idle.get()
+        try:
+            own = idle.get_nowait()
+        except queue.Empty:
+            own = start()
         try:
             return job(own)
         finally:
             idle.put(own)
 
-    most = max(1, min(most, os.cpu_count() or 1))
     # Leaving early closes the browsers first, which frees the threads that wait for them.
-    with ThreadPoolExecutor(most) as pool, ExitStack() as running:
-        for _ in range(most):
-            idle.put(running.enter_context(Browser(explicit)))
-        yield lambda jobs: list(pool.map(work, jobs))
+    with ThreadPoolExecutor(max(1, min(most, os.cpu_count() or 1))) as pool, ExitStack() as running:
+        try:
+            yield lambda jobs: list(pool.map(work, jobs))
+        finally:
+            with turn:
+                leaving = True

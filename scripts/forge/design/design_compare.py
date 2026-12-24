@@ -1,0 +1,190 @@
+"""The `design compare` command: every screen of a site before and after a change, as a short answer for an agent and a page for a person."""
+from __future__ import annotations
+
+from collections.abc import Callable
+import json
+import os
+from pathlib import Path, PurePosixPath
+import time
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+from ..changes import provenance
+from ..core import storage
+from . import browser as _browser
+from . import compare_report, compare_screen, design_plan, held_page, site_pages, version_servers
+from . import design as _design
+from . import design_look as _look
+from .compare_report import Look, listed
+from .design_versions import Versions, versions
+from .site_pages import Place
+
+SHOWN = {".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm"}  # Files that a page may show.
+RIGHT = "words => { try { document.createDocumentFragment().querySelector(words); return true; } catch { return false; } }"  # Whether they are a CSS selector.
+
+
+def compare(args) -> int:
+    return _design._answer(_compare, args)
+
+
+def _plan(args, home: Path) -> design_plan.Plan | None:
+    """The plan that was named, or else the one that is there."""
+    if args.plan or args.page:
+        if args.plan and args.page:
+            raise ValueError("Name the pages to compare, or a --plan that lists them, not both.")
+        return design_plan.load(args.plan) if args.plan else None
+    names = ["design.json"] if (home / "design.json").is_file() else (provenance.git(home, "ls-files", "--cached", "--others", "--exclude-standard", "--", "*/design.json", check=False) or "").splitlines()
+    plans = []
+    for name in names:
+        try:
+            found = json.loads((home / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(found, dict) and "screens" in found:
+            plans.append(name)
+    if len(plans) > 1:
+        raise ValueError(f"There are several plans here: {listed(plans)}. Name one with --plan, or name the pages.")
+    return design_plan.load(str(home / plans[0])) if plans else None
+
+
+def _planned(plan: design_plan.Plan, chosen: list[str], running: bool) -> list[Place]:
+    """The screens and states of a plan, or those of them that were named."""
+    if missing := {*chosen} - {name for state in plan.states for name in (state.screen, state.label)}:
+        raise ValueError(f"{plan.path} has no screen named {listed(sorted(missing))}.")
+    places = []
+    for state in plan.states:
+        if chosen and not {state.screen, state.label} & {*chosen}:
+            continue
+        where = state.how["open"]
+        if _design.ADDRESS.match(where) and not running:
+            raise ValueError(f"“{state.label}” opens an address, which shows one version only. {version_servers.advice(plan.root)}")
+        path = site_pages.path_of(where) if _design.ADDRESS.match(where) else f"/{where.lstrip('/')}"
+        file = path.split("#")[0].split("?")[0].lstrip("/")
+        places.append(Place(state.label, path, state.how, not state.name, state.screen, own=f"{file}index.html" if not file or file.endswith("/") else file))
+    return places
+
+
+def _named(pages: list[str], both: Versions, running: bool, home: str | None) -> list[Place]:
+    """The pages that were named, as files or by their address."""
+    places = []
+    for page in pages:
+        if running:
+            path = site_pages.path_of(page) if _design.ADDRESS.match(page) else f"/{quote(page.lstrip('/'), safe='/?&=#%')}"
+            places.append(Place(path, path))
+            continue
+        file = storage.resolve_path(page)
+        if not file.is_relative_to(both.now.folder):
+            raise ValueError(f"{file} is not inside {both.now.folder}. Name the folder of the site with --root.")
+        name = file.relative_to(both.now.folder).as_posix()
+        if not file.is_file() and not (both.before.folder / name).is_file():
+            raise ValueError(f"There is no {page}, neither now nor before.")
+        places.append(site_pages.file_place(both.now.folder, name, home))
+    return places
+
+
+def _found(both: Versions, share: Callable[..., list[Any]], running: bool, home: str | None) -> list[Place]:
+    """The pages to look at when nobody named any."""
+    if running:
+        paths, more = site_pages.linked(share, [side.address or side.open("") for side in (both.now, both.before)])
+        if more:
+            both.notes.append(f"{more} more pages are linked and were not looked at. Name those that matter: design compare / /pricing …")
+        return [Place(path, path) for path in paths]
+    folder = both.now.folder
+    names = site_pages.kept(folder, both.changed) if both.changed is not None else [path.relative_to(folder).as_posix() for path in sorted(folder.rglob("*.htm*"))]
+    if not names:
+        raise ValueError(f"Found no page in {folder} that a browser can open by itself. {version_servers.advice(folder)}")
+    if left := names[site_pages.MOST:]:
+        both.notes.append(f"Not looked at: {listed(left, 5)}. Name pages to look at those alone.")
+    return [site_pages.file_place(folder, name, home) for name in names[:site_pages.MOST]]
+
+
+def _meant(values: list[str], places: list[Place], share: Callable[..., list[Any]]) -> tuple[set[str], str | None]:
+    """The screens that were meant to change, and the selectors of the elements that were."""
+    names: dict[str, str] = {}
+    for place in places:
+        for name in (place.label, place.screen, place.path, PurePosixPath(place.path).stem):
+            names.setdefault(name.casefold(), name)
+    screens, selectors = set(), []
+    for value in values:
+        if value.casefold() in names:
+            screens |= {place.label for place in places if value.casefold() in {name.casefold() for name in (place.label, place.screen, place.path, PurePosixPath(place.path).stem)}}
+        elif value != "nothing":
+            selectors.append(value)
+
+    def right(browser: _browser.Browser) -> list[bool]:
+        page = browser.page()
+        try:
+            return [page.evaluate(RIGHT, words) for words in selectors]
+        finally:
+            page.close()
+
+    if selectors:
+        for words, fine in zip(selectors, share([right])[0]):
+            if not fine:
+                raise ValueError(f"--meant {words} is neither a screen here nor a CSS selector. The screens: {listed(place.label for place in places)}.")
+    return screens, ", ".join(selectors) or None
+
+
+def _root(args, plan: design_plan.Plan | None) -> Path:
+    """The folder whose versions are compared."""
+    if args.root:
+        return storage.existing_path(args.root)
+    if plan:
+        return plan.root
+    here, files = storage.resolve_path("."), [storage.resolve_path(page) for page in args.page if not _design.ADDRESS.match(page) and not page.startswith("/") or Path(page).is_file()]
+    if all(file.is_relative_to(here) for file in files):
+        return here
+    return Path(os.path.commonpath([file.parent for file in files]))
+
+
+def _compare(args) -> int:
+    sizes = [_look.view(width) for width in args.width] or list(_look.VIEWS)
+    if any(not 200 <= size.width <= 3840 for size in sizes):
+        raise ValueError("Widths run from 200 to 3840 pixels.")
+    if args.after is None and (address := next((page for page in args.page if _design.ADDRESS.match(page)), None)) and not args.serve:
+        if not args.before:
+            raise ValueError(f"{address} shows one version only. {version_servers.advice(storage.resolve_path('.'))}")
+        args.after = f"{urlsplit(address).scheme}://{urlsplit(address).netloc}"
+    plan = _plan(args, storage.resolve_path(args.root or "."))
+    root, start = _root(args, plan), time.time() * 1000
+    with versions(root, args.before, args.after, args.serve) as both, _browser.crew(args.browser, more=held_page.FLAGS) as share:
+        running = not (both.now.folder and both.before.folder)
+        if both.changed == set():
+            return _design._print({"success": True, "compared_with": both.named, "changed": []}, 0, lambda data: [
+                f"Nothing to compare: no file in {root} differs from {data['compared_with']}. An older one goes by --before, such as --before HEAD~1."])
+        home = "" if args.root or plan else None
+        places = _planned(plan, args.screen, running) if plan else _named(args.page, both, running, home) if args.page else _found(both, share, running, home)
+        if running:
+            share([lambda _, url=side.address + place.path: version_servers.warm(url) for place in places for side in (both.before, both.now) if side.address])
+        screens, selectors = _meant(args.meant, places, share)
+
+        def look(place: Place, size: _look.View, dark: bool, light: bytes | None, browser: _browser.Browser) -> Look | None:
+            files: list[str] | None = None
+
+            def same() -> bool:
+                nonlocal files
+                files = differing()
+                return files == []
+
+            how = {**place.how, **({"dark": True} if dark else {}), **({"still": True} if args.still else {})}
+            with both.open(place.home) as (before, now, differing):
+                got = compare_screen.compare(browser, before + place.path, now + place.path, size, how, start, whole=place.whole, meant=selectors, same=same, sharp=bool(args.out), light=light)
+            if size is sizes[-1] and light is None:
+                _design._step(place.label, places)
+            return got and Look(place.label, size.width, bool(how.get("dark")), got, files, place.own, place.label in screens)
+
+        looks = share([lambda browser, job=(place, size, args.dark, None): look(*job, browser) for place in places for size in sizes])
+        # What changed in the light may have changed in the dark too, or there alone, wherever the page has a look for it.
+        again = [(place, found) for place, found in zip(places, looks[len(sizes) - 1::len(sizes)]) if place.whole and not found.dark and found.files != [] and found.got.state in ("changed", "same")]
+        looks += filter(None, share([lambda browser, job=(place, sizes[-1], True, found.got.first): look(*job, browser) for place, found in again]))
+    data = compare_report.answer(looks, both.named, gate=bool(args.meant), notes=[*both.notes, *_unread(both, looks)])
+    return _design._print(data, int(not data["success"]), compare_report.lines)
+
+
+def _unread(both: Versions, looks: list[Look]) -> list[str]:
+    """What changed and no screen here shows, and what changed while they were looked at."""
+    loaded = {file for look in looks for file in look.files or ()} | {look.own for look in looks}
+    left = sorted(name for name in (both.changed or set()) - loaded if PurePosixPath(name).suffix.lower() in SHOWN
+                  and not any(part.startswith(".") or part.lower() in site_pages.ASIDE for part in PurePosixPath(name).parts))
+    return [*([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
+            *([f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {listed(sorted(both.restless))}. Run it again."] if both.restless else [])]

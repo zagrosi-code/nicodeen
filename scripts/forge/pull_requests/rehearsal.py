@@ -44,8 +44,8 @@ def _changed(checkout, env, commit):
 
 
 @contextmanager
-def scratch(source, environment):
-    """A disposable checkout that shares the source's objects, and the environment for Git in it."""
+def scratch(source, environment, within=None):
+    """A disposable checkout that shares the source's objects, `within` a folder or among the system's temporary ones, and the environment for Git in it."""
     env = {key: value for key, value in environment.items() if not key.startswith("GIT_")}
     # Keep hooks, merge drivers, URL rewrites and the source repository's remotes
     # out of the scratch merge. Only the explicit check runs with the user's config.
@@ -53,7 +53,7 @@ def scratch(source, environment):
                  GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                  GIT_AUTHOR_NAME="nicodeen", GIT_COMMITTER_NAME="nicodeen",
                  GIT_AUTHOR_EMAIL="nicodeen@example.invalid", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
-    with ThrowawayFolder(prefix="nicodeen-rehearsal-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-rehearsal-", dir=within) as directory:
         checkout = Path(directory).resolve() / "checkout"
         _git(checkout.parent, setup, "clone", "--shared", "--no-checkout", "--template=", "--", str(source), str(checkout))
         _git(checkout, setup, "remote", "remove", "origin")

@@ -1,0 +1,246 @@
+"""Put what changed on many screens and widths into one short answer: what is wrong now, then what nobody meant, and each change once."""
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, NamedTuple
+
+from ..core import output
+from . import compare_words as _words
+from .compare_screen import Screen, Told
+
+BY_KIND = {"there", "picture", "place"}  # Facts that say nothing of the element, so only elements of a kind are told together.
+MOST, FOLLOWED = 14, 5  # Lines for what changed, and for what merely followed.
+
+
+class Look(NamedTuple):
+    """One comparison that was made."""
+    screen: str
+    width: int
+    dark: bool
+    got: Screen
+    files: list[str] | None  # The changed files it loads, where that is known.
+    own: str | None  # The file of the page itself.
+    meant: bool  # Whether all of this screen was meant to change.
+
+    @property
+    def at(self) -> str:
+        return f"{self.width} px{' in the dark' if self.dark else ''}"
+
+
+def listed(names: Iterable[str], most: int = 8) -> str:
+    """Names in a sentence."""
+    names = list(names)
+    if len(names) > most:
+        names[most - 1:] = [f"{len(names) - most + 1} more"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}" if names else ""
+
+
+def _places(places: Iterable[str]) -> str:
+    """Widths in a sentence, those in the dark last."""
+    light, dark = [], []
+    for place in sorted(dict.fromkeys(places), key=lambda place: int(place.split()[0])):
+        (dark if place.endswith("dark") else light).append(place.split()[0])
+    return " and ".join([*([f"at {listed(light)} px"] if light else []), *([f"in the dark at {listed(dark)} px"] if dark else [])])
+
+
+def _between(sizes: Iterable[float]) -> str:
+    """A number, or the smallest and the largest of several."""
+    rounded = [round(abs(size)) for size in sizes]
+    return f"{min(rounded):,}" if min(rounded) == max(rounded) else f"{min(rounded):,} to {max(rounded):,}"
+
+
+def _by(sizes: list[float], more: str, less: str) -> str:
+    """How much larger or smaller, or how far one way and the other, in one phrase."""
+    parts = ((more, [size for size in sizes if size >= 0.5]), (less, [size for size in sizes if size <= -0.5]))
+    return " or ".join(f"{_between(some)} px {word}" for word, some in parts if some)
+
+
+def _where(looks: Iterable[Look], among: dict[str, list[str]]) -> str:
+    """The widths at which something was found, unless it was at every one its screens were looked at."""
+    found: dict[str, list[str]] = {}
+    for look in looks:
+        found.setdefault(look.screen, []).append(look.at)
+    return "" if all({*places} == {*among[screen]} for screen, places in found.items()) else _places(place for places in found.values() for place in places)
+
+
+@dataclass
+class Group:
+    """One change, on every element, screen and width that has it."""
+    kind: str
+    meant: bool
+    tag: str
+    facts: list[str]
+    found: list[tuple[Look, Told]] = field(default_factory=list)
+
+    @property
+    def screens(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(look.screen for look, _ in self.found))
+
+    @property
+    def names(self) -> list[str]:
+        return list(dict.fromkeys(told.name for _, told in self.found))
+
+    @property
+    def subject(self) -> str:
+        """The element, or what all of them have in common."""
+        says = [f"“{word}”" for word in dict.fromkeys(told.says for _, told in self.found if told.says)]
+        if len(self.names) == 1:
+            return f"{self.names[0]}{f' {says[0]}' if says else ''}"
+        shared = [name for name in self.found[0][1].classes.split() if all(name in told.classes.split() for _, told in self.found)]
+        # With more classes than that, they are the utilities of a framework, and name nothing.
+        kind = ("" if len({told.tag for _, told in self.found}) > 1 else self.tag) + (f".{shared[0]}" if shared and len(shared) < 4 else "") or "elements"
+        count = Counter((look.screen, look.at) for look, _ in self.found).values()
+        return f"{f'{_between(count)} × ' if max(count) > 1 else ''}{kind} (such as {listed(says[:3] or self.names[:2])})"
+
+    @property
+    def what(self) -> list[str]:
+        """Its facts, and by how much the elements grew or moved with them."""
+        sizes = [told.size for _, told in self.found if told.size and told.tag not in ("html", "body")]
+        if sizes and len({(told.name, told.size) for _, told in self.found}) == 1:
+            return [*self.facts, _words.size(sizes[0])]
+        grown = [_by([wide - w for w, _, wide, _ in sizes], "wider", "narrower"), _by([tall - h for _, h, _, tall in sizes], "taller", "shorter")] if sizes else []
+        shifts = {told.shift for _, told in self.found} if self.kind == "own" and not sizes else set()
+        return [*self.facts, *filter(None, grown), *([_words.moved(*next(iter(shifts)))] if len(shifts) == 1 and max(map(abs, *shifts)) >= 1 else [])]
+
+
+def grouped(looks: list[Look], kind: str) -> list[Group]:
+    """The same change on several elements, screens and widths, as one."""
+    found: dict[tuple, Group] = {}
+    for look in looks:
+        for told in look.got.changes:
+            if told.kind == kind:
+                facts, alike = _words.facts(told.facts, told.tag), (told.tag, told.classes) if not told.facts or any(fact.name in BY_KIND for fact in told.facts) else ()
+                group = found.setdefault((look.meant or told.meant, alike, *facts), Group(kind, look.meant or told.meant, told.tag, facts))
+                group.found.append((look, told))
+    return sorted(found.values(), key=lambda group: -len(group.found))
+
+
+def _varied(groups: list[Group]) -> list[list[Group]]:
+    """Bring together what differs only by the width: a headline that grows with the screen has another size on each."""
+    found: dict[tuple, list[Group]] = {}
+    for index, group in enumerate(groups):
+        names = tuple(fact.name for fact in group.found[0][1].facts)
+        same = found.setdefault((group.kind, group.meant, frozenset(group.names), names, group.screens) if names else index, [])
+        same.append(group)
+    return list(found.values())
+
+
+def _line(groups: list[Group], among: dict[str, list[str]]) -> dict[str, Any]:
+    """One change as the answer gives it."""
+    ways = [(_where((look for look, _ in group.found), among), ", ".join(group.what)) for group in groups]
+    found = [pair for group in groups for pair in group.found]
+    return {"kind": groups[0].kind, "meant": groups[0].meant, "screens": list(groups[0].screens), "element": groups[0].subject, "selectors": list(dict.fromkeys(told.name for _, told in found))[:20],
+            "says": "; ".join(f"{what}{f' {where}' if where else ''}" for where, what in ways)}
+
+
+def _followed(looks: list[Look], among: dict[str, list[str]]) -> list[str]:
+    """What only went along: elements that others made larger or smaller, that moved, and pages that grew."""
+    said = [f"{group.subject}: {', '.join(group.what)}{_on(group.screens, among)}" for group in grouped(looks, "then")]
+    if len(said) > FOLLOWED:
+        said[FOLLOWED - 1:] = [f"{output.plural(len(said) - FOLLOWED + 1, 'more element')} took another size"]
+    moved = [(look, told.shift) for look in looks for told in look.got.changes if told.kind == "moved"]
+    if moved:
+        ways = filter(None, (_by([y for _, (_, y) in moved], "down", "up"), _by([x for _, (x, _) in moved], "to the right", "to the left")))
+        said.append(f"what lies around it moved {', '.join(ways) or 'by less than a pixel'}{_on(dict.fromkeys(look.screen for look, _ in moved), among)}")
+    grown = [look for look in looks if look.got.changes and abs(look.got.taller) >= 1]
+    if grown:
+        said.append(f"the page is {_by([look.got.taller for look in grown], 'taller', 'shorter')}{_on(dict.fromkeys(look.screen for look in grown), among)}")
+    return said
+
+
+def _on(screens: Iterable[str], among: dict[str, list[str]]) -> str:
+    """On which screens, where that isn't clear from there being one."""
+    screens = list(screens)
+    return "" if len(among) == 1 else f", on {listed(screens, 5)}" if len(screens) < len(among) else ", on every screen"
+
+
+def answer(looks: list[Look], named: str, *, gate: bool, notes: list[str]) -> dict[str, Any]:
+    """The whole answer. With a `gate`, a change that was not meant fails it, as what is wrong now always does."""
+    among: dict[str, list[str]] = {}
+    for look in looks:
+        among.setdefault(look.screen, []).append(look.at)
+    wrong: dict[tuple[str, str], list[Look]] = {}
+    for look in looks:
+        for said in [*look.got.trouble, *([look.got.why] if look.got.state == "lost" and not look.meant else [])]:
+            wrong.setdefault((look.screen, said), []).append(look)
+    states = {state: [screen for screen in among if any(look.screen == screen and look.got.state == state for look in looks)] for state in ("changed", "new", "lost", "absent")}
+    changes = [_line(groups, among) for groups in _varied(grouped(looks, "own"))]
+    own = {look.screen for look in looks if look.files is not None and look.own in look.files}
+    through = {look.screen: [file for file in look.files if file != look.own] for look in looks if look.files and look.screen in states["changed"] and look.screen not in own}
+    # First what was not meant, or what changed on screens whose own page nobody touched, then what most screens share.
+    changes.sort(key=lambda change: (change["meant"], -sum(screen in through for screen in change["screens"]) * bool(own), -len(change["screens"])))
+    unmeant = gate and any(not change["meant"] for change in changes)
+    return {
+        "success": not wrong and not unmeant, "compared_with": named, "gate": gate,
+        "looked_at": {screen: {"at": places, "opened_before": any(look.got.looked for look in looks if look.screen == screen)} for screen, places in among.items()}, **states,
+        "same": [screen for screen in among if not any(screen in found for found in states.values())],
+        "wrong": [{"screen": screen, "says": said, "at": _where(found, among)} for (screen, said), found in wrong.items()],
+        "changes": changes, "followed": _followed(looks, among), "own": sorted(own), "through": through,
+        "unsteady": {screen: names for screen in among if (names := list(dict.fromkeys(name for look in looks if look.screen == screen for name in look.got.unsteady)))},
+        "unseen": {screen: count for screen in among if (count := max(look.got.unseen for look in looks if look.screen == screen))}, "notes": notes}
+
+
+def _headline(data: dict[str, Any]) -> list[str]:
+    changed, every = data["changed"], len(data["looked_at"])
+    against = f"compared with {data['compared_with']}"
+    if not (changed or data["new"] or data["lost"]):
+        return [f"Nothing changed{'' if every == 1 else f' on {every} screens'}, {against}."]
+    if data["gate"]:
+        stray = list(dict.fromkeys(screen for change in data["changes"] if not change["meant"] for screen in change["screens"]))
+        files = sorted({file for screen in stray for file in data["through"].get(screen, [])})
+        return [f"{listed(stray)} changed in ways that were not meant{f', through {listed(files, 4)}' if files else ''}, {against}." if stray
+                else f"Only what was meant changed, {against}." if changed else f"Nothing else changed, {against}."]
+    said = [f"{listed(changed) if every == 1 else f'{len(changed)} of {every} screens'} changed, {against}."] if changed else [f"No screen that was there before changed, {against}."]
+    if data["through"]:
+        files = sorted({file for files in data["through"].values() for file in files})
+        also = listed(data["through"], 6)
+        if data["own"]:
+            said.append(f"Outside the pages that were edited: {also} changed too, through {listed(files, 4)}.")
+        elif files:
+            said.append(f"No page itself was edited: this comes through {listed(files, 4)}{f', which {also} load' if every > 1 else ''}.")
+    return said
+
+
+def lines(data: dict[str, Any]) -> list[str]:
+    """The answer as text, the most pressing first."""
+    said, every = _headline(data), len(data["looked_at"])
+    if data["wrong"]:
+        said += ["", "Wrong now, and not before:", *(f"- {row['screen']} {row['says']}{' ' + row['at'] if row['at'] else ''}" for row in data["wrong"])]
+    title, left = None, MOST
+    for change in data["changes"]:
+        on = f"On {listed(change['screens'], 6)}" if 1 < every != len(change["screens"]) else "On every screen" if every > 1 else ""
+        now = ("Not meant" if not change["meant"] else "Meant") + (f", {on[0].lower()}{on[1:]}" if on else "") if data["gate"] else on
+        if left and now != title:
+            said += ["", f"{now}:"] if now else [""]
+            title = now
+        if left:
+            left -= 1
+            said.append(f"- {change['element']}: {change['says']}")
+    if more := len(data["changes"]) - MOST + left:
+        said.append(f"- and {output.plural(more, 'more change')}")
+    if data["followed"]:
+        said += ["", "As a result:", *(f"- {line}" for line in data["followed"])]
+    said.append("")
+    if data["new"]:
+        said.append(f"New: {listed(data['new'], 12)}.")
+    if data["same"] and (data["changed"] or data["new"] or data["lost"]):
+        said.append(f"Not changed: {listed(data['same'], 12)}.")
+    if data["absent"]:
+        said.append(f"Opens in neither version: {listed(data['absent'], 12)}.")
+    if hidden := {screen: count for screen, count in data["unseen"].items() if screen in data["same"]}:
+        said.append(f"Styles changed that no picture shows: {listed(f'{count} on {screen}' for screen, count in hidden.items())}.")
+    for screen, names in data["unsteady"].items():
+        said.append(f"Different on each visit, so not compared{f', on {screen}' if every > 1 else ''}: {listed(names, 5)}.")
+    said.append(_looked(data))
+    return [*said, *data["notes"]]
+
+
+def _looked(data: dict[str, Any]) -> str:
+    """What the answer rests on."""
+    looked = data["looked_at"]
+    places = _places(place for one in looked.values() for place in one["at"])
+    unopened = [screen for screen, one in looked.items() if not one["opened_before"]]
+    said = f"Looked at {listed(looked, 12)} {places}."
+    return said if not unopened else f"{said} {'None' if len(unopened) == len(looked) else listed(unopened, 6)} {'loads' if len(unopened) in (1, len(looked)) else 'load'} {'a' if len(unopened) == len(looked) else 'no'} file that changed."

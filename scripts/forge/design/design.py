@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -101,7 +101,8 @@ class _Server(ThreadingHTTPServer):
 
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
-        self.seen: dict[Path, tuple[int, int]] = {}
+        self.address = f"http://127.0.0.1:{self.server_port}"
+        self.seen: dict[Path, tuple[int, int] | None] = {}  # What was asked for, and None for a file that isn't there.
         self.changed: set[str] = set()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -110,25 +111,36 @@ class _Server(ThreadingHTTPServer):
 
     def serves(self, path: Path) -> None:
         """A look or a check opens a page many times over some minutes. Remember a file that is no longer the one served before."""
-        with suppress(OSError):
+        try:
             now = (known := path.stat()).st_mtime_ns, known.st_size
-            if self.seen.setdefault(path, now) != now:
-                self.changed.add(path.name)
+        except OSError:
+            now = None
+        if self.seen.setdefault(path, now) != now:
+            self.changed.add(path.name)
+
+
+@contextmanager
+def _served(folder: Path) -> Iterator[_Server]:
+    """A local server for one folder, on a port of its own."""
+    _browser.confined()
+    server = _Server(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 @contextmanager
 def _site(folder: Path) -> Iterator[str]:
-    """A local server for one folder, on a port of its own."""
-    _browser.confined()
-    server = _Server(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        if server.changed:
-            print(f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {output.printable_text(', '.join(sorted(server.changed)))}. Run it again.", file=sys.stderr, flush=True)
-        server.server_close()
+    """The address of a folder that is served for as long as the block runs, which then tells of files that changed meanwhile."""
+    with _served(folder) as server:
+        try:
+            yield server.address
+        finally:
+            if server.changed:
+                print(f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {output.printable_text(', '.join(sorted(server.changed)))}. Run it again.", file=sys.stderr, flush=True)
 
 
 def _answer(work, args) -> int:

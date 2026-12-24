@@ -24,9 +24,9 @@ BEFORE = """(now, storage) => {
 }"""
 # Where to find the first match for a CSS selector, or for `text=` and words a control or any element shows. Of two with the same words a visitor means the one
 # in sight, and to `press` it, one that a pointer reaches: whatever is see-through, inert or under something else is taken only when nothing better turns up.
-FIND = """async (target, press, stay) => {
+FIND = """async (target, press, stay, late) => {
   const CONTROLS = "a, button, summary, label, input, select, textarea, [role=button], [role=link], [role=tab], [role=option], [role=switch], [role=checkbox], [role=radio], [role^=menuitem], [role=treeitem]", words = target.startsWith("text=") ? target.slice(5).trim().toLowerCase() : null;
-  if (words === null) try { document.createDocumentFragment().querySelector(target); } catch { return null; }
+  if (words === null) try { document.createDocumentFragment().querySelector(target); } catch { return false; }
   const there = el => el.checkVisibility({visibilityProperty: true}) && el.getBoundingClientRect().width;
   // The middle of its first line, and what lies over it there. A link that covers its whole card is what a press on the card's words is meant for.
   const spot = el => { const r = [...el.getClientRects()].find(r => r.width && r.height) ?? el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
@@ -39,8 +39,11 @@ FIND = """async (target, press, stay) => {
   // What lies behind an open dialog is out of reach, so look in there first.
   const pick = late => { const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].filter(el => there(el) && el.checkVisibility({opacityProperty: true})).at(-1);
     for (const scope of open ? [open, document.body] : [document.body]) { const right = inside(scope, clear), any = right || inside(scope, there); if (any) return right || late && any; } };
-  for (let i = 0; i < 60; i++) { const el = pick(i > 9); if (el) { if (!stay) el.scrollIntoView({block: "center", behavior: "instant"}); await new Promise(done => setTimeout(done, 60)); return spot(el); } await new Promise(done => setTimeout(done, 50)); }
-  return null;
+  const el = pick(late);
+  if (!el) return null;
+  if (!stay) el.scrollIntoView({block: "center", behavior: "instant"});
+  await new Promise(done => setTimeout(done, 60));
+  return spot(el);
 }"""
 # Put words into the field that has the focus, in place of what it held. A date, a time or a colour takes no typing, so it gets its value the way a script would give it.
 FILL = """words => {
@@ -197,7 +200,12 @@ def ready(page: _browser.Page, how: dict[str, Any]) -> None:
 
 
 def _find(page: _browser.Page, target: Any, *, press: bool = False, stay: bool = False) -> dict[str, Any]:
-    if not isinstance(target, str) or not (spot := page.evaluate(FIND, target, press, stay)):
+    spot = False
+    for turn in range(60 * isinstance(target, str)):
+        if (spot := page.evaluate(FIND, target, press, stay, turn > 9)) is not None:  # False: no selector at all.
+            break
+        page.wait(0.05)
+    if not spot:
         raise LostStep("found nothing on the page to act on")
     if press and spot["under"]:
         raise LostStep(f"cannot reach what it names, which lies under {spot['under']}")
@@ -219,7 +227,7 @@ def _act(page: _browser.Page, action: str, value: Any) -> None:
         places = [_find(page, value[0], press=True), _find(page, value[1], stay=True)]
         before, finger = page.capture(), page.evaluate("() => navigator.maxTouchPoints > 1")
         page.drag(*places, finger=finger, keep=action == "lift")
-        page.browser.listen(0.35)
+        page.wait(0.35)
         if not page.changed(before, page.capture()):
             raise LostStep(f"moved nothing{' under a finger' if finger else ''}")
     elif action in ("wait", "scroll"):
@@ -242,11 +250,11 @@ def reach(page: _browser.Page, how: dict[str, Any]) -> None:
     for step in how.get("do", []):
         (action, value), = step.items()
         if action == "wait" and isinstance(value, (int, float)):
-            page.browser.listen(min(value, 60_000) / 1000)
+            page.wait(min(value, 60_000) / 1000)
             continue
         try:
             _act(page, action, value)
         except LostStep as exc:
             raise LostStep(f"Step {json.dumps(step, ensure_ascii=False)} {exc}.") from None
         page.quiet(time.monotonic() + 10)  # What a step asks the server for belongs to the state it leads to.
-        page.browser.listen(0.1)
+        page.wait(0.1)

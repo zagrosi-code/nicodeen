@@ -6,8 +6,6 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import closing
 from functools import partial
-import hashlib
-from pathlib import Path
 import re
 import time
 from typing import Any, NamedTuple
@@ -16,6 +14,7 @@ from . import browser as _browser
 from . import design_look as _look
 from . import design_plan
 from . import design_words as _said
+from . import page_script
 
 PROBE, PROBE_SHA256 = "design_probe.js", "54ff100f66b7b20753022fd4db29936c55cf3727590d40255f3fec66497da2d4"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
@@ -133,12 +132,8 @@ CONTRAST = """async (png, rows) => {
 
 
 def probe() -> str:
-    """The page script, refused when its bytes differ from the pinned digest."""
-    path = Path(__file__).with_name(PROBE)
-    data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != PROBE_SHA256:
-        raise ValueError(f"The page probe differs from its pinned digest: {path}")
-    return data.decode("utf-8").rstrip().removesuffix(";")  # It is called as an expression.
+    """The script that looks for faults from inside a page."""
+    return page_script.read(PROBE, PROBE_SHA256)
 
 
 class Findings:

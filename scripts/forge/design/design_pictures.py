@@ -269,7 +269,7 @@ def drawn(browser: _browser.Browser, site: str, folder: Path, shots: list[Shot])
             if problems := page.problems():
                 said += [f"{shot.name}: {problem}" for problem in problems]
             else:
-                storage.write_bytes(folder / f"{shot.name}.png", page.capture(), new_mode=0o644)
+                storage.write_bytes(folder / f"{shot.name}.png", page.capture(small=True), new_mode=0o644)
         finally:
             page.close()
     return said
