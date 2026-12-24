@@ -14,7 +14,7 @@ from attestation_support import commit, forge, git, run
 from test_answers import answer
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
 from test_overnight_units import blocks
-from test_project_ledger import SECTION, plan_auth, record
+from test_project_ledger import SECTION, plan_auth
 from test_questions import ask
 
 SECOND = "section-02-tokens"
@@ -69,7 +69,7 @@ def test_what_only_an_open_section_plans_is_not_proven_by_the_check_of_another(n
         write(night.root / "tests/test_tokens.py", "def test_tokens():\n    assert False\n")
         write(night.root / "src/tokens.py", "def tokens(:\n    HALF DONE\n")
         write(night.root / "src/util.py", "UTIL = True\n")  # Whose it is, no plan says.
-        record(night.runtime, night.root, night.unit)
+        night.prove()
         blocks(night, section=SECOND)()
 
     night.go(side_by_side, night.build(BILLING, REPORTS))
@@ -81,7 +81,7 @@ def test_a_proven_file_that_another_section_broke_is_no_longer_proven(night):
     two_sections(night)
 
     def proves_one_and_breaks_it_with_the_other():
-        record(night.runtime, night.root, night.unit)
+        night.prove()
         commit(night.root, "feat: section 1, proven")
         write(night.root / "src/auth.py", "def sign_in(:\n    HALF DONE\n")
         blocks(night, section=SECOND)()
@@ -95,7 +95,7 @@ def test_a_proven_folder_covers_its_files_whichever_unit_waits(night):
     two_sections(night, owns="src")
 
     def proves_one_and_blocks_the_other():
-        record(night.runtime, night.root, night.unit)
+        night.prove()
         write(night.root / "tests/test_tokens.py", "def test_tokens():\n    assert False\n")
         blocks(night, section=SECOND)()
 
@@ -410,7 +410,7 @@ def test_a_section_that_is_only_begun_is_not_committed_with_the_proven_one(night
     two_sections(night)
 
     def proves_one_and_begins_the_other():
-        record(night.runtime, night.root, night.unit)
+        night.prove()
         write(night.root / "tests/test_tokens.py", "def test_tokens():\n    assert False\n")
         code, said = run(night.runtime, "implement-progress", "--planning-dir", str(night.unit), "--section", SECOND, "--stage", "started")
         assert code == 0, said
@@ -430,7 +430,7 @@ def test_what_a_proven_section_was_checked_with_stays_though_its_record_does_not
     def proves_one_and_blocks_the_other():
         write(night.root / "src/util.py", "def trim(name):\n    return name.strip()\n")
         write(night.root / "package.json", '{"dependencies": {"zod": "4.0.0"}}\n')
-        record(night.runtime, night.root, night.unit, auth="from src.util import trim\n")
+        night.prove(auth="from src.util import trim\n")
         blocks(night, section=SECOND)()
 
     def billing():
@@ -513,6 +513,7 @@ def test_every_change_can_be_set_aside(night, before, after):
         pytest.skip("this disk tells upper and lower case apart")
     if after == "made-runnable" and os.name == "nt":
         pytest.skip("Windows tells by the name what can be run")
+    tree, same, noted = night.runtime.overnight_tree, night.runtime.undo_store.fold_name, {}  # Git can know a file by two spellings.
 
     def stuck():
         if after == "staged-and-gone":
@@ -539,13 +540,19 @@ def test_every_change_can_be_set_aside(night, before, after):
             write(night.root / "src/Button.py", "NEW = True\n")
         else:
             write(night.root / after, '{"half": true}\n')
+        noted.update({same(name): facts for name, facts in tree.contents(
+            night.root, tree.noted(night.root, tree.dirty(night.root, night.project)), ["."]).items()})
 
     end, _ = night.go(stuck, night.build(BILLING, REPORTS))
     assert end.how == "waiting" and git(night.root, "status", "--porcelain") == ""
     assert {name: git(night.root, "show", f"HEAD:{name}") + "\n" for name in before} == before
     assert all((night.root / name).is_file() for name in before)
     assert os.name == "nt" or not os.access(night.root / "tool", os.X_OK), "Windows can run any file."
-    command = night.runtime.overnight_tree.bring_back(night.root, night.aside[AUTH][0])["command"]
+    aside, = night.aside[AUTH]
+    store, state = tree.held(night.root, aside)
+    kept = {same(name): f"{entry.mode} {entry.blob}" for name, entry in night.runtime.undo_plan.tree_entries(store, state["tree"]).items()}
+    assert not {name for name, _ in noted.items() ^ kept.items() if not name.startswith("project/")}, "The runner notes what undo keeps."
+    command = tree.bring_back(night.root, aside)["command"]
     assert (command is None) == (after == "staged-and-gone"), "Nothing was there to come back."
     if command:
         assert run(night.runtime, *helper(command))[0] == 0
@@ -555,12 +562,15 @@ def test_every_change_can_be_set_aside(night, before, after):
                           after, (after, '{"half": true}\n'))
         assert (night.root / name).read_text(encoding="utf-8") == text
         assert os.name == "nt" or os.access(night.root / name, os.X_OK) == (after == "made-runnable")
-        assert not night.runtime.overnight_tree.bring_back(night.root, night.aside[AUTH][0])["files"]
+        assert not tree.bring_back(night.root, aside)["files"]
 
 
-@pytest.mark.parametrize("was, half, ignored", [("tool", "tool/main.py", "tool/orders.db"), ("data/seed.py", "src/main.py", "data")])
+@pytest.mark.parametrize("was, half, ignored", [("tool", "tool/main.py", "tool/orders.db"), ("data/seed.py", "src/main.py", "data"),
+                                                ("Tool", "src/main.py", "tool/orders.db")])
 def test_what_git_ignores_stays_in_the_place_of_a_file_or_a_folder(night, was, half, ignored):
     """Only the page can say then that what was there is gone."""
+    if was == "Tool" and not (night.root / ".GIT").exists():
+        pytest.skip("This disk has room for both `Tool` and `tool`")
     write(night.root / was, "#!/bin/sh\n")
     commit(night.root, "Before")
     write(night.root / ".git/info/exclude", f"{ignored}\n")

@@ -50,13 +50,17 @@ def begin(root: Path, project: Path, folder: Path, asked: Mapping[str, Any], dig
     state = {"version": _unattended.VERSION, "approved": digest, "asked": dict(asked), "billed_to": billed_to, "command": command,
              "started_at": _storage.now_iso(), "ends": ends,
              "from": _tree.tip(root)[1], "decided": sorted(decided(project)), "ours": [], "rounds": [], "waiting": None,
-             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": [], "unfinished": None,
-             "others": {"at": None, "names": []}, "git_refused": None, "unsaved": _copies.make(root, _tree.own(root, project), folder)}
+             "refused_answers": [], "left": {}, "ended": None, "aside": {}, "unproven": [], "owed": {"at": None, "files": {}},
+             "unfinished": None, "others": {"at": None, "files": {}}, "stood": {"check": 0, "at": None, "tree": None},
+             "git_refused": None, "unsaved": _copies.make(root, _tree.own(root, project), folder)}
     if last:  # What it knows of every project here.
         state.update({name: last[name] for name in ("aside", "unproven", "refused_answers")})
+        if owed := last["owed"]["files"]:  # What the user has committed since is theirs.
+            left = {*_tree.dirty(root, None)}
+            state["owed"] = {"at": state["from"], "files": {name: whose for name, whose in owed.items() if name in left}}
     if last and last["asked"]["project"] == asked["project"]:
         same_night = datetime.now(timezone.utc) - datetime.fromisoformat(last["ended"]["at"]) < NIGHT
-        state.update({name: last[name] for name in ("unfinished", "others", "git_refused", *(["ours"] if same_night else []))})
+        state.update({name: last[name] for name in ("unfinished", "others", "stood", "git_refused", *(["ours"] if same_night else []))})
     for old in (BEFORE, ASIDE):
         shutil.rmtree(folder / old, ignore_errors=True)
     if last:
@@ -75,10 +79,12 @@ def unsaved(state: Mapping[str, Any]) -> list[str]:
 
 
 def of_the_user(root: Path, folder: Path, last: Mapping[str, Any] | None, names: list[str]) -> list[str]:
-    """Which of these changed files no session of the last run left behind. One of which nobody can tell is the user's."""
+    """Which of these changed files no session of the last run left behind, or may not have: after one that was cut off, nobody can
+    always tell."""
     if last is None or not last["ended"] and not last["rounds"]:
         return names
     if last["ended"]:
         return [name for name, mark in _tree.marks(root, names).items() if last["left"].get(name) != mark]
     place = _unattended.session_folder(folder, len(last["rounds"]))
-    return [] if _headless.running(place) else [name for name in names if _tree.touched(root / name, _headless.last_word(place))]
+    return [] if _headless.running(place) else [
+        name for name in names if _tree.may_have_changed(root, name, _headless.last_word(place))]

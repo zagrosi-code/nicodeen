@@ -23,6 +23,7 @@ from .overnight_units import Step
 SAID = 4000
 # How a session ended when its own unit may be to blame; after any other ending the same step is simply tried again.
 JUDGED = ("finished", "budget", "hung", "cut")
+COMMITTED = "HEAD"  # What stands for the last check while a unit has recorded no section since work on it began.
 # A commit's title in a session's last message, with the marks of Markdown around the line, or around its first word alone.
 COMMIT = re.compile(r"^[^\w\n]*?([*_`]*)Commit:(?:\1[^\S\n]*(.+?)|[^\S\n]*(.+?)\1)[^\S\n]*$", re.M)
 QUOTED = re.compile(r"([*_`\"']+|[“‘«])((?:(?!\1).)+)(?:\1|[”’»])")
@@ -48,6 +49,7 @@ class Work:
             _tree.commit(self.root, message, never=[*self.never, *others])
         if refused or not self._whole():
             self.state["git_refused"] = _wording.printable_text(" ".join(refused.split()))[-SAID:] if refused else None
+        self._pay()
 
     def commit_rest(self) -> None:
         """Try again what Git refused: what it minded may be gone."""
@@ -57,37 +59,93 @@ class Work:
     def _others(self) -> set[str]:
         """What stood here uncommitted when the unit that is not done yet began: another one built it, and Git refused it."""
         others = self.state["others"]
-        return {*others["names"]} - _tree.committed(self.root, others["at"], others["names"])
+        return {*others["files"]} - _tree.committed(self.root, others["at"], others["files"])
+
+    def _found(self) -> set[str]:
+        """Which files stood here uncommitted when this step began and are the same since: none of its work, whoever commits them."""
+        files = self.state["others"]["files"]
+        return {name for name, mark in _tree.marks(self.root, files).items() if mark == files[name]}
+
+    def _code(self) -> list[str]:
+        """What is not committed here, but for the project's records and the files that say what an agent may do."""
+        return _tree.dirty(self.root, self.project, [*self.never, *_tree.settings(self.root)])
 
     def _unfinished(self) -> list[str]:
         """What the unit that is not done yet changed here."""
         if self.state["unfinished"] is None:
             return []
         others = self._others()
-        return [name for name in _tree.dirty(self.root, self.project, [*self.never, *_tree.settings(self.root)]) if name not in others]
+        return [name for name in self._code() if name not in others]
 
     def _whole(self) -> list[str]:
         """What belongs into a commit, since no unfinished unit left it."""
         unfinished = {*self._unfinished()}
         return [name for name in _tree.dirty(self.root, None, self.never) if name not in unfinished]
 
-    def _proven(self, unit: str | None, names: Collection[str], unsure: bool = False) -> set[str]:
-        """Which of these files some section was recorded with. That is true of all that stood here when this unit's last one was,
-        but for what only its other sections plan: a test that cannot pass yet can stand here before the code it is for. The
-        `unsure` ones, of which nobody can tell whether they changed since, only where they are asked for."""
+    def note_check(self) -> None:
+        """While a session works, note what stands here once its unit has recorded a section: the check of that ran on all of it,
+        whether or not the record names each file. Where something may have changed before this look, nobody knows what stood."""
+        unit = self.state["unfinished"]
+        with suppress(OSError, ValueError):  # The next look tries again.
+            check, written = _units.last_record(self.project, unit) if unit else (0, 0)
+            if check <= self.state["stood"]["check"]:
+                return
+            at, names = _tree.tip(self.root)[1], self._code()
+            tree = _tree.noted(self.root, names)
+            built = {name for commit in _commits.made(self.root, self.state["others"]["at"]) for name in commit["files"]}
+            built -= _tree.within(self.root, built, _tree.own(self.root, self.project))
+            late = any(_tree.may_have_changed(self.root, name, written) for name in {*names, *built})
+            if at == _tree.tip(self.root)[1]:  # Else a commit came in between.
+                self.state["stood"] = {"check": check, "at": at, "tree": None if late else tree}
+                self.save()
+
+    def _stood(self, unit: str) -> str | None:
+        """What stood here when a unit's last section was recorded, as a Git tree. None where nobody saw that in time."""
+        stood = self.state["stood"]
+        return stood["tree"] if stood["check"] >= _units.last_record(self.project, unit)[0] else None
+
+    def _since(self, unit: str) -> set[str] | None:
+        """Every file that is not as it was at a unit's last check. None where nobody can tell, or no check was recorded since work
+        on it began."""
+        with suppress(OSError, ValueError):  # Git threw that tree away, or another program keeps a file to itself.
+            if (tree := self._stood(unit)) not in (None, COMMITTED):
+                return _tree.differing(self.root, tree, _tree.noted(self.root, self._code()))
+        return None
+
+    def _open(self, unit: str, names: Collection[str]) -> set[str]:
+        """Which of these files only sections of a unit plan that are not recorded yet: any of them, where nobody can read its plans."""
+        try:
+            return _units.unbuilt(self.project, unit, _units.standing(self.project, unit), names)
+        except (OSError, ValueError):
+            return {*names}
+
+    def _proven(self, unit: str | None, names: Collection[str]) -> set[str]:
+        """Which of these files some section was recorded with. That is true of all that stands here as it did when this unit's last
+        one was, but for what only its other sections plan: a test that cannot pass yet can stand here before the code it is for."""
         found = _units.proven(self.root, self.project, names)
-        with suppress(OSError, ValueError):  # Records that cannot be read prove nothing.
-            if unit and (at := _units.checked_at(self.project, unit)):
-                later = _units.unbuilt(self.project, unit, _units.standing(self.project, unit), names)
-                found |= {name for name in names if name not in later and not _tree.touched(self.root / name, at, surely=unsure)}
+        if unit and (since := self._since(unit)) is not None:
+            found |= (same := {*names} - since) - self._open(unit, same)
         return found
+
+    def _left(self, unit: str) -> tuple[set[str], set[str] | None]:
+        """What a unit left here that nothing proves, and what of it goes back to how it was at its last check and not to the last
+        commit: None where nobody can tell. That has files, too, which are gone since, or which another unit had built."""
+        names, since = self._unfinished(), set() if self._stood(unit) == COMMITTED else self._since(unit)
+        if since:
+            since -= _tree.committed(self.root, self.state["stood"]["at"], since)
+            # A session can build a second unit, with checks of its own. And undo does not keep what Git ignores by now.
+            since -= (self._open(unit, since) | _units.proven(self.root, self.project, since, after=self.state["stood"]["check"])
+                      | _tree.ignored(self.root, since))
+        return {*names} - self._proven(unit, names) | (since or set()), since
 
     def begin(self, unit: str | None) -> bool:
         """Tell what the next session finds here from what it will change. Returns whether it goes on from unfinished work."""
         if (left := self.state["unfinished"]) and left != unit:  # An answer can send a run to another unit.
             self.make_room(left)
         if fresh := self.state["unfinished"] is None:
-            self.state["others"] = {"at": _tree.tip(self.root)[1], "names": _tree.dirty(self.root, self.project, self.never)}
+            self.state["others"] = {"at": _tree.tip(self.root)[1],
+                                    "files": _tree.marks(self.root, _tree.dirty(self.root, self.project, self.never))}
+            self.state["stood"] = {"check": _units.last_record(self.project, unit)[0] if unit else 0, "at": None, "tree": COMMITTED}
         self.state["unfinished"] = unit
         return not fresh
 
@@ -153,57 +211,89 @@ class Work:
 
     def _name(self, unit: str | None, commits: Iterable[Mapping[str, Any]], done: bool = False) -> None:
         """Hold on to what these commits and earlier ones brought a unit though nothing proves it: nothing once it is done. Without
-        one, the step was about the project's records, and what stood here before was another's."""
-        key, known = (self.asked["project"], unit), {row["commit"] for row in self.state["unproven"]}
+        one, the step was about the project's records."""
+        self._pay()
+        key, found, owed = (self.asked["project"], unit), self._found(), self.state["owed"]["files"]
+        # A run that was cut off right after this comes by here again.
+        named = {(row["commit"], name) for row in self.state["unproven"] for name in row["files"]}
         rows: list[dict[str, Any]] = [*self.state["unproven"], *(
-            {"project": key[0], "unit": unit, **commit} for commit in commits
-            if commit["commit"] not in known)]  # A run that was cut off right after this comes by here again.
+            {"project": key[0], "unit": unit, **commit, "files": {
+                name: steps for name, steps in commit["files"].items() if name not in found and (commit["commit"], name) not in named}}
+            for commit in commits)]
         names = {name for row in rows if (row["project"], row["unit"]) == key for name in row["files"]}
         self.state["unproven"] = _commits.without(rows, key, names if done else (
-            _tree.within(self.root, names, _tree.own(self.root, self.project)) | self._proven(unit, names)
-            | (set() if unit else {*self.state["others"]["names"]})))
+            _tree.within(self.root, names, _tree.own(self.root, self.project)) | self._proven(unit, names)))
+        for name in [name for name, whose in owed.items() if done and (*whose,) == key]:
+            del owed[name]
+
+    def _owe(self, unit: str | None, names: Collection[str]) -> None:
+        """Have the commit that takes these files in named as a unit's work that nothing proves: also one that comes later, since Git
+        refuses them now, and also where the run is cut off right after it."""
+        self._pay()
+        self.state["owed"] = {"at": _tree.tip(self.root)[1],
+                              "files": {**self.state["owed"]["files"], **dict.fromkeys(names, [self.asked["project"], unit])}}
+        self.save()
+
+    def _pay(self) -> None:
+        """Name what commits took in since of the files that are owed a word, whoever made them, but for what is proven by now."""
+        if not (files := self.state["owed"]["files"]):
+            return
+        unit = self.state["unfinished"]
+        proven = self._proven(unit, [name for name, whose in files.items() if whose == [self.asked["project"], unit]])
+        files = {name: whose for name, whose in files.items() if name not in proven}
+        for commit in _commits.made(self.root, self.state["owed"]["at"]):
+            for project, by in dict.fromkeys((*files[name],) for name in commit["files"] if name in files):
+                self.state["unproven"].append({"project": project, "unit": by, **commit, "files": {
+                    name: steps for name, steps in commit["files"].items() if files.get(name) == [project, by]}})
+        left = {*_tree.dirty(self.root, None)}
+        self.state["owed"] = {"at": _tree.tip(self.root)[1], "files": {name: whose for name, whose in files.items() if name in left}}
+        self.save()
 
     def keep(self, entry: Mapping[str, Any]) -> None:
         """Commit what a session built. Unfinished work stays for the unit's next session, unless another unit goes on first."""
         unit, step = entry["unit"], _units.choose(self.project)
         if unit is None:
-            self._commit_named(None, _message(entry))
+            left = {*_tree.dirty(self.root, self.project, self.never)} - self._found()
+            self._owe(None, left - self._proven(None, left))
+            self.commit(_message(entry))
             return
-        done, stuck, names = entry["state"] == "done", entry.get("parked") or entry.get("ruled"), self._unfinished()
-        whole = done or entry["how"] == "finished" and not stuck and not _units.halfway(
-            self.project, unit, _units.standing(self.project, unit), names)
+        done, stuck = entry["state"] == "done", entry.get("parked") or entry.get("ruled")
+        whole, names = done or entry["how"] == "finished" and not stuck and not self._left(unit)[0], self._unfinished()
         if not whole and (stuck or step.done or step.unit not in (None, unit)):
-            self.make_room(unit)
+            names = self.make_room(unit)
         elif not whole and entry["how"] != "finished" and not entry["recorded"]:
             return
         self.commit(f"docs: ask how {unit} should go on" if entry.get("parked") else _message(entry),
                     None if whole else self._proven(unit, names))
-        if done or not self._unfinished():
+        if done or not self._unfinished() and not self._left(unit)[0]:
             self.state["unfinished"] = None
 
-    def make_room(self, unit: str) -> None:
-        """Set aside what a unit left unfinished: a check that fails for this one would fail for each that goes on. Its next
-        session hears where it is. Two things are committed and named instead, unless Git refuses that: a file of which nobody can
-        tell whether it changed since the check, since proven code may need it, and what cannot go back to what it was, since a
-        file that Git ignores is in the way."""
-        names = self._unfinished()
-        if unsure := self._proven(unit, names, unsure=True) - self._proven(unit, names):
-            self._commit_named(unit, f"chore: keep what may have changed since the last check of {unit}", unsure)
-            names = self._unfinished()
-        proven = self._proven(unit, names)
-        if aside := _tree.saved(self.root, f"what {unit} left unfinished", [name for name in names if name not in proven]):
+    def make_room(self, unit: str) -> list[str]:
+        """Set aside what a unit left unfinished, since a check that fails for this one would fail for each that goes on: what stood
+        here at its last check is as it was then. Its next session hears where the rest is. That is committed and named instead where
+        nobody knows what stood at the check, since proven code may need some of it, and where it cannot go away, as when a file that
+        Git ignores is in the place of one before. Returns what is left here of the unit's work."""
+        left, since = self._left(unit)
+        if since is None:
+            left, since = self._stays(unit, left), set()
+        if aside := _tree.saved(self.root, f"what {unit} left unfinished", sorted(left)):
             self.aside.setdefault(unit, []).append(aside)
             self.save()  # Before anything goes: a run that is killed right here knows where it all is.
-            _tree.clear(self.root, aside["files"])
-            if stays := {*aside["files"]} & {*self._unfinished()}:
-                self._commit_named(unit, f"chore: keep what {unit} changed where Git ignores a file now", stays)
+            files = {*aside["files"]}
+            _tree.clear(self.root, files - since)
+            _tree.clear(self.root, files & since, self.state["stood"]["tree"])
+        names = self._unfinished()
+        self._stays(unit, {*names} - self._proven(unit, names))
+        names = self._unfinished()
         self.state["unfinished"] = None
+        return names
 
-    def _commit_named(self, unit: str | None, message: str, names: Collection[str] | None = None) -> None:
-        """Commit everything, or only these files, and name it as work that nothing proves."""
-        before = _tree.tip(self.root)[1]
-        self.commit(message, names, records=False)
-        self._name(unit, _commits.made(self.root, before))
+    def _stays(self, unit: str, names: Collection[str]) -> set[str]:
+        """Commit these files as work that nothing proves. Returns those that Git refused."""
+        if names:
+            self._owe(unit, names)
+            self.commit(f"chore: keep what {unit} left unfinished", names, records=False)
+        return {*names} & {*self._unfinished()}
 
 
 def _put(rows: dict[str, list[dict[str, Any]]], unit: str, left: list[dict[str, Any]]) -> None:

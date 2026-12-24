@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import shlex
 import sys
+import time
 
 import pytest
 
 from attestation_support import commit, git, run
+from forge_test_helpers import declare_test_command
 from test_answers import answer
+from test_compact_plan import make_plan
 from test_overnight_run import AUTH, BILLING, REPORTS, Night, nothing
-from test_project_ledger import SECTION, capture, finish, plan_auth, record
+from test_project_ledger import CHECK, SECTION, capture, finish, plan_auth, record, section_record
 from test_questions import ask
 
 SECOND = "section-02-tokens"
@@ -61,6 +65,43 @@ def test_the_same_failure_in_two_sessions_leaves_the_unit_to_the_user(night):
     assert "section-01-normalize last failed" in night.prompts[1] and "check exited 1" in night.prompts[1]
     assert end.how == "waiting" and [entry["unit"] for entry in rounds if "parked" in entry] == [AUTH, AUTH]
     assert f"docs: try {AUTH} again after what other units changed" in night.log()
+
+
+def test_what_a_second_unit_was_recorded_with_outlasts_one_that_is_stuck(tmp_path, monkeypatch):
+    """A session is to build one unit. Where it builds another as well, that has checks of its own."""
+    night = planned(tmp_path, monkeypatch, SECOND)
+    billing = make_plan(night.project / BILLING)
+    for path in (billing / "spec.md", *(billing / "sections").iterdir()):
+        path.write_text(path.read_text(encoding="utf-8").replace("REQ-001", "REQ-002"), encoding="utf-8")
+    declare_test_command(billing, *CHECK)
+    commit(night.root, "A plan for the second unit")
+
+    def builds_another_unit_and_half_a_section():
+        night.prove()
+        capture(night.runtime, night.root, billing, 1, "--section", SECTION)
+        for name in ("src/labels.py", "tests/test_labels.py"):
+            (night.root / name).write_text("LABELS = []\n", encoding="utf-8")
+        green = capture(night.runtime, night.root, billing, 0, "--section", SECTION)
+        section_record(night.runtime, night.root, billing, green["receipt_path"])
+        (night.root / "src/half.py").write_text("HALF = (\n", encoding="utf-8")
+        blocks(night, section=SECOND)()
+
+    night.go(builds_another_unit_and_half_a_section, nothing(how="stopped"))
+    assert [aside["files"] for aside in night.aside[AUTH]] == [["src/half.py"]]
+    assert git(night.root, "ls-files", "src/labels.py", "tests/test_labels.py").splitlines() == ["src/labels.py", "tests/test_labels.py"]
+
+
+def test_the_last_check_of_a_unit_is_read_from_either_kind_of_record(night):
+    """A state-first build writes to the same file at every stage, so the time of that file says little."""
+    units, moment = night.runtime.overnight_units, "2026-12-24T10:00:00+00:00"
+    record(night.runtime, night.root, night.unit)
+    check, written = units.last_record(night.project, AUTH)
+    assert 0 < time.time() - check < 600 and check <= written <= time.time()
+    at = datetime.fromisoformat(moment).timestamp()
+    for sections, found in (({"1": {"completed_at": moment}, "2": {"completed_at": None}}, (at, at + 1)), ({}, (0, 0)),
+                            ({"1": {"completed_at": "soon"}}, (0, 0)), ({"1": "done"}, (0, 0))):
+        (night.project / BILLING / "status.json").write_text(json.dumps({"version": 1, "sections": sections}), encoding="utf-8")
+        assert units.last_record(night.project, BILLING) == found
 
 
 def test_a_unit_that_got_stuck_on_a_check_is_done_once_other_units_cured_it(night):
@@ -143,7 +184,7 @@ def test_a_test_of_a_section_that_waits_does_not_fail_the_units_that_go_on(tmp_p
     commit(night.root, "The second section owns files of its own")
 
     def proves_one_and_asks_about_the_other():
-        record(night.runtime, night.root, night.unit)
+        night.prove()
         (night.root / "tests/test_tokens.py").write_text("def test_tokens():\n    assert False\n", encoding="utf-8")
         assert ask(night.unit, "token-life", "security", "--blocks", SECOND, "--requirement", "REQ-001")[0] == 0
 
@@ -157,7 +198,7 @@ def test_what_a_blocked_section_left_does_not_fail_the_units_that_go_on(tmp_path
     night = planned(tmp_path, monkeypatch, SECOND)
 
     def proves_one_and_blocks_the_other():
-        record(night.runtime, night.root, night.unit)
+        night.prove()
         (night.root / "tests/test_tokens.py").write_text("def test_tokens():\n    assert False\n", encoding="utf-8")
         blocks(night, section=SECOND)()
 
@@ -278,7 +319,7 @@ def test_each_session_can_take_one_step_only(tmp_path, monkeypatch):
     night.unit = night.project / AUTH
 
     def built():
-        record(night.runtime, night.root, night.unit)
+        night.prove()
 
     def finished():
         finish(night.runtime, night.root, night.unit)

@@ -191,8 +191,9 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
         raise ValueError(f"Git ignored {_wording.some(bare)} before the last run and does not now, so a session would commit that. Say in "
                          ".gitignore what stays out, or commit what does not, first.")
     if own := _state.of_the_user(root, folder, last, changed):
+        doubt = " The last run was cut off, so some of that may be its work." if last and last["rounds"] and not last["ended"] else ""
         raise ValueError("Commit your own changes first, or put them where Git ignores them, since sessions commit what they find: "
-                         f"{_wording.some(own)}.")
+                         f"{_wording.some(own)}.{doubt}")
     if last and changed:
         # A run that was cut off is closed first, which it can be only on its own branch.
         built, there = last["asked"], _overnight_branch.away(root, last, also_held=not last["ended"])

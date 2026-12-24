@@ -42,6 +42,13 @@ class Night:
         monkeypatch.setattr(headless, "program", lambda host: host)
         monkeypatch.setattr(headless, "installed", lambda host: True)
         monkeypatch.setattr(runner, "time", SimpleNamespace(time=lambda: self.now, sleep=self._sleep, monotonic=time.monotonic))
+        go_on = runner.Runner.run
+
+        def kept(running):
+            self.runner = running
+            return go_on(running)
+
+        monkeypatch.setattr(runner.Runner, "run", kept)
 
     def _start(self, folder, host, argv, cwd, prompt, env):
         folder.mkdir(parents=True)
@@ -88,6 +95,11 @@ class Night:
                     "version": 1, "mode": "state-first", "final": {"source": "captured", "outcome": "passed"}}), encoding="utf-8")
             return how
         return session
+
+    def prove(self, **files) -> None:
+        """What a session does that records the first section of its unit's plan. The runner looks while that session goes on."""
+        record(self.runtime, self.root, self.unit, **files)
+        self.runner.note_check()
 
     def log(self) -> list[str]:
         return git(self.root, "log", "--reverse", "--format=%s").splitlines()
@@ -340,7 +352,7 @@ def test_what_the_user_does_after_a_crash_stays(night):
     commit(night.root, "Ask")
     with_old_times(night.root.parent / ".claude/settings.json", "{}\n")
     killed_after(night, night.build(AUTH))
-    shutil.copytree(night.root.parent / ".claude", night.root / ".claude")
+    (night.root.parent / ".claude").rename(night.root / ".claude")
     assert answer("return-shipping", "b", path=night.project)[0] == 0
     brief = night.project / "requirements.md"
     brief.write_text(brief.read_text(encoding="utf-8").replace("REQ-003:", "REQ-003, monthly:"), encoding="utf-8")
@@ -357,6 +369,7 @@ def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
         (night.root / name).write_text("Before\n", encoding="utf-8")
     commit(night.root, "Before")
     with_old_times(night.root.parent / "assets/logo.svg", "<svg/>\n")
+    with_old_times(night.root.parent / "photos/shop.svg", "<svg/>\n")
 
     def half():
         (night.root / "half.py").write_text("HALF = True\n", encoding="utf-8")
@@ -366,8 +379,9 @@ def test_what_the_user_adds_or_deletes_after_a_crash_is_not_the_sessions(night):
     (night.root / "drafts/letter.md").unlink()
     (night.root / "src/mine.py").write_text("MINE = True\n", encoding="utf-8")
     shutil.copytree(night.root.parent / "assets", night.root / "src/assets")  # As `cp -Rp` or `rsync -a` does.
+    (night.root.parent / "photos").rename(night.root / "src/photos")  # The file in it has old times only.
     dirty = sorted(night.runtime.overnight_tree.dirty(night.root, night.project))
-    mine = ["drafts/letter.md", "src/assets/logo.svg", "src/mine.py"]
+    mine = ["drafts/letter.md", "src/assets/logo.svg", "src/mine.py", "src/photos/shop.svg"]
     assert dirty == sorted([*mine, "half.py", "old/unused.py"])
     assert night.runtime.overnight_state.of_the_user(night.root, night.folder, night.state(), dirty) == mine
 

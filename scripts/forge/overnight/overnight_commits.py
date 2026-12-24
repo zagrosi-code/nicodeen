@@ -112,7 +112,8 @@ class _Files:
         theirs = self.here.keys() & {*names}
         whole = (all(self._alone(name, key) for name in names)
                  and all(place in theirs for name in names for place in _tree.standing(self.root, name))
-                 and not _tree.within(self.root, _tree.dirty(self.root, None), names)
+                 # Git can know a file by two names that this disk takes for one: `Ä.md` and `ä.md`.
+                 and not _tree.within(self.root, [*_tree.dirty(self.root, None), *(_tree.tracked(self.root, ["."]) - {*names})], names)
                  and all(self._proven(name, before[name]) for name in _tree.within(self.root, names, self.recorded)))
         source = next((row["since"] for row in rows if _tree.contents(self.root, row["since"], names)
                        == {name: was for name, was in before.items() if was}), None) if whole else None

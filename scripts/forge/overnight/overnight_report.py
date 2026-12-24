@@ -328,7 +328,7 @@ def _text(payload: dict[str, Any]) -> list[str]:
     if refusal := payload["git_refused"]:
         lines += _part("Git refused to commit the last work", [refusal[:300]])
     lines += _part("Not committed yet; the next session goes on from it", payload["uncommitted"])
-    lines += _part("Your own changes since. Commit them before the next run", payload["yours"])
+    lines += _part("Your own changes, as far as anyone can tell. Commit them before the next run", payload["yours"])
     lines += _part("Checks that passed and then failed on the same files", [f"`{text}`" for text in payload["flaky"]])
     if cost := payload["cost"]:
         lines += _part("Cost", [_cost_line(cost)])

@@ -108,12 +108,15 @@ def done(project: Path, unit: str) -> bool:
     return found.finished or found.state == "done"
 
 
-def hashed(root: Path, project: Path) -> Iterator[tuple[str, str | None]]:
-    """What the sections of a project were recorded with: each file or folder, as the checkout names it, and its hash."""
+def hashed(root: Path, project: Path, after: float = 0) -> Iterator[tuple[str, str | None]]:
+    """What the sections of a project were recorded with, or those whose check passed after a time: each file or folder, as the
+    checkout names it, and its hash."""
     with suppress(OSError, ValueError):  # Nothing that cannot be read proves anything.
         for unit in _projects.read_manifest(project, []).splits:
             with suppress(OSError, ValueError):
                 for record in _state.load_implementation_state(project / unit)["completed_sections"].values():
+                    if after and _checked(record) < after:
+                        continue
                     target = Path((record.get("input_snapshot") or {}).get("target_dir") or root)
                     for path, saved in _mutable_inputs.hashed_code(record).items() if target.is_relative_to(root) else ():
                         yield (target / path).relative_to(root).as_posix(), saved
@@ -130,36 +133,35 @@ def unchanged(root: Path, recorded: Iterable[tuple[str, str | None]], names: Col
     return {name for name in names if any(_within(name, path) for path in same)}
 
 
-def proven(root: Path, project: Path, names: Collection[str]) -> set[str]:
-    """Which of these files some section of the project was recorded with as they are now."""
-    return unchanged(root, hashed(root, project), names)
+def proven(root: Path, project: Path, names: Collection[str], after: float = 0) -> set[str]:
+    """Which of these files some section of the project was recorded with as they are now, or one that was checked after a time."""
+    return unchanged(root, hashed(root, project, after), names)
 
 
-def checked_at(project: Path, unit: str) -> float:
-    """When the check of the last section that a unit recorded had passed, as a file's time; 0 where none was. It ran on all
-    that stood here then, whether or not a record names it."""
-    times = []
-    with suppress(OSError, ValueError):
-        status = project / unit / _policy.STATUS_FILE
-        rows = (_storage.load_json(status).get("sections") or {} if status.is_file() else
-                _state.load_implementation_state(project / unit)["completed_sections"])
-        for row in rows.values():
-            if exact := (row.get("verification_result") or {}).get("finished_at"):
-                times.append(datetime.fromisoformat(exact))
-            elif row.get("completed_at"):
-                times.append(datetime.fromisoformat(row["completed_at"]) + _unit_evidence.SECOND)
-    return max(times).timestamp() if times else 0
+def last_record(project: Path, unit: str) -> tuple[float, float]:
+    """When the check of the last section that a unit recorded had passed, and when that was written down; zeros where none was.
+    Nothing had changed in between: a record is refused then."""
+    with suppress(OSError, ValueError, AttributeError, TypeError):  # Nothing that cannot be read tells anything.
+        path = project / unit / _policy.STATUS_FILE
+        if path.is_file():
+            rows = (_storage.load_json(path).get("sections") or {}).values()
+        else:
+            path = _state.implementation_state_path(project / unit)
+            rows = _state.load_implementation_state(project / unit)["completed_sections"].values()
+        if closed := [row for row in rows if row.get("completed_at")]:
+            # A state-first build writes to the same file later on, too. Its own words leave out what is less than a second.
+            return max(map(_checked, closed)), min(path.stat().st_mtime, max(_moment(row["completed_at"]) for row in closed) + 1)
+    return 0, 0
 
 
-def halfway(project: Path, unit: str, at: Standing, names: Collection[str]) -> bool:
-    """Whether what a unit left in the checkout may be half of something: none of its sections is recorded, one that is not has
-    begun, or one of these files is for such a section alone, as a test that cannot pass before the user has answered. Else
-    its changes belong to what is recorded, whether or not a record names each file."""
-    if not at.recorded:
-        return True
-    begun = {event["section"] for event in _compatibility.progress_events(project / unit)}
-    return (any(name in begun or receipts for name, receipts in _receipts(project / unit, at.left).items())
-            or bool(unbuilt(project, unit, at, names)))
+def _checked(record: Mapping[str, Any]) -> float:
+    """When the check that a section was recorded with had passed; 0 where its record does not say."""
+    result = record.get("verification_result")
+    return _moment((result.get("finished_at") if isinstance(result, dict) else None) or record.get("completed_at"))
+
+
+def _moment(said: Any) -> float:
+    return datetime.fromisoformat(str(said)).timestamp() if said else 0
 
 
 def unbuilt(project: Path, unit: str, at: Standing, names: Collection[str]) -> set[str]:

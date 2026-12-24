@@ -245,7 +245,7 @@ def test_the_users_own_changes_are_not_the_next_sessions(night, capsys):
     night.go(night.build(AUTH), nothing(how="failed", error="no such model"), nothing(how="failed", error="no such model"))
     (night.root / "mine.py").write_text("MINE = True\n", encoding="utf-8")
     page = text(night, capsys)
-    assert "Your own changes since. Commit them before the next run\n  mine.py\n" in page and "Not committed yet" not in page
+    assert "Your own changes, as far as anyone can tell. Commit them before the next run\n  mine.py\n" in page and "Not committed yet" not in page
     assert "Next: commit your own changes first, then let it go on.\n" in page
 
 

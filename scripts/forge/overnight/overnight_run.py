@@ -240,6 +240,7 @@ class Runner(_work.Work):
             if works := _headless.running(place):
                 _headless.seen(place)
             watch.look()  # Only then, so that a session that is over has been read to its end.
+            self.note_check()
             cut = "unguarded" if self._unguarded(watch.used, started) else None
             if works and not cut and watch.over and time.monotonic() - watch.over > LINGER:
                 _headless.stop(place)
@@ -300,7 +301,8 @@ class Runner(_work.Work):
         if not end:
             commits = _commits.made(self.root, entry["from"], ended)
             kept = _tree.Kept(self.project, before["kept"])
-            entry["put_back"] = kept.put_back(place / "changed", self.asked["decisions"], ended)
+            theirs = _tree.committed(self.root, commits[-1]["commit"] if commits else entry["from"], kept.names(self.root)) if ended else ()
+            entry["put_back"] = kept.put_back(place / "changed", self.asked["decisions"], ended, {self.root / name for name in theirs})
             # Where a session had committed what it changed there, the branch would keep that, and bring it back.
             if names := _tree.committed(self.root, entry["from"], kept.names(self.root)):
                 self.commit("chore: put back what only the user changes", names, records=False)

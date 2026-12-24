@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import suppress
 import os
 from pathlib import Path, PurePosixPath
+import tempfile
 import time
 from typing import Any
 
@@ -115,37 +115,72 @@ def contents(root: Path, commit: str, names: Collection[str]) -> dict[str, str]:
     return {name: " ".join(facts.split()[::2]) for facts, _, name in rows}
 
 
+def tracked(root: Path, names: Collection[str]) -> set[str]:
+    """The files that Git's index has at these paths and in them."""
+    return {*_literally(root, names, "ls-files", "-z").split("\0")} - {""}
+
+
+def ignored(root: Path, names: Collection[str]) -> set[str]:
+    """The files at these paths, and in them, that Git ignores."""
+    return {*_literally(root, names, "ls-files", "-z", "--others", "--ignored", "--exclude-standard").split("\0")} - {""}
+
+
 def exposed(root: Path, names: Collection[str]) -> dict[str, bool]:
     """Which files under these paths, all of which Git ignored once, it does not ignore now, and whether someone has committed
     each of them."""
-    known = {*_literally(root, [name.rstrip("/") for name in names], "ls-files", "-z").split("\0")} - {""}
+    known = tracked(root, [name.rstrip("/") for name in names])
     return {name: name in known for name in sorted(known | within(root, _handover._changed(root), names))}
 
 
-def marks(root: Path, names: Collection[str]) -> dict[str, str]:
+def marks(root: Path, names: Iterable[str]) -> dict[str, str]:
     """What stands at each path, so that a later look can tell whether anyone changed it."""
-    return {name: _handover._mark(root / name, len(names) > _handover.MANY) for name in names}
+    return {name: _handover._mark(root / name, quick=False) for name in names}
 
 
-def standing(root: Path, name: str) -> Iterator[str]:
-    """Every file or link on the disk that is at a path, in a folder there, or where a folder above it would be. A disk that takes
-    two spellings of a name for one has the file at both."""
-    for place in _undo_scan.lineage(name):
-        if _storage.linked(root / place) or os.path.lexists(root / place) and not (root / place).is_dir():
-            yield place
-    if not _storage.linked(root / name):
-        yield from (found.relative_to(root).as_posix() for found in (root / name).rglob("*")
-                    if _storage.linked(found) or not found.is_dir())
+def noted(root: Path, names: Iterable[str]) -> str:
+    """The last commit with these files as they stand here now: a tree that no commit has, which Git keeps for two weeks."""
+    with tempfile.TemporaryDirectory() as folder:
+        def git(*args: str, about: Iterable[str] = ()) -> str:
+            return _undo_store.run_git(root, *args, data=_undo_store.join_names(about), env={"GIT_INDEX_FILE": f"{folder}/index"}).decode()
+
+        mine = {name for name in names if not name.endswith("/")}  # The others are repositories that Git does not know here.
+        # A folder that took a file's place is none of its content, but one that is a repository is what Git knows of it.
+        there = {name for name in mine if _undo_scan.stands(root, name) and (_there(root / name) or os.path.lexists(root / name / ".git"))}
+        git("read-tree", "HEAD")
+        for change, about in (("--force-remove",), mine - there), (("--add", "--replace"), there):
+            if about:
+                git("update-index", *change, "-z", "--stdin", about=about)
+        return git("write-tree", "--missing-ok").strip()  # A clone can leave out what this checkout never needed.
 
 
-def touched(path: Path, moment: float, surely: bool = False) -> bool:
-    """Whether what stands at a path changed after this time, or was deleted, which only the folder it was in can tell. What was
-    moved or copied here with its old times looks like what a program only marked, as those do that keep files in step: that
-    counts, but not `surely`. Windows alone does not say when a file was moved."""
-    while not os.path.lexists(path):
-        path = path.parent
+def differing(root: Path, tree: str, other: str) -> set[str]:
+    return {*str(_provenance.git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", tree, other)).split("\0")} - {""}
+
+
+def _there(path: Path) -> bool:
+    """Whether a file or a link is at a path itself. Behind a link that leads to itself is nothing."""
+    return os.path.lexists(path) and (_storage.linked(path) or not path.is_dir())
+
+
+def standing(root: Path, name: str) -> list[str]:
+    """Every file or link on the disk that is at a path or where a folder above it would be, or else in a folder there. A disk
+    that takes two spellings of a name for one has the file at both."""
+    return ([place for place in _undo_scan.lineage(name) if _there(root / place)]
+            or [found.relative_to(root).as_posix() for found in (root / name).rglob("*") if _there(found)])
+
+
+def later(path: Path, moment: float) -> bool:
+    """Whether a file was written, moved or marked after this time, or something came to a folder or left it."""
     found = path.lstat()
-    return found.st_mtime > moment or not surely and found.st_ctime > moment
+    return max(found.st_mtime, found.st_ctime) > moment
+
+
+def may_have_changed(root: Path, name: str, moment: float) -> bool:
+    """Whether a file may have changed, come here or gone after this time. Only the folders above it tell that it was deleted, or
+    moved here with one of them. They look the same once anything else in them came or went, so then nobody can tell."""
+    places = [place for place in (root / part for part in _undo_scan.lineage(name)) if os.path.lexists(place)]
+    # Windows does not say when a folder was moved, only that something came to the one above it.
+    return any(later(place, moment) for place in (places if places and os.name != "nt" else [*places, root]))
 
 
 def commit(root: Path, message: str, project: Path | None = None, also: Iterable[str] | None = None,
@@ -175,8 +210,7 @@ def commit(root: Path, message: str, project: Path | None = None, also: Iterable
 def _dropped(root: Path) -> set[str]:
     """The files that someone took out of Git though they stand here, since Git ignores them now."""
     gone = str(_provenance.git(root, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=D")).split("\0")
-    there = [name for name in gone if name and _undo_scan.stands(root, name)]
-    return {*_literally(root, there, "ls-files", "-z", "--others", "--ignored", "--exclude-standard").split("\0")} - {""}
+    return ignored(root, [name for name in gone if name and _undo_scan.stands(root, name)])
 
 
 def _commit(root: Path, message: str, names: list[str], dropped: Collection[str]) -> None:
@@ -215,22 +249,22 @@ def saved(root: Path, label: str, names: Iterable[str]) -> dict[str, Any] | None
     return {"state": state["id"], "files": facts["aside"]} if facts["aside"] else None
 
 
-def clear(root: Path, names: Collection[str]) -> None:
-    """Put these files back as the last commit has them. What is not in it goes first: a folder can stand where a file was.
-    Where more than these files stands in the place, that stays, since Git would take away what it ignores there too."""
+def clear(root: Path, names: Collection[str], tree: str = "HEAD") -> None:
+    """Put these files back as the last commit or another tree has them. What is not in it goes first: a folder can stand where a
+    file was, or a file or a link where a folder was, which then comes back with all its files. Where more than these files stands in
+    the place, that stays, since Git would take away what it ignores there too."""
     _literally(root, names, "reset", "--quiet", "HEAD")
-    known = contents(root, "HEAD", names)
+    known, mine = contents(root, tree, names), {*names}
     for path in (root / name for name in names if name not in known):
-        if _storage.linked(path) or not path.is_dir():  # By now a folder can stand where a staged file was,
-            with suppress(FileNotFoundError, NotADirectoryError):  # or a file where its folder was.
-                path.unlink()
+        if _there(path):  # By now a folder can stand where a staged file was, or a file or a link where its folder was.
+            path.unlink()
         for folder in path.parents:
             if folder == root or folder.is_dir() and any(folder.iterdir()):
                 break
             if folder.is_dir():
                 folder.rmdir()
-    _literally(root, [name for name in names if name in known and all(place == name for place in standing(root, name))],
-               "checkout", "--quiet", "HEAD")
+    _literally(root, [name for name in known if all(place == name and name in mine for place in standing(root, name))],
+               "checkout", "--quiet", tree)
 
 
 def ways_back(root: Path, asides: Sequence[Mapping[str, Any]]) -> list[tuple[Mapping[str, Any], dict[str, Any]]]:
@@ -302,14 +336,16 @@ class Kept:
         """Those of them in the checkout, as Git names them."""
         return [path.relative_to(root).as_posix() for path in self.paths() if path.is_relative_to(root)]
 
-    def put_back(self, aside: Path, levels: Mapping[str, str], ended: float | None = None) -> list[str]:
+    def put_back(self, aside: Path, levels: Mapping[str, str], ended: float | None = None, theirs: Collection[Path] = ()) -> list[str]:
         """Undo what changed of that while a session ran, and say what it was. The changed files go into the folder
-        `aside`: the user may have edited one. `levels` is the policy that says which questions may be assumed. What was
-        written after the session `ended`, where that was a while ago, is the user's and stays."""
+        `aside`: the user may have edited one. `levels` is the policy that says which questions may be assumed. What was written
+        after the session `ended`, where that was a while ago, is the user's and stays, and so is what they have committed since,
+        which is `theirs`."""
         found = []
         for name, content in self.held["files"].items():
             path = Path(name)
-            if (now := self._content(path)) != content and not (ended is not None and now is not None and touched(path, ended)):
+            if (now := self._content(path)) != content and path not in theirs and not (
+                    ended is not None and now is not None and later(path, ended)):
                 if now is not None:
                     _storage.write_bytes(aside / path.name, now.encode("latin-1"))
                 if content is None:
@@ -321,7 +357,7 @@ class Kept:
 
     def _questions_back(self, aside: Path, levels: Mapping[str, str], ended: float | None) -> Iterator[str]:
         folder, before = _questions.Place(self.project).folder, self.held["questions"]
-        theirs = {path for path in _storage.entries(folder, "*.json") if ended is not None and touched(path, ended)}
+        theirs = {path for path in _storage.entries(folder, "*.json") if ended is not None and later(path, ended)}
         for path in _storage.entries(folder, "*.json"):
             if path in theirs:
                 continue
