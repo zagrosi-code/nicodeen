@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import shlex
@@ -1162,23 +1163,29 @@ def test_a_command_stops_at_a_closed_record(
     assert_stops_at_a_closed_record(tmp_path / "plan", record, command)
 
 
-def test_a_folder_that_another_command_makes_meanwhile_stops_none(tmp_path: Path, monkeypatch) -> None:
-    """Two commands may start at once on a plan with no records yet, and the first makes their folder at any moment."""
+@pytest.mark.parametrize("removed", [False, True], ids=["makes", "removes"])
+@pytest.mark.parametrize("name", ["implementation", "status.json"])
+def test_a_record_that_another_command_makes_or_removes_meanwhile_stops_none(
+        tmp_path: Path, monkeypatch, name: str, removed: bool) -> None:
+    """Commands may run at once, so the record comes or goes right before each look at the plan in turn."""
     guard = load_zagrosi_module().command_guard
     for moment in count():
-        plan, looks = tmp_path / str(moment), count()
-        plan.mkdir()
+        record, looks = tmp_path / str(moment) / name, count()
+        record.parent.mkdir()
+        make, remove = (record.touch, record.unlink) if record.suffix else (record.mkdir, record.rmdir)
+        if removed:
+            make()
 
-        def after(look: Callable, *args, **options) -> os.stat_result:
+        def after(look: Callable, *args, **options) -> object:
             if next(looks) == moment:
-                (plan / "implementation").mkdir()
+                (remove if removed else make)()
             return look(*args, **options)
 
         with monkeypatch.context() as patch:
-            for name in ("stat", "lstat"):
-                patch.setattr(os, name, partial(after, getattr(os, name)))
-            guard.check_records(plan)
-        if not (plan / "implementation").exists():
+            for module, looking in ((os, "stat"), (os, "lstat"), (os, "scandir"), (io, "open")):
+                patch.setattr(module, looking, partial(after, getattr(module, looking)))
+            guard.check_records(record.parent)
+        if next(looks) <= moment:
             break
     assert moment
 
