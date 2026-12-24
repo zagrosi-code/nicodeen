@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 from collections.abc import Iterable, Iterator
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 
 from ..core import tool_files
@@ -192,6 +193,14 @@ def programs(argv: list[str], path: str | None = None) -> list[str]:
     return [shutil.which(argv[0], path=path) or "", *filter(None, (shutil.which(name, path=path) for name in names))]
 
 
+def _meant(path: Path) -> Iterator[Path]:
+    """A path and, where nothing is there, the files that it stands for: Node runs bench.js by bench, and Windows starts bench.cmd."""
+    yield path
+    with suppress(OSError):
+        if not may_be(path):
+            yield from sorted(file for file in path.parent.iterdir() if file.with_suffix("") == path and file.is_file())
+
+
 def _places(text: str, target: Path) -> Iterator[Path]:
     """The places in the target to which the full paths in a text or a list lead, by whichever name or link."""
     for part in text.split(os.pathsep):
@@ -199,7 +208,7 @@ def _places(text: str, target: Path) -> Iterator[Path]:
         for path in [part] if whole else [found[2] for found in _paths(target).finditer(part)]:
             real = Path(os.path.realpath(path))
             if top := next((folder for folder in (real, *real.parents) if os.path.exists(folder) and folder.samefile(target)), None):
-                yield target / real.relative_to(top)
+                yield from _meant(target / real.relative_to(top))
             elif target.is_relative_to(real) and re.search(rf"(?<![\w.-]){_spelled(target.relative_to(real))}[\\/]", text):
                 yield target  # As in `cd /home/me && python3 shop/run.py`.
 
