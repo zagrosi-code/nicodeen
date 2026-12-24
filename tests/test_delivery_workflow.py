@@ -1,17 +1,15 @@
 """A receiving engineer can trace a partial plan and see a later parent correction."""
 import json
-import subprocess
 import sys
 
-from forge_test_helpers import SCRIPT
+from forge_test_helpers import run_raw
 from test_compact_plan import SECTION
 from test_team_git import git
 from test_team_plans import commit_plan
 
 
 def forge(repo, *args):
-    result = subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], cwd=repo,
-                            capture_output=True, text=True, timeout=60)
+    result = run_raw(*map(str, args), cwd=repo)
     assert result.returncode == 0, (result.stdout, result.stderr)
     return json.loads(result.stdout)
 

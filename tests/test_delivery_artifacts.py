@@ -4,14 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 from types import SimpleNamespace
 import zipfile
 
 import pytest
 
-from forge_test_helpers import SCRIPT, load_zagrosi_module, run_raw
+from forge_test_helpers import load_zagrosi_module, run_raw, run_text
 from test_delivery import git
 
 
@@ -106,9 +104,7 @@ def test_image_receipt_compares_the_qualified_reference(tracked, tmp_path):
 
 
 def markdown_status(repo, *options):
-    return subprocess.check_output(
-        [sys.executable, str(SCRIPT), 'delivery', 'status', '--pr', '42', '--environment', 'uat',
-         '--format', 'markdown', *options], cwd=repo, text=True, timeout=20)
+    return run_text('delivery', 'status', '--pr', '42', '--environment', 'uat', '--format', 'markdown', *options, cwd=repo)
 
 
 def test_markdown_identifies_each_image_repository_with_the_same_digest(tracked):

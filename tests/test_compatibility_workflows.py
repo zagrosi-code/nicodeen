@@ -5,12 +5,11 @@ import builtins
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 
 import pytest
 
-from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red, simulate_detached_host
+from forge_test_helpers import MANUAL_WAIVER, declare_test_command, run_raw, seed_red, simulate_detached_host
 from test_compact_plan import SECTION, forge, invoke, make_plan
 from test_project_commands import BOUND_BY_PERMISSIONS, assert_names_the_cause, link_to_itself, unreadable
 
@@ -87,8 +86,7 @@ def test_malformed_receipt_source_is_rejected_without_execution(forge, tmp_path,
     (saved["baseline"] if kind == "compatibility" else saved)["source"] = source
     path.write_text(json.dumps(saved))
     before = path.read_bytes()
-    result = subprocess.run([sys.executable, str(ROOT / "scripts/zagrosi_skills.py"), *command],
-                            capture_output=True, text=True)
+    result = run_raw(*command)
     assert result.returncode == 1 and not json.loads(result.stdout)["success"], result.stderr
     assert "Traceback" not in result.stderr
     assert path.read_bytes() == before and not marker.exists()

@@ -1,18 +1,16 @@
 """Review handoffs through the public CLI in a real Git checkout."""
 import json
 import os
-import subprocess
 import sys
 
 import pytest
 
-from forge_test_helpers import SCRIPT
+from forge_test_helpers import run_raw
 from test_group_binding import produced, workspace
 
 
 def forge(*args, env=None):
-    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True,
-                          encoding="utf-8", timeout=60, env=env)
+    return run_raw(*map(str, args), env=env)
 
 
 @pytest.mark.parametrize(("outcome", "returncode"), [("success", 0), ("failure", 7), ("timeout", 124)])
