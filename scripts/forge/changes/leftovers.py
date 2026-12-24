@@ -43,7 +43,7 @@ KINDS = {
     "restates": "Comments that say what the next line says",
     "repeats": "Code that exists elsewhere: reuse it",
     "stray-file": "Files nobody asked for",
-    "dependency": "New dependencies: look each one up in its registry, since agents make names up, and name it in the summary",
+    "dependency": "New dependencies: agents make names up, so look them up with `packages check --changed`, and name each in the summary",
 }
 
 HASH = frozenset({".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".ex", ".exs"})

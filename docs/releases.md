@@ -1,5 +1,16 @@
 # Releases
 
+## 0.13.0 — safe packages, and upgrades one tested step at a time
+
+Say “use nicodeen to check this package before we add it”, “use nicodeen to upgrade Next.js” or “use nicodeen to bring our dependencies up to date”. The [guide](https://zagrosi-code-nicodeen.docs7.io/packages) shows what you get.
+
+- **Before an install** you get one answer for each package: fine, look first, stop or not checked, and why. `packages check` asks npm or PyPI and the vulnerability database OSV whether the package exists, how old the version is that you would get, and whether it was given up or withdrawn, runs a script at install, has known vulnerabilities, fits your Node or Python, your other packages and your licence, or has nearly the name of a well-known one. Nothing of the package runs.
+- **What a branch brought in:** `packages check --changed` looks up every package that the lockfiles gained, those that came along with others included. Clean up, Review and Plan use it too.
+- **Upgrades go in steps,** one major version at a time. `packages upgrade next` says what each step mends, which of your packages hold it back, which line to edit, which command of your package manager to run, and where your code uses the package. `packages outdated` puts a whole project in order: fix first, came along, move together, one at a time.
+- **Your own checks run before and after each step.** `packages step` tells what the step broke from what failed before. It stops when the lockfile doesn't fit the manifest or the old version is still installed, because the checks would then prove nothing.
+- It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
+- **Private names stay private.** A name from a private registry or scope is never looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
+
 ## 0.11.3 — finds old names in your instructions
 
 - `doc-check` points out calls to the old skill `usertest` in `AGENTS.md`, `CLAUDE.md` and other instruction files, and names its new name, `user-testing`. On a Mac, the automatic updater reminds you once. Neither edits your files: [what to change](upgrading.md#check-saved-instructions-from-before-0110).

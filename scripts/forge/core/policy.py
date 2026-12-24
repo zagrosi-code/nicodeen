@@ -137,7 +137,7 @@ SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement"
           "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
           "design": "design", "undo": "undo", "guardrails": "guardrails",
           "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
-          "tests": "write-tests"}
+          "tests": "write-tests", "packages": "packages"}
 
 
 def skill_ref(role: str) -> str:

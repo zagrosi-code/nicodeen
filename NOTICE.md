@@ -24,6 +24,11 @@ The following high-level ideas informed this package:
 The [engineering standard](skills/implement/references/engineering.md) follows
 [Ponytail](https://github.com/DietrichGebert/ponytail): trace callers, reuse code, prefer direct flow.
 
+## Data
+
+The well-known names in `known_npm_packages.py` come from
+[npm-high-impact](https://github.com/wooorm/npm-high-impact), MIT License, copyright Titus Wormer.
+
 ## nicodeen Changes
 
 This package adapts those ideas into shared skills and a verified Python runtime:

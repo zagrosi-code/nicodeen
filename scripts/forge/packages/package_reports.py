@@ -176,7 +176,7 @@ def step(report: dict[str, Any]) -> list[str]:
     for row in report["checks"]:
         counts = f", {_output.plural(row['tests']['passed'] + row['tests']['failed'], 'test')}" if row.get("tests") else ""
         lines.append(f"{row['result']}: {row['command']}" + (f": {row['why']}" if "why" in row else "") + f" ({row.get('seconds') or 0:g} s{counts})")
-        lines += [f"  {line}" for line in row.get("said", "").splitlines()[-12:]]
+        lines += [f"  {line}" for line in row.get("said", "").splitlines() if line.strip()][-12:]
     lines += [f"Uncommitted before the step, so keep it out of its commit: {', '.join(report['uncommitted'])}"] if report.get("uncommitted") else []
     return [*lines, *(f"Not covered: {gap}." for gap in report.get("gaps", []))]
 

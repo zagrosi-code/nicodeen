@@ -5,7 +5,7 @@ this file; Claude Code loads it through [`.claude/CLAUDE.md`](.claude/CLAUDE.md)
 
 ## Layout
 
-- `skills/`: the seventeen skills, each with a `SKILL.md`, a Codex listing in
+- `skills/`: the skills, each with a `SKILL.md`, a Codex listing in
   `agents/openai.yaml` and usually a `references/` folder read on demand.
 - `agents/`: Claude Code's subagents.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with
