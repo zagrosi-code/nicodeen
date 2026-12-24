@@ -499,7 +499,8 @@ def test_a_session_on_one_unit_leaves_the_list_of_all_alone(night):
 
 
 @pytest.mark.parametrize("before, after", [
-    ({}, "staged-and-gone"), ({}, "staged-and-a-file-by-now"), ({"tool": "#!/bin/sh\n"}, "file-to-folder"),
+    ({}, "staged-and-gone"), ({}, "staged-and-a-file-by-now"), ({}, "staged-and-a-folder-by-now"),
+    ({"tool": "#!/bin/sh\n"}, "file-to-folder"),
     ({"src/button.py": "OLD = True\n"}, "other-case"), ({"tool": "#!/bin/sh\n"}, "made-runnable"),
     # Finder writes an accent apart from its letter, and Git tells that name with both together.
     ({"Speisen fu\u0308r alle/mittag.json": "{}\n"}, "Speisen fu\u0308r alle/abend.json"),
@@ -523,6 +524,11 @@ def test_every_change_can_be_set_aside(night, before, after):
             git(night.root, "add", "tools/run.py")
             shutil.rmtree(night.root / "tools")
             write(night.root / "tools", "one file instead\n")
+        elif after == "staged-and-a-folder-by-now":
+            write(night.root / "tool", "X = 1\n")
+            git(night.root, "add", "tool")
+            (night.root / "tool").unlink()
+            write(night.root / "tool/main.py", "X = 1\n")
         elif after == "file-to-folder":
             (night.root / "tool").unlink()
             write(night.root / "tool/main.py", "X = 1\n")
@@ -544,6 +550,7 @@ def test_every_change_can_be_set_aside(night, before, after):
     if command:
         assert run(night.runtime, *helper(command))[0] == 0
         name, text = {"staged-and-a-file-by-now": ("tools", "one file instead\n"), "file-to-folder": ("tool/main.py", "X = 1\n"),
+                      "staged-and-a-folder-by-now": ("tool/main.py", "X = 1\n"),
                       "other-case": ("src/Button.py", "NEW = True\n"), "made-runnable": ("tool", "#!/bin/sh\n")}.get(
                           after, (after, '{"half": true}\n'))
         assert (night.root / name).read_text(encoding="utf-8") == text

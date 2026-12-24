@@ -163,7 +163,7 @@ TEST_MANIFEST = {
     "test_overnight_report.py": "31433156b1357d1edca4fc7fbad30a307930d17a73ae6c292ae605028fbcb5df",
     "test_overnight_run.py": "3dae3c9ef77f1c2daef25eb57cc46498103376e007c221358e212d9628676ccb",
     "test_overnight_start.py": "6fdfd0b4d2c303348589bf6c51c12ac99bd46f7dae03c523a41d3033e803971c",
-    "test_overnight_tree.py": "4699f7902a88e0e8bb6f6d0f7c067384ee7eead262c43e140cd6964b01c022ff",
+    "test_overnight_tree.py": "52806f720ad0d954b23a7325021f9d3ce4132e5823e0642e2ca945143f787aae",
     "test_overnight_units.py": "7fc99cd137c38fc698387835b9973b56171e1237eac0f37fc6caa2321553cec6",
     "test_own_change.py": "67781cede8ea33b8779422f613b665218a1c2f36103017fa9e91df60dd163fd7",
     "test_owned_verification.py": "e833084fade68ba8abfd99591aa6ade8171f6785a74c18818f7a805b330d355f",

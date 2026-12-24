@@ -221,8 +221,9 @@ def clear(root: Path, names: Collection[str]) -> None:
     _literally(root, names, "reset", "--quiet", "HEAD")
     known = contents(root, "HEAD", names)
     for path in (root / name for name in names if name not in known):
-        with suppress(FileNotFoundError, NotADirectoryError):  # A file can stand by now where its folder was.
-            path.unlink()
+        if _storage.linked(path) or not path.is_dir():  # By now a folder can stand where a staged file was,
+            with suppress(FileNotFoundError, NotADirectoryError):  # or a file where its folder was.
+                path.unlink()
         for folder in path.parents:
             if folder == root or folder.is_dir() and any(folder.iterdir()):
                 break
