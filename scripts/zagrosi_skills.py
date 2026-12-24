@@ -213,7 +213,7 @@ RUNTIME_MANIFEST = {
     "forge/core/agent_view.py": "d44ad7f14904f30f046e37876981be61930e7e195cc0fe88d581588d7e72d941",
     "forge/core/child_process.py": "88eca8552cab2d924fcaeb68022238e3d1c3332f701436f835ac6dd9e842c000",
     "forge/core/command_args.py": "0ef88105c7e39f78b858a5f57936c15a4882ed50bb4d6ba6fc6ade6da8a36a5f",
-    "forge/core/command_catalog.py": "cbbea44f986d3caa2120d8d059529a04654e4ca4caeb91f9731c30bb43afedcb",
+    "forge/core/command_catalog.py": "a3e4c35d7f5e85e922b0310e111d7e55463d9cd8323de070593701cf52e62518",
     "forge/core/diagnostics.py": "c64e17223795d5a3ad4208ee8c357a55084fe08776bde325e351566ae2e1bbc4",
     "forge/core/evidence_text.py": "e69fb5c13bd465b60e9cc52ee33a5c4769ef36c0dc5774996cf24d7703a7629d",
     "forge/core/git_files.py": "6effd6d5b16cb46d011d96c9baaacf1d5c3e1be10b3c9a82bdb64c0240a3b6a8",

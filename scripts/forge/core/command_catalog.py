@@ -62,12 +62,12 @@ COMMAND_CATALOG = [
     },
     {
         "name": "agent-ready", "phase": "utility",
-        "summary": "Test how agents find code",
+        "summary": "See if agents find code",
         "aliases": [], "examples": ["agent-ready --target-dir . --pretty"],
     },
     {
         "name": "where", "phase": "utility",
-        "summary": "Find what to open first",
+        "summary": "Find code to open",
         "aliases": [], "examples": ["where --target-dir . --pretty invoice reminder"],
     },
     {
