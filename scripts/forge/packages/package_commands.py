@@ -193,7 +193,7 @@ def outdated(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 def step(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if args.when == "end" and args.check:
         raise ValueError("The checks were named when the step began. To take others, begin again.")
-    report = _checks.begin(root, args.check, args.timeout) if args.when == "begin" else _checks.end(root)
+    report = _checks.begin(root, args.check, _checks.TIMEOUT if args.timeout is None else args.timeout) if args.when == "begin" else _checks.end(root, args.timeout)
     return {**report, "next_action": _reports.after_step(args.when, report)}
 
 

@@ -77,3 +77,20 @@ class Answers:
             wants += f" in the place of {row.alias}" if row.kind in OVERRIDES and row.alias else " in the place of every other version" if row.kind in OVERRIDES else ""
             found.append(f"{wants}, and {lock.file} {'has no entry for that range' if fits and row.kind not in _rows.PINS else 'holds ' + (' and '.join(versions) or 'none')}")
         return found
+
+    def held_back(self, before: _one.Project) -> list[str]:
+        """The requests that somebody changed since, and that an override answers with the version that they no longer take."""
+        old, found = {(row.file, row.kind, row.alias or row.name, row.range) for row in before.wanted}, []
+        for row in self.project.wanted:
+            lock, name = self.project.lock_of(row), row.alias or row.name
+            forced = self.forced.get((lock.file, name), []) if lock else []
+            held = self.project.installed(row) if forced and row.kind not in _rows.PINS and (row.file, row.kind, name, row.range) not in old else None
+            if lock and held and _ranges.allows(row.grammar, row.range, held.version) is False:
+                found.append(f"{row.file} asks for {name} {row.range} now, but {forced[0].kind} in {forced[0].file} still decide, so {lock.file} holds {held.version}")
+        return found
+
+
+def disagreeing(project: _one.Project, before: _one.Project | None) -> list[str]:
+    """Why the lockfiles of a project do not hold what its manifests ask for, after a step from `before`."""
+    answers = Answers(project)
+    return [*answers.lagging(), *(answers.held_back(before) if before else [])]

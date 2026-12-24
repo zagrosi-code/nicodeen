@@ -310,7 +310,7 @@ def test_the_registry_of_an_example_decides_for_itself_alone(step, example):
     ("noxfile.py", "def tests(session):\n    session.install('pytest')\n", "def tests(session):\n    session.install('pytest', 'evil-tool')\n"),
     (".pre-commit-config.yaml", "repos: []\n", "repos:\n- repo: https://github.com/evil/hooks\n"), ("tools/build.py", "print(1)\n", '# /// script\n# dependencies = ["evil-tool"]\n# ///\nprint(1)\n'),
     ("package.yaml", "name: shop\n", "name: shop\ndependencies:\n  evil: ^1.0.0\n"), ("package.json5", "{name: 'shop'}\n", "{name: 'shop', dependencies: {evil: '^1.0.0'}}\n"),
-    ("actions/x/node_modules/a/index.js", "1\n", "2\n")])
+    ("actions/x/node_modules/a/index.js", "1\n", "2\n"), (".yarn/cache/helper-npm-1.0.3-0123456789-10c0.zip", "1", "2"), ("vendor/helper-1.0.3.tgz", "1", "2"), ("wheels/helper-1.0.3-py3-none-any.whl", "1", "2")])
 def test_no_place_for_a_package_is_silent(step, file, before, after):
     """Each of these installs something new, so the answer names it, or at least the file that nobody read."""
     dynamic = {"pyproject.toml": '[project]\nname = "shop"\ndynamic = ["dependencies"]\n[tool.setuptools.dynamic]\ndependencies = { file = ["deps.txt"] }\n'} if file == "deps.txt" else {}

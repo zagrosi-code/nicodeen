@@ -240,7 +240,8 @@ def pyproject(file: str, data: dict[str, Any]) -> list[_rows.Wanted]:
     found += _listed([_overridden(name, wanted) for name, wanted in _table(pdm, "resolution", "overrides").items()], file, "override-dependencies")
     poetry = _table(data, "tool", "poetry")
     found += _poetry(_table(poetry, "requires-plugins"), file, "requires-plugins")
-    found += _poetry(_table(poetry, "dependencies"), file, "dependencies")
+    extras = {_rows.python_name(item): name for name, items in reversed(_table(poetry, "extras").items()) for item in (items if isinstance(items, list) else ()) if isinstance(item, str)}
+    found += [row._replace(extra=extras.get(row.name, "") if row.optional else "") for row in _poetry(_table(poetry, "dependencies"), file, "dependencies")]
     found += _poetry(_table(poetry, "dev-dependencies"), file, "dev-dependencies")
     for name, group in _table(poetry, "group").items():
         found += _poetry(_table(group, "dependencies"), file, f"group.{name}")

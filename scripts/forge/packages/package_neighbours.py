@@ -16,6 +16,7 @@ from . import version_ranges as _ranges
 
 BEFORE, TOGETHER = "before this step", "together with this step"
 ROUNDS = 3  # What moves along may be held by others, which move along too.
+MOST = 60  # New packages that are looked up for one plan.
 Demands = dict[str, list[str]]
 
 
@@ -35,6 +36,27 @@ def demands(bench: _verdicts.Judge, facts: _facts.Facts, version: str) -> Demand
         if (row := _python.requirement(line, "", "")) and not row.local and "extra" not in row.marker:
             found[row.name].append(row.range)
     return None if why else dict(found)
+
+
+def brings(bench: _verdicts.Judge, moving: Iterable[tuple[_facts.Facts, str]]) -> list[str]:
+    """What speaks against the packages that these versions bring into a Python project and that no lockfile holds yet, and against what those bring in turn.
+
+    Python's tools build a package without a wheel to learn what it needs, so its code runs before anybody can look at the lockfile. npm's kind writes it without that.
+    """
+    here = {row.name for row in (*bench.project.wanted, *bench.project.held) if row.ecosystem == "pypi"}
+    found: dict[str, _verdicts.Verdict] = {}
+    todo, lines, cut = [pair for pair in moving if pair[0].ecosystem == "pypi"], [], False
+    while todo and not cut:
+        asks = bench.library.client.each(lambda pair: demands(bench, *pair), todo)
+        lines += [f"nobody says what {facts.name} {version} asks for, so what it brings in was not looked up" for (facts, version), wanted in zip(todo, asks, strict=True) if wanted is None]
+        new = {name: ranges[-1] for wanted in asks for name, ranges in (wanted or {}).items() if name not in here and name not in found}
+        cut = len(found) + len(new) > MOST
+        verdicts = bench.answers([_rows.Question("pypi", name, wanted, "pypi", direct=False) for name, wanted in sorted(new.items())[:MOST - len(found)]])
+        found |= {verdict.question.name: verdict for verdict in verdicts}
+        todo = [(verdict.facts, verdict.version) for verdict in verdicts if verdict.facts and verdict.version]
+    lines += [f"{f'{name} {verdict.version}'.rstrip()} would come along and stands in no lockfile yet, so look at it before the command runs: {'; '.join(reason.text for reason in verdict.reasons)}"
+              for name, verdict in found.items() if verdict.reasons]
+    return [*lines, *([f"more than {MOST} packages would come along that stand in no lockfile yet, and only so many were looked up"] if cut else [])]
 
 
 class Neighbours:

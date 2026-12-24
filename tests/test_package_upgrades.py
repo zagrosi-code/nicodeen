@@ -145,7 +145,8 @@ def test_what_a_step_needs_is_named_with_the_version_that_fits(desk):
 
 def test_an_override_that_holds_a_package_is_named(desk):
     report = one(desk, {"1.0.0": "2020-01-01", "2.0.0": "2026-01-01"}, manifest={"overrides": {"helper": "1.0.0"}})
-    assert report["steps"][0]["pinned_by"] == [{"file": "package.json", "kind": "overrides", "range": "1.0.0"}] and len(report["steps"][0]["do"][0]["edit"]) == 1
+    assert report["steps"][0]["pinned_by"] == [{"file": "package.json", "kind": "overrides", "range": "1.0.0"}]
+    assert edits(report["steps"][0]) == [("helper", "^1.0.0", "^2.0.0"), ("helper", "1.0.0", "2.0.0")]
 
 
 def test_a_package_that_came_along_is_renewed_inside_the_ranges_of_others(desk):

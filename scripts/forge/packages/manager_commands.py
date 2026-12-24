@@ -1,20 +1,22 @@
 """How each package manager moves a package: which range to edit, which command writes the lockfile, and which one installs it.
 
-The commands were tried with npm 11, pnpm 11, yarn 1.22 and 4.9, bun 1.3, uv 0.11, Poetry 2.5, PDM 2.26 and Pipenv 2026. Writing a
+The commands were tried with npm 11, pnpm 11, yarn 1.22 and 4.9, bun 1.3, uv 0.11, Poetry 2.5, PDM 2.30 and Pipenv 2026. Writing a
 lockfile runs no script of any npm package, though yarn 1 puts the packages on the disk with it. Python's tools do run code there
 where a version has no wheel: they build it to learn what it needs. What the lockfile brings is checked before `install`.
 """
 
 from __future__ import annotations
 
+import itertools
 import posixpath
 import re
 import shlex
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from . import install_lists as _lists
 from . import package_projects as _projects
 from . import package_rows as _rows
 from . import version_ranges as _ranges
@@ -42,14 +44,8 @@ MANAGERS = {
     "uv": Manager("", "uv lock {exact}", "uv sync --locked --inexact{groups}", "uv tree --invert --package {names}", True),
     "poetry": Manager("poetry lock", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True),
     "poetry 1": Manager("poetry lock --no-update", "poetry update {names} --lock", "poetry install{groups}", "poetry show --tree --why {names}", True),
-    "pdm": Manager("pdm lock --update-reuse", "pdm update --no-sync {names}", "pdm sync{groups}", "pdm list --tree --reverse {names}"),
+    "pdm": Manager("pdm lock --update-reuse", "pdm update --no-sync{groups} {names}", "pdm sync{groups}", "pdm list --tree --reverse {names}"),
     "pipenv": Manager("", "pipenv upgrade --lock-only{groups} {names}", "pipenv sync{groups}", "pipenv graph --reverse"),
-}
-# How an extra or a group is named to these tools, which leave it out otherwise, by the start of the list's name in the manifest.
-GROUPS = {
-    "uv": {"optional-dependencies": " --extra {}", "dependency-groups": " --group {}"},
-    "poetry": {"optional-dependencies": " --extras {}", "dependency-groups": " --with {}", "group": " --with {}"},
-    "pdm": {"optional-dependencies": " -G {}", "dependency-groups": " -G {}", "dev-dependencies": " -G {}"},
 }
 DECIDING = _rows.PINS - {_rows.NESTED}  # The pins that have a say about what the project itself asks for.
 REPLACING = {"overrides", "override-dependencies"}  # Those that stand in for whatever range a package is asked for with.
@@ -139,14 +135,6 @@ def _within(project: _projects.Project, folder: str, command: str) -> str:
     return f"(cd {shlex.quote(shown.as_posix())} && {command})"
 
 
-def _group(tool: str, kind: str) -> str:
-    """What a command has to be told about a list of packages, such as ` --extra test` for `optional-dependencies.test`."""
-    if tool == "pipenv":
-        return {"packages": "", "dev-packages": " --dev"}.get(kind, f" --categories {shlex.quote(kind)}" if kind else "")
-    known, _, name = kind.partition(".")
-    return GROUPS.get(tool.partition(" ")[0], {}).get(known, "").format(shlex.quote(name))
-
-
 class _Group:
     """What moves together: the packages of one lockfile, or those that a manifest without one names."""
 
@@ -154,48 +142,64 @@ class _Group:
         self.project, self.lock, self.folder = project, lock, posixpath.dirname(lock.file if lock else row.file if row else "")
         self.tool, self.commands = manager(project, lock, row)
         self.edits: dict[tuple[str, ...], dict[str, str]] = {}
-        self.names: dict[str, tuple[str, str]] = {}  # Those that a command moves: the version each is to have, as far as this project decides it, and its list.
-        self.kinds: set[str] = set()
-        self.files: set[str] = set()
+        self.names: dict[str, tuple[str, str]] = {}  # Those that a command moves: the version each is to have, as far as this project decides it, and the option for its list.
+        self.peers: dict[str, tuple[str, str]] = {}  # The same for a peer, which moves by itself where another entry asks for the package too.
+        self.moved: list[_rows.Wanted] = []
 
-    def add(self, row: _rows.Wanted, version: str, beyond: Beyond) -> None:
-        """Move what one entry asks for: by a command where its range allows that, else by an edit."""
-        name, forced = row.alias or row.name, row.kind in _rows.PINS
-        self.kinds.add(row.kind)
-        self.files.add(row.file)
-        stuck = self.lock and self.commands and not self.commands.renew and row.kind != "peerDependencies"
-        if stuck or _shut(row, version, beyond, self.tool):
+    def add(self, row: _rows.Wanted, version: str, beyond: Beyond, *, crowded: bool = False) -> None:
+        """Move what one entry asks for: by a command where its range allows that, else by an edit. `crowded` says that such a command would move another copy too."""
+        name, peer, held, commands = row.alias or row.name, row.kind == "peerDependencies", self.project.installed(row), self.commands
+        self.moved.append(row)
+        only_edits = bool(self.lock and commands and (crowded or not commands.renew) and not peer)
+        if only_edits or _shut(row, version, beyond, self.tool):
+            newer = () if self.tool == "uv" else beyond.newer
+            wide, to = raised(row, version), raised(row, version, {*newer, held.version} if only_edits and held else newer)
             edit = {"file": row.catalog or row.file, "kind": f"catalog {row.listed}".strip() if row.catalog else row.kind, "name": name, "from": row.spec or row.range}
             one = tuple(edit.values())
-            if one not in self.edits or row.kind != "peerDependencies":  # Many may point to one entry of a catalog, and peers ask for the least.
-                newer = () if self.tool == "uv" else beyond.newer
-                wide, to = raised(row, version), raised(row, version, newer)
-                self.edits[one] = {**edit, "to": _rows.respelled(row, to), **({"narrower": f"{_rows.respelled(row, wide)} would take a newer version too"} if to != wide else {})}
-            # An edit moves a package by itself, but not where the lockfile keeps to what an override still allows.
-            if not (forced or (self.commands and not self.commands.lock) or self.lock and self.lock.whole and self.tool == "pip"):
+            if one not in self.edits or not peer:  # Many may point to one entry of a catalog, and peers ask for the least.
+                further = to != wide and any(_ranges.allows(row.grammar, wide, other) for other in newer)
+                self.edits[one] = {**edit, "to": _rows.respelled(row, to), **({"narrower": f"{_rows.respelled(row, wide)} would take a newer version too"} if further else {})}
+            if only_edits or not self.lock:
                 return
-        self.names[row.name if row.ecosystem == "pypi" else name] = version, "" if forced else row.kind
+            # An edit moves a package by itself, but not where the new range still takes what the lockfile holds.
+            old = [held.version] if held else self.project.versions(self.lock, row.name) if row.kind in _rows.PINS else ()
+            stays = any(_ranges.allows(row.grammar, to, each) is not False for each in old)
+            if not stays and not (commands and not commands.lock or self.tool == "pip" and self.lock.whole):
+                return
+        place = self.peers if peer else self.names
+        place[row.name if row.ecosystem == "pypi" else name] = version, "" if row.kind in _rows.PINS else _lists.option(self.tool, _lists.listed(row))
+
+    def _renewed(self) -> dict[str, tuple[str, str]]:
+        """What a command has to name."""
+        own = {row.name if row.ecosystem == "pypi" else row.alias or row.name for row in self.moved if row.kind != "peerDependencies"}
+        return {name: value for name, value in {**self.peers, **self.names}.items() if name in self.names or name not in own}
+
+    def _others(self, names: Iterable[str]) -> list[str]:
+        """The copies that others brought in, which npm's kind of command renews as well, inside the ranges of those others."""
+        if not self.lock or self.lock.ecosystem != "npm" or not self.moved:
+            return []
+        mine = {(row.name, held.version) for row in self.project.wanted if self.project.lock_of(row) is self.lock and (held := self.project.installed(row))}
+        real = {row.alias or row.name: row.name for row in self.moved}
+        return [f"{name} {version}" for name in sorted(names) for version in self.project.versions(self.lock, real.get(name, name)) if (real.get(name, name), version) not in mine]
 
     def move(self) -> dict[str, Any]:
         """The group as the commands print it."""
-        commands, run, by_hand, install = self.commands, [], "", ""
-        names = " ".join(map(shlex.quote, sorted(self.names)))
-        exact = " ".join(f"--upgrade-package {shlex.quote(name + (f'=={version}' if version else ''))}" for name, (version, _) in sorted(self.names.items()))
+        commands, run, by_hand, install, renewed = self.commands, [], "", "", self._renewed()
+        names = " ".join(map(shlex.quote, sorted(renewed)))
+        exact = " ".join(f"--upgrade-package {shlex.quote(name + (f'=={version}' if version else ''))}" for name, (version, _) in sorted(renewed.items()))
         if commands and self.lock:
             run = [commands.lock] if self.edits and commands.lock else []
-            if commands.renew and self.names:
+            if commands.renew and renewed:
                 listed: dict[str, list[str]] = defaultdict(list)
-                for name, (_, kind) in sorted(self.names.items()):
-                    listed[_group(self.tool, kind) if "{groups}" in commands.renew else ""].append(shlex.quote(name))
-                run += [commands.renew.format(names=" ".join(some), exact=exact, groups=group) for group, some in sorted(listed.items())]
-            groups = "".join(dict.fromkeys(_group(self.tool, kind) for kind in sorted(self.kinds)))
-            if self.tool == "uv" and (any(posixpath.dirname(file) != self.folder for file in self.files) if self.files else len(self.lock.members) > 1):
-                groups = " --all-packages" + groups  # Without it uv installs what the project at the root of a workspace needs, and no more.
-            install = commands.install.format(groups=groups) if run else ""
-            if self.names and not commands.renew:
-                by_hand = f"{self.tool} has no command that renews only {names}. Upgrade what brings it in: {'; '.join(_reasons(self.project, self.lock, sorted(self.names)))}"
+                for name, (_, option) in sorted(renewed.items()):
+                    listed[option if "{groups}" in commands.renew else ""].append(shlex.quote(name))
+                run += [commands.renew.format(names=" ".join(some), exact=exact, groups=option) for option, some in sorted(listed.items())]
+            options, by_hand = _lists.for_install(self.project, self.lock, self.tool, self.moved) if run and "{groups}" in commands.install else ("", "")
+            install = commands.install.format(groups=options) if run else ""
+            if renewed and not commands.renew:
+                by_hand = f"{self.tool} has no command that renews only {names}. Upgrade what brings it in: {'; '.join(_reasons(self.project, self.lock, sorted(renewed)))}"
         elif self.lock and self.tool == "pip":
-            files = [self.lock.file] if self.lock.whole else sorted({file for each in self.files for file in _asking(self.project, each)})
+            files = [self.lock.file] if self.lock.whole else sorted({file for row in self.moved for file in _asking(self.project, row.file)})
             install = " ".join(["pip install", *(f"-r {shlex.quote(file)}" for file in files)]) if files else ""
             if self.lock.whole:
                 by_hand = f"Write {self.lock.file} again with the tool that made it, never by hand: the command stands in its header, and {exact} goes with it"
@@ -203,7 +207,8 @@ class _Group:
             by_hand = "No lockfile could be read here. Install as this project does, then see which version it got."
         place = "" if self.tool == "pip" else self.folder
         run, install = [_within(self.project, place, command) for command in run], _within(self.project, place, install) if install else ""
-        found = {"lockfile": self.lock.file if self.lock else "", "edit": list(self.edits.values()), "run": run, "by_hand": by_hand, "then_install": install}
+        others = self._others(renewed) if run and commands and commands.renew else []
+        found = {"lockfile": self.lock.file if self.lock else "", "edit": list(self.edits.values()), "run": run, "renews_too": others, "by_hand": by_hand, "then_install": install}
         return {key: value for key, value in found.items() if value}
 
 
@@ -216,13 +221,14 @@ def _asking(project: _projects.Project, file: str) -> list[str]:
 
 def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], beyond: Mapping[tuple[str, str], Beyond]) -> list[dict[str, Any]]:
     """What to edit and what to run, for each lockfile, so that these packages get to these versions and no further."""
-    groups: dict[str, _Group] = {}
     rows = [row for row in project.wanted if (row.ecosystem, row.name) in wanted and not row.local]
     asked = {(row.ecosystem, row.name) for row in rows if row.kind not in _rows.PINS}
     deciding: dict[tuple[str, str], list[_rows.Wanted]] = defaultdict(list)
     for row in rows:
         if row.kind in DECIDING:
             deciding[row.ecosystem, row.name].append(row)
+    crowded: set[tuple[str, str]] = set()  # By lockfile and name, where another entry has the version already, and its range leads on.
+    todo: list[tuple[_rows.Lock | None, _rows.Wanted]] = []
     for row in rows:
         name = row.ecosystem, row.name
         if row.kind == _rows.NESTED or row.kind in DECIDING and name in asked:
@@ -231,10 +237,30 @@ def moves(project: _projects.Project, wanted: Mapping[tuple[str, str], str], bey
         if row.kind not in DECIDING:
             row = next((pin for pin in deciding[name] if _decides(project, pin, lock, version)), row)
         others = {text for text in (_ranges.lowest(row.grammar, row.range), held and held.version) if text}
-        if held and held.version == version or _ranges.newest_first(row.ecosystem, {version, *others})[0] != version:
-            continue  # It is there already, or further.
-        groups.setdefault(lock.file if lock else posixpath.dirname(row.file) + "/", _Group(project, lock, row)).add(row, version, room)
+        if not (held and held.version == version) and _ranges.newest_first(row.ecosystem, {version, *others})[0] == version:
+            todo.append((lock, row))
+        elif lock and held and lock.ecosystem == "npm" and _leads_on(row, held.version, room.newer):
+            crowded.add((lock.file, row.name))
+    groups: dict[str, _Group] = {}
+    for lock, row in todo:
+        name = row.ecosystem, row.name
+        version, room = wanted[name], beyond.get(name, NOTHING)
+        group = groups.setdefault(lock.file if lock else posixpath.dirname(row.file) + "/", _Group(project, lock, row))
+        group.add(row, version, room, crowded=lock is not None and (lock.file, row.name) in crowded)
+        for pin in deciding[name]:  # Whoever asks for this package to move has its own overrides edited too, else nothing moves.
+            if pin is not row and _refuses(project, pin, lock, version):
+                group.add(pin, version, room)
     return [found for group in groups.values() if (found := group.move()).keys() - {"lockfile", "then_install"}]
+
+
+def _leads_on(row: _rows.Wanted, has: str, newer: Iterable[str]) -> bool:
+    """Whether a command that renews by name would take an entry further than the version it has; `newer` begins with the newest."""
+    return any(_ranges.allows(row.grammar, row.range, other) for other in itertools.takewhile(lambda other: other != has, newer))
+
+
+def _refuses(project: _projects.Project, pin: _rows.Wanted, lock: _rows.Lock | None, version: str) -> bool:
+    """Whether an override or a constraint keeps one lockfile from a version."""
+    return project.lock_of(pin) is lock and _in_force(pin, version) and not _locks_itself(project, pin) and _ranges.allows(pin.grammar, pin.range, version) is False
 
 
 def _decides(project: _projects.Project, pin: _rows.Wanted, lock: _rows.Lock | None, version: str) -> bool:
@@ -275,14 +301,14 @@ def pins(project: _projects.Project, ecosystem: str, name: str, version: str = "
     """What the project forces upon a package, so that it cannot get to this version, or no further than to it, before somebody edits that. Without a version, all of it."""
     rows = [row for row in project.wanted if (row.ecosystem, row.name) == (ecosystem, name) and not row.local]
     asked = any(row.kind not in _rows.PINS for row in rows)  # Where nothing else names it, the override itself would have to move.
-    return [_pin(row) for row in rows if row.kind in _rows.PINS and not row.catalog
+    return [_pin(row) for row in rows if row.kind in DECIDING and not row.catalog
             and (not version or (_in_force(row, version) or not asked) and not _locks_itself(project, row) and _shut(row, version, beyond, manager(project, project.lock_of(row), row)[0]))]
 
 
-def nested(project: _projects.Project, ecosystem: str, name: str, version: str) -> list[dict[str, str]]:
-    """The overrides that keep only the copies that some packages bring in from this version."""
-    return [_pin(row) for row in project.wanted if (row.ecosystem, row.name, row.kind) == (ecosystem, name, _rows.NESTED) and not row.local
-            and _ranges.allows(row.grammar, row.range, version) is False]
+def nested(project: _projects.Project, ecosystem: str, name: str, has: str, version: str) -> list[dict[str, str]]:
+    """The overrides for the dependencies of single packages that may be what keeps a copy at the version it has, away from this one."""
+    return [_pin(row) for row in project.wanted if version and (row.ecosystem, row.name, row.kind) == (ecosystem, name, _rows.NESTED) and not row.local
+            and _ranges.allows(row.grammar, row.range, has) is not False and _ranges.allows(row.grammar, row.range, version) is False]
 
 
 def _pin(row: _rows.Wanted) -> dict[str, str]:

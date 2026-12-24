@@ -47,18 +47,23 @@ def after_step(when: str, report: dict[str, Any]) -> str:
         return ("Take the step now, install it, then run `packages step end`." if report["success"] else
                 "No check passes before the step, so none of them could show what it breaks. Install the packages or mend the checks first, or name another check.")
     if report["disagree"]:
-        return "Let the package manager write the lockfile again with the command that `packages upgrade` names, then install and run this again."
+        return ("Let the package manager write the lockfile again with the command that `packages upgrade` names, then install and run this again. "
+                "An override that still decides has to be edited too, which is the user's decision.")
     if report["not_installed"]:
         return "The checks would run with the old packages. Install what the lockfile holds, with the extras and groups in use here, then run this again."
     if report["success"]:
         return "Commit the manifest, the lockfile and the code of this step together. These checks count as the start of the next step, so it needs no new `begin`."
     results = {row["result"] for row in report["checks"]}
-    if not results & {"broken", "worse", "fewer tests", "fails otherwise"}:
-        return "Every check failed before the step too, so nothing shows whether it works. Mend a check or name another one with `packages step begin`."
-    if not results & {"broken", "worse", "fails otherwise"}:
-        return "Name the tests that are gone or skipped, and why, and bring them back. Where the user agrees that they go, commit and let `packages step begin` count from the new number."
-    return ("This step broke what is listed. Read the notes for what the project uses and mend the code, never the check. Where the cause stays hidden, take a shorter step with "
-            "`packages upgrade NAME --to VERSION`; to give the step up, put the manifest and the lockfile back and install again.")
+    advice = []
+    if results & {"broken", "worse"}:
+        advice.append("This step broke what is listed as broken or worse. Read the notes for what the project uses and mend the code, never the check. Where the cause stays hidden, "
+                      "take a shorter step with `packages upgrade NAME --to VERSION`; to give the step up, put the manifest and the lockfile back and install again.")
+    if "fails otherwise" in results:
+        advice.append("A check that failed before the step says something else now, and from here nobody can tell whether the step brought that. Look at the line that it names: mend what "
+                      "the new version changed; where the step has no part in it, mend that check first, or put the packages back and begin without it.")
+    if "fewer tests" in results:
+        advice.append("Name the tests that are gone or skipped, and why, and bring them back. Where the user agrees that they go, commit and let `packages step begin` count from the new number.")
+    return " ".join(advice) or "Every check failed before the step too, so nothing shows whether it works. Mend a check or name another one with `packages step begin`."
 
 
 def after_check(worst: str, *, named: bool, count: int, unasked: bool, whole: bool) -> str:
@@ -144,6 +149,7 @@ def _moves(moves: Iterable[dict[str, Any]]) -> list[str]:
                  for edit in move.get("edit", [])]
         lines += edits if len(edits) <= SHOWN else [*edits[:SHOWN], f"  and {len(edits) - SHOWN} more edits: without --pretty, `do` lists them all"]
         lines += [f"  run  {command}" for command in move.get("run", [])]
+        lines += [f"  which renews other copies too, inside the ranges that ask for them: {_wording.some(move['renews_too'], 8)}"] if "renews_too" in move else []
         lines += [f"  {move['by_hand']}"] if "by_hand" in move else []
         lines += [f"  then {move['then_install']}"] if "then_install" in move else []
     return lines
@@ -171,7 +177,8 @@ def _forced(rows: list[dict[str, str]]) -> str:
 def _brought(along: dict[str, Any]) -> list[str]:
     if not along:
         return []
-    return [*(f"  {row['package']}: {_forced(row['by'])}" for row in along["forced"]), *_moves(along["do"]), *_first([f"  brought in by: {command}" for command in along["brought_in_by"]])]
+    return [*(f"  {row['package']}: {_forced(row['by'])}" for row in along["forced"]), *(f"  look first: {reason}" for reason in along.get("look_first", [])),
+            *_moves(along["do"]), *_first([f"  brought in by: {command}" for command in along["brought_in_by"]])]
 
 
 def upgrade(report: dict[str, Any]) -> list[str]:
@@ -187,11 +194,13 @@ def upgrade(report: dict[str, Any]) -> list[str]:
                      + (f", known vulnerabilities mended: {mends['count']}, the worst {mends['worst']}" if mends else ""))
         lines += [f"  passes {', '.join(step['passes'])}: read their notes too"] if step.get("passes") else []
         lines += [f"  look first: {reason}" for reason in step.get("look_first", [])]
-        lines += [f"  {row['for'] + ', which moves along, ' if 'for' in row else ''}needs {row['package']} {row['range']}, and this project has {row['has'] or 'none'}: {_beside(row)}" for row in step.get("needs", [])]
+        lines += [f"  {row['for'] + ', which moves along, ' if 'for' in row else ''}needs {row['package']} {row['range']}, and this project has {row['has'] or 'none'}: {_beside(row)}"
+                  for row in step.get("needs", [])]
         lines += [f"  held by {row['package']} {row['has']}, which works with {row['of'] + ' ' if 'of' in row else ''}{row['range']}: {_beside(row)}" for row in step.get("holders", [])]
         lines += [f"  moves along: {', '.join(f'{name} {version}' for name, version in step['along'].items())}"] if step.get("along") else []
         lines += [f"  patched by this project ({file}): make the patch for {name} again, or drop it" for name, file in step.get("patched", {}).items()]
-        lines += [f"  {pin['package'] + ' is ' if 'package' in pin else ''}forced to {pin['range']} by {pin['kind']} in {pin['file']}: whether that goes is the user's decision" for pin in step.get("pinned_by", [])]
+        lines += [f"  {pin['package'] + ' is ' if 'package' in pin else ''}forced to {pin['range']} by {pin['kind']} in {pin['file']}: whether that goes is the user's decision"
+                  for pin in step.get("pinned_by", [])]
         lines += _moves(step.get("do", []))
     uses = report.get("uses") or {}
     if uses:
@@ -211,6 +220,7 @@ def outdated(report: dict[str, Any]) -> list[str]:
     if together:
         lines.append(f"Move together ({len(together['packages'])}):")
         lines += _first([f"  {row['package']} {row['has']} -> {row['to']}" for row in together["packages"]])
+        lines += [f"  look first: {reason}" for reason in together.get("look_first", [])]
         lines += _moves(together["do"])
     lines += [f"Held by the project's own overrides ({len(report['forced'])}):"] if report["forced"] else []
     lines += _first([f"  {row['package']} {row['has']}, and {row['newer']} is out: {_forced(row['by'])}" for row in report["forced"]])

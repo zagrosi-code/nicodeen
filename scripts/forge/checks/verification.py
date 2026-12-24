@@ -235,8 +235,8 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
                and receipt.get("source") == "captured" and "seconds" in receipt else {})}
 
 
-def run_check(command: list[str] | str, target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True) -> dict:
-    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`.
+def run_check(command: list[str] | str, target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True, tail: int = TAIL) -> dict:
+    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`. `tail` bytes of each stream are kept.
 
     A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""
     from ..core.child_process import execute
@@ -250,8 +250,8 @@ def run_check(command: list[str] | str, target: Path, timeout: float, env: dict[
         tests = idle = None  # The part that is missing may name tests that ran.
     tails = {}
     for name in ("stdout", "stderr"):
-        cut = result.get(f"{name}_bytes", 0) > TAIL
-        text = result[name].encode("utf-8")[-TAIL:].decode("utf-8", errors="replace") if cut else result[name]
+        cut = result.get(f"{name}_bytes", 0) > tail
+        text = result[name].encode("utf-8")[-tail:].decode("utf-8", errors="replace") if cut else result[name]
         tails[f"{name}_tail"] = redaction.redact(text, cut=cut)
         if f"{name}_truncated" in result:
             tails[f"{name}_truncated"] = cut

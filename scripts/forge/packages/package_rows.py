@@ -39,6 +39,7 @@ class Wanted(NamedTuple):
     only: str = ""  # For an override: the ranges that it replaces, where not all.
     spec: str = ""  # What the file says, where that is more than the range: `npm:react@^18`.
     mark: str = ""  # Of its address, where it has one.
+    extra: str = ""  # The extra of Poetry's that brings an optional package in.
 
 
 class Held(NamedTuple):

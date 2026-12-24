@@ -5,7 +5,7 @@ import sys
 
 import pytest
 from forge_test_helpers import SCRIPT
-from package_fixtures import Desk, files_of, npm_lock
+from package_fixtures import PYTHON, Desk, files_of, npm_lock, uv_lock
 from runtime_support import load_runtime
 from test_undo import git
 
@@ -95,9 +95,19 @@ def test_the_end_of_one_step_is_the_start_of_the_next(desk):
     ("1 1 failed, 100 passed in 0.10s", "1 1 failed, 3 passed in 0.10s", "worse", "it ran 4 tests, and 101 before the step"),
     ("1 1 failed, 100 passed in 0.10s", "0 3 passed in 0.10s", "fewer tests", "it ran 3 tests, and 101 before the step"),
     ("0 12 passed in 0.10s", "0 done", "passes", "it does not say how many tests it ran, and before the step it ran 12"),
+    # The same count, of other tests.
+    ("1 FAILED t.py::test_a - assert 0\n1 failed, 9 passed in 0.10s", "1 FAILED t.py::test_b - assert 0\n1 failed, 9 passed in 0.10s", "fails otherwise", "it failed before the step too, but names something new now: FAILED t.py::test_b - assert 0"),
     # Two failures without a count: only what they print tells them apart, but for the time it took.
     ("1 found 2 problems in 0.31s, 10:15:01 /tmp/a1/x", "1 found 2 problems in 12 ms, 10:16:44 /tmp/b2/x", "failed before", "it failed before the step too, so it says nothing about the step"),
-    ("1 found 2 problems", "1 found 7 problems", "fails otherwise", "it failed before the step too, but printed something else then")])
+    ("1 found 2 problems", "1 found 7 problems", "fails otherwise", "it failed before the step too, but names something new now: found 7 problems"),
+    ("1 found 7 problems", "1 found 2 problems", "failed before", "it failed before the step too, so it says nothing about the step"),
+    # What a new version of the package prints beside the same error, and an output that is longer than the part of it that a report repeats.
+    ("1 Next.js 14.2.30\nerror: no-img-element in a.tsx:12:5\n    at lint (next/dist/errors/old.js:3:1)", "1 Next.js 14.2.35\nerror: no-img-element in a.tsx:14:5\n    at lint (next/dist/errors/new.js:9:9)",
+     "failed before", "it failed before the step too, so it says nothing about the step"),
+    ("1 error: a is missing\n" + "compiled a page\n" * 200 + "in 9.8s", "1 error: a is missing\n" + "compiled a page\n" * 200 + "in 10.2s", "failed before", "it failed before the step too, so it says nothing about the step"),
+    ("1 error: a is missing\n" + "compiled a page\n" * 200, "1 error: b is missing\n" + "compiled a page\n" * 200, "fails otherwise", "it failed before the step too, but names something new now: error: b is missing"),
+    ("1 error TS2345: no", "1 error TS2345: no\nerror TS2345: no", "fails otherwise", "it failed before the step too, but names something new now: error TS2345: no"),
+    ("1 error: a is missing", "1 Oops!", "fails otherwise", "it failed before the step too, but no longer says what is wrong")])
 def test_results_that_an_exit_code_hides(desk, before, now, word, why):
     desk.write({"odd.txt": before})
     begin(desk, "unit", "odd")
@@ -165,6 +175,75 @@ def test_the_end_says_when_and_where_the_step_began(desk):
     assert "is not part of this branch" in desk("step", "end")["error"]
 
 
+def test_an_override_that_still_decides_leaves_nothing_done(desk):
+    """The manifest asks for the new version, and the lockfile goes on holding the old one, just as its tool would write it."""
+    pinned = {**MANIFEST, "overrides": {"helper": "1.0.0"}}
+    desk.write({"package.json": pinned, "package-lock.json": npm_lock(pinned, {"helper": "1.0.0", "deep": "3.0.0"})})
+    git(desk.root, "commit", "-qam", "an override")
+    begin(desk, "unit")
+    asked = {**pinned, "dependencies": {"helper": "^2.0.0"}}
+    desk.write({"package.json": asked, "package-lock.json": npm_lock(asked, {"helper": "1.0.0", "deep": "3.0.0"})})
+    report = desk("step", "end")
+    assert not report["success"] and report["moved"] == [] and report["checks"] == [] and "An override that still decides has to be edited too" in report["next_action"]
+    assert report["disagree"] == ["package.json asks for helper ^2.0.0 now, but overrides in package.json still decide, so package-lock.json holds 1.0.0"]
+
+
+@pytest.mark.parametrize("table,wanted,disagree", [
+    ("constraint-dependencies", "helper<2", ["pyproject.toml asks for helper >=2, and uv.lock holds 1.0"]),
+    ("override-dependencies", "helper==1.0", ["pyproject.toml asks for helper >=2 now, but override-dependencies in pyproject.toml still decide, so uv.lock holds 1.0"])])
+def test_a_limit_of_uvs_leaves_nothing_done(desk, table, wanted, disagree):
+    limited = PYTHON % '"helper>=1"' + f'[tool.uv]\n{table} = ["{wanted}"]\n'
+    desk.write({"pyproject.toml": limited, "uv.lock": uv_lock(helper="1.0")})
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "Python")
+    begin(desk, "unit")
+    desk.write({"pyproject.toml": limited.replace("helper>=1", "helper>=2")})
+    report = desk("step", "end")
+    assert not report["success"] and report["moved"] == [] and report["disagree"] == disagree
+
+
+def test_what_no_lockfile_holds_moves_with_its_range(desk):
+    """What builds the project is taken anew each time."""
+    built = PYTHON % "" + '[build-system]\nrequires = ["hatchling>=1"]\n'
+    desk.write({"pyproject.toml": built, "uv.lock": uv_lock(helper="1.0")})
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "Python")
+    begin(desk, "unit")
+    desk.write({"pyproject.toml": built.replace(">=1", ">=2")})
+    assert desk("step", "end")["moved"] == [{"package": "pypi:hatchling", "from": [], "to": ">=2"}]
+
+
+WEB = {"name": "web", "dependencies": {"helper": "^1.0.0"}}
+
+
+def test_a_step_belongs_to_a_project_and_not_to_a_folder(desk):
+    """It may begin in a member of a workspace and end at its root, and the checks run where they ran before."""
+    shop = {**MANIFEST, "workspaces": ["apps/*"]}
+    desk.write({"package.json": shop, "package-lock.json": npm_lock(shop, {"helper": "1.0.0"}), "apps/web/package.json": WEB, "apps/web/runner.py": RUNNER, "apps/web/own.txt": "0 3 passed in 0.10s"})
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "a workspace")
+    assert desk("step", "begin", "--check", runs("own"), folder="apps/web")["success"]
+    desk.write({"package-lock.json": npm_lock(shop, {"helper": "1.0.3"}), **copy("helper", "1.0.3")})
+    desk.write({"apps/web/own.txt": "1 3 failed in 0.10s"})
+    assert "is not done, and packages have moved since" in begin(desk, "unit")["error"]
+    report = desk("step", "end")
+    assert results(report)["own"][0] == "broken" and report["began"]["folder"] == str(desk.root / "apps/web") and report["moved"][0]["to"] == "1.0.3"
+
+
+def test_a_project_of_its_own_has_steps_of_its_own(desk):
+    begin(desk, "unit")
+    site = {"name": "website", "dependencies": {"gadget": "^1.0.0"}}
+    desk.write({"website/package.json": site, "website/package-lock.json": npm_lock(site, {"gadget": "1.0.0"}), "website/runner.py": RUNNER, "website/own.txt": "0 3 passed in 0.10s"})
+    git(desk.root, "add", "-A")
+    git(desk.root, "commit", "-qm", "a website")
+    assert begin(desk, "unit")["success"]
+    assert desk("step", "begin", "--check", runs("own"), folder="website")["success"]
+    (desk.root / ".nicodeen/packages/step.json").unlink()
+    error = desk("step", "end")["error"]
+    assert f"One began in {desk.root / 'website'}: name that folder with --target-dir." in error
+    assert desk("step", "end", folder="website")["success"]
+
+
 def test_a_step_may_end_from_a_folder_below(desk):
     """An agent's shell stays where the last command went."""
     begin(desk, "unit")
@@ -202,8 +281,9 @@ def test_a_second_lockfile_that_did_not_move_stops_nothing(desk):
     git(desk.root, "add", "-A")
     git(desk.root, "commit", "-qm", "more lockfiles")
     assert begin(desk, "unit")["success"]
-    desk.write({"package.json": {"name": "shop", "dependencies": {"helper": "^2.0.0"}}, "pnpm-lock.yaml": pnpm.replace("%s", "2.0.0"), **copy("helper", "2.0.0"),
-                "requirements.txt": "urllib3==2.2.3\n", place % "2.2.3": ""})
+    desk.write({"package.json": {"name": "shop", "dependencies": {"helper": "^2.0.0"}}, "pnpm-lock.yaml": pnpm.replace("%s", "2.0.0"), **copy("helper", "2.0.0"), "requirements.txt": "urllib3==2.2.3\n"})
+    assert desk("step", "end")["not_installed"] == ["urllib3 2.0.7 instead of 2.2.3"]  # Which suits the other one still, but not the one that moved.
+    desk.write({place % "2.2.3": ""})
     (desk.root / (place % "2.0.7")).unlink()
     (desk.root / (place % "2.0.7")).parent.rmdir()
     report = desk("step", "end")
@@ -227,7 +307,7 @@ def test_each_manifest_of_a_workspace_has_its_own_copy(forge, desk):
                 **copy("old", "3.1.0", "packages/web/node_modules")})
     assert lagging(forge, desk, ("npm", "helper"), ("npm", "deep")) == ([], True)
     desk.write({**copy("helper", "1.5.0", "packages/web/node_modules"), **copy("old", "3.0.0", "packages/web/node_modules")})
-    assert lagging(forge, desk, ("npm", "helper"), ("npm", "deep")) == (["deep 3.0.0 instead of 3.1.0", "helper 1.5.0 instead of 2.0.0"], True)
+    assert lagging(forge, desk, ("npm", "helper"), ("npm", "deep")) == (["deep 3.0.0 instead of 3.1.0 in packages/web", "helper 1.5.0 instead of 2.0.0 in packages/web"], True)
 
 
 @pytest.mark.parametrize("folder", ["node_modules", "node_modules/.pnpm/node_modules", "node_modules/.bun/node_modules"])
@@ -240,11 +320,24 @@ def test_a_package_that_came_along_can_lag_behind_too(desk, folder):
     assert report["success"] and report["gaps"] == []
 
 
+def test_only_what_a_manifest_installs_can_lag_behind(forge, desk):
+    """What it asks of others, or forces upon a dependency of theirs, says nothing about the copy that its own code gets."""
+    ui = {"name": "ui", "version": "1.0.0", "devDependencies": {"helper": "^17.0.2"}, "peerDependencies": {"helper": "^17 || ^18"}}
+    web = {"name": "web", "version": "1.0.0", "dependencies": {"helper": "^18.0.0", "tiny": "^4.0.0"}}
+    entry = '\n%s@%s:\n  version "%s"\n  resolved "https://registry.yarnpkg.com/%s/-/%s-%s.tgz#x"\n'
+    rows = [("helper", "^17.0.2", "17.0.2"), ("helper", "^18.0.0", "18.3.1"), ("tiny", "^4.0.0", "4.8.1"), ("tiny", "5.0.0", "5.0.0")]
+    desk.write({"package.json": {"name": "shop", "private": True, "workspaces": ["packages/*", "apps/*"], "resolutions": {"pack/tiny": "5.0.0"}}, "packages/ui/package.json": ui, "apps/web/package.json": web,
+                "yarn.lock": "# yarn lockfile v1\n" + "".join(entry % (name, wanted, version, name, name, version) for name, wanted, version in rows),
+                **copy("helper", "17.0.2", "packages/ui/node_modules"), **copy("helper", "18.3.1"), **copy("tiny", "4.8.1")})
+    (desk.root / "package-lock.json").unlink()
+    assert lagging(forge, desk, ("npm", "helper"), ("npm", "tiny")) == ([], True)
+
+
 def test_a_python_environment_that_lags_behind(forge, desk):
     row = '[[package]]\nname = "some-helper"\nversion = "%s"\nsource = { registry = "https://pypi.org/simple" }\n'
     place = "api/.venv/lib/python3.12/site-packages/Some_Helper-%s.dist-info/METADATA"
     desk.write({"api/pyproject.toml": '[project]\nname = "api"\ndependencies = ["some_helper>=1"]\n', "api/uv.lock": "version = 1\n" + row % "2.0", place % "1.0": ""})
-    assert lagging(forge, desk, ("pypi", "some-helper")) == (["some-helper 1.0 instead of 2.0"], True)
+    assert lagging(forge, desk, ("pypi", "some-helper")) == (["some-helper 1.0 instead of 2.0 in api"], True)
     desk.write({"api/uv.lock": "version = 1\n" + row % "1.0.0" + row % "2.0"})  # One for each Python; 1.0 and 1.0.0 are the same.
     assert lagging(forge, desk, ("pypi", "some-helper")) == ([], True)
     desk.write({"api/uv.lock": "version = 1\n" + row % "2.0+cpu", place % "2.0+cpu": ""})
@@ -269,8 +362,12 @@ def test_what_a_real_tool_locked_agrees_with_the_manifests(forge, desk, tool):
     {"pyproject.toml": '[project]\nname = "a"\ndependencies = ["django>=4.2"]\n', "requirements-dev.txt": "pytest==8.0.0\n", "requirements.txt": "django==5.2.1\n"},
     {"package.json": {**MANIFEST, "workspaces": ["packages/*"]}, "package-lock.json": npm_lock(MANIFEST, {"helper": "1.0.0"}), "docs/package.json": {"dependencies": {"vitepress": "^1.0.0"}}},
     {"package.json": {"dependencies": {"helper": "^1.0.0"}}, "pnpm-workspace.yaml": "overrides:\n  helper: 2.0.0\n",
-     "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      helper:\n        specifier: ^1.0.0\n        version: 2.0.0\npackages:\n  helper@2.0.0:\n    resolution: {integrity: sha512-x}\n"}],
-    ids=["poetry-core", "hatchling", "a pin beside an open line", "requirements for development", "outside the workspace", "overrides of pnpm"])
+     "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      helper:\n        specifier: ^1.0.0\n        version: 2.0.0\npackages:\n  helper@2.0.0:\n    resolution: {integrity: sha512-x}\n"},
+    {"pyproject.toml": PYTHON % '"helper>=1"' + '[project.optional-dependencies]\ndocs = ["sphinx>=7"]\n', "pdm.lock": '[[package]]\nname = "helper"\nversion = "1.0"\n'},
+    {"pyproject.toml": PYTHON % '"helper>=1"' + '[project.optional-dependencies]\ndocs = ["sphinx>=7"]\n',
+     "requirements.txt": "# This file is autogenerated by pip-compile with Python 3.12\n#    pip-compile pyproject.toml\nhelper==1.0\n    # via shop (pyproject.toml)\n"}],
+    ids=["poetry-core", "hatchling", "a pin beside an open line", "requirements for development", "outside the workspace", "overrides of pnpm", "an extra that PDM left out",
+         "an extra beside compiled requirements"])
 def test_what_no_lockfile_answers_for_is_no_disagreement(forge, tmp_path, files):
     for name, body in files.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -315,6 +412,17 @@ def test_a_check_that_does_not_finish_is_broken(desk):
     move(desk)
     desk.write({"unit.txt": "1 "})
     assert results(desk("step", "end"))["slow.py"] == ("broken", "it passed before the step and fails now (it did not finish in time)")
+
+
+def test_the_end_of_a_step_may_take_longer_than_the_start(desk):
+    """A check that needs more time is not broken, and the next step gives it that time as well."""
+    desk.write({"slow.py": "import pathlib, time\ntime.sleep(0 if pathlib.Path('unit.txt').read_text().startswith('0') else 4)\n"})
+    desk("step", "begin", "--check", f'"{sys.executable}" slow.py', "--timeout", "2")
+    move(desk)
+    desk.write({"unit.txt": "1 "})
+    assert results(desk("step", "end"))["slow.py"][0] == "broken"
+    assert results(desk("step", "end", "--timeout", "60"))["slow.py"] == results(desk("step", "end"))["slow.py"] == ("passes", "")
+    assert "more than 0 seconds" in desk("step", "end", "--timeout", "0")["error"] and "more than 0 seconds" in desk("step", "begin", "--check", "x", "--timeout", "-1")["error"]
 
 
 def test_a_project_that_was_never_installed_here(desk):

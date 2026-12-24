@@ -56,13 +56,7 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
     lines: dict[str, list[str]] = defaultdict(list)
     for number in reversed(ahead[ahead.index(last):] if last in ahead else []):
         lines[_ranges.line(ecosystem, number)].insert(0, number)
-    def between(numbers: list[str]) -> str:
-        """The stop of a line on the way: its newest good version, or one that only has a known hole, which the next stop mends."""
-        passable = [number for number in numbers if (release := facts.releases[number]) and not release.deprecated and bench.stood(release) and bench.runs(ecosystem, release)
-                    and not _bad(found, ecosystem, number)]
-        return next((number for number in numbers if number in good), next(iter(passable), ""))
-
-    stops = [(line, last if last in numbers else between(numbers)) for line, numbers in lines.items()]
+    stops = [(line, last if last in numbers else next((number for number in numbers if number in good), _passable(bench, facts, found, numbers))) for line, numbers in lines.items()]
     kinds: dict[str, list[int]] = defaultdict(list)
     for index, (line, version) in enumerate(stops):
         if not version:  # Whoever moves on passes this line.
@@ -74,6 +68,12 @@ def way(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now: s
         result.stops.append(Stop(stops[index][1], tuple(line for line, _ in stops[before:index])))
         before = index + 1
     return result
+
+
+def _passable(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, numbers: Iterable[str]) -> str:
+    """The newest of these against which nothing speaks but a known hole, which a later stop mends; nothing where there is none."""
+    return next((number for number in numbers if (release := facts.releases[number]) and not release.deprecated and bench.stood(release) and bench.runs(facts.ecosystem, release)
+                 and not _bad(found, facts.ecosystem, number)), "")
 
 
 def _spread(items: list[int], most: int) -> list[int]:
@@ -124,11 +124,14 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
     verdicts, theirs = judged[:len(asked)], {(verdict.question.name, verdict.question.version): verdict for verdict in judged[len(asked):]}
     rows = []
     for stop, along, before, after in zip(route.stops, beside, verdicts, verdicts[1:], strict=False):
-        patches = {other: file for other in (name, *along) if (file := bench.project.patched.get((ecosystem, other)))}
         reasons = [reason.text for reason in after.reasons if reason not in before.reasons and reason.kind != "peer"]  # `needs` says that with a version to move to.
         if before.licence and after.licence and not _verdicts.same_licence(before.licence, after.licence):
             reasons.append(f"its licence changes from {_verdicts.quoted(before.licence)} to {_verdicts.quoted(after.licence)}")
-        reasons += [f"{other} {version}, which moves along: {reason.text}" for other, version in along.items() for reason in theirs[other, version].reasons if reason.kind != "peer"]
+        against = {other: theirs[other, version] for other, version in along.items()}
+        reasons += [f"{other} {verdict.question.version} belongs to this step, but {'stays where it is' if verdict.word == _verdicts.STOP else 'look at it too'}: {reason.text}"
+                    for other, verdict in against.items() for reason in verdict.reasons if reason.kind != "peer"]
+        along = {other: version for other, version in along.items() if against[other].word != _verdicts.STOP}
+        patches = {other: file for other in (name, *along) if (file := bench.project.patched.get((ecosystem, other)))}
         row: dict[str, Any] = {
             "to": stop.version, "published": facts.releases[stop.version].at[:10], "passes": list(stop.passes),
             "mends": mended(_flaws.in_version(found, ecosystem, before.version), _flaws.in_version(found, ecosystem, stop.version)), "look_first": reasons,
@@ -138,13 +141,27 @@ def steps(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, now:
                           for pin in _managers.pins(bench.project, ecosystem, other, version)]}
         if not rows:
             moving = {name: (facts, stop.version), **{other: (neighbours.facts[other], version) for other, version in along.items()}}
+            reasons += _neighbours.brings(bench, moving.values())
             row["do"] = _managers.moves(bench.project, {(ecosystem, other): version for other, (_, version) in moving.items()},
                                         {(ecosystem, other): beyond(bench, *about) for other, about in moving.items()})
         rows.append({key: value for key, value in row.items() if value})
+    _judge_ready(bench, ecosystem, [entry for row in rows for entry in [*row.get("needs", []), *row.get("holders", [])]])
     unasked = neighbours.unasked
-    against = sorted((reason for reason in verdicts[0].reasons if reason.kind in _verdicts.URGENT), key=lambda reason: -_verdicts.ORDER.index(reason.word))
-    return {"in_use": [reason.text for reason in against], "steps": rows,
+    speaking = sorted((reason for reason in verdicts[0].reasons if reason.kind in _verdicts.URGENT), key=lambda reason: -_verdicts.ORDER.index(reason.word))
+    return {"in_use": [reason.text for reason in speaking], "steps": rows,
             "gaps": [f"not known whether {_wording.plural(len(unasked), 'other package')} of this project would work with it: {', '.join(unasked[:6])}"] if unasked else []}
+
+
+def _judge_ready(bench: _verdicts.Judge, ecosystem: str, entries: Iterable[dict[str, Any]]) -> None:
+    """Say of the versions that others should move to what OSV knows about them; one that it lists as malware is none to move to."""
+    wanted = {(ecosystem, entry["package"].partition(":")[2], entry["ready"]): None for entry in entries if entry["ready"]}
+    found = _flaws.within(bench.library, wanted) if wanted else {}
+    for entry in entries:
+        about = found.get((ecosystem, entry["package"].partition(":")[2], entry["ready"]))
+        if about and any(flaw.malware for flaw in about.flaws):
+            entry |= {"ready": None, "when": f"{entry['ready']} would fit, but OSV lists it as malware"}
+        elif about and (about.flaws or about.why):
+            entry["when"] += f", though OSV lists {about.flaws[0].id} for it" if about.flaws else f", though OSV was not asked about it: {about.why}"
 
 
 def _target(bench: _verdicts.Judge, facts: _facts.Facts, found: _flaws.Found, to: str) -> str:

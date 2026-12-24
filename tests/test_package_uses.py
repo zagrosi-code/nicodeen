@@ -1,10 +1,13 @@
 """What a project uses of a package: imports and the names behind them, commands, settings, and what the list leaves out."""
 
+import os
+import sys
 
 import pytest
 from forge_test_helpers import SCRIPT
-from package_fixtures import Desk
+from package_fixtures import Desk, made, npm_lock
 from runtime_support import load_runtime
+from test_undo import git
 
 
 @pytest.fixture(scope="module")
@@ -49,6 +52,24 @@ def test_what_a_project_uses_of_a_python_package(desk, uses):
     assert found["gaps"][1:] == ["1 file could not be read"] and "calls on what the package made are not listed" in found["gaps"][0] and found["settings"] == ["pyproject.toml [tool.requests]"]
     assert uses("pypi", "pyyaml")["modules"][0]["names"] == {"safe_load": 1} and not uses("pypi", "pyyaml").get("settings")
     assert "may be another one than the package's" in uses("pypi", "helper")["gaps"][-1]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions that bind the caller")
+@pytest.mark.parametrize("tracked", [True, False])
+def test_a_closed_folder_costs_no_plan(desk, tracked):
+    """Such as that of a database in a container."""
+    manifest = {"name": "shop", "dependencies": {"helper": "^1.0.0"}}
+    desk.write({"package.json": manifest, "package-lock.json": npm_lock(manifest, {"helper": "1.0.3"}), "app.js": 'import { one } from "helper"\n', "pgdata/base": ""})
+    if tracked:
+        git(desk.root, "init", "-q")
+        git(desk.root, "add", "app.js", "package.json", "package-lock.json")
+    (desk.root / "pgdata").chmod(0)
+    try:
+        report = desk("upgrade", "helper", answers=made())
+    finally:
+        (desk.root / "pgdata").chmod(0o700)
+    assert len(report["steps"]) == 1 and report["uses"]["files"] == tracked
+    assert "pgdata" in report["uses"]["gaps"][0] and report["uses"]["gaps"][0].endswith(", so only what Git tracks was searched" if tracked else ", so nothing was searched")
 
 
 def test_what_a_dynamic_import_takes(desk, uses):

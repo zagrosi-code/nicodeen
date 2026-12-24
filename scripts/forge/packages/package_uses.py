@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import posixpath
 import re
 from collections import defaultdict
@@ -15,11 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from ..changes import impact as _impact
+from ..changes import provenance as _provenance
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
 from . import installed_copies as _copies
+from . import package_files as _files
 from . import package_locks as _locks
 from . import package_rows as _rows
 
@@ -160,6 +163,21 @@ class _Found:
         return {key: value for key, value in found.items() if value or key == "files"}
 
 
+def _searched(root: Path, gaps: list[str]) -> list[Path]:
+    """The files to look through; beside a folder that is closed to this user, only those that Git tracks."""
+    try:
+        return _evidence.evidence_files(root)
+    except OSError as exc:
+        closed = str(exc)
+    try:
+        listed = _provenance.git_bytes(root, "ls-files", "-z", check=False)
+    except ValueError:  # Without Git.
+        listed = None
+    gaps.append(f"{closed}, so {'nothing' if listed is None else 'only what Git tracks'} was searched")
+    tracked = [Path(os.fsdecode(name)) for name in (listed or b"").split(b"\0") if name]
+    return [path for path in tracked if not _evidence.evidence_path_ignored(path) and _files.there(root / path)]
+
+
 def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ()) -> dict[str, Any]:
     """Every use of a package in the files of a project. `rows` are what its manifests ask for, `commands` those that the package brings."""
     ecosystem, name = rows[0][:2]
@@ -173,7 +191,7 @@ def uses(root: Path, rows: Sequence[_rows.Wanted], commands: Iterable[str] = ())
     own = re.compile(rf"(?:^|/)\.?(?:{'|'.join(map(re.escape, titles))})(?:rc(?:\.\w+)?|\.config\.\w+|\.(?:toml|ini|json|ya?ml|jsonc))$"
                      + (r"|(?:^|/)tsconfig[^/]*\.json$" if name == "typescript" else ""))
     unread = 0
-    for path in _evidence.evidence_files(root):
+    for path in _searched(root, found.gaps):
         file, base = path.as_posix(), path.name
         code = file.endswith((*SCRIPTS, *STYLES)) if ecosystem == "npm" else base.endswith(".py")
         plain = base == "package.json" or COMMAND_FILES.search(file) or SETTINGS.search(file) or base == "pyproject.toml"

@@ -15,6 +15,7 @@ from . import package_rows as _rows
 from . import version_ranges as _ranges
 
 Name = tuple[str, str]  # Ecosystem and name.
+Copies = tuple[str, str, set[str], set[str]]  # The folder, the name, the versions on the disk, and those that the lockfiles there allow.
 ENVIRONMENTS = (".venv", "venv")
 SHARED = ("node_modules/.pnpm/node_modules", "node_modules/.bun/node_modules")  # Where pnpm and Bun link what came along with other packages.
 
@@ -69,23 +70,23 @@ def moved(project: _projects.Project, before: _projects.Project | None) -> dict[
     return {lock.file: {name for name, versions in _versions(lock).items() if versions != old.get(lock.file, {}).get(name)} for lock in project.locks}
 
 
-def _npm_copies(project: _projects.Project, lock: _rows.Lock, names: Iterable[Name]) -> Iterator[tuple[str, set[str], set[str]]]:
-    """For each package of one lockfile, the versions on the disk and those that it may have. No copy above the lockfile counts, since that one is another project's."""
+def _npm_copies(project: _projects.Project, lock: _rows.Lock, names: Iterable[Name]) -> Iterator[Copies]:
+    """For each package of one lockfile, where it lies, the versions there and those that it may have. No copy above the lockfile counts, since that one is another project's."""
     top, held = "" if lock.tool == "rush" else posixpath.dirname(lock.file), _versions(lock)
     asked = defaultdict(list)
     for row in project.wanted:
-        if row.ecosystem == "npm" and project.lock_of(row) is lock:
+        if row.ecosystem == "npm" and row.kind != "peerDependencies" and row.kind not in _rows.PINS and project.lock_of(row) is lock:  # Those two only say what others may have.
             asked[row.name].append(row)
     for _, name in sorted(names):
         chosen = [(row, found) for row in asked[name] if (found := project.installed(row))]
         for row, found in chosen:
-            yield name, {of_npm(project.root, row.file, row.alias or name, top=top).get("version", "")} - {""}, {found.version}
+            yield posixpath.dirname(row.file), name, {of_npm(project.root, row.file, row.alias or name, top=top).get("version", "")} - {""}, {found.version}
         if not chosen:  # It came along with others.
-            yield name, {of_npm(project.root, lock.file, name, along=True, top=top).get("version", "")} - {""}, held["npm", name]
+            yield posixpath.dirname(lock.file), name, {of_npm(project.root, lock.file, name, along=True, top=top).get("version", "")} - {""}, held["npm", name]
 
 
-def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Name]]) -> Iterator[tuple[str, set[str], set[str]]]:
-    """The same for Python, where lockfiles that share an environment may each hold a version of their own: a copy that suits one of them is no old one."""
+def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Name]]) -> Iterator[Copies]:
+    """The same for Python, where lockfiles that share an environment may each hold a version of their own: a copy that suits one of those that moved is no old one."""
     shared: dict[str, list[_rows.Lock]] = defaultdict(list)
     copies: dict[str, dict[str, set[str]]] = {}
     for lock in project.locks:
@@ -98,17 +99,16 @@ def _python_copies(project: _projects.Project, names: Mapping[str, Collection[Na
                 shared[folder].append(lock)
                 break
     for folder, locks in shared.items():
-        held = [_versions(lock) for lock in locks]
         for name in sorted({name for lock in locks for name in names.get(lock.file, ())}):
-            yield name[1], copies[folder].get(name[1], set()), set().union(*(versions.get(name, set()) for versions in held))
+            yield folder, name[1], copies[folder].get(name[1], set()), set().union(*(_versions(lock).get(name, set()) for lock in locks if name in names.get(lock.file, ())))
 
 
 def behind(project: _projects.Project, names: Mapping[str, Collection[Name]]) -> tuple[list[str], bool]:
     """Which packages the disk still holds in another version than their lockfiles, of those that `moved` lists for each, and whether it holds any of them at all."""
     old, seen = {}, False
     found = [("npm", *row) for lock in project.locks if lock.ecosystem == "npm" for row in _npm_copies(project, lock, names.get(lock.file, ()))]
-    for ecosystem, name, here, locked in [*found, *(("pypi", *row) for row in _python_copies(project, names))]:
+    for ecosystem, folder, name, here, locked in [*found, *(("pypi", *row) for row in _python_copies(project, names))]:
         seen = seen or bool(here)
         if here and not any(_ranges.allows(ecosystem, ("==" if ecosystem == "pypi" else "") + version, copy) is not False for version in locked for copy in here):
-            old[f"{name} {' and '.join(sorted(here))} instead of {' or '.join(sorted(locked))}"] = None
+            old[f"{name} {' and '.join(sorted(here))} instead of {' or '.join(sorted(locked))}" + (f" in {folder}" if folder else "")] = None
     return list(old), seen

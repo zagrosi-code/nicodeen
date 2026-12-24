@@ -23,7 +23,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     step = actions.add_parser("step", help="Run the project's own checks before and after a step, and tell what the step broke from what failed before.")
     step.add_argument("when", choices=("begin", "end"), help="begin, before anything changes; end, once the new packages are installed.")
     step.add_argument("--check", action="append", default=[], metavar="COMMAND", help="One of the project's own checks, such as 'npm test'; repeat it for more. For begin only.")
-    step.add_argument("--timeout", type=float, default=540, help="Seconds before a check stops; the default stays under 10-minute host command limits.")
+    step.add_argument("--timeout", type=float, metavar="SECONDS", help="Seconds before a check stops, 540 by default. At the end, another number than the one the step began with.")
     for command in (check, outdated, upgrade):
         command.add_argument("--ecosystem", choices=("npm", "pypi"), help="Registry of names without a prefix, where the project has both.")
         command.add_argument("--public", action="store_true", help="The user said that the names given here are public: look them up, although a private registry supplies them.")

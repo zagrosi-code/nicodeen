@@ -90,9 +90,17 @@ def patched(file: str) -> str:
     return (f"@{match[1]}/" if match[1] else "") + match[2] if match else ""
 
 
+def archive(file: str) -> str:
+    """The ecosystem of a package that lies in the project as an archive, from which an install takes it: a wheel, what `npm pack` writes, or a file of yarn's cache."""
+    folder, name = posixpath.split(file)
+    if {*FIXTURES, *TESTS} & set(folder.split("/")):
+        return ""
+    return "pypi" if name.endswith(".whl") else "npm" if name.endswith((".tgz", ".zip") if folder.endswith(".yarn/cache") or "-npm-" in name else ".tgz") else ""
+
+
 def _matters(file: str) -> bool:
     name = posixpath.basename(file)
-    return bool(manifest(file) or lockfile(file) or name in SETTINGS | INDEXES | BESIDE or name in RUNTIMES or other(file) or patched(file))
+    return bool(manifest(file) or lockfile(file) or name in SETTINGS | INDEXES | BESIDE or name in RUNTIMES or other(file) or patched(file) or archive(file))
 
 
 def _ignored(file: str, *, tracked: bool) -> bool:

@@ -208,6 +208,9 @@ class _Comparison:
         if copies := [file for file in touched if "node_modules" in file.split("/")[:-1] and self.only != "pypi"]:
             folders = sorted({file[:file.index("node_modules/") + 12] for file in copies})
             yield f"{_wording.plural(len(copies), 'file')} that Git tracks in {_wording.some(folders, 3)} changed, and nobody looked at that code"
+        if archives := [file for file in touched if (kind := _files.archive(file)) and self.only in ("", kind)]:
+            yield (f"{_wording.plural(len(archives), 'archive')} from which packages are installed changed, and nobody looked inside: {_wording.some(archives, 3)}"
+                   + (". `yarn install --check-cache` compares those in yarn's cache with the registry" if any(file.endswith(".zip") for file in archives) else ""))
         if self.only:
             return
         if others := [f"{file} ({tool})" for file in self.now.files.names if (tool := _files.other(file)) and self.changed(file)]:

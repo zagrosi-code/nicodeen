@@ -129,12 +129,13 @@ def outdated(bench: _verdicts.Judge, names: Collection[Name] = ()) -> tuple[dict
            for row in behind.values() if row.lines]
     unknown = [{"package": ":".join(verdict.question[:2]), "why": reason.text} for verdict in verdicts for reason in verdict.reasons if reason.word == _verdicts.UNKNOWN]
     unknown += [{"package": ":".join(name), "why": why} for name, why in sorted(unsure.items())]
+    news = _neighbours.brings(bench, [(verdict.facts, near[verdict.question[:2]]) for verdict in known if verdict.facts and verdict.question[:2] in near])
     report = {
         "success": not bench.library.client.unanswered and bool(known or not asked), "compared": len(known),
         "fix_first": [_urgent(verdict, behind, forced, patched) for verdict in urgent],
         "came_along": came_along(bench, [verdict for verdict in others if verdict.reasons]),
         "together": {"packages": [{"package": ":".join(name), "has": behind[name].has, "to": version} for name, version in sorted(near.items())],
-                     "do": _managers.moves(project, near, beyond)} if near else {},
+                     **({"look_first": news} if news else {}), "do": _managers.moves(project, near, beyond)} if near else {},
         "forced": [{"package": ":".join(name), "has": behind[name].has, "newer": ahead[name], "by": pins} for name, pins in sorted(forced.items())],
         "patched": [{"package": ":".join(name), "has": behind[name].has, "newer": ahead[name], "by": file} for name, file in sorted(patched.items()) if name not in forced],
         "one_at_a_time": [{"package": ":".join(row.name), "has": row.has, "newest": row.newest, "lines": row.lines, **({"held_by": holders} if holders else {})}
@@ -149,14 +150,19 @@ def came_along(bench: _verdicts.Judge, verdicts: Collection[_verdicts.Verdict]) 
     """Packages that others brought in, with the commands that renew them inside the ranges of those others, those that an override holds, and the commands that name who brings them."""
     if not verdicts:
         return {}
-    better: dict[Name, str] = {}
-    for verdict in verdicts:
-        better.setdefault((verdict.question.ecosystem, verdict.question.name), verdict.instead)
-    held = {name: _managers.pins(bench.project, *name, version) for name, version in better.items()}
-    forced = {name: rows for name, version in better.items() if (rows := [*held[name], *(_managers.nested(bench.project, *name, version) if version else [])])}
-    free = {name for name, rows in held.items() if not rows}
-    return {"packages": [_urgent(verdict, {}, forced, {}) for verdict in sorted(verdicts, key=_worst_first)],
-            "forced": [{"package": ":".join(name), "by": pins} for name, pins in sorted(forced.items())],
+    held: dict[Name, list[dict[str, str]]] = {}  # By the overrides that decide about every copy.
+    forced: dict[Name, list[dict[str, str]]] = {}
+    rows = []
+    for verdict in sorted(verdicts, key=_worst_first):
+        name = (verdict.question.ecosystem, verdict.question.name)
+        everywhere = held.setdefault(name, _managers.pins(bench.project, *name, verdict.instead))
+        pins = [*everywhere, *_managers.nested(bench.project, *name, verdict.version, verdict.instead)]
+        if pins:
+            forced.setdefault(name, []).extend(pin for pin in pins if pin not in forced[name])
+        rows.append(_urgent(verdict, {}, {name} if pins else (), {}))
+    free = {name for name, pins in held.items() if not pins}
+    news = _neighbours.brings(bench, [(verdict.facts, verdict.instead) for verdict in verdicts if verdict.facts and verdict.instead and verdict.question[:2] in free])
+    return {"packages": rows, "forced": [{"package": ":".join(name), "by": pins} for name, pins in sorted(forced.items())], **({"look_first": news} if news else {}),
             "do": _managers.renewals(bench.project, free), "brought_in_by": _managers.why(bench.project, free)}
 
 
