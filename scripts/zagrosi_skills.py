@@ -454,7 +454,7 @@ RUNTIME_MANIFEST = {
     "forge/review/routing.py": "7f23de5d341cb9562642ddb8d4a7477072645799bf579f777ef4b01daf877931",
     "forge/search/__init__.py": "d3c4f03c751bbc368027ae49df7d902a2bd1fab86e566ef84c8e79dd688ba519",
     "forge/search/agent_ready.py": "da25cda4d38dc2074ecd71c625e2082f39eb0019dde8e63999c0a2086540739b",
-    "forge/search/ceilings.py": "b6e62502b0bc4069e7c52746b9a287fd41be72516b5b1e3bc26530ff39e6277d",
+    "forge/search/ceilings.py": "2965643123ff3680f1e3fa8e4ebb73f5e2ca4dea26e63eda3c65679291815477",
     "forge/search/code_search.py": "3ec237dd0f7404893c9824b11b6ff38b6614da9703b90a8b4296220d515669eb",
     "forge/search/issue_titles.py": "7a1a76951addcbfb908d2d11e4de7b4e1c6c1121366ae9d3b0ca03aa01f72b16",
     "forge/search/node_scripts.py": "ac3b53567f7f026a0033a5dac18f09cdfe0e33c55e16d5ba0b24c8621090149e",

@@ -130,7 +130,7 @@ def _moved(root: Path, old: State, now: Collection[str], done: Replay) -> dict[s
     held, gone = {}, {}
     for path, size in old.sizes.items():
         new = path if done.sources.there(path) else done.history.moved.get(path, path)
-        if new in now or new in done.sources.unread:
+        if new in now or done.sources.there(new) and new not in done.sources.code:
             held[new] = size
         else:
             gone[path] = size
