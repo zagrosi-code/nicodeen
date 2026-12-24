@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -392,8 +393,8 @@ def test_each_host_may_write_in_its_worktree_alone(runtime, hosts, monkeypatch):
     claude = unattended("claude", session="s", again=False, model=None, checks=checks, more=["--effort", "low"])
     rules = claude[claude.index("--allowedTools") + 1:claude.index("--disallowedTools")]
     assert {"Bash(env CI=1 npm test -- cart)", "Bash(npm test -- cart)", "Bash(npm test *)"} < set(rules)
-    free = [rule for rule in rules[1:] if rule.endswith("*)")]
-    assert len(free) == 2 and free[1].endswith("-m pytest *)"), "no other script, module or target, which would be another command"
+    helper, *free = [rule for rule in rules if rule.endswith(" *)")]
+    assert helper.endswith('zagrosi_skills.py" *)') and len(free) == 2 and free[1].endswith("-m pytest *)"), "no other script, module or target"
     assert claude[claude.index("--permission-mode") + 1] == "acceptEdits" and claude[-4:] == ["--session-id", "s", "--effort", "low"]
     assert "Agent" in claude, "an agent starts no others"
     codex = unattended("codex", session="t", again=True, model="m", checks=checks, more=[])
@@ -401,6 +402,8 @@ def test_each_host_may_write_in_its_worktree_alone(runtime, hosts, monkeypatch):
     assert "t" not in unattended("codex", session="", again=False, model=None, checks=checks, more=[])
     gemini = unattended("gemini", session="g", again=True, model=None, checks=checks, more=[])
     assert gemini[gemini.index("--approval-mode") + 1] == "auto_edit" and gemini[gemini.index("--resume") + 1] == "g"
+    allowed = [after for word, after in pairwise(gemini) if word == "--allowed-tools"]
+    assert allowed == [rule.replace("Bash", "run_shell_command").replace(" *)", ")") for rule in (helper, *free)], "and not every Python program"
 
 
 def test_options_for_a_host_need_one_host(runtime, repo, hosts):

@@ -115,30 +115,33 @@ def _runner(check: list[str]) -> list[str]:
     return [] if any(_recognize_tests.program_name(word) in TASKS for word in found) else found
 
 
-def _allowed(checks: Iterable[list[str]]) -> list[str]:
-    """What Claude Code may run without asking: nicodeen's helper, and the section's checks with other arguments."""
-    rules = [f'Bash({INTERPRETER} "{CLI_PATH}" *)']
+def _allowed(checks: Iterable[list[str]]) -> tuple[list[str], list[str]]:
+    """What an agent may run without asking: how the commands begin that any words may follow, which are nicodeen's helper and what runs the tests of its
+    section, and its checks, each as it stands."""
+    begins, whole = [f'{INTERPRETER} "{CLI_PATH}"'], []
     for check in checks:
         words = check
         while words and (words[0] == "env" or _recognize_tests.ENV_ASSIGNMENT.fullmatch(words[0])):
             words = words[1:]
-        rules += [f"Bash({_wording.pretty_command(check)})", f"Bash({_wording.pretty_command(words)})"]
-        rules += [f"Bash({_wording.pretty_command(runner)} *)"] if (runner := _runner(words)) else []
-    return list(dict.fromkeys(rules))
+        whole += [_wording.pretty_command(check), _wording.pretty_command(words)]
+        begins += [_wording.pretty_command(runner)] if (runner := _runner(words)) else []
+    return list(dict.fromkeys(begins)), list(dict.fromkeys(whole))
 
 
 def unattended(host: str, *, session: str, again: bool, model: str | None, checks: Iterable[list[str]], more: Iterable[str]) -> list[str]:
     """The command that runs a worker with nobody watching. It reads its prompt from stdin, and may write in its worktree alone."""
-    chosen = ["--model", model] if model else []
+    chosen, (begins, whole) = ["--model", model] if model else [], _allowed(checks)
     if host == CLAUDE:
         argv = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none",
-                "--allowedTools", *_allowed(checks), "--disallowedTools", *ALONE, "--resume" if again else "--session-id", session, *chosen, *more]
+                "--allowedTools", *(f"Bash({name} *)" for name in begins), *(f"Bash({name})" for name in whole), "--disallowedTools", *ALONE,
+                "--resume" if again else "--session-id", session, *chosen, *more]
     elif host == CODEX:
         argv = ["codex", "exec", *(["resume"] if again else []), "--json", "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never"',
                 "-c", "agents.enabled=false", *chosen, *more, *([session] if again else []), "-"]
-    else:
-        argv = ["gemini", "--output-format", "stream-json", "--approval-mode", "auto_edit", "--skip-trust", "--allowed-tools",
-                f"run_shell_command({INTERPRETER})", "--resume" if again else "--session-id", session, *chosen, *more, "--prompt", ""]
+    else:  # Gemini CLI knows only beginnings. Its agent runs any other check through nicodeen's helper, which records it.
+        argv = ["gemini", "--output-format", "stream-json", "--approval-mode", "auto_edit", "--skip-trust",
+                *(word for name in begins for word in ("--allowed-tools", f"run_shell_command({name})")),
+                "--resume" if again else "--session-id", session, *chosen, *more, "--prompt", ""]
     return [installed(host), *argv[1:]]
 
 
