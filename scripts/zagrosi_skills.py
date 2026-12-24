@@ -208,7 +208,7 @@ RUNTIME_MANIFEST = {
     "forge/adopt/way_hung.py": "57d0fbd725c08bb24d990b959b43fd4afedacd0a4e12def890a20a81f1139f72",
     "forge/adopt/way_mounts.py": "3eedc1c86a386e98ba06be44ac502de694cf1ad66be5387f5bd3dbd2ac640155",
     "forge/adopt/way_pages.py": "4ac75deeeafa1d6e3a47f6fe0d32f163404985c2caa7c4fde1c7f915c7ce982f",
-    "forge/adopt/way_patterns.py": "b2d10d9d1ed5a1937664016b73105512ff22894c4213faf663ff02f635365ad7",
+    "forge/adopt/way_patterns.py": "d6bca2b06ef2b484e0cab0ec058d784e71ddae7c9c45c6b9c5aa27c3900e3d38",
     "forge/adopt/way_routers.py": "890ed066c13a4c25fd24c9754cfb68b5c71e12022ec435e3c6d46c76b78fbf53",
     "forge/adopt/way_tables.py": "367365b77eb5bba479f7820c83429fa263e76f28e7a15a9c9354144ce6042121",
     "forge/changes/__init__.py": "b70c0deea4fcaa0c4429a7f3d7f88342537633fbc190121c0f536e3ca9df84ed",

@@ -19,7 +19,7 @@ class Row(NamedTuple):
     near: bool
 
 
-JS, PY, GO, RB, PHP, JVM, SQL = r"\.[cm]?[jt]sx?$", r"\.py$", r"\.go$", r"\.rb$", r"\.php$", r"\.(?:java|kt|kts|scala)$", r"\.sql$"
+JS, PY, GO, RB, PHP, JVM = r"\.[cm]?[jt]sx?$", r"\.py$", r"\.go$", r"\.rb$", r"\.php$", r"\.(?:java|kt|kts|scala)$"
 _Q = r"[\"'`]"
 _NAME = r"(?P<name>[^\"'`\n]+)"
 _GIVEN = (rf"{_Q}(?P<name>[^\"'`\n]*){_Q}", r"(?P<held>[A-Za-z_$][\w$]*(?:(?:\.|::)[\w$]+)*(?:\([^()\n]*\))?)(?=\s*[,)\]};\n])")
