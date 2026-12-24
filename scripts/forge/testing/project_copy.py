@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePosixPath
 
 from ..core import tool_files
@@ -19,8 +19,14 @@ IGNORED_COPY_BYTES = 256 << 20
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|_PASS$|PWD$|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|AUTH(?!OR)|(^|_)KEY$|DSN$",
                          re.IGNORECASE)
 URL_CREDENTIALS = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
+HOMES = ("HOME", "USERPROFILE")
 GIT_LOCATION = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
                           "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"})
+# The parts of a word, also of code in it. One with a slash is a path, such as app/[id]/page.tsx or src/{date,sort}.ts, and any other may name programs.
+PART = re.compile(r"(?:\{[^\s\"'`{}]*\}|[^\s\"'`;|&<>=,:])+")
+PROGRAM = re.compile(r"[\w.+-]+")
+# A Python that ignores PYTHONPATH.
+ISOLATED = re.compile(r"(?:python|pypy)[\w.]*[\"']?(?>\s+-(?:[WX]\s*)?\S+)*?\s+-(?:(?![cm])\w)*[EI]")
 # Where a Python imports from. An editable install adds a folder to its path or, with setuptools, a finder that knows each package.
 # Prints =folder, or name=folder for a package that no folder in the project holds by its name.
 IMPORTS = """import os, sys
@@ -137,7 +143,7 @@ def _installed(target: Path, path: Path) -> bool:
 def _held(target: Path, path: Path) -> bool:
     """Whether Git holds a file of the target or would take it with the next commit, or something in a folder of it."""
     new = () if _installed(target, path) else ("--others", "--exclude-standard")
-    return bool(git_result(target, "--literal-pathspecs", "ls-files", "-z", "--cached", *new, "--", str(path)).stdout)
+    return path == target or bool(git_result(target, "--literal-pathspecs", "ls-files", "-z", "--cached", *new, "--", str(path)).stdout)
 
 
 def program_for_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
@@ -152,27 +158,68 @@ def program_for_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
     return argv
 
 
+def _spelled(path: Path) -> str:
+    """What finds a path as it is, since it can hold a space. Windows takes it with either slash."""
+    return re.escape(str(path)).replace(r"\\", r"[\\/]+")
+
+
 def _paths(target: Path) -> re.Pattern[str]:
-    """What finds each full path in a word of a command."""
-    whole = re.escape(str(target)).replace(r"\\", r"[\\/]+")  # Matched as it is, since it can hold a space.
+    """What finds each full path in a word of a command, after the option that it may follow at once, as in -I/usr/include."""
     root = r"[A-Za-z]:[\\/]" if os.name == "nt" else "/(?!/)"  # What follows the two slashes of a URL is no file.
-    return re.compile(rf"(?:(?<![\w.-])|(?<=^-[A-Za-z]))(?:{whole}(?![\w.-])|{root})[^\s\"'`;|&()<>:,=]*")
+    return re.compile(rf"(?<![\w.-])(--?[A-Za-z]+)?((?:{_spelled(target)}(?![\w.-])|{root})[^\s\"'`;|&()<>:,=]*)")
 
 
-def command_in_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
-    """The command as it runs in the copy: a path into the target leads into the copy, through whichever link it goes and also where it is part of a word."""
+def _led(word: str, copy: Path, target: Path) -> str:
+    """A word whose paths into the target lead into the copy, through whichever link they go."""
     def moved(found: str) -> str:
         led = _in_copy(found, copy, target)
         return found if led == found else led.replace(os.sep, "/") + "/" * found.endswith(("/", os.sep))  # In code, a backslash would escape.
 
-    paths = _paths(target)
-    return program_for_copy([moved(word) if os.path.lexists(word) else paths.sub(lambda match: moved(match[0]), word) for word in argv], copy, target)
+    return moved(word) if os.path.lexists(word) else _paths(target).sub(lambda match: (match[1] or "") + moved(match[2]), word)
+
+
+def command_in_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
+    """The command as it runs in the copy: a path into the target leads into the copy, also where it is part of a word."""
+    return program_for_copy([_led(word, copy, target) for word in argv], copy, target)
+
+
+def programs(argv: list[str], path: str | None = None) -> list[str]:
+    """The programs that a command starts or names, by their full paths, and an empty one where its first is none."""
+    parts = (part for word in argv[1:] for part in PART.findall(word) if not {"/", "\\"} & {*part})
+    names = dict.fromkeys(name for part in parts for name in PROGRAM.findall(part))
+    return [shutil.which(argv[0], path=path) or "", *filter(None, (shutil.which(name, path=path) for name in names))]
+
+
+def _places(text: str, target: Path) -> Iterator[Path]:
+    """The places in the target to which the full paths in a text or a list lead, by whichever name or link."""
+    for part in text.split(os.pathsep):
+        whole = os.path.isabs(part) and os.path.lexists(part)
+        for path in [part] if whole else [found[2] for found in _paths(target).finditer(part)]:
+            real = Path(os.path.realpath(path))
+            if top := next((folder for folder in (real, *real.parents) if folder.exists() and folder.samefile(target)), None):
+                yield target / real.relative_to(top)
+            elif target.is_relative_to(real) and re.search(rf"(?<![\w.-]){_spelled(target.relative_to(real))}[\\/]", text):
+                yield target  # As in `cd /home/me && python3 shop/run.py`.
+
+
+def leads_beyond_git(target: Path, texts: Iterable[str]) -> bool:
+    """Whether a word or a variable leads to something in the target that Git does not hold, such as PYTHONPATH to a build."""
+    return any(not _held(target, place) for text in texts for place in _places(text, target))
+
+
+def _plainly(text: str, env: dict[str, str]) -> str:
+    """What a shell makes of a text: ~ and variables by their values, and no backslash before a space."""
+    if os.name != "nt":
+        text = re.sub(r"\\(.)", r"\1", text)
+    text = re.sub(r"(?<![\w./~-])~(?![\w~-])", lambda _: env.get("HOME") or env.get("USERPROFILE", ""), text)
+    return re.sub(r"\$(?:env:)?(\w+)|\$\{(\w+)\}|%(\w+)%", lambda found: env.get(_fold(found[1] or found[2] or found[3]), found[0]), text)
 
 
 def _imports(target: Path, argv: list[str]) -> set[tuple[str, Path]]:
     """What the Pythons that a command may use import from: folders, with an empty name, and packages that only a finder leads to."""
     program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
-    places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
+    linked = (os.path.realpath(one) for one in (program, *programs(argv)) if os.path.islink(one))  # As `uv tool install` puts them in ~/.local/bin.
+    places = {"", *map(os.path.dirname, (program, *linked)), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
     imports = set()
     for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
         said = execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
@@ -196,9 +243,13 @@ def editable_installs(target: Path, argv: list[str], scratch: Path | None = None
 def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[set[str], str]:
     """For a command that tests other versions than the target's: the folders that Python needs to import each version's own packages, and
     a note on what Git ignores, such as a local database, since every copy uses the target's. Code of the target is refused: a program that
-    Git ignores, such as a build, and a package that an editable install finds by a name that no folder has. The second refuses when it is
-    imported, by a module in `place`."""
+    Git ignores, such as a build, whatever Git holds and a word or a variable still leads to, and a package that an editable install finds
+    by a name that no folder has. The last refuses when it is imported, by a module in `place`."""
     imports = _imports(target, argv)
+    own = sorted(folder for _, folder in imports if folder.is_relative_to(target) and not _installed(target, folder))
+    if own and ISOLATED.search(" ".join(argv)):
+        raise ValueError(f"An editable install leads Python to {own[0]}, and with -I or -E it looks nowhere else, so each copy would run the "
+                         "project's own code. Leave the option out.")
     for name, folder in imports:
         if name and folder.is_relative_to(target):
             module = place.joinpath(*name.split("."), "__init__.py")
@@ -206,18 +257,22 @@ def keep_apart(target: Path, argv: list[str], copy: Path, place: Path) -> tuple[
             why = f"An editable install finds {name} in {folder}. No folder in a copy has that name, so each copy would run the project's own."
             module.write_text(f"raise ImportError({why!r})\n", encoding="utf-8")
 
-    def ignored(words: Iterable[str]) -> list[str]:
-        named = (Path(os.path.realpath(path)) for word in words for path in ([word] if os.path.lexists(word) else _paths(target).findall(word))
-                 if os.path.isabs(path))
-        return sorted({path.relative_to(target).as_posix() for path in named
-                       if path.is_relative_to(target) and path.exists() and not _installed(target, path)})
-
-    led, env = command_in_copy(argv, copy, target), clean_environment(copy, [], target)[0]
-    if built := ignored([shutil.which(led[0], path=env.get("PATH")) or ""]):
-        raise ValueError(f"Git ignores {built[0]}, so each copy would run the project's own. Let the command build it there, or use a program "
-                         "from outside the project.")
-    shared = ignored([*led[1:], *(part for name, value in env.items() if name.upper().endswith("PATH") for part in value.split(os.pathsep))])
-    return _editable(target, imports) | {str(place)}, f"Git ignores {some(shared)}, so each copy used the project's own." if shared else ""
+    env = clean_environment(copy, [], target)[0]
+    words = [_plainly(word, env) for word in command_in_copy(argv, copy, target)]
+    started, scratch, shared = programs(words, env.get("PATH")), copy.parent.resolve(), set()
+    for name, text in [*(("The command", word) for word in [*started, *words]), *(item for item in env.items() if item[0] not in HOMES)]:
+        for led in _places(text, target):
+            inside = led.relative_to(target).as_posix()
+            if not led.exists() or _installed(target, led) or led.is_relative_to(scratch):
+                continue
+            if _held(target, led):
+                raise ValueError(f"{name} leads to {led}, so each copy would use the project's own. Commands start in the top folder of their copy: "
+                                 "name files from there.")
+            if text in started:
+                raise ValueError(f"Git ignores {inside}, so each copy would run the project's own. Let the command build it there, or use a program "
+                                 "from outside the project.")
+            shared.add(inside)
+    return _editable(target, imports) | {str(place)}, f"Git ignores {some(sorted(shared))}, so each copy used the project's own." if shared else ""
 
 
 def check_kept_names(keep: list[str]) -> None:
@@ -235,9 +290,9 @@ def clean_environment(copy: Path, keep: list[str], target: Path | None = None) -
     kept = sorted(name for name in scrubbed if _fold(name) in wanted)
     dropped = sorted(scrubbed.difference(kept))
     env = {name: value for name, value in os.environ.items() if name not in dropped}
-    if target:  # Such as PYTHONPATH or NODE_PATH.
-        env = {name: value if name in ("HOME", "USERPROFILE") else os.pathsep.join(_in_copy(part, copy, target) for part in value.split(os.pathsep))
-               for name, value in env.items()}
+    if target:  # Such as PYTHONPATH, a list, or NODE_OPTIONS, which holds options as a command does.
+        env = {name: value if name in HOMES else _led(value, copy, target) if value.lstrip().startswith("-")
+               else os.pathsep.join(_in_copy(part, copy, target) for part in value.split(os.pathsep)) for name, value in env.items()}
     temporary = copy.parent / "tmp"
     temporary.mkdir(exist_ok=True)
     roots = [str(path) for path in (copy, copy / "src") if path.is_dir()]

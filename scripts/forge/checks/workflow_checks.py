@@ -26,9 +26,6 @@ BUDGETS = {*performance.COUNTERS, "slowdown_pct"}
 # What may lead out of the project within a word: a full path, as in --config=/etc/tool.toml, -I/usr/include or code after -c but not in
 # src/**/*.ts, a home folder or a variable.
 ELSEWHERE = re.compile(r"(?:(?<![\w.*?)\]}-])|^--?[A-Za-z]+)(?:[A-Za-z]:[\\/]|/(?!/))[^\s\"'`;|&()<>:,=]|(?<![\w.-])~|\$[\w{(]|%[A-Za-z_]{3,}%")
-# The parts of a word, also of code in it. One with a slash is a path, such as app/[id]/page.tsx or src/{date,sort}.ts, and any other may name programs.
-PART = re.compile(r"(?:\{[^\s\"'`{}]*\}|[^\s\"'`;|&<>=,:])+")
-PROGRAM = re.compile(r"[\w.+-]+")
 # Programs that start others which their text names, and those that start the version which a setting picked, also from these folders.
 STARTERS = {"ash", "bash", "cmd", "csh", "dash", "env", "fish", "ksh", "nu", "powershell", "pwsh", "sh", "tcsh", "zsh",
             "py", "rustup", "rustup-init", "volta-shim"}
@@ -75,11 +72,11 @@ def _read(root, args):
     return plan
 
 
-def _own_tools(root, snapshot):
-    """Whether commands can reach programs or packages installed in the project, which no snapshot holds."""
+def _own_tools(root, snapshot, inherited):
+    """Whether commands can reach what no snapshot holds: a package that is installed in the project, or whatever else a variable leads to there."""
     packages = {Path(), *(folder for name in snapshot.listed if name.rpartition("/")[2] == "package.json" for folder in Path(name).parents)}
     return (any((root / folder / "node_modules").is_dir() for folder in packages)
-            or any(os.path.isabs(folder) and storage.holds(root, Path(folder)) for folder in os.get_exec_path()))
+            or project_copy.leads_beyond_git(root, (value for _, value in inherited)))
 
 
 def _starts_others(program):
@@ -91,22 +88,17 @@ def _starts_others(program):
                 or platform.system() == "Darwin" and program.stat().st_nlink > 5)
 
 
-def _programs(argv):
-    """The programs that a command starts or names, by their full paths, and an empty one where its first is none."""
-    parts = (part for word in argv[1:] for part in PART.findall(word) if not {"/", "\\"} & {*part})
-    return [shutil.which(argv[0]) or "", *filter(None, (shutil.which(name) for part in parts for name in PROGRAM.findall(part)))]
-
-
 def inputs(root, argv):
     """Each program and other file that a command names, by content. None where that is not all it names, or not for certain: nothing here
     would notice a change to the rest."""
-    programs = _programs(argv)
+    programs = project_copy.programs(argv)
     named = [Path(path) for path in dict.fromkeys([*programs, *filter(os.path.isabs, argv[1:])])]
     if (not all(map(os.path.isabs, programs)) or not all(map(Path.is_file, named)) or any(map(_starts_others, named))
             or any(ELSEWHERE.search(word) for word in argv if not os.path.isabs(word))):
         return None
-    if any(storage.holds(root, place) for path in map(Path, programs) for place in (path.parent, path.resolve())):
-        return None  # What a program of the project does depends on the packages beside it, as with .venv/bin/python.
+    if (any(storage.holds(root, place) for path in map(Path, programs) for place in (path.parent, path.resolve()))
+            or project_copy.leads_beyond_git(root, argv)):
+        return None  # What it does depends on the files beside it, as with .venv/bin/python or a script in a folder that Git ignores.
     found = []
     for path in named:
         with path.open("rb") as stream:
@@ -157,10 +149,10 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
 def _run_checks(root, snapshot, checks, environment, args):
     """Each check's result, from this run or from the last hour, and a note when the passes could not be kept."""
     keys = {}
-    if environment and not _own_tools(root, snapshot):
-        # Bind inherited inputs without retaining their values or including variables stripped by probe().
-        inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
-                           and not project_copy.SECRET_NAME.search(name) and not project_copy.URL_CREDENTIALS.search(value))
+    # Bind inherited inputs without retaining their values or including variables stripped by probe().
+    inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
+                       and not project_copy.SECRET_NAME.search(name) and not project_copy.URL_CREDENTIALS.search(value))
+    if environment and not _own_tools(root, snapshot, inherited):
         # What Git can tell a check: every branch and tag, the commit and branch that are checked out, and what is staged.
         git = [provenance.git(root, "for-each-ref"), provenance.git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=no")]
         shared = [str(root), snapshot.digest(), git, environment, args.timeout, platform.system(), platform.machine(), inherited]

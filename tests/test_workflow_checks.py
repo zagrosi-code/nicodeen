@@ -367,6 +367,8 @@ def test_a_pass_is_kept_only_where_all_that_a_command_names_is_certain(shop, mon
         assert inputs(shop, argv), argv
     for names in (["10", "lint-tools"], ["-c", "import subprocess; subprocess.run(['lint-tools'])"], ["--with=lint-tools", "tests/lint-many"]):
         assert any("lint-tools" in place for place, _ in inputs(shop, [python, *names])), names  # A program that another one starts can change too.
+    write(shop, {".gitignore": "built\n", "built/check.py": ""})
+    assert inputs(shop, [python, str(shop / "src/orders.py")]) and inputs(shop, [python, str(shop / "built/check.py")]) is None  # Git ignores what lies beside it.
     for system in ("Darwin", "Linux", "Windows"):
         monkeypatch.setattr(platform, "system", lambda: system)
         assert all((inputs(shop, argv) is None) == (system == "Darwin") for argv in (["lint-many"], ["lint-tools", "test"])), system
@@ -384,6 +386,18 @@ def test_a_pass_is_not_kept_for_a_command_that_names_a_file_inside_a_word(shop, 
         plan = {"environment": "local", "checks": [[sys.executable, "-c", f"open({str(path)!r})"]]}
         assert check(**plan)["success"]
         path.unlink()
+        assert not check(**plan, status=1)["checks"][0]["reused"]
+
+
+@pytest.mark.parametrize("name, value", [("PYTHONPATH", "{}"), ("TOOL_OPTIONS", "-v --from={}")])
+def test_a_pass_is_not_kept_where_a_variable_leads_to_what_git_ignores(shop, check, monkeypatch, name, value):
+    (shop / ".gitignore").write_text("built\n")
+    plan = {"environment": "local", "checks": [[sys.executable, "-c", f"import os, sys; sys.path.insert(0, os.environ[{name!r}].split('=')[-1]); import tool"]]}
+    for folder, reused in (("built", False), ("tools", True)):  # A copy has the second, so a change to it is noticed.
+        write(shop, {f"{folder}/tool.py": ""})
+        monkeypatch.setenv(name, value.format(shop / folder))
+        assert check(**plan)["success"] and check(**plan)["checks"][0]["reused"] == reused, folder
+        write(shop, {f"{folder}/tool.py": "raise SystemExit(1)"})
         assert not check(**plan, status=1)["checks"][0]["reused"]
 
 

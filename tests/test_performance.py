@@ -86,7 +86,7 @@ def compare(page):
     """Compare a package that is installed from a folder of the project before and after a change to it."""
     repo, _, _ = page
 
-    def run(folder, name, finder):
+    def run(folder, name, finder, start=lambda python: [python]):
         code = repo / folder / "__init__.py"
         code.parent.mkdir(parents=True, exist_ok=True)
         code.write_text("queries = 2\n")
@@ -97,7 +97,7 @@ def compare(page):
         python, _ = install_editable(repo, folder, finder=name if finder else "")
         code.write_text("queries = 102\n")
         uses = f"import json, logging, {name} as own; logging.getLogger(); print(json.dumps(dict(workload='own', result=1, queries=own.queries)))"
-        return json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "200", "--", python, "-c", uses).stdout)
+        return json.loads(run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "200", "--", *start(python), "-c", uses).stdout)
     return run
 
 
@@ -107,6 +107,28 @@ def test_each_side_runs_its_own_code_of_a_package_that_is_installed_from_the_pro
     """An editable install leads to the project's folder, which holds the changed version alone."""
     report = compare(folder, name, finder)
     assert report["success"] and report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 200, "status": "passed"}, report
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Tools are linked to on POSIX only")
+def test_each_side_runs_its_own_code_behind_a_link_to_a_program_of_another_environment(compare, tmp_path):
+    """As `uv tool install --editable` and pipx link their programs into ~/.local/bin."""
+    def linked(python):
+        tool, link = tmp_path / "tools/own", tmp_path / "own"
+        tool.parent.mkdir()
+        (tmp_path / "shop/.venv").rename(tool)
+        (tool / "bin/own").write_text(f"#!/bin/sh\nexec '{tool}/bin/python' \"$@\"\n")
+        (tool / "bin/own").chmod(0o755)
+        link.symlink_to(tool / "bin/own")
+        return [str(link)]
+
+    report = compare("packages/cart/src/cart", "cart", False, linked)
+    assert report["success"] and report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 200, "status": "passed"}, report
+
+
+@pytest.mark.parametrize("option, refused", [("-I", True), ("-BE", True), ("-B", False)])
+def test_a_python_that_cannot_be_led_to_the_packages_of_a_copy_is_refused(compare, option, refused):
+    report = compare("packages/cart/src/cart", "cart", False, lambda python: [python, "-W", "error::EncodingWarning", option])
+    assert ("with -I or -E" in report.get("error", "")) == refused != report["success"], report
 
 
 @pytest.mark.parametrize("folder, name", [("packages/cart/code", "cart"), (".", "shop")])
@@ -133,16 +155,40 @@ def cost(page, monkeypatch):
     def run(*command, path="bin", pretty=()):
         monkeypatch.setenv("PATH", os.pathsep.join([str(repo / path), others]))
         monkeypatch.setenv("NODE_PATH", str(repo / path))
+        monkeypatch.setenv("COST_OPTIONS", f"-v --from={repo / path}")
         said = run_raw(*pretty, "performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "200", "--", *command).stdout
         return said if pretty else json.loads(said)
     return repo, run
 
 
-@pytest.mark.parametrize("command", [["cost"], [sys.executable, "-c", "import os, sys; sys.path.insert(0, os.environ['NODE_PATH']); import cost"]],
-                         ids=["PATH", "NODE_PATH"])
+@pytest.mark.parametrize("command", [["cost"], *([sys.executable, "-c", f"import os, sys; sys.path.insert(0, os.environ[{name!r}].split('=')[-1]); import cost"]
+                                                 for name in ("NODE_PATH", "COST_OPTIONS"))], ids=["PATH", "NODE_PATH", "options"])
 def test_each_side_runs_its_own_code_behind_a_variable_that_leads_into_the_project(cost, command):
     report = cost[1](*command)
     assert report["success"] and report["counters"]["queries"] == {"before": 2, "after": 102, "limit": 200, "status": "passed"}, report
+
+
+@pytest.mark.parametrize("text", ["python3 ~/shop/bin/cost.py", "cd $HOME/shop && bin/cost", "cd ${{HOME}} && python3 shop/bin/cost.py", "%USERPROFILE%/shop/bin/cost",
+                                  "cd {home} && python3 shop/bin/cost.py",
+                                  pytest.param("cd {home}/sh\\op && bin/cost", marks=pytest.mark.skipif(os.name == "nt", reason="There it parts folders"))])
+def test_what_still_leads_into_the_project_is_refused(cost, monkeypatch, text):
+    """Both sides would use the same file, which holds the change."""
+    repo, run = cost
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(repo.parent))
+    report = run("sh", "-c", text.format(home=repo.parent))
+    assert "The command leads to " in report["error"] and "counters" not in report, report
+    monkeypatch.setenv("BENCH", f"python3 {repo / 'bin/cost.py'}")
+    assert "BENCH leads to " in run("cost")["error"]
+
+
+def test_copies_in_a_temporary_folder_of_the_project_are_not_taken_for_it(cost, monkeypatch):
+    repo, run = cost
+    (repo / "build").mkdir()
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        monkeypatch.setenv(name, str(repo / "build"))
+    report = run("cost")
+    assert report["success"] and report["counters"]["queries"]["after"] == 102 and "note" not in report, report
 
 
 def test_a_program_that_the_base_lacks_is_not_borrowed_from_the_project(cost):

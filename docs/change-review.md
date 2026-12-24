@@ -53,9 +53,11 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
 - Each side runs 3 to 25 times in its own copy, with the packages that the project has installed, in alternating
   order. Reset fixtures inside the workload and avoid live services.
 - Each side runs its own code, also where the command, `PATH` or another variable leads into the project, or
-  `pip install -e` does and its Python environment is active, in `.venv` or named by the command. A program that Git
-  ignores, such as a build, would be the same on both sides and is refused: let the command build it. So is a package
-  whose folder has another name. Other ignored files that a command names are shared, and the report says so.
+  `pip install -e` does and its Python environment is active, in `.venv` or named by the command.
+- Whatever would be the project's own code on both sides is refused: a path that a shell completes, such as `~/shop`, a
+  program that Git ignores, such as a build (let the command build it), and with `pip install -e` also `python -I` or a
+  package whose folder has another name. Other ignored files that a command or variable names are shared, and the report
+  says so.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally

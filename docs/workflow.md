@@ -92,6 +92,7 @@ form masked.
 
 Checks run again every time, unless `"environment"` names what else they depend on, such as `"python 3.12, uv.lock of 23
 December"`. Then a pass counts for an hour, or until the project, its commits, branches or index, the command, a program
-or file it names or an environment variable changes. None is kept for a shell, a version manager such as pyenv, a command that hides an outside
-path in a longer word, or a project with packages of its own, such as `node_modules` or an active `.venv`. In a nicodeen
-build, `implement-verify` still captures the proof.
+or file it names or an environment variable changes. None is kept for a shell, a version manager such as pyenv, a
+command that hides an outside path in a longer word, a project with packages of its own, such as `node_modules` or an
+active `.venv`, or where a command or variable, such as `PYTHONPATH`, leads to something in the project that Git ignores.
+In a nicodeen build, `implement-verify` still captures the proof.

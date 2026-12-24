@@ -765,6 +765,7 @@ def test_a_command_leads_into_the_copy_however_it_spells_the_project(forge, tmp_
         named = target
     inside, outside, new = f"{named}/src/(shop)/cart.py", f"{target}-old/cart.py", copy.as_posix()
     given = {str(named): new, inside: f"{new}/src/(shop)/cart.py", f"--root={named}/src/(shop)/": f"--root={new}/src/(shop)/", f"-I{named}": f"-I{new}",
+             f"cc -O2 -isystem{named}/src a.c": f"cc -O2 -isystem{new}/src a.c",
              f"cd '{named}' && run x={named}/new.xml,{outside}": f"cd '{new}' && run x={new}/new.xml,{outside}", f"file://{'/' * (os.name == 'nt')}{named}/a": f"file://{'/' * (os.name == 'nt')}{new}/a",
              f"{named}/.venv/bin/python": f"{named}/.venv/bin/python", outside: outside, "https://example.com/src": "https://example.com/src", "src/cart.py": "src/cart.py"}
     assert forge.project_copy.command_in_copy(["run", *given], copy, target)[1:] == list(given.values())
