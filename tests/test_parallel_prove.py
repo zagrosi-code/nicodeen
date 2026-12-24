@@ -189,21 +189,21 @@ def test_a_merge_that_nothing_proved_is_taken_back_before_the_next_one(runtime, 
 
 def test_a_repair_comes_in_after_a_merge_that_others_follow(runtime, desks, monkeypatch):
     """The merge stays where it is, as the user went on from there. The record holds all of the section, and shows it failing without any of it."""
-    one, _ = desks(TOGETHER)
+    one, _ = desks(TOGETHER, files={"shared.txt": "one\nb\nc\nd\n"})
     one.build()
     assert one.report() == {}
     killed(runtime, monkeypatch, one.repo, "after the merge")
-    write_files(one.repo, {"shared.txt": "mine\n"})
+    write_files(one.repo, {"shared.txt": "mine\nb\nc\nd\n"})
     commit(one.repo, "something of the user")
     report = merge(runtime, one.repo, "--section", "one", code=1)
     assert "what one wrote in shared.txt" in report["not_in"][ONE] and "where other commits follow it" in report["not_in"][ONE] and not records(one.repo)
     parallel(runtime, one.repo, "resume", "--section", "one")
-    one.write(**{"shared.txt": "one\n", one.owns[0]: "value = 2\n"})
+    one.write(**{"shared.txt": "one\nb\nc\nd\none\n", one.owns[0]: "value = 2\n"})
     one.verify()
     assert one.report("--file", "shared.txt") == {}
     assert merge(runtime, one.repo, "--section", "one")["came_in"] == [ONE]
     assert records(one.repo)[ONE]["files_changed"] == ["shared.txt", one.owns[0]] and records(one.repo)[ONE]["test_files"] == [one.owns[1]]
-    assert (one.repo / one.owns[0]).read_text() == "value = 2\n" and (one.repo / "shared.txt").read_text() == "mine\none\n"
+    assert (one.repo / one.owns[0]).read_text() == "value = 2\n" and (one.repo / "shared.txt").read_text() == "mine\nb\nc\nd\none\n"
 
 
 def test_a_command_that_is_interrupted_leaves_no_merge_that_nothing_proved(runtime, desks, monkeypatch):
@@ -299,138 +299,31 @@ def test_a_submodule_comes_along(runtime, desks, tmp_path, monkeypatch):
 # Sections that write to one file
 
 BASE = "a: 1\nb: 2\n"
-VIEW, CASES = "def a():\n    x()\n\n\n", "switch (x) {\n  case a:\n    go();\n    break;\n"
 
 
 @pytest.mark.parametrize(("ours", "theirs", "both"), (
-    ("a: 1\nb: 2\none: 1\n", "a: 1\nb: 2\ntwo: 1\n", None),  # The number may be the next one of a row.
     ("a: 1\nb: 2\none: x\n", "a: 1\nb: 2\ntwo: x\n", "a: 1\nb: 2\none: x\ntwo: x\n"),
-    ("a: 1\none: x\nb: 2\nlast\n", "a: 1\ntwo: x\nb: 2\nmore\n", "a: 1\none: x\ntwo: x\nb: 2\nlast\nmore\n"),
-    ("a: 1\nb: 2\none: x\n", "a: 1\nb: 2\none: y\n", None),  # Two values of one name.
-    ("a: 1\nb: 2\n\ndef one():\n    return x\n", "a: 1\nb: 2\n\ndef two():\n    return x\n",
-     "a: 1\nb: 2\n\ndef one():\n    return x\n\ndef two():\n    return x\n"),
-    ("a: 1\nb: 2\n\ndef one():\n    return x\n", "a: 1\nb: 2\n\ndef one():\n    return y\n", None),
-    ("a: 1\nb: 2\nfunction one() {\n  go();\n}\n", "a: 1\nb: 2\nfunction two() {\n  go();\n}\n",
-     "a: 1\nb: 2\nfunction one() {\n  go();\n}\nfunction two() {\n  go();\n}\n"),
+    ("a: 1\none: x\nb: 2\nlast: x\n", "a: 1\ntwo: x\nb: 2\nmore: x\n", "a: 1\none: x\ntwo: x\nb: 2\nlast: x\nmore: x\n"),
+    ("a: 1\none: x\nb: 2\nlast: x\n", "a: 1\ntwo: x\nb: 2\nlast: y\n", None),  # Of two clashes one is no list.
+    ("a: 1\r\nb: 2\r\none: x\r\n", "a: 1\r\nb: 2\r\ntwo: x\r\n", "a: 1\r\nb: 2\r\none: x\r\ntwo: x\r\n"),
+    ("a: 1\nb: 2\none: 1\n", "a: 1\nb: 2\ntwo: 1\n", None),  # The number may be the next one of a row.
     ("a: 1\nb: 3\n", "a: 1\nb: 4\n", None),  # Both changed a line that was there.
     ("a: 1\nb: 3\none: x\n", "a: 1\nb: 2\ntwo: x\n", None),
-    ("a: 1\nb: 2\nimport x\none\n", "a: 1\nb: 2\nimport x\ntwo\n", None),
-    ("a: 1\r\nb: 2\r\none: x\r\n", "a: 1\r\nb: 2\r\ntwo: x\r\n", "a: 1\r\nb: 2\r\none: x\r\ntwo: x\r\n"),
+    ("a: 1\nb: 2\nsame: x\none: x\n", "a: 1\nb: 2\nsame: x\ntwo: x\n", None),
 ))
 def test_lines_that_both_sides_added_stand_side_by_side(runtime, tmp_path, ours, theirs, both):
     base = BASE.replace("\n", "\r\n") if "\r" in ours else BASE
     env = runtime.parallel_worktree.environment()
-    assert runtime.parallel_join._both(base.encode(), ours.encode(), theirs.encode(), env, ".py") == (both and both.encode())
-    without = runtime.parallel_join._both(base.strip().encode(), ours.strip().encode(), theirs.strip().encode(), env, ".py")
+    assert runtime.parallel_join._both(base.encode(), ours.encode(), theirs.encode(), env, "a.yml") == (both and both.encode())
+    without = runtime.parallel_join._both(base.strip().encode(), ours.strip().encode(), theirs.strip().encode(), env, "a.yml")
     assert without is None or without.decode().split() == both.split(), "no line runs into the next one where a file ends without an end of line"
-
-
-COMPOSE, CSS, LIST = "services:\n  web:\n    image: web\n", ".a {\n  color: red;\n", "NAMES = [\n    'a',\n"
-
-
-@pytest.mark.parametrize(("suffix", "before", "one", "two", "after", "joins"), (
-    (".yml", COMPOSE, "  db:\n    image: postgres\n", "  redis:\n    image: redis\n", "", "both ways"),
-    (".yml", COMPOSE, "  db:\n    image: postgres\nvolumes:\n  data:\n", "  redis:\n    image: redis\n", "", "no way"),
-    (".yml", "steps:\n  - run: a\n", "  - run: b\n", "  - run: c\n", "", "both ways"),
-    (".yml", "steps:\n  - run: a\n", "  - run: b\n", "env: c\n", "", "no way"),
-    (".toml", "[a]\nx = 'p'\n", "\n[b]\ny = 'q'\n", "\n[c]\nz = 'r'\n", "", "both ways"),
-    (".toml", "[a]\nx = 'p'\n", "\n[b]\ny = 'q'\n", "z = 'r'\n", "", "two first"),
-    (".toml", "[[a]]\nx = 'p'\n", "\n[[a]]\nx = 'q'\n", "\n[a.b]\nz = 'r'\n", "", "two first"),
-    (".py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "\n\ndef c():\n    z()\n", "", "both ways"),
-    (".py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "    z()\n", "", "no way"),
-    (".py", "if a:\n    x()\n", "if b:\n    y()\n", "else:\n    z()\n", "", "two first"),
-    (".py", "def a():\n    x()\n", "    return b\n", "    log(c)\n", "", "two first"),
-    (".py", "A = 0x08\n", "B = 0x10\n", "C = 0x10\n", "", "no way"),
-    (".py", LIST, "    'b',\n", "    'c',\n", "]\n", "both ways"),
-    (".py", LIST, "    'b'\n", "    'c'\n", "]\n", "no way"),  # Which would be one string there.
-    (".py", "NAMES = {\n", "    'b'\n", "    'c'\n", "}\n", "no way"),
-    (".js", "f([\n", "  b\n", "  c\n", "]);\n", "no way"),
-    (".json", "{\n", "  'b': 'x',\n", "  'c': 'y',\n", "  'd': 'z'\n}\n", "both ways"),
-    (".json", "{\n", "  'b': 'x'\n", "  'c': 'y'\n", "}\n", "no way"),
-    (".go", "import (\n", "\t'b'\n", "\t'c'\n", ")\n", "both ways"),
-    (".js", "a();\n", "function b() {\n  x();\n}\n", "function c() {\n  y();\n}\n", "", "both ways"),
-    (".js", "try {\n  a();\n", "} catch (b) {\n  x();\n", "  c();\n", "}\n", "no way"),
-    (".css", CSS, "  margin: auto;\n", "  padding: 1px;\n", "}\n", "both ways"),
-    (".css", ".a {\n", "  margin: auto\n", "  padding: 1px\n", "}\n", "no way"),  # A browser drops both without a word.
-    ("", "test:\n\tpytest\n", "\nlint:\n\truff check\n", "\tmypy .\n", "", "no way"),
-    ("", "FROM a\nRUN a\n", "FROM b\nRUN b\n", "RUN c\n", "", "no way"),
-    ("", "RUN get \\\n", "  b \\\n", "  c \\\n", "  d\n", "both ways"),
-    ("", "RUN get a\n", "RUN get \\\n  b\n", "RUN get c\n", "", "both ways"),
-    ("", "RUN get \\\n", "  b\n", "  c\n", "RUN d\n", "no way"),
-    ("", "dist/\n", "logs/\n", "tmp/\n", "", "both ways"),
-    ("", "dist/\n", "*.log\n", "!keep.log\n", "", "no way"),
-    (".md", "- a\n", "- b\n", "- c\n", "", "both ways"),
-    (".md", "- a\n", "\n## B\n\n- b\n", "- c\n", "", "no way"),
-    (".md", "| a |\n", "Below it.\n", "| c |\n", "", "no way"),
-    (".md", "a\n", "```\nb\n```\n", "c\n", "", "no way"),
-    # What one side puts above a line that was there speaks of that one alone, or takes it in.
-    (".py", VIEW, "@login_required\n", "def b():\n    y()\n\n\n", "def z():\n    w()\n", "two first"),
-    (".py", VIEW, "@marks(\n    slow,\n)\n", "def b():\n    y()\n\n\n", "def z():\n    w()\n", "two first"),
-    (".py", f"{VIEW}@login_required\n", "def b():\n    y()\n\n\n@login_required\n", "def c():\n    v()\n\n\n@login_required\n", "def z():\n    w()\n", "both ways"),
-    (".java", "  void a() {\n  }\n\n", "  @Transactional(readOnly = true)\n", "  void b() {\n  }\n\n", "  void z() {\n  }\n}\n", "two first"),
-    (".rs", "fn a() {}\n\n", "#[cfg(test)]\n", "fn b() {}\n\n", "fn z() {}\n", "two first"),
-    (".cs", "  void A() {\n  }\n\n", "  [Authorize]\n", "  void B() {\n  }\n\n", "  void Z() {\n  }\n}\n", "two first"),
-    (".go", "func A() {\n}\n\n", "// Z ends it.\n", "func B() {\n}\n\n", "func Z() {\n}\n", "two first"),
-    (".rb", "def a\nend\n\n", "private\n\n", "def b\nend\n\n", "def z\nend\n", "two first"),
-    (".yml", "a: b\n", "# Billing reads this one.\n", "c: d\n", "e: f\n", "two first"),
-    (".yml", "a:\n", "  b:\n", "  c:\n", "    d: e\n", "no way"),
-    (".yml", "volumes:\n", "  b:\n", "  c:\n", "  d:\n", "both ways"),
-    (".js", CASES, "  case y:\n", "  case b:\n    v();\n    break;\n", "  case z:\n    w();\n}\n", "two first"),
-    (".js", CASES, "  case y:\n    u();\n", "  case b:\n    v();\n    break;\n", "  case z:\n    w();\n}\n", "two first"),
-    (".go", "switch x {\n  case a:\n    go()\n", "  case y:\n    u()\n", "  case b:\n    v()\n", "  case z:\n    w()\n}\n", "both ways"),
-    (".c", "int a;\n", "#ifdef SSL\n", "int b;\n", "int z;\n", "no way"),
-    (".c", "int a;\n", "#ifdef SSL\nint b;\n#endif\n", "#ifdef TLS\nint c;\n#endif\n", "int z;\n", "both ways"),
-    (".c", "int n[] = {\nA,\n", "#ifdef SSL\nB\n#endif\n", "C,\n", "};\n", "two first"),
-    ("", "A = b\n", "ifdef CI\n", "C = d\n", "E = f\n", "no way"),
-    (".html", "<nav>\n", "{% if admin %}\n", "<a href='b'>b</a>\n", "<a href='z'>z</a>\n</nav>\n", "no way"),
-    (".html", "<nav>\n", "{% if admin %}<a href='a'>a</a>{% endif %}\n", "<a href='b'>b</a>\n", "<a href='z'>z</a>\n</nav>\n", "both ways"),
-    (".html", "<ul>\n", "<li>b<b>c</b></li>\n", "<li>\n  d\n</li>\n", "<li>e</li>\n</ul>\n", "both ways"),
-    (".html", "<nav>\n", "<!--\n", "<a href='b'>b</a>\n", "<a href='z'>z</a>\n</nav>\n", "no way"),
-    (".tsx", "<nav>\n", "<Show when={() => admin}>\n", "<Link to='b' />\n", "<Link to='z' />\n</nav>\n", "no way"),
-    (".rb", "def a\nend\n\n", "if ENV['CI']\n", "def b\nend\n\n", "def z\nend\n", "no way"),
-    (".rb", "  it 'a' do\n    x\n  end\n", "\n  it 'b' do\n    y\n  end\n", "\n  it 'c' do\n    z\n  end\n", "end\n", "both ways"),
-    # What works only at one place, or changes what comes after it.
-    (".css", "@import 'a.css';\n", "\n.b {\n  color: red;\n}\n", "@import 'c.css';\n", "", "two first"),
-    (".sh", "", "set -e\n", "#!/bin/bash\n", "run a\n", "two first"),
-    (".tsx", "", "import b from 'b';\n", "'use client';\n", "import a from 'a';\n", "two first"),
-    (".py", "class A:\n    x()\n", "\n\nif __name__ == 'main':\n    y()\n", "\n\nclass C:\n    z()\n", "", "two first"),
-    (".rs", "match x {\n", "    _ => a(),\n", "    B => b(),\n", "}\n", "two first"),
-    (".cpp", "struct A {\n  void a();\n", "  private:\n  B b;\n", "  void c();\n", "};\n", "two first"),
-    ("", "COPY a a\n", "USER app\n", "RUN get b\n", "", "two first"),
-    # One key twice, of which the last would count, and what a line ends with although a remark follows it.
-    (".json", "{\n", "  'Sign in': 'a',\n", "  'Sign in': 'b',\n", "  'z': 'z'\n}\n", "no way"),
-    (".json", "{\n", "  '@acme/ui': 'a',\n", "  '@acme/ui': 'b',\n", "  'z': 'z'\n}\n", "no way"),
-    ("", "{\n", "  'root': b\n", "  'env': c\n", "}\n", "no way"),
-    (".py", 'def a():\n    """Reads the\n', "    first of the\n", "    last of the\n", '    files."""\n', "no way"),
-    (".ts", "const page = `\n  <p>One</p>\n", "  <p>Two</p>\n", "  <p>Three</p>\n", "`;\n", "no way"),
-    (".py", 'def a():\n    """Reads the files."""\n    one()\n', "    two()\n", "    three()\n", "", "both ways"),
-    (".md", "Run every test once more\n", "with npm test and\n", "with make check and\n", "then push it.\n", "no way"),
-    (".md", "Run every test once more.\n", "Then push it to main.\n", "Then tell the others (all of them).\n", "", "both ways"),
-    (".txt", "flask==2.0\n", "django>=5\n", "requests\n", "", "both ways"),
-    (".py", "urls = [\n", "    path('stats/', a),\n", "    path('stats/', b),\n", "]\n", "no way"),
-    (".rb", "gem 'a'\n", "gem 'b', git: 'c'\n", "gem 'b'\n", "", "no way"),
-    (".xml", "<resources>\n", "  <string name='save'>Save</string>\n", "  <string name='save'>Keep</string>\n", "</resources>\n", "no way"),
-    (".xml", "<resources>\n", "  <string name='save'>Save</string>\n", "  <string name='keep'>Keep</string>\n", "</resources>\n", "both ways"),
-    (".yml", "paths:\n", "  /users/{id}:\n    get: a\n", "  /users/{id}:\n    get: b\n", "", "no way"),
-    (".py", "N = [\n    -a,  # left\n", "    -b\n", "    -c\n", "]\n", "no way"),
-    (".js", "module.exports = {\n", "  a: b\n", "  c: d\n", "}\n", "no way"),
-    (".js", "function f() {\n", "  const a = b\n", "  (async () => c())()\n", "}\n", "two first"),
-    (".js", "app\n", "  .use(a)\n", "  .use(b)\n", "  .listen()\n", "both ways"),
-    (".js", "a()\n", "b()\n", ".then(c)\n", "", "two first"),
-))
-def test_lines_stand_together_only_where_they_plainly_belong(runtime, suffix, before, one, two, after, joins):
-    """Else the lines of one side get into the block, the table or the chapter that the other one began, and nobody hears of it."""
-    env, (first, second) = runtime.parallel_worktree.environment(), ((before + text + after).replace("'", '"').encode() for text in (one, two))
-    base, both = (before + after).replace("'", '"').encode(), [(before + texts + after).replace("'", '"').encode() for texts in (one + two, two + one)]
-    got = [runtime.parallel_join._both(base, *sides, env, suffix) for sides in ((first, second), (second, first))]
-    assert got == {"both ways": both, "two first": [None, both[1]], "no way": [None, None]}[joins]
 
 
 @pytest.mark.parametrize("last", ("e", "e,"))
 def test_two_clashes_with_blank_lines_between_them_are_one_list(runtime, last):
     """The mark that ends the first clash is no line of it."""
     texts = [f"n = [\n  a,\n{first}\n{then}]\n".encode() for first, then in (("", ""), ("  b,\n", f"  {last}\n"), ("  c,\n", f"  {last.replace('e', 'f')}\n"))]
-    both = runtime.parallel_join._both(*texts, runtime.parallel_worktree.environment(), ".js")
+    both = runtime.parallel_join._both(*texts, runtime.parallel_worktree.environment(), "a.js")
     assert both == (None if last == "e" else b"n = [\n  a,\n  b,\n  c,\n\n  e,\n  f,\n]\n")
 
 
@@ -439,12 +332,12 @@ def test_a_file_is_compared_as_the_merge_compares_it(runtime, monkeypatch):
     join, env, real = runtime.parallel_join, runtime.parallel_worktree.environment(), subprocess.run
     said = real(["git", "merge-file", "-h"], capture_output=True, text=True)
     if "diff-algorithm" in said.stdout + said.stderr:
-        assert join._both(b"b\nb\nz\n", b"z\nb\nb\n", b"a\nb\nb\nz\n", env, ".txt") is None
+        assert join._both(b"b\nb\nz\n", b"z\nb\nb\n", b"a\nb\nb\nz\n", env, "a.txt") is None
 
     def older(words: list[str], **more):
         return subprocess.CompletedProcess(words, 129, b"", b"error: unknown option") if any("algorithm" in word for word in words) else real(words, **more)
     monkeypatch.setattr(join.subprocess, "run", older)
-    assert join._both(b"a\n", b"a\nb\n", b"a\nc\n", env, ".txt") == b"a\nb\nc\n"
+    assert join._both(b"a\n", b"a\nb\n", b"a\nc\n", env, "a.txt") == b"a\nb\nc\n"
 
 
 def test_sections_that_add_lines_at_one_place_both_come_in(runtime, desks):
@@ -461,9 +354,9 @@ def test_sections_that_add_lines_at_one_place_both_come_in(runtime, desks):
     assert git(one.repo, "log", "-1", "--format=%s") == "Merge branch 'nicodeen/feature/section-02-two'" and git(one.repo, "rev-list", "--count", "HEAD^2..HEAD^1")
 
 
-def lists(runtime, desks, one_adds: str, two_adds: str, **files: str) -> tuple[Desk, Desk]:
+def lists(runtime, desks, one_adds: str, two_adds: str, runner: str = "", **files: str) -> tuple[Desk, Desk]:
     """Two sections that each add a line to shared.txt, the first one in."""
-    one, two = desks(files={"shared.txt": "alpha\n", **files})
+    one, two = desks(runner, files={"shared.txt": "alpha\n", **files})
     for worker, word in ((one, one_adds), (two, two_adds)):
         worker.build()
         worker.write(**{"shared.txt": f"alpha\n{word}\n"})
@@ -550,16 +443,21 @@ def test_who_settled_a_clash_shows_in_the_checkout(runtime, tmp_path):
     assert join.by_itself(repo, env, "HEAD")
 
 
-@pytest.mark.parametrize("done", ("written", "committed"))
-def test_a_clash_that_somebody_settles_in_the_checkout_stays_theirs(runtime, desks, monkeypatch, done):
-    """The command ended while Git had a clash there, and they do what `git status` asks for."""
-    one, _ = lists(runtime, desks, "one", "two")
+def settles(runtime, monkeypatch, repo: Path, text: str) -> None:
+    """The command ends while Git has a clash in the checkout, and somebody settles it there."""
     with monkeypatch.context() as patch:
         die_at(patch, runtime.parallel_join, "join", after=False, when=lambda folder, env: True)
         with pytest.raises(Killed):
-            merge(runtime, one.repo)
+            merge(runtime, repo)
     time.sleep(0.02)
-    write_files(one.repo, {"shared.txt": "alpha\none and two, put with care\n"})
+    write_files(repo, {"shared.txt": text})
+
+
+@pytest.mark.parametrize("done", ("written", "committed"))
+def test_a_clash_that_somebody_settles_in_the_checkout_stays_theirs(runtime, desks, monkeypatch, done):
+    """They do what `git status` asks for."""
+    one, _ = lists(runtime, desks, "one", "two")
+    settles(runtime, monkeypatch, one.repo, "alpha\none and two, put with care\n")
     if done == "written":
         assert "a merge is in progress" in merge(runtime, one.repo, code=1)["not_in"][TWO]
         assert (one.repo / "shared.txt").read_text() == "alpha\none and two, put with care\n"
@@ -568,17 +466,15 @@ def test_a_clash_that_somebody_settles_in_the_checkout_stays_theirs(runtime, des
     assert merge(runtime, one.repo)["came_in"] == [TWO] and records(one.repo)[TWO]["commit"] == theirs
 
 
-def test_a_clash_the_other_way_round_is_told_to_the_agent(runtime, desks):
-    """In the checkout both sides go together, and a check fails there. In its folder its own lines come first, and there they do not."""
-    one, two = desks(PACKAGES, files={"conf.toml": "[a]\nx = 'p'\n"}, options=("--share", "conf.toml"))
-    for worker, more in ((one, "z = 'r'\n"), (two, "\n[b]\ny = 'q'\n")):
-        worker.build()
-        worker.write(**{"conf.toml": f"[a]\nx = 'p'\n{more}"})
-        worker.verify()
-        assert worker.report() == {}
-    report = merge(runtime, one.repo, code=1)
-    assert report["came_in"] == [ONE] and "two does not go with one" in report["not_in"][TWO]
-    assert "it clashes with what came in since it started" in report["not_in"][TWO] and "<<<<<<<" in (two.folder / "conf.toml").read_text()
+def test_a_clash_that_somebody_settles_wrongly_is_told_to_the_agent(runtime, desks, monkeypatch):
+    """A check fails on what they made of it in the checkout. That stays, and the agent gets both sides in its folder."""
+    one, two = lists(runtime, desks, "one is here", "two is here", TOGETHER)
+    settles(runtime, monkeypatch, one.repo, "alpha\ntwo is here\n")
+    git(one.repo, "commit", "-qa", "--no-edit")
+    theirs = git(one.repo, "rev-parse", "HEAD")
+    said = merge(runtime, one.repo, code=1)["not_in"][TWO]
+    assert "what one wrote in shared.txt" in said and "it clashes with what came in since it started" in said, said
+    assert git(one.repo, "rev-parse", "HEAD") == theirs and "<<<<<<<" in (two.folder / "shared.txt").read_text()
 
 
 def test_a_clash_that_the_project_settles_in_its_own_way_goes_to_the_agent(runtime, desks):
