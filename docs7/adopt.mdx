@@ -1,7 +1,112 @@
 ---
 title: Take over an existing codebase with Claude Code or Codex
 sidebarTitle: Take over a codebase
-description: "For a legacy or inherited codebase nobody documented: list what the product does today, tie each behavior to its code and to a test that fails without it, and hold every later change to that list."
+description: Get a list of what a legacy or inherited codebase does today, each line tied to its code and to a test that fails without it, so that no later change breaks it unnoticed.
 ---
 
-draft
+Nobody wrote down what the old code has to keep doing. So an agent changes one thing, breaks another,
+and a customer finds out. nicodeen writes that list from the code as it is, shows which lines a test
+guards, and holds every later change to it.
+
+```text
+Use nicodeen to take over this codebase.
+```
+
+You get one area at a time, such as checkout or sign-in, the riskiest first. Stop when the next one
+isn't worth it.
+
+## What happens
+
+1. **It finds the ways in:** pages, routes, commands, jobs, queues and tables. That only reads your
+   code and takes seconds.
+2. **You agree on the areas.** It suggests some and says why each is risky: money, lost data, sign-in,
+   code that changes often, nothing that tests it. You rename, merge and choose.
+3. **It writes down what the area does,** one sentence for each behavior, with the code that decides it.
+4. **You rule on what looks odd.** A coupon that works twice may be a bug or a promise. You say keep, fix
+   or drop; until then it isn't on the list.
+5. **It proves the list.** In a copy, it breaks the code behind each sentence, one small mistake at a
+   time, and sees whether your tests notice. Then it writes the tests that are missing.
+6. **It guards the list.** Plans and reviews that touch this code keep what it does, or ask you.
+
+## What you get
+
+The sentences stand in `docs/product/requirements.md`:
+
+```markdown
+- REQ-CART-01: A customer can hold ten of one product; asking for more answers `400` and leaves the cart as it was.
+- REQ-CART-02: Emptying the cart takes everything out of the customer's own cart and nobody else's.
+```
+
+`01-cart/spec.md` beside it says where each one lives and which tests prove it. This shop had a passing
+test for adding a product. Here is what it was worth:
+
+```text
+REQ-CART-01 Put a product in the cart: partly-proven, its tests noticed 2 of 7 mistakes
+  src/cart.js:3 `const MOST = 10;` -> `const MOST = 11;`: no test fails
+  src/cart.js:9 `cart.set(req.body.id, count);` -> nothing: no test fails
+```
+
+The second line is the bad one: the cart could forget what people put in it, and every test would still
+pass. One more test, and it says `verified, its tests noticed 7 of 7 mistakes`.
+
+## When the code changes
+
+Weeks later someone doubles the limit and adds a route. `adopt check` fails:
+
+```text
+! REQ-CART-01 may no longer be true: src/cart.js#MOST changed since f66d8d98f. See it with git diff f66d8d98f -- src/cart.js.
+! New way in: GET /cart/export (src/app.js:11). Name it in a requirement, or under Left out with a reason.
+```
+
+If the limit was meant to change, its sentence and its test change with it. If not, you caught it. Moved
+lines, new comments and another layout don't count as changes. [Let CI ask](/ci) on every pull request.
+
+## Ask for what you need
+
+- Use nicodeen to take over this codebase, and begin with billing.
+- Use nicodeen to go on taking over this codebase.
+- Use nicodeen to let a cart hold twenty of one product. You see the sentence that this changes first.
+- Use nicodeen to check whether our list of behavior is still true.
+
+A larger change becomes a unit in the [same project](/large-projects), with a plan and evidence of its
+own. To name the skill yourself, type `/nicodeen:adopt` in Claude Code or `$nicodeen:adopt` in Codex.
+
+Commit `docs/product` and `.nicodeen/rules`, so that your team and CI are held to the same list. Several
+people or agents can take over different areas at once.
+
+## Run it yourself
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" adopt survey --pretty
+python3 "$helper" adopt check --pretty
+python3 "$helper" adopt prove --area 01-cart --pretty -- npm test -- "{tests}"
+```
+
+`survey` lists the ways in, `check` compares the list with the code, and `prove` breaks code in a copy.
+Leave `{tests}` as it is: it stands for the test files that a behavior names. A run ends after 100
+seconds unless `--budget` gives it more, and the next one goes on from there.
+
+## What it reads
+
+| Way in | In |
+| --- | --- |
+| Routes and server actions | What the [security check](/security-check#what-it-looks-for) reads, and static folders |
+| Pages and screens | Next.js, Nuxt, SvelteKit, Astro, Remix, React Router, Vue Router, Angular, Solid, TanStack, React Navigation, Expo, Flutter |
+| Commands | npm, Python, Cargo and Go programs, and what Click, Typer, Django, Cobra, Clap, Commander, Thor, Rake, Artisan, Symfony, Picocli or Mix declare |
+| Jobs, schedules, queues | Crontabs, Kubernetes, Celery, Sidekiq, BullMQ, Inngest, Airflow, Spring, Laravel, Oban, Hangfire, Kafka, RabbitMQ, NATS and others |
+| Tables | SQL, Prisma, Drizzle, TypeORM, Sequelize, Mongoose, Django, SQLAlchemy, Rails, Laravel, JPA, Entity Framework, GORM, Diesel, Ecto |
+| Public functions | What a library exports |
+
+It says what it could not read, such as the windows of a desktop program. The agent lists those by hand.
+
+## Know the limits
+
+- **It lists what the code does, not what was meant.** A bug that looks like a decision ends up as a
+  sentence, so read them.
+- **`verified` is not “can't break”.** Each behavior gets up to eight small mistakes; `--each 30` tries
+  more.
+- **Slow tests take their time.** Eight runs of a five-minute suite are forty minutes, so name the
+  fastest command that runs the area's tests.
+- It runs your code and tests with your permissions. A database they use is the same one as always, so
+  point them at a test copy.

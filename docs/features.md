@@ -12,8 +12,8 @@ python3 "$helper" features check
 Both only read. Add `--target-dir DIR` for another project.
 
 In an [adopted codebase](https://zagrosi-code-nicodeen.docs7.io/adopt), `lookup` also finds each area, way in and
-requirement of its list, with or without a map: try `"cart"`, `"POST /cart"` or `REQ-CART-01`. The match has the
-`requirements` it means, each with its sentence, state, code and proof.
+requirement of its list, with or without a map: try `"empty the cart"`, `"POST /cart"` or `REQ-CART-01`. The match has
+the `requirements` it means, each with its sentence, state, code and proof.
 
 ## Try a real capture
 

@@ -18,11 +18,14 @@ wanted it:
 - One behavior to a sentence. “And also” makes it two.
 - Write for the person who owns the product: no class names, unless other code is the one that calls.
 - Leave out how it is done, unless someone relies on that.
+- IDs carry the area's name, as in `REQ-SIGN-IN-01`. Never give one to another behavior.
 
 `adopt check` refuses a guess (“probably”, “seems to”), a wish (“should”) and words that say nothing (“correctly”, “as
 expected”). Find out what happens and say that.
 
 ## The entry, in 01-cart/spec.md
+
+It stands under “What it does”:
 
 ```markdown
 ### REQ-CART-01 Put a product in the cart
@@ -30,20 +33,22 @@ expected”). Find out what happens and say that.
 - Ways in: `POST /api/cart`, `table CartLine`
 - Code: `src/cart/add.ts#addItem`, `src/cart/limits.ts#L10-L14`
 - Proof: `tests/cart.test.ts#refuses an eleventh`
-- Break: `count > 10` -> `count > 1000`
 ```
 
 | Line | Holds |
 |---|---|
-| Ways in | Names from the `adopt survey` list. A behavior that nobody calls from outside goes without this line |
+| Ways in | Names from the `adopt survey` list. One that the survey misses comes with its file: `` `z` (`templates/bash.txt`) ``. A behavior that nobody calls from outside goes without this line |
 | Code | Where it is decided: `file#name`, `file#Class.method`, `file#L10-L14`, or a file of up to 400 lines |
-| Proof | The tests that would fail, as `file#title of the test`; or `none: ` and the reason |
-| Break | Optional. A mistake to try, as `old text` -> `new text`, or `-> nothing` to delete it |
+| Proof | The tests that would fail: `file#title`, with the test's own title and not those of the groups around it, `file#Class.test_name`, or a whole file. Otherwise `none: ` and the reason |
+| Break | Optional. A mistake to try, as `` `count > 10` -> `count > 1000` ``, or `-> nothing` to delete it |
+| Gap | Optional. A break that [no test has to notice](prove.md#accept-a-gap), and why |
 
-Prefer names over line numbers: a name still fits after someone adds a line above it. Comments and layout don't count
-as a change.
+**Cite what decides the sentence, and no more.** `adopt prove` breaks the cited lines, so one that has nothing to do with
+the sentence counts against its proof. For a rule about a whole block, such as “nothing is kept if a step fails”, cite the
+line that makes it so and give the `Break`.
 
-Give a `Break` where the generated mistakes say little, or where there are none, as in SQL, templates and settings.
+Prefer names over line numbers: a name still fits after someone adds a line above it. Comments and layout don't count as a
+change.
 
 ## Left out
 
@@ -51,13 +56,17 @@ Give a `Break` where the generated mistakes say little, or where there are none,
 ## Left out
 
 - `GET /health`: only the load balancer asks, and it always answers `200`
+- `POST /api/cart`: gift wrapping has no sentence yet
 ```
 
-Every way in of the area stands in an entry or here. The next new one then shows up in `adopt check`.
+Every way in of the area stands in an entry or here, so that the next new one shows up in `adopt check`. One mention is
+enough for that. If a page does more than your sentences say, write down here what they leave out: nothing else tells the
+next reader.
 
 ## Odd behavior
 
-Something that looks like a mistake, contradicts the docs or surprised you. Say what happens, not what is wrong with it:
+Something that looks like a mistake, contradicts the docs or surprised you. Say what happens, not what is wrong with it,
+and name the test that expects it if there is one. An oddity of an area that still waits goes into the table at hand.
 
 ```markdown
 | ID | What happens | Code | Ruling | In the user's words |
@@ -72,29 +81,3 @@ Only the user rules on it. Then the row says which requirement it became, with t
   unit of the same project builds it; see [Keep it true](keep-it-true.md#change-what-it-does).
 
 A hole that lets strangers in, or a way to lose data or money, doesn't wait for the list: tell the user at once.
-
-## What the states mean
-
-| State | Because | Next |
-|---|---|---|
-| `pending` | It has an entry but no record | `adopt record` |
-| `unproven` | It names no test, or no test it names fails when its code breaks | Write one, or name another |
-| `partly-proven` | Its tests notice some breaks and miss the listed ones | A test for each that the sentence is about |
-| `verified` | Its tests failed for every break that was tried | Nothing |
-| `failing` | Its tests fail on the code as it is | [Debug](../../debug/SKILL.md) |
-| `stale` | Its code, its tests or its sentence changed since | [Read what changed](keep-it-true.md#settle-what-check-lists) |
-
-## Read what prove says
-
-- **`no test fails when …`**: either a gap that needs a test, or a line that has nothing to do with the sentence. Then
-  cite less.
-- **`a test fails when it breaks, but none that it cites`**: the output below names the test. Cite it if it is about this
-  behavior.
-- **`the command passes with … broken, so it doesn't run it`**: use the command that runs that file.
-- **`no mistake in this code compiles`**: give a `Break`.
-- **`The time was up`**: run it again and it goes on from there. For slow suites, name only the tests of this area after
-  `--`, or give `--budget 900` and run it in the background.
-
-Areas with several suites need one run for each: name the requirements with `--req`. The copy has no ignored files but
-the packages, and no variables whose names look secret; `--keep-env NAME` passes one on. A database the tests use is the
-same as always, so point them at a throwaway one.

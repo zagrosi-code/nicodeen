@@ -117,7 +117,7 @@ jobs:
 | --- | --- |
 | `doc-check`, `.findings == []` | A README, `CLAUDE.md`, `AGENTS.md` or doc names a file or script that isn't there |
 | `security-scan`, `all(.findings[]; .kind != "secret")` | A file that Git keeps holds what looks like a live key |
-| `adopt check` | The code no longer does what the [list of its behavior](/adopt) says. It needs no `jq` |
+| `adopt check --planning-dir docs/product` | The code no longer fits the [list of its behavior](/adopt). It needs no `jq` |
 | `attest-verify --statement FILE` | The [record of how a change was built](https://github.com/zagrosi-code/nicodeen/blob/main/docs/attestations.md) doesn't fit the code. It needs no `jq` |
 
 `leftovers` and `test-gaps` give leads that somebody should read, so show their output rather than failing on it.
