@@ -255,13 +255,14 @@ def test_a_link_inside_the_project_comes_along_and_one_that_leads_out_is_named(s
         (shop / name).unlink()
 
 
-def test_code_that_names_a_file_which_git_ignores_is_no_reason_to_reuse_a_pass(shop, check):
+def test_a_pass_is_not_kept_for_a_command_that_names_a_file_inside_a_word(shop, check):
     (shop / ".gitignore").write_text("built\n")
-    (shop / "built").write_text("")
-    plan = {"environment": "local", "checks": [[sys.executable, "-c", f"open({str(shop.resolve() / 'built')!r})"]]}
-    assert check(**plan)["success"]
-    (shop / "built").unlink()
-    assert not check(**plan, status=1)["checks"][0]["reused"]
+    for path in (shop.resolve() / "built", shop.parent / f"tool-{shop.name}.toml"):  # Nothing notices when one of them changes.
+        path.write_text("")
+        plan = {"environment": "local", "checks": [[sys.executable, "-c", f"open({str(path)!r})"]]}
+        assert check(**plan)["success"]
+        path.unlink()
+        assert not check(**plan, status=1)["checks"][0]["reused"]
 
 
 def test_preserving_a_tools_timestamp_does_not_preserve_its_result(shop, check):

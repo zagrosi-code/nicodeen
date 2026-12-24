@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import threading
 import time
@@ -22,6 +23,8 @@ MAX_AGE = 3600  # Seconds for which a pass counts again.
 PLAN = {"base", "checks", "environment", "integration", "workloads"}
 WORKLOAD = {"argv", "budgets", "files"}
 BUDGETS = {*performance.COUNTERS, "slowdown_pct"}
+# A full path within a longer word, as in --config=/etc/tool.toml, -I/usr/include or code after -c.
+INNER = re.compile(r"(?:(?<![\w.-])|(?<=^-[A-Za-z]))(?:[A-Za-z]:[\\/]|/(?!/))[^\s\"'`;|&()<>:,=]+")
 
 
 def command(value):
@@ -72,12 +75,14 @@ def _own_tools(root, snapshot):
 
 
 def inputs(root, argv):
-    """The tool and each other file that a command names in full, by content. None where the tool is not found or is the project's own."""
+    """The tool and each other file that a command names in full, by content. None where the tool is not found or is the project's own,
+    and where a longer word holds the path of a file, whose change nothing here would notice."""
     tool = shutil.which(argv[0])
     named = [Path(part) for part in (tool, *argv[1:]) if part and os.path.isabs(part)]
     if not tool or not os.path.isabs(tool) or not all(map(Path.is_file, named)):
         return None
-    if any(str(root) in part and not os.path.isabs(part) for part in argv):  # Code that names a file here, which Git may ignore.
+    here = re.compile(re.escape(str(root)).replace(r"\\", r"[\\/]+"))  # As it is, since it can hold a space.
+    if any(here.search(word) or any(map(os.path.lexists, INNER.findall(word))) for word in argv if not os.path.isabs(word)):
         return None
     if any(storage.holds(root, place) for place in (Path(tool).parent, Path(tool).resolve())):  # .venv/bin/python links to a shared one.
         return None
