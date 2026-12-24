@@ -1,5 +1,7 @@
 """What a file says about itself in its first words, and the first words that say nothing about it."""
 
+import time
+
 import pytest
 
 from search_support import forge
@@ -115,3 +117,10 @@ def test_first_words_about_something_else_do_not_count(forge, path, text):
     ("// 给客户开账单并寄出提醒。还有更多。\n", "给客户开账单并寄出提醒。"), ("/** Bills with {@link Bill the bill} as `Desk` does. */\n", "Bills with the bill as `Desk` does.")])
 def test_a_sentence_ends_where_a_reader_would_end_it(forge, text, said):
     assert forge.purpose.purpose("a.ts", text + "import a from 'a';\n") == said
+
+
+def test_a_long_line_takes_no_time(forge):
+    purpose, asked, begun = forge.purpose.purpose, forge.request_words.asked, time.process_time()
+    assert purpose("shop/till.js", f"// Counts the coins.\n// {'[' * 100_000}\n") == "Counts the coins."
+    assert asked(f"count coins {'a-' * 50_000}")[:2] == ("count", "coin")
+    assert time.process_time() - begun < 5

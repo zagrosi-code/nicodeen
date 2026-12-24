@@ -189,7 +189,7 @@ TEST_MANIFEST = {
     "test_provider_recovery.py": "337f949247894e4d2c32edd1fc1377a35a5f71429dcf7cdb66569f5cc693b60f",
     "test_providers.py": "dbb86df5672115d5875fbbc64658f61f489418a25eecc5abfe9fbfb69613bb81",
     "test_pull_requests.py": "8174e4ba515072f09b326f977234881005ac607fade313e02ad8c231b88b6e36",
-    "test_purpose.py": "131d8086b3c516ee840e74c2916d48252040a34f7579a0c900bf2b72ba6a404c",
+    "test_purpose.py": "4de5f87d9c02b23e81ae2bfdab7483d3c722964151e943bf50eb436663dbb4c8",
     "test_quality_gates.py": "db02ad5d06d439438c0f68bb261330358953f7ccd31a18ccc42751de404dbc37",
     "test_qwen_kimi_hosts.py": "f45d0007ec9545ba3821822c43bab9057418dedf6e2ceb15379050bebd6635a1",
     "test_reanchor_disclosure.py": "1c1903c4d431b3c25b0de125af33af2e74a12e1e1b8f23088d1d218ea2cc09d8",
