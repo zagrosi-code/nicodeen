@@ -106,11 +106,58 @@ def test_a_user_is_found_however_it_imports_the_file(shop):
     # A script takes the file beside it, not one that another folder has under src.
     ({"b/edited.py": "def load(): return 1\n", "b/main.py": "from edited import load\n", "a/src/edited.py": "def load(): return 2\n"}, ["b/main.py"], []),
     # Git ignores it, and others import it all the same.
-    ({"made/edited.ts": "export const load = 1;\n", ".gitignore": "made/\n", "page.ts": "import { load } from './made/edited';\n"}, ["page.ts"], [])])
+    ({"made/edited.ts": "export const load = 1;\n", ".gitignore": "made/\n", "page.ts": "import { load } from './made/edited';\n"}, ["page.ts"], []),
+    # The compiler's settings say where an import starts: with a folder that is called like a module of Node, by what they extend, in a jsconfig.json.
+    ({"src/events/edited.ts": "export const load = 1;\n", "tsconfig.json": '{"compilerOptions": {"baseUrl": "src"}}',
+      "src/main.ts": "import { load } from 'events/edited';\n"}, ["src/main.ts"], []),
+    ({"libs/kit/edited.ts": "export const load = 1;\n", "tsconfig.base.json": """{
+        // Where each part is. "https://example.org" is no comment.
+        "compilerOptions": {"paths": {"@shop/*": ["libs/*"], /* the kit */ "$schema": ["https://example.org/*"],},},
+      }""", "apps/web/tsconfig.json": '{"extends": ["../../tsconfig.base"], "compilerOptions": {"strict": true}}',
+      "apps/web/main.ts": "import { load } from '@shop/kit/edited';\n"}, ["apps/web/main.ts"], []),
+    ({"web/api/edited.js": "export const load = 1;\n", "web/jsconfig.json": '{"compilerOptions": {"paths": {"~/*": ["./*"]}}}',
+      "web/main.js": "import { load } from '~/api/edited';\n"}, ["web/main.js"], []),
+    ({"web/edited.js": "export const load = 1;\n", "web/package.json": '{"imports": {"#kit": {"browser": "./other.js", "default": "./edited.js"}}}',
+      "web/main.js": "import { load } from '#kit';\n"}, ["web/main.js"], []),
+    # A bundler's query, a text in backticks, an address, and a path that only the run completes.
+    ({"web/edited.ts": "export const load = 1;\n", "a.ts": "import Work from './web/edited?worker&inline';\n", "b.ts": "const late = () => import(`./web/edited`);\n",
+      "c.ts": "new Worker(new URL('./web/edited.ts', import.meta.url));\n", "d.js": "const file = require.resolve('./web/edited');\n"},
+     ["a.ts", "b.ts", "c.ts", "d.js"], []),
+    ({"web/pages/edited.ts": "export const load = 1;\n", "web/a.ts": "const page = (name) => import(`./pages/${name}.ts`);\n",
+      "web/b.js": "const page = (name) => require('./pages/' + name);\n", "web/c.ts": "const pages = import.meta.glob<Page>(['!./old/*', './pages/*.ts']);\n",
+      "web/d.js": "const pages = { ...require.context('./pages', true, /ts$/) };\n", "web/e.ts": "const text = (name) => import(`./texts/${name}.ts`);\n",
+      "kit/web/pages.ts": "const other = (name) => import(`./pages/${name}.ts`);\n"}, [], ["web/a.ts", "web/b.js", "web/c.ts", "web/d.js"]),
+    ({"kit/edited.py": "def load(): return 1\n", "a.py": "from importlib import import_module\nkit = import_module('kit.edited')\n",
+      "b.py": "import importlib\nkit = [importlib.import_module(f'kit.{name}') for name in NAMES]\n",
+      "kit/c.py": "import importlib\nkit = importlib.import_module('.' + NAME, __package__)\n",
+      "kit/d/e.py": "import importlib\nkit = importlib.import_module('..' + NAME, __package__)\nother = importlib.import_module(f'.edited.{NAME}', __package__)\n"},
+     ["a.py"], ["b.py", "kit/c.py", "kit/d/e.py"]),
+    # A folder that is loaded whole, by a file in it or beside it.
+    ({"web/edited.ts": "export const load = 1;\n", "web/index.ts": "const load = (name) => import(`./${name}.ts`);\n", "web/a/b.js": "exports.load = (name) => require('../' + name);\n",
+      "web/a/c.ts": "const all = import.meta.glob('./*.ts');\n", "main.ts": "const load = (name) => import(`./${name}.ts`);\n"}, [], ["web/a/b.js", "web/index.ts"]),
+    # A neighbour that is called like one of Python's own modules; a package behind its module.
+    ({"jobs/queue.py": "class Job: pass\n", "jobs/main.py": "from queue import Job\n", "jobs/a.py": "import queue\n", "jobs/b.py": "from queue import Empty\n"},
+     [], ["jobs/a.py", "jobs/main.py"]),
+    ({"kit/__init__.py": "def load(): return 1\n", "kit/orders.py": "", "main.py": "import kit.orders\nkit.load()\n", "a.py": "import kit.orders\nkit.orders.x\n"},
+     ["main.py"], []),
+    # The nearest of three goes first. The one at the top may be meant too, and the one of another part is not.
+    ({"b/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "config.py": "LIMIT = 2\n", "a/src/config.py": "LIMIT = 3\n"}, ["b/app/views.py"], []),
+    ({"config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/config.py": "LIMIT = 2\n", "b/main.py": "import config\n"}, [], ["b/app/views.py"]),
+    ({"a/src/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n", "b/config.py": "LIMIT = 2\n"}, [], []),
+    ({"a/src/config.py": "LIMIT = 1\n", "b/app/views.py": "from config import LIMIT\n"}, [], ["b/app/views.py"]),
+    # Names behind a wildcard or an index, however they are written.
+    ({"web/edited.ts": "export const a = (x, y) => [x, y], /* and */ load = 1;\nexport function *walk() {}\n", "web/index.ts": "export * from './edited';\n",
+      "page.ts": "import { load } from './web';\n", "tour.ts": "import { walk } from './web';\n", "x.ts": "import { y } from './web';\n"},
+     ["web/index.ts"], ["page.ts", "tour.ts"]),
+    ({"web/edited.ts": "export const load = 1;\n", "web/index.ts": "export {\n  load, // the {first}\n  /* and */ load as save,\n} from './edited';\n",
+      "page.ts": "import { save } from './web';\n"}, ["page.ts", "web/index.ts"], []),
+    ({"kit/edited.py": "try:\n    import fast\nexcept ImportError:\n    def load(): return 1\nwith open(NAME) as text:\n    for row in text: pass\n",
+      "kit/__init__.py": "from .edited import *\n", "main.py": "from kit import load\n", "row.py": "from kit import row\n"}, ["kit/__init__.py"], ["main.py", "row.py"])])
 def test_a_user_is_found_behind_whatever_stands_between(shop, files, static, uncertain):
     write(shop, files)
     report = brief(shop, next(iter(files)))
-    assert users(report) == dict.fromkeys(static, "static") | dict.fromkeys(uncertain, "uncertain") and report["gaps"] == []
+    assert users(report) == dict.fromkeys(static, "static") | dict.fromkeys(uncertain, "uncertain"), report["gaps"]
+    assert report["gaps"] == ([] if static or uncertain else [f"Imported by nothing here, so search for what starts it or loads it by name: {next(iter(files))}."])
 
 
 def test_a_file_that_only_uses_the_same_name_is_no_user(shop):
@@ -131,8 +178,55 @@ def test_a_file_that_nothing_leads_to_is_named_with_the_reason(shop):
     assert report["reason"] == "Few files change, but who uses docs, main.go, src/broken.py and 2 more is unknown."
     assert report["gaps"] == [
         "A folder, so name the files in it to have them traced: docs.", "Not traced, as only imports in Python, JavaScript and TypeScript are read: main.go.",
-        "Imported by nothing here, so search for what starts it or loads it by name: src/broken.py, src/forms.py.",
-        "Not in this project, so nothing was traced: src/ordrs.py.", "There is src/orders.py: check the spelling.", "1 more like these."]
+        "Imported by nothing here, so search for what starts it or loads it by name: src/broken.py.",
+        "No import that could be read leads to it, but not every one could, so search for its name: src/forms.py.",
+        "Not in this project, so nothing was traced: src/ordrs.py.", "2 more like these."]
+
+
+@pytest.mark.parametrize("files,said", [
+    # Files that import too: some that nothing here reads, one with a name that is computed, one that does not parse, an alias of a bundler.
+    ({"edited.py": "", "tour.ipynb": "{}", "types/a.pyi": "", "run.pyw": "", "b.vue": ""}, "Their imports are not read, so search them: run.pyw, tour.ipynb, types/a.pyi."),
+    ({"edited.ts": "", "index.html": "", "docs/a.mdx": "", "b.pyi": ""}, "Their imports are not read, so search them: docs/a.mdx, index.html."),
+    ({"edited.py": "", "a.py": "import importlib\n\nfor name in NAMES: importlib.import_module(name)\n", "b.py": "import runpy\nrunpy.run_path(NAME)\n"},
+     "These load a module by a name that is computed as they run: a.py:3, b.py:2."),
+    ({"edited.js": "", "a.js": "exports.load = (name) => require(name);\n", "b.ts": "const all = import.meta.glob(PLACES);\n", "c.js": "tool.require(name);\n"},
+     "These load a module by a name that is computed as they run: a.js:1, b.ts:1."),
+    ({"edited.ts": "", "a.ts": "import { load } from '$kit/orders';\nimport './gone';\nimport 'node:fs';\nimport '@/theme.css';\n"},
+     "These imports lead to no file that was found: $kit/orders (a.ts:1)."),
+    ({"edited.py": "", "a.py": "import ("}, "a.py: invalid or unsupported Python. Inspect its imports manually."),
+    ({"edited.ts": "", "web/tsconfig.json": "{"}, "web/tsconfig.json: cannot resolve project aliases from this configuration.")])
+def test_what_no_import_leads_to_may_be_used_where_one_was_not_read(shop, files, said):
+    write(shop, files)
+    edited = next(iter(files))
+    assert brief(shop, edited)["gaps"] == [f"No import that could be read leads to it, but not every one could, so search for its name: {edited}.", said]
+
+
+def test_an_import_of_an_installed_package_is_none_of_the_project(shop):
+    write(shop, {"shop/forms.py": "", "blog/a.py": "from django import forms\n", "blog/b.py": "from rest_framework import forms\n", "blog/c.py": "from wtf import forms\n",
+                 "blog/d.py": "from yaml import forms\n", "blog/e.py": "from company import forms\n", "blog/f.py": "from django.shop import forms\n",
+                 "requirements/base.txt": "Django>=5\n", "uv.lock": '[[package]]\nname = "djangorestframework"\n\n[[package]]\nname = "company-shop"\n',
+                 "pyproject.toml": '[project]\nname = "company_shop"\ndependencies = ["WTF>=1"]\n[tool.poetry.group.dev.dependencies]\npyyaml = "*"\n'})
+    assert users(brief(shop, "shop/forms.py")) == {"blog/e.py": "uncertain"}
+
+
+def test_a_model_of_another_app_or_package_is_not_the_one_that_is_edited(shop):
+    write(shop, {"shop/models.py": "", "blog/models.py": "from django.db import models\n", "blog/views.py": "from shop.models import Order\n",
+                 "apps/__init__.py": "", "apps/shop/models.py": "", "apps/shop/views.py": "from company.shop.models import Order\n"})
+    assert users(brief(shop, "shop/models.py")) == {"blog/views.py": "static", "apps/shop/views.py": "uncertain"}
+
+
+def test_the_projects_own_warnings_stay_out_of_the_answer(shop):
+    write(shop, {"src/shapes.py": "import re\nDIGIT = re.compile('\\d')\nif DIGIT is 1: pass\n", "use.py": "import src.shapes\nsrc.shapes.DIGIT is 1\n"})
+    result = run_raw("workflow", "brief", "--target-dir", str(shop), "--file", "src/shapes.py")
+    assert users(json.loads(result.stdout)) == {"use.py": "static"} and result.stderr == ""
+
+
+def test_a_path_that_no_reservation_can_hold_stops_nothing(shop, module, monkeypatch):
+    write(shop, {"app/items/[id]/page.tsx": "import { load } from '../../../lib/items';\n", "lib/items.ts": "export const load = 1;\n"})
+    monkeypatch.setattr(module, "_board", lambda root, gaps: [{"name": "Ann", "paths": ["lib"]}])
+    report = module._brief(shop, ["lib/items.ts"], None, module.MOST)
+    assert users(report) == {"app/items/[id]/page.tsx": "static"} and report["reserved"] == {"lib/items.ts": ["Ann"]}
+    assert report["gaps"] == ["app/items/[id]/page.tsx: cannot compare this path with team reservations."]
 
 
 def test_what_may_hide_a_user_is_said(shop):

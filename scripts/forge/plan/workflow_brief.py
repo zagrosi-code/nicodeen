@@ -1,17 +1,16 @@
 """Say before an edit who uses the files, what covers them and what a rollout has to mind, with what could not be traced."""
-import ast
 from collections.abc import Iterable
 from difflib import get_close_matches
 import os
 from pathlib import Path, PurePosixPath
 import re
 from typing import Any
+import unicodedata
 
-from ..changes import change_range, change_snapshot, impact, integrity, leftovers, provenance
+from ..changes import change_range, change_snapshot, impact, integrity, leftovers, module_names, provenance
 from ..core import models, output, recognize_tests, storage, wording
 from ..project import features, handover, lesson_commands, lessons, rule_scope
 from ..pull_requests import pr_split, pull_requests
-from ..review import review_diff
 from ..team import team, team_state
 from . import dependency_advice
 
@@ -31,19 +30,8 @@ BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, dependency_advice.REQUI
                               r"(?:^|/)(?:CMakeLists\.txt|Makefile)$")))
 PROSE = (".md", ".mdx", ".rst", ".txt")
 WORKLOAD = re.compile(r"(?<![a-z0-9])(?:bench(?:mark)?s?|perf|workloads?)(?![a-z0-9])", re.IGNORECASE)
-# Offers names that are not listed one by one.
-UNLISTED = re.compile(r"^\s*(?:(?:export\s+(?:type\s+)?|from\s+[\w.]+\s+import\s+)\*|export\s+(?:const|let|var)\s*[\[{])", re.MULTILINE)
-UNREAD = (".vue", ".svelte", ".astro")  # They import JavaScript too.
-
-
-def _symbols(path: str, text: str, *, own: bool = False) -> list[str]:
-    """What a module offers others, in its own order: also what it took from another, or else only its `own`. Python that does not parse raises."""
-    if not path.endswith(".py"):
-        return list(dict.fromkeys([*review_diff.EXPORT.findall(text), *impact.exported_aliases(text)]))
-    defined = [name for name, node in review_diff._definitions(text).items() if not own or not isinstance(node, ast.ImportFrom)]
-    assigned = [name.id for node in ast.parse(text).body if isinstance(node, (ast.Assign, ast.AnnAssign))
-                for target in getattr(node, "targets", None) or [node.target] for name in ast.walk(target) if isinstance(name, ast.Name)]
-    return [name for name in dict.fromkeys([*defined, *assigned]) if not name.startswith("_")]
+# What imports Python, or else JavaScript, and is not read.
+UNREAD = {True: (".ipynb", ".pyi", ".pyw", ".pyx"), False: (".astro", ".htm", ".html", ".mdx", ".svelte", ".vue")}
 
 
 def _namesakes(path: str, names: Iterable[str]) -> list[str]:
@@ -59,8 +47,8 @@ def _examples(index: impact.Index, accepted: dict[str, str], files: list[str]) -
         if path in files or recognize_tests.is_test_path(path) or PurePosixPath(path).parent.as_posix() not in folders:
             continue
         try:
-            names = _symbols(path, text, own=True)
-        except (SyntaxError, ValueError, RecursionError):
+            names = module_names.offered(path, text, own=True)
+        except module_names.UNPARSED:
             continue
         if names:
             found.append({"path": path, "symbols": names[:4], "imported_by": len({link.path for link, _ in index.incoming.get(path, ())})})
@@ -76,8 +64,8 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
             continue
         text, passed_on = sources[path], any(link.name == "*" and link.kind in ("import", "reexport") for link, _ in index.incoming.get(path, ()))
         try:
-            offered, whole = _symbols(path, text), not UNLISTED.search(text)
-        except (SyntaxError, ValueError, RecursionError):
+            offered, whole = module_names.offered(path, text), not module_names.hides_names(path, text)
+        except module_names.UNPARSED:
             offered, whole = [], False
         if passed_on and not whole:
             gaps.append(f"Not every name that {path} offers is known, so a file that gets one through the wildcard of another module is not listed.")
@@ -93,16 +81,17 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
     return callers, used
 
 
-def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, str]) -> str | None:
-    """Why nobody can say who uses a file that no import leads to; None where that is no question."""
+def _why_unknown(root: Path, path: str, accepted: set[str], sources: dict[str, str], sure: bool) -> str | None:
+    """Why nobody can say who uses a file that no import leads to; None where that is no question. It is `sure` when no import was left unread."""
     if not os.path.lexists(root / path) and path not in accepted:
         return "Not in this project, so nothing was traced"
     if (root / path).is_dir():
         return "A folder, so name the files in it to have them traced"
     if recognize_tests.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
         return None
-    if path in sources:
-        return "Imported by nothing here, so search for what starts it or loads it by name"
+    if path in sources and not path.endswith(".json"):
+        return ("Imported by nothing here, so search for what starts it or loads it by name" if sure
+                else "No import that could be read leads to it, but not every one could, so search for its name")
     return ("A link, or no UTF-8 text, so not traced" if PurePosixPath(path).suffix in change_snapshot.SOURCE_SUFFIXES
             else "Not traced, as only imports in Python, JavaScript and TypeScript are read")
 
@@ -121,8 +110,9 @@ def _depth(files: list[str], callers: list[dict[str, Any]], rollout: list[dict[s
     code = [path for path in files if PurePosixPath(path).suffix in integrity.CODE_SUFFIXES and not recognize_tests.is_test_path(path)]
     if len(code) > FILES:
         return "standard", f"{len(code)} code files change."
-    if (using := sum(row["confidence"] == "static" for row in callers)) > CALLERS:
-        return "standard", f"{using} code files import what changes."
+    if len(callers) > CALLERS:
+        sure = all(row["confidence"] == "static" for row in callers)
+        return "standard", f"{len(callers)} code files import what changes{'' if sure else ' or may do so'}."
     if unknown:
         return "lean", f"Few files change, but who uses {wording.some(unknown, 3)} is unknown."
     return "lean", f"Few files change{', few import them' if callers else ''} and no path speaks of money, sign-in or stored data."
@@ -149,9 +139,14 @@ def _features(root: Path, affected: set[str], gaps: list[str]) -> list[str]:
         return []
 
 
+def _folded(name: str) -> str:
+    """A name without its letter case, and with each accent in its letter."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def _as_listed(root: Path, path: str, names: dict[str, str]) -> str:
     """The name that Git has for a file, which a Mac or Windows also opens as Orders.py when it is orders.py."""
-    name = names.get(path.casefold(), path)
+    name = names.get(_folded(path), path)
     return name if name != path and (root / path).exists() and (root / name).exists() and (root / name).samefile(root / path) else path
 
 
@@ -166,8 +161,8 @@ def _notes(root: Path, files: list[str], most: int | None, gaps: list[str]) -> t
 def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int | None]) -> dict[str, Any]:
     current = rule_scope.scope(None, root, None, "", given)
     working, gaps = change_snapshot.read(root, only=change_snapshot.is_source), []
-    names = {name.casefold(): name for name in working.names}
-    files = current.touched = [path if path in working.names else _as_listed(root, path, names) for path in current.touched]
+    names = {_folded(name): name for name in working.names}
+    files = current.touched = list(dict.fromkeys(path if path in working.names else _as_listed(root, path, names) for path in current.touched))
     start = change_range.start_of(root, base)
     accepted = change_snapshot.read(root, start.commit, only=change_snapshot.is_source) if start.tip else change_snapshot.Snapshot("")
     trusted, sources = accepted.sources(), working.sources()
@@ -175,23 +170,38 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     ignored = change_snapshot.Snapshot("", {path: (root / path).read_bytes() for path in files if path not in working.names
                                             and change_snapshot.is_source(PurePosixPath(path)) and (root / path).is_file()})
     sources |= {path: text for path, text in (trusted | ignored.sources()).items() if path in files and path not in sources}
-    index = impact.Index(sources, [])
+    index = impact.Index(sources, [], dependency_advice.declared(root, working.names) if any(path.endswith(".py") for path in files) else ())
     found, used = _callers(index, sources, files, gaps)
-    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names, sources))}
+    sparse = (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true"
+    unread = {python: sorted(name for name in working.names if name.endswith(kinds)) for python, kinds in UNREAD.items()}
+
+    def sure(path: str) -> bool:
+        """Whether every import was read that may lead to a file."""
+        python = path.endswith(".py")
+        return not (sparse or working.gaps or unread[python] or index.doubts(python)
+                    or any(name != path and name.endswith(".py") == python for name in index.unread))
+
+    unknown = {path: why for path in files if path not in used and (why := _why_unknown(root, path, accepted.names, sources, sure(path)))}
     like = {name for path in unknown if not os.path.lexists(root / path) for name in get_close_matches(path, working.names, 1, 0.8)}
     gaps = [*(f"{why}: {wording.some([path for path in unknown if unknown[path] == why])}." for why in dict.fromkeys(unknown.values())),
-            *([f"There is {wording.some(sorted(like))}: check the spelling."] if like else []), *gaps]
+            *([f"There is {wording.some(sorted(like))}: check the spelling."] if like else []),
+            *(doubt for python in sorted({path.endswith(".py") for path in unknown if path in sources}) for doubt in index.doubts(python)), *gaps]
     if start.note or not start.tip:
         gaps.append(start.note if start.tip else "No accepted branch is known here, so nothing is shown as an example. Name one with --base.")
-    if any(path.endswith(impact.TS_SUFFIXES) for path in files) and (unread := sorted(name for name in working.names if name.endswith(UNREAD))):
-        gaps.append(f"Their imports are not read, so search them: {wording.some(unread, 3)}.")
-    if (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true":
+    if others := [name for python in sorted({path.endswith(".py") for path in files if path in sources}) for name in unread[python]]:
+        gaps.append(f"Their imports are not read, so search them: {wording.some(others, 3)}.")
+    if sparse:
         gaps.append("This is a sparse checkout, so nothing outside it was read.")
     sessions = _board(root, gaps)
 
     def peers(path: str) -> list[str]:
-        return [row["name"] for row in sessions if team_state.paths_cover(row["paths"], [path])]
+        try:
+            return [row["name"] for row in sessions if team_state.paths_cover(row["paths"], [path])]
+        except models.TeamError:  # Not every system can have the name.
+            gaps.append(f"{path}: cannot compare this path with team reservations.")
+            return []
 
+    reserved = {path: names for path in files if (names := peers(path))}
     others = [row | ({"reserved_by": names} if (names := peers(path)) else {}) for path, row in sorted(found.items()) if path not in files]
     callers = sorted((row for row in others if not recognize_tests.is_test_path(row["path"])), key=lambda row: row["confidence"])
     tests = {path: "edited" for path in files if recognize_tests.is_test_path(path)}
@@ -214,7 +224,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     more = {name: len(rows) - len(shown[name]) for name, rows in parts.items()} | {"notes": kept - len(notes)}
     gaps = list(dict.fromkeys([*gaps, *index.gaps, *accepted.gaps, *working.gaps, *ignored.gaps, *warnings]))
     return {"success": True, "files": files, "depth": depth, "reason": reason, "base": start.commit if start.tip else None,
-            "reserved": {path: names for path in files if (names := peers(path))}, **shown,
+            "reserved": reserved, **shown,
             "examples": _examples(index, trusted, files), "rollout": rollout, "notes": notes,
             "more": {name: count for name, count in more.items() if count > 0},
             "gaps": leftovers.few(gaps, 5 if any(most.values()) else len(gaps))}

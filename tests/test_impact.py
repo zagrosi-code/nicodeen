@@ -169,4 +169,4 @@ import s
     tree = ast.parse(source)
     within = {node for scope in ast.walk(tree) if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for node in ast.walk(scope)}
     walked = [(ast.dump(node), node.lineno, node not in within) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
-    assert len(walked) == 17 and walked == [(ast.dump(node), node.lineno, top) for node, top in load_zagrosi_module().impact._imports(source)]
+    assert len(walked) == 17 and walked == [(ast.dump(node), node.lineno, top) for node, top in load_zagrosi_module().module_names.imports(source)]

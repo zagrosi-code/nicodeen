@@ -6,16 +6,13 @@ import difflib
 import re
 from pathlib import Path
 
-from ..changes import change_snapshot, impact
+from ..changes import change_snapshot, impact, module_names
 from ..changes.provenance import git, repo_root
 from ..core import output
 from ..core.models import TeamError
 from ..core.throwaway import ThrowawayFolder
 from ..team import team
 from ..testing import project_copy
-
-EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+|async\s+)?"
-                    r"(?:class|interface|function(?:\s*\*)?|type|const(?:\s+enum)?|let|var|enum|namespace)\s+([\w$]+)", re.MULTILINE)
 
 
 def _impact_lines(result):
@@ -69,7 +66,7 @@ def _snapshots(root, args):
 
 def _definitions(text):
     names = {}
-    for node in ast.parse(text).body:
+    for node in module_names.parsed(text).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names[node.name] = node
         elif isinstance(node, ast.ImportFrom):
@@ -122,8 +119,7 @@ def _inspect(path, before, after, findings, gaps):
                 if name in new and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and isinstance(new[name], type(node)):
                     findings.extend(_weakened_guards(path, name, node, new[name], after))
         return names + sorted(new.keys() - old.keys())
-    return sorted({*EXPORT.findall(before), *EXPORT.findall(after),
-                   *impact.exported_aliases(before), *impact.exported_aliases(after)})
+    return sorted({*module_names.exported(before), *module_names.exported(after)})
 
 
 def _reproduce(root, base, head, args, gaps):

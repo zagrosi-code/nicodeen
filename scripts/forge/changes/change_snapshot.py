@@ -16,6 +16,7 @@ from typing import NamedTuple
 from ..core import child_process
 from ..core.git_files import blob_id
 from ..testing import project_copy
+from . import script_paths
 from .diffs import _decoded
 from .git_listing import look_up_entry, named_from
 from .integrity import CODE_SUFFIXES
@@ -56,7 +57,7 @@ def _path(name: str) -> Path:
 
 
 def is_source(path):
-    return path.suffix in SOURCE_SUFFIXES or path.name in {"package.json", "tsconfig.json"}
+    return path.suffix in SOURCE_SUFFIXES or path.suffix == ".json" and bool(script_paths.SETTINGS.search(path.name))
 
 
 @dataclass

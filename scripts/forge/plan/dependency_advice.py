@@ -101,6 +101,29 @@ def _declarations(path, data, gaps):
                 yield "pypi", _python_name(match[1]), match[2]
 
 
+def declared(root, names):
+    """The Python packages that a project asks for or locks, as far as its files can be read, without those that it holds itself."""
+    found, own = set(), set()
+    for path in map(PurePosixPath, names):
+        lock = path.name in ("uv.lock", "poetry.lock", "pdm.lock")
+        if not lock and path.name != "pyproject.toml" and not REQUIREMENTS.search(path.as_posix()):
+            continue
+        try:
+            data = storage.read_no_follow(str(root / path), 4 << 20)
+            if lock:
+                found.update(re.findall(r'^name = "([^"]+)"', data.decode(), re.MULTILINE))
+                continue
+            found.update(package for _, package, _ in _declarations(path, data, []))
+            if path.name == "pyproject.toml":
+                manifest = tomllib.loads(data.decode())
+                poetry = manifest.get("tool", {}).get("poetry", {})
+                own |= {table["name"] for table in (manifest.get("project", {}), poetry) if "name" in table}
+                found.update(*(table.get(key, {}) for table in (poetry, *poetry.get("group", {}).values()) for key in ("dependencies", "dev-dependencies")))
+        except (OSError, *UNREADABLE):
+            continue  # Its packages then count as possible users, which says too much and hides nothing.
+    return {*map(_python_name, found)} - {"python", *map(_python_name, own)}
+
+
 def _locked(path, data):
     """The versions that a lockfile holds, by the folder they apply to and the package."""
     if path.name == "package-lock.json":
