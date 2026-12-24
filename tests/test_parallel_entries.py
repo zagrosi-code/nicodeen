@@ -107,6 +107,7 @@ VIEW, ROUTES, DOC = "def a():\n    x()\n\n\n", "app.get('/a', a);\n", "x = '''\n
     ("a.go", "\tx := 1\n", "\ty := 2\n", "\tz := 3\n", "\treturn x\n"),
     ("a.js", "a();\n", "\nfunction b() {\n}\nend = 5;\n", "\nfunction c() {\n}\n", ""),
     ("a.py", "api.get('/a')\n", "api.delete('/b')\n", "api.delete('/c')\n", ""),
+    ("a.js", "function f() {\n  return g(x,\n  true,  // a\n", "  null,  // b\n", "  null,  // c\n", "  y);\n}\n"),
     ("a.sh", "run a\n", "run b\n", "run c\n", ""),
     # Inside a string, a comment or an example, where everything looks like something else
     ("a.py", "x = 'hello \\\n", "one \\\n", "two \\\n", "world'\n"),
@@ -171,6 +172,7 @@ VIEW, ROUTES, DOC = "def a():\n    x()\n\n\n", "app.get('/a', a);\n", "x = '''\n
     ("a.py", "def a():\n    x()\n", "\n\ndef b():\n    y()\n", "\n\ndef b():\n    z()\n", ""),
     ("a.py", "urls = [\n    path('a/', a),\n", "    path('b/', b),\n", "    path('b/', c),\n", "]\n"),
     ("a.py", "import a\n", "from b import x\n", "from c import x\n", ""),
+    ("a.py", "NAMES = [\n    'a',\n", "    'b',  # for one\n", "    'b',  # for the other\n", "]\n"),
     ("a.js", "const a = require('a');\n", "const x = require('b');\n", "const x = require('c');\n", ""),
     ("a.js", "a();\n", "\nexport default function b() {\n  x();\n}\n", "\nexport default function c() {\n  y();\n}\n", ""),
     ("a.go", "func a() {\n}\n", "\nfunc (x *A) B() {\n}\n", "\nfunc (x *A) B(y int) {\n}\n", ""),

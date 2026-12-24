@@ -76,7 +76,8 @@ ANY, REST = re.compile(r"[:{<(\[]"), re.compile(r"\*|:\w+[*+]$|\{\*|\(\.\*\)|\[+
 
 @dataclass(frozen=True)
 class Line:
-    """A line, or several that a string or a comment holds together: how deep it stands, its words, and these without what comments and strings say."""
+    """A line, or several that a string or a comment holds together: how deep it stands, its words but for a comment behind them, and what is left of
+    these without comments and what strings say."""
     depth: int
     words: str
     bare: str
@@ -109,8 +110,9 @@ def _read(text: str, cuts: Sequence[int], suffix: str) -> tuple[list[Line], list
     lines, marks, at = [], [], 0
     for line in words.split("\n"):
         marks += [len(lines)] * cuts.count(at)
-        shown = line.expandtabs().rstrip()
-        said = bare[at:at + len(line)].strip(f" \t\r{NOTE}")
+        said = bare[at:at + len(line)].rstrip(f" \t\r{NOTE}")
+        shown = (line[:len(said)] or line).expandtabs().rstrip()
+        said = said.lstrip(f" \t{NOTE}")
         if suffix in SETTINGS | YAML and said.startswith(("#", ";")):
             said = ""
         elif suffix in TEXTS and said.startswith(("```", "~~~")):
@@ -176,6 +178,7 @@ class Place:
         self.near, self.after = (next((line for line in lines if line.words), NONE) for lines in (reversed(above), below))
         at = next((at for at in range(len(above) - 1, -1, -1) if above[at].bare and above[at].depth < edge), -1) if edge else -1
         self.holder, self.held = (above[at], above[at].bare) if at >= 0 else (NONE, "")
+        self.beside = above[at + 1:]
         if self.held == "{" and at:
             self.held = f"{above[at - 1].bare} {{"
         self.above, self.below = self._last(above), (_groups(below, edge, self.closes, 1) or [[]])[0]
@@ -296,8 +299,9 @@ class Place:
         if self.suffix in TEXTS:
             # Below another one, and then no line may follow that goes on with the last item, or above the first one.
             return below == sort if self.gap else above == sort and (below == sort or sort == "word" or not self.touched)
-        if sort == "entry":
-            return first or bool(self.above) and self.above[-1].bare.endswith(",")
+        if sort == "entry":  # An argument may stand as far left as its call, and then something else is above it.
+            beside = _groups(self.beside, self.edge, self.closes)
+            return beside is not None and all(self.leads(group) or re.search(r",$|=>.*\}$", _bare(group)) for group in beside)
         if sort == "case":
             return above == "case" or first
         if sort == "element":
