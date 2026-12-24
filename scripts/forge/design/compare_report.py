@@ -115,7 +115,7 @@ class Group:
 
     @property
     def _what(self) -> list[str]:
-        sizes = [told.size for _, told in self.found if told.size and told.tag not in ("html", "body")]
+        sizes = [told.size for _, told in self.found if told.size and (told.tag not in ("html", "body") or not told.facts)]
         if sizes and len({(told.name, told.size) for _, told in self.found}) == 1:
             return [*self.facts, _words.size(sizes[0])]
         grown = [_by([wide - w for w, _, wide, _ in sizes], "wider", "narrower"), _by([tall - h for _, h, _, tall in sizes], "taller", "shorter")] if sizes else []

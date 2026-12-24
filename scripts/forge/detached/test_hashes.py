@@ -38,7 +38,7 @@ TEST_MANIFEST = {
     "test_compact_evaluations.py": "0b6c8c448711a03e7a6586fece8c99f18fd4ff902c6399af6977511f7346f9d1",
     "test_compact_helpers.py": "cd01296d153b48d035cc31b4a95b9ca5536f963abe8e9e8cdbdd5438e214d1a8",
     "test_compact_plan.py": "376dd495fc862bf05008c5e5091f6dcf35331edee0880ef778fd67e128dcf7ed",
-    "test_compare_elements.py": "0ca33fd6cfa0bbec0facf3d89be8657aa630a8503914acf31c9efd480f3fcc37",
+    "test_compare_elements.py": "d760b4dcca5e5b3207a533c6dcd153162c777280a32b1d95189d0312caad873f",
     "test_compare_page.py": "e402dd8c944165d56da1e79e2bc7df5020b6cd573ce1db2ffa6606e15b5f8aa6",
     "test_compare_room.py": "f24929ee5032594402ea347d5eb996674e83256658923258cc74286c10fa4600",
     "test_compare_written.py": "bca36ff2c2db7a8f4780165eab8c5475d3787bbbae37d5e531ec73e0b43d3ebc",

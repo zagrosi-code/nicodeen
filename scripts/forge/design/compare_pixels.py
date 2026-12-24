@@ -234,7 +234,7 @@ class Pictures:
                 seen.setdefault(told[at], set()).add(stop)
             if got["all"] >= LEAST and not any(stop in stops for stops in seen.values()):
                 dark.append(stop)
-        self._pushed(moments, changes, seen, dark)
+        self._pushed(moments, changes, seen, dark, old.height != new.height)
         own = {change.now for change in changes if change.kind == "own"}
         changes += [Change("own", at, moments[0].pairs[at], [Fact("file" if shows[at] else "unsure", "", "")]) for at in new.kin if at in unread - own and at in moments[0].pairs]
         if not any(change.kind == "own" for change in changes):  # There is nothing that a picture could follow.
@@ -274,8 +274,8 @@ class Pictures:
             anew = _between(rows, now.scale) or rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows))
             yield at, [*boxes[0][:2], *boxes[1], 0, int(anew), covers]
 
-    def _pushed(self, moments: list[Moment], changes: list[Change], seen: dict[int, set[int]], dark: list[int]) -> None:
-        """Find who moved the others: an element whose margin grew looks as it did. Where nobody did, the first of those that moved is the change."""
+    def _pushed(self, moments: list[Moment], changes: list[Change], seen: dict[int, set[int]], dark: list[int], taller: bool) -> None:
+        """Find who moved the others, or made the page `taller`: an element whose margin grew looks as it did. Where nobody did, the first of those that moved is the change."""
         first = moments[0]
         for index, change in enumerate(changes):
             facts = {fact.name for fact in change.facts}
@@ -287,8 +287,10 @@ class Pictures:
                 if stops := {stop for stop, moment in enumerate(moments) if any(self._sight(moment, stop, at) for at in near) and any(moment.shift(at) != moment.shift(up) or moment.size(at) for at in near)}:
                     seen[index] = stops
                     break
-                if one is None or not self._touch(first, one, up):
+                if one is None or not (longer := self._longer(first, one, up)) and not self._touch(first, one, up):
                     break
+                if longer and up == first.root and taller:  # The page goes on for longer below its last element.
+                    seen[index] = {stop for stop, moment in enumerate(moments) if self._sight(moment, stop, change.now)} or {len(moments) - 1}
                 one, up = up, first.new.kin[up].up  # A margin at the edge of what holds it pushes that instead.
         blamed = set()
         for stop in dark:
@@ -355,6 +357,11 @@ class Pictures:
         """Whether an element begins or ends where what holds it does."""
         one, other = moment.new.rows.get(at), moment.new.rows.get(up)
         return bool(one and other) and (abs(one.y - other.y) < ONE or abs(one.y + one.h - other.y - other.h) < ONE)
+
+    def _longer(self, moment: Moment, at: int, up: int) -> bool:
+        """Whether what holds an element goes on below it for more or less than before."""
+        one, other = moment.drawn(at), moment.drawn(up)
+        return bool(one and other) and abs((other[1].y + other[1].h - one[1].y - one[1].h) - (other[0].y + other[0].h - one[0].y - one[0].h)) >= ONE
 
     def beyond(self, old: Visit, new: Visit, moments: list[Moment], changes: list[Change], seen: Collection[int]) -> set[int]:
         """The changes that no picture can show, as they lie where none was taken: at the end of a page that became shorter, or cut off by a box around them."""

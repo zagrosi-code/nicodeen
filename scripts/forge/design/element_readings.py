@@ -185,6 +185,8 @@ class Readings:
     def prompted(self, at: int, words: bool = False) -> bool:
         """Whether something around an element or in it says why it has another size, or why its `words` lie elsewhere on their lines."""
         kin, up, shift, rows = self.new.kin, self.new.kin[at].up, self.shift(at), self.drawn(at)
+        if at == self.root:  # The page ends below all that is in it, and a margin or a float may reach out of what holds it.
+            return any(self.stirred(one) for one in kin if one != at) or bool(self.looks(at).keys() - PAINTED)
         if at in self.restless or self.looks(at).keys() - PAINTED or any(self.stirred(kid) or self.shift(kid) != shift for kid in self.below[at] if self.drawn(kid) and not self.free(kid)):
             return True
         # On a line as long as before, words break elsewhere only for what is in it or floats, or where a column ends.

@@ -106,6 +106,18 @@ def test_room_that_somebody_put_between_two_things_is_told_beside_a_change_elsew
     assert own == ["div: new", "body: empty lines none → 2", "p.note “Note”: color #000000 → #cc3333"], own
 
 
+@pytest.mark.parametrize("beside", ["", "header{color:#c33}"])
+def test_what_makes_only_the_page_longer_is_told_by_name(site, beside):
+    page = "<header>Top</header><div class=tall></div><footer><p class=last>Foot</p>@</footer>"
+    old = plain(page.replace("@", ""), ".tall{height:1500px}")
+    told = ["header “Top”: color #000000 → #cc3333"] if beside else []
+    own, followed, _ = site(old, plain(page.replace("@", ""), ".tall{height:1500px}.last{margin-bottom:24px}" + beside))
+    assert sorted(own) == sorted([*told, "p.last “Foot”: margin 0px → 0px 0px 24px"]) and followed == ["The page is 24 px taller"], (own, followed)
+    float_ = "<div class=side><p>One</p>{}</div>"
+    own, followed, _ = site(plain(page.replace("@", float_.format("")), ".tall{height:1500px}.side{float:left}"), plain(page.replace("@", float_.format("<p>Two</p>")), ".tall{height:1500px}.side{float:left}" + beside))
+    assert sorted(own) == sorted([*told, "p:nth-of-type(2) “Two”: new"]) and followed == ["The page is 24 px taller"], (own, followed)
+
+
 def test_a_box_put_around_others_or_taken_from_them_moved_none_of_them(site):
     page = "<h2>{}</h2>{}<table><tr><td>Ada</td></tr></table><button>Go</button>{}"
     short, long = "Open today", "Open today and on every other day of the week, from six in the morning until the last boat has come in, and in the summer for one more hour than that, as the light is good until then"
