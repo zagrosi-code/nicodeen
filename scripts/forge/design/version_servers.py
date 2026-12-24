@@ -65,7 +65,7 @@ class LeftOut:
     folders: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     asked: set[str] = field(default_factory=set)  # Those of its files that a page asked for in vain and can do without.
-    behind: dict[str, str] = field(default_factory=dict)  # Repositories in this one that changed and that the old version has only as they are now, and why.
+    _known: dict[str, str | None] = field(default_factory=dict)  # What `unmade` said.
 
     def __str__(self) -> str:
         """What to add when a server or a page in the copies fails."""
@@ -79,21 +79,28 @@ class LeftOut:
 
     def unmade(self, path: str) -> str | None:
         """The same for a file that nobody has made here: where Git would ignore it. The server may take it from any folder of the project."""
-        parts = path.strip("/").split("/")
-        names = [*("/".join(parts[start:]) for start in range(max(1, len(parts) - 1))), *("/".join([home, *parts]) for home in self._homes)]
-        return site_pages.ignored(self.repo, names) if parts[0] else None
+        if path not in self._known:
+            parts = path.strip("/").split("/")
+            names = [*("/".join(parts[start:]) for start in range(max(1, len(parts) - 1))), *("/".join([home, *parts]) for home in self._homes)]
+            self._known[path] = site_pages.ignored(self.repo, [name for name in names if self._kept.isdisjoint(map(str, PurePosixPath(name).parents))]) if parts[0] else None
+        return self._known[path]
+
+    @cached_property
+    def _kept(self) -> set[str]:
+        """What Git keeps, down to links and submodules, beyond which it answers nothing."""
+        return {*site_pages.kept(self.repo)}
 
     @cached_property
     def _homes(self) -> list[str]:
         """The folders that Git keeps files in, those near the top first. One that holds nothing but a note to keep it, as for logs, may ignore all else."""
-        files = map(PurePosixPath, site_pages.kept(self.repo))
+        files = map(PurePosixPath, self._kept)
         return sorted({home.as_posix() for file in files if not file.name.startswith(".") for home in file.parents} - {"."}, key=lambda home: (home.count("/"), home))
 
 
 @contextmanager
-def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind.Watch, submodules: dict[str, str]) -> Iterator[tuple[list[str], list[str], LeftOut]]:
+def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind.Watch, submodules: set[str]) -> Iterator[tuple[list[str], list[str], LeftOut]]:
     """The addresses of the command's two servers, one in the old version's checkout and one in another that holds the files as they are now, what a reader
-    should know of the copies, and what neither has. `submodules` are those that changed, and the commit they were at if that is not in the old version."""
+    should know of the copies, and what neither has. Of the `submodules`, the old version has the old files already."""
     installed_browser.confined()
     with rehearsal.scratch(repo, dict(os.environ), within=beside(repo)) as (now, setup):
         watch.over(str(now.parent))
@@ -105,7 +112,13 @@ def both(repo: Path, before: Path, inside: str, command: str, watch: left_behind
             yield _addresses(left, first, second), notes, left
 
 
-def _copied(repo: Path, now: Path, before: Path, submodules: dict[str, str]) -> tuple[list[str], LeftOut]:
+def lend(source: Path, target: Path) -> None:
+    """Give a copy a repository in this one, without its history and the packages installed in it."""
+    if source.is_dir():
+        shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git", *INSTALLED), dirs_exist_ok=True)
+
+
+def _copied(repo: Path, now: Path, before: Path, submodules: set[str]) -> tuple[list[str], LeftOut]:
     """Copy the files as they are into `now`, and give both copies what a server needs and Git doesn't keep. Gives notes on that, and what was left out."""
     def names(*options: str) -> list[str]:
         return list(dict.fromkeys(site_pages.git_names(repo, "ls-files", *options, "--exclude-standard", "-z")))
@@ -117,11 +130,14 @@ def _copied(repo: Path, now: Path, before: Path, submodules: dict[str, str]) -> 
             for copy in (before, now):
                 _packages(repo, source, copy / name)
         elif source.is_dir() and not storage.linked(source):
-            if not name.endswith("/"):  # A repository in this one. Git knows its commit, and the files are here only as they are now.
-                if commit := submodules.get(name):
-                    left.behind[name] = f"changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C {name} fetch origin {commit}`."
-                for copy in (now,) if submodules.get(name) == "" else (before, now):
-                    shutil.copytree(source, copy / name, symlinks=True, ignore=shutil.ignore_patterns(".git", *INSTALLED), dirs_exist_ok=True)
+            if name in submodules:  # From here on it is like this repository, down to what its own Git ignores.
+                more, deeper = _copied(source, now / name, before / name, set())
+                notes += more
+                left.folders += [f"{name}/{inner}" for inner in deeper.folders]
+                left.files += [f"{name}/{inner}" for inner in deeper.files]
+            elif not name.endswith("/"):  # A repository in this one. Git knows its commit, and the files are here only as they are now.
+                for copy in (before, now):
+                    lend(source, copy / name)
         elif os.path.lexists(source):
             (now / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, now / name, follow_symlinks=False)

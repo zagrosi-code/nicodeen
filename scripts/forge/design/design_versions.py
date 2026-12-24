@@ -23,6 +23,7 @@ from .site_pages import git_names, ignored, path_of, shown
 INSTALLED = version_servers.INSTALLED
 UNBUILT = {".ts", ".tsx", ".jsx", ".vue", ".svelte", ".astro", ".scss", ".sass", ".less"}  # A browser takes none of these as they are.
 UNKEPT = "which Git does not keep, so there is no old one to compare with. If it is built, give the command that builds and serves the site with --serve, or a folder with the old build with --before."
+LISTS = ("--name-only", "--no-renames", "--ignore-submodules=none", "-z")  # A project may tell Git to pass over what changed in a submodule.
 POINTER = re.compile(rb"version https://git-lfs\.github\.com/spec/v1\n(?:.*\n)*?oid sha256:([0-9a-f]{64})\n")
 Changed = Callable[[], "list[str] | None"]  # The changed files that a look at the new version asked for, or None where nobody can tell.
 
@@ -57,7 +58,7 @@ class Versions:
     changed: set[str] | None = None  # Files that Git finds changed, by their path from the new version's folder.
     unseen: set[str] = field(default_factory=set)  # The same where a server shows them, so that nobody knows on which page.
     missing: dict[str, str] = field(default_factory=dict)  # Files whose old version is out of reach, and why.
-    submodules: dict[str, str] = field(default_factory=dict)  # Those that changed, as `_submodules` gives them.
+    submodules: dict[str, str] = field(default_factory=dict)  # Those that changed, as `_submodules` gives them, by their path from the same folder.
     notes: list[str] = field(default_factory=list)
     guessed: str = ""  # Why nobody can tell where the branch began, so that its own commits were left out.
     left: version_servers.LeftOut | None = None  # What copies of a project went without.
@@ -75,6 +76,8 @@ class Versions:
                    lambda: self._differing(now.seen) if before and now else None)
             for server in filter(None, (before, now)):
                 self.restless |= server.changed
+            for path in [*before.seen] if before else []:  # The new page may have dropped it.
+                self._reached(path.relative_to(self.before.folder).as_posix())
 
     def path_of(self, address: str) -> str:
         """What follows the address of a version in that of a page, so that the page can be opened in both."""
@@ -90,15 +93,12 @@ class Versions:
             name = path.relative_to(self.now.folder).as_posix()
             if path.suffix.lower() in UNBUILT:
                 raise OutOfReach(f"loads {name}, which no browser can run before it is built, so this site needs its server. {version_servers.advice(self.now.folder)}")
-            if name in self.missing:
-                self.loaded.add(name)
-                raise self._lost(name)
-            was = self.before.folder / name
+            home, was = self._reached(name), self.before.folder / name
             if not path.exists() and not was.exists():
                 if self.changed is not None and path.suffix.lower() in (".css", ".js", ".mjs") and ignored(self.now.folder, [name]):
                     raise OutOfReach(f"loads {name}, {UNKEPT}")
                 self.absent.add(name)
-            if self.changed is None:
+            if self.changed is None or home and (was.exists() or not ignored(self.now.folder / home, [posixpath.relpath(name, home)])):
                 changed = set() if version_servers.alike(was, path) else {name}
             else:
                 changed = self.changed & self._names(path, name) or self._unlisted(path, was, name)
@@ -107,27 +107,27 @@ class Versions:
                 self.loaded |= changed
         return sorted(found)
 
-    def _lost(self, name: str) -> OutOfReach:
-        return OutOfReach(f"loads {name}, whose old version is out of reach: {self.missing[name]}")
+    def _reached(self, name: str) -> str:
+        """The submodule that a file lies in, if that one changed. A file whose old version is out of reach ends the look at a page that loads it."""
+        home = next((home for home in map(str, PurePosixPath(name).parents) if home in self.submodules), "")
+        if why := self.missing.get(name) or self.submodules.get(home):
+            self.loaded.add(name)
+            raise OutOfReach(f"loads {name}, whose old version is out of reach: {why}")
+        return home
 
     def met(self, addresses: Iterable[str]) -> None:
         """Make sure that a server had the old version of all that a page asked it for. It may give a file another folder, or a name with a number in it."""
         for name in self.missing:
             file = PurePosixPath(name)
             if any(map(re.compile(rf"(?:^|/){re.escape(file.stem)}(?:[.-][\w-]{{6,}})?{re.escape(file.suffix)}(?![\w.-])").search, addresses)):
-                self.loaded.add(name)
-                raise self._lost(name)
+                self._reached(name)
 
     def _unlisted(self, path: Path, was: Path, name: str) -> set[str]:
         """The name of a file that Git lists as no change of this repository, if it changed all the same. What Git doesn't keep comes from the new version, if it is installed and not built."""
         folder = self.now.folder
         other = next((home.relative_to(folder).as_posix() for home in path.parents if home != folder and home.is_relative_to(folder) and (home / ".git").exists()), "")
-        if other in self.submodules:
-            if commit := self.submodules[other]:
-                raise OutOfReach(f"loads {name}, and the commit that {other} was at is not here. Fetch it with `git -C {other} fetch origin {commit}`.")
-            return set() if version_servers.alike(was, path) else {name}
         if path.is_file() and not was.exists():
-            if f"{other}/" in self.changed or not other and INSTALLED.isdisjoint(PurePosixPath(name).parts):
+            if f"{other}/" in self.changed or (not other or other in self.submodules) and INSTALLED.isdisjoint(PurePosixPath(name).parts):
                 raise OutOfReach(f"loads {name}, {UNKEPT}")
             was.parent.mkdir(parents=True, exist_ok=True)
             half = was.with_name(f"{was.name}.{threading.get_ident()}")  # Another look may be reading it.
@@ -190,7 +190,7 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
     named = ", ".join(filter(None, (start.commit[:9], known if known != start.commit[:len(known or "")] else "")))
     places = ["."] if serve or inside == "." else [inside, *_linked(repo, inside)]
     changed = {posixpath.relpath(name, inside) for name in (
-        *git_names(repo, "diff", "--name-only", "--no-renames", "-z", start.commit, "--", *places), *git_names(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", *places))}
+        *git_names(repo, "diff", *LISTS, start.commit, "--", *places), *git_names(repo, "ls-files", "--others", "--exclude-standard", "-z", "--", *places))}
     notes, guessed = [start.note] if start.note else [], start.note if head and start.note and not start.tip else ""
     if before and Path(before).is_dir():
         notes.append(f"There is a folder named {before} here too. Write ./{before} for that one.")
@@ -207,13 +207,13 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
             raise
         (checkout / inside).mkdir(parents=True, exist_ok=True)
         missing, submodules = _pictures(repo, checkout, inside, changed), _submodules(repo, checkout, places, inside, changed)
+        inner = {posixpath.relpath(name, inside): why for name, why in submodules.items()}
         if not serve:
-            inner = {posixpath.relpath(name, inside): commit for name, commit in submodules.items()}
             yield Versions(Version(folder=checkout / inside, within=checkout), Version(folder=root, within=repo), named, changed, missing=missing, submodules=inner, notes=notes, guessed=guessed,
                            unkept=inside != "." and _unkept(repo, inside), site=_called(repo))
             return
-        with version_servers.both(repo, checkout, inside, serve, watch, submodules) as (addresses, told, left):
-            yield Versions(*(Version(address=address) for address in addresses), named, unseen=changed, missing=missing, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
+        with version_servers.both(repo, checkout, inside, serve, watch, {name for name, why in submodules.items() if not why}) as (addresses, told, left):
+            yield Versions(*(Version(address=address) for address in addresses), named, unseen=changed, missing=missing, submodules=inner, notes=[*notes, *told], guessed=guessed, left=left, site=_called(repo))
 
 
 def _called(repo: Path) -> str:
@@ -240,19 +240,28 @@ def _linked(repo: Path, inside: str) -> list[str]:
     return sorted(found)
 
 
+def _commits(checkout: Path, *places: str) -> dict[str, str]:
+    """The submodules that the index of a checkout lists, each with the commit it is at."""
+    lines = (line.split("\t", 1) for line in git_names(checkout, "ls-files", "--stage", "-z", "--", *places))
+    return {name: entry.split(" ")[1] for entry, name in lines if entry.startswith("160000 ")}
+
+
 def _submodules(repo: Path, checkout: Path, places: list[str], inside: str, changed: set[str]) -> dict[str, str]:
-    """The submodules that are at another commit now or were edited. The old version gets its files from the repository here; where that lacks the commit, it is named."""
-    found = {}
-    for line in git_names(checkout, "ls-files", "--stage", "-z", "--", *places):
-        (mode, commit, _), name = line.split("\t", 1)[0].split(" "), line.split("\t", 1)[1]
-        if mode != "160000" or posixpath.relpath(name, inside) not in changed or not (repo / name / ".git").exists():
+    """The submodules that are at another commit now or were edited. The old version gets the files of each from the repository here, or it comes with the reason why they are out of reach."""
+    found, again = {}, "Check the old version out beside this one, with its submodules, and name its folder, or the address where it runs, with --before."
+    for name, commit in _commits(checkout, *places).items():
+        if (own := posixpath.relpath(name, inside)) not in changed:
             continue
-        found[name] = commit
+        way = f"-C {own} fetch origin {commit}" if (repo / name / ".git").exists() else f"submodule update --init {own}" if _commits(repo, name) else ""
+        found[name] = f"the commit that {own} was at is not here. {f'Fetch it with `git {way}`.' if way else again}"
         with suppress(ValueError), rehearsal.scratch(repo / name, dict(os.environ), within=checkout.parent) as (there, setup):
             rehearsal._git(there, setup, "read-tree", commit)
             rehearsal._git(there, setup, "checkout", "--quiet", "--", ".")
+            nested, edited = _commits(there), {*git_names(repo / name, "diff", *LISTS, commit)}
             shutil.copytree(there, checkout / name, symlinks=True, ignore=shutil.ignore_patterns(".git"), dirs_exist_ok=True)
-            found[name] = ""
+            for inner in nested:  # Both versions have those in it as they are now.
+                version_servers.lend(repo / name / inner, checkout / name / inner)
+            found |= {name: "", **{f"{name}/{inner}": f"{own}/{inner} is a submodule in a submodule. {again}" for inner in nested if inner in edited}}
     return found
 
 

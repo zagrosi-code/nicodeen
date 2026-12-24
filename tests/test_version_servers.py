@@ -113,10 +113,12 @@ def test_a_style_sheet_that_neither_copy_has_is_never_passed_over(shop, compare)
 
 @pytest.mark.parametrize("asked, ignores, found", [
     ("/static/dist/app.css", "static/dist/", "static/dist/app.css"), ("/assets/app.css", "/web/public/assets", "web/public/assets/app.css"), ("/themes/shop/dist/app.js", "/dist/", "dist/app.js"), ("/app.min.js", "*.min.js", "app.min.js"),
-    ("/static/app.css", "static/dist/", None), ("/app.css", "/web/app.css.map", None), ("/", "*", None)])
+    ("/static/app.css", "static/dist/", None), ("/app.css", "/web/app.css.map", None), ("/", "dist/", None)])
 def test_a_file_that_was_never_built_here_is_known_by_what_git_ignores(tmp_path, asked, ignores, found):
-    write(tmp_path, {".gitignore": f"{ignores}\n", "logs/.gitignore": "*\n!.gitignore\n", "web/public/robots.txt": "Come in", "static/map.svg": MAP})
-    git_out(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, {".gitignore": f"{ignores}\n", "logs/.gitignore": "*\n!.gitignore\n", "web/public/robots.txt": "Come in", "static/map.svg": MAP, "web/themes/shop.css": RED})
+    for repo in (tmp_path / "web/themes", tmp_path):  # Git answers nothing on what lies in a submodule.
+        git_out(repo, "init", "-q", "-b", "main")
+        commit(repo)
     assert SERVERS.LeftOut(tmp_path).unmade(asked) == found
 
 
@@ -154,16 +156,15 @@ def test_a_command_that_is_asked_to_end_stops_what_it_started_elsewhere(tmp_path
     assert started and not _runs(int(started[0].name.removeprefix("at-")))
 
 
-def test_a_submodule_whose_old_commit_is_elsewhere_is_the_same_in_both_copies_and_named(tmp_path):
+def test_a_submodule_whose_old_files_are_out_of_reach_is_the_same_in_both_copies(tmp_path):
     shop, copies = write(tmp_path / "shop", {"index.html": PAGE}), [tmp_path / "now", tmp_path / "before"]
     theme = write(shop / "theme", {"theme.css": "h1{color:#246}"})
     for repo in (theme, shop):
         git_out(repo, "init", "-q", "-b", "main")
         commit(repo)
     here = [(copy / "theme/theme.css") for copy in copies]
-    assert SERVERS._copied(shop, *copies, {"theme": ""})[0] == [] and [file.is_file() for file in here] == [True, False]  # The old version has its own already.
-    behind = SERVERS._copied(shop, *copies, {"theme": "a1b2c3"})[1].behind
-    assert behind == {"theme": "changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C theme fetch origin a1b2c3`."} and all(file.is_file() for file in here)
+    assert SERVERS._copied(shop, *copies, {"theme"})[0] == [] and [file.is_file() for file in here] == [True, False]  # The old version has its own already.
+    assert SERVERS._copied(shop, *copies, set())[0] == [] and all(file.is_file() for file in here)
 
 
 def test_installed_packages_are_copied_and_those_of_a_workspace_lead_into_the_copy(tmp_path):

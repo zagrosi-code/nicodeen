@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -341,6 +342,7 @@ def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, t
     commit(theme)
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css")})
     commit(shop, "Theme")
+    git_out(shop, "config", "diff.ignoreSubmodules", "all")  # As a project may do to keep `git status` short.
     write(shop, {"team.html": SHOP["team.html"].replace("styles.css", "theme/theme.css").replace("<h1>Team", "<h1>Our team")})
     code, data = compare(shop, "--before", "HEAD", "team.html", *WIDE)
     assert code == 0 and says(data) == [(["team.html"], "h1 “Our team”: “Team” → “Our team”")]
@@ -355,10 +357,41 @@ def test_a_submodule_is_compared_with_the_commit_that_it_was_at(shop, compare, t
     commit(theme)
     code, data = compare(shop, "--before", "HEAD", *WIDE)
     assert (code, data["same"], data["blocked"]) == (1, ["index.html", "terms.html"], {
-        "team.html": f"loads theme/theme.css, and the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
+        "team.html": f"loads theme/theme.css, whose old version is out of reach: the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
     code, data = compare(shop, "/team.html", "--before", "HEAD", "--serve", FILES, *WIDE)  # Where only the server knows which page takes what from it.
     assert (code, data["changed"], data["blocked"]) == (1, ["/team.html"], {
-        "theme": f"changed, but the commit that it was at is not here, so both versions got it as it is now. Fetch it with `git -C theme fetch origin {was}`."})
+        "theme": f"changed, but its old version is out of reach, so both copies have it as it is now: the commit that theme was at is not here. Fetch it with `git -C theme fetch origin {was}`."})
+
+
+def test_a_submodule_that_is_not_here_or_lies_in_another_one_was_not_compared(shop, compare):
+    theme, base = write(shop / "theme", {"theme.css": "h1{color:#246}", ".gitignore": "dist"}), write(shop / "theme/base", {"base.css": "h1{color:#246}"})
+    pages = {name: SHOP["team.html"].replace("styles.css", f"theme/{style}") for name, style in {"index.html": "base/base.css", "team.html": "theme.css", "terms.html": "dist/app.css"}.items()}
+    write(shop, pages)
+    for repo in (base, theme):
+        git_out(repo, "init", "-q", "-b", "main")
+        commit(repo)
+    commit(shop, "Theme")
+    write(theme, {"base/base.css": "h1{color:#c00}", "dist/app.css": "h1{color:#c00}"})
+    commit(base)
+    again = "Check the old version out beside this one, with its submodules, and name its folder, or the address where it runs, with --before."
+    code, data = compare(shop, "--before", "HEAD", *pages, *WIDE)
+    assert data["blocked"].pop("terms.html").startswith("loads theme/dist/app.css, which Git does not keep, so there is no old one to compare with.")
+    assert (code, data["same"], data["blocked"]) == (1, ["team.html"], {"index.html": f"loads theme/base/base.css, whose old version is out of reach: theme/base is a submodule in a submodule. {again}"}), data
+    code, data = compare(shop, *(f"/{name}" for name in pages), "--before", "HEAD", "--serve", FILES, *WIDE)
+    assert (code, data["same"], data["blocked"]) == (1, ["/index.html", "/team.html"], {
+        "theme/base": f"changed, but its old version is out of reach, so both copies have it as it is now: theme/base is a submodule in a submodule. {again}",
+        "/terms.html": "loads theme/dist/app.css, which Git ignores, so neither copy has it. Have the --serve command build it before it starts the server."}), data
+    commit(theme)
+    commit(shop, "Red")
+    shutil.rmtree(theme)
+    theme.mkdir()  # As a clone has it before anybody asks for its submodules.
+    lost = "loads theme/theme.css, whose old version is out of reach: the commit that theme was at is not here."
+    code, data = compare(shop, "--before", "HEAD~1", "team.html", *WIDE)
+    assert code == 2 and data["error"] == f"Nothing was compared: team.html {lost} Fetch it with `git submodule update --init theme`."
+    git_out(shop, "rm", "-q", "--cached", "theme")
+    write(shop, {"team.html": SHOP["team.html"]})  # What only the old page asks for counts as well.
+    code, data = compare(shop, "--before", "HEAD~1", "team.html", *WIDE)
+    assert code == 2 and data["error"] == f"Nothing was compared: team.html {lost} {again}"
 
 
 def test_a_folder_within_a_site_takes_its_styles_from_above(shop, compare):

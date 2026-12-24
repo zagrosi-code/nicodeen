@@ -226,7 +226,8 @@ def _compare(args) -> int:
         if not args.page:  # Of a page that somebody named, every width counts.
             looks, narrow = compare_report.narrowed(looks)
             both.notes += narrow
-        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=both.left.behind if both.left else {}, asked={place.label for place in places} if args.page or args.screen else set(), notes=[*both.notes, *_aside(both, looks)])
+        behind = {name: f"changed, but its old version is out of reach, so both copies have it as it is now: {why}" for name, why in both.submodules.items() if why and both.left}
+        data = compare_report.answer(looks, both.named, meant=[*map(shown, args.meant)], unfit=[*map(shown, unfit)], behind=behind, asked={place.label for place in places} if args.page or args.screen else set(), notes=[*both.notes, *_aside(both, looks)])
         if any(look.got.failed for look in looks) and str(both.left or ""):
             data["notes"].append(str(both.left).strip())
         if args.out:
@@ -258,7 +259,7 @@ def _aside(both: Versions, looks: list[Look]) -> list[str]:
     left = [name for name in ours((both.changed or set()) - both.loaded - {look.own for look in looks}) if PurePosixPath(name).suffix.lower() in SHOWN]
     lost = sorted(name for name in both.absent if name.startswith("/") or PurePosixPath(name).suffix.lower() in SHOWN)  # A server is asked for a path.
     old = [name for name in both.missing if both.left and name not in both.loaded]
-    quiet = [] if any(look.got.state in ("changed", "new", "lost") for look in looks) else ours(both.unseen - {*old})
+    quiet = [] if any(look.got.state in ("changed", "new", "lost") for look in looks) else ours(both.unseen - {*old, *(name for name, why in both.submodules.items() if why)})
     return [*([f"{listed(quiet, 5)} changed, and only the server knows which screens show {'it' if len(quiet) == 1 else 'them'}. Name those screens, if they are not among the ones here."] if quiet else []),
             *([f"No screen here loads {listed(left, 6)}, which changed too."] if left else []),
             *([f"Neither version has {listed(lost, 4)}, which a page asks for.{'' if lost[0].startswith('/') else ' If they lie elsewhere, name the folder the site is served from with --root.'}"] if lost else []),
