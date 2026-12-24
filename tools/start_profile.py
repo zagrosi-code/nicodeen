@@ -46,6 +46,7 @@ def hooks(folder):
         "undo-command, Bash": ("undo-command", {**bash, "hook_event_name": "PreToolUse"}),
         "check-start, prompt": ("check-start", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "go on"}),
         "check, stop": ("check", {**base, "hook_event_name": "Stop", "stop_hook_active": False}),
+        "permission": ("permission", {**bash, "hook_event_name": "PermissionRequest"}),
     }
 
 

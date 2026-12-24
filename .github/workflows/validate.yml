@@ -10,24 +10,28 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     env:
-      TIMES: "7"
+      TIMES: "9"
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: tools
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: before
+      - uses: actions/checkout@v7
+        with:
+          ref: zagrosi/fast-start
+          path: after
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Start profile
-        run: python tools/start_profile.py .
-      - name: Start profile from C with the virus scanner on
-        if: runner.os == 'Windows'
-        shell: pwsh
+        run: python tools/tools/start_profile.py before after
+      - name: Tests of the start and the hooks
+        working-directory: after
         run: |
-          Set-MpPreference -DisableRealtimeMonitoring $false
-          Start-Sleep 5
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, AntivirusEnabled, IsTamperProtected | Format-List
-          (Get-MpPreference).ExclusionPath
-          New-Item -ItemType Directory "$HOME\copy" | Out-Null
-          Copy-Item -Recurse scripts, tools "$HOME\copy"
-          python "$HOME\copy\tools\start_profile.py" "$HOME\copy"
+          python -m pip install -q pytest pytest-xdist
+          python -m pytest -q -n auto --dist loadgroup tests/test_runtime_performance.py tests/test_runtime_binding.py tests/test_runtime_loading.py tests/test_runtime_lifecycle.py tests/test_hook_calls.py tests/test_hooks.py tests/test_finish_check.py tests/test_guard_answers.py tests/test_guard_install.py tests/test_rule_briefs.py tests/test_undo.py --durations=15 --durations-min=1
