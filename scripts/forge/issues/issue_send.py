@@ -122,7 +122,7 @@ class _Desk:
 
     def __init__(self, root: Path, place: _issue_reader.Place, about: dict[str, Any], drafts: list[dict[str, Any]]) -> None:
         self.place, self.about, self.sorts = place, about, about["viewerPermission"] in SORTS
-        labels = list(dict.fromkeys(label for draft in drafts for key in ("labels", "add") for label in _names(draft.get(key))))
+        labels = list(dict.fromkeys(label for draft in drafts for key in ("labels", "add", "remove") for label in _names(draft.get(key))))
         found = _pull_requests._query(place, DRAFTS.replace("LABELS", " ".join(f"l{at}: label(name: {json.dumps(label)}) {{ name }}" for at, label in enumerate(labels))))
         self.titles = {_plain(issue["title"]): issue for issue in reversed(found["issues"]["nodes"])}
         self.labels = {label for at, label in enumerate(labels) if found[f"l{at}"]}

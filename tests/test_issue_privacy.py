@@ -127,7 +127,9 @@ def test_of_a_draft_with_a_secret_nothing_is_shown_but_the_place(github, issues,
         said = json.dumps(row) + send([OPEN | draft], code=1, text=True)
         assert [part for part in ("aB3d", "Zx9Y", "Kx92", "Lq7m", "hunter2", "horse") if part in said] == []
     as_sent = "The log shows password=[REDACTED] port=5432, as it should."
-    assert [draft["body"] for draft in send([OPEN | {"body": as_sent, "labels": [known]}])["drafts"]] == [as_sent]
+    github.issue("acme/shop", 1, "Flow", "me", "", "OWNER", labels=["bug", known])
+    for draft in (OPEN | {"body": as_sent, "labels": [known]}, {"do": "label", "issue": 1, "remove": [known]}):  # The label is one that everybody can see there.
+        assert send([draft])["drafts"][0]["body"] == draft.get("body")
 
 
 def test_gh_is_asked_only_about_what_may_be_a_server(forge, github, monkeypatch, problems):
