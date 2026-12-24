@@ -115,7 +115,8 @@ def in_copy(root, snapshot, argv, timeout, stop=None):
         copy = Path(directory) / "project"
         snapshot.materialize(copy)
         mutation_workspace.link_packages(root, copy)
-        ran = change_snapshot.probe(copy, project_copy.command_in_copy(list(argv), copy, root), timeout, output_limit=run_counts.LIMIT, cancel_event=stop)
+        ran = change_snapshot.probe(copy, project_copy.command_in_copy(list(argv), copy, root), timeout, output_limit=run_counts.LIMIT,
+                                    cancel_event=stop, packages=project_copy.editable_installs(root, argv))
         return _ended(argv, ran, timeout, copy)
 
 

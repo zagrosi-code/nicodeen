@@ -4,11 +4,10 @@ import json
 import os
 from pathlib import Path
 import sys
-import venv
 
 import pytest
 
-from forge_test_helpers import run_raw
+from forge_test_helpers import install_editable, run_raw
 from test_mutation_gate import symlinks_work
 from test_undo import disk, git, write
 
@@ -342,38 +341,20 @@ def test_a_script_that_a_later_step_brings_does_not_run_from_the_project(repo):
 @pytest.fixture
 def environment(repo):
     """An environment in the project, whose editable install leads to a package of it."""
-    venv.create(repo / ".venv", symlinks=os.name != "nt")
-    packages = [*repo.glob(".venv/lib/python*/site-packages"), repo / ".venv/Lib/site-packages"][0]
-    write(packages, {"_shop.pth": f"{repo / 'packages/shop/src'}\n"})
     write(repo, {".gitignore": ".venv\n", "packages/shop/src/shop/__init__.py": "", "packages/shop/src/shop/cart.py": "price = 1\n"})
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "shop")
-    return str(Path(".venv", "Scripts", "python.exe") if os.name == "nt" else Path(".venv/bin/python")), packages / "_shop.pth"
+    return install_editable(repo, "packages/shop/src/shop")
 
 
-FINDER = """import sys
-from importlib.util import spec_from_file_location
-MAPPING = {{"shop": {0!r}}}
-
-
-class Finder:
-    @classmethod
-    def find_spec(cls, name, path=None, target=None):
-        return spec_from_file_location(name, MAPPING[name] + "/__init__.py") if name in MAPPING else None
-
-
-def install():
-    sys.meta_path.append(Finder)
-"""
 USES = "import shop.cart; print(f'Ran {shop.cart.price} tests in 0.0s\\n\\nOK')"
 
 
 @pytest.mark.parametrize("finder", [False, True])
 def test_an_editable_install_leads_to_the_step(repo, environment, finder):
     cart = "packages/shop/src/shop/cart.py"
-    if finder:  # What setuptools writes for a project whose packages don't fill a folder of their own.
-        name = "__editable___shop_1_0_finder"
-        write(environment[1].parent, {"_shop.pth": f"import {name}; {name}.install()\n", f"{name}.py": FINDER.format(str(repo / "packages/shop/src/shop"))})
+    if finder:
+        install_editable(repo, "packages/shop/src/shop", finder=True)
     step(repo, "whole", "main", {cart: "price = 3\n"} | MONEY)
     step(repo, "one", "main", {cart: "price = 2\n"} | MONEY)
     step(repo, "two", "one", {cart: "price = 3\n"})

@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import venv
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -160,6 +161,36 @@ def without_user_excludes(repo: Path) -> None:
     excludes.write_bytes(b"")  # Not the null device, which Windows Git refuses as an excludes file.
     subprocess.run(["git", "-C", str(repo), "config", "core.excludesFile", excludes.as_posix()], check=True,
                    capture_output=True, timeout=10)
+
+
+# What setuptools installs for a project whose packages don't fill a folder of their own.
+FINDER = """import sys
+from importlib.util import spec_from_file_location
+MAPPING = {{{0!r}: {1!r}}}
+
+
+class Finder:
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        return spec_from_file_location(name, MAPPING[name] + "/__init__.py") if name in MAPPING else None
+
+
+def install():
+    sys.meta_path.append(Finder)
+"""
+
+
+def install_editable(repo: Path, package: str, *, finder: bool = False) -> tuple[str, Path]:
+    """Give the project a `.venv` with an editable install of one of its packages, a folder in it. Return that environment's
+    Python as a command of the project names it, and the file that leads to the package."""
+    venv.create(repo / ".venv", symlinks=os.name != "nt")
+    installed = [*repo.glob(".venv/lib/python*/site-packages"), repo / ".venv/Lib/site-packages"][0]
+    source = repo / package
+    link, name = installed / f"_{source.name}.pth", f"__editable___{source.name}_1_0_finder"
+    if finder:
+        (installed / f"{name}.py").write_text(FINDER.format(source.name, str(source)), encoding="utf-8")
+    link.write_text(f"import {name}; {name}.install()\n" if finder else f"{source.parent}\n", encoding="utf-8")
+    return str(Path(".venv", "Scripts", "python.exe") if os.name == "nt" else Path(".venv/bin/python")), link
 
 
 def load_zagrosi_module(script: Path = SCRIPT):

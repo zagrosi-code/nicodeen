@@ -75,8 +75,9 @@ The plan lies outside the project, so that a change can't rewrite its own checks
  "integration": ["python3", "-m", "pytest"]}
 ```
 
-- **Checks** run at the same time, each in a copy of the project that can use its installed packages. The copies are
-  **not a sandbox**: run only commands you trust, and none that share a port or a database.
+- **Checks** run at the same time, each in a copy of the project that can use its installed packages but lacks what Git
+  ignores, such as generated code. The copies are **not a sandbox**: run only commands you trust, and none that share a
+  port or a database.
 - **Workloads** compare the project with `base` as [`performance`](change-review.md#application-performance) does, when
   one of their `files` differs from it. The others are skipped, and the report says so.
 - **Integration** runs last, once and in the project itself, even when a check failed.

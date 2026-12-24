@@ -3,7 +3,7 @@ import json
 import sys
 
 import pytest
-from forge_test_helpers import git_out, load_zagrosi_module, run_raw
+from forge_test_helpers import git_out, install_editable, load_zagrosi_module, run_raw
 
 
 @pytest.fixture
@@ -78,6 +78,23 @@ def test_stable_counts_and_failure_paths(page):
         assert not measure("--max-queries", "2")["success"]
     script.write_text("raise SystemExit(42)")
     assert not measure("--max-queries", "2")["success"]
+
+
+@pytest.mark.parametrize("finder", [False, True])
+def test_each_side_runs_its_own_code_of_a_package_that_is_installed_from_the_project(page, finder):
+    """An editable install leads to the project's folder, which holds the changed version alone."""
+    repo, _, _ = page
+    code = repo / "packages/cart/src/cart/__init__.py"
+    code.parent.mkdir(parents=True)
+    code.write_text("queries = 2\n")
+    (repo / ".gitignore").write_text(".venv\n")
+    git_out(repo, "add", ".")
+    git_out(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "cart")
+    python, _ = install_editable(repo, "packages/cart/src/cart", finder=finder)
+    code.write_text("queries = 102\n")
+    uses = "import cart, json; print(json.dumps(dict(workload='cart', result=1, queries=cart.queries)))"
+    run = run_raw("performance", "--target-dir", str(repo), "--base", "HEAD", "--max-queries", "2", "--", python, "-c", uses)
+    assert json.loads(run.stdout)["counters"]["queries"] == {"before": 2, "after": 102, "limit": 2, "status": "regression"}, run.stdout
 
 
 def test_sqlite_workload_counts_queries_and_reaches_the_human_packet(tmp_path):

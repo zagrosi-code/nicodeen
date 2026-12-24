@@ -33,8 +33,8 @@ def _fingerprint(value):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _sample(root, folder, args, budgets):
-    result = change_snapshot.probe(folder, project_copy.command_in_copy(args.argv[1:], folder, root), args.timeout)
+def _sample(root, folder, args, budgets, packages):
+    result = change_snapshot.probe(folder, project_copy.command_in_copy(args.argv[1:], folder, root), args.timeout, packages=packages)
     if why := run_counts.failure(result, args.timeout, folder):
         raise WorkloadFailed(why, run_counts.last_words(result))
     if result.get("stdout_truncated"):
@@ -83,7 +83,7 @@ def compare_snapshots(root, args, base, head):
         raise ValueError("Budgets must be finite and non-negative.")
     if not 3 <= args.runs <= 25 or args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply 3 to 25 runs and a trusted workload command after --.")
-    before, after = [], []
+    before, after, packages = [], [], project_copy.editable_installs(root, args.argv[1:])
     with ThrowawayFolder(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
         for snapshot, (folder, _) in zip((base, head), pair):
@@ -91,7 +91,7 @@ def compare_snapshots(root, args, base, head):
             mutation_workspace.link_packages(root, folder)
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
-                samples.append(_sample(root, folder, args, budgets))
+                samples.append(_sample(root, folder, args, budgets, packages))
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
               "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:

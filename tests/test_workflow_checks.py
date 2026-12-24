@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from forge_test_helpers import SCRIPT, git_out, load_zagrosi_module, run_raw
+from forge_test_helpers import SCRIPT, git_out, install_editable, load_zagrosi_module, run_raw
 from test_verification_symlinks import symlink
 from test_workflow_brief import shop as shop, workflow
 
@@ -121,6 +121,15 @@ def test_a_copy_has_the_packages_that_the_project_installed(shop, check):
     assert check(**plan, base="HEAD", workloads=[workload])["success"]
     package.write_text("broken")  # As an install does, without a change to any file that Git knows.
     assert check(**plan, status=1)["checks"][0]["exit"] == 1
+
+
+def test_a_check_runs_the_copy_of_a_package_that_is_installed_from_the_project(shop, check):
+    (shop / "libs/cart").mkdir(parents=True)
+    (shop / "libs/cart/__init__.py").write_text("")
+    (shop / ".gitignore").write_text(".venv\n")
+    python, _ = install_editable(shop, "libs/cart")
+    leaves = [python, "-c", "import cart, pathlib; pathlib.Path(cart.__file__).with_name('made').touch()"]
+    assert check(checks=[leaves])["success"] and not (shop / "libs/cart/made").exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signals")

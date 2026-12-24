@@ -19,6 +19,11 @@ SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|_PASS$|PWD$|CREDENTIAL|PRIVATE|API
 URL_CREDENTIALS = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 GIT_LOCATION = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
                           "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"})
+# Where a Python imports from. An editable install adds a folder to its path or, with setuptools, a finder that knows each package.
+IMPORTS = """import os, sys
+for finder in sys.meta_path:
+    sys.path += map(os.path.dirname, getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", {}).values())
+print(*sys.path, sep="\\n")"""
 COPY_LIMITS = ("The copy holds tracked, untracked and small ignored files, and tracked .env files as Git holds them; "
                ".git, caches, other .env files, ignored folders and virtual environments stay out (run tests through "
                "the target's interpreter path, such as .venv/bin/python -m pytest), and packages in node_modules are linked. "
@@ -143,6 +148,20 @@ def command_in_copy(argv: list[str], copy: Path, target: Path) -> list[str]:
         return found if led == found else led.replace(os.sep, "/") + "/" * found.endswith(("/", os.sep))  # In code, a backslash would escape.
 
     return program_for_copy([moved(word) if os.path.lexists(word) else path.sub(lambda match: moved(match[0]), word) for word in argv], copy, target)
+
+
+def editable_installs(target: Path, argv: list[str], scratch: Path | None = None) -> set[str]:
+    """Folders of the project that the Python of a command imports from: an editable install leads there, not to a copy. Those of
+    a scratch folder count too: a command that installs its copy leads the project's Python there."""
+    program = os.path.join(target, argv[0]) if os.path.dirname(argv[0]) else shutil.which(argv[0]) or ""
+    places = {"", os.path.dirname(program), *(str(target / folder) for folder in (".venv/bin", ".venv/Scripts", "venv/bin", "venv/Scripts"))}
+    folders = set()
+    for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
+        said = execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
+        folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
+    inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
+    return ({folder for folder in inside if not tool_files.is_tool_file(folder)}
+            | {str(folder) for folder in folders if scratch and folder.is_relative_to(scratch)})
 
 
 def check_kept_names(keep: list[str]) -> None:
