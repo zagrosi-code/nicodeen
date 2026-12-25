@@ -659,6 +659,10 @@ def test_a_reader_without_a_network_gets_the_pictures_once_it_is_back(browser, t
             network(False)
             page.evaluate("() => { takes[1].at = 1; }")
             assert until(browser, lambda: asked("green.png") > 7) and all(dot[0] > 120 > 60 > dot[2] for dot in corners())
+            # A device can say that it is back just before the first request gets through.
+            page.evaluate("() => { let asked = 0; Object.defineProperty(navigator, 'onLine', { get: () => !asked++ }); }")
+            before = asked("green.png")
+            assert until(browser, lambda: asked("green.png") > before + 2)
             network(True)
             assert until(browser, lambda: all(dot[1] > 120 > 60 > dot[0] for dot in corners())) and asked("missing.png") == 5
     finally:
