@@ -255,9 +255,9 @@ class Tests:
 
     def _its(self, path: str, test: str, beside: bool = False) -> bool:
         """Whether a test with the name of a file may be about it. One that brings in another file or a folder of that name, and not this file, is
-        about that, unless it is help from another folder of tests, such as `tests/factories/orders.py`."""
+        about that, unless it is help: a test beside it, or anything in another folder of tests, such as `tests/factories/orders.py`."""
         home = posixpath.dirname(test)
-        return self.imports.brings(test, path) or not any((folder := posixpath.dirname(one.file)) == home or not _recognize_tests.is_test_path(f"{folder}/x")
+        return self.imports.brings(test, path) or not any((folder := posixpath.dirname(one.file)) == home and one.file not in self.tests or not _recognize_tests.is_test_path(f"{folder}/x")
                                                           for one in self.imports.of(test) if _namesake(one.file, path, not beside))
 
     def _package(self, path: str) -> str:

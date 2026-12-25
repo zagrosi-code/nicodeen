@@ -50,6 +50,12 @@ ABOUT = {
                                          "tests/till/test_filters.py": brings("import shop.till.filters")}, "shop/middleware/filters.py", ["tests/filters_tests/tests.py"]),
     "a name by way of the package": ({"shop/models/__init__.py": "from .filters import PriceFilter\n", "tests/filters/tests.py": brings("from shop.models import (\n    PriceFilter,\n)", "PriceFilter()"), "tests/money/tests.py": brings("from shop.models import PriceFilter", "PriceFilter()"),
                                       "tests/letters/test_filters.py": brings("from shop.letters import PriceFilter", "PriceFilter()")}, "shop/models/filters.py", ["tests/filters/tests.py"]),
+    "one that brings in its name by way of the package, and a namesake": (
+        {"shop/till/__init__.py": "from .filters import PriceFilter\n", "shop/mail/filters.py": "", "tests/till/test_filters.py": brings("from shop.mail.filters import letter\nfrom shop.till import PriceFilter", "PriceFilter(letter())")},
+        "shop/till/filters.py", ["tests/till/test_filters.py"]),
+    "one that brings it in, and one in a folder with its name that is about what lies there": (
+        {"tests/admin_filters/models.py": "class Desk: ...\n", "tests/admin_filters/tests.py": brings("from .models import Desk", "Desk()"), "tests/admin_views/test_tags.py": brings("from shop.admin.tags.admin_filters import PriceFilter", "PriceFilter()")},
+        "shop/admin/tags/admin_filters.py", ["tests/admin_views/test_tags.py"]),
     "a name that something else has": ({"tests/letters_tests/test_filters.py": brings("import logging\n\nlog = logging.getLogger('shop.till.filters')"), "tests/tests.py": brings("from shop.checks.till.filters import PriceFilter", "PriceFilter()")},
                                        "shop/checks/till/filters.py", ["tests/tests.py"]),
     "a module that a fixture brings in": ({"tests/test_cookies/test_page1.py": PAGE.replace("FOLDER", "cookies"), "tests/test_body/test_page1.py": PAGE.replace("FOLDER", "body")}, "docs/cookies/page1.py", ["tests/test_cookies/test_page1.py"]),
@@ -223,7 +229,11 @@ def test_a_header_of_c_and_the_code_to_it_share_their_test(forge, tmp_path, head
     ("shop/views/orders.py", "tests/views/test_orders.py", brings("from tests.factories.orders import OrderFactory", "client.get('/orders')"), "tests/factories/orders.py"),
     ("src/routes/invoices.ts", "tests/routes/invoices.test.ts", "import { paid } from '../fixtures/invoices';\nit('works', () => request(app).get('/invoices').expect(paid));\n", "tests/fixtures/invoices.ts"),
     ("src/parse.ts", "test/parse.js", "import { parse } from '../lib/index.js';\nimport output from './fixtures/parse/output.json';\nit('works', () => expect(parse('1')).toEqual(output));\n", "test/fixtures/parse/output.json"),
-    ("src/commands/build.ts", "test/commands/build.test.ts", "import config from '../fixtures/build/config';\nit('works', () => run('build', config));\n", "test/fixtures/build/config.ts")])
+    ("src/commands/build.ts", "test/commands/build.test.ts", "import config from '../fixtures/build/config';\nit('works', () => run('build', config));\n", "test/fixtures/build/config.ts"),
+    # Help that lies beside the test.
+    ("shop/orders/orders.py", "tests/orders/test_orders.py", brings("from tests.orders.test_commons import OrderCase", "client.get('/orders')"), "tests/orders/test_commons.py"),
+    ("web/src/invoices.ts", "web/__tests__/e2e/invoices.spec.ts", "import { paid } from './invoices.mock';\nit('works', () => request(app).get('/invoices').expect(paid));\n", "web/__tests__/e2e/invoices.mock.ts"),
+    ("src/billing.ts", "src/billing.test.ts", "import { paid } from './billing.mock';\nit('works', () => request(app).get('/billing').expect(paid));\n", "src/billing.mock.ts")])
 def test_a_test_may_bring_in_help_that_is_called_like_its_file(forge, tmp_path, source, test, says, help):
     files = project(tmp_path, {source: "", test: says, help: ""})
     assert forge.test_finder.Tests(tmp_path, files).of({source: ""}) == {source: [test]}
