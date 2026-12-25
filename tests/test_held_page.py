@@ -235,12 +235,16 @@ def test_what_a_program_writes_anew_each_time_is_no_other_file(held, again):
 
 
 def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):
-    release = threading.Event()
+    release, left = threading.Event(), threading.Event()
 
     def answers(path):
         if path == "/icon.svg":
             release.wait(120)
-        return {"/": "<link rel=icon href=/icon.svg><meta http-equiv=refresh content='1;url=/home'>", "/home": "<!doctype html><p id=out>Home</p>"}.get(path, "")
+        if path == "/rows":  # What keeps the first page busy until it leads on, as the browser may ask for the icon late.
+            left.wait(60)
+        if path == "/home":
+            left.set()
+        return {"/": "<link rel=icon href=/icon.svg><meta http-equiv=refresh content='1;url=/home'><script>fetch('/rows')</script>", "/home": "<!doctype html><p id=out>Home</p>"}.get(path, "")
 
     with server(answers) as address:
         try:
