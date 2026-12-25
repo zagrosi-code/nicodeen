@@ -4,7 +4,7 @@
 
 - On a site made with the design kit, a scene ended above the lower edge of a phone once the browser's toolbar had shrunk, and a band in the page's colour lay across the screen: 98 of the 874 px of an iPhone 17 Pro, and as much as the address bar takes on Android. The kit's new [`stage.css`](../skills/design/kit/stage.css) lets the pictures run on to the edge. Words, buttons and the length of the page stay as they are.
 - In Safari on an iPhone, a scene with a colour of its own also left a strip of it over the lower edge of everything that came after. That strip is gone.
-- A site keeps its own copy of the kit. To mend one, add `stage.css`, link it before your own styles, take `position`, `top`, `height` and `overflow` out of your own rule for `.stage`, and put everything drawn into a `<div class="scenery">`, [as here](../skills/design/references/motion.md#a-scene). Pictures fill that box, not `100svh`, and `draw()`, `gather()` and `take()` get it in place of the stage.
+- A site keeps its own copy of the kit. To mend one, add `stage.css`, link it before your own styles, take `position`, `top`, `height` and `overflow` out of your own rule for `.stage`, and put everything drawn, and the stage's background, into a `<div class="scenery">`, [as here](../skills/design/references/motion.md#a-scene). Pictures fill that box, not `100svh`, and `draw()`, `gather()` and `take()` get it in place of the stage.
 - `design check` names files that a page preloads under an address that stays the same when they change. Safari doesn't ask for them again, so a returning visitor could get a new page with old scripts.
 
 ## 0.13.0 — build one plan with several agents at once

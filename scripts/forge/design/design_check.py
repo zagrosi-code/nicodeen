@@ -17,7 +17,7 @@ from . import design_look as _look
 from . import design_plan
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "f3022b96fb9e9095c56fe0c29c95c9fd58097a3d9bb3a7701e132315ccf6c7bb"
+PROBE, PROBE_SHA256 = "design_probe.js", "d7434fab80d1af344f9770e7ec246d7620833e6935b16d16186ca69d73332269"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -55,7 +55,7 @@ RULES = {
     "waits-for-script": Rule("warn", "Text stays invisible if the script fails", "hide it only once the script says it runs, as with a `js` class "
                              "on the html element that `onerror` on the script tag takes away"),
     "heavy-start": Rule("warn", "The page fetches a lot before anybody scrolls", "load what lies further down when it comes near, and save pictures smaller"),
-    "unmarked-preload": Rule("warn", "Safari shows returning visitors old copies of what the page preloads", "put a hash of the contents into the address, for scripts through an import map"),
+    "unmarked-preload": Rule("warn", "Safari shows returning visitors old copies of what the page preloads", "put a hash of the contents into the address, for imported scripts through an import map"),
     "waits-for-picture": Rule("warn", "Words cannot be read until a picture arrives", "give the picture's box a colour from the picture"),
     "dead-control": Rule("fail", "A button does nothing", "make it work, or remove it"),
     "fallback-font": Rule("fail", "A typeface never loads", "load it, or name a face the page has"),

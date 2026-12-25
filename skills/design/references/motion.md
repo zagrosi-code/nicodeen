@@ -13,8 +13,8 @@ Scrolling moves the story, never the page against the visitor's will: no locked 
 </div></section>
 ```
 
-`stage.css` pins the stage. Everything drawn, its ground too, goes into the `scenery`: a phone shows it to the edge of its screen.
-Words and buttons go beside it, clear of the toolbar. The section stays a plain block, and its `::before` is taken.
+`stage.css` pins the stage. Everything drawn, its ground too, goes into the `scenery`: a phone shows it to the screen's edge. Words and buttons go
+beside it, clear of the toolbar; labels on a picture go into it, with a `z-index`. The section stays a plain block, and its `::before` is taken.
 
 ```css
 .night { height: 900vh }                              /* a screen for each beat */
@@ -26,8 +26,8 @@ Words and buttons go beside it, clear of the toolbar. The section stays a plain 
 <script type="module" src="main.js" onerror="document.documentElement.classList.remove('js')"></script>  <!-- lost on the way: the words come back -->
 ```
 
-Safari never asks again for a file you `preload`: a returning visitor gets the old one. Put a hash of its contents into the address, `kit/scene.js?2a7fb251`,
-for scripts through an import map above every module and `modulepreload`.
+Safari never fetches a `preload` again: a returning visitor gets the old file. Put a hash of the contents into the address, `kit/scene.js?2a7fb251`,
+for imported scripts through an import map above every module and `modulepreload`.
 
 ```js
 import { scene, near, steps, span, ease, along, trace } from './kit/scene.js';
@@ -43,7 +43,7 @@ scene(night, p => {
 });
 ```
 
-Keep the timeline in one table and tune it on the film sheets.
+Keep the timeline in one table; tune it on the film sheets.
 
 - **One thing changes at a time:** the picture, then the words, always in one place, then the next picture. Each beat rests for half its length.
 - **The hinge** is worth the most work: compute both shapes in screen pixels and mix them, so the cable lifts off the sand and lies down as the axis.
@@ -66,7 +66,7 @@ const figure = { word: '34', in: '.figure' }, letters = await gather(scenery, { 
 scene(section, p => { if (letters) letters.at = p; });
 ```
 
-Every place is an element in that box. Measure from its top, in `svh`: a phone makes it higher. The cut-outs come from [one sheet](pictures.md#the-shoot).
+Places are elements in that box, measured from its top in `svh`: a phone makes it higher. Cut-outs come from [one sheet](pictures.md#the-shoot).
 
 ## A photograph that lives
 
@@ -89,7 +89,7 @@ addEventListener('pointermove', e => { aim = [(.5 - e.clientX / innerWidth) * .0
 Cut-outs from the shoot are layers of one size, stacked over the frame without them. Transforms make them fall (distance grows with `t * t`, a small bounce
 sells the weight), slide past each other or come apart.
 
-Follow the pointer slowly, a sixteenth of the way each frame. Real footage, when the user has it, beats all this: `muted loop playsinline`, a poster,
+Follow the pointer slowly, a sixteenth of the way each frame. The user's real footage beats all this: `muted loop playsinline`, a poster,
 under 4 MB.
 
 A component may leave the page while pictures load: keep the promise, `ready.then(one => one?.stop())`, and call the function `scene()` returned.
@@ -97,7 +97,7 @@ A component may leave the page while pictures load: keep the promise, `ready.the
 ## Arrivals
 
 - **The first screen** comes up from black in a second and a half: picture first, headline lines rising out of a mask, then the sentence and the
-  button. Everything is readable after one second, and scrolling ends it sooner.
+  button. Everything is readable after one second; scrolling ends it sooner.
 - **Below it**, `arrive()` lifts a block 24 px as it fades in, once. Neighbours follow 80 ms apart.
 - **`light()`** turns a statement's words from grey to full as they are read. Once on a page, from a grey that already reads at 3 to 1.
 - **Product pictures act by themselves:** a row arrives, a cursor chooses, a number changes, then a rest of two seconds. Pause them out of view.

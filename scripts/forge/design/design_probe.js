@@ -214,6 +214,12 @@
       if ((s.transform !== "none" || s.translate !== "none") && row(e)) slides = Math.max(slides, e.scrollWidth, e.offsetWidth || 0);
       if (s.overflowX === "visible" && s.overflowY === "visible") {
         if (s.position === "fixed") break; // No box around it cuts it.
+        // The design kit's stage cuts nothing off on a phone. What hangs over it below the screen is never seen all the same: the stage stays put,
+        // and when it leaves at last, its section cuts it off.
+        if (holds(e) && css(e.parentElement).overflowY === "clip" && !free.y) {
+          const { top, height } = e.getBoundingClientRect();
+          area.bottom = Math.min(area.bottom, top + Math.max(height, view.h - px(s.top)));
+        }
         continue;
       }
       const r = e.getBoundingClientRect();
@@ -776,10 +782,10 @@
   }
 
   // On a return visit Safari takes what a page preloads as it fetched it before; only another address brings a newer file. A name made of words, counts and
-  // sizes stays when the contents change, unless it has a query, a version, a hash at its end or a folder that a bundler fills. Typefaces stay as they are.
+  // sizes stays when the contents change, unless it has a query, a version, a hash (at its end or for a folder) or a folder that a bundler fills. Typefaces stay as they are.
   function preloads() {
     const written = /(^|\/)(([a-z]*([A-Z][a-z]+)*|[A-Z]+)(\d{1,4}([a-z]\d*)?)?([-_.@]|$))+$/;
-    const marked = /\?|(^|\/)_|\d\.\d|[-.](?!\d+x)(?=[\w-]*[\dA-Z])[\w-]{8}(\.\w+){1,2}$/;
+    const marked = /\?|(^|\/)(_|[\da-f]{8,}\/)|\d\.\d|[-.](?!\d+x|[a-z\d]+-[a-z\d-]+\.)(?=[\w-]*[\dA-Z])[\w-]{8}(\.\w+){1,2}$/;
     const ours = file => Object.assign(document.createElement("a"), { href: file }).host === location.host;
     const files = [...document.querySelectorAll("link:is([rel~=preload], [rel~=modulepreload]):not([as=font])")].flatMap(link =>
       [link.getAttribute("href") || "", ...(link.getAttribute("imagesrcset") || "").split(/,\s+/)].map(one => one.trim().split(/\s/)[0]),

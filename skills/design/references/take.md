@@ -15,7 +15,7 @@ pictures.house.large = 'img/house-2x.webp';                    // from `--sharpe
 const wide = [[0, { in: 'bench', width: .98 }], [.02, { in: 'bench', width: .98 }], [.1, { in: 'house', at: [.4, .5], width: 1.1 }], [.15, { in: 'house', at: [.4, .5], width: 1.05 }], [.24, { in: 'bath' }], …];
 let p = 0;
 const live = await take(box, { pictures, at: p, path: shape => shape > 1 ? wide : tall, each(now) {
-  now.pin(label, 'bath', [.36, .77], [.46, .77], ease(span(p, .24, .26)));   // HTML on the picture, its upper edge between two points
+  now.pin(label, 'bath', [.36, .77], [.46, .77], ease(span(p, .24, .26)));   // HTML in `box`, with a `z-index`: its upper edge between two points
   now.show.night = now.show['house-night'] = ease(span(p, .5, .53));          // one hour comes up over the other,
   now.show.house = now.show.bath = +(p < .53);                                // and then the pictures of the earlier one go
   ruler.style.width = `${10 / now.metres() * box.clientWidth}px`;            // ten metres, at any height

@@ -127,9 +127,9 @@ def test_the_scenery_runs_on_to_the_edge_of_a_phone_and_nothing_else_moves(brows
             foot = [[200, y] for y in (700, 730, 760, 811)]
             # Before it is held, in the middle, and where the next section pushes it out; the words need no place of their own to stand in front.
             seen.append([at(100, [200, 150], [200, 250]), at(1500, [50, 30], *foot), at(2900, [200, 390], [200, 410], [200, 811])])
-            # What only Safari does: it cuts the scenery off unless the section is a layer, and paints over it if it finds the stage 4px above the lower edge, with the toolbar large or small. It passes over `pointer-events`.
-            seen[-1].append(page.evaluate("""() => { document.head.insertAdjacentHTML('beforeend', '<style>#night::before { pointer-events: auto !important }</style>'); scrollTo(0, 1500);
-              return [getComputedStyle(night).isolation, ...[710, 750].map(y => document.elementFromPoint(200, y).id)]; }"""))
+            # What only Safari does: it cuts the scenery off unless the section is a layer, and paints over it if it finds the stage 4px above the lower edge, with the toolbar large or small. It doesn't heed `pointer-events`; a finger does, and gets through.
+            seen[-1].append(page.evaluate("""() => { scrollTo(0, 1500); const touched = document.elementFromPoint(10, 710).id; document.head.insertAdjacentHTML('beforeend', '<style>#night::before { pointer-events: auto !important }</style>');
+              return [touched, getComputedStyle(night).isolation, ...[710, 750].map(y => document.elementFromPoint(200, y).id)]; }"""))
             # A site's own rules win: a stage that is lower than the screen cuts off at its edge, and one that isn't pinned keeps its pictures in front of the section's ground.
             page.evaluate("() => document.head.insertAdjacentHTML('beforeend', '<style>.stage { position: relative; --under: 0px; overflow: hidden }</style>')")
             assert at(300, [200, 150])[1:] == ([0, 0], ["red"]) and page.evaluate("() => { const cut = getComputedStyle(stage).overflow; document.head.lastElementChild.remove(); return cut; }") == "hidden"
@@ -146,7 +146,7 @@ def test_the_scenery_runs_on_to_the_edge_of_a_phone_and_nothing_else_moves(brows
             assert page.evaluate("() => { document.body.append(stage); const all = getComputedStyle(document.body).overflow; night.append(stage); scenery.className = ''; return [all, getComputedStyle(stage).overflow]; }") == ["visible", "hidden"]
             assert page.problems() == []
     laptop, android, iphone = seen
-    assert [stops.pop() for stops in seen] == [["auto", "", "night"], ["auto", "", ""], ["isolate", "night", "night"]]
+    assert [stops.pop() for stops in seen] == [["foot", "auto", "", "night"], ["foot", "auto", "", ""], ["foot", "isolate", "night", "night"]]
     assert [stop[0] for stop in laptop] == [stop[0] for stop in android] == [stop[0] for stop in iphone] and laptop[1][0][4:6] == [0, 0]
     for stops, under, foot in ((laptop, 0, ["red", "white", "white", "white"]), (android, 40, ["red", "red", "white", "white"]), (iphone, 120, ["red"] * 4)):
         assert [stop[1] for stop in stops] == [[under, under]] * 3 and stops[1][2] == ["dark", *foot]

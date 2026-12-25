@@ -1,5 +1,5 @@
-/* A stage that holds still while its section scrolls by, for `scene()`. Link this before your own styles.
-     <section class="night"><div class="stage"><div class="scenery">pictures, lines, canvases</div> words and buttons</div></section>
+/* A stage that holds still while its section scrolls by, for `scene()`. Link this before your own styles. If those are in layers, `@import` it into one after the reset: rules in no layer always win.
+     <section class="night"><div class="stage"><div class="scenery">pictures, lines, canvases, labels on them</div> words and buttons</div></section>
    It is as high as a phone's screen with the toolbar in sight, so that no word is ever under the toolbar. The scenery lies behind the words, also when no script runs.
    The section has the height. It stays a plain block, a grid goes into the stage, and its `::before` belongs to this sheet. Menus, and whatever hangs over its end, stand outside it.
    On a phone the stage cuts nothing off below: hide words that wait there with `opacity`. A stage that is lower than the screen sets `--under: 0px; overflow: hidden`. */
