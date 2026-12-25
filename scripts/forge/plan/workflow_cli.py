@@ -1,4 +1,4 @@
-"""The options of `workflow`: look ahead before an edit, compare dependencies and run checks side by side after it."""
+"""The options of `workflow`: look ahead before an edit and run checks side by side after it."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser("workflow", help="Look ahead before an edit, compare dependencies and run checks side by side.")
+    parser = sub.add_parser("workflow", help="Look ahead before an edit and run checks side by side after it.")
     actions = parser.add_subparsers(dest="workflow_action", required=True)
 
     def command(name: str, module: str, text: str) -> argparse.ArgumentParser:
@@ -19,8 +19,6 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     brief.add_argument("--file", dest="files", action="append", required=True, help="A file that will change. Repeat it for each.")
     brief.add_argument("--base", help="The accepted branch to take examples from. Defaults to the main branch.")
     brief.add_argument("--all", action="store_true", help="Name every user, test, note and gap instead of the first few.")
-    deps = command("dependencies", "plan.dependency_advice", "Hold the versions that the manifests ask for against a dated list of the stable ones.")
-    deps.add_argument("--catalog", required=True, help="The list, a JSON file that you wrote from the registries. Nothing is looked up.")
     checks = command("checks", "checks.workflow_checks", "Run a trusted plan's checks side by side in copies, then its integration command.")
     checks.add_argument("--plan", required=True, help="The plan, a JSON file outside the project.")
     checks.add_argument("--jobs", type=int, default=2, help="Checks that run at the same time, 1 to 8 (default 2).")

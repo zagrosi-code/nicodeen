@@ -330,6 +330,31 @@ def test_an_import_of_an_installed_package_is_none_of_the_project(shop):
     assert users(brief(shop, "shop/forms.py")) == {"blog/e.py": "uncertain"}
 
 
+def test_a_package_is_known_however_a_python_project_asks_for_it(shop):
+    lines = ["pinned==1.0 \\\n    --hash=sha256:00", "extras[a,b] >= 2 ; python_version > '3'", "brackets (>=1)", "bare  # why", "built --config-setting=a=b", "address @ git+https://example.org/x.git"]
+    toml = """[build-system]
+requires = ["builder>=1"]
+[project]
+dependencies = ["main~=1.0"]
+[project.optional-dependencies]
+docs = ["optional"]
+[dependency-groups]
+test = ["grouped", {include-group = "docs"}]
+[tool.uv]
+dev-dependencies = ["uvdev"]
+[tool.poetry.dependencies]
+poetic = "^2"
+[tool.poetry.dev-dependencies]
+poetdev = "*"
+"""
+    known = ["pinned", "extras", "brackets", "bare", "built", "address", "builder", "main", "optional", "grouped", "uvdev", "poetic", "poetdev", "locked"]
+    others = {"-r listed.txt": "listed", "-e ./folder": "folder", "./dotted": "dotted", "wheels/x.whl": "wheels", "git+https://example.org/link.git": "git", "# comment": "comment"}
+    write(shop, {"shop/forms.py": "", "dev-requirements.txt": "\n".join([*lines, *others, ""]), "pyproject.toml": toml, "lib/poetry.lock": '[[package]]\nname = "locked"\n',
+                 "old/pyproject.toml": "[project\ndependencies = ['broken']\n",
+                 **{f"blog/of_{name}.py": f"from {name} import forms\n" for name in (*known, *others.values(), "broken")}})
+    assert users(brief(shop, "shop/forms.py")) == {f"blog/of_{name}.py": "uncertain" for name in (*others.values(), "broken")}
+
+
 def test_a_model_of_another_app_or_package_is_not_the_one_that_is_edited(shop):
     write(shop, {"shop/models.py": "", "blog/models.py": "from django.db import models\n", "blog/views.py": "from shop.models import Order\n",
                  "apps/__init__.py": "", "apps/shop/models.py": "", "apps/shop/views.py": "from company.shop.models import Order\n"})
@@ -518,10 +543,10 @@ def test_reservations_come_from_the_board_as_last_seen(shop, module, monkeypatch
     assert "Run team status" in report["gaps"][0]
 
 
-def test_the_catalogue_lists_the_command_and_its_three_actions():
+def test_the_catalogue_lists_the_command_and_its_two_actions():
     assert "workflow" in {row["name"] for row in run_cmd("commands", "--phase", "utility")["commands"]}
     said = run_raw("workflow", "--help").stdout
-    assert "{brief,dependencies,checks}" in said, said
+    assert "{brief,checks}" in said, said
 
 
 @pytest.mark.parametrize("argv,said", [(("--file", "../other.py"), "outside"), (("--file", "ui.py", "--base", "nowhere"), "nowhere names no commit here")])

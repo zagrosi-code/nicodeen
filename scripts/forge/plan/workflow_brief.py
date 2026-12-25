@@ -12,7 +12,7 @@ from ..core import models, output, recognize_tests, storage, wording
 from ..project import features, handover, lesson_commands, lessons, rule_scope
 from ..pull_requests import pr_split, pull_requests
 from ..team import team, team_state
-from . import dependency_advice
+from . import declared_packages
 
 MOST = {"callers": 12, "tests": 12, "workloads": 5, "features": 5, "notes": 3, "lessons": 5}  # Named of each unless --all is given; the rest is counted.
 EXAMPLES = 5
@@ -26,7 +26,7 @@ ROLLOUT = {
     "dependencies": "Check version limits, the build and a fresh installation.",
 }
 DEEP = ("sign-in or permissions", "payments", "database schema")
-BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, dependency_advice.REQUIREMENTS.pattern, dependency_advice.OTHERS.pattern,
+BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, declared_packages.REQUIREMENTS.pattern, declared_packages.OTHERS.pattern,
                               r"(?:^|/)(?:CMakeLists\.txt|Makefile)$")))
 PROSE = (".md", ".mdx", ".rst", ".txt")
 WORKLOAD = re.compile(r"(?<![a-z0-9])(?:bench(?:mark)?s?|perf|workloads?)(?![a-z0-9])", re.IGNORECASE)
@@ -175,7 +175,7 @@ def _brief(root: Path, given: list[str], base: str | None, most: dict[str, int |
     ignored = change_snapshot.Snapshot("", {path: (root / path).read_bytes() for path in files if path not in working.listed
                                             and change_snapshot.is_source(PurePosixPath(path)) and (root / path).is_file()})
     sources |= {path: text for path, text in (trusted | ignored.sources()).items() if path in files and path not in sources}
-    index = impact.Index(sources, [], dependency_advice.declared(root, working.listed) if any(path.endswith(".py") for path in files) else ())
+    index = impact.Index(sources, [], declared_packages.declared(root, working.listed) if any(path.endswith(".py") for path in files) else ())
     found, used = _callers(index, sources, files, gaps)
     sparse = (provenance.git(root, "config", "--bool", "--get", "core.sparseCheckout", check=False) or "").strip() == "true"
     unread = change_snapshot.unread(root, working.listed)

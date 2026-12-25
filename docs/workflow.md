@@ -1,10 +1,9 @@
 # Before an edit, and the checks after it
 
-`workflow brief` says what a change will touch, `workflow dependencies` compares your versions with the newest ones,
-and `workflow checks` runs several checks at once. What to say to your agent is in the guides to
-[reviews](https://zagrosi-code-nicodeen.docs7.io/review#find-affected-callers) and
+`workflow brief` says what a change will touch, and `workflow checks` runs several checks at once. What to say to your
+agent is in the guides to [reviews](https://zagrosi-code-nicodeen.docs7.io/review#find-affected-callers) and
 [proof](https://zagrosi-code-nicodeen.docs7.io/verification). To run them yourself, set `helper` to the absolute path of
-the installed `scripts/zagrosi_skills.py` and work in a Git project. Without `--pretty` each prints JSON.
+the installed `scripts/zagrosi_skills.py` and work in a Git project. Without `--pretty` both print JSON.
 
 ## Look ahead
 
@@ -28,36 +27,6 @@ It reads the project as it is on disk, changes nothing and names the first few o
   database (deep), or more than four code files change or more than five may import them (standard).
 - **What it could not cover**, such as another language or the imports in a notebook, a stub, a script without an ending
   or a `.vue` or `.html` file. Where it says “No file that was read imports it”, search for what starts the file.
-
-## Compare dependencies
-
-```sh
-python3 "$helper" workflow dependencies --catalog ../versions.json --pretty
-```
-
-Say “use nicodeen to compare our dependencies with their newest stable versions and tell me which ones don't fit”.
-nicodeen asks no registry: your agent looks the versions up and saves them outside the project.
-
-```json
-{"as_of": "2026-12-23", "packages": {
-  "npm:example": {"versions": ["1.2.0", "1.3.0", "2.0.0"], "deprecated": {"1.2.0": "Loses data"}, "migration": "https://example.org/to-2"},
-  "pypi:sample": {"versions": ["3.1", "3.2"]}}}
-```
-
-`as_of` is the day you looked; after seven days the report calls the list old. `deprecated` and `migration` can stay
-out. The report reads `package.json`, `package-lock.json`, `pyproject.toml`, `uv.lock` and requirements files, and gives
-each package a status:
-
-| Status | The newest version |
-| --- | --- |
-| `compatible` | fits what the manifest asks for |
-| `migration` | doesn't fit; an older one does |
-| `blocked` | doesn't fit, and neither does any other that isn't deprecated |
-| `unknown` | was not compared: the list lacks the package, or the constraint is one that is not read |
-
-It names the manifests it can't read, such as Poetry's, and never compares which Python or Node a version needs. Before
-you change one, read its migration notes and see
-[dependency versions](../skills/implement/references/lookup-example.md#dependency-versions).
 
 ## Run checks side by side
 
