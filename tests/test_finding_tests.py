@@ -138,6 +138,8 @@ ABOUT = {
     "one of QUnit": ({"src/filters.js": "", "test/filters_test.js": "const {module} = QUnit;\nmodule('filters', run);\n"}, "src/filters.js", ["test/filters_test.js"]),
     "one of Deno": ({"src/filters.test.ts": "Deno.test('works', () => {});\n"}, "src/filters.ts", ["src/filters.test.ts"]),
     "one of Playwright": ({"web/playwright/tests/filters.e2e.ts": "test('works', async ({ page }) => page.goto('/'));\n", "web/src/mail/filters.py": ""}, "web/src/filters.ts", ["web/playwright/tests/filters.e2e.ts"]),
+    "one of a rule for ESLint": ({"lint/no-pound.js": "export default { create: () => ({}) };\n", "lint/tests/no-pound.test.js": "import rule from '../no-pound';\nnew RuleTester().run('no-pound', rule, { valid: [], invalid: [] });\n"}, "lint/no-pound.js", ["lint/tests/no-pound.test.js"]),
+    "that of the plainest of several": ({"shop/extra/pg/till/schema.py": "", "tests/till/pg/test_schema.py": A_TEST[".py"]}, "shop/pg/till/schema.py", ["tests/till/pg/test_schema.py"]),
     "one with a list of rows": ({"src/filters.test.ts": "import run from './filters';\n\ndescribe.each`\n  a | b\n  ${1} | ${2}\n`('$a', () => run());\n"}, "src/filters.ts", ["src/filters.test.ts"]),
     # What has to say where a name comes from.
     "one that brings in all of its package": (
@@ -265,9 +267,13 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
     {"src/web/request/headers.ts": "", "src/web/spec-extension/headers.ts": "", "src/web/spec-extension/headers.test.ts": "import { Headers } from './headers';\nit('works', () => new Headers());\n"},
     {"shop/db/sums.py": "class StringSum: ...\n", "shop/db/__init__.py": "from .sums import *\n", "shop/extra/pg/sums/__init__.py": "class StringSum: ...\n",
      "tests/pg_tests/test_sums.py": brings("from shop.db import Field\nfrom shop.extra.pg.sums import StringSum", "warns(StringSum, 'Use shop.db.sums.StringSum instead.')  # Or shop.db.sums")},
-    # One in a folder that the file is not in, which says nothing of the file.
+    {"packages/till/src/till.ts": "", "packages/till/src/cli/till-test.ts": "", "test/e2e/till-test/till-test.test.ts": A_TEST[".ts"]},  # That of `till-test`.
+    # One in a folder that the file is not in, which says nothing of the file, even where it has a word of its name.
+    {"docs/fields/tutorial1.py": "", "tests/test_tutorial/test_body/test_tutorial1.py": A_TEST[".py"]},
     {"till/lib/till/schema.rb": "class Schema\nend\n", "till/test/cases/adapters/postgresql/schema_test.rb": A_TEST[".rb"]},
     {"packages/billing/src/invoice.ts": "", "packages/desk/tests/billing/invoice.test.ts": A_TEST[".ts"]},
+    # Two of a name lie as near to it, each in a folder of which it says nothing.
+    {"shop/db/pound/schema.py": "", "shop/db/euro/lib/schema.py": "", "tests/db/test_schema.py": A_TEST[".py"]},
     # What it uses may be that of a namesake, which lies nearer to it or as near.
     {"lib/shop/testing/tagged_logging.rb": "module TaggedLogging\n  def tagged_logger; end\nend\n", "lib/shop/tagged_logging.rb": "module TaggedLogging\n  def tagged_logger; end\nend\n",
      "test/tagged_logging_test.rb": f"{A_TEST['.rb']}TaggedLogging.new(tagged_logger)\n"},

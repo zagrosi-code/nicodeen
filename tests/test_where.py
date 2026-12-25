@@ -54,8 +54,9 @@ def test_where_leaves_out_what_a_tool_wrote_and_names_other_files_called_so(shop
 
 
 def test_code_that_is_called_like_a_test_is_named(shop):
-    commit(shop, {"shop/invoice_self_test.py": "def run_checks(invoice): ...\n", "shop/invoice_test.py": "def test_it(): ...\n", "tests/invoice_rows.json": "[]\n"}, "Check invoices at the till")
-    assert where(shop, "invoice")["also"] == ["shop/invoice_self_test.py"]
+    commit(shop, {"shop/invoice_self_test.py": "def run_checks(invoice): ...\n", "shop/invoice_test.py": "def test_it(): ...\n", "tests/invoice_rows.json": "[]\n",
+                  "lint/no-invoice-test.js": "module.exports = { create: (context) => ({ Program: (node) => context.report({ node }) }) };\n"}, "Check invoices at the till")
+    assert sorted(where(shop, "invoice")["also"]) == ["lint/no-invoice-test.js", "shop/invoice_self_test.py"]
 
 
 def test_a_word_is_not_found_inside_another(shop):
