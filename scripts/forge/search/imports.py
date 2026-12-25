@@ -12,6 +12,7 @@ import re
 import sys
 from typing import Any, NamedTuple
 
+from ..changes import changed_file as _changed_file
 from ..changes import impact as _impact
 from ..review import doc_check as _doc_check
 from ..testing import mutation_plan as _mutation_plan
@@ -26,16 +27,14 @@ BUILT = frozenset({"dist", "build", "out", "lib", "es", "esm", "cjs"})  # Where 
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
 # What Python brings in: a module and the names from it, with all that stands in brackets or on the lines it goes on, or the modules themselves.
 PYTHON = re.compile(r"(?:^|;)[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b[ \t]*(\([^()]*\)|(?:[^\n\\;]+|\\[\s\S])*+)|import[ \t]+((?:[^\n\\;]+|\\[\s\S])*+))", re.MULTILINE)
-# Its remarks, and what only a type checker brings in.
-REMARK = re.compile(r"#[^\n]*")
+# What only a type checker brings in.
 CHECKED = re.compile(r"^([ \t]*)if[ \t]+(?:\w+\.)?TYPE_CHECKING[ \t]*:[^\n]*(?:\n(?:\1[ \t]+[^\n]*|[ \t]*(?=\n)))*", re.MULTILINE)
 FIRST = re.compile(r"[\s(\\]*([\w.]+)")  # The name that a module gives something, before the one that it gets here.
 # What a script brings in: the path, however that is done, and the names that an `import` or `export` over several lines takes from it.
 NEEDED = re.compile(r"""\b(?:from|import|require|(?:import|require)Actual)\s*(?:\(\s*)?["'`]([^"'`\n]+)["'`]""")
 TAKES = re.compile(r"""^[ \t]*(?:im|ex)port\b([^;"'`\n]*(?:\n(?![ \t]*(?:im|ex)port\b)[^;"'`\n]*)*)["'`]([^"'`\n]+)["'`]""", re.MULTILINE)
 WORDS = frozenset({"from", "as", "type", "default"})  # What stands there and is no name.
-# Remarks that begin a line of it, a name that an import takes only for a type, and one that a test gives something else to stand for.
-UNSAID = re.compile(r"^[ \t]*(?://[^\n]*|/\*[\s\S]*?(?:\*/|\Z))", re.MULTILINE)
+# A name that an import takes only for a type, and one that a test gives something else to stand for.
 TYPED = re.compile(r"\btype\s+(?!from\b)[\w$]+(?:\s+as\s+[\w$]+)?|^\s*type\s+(?!from\s*$)[\s\S]*")
 GIVEN = re.compile(r"\bprovide:\s*([\w$]+)")
 # What a test puts something else in the place of, so that it says nothing of the file itself.
@@ -43,6 +42,12 @@ FAKED = re.compile(r"""\b(?:(?:vi|vitest|jest)\.(?:mock|doMock|unstable_mockModu
 # Settings that say what a path begins with. Those of TypeScript may hold remarks, and a comma too many.
 SETTINGS = re.compile(r"(?:^|/)(?:package|[jt]sconfig(?:\.[\w-]+)*)\.json$")
 REMARKS, COMMA = re.compile(r"""("(?:[^"\\\n]|\\.)*+"?)|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)"""), re.compile(r",(?=\s*[\]}])")
+
+
+# The remarks, strings and patterns in a file. A quote after a backslash begins none, or a long line of them would take minutes.
+ASIDE = {kind: re.compile(rf"{_changed_file.LEXERS[kind].pattern}|(?P<sign>\\.)", re.DOTALL) for kind in ("python", "script")}
+# A string that may be a path. One that goes on over lines or holds another may be a program that a test writes.
+PATH = re.compile(r"""(["'`])[^"'`\n]*\1""")
 
 
 class Brought(NamedTuple):
@@ -66,9 +71,16 @@ def text_of(root: Path, name: str, closed: set[str] | None = None) -> str:
         return ""
 
 
+def bare(path: str, text: str, kept: re.Pattern[str] = PATH) -> str:
+    """A file of Python or a script without its remarks, its patterns and all strings but those of a kind that is `kept`."""
+    if not path.endswith((".py", *SCRIPTS)):
+        return text
+    return ASIDE["python" if path.endswith(".py") else "script"].sub(lambda found: found[0] if found["sign"] or kept.fullmatch(found[0]) else " " if found["note"] else "''", text)
+
+
 def imported(text: str) -> Iterator[tuple[int, str, list[str]]]:
-    """What each import in some Python brings in: how many dots it begins with, the module, and the names from it, each of which may be one as well."""
-    for module, names, whole in PYTHON.findall(CHECKED.sub("", REMARK.sub("", text))):
+    """What each import in some bare Python brings in: how many dots it begins with, the module, and the names from it, each of which may be one as well."""
+    for module, names, whole in PYTHON.findall(CHECKED.sub("", text)):
         parts = [found[1] for part in (names or whole).split(",") if (found := FIRST.match(part))]
         if module:
             inner = module.lstrip(".")
@@ -166,7 +178,7 @@ class Imports:
         """All that the imports in a file lead to in the project."""
         if path not in self.found:
             read = self._python if path.endswith(".py") else self._script if path.endswith(SCRIPTS) else None
-            self.found[path] = tuple(read(posixpath.dirname(path), text_of(self.root, path))) if read else ()
+            self.found[path] = tuple(read(posixpath.dirname(path), bare(path, text_of(self.root, path)))) if read else ()
         return self.found[path]
 
     def leads(self, path: str, source: str) -> bool:
@@ -246,7 +258,7 @@ class Imports:
         return self.modules_known[here, ways]
 
     def _script(self, here: str, text: str) -> Iterator[Brought]:
-        text = _run(UNSAID.sub("", text))
+        text = _run(text)
         faked = {self._path(here, way) for way in FAKED.findall(text)}
         taken = [(names if names.rstrip().endswith("from") else "", way) for names, way in TAKES.findall(text)]
         for names, way in (*taken, *(("", way) for way in {*NEEDED.findall(text)} - {way for _, way in taken})):

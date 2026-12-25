@@ -25,6 +25,7 @@ RESPONSES = {
 ABOUT = {
     "one that only has the same name": ({"tests/letters/test_filters.py": A_TEST[".py"], "tests/test_back_office.py": brings("from shop.admin.filters import PriceFilter", "PriceFilter()")},
                                         "shop/admin/filters.py", ["tests/test_back_office.py"]),
+    "one in no folder but its own": ({"tests/Testing/AssertTest.php": A_TEST[".php"], "tests/Testing/Fluent/AssertTest.php": A_TEST[".php"]}, "src/Testing/Assert.php", ["tests/Testing/AssertTest.php"]),
     "one in folders called alike": ({"tests/admin_docs/test_filters.py": A_TEST[".py"], "tests/old/test_filters_mixin.py": brings("from shop.admindocs.filters import PriceFilter", "PriceFilter()")},
                                     "shop/admindocs/filters.py", ["tests/admin_docs/test_filters.py"]),
     "one in a folder whose name only begins alike": ({"tests/db_functions/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.db.till.filters import PriceFilter", "PriceFilter()")},
@@ -34,8 +35,8 @@ ABOUT = {
     "the nearest of those that do not": ({f"tests/till/{folder}/test_filters.py": A_TEST[".py"] for folder in ("euro", "pound")}, "shop/till/pound/filters.py", ["tests/till/pound/test_filters.py"]),
     "one that brings it in and one that lies nearer": ({"tests/till/test_filters.py": A_TEST[".py"], "tests/letters/test_filters.py": brings("import importlib\n\npage = importlib.import_module('shop.till.filters')")},
                                                        "shop/till/filters.py", ["tests/letters/test_filters.py", "tests/till/test_filters.py"]),
-    "one in all folders but one": ({"tests/old/till/pound/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.pound.filters import PriceFilter", "PriceFilter()")},
-                                   "shop/till/pound/filters.py", ["tests/old/till/pound/test_filters.py"]),
+    "one in a folder that it is not in": ({"tests/old/till/pound/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.pound.filters import PriceFilter", "PriceFilter()")},
+                                          "shop/till/pound/filters.py", ["tests/tests.py"]),
     "one in no folder of its": ({"tests/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.filters import PriceFilter", "PriceFilter()")}, "shop/till/filters.py", ["tests/tests.py"]),
     "one in a folder with a number": ({"tests/v1/test_filters.py": A_TEST[".py"], "tests/tests.py": brings("from shop.till.v1.filters import PriceFilter", "PriceFilter()")},
                                       "shop/till/v1/filters.py", ["tests/v1/test_filters.py"]),
@@ -92,6 +93,10 @@ ABOUT = {
     "the one called after a file that many use": (
         {f"tests/till/test_flow_{number}.py": brings("from shop.mail.price_filter import PriceFilter", "PriceFilter()") for number in range(13)} | {"tests/test_mail_price_filter.py": brings("from shop.mail.price_filter import price", "price()")},
         "shop/mail/price_filter.py", ["tests/test_mail_price_filter.py"]),
+    **{f"the one called {name} of many that bring it in": (
+        {f"{path}/test_flow{number}{ending}": text for number in range(13)} | {f"{path}/{name}{ending}": text}, source, [f"{path}/{name}{ending}"])
+       for name, ending, path, source, text in (("test_main", ".py", "tests", "shop/main.py", brings("from shop.main import PriceFilter", "PriceFilter()")),
+                                                ("index", ".test.ts", "test/unit/till", "packages/till/src/index.ts", "import { PriceFilter } from '../../../packages/till/src';\nit('works', PriceFilter);\n"))},
     "one called after it and its folder, wherever that lies": (
         {"src/lib/till/filters.ts": "export function PriceFilter() {}\nexport function priceRange() {}\n", "test/unit/till-filters.test.ts": "import { PriceFilter } from '../../src/lib/till/filters';\nit('works', PriceFilter);\n",
          "test/till/money.test.ts": "import { PriceFilter, priceRange } from '../../src/lib/till/filters';\nit('works', () => PriceFilter(priceRange()));\n"},
@@ -118,7 +123,9 @@ ABOUT = {
     **{f"one of {name}": ({"test/flows.test.ts": f"import page from '../src/{name}';\nit('works', page);\n"}, f"src/{name}.ts", ["test/flows.test.ts"])  # Pages are called by what they answer to.
        for name in ("[id]", "[...slug]", "+page.server", "$userId", "404", "price list", "_desk")},
     "one that uses a component": ({"src/PriceFilter.vue": "<script setup>\n</script>\n", "test/flows.test.ts": "import Filter from '../src/PriceFilter.vue';\nit('works', () => mount(Filter));\n"}, "src/PriceFilter.vue", ["test/flows.test.ts"]),
-    "the file itself": ({"src/till/filters.rs": "pub struct PriceFilter;\n\n#[cfg(test)]\nmod tests {}\n", "tests/filters.rs": A_TEST[".rs"]}, "src/till/filters.rs", ["src/till/filters.rs"]),
+    "the file itself": ({"src/till/filters.rs": "pub struct PriceFilter;\n\n#[cfg(test)]\nmod tests {\n    #[tokio::test]\n    async fn works() {}\n}\n", "tests/filters.rs": A_TEST[".rs"]}, "src/till/filters.rs", ["src/till/filters.rs"]),
+    "a file that it holds its tests in": ({"src/till/mod.rs": "pub mod filters;\n\n#[cfg(test)]\nmod tests;\n", "src/till/tests.rs": A_TEST[".rs"]}, "src/till/mod.rs", ["src/till/tests.rs"]),
+    "one beside it at the root": ({"index.js": "module.exports = { start() {} };\n", "desk.test.js": "const till = require('./index.js');\ntest('works', () => till.start());\n"}, "index.js", ["desk.test.js"]),
     # What a test may look like.
     "one in C++": ({"till/filters.h": "class PriceFilter {};\n", "test/filters_test.cc": "TEST(Filters, Adds) {\n}\n"}, "till/filters.h", ["test/filters_test.cc"]),
     "one that another file holds": ({"src/filters.test.ts": "import { runMoneyTestSuite } from './money';\n\nrunMoneyTestSuite('filters');\n"}, "src/filters.ts", ["src/filters.test.ts"]),
@@ -130,6 +137,8 @@ ABOUT = {
     "one for a browser": ({"web/e2e/filters.spec.ts": "import { test } from '@playwright/test';\ntest('works', () => {});\n"}, "web/src/filters.ts", ["web/e2e/filters.spec.ts"]),
     "one of QUnit": ({"src/filters.js": "", "test/filters_test.js": "const {module} = QUnit;\nmodule('filters', run);\n"}, "src/filters.js", ["test/filters_test.js"]),
     "one of Deno": ({"src/filters.test.ts": "Deno.test('works', () => {});\n"}, "src/filters.ts", ["src/filters.test.ts"]),
+    "one of Playwright": ({"web/playwright/tests/filters.e2e.ts": "test('works', async ({ page }) => page.goto('/'));\n", "web/src/mail/filters.py": ""}, "web/src/filters.ts", ["web/playwright/tests/filters.e2e.ts"]),
+    "one with a list of rows": ({"src/filters.test.ts": "import run from './filters';\n\ndescribe.each`\n  a | b\n  ${1} | ${2}\n`('$a', () => run());\n"}, "src/filters.ts", ["src/filters.test.ts"]),
     # What has to say where a name comes from.
     "one that brings in all of its package": (
         {"src/main/java/shop/till/PriceFilter.java": "package shop.till;\n\nclass PriceFilter { void openDesk() {} }\n", "src/main/java/shop/desk/PriceFilter.java": "package shop.desk;\n\nclass PriceFilter {}\n",
@@ -152,11 +161,11 @@ ABOUT = {
 }
 # Where a language or a runner puts the test of a file.
 LAYOUTS = [("shop/billing.py", "tests/test_billing.py"), ("web/shop/billing.py", "web/shop/tests/test_billing.py"), ("src/billing.ts", "src/billing.test.ts"), ("src/billing.ts", "src/billing.cy.ts"),
-           ("lib/billing.mjs", "test/billing.test.mjs"), ("app/(shop)/[id]/billing.ts", "app/(shop)/[id]/__tests__/billing.ts"), ("packages/billing/src/invoice.ts", "packages/desk/tests/billing/invoice.test.ts"),
+           ("lib/billing.mjs", "test/billing.test.mjs"), ("app/(shop)/[id]/billing.ts", "app/(shop)/[id]/__tests__/billing.ts"), ("packages/billing/src/invoice.ts", "test/unit/billing/invoice/test.ts"),
            ("src/billing/index.js", "test/billing.test.js"), ("till/billing.go", "till/billing_test.go"), ("src/main/java/shop/Billing.java", "src/test/java/shop/BillingTest.java"),
            ("till/src/main/java/Billing.java", "till/src/test/java/BillingTest.java"), ("core/src/main/kotlin/Billing.kt", "core/src/test/kotlin/BillingTests.kt"),
-           ("core/src/main/java/Billing.java", "core/src/dockerTest/java/BillingTests.java"), ("lib/billing.rb", "spec/billing_spec.rb"), ("app/models/billing.rb", "test/models/billing_test.rb"),
-           ("till/lib/till/billing.rb", "till/test/cases/billing_test.rb"), ("src/Billing.php", "tests/BillingTest.php"), ("src/Shop/Billing.cs", "tests/Shop.Tests/Till/BillingTests.cs"),
+           ("core/src/main/java/Billing.java", "core/src/integrationTest/java/BillingTests.java"), ("lib/billing.rb", "spec/billing_spec.rb"), ("app/models/billing.rb", "test/models/billing_test.rb"),
+           ("till/lib/till/billing.rb", "till/test/cases/billing_test.rb"), ("src/Billing.php", "tests/BillingTest.php"), ("Shop.Api/Till/Billing.cs", "tests/Shop.Desk.Integration.Tests/Till/BillingTests.cs"),
            ("src/Shop/Billing.Totals.cs", "tests/Shop.Tests/BillingTests.cs"), ("crates/till/src/billing.rs", "crates/till/tests/billing.rs"), ("src/billing.rs", "tests/it/billing.rs"),
            ("Sources/Shop/Billing.swift", "Tests/ShopTests/BillingTests.swift"), ("lib/shop/billing.ex", "test/shop/billing_test.exs")]
 DEFINES = {".py": "class PriceFilter: ...\n\n\ndef price(): ...\n", ".ts": "export function PriceFilter() {}\n", ".php": "class PriceFilter {}\n", ".java": "public class PriceFilter {}\n"}
@@ -250,7 +259,29 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
     {"src/ui/billing.ts": "", "src/billing/charge.ts": "", "test/billing.test.ts": "import { charge } from '../src/billing/charge';\nit('works', charge);\n"},
     {"src/till/index.ts": "", "src/till/till.ts": "", "src/till/till.test.ts": "import till from './till';\nit('works', till);\n"}, {"app.py": "", "shop/app.py": "", "tests/test_app.py": brings("from shop.app import create_app")},
     {"shop/forms/backends/utils.py": "", "shop/db/backends/utils.py": "", "tests/backends/test_utils.py": brings("from shop.db.backends import utils")},
-    {"shop/letters/__init__.py": "", "shop/letters/test.py": "# For any unittest of letters.\nclass Letters: ...\n"}])
+    {"shop/letters/__init__.py": "", "shop/letters/test.py": "# For any unittest of letters.\nclass Letters: ...\n"},
+    {"src/config/app.ts": "export default {};\n", "src/app.module.ts": "", "test/app.e2e-spec.ts": "import { AppModule } from '../src/app.module';\nit('works', () => new AppModule());\n"},
+    {"api/src/config/app.ts": "export default {};\n", "api/src/app.controller.ts": "", "api/src/app.e2e-spec.ts": "import { AppController } from './app.controller';\nit('works', () => new AppController());\n"},
+    {"src/web/request/headers.ts": "", "src/web/spec-extension/headers.ts": "", "src/web/spec-extension/headers.test.ts": "import { Headers } from './headers';\nit('works', () => new Headers());\n"},
+    {"shop/db/sums.py": "class StringSum: ...\n", "shop/db/__init__.py": "from .sums import *\n", "shop/extra/pg/sums/__init__.py": "class StringSum: ...\n",
+     "tests/pg_tests/test_sums.py": brings("from shop.db import Field\nfrom shop.extra.pg.sums import StringSum", "warns(StringSum, 'Use shop.db.sums.StringSum instead.')  # Or shop.db.sums")},
+    # One in a folder that the file is not in, which says nothing of the file.
+    {"till/lib/till/schema.rb": "class Schema\nend\n", "till/test/cases/adapters/postgresql/schema_test.rb": A_TEST[".rb"]},
+    {"packages/billing/src/invoice.ts": "", "packages/desk/tests/billing/invoice.test.ts": A_TEST[".ts"]},
+    # What it uses may be that of a namesake, which lies nearer to it or as near.
+    {"lib/shop/testing/tagged_logging.rb": "module TaggedLogging\n  def tagged_logger; end\nend\n", "lib/shop/tagged_logging.rb": "module TaggedLogging\n  def tagged_logger; end\nend\n",
+     "test/tagged_logging_test.rb": f"{A_TEST['.rb']}TaggedLogging.new(tagged_logger)\n"},
+    {"lib/desks/euro/price_quote.rb": "class PriceQuote\nend\n", "lib/desks/pound/price_quote.rb": "class PriceQuote\nend\n", "test/cases/letters/price_quote_test.rb": f"{A_TEST['.rb']}PriceQuote.new\n"},
+    # What a runner never takes for a test, whatever it is called and says of tests.
+    {"src/polyfill.ts": "", "src/setupTests.ts": "import './polyfill';\n// Run `CI=1 npm test` to see more.\n"},
+    {"src/shop.ts": "", ".shop-test.js": "module.exports = defineConfig({ files: `out/${suite.name.toLowerCase()}/test/`, root: `out/test` });\n"},
+    {"src/lib/folder.ts": "export function folderOf() {}\n", "src/cli/shop-test.ts": "import { folderOf } from '../lib/folder';\n/** What `shop test` (or test('all')) does. */\nexport const shopTest = () => folderOf();\n"},
+    {"packages/lint/src/vitals.ts": "", "test/unit/lint/vitals/test.tsx": "export function Test() {\n  return <img />;\n}\n"},
+    {"src/main/java/shop/Desk.java": "package shop;\n\npublic class Desk {}\n", "src/test/java/shop/DeskTest.java": "package shop;\n\n/** A {@link Test test} of a {@link Desk}. */\n@Test\npublic @interface DeskTest {\n}\n"},
+    {"src/till/parse.rs": "pub fn parse() {}\n\n#[cfg(test)]\npub(crate) fn parse_low() {}\n"}, {"src/till/line.rs": "// `#[cfg(test)]` is nowhere here.\npub struct Line;\n"},
+    # What no test calls, or none in that language.
+    {"src/desk/PriceFilter.css": "", "src/desk/PriceFilter.test.tsx": A_TEST[".ts"]}, {"build/wsl.psm1": "function Install { }\n", "test/wsl.test.ts": f"{A_TEST['.ts']}// Install it first.\n"},
+    {"src/types.py": "", "tests/test_desk.py": brings("import types", "types.SimpleNamespace()")}])  # A module that Python has.
 def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     source = next(iter(project(tmp_path, files)))
     assert forge.test_finder.Tests(tmp_path, files).of({source: files[source]}) == {source: []}
@@ -268,6 +299,10 @@ def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "// import { PriceDesk } from './desk';\n/* import { PriceDesk } from './desk'; */\n/*\nimport { PriceDesk } from './desk';\n*/"),
     ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "import {\n  PriceDesk,\n} from './desk';\nTest.create({ providers: [Mail, { provide: PriceDesk, useValue: { open: () => 1 } }] });"),
     ("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", "import typing\n\nif typing.TYPE_CHECKING:\n    import shop.mail\n\n    from shop.desk import PriceDesk"),
+    ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "start(); // import { PriceDesk } from './desk';\nstop(); /* import('./desk') */"),
+    # Nor does a program that it writes.
+    ("src/desk.ts", "export class PriceDesk {}\n", "src/mail.test.ts", "build(`\nimport { PriceDesk } from './desk';\nexport default ${name(`x`)};\n`);"),
+    *(("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", f"pytester.makepyfile({quotes}\nfrom shop.desk import PriceDesk\n{quotes})") for quotes in ('"' * 3, "'" * 3)),
     # Only a test of the same package tells, whether that has a `src` or not.
     *((f"packages/{one}desk.ts", "export class PriceDesk {}\n", f"packages/{other}mail.test.ts", f"import {{ PriceDesk }} from '{way}desk';\n") for one, other, way in (("core/", "mail/", "../core/"), ("lib/", "app/", "../lib/"), ("lib/src/", "mail/src/", "../../lib/src/"))),
     ("till/src/desk.ts", "export default 1;\n", "mail/test/mail.test.ts", "import page from '../../till/src/desk';"), ("libs/till/till/desk.py", "class PriceDesk: ...\n", "libs/mail/tests/test_mail.py", "from till.desk import PriceDesk")])
@@ -318,9 +353,9 @@ def test_many_files_of_one_name_take_no_time(forge, tmp_path):
 
 @pytest.mark.parametrize(("source", "test", "text"), [
     *(("shop/billing.py", "tests/test_billing.py", text) for text in ("KEY = 0x" + "a1" * 50_000, "KEY = '" + "a-" * 50_000 + "'", "KEY = '" + "shop." * 20_000 + "'", "import " + "shop." * 20_000, "\n" * 100_000,
-                                                                          "from" + " " * 100_000 + "x", "from shop import (" + "a," * 50_000)),
+                                                                          "from" + " " * 100_000 + "x", "from shop import (" + "a," * 50_000, "\\'" * 50_000)),
     *(("src/main/java/shop/Billing.java", "src/test/java/shop/BillingTest.java", text) for text in ("import" + " " * 100_000 + "x", "abstract " * 11_000, "@Slow\n" * 16_000 + ";", "TEST_" * 20_000)),
-    *(("src/billing.ts", "tests/flows.test.ts", text) for text in ("import" + " " * 100_000 + "x", "  import a\n" * 11_000, "export a\n" * 11_000, "/* " * 40_000 + "*/", "type " * 20_000, "import type A\n" * 8_000)), ("till/billing.go", "till/billing_test.go", "func" + " " * 100_000 + "x"),
+    *(("src/billing.ts", "tests/flows.test.ts", text) for text in ("import" + " " * 100_000 + "x", "  import a\n" * 11_000, "export a\n" * 11_000, "/* " * 40_000 + "*/", "type " * 20_000, "import type A\n" * 8_000, "\\'" * 50_000, "\\`" * 50_000)), ("till/billing.go", "till/billing_test.go", "func" + " " * 100_000 + "x"),
     ("src/Billing.php", "tests/BillingTest.php", "use" + " " * 100_000 + "x")])
 def test_a_long_line_takes_no_time(forge, tmp_path, source, test, text):
     files = project(tmp_path, {source: f"{text}\n{DEFINES.get(PurePosixPath(source).suffix, '')}", test: f"{text}\n{a_test(test)}import {{ PriceFilter }} from '../src/billing';\n"})

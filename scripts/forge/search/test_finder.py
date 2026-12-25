@@ -15,8 +15,8 @@ from ..changes import leftover_comments as _leftover_comments
 from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..review import doc_check as _doc_check
-from .code_search import defined
-from .imports import ENDINGS, Imports, ROOTS, SCRIPTS, stands_for, TESTS, text_of, without
+from .code_search import defined, STYLES
+from .imports import bare, ENDINGS, Imports, ROOTS, SCRIPTS, stands_for, TESTS, text_of, without
 from .own_code import GREP
 from .packages import JVM, sees, space, SPACED
 from .request_words import stem, stems
@@ -24,23 +24,26 @@ from .request_words import stem, stems
 MARK = re.compile(r"(?:^|[._-])(?:tests?|specs?|cy|e2e)(?=[._-]|$)|^(?:Test|Spec)(?=[A-Z0-9_])|(?:Tests?|Specs?|IT)$")
 HELP = re.compile(r"(?:^|[._-])tests?[._-](?:utils?|helpers?|setup|support)$")  # For the tests in scripts; in Python, `test_utils.py` tests `utils.py`.
 NAME = re.compile(r"[A-Za-z_$][\w$]*")
+WORD = re.compile(r"""(["'`])[^"'`\s]*\1""")  # A string that is no sentence, which may speak of a file as well.
 REQUIRES = re.compile(r"""\s*require(_relative)?[ \t(]+["']([^"'\n]+)["']""")  # What Ruby brings in, by its path.
 # What says that a folder is a package of its own, in the languages whose tests bring in what they are about.
 PACKAGES = {".py": ("pyproject.toml", "setup.py", "setup.cfg"), **dict.fromkeys(ENDINGS, ("package.json",))}
 # Names that many modules share, so that the folder has to tell which one is meant.
 SHARED = frozenset({"index", "__init__", "mod", "lib", "main"})
-KINDS = frozenset({"unit", "integration", "it", "functional", "feature", "features", "e2e", "acceptance", "cases"})  # Folders by what kind of test they hold.
+KINDS = frozenset(map(stem, ("unit", "integration", "it", "functional", "feature", "acceptance", "cases", "playwright", "cypress")))  # What says only which tests a folder holds.
 STRICT = (".py", *ENDINGS)  # Where a test has to bring in what it is about.
 # Languages whose code only the tests in the same ones call. Others, such as C and Rust, are often tested through another language.
 KIN = {ending: kin for kin in ((".py", ".pyi"), (*SCRIPTS, ".vue", ".svelte"), (*JVM, ".kts", ".scala"), (".cs", ".fs", ".vb"), (".swift", ".m", ".mm"), (".go",), (".rb",),
-                               (".php",), (".ex", ".exs"), (".dart",)) for ending in kin}
+                               (".php",), (".ex", ".exs"), (".dart",), (".ps1", ".psm1")) for ending in kin}
 C = (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx")
-# What a file with tests holds, and one that only helps them does not. In Python no test is made by a call.
+# What a file with tests holds, and one that only helps them does not. In Python no test is made by a call, and in a script none by its name.
 IN_PYTHON = re.compile(r"\bdef test|\bclass (?:Test\w*|\w+Tests?)\(|\b(?:unittest|doctest)\.\w")
-HOLDS = re.compile(IN_PYTHON.pattern + r"|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|\bQUnit\b|@test\b|@\w*Test\b|@Property\b"
-                   r"|(?<![\w.])(?:it|test|describe|context|suite|scenario|specify|feature|property|should|Deno\.test|QUnit\.\w+)(?:\.\w+)*(?:\s*[(`]|\s+[\"'])"
-                   r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\(|\b(?=(?:[A-Z]+_)*TEST[_(])[A-Z]+(?:_[A-Z]+)*\("
-                   r"|\[(?:\w*Fact|\w*Theory|\w*Test\w*)\b|#\[(?:[\w:]*\btest|rstest|cfg\(test|Test)|\bproptest!")
+IN_SCRIPT = re.compile(r"\bQUnit\b|(?<![\w.])(?:it|test|describe|context|suite|scenario|specify|feature|property|should|Deno\.test|QUnit\.\w+)(?:\.(?!to[A-Z])\w+)*(?:\s*\(|(?<=\.each)[`']|\s+[\"'])"
+                       r"|(?<!function )(?<!func )(?<!def )\brun\w*Tests?(?:Suite)?\(")
+HOLDS = re.compile(rf"{IN_PYTHON.pattern}|{IN_SCRIPT.pattern}" r"|\bextends Specification\b|: \w+Spec\(|\bfunc(?:tion)? [`\"']?(?:[Tt]est|Benchmark|Fuzz|Example)|@test\b|@\w*Test\b|@Property\b"
+                   r"|\b(?=(?:[A-Z]+_)*TEST[_(])[A-Z]+(?:_[A-Z]+)*\(|\[(?:\w*Fact|\w*Theory|\w*Test\w*)\b")
+IN_RUST = re.compile(r"^[ \t]*(?:#\[(?:\w+::)*(?:\w*test\w*|quickcheck)\b|(?:proptest|quickcheck)!)", re.MULTILINE)  # A `#[cfg(test)]` may stand before a helper.
+MARKER = re.compile(r"^public @interface\b", re.MULTILINE)  # An annotation of Java, such as `@SlowTest`.
 TYPE = re.compile(r"\b(?:class|struct|interface|enum|trait|module|protocol|object|record|actor|type)[ \t]+(?:class[ \t]+)?(?:\w+(?:::|\.))*([A-Z]\w*)")  # One that a file defines.
 SHAPE = re.compile(r"\b(?:interface|type)[ \t]+([A-Za-z_$][\w$]*)")  # One of a script that is gone once it runs.
 HOLDER = re.compile(r"^[ \t]*module\b[^\n]*(?=\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*(?:module|class)\b)", re.MULTILINE)  # A module of Ruby that all the files of a library open.
@@ -64,10 +67,14 @@ def _bare(path: str) -> str:
     return re.sub(r"(?<=\w)[._-]tests?$", "", file.parent.name) if stem in SHARED or not stem else stem
 
 
+def _plain(name: str) -> str:
+    return re.sub(r"[\W_]", "", name).lower()
+
+
 @functools.lru_cache(maxsize=None)
 def key(path: str) -> str:
     """What a file is about by its name alone, the same for `user_service.py` and `UserServiceTest.java`."""
-    return re.sub(r"[\W_]", "", _bare(path)).lower()
+    return _plain(_bare(path))
 
 
 @functools.lru_cache(maxsize=None)
@@ -87,16 +94,30 @@ def _above(path: str) -> frozenset[str]:
     return frozenset(word for part in PurePosixPath(path).parts[:-1] for word in stems(part))
 
 
+def _is_kind(folder: str) -> bool:
+    """Whether a folder is called just for tests, or for a kind of them as `unit` and `Shop.Integration.Tests` are."""
+    return KINDS.issuperset(said(folder)[-1:])
+
+
+def _with(path: str, test: str) -> bool:
+    """Whether all the folders that a test lies in are called like a file and those over it, or just for tests."""
+    own = _folders(path)
+    words = {*said(path), *(word for part in own for word in stems(part))}
+    return all(part in own or _is_kind(part) or words.issuperset(said(part)) or stem(key(part)) in words for part in _folders(test))
+
+
 def _titled(path: str, test: str) -> int:
     """How far a test is called after a file, and after nothing else but the folders over it: 2 for all of its name, as `events_dispatcher.test.ts` is
-    for `events/dispatcher.ts`, and 1 for a part."""
-    own, other = {*said(path)}, {*said(test)}
+    for `events/dispatcher.ts` and `tests/test_main.py` for `app/main.py`, and 1 for a part."""
+    name, own, other = PurePosixPath(path).stem, {*said(path)}, {*said(test)}
+    if name in SHARED and MARK.sub("", PurePosixPath(test).stem).strip("._-") == name and _with(path, test):
+        return 2
     return 0 if own.isdisjoint(other) or not other <= own | _above(path) else 1 + (own <= other)
 
 
 def _same(name: str, path: str) -> bool:
     """Whether a file is called just as something that is defined in it or used by it."""
-    return re.sub(r"[\W_]", "", name).lower() == key(path)
+    return _plain(name) == key(path)
 
 
 @functools.lru_cache(maxsize=None)
@@ -105,9 +126,10 @@ def _ending(path: str) -> str:
 
 
 def _akin(source: str, test: str, named: bool = False) -> bool:
-    """Whether a test is in a language that can call the source file, for one `named` after it in any where the file's own is called by others."""
+    """Whether a test is in a language that can call the source file, for one `named` after it in any where the file's own is called by others. A style
+    sheet has none: the test with its name is about what it dresses."""
     own, other = _ending(source), _ending(test)
-    return other in KIN[own] if own in KIN else named or other == own or own in C and other in C
+    return own not in STYLES and (other in KIN[own] if own in KIN else named or other == own or own in C and other in C)
 
 
 def _place(test: str) -> str:
@@ -116,12 +138,11 @@ def _place(test: str) -> str:
     return posixpath.dirname(folder) if posixpath.basename(folder) == "__tests__" else folder
 
 
-def _namesake(file: str, path: str) -> bool:
-    """Whether another file of the project's code has the name of this one, or lies in a folder of that name that does not hold this one."""
-    if file in ("", path) or _recognize_tests.is_test_path(file):
-        return False
-    over = PurePosixPath(file).parents
-    return key(file) == key(path) or any(re.sub(r"[\W_]", "", folder.name).lower() == key(path) and not path.startswith(f"{folder}/") for folder in over)
+def _namesake(file: str, path: str, loosely: bool) -> bool:
+    """Whether another file has the name of this one, `loosely` also as `app.module.ts` has that of `app.ts`, or lies in a folder of that name that does
+    not hold this one."""
+    own, over = PurePosixPath(file).name.split(".")[0] if loosely and file.endswith(SCRIPTS) else "", PurePosixPath(file).parents
+    return file not in ("", path) and (key(path) in (key(file), _plain(own)) or any(_plain(folder.name) == key(path) and not path.startswith(f"{folder}/") for folder in over))
 
 
 def _defines(text: str) -> set[str]:
@@ -144,7 +165,7 @@ class Tests:
         for path in names:
             if path in self.tests:
                 self.named[key(path)].append(path)
-                self.folders[posixpath.dirname(path)].append(path)
+                self.folders[posixpath.dirname(path) or "."].append(path)
             elif (file := PurePosixPath(path)).suffix in _integrity.CODE_SUFFIXES and (_is_code(file) or not _recognize_tests.is_test_path(path)):
                 self.sources[key(path)].append(path)
 
@@ -157,7 +178,7 @@ class Tests:
         speak of it or lie in folders like its own, or else those that bring it in. A file that holds its own is named itself."""
         self.packages |= {path: (space(text), {PurePosixPath(path).stem, *_defines(text)}) for path, text in files.items() if path.endswith(SPACED)}
         names = {path: _names(path, text) for path, text in files.items()}
-        found = {path: [path] if path.endswith(".rs") and "#[cfg(test)]" in text else self._by_name(path, names[path], most) for path, text in files.items()}
+        found = {path: [path] if path.endswith(".rs") and IN_RUST.search(text) else self._by_name(path, names[path], most) for path, text in files.items()}
         asked = {path for path, text in files.items() if not found[path] and path.endswith((*STRICT, ".rb")) and not _idle(path, text)}
         lines = self._saying({word for path in asked for word in _called(path)})
         found |= {path: self._holding(self._by_import(path, lines), most) for path in asked}
@@ -165,22 +186,27 @@ class Tests:
 
     def _holding(self, tests: Iterable[str], most: int) -> list[str]:
         """The first of these files that hold tests, and do not just help some."""
-        return list(islice((test for test in tests if (IN_PYTHON if test.endswith(".py") else HOLDS).search(text_of(self.root, test, self.gaps))), most))
+        def holds(test: str) -> bool:
+            way = IN_PYTHON if test.endswith(".py") else IN_RUST if test.endswith(".rs") else IN_SCRIPT if test.endswith(SCRIPTS) else HOLDS
+            text = bare(test, text_of(self.root, test, self.gaps))
+            return bool(way.search(text)) and not (test.endswith(".java") and MARKER.search(text))
+        return list(islice(filter(holds, tests), most))
 
     def _by_name(self, path: str, names: Collection[str], most: int) -> list[str]:
         """The tests named after a file: those beside it, or else the nearest that bring it in, that use a name of its or that lie in folders like its
         own, as long as no other file of that name lies nearer to them. A test of Go lies beside what it is about."""
         tests = [test for test in self.named[key(path)] if _akin(path, test, True)]
-        beside = self._holding(sorted(test for test in tests if _place(test) == posixpath.dirname(path) and self._its(path, test)), most)
+        beside = self._holding(sorted(test for test in tests if _place(test) == posixpath.dirname(path) and self._its(path, test, True)), most)
         if beside or path.endswith(".go"):
             return beside
         taken = {posixpath.dirname(other) for other in self.sources[key(path)] if other != path and _akin(path, other, True)}
         left = [test for test in tests if _place(test) not in taken and (len(taken) < CROWD or self.imports.leads(test, path)) and (not taken or self._sees(test, path)) and self._its(path, test)]
         others = {test: self._other(path, test) for test in left}
         near = {test: fit for test in left if (fit := self._near(path, test))[0] >= max(0, others[test][0])}
-        nearest = [test for test, fit in near.items() if fit >= others[test]]  # Of the files called so, this one lies as near to it as any.
-        claims = {test: self._claim(test, path, names, test in nearest) for test in near}
-        alike = [test for test in nearest if self._mirrors(path, test)]
+        nearest = [test for test, fit in near.items() if fit >= others[test]]  # No other file called so lies nearer to it.
+        fits = [test for test in nearest if _with(path, test)]
+        claims = {test: self._claim(test, path, names, test in nearest, near[test] > others[test] or test in fits) for test in near}
+        alike = [test for test in fits if near[test][0] > 0]
         for tests in filter(None, [*([test for test, claim in claims.items() if claim == sure] for sure in (2, 1)), alike]):
             most_near = max(near[test][0] for test in tests)
             first = {test for test in tests if near[test][0] == most_near}
@@ -206,12 +232,12 @@ class Tests:
         """The tests named after a file of whose name there is no other, in the folder where the project has all tests or all of a kind."""
         only = not any(other != path and _akin(path, other, True) for other in self.sources[key(path)])
         return sorted(test for test in self.named[key(path)] if only and _akin(path, test, True) and not self._near(path, test)[0]
-                      and {part.lower() for part in _folders(test)} <= KINDS and self._its(path, test))
+                      and all(map(_is_kind, _folders(test))) and self._its(path, test))
 
-    def _its(self, path: str, test: str) -> bool:
+    def _its(self, path: str, test: str, beside: bool = False) -> bool:
         """Whether a test with the name of a file may be about it. One that brings in another file or a folder of that name, and not this file, is
         about that."""
-        return self.imports.brings(test, path) or not any(_namesake(one.file, path) for one in self.imports.of(test))
+        return self.imports.brings(test, path) or not any(_namesake(one.file, path, not beside) for one in self.imports.of(test) if one.file not in self.tests)
 
     def _package(self, path: str) -> str:
         """The package a file belongs to in a repository of several: the nearest folder that says it is one, or else those above its `src`, `test` or
@@ -240,12 +266,6 @@ class Tests:
         near = sum(2 if part in other else not words.isdisjoint(stems(part)) for part in own)
         return near if near >= 2 * len(own) - 2 or PurePosixPath(source).stem not in SHARED else -1, -len(own)
 
-    def _mirrors(self, source: str, test: str) -> bool:
-        """Whether a test lies in folders like those of a source file: in all but one of them, or in none that the file does not have."""
-        own, other = _folders(source), _folders(test)
-        near, words = self._near(source, test)[0], {word for part in own for word in stems(part)}
-        return near > 0 and (near >= 2 * len(own) - 2 or all(part in own or part.lower() in KINDS or words.issuperset(said(part)) or stem(key(part)) in words for part in other))
-
     def _other(self, path: str, test: str) -> tuple[int, int]:
         """How near the nearest of the other files with the name of this one lies to a test."""
         known = key(path), _ending(path), test
@@ -253,20 +273,20 @@ class Tests:
             self.nearest[known] = sorted(((self._near(other, test), other) for other in self.sources[key(path)] if _akin(path, other, True)), reverse=True)[:2]
         return next((near for near, other in self.nearest[known] if other != path), (-1, 0))
 
-    def _claim(self, test: str, path: str, names: Collection[str], nearest: bool) -> int:
+    def _claim(self, test: str, path: str, names: Collection[str], nearest: bool, alone: bool) -> int:
         """How surely a test is about a file: 2 where it brings in just that one, 1 where it brings in a name that the file defines by way of
-        another, and 2 where it uses one in a language whose tests need not bring it in, or two where another file called so lies nearer to it."""
-        text = text_of(self.root, test, self.gaps)
+        another, and 2 where it uses one in a language whose tests need not bring it in, if it can see it or no other file called so lies as near."""
+        text = bare(test, text_of(self.root, test, self.gaps), WORD)
         if self.imports.leads(test, path) or _spells(without(test, text), path):
             return 2
         if path.endswith(STRICT):
             return int(nearest and self.imports.takes(test, path, names))
-        return 2 if len({*NAME.findall(text)}.intersection(names)) > (not nearest) and self._sees(test, path) else 0
+        return 2 if len({*NAME.findall(text)}.intersection(names)) > (not nearest) and self._sees(test, path, nearest and alone) else 0
 
-    def _sees(self, test: str, path: str) -> bool:
-        """Whether a test can use what a file defines, in a language where one has to see the other."""
+    def _sees(self, test: str, path: str, unsaid: bool = True) -> bool:
+        """Whether a test can use what a file defines, or what is `unsaid` where neither tells the package that it belongs to."""
         package, names = self.packages.get(path, (None, set()))
-        return package is None or not test.endswith(SPACED) or sees(text_of(self.root, test), test, package, names)
+        return unsaid if package is None or not test.endswith(SPACED) else sees(text_of(self.root, test), test, package, names)
 
     def _saying(self, words: Collection[str]) -> dict[str, list[tuple[str, str]]]:
         """The lines of tests that hold each of these words, each with its file."""
