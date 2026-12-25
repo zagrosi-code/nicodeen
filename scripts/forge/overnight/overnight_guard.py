@@ -116,7 +116,7 @@ class Night:
         self.allowed = approved["commands"] or approved["outside"]
         self.free = approved["commands"] is None  # A sandbox holds the others.
         self.covered: list[Shell] = []  # The approved commands of this call, and those that they run.
-        self.agreed: list[Shell] = []  # Those of them to which the session added no word.
+        self.agreed: list[Shell] = []  # Those of them to which the session added no word and no variable.
 
     def beyond(self) -> Iterator[Beyond]:
         if self.context.tool in EDITS:
@@ -175,7 +175,8 @@ class Night:
         part = _run_by(shell, self.covered)
         if part or (approved := self._approved(shell, words)):
             self.covered.append(shell)
-            as_approved = _run_by(shell, self.agreed) if part else words == approved
+            # `cd web && …` sets these two by itself.
+            as_approved = _run_by(shell, self.agreed) if part else words == approved and shell.environment <= {"PWD", "OLDPWD"}
             if as_approved:
                 self.agreed.append(shell)
             place = self._place(self.context.folder(shell))

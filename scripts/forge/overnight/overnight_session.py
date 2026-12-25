@@ -184,7 +184,7 @@ def _stem(argv: list[str]) -> list[str]:
     """A check up to the word that makes it one, such as `node --test` for `node --test test/cart.test.js`: files, filters and
     options follow it. A line without such a word stands for itself, since a session may add any arguments to it. So does one with
     `find`, which names what it runs among them."""
-    for index, word in enumerate(argv if "find" not in argv else ()):
+    for index, word in enumerate(() if _unattended.finds(argv) else argv):
         if _checks(word) and (not index or argv[index - 1] == "-m" or not argv[index - 1].startswith("-")):
             return argv[:index + 1]
     return argv

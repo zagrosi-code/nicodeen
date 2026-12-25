@@ -628,7 +628,8 @@ def test_a_check_passes_at_every_door_as_the_plan_has_it(house, monkeypatch):
     only_sh = ["go test -run 'TestCart|TestOrder' ./...", "go test -run ^TestCart$ ./...", "npx vitest run -t 'pays $5 & ships; <b>`now`</b>'",
                "cd web && npx mocha -g 'cart|orders' test/{cart,orders}.js", "sh -c 'npx tsc --noEmit && node --test test/*.test.js'"]
     checks = [*only_sh, 'go test -run "^TestCart$" ./...', "npx jest src/{cart,orders}/*.test.ts --coverage", 'cd web && npx eslint "src/a & b.js"',
-              'find ./test -name "*.sh" -exec bash -n {} +', 'cd web && timeout 60 find . -name "*.py" -exec ruff check {} +']
+              'find ./test -name "*.sh" -exec bash -n {} +', 'cd web && timeout 60 find . -name "*.py" -exec ruff check {} +',
+              '/usr/bin/find ./test -name "*.sh" -exec shellcheck {} +']
     section = unit / "sections" / f"{SECTION}.md"
     section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in checks)]), encoding="utf-8")
     decisions = runtime.decision_policy.read(root)

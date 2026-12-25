@@ -275,9 +275,14 @@ def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[st
     words, more = ([word for word in part if word] for part in ([*allowed, *behind], behind))
     sends = refused(decisions) and any(SENDS.match(f"{word} {after}") for word, after in pairwise([*more, ""]))
     lost = decisions["data"] != "decide" and emptied(words, reads)
-    starts = "find" in allowed and not FIND_EXECS.isdisjoint(more)
+    starts = finds(allowed) and not FIND_EXECS.isdisjoint(more)
     return not (sends or starts or reaches_others(words, decisions) or lost and lost != emptied(allowed)
                 or any(unsafe(task, decisions) for task in _tasks(words) - _tasks(allowed)))
+
+
+def finds(words: Sequence[str]) -> bool:
+    """Whether `find` stands here, by whatever path, or as GNU's own on a Mac: it names what it runs among its words."""
+    return not {"find", "gfind"}.isdisjoint(word.rpartition("/")[2] for word in words)
 
 
 def _at_worst(word: str | None, worst: str) -> list[str]:

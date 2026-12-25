@@ -159,9 +159,10 @@ def test_a_script_sets_up_its_own_environment_as_it_was_approved(judged):
     """Many checks of a plan read a file first. The helper runs such a script, and so may a session, but for words that it adds."""
     own, temp, ours = "sh -c 'set -a; . ./.env.test; set +a; npm test'", "sh -c 'TMPDIR=$PWD/tmp npm test'", f"python3 {HELPER} question answer x yes"
     given = {"commands": [shlex.split(own), shlex.split(temp), ["npm", "test"], ["npx"]]}
-    for line in (own, f"{own} | tail -5", f"npm test && {own}", temp):
+    for line in (own, f"{own} | tail -5", f"npm test && {own}", f"cd web && {own}", temp):
         assert judged(line, **given) is None, line
-    for line in (f"{own} x", f"env -i {own}", f". ./x; {own}", f"{own}; . ./x; npm test", f"npx env -i {ours}"):
+    for line in (f"{own} x", f"env -i {own}", f"BASH_ENV=x {own}", f"export BASH_ENV=x; {own}", f". ./x; {own}", f"{own}; . ./x; npm test",
+                 f"npx env -i {ours}"):
         assert "keeps the mark that ties it to this run" in judged(line, **given), line
     assert "a command here sets TMPDIR, which can lead it out of" in judged(f"TMPDIR=/other {temp}", **given)
 
