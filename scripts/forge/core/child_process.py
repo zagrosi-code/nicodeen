@@ -55,6 +55,18 @@ def _emptied(group):
         time.sleep(.005)
 
 
+def stop(process):
+    """Ask a program to end, so that it can stop what it started outside its group, and kill what is left of the group a moment later."""
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            process.wait(timeout=3)
+            _emptied(process.pid)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return _terminate(process)
+
+
 def _terminate(process):
     """Kill the POSIX group, or ask Windows to terminate the process subtree."""
     error = None

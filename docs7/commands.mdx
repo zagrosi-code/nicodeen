@@ -40,6 +40,8 @@ python3 "$helper" security-scan --pretty
 python3 "$helper" packages check react --pretty
 # What do our open issues ask for?
 python3 "$helper" issues list --pretty
+# Which screens did this branch change?
+python3 "$helper" design compare --pretty
 # Is this branch ready for review?
 python3 "$helper" pr ready --pretty
 # What would an undo change?
@@ -56,7 +58,7 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 
 The guides on [plans](/resume), [parallel builds](/parallel), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages),
-[issues](/issues), [pull requests](/pull-request), [undo](/undo), [searches](/agent-ready),
+[issues](/issues), [pull requests](/pull-request), [screens](/design), [undo](/undo), [searches](/agent-ready),
 [reviewers](/models) and [teams](/team) explain the results.
 
 ## List the commands
@@ -99,8 +101,8 @@ python3 "$helper" why src/labels.py:12 --pretty
 python3 "$helper" why REQ-002 --planning-dir "$plan" --pretty
 ```
 
-For a line that a finished plan wrote, the first command names the section, requirement,
-checks and tests behind it. The second lists the code and tests behind one requirement.
+The first command names the section, requirement, checks and tests behind a line that a
+plan wrote, the second the code and tests behind one requirement.
 Shortened, the first answer:
 
 ```text
@@ -112,8 +114,8 @@ src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-1
     test: tests/test_labels.py:20-31 present -> 20-31 exact (high)
 ```
 
-`exact` means that the line is unchanged, `moved` that it now sits in another file and
-`edited` that someone changed it since. Any other line gets `no nicodeen provenance` and plain
+`exact` means unchanged, `moved` that the line sits in another file and `edited` that
+someone changed it since. Any other line gets `no nicodeen provenance` and plain
 `git blame`. See
 [intent blame](https://github.com/zagrosi-code/nicodeen/blob/main/docs/intent-blame.md).
 
@@ -126,8 +128,8 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 ```
 
 The first lists the project rules, decision records and lessons that cover the file, binding
-ones first. The second prints the lessons that earlier work recorded, narrowed to the file
-and words once they exceed 12,000 bytes. Both only read. See
+ones first. The second prints recorded lessons, narrowed to the file and words beyond
+12,000 bytes. Both only read. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 

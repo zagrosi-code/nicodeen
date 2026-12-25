@@ -14,7 +14,7 @@ STEP = 50
 CEILINGS = {
     "attestation": 650,
     "brief": 650,
-    "browser": 650,
+    "browser": 600,
     "build_measurements": 550,
     "compatibility": 800,
     "context": 600,

@@ -211,6 +211,7 @@
       if (e === root || (e === document.body && css(root).overflowX === "visible" && css(root).overflowY === "visible")) break;
       const s = css(e),
         inside = slides;
+      if (s.display === "contents") continue; // It has no box of its own to cut anything with.
       if ((s.transform !== "none" || s.translate !== "none") && row(e)) slides = Math.max(slides, e.scrollWidth, e.offsetWidth || 0);
       if (s.overflowX === "visible" && s.overflowY === "visible") {
         if (s.position === "fixed") break; // No box around it cuts it.

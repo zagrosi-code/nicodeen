@@ -173,6 +173,16 @@ def test_checks_side_by_side_run_only_what_was_approved(tmp_path, approved, plan
     assert code == 1 and "`mkdir ran` is not among the commands approved for this run: `npm test`" in payload["error"]
 
 
+def test_a_comparison_starts_only_an_approved_server(tmp_path, approved):
+    repo, design = new_repository(tmp_path / "site"), forge()
+    approved(repo, [["no-such-server"]])
+    for line in ("no-such-server && mkdir ran", "npm start", "no-such-server {deploy,--port} {port}"):
+        with pytest.raises(PermissionError, match="is not among"), design.design_versions.versions(repo, None, None, line):
+            pass
+    with pytest.raises(design.browser.Unreachable, match="The --serve command"), design.design_versions.versions(repo, None, None, "no-such-server --port {port}"):
+        pass  # It was approved, and there is none.
+
+
 def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper(tmp_path, approved):
     approved(tmp_path, [["npm", "test"], ["uv", "run", "pytest"]])
     check = ["implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--section", "section-01-x", "--"]

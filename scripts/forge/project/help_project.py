@@ -50,6 +50,10 @@ TOPICS = {
                r"(?:file|turn|post|write) (?:\w+ ){1,6}(?:as|into) (?:(?:an?|new|github) ){0,2}issues?",
                ["issues read", "issues list", "issues sort", "issues left", "issues send"],
                "Use nicodeen to go through our open issues: show which are ready to build, and ask me what only I can answer."),
+    "screens": (r"(?:did|does|do) to (?:\w+ ){0,2}(?:screens?|pages?)|(?:did|does|has|have) (?:\w+ ){1,4}chang\w* (?:\w+ ){0,3}(?:look|layout|screens?|pages?)|"
+                r"which (?:screens?|pages?) (?:\w+ ){0,4}(?:chang\w*|mov\w*)|before[- ]and[- ]after (?:pictures?|screenshots?|images?)|visual (?:regress\w*|diff\w*)",
+                ["design compare"],
+                "Use nicodeen to show me what my change did to every screen, and which ones moved that I never touched."),
     "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"
                      r"(?:prs?|pull requests?) (?:\w+ ){0,2}(?:ready|description|queue|comments?|blocked|green)|which (?:prs|pull requests)|"
                      r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",

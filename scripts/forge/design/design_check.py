@@ -6,18 +6,16 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import closing
 from functools import partial
-import hashlib
-from pathlib import Path
 import re
 import time
 from typing import Any, NamedTuple
 
 from . import browser as _browser
 from . import design_look as _look
-from . import design_plan
+from . import design_plan, page_script
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "d7434fab80d1af344f9770e7ec246d7620833e6935b16d16186ca69d73332269"
+PROBE, PROBE_SHA256 = "design_probe.js", "c25b340a813628e637695e46331dbe099916870a512afb6cae7f19429815a4ab"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -134,12 +132,8 @@ CONTRAST = """async (png, rows) => {
 
 
 def probe() -> str:
-    """The page script, refused when its bytes differ from the pinned digest."""
-    path = Path(__file__).with_name(PROBE)
-    data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != PROBE_SHA256:
-        raise ValueError(f"The page probe differs from its pinned digest: {path}")
-    return data.decode("utf-8").rstrip().removesuffix(";")  # It is called as an expression.
+    """The script that looks for faults from inside a page."""
+    return page_script.read(PROBE, PROBE_SHA256)
 
 
 class Findings:
@@ -180,16 +174,16 @@ SPREAD = """async (png, [from, to]) => {
 }"""
 
 
-def _compare(page: _browser.Page, lab: _browser.Page, rows: list[dict[str, Any]]) -> list[list[float] | None]:
+def _compare(page: _browser.Page, rows: list[dict[str, Any]]) -> list[list[float] | None]:
     """The worst and the usual contrast of each text with the pixels behind it now."""
     page.evaluate(HIDE_TEXT)
     page.frame()
     picture = base64.b64encode(page.capture()).decode()
     page.evaluate(SHOW_TEXT)
-    return lab.evaluate(CONTRAST, picture, rows)
+    return page.browser.lab().evaluate(CONTRAST, picture, rows)
 
 
-def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View, found: Findings, blanks: bool) -> int:
+def _read(page: _browser.Page, script: str, size: _look.View, found: Findings, blanks: bool) -> int:
     """Read the page as a visitor does, stop by stop: no two texts share a place, and the words stand out from the pixels behind them.
     Words that scroll by are judged where they read best. Words that stay on a stage, and bars, have to be readable at
     every stop that shows them fully lit, but for one, as grounds change. Returns how many pixels at the end were not reached."""
@@ -200,7 +194,7 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
         if blanks and all(row["bar"] for row in rows):  # A bar that stays put says nothing about the page that scrolls under it.
             start, end = room = page.evaluate(script, "between")
             free = not any(start <= line[1] / size.height < end for row in rows for line in row["lines"])
-            if free and lab.evaluate(SPREAD, base64.b64encode(page.capture()).decode(), room) < EMPTY:
+            if free and page.browser.lab().evaluate(SPREAD, base64.b64encode(page.capture()).decode(), room) < EMPTY:
                 found.add("blank-screen", "page", f"nothing to see {top} px down", size.width, [0, top, size.width, size.height])
         found.take(page.evaluate(script, "clashes"), size.width)
         for row in rows:
@@ -208,10 +202,10 @@ def _read(page: _browser.Page, lab: _browser.Page, script: str, size: _look.View
                 found.add("small-text", row["at"], f"“{row['text']}” is {row['size']:g} px", size.width)
         if not (rows := [row for row in rows if row["color"]]):
             return
-        ratios, needs = _compare(page, lab, rows), [3 if row["large"] else 4.5 for row in rows]
+        ratios, needs = _compare(page, rows), [3 if row["large"] else 4.5 for row in rows]
         if any(ratio and ratio[0] < need for ratio, need in zip(ratios, needs)):  # A colour may have been on its way to another: look twice.
             later = [row for row in page.evaluate(script, "texts") if row["color"]]
-            again = {(row["id"], row["text"]): ratio for row, ratio in zip(later, _compare(page, lab, later))}
+            again = {(row["id"], row["text"]): ratio for row, ratio in zip(later, _compare(page, later))}
             ratios = [ratio and (ratio if ratio[0] >= need else max(ratio, again.get((row["id"], row["text"])) or [0, 0]) if (row["id"], row["text"]) in again else None)
                       for row, ratio, need in zip(rows, ratios, needs)]
         for row, ratio, need in zip(rows, ratios, needs):
@@ -310,7 +304,7 @@ MOVING = """() => document.getAnimations().filter(a => a.playState === "running"
 })"""
 
 
-def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
+def _poor(browser: _browser.Browser, url: str, how: dict[str, Any], found: Findings) -> None:
     """Load with scripts off, then with the script files lost on the way, then before any picture has arrived."""
     size, told = _look.VIEWS[-1], False
     for missing in ("", "scripts", "pictures"):
@@ -325,14 +319,14 @@ def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str
             browser.listen(1.5)
             if missing == "pictures":
                 rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if _look.started(page) else []
-                for row, ratio in zip(rows, _compare(page, lab, rows) if rows else []):
+                for row, ratio in zip(rows, _compare(page, rows) if rows else []):
                     if ratio and ratio[1] < 1.8:
                         found.add("waits-for-picture", row["at"], f"“{row['text']}” has {ratio[1]:.1f} to 1 without it", size.width, row["lines"][0])
             elif not told and _look.started(page) and (told := (unseen := page.evaluate(UNSEEN))["share"] > 0.12):
                 found.add("waits-for-script", "page", f"{unseen['share']:.0%} of the text, from “{unseen['first']}” on{', when a script file is lost' if missing else ''}", size.width)
 
 
-def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
+def _motion(browser: _browser.Browser, url: str, how: dict[str, Any], found: Findings) -> None:
     """Load for people in a hurry, once at rest, and once for a reader who asked for less motion."""
     size = _look.VIEWS[-1]
     widths = set()
@@ -357,7 +351,7 @@ def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[s
             for _ in range(3):  # One change may be a notice that arrives; two in a row are motion.
                 pictures.append(page.capture())
                 browser.listen(0.8)
-            if (share := min(lab.changed(*pair) for pair in zip(pictures, pictures[1:]))) > 0.005:
+            if (share := min(browser.lab().changed(*pair) for pair in zip(pictures, pictures[1:]))) > 0.005:
                 found.add("ignores-reduced-motion", "page", f"{share:.0%} of the first screen still changes, by script or film", size.width)
 
 
@@ -428,8 +422,8 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
     script, laptop = probe(), _look.VIEWS[-1]
 
     def read(size: _look.View, browser: _browser.Browser, found: Findings) -> dict[str, Any]:
-        with _look.shown(browser, url, size, how, settle=False) as page, closing(browser.page()) as lab:  # As a first visit, with nothing revealed yet.
-            return {"unread": _read(page, lab, script, size, found, first)}
+        with _look.shown(browser, url, size, how, settle=False) as page:  # As a first visit, with nothing revealed yet.
+            return {"unread": _read(page, script, size, found, first)}
 
     def study(size: _look.View, browser: _browser.Browser, found: Findings) -> dict[str, Any]:
         with _look.shown(browser, url, size, how) as page:
@@ -481,12 +475,10 @@ def _passes(url: str, how: dict[str, Any], first: bool, sources: str | None) -> 
                 found.take(page.evaluate(script, "rests"), laptop.width)
 
     def motion(browser: _browser.Browser, found: Findings) -> None:
-        with closing(browser.page()) as lab:
-            _motion(browser, lab, url, how, found)
+        _motion(browser, url, how, found)
 
     def poor(browser: _browser.Browser, found: Findings) -> dict[str, Any]:
-        with closing(browser.page()) as lab:
-            _poor(browser, lab, url, how, found)
+        _poor(browser, url, how, found)
         return {"arrived": False}  # Without scripts or pictures nobody takes the steps, so this says nothing about where they lead.
 
     def stretch(size: _look.View, browser: _browser.Browser, found: Findings) -> None:

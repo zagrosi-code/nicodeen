@@ -61,6 +61,22 @@ def test_sigterm_during_in_process_gate_stops_the_helper(tmp_path):
     assert result.returncode == 143, result.stdout + result.stderr
 
 
+def test_a_command_that_somebody_stops_as_it_starts_says_so_and_a_hook_fails():
+    driver = "\n".join([
+        "import sys",
+        "sys.path.insert(0, sys.argv.pop(1))",
+        "import zagrosi_skills",
+        "def stop():",
+        "    raise KeyboardInterrupt",
+        "zagrosi_skills.load_runtime = stop",
+        "raise SystemExit(zagrosi_skills.run_program())",
+    ])
+    command, hook = (subprocess.run([sys.executable, "-c", driver, str(ROOT / "scripts"), *args], capture_output=True, text=True, timeout=60, check=False)
+                     for args in (["design", "compare"], ["hooks", "run", "guard"]))
+    assert (command.returncode, command.stdout, command.stderr) == (130, "", "Stopped.\n")
+    assert hook.returncode not in (0, 130) and hook.stderr.endswith("KeyboardInterrupt\n")  # So that the guard blocks.
+
+
 def test_verify_default_fits_host_limit():
     forge = load_zagrosi_module()
     args = forge.cli.build_parser().parse_args(["implement-verify", "--planning-dir", "plan"])
