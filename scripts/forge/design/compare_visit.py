@@ -266,12 +266,13 @@ def _missed(page: HeldPage, host: str) -> dict[str, bool]:
 
 
 def _broken(page: HeldPage, host: str) -> str:
-    """The first file that a page asked its own server for and that never came, and the browser's words for why. What the page gave up on, or does not allow, is no fault of the connection.
-    A server may end a stream of events when it likes, and hang up on what a page sends it before it has read all of that."""
+    """The first file that a page asked its own server for and that never came, and the browser's words for why. What the page gave up on, does not allow, or asked for in a state that is offline,
+    is no fault of the server, which may also end a stream of events when it likes, and hang up on what a page sends it before it has read all of that."""
     asked = {event["requestId"]: event["request"] for event in page.events("Network.requestWillBeSent")}
     for event in page.events("Network.loadingFailed"):
         request = asked.get(event["requestId"], {"url": "", "method": ""})
-        if urlsplit(request["url"]).netloc == host and request["method"] == "GET" and event["type"] != "EventSource" and not event.get("canceled") and not event.get("blockedReason"):
+        if (urlsplit(request["url"]).netloc == host and request["method"] == "GET" and event["type"] != "EventSource" and not event.get("canceled") and not event.get("blockedReason")
+                and event["errorText"] != "net::ERR_INTERNET_DISCONNECTED"):
             return f"{clean(server_path(request['url']))} never arrived ({event['errorText']})"
     return ""
 
