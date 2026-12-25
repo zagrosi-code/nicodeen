@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..checks import mutable_inputs as _mutable_inputs
+from ..overnight import unattended as _unattended
 from ..project import ledger as _ledger
 from ..project import project_reverify as _project_reverify
 from ..project import unit_evidence as _unit_evidence
@@ -32,6 +33,7 @@ def _again(project: Path, split: str, runs: list[dict[str, Any]], budget: float)
     """Prove each requirement again, those that share a command in one copy, and say what comes next."""
     reported, step = [], ""
     for argv, keep in dict.fromkeys((tuple(run["checks"][0]), tuple(run["keep_env"])) for run in runs):
+        _unattended.check_command(list(argv), Path(runs[0]["target_dir"]))  # It comes from a record, which a session can write.
         names = [run["section"] for run in runs if (tuple(run["checks"][0]), tuple(run["keep_env"])) == (argv, keep)]
         try:
             report = _proof.prove(Path(runs[0]["target_dir"]), str(project), split, [], list(argv), budget, list(keep), names)

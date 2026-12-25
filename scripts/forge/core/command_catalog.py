@@ -26,9 +26,10 @@ COMMAND_CATALOG = [
     },
     {
         "name": "design", "phase": "quality", "verbose_only": True,
-        "summary": "Take a page's pictures, film it and measure it in a browser",
+        "summary": "Take a page's pictures, film it, measure it and compare it with its last version in a browser",
         "aliases": [], "examples": ["--pretty design check index.html",
-                                    "design look index.html --out look"],
+                                    "design look index.html --out look",
+                                    "--pretty design compare --out compared"],
     },
     {
         "name": "mutation-plan", "phase": "utility",
@@ -109,6 +110,16 @@ COMMAND_CATALOG = [
         "name": "handover", "phase": "utility",
         "summary": "Leave or read a note",
         "aliases": [], "examples": ["handover show --target-dir . --pretty"],
+    },
+    {
+        "name": "question", "phase": "utility",
+        "summary": "Ask without stopping",
+        "aliases": [], "examples": ["question list --path planning --pretty", "question answer return-shipping a --path planning"],
+    },
+    {
+        "name": "overnight", "phase": "utility",
+        "summary": "Build unattended",
+        "aliases": [], "examples": ["overnight start --path planning/shop --until 07:00 --pretty", "overnight report --pretty"],
     },
     {
         "name": "route-model", "phase": "utility",

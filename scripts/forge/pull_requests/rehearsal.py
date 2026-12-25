@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,8 +47,8 @@ def _changed(checkout, env, commit):
 
 
 @contextmanager
-def scratch(source, environment):
-    """A disposable checkout that shares the source's objects, and the environment for Git in it."""
+def scratch(source, environment, within=None):
+    """A disposable checkout that shares the source's objects, `within` a folder or among the system's temporary ones, and the environment for Git in it."""
     env = {key: value for key, value in environment.items() if not key.startswith("GIT_")}
     # Keep hooks, merge drivers, URL rewrites and the source repository's remotes
     # out of the scratch merge. Only the explicit check runs with the user's config.
@@ -55,11 +56,21 @@ def scratch(source, environment):
                  GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                  GIT_AUTHOR_NAME="nicodeen", GIT_COMMITTER_NAME="nicodeen",
                  GIT_AUTHOR_EMAIL="nicodeen@example.invalid", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
-    with ThrowawayFolder(prefix="nicodeen-rehearsal-") as directory:
+    with ThrowawayFolder(prefix="nicodeen-rehearsal-", dir=within) as directory:
         checkout = Path(directory).resolve() / "checkout"
         _git(checkout.parent, setup, "clone", "--shared", "--no-checkout", "--template=", "--", str(source), str(checkout))
+        _lend(source, checkout, setup)
         _git(checkout, setup, "remote", "remove", "origin")
         yield checkout, setup
+
+
+def _lend(source, checkout, setup):
+    """Git copies a shallow clone instead of sharing its objects, and copies only what its branches hold. Share all it has, as with any other."""
+    common = Path(_git(Path(source), setup, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    if (common / "shallow").is_file():
+        shutil.copy(common / "shallow", checkout / ".git/shallow")
+        (checkout / ".git/objects/info").mkdir(parents=True, exist_ok=True)
+        (checkout / ".git/objects/info/alternates").write_text(f"{(common / 'objects').as_posix()}\n", encoding="utf-8", newline="\n")
 
 
 def merge(checkout, setup, commit):

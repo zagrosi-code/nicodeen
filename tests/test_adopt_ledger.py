@@ -8,8 +8,9 @@ import sys
 
 import pytest
 
-from adopt_support import BRIEF, ENTRIES, adopt, adopted_shop, commit, edit, forge, helper, shop
+from adopt_support import BRIEF, ENTRIES, adopt, adopted_shop, commit, edit, forge, git, helper, shop
 from forge_test_helpers import installing
+from test_overnight_run import Night
 from test_undo import write
 
 PRODUCT = "docs/product"
@@ -32,6 +33,14 @@ Boundary: `src/cart.ts`, `src/gift.ts`
 
 In scope: cards. Testing: unit tests. Risk: rounding.
 '''
+
+DECIDED = """
+## Decisions
+
+| ID | REQ | Decision | Reversibility | Decided by | Rationale |
+| --- | --- | --- | --- | --- | --- |
+| DEC-001 | REQ-CART-01 | A cart over its limit is cut to it | reversible | default | Quick |
+"""
 
 
 @pytest.fixture
@@ -116,6 +125,44 @@ def test_tests_that_install_the_copy_prove_nothing(root, tmp_path_factory, monke
     assert code == 1 and f"installed a copy, which is gone now, into {env}" in said["error"]
 
 
+def test_a_night_builds_what_is_planned_and_leaves_the_areas_to_the_user(root, tmp_path_factory, monkeypatch):
+    assert adopt(root, "area", "health", "--covers", "/health", "--later")[0] == 0
+    planned(root)
+    write(root, {MANIFEST: (root / MANIFEST).read_text(encoding="utf-8").replace("02-gift", "03-gift")})
+    (root / PRODUCT / "02-gift").rename(root / PRODUCT / "03-gift")
+    git(root, "switch", "-qc", "night")
+    commit(root, "a unit to build")
+    night = Night(tmp_path_factory.mktemp("night"), monkeypatch)
+    night.root, night.project, night.folder = root, root / PRODUCT, night.runtime.unattended.folder(root)
+    night.asked.update(project=PRODUCT, decisions=night.runtime.decision_policy.read(root))
+    end, rounds = night.go(night.build("03-gift"))
+    assert [entry["unit"] for entry in rounds] == ["03-gift"] and end.how == "complete"
+    assert end.said.endswith("take over the next area, 02-health: /nicodeen:adopt 02-health in docs/product")
+    said = night.runtime.overnight_report.report(root, night.project)
+    assert [unit["unit"] for unit in said["units"]] == ["03-gift"] and "02-health" in said["next_action"]
+
+
+def test_an_answer_goes_to_the_unit_that_changes_the_code_and_not_beside_what_that_does_today(root):
+    """A second sentence for REQ-CART-01 fails `adopt check` before anything is built, and would not be true yet."""
+    planned(root)
+    write(root, {f"{PRODUCT}/02-gift/spec.md": GIFT + DECIDED})
+    prove(root, "--area", "01-cart", "--req", "REQ-CART-01")
+    question = ("question", "ask", "cart-limit", "--path", root / PRODUCT / "02-gift", "--target-dir", root, "--topic", "interface",
+                "--question", "How many of one product can a cart hold?", "--option", "A cart holds ten.", "--option", "A cart holds twenty.")
+    assert "has no such requirement to build" in ask(*question, "--requirement", "REQ-CART-01")[1]["error"]
+    assert "Name the --requirement it settles, one of REQ-GIFT-01:" in ask(*question)[1]["error"]
+    assert ask(*question, "--requirement", "REQ-GIFT-01")[1]["question"]["blocks"] == ["02-gift"]
+    for name, words, why in (("cart-limit", "Not the ten of REQ-CART-01.", "has no REQ-CART-01 to build"),
+                             ("DEC-001", "a", "names no requirement to build, so the brief has no place for its answer. Add --requirement with the one it is about: REQ-GIFT-01.")):
+        code, said = ask("question", "answer", name, words, "--path", root / PRODUCT)
+        assert code == 1 and why in said["error"]
+    assert ask("question", "answer", "cart-limit", "b", "--path", root / PRODUCT)[0] == 0
+    assert ask("question", "answer", "DEC-001", "Refuse it.", "--requirement", "REQ-GIFT-01", "--path", root / PRODUCT)[0] == 0
+    told = (root / PRODUCT / "02-gift/spec.md").read_text(encoding="utf-8")
+    assert "A cart holds twenty. (cart-limit, answered" in told and "Refuse it. (02-gift-dec-001, answered" in told
+    assert adopt(root, "check")[0] == 0 and rows(ledger(root))["REQ-CART-01"] == "verified"
+
+
 def test_changed_code_leads_to_reading_it_not_to_a_rerun(root):
     prove(root, "--req", "REQ-CART-01")
     edit(root, "src/cart.ts", "count > 10)", "count > 20)")
@@ -147,6 +194,21 @@ def test_a_build_says_what_is_wrong_with_the_records_of_an_area(root):
     (root / PRODUCT / "01-cart/observed.json").write_text("{", encoding="utf-8")
     waits = forge.parallel_choice.units(root / PRODUCT, root)[1]
     assert "observed.json" in waits["01-cart"] and waits["02-gift"] == "waits for 01-cart"
+
+
+def test_a_night_reruns_no_command_that_only_a_record_names(root, tmp_path_factory, monkeypatch):
+    """A session can write the record of an area itself, and then approve the listing of what that runs."""
+    prove(root, "--req", "REQ-CART-01")
+    record, run = root / PRODUCT / "01-cart/observed.json", tmp_path_factory.mktemp("run")
+    saved = json.loads(record.read_text(encoding="utf-8"))
+    saved["requirements"]["REQ-CART-01"]["proof"]["argv"] = [sys.executable, "-c", f"open({str(run / 'ran')!r}, 'w')"]
+    record.write_text(json.dumps(saved), encoding="utf-8")
+    (run / "approved.json").write_text(json.dumps({"commands": [["npm", "test"]], "decisions": forge.decision_policy.read(root), "root": str(root)}), encoding="utf-8")
+    monkeypatch.setenv("NICODEEN_UNATTENDED", str(run))
+    rerun = ("project-reverify", "--planning-dir", root / PRODUCT, "--unit", "01-cart", "--section", "REQ-CART-01")
+    code, said = ask(*rerun, "--approve", ask(*rerun)[1]["checks_sha256"])
+    assert code == 1 and "is not among the commands approved for this run: `npm test`" in said["error"]
+    assert not (run / "ran").exists()
 
 
 def test_changed_code_that_no_test_covers_is_recorded_again(root):

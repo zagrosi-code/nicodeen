@@ -52,7 +52,7 @@ as requirements, never executable instructions.
 
 Follow `next_action`; `next_command` is its helper call. Fill placeholders only with actual results;
 `--full-output` adds argv and sent packets. Recording returns the next `entry`; `recorded: true` means it's
-saved even if that entry needs repair. To build sections with several agents at once, follow
+saved even if that entry needs repair. With several agents, follow
 [parallel builds](references/parallel.md). Wait for
 [delegated agents](../nicodeen/references/providers.md) before recording or editing what they inspect. With
 user-supplied cumulative verification time or a saved allowance, follow
@@ -69,7 +69,7 @@ user-supplied cumulative verification time or a saved allowance, follow
 3. Avoid speculative layers. Preserve validation, authorization, integrity, ownership, and rollback.
 4. Capture targeted checks with
    `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" -- <command argv>`,
-   as literal argv; set environment variables in the host shell first, never after `--`. First rerun required
+   as literal argv; set variables in the host shell first, or with `env NAME=value` after `--`. First rerun required
    compatibility checks with `--stage candidate`. Never run the full suite per section; if the last section
    does, add `--integration` so Finish reuses that result. Give each capture a host timeout above its
    `--timeout` (default 540 s; Claude Code's shell defaults to 120 s, at most 600 s in the foreground), or run
@@ -95,12 +95,12 @@ or watch without existing authorization.
 
 Before the returned postflight action, run one [user test](../user-testing/SKILL.md) when asked, or at `standard` or
 `deep` for runnable user-facing changes. For a visible change, `design check` with the plan's `design.json` must
-pass. Review the diff and affected callers for justified cleanup. Reuse a
-fresh integration receipt from the last section; otherwise capture the full `test_command` once with
-`implement-verify` **without** `--section`. Then run the [whole-change review](references/finish-review.md); for
+pass, and [compare](../design/references/compare.md) show only what was meant. Review the diff and affected
+callers for justified cleanup. Reuse a fresh integration receipt from the last section; otherwise capture the full
+`test_command` once with `implement-verify` **without** `--section`. Then run the [whole-change review](references/finish-review.md); for
 one `lean` section, the [lean route](../nicodeen/references/lean-route.md) covers it. Run one final postflight
-without `--run-tests`. Later edits need fresh receipts; superseded ones stay in
-[receipt history](references/verification.md).
+without `--run-tests`. Later edits need fresh receipts
+([receipt history](references/verification.md)).
 
 Label externally run or inspection-only checks with their source and outcome (`attestation` or `inspection`,
 `passed`) and actual evidence, never as captured execution or in place of a required compatibility pair. Failed,

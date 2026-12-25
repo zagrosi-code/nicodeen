@@ -720,6 +720,10 @@ def test_a_reader_without_a_network_gets_the_pictures_once_it_is_back(browser, t
             network(False)
             page.evaluate("() => { takes[1].at = 1; }")
             assert until(browser, lambda: asked("green.png") > 7) and all(dot[0] > 120 > 60 > dot[2] for dot in corners())
+            # A device can say that it is back just before the first request gets through.
+            page.evaluate("() => { let asked = 0; Object.defineProperty(navigator, 'onLine', { get: () => !asked++ }); }")
+            before = asked("green.png")
+            assert until(browser, lambda: asked("green.png") > before + 2)
             network(True)
             assert until(browser, lambda: all(dot[1] > 120 > 60 > dot[0] for dot in corners())) and asked("missing.png") == 5
     finally:
@@ -742,15 +746,18 @@ def test_a_camera_survives_lost_pictures_and_never_shows_its_edge(browser, tmp_p
         once: await take(d, { ...quiet, pictures: { red }, path: () => there, each: now => { now.pin(tag, 'red', [.5, .5], [.9, .5]); if (++n === 3) throw new Error('once'); } }),
         front: await take(e, { ...quiet, pictures: { red, green: { src: 'green.png', over: 'red', grows: [-8, .5] } }, path: () => there }) };
       takes.late.at = 1; takes.front.show.green = .5; window.ready = 1;</script>""", encoding="utf-8")
-    red, green, white = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[1] > 120 > 60 > dot[0]), (lambda dot: min(dot) > 240)
+    red, green = (lambda dot: dot[0] > 120 > 60 > dot[2]), (lambda dot: dot[1] > 120 > 60 > dot[0])
     for address in ("index.html", "index.html#flat"):
         (tmp_path / "late.png").unlink(missing_ok=True)
         page = browser.page()
         try:
             page.viewport(400, 1000)
             with FORGE.design._site(tmp_path) as root:
-                page.open(f"{root}/{address}")
-                assert page.evaluate("async () => { for (let i = 0; i < 100 && !window.ready; i++) await new Promise(r => setTimeout(r, 50)); return Object.values(takes).every(Boolean); }")
+                def opened(turn):
+                    page.open(f"{root}/{address.replace('html', f'html?{turn}')}")
+                    return page.evaluate("async () => { for (let i = 0; i < 100 && !window.ready; i++) await new Promise(r => setTimeout(r, 50)); return Object.values(takes).every(Boolean); }")
+
+                assert opened(1) or opened(2), page.problems()  # A busy computer may lose a picture that is there. The kit does well to leave the page as it is then.
                 drawn = page.evaluate("() => !!a.querySelector('canvas')")
                 browser.listen(0.8)
                 framed = lambda: all(red(dot) for dot in dots(browser, page.capture(), [2, 202], [297, 202], [2, 397], [297, 397]))

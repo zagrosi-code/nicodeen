@@ -15,7 +15,6 @@ from typing import Any
 from ..changes import provenance as _provenance
 from ..checks import run_counts as _run_counts
 from ..checks import verification as _verification
-from ..core import child_process as _child_process
 from ..core import policy as _policy
 from ..core import storage as _storage
 from ..core import wording as _wording
@@ -62,7 +61,7 @@ def _elsewhere(project: _projects.Project) -> str:
 
 def _run(root: Path, command: str, timeout: float) -> dict[str, Any]:
     """One check, with its outcome, its count of tests and the end of what it printed."""
-    ran = _verification.run_check(_child_process.shell(command), root, timeout, tail=_run_counts.LIMIT)
+    ran = _verification.run_check(command, root, timeout, tail=_run_counts.LIMIT)
     streams = [_output.COLOR.sub("", ran[f"{name}_tail"]).strip() for name in ("stdout", "stderr")]
     said, whole = "\n".join(text[-SAID:] for text in streams if text), "\n".join(streams)
     return {"command": command, "outcome": ran["outcome"], "exit": ran["exit_code"], "seconds": ran.get("seconds"), "tests": ran.get("tests"), "said": ran.get("error") or said,

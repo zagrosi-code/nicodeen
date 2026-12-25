@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from importlib import import_module
 from typing import Any, NoReturn
@@ -36,6 +37,7 @@ from .install import install_cli
 from .issues import issues_cli
 from .parallel import parallel_cli
 from .packages import packages_cli
+from .overnight import overnight_cli
 from .plan import plan_cli, workflow_cli
 from .project import project_cli
 from .pull_requests import pull_requests_cli
@@ -49,9 +51,9 @@ from .undo import undo_cli
 from .undo import undo_marks as _undo_marks
 
 # In the order `--help` lists their commands.
-FOLDERS = (project_cli, adopt_cli, plan_cli, workflow_cli, implement_cli, parallel_cli, detached_cli, testing_cli, checks_cli,
-           changes_cli, review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, search_cli, design_cli, security_cli,
-           packages_cli, undo_cli, hooks_cli, install_cli)
+FOLDERS = (project_cli, adopt_cli, plan_cli, workflow_cli, implement_cli, parallel_cli, overnight_cli, detached_cli, testing_cli,
+           checks_cli, changes_cli, review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, search_cli, design_cli,
+           security_cli, packages_cli, undo_cli, hooks_cli, install_cli)
 
 
 def invoke_command(args: argparse.Namespace) -> int:
@@ -65,6 +67,12 @@ def invoke_command(args: argparse.Namespace) -> int:
         except _models.DetachedImplementationError as exc:
             return _output.print_json(_models.detached_error_payload(exc, mode="detached-frozen"), 1)
     try:
+        if "NICODEEN_UNATTENDED" in os.environ:  # `unattended.MARKER`: nobody watches this session.
+            from .implement import debugging
+            from .overnight import unattended
+
+            planning = None if getattr(args, "target_dir", None) else _command_guard.planning_from_args(args)
+            unattended.check(args, planning and debugging.recorded_target(planning))
         _command_guard.check_command(args)
         code = getattr(import_module(f".{module}", __package__), handler)(args)
     except _models.TeamError as exc:

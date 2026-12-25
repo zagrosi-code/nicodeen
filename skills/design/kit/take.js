@@ -379,7 +379,8 @@ export async function take(
   /* One dropped on its way is asked for again, later each time; one that is not there, not for ever. Without a network nobody can tell. */
   const again = (one, ask, told = navigator.onLine) => {
     one.lost = (one.lost ?? 0) + 1;
-    if (one.lost < 5 || !told) setTimeout(ask, 2000 * Math.min(one.lost, 5));
+    one.missed = (one.missed ?? 0) + told; // What failed without a network says nothing about the picture.
+    if (one.missed < 5) setTimeout(ask, 2000 * Math.min(one.lost, 5));
   };
   /* The last whole view, for a window whose shape may have changed: where it would reach past what is there, it shows less. */
   const nearer = ([x, y, w, roll], whole) => {

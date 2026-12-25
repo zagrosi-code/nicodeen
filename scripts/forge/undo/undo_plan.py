@@ -187,7 +187,10 @@ def _in_the_way(store: Store, name: str, leaving: dict[str, set[str]], unsaved: 
     path, blocked = store.root / name, "something undo leaves alone stands in its place"
 
     def leaves(item: str) -> bool:
-        return item in leaving.get(fold_name(item), ())
+        """On a disk that ignores case, a file goes under any spelling of its name."""
+        twins = leaving.get(fold_name(item), ())
+        return item in twins or any(os.path.lexists(store.root / twin) and os.path.samestat(
+            (store.root / item).lstat(), (store.root / twin).lstat()) for twin in twins)
 
     for folder in reversed(list(folders_above(name))):
         at = store.root / folder
@@ -202,9 +205,7 @@ def _in_the_way(store: Store, name: str, leaving: dict[str, set[str]], unsaved: 
         items = [Path(folder, item).relative_to(store.root).as_posix() for folder, folders, files in _storage.walk(path, closed=shut.append)
                  for item in (*files, *(sub for sub in folders if _storage.linked(Path(folder, sub))))]
         return blocked if shut or not all(map(leaves, items)) else None
-    # On a disk that ignores case, a file whose name changed only in case is the one that goes.
-    twins = (store.root / other for other in leaving.get(fold_name(name), ()))
-    if any(os.path.lexists(twin) and os.path.samestat(path.lstat(), twin.lstat()) for twin in twins):
+    if leaves(name):
         return None
     why = next((unsaved[part] for part in lineage(name) if part in unsaved), None)
     return f"its present content is not saved: {why}" if why else blocked

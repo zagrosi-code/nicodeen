@@ -10,12 +10,12 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
-from ..core import evidence_text, models, output, recognize_tests, storage, wording
+from ..core import evidence_text, models, output, quality, recognize_tests, storage, wording
 from ..core.command_args import command
-from ..plan import ownership
-from . import brief, projects
+from ..plan import ownership, sections
+from . import brief, projects, questions
 from .ledger_steps import (evidence_action, is_rerunnable, repair_action, rework_action, settle_action, unit_action,
-                           unsaved_action)
+                           unsaved_action, workable)
 from .ledger_text import closing_lines
 from .unit_evidence import Unit, read_unit
 
@@ -76,7 +76,8 @@ def _unit_commands(project_dir: Path, split: str, unit: Unit) -> dict[str, list[
     return commands
 
 
-def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Manifest) -> dict[str, Any]:
+def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Manifest,
+              held: dict[str, set[str]]) -> dict[str, Any]:
     owned = manifest.ownership
     row = {"unit": split, "state": unit.state, "requirements": sorted(owned.requirements.get(split, ())),
            "depends_on": owned.dependencies.get(split, []), "commands": _unit_commands(project_dir, split, unit)}
@@ -88,6 +89,10 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
         row["finished"] = unit.finished
     if unit.error:
         row["error"] = unit.error
+    left = [name for name, entry in unit.sections.items() if entry["status"] != "recorded"] if held else []
+    needs = sections.dependency_graph(project_dir / split) if left else {}
+    if waits := questions.holding(held, split, {name: needs.get(name, []) for name in left}):
+        row.update(waits_for=waits, begun=len(left) < len(unit.sections))
     return row
 
 
@@ -113,9 +118,14 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         if compared := projects.compare_brief(project_dir, manifest, findings):
             changes, unsaved = compared.changes, compared.unsaved
         changed = {(change.split, change.id): change for change in changes}
+        try:
+            waiting = questions.holds(project_dir)
+        except (OSError, ValueError) as exc:  # It may hold back any of them.
+            waiting = {}
+            findings.append(quality.finding("high", "invalid-question", str(exc), project_dir / questions.FOLDER))
         for split in manifest.splits:
             unit = read_unit(project_dir / split, split in manifest.ownership.adopted)
-            row = _unit_row(project_dir, split, unit, manifest)
+            row = _unit_row(project_dir, split, unit, manifest, waiting)
             units.append((split, unit, row))
             for req_id in row["requirements"]:
                 requirement = _requirement(req_id, split, unit, changed.get((split, req_id)))
@@ -126,9 +136,9 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
                             for req_id in manifest.source_ids if req_id not in manifest.ownership.owners)
     rows = [row for _, _, row in units]
     if blocking := [item for item in findings if item.severity in {"critical", "high"}]:
-        broken = "session" if blocking[0].code == "invalid-project-session" else "manifest"
+        broken = {"invalid-project-session": "session", "invalid-question": "question"}.get(blocking[0].code, "manifest")
         action, argv = (f"repair the project {broken}: {blocking[0].message}",
-                        command("lint-project-manifest", "--planning-dir", str(project_dir)))
+                        None if broken == "question" else command("lint-project-manifest", "--planning-dir", str(project_dir)))
     else:
         unchecked = [f"{split}'s {name}" for split, unit, row in units if row["state"] == "done"
                      for name, entry in unit.sections.items() if entry["state"] == "unchecked"]
@@ -136,11 +146,12 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         # reworked when its turn comes.
         unread = {split: row for split, unit, row in units if unit.state == "unreadable"}
         held = [repair_action(unread[change.split]) for change in changes if change.split in unread and not change.respecified]
-        started = [split for split, unit, _ in units if unit.finished or
-                   unit.state not in NOT_STARTED | {"unreadable", "untracked"}]
-        turn = [split for split, unit, row in units if row["state"] not in {"done", "waiting"} and not unit.finished][:1]
+        started = [split for split, unit, row in units if "waits_for" not in row and (
+            unit.finished or unit.state not in NOT_STARTED | {"unreadable", "untracked"})]
+        turn = [row["unit"] for row in workable(rows) if row["state"] != "waiting"][:1]
         turn = [split for split in turn if split not in unread]
-        action, argv = (settle_action(project_dir, [change for change in changes if change.split not in unread])
+        later = unread.keys() | {row["unit"] for row in rows if "waits_for" in row}
+        action, argv = (settle_action(project_dir, [change for change in changes if change.split not in later])
                         or next(iter(held), None) or rework_action(project_dir, started, changes) or evidence_action(project_dir, units)
                         or rework_action(project_dir, turn, changes)
                         or unsaved_action(project_dir, rows, unsaved) or unit_action(rows, requirements, unchecked, _recheck(project_dir, units)))

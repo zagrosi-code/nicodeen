@@ -52,15 +52,15 @@ LACKS = {"scripts": ("js", "mjs"), "pictures": ("webp", "avif", "jpg", "jpeg", "
 NO_WEBGL = "() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...more) { return /webgl/.test(kind) ? null : real.call(this, kind, ...more); }; }"
 SHEET = 1560  # Pixels on a sheet's longer side: what current vision models read without shrinking it.
 LOCAL = re.compile(r"(?:file|data|about):|https?://(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/]|$)")
-# What the reader scrolls: the window, or the large box inside it that an app scrolls instead.
-READER = """const root = document.scrollingElement, reader = root.scrollHeight > innerHeight + 2 ? root : [document.body, ...document.querySelectorAll("body *")]
+# What the reader scrolls: the window, or the large box inside it that an app scrolls instead. A page of the old kind may name no element that stands for the window.
+READER = """const root = document.scrollingElement ?? document.documentElement, reader = root.scrollHeight > innerHeight + 2 ? root : [document.body, ...document.querySelectorAll("body *")]
   .filter(el => el && el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > innerHeight * .5 && el.clientWidth > innerWidth * .4)
   .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || root;"""
 HEIGHT = f"() => {{ {READER} return Math.round(reader === root ? root.scrollHeight : reader.scrollHeight - reader.clientHeight + innerHeight); }}"
 PLACE = f"() => {{ {READER} return Math.round(reader === root ? scrollY : reader.scrollTop); }}"
 # Go to a place and wait for what starts there. A script's own motion cannot be seen, so a stage gets the whole time, and what that sets off a little more.
 GO = f"""(top, most, held) => new Promise(done => {{
-  {READER} reader.scrollTo({{top, behavior: "instant"}});
+  {READER} (reader === root ? globalThis : reader).scrollTo({{top, behavior: "instant"}});
   const began = performance.now(), busy = () => document.getAnimations().some(a => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
   const look = () => performance.now() - began > most + 500 || (performance.now() - began > most || !held) && !busy() ? done() : setTimeout(look, 50);
   setTimeout(look, 150);
@@ -68,9 +68,9 @@ GO = f"""(top, most, held) => new Promise(done => {{
 # Read through the page once, so lazy images load and reveals run, then return to where it opened.
 SETTLE = f"""async () => {{
   const jump = new CSSStyleSheet(); jump.replaceSync("*{{scroll-behavior:auto!important}}"); document.adoptedStyleSheets = [...document.adoptedStyleSheets, jump];
-  {READER} const top = reader === root ? scrollY : reader.scrollTop;
-  for (let y = 0; y < Math.min(reader.scrollHeight, 40000); y += innerHeight * .7) {{ reader.scrollTo({{top: y, behavior: "instant"}}); await new Promise(done => setTimeout(done, 50)); }}
-  reader.scrollTo({{top, behavior: "instant"}});
+  {READER} const top = reader === root ? scrollY : reader.scrollTop, go = y => (reader === root ? globalThis : reader).scrollTo({{top: y, behavior: "instant"}});
+  for (let y = 0; y < Math.min(reader.scrollHeight, 40000); y += innerHeight * .7) {{ go(y); await new Promise(done => setTimeout(done, 50)); }}
+  go(top);
   await new Promise(done => setTimeout(done, 700));
 }}"""
 STAGES = f"""() => {{
@@ -89,7 +89,7 @@ COVER = """async png => {
   return off / (W * H);
 }"""
 FULL = 0.45  # On pages people praise, the fullest moment of a scene covers 60% of the screen or more.
-MOVE = f"(top, behavior = 'instant') => {{ {READER} reader.scrollTo({{top, behavior}}); }}"
+MOVE = f"(top, behavior = 'instant') => {{ {READER} (reader === root ? globalThis : reader).scrollTo({{top, behavior}}); }}"
 SLOW_PHONE = {"Emulation.setCPUThrottlingRate": {"rate": 4},  # A quarter as fast as this computer, on a poor line, in bytes a second.
               "Network.emulateNetworkConditions": {"offline": False, "latency": 240, "downloadThroughput": 256_000, "uploadThroughput": 128_000}}
 SHOWS = "() => performance.getEntriesByName('first-contentful-paint').length > 0"
@@ -225,7 +225,7 @@ def stops(tall: int, high: int, stages: list[list[int]]) -> list[int]:
     return [*places[:MOST], *([end] if top >= end else [])]
 
 
-def walk(page: _browser.Page, size: View) -> Iterator[int]:
+def walk(page: _browser.Page, size: View, go: Callable[[_browser.Page, int, bool], None] = scroll) -> Iterator[int]:
     """Stop through the page, and yield each place once the reader is there. Pages grow as their pictures arrive, so every
     stop measures what is left."""
     last, count = -1, 0
@@ -235,7 +235,7 @@ def walk(page: _browser.Page, size: View) -> Iterator[int]:
         if top is None:
             return
         if top != page.evaluate(PLACE):
-            scroll(page, top, on_stage(top, stages))
+            go(page, top, on_stage(top, stages))
         yield top
         last, count = top, count + 1
 
@@ -261,7 +261,7 @@ def sheet(browser: _browser.Browser, pictures: list[Picture], *, columns: int, s
         for number, item in enumerate(pictures):  # One by one: a browser takes no message of more than 100 MB.
             page.evaluate("(number, data) => { const image = document.images[number]; image.src = `data:image;base64,${data}`; return image.decode(); }", number, base64.b64encode(item.data).decode())
         page.frame()
-        return page.capture()
+        return page.capture(small=True)
     finally:
         page.close()
 
@@ -309,8 +309,7 @@ def _story(page: _browser.Page, size: View, seen: list[Picture]) -> list[str]:
     if not stages:
         return [f"nothing holds still on {way / size.height + 1:.0f} screens of page: the scroll tells no story"]
     held = [picture for picture in seen if on_stage(int(picture.label.split(", ")[-1].split(" ")[0]), stages)]
-    with closing(page.browser.page()) as lab:
-        fullest = max((lab.evaluate(COVER, base64.b64encode(picture.data).decode()) for picture in held), default=1)
+    fullest = max((page.browser.lab().evaluate(COVER, base64.b64encode(picture.data).decode()) for picture in held), default=1)
     screens = sum(travel for _, travel in stages) / page.evaluate("() => innerHeight")
     return [f"scenes that hold still play for {screens:.0f} screens of the scroll{', too few to tell a story' if screens < 3.5 else ''}"
             + (f", and what they show never covers more than {fullest:.0%} of the screen: give the stage one large picture" if fullest < FULL else "")]

@@ -52,6 +52,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Write tests, find gaps | [Write tests](../write-tests/SKILL.md) |
 | Try a project as its users would | [User test](../user-testing/SKILL.md) |
 | Undo changes, find lost files | [Undo](../undo/SKILL.md) |
+| Build unattended, say where a project stands, take an answer | [Overnight](references/overnight.md) |
 | Leave or read a session note | [Handover](references/handover.md) |
 | Block risky commands, require passing tests, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
@@ -64,12 +65,11 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 
 Load a phase as a skill (`nicodeen:plan`), else follow its `SKILL.md`.
 
-Resume a project with `status --path "{project_dir}" --pretty`: that folder holds its `project-manifest.md`. Its
-ledger gives each `REQ-*` its unit and state; follow the `next_action` each call returns, which takes failing
-and stale evidence first, after any changed requirement. `project-reverify` first lists a unit's recorded checks:
-approve only test commands the unit's plan or journeys name, asking the user about any other, by running its
-`next_command` with a host timeout above `--timeout` times its checks, or in the background. Debug a failing rerun
-in that unit's folder.
+Resume a project with `status --path "{project_dir}" --pretty`, the folder of its `project-manifest.md`; follow the
+`next_action` each call returns, which takes failing and stale evidence first, after any changed requirement.
+`project-reverify` first lists a unit's recorded checks: approve only test commands the unit's plan or journeys
+name, asking the user about any other, by running its `next_command` with a host timeout above `--timeout` times its
+checks, or in the background. Debug a failing rerun in that unit's folder.
 
 Use `lean` unless the user requests `standard`/`deep` or risk warrants it, and explain a depth change. Every depth
 keeps the same obligations.
@@ -89,11 +89,10 @@ Apply the [engineering standard](../implement/references/engineering.md). Repair
 the task's path, with before/after checks. Before delivery, review the changed code and
 callers once for regressions and needless complexity; record other debt.
 
-When asked for several providers/models, or for a concrete risk,
-use [provider reviews](references/providers.md) with one writer. Never substitute a provider/model
-silently or treat reviewer agreement as proof. Run delegated agents on the
+For several providers/models, or a concrete risk, use [provider reviews](references/providers.md) with one writer. Never silently substitute a provider/model
+or treat agreement as proof. Run delegated agents on the
 [model tier](references/providers.md) their role sets. Use `route-model` before delegating when preferences,
-risk or availability affect the choice ([examples](../../docs/routing.md)); report selected and observed models.
+risk or availability matter ([examples](../../docs/routing.md)); report selected and observed models.
 
 | Need | Use |
 |---|---|

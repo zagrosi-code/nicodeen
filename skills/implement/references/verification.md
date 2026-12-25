@@ -22,15 +22,14 @@ Passed, failed and timed-out runs spend it; zero blocks the next capture.
 ## Integration
 
 A captured integration receipt runs the declared `test_command` as literal argv. Set its leading `NAME=value`
-words in the host shell first; `status` names them as `integration_inputs`. Only the program's directory,
-Windows suffix or Python version may differ. `implement-verify` refuses other argv, and postflight rejects a
-receipt with another command.
+words in the host shell, or put `env` before them; `status` names them as `integration_inputs`. Only the program's
+directory, Windows suffix or Python version may differ. `implement-verify` refuses other argv, and postflight
+rejects a receipt with another command.
 
 Shell syntax such as `&&`, `|` or `>` can't bind: declare one program, such as `sh -c "..."`. A backslash before
 whitespace, a quote, `$`, a backtick or another backslash is refused, so quote instead. When `test_command`
-can't bind, `status` says why in `test_command_error`. Changing it after sections are recorded stales them:
-verify and record each one again. State-first plans declare no suite. Manual evidence stays labeled as
-attestation or inspection.
+can't bind, `status` says why in `test_command_error`. Changing it stales recorded sections: verify and record
+each again. State-first plans declare no suite. Manual evidence stays labeled as attestation or inspection.
 
 ## Red runs
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 import argparse
@@ -151,6 +151,18 @@ def revealed_index(repo: Path) -> Iterator[dict[str, str]]:
                 _git(repo, "-c", "core.splitIndex=false", "update-index", f"--no-{flag}", "-z", "--stdin",
                      env=env, stdin=b"".join(name + b"\0" for name in names))
         yield env
+
+
+@contextmanager
+def writing_elsewhere(repo: Path, env: Mapping[str, str]) -> Iterator[dict[str, str]]:
+    """This environment for a comparison whose result nobody needs in the repository: what Git writes on the way goes to a
+    temporary folder. A sandbox can hold Git's own folder read-only, as Codex's does."""
+    objects = os.path.join(repo, os.fsdecode(_git(repo, "rev-parse", "--git-path", "objects").removesuffix(b"\n")))
+    if os.pathsep in objects or objects.startswith('"'):
+        objects = '"' + objects.replace("\\", "\\\\").replace('"', '\\"') + '"'  # As Git takes such a path in a list.
+    known = filter(None, (objects, env.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")))
+    with ThrowawayFolder() as scratch:
+        yield {**env, "GIT_OBJECT_DIRECTORY": scratch, "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(known)}
 
 
 def git_changed_files(repo: Path, staged: bool) -> tuple[list[str], str | None]:

@@ -19,9 +19,9 @@ from .shell_state import Shell, Value, single
 from .shell_targets import Target
 from .shell_words import GuardError
 
-_FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _FIND_OUTPUTS = frozenset({"-print", "-print0", "-printf", "-ls"})  # What a pipe or an -exec command may get.
-_FIND_ACTIONS = _FIND_EXECS | _FIND_OUTPUTS | {"-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+_FIND_ACTIONS = FIND_EXECS | _FIND_OUTPUTS | {"-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
 _FIND_ONE = frozenset((  # GNU and BSD primaries taking one word.
     "-amin -anewer -atime -cmin -cnewer -ctime -context -fls -fprint -fprint0 -fstype -gid -group -ilname -iname "
     "-inum -ipath -iregex -iwholename -links -lname -maxdepth -mindepth -mmin -mtime -name -newer -path -perm "
@@ -123,7 +123,7 @@ def _find_tree(shell: Shell, start: int) -> tuple | None:
             if take() != ")":
                 raise ValueError("a parenthesis stays open")
             return node
-        if word in _FIND_EXECS:
+        if word in FIND_EXECS:
             command = []
             while (part := take()) not in (";", "+"):
                 command.append(part)
@@ -334,7 +334,7 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str]) -> I
         feeds[id(piped)] = piped
     for feed in feeds.values():
         if feed.program == "find" and context.lister(feed):
-            yield from _find_reaches(context, feed, files, _FIND_EXECS | _FIND_OUTPUTS, subtree=True)
+            yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=True)
         elif context.lists_children(feed):
             yield from _listed(context, feed, files)
         else:

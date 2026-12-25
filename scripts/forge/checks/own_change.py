@@ -16,7 +16,6 @@ from typing import Any
 
 from ..changes import diffs
 from ..core import git_files, recognize_tests, storage
-from ..core.throwaway import ThrowawayFolder
 from ..implement import carried, state
 from ..plan import ownership, sections
 from ..testing import project_copy
@@ -283,10 +282,8 @@ def _runs(commits: list[str], own: Callable[[str], bool]) -> list[list[str]]:
 
 def _moves(target: Path, commit: str) -> list[tuple[str, str]]:
     """The files that moved since a commit, each by its old and its new place, also where Git was not told or another file was
-    there. What Git writes to find them stays out of the repository."""
-    objects = os.path.join(target, os.fsdecode(diffs._git(target, "rev-parse", "--git-path", "objects").strip()))
-    with diffs.revealed_index(target) as env, ThrowawayFolder() as scratch:
-        env = {**env, "GIT_OBJECT_DIRECTORY": scratch, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+    there."""
+    with diffs.revealed_index(target) as index, diffs.writing_elsewhere(target, index) as env:
         with suppress(ValueError):  # It adds the others, and refuses a file outside a sparse checkout.
             diffs._git(target, "add", "--intent-to-add", "--", ".", env=env)
         fields = iter(diffs._git(target, "diff", "--name-status", "--find-renames", "--break-rewrites", "--no-rename-empty",

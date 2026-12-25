@@ -10,9 +10,9 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser("design", help="Take a page's pictures, cast its type, film it and measure it in a real browser.")
     actions = parser.add_subparsers(dest="design_action", required=True)
 
-    def command(name: str, summary: str, handler: str = "") -> argparse.ArgumentParser:
+    def command(name: str, summary: str, handler: str = "", module: str = "design.design") -> argparse.ArgumentParser:
         item = actions.add_parser(name, help=summary)
-        item.set_defaults(handler=("design.design", handler or name))
+        item.set_defaults(handler=(module, handler or name))
         item.add_argument("--browser", help="A Chromium-family browser; found on its own when left out.")
         return item
 
@@ -54,11 +54,21 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     look.add_argument("--out", required=True, help="Folder for the pictures.")
     check = command("check", "Measure a page at every width; fails when something must be fixed.")
     check.add_argument("--facts", action="append", default=[], help="A file with what the page may state, such as the brief; repeat for more.")
-    for item in (look, check):
+    compare = command("compare", "Show what a change did to every screen: which elements moved, grew, changed, came or went, and by how much.", module="design.design_compare")
+    compare.add_argument("--before", "--base", metavar="VERSION", help="The old version: a Git revision, a folder or an address. Default: where this branch started.")
+    compare.add_argument("--after", metavar="VERSION", help="The new version: a folder or an address. Default: the files as they are here.")
+    compare.add_argument("--serve", metavar="COMMAND", help="Run this in a copy of each version, for a site that needs its server, such as 'npm run dev -- --port {port}'.")
+    compare.add_argument("--meant", action="append", default=[], metavar="WHAT", help="A screen or a CSS selector that was meant to change, or `nothing`; fails when anything else did. Repeat for more.")
+    compare.add_argument("--width", type=int, action="append", default=[], help="A width in pixels; repeat for more. Default: 390, 820, 1440.")
+    compare.add_argument("--dark", action="store_true", help="Compare the dark colour scheme alone. Default: the light one, and the dark one at the last width.")
+    compare.add_argument("--still", action="store_true", help="Ask the page for reduced motion.")
+    compare.add_argument("--out", metavar="FOLDER", help="Write a page there that shows every changed screen before and after, with pictures for a pull request.")
+    own, found = "the page's own folder", "the one that its links fit"
+    for item in (look, check, compare):
         item.add_argument("page", nargs="*", help="An HTML file or an address.")
         item.add_argument("--plan", help="A design.json with every screen and state, in place of pages.")
         item.add_argument("--screen", action="append", default=[], help="Only this screen of the plan; repeat for more.")
-        item.add_argument("--root", help="The folder a local site is served from. Default: the page's own folder.")
+        item.add_argument("--root", help=f"The folder a local site is served from. Default: {found if item is compare else own}.")
     film = command("film", "Film a page being scrolled from top to bottom, to show someone or to judge its motion.")
     film.add_argument("page", help="An HTML file or an address.")
     film.add_argument("--width", type=int, default=1440, help="The width of the page in pixels (default 1440).")

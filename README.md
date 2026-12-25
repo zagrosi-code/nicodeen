@@ -27,10 +27,11 @@ agent try to break it. Free and open source, for Claude Code, Codex and
 | Use nicodeen to… | You get | Skill |
 |---|---|---|
 | add CSV export to reports | A plan, tests first, code, a fresh review | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/build) |
+| keep building overnight | One page: results and questions | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/overnight) |
 | find why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
 | review this pull request | What breaks, and which caller | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
 | write my cart's missing tests | The unguarded lines, then their tests | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
-| undo your last turn | Your files back, once undo is on; lost ones found without it | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
+| undo your last turn | Your files back, once undo is on | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
 | keep agents from losing my files | Risky commands refused, each turn saved | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
 | try this app as a customer | Where people get stuck; bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
 | check this app before launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
@@ -99,7 +100,7 @@ existed. It writes 21 more, and hides them from the builder. One line of code wo
 The reviewer breaks it, with an object that only pretends to be text. That gets a test, then a second
 changed line. Mistakes planted in either fail a test.
 
-[Evaluations](examples/evals/README.md#session-break-protocol) include runs where it lost. Skip it for typos.
+[Evaluations](examples/evals/README.md#session-break-protocol) include runs it lost. Skip it for typos.
 
 ## Ask for more
 
@@ -123,7 +124,7 @@ No telemetry, accounts or servers: the helper is a Python script on your machine
 - **Teams (opt-in):** commands fetch `refs/heads/nicodeen/team` from your
   remote, and updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or server you
-  choose. Custom `--adapter` programs run with your permissions. Keep credentials out.
+  choose. Keep credentials out.
 - **Packages:** public names go to npm, PyPI and OSV.
 - **Design:** `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
 - **Permissions:** skills pre-approve only `status`, `next-section` and `team status`:

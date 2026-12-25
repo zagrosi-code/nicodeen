@@ -29,7 +29,7 @@ TOPICS = {
     "packages": (r"(?:safe|new|fake|which|add\w*|install\w*|check|vet|trust\w*|updat\w*|outdated|old|bump\w*|vulnerable) "
                  r"(?:(?:an?|the|this|these|our|my|any|all|some|new|old|npm|pypi|python|if|whether|of) ){0,4}(?:packages?|librar(?:y|ies))(?!/)|(?<!circular )(?<!cyclic )dependenc(?:y|ies)(?! (?:injection|inversion|cycles?|graphs?|arrays?))|"
                  r"(?:packages?|librar(?:y|ies)) (?:\w+ ){0,3}(?:safe|real|exists?|maintained|malware|malicious)|safe to (?:add|install|upgrade|update)(?! (?:\w+ )?(?:nicodeen|hooks?))|"
-                 r"upgrad\w*|(?:updat|mov|migrat)\w* (?:\S+ ){1,3}(?:to|from) v?\d[\d.]*|maintained|dependabot|renovate|npm (?:audit|outdated)|pip[- ]audit|typosquat\w*",
+                 r"upgrad(?!ed)\w*|(?<!\bi )(?<!\bwe )upgraded|(?:updat|mov|migrat)\w* (?:\S+ ){1,3}(?:to|from) v?\d[\d.]*|maintained|dependabot|renovate|npm (?:audit|outdated)|pip[- ]audit|typosquat\w*",
                  ["packages check", "packages outdated", "packages upgrade", "packages step"],
                  "Use nicodeen to bring our dependencies up to date, one tested step at a time, and to check each new package before it is installed."),
     "agent-ready": (r"(?:agent|ai|llm)[- ]?(?:read(?:y|iness)|friendl\w*|navigab\w*)|(?:eas(?:y|ier)|hard(?:er)?) (?:\w+ ){0,4}for (?:\w+ ){0,2}(?:agents?|ai|claude|codex)\b|"
@@ -54,6 +54,10 @@ TOPICS = {
                r"(?:file|turn|post|write) (?:\w+ ){1,6}(?:as|into) (?:(?:an?|new|github) ){0,2}issues?",
                ["issues read", "issues list", "issues sort", "issues left", "issues send"],
                "Use nicodeen to go through our open issues: show which are ready to build, and ask me what only I can answer."),
+    "screens": (r"(?:did|does|do) to (?:\w+ ){0,2}(?:screens?|pages?)|(?:did|does|has|have) (?:\w+ ){1,4}chang\w* (?:\w+ ){0,3}(?:look|layout|screens?|pages?)|"
+                r"which (?:screens?|pages?) (?:\w+ ){0,4}(?:chang\w*|mov\w*)|before[- ]and[- ]after (?:pictures?|screenshots?|images?)|visual (?:regress\w*|diff\w*)",
+                ["design compare"],
+                "Use nicodeen to show me what my change did to every screen, and which ones moved that I never touched."),
     "pull-request": (r"(?:open|prepare|describe|write|ready|split|answer|address|fix) (?:\w+ ){0,4}(?:prs?|pull requests?|review comments?|feedback)|"
                      r"(?:prs?|pull requests?) (?:\w+ ){0,2}(?:ready|description|queue|comments?|blocked|green)|which (?:prs|pull requests)|"
                      r"review comments?|(?:failing|red|green) (?:\w+ ){0,2}(?:ci|checks?|build)",
@@ -82,6 +86,16 @@ TOPICS = {
                  "Use nicodeen to build this plan with four agents at once, and check what each of them says it did."),
     "debug": (r"debug\w*|bug|crash\w*|fail\w*|broken|regression", ["debug-record"],
               "Use nicodeen to find out why this test fails. Reproduce it and show me the cause before you fix it."),
+    "overnight": (r"overnight|unattended|(?:keep|build|work|cod|go|run|finish|do)\w* (?:\w+ ){0,5}tonight|morning report|(?:build|work|cod|go)(?:ing)? (?:\w+ ){0,3}(?:all|through the|by) night|"
+                  r"while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:sleep\w*|asleep)|"
+                  r"(?:keep|build|work|cod|go|run|finish)\w* (?:\w+ ){0,6}while (?:i|we)(?:'?m| am|'?re| are)? (?:\w+ ){0,2}(?:away|gone|out)|"
+                  r"(?<!was )(?<!were )(?:build|work|cod)ing (?:\w+ ){0,5}(?:without (?:me|stopping|questions)|(?:until|till) "
+                  r"(?:\d|noon|midnight|(?:the )?morning|dawn|tomorrow|everything|it(?:'?s| is) (?:done|built)|"
+                  r"(?:i|we)(?:'?m| am|'?re| are| come| get)? (?:wake|back|up)))|"
+                  r"(?:(?:do(?:n'?t| not)|never) (?:stop|wait)|without (?:stopping|waiting)) (?:to ask|for (?:me|us|my|our|questions?|answers?|any\w+))|"
+                  r"who decides(?: what)?(?=\W*$)|what (?:\w+ )?(?:you|it|the agent) (?:decides?|asks? me)",
+                  ["overnight start", "overnight report", "overnight stop", "question answer", "question policy"],
+                  "Use nicodeen to keep building this project until 7:00 and don't stop for questions."),
     "user-testing": (r"user[- ]?test\w*|dogfood\w*|qa", [],
                      "Use nicodeen to try this app the way a new customer would, and tell me where they get stuck."),
     "design": (r"redesign\w*|design\w*(?! (?:\w+ ){0,3}(?:schemas?|databases?|tables?|apis?|endpoints?|protocols?|modules?|class(?:es)?|services?|architecture|queues?|algorithms?)\b)|ui|ux|landing pages?|websites?|web pages?|look and feel|typograph\w*|responsive|dashboards?",

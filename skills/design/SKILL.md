@@ -33,7 +33,7 @@ The bar is this year's best start-up sites and the leaders they learn from: exac
 the scroll tells. The user judges; never offer a model's ranking as proof.
 
 The user's words on look, brand and content always win. In an existing product its system wins too: read its tokens, components and nearest
-screens, and extend them. For a small change there, start at step 4. A critique runs steps 5 and 6 without edits.
+screens, and extend them. For a small change there, start at step 4, then [compare](references/compare.md): it names every other screen that changed too. A critique runs steps 5 and 6 without edits.
 
 ## 1. Brief
 
@@ -81,7 +81,7 @@ the scenes, `still.js` brings a photograph to life, `take.js` flies through many
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty design look index.html --out {scratch}
 ```
 
-It scrolls the page as a reader would and saves what it saw in `{scratch}`, which you never ship. `--at .35` shows a place between its stops. Read the `film` sheets
+It saves what a reader sees in `{scratch}`, which you never ship. `--at .35` shows a place between its stops. Read the `film` sheets
 first and answer the questions it prints. Then fix the cheapest-looking thing and look again, three rounds at most.
 
 You no longer see your own page, so hand the sheets of every state and the Visitor line, never your reasons, to a fresh `nicodeen:design-critic`, or to a
@@ -103,7 +103,7 @@ Show the user early: the first screen, the scene, then the whole, on film sheets
 `design film PAGE --out scroll.mp4`. Their verdict decides; keep the reason for each correction as a
 [lesson](../../docs/lessons.md). At the end say what was checked and what not (Safari never is: ask for a look on an iPhone), which pictures
 were generated, and what must replace them.
-Keep `design.md` and both JSON files for next time.
+Keep `design.md` and the JSON files.
 
 Several screens go through [Plan](../plan/SKILL.md): its first section builds the shared system, and each later one proves its screens with
 `design check --plan design.json --screen NAME`.

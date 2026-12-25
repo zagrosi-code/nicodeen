@@ -122,6 +122,9 @@ jobs:
       - name: Check shared shard 7
         if: contains(matrix.suites, 'shared-7')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_team_plans.py tests/test_test_binding.py tests/test_transaction_rollback.py tests/test_trial_planning_roots.py tests/test_verification_allowance.py tests/test_zagrosi_skills.py tests/test_architecture_rules.py tests/test_provider_output.py tests/test_antigravity_reviewer.py tests/test_release.py tests/test_release_handoff.py tests/test_resume_guidance.py tests/test_runtime_lifecycle.py tests/test_sealed_tests.py tests/test_section_groups.py tests/test_team_guidance.py tests/test_usage_lines.py tests/test_verification_repositories.py tests/test_verification_symlinks.py tests/test_workflow_handoff.py tests/test_workflow_sequences.py --durations=20 --durations-min=1
+      - name: Check two versions side by side
+        if: contains(matrix.suites, 'compare')
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_held_page.py tests/test_compare_elements.py tests/test_scroll_driven.py tests/test_compare_room.py tests/test_compare_written.py tests/test_design_compare.py tests/test_compare_page.py tests/test_version_servers.py tests/test_outside_files.py --durations=20 --durations-min=1
       - name: Check portable shard 1
         if: contains(matrix.suites, 'portable-1')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py --durations=20 --durations-min=1
@@ -164,6 +167,12 @@ jobs:
       - name: Check the finish check and handover notes
         if: contains(matrix.suites, 'finish')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_finish_check.py tests/test_hook_calls.py tests/test_handover.py --durations=20 --durations-min=1
+      - name: Check questions and what a night may do
+        if: contains(matrix.suites, 'questions')
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_policy.py tests/test_questions.py tests/test_answers.py tests/test_headless.py tests/test_overnight_guard.py tests/test_overnight_report.py tests/test_overnight_guide.py --durations=20 --durations-min=1
+      - name: Check unattended runs
+        if: contains(matrix.suites, 'overnight')
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_overnight_start.py tests/test_overnight_run.py tests/test_overnight_units.py tests/test_overnight_tree.py tests/test_overnight_branch.py --durations=20 --durations-min=1
       - name: Check branches, pull requests and issues
         if: contains(matrix.suites, 'branches')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_pr_split.py tests/test_pr_conflicts.py tests/test_pull_requests.py tests/test_issues.py tests/test_issue_source.py tests/test_issue_sort.py tests/test_issue_send.py tests/test_issue_privacy.py tests/test_issue_skill.py tests/test_leftovers.py tests/test_security_scan.py tests/test_doc_check.py tests/test_mutation_gaps.py tests/test_run_counts.py tests/test_name_lookup.py tests/test_adopt_survey.py tests/test_adopt_records.py tests/test_adopt_proof.py tests/test_adopt_ledger.py tests/test_adopt_structure.py tests/test_code_places.py tests/test_failed_tests.py tests/test_router_chains.py --durations=20 --durations-min=1

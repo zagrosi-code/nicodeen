@@ -14,6 +14,27 @@ Say “use nicodeen to take over this codebase”. You get a list of what the pr
 - `security-scan` also finds the routes that a Django app returns from `get_urls`, those in React Router's own list and those of nested Go groups, whatever type their router has: 1,529 instead of 511 in Gitea. It finds the code behind more routes and the checks in it, and passes over names such as `isLoginEnabled`, which ask nobody: for the server Gotify it lists 19 as open to anyone instead of 24. Calls that add a route in a way it can't read are named, file by file. A bracket that nothing closes no longer stops it, and a project with a thousand functions of one name takes seconds.
 - Both now read strings and comments as each language does, such as a Go string that ends in a backslash or code inside a Kotlin string.
 
+## 0.18.0 — see what a change did to every screen
+
+- Say “use nicodeen to show me what my change did to every screen”. [`design compare`](https://zagrosi-code-nicodeen.docs7.io/design#see-what-a-change-did-to-every-screen) opens each page as it was when your branch started and as it is now, at three widths and in the dark, and names what grew, moved, changed colour or words, came or went, and by how much. Screens that changed though nobody edited them come first, then what is wrong now and was not before.
+- What only follows is listed apart, once the browser has measured what it goes by: words that wrap beside a wider menu, cards that take the room that is left, stripes after a new row, or a chart that a script fits to a narrower card on a page whose words, data and scripts are as before. Anything else counts as a change, whether or not somebody can say why. A header that no longer stays in sight because somebody set `overflow: hidden` around it comes first.
+- `--out` writes a page that shows each changed screen before and now, side by side or under a line you drag, with the changed places marked, and a text with pictures for your [pull request](https://zagrosi-code-nicodeen.docs7.io/pull-request).
+- `--meant pricing` makes it a check for CI: it fails when anything but that screen changed. An app that needs its own server goes by `--serve "npm run dev -- --port {port}"`, which runs in a copy of each version, or by two addresses. With a `design.json` it compares every screen in every state.
+- A clock, an animation, a random number or a late typeface is no change: both versions run on one clock of nicodeen's own, and get the same files from other sites. What still differs on each visit is named, and not compared.
+- Without WebGL 2, the design kit's camera no longer gives up on a picture because a phone said that it was online before the first request got through, as on a train.
+- `design check` asks again when a busy computer loses one of the pictures it judges, in place of giving up after a minute. It also no longer says that the focus is hidden inside a wrapper that has no box of its own (`display: contents`).
+
+## 0.17.0 — it keeps building while you sleep
+
+Say “use nicodeen to keep building tonight and don't stop for questions”, and find real progress and a short list of questions in the morning.
+
+- **[Overnight runs](https://zagrosi-code-nicodeen.docs7.io/overnight):** `overnight start` builds a large project unit by unit, each in a fresh Claude Code or Codex session, until everything is built, all that is left waits for you, or its time or budget is up. It first shows the exact command and all that its sessions may do, and starts only on your yes to that. It waits out a usage limit, goes on after a crash or a restart, and never commits to your main branch.
+- **Questions no longer stop the work.** An agent saves what only you can decide, with its options, a recommendation and what each would change, and goes on with everything that doesn't depend on it. You answer in a word: `question answer return-shipping b`. The answer goes into the brief, and nicodeen names exactly what has to be built again.
+- **You say what it may decide.** `question policy` shows who decides what, and `.nicodeen/config.json` changes it. Money, data, security, legal texts and publishing wait for you unless you say otherwise. Silence is never a yes, and no session can widen its own permission.
+- **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
+- **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
+- A plan's `test_command` that sets a variable, such as `CI=1 npm test`, can now be checked as `env CI=1 npm test`.
+
 ## 0.16.0 — code that agents find their way in
 
 Say “use nicodeen to make this codebase easy for agents to work in”.

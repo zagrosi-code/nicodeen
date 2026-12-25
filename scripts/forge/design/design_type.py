@@ -65,7 +65,7 @@ def specimen(browser: _browser.Browser, faces: list[str], text: str, body: str, 
             some = slice(start, start + each)
             loaded = page.evaluate(SPECIMEN, "".join(links[some]), "".join(cells[some]), look, min(2, len(faces)), high, size, room, bool(exact), seconds=60)
             page.frame()
-            sheets.append(page.capture((0, 0, 1560, page.evaluate("() => Math.ceil(document.body.lastElementChild.getBoundingClientRect().bottom)"))))
+            sheets.append(page.capture((0, 0, 1560, page.evaluate("() => Math.ceil(document.body.lastElementChild.getBoundingClientRect().bottom)")), small=True))
             lost += [face for face, got in loaded if not got]
     finally:
         page.close()

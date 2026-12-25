@@ -1,4 +1,4 @@
-"""The options of the commands about a whole project: setup, manifest, ledger, journeys, features, rules, lessons, notes and help."""
+"""The options of the commands about a whole project: setup, manifest, ledger, journeys, features, rules, lessons, notes, questions and help."""
 
 from __future__ import annotations
 
@@ -74,6 +74,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     _add_handover(sub)
     _add_rules(sub)
     _add_lessons(sub)
+    _add_question(sub)
 
 
 def _add_features(sub: argparse._SubParsersAction) -> None:
@@ -148,3 +149,33 @@ def _add_lessons(sub: argparse._SubParsersAction) -> None:
     selection.add_argument("--touched", action="append", default=[], help="A touched path; repeatable.")
     selection.add_argument("--words", action="append", default=[],
                            help="Text whose words unscoped lessons match by title and applies_when; repeatable.")
+
+
+def _add_question(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser("question", help="Ask the user without stopping, list what waits for them, answer, or say who decides what.")
+    actions = parser.add_subparsers(dest="question_action", required=True)
+    asked = actions.add_parser("ask", help="Save a question by the policy: only what it names waits for the answer.")
+    asked.add_argument("name", help="A few words joined by hyphens, such as return-shipping.")
+    asked.add_argument("--path", required=True, help="The project, unit or plan folder it is about.")
+    asked.add_argument("--topic", required=True, help="What it is about, from `question policy`, such as money or interface.")
+    asked.add_argument("--question", required=True)
+    asked.add_argument("--option", action="append", default=[], help="A whole statement that could stand in the brief, then "
+                       "'::' and what it changes. The first is your recommendation.")
+    asked.add_argument("--requirement", action="append", default=[], help="A REQ-* it settles; repeat for each. Its unit waits.")
+    asked.add_argument("--blocks", action="append", default=[],
+                       help="Only this UNIT/section of it waits, or another UNIT does, too; repeat for each.")
+    listed = actions.add_parser("list", help="What waits for the user, and what was assumed for now.")
+    listed.add_argument("--path", help="The project or plan folder; needed only when the repository has several.")
+    listed.add_argument("--all", action="store_true", help="Answered ones too.")
+    told = actions.add_parser("answer", help="Answer one, or change what was decided for you: only what that changes is built again.")
+    told.add_argument("name", help="The question's name, or a decision's DEC-* id.")
+    told.add_argument("answer", nargs="+", help="A letter, or your own words.")
+    told.add_argument("--path", help="The project, unit or plan folder; needed only when several have a question of that name.")
+    told.add_argument("--requirement", action="append", default=[], help="The REQ-* it is about, where the question names none.")
+    told.set_defaults(handler=("project.answers", "run"))
+    policy = actions.add_parser("policy", help="Say in plain words who decides what here.")
+    policy.add_argument("--path", help="A folder of the repository; this one otherwise.")
+    for action in (asked, policy):
+        action.add_argument("--target-dir", help="The repository whose .nicodeen/config.json holds the policy, if not that of --path.")
+    for action in (asked, listed, policy):
+        action.set_defaults(handler=("project.question_commands", "run"))

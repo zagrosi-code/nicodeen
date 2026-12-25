@@ -22,6 +22,8 @@ python3 "$helper" help --pretty
 python3 "$helper" status --path "$plan" --pretty
 # Which parts of it can be built at once?
 python3 "$helper" parallel plan --planning-dir "$plan" --pretty
+# What is built, and what waits for me?
+python3 "$helper" overnight report --pretty
 # Who calls this function?
 python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 # What does my uncommitted change affect?
@@ -40,6 +42,8 @@ python3 "$helper" packages check react --pretty
 python3 "$helper" adopt check --pretty
 # What do our open issues ask for?
 python3 "$helper" issues list --pretty
+# Which screens did this branch change?
+python3 "$helper" design compare --pretty
 # Is this branch ready for review?
 python3 "$helper" pr ready --pretty
 # What would an undo change?
@@ -54,9 +58,9 @@ python3 "$helper" provider-status --pretty
 python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
 
-The guides on [plans](/resume), [parallel builds](/parallel), [reviews](/review), [leftovers](/cleanup),
+The guides on [plans](/resume), [parallel builds](/parallel), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages), [adopted code](/adopt),
-[issues](/issues), [pull requests](/pull-request), [undo](/undo), [searches](/agent-ready),
+[issues](/issues), [pull requests](/pull-request), [screens](/design), [undo](/undo), [searches](/agent-ready),
 [reviewers](/models) and [teams](/team) explain the results.
 
 ## List the commands
@@ -67,8 +71,8 @@ python3 "$helper" commands --pretty
 python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
-`commands` lists the main ones. `--verbose` adds examples to run after the line it prints at the
-top, which names your installed copy. `python3 "$helper" --help` names every command, and `--help`
+`commands` lists the main ones. `--verbose` adds examples to run after its first line,
+which names your copy. `python3 "$helper" --help` names every command, and `--help`
 after a name shows its options.
 
 ## Read the output
@@ -99,8 +103,8 @@ python3 "$helper" why src/labels.py:12 --pretty
 python3 "$helper" why REQ-002 --planning-dir "$plan" --pretty
 ```
 
-For a line that a finished plan wrote, the first command names the section, requirement,
-checks and tests behind it. The second lists the code and tests behind one requirement.
+The first command names the section, requirement, checks and tests behind a line that a
+plan wrote, the second the code and tests behind one requirement.
 Shortened, the first answer:
 
 ```text
@@ -112,8 +116,8 @@ src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-1
     test: tests/test_labels.py:20-31 present -> 20-31 exact (high)
 ```
 
-`exact` means that the line is unchanged, `moved` that it now sits in another file and
-`edited` that someone changed it since. Other lines get plain `git blame`. See
+`exact` means unchanged, `moved` that the line sits in another file and `edited` that
+someone changed it since. Other lines get plain `git blame`. See
 [intent blame](https://github.com/zagrosi-code/nicodeen/blob/main/docs/intent-blame.md).
 
 ## Find the rules for a file
@@ -125,9 +129,8 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 ```
 
 The first lists the project rules, decision records and lessons that cover the file, binding
-ones first. The second prints the lessons that earlier work recorded, narrowed to the file
-and words once they exceed 12,000 bytes. To add one, say “Use nicodeen to remember: dates are
-stored in UTC”. See
+ones first. The second prints recorded lessons, narrowed to the file and words beyond
+12,000 bytes. Both only read. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 

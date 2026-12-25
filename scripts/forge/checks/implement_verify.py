@@ -11,6 +11,7 @@ from pathlib import Path
 from ..core import command_args, output, storage, wording
 from ..core.managed_path import check_managed_path
 from ..implement import direct, state_first
+from ..project import questions
 from . import compatibility, mutable_inputs, run_counts, verification, verification_allowance
 
 
@@ -103,7 +104,7 @@ def implement_verify(args) -> int:
                 receipts[verification.receipt_path(planning)] = {**before, "section": None}
             if command and verification.receipt_path(planning) in receipts:
                 environment, declared = verification.integration_command(planning)
-                if not verification.runs_declared_command(command, declared):
+                if not verification.runs_declared_command(command, declared, environment):
                     raise ValueError(f"Integration verification must run the declared test_command {shlex.join(declared)}, "
                                      f"not {shlex.join(command)}." + (f" {verification.host_shell_inputs(environment)}" if environment else ""))
             allowance = verification_allowance.Allowance(planning, target, total) if command else None
@@ -164,6 +165,8 @@ def finish_state_first(args: argparse.Namespace, planning_dir: Path) -> int:
                                    f"implement-verify --planning-dir {planning_dir} -- python -m pytest")
     if problem := state_first.timeout_problem(args.timeout):
         return state_first.failure(planning_dir, "state-first-finish", problem)
+    if waits := questions.stopping(planning_dir):
+        return state_first.failure(planning_dir, "state-first-waiting", f"The final suite waits: {waits}")
     try:
         with verification.verification_lock(planning_dir):
             status = state_first.load_status(planning_dir)

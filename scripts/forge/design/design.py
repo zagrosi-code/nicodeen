@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit
 
 from ..core import output, storage, wording
 from . import browser as _browser
-from . import design_plan
+from . import design_plan, installed_browser, site_pages
 
 ADDRESS = re.compile(r"(?:https?|file|data):")
 
@@ -33,16 +33,15 @@ class _Files(SimpleHTTPRequestHandler):
         if urlsplit(f"//{self.headers.get('Host', '')}").hostname not in (None, "127.0.0.1", "localhost"):  # Another site could call this port by a name of its own, and read the folder.
             self.send_error(404)
             return None
-        home = Path(self.directory).resolve()
         asked = Path(self.translate_path(self.path))
         try:
             if asked.is_dir():
                 asked = next(asked / name for name in ("index.html", "index.htm") if (asked / name).is_file())
-            # Neither the name asked for nor the file a link leads to may be hidden or lie elsewhere.
-            parts = [*asked.relative_to(self.directory).parts, *asked.resolve().relative_to(home).parts]
+            # Neither the name asked for nor the file a link leads to may be hidden or lie outside.
+            parts = [*asked.relative_to(self.directory).parts, *self._real(asked).parts]
         except (OSError, ValueError, StopIteration):
             parts = [".outside"]
-        if any(part.startswith(".") and part != ".well-known" for part in parts):
+        if any(part.startswith(".") and part not in (".well-known", ".pnpm") for part in parts):
             self.send_error(404)
             return None
         self.server.serves(asked)
@@ -60,6 +59,18 @@ class _Files(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
         return asked.open("rb")
+
+    def _real(self, asked: Path) -> Path:
+        """Where a file lies in the site, whatever links lead there. A worktree often borrows the packages of another checkout by a link."""
+        real = asked.resolve()
+        for packages in (folder.resolve() for folder in asked.parents if folder.name == "node_modules" and folder.is_relative_to(self.directory)):
+            if packages.name == "node_modules" and real.is_relative_to(packages):
+                return real.relative_to(packages)
+        return real.relative_to(self.server.within)
+
+    def send_error(self, code: int, *_: Any) -> None:
+        """The same words for the same number: a page's console tells of a missing file as before, whatever is missing beside it."""
+        super().send_error(code)
 
     def copyfile(self, source: BinaryIO, outputfile: BinaryIO) -> None:
         """Only GET needs the body. An open-ended range can be the whole film."""
@@ -99,9 +110,11 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
 
-    def __init__(self, *args: Any) -> None:
-        super().__init__(*args)
-        self.seen: dict[Path, tuple[int, int]] = {}
+    def __init__(self, folder: Path, within: Path | None) -> None:
+        super().__init__(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
+        self.address = f"http://127.0.0.1:{self.server_port}"
+        self.within = (within or folder).resolve()  # Where the links in it may lead.
+        self.seen: dict[Path, tuple[int, int] | None] = {}  # What was asked for, and None for a file that isn't there.
         self.changed: set[str] = set()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -110,25 +123,36 @@ class _Server(ThreadingHTTPServer):
 
     def serves(self, path: Path) -> None:
         """A look or a check opens a page many times over some minutes. Remember a file that is no longer the one served before."""
-        with suppress(OSError):
+        try:
             now = (known := path.stat()).st_mtime_ns, known.st_size
-            if self.seen.setdefault(path, now) != now:
-                self.changed.add(path.name)
+        except OSError:
+            now = None
+        if self.seen.setdefault(path, now) != now:
+            self.changed.add(path.name)
+
+
+@contextmanager
+def _served(folder: Path, within: Path | None = None) -> Iterator[_Server]:
+    """A local server for one folder, on a port of its own. Links in it may lead to what lies `within` a larger one."""
+    installed_browser.confined()
+    server = _Server(folder, within)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 @contextmanager
 def _site(folder: Path) -> Iterator[str]:
-    """A local server for one folder, on a port of its own."""
-    _browser.confined()
-    server = _Server(("127.0.0.1", 0), partial(_Files, directory=str(folder)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        if server.changed:
-            print(f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {wording.printable_text(', '.join(sorted(server.changed)))}. Run it again.", file=sys.stderr, flush=True)
-        server.server_close()
+    """The address of a folder that is served for as long as the block runs, which then tells of files that changed meanwhile."""
+    with _served(folder) as server:
+        try:
+            yield server.address
+        finally:
+            if server.changed:
+                print(f"Changed while this ran, so parts of the answer are about the page before and parts about it after: {wording.printable_text(', '.join(sorted(server.changed)))}. Run it again.", file=sys.stderr, flush=True)
 
 
 def _answer(work, args) -> int:
@@ -139,7 +163,11 @@ def _answer(work, args) -> int:
         code = "page-unreachable" if isinstance(exc, _browser.Unreachable) else "browser-unavailable"
         return output.print_json({"success": False, "error_code": code, "error": str(exc)}, 126)
     except (ValueError, OSError) as exc:
-        return output.print_json({"success": False, "error": str(exc)}, 2)
+        said = site_pages.unasked(str(exc)) if isinstance(exc, OSError) else str(exc)  # The system names a file as somebody typed it.
+        return output.print_json({"success": False, "error": said}, 2)
+    except KeyboardInterrupt:  # All that was started has ended by now.
+        print("Stopped.", file=sys.stderr)
+        return 130
 
 
 def _print(payload: dict, exit_code: int, lines) -> int:

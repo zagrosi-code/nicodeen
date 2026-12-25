@@ -17,6 +17,7 @@ from ..checks import mutable_inputs
 from ..core import policy, storage
 from ..core.command_args import command
 from ..plan import artifacts, sections
+from ..project import questions
 from . import state_first
 
 MODE = "direct"
@@ -89,11 +90,11 @@ def run_git(target: Path, *args: str, env: dict[str, str] | None = None, codes: 
 
 def _own_files(planning_dir: Path, target: Path) -> list[str]:
     """Pathspecs that keep this record's bookkeeping, the lock held while it runs and what any project saved of its
-    brief and issues out of Git's reads and diffs.
+    brief, issues and questions out of Git's reads and diffs.
 
     Git never reads an ignored path but refuses one even as an exclusion, so only the others are named.
     """
-    records = [f":(exclude,glob)**/{name}" for name in artifacts.PROJECT_RECORDS]
+    records = [f":(exclude,glob)**/{name}" for name in (*artifacts.PROJECT_RECORDS, f"{questions.FOLDER}/*.json")]
     if not planning_dir.is_relative_to(target):
         return records
     paths = [(planning_dir / name).relative_to(target).as_posix() for name in state_first.BOOKKEEPING]
@@ -176,6 +177,8 @@ def next_step(planning_dir: Path, record: dict[str, Any], current: dict[str, str
     def direct(stage: str, *extra: str) -> list[str]:
         return command("direct", "--planning-dir", str(planning_dir), "--stage", stage, *extra)
 
+    if waits := questions.stopping(planning_dir):
+        return f"stop: {waits}. Never answer for them; report what waits", None
     if not record["scope"].get("within", True):
         return (("the change outgrew Direct: convert in place, or undo the growth and rerun the stage, which "
                  "measures scope again"), direct("convert"))
