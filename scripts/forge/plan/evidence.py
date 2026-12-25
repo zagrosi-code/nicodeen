@@ -140,8 +140,11 @@ def python_test_command(target_dir: Path, directory: Path, available: set[Path],
     return None
 
 
-def repository_commands(target_dir: Path, files: list[Path]) -> list[str]:
-    """Infer commands from package configuration; never install or execute them."""
+CHECK_SCRIPTS = re.compile(r"(?:^|[:_-])(test|lint|typecheck|check)(?:$|[:_-])")
+
+
+def repository_commands(target_dir: Path, files: list[Path], scripts_named: re.Pattern[str] = CHECK_SCRIPTS) -> list[str]:
+    """Infer commands from package configuration, with the package scripts of these names; never install or execute them."""
     available = set(files)
     python_roots = {Path(".")} | {
         path.parent for path in files if path.name in {"pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini", "setup.py"}
@@ -186,7 +189,7 @@ def repository_commands(target_dir: Path, files: list[Path]) -> list[str]:
         scripts = package.get("scripts", {})
         if isinstance(scripts, dict):
             for name, command in scripts.items():
-                if isinstance(command, str) and re.search(r"(?:^|[:_-])(test|lint|typecheck|check)(?:$|[:_-])", name):
+                if isinstance(command, str) and scripts_named.search(name):
                     add(directory, f"{manager(directory)} run {shlex.quote(name)}")
     for path in files:
         directory = path.parent

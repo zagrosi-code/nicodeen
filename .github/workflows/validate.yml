@@ -164,6 +164,12 @@ jobs:
       - name: Check the finish check and handover notes
         if: contains(matrix.suites, 'finish')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_finish_check.py tests/test_hook_calls.py tests/test_handover.py --durations=20 --durations-min=1
+      - name: Check questions and what a night may do
+        if: contains(matrix.suites, 'questions')
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_policy.py tests/test_questions.py tests/test_answers.py tests/test_headless.py tests/test_overnight_guard.py tests/test_overnight_report.py tests/test_overnight_guide.py --durations=20 --durations-min=1
+      - name: Check unattended runs
+        if: contains(matrix.suites, 'overnight')
+        run: python -m pytest -q -n auto --dist loadgroup tests/test_overnight_start.py tests/test_overnight_run.py tests/test_overnight_units.py tests/test_overnight_tree.py tests/test_overnight_branch.py --durations=20 --durations-min=1
       - name: Check branches, pull requests and issues
         if: contains(matrix.suites, 'branches')
         run: python -m pytest -q -n auto --dist loadgroup tests/test_pr_split.py tests/test_pr_conflicts.py tests/test_pull_requests.py tests/test_issues.py tests/test_issue_source.py tests/test_issue_sort.py tests/test_issue_send.py tests/test_issue_privacy.py tests/test_issue_skill.py tests/test_leftovers.py tests/test_security_scan.py tests/test_doc_check.py tests/test_mutation_gaps.py tests/test_run_counts.py --durations=20 --durations-min=1

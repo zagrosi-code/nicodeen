@@ -143,6 +143,8 @@ def _findings(context: Context) -> list[Finding]:
     can be allowed, its hint names the entries all of them need."""
     found = list(dict.fromkeys(finding for rule, check in _CHECKS.items() if context.config.enabled(rule)
                                for finding in check(context)))
+    if context.env.get("NICODEEN_UNATTENDED"):  # `unattended.MARKER`: nobody watches this session.
+        found += [Finding("unattended", *said) for said in runtime("overnight.overnight_guard").refused(context)]
     hints = {}
     for rule in dict.fromkeys(finding.rule for finding in found):
         group = [finding for finding in found if finding.rule == rule]

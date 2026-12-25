@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import redirect_stdout
+from collections.abc import Iterator
+from contextlib import contextmanager, redirect_stdout
 import io
 import json
 import os
@@ -46,6 +47,19 @@ def git(repo: Path, *args: str) -> str:
 def commit(repo: Path, message: str = "change") -> None:
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--allow-empty", "-m", message)
+
+
+@contextmanager
+def read_only_git(repo: Path) -> Iterator[None]:
+    """Keep Git's own folder as it is, as Codex's sandbox does."""
+    modes = {path: path.stat().st_mode for path in (repo / ".git", *(repo / ".git").rglob("*"))}
+    for path, mode in modes.items():
+        path.chmod(mode & ~0o222)
+    try:
+        yield
+    finally:
+        for path, mode in modes.items():
+            path.chmod(mode)
 
 
 def new_repository(repo: Path, *, ignore: str = "") -> Path:

@@ -22,6 +22,8 @@ python3 "$helper" help --pretty
 python3 "$helper" status --path "$plan" --pretty
 # Which parts of it can be built at once?
 python3 "$helper" parallel plan --planning-dir "$plan" --pretty
+# What is built, and what waits for me?
+python3 "$helper" overnight report --pretty
 # Who calls this function?
 python3 "$helper" impact --file src/labels.py --symbol normalize --pretty
 # What does my uncommitted change affect?
@@ -52,7 +54,7 @@ python3 "$helper" provider-status --pretty
 python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
 
-The guides on [plans](/resume), [parallel builds](/parallel), [reviews](/review), [leftovers](/cleanup),
+The guides on [plans](/resume), [parallel builds](/parallel), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages),
 [issues](/issues), [pull requests](/pull-request), [undo](/undo), [searches](/agent-ready),
 [reviewers](/models) and [teams](/team) explain the results.
@@ -65,8 +67,8 @@ python3 "$helper" commands --pretty
 python3 "$helper" commands --phase quality --verbose --pretty
 ```
 
-`commands` lists the main ones. `--verbose` adds examples to run after the line it prints at the
-top, which names your installed copy. `python3 "$helper" --help` names every command, and `--help`
+`commands` lists the main ones. `--verbose` adds examples to run after its first line,
+which names your copy. `python3 "$helper" --help` names every command, and `--help`
 after a name shows its options.
 
 ## Read the output
@@ -125,8 +127,7 @@ python3 "$helper" lessons select --touched src/labels.py --words "label format" 
 
 The first lists the project rules, decision records and lessons that cover the file, binding
 ones first. The second prints the lessons that earlier work recorded, narrowed to the file
-and words once they exceed 12,000 bytes. To add one, say “Use nicodeen to remember: dates are
-stored in UTC”. See
+and words once they exceed 12,000 bytes. Both only read. See
 [path-scoped rules](https://github.com/zagrosi-code/nicodeen/blob/main/docs/rules.md) and
 [lessons](https://github.com/zagrosi-code/nicodeen/blob/main/docs/lessons.md).
 

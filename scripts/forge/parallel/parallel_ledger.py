@@ -26,6 +26,7 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..implement import session_links as _session_links
 from ..implement import state as _state
+from ..overnight import unattended as _unattended
 from . import parallel_marker as _marker
 
 VERSION = 1
@@ -276,6 +277,8 @@ def coordinate(args: argparse.Namespace, run: Run | None = None, seconds: float 
     if run is None:
         what, target = named(args)
         refuse_worker(target)
+        if _unattended.at_work(target):
+            raise ValueError("A run that nobody watches is building in this checkout: `overnight report` shows it, `overnight stop` ends it.")
         folder, root = common_dir(target) / _marker.BUILDS / _marker.place(what), _provenance.repo_root(target)
         folder.mkdir(parents=True, exist_ok=True)
         seconds = LONGEST if seconds is None else seconds

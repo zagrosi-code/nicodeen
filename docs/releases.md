@@ -1,5 +1,16 @@
 # Releases
 
+## 0.17.0 — it keeps building while you sleep
+
+Say “use nicodeen to keep building tonight and don't stop for questions”, and find real progress and a short list of questions in the morning.
+
+- **[Overnight runs](https://zagrosi-code-nicodeen.docs7.io/overnight):** `overnight start` builds a large project unit by unit, each in a fresh Claude Code or Codex session, until everything is built, all that is left waits for you, or its time or budget is up. It first shows the exact command and all that its sessions may do, and starts only on your yes to that. It waits out a usage limit, goes on after a crash or a restart, and never commits to your main branch.
+- **Questions no longer stop the work.** An agent saves what only you can decide, with its options, a recommendation and what each would change, and goes on with everything that doesn't depend on it. You answer in a word: `question answer return-shipping b`. The answer goes into the brief, and nicodeen names exactly what has to be built again.
+- **You say what it may decide.** `question policy` shows who decides what, and `.nicodeen/config.json` changes it. Money, data, security, legal texts and publishing wait for you unless you say otherwise. Silence is never a yes, and no session can widen its own permission.
+- **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
+- **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
+- A plan's `test_command` that sets a variable, such as `CI=1 npm test`, can now be checked as `env CI=1 npm test`.
+
 ## 0.16.0 — code that agents find their way in
 
 Say “use nicodeen to make this codebase easy for agents to work in”.

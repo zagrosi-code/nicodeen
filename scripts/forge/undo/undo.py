@@ -90,6 +90,7 @@ def _title(state: dict[str, Any]) -> str:
     said = {"turn": f"before “{label}”" if label else "before a prompt",
             "command": f"before running “{label}”" if label else "before a command",
             "passed": f"passed {label}",
+            "aside": f"with {label}",
             "saved": f"saved as “{label}”" if label else "saved by hand"}.get(state["kind"], label)
     return " · ".join((str(state["id"]), _wording.when(datetime.fromisoformat(state["at"])), said)) + (
         " (taken back)" if state.get("undone") else "")

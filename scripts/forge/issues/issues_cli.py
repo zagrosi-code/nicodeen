@@ -39,7 +39,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     command.add_argument("--from", dest="source", metavar="FILE", help="Verdicts as a JSON list; - reads them from standard input.")
 
     command = add("ready", "The issues that are ready to build now, those that others wait for first.", "issue_sort")
-    command.add_argument("--brief", metavar="FILE", help="Also write them as a new brief, for the project skill: one part for each issue, each requirement with its source.")
+    command.add_argument("--brief", dest="out", metavar="FILE", help="Also write them as a new brief, for the project skill: one part for each issue, each requirement with its source.")
 
     command = add("left", "What a build left open, each with its place, as material for new issues.", "issue_left")
     command.add_argument("--planning-dir", required=True, help="A plan's folder, or a project's.")

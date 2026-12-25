@@ -12,8 +12,7 @@ How to change this repository. Codex reads this file directly, Claude Code throu
   [its modules](#modules) in `scripts/forge/`. It uses only the Python 3.11
   standard library; add no dependencies.
 - `tests/`: the pytest suite.
-- `tools/`: release and manifest tools, the native host smoke test and the trial
-  harnesses. `tools/package.json` pins the TypeScript compiler some tests use.
+- `tools/`: release and manifest tools, the native smoke test and trial harnesses. `tools/package.json` pins the TypeScript compiler some tests use.
 - `docs7/`: the [public guides](https://zagrosi-code-nicodeen.docs7.io/), which go
   live on every merge to `main`. `context7.json` picks what Context7 indexes.
 - `docs/`: reference pages and the changelog, `docs/releases.md`. Git ignores
@@ -21,7 +20,7 @@ How to change this repository. Codex reads this file directly, Claude Code throu
 - `examples/`: the [first task](examples/first-task/README.md), example briefs and
   the plans `eval-suite` scores in CI.
 - `assets/`: the icon and two README pictures. The rest are at `refs/readme/media`.
-- `evals/`: `claude plugin eval` cases that check which skill a request starts.
+- `evals/`: `claude plugin eval` cases: which skill a request starts.
 - `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `gemini-extension.json`:
   host manifests and marketplaces.
 
@@ -36,6 +35,7 @@ its `__init__.py`:
 - `undo`: saved states and lost files
 - `project`, `plan`, `implement`: the skills' phases
 - `parallel`: one plan, built by several agents
+- `overnight`: unattended builds
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
 - `changes`: what changed in Git, by whom and why

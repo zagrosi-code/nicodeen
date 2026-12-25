@@ -655,11 +655,12 @@ def _size(path: Path) -> float:
 
 
 @contextmanager
-def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every_file: bool = False,
+def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *, kept: bool, every_file: bool = False,
                    max_file_bytes: int | None = None) -> Generator[dict[str, str], None, None]:
     """Git's environment over a scratch copy of the index that reads hidden entries again and holds the untracked
-    files Git does not ignore, added with `add` options: the code, test and config files the scan reads, or with
-    `every_file` all of them, each at most `max_file_bytes` when given. The real index stays untouched."""
+    files Git does not ignore: the code, test and config files the scan reads, or with `every_file` all of them, each at
+    most `max_file_bytes` when given. The real index stays untouched. Their content is `kept` in the repository, or they are
+    there by name only, and Git writes nothing into it."""
     from ..core.tool_files import in_tool_folder
 
     with _refuse("integrity-git-failed"):
@@ -675,10 +676,13 @@ def _scratch_index(target_dir: Path, excluded: tuple[str, ...], *add: str, every
             revealed = stack.enter_context(_diffs.revealed_index(target_dir))
         # Pairing works per hunk, so neither `GIT_DIFF_OPTS` nor `diff.interHunkContext` may widen or merge them.
         env = {key: value for key, value in revealed.items() if key != "GIT_DIFF_OPTS"}
+        if not kept:
+            with _refuse("integrity-git-failed"):
+                env = stack.enter_context(_diffs.writing_elsewhere(target_dir, env))
         if untracked:
-            _checked(_git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add", *add,
-                          "--pathspec-from-file=-", "--pathspec-file-nul", env=env, stdin=b"\0".join(untracked)),
-                     "list untracked files")
+            _checked(_git(target_dir, "--literal-pathspecs", "-c", "core.splitIndex=false", "add",
+                          *(() if kept else ("--intent-to-add",)), "--pathspec-from-file=-", "--pathspec-file-nul", env=env,
+                          stdin=b"\0".join(untracked)), "list untracked files")
         yield env
 
 
@@ -688,8 +692,8 @@ def collect_changes(target_dir: Path, base: str, excluded: tuple[str, ...] = (),
     count as added: those the scan reads, or with `every_file` all of them, but none under `excluded`, whose tracked
     files callers leave out. Git diffs a file over `max_file_bytes` as binary, so it keeps its path but no lines."""
     limit = ("-c", f"core.bigFileThreshold={max_file_bytes}") if max_file_bytes is not None else ()
-    # Intent-to-add entries let rename detection pair files moved without `git add`.
-    with _scratch_index(target_dir, excluded, "--intent-to-add", every_file=every_file) as env:
+    # Files that are there by name let rename detection pair those moved without `git add`.
+    with _scratch_index(target_dir, excluded, kept=False, every_file=every_file) as env:
         diff = _checked(_git(target_dir, *limit, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1",
                              "--inter-hunk-context=0", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
                              "--submodule=short", "--relative", base, "--", env=env), "diff the change")
@@ -715,7 +719,7 @@ def start_snapshot(planning_dir: Path, target_dir: Path, every_file: bool = Fals
     untracked files over `max_file_bytes`, which that check reads by path only; None when that is the tree of `HEAD`.
     Setup allows uncommitted edits, and the change is read from this so edits made before the work are not part of
     it."""
-    with _scratch_index(target_dir, _excluded(planning_dir, target_dir), every_file=every_file,
+    with _scratch_index(target_dir, _excluded(planning_dir, target_dir), kept=True, every_file=every_file,
                         max_file_bytes=max_file_bytes) as env:
         _checked(_git(target_dir, "-c", "core.splitIndex=false", "add", "--update", "--", ".", env=env),
                  "snapshot uncommitted edits")

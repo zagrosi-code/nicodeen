@@ -198,6 +198,9 @@ def _cells(line: str) -> list[str]:
 
 
 def clean(cell: str) -> str:
-    return cell.strip().strip("`*_ ")
+    """A cell without the marks around all of it. Those of a name at one of its ends stay whole."""
+    text = cell.strip().strip("*_ ")
+    span = re.fullmatch(r"(`+)(?!`)(.*)(?<!`)\1", text)
+    return span[2].strip() if span and span[1] not in re.findall("`+", span[2]) else text
 
 

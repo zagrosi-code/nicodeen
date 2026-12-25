@@ -191,6 +191,11 @@ def _left_out(path: str, name: str, info: os.stat_result, hidden: bool) -> str |
     return None
 
 
+def stands(root: Path, name: str) -> bool:
+    """Whether something is at a path itself, and not behind a link that took the place of a folder."""
+    return os.path.lexists(root / name) and not any(_storage.linked(root / folder) for folder in folders_above(name))
+
+
 def through_link(store: Store, folder: str, links: dict[str, bool]) -> bool:
     if folder not in links:
         links[folder] = through_link(store, folder.rpartition("/")[0], links) or _storage.linked(store.root / folder)

@@ -26,6 +26,7 @@ from ..changes import diffs
 from ..core import command_args, git_files, managed_path, policy, redaction, storage, wording
 from ..core.child_process import execute
 from ..core.throwaway import ThrowawayFolder
+from ..overnight import unattended
 from ..plan import gates
 from ..testing import project_copy, proof_inputs, sealed
 from ..testing.sealed import SealError
@@ -289,6 +290,7 @@ class Side:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("w", encoding="utf-8", newline="") as handle:
                     handle.write(text)
+            unattended.check_command(probe["argv"], self.copy)
             result = execute(self.program(probe["argv"]), self.copy, prompt=probe["stdin"],
                              timeout=limit, env=self.env, inherit_env=False, output_limit=OUTPUT_LIMIT)
             if error := _failed(result, limit):
@@ -425,6 +427,8 @@ def run(args) -> int:
                 "the flags with git update-index --no-assume-unchanged or --no-skip-worktree, then run the check again.")
         if args.approve != digest:
             return _approval(args, planning, target, declared, digest, base_ref)
+        if declared["python"]:
+            unattended.check_command(declared["python"], target)
         started, started_at = time.monotonic(), storage.now_iso()
         # No verification lock: implement-verify holds it while it captures this command, so a divergence can stand
         # as a section's failed receipt. Writes are atomic, and the snapshot check below catches concurrent edits.

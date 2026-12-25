@@ -19,6 +19,7 @@ from ..core import quality as _quality
 from ..core import session as _session
 from ..core import storage as _storage
 from ..issues import issue_record as _issue_record
+from ..project import questions as _questions
 from . import ownership as _ownership
 from . import planning_contract as _contract
 from . import sections as _sections
@@ -277,8 +278,9 @@ PROJECT_RECORDS = (PROJECT_BRIEF_FILE, _issue_record.RECORD)  # That, and what t
 
 
 def is_project_record(name: str) -> bool:
-    """Whether a path is some project's saved brief or issues, which no receipt counts as source."""
-    return f"/{name}".endswith(tuple(f"/{record}" for record in PROJECT_RECORDS))
+    """Whether a path is some project's saved brief, its issues or a question about it, which no receipt counts as source."""
+    folder, _, file = f"/{name}".rpartition("/")
+    return f"/{name}".endswith(tuple(f"/{record}" for record in PROJECT_RECORDS)) or folder.endswith(f"/{_questions.FOLDER}") and file.endswith(".json")
 
 
 def _project_session(path: Path) -> dict[str, Any]:

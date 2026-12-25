@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from itertools import takewhile
@@ -16,11 +17,12 @@ from typing import Any
 
 from ..core import policy as _policy
 from ..core import storage as _storage
-from .undo_scan import FILE_LIMIT, UNREADABLE, folders_above, scan_files
+from .undo_scan import FILE_LIMIT, UNREADABLE, folders_above, lineage, scan_files
 from .undo_store import (LOCK_SECONDS, Store, UndoError, ask_git, drop_references, find_store, join_names, name_tree,
                          object_sizes, open_store, run_git, scratch_index, split_names, still_there)
 
 KEEP, KEEP_DAYS = 200, 14
+ASIDE_DAYS = 90  # For what an unattended build set aside until the user has answered.
 STORE_LIMIT = 1024 * 1024 * 1024  # Bytes that only states before the newest need; past it, the older half of them goes.
 TIDY_EVERY = 20  # States between looks at those bytes.
 # Content that nothing names stays for so long, as the finish check may have noted it for a turn; in a store that is full
@@ -129,11 +131,16 @@ def _holds_all(store: Store, state: dict[str, Any], tree: str, facts: dict[str, 
 
 
 def save_present(store: Store, saved: dict[str, Any], kind: str, label: str = "", session: str | None = None,
-                 present: tuple[str, dict[str, Any]] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+                 present: tuple[str, dict[str, Any]] | None = None,
+                 aside: Mapping[str, str | None] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """Save the present state and return it with its facts. A state that holds the same files stands for a command or
-    for the present before going back, and a turn that changed nothing gives its place to the session's next one. The caller
-    holds the lock."""
+    for the present before going back, and a turn that changed nothing gives its place to the session's next one. Where some
+    files are about to be set `aside`, its facts name those of them that it holds, each with the tree of the project's Git that it is
+    put back from, or None for the last commit. The caller holds the lock."""
     tree, facts = present or observe(store)
+    if aside:
+        out = {store.same(name.rstrip("/")) for name in facts["left_out"]}
+        facts = {**facts, "aside": {name: tree for name, tree in aside.items() if out.isdisjoint(map(store.same, lineage(name)))}}
     states, number = saved["states"], saved["next"]
     alike = takewhile(lambda state: _holds_all(store, state, tree, facts), reversed(states))
     if kind in ("command", "undo") and (latest := next(alike, None)):
@@ -161,10 +168,13 @@ def tidy(store: Store, saved: dict[str, Any]) -> None:
     """Drop states past the limits, with the content only they held; failing to is no reason to fail a save. The newest
     stays, and so do those of an undo that has not finished."""
     states, newest, stopped = saved["states"], saved["states"][-1], stopped_undo(saved)
-    spared = {newest["id"], stopped.get("first"), *(goal for goal, _ in stopped.get("picks", ()))}
-    oldest = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
+    now = datetime.now(timezone.utc)
+    recent = {state["id"] for state in states if now - datetime.fromisoformat(state["at"])
+              <= timedelta(days=ASIDE_DAYS if state["kind"] == "aside" else KEEP_DAYS)}
+    spared = {newest["id"], stopped.get("first"), *(goal for goal, _ in stopped.get("picks", ())),
+              *(state["id"] for state in states if state["kind"] == "aside" and state["id"] in recent)}  # Only they hold that work.
     keep = [state for number, state in enumerate(states, KEEP - len(states))
-            if state["id"] in spared or number >= 0 and datetime.fromisoformat(state["at"]) >= oldest]
+            if state["id"] in spared or number >= 0 and state["id"] in recent]
     try:
         full = newest["id"] % TIDY_EVERY == 0 and _older(store, newest) > STORE_LIMIT
         if full:
@@ -202,12 +212,12 @@ def _forget_removed(store: Store) -> None:
             shutil.rmtree(left) if left.is_dir() else left.unlink(missing_ok=True)
 
 
-def save(target: str | os.PathLike[str], kind: str, label: str = "",
-         session: str | None = None) -> tuple[dict[str, Any], dict[str, Any], Store]:
+def save(target: str | os.PathLike[str], kind: str, label: str = "", session: str | None = None,
+         aside: Mapping[str, str | None] | None = None) -> tuple[dict[str, Any], dict[str, Any], Store]:
     store = open_store(target)
     with _storage.file_lock(store.log, LOCK_SECONDS):
         saved = read_states(store)
-        state, facts = save_present(store, saved, kind, label, session)
+        state, facts = save_present(store, saved, kind, label, session, aside=aside)
         tidy(store, saved)
         return state, facts, store
 

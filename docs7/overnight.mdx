@@ -1,0 +1,133 @@
+---
+title: "Let Claude Code or Codex build overnight, unattended, without stopping for questions"
+sidebarTitle: Build overnight
+description: Leave an agent to build a large project while you sleep. It starts a fresh session for each part, waits out usage limits, saves what only you can decide, and reports on one page in the morning.
+---
+
+An agent left alone stops at its first question, or guesses. nicodeen saves the question, builds everything that
+doesn't depend on the answer, and tells you in the morning.
+
+```text
+Use nicodeen to keep building planning/shop until 7:00 and don't stop for questions.
+```
+
+You need a Git project without a [team board](/team), and a brief that is [split into units](/large-projects). Each gets
+a fresh session.
+
+## Agree to what it may do
+
+First you see what the run may do. Nothing starts until you say yes. Shortened:
+
+```text
+Build planning/shop with Claude Code while nobody watches: 3 units left (01-cart, 02-returns, 03-receipts)
+
+It may
+  - change files in /work/app, and commit on overnight/shop, a new branch from main
+  - run `npm run test`, with any arguments
+On questions, it
+  - Decides by itself and logs it: names in the code; how the code is organized inside; how it is tested; …
+  - Asks, and goes on with its recommendation until you answer: libraries and services; public APIs, options and file formats; …
+  - Asks, and builds nothing that depends on it until you answer: anything that spends money; deleting what cannot be restored; …
+It may not
+  - answer a question for you, change your brief or .nicodeen/config.json, rewrite commits or leave the branch
+  - push, release, deploy or publish
+It ends
+  - at 07:00
+  - when everything is built, or waits for your answer
+```
+
+Say what else it needs, such as “it may run `npm install`”. Then plug the computer in and leave the lid open. Until the
+run ends, work in a copy outside this folder, but ask, answer and stop here. It goes on when you close the terminal.
+When your plan's usage runs out, it waits for the reset, if that comes before its end. After a crash or a restart, the
+same command picks it up.
+
+## Read the report
+
+```text
+Use nicodeen to tell me where planning/shop stands.
+```
+
+Ask at any time:
+
+```text
+2 of 3 units built, 1 question for you.
+
+Waits for you
+  return-shipping (money, REQ-002; holds back 02-returns)
+    Who pays return shipping?
+      a  The customer pays return shipping. (recommended) No label service is needed.
+      b  The shop pays return shipping. It needs a carrier account.
+
+Built
+  01-cart: REQ-001 proven
+  02-returns: not started; waits for return-shipping
+  03-receipts: REQ-003 checked
+
+Decided for you
+  receipt-format: “Receipts are PDF files.” until you say otherwise. Another answer builds again: 03-receipts.
+```
+
+| Word | What it means |
+| --- | --- |
+| Proven | A test failed before the change and passes now |
+| Checked | Its check ran and passed |
+| Claimed | The agent says so, and no check showed it |
+
+Below come refused commands, unfinished work it set aside or committed, the cost and the next step.
+
+## Answer in a word
+
+```text
+Use nicodeen: return-shipping b. And receipts as plain text, not PDF.
+```
+
+The answer goes into your brief, and only what it changes is built again. A decision it took for you changes the
+same way. During a run, the answer is taken in after the current session. After a run, say “keep building” again.
+
+## Choose who decides what
+
+Say “use nicodeen to ask me before it adds a library”, or edit `.nicodeen/config.json`:
+
+```json
+{ "decisions": { "dependencies": "wait", "wording": "assume" } }
+```
+
+| Level | The agent | By default |
+| --- | --- | --- |
+| `decide` | Decides and logs it | `naming`, `structure`, `tests`, `defaults`, `wording` |
+| `assume` | Asks, and goes on with its recommendation | `dependencies`, `interface`, `schema`, `scope` |
+| `wait` | Asks, and builds nothing that depends on it | `money`, `data`, `security`, `legal`, `publishing` |
+
+Money, deleted data and published work can't be assumed. A session can't widen the levels you agreed to.
+
+## When it stops trying
+
+A unit is left to you, with what was tried, when the same check fails the same way in two sessions, a check passes and
+then fails on the same files, or a whole session changes nothing that counts. Its unfinished files are set aside, with
+the command that brings them back, and the next unit goes on. A failed check gets one more try if other units changed
+the code since.
+
+## Keep it safe
+
+Claude Code runs only the commands you agreed to, whatever your settings allow. It goes by their names: one that says it
+deploys, publishes or deletes data needs its own yes, even after one to `npx`. An option or `npm run ship` can do that
+unseen, so know what you allow. Files that Git ignores and no tool could make again, such as a local database, are copied
+first, up to 200 MB; the report names each that changed.
+
+A test can still do whatever its code does. For a stricter line, add “in a sandbox”: commands then write only in the
+project and reach no network. Codex always works like that, and the run commits for it.
+
+On a plan you pay nothing extra. Claude Code never goes on with paid credits unless your policy leaves `money` to it;
+Codex doesn't say when it uses them. With an API key, it asks for a limit first.
+
+## Run it by hand
+
+```bash
+helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)
+python3 "$helper" overnight start --path planning/shop --until 07:00 --allow "npm install" --pretty
+python3 "$helper" overnight report --pretty
+python3 "$helper" question answer return-shipping b --pretty
+python3 "$helper" overnight stop --pretty
+```
+
+The first shows what you agree to, with the command that starts it. Leave out `--pretty` for JSON.

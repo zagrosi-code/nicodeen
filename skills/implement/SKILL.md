@@ -69,7 +69,7 @@ user-supplied cumulative verification time or a saved allowance, follow
 3. Avoid speculative layers. Preserve validation, authorization, integrity, ownership, and rollback.
 4. Capture targeted checks with
    `implement-verify --planning-dir "{planning_dir}" --target-dir "{target_dir}" --section "{section}" -- <command argv>`,
-   as literal argv; set environment variables in the host shell first, never after `--`. First rerun required
+   as literal argv; set variables in the host shell first, or with `env NAME=value` after `--`. First rerun required
    compatibility checks with `--stage candidate`. Never run the full suite per section; if the last section
    does, add `--integration` so Finish reuses that result. Give each capture a host timeout above its
    `--timeout` (default 540 s; Claude Code's shell defaults to 120 s, at most 600 s in the foreground), or run

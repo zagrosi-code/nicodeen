@@ -653,6 +653,56 @@ def test_an_ignored_file_goes_back_only_when_named(project, prompt, undo):
     assert (project / ".env").read_text() == "KEY=1\n" and not (project / "new.log").exists()
 
 
+def test_work_that_a_build_set_aside_comes_back_but_for_what_changed_since(forge, repo, undo):
+    write(repo, {"src/a.txt": "half\n", "src/c.txt": "half\n", "src/new.txt": "half\n"})
+    (repo / "src/b.txt").unlink()
+    names = [f"src/{name}.txt" for name in ("a", "b", "c", "new")]
+    forge.undo_save.save(repo, "aside", "what a build left", aside=dict.fromkeys(names))
+    git(repo, "checkout", "-q", "HEAD", "--", "src")
+    (repo / "src/new.txt").unlink()
+    write(repo, {"src/a.txt": "newer\n", "src/c.txt": "another\n", "src/other.txt": "other\n"})
+    before = disk(repo)
+    done = undo("restore", "1")
+    assert (done["back"], done["removed"], done["changed"]) == (["src/new.txt"], ["src/b.txt"], []) and "warnings" not in done
+    assert done["kept"] == {"changed since it was set aside; name it with --path to go back to that all the same":
+                            {"files": 2, "first": ["src/a.txt", "src/c.txt"]}}
+    assert disk(repo) == {**{name: body for name, body in before.items() if name != "src/b.txt"}, "src/new.txt": b"half\n"}
+    said = undo("restore", "1", code=1)
+    assert said["error_code"] == "undo-nothing-to-undo"
+    assert "All that is not back yet of state 1 changed since it was set aside: src/a.txt, src/c.txt." in said["error"]
+    assert "-newer\n+half\n" in undo("show", "1", "--diff", "--path", "src/a.txt")["diff"]
+    undo("restore")
+    assert disk(repo) == before, "It can be taken back like any other."
+    undo("restore", "1", "--path", "src/a.txt", "--path", "src/c.txt")
+    undo("restore", "1")
+    assert disk(repo) == {**{name: body for name, body in before.items() if name != "src/b.txt"},
+                          **dict.fromkeys(["src/a.txt", "src/c.txt", "src/new.txt"], b"half\n")}
+    assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
+
+
+@POSIX
+def test_whether_a_file_can_be_run_belongs_to_what_a_build_set_aside(forge, repo, undo):
+    script = repo / "src/a.txt"
+    script.chmod(0o755)
+    forge.undo_save.save(repo, "aside", "what a build left", aside={"src/a.txt": None})
+    git(repo, "checkout", "-q", "HEAD", "--", "src")
+    assert not os.access(script, os.X_OK) and undo("restore", "1")["changed"] == ["src/a.txt"] and os.access(script, os.X_OK)
+    assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
+
+
+@POSIX
+def test_a_file_is_back_on_a_disk_that_does_not_know_which_can_be_run(forge, repo, undo):
+    """As on a memory stick, or on a Windows disk in WSL: every file can be run there, and Git's own setting says so."""
+    script = repo / "src/a.txt"
+    write(repo, {"src/a.txt": "half\n"})
+    forge.undo_save.save(repo, "aside", "what a build left", aside={"src/a.txt": None})
+    git(repo, "checkout", "-q", "HEAD", "--", "src")
+    git(repo, f"--git-dir={forge.undo_store.find_store(repo).folder}", "config", "core.fileMode", "false")
+    undo("restore", "1")
+    script.chmod(0o755)
+    assert undo("restore", "1", code=1)["error"] == "What was set aside in state 1 is back."
+
+
 def test_what_no_state_holds_is_never_touched(forge, project, prompt, undo, monkeypatch):
     forge.patch(monkeypatch, "undo", "FILE_LIMIT", 100)
     write(project, {"video.bin": "v" * 200})
@@ -1038,6 +1088,18 @@ def test_what_was_renamed_only_in_case_comes_back(repo, prompt, undo, ignorecase
     assert undo("restore", code=1)["error_code"] == "undo-nothing-to-undo"
     undo("restore", str(done["saved_before"]))
     assert disk(repo) == after
+
+
+def test_a_folder_in_the_place_of_a_file_named_in_another_case_goes_and_comes_back(project, prompt, undo):
+    write(project, {"Tool": "one\n"})
+    before = disk(project)
+    prompt("make it a folder")
+    (project / "Tool").unlink()
+    write(project, {"tool/main.py": "two\n"})
+    after = disk(project)
+    done = undo("restore")
+    assert disk(project) == before and not done["kept"]
+    assert not undo("restore", str(done["saved_before"]))["kept"] and disk(project) == after
 
 
 @CLOSABLE

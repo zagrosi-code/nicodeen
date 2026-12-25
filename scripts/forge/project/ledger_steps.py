@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from ..core.command_args import command
-from ..implement import state_first
-from . import brief
+from ..implement import state, state_first
+from . import brief, questions
 from .unit_evidence import Unit
 
 # The section states that lead the next action, in the order it takes them.
@@ -73,12 +73,13 @@ def evidence_action(project_dir: Path,
     """The first step section evidence asks for, across units in manifest order: a failing rerun, changed evidence
     of a done unit, a record that no longer validates, then a section waiting for the user's ruling. A unit still
     building or finishing reaches changed evidence through its own Finish, whose integration run follows its last
-    record."""
+    record. One that needs the user's answer first is left alone until then."""
     for wanted in EVIDENCE_ORDER:
         for split, unit, row in units:
-            if wanted == "stale" and unit.state != "done":
+            if "waits_for" in row or wanted == "stale" and unit.state != "done":
                 continue
-            names = [name for name, entry in unit.sections.items() if entry["state"] == wanted]
+            names = [name for name, entry in unit.sections.items()
+                     if entry["state"] == wanted and entry["status"] != questions.WAITING]
             if not names:
                 continue
             listed = ", ".join(names)
@@ -100,6 +101,10 @@ def evidence_action(project_dir: Path,
                         row["commands"]["status"]
                 reason = "its record no longer validates" if len(names) == 1 else "their records no longer validate"
                 return f"record {split}'s {listed} again: {reason}", row["commands"]["status"]
+            for name, found in state.unproven_sections(project_dir / split, names).items():
+                if ruling := questions.ruled(project_dir, f"{split}/{name}", found["reason"]):
+                    return (f"reopen {split}'s {name} with implement-progress --stage started, and go on by the user's ruling: "
+                            f"“{ruling}”"), row["commands"]["status"]
             return f"ask the user to rule on {split}'s blocked or disputed {listed}", row["commands"]["status"]
     return None
 
@@ -116,12 +121,25 @@ def unsaved_action(project_dir: Path, units: list[dict[str, Any]],
             "no change to it in the brief shows"), command("postflight", "--phase", "project", "--planning-dir", str(project_dir), "--strict")
 
 
+def workable(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The units with work left that can go on. One that needs the user's answer first cannot, and neither can those
+    that depend on it while no section of it is built; what an answer changes later is for the changed requirement to say."""
+    left = {unit["unit"]: unit for unit in units if unit["state"] != "done" and not unit.get("finished")}
+    stopped = {name for name, unit in left.items() if unit.get("waits_for")}
+    while more := {name for name, unit in left.items() if name not in stopped and any(
+            other in stopped and not left[other].get("begun") for other in unit["depends_on"])}:
+        stopped |= more
+    return [unit for name, unit in left.items() if name not in stopped]
+
+
 def unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
                 unchecked: list[str]) -> tuple[str, list[str] | None]:
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
     unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
     prove each requirement; `unchecked` names done units' sections whose records hashed no files."""
-    waiting = next((unit for unit in units if unit["state"] != "done" and not unit.get("finished")), None)
+    waiting = next(iter(workable(units)), None)
+    if waiting is None and (asked := sorted({name for unit in units for name in unit.get("waits_for", ())})):
+        return f"ask the user: every unit left waits for the answer to {', '.join(asked)}", None
     if waiting is None:
         if uncovered := [row for row in requirements if row["state"] == "uncovered"]:
             split = uncovered[0]["unit"]
