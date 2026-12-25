@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Container, Hashable
+from collections.abc import Container, Hashable, Iterator
 from difflib import SequenceMatcher
 from itertools import accumulate
 import re
@@ -14,6 +14,7 @@ ALIKE = 0.34  # Of the words, classes and parts of two elements, how much they s
 LEVEL = 0.3  # What the same tag and classes count for, or the same parts in rows that have the same.
 DIGIT = re.compile(r"\d")
 WIDE = 80  # Neighbours that are compared one by one. In a longer row those with the same tag and classes find each other in their order.
+BOXES = 3  # How many boxes that were put around something at once are seen through, and how many of what is in one tell.
 
 
 class Pairs(dict[int, int]):
@@ -108,7 +109,8 @@ class _Match:
         return found
 
     def alike(self, olds: list[int], news: list[int]) -> list[tuple[int, int]]:
-        """Pair neighbours that were rewritten, in their order, so that they have most in common: much of the same in them, their tag and classes, or the same parts where there are as many as before."""
+        """Pair neighbours that were rewritten, in their order, so that they have most in common: much of the same in them, their tag and classes, or the same parts where there are as many as before.
+        Where some were put in a box, or taken out of one, they are paired and not the box."""
         def shape(tree: _Tree, at: int) -> tuple[str, ...]:
             return tree.kin[at].tag, *(tree.kin[kid].tag for kid in tree.below[at])
 
@@ -121,14 +123,31 @@ class _Match:
         def weight(bag: Counter[str]) -> float:  # What all rows say tells none of them, and a number less than a name.
             return sum(count * min(1, 2 / often[word]) * (0.25 if DIGIT.search(word) else 1) for word, count in bag.items())
 
-        whole = [[weight(bag) for bag in row] for row in bags]
+        def share(one: Counter[str], other: Counter[str]) -> float:
+            return 2 * weight(one & other) / (weight(one) + weight(other) or 1)
+
+        def opened(tree: _Tree, row: list[int], made: list[Counter[str]], other: _Tree, rest: list[int], known: list[Counter[str]]) -> list[int]:
+            """A row with what is in a box in place of the box, where that is what the other row holds and nothing there has more in common with the box itself."""
+            kept, found, keys = defaultdict(list), [], [self.key(tree, at, 3) for at in row]
+            for at, bag in zip(rest, known):
+                kept[self.key(other, at, 3)].append(bag)
+            for at, bag, own in zip(row, made, keys):
+                rival = max((weight(one & bag) for key, those in kept.items() if key[0] == own[0] and key not in keys for one in those), default=0)  # What the box may be itself, by another class now.
+                around = own not in kept and any(share(one, held) >= ALIKE and weight(one & held) >= rival for key, held in self.inside(tree, at, kept) for one in kept[key])
+                found += tree.below[at] if around else [at]
+            return found
+
+        if (inside := opened(self.new, news, bags[1], self.old, olds, bags[0])) != news:
+            return self.align(olds, inside)
+        if (inside := opened(self.old, olds, bags[0], self.new, news, bags[1])) != olds:
+            return self.align(inside, news)
         best = [[0.0] * (len(news) + 1) for _ in range(len(olds) + 1)]  # The most that the rows from here on can have in common.
         common = [[0.0] * len(news) for _ in olds]
         for i, old in reversed([*enumerate(olds)]):
             for j, new in reversed([*enumerate(news)]):
                 if self.old.kin[old].tag == self.new.kin[new].tag:
-                    share = 2 * weight(bags[0][i] & bags[1][j]) / (whole[0][i] + whole[1][j] or 1)
-                    common[i][j] = share + LEVEL if level or self.key(self.old, old, 3) == self.key(self.new, new, 3) else share if share >= ALIKE else 0
+                    much = share(bags[0][i], bags[1][j])
+                    common[i][j] = much + LEVEL if level or self.key(self.old, old, 3) == self.key(self.new, new, 3) else much if much >= ALIKE else 0
                 best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + common[i][j] if common[i][j] else 0)
         found, i, j = [], 0, 0
         while i < len(olds) and j < len(news):
@@ -138,6 +157,16 @@ class _Match:
             else:
                 i, j = (i + 1, j) if best[i][j] == best[i + 1][j] else (i, j + 1)
         return found
+
+    def inside(self, tree: _Tree, box: int, keys: Container[Hashable]) -> Iterator[tuple[Hashable, Counter[str]]]:
+        """The first few elements in a box, or in boxes in it, that have one of these tags and classes: that, and what each is made of."""
+        row, often = [box], Counter()
+        for _ in range(BOXES):
+            row = [kid for one in row for kid in tree.below[one]]
+            for one in row:
+                if (key := self.key(tree, one, 3)) in keys and often[key] < BOXES:
+                    often[key] += 1
+                    yield key, tree.bag(one)
 
     def rejoin(self) -> None:
         """Find what went to another place: with all that is in it, by its name, or by its words; then the boxes around what was found."""
@@ -161,7 +190,7 @@ class _Match:
                     self.pair(old, new)
 
     def box(self) -> None:
-        """Tell what only got or lost a box around it from what went away: it stands in the same order with all else that the same element holds."""
+        """Tell what only got or lost a box around it, be it among what went away: it stands in the same order with all else that the same element holds."""
         def home(tree: _Tree, at: int, known: Container[int]) -> int:
             while (at := tree.kin[at].up) in tree.kin and at not in known:
                 pass
@@ -172,13 +201,14 @@ class _Match:
             if at in self.was:
                 rows[home(self.new, at, self.was)].append(at)
         order = {at: place for place, at in enumerate(self.old.kin)}
+        found = self.was.away | {at for at, was in self.was.items() if any(up in tree.kin and up not in known for tree, up, known in ((self.new, self.new.kin[at].up, self.was), (self.old, self.old.kin[was].up, self.now)))}
         for holds, row in rows.items():
-            if self.was.away.isdisjoint(row):
+            if found.isdisjoint(row):
                 continue
             places = [order[self.was[at]] for at in row]
             before, behind = [-1, *accumulate(places, max)], [*accumulate(places[::-1], min)][::-1][1:] + [len(order)]
             self.was.boxed |= {at for at, place, low, high in zip(row, places, before, behind)
-                               if at in self.was.away and low < place < high and home(self.old, self.was[at], self.now) == self.was.get(holds, -1)}
+                               if at in found and low < place < high and home(self.old, self.was[at], self.now) == self.was.get(holds, -1)}
         self.was.away -= self.was.boxed
 
 

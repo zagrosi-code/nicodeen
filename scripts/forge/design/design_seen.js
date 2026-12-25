@@ -1,7 +1,7 @@
 // Lists what a page shows, so that two versions of it can be compared. compare_visit.py runs it and pins this file by its digest.
 // The first call in a page gives every element. Later ones give those in sight that are new or no longer as they were then. `wrote` is what `design_wrote.js` holds, and `source` and `stale`
-// are what that asks for. `base` is what the site's address has after its host. A call for the `opening` of a page, before anybody scrolls it, does not count as the first.
-(wrote, source = "", stale = [], meant = [], base = "", opening = false) => {
+// are what that asks for. `base` is what the site's address has after its host. A call for the `opening` of a page, before anybody scrolls it, does not count as the first. One for its `ending` comes last.
+(wrote, source = "", stale = [], meant = [], base = "", opening = false, ending = false) => {
   const INHERITED =
       "color font-family font-size font-weight font-style font-stretch font-variant font-feature-settings font-variation-settings line-height letter-spacing word-spacing " +
       "text-transform text-align text-indent text-shadow text-wrap text-underline-offset white-space word-break overflow-wrap hyphens list-style-type list-style-position list-style-image " +
@@ -18,6 +18,7 @@
     DRAWN = ["img", "svg", "canvas", "video", "iframe", "object", "embed", "input", "select", "textarea", "meter", "progress"],
     INK = "fill stroke stroke-width stroke-linecap stroke-linejoin fill-opacity stroke-opacity stop-color stop-opacity font-size font-family font-weight".split(" "),
     SHAPE = "stroke-dasharray stroke-dashoffset opacity fill-rule display visibility transform text-anchor filter clip-path mask offset-distance d x y width height cx cy r rx ry".split(" "),
+    SIZED = /^(?:c?[xy]|r[xy]?|width|height)$/,  // Which a chart gives as a share of its room.
     LENT = ["filter", "backdrop-filter", "clip-path", "mask-image"],  // What an element may take from a definition elsewhere on the page.
     MUTE = /^(class|id|style|role|focusable|tabindex|(data|aria|xmlns)\b.*)$/;
   const names = [INHERITED, OWN, WRITTEN].map(list => list.split(" "));
@@ -46,9 +47,10 @@
     return el.type === "range" ? share((el.value - (el.min || 0)) / ((el.max || 100) - (el.min || 0))) : ["file", "hidden"].includes(el.type) ? "" : (el.value || el.placeholder).replace(/\n/g, " ↵ ");
   };
   const share = part => (Number.isFinite(part) ? `${round(part * 100)}%` : ""), gauge = el => (el.localName === "meter" ? share((el.value - el.min) / (el.max - el.min)) : el.position < 0 ? "" : share(el.position));
-  // Where somebody has words go on in the next line is part of them. An empty line before or after them, or where there are none, only makes room.
+  // Where somebody has words go on in the next line is part of them, and so is a space that holds two together, or a thinner one. An empty line before or after them, or where there are none, only makes room.
   const keeps = el => getComputedStyle(el).getPropertyValue("white-space-collapse") !== "collapse",
-    all = el => clean([...el.childNodes].map((node, _, { length }) => (node.nodeType === 3 ? (length === 1 && /^\s*\u00a0\s*$/.test(node.data) ? "↵" : node.data.includes("\n") && keeps(el) ? node.data.replace(/\n/g, " ↵ ") : node.data) : node.localName === "br" && getComputedStyle(node).display !== "none" ? " ↵ " : " ")).join("")),
+    spaced = text => { const all = text.replace(/[ \t\n\r\f]+/g, " ").replace(/^ | $/g, ""); return /\S/.test(all) ? all : ""; },
+    all = el => spaced([...el.childNodes].map((node, _, { length }) => (node.nodeType === 3 ? (length === 1 && /^\s*\u00a0\s*$/.test(node.data) ? "↵" : node.data.includes("\n") && keeps(el) ? node.data.replace(/\n/g, " ↵ ") : node.data) : node.localName === "br" && getComputedStyle(node).display !== "none" ? " ↵ " : " ")).join("")),
     text = el => all(el).replace(/^(?:↵ ?)+|(?: ?↵)+$/g, ""), empty = el => all(el).split("↵").length - text(el).split("↵").length;
   const words = el =>
     cut(["input", "select", "textarea"].includes(el.localName) ? clean(typed(el))
@@ -63,18 +65,21 @@
     const other = part.localName === "use" && document.getElementById(address(part).replace("#", ""));
     return other && !known.has(other) ? [part, ...parts(other, known.add(other))] : [part];
   });
-  // A part's shape, its ink with whatever else a rule gives it but what is as in the text around, and all of that ink. What it takes from a definition, such as a gradient, goes to the set of what was `lent`.
+  // A part's shape, its ink with whatever else a rule gives it but what is as in the text around, and all of that ink: first that of its lines, then that of its letters.
+  // What it takes from a definition, such as a gradient, goes to the set of what was `lent`.
   const strokes = (part, around, lent) => {
-    const s = getComputedStyle(part), given = [s.color, ...INK.slice(-3).map(name => around.getPropertyValue(name))], shape = [part.localName], ink = [], all = [];
+    const s = getComputedStyle(part), shape = [part.localName], ink = [[], []], all = [[], []], given = name => (/^(fill|stroke|stop-color)$/.test(name) ? s.color : name.startsWith("font-") && around.getPropertyValue(name));
     for (const name of [...INK, ...SHAPE]) {
-      const own = part.getAttribute(name) ?? "", value = own.endsWith("%") ? own : s.getPropertyValue(name), says = value.replace(/url\((?:"#(.*?)")?.*?\)/g, (_, id) => { if (id) lent.add(id); return "url"; }), inked = INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name));
-      (inked ? ink : shape).push(given.includes(value) ? "" : says);
-      if (inked) all.push(says);
+      const own = part.getAttribute(name) ?? "", value = SIZED.test(name) ? written(s, part.computedStyleMap(), name) : s.getPropertyValue(name), says = value.replace(/url\((?:"#(.*?)")?.*?\)/g, (_, id) => { if (id) lent.add(id); return "url"; }), inked = INK.includes(name) || !(part.hasAttribute(name) || part.style?.getPropertyValue(name));
+      if (!inked) { shape.push(says); continue; }
+      const kind = Number(name.startsWith("font-"));
+      ink[kind].push(value === given(name) ? "" : says);
+      all[kind].push(says);
     }
     // An id is another one after the next build, and what lies behind it is among the parts.
     for (const { name, value } of part.attributes) if (!MUTE.test(name) && !INK.includes(name)) shape.push(`${name}=${name.endsWith("href") ? value.replace(/^#.*|^[^#]*(?=#)/, "") : value}`);
     if (part.localName !== "use" && address(part)[0] === "#") lent.add(address(part).slice(1));
-    return [shape.join(), ink.join(), all.join()];
+    return [shape, ink[0], all[0], ink[1], all[1]].map(one => one.join());
   };
   // How the definitions look that were `lent`, with those that these take something from, but for what an element holds itself.
   const borrowed = (lent, around, el) => {
@@ -103,12 +108,12 @@
   const picture = (el, lent) => {
     if (el?.localName === "svg") {
       const every = parts(el), all = every.length > 4000 ? every : every.filter(part => !away(part, el)), around = getComputedStyle(el), files = all.filter(part => ["image", "feImage", "use"].includes(part.localName)).map(address).filter(href => !/^(#|data:|$)/.test(href));
-      const drawn = all.length > 4000 ? [[el.innerHTML, "", ""]] : all.map(part => strokes(part, around, lent)).concat(borrowed(lent, around, el));
+      const drawn = all.length > 4000 ? [[el.innerHTML]] : all.map(part => strokes(part, around, lent)).concat(borrowed(lent, around, el));
       const inks = which => { const all = drawn.map(part => part[which]); return `${digest([...new Set(all)].sort().join("\n"))}+${digest(all.join("\n"))}`; };  // Which there are, and which part has which.
-      return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), `${inks(1)}/${inks(2)}`];
+      return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), `${inks(1)}/${inks(2)};${inks(3)}/${inks(4)}`];
     }
     const [w, h] = { img: [el?.naturalWidth, el?.naturalHeight], video: [el?.videoWidth, el?.videoHeight], canvas: [el?.width, el?.height] }[el?.localName] ?? [];
-    return [[...(w === undefined ? [] : [`${w} × ${h}`]), ...(el?.localName === "canvas" ? [dots(el)] : el?.localName === "video" && el.poster ? [cut(here(el.poster))] : el?.localName === "iframe" && el.srcdoc ? [digest(el.srcdoc)] : []), ...(lent.size ? [digest(borrowed(lent, getComputedStyle(root)).map(([shape, ink]) => `${shape},${ink}`).join("\n"))] : [])].join(" "), ""];
+    return [[...(w === undefined ? [] : [`${w} × ${h}`]), ...(el?.localName === "canvas" ? [dots(el)] : el?.localName === "video" && el.poster ? [cut(here(el.poster))] : el?.localName === "iframe" && el.srcdoc ? [digest(el.srcdoc)] : []), ...(lent.size ? [digest(borrowed(lent, getComputedStyle(root)).map(([shape, lines, , letters]) => `${shape},${lines},${letters}`).join("\n"))] : [])].join(" "), ""];
   };
   // On how many lines an element's own words stand, where along them, how far down in its box, how wide each line is, and how far they stick out beside the box, and above or below it.
   const lines = (el, box, s) => {
@@ -146,6 +151,15 @@
     return [around.left + left * by, around.top + top * by, (right - left) * by, (bottom - top) * by];
   };
 
+  // What comes before or after an element gives away only what its lengths come to, and how far it is moved without a unit.
+  const written = (s, map, name) => {
+    let value;
+    try { value = map?.get(name)?.toString(); } catch { /* A length that cannot be written down as it is. */ }
+    return value ?? s.getPropertyValue(name).replace(/^(matrix\((?:[^,]+, ){4})([^,]+), ([^)]+)\)$/, "$1$2px, $3px)");
+  };
+  const lengths = (s, map) => names[2].map(name =>
+    name === "inset" ? (s.position === "static" ? "" : shorthand(SIDES.map(side => written(s, map, side))))
+      : name === "padding" || name === "margin" ? shorthand(SIDES.map(side => written(s, map, `${name}-${side}`))) : written(s, map, name));
   // Everything that decides how an element looks, but what is the same without effect, such as the colour of no border, is left out.
   const look = (s, rest, map, el) => {
     const get = name => s.getPropertyValue(name), ink = get("color"), edge = (kind, side) => {
@@ -171,16 +185,7 @@
       title: () => (el === root ? clean(document.title) : ""),
       options: () => (el?.localName === "select" ? cut([...el.options].map(one => clean(one.label)).join(", ")) : ""),
     };
-    // What comes before or after an element gives away only what its lengths come to, and how far it is moved without a unit.
-    const written = name => {
-      let value;
-      try { value = map?.get(name)?.toString(); } catch { /* A length that cannot be written down as it is. */ }
-      return value ?? get(name).replace(/^(matrix\((?:[^,]+, ){4})([^,]+), ([^)]+)\)$/, "$1$2px, $3px)");
-    };
-    const length = name =>
-      name === "inset" ? (get("position") === "static" ? "" : shorthand(SIDES.map(written)))
-        : name === "padding" || name === "margin" ? shorthand(SIDES.map(side => written(`${name}-${side}`))) : written(name);
-    const value = [...names[0].map(name => (name === "line-height" ? written(name) : special[name]?.() ?? get(name))), ...names[1].map(name => special[name]?.() ?? get(name)), ...names[2].map(length)], key = value.join("\n");
+    const value = [...names[0].map(name => (name === "line-height" ? written(s, map, name) : special[name]?.() ?? get(name))), ...names[1].map(name => special[name]?.() ?? get(name)), ...lengths(s, map)], key = value.join("\n");
     if (!kept.looks.has(key)) { kept.looks.set(key, kept.looks.size); looks.push(value); }
     return kept.looks.get(key);
   };
@@ -192,6 +197,12 @@
     if (own[part] === undefined) kept.from.set((own[part] = kept.count++), el);
     return own[part];
   };
+  // How the lengths of a part that a rule adds are written, whichever rule says so, the browser tells once nothing takes up any room.
+  if (ending) {
+    const parts = [...kept.from].filter(([, el]) => el.isConnected).flatMap(([at, el]) => Object.entries(kept.numbers.get(el)).filter(([part, own]) => part && own === at).map(([part]) => { const s = getComputedStyle(el, part); return [at, s, lengths(s)]; }));
+    for (const name of ["transition", "display"]) root.style?.setProperty(name, "none", "important");
+    return getComputedStyle(root).display === "none" ? parts.map(([at, s, laid]) => [at, laid, lengths(s)]) : [];
+  }
   const tell = (at, up, row, about) => {
     const text = JSON.stringify(row);
     if (first) kept.first.set(at, { text, row });

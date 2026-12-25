@@ -11,10 +11,10 @@ from . import browser as _browser
 from . import design_look as _look
 from . import design_plan, element_match, scroll_driven, site_pages
 from .compare_elements import Change, Fact, Moment, merged, stays
-from .compare_pixels import SPOKEN, Box, Pictures, beside, holders, meets
+from .compare_pixels import SPOKEN, Box, Pictures, beside, meets
 from .compare_visit import Kin, Row, Stop, Visit, clean, server_path, visit
 from .compare_words import names, says
-from .element_readings import held_by, under
+from .element_readings import held_by, holders, under
 from .picture_files import FILMS, FRAMES, replaced
 
 PLAIN = (".css", ".html", ".htm")  # Files that draw no picture.

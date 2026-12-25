@@ -8,7 +8,8 @@
       [/^border-image-.+$/, "border-image"], [/^border-(?!collapse|spacing|radius|image).+$/, "border"], [/^outline-.+$/, "outline"], [/^background-(?!color|image).+$/, "background-image"], [/^(?:-webkit-)?mask-.+$/, "mask-image"],
       [/^(text-decoration|text-wrap|white-space|font-variant|column-rule)-.+$/, "$1"], [/^overflow-(?:x|y|inline|block)$/, "overflow"], [/^grid-(?:row|column)-(?:start|end)$/, "grid-area"],
     ],
-    USED = /var\(\s*(--[^\s,)]+)/g,
+    // What a value takes from an element besides: a custom property, one that it asks about, and an attribute. And what comes to something only there, such as a function of the page's own.
+    USED = /\bvar\(\s*(--[^\s,)]+)|\bstyle\([^()]*?(--[^\s,():<>=]+)/g, READ = /\battr\(\s*([\w-]+)/g, CALLS = /(?:^|[^\w-])--[^\s,():;]+\(/, LATER = /(?:^|[^\w-])(?:var|attr|env|if)\(/,
     // What fits an element by its place among others. A rule that asks what an element holds is one like any other, for that may be an edit of its own.
     PLACED = /:(?:nth-|only-|(?:first|last)-(?:child|of-type))|[+~]/, HOLDS = /:(?:has\(|empty\b)/, ESCAPED = /\\(?:[0-9a-f]{1,6}\s?|[^])/gi,
     // What a value goes by besides its own words, a letter each: the type size, the letters themselves, both at the top of the page, a box around it, the ink, light or dark, what holds it, another element, and the room.
@@ -35,7 +36,7 @@
     }
     return seen.get(name);
   };
-  const vars = text => [...text.matchAll(USED)].map(([, name]) => name);
+  const vars = text => [...text.matchAll(USED)].map(([, name, asked]) => name ?? asked), taken = text => [...vars(text), ...[...text.matchAll(READ)].map(([, name]) => name)];
   const spoken = new Map(), units = text => {
     if (!spoken.has(text)) { const bare = text.replace(/--[\w-]+|url\([^)]*\)|"[^"]*"/g, " "); spoken.set(text, UNITS.filter(([, says]) => says.test(bare)).map(([letter]) => letter).join("")); }
     return spoken.get(text);
@@ -46,8 +47,8 @@
   let sent = [];
   try { sent = source ? every(new DOMParser().parseFromString(source, "text/html")) : []; } catch { /* A page may forbid that. */ }
   const values = style => [...style].map(name => [name, style.getPropertyValue(name) || open(style), style.getPropertyPriority(name)]);
-  // A shorthand that goes by a custom property keeps its words to itself.
-  const open = style => split(style.cssText, ";").filter(one => !one.startsWith("--") && one.includes("var(")).join(";");
+  // A shorthand that goes by a custom property, or by anything else that comes later, keeps its words to itself.
+  const open = style => split(style.cssText, ";").filter(one => !one.startsWith("--") && (LATER.test(one) || CALLS.test(one))).join(";");
   const inline = el => [...(el.hasAttribute("style") && its(el, "style") ? values(its(el, "style")) : []),
     ...(/^(?:svg|canvas|img|video|iframe)$/.test(el.localName) ? ["width", "height"].filter(name => el.hasAttribute(name)).map(name => [name, el.getAttribute(name), "attribute"]) : [])];
   const known = new Set(sent.flatMap(el => [...inline(el).map(one => one.join(":")), ...(el.localName === "svg" ? [el.innerHTML] : [])]));
@@ -79,7 +80,7 @@
   };
   // Every rule that counts on this screen, in their order, with what it stands in: a layer, or a box whose size it asks for.
   const flat = home => {
-    const found = { rules: [], closed: [], layers: [], frames: new Map(), faces: [] };
+    const found = { rules: [], closed: [], layers: [], frames: new Map(), faces: [], functions: [] };
     const walk = (one, own, held, boxes) => {
       let rules;
       try { rules = [...one.cssRules]; } catch { found.closed.push(one.href); return; } // A sheet of another site is closed to us.
@@ -92,12 +93,19 @@
         } else if (kind === "CSSImportRule") { if (rule.styleSheet && counts(rule.media)) walk(rule.styleSheet, own, `${held} ${rule.layerName ?? ""}`, boxes); }
         else if (kind === "CSSMediaRule") { if (counts(rule.media)) walk(rule, own, held, boxes); }
         else if (kind === "CSSSupportsRule") { if (CSS.supports(rule.conditionText)) walk(rule, own, held, boxes); }
-        else if (kind === "CSSKeyframesRule") found.frames.set(rule.name, { id: short(rule.cssText), text: rule.cssText, looks: new Set([...rule.cssRules].flatMap(({ style }) => [...style].map(named))) });
+        else if (kind === "CSSKeyframesRule") {
+          const moved = new Map();
+          for (const [name, value] of [...rule.cssRules].flatMap(({ style }) => values(style))) moved.set(named(name), `${moved.get(named(name)) ?? ""}${value};`);
+          found.frames.set(rule.name, { id: short(rule.cssText), moved });
+        }
         else if (kind === "CSSFontFaceRule") found.faces.push(face(rule.style));
         else if (kind === "CSSLayerStatementRule") found.layers.push(...rule.nameList);
+        else if (kind === "CSSFunctionRule") found.functions.push(rule.cssText);
+        // Whom a rule in here is about lies between two others, of which each element says itself whether they are around it.
+        else if (kind === "CSSScopeRule") walk(rule, "", `${held} ${kind} ${rule.start} ${rule.end}`, [...boxes, ["", "", asks(`${rule.start ?? ""} ${rule.end ?? ""}`)]]);
         else if (rule.cssRules && kind !== "CSSPageRule" && kind !== "CSSStartingStyleRule") {
           if (kind === "CSSLayerBlockRule") found.layers.push(rule.name);
-          walk(rule, own, `${held} ${[kind, rule.name, rule.containerName, rule.conditionText, rule.start, rule.end].filter(Boolean).join(" ")}`, kind === "CSSContainerRule" ? [...boxes, [rule.containerName, rule.containerQuery]] : boxes);
+          walk(rule, own, `${held} ${[kind, rule.name, rule.containerName, rule.conditionText].filter(Boolean).join(" ")}`, kind === "CSSContainerRule" ? [...boxes, [rule.containerName, rule.containerQuery]] : boxes);
         }
       }
     };
@@ -120,14 +128,16 @@
     const last = subject(whom).replace(/(\\[^])|\([^]*\)|\[[^]*\]/g, (_, kept) => kept ?? ""), [, sort, name] = /([.#])((?:\\[^]|[^.#:\\])+)/.exec(last) ?? [];
     return sort ? sort + plainly(name) : /^[a-z][\w-]*/i.exec(last)?.[0].toLowerCase() ?? "*";
   };
-  // Whom a rule is about that reaches into a component or out of it, of which nobody can ask whether it fits: the element that holds the component, what the page puts in it, a part of it, or what is
-  // inside. Outside of one, `:host` is nobody.
+  // Whom a rule is about that reaches into a component or out of it, or that goes by the root of its scope, of which nobody can ask whether it fits: the element that holds the component, what the page
+  // puts in it, a part of it, or what is inside. Outside of one, `:host` is nobody.
   const reach = (whom, home) => {
     if (whom.includes("::part")) return "part";
+    if (/:scope|&/.test(whom)) return "inside";
     return home === document || !/:host|::slotted/.test(whom) ? "" : /::slotted/.test(subject(whom)) ? "slotted" : /:host/.test(subject(whom)) ? "host" : "inside";
   };
-  // What a rule by place asks for besides the place: each class, state or attribute that it names.
-  const asks = whom => [...new Set(whom.replace(/:(?:(?:nth|first|last|only)-[\w-]+(?:\([^()]*?(?:\bof\b|\)))?|(?:is|where|not|matches|-webkit-any)\()/gi, " ")
+  // What a rule asks for besides a place among others: each class, state or attribute that it names.
+  const asks = whom => [...new Set(whom.replace(/::part\(([^()]*)\)/g, (_, names) => names.trim().split(/\s+/).map(name => `[part~="${name}"]`).join(""))
+    .replace(/:(?:(?:nth|first|last|only)-[\w-]+(?:\([^()]*?(?:\bof\b|\)))?|(?:is|where|not|matches|-webkit-any|host|host-context|slotted)\()/gi, " ")
     .match(/\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]|[.#](?:\\[0-9a-f]{1,6}\s?|\\[^]|[^\s.#:[\](),>+~*|\\])+|:[a-z-]+(?:\([^()]*\))?/gi) ?? [])];
   const top = getComputedStyle(document.documentElement), atTop = new Map(), token = name => {
     if (!atTop.has(name)) atTop.set(name, top.getPropertyValue(name).trim());
@@ -135,9 +145,9 @@
   };
   const homes = new Map(), sheet = home => {
     if (homes.has(home)) return homes.get(home);
-    const { rules, closed, layers, frames, faces } = flat(home), ours = name => name.startsWith("--");
+    const { rules, closed, layers, frames, faces, functions } = flat(home), ours = name => name.startsWith("--"), full = words => (CALLS.test(words) ? words + functions.join("") : words);
     // Custom properties that a rule by place gives as well. Any other tells by its value alone that an element has one of its own.
-    const turned = new Set(rules.filter(({ whom }) => PLACED.test(whom)).flatMap(({ style }) => [...style].filter(ours))), found = { many: many(home), closed: closed.length ? short(closed.join()) : "", frames, faces, custom: [], named: new Set(), through: { host: [], slotted: [], part: [], inside: [] }, parts: [], "": new Map(), "::before": new Map(), "::after": new Map(), placed: new Map() };
+    const turned = new Set(rules.filter(({ whom }) => PLACED.test(whom)).flatMap(({ style }) => [...style].filter(ours))), found = { many: many(home), closed: closed.length ? short(closed.join()) : "", frames, faces, full, custom: [], named: new Set(), through: { host: [], slotted: [], part: [], inside: [] }, parts: [], "": new Map(), "::before": new Map(), "::after": new Map(), placed: new Map() };
     rules.forEach(({ whom, style, held, boxes }, order) => {
       const said = new Map(), rest = [], all = values(style), text = style.cssText;
       for (const [, name] of whom.matchAll(/\.((?:\\[0-9a-f]{1,6}\s?|\\[^]|[\w-]|[^\x00-\x7f])+)/gi)) found.named.add(plainly(name));
@@ -148,14 +158,14 @@
         if (ours(name)) found.custom.push([name, value]);
       }
       if (!said.size) return;
-      const about = `${held}${held.includes("Layer") ? [...new Set(layers)].join() : ""}`, gives = [...said].map(([look, words]) => { const used = [...new Set(vars(words))]; return { look, words, used, by: units(words) }; });
+      const about = `${held}${held.includes("Layer") ? [...new Set(layers)].join() : ""}`, gives = [...said].map(([look, own]) => { const words = full(own), used = [...new Set((look === "content" ? vars : taken)(words))]; return { look, words, used, by: units(words) }; });
       for (const one of split(whom)) {
         const [, who, own, old] = /^([^]*?)(?:::([a-z-]+)|:(before|after|first-letter|first-line))?$/.exec(one), part = own ?? old ?? "", plain = who.replace(ESCAPED, "x"), bare = plain.replace(/\[[^\]]*\]/g, ""), placed = PLACED.test(bare) && !HOLDS.test(bare);
         const rule = { whom: !who || /[\s>+~]$/.test(who) ? `${who}*` : who, order, placed, rest, boxes, gives: gives.filter(({ look }) => placed || !ours(look) || turned.has(look))
           .map(({ look, words, used, by }) => ({ look, used, by, id: `${placed ? ":" : ""}${short([about, plain.replace(/([.#[])[\w-]+/g, "$1"), words, ...used.map(token)].join("|"))}` })) };
         if (placed) for (const { id } of rule.gives) found.placed.set(id, [...(found.placed.get(id) ?? []), asks(who)]);
         const through = found.through[reach(who, home)];
-        if (through) { through.push(rule); continue; }
+        if (through) { through.push({ ...rule, boxes: [...boxes, ["", "", asks(who)]] }); continue; }
         if (part && !/^(?:before|after)$/.test(part)) {
           const [, bears] = BEARS.find(([name]) => name.test(part)) ?? [], shown = all.map(([name]) => name).filter(name => !ours(name) && !UNSEEN.test(name));
           if (bears && shown.length) found.parts.push({ ...rule, part: `::${part}`, bears, rest: shown, said: new Map(all), by: units(text), id: `${placed ? ":" : ""}${short([about, plain, text].join("|"))}` });
@@ -173,13 +183,14 @@
     const home = sheet(el.getRootNode()), index = home[part], found = [];
     for (const last of new Set(["*", el.localName, `#${el.id}`, ...[...el.classList].map(name => `.${name}`)])) for (const rule of index.get(last) ?? []) if (fits(el, rule)) found.push(rule);
     found.sort((a, b) => a.order - b.order);
-    const { inside } = home.through, { host = [] } = el.shadowRoot ? sheet(el.shadowRoot).through : {}, { slotted = [] } = el.assignedSlot ? sheet(el.assignedSlot.getRootNode()).through : {};
-    return [...found, ...inside, ...host, ...slotted, ...(el.part?.length && el.getRootNode().host ? sheet(el.getRootNode().host.getRootNode()).through.part : [])];
+    const { inside } = home.through, { host = [] } = el.shadowRoot ? sheet(el.shadowRoot).through : {}, { slotted = [] } = el.assignedSlot ? sheet(el.assignedSlot.getRootNode()).through : {}, parts = [];
+    if (el.part?.length) for (let { host: one } = el.getRootNode(); one; one = one.getRootNode().host) parts.push(...sheet(one.getRootNode()).through.part);  // A component may hand on the parts of one in it.
+    return [...found, ...inside, ...host, ...slotted, ...parts];
   };
 
   // Custom properties whose value a script gives, or that go by one that does, with what is written of them; what scripts move; the boxes whose size a rule may ask for, the nearest first;
   // and, for each element, the conditions that rules by place have besides the place and that it meets.
-  let made = new Map(), run = new Map(), around = new Map(), met = new Map();
+  let made = new Map(), run = new Map(), around = new Map(), met = new Map(), near = new Map();
   const boxes = el => {
     if (!el) return [];
     if (!around.has(el)) {
@@ -204,6 +215,14 @@
     }
     return met.get(home).get(el);
   };
+  // Whether an element or anything around it, in a component or out of it, is what a rule asks for.
+  const within = (el, one) => {
+    if (!el) return false;
+    if (!near.has(one)) near.set(one, new Map());
+    const known = near.get(one);
+    if (!known.has(el)) known.set(el, fits(el, { whom: one }) || within(holder(el), one));
+    return known.get(el);
+  };
   const ways = [], count = new Map();
   return {
     stir, digest, its, ways,
@@ -222,7 +241,7 @@
       for (const [home, { many: before }] of homes) if (many(home) !== before) homes.delete(home);
       const { custom } = sheet(document), says = name => short(custom.filter(([one]) => one === name).join());
       made = new Map([...document.querySelectorAll("[style*='--']")].flatMap(el => inline(el).filter(one => one[0].startsWith("--") && worked(one)).map(([name]) => [name, says(name)])));
-      [run, around, met] = [new Map(), new Map(), new Map()];
+      [run, around, met, near] = [new Map(), new Map(), new Map(), new Map()];
       for (let more = made.size > 0; more;) {
         more = false;
         for (const [name, value] of custom) if (!made.has(name) && vars(value).some(one => made.has(one))) { made.set(name, says(name)); more = true; }
@@ -243,15 +262,20 @@
         for (const letter of by) one.by.add(letter);
         if (by.includes("c")) one.other.add(box(held, "", "height")).add(box(held, "", "width"));
       };
-      const goesBy = (look, name) => {
-        const own = s.getPropertyValue(name).trim();
-        if (!said.has(name)) said.set(name, made.has(name) ? `${name}~!${made.get(name)}` : own === token(name) ? "" : `${name}~${short(own)}`);
-        put(look, true, said.get(name), units(own));
+      const goesBy = (look, name, from = s) => {
+        const own = (name.startsWith("--") ? from.getPropertyValue(name) : el.getAttribute(name) ?? "").trim(), key = from === s ? name : ` ${name}`;
+        if (!said.has(key)) said.set(key, made.has(name) ? `${name}~!${made.get(name)}` : own === token(name) ? "" : `${name}~${short(own)}`);
+        put(look, true, said.get(key), units(own));
       };
       for (const { gives, placed, rest: others, boxes: asked } of fitting(el, part)) {
+        const stands = asked.flatMap(([, , wants = []]) => wants).map(one => Number(within(el, one))).join("");
         for (const { look, used, id, by } of gives) {
           put(look, placed, id, by);
-          for (const [name, query] of asked) if (/width|height|size|ratio|orientation/.test(query.replace(/style\([^()]*\)/g, ""))) put(look, true, box(held, name, query), units(query));
+          if (stands) put(look, true, `?${stands}${id}`);
+          for (const [name, query] of asked) {
+            if (/width|height|size|ratio|orientation/.test(query.replace(/style\([^()]*\)/g, ""))) put(look, true, box(held, name, query), units(query));
+            for (const one of vars(query)) goesBy(look, one, part || !holder(el) ? s : getComputedStyle(holder(el)));  // Which it asks the box about.
+          }
           for (const name of used) goesBy(look, name);
         }
         for (const name of others) rest.set(name, value(name));
@@ -269,13 +293,20 @@
         if (!look || look.startsWith("--")) continue;
         if (look === "rest") rest.set(one[0], value(one[0]));
         worked(one) ? put(look, true, "*", units(one[1])) : put(look, false, short(one.join(":")), units(one[1]));
-        for (const name of vars(one[1])) goesBy(look, name);
+        for (const name of taken(one[1])) goesBy(look, name);
       }
       if (!part && sent.length && (el.localName === "canvas" || (el.localName === "svg" && !known.has(el.innerHTML)))) put("picture", true, "*");
       for (const name of (one => (one === "none" ? [] : one.split(", ")))(s.getPropertyValue("animation-name"))) {
-        const { id, text = "", looks: moved } = home.frames.get(name) ?? sheet(document).frames.get(name) ?? { id: name, looks: [] }, said = one => s.getPropertyValue(`animation-${one}`);
-        for (const look of moved) if (look) put(look, false, short([id, ...["timeline", "range-start", "range-end", "direction", "iteration-count", "timing-function"].map(said)].join()), units(text) + (/^auto(?:, auto)*$/.test(said("timeline")) ? "" : "t"));
+        const { id, moved } = home.frames.get(name) ?? sheet(document).frames.get(name) ?? { id: name, moved: [] }, said = one => s.getPropertyValue(`animation-${one}`);
+        // Of one that stands still, when it began says how far it has come.
+        const goes = ["timeline", "range-start", "range-end", "direction", "iteration-count", "timing-function", ...(said("play-state").includes("paused") ? ["delay", "duration"] : [])].map(said);
+        for (const [look, own] of moved) if (look) {
+          const words = home.full(own);
+          put(look, false, short([id, words, ...goes].join()), units(words) + (/^auto(?:, auto)*$/.test(goes[0]) ? "" : "t"));
+          for (const name of taken(words)) goesBy(look, name);
+        }
       }
+      if (!part) for (const one of ["[hidden]", "[open]", ":popover-open"]) if (fits(el, { whom: one })) put("display", false, one);  // By which the browser itself shows it or not.
       if (!part) for (const name of run.get(el) ?? []) { const look = named(name.replace(/[A-Z]/g, one => `-${one.toLowerCase()}`)); if (look) put(look, true, "*"); }
       const way = [...found].map(([look, { plain, other, by }]) => [look, [plain.length ? short([home.closed, ...plain].join()) : "", ...other, ...(by.size ? [`^${[...by].sort().join("")}`] : [])].join(" ")]);
       const meant = part ? null : meets(el.getRootNode(), el);

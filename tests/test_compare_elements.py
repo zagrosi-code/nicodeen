@@ -1,7 +1,7 @@
 """What `design compare` says of one change to a page: each fault is planted alone, and nothing but it may be told."""
 import pytest
 
-from design_support import FORGE, LAPTOP, MAP, PHONE, held, plain, server, site  # noqa: F401
+from design_support import FORGE, LAPTOP, MAP, PHONE, both, held, plain, server, site  # noqa: F401
 
 PAGE = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Team</title><link rel=stylesheet href=styles.css>
 <header class=bar><a class=brand href=#>Harbour</a><button class="button primary">Invite</button></header>
@@ -127,13 +127,50 @@ def test_a_box_put_around_others_or_taken_from_them_moved_none_of_them(site):
         assert len(own) == 1 and own[0].startswith("h2 “Open today") and followed == ["Other elements moved 24 px down"], (own, followed)
 
 
-@pytest.mark.parametrize("looks, told", [
-    ("padding-left:40px", ["h2 “Boats”: moved right 40 px", "p “Came in”: moved right 40 px"]), ("margin-top:40px", ["h2 “Boats”: moved down 40 px"]), ("max-width:600px", ["h2 “Boats”: 1,440 → 600 px wide"])])
-def test_what_a_box_around_others_does_to_them_is_told_beside_another_change(site, looks, told):
-    bare, wrapped = plain("<h2>Boats</h2><p>Came in</p>"), plain("<div class=wrap><h2>Boats</h2><p>Came in</p></div>", f"h1{{color:#c33}}.wrap{{{looks}}}")
-    assert site(bare, wrapped)[0] == ["h1 “Till”: color #000000 → #cc3333", *told]
-    own, _, _ = site(wrapped, bare)
-    assert len(own) == 1 + len(told) and own[0] == "h1 “Till”: color #cc3333 → #000000", own
+def wrap(name, box="div class=wrap", more="<p class=in>{0} came in</p>"):
+    """A heading and words, with a box around them in the new version."""
+    return f"«¦<{box}>»<h2>{name}</h2>{more.format(name)}«¦</{box.split()[0]}>»"
+
+
+def card(name, words="Came in"):
+    return f"<div class=card><h2>{name}</h2><p>{words}</p></div>"
+
+
+def test_what_a_box_around_others_does_to_them_is_told_beside_other_changes(site):
+    boxes = {"One": "padding-left:40px", "Two": "margin-top:40px", "Three": "margin-bottom:40px", "": "", "Four": "max-width:600px", "Five": "max-width:600px;margin:auto", "Six": "display:flex", "Seven": "background:#eef"}
+    page = "".join(wrap(name, f"div style='{looks}'") if name else "<p class=next>Next</p>" for name, looks in boxes.items())
+    old, new = both(f"{page}<section>{wrap('Eight', 'div style=padding-bottom:40px')}</section>«¦<div style=position:relative>»<section><b class=tip>Tip</b><p>Late</p></section>«¦</div>»",
+                    "h1{color:«#000¦#c33»;margin-bottom:«0¦12»px}.in{text-align:right}.tip{position:absolute;top:0;left:0}")
+    for own in (site(old, new)[0], site(new, old)[0]):
+        assert len(own) == 8 and all(any(says in line for line in own) for says in (
+            "h1 “Till”: color", "h2 (such as “One”, “Four” and “Five”): 40 to ", "p.in (such as “One came in”, “Four came in” and “Five came in”): 40 to ", " “Two”: moved ", "p.next “Next”: moved ", "“Seven”: ", " “Eight”: ", "b.tip “Tip”: moved ")), own
+
+
+# Boxes that do nothing to what is in them, wherever they stand, and an edit that moves or resizes it all.
+IDLE = {
+    "beside a margin": (f"{wrap('Boats')}<nav>{wrap('Ropes', 'a class=wrap', '')}</nav><div>{wrap('Knots', 'div class=near')}</div>{wrap('Sails', 'div class=clear')}«¦<div>»{wrap('Masts')}«¦</div><div class=wrap>»{card('Sloop')}«¦</div>»"
+                        f"«¦<section class=list>»{card('Ketch')}{card('Yawl')}«¦</section>»<ul>«¦<li><ul>»<li class=row>Ada</li><li class=row>Ben</li>«¦</ul></li>»</ul><footer>End</footer>",
+                        "h1{margin-bottom:«0¦12»px}nav{display:flex}.near{position:relative}.clear::after{content:'';display:table;clear:both}ul{padding:0;list-style:none}", ["h1 “Till”: margin"]),
+    "around words that the page has elsewhere": (f"{wrap('Boats')}<div class=note>{wrap('Boats')}</div>{card('Boats')}«¦<div class=list>»{card('Boats')}«¦</div>»<footer>End</footer>", "h1{margin-bottom:«0¦12»px}", ["h1 “Till”: margin"]),
+    "in what was edited around them": (f"<section class=part>{wrap('Boats')}<footer>End</footer></section><section class=grid><p>First</p>{wrap('Ropes', more='')}<p>Last</p></section><nav><b>Home</b>{wrap('Knots', more='')}<b>Help</b></nav><section class=flat>{wrap('Sails')}</section>",
+                                       ".part{padding:«20¦40»px}.grid,.flat{display:grid;gap:«8¦24»px}nav{display:flex;align-items:start;padding:«8¦20»px}.flat .wrap{display:contents}", ["2 × section (such as “First” and “Sails”): gap", "section.part “Boats”: padding", "nav “Home”: padding"]),
+    "in letters of another size": (f"{wrap('Boats')}<div class=note>{wrap('Ropes')}</div><footer>End</footer>", "body{font-size:«16¦20»px;line-height:1.5}h2{margin-top:1em}", ["body: font-size"]),
+}
+
+
+@pytest.mark.parametrize("name", IDLE)
+def test_a_box_that_does_nothing_is_not_told_beside_what_moves_it(site, name):
+    body, looks, told = IDLE[name]
+    old, new = both(body, looks + ".card{border:1px solid #ccc;padding:4px}")
+    for own in (site(old, new)[0], site(new, old)[0]):
+        assert len(own) == len(told) and all(line.startswith(says) for line, says in zip(own, told)), own
+
+
+def test_what_was_edited_as_it_was_put_in_a_box_is_told_and_not_the_box(site):
+    page = f"«¦<div class=wrap>»{card('Sloop', 'Came «in¦out» today')}«¦</div><div class=list>»{card('Ketch')}«¦{card('Yawl')}</div>»<div class='«flex wide pale¦grid deep rich»'><div class=inner><h2>Boats</h2><p>Came in</p></div></div><footer>End</footer>"
+    old, new = both(page, "h1{margin-bottom:«0¦12»px}.card{border:1px solid #ccc;padding:4px}.pale{padding:8px;background:#eef}.rich{padding:20px;background:#fee}")
+    for (own, _, _), yawl, words in ((site(old, new), "new", "“Came in today” → “Came out today”"), (site(new, old), "gone", "“Came out today” → “Came in today”")):
+        assert len(own) == 4 and all(any(says in line for line in own) for says in (f"“Yawl”: {yawl}", "h1 “Till”: margin", words, "“Boats”: background-color")), own
 
 
 @pytest.mark.parametrize("old, new, looks, told", [
@@ -166,6 +203,8 @@ def test_a_page_that_runs_from_right_to_left_now_is_told_by_that_alone(site):
     old = plain("<ul><li>One</li></ul><p class=in>Two</p>", ".in{margin-inline-start:20px;border-inline-start:4px solid #246}")
     own, _, _ = site(old, {**old, "index.html": old["index.html"].replace("<meta charset=utf-8>", "<html dir=rtl><meta charset=utf-8>")})
     assert own == ["html: direction ltr → rtl"], own
+    own, _, _ = site(*both("<html dir=«ltr¦rtl»><ul class=«wide¦far»><li>One</li></ul><table><tr><td bgcolor=«#eef¦#fee»>Two</td></tr></table>", ".wide{margin-left:20px}.far{margin-left:60px}"))
+    assert len(own) == 3 and all(any(line.startswith(one) for line in own) for one in ("html: direction ltr → rtl", "ul.far “One”: margin 0px 0px 0px 20px → 0px 0px 0px 60px", "td “Two”: background-color #eeeeff → #ffeeee")), own
 
 
 # Pictures of every kind that show something else now, on a page whose other ink and new line could explain that they look different.
@@ -182,6 +221,15 @@ def test_a_picture_that_shows_something_else_is_told_beside_what_could_explain_i
     assert len(quiet) == 2 and any(line.startswith("body: color") for line in quiet) and any(line.endswith("“A new line”: new") for line in quiet), quiet
     own, _, _ = site(old, {**stirred, **plain(PICTURED.format(new="<p>A new line</p>", rows="3,2", words="High water", still="quay.svg"), "body{color:#246}"), "icons.svg": icons.replace("11h9", "14h6"), "card.html": card.replace("daily", "never")})
     assert all(any(line.startswith(one) for line in own) for one in ("2 × iframe (such as “Note” and “Card”): drawn", "canvas: drawn", "video: drawn", "svg “Cart”: drawn")), own
+
+
+def test_a_film_or_a_frame_under_words_is_told_by_its_file(site):
+    page = "<div class=hero><video poster=still.svg></video><h2>Boats</h2></div><div class=hero><iframe src=card.html title=Card></iframe><h2>Ropes</h2></div>"
+    looks = "body{color:«#111¦#246»}.hero{position:relative;height:100px}.hero *{position:absolute;inset:0;width:100%;height:100%}"
+    old, new = ({**files, "still.svg": still, "card.html": f"<!doctype html><title>Card</title><p>{word}</p>"} for files, still, word in zip(both(page, looks), (MAP, MAP.replace("#246", "#c33")), ("Low", "High")))
+    assert site(old, {**new, "still.svg": old["still.svg"], "card.html": old["card.html"]})[0] == ["body: color #111111 → #224466"]
+    own, _, _ = site(old, new)
+    assert own == ["body: color #111111 → #224466", "video: another file under the same name", "iframe “Card”: a file of the page in it changed"], own
 
 
 ICONS = {"index.html": PAGE.replace("<p class=note>", "<p class=note><svg viewBox='0 0 20 20' width=20 height=20><circle cx=10 cy=10 r=8 fill=currentColor /></svg><svg viewBox='0 0 20 20' width=20 height=20><circle class=dot cx=10 cy=10 r=8 /></svg>"),

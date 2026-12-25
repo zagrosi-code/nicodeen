@@ -7,6 +7,7 @@ import io
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -107,6 +108,11 @@ def compare(held, monkeypatch):
 def plain(body, style=""):
     """A small page."""
     return {"index.html": f"<!doctype html><meta charset=utf-8><title>Till</title><link rel=stylesheet href=styles.css><h1>Till</h1>{body}", "styles.css": f"*{{box-sizing:border-box;margin:0}}body{{font:16px/24px sans-serif}}{style}", "map.svg": MAP}
+
+
+def both(body, style=""):
+    """The two versions of a small page that says «before¦now» wherever they differ."""
+    return [plain(*(re.sub("«(.*?)¦(.*?)»", rf"\{side}", text) for text in (body, style))) for side in (1, 2)]
 
 
 @pytest.fixture

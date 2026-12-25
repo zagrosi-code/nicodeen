@@ -189,6 +189,40 @@ def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):
             release.set()
 
 
+def test_a_page_that_another_led_to_is_waited_for_until_it_has_loaded(page):
+    """A frame in it comes late, of which no open request tells: only the page itself says when it is there."""
+    def answers(path):
+        if path == "/frame":
+            time.sleep(1)
+        return {"/": "<a href=/home>Home</a>", "/home": "<!doctype html><p>Home</p><iframe src=/frame></iframe>"}.get(path, "<!doctype html>Frame")
+
+    with server(answers) as address:
+        page.open(address, 20)
+        page.evaluate("() => document.querySelector('a').click()")
+        page.advance(100)
+        assert page.evaluate("() => [location.pathname, document.readyState]") == ["/home", "complete"]
+
+
+@pytest.mark.parametrize(("asked", "there", "given_up"), [("/script", "/home", 0), ("/refresh", "/home", 0), ("/twice", "/home", 0), ("/nothing", "/", 0), ("/silent", "/silent", 1), ("/home", "/home", 0)])
+def test_only_a_page_that_never_loads_is_given_up_on(page, monkeypatch, asked, there, given_up):
+    """One that leads on by a script or by itself, also twice, and one that is no page at all, such as a download, keep nobody waiting."""
+    monkeypatch.setattr(FORGE.held_page, "PATIENCE", 2 if given_up else 60)
+
+    def answers(path):
+        if path == "/never":
+            threading.Event().wait(20)
+        return {"/": f"<a href={asked}>On</a>", "/script": "<!doctype html><script>location.replace('/home')</script>", "/refresh": "<!doctype html><meta http-equiv=refresh content='0;url=/home'>",
+                "/twice": "<!doctype html><script>location.replace('/script')</script>", "/nothing": 204, "/silent": "<!doctype html><iframe src=/never></iframe>", "/home": "<!doctype html><p>Home</p>"}.get(path, "")
+
+    with server(answers) as address:
+        page.open(address, 20)
+        page.evaluate("() => document.querySelector('a').click()")
+        page.advance(100)
+        assert page.evaluate("() => location.pathname") == there and len(page._endless) == given_up
+        page.settle(0)  # And never again.
+        assert not page.waiting() - page._endless
+
+
 def test_an_answer_that_is_never_read_to_its_end_is_waited_for_once(page, monkeypatch):
     monkeypatch.setattr(FORGE.held_page, "PATIENCE", 0.5)
     with server(lambda _: "<p id=out></p><script>new Response(new ReadableStream({start() {}})).json(); setTimeout(() => out.textContent = 'went on', 50)</script>") as address:

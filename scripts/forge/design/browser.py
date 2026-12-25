@@ -403,9 +403,11 @@ class Page:
                       "setTimeout(done, 500); })")
 
     def waiting(self) -> set[str]:
-        """The requests that are still open. Streams do not count, nor do frames of other sites and the scripts of workers,
+        """The requests that are still open, and the page itself where one led on to another that has yet to load. Streams do not count, nor do frames of other sites and the scripts of workers,
         whose end is told elsewhere, nor requests that are meant to go unanswered, nor those of a page that led on to this one: nobody tells what became of its icon."""
-        past = [item["frame"]["loaderId"] for item in self.events("Page.frameNavigated") if item["frame"]["id"] == self.target][:-1]
+        steps = [item for item in self.events("Page.frameNavigated", "Page.loadEventFired") if item.get("frame", {}).get("id", self.target) == self.target]
+        past = [item["frame"]["loaderId"] for item in steps if "frame" in item][:-1]
+        loading = {f"page {item['frame']['loaderId']}" for item in steps[-1:] if past and item.get("type") == "Navigation"}  # One that somebody went back to may be as they left it.
         asked = {item["requestId"] for item in self.events("Network.requestWillBeSent")
                  if item.get("type") not in ("EventSource", "WebSocket", "Ping", "Media") and item.get("loaderId") not in past
                  and not (item.get("type") == "Script" and item.get("loaderId") == "")
@@ -413,7 +415,7 @@ class Page:
         ended = {item["requestId"] for item in self.events("Network.loadingFinished", "Network.loadingFailed")}
         # A script may leave an answer half read, and then it never ends: its first words are enough.
         begun = {item["requestId"] for item in self.events("Network.responseReceived") if item.get("type") in ("Fetch", "XHR")}
-        return asked - ended - begun - self.browser._held
+        return (asked | loading) - ended - begun - self.browser._held
 
     def quiet(self, deadline: float) -> None:
         """Wait until no request has been open for a moment, or the deadline."""

@@ -17,8 +17,8 @@ from . import design_look as _look
 from . import design_plan, page_script, site_pages
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "03244ea146406bfd6d17de766c50cbb1d6f5213d1081383aaa924f2f2f78318e"
-WROTE, WROTE_SHA256 = "design_wrote.js", "1e0dd1af2dd75fde5a50ca6ac8d1b449d4597850dd58f32e3b5873b66d20478d"
+SEEN, SEEN_SHA256 = "design_seen.js", "637960035eaab27b72865d77af1867e2d3ff45ac9be56b75c3a65d914d977361"
+WROTE, WROTE_SHA256 = "design_wrote.js", "ae70b7d4219ee4f388db6a5659fbcc8b805f6378d675f73972223b18a5410bba"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 TRAIL = 1500  # And at a place that is only read, so that what trails behind the scroll has caught up.
 QUERY = re.compile(r"""((?:https?:/)?/[^\s?#"']*)\?[^\s)"']+""")
@@ -103,6 +103,7 @@ class Visit:
     ways: list[Way] = field(default_factory=list)
     placed: set[str] = field(default_factory=set)  # The rules of the page that fit an element by its place among others.
     stops: list[Stop] = field(default_factory=list)
+    lengths: dict[int, tuple[list[str], list[str]]] = field(default_factory=dict)  # Of each part that a rule adds and that is still there in the end, by the last names of a look: what they came to then, and how they are written.
     width: int = 0
     height: int = 0
     status: int = 200  # What the server answered.
@@ -124,8 +125,7 @@ class Visit:
     def read(self, page: HeldPage, meant: Sequence[str], source: str = "", stale: Sequence[str] = (), opening: bool = False) -> tuple[float, float, dict[int, Row]]:
         """Where the page is, how large it is shown, and the rows that are new since it was first read. The first time it takes the page as its server sent it.
         Of a page at its `opening` it keeps those on the first screen."""
-        script = f"(...rest) => ({page_script.read(SEEN, SEEN_SHA256)})({page_script.read(WROTE, WROTE_SHA256)}, ...rest)"
-        got = page.evaluate(script, source, list(stale), list(meant), self.base, opening)
+        got = _ask(page, source, list(stale), list(meant), self.base, opening)
         self.names = got["names"]
         self.looks += map(tuple, got["looks"])
         self.ways += (tuple(map(tuple, way)) for way in got["ways"])
@@ -145,6 +145,10 @@ class Visit:
     def first(self, at: int) -> Row | None:
         """An element as it was where it was read first, for a script may put it on the page further down."""
         return next((rows[at] for rows in (self.rows, *(stop.rows for stop in self.stops), self.opening) if at in rows), None)
+
+    def written(self, at: int, name: str, value: str) -> str | None:
+        """How a length of a part that a rule adds is written, if it still came to this `value` at the end, when the browser told."""
+        return next((says for one, laid, says in zip(self.names[2], *self.lengths.get(at, ((), ()))) if (one, laid) == (name, value)), None)
 
     def replaced(self, old: Visit) -> list[str]:
         """The addresses of the pictures that are others than in the old version, or may be."""
@@ -218,12 +222,17 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             seen.problems.setdefault(PLACE.sub("", said), " ".join([said, *(frame.strip() for frame in frames[:1] if frame.strip().startswith("at "))]))
         seen.missed = _missed(page, home.netloc)
         _given(seen, page, home.netloc, served)
+        seen.lengths = {at: (laid, written) for at, laid, written in _ask(page, "", [], [], base, False, True)}
         return seen
     except design_plan.LostStep as exc:
         exc.width = size.width
         raise
     finally:
         page.close()
+
+
+def _ask(page: HeldPage, *args: Any) -> Any:
+    return page.evaluate(f"(...rest) => ({page_script.read(SEEN, SEEN_SHA256)})({page_script.read(WROTE, WROTE_SHA256)}, ...rest)", *args)
 
 
 def _answers(page: HeldPage) -> list[dict[str, Any]]:

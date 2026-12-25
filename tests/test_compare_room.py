@@ -1,10 +1,10 @@
 """What another change makes an element do, by the room that is left or the words beside it, is no change of its own. What nobody else explains is."""
 import pytest
 
-from design_support import LAPTOP, MAP, held, plain, site  # noqa: F401
+from design_support import LAPTOP, MAP, both, held, plain, site  # noqa: F401
 
 LONG = "The harbour opens at six in the morning on every day of the week, and boats that come later wait at the outer quay until somebody has the time to take them in. "
-APP = ".app{display:flex}.side{%swidth:%dpx;flex:none;background:#eef}main{flex:1;min-width:0;padding:20px}"
+APP = ".app{display:flex}.side{%swidth:%spx;flex:none;background:#eef}main{flex:1;min-width:0;padding:20px}"
 # What people put into the room that a menu leaves: words at either end and in the middle, marks before and after them, lines under them, cards, fields and pictures.
 ROOM = f"""<h2>Today</h2><h2 class=end>Late</h2><h2 class=mid>Noon</h2><p>See <a href=#x>the map of the quay</a> and <em>come early</em>, or ask</p><p class=mid>See <a href=#x>the map</a>, or ask</p><p>{LONG * 2}</p>
 <ul><li>Ropes and what else a boat is tied up with</li></ul><p class=mark>Anchor</p><p class=dot>Messages</p><p class=line>Orders</p><p class="line short">Stock</p><button>Take in the boat that waits</button><div class=row>Boats<b>12</b></div>
@@ -19,9 +19,9 @@ def app(room, looks, wide, first=True):
 
 
 def test_what_fills_the_room_beside_a_wider_menu_did_not_change(site):
-    for first in (True, False):
-        own, followed, wrong = site(app(ROOM, LOOKS, 200, first), app(ROOM, LOOKS, 240, first))
-        assert own[1:] == [] and own[0].startswith("aside.side “Menu”: width 200px → 240px") and not wrong, own
+    for first, wide in ((True, 240), (False, 240), (True, 201), (True, 200.6), (True, 200.3)):  # By one pixel, too, of which each of the cards gives a third, and by a share of one, with which only letters look different.
+        own, followed, wrong = site(app(ROOM, LOOKS, 200, first), app(ROOM, LOOKS, wide, first))
+        assert own[1:] == [] and own[0].startswith(f"aside.side “Menu”: width 200px → {wide}px") and not wrong, own
         assert any(line.startswith("Other elements moved") for line in followed)
     own, _, _ = site(app(ROOM, LOOKS, 200), app(ROOM, LOOKS.replace("height:2px", "height:4px"), 240))
     assert len(own) == 2 and own[0] == "2 × ::after (such as main > p.line::after and main > p.short::after): height 2px → 4px", own
@@ -30,7 +30,7 @@ def test_what_fills_the_room_beside_a_wider_menu_did_not_change(site):
 # Drawn by a script for the room it finds, as chart libraries do: a drawing in a frame of its own, a canvas, and pieces of the page laid over them.
 CHART = """<div class=chart><div class=frame><svg role=img aria-label=Orders></svg><b class=tip>Most</b></div></div><canvas></canvas><div class=pins></div>
 <script>const frame = document.querySelector(".frame"), svg = document.querySelector("svg"), canvas = document.querySelector("canvas"), tip = document.querySelector(".tip"), rows = [3, 7, 4, 9, 12];
-  new ResizeObserver(() => { const wide = document.querySelector(".chart").clientWidth, step = wide / rows.length; frame.style.width = svg.style.width = canvas.style.width = `${wide}px`; canvas.width = wide; canvas.height = 80; canvas.getContext("2d").fillRect(0, 0, wide / 3, 60);
+  new ResizeObserver(() => { const wide = document.querySelector(".chart").getBoundingClientRect().width, step = wide / rows.length; frame.style.width = svg.style.width = canvas.style.width = `${wide}px`; canvas.width = wide; canvas.height = 80; canvas.getContext("2d").fillRect(0, 0, wide / 3, 60);
     svg.innerHTML = `<path fill=none stroke=#246 d="M${rows.map((row, i) => `${i * step} ${100 - row * 6}`).join("L")}"/>`; tip.style.transform = `translate(${4 * step}px, 8px)`;
     document.querySelector(".pins").innerHTML = rows.map((row, i) => `<i style="left:${i * step}px;width:${step - 4}px;height:${row * 5}px"></i>`).join(""); }).observe(document.querySelector(".chart"));</script>"""
 DRAWN = "svg,canvas{display:block;height:100px}.frame,.pins{position:relative;height:100px}.tip,.pins i{position:absolute}.tip{top:0;left:0}.pins i{bottom:0;background:#6a9}"
@@ -40,6 +40,9 @@ def test_a_chart_that_a_script_draws_for_the_room_it_has_did_not_change_by_itsel
     old, new = app(CHART, DRAWN, 200), app(CHART, DRAWN, 240)
     own, followed, _ = site(old, new)
     assert own == ["aside.side “Menu”: width 200px → 240px, 200 → 240 px wide"] and any(line.startswith("svg “Orders”") for line in followed), (own, followed)
+    half = f"<div style=width:50%>{CHART}</div>"
+    own, _, _ = site(app(half, DRAWN, 200), app(half, DRAWN, 201))
+    assert own == ["aside.side “Menu”: width 200px → 201px, 200 → 201 px wide"], own
     # Another script may draw it differently, or give it another width, for any reason.
     own, _, _ = site(old, {**new, "index.html": new["index.html"].replace("100 - row * 6", "100 - row * 5")})
     assert {"svg “Orders”: drawn differently, width 1200px → 1160px, 1,200 → 1,160 px wide", "canvas: drawn differently, width 1200px → 1160px, 1,200 → 1,160 px wide"} < {*own}, own
@@ -93,6 +96,21 @@ def test_what_makes_its_holder_grow_is_no_part_of_the_room_there(site):
     assert own == ["2 × aside and div (such as “Menu” and “Rope”): width 200px → 240px, 40 px wider"]
 
 
+@pytest.mark.parametrize("edit", ["", "<b class=badge>«New¦Now»</b>", "<b class=badge style=opacity:«.5¦1»>New</b>", "<b class=badge>New <i>«one¦two»</i></b>", "<b class=badge>New«¦<i>!</i>»</b>"])
+def test_what_the_room_shows_or_hides_is_told_where_it_was_edited_as_well(site, edit):
+    room = f"<div class=card>{edit or '<b class=badge>New</b>'}</div>"
+    old, new = both(f"<div class=app><aside class=side>Menu</aside><main>{room}</main></div>", APP % ("", "«200¦240»") + ".card{container-type:inline-size;height:40px}.badge{display:none}@container(max-width:1180px){.badge{display:block}}")
+    for own in (site(old, new)[0], site(new, old)[0]):
+        assert len(own) == (2 if edit else 1) and all(line.startswith(("aside.side “Menu”: width ", "b.badge ")) for line in own), own
+
+
+@pytest.mark.parametrize("looks", ["width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap", "opacity:0"])
+def test_what_is_taken_out_of_the_lines_lets_the_others_move(site, looks):
+    old, new = both("<label class=«shown¦apart»>Name</label><input value=Ada><p>End</p>", f"label{{display:block}}input{{display:block}}.apart{{position:absolute;{looks}}}")
+    for (own, followed, _), way in ((site(old, new), "up"), (site(new, old), "down")):
+        assert len(own) == 1 and own[0].startswith("label.") and f"Other elements moved 24 px {way}" in followed, (own, followed)
+
+
 def test_words_that_make_way_for_others_did_not_change(site):
     page = f"<p>Total: <b>@</b> boats came in today, as the wind was fair</p><nav>Home · Prices · <a>@</a> · Help</nav><p class=arrow>Go to <i>@</i></p><div class=float>@</div><div><div><p>{LONG * 3}</p></div></div>"
     looks = "nav{text-align:center}.arrow::after{content:' >'}.float{float:left;padding:20px;background:#cde}"
@@ -116,13 +134,26 @@ def test_words_in_the_middle_of_a_box_that_grew_by_a_hair_lie_where_they_did(sit
     assert own == ["div.mid “Quay”: width 300px → 301.4px, 300 → 301 px wide"], own
 
 
+def test_a_box_that_is_narrower_by_a_share_of_a_pixel_explains_no_more_than_that(site):
+    """Three cards beside a menu that is two pixels wider: a link over each of them, a glow twice as wide, and words as wide in any typeface that no longer fit on one line. The same edits are told beside one that is much wider."""
+    cards = f"<div class=cards>{'<div class=card><h3><a href=#x>Quay</a></h3><i></i><p>a a a a</p></div>' * 3}</div><script>document.write(`<link rel=stylesheet href=http://${{location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}}:${{location.port}}/far.css>`)</script>"
+    looks = """.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{position:relative;height:200px;overflow:hidden}.card a::after{content:"";position:absolute;inset:0 %dpx 0 0;border:1px solid #246}
+.card i{position:absolute;inset:-50%%;z-index:-1;background:#eef}.card p,.card h3::after{font-size:0;letter-spacing:1px;word-spacing:127.33px;background:#cde}.card h3::after{content:"a a a a";display:block}"""
+    far = ".card h3::before{content:'';display:block;width:%d%%;height:4px;background:#246}"  # From another site, whose rules nobody can read.
+    old, menu = app(cards, looks % 0, 200) | {"far.css": far % 60}, "aside.side “Menu”: width 200px → "
+    for wide, link, mark, told in ((202, 0, 60, set()), (202, 6, 60, {"a::after: inset 0px → 0px 6px 0px 0px"}), (202, 0, 57, {"h3::before: width 233.59px → 221.53px"}), (240, 6, 57, {"a::after: inset 0px → 0px 6px 0px 0px", "h3::before: width 233.59px → 214.31px"})):
+        own, followed, _ = site(old, app(cards, looks % link, wide) | {"far.css": far % mark})
+        assert {line.rpartition(" > ")[2] for line in own if not line.startswith(menu)} == told, own
+        assert any(line.startswith("3 × div.card > p") and "2 lines, was 1" in line for line in followed), followed
+
+
 def test_words_that_break_elsewhere_for_no_other_reason_are_told(site):
     page = "<p>One two@ three four</p><p id=last>%s</p>"
     for now, said in (("Fine", []), ("Well", ["#last “Well”: “Fine” → “Well”, moved up 24 px"])):  # Whether or not something else changed as well.
         own, _, _ = site(plain(page.replace("@", "<br>") % "Fine"), plain(page.replace("@", "") % now))
         assert own == ["p “One two three four”: “One two ↵ three four” → “One two three four”, 48 → 24 px tall", *said], own
     narrow = "p{width:60px}"  # Four lines, whatever holds two of the words together.
-    assert site(plain(page.replace("@", "") % "Fine", narrow), plain(page.replace("@ ", "&nbsp;") % "Fine", narrow))[0] == ["p “One two three four”: its words lie elsewhere on their lines"]
+    assert site(plain(page.replace("@", "") % "Fine", narrow), plain(page.replace("@ ", "&nbsp;") % "Fine", narrow))[0] == ["p “One two three four”: “One two three four” → “One two&nbsp;three four”"]
 
 
 def test_parts_of_a_drawing_that_are_put_away_are_not_compared(site):

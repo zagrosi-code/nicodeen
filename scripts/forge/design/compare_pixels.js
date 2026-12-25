@@ -1,12 +1,13 @@
 // Finds where two pictures of one stop differ. compare_pixels.py runs it and pins this file by its digest.
-// `places` are compared with each other: x and y in both, width and height, whether something about them is known to have changed, whether they lie at another part of a pixel,
-// and the boxes in which something else covers them in either picture. In the boxes of `expected` a difference goes without saying.
+// `places` are compared with each other: x and y in both, width and height, whether something about them is known to have changed, whether they lie at another part of a pixel, 2 where they are
+// fields, and the boxes in which something else covers them in either picture. In the boxes of `expected` a difference goes without saying.
 // Gives how many pixels differ in all and in each place, neither counted further than `least`, and the spots that differ outside the boxes. The count of a place is below zero
 // where what lies right around it differs as well: a drawing that moved over a photograph shows another part of it between its lines.
 async (a, b, places, expected, least) => {
   // Shades, of 255. A canvas drawn twice may be a few off here and there, and a layer that the browser stretches by a share of the step between two of its pixels, some up and some down.
   // What lies at another part of a pixel is smoothed anew: another colour everywhere, but none that isn't found right beside its place in the other picture.
-  const SHADES = 3, STRETCHED = 32, STEP = 0.35, SMOOTHED = 6, AROUND = 3;
+  // The letters in a field do not keep their distance to its edge, which only lies on whole pixels.
+  const SHADES = 3, STRETCHED = 32, STEP = 0.35, SMOOTHED = 6, LETTERS = 48, AROUND = 3;
   const read = async png => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))])), pen = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true });
     pen.drawImage(image, 0, 0);
@@ -46,7 +47,7 @@ async (a, b, places, expected, least) => {
   const differs = (p, x, y, q, u, v, known, parted) => {
     const by = far(p, dot(p, x, y), q, dot(q, u, v)), beyond = () => Math.max(outside(p, x, y, q, u, v), outside(q, u, v, p, x, y));
     if (by <= (known ? 0 : SHADES)) return false;
-    return parted ? beyond() > (known ? 1 : SMOOTHED) : known || by > Math.min(STRETCHED, STEP * Math.max(step(p, x, y), step(q, u, v))) || beyond() > SHADES;
+    return parted ? beyond() > (known ? 1 : parted > 1 ? LETTERS : SMOOTHED) : known || by > Math.min(STRETCHED, STEP * Math.max(step(p, x, y), step(q, u, v))) || beyond() > SHADES;
   };
 
   // How many pixels differ between two places of one size. `hole` is the width of the frame that alone is compared, for what lies around a place.

@@ -64,6 +64,12 @@ def _by(sizes: list[float], more: str, less: str) -> str:
     return " or ".join(f"{_between(some)} px {word}" for word, some in parts if some)
 
 
+def _ways(shifts: Iterable[tuple[float, float]]) -> str:
+    """How far several elements moved, down and across."""
+    across, down = zip(*shifts)
+    return ", ".join(filter(None, (_by([*down], "down", "up"), _by([*across], "to the right", "to the left")))) or "by less than a pixel"
+
+
 def _where(looks: Iterable[Look], among: dict[str, list[str]]) -> str:
     """The widths at which something was found, unless it was at every one its screens were looked at."""
     found: dict[str, list[str]] = {}
@@ -122,7 +128,8 @@ class Group:
             return [*self.facts, _words.size(sizes[0])]
         grown = [_by([wide - w for w, _, wide, _ in sizes], "wider", "narrower"), _by([tall - h for _, h, _, tall in sizes], "taller", "shorter")] if sizes else []
         shifts = {told.shift for _, told in self.found} if self.kind == "own" and not sizes else set()
-        return [*self.facts, *filter(None, [", ".join(filter(None, grown))]), *([_words.moved(*next(iter(shifts)))] if len(shifts) == 1 and max(map(abs, *shifts)) >= 1 else [])]
+        moved = [_words.moved(*next(iter(shifts)))] if len(shifts) == 1 and max(map(abs, *shifts)) >= 1 else [f"moved {_ways(shifts)}"] if shifts and not self.facts else []
+        return [*self.facts, *filter(None, [", ".join(filter(None, grown))]), *moved]
 
 
 def grouped(looks: list[Look], kind: str) -> list[Group]:
@@ -131,7 +138,7 @@ def grouped(looks: list[Look], kind: str) -> list[Group]:
     for look in looks:
         for told in look.got.changes:
             if told.kind == kind:
-                facts, alike = _words.facts(told.facts, told.tag), (told.tag, told.classes) if not told.facts or any(fact.name in BY_KIND for fact in told.facts) else ()
+                facts, alike = _words.facts(told.facts, told.tag), (told.tag, told.classes, bool(told.size)) if not told.facts or any(fact.name in BY_KIND for fact in told.facts) else ()
                 group = found.setdefault((look.meant or told.meant, alike, *facts), Group(kind, look.meant or told.meant, told.tag, facts))
                 group.found.append((look, told))
     return sorted(found.values(), key=lambda group: -len(group.found))
@@ -179,8 +186,7 @@ def followed(looks: list[Look]) -> list[str]:
             said.append(f"{start}: {listed(dict.fromkeys(name for group in went[name] for name in group.names), 4)}{on(look for group in went[name] for look, _ in group.found)}")
     moved = [(look, told.shift) for look in looks for told in look.got.changes if told.kind == "moved"]
     if moved:
-        ways = filter(None, (_by([y for _, (_, y) in moved], "down", "up"), _by([x for _, (x, _) in moved], "to the right", "to the left")))
-        said.append(f"Other elements moved {', '.join(ways) or 'by less than a pixel'}{on(look for look, _ in moved)}")
+        said.append(f"Other elements moved {_ways(shift for _, shift in moved)}{on(look for look, _ in moved)}")
     grown = [look for look in looks if look.got.changes and abs(look.got.taller) >= 1]
     if grown:
         said.append(f"The page is {_by([look.got.taller for look in grown], 'taller', 'shorter')}{on(grown)}")

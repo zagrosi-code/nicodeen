@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 from .compare_visit import Kin, Row, Visit, Way
 from .element_match import Pairs
-from .element_readings import LITTLE, ONE, PAINTED, PIXELS, PLACED, Readings, Size
+from .element_readings import LITTLE, ONE, PAINTED, PIXELS, PLACED, Readings, Size, under
 
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 TURNED = {"transform", "rotate", "scale"}  # Those by which it takes up another box, though it is laid out as it was.
@@ -18,6 +18,7 @@ LETTERS = {"font-family", "font-size", "font-weight", "font-style", "font-stretc
 SHARED = {"font-size", "line-height", "letter-spacing", "word-spacing", "vertical-align", "text-indent"}  # Whose share is one of the type size.
 WIDER = 1.5  # Pixels by which a line must be longer or shorter to be another one, and not only set a hair wider.
 INKS = {"color", "background-color", "border", "outline", "text-decoration", "column-rule", "accent-color"}
+SIDED = {"margin", "padding", "border", "border-radius", "inset", "text-align"}  # What may be written for the start or the end of a line.
 LAID = {"width", "height", "inset", "grid-template-columns", "grid-template-rows"}  # What a part that a rule adds gives away only as it comes out.
 
 
@@ -77,6 +78,23 @@ def _by_a_hair(before: str, now: str) -> bool:
         return False
     pairs = zip(NUMBER.finditer(before), NUMBER.finditer(now))
     return all(abs(float(a[0]) - float(b[0])) < (LITTLE if before.startswith("px", a.end()) else 0.0002) for a, b in pairs)
+
+
+def _reversed(name: str, before: str, now: str, listed: bool) -> bool:
+    """Whether two values say the same of a line that runs the other way. What is `listed` begins 40 pixels in by itself, on the side that nobody gave it a value for."""
+    if name == "text-align":
+        return {before, now} == {"left", "right"}
+    if name == "border-radius":  # From the top left, clockwise.
+        return [_four(part) for part in now.split(" / ")] == [[b, a, d, c] for a, b, c, d in map(_four, before.split(" / "))]
+    was, says = (re.split(r"(?:^|, )(?:top|right|bottom|left) ", value)[1:] or _four(value) for value in (before, now))
+    apart = [{a, b} for a, b in zip(was, says) if a != b]
+    return says == [was[side] for side in (0, 3, 2, 1)] or listed and (was[0], was[2], apart) == (says[0], says[2], [{"0px", "40px"}])
+
+
+def _four(value: str) -> list[str]:
+    """The four sides or corners of what may be written shorter, clockwise."""
+    parts = re.split(r" (?![^(]*\))", value)
+    return [parts[at % len(parts)] for at in (0, 1, 2, 1 if len(parts) == 3 else 3)]
 
 
 def near(before: str, now: str) -> bool:
@@ -143,7 +161,19 @@ class Moment(Readings):
 
     def _by_room(self, side: int, at: int) -> bool:
         """Whether an element comes or goes only by the size of a box that its rules ask for."""
-        return any(old[:4] == new[:4] and old.boxes != new.boxes for old, new in (self._ways(side, at, name) for name in ("display", "visibility")))
+        old, new = self._ways(side, at, "display")
+        return "display" in self.looks(at if side else self.now.get(at, -1)) and old[:4] == new[:4] and old.boxes != new.boxes and (self.redrawn or not old.scripted)
+
+    def _passes(self, side: int, at: int) -> Change:
+        """What came into sight or went out of it, which only follows where nothing else about it differs, nor about anything in it."""
+        now, was = (at, self.pairs.get(at)) if side else (self.now.get(at), at)
+        facts, alone = [Fact("there", "", "shown" if was is not None else "new") if side else Fact("there", "hidden" if now is not None else "gone", "")], True
+        if now is not None and was is not None:
+            facts += (fact for fact in self.facts(now) if fact.name != "display")
+            # The parts that rules add are read only of what is shown.
+            inside, were = ([one for one in under(top, below) if seen.kin[one].tag[0] != ":"][1:] for top, below, seen in ((now, self.below, self.new), (was, self.held, self.old)))
+            alone = len(facts) == 1 and [self.pairs.get(one) for one in inside] == were and not any(map(self.facts, inside))
+        return Change("then" if alone and (self.by_place(side, at, "there") or self._by_room(side, at)) else "own", now, was, facts)
 
     def loosened(self, at: int) -> bool:
         """Whether something explains that an element stays in sight now, or no longer does: the same element holds it, and has another size, or was changed itself, or what holds that was."""
@@ -163,33 +193,39 @@ class Moment(Readings):
         if name == "font-family" or old[:4] != new[:4]:  # A typeface may have the same name and other letters.
             return False
         if name == "picture":  # A script draws anew for the room it has.
-            return old.scripted and self.redrawn and self.size(at) is not None and (self.plain or self.new.kin[at].tag != "canvas")
+            return old.scripted and self.redrawn and self.resized(at) and (self.plain or self.new.kin[at].tag != "canvas")
         if old.scripted:
             return self.redrawn  # Else the script, or what it goes by, may be another one.
-        return old.boxes != new.boxes or self._caused(at, name, before, now, old) or self.new.kin[at].tag[0] == ":" and self._laid(at, name, old)
+        return old.boxes != new.boxes or self._caused(at, name, before, now, old) or self.new.kin[at].tag[0] == ":" and self._laid(at, name, before, now, old)
 
     def _caused(self, at: int, name: str, before: str, now: str, how: Written) -> bool:
         """Whether one of the things that a value goes by differs, on the element itself or on what holds it."""
         holds = self.home(at)
         looks, around, top = self.looks(at), self.looks(holds), self.looks(self.root) if at != self.root else {}
         typed = around if name == "font-size" else looks  # What gives an em its size.
-        went = any(self.shift(at)) or self.size(at) is not None
+        went = any(self.shift(at)) or self.resized(at)
         found = {"e": "font-size" in typed, "f": not LETTERS.isdisjoint(typed), "r": "font-size" in top, "g": not LETTERS.isdisjoint(top), "i": "color" in (around if name == "color" else looks),
                  "s": "color-scheme" in looks, "h": name in around, "a": went, "t": went or self.old.height != self.new.height, "p": name in SHARED and "font-size" in typed}
-        if any(found.get(letter) for letter in how.units) or name != "direction" and "direction" in looks:  # Which says where a line starts and ends.
+        if any(found.get(letter) for letter in how.units) or self._mirrored(at, name, before, now):
             return True
         if name == "display":  # An item of a row of boxes is one itself, and so is what floats.
             return "display" in around or not {"position", "float"}.isdisjoint(looks)
         return how == NOBODY and name in INKS and "color-scheme" in looks or at != self.root and _scaled(before, now, self.ratio(holds if name == "font-size" else at))
 
-    def _laid(self, at: int, name: str, how: Written) -> bool:
-        """Whether a part that a rule adds, whose lengths come only in pixels, has others with what is in it or around it."""
-        up = self.new.kin[at].up
+    def _mirrored(self, at: int, name: str, before: str, now: str) -> bool:
+        """Whether a value is the one there was, for a line that runs the other way now."""
+        return name in SIDED and "direction" in self.looks(at) and _reversed(name, before, now, self.new.kin[at].tag in ("ul", "ol", "menu", "dd"))
+
+    def _laid(self, at: int, name: str, before: str, now: str, how: Written) -> bool:
+        """Whether a part that a rule adds, whose lengths come only in pixels, has others with what is in it or around it, and all of them are written as they were."""
+        up, written = self.new.kin[at].up, (self.old.written(self.pairs[at], name, before), self.new.written(at, name, now))
+        if None not in written and written[0] != written[1] and not _scaled(*written, self.ratio(at)) and not self._mirrored(at, name, *written):  # The browser itself says so, whichever rule it is.
+            return False
         if how == NOBODY and name in self.inherited:  # It has what its holder has, which there may be written without a unit.
             return name in self.looks(up)
         if name in LAID:
             return self.reworded(at) or self.reworded(up) or bool(self.looks(at).keys() - PAINTED - LAID) or self.pressed(at)
-        return "display" in self.looks(up) if name in ("min-width", "min-height") else "p" in how.units and (self.size(up) or self.size(at)) is not None
+        return "display" in self.looks(up) if name in ("min-width", "min-height") else "p" in how.units and (self.resized(up) or self.resized(at))
 
     def facts(self, at: int) -> list[Fact]:
         """What was changed on this element itself: not what it inherits, nor what only follows."""
@@ -199,7 +235,7 @@ class Moment(Readings):
             return []
         found = [Fact("words", old.words, new.words)] if old.words != new.words else []
         for name, (before, now) in looks.items():
-            if name in self.inherited and given.get(name) == (before, now) or name == "inset" and not (before and now) or _by_a_hair(before, now) or self._follows(at, name, before, now):
+            if name in self.inherited and given.get(name) == (before, now) and not self._rewritten(at, name) or name == "inset" and not (before and now) or _by_a_hair(before, now) or self._follows(at, name, before, now):
                 continue
             if name != "ink":
                 found.append(Fact(name, before, now))
@@ -210,6 +246,11 @@ class Moment(Readings):
             if not free and not self.prompted(at, words=True):
                 found.append(Fact("breaks", "", ""))
         return found
+
+    def _rewritten(self, at: int, name: str) -> bool:
+        """Whether somebody wrote another value for an element that had one, which may be the one that its holder got as well."""
+        old, new = self._ways(1, at, name)
+        return "" not in (old.rules, new.rules) and old.rules != new.rules
 
     def _broken(self, old: Row, new: Row) -> bool:
         """Whether the same words go on elsewhere in the next line, or take up more or less of theirs."""
@@ -226,12 +267,7 @@ class Moment(Readings):
     def changes(self) -> Iterator[Change]:
         """Everything that differs. What only went along is told by its outermost elements."""
         new, pairs, (came, went) = self.new.kin, self.pairs, self.passers
-        for at in came:
-            facts = [Fact("there", "", "shown"), *(fact for fact in self.facts(at) if fact.name != "display")] if at in pairs else [Fact("there", "", "new")]
-            yield Change("then" if self.by_place(1, at, "there") or self._by_room(1, at) else "own", at, pairs.get(at), facts)
-        for at in went:
-            facts = [Fact("there", "hidden", ""), *(fact for fact in self.facts(self.now[at]) if fact.name != "display")] if at in self.now else [Fact("there", "gone", "")]
-            yield Change("then" if self.by_place(0, at, "there") or self._by_room(0, at) else "own", self.now.get(at), at, facts)
+        yield from (self._passes(side, at) for side, those in ((1, came), (0, went)) for at in those)
         settled: set[int] = set()  # Resized by a change of their own, so that what is in them went along goes without saying.
         carried: set[int] = set()  # Told of already, with where they went.
         for at, kin in new.items():
@@ -248,7 +284,10 @@ class Moment(Readings):
                 (settled if size else carried).add(at)
             elif part:
                 continue
-            elif not along and max(map(abs, shift)) and (at in pairs.away or at in pairs.boxed and not self.stayed(at)):
+            elif size and self.outgrown(at, size):
+                settled.add(at)
+                yield Change("own", at, pairs[at], size=size, shift=shift)
+            elif not along and max(map(abs, shift)) and (at in pairs.away or (at in self.loose or at in self.beyond[0]) and not self.stayed(at)):
                 carried.add(at)
                 yield Change("own", at, pairs[at], [Fact("place", "", "")], shift=shift)
             elif size:

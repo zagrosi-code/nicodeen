@@ -4,20 +4,20 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from functools import cache
+from html.entities import codepoint2name
 from pathlib import PurePosixPath
 import re
 
 from .compare_elements import Fact
 from .compare_visit import Visit, clean, server_path, unbroken
 from .element_match import steady_id
-from .element_readings import DRAWN, under
+from .element_readings import DRAWN, FIELDS, under
 from .picture_files import FRAMES
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
 LONG = re.compile(r"-?\d+\.\d{3,}")
 PART = re.compile(r"[\w-]+\([^()]*\)|[^\s,()]+|[\s,()]+")  # A colour, a word or a number, or what stands between two of them.
 COLOUR = re.compile(r"rgba?\(([\d., ]+)\)|color\(srgb ([\d.e -]+)(?:/ ([\d.]+))?\)")
-FIELDS = {"input", "select", "textarea"}
 MOST = 5  # Properties of one element that are written out.
 
 
@@ -82,6 +82,8 @@ def fact(one: Fact, tag: str = "") -> str:
         before, now = (cut(PurePosixPath(server_path(address)).name or address, 60) for address in (before, now))
         return f"shows {now or 'nothing'}, was {before or 'nothing'}" if before != now else f"shows another {now}"
     if one.name == "words":
+        if before.split() == now.split():  # Nobody sees which space it is.
+            before, now = (re.sub(r"[^\S ]", lambda space: f"&{codepoint2name.get(ord(space[0]), f'#{ord(space[0])}')};", text) for text in (before, now))
         if before == now:  # They differ by a key, or by what else an answer leaves out.
             return f"says another “{cut(now)}”"
         if cut(before) == cut(now):
@@ -186,5 +188,5 @@ def says(seen: Visit, at: int, below: dict[int, list[int]]) -> str:
     for one in under(at, below):
         kin, row = seen.kin[one], seen.first(one)
         if text := kin.label or (row.words if row and (kin.tag not in DRAWN or kin.tag in FIELDS | {"svg"}) else ""):
-            return cut(clean(unbroken(text)), 32)
+            return cut(clean(" ".join(unbroken(text).split())), 32)
     return ""
