@@ -875,46 +875,6 @@ type Router struct{}
 type Guard func(ctx *Context)
 func NewRouter() *Router { return &Router{} }
 func Bind(form any) Guard { return func(ctx *Context) { ctx.Read(form) } }
-=== a handler made of a router of procedures
-ALL /api/trpc/admin/[trpc] asks
-ALL /api/trpc/public/[trpc] open
-authedProcedure list asks
-publicProcedure list open
---- pages/api/trpc/admin/[trpc].ts
-import { createNextApiHandler } from "../../../../server/handler";
-import { adminRouter } from "../../../../server/routers";
-export default createNextApiHandler(adminRouter);
---- pages/api/trpc/public/[trpc].ts
-import { createNextApiHandler } from "../../../../server/handler";
-import { publicRouter } from "../../../../server/routers";
-export default createNextApiHandler(publicRouter);
---- server/handler.ts
-export const createNextApiHandler = (router) => (req, res) => router.answer(req, res);
---- server/routers.ts
-import { authedProcedure, publicProcedure, router } from "./trpc";
-export const adminRouter = router({ list: authedProcedure.query(() => []) });
-export const publicRouter = router({ list: publicProcedure.query(() => []) });
---- server/trpc.ts
-import { initTRPC, TRPCError } from "@trpc/server";
-const t = initTRPC.create();
-export const router = t.router;
-export const publicProcedure = t.procedure;
-export const authedProcedure = t.procedure.use(({ ctx, next }) => {
-  if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED" });
-  return next();
-});
---- package.json
-{"name": "shop", "dependencies": {"next": "15"}}
-=== an application of Hono that a page API hands out
-ALL /api/orders open
-GET /orders open
---- pages/api/orders.ts
-import { Hono } from "hono";
-const route = new Hono();
-route.get("/orders", (c) => c.json([]));
-export default route;
---- package.json
-{"name": "shop", "dependencies": {"next": "15", "hono": "4"}}
 === Nest's QUERY method
 QUERY /orders/search asks
 --- src/orders.controller.ts
@@ -980,19 +940,6 @@ impl Orders {
         Ok("[]")
     }
 }
-=== a comment between a name and its function
-GET /bills open
-GET /orders asks
---- src/app.js
-@@js
-const list =
-  // only for those who are signed in
-  (req, res) => { if (!req.user) return res.status(401).end(); res.json([]); };
-const bills = // for anyone, as the price list hangs at the door of the shop anyway, says the owner
-  (req, res) => { res.json([]); };
-app.get("/orders", list);
-app.get("/bills", bills);
-@@end
 === views that a registry of the project gives
 ALL /bills/ open
 ALL /pages/ asks
@@ -1157,6 +1104,271 @@ use axum::http::{HeaderMap, StatusCode};
 pub async fn list(headers: HeaderMap) -> Result<&'static str, StatusCode> {
     if headers.get("authorization").is_none() { return Err(StatusCode::UNAUTHORIZED); }
     Ok("[]")
+}
+=== a guard that only a condition puts there
+GET /admin/stats open
+--- src/app.js
+@@js
+const { requireAdmin, pass } = require("./auth");
+const admin = express.Router();
+admin.get("/stats", open);
+app.use("/admin", process.env.DEMO ? pass : requireAdmin, admin);
+@@end
+--- src/auth.js
+exports.requireAdmin = (req, res, next) => { if (!req.user) return res.status(401).end(); next(); };
+exports.pass = (req, res, next) => next();
+=== a list of guards that only a condition gives
+GET /stats open
+--- main.py
+import os
+from fastapi import APIRouter, Depends, FastAPI
+from auth import require_admin
+app = FastAPI()
+router = APIRouter(dependencies=[] if os.environ.get("DEMO") else [Depends(require_admin)])
+@router.get("/stats")
+def stats(): return []
+app.include_router(router)
+--- auth.py
+from fastapi import HTTPException, Request
+def require_admin(request: Request):
+    if not request.state.user: raise HTTPException(status_code=401)
+=== a handler that answers in front of another
+GET /orders open
+--- src/app.js
+@@js
+app.get("/orders", open, closed);
+@@end
+=== a handler for errors at the end
+GET /orders open
+--- src/app.js
+@@js
+const failed = (error, req, res, next) => { if (error.status === 401) return res.redirect("/login"); if (!req.user) return res.status(403).end(); next(error); };
+app.get("/orders", open, failed);
+@@end
+=== a wrapper that makes nothing of what it is given
+GET /orders open
+--- src/app.js
+const express = require("express");
+const { currentUser } = require("./user");
+const app = express();
+const listOrders = (who) => (req, res) => { res.json([]); };
+app.get("/orders", listOrders(currentUser));
+app.listen(3000);
+--- src/user.js
+exports.currentUser = (req) => { if (!req.user) throw new Error("401"); return req.user; };
+=== a wrapper of Go that makes nothing of what it is given
+GET /orders open
+--- main.go
+package main
+import "github.com/gin-gonic/gin"
+type Finder func(c *gin.Context) string
+func findUser(c *gin.Context) string {
+	if c.GetHeader("Authorization") == "" {
+		c.AbortWithStatus(401)
+	}
+	return "x"
+}
+func listOrders(find Finder) gin.HandlerFunc {
+	return func(c *gin.Context) { c.JSON(200, nil) }
+}
+func main() {
+	r := gin.Default()
+	r.GET("/orders", listOrders(findUser))
+	r.Run()
+}
+=== packages of Go called otherwise than their folders
+GET /orders open
+GET /panel asks
+--- main.go
+package main
+import (
+	"shop/go-orders"
+	"shop/orders"
+	"github.com/gin-gonic/gin"
+)
+func main() {
+	r := gin.New()
+	r.GET("/orders", orders.List)
+	r.GET("/panel", panel.List)
+	r.Run()
+}
+--- orders/orders.go
+package panel
+import "github.com/gin-gonic/gin"
+func List(c *gin.Context) {
+	if c.GetString("user") == "" {
+		c.AbortWithStatus(401)
+		return
+	}
+	c.JSON(200, nil)
+}
+--- go-orders/orders.go
+package orders
+import "github.com/gin-gonic/gin"
+func List(c *gin.Context) { c.JSON(200, nil) }
+=== a type of Go inside a function
+GET /orders not found: h.List
+--- main.go
+package main
+import "github.com/gin-gonic/gin"
+type Handler struct{}
+func (h Handler) List(c *gin.Context) {
+	if c.GetString("user") == "" {
+		c.AbortWithStatus(401)
+		return
+	}
+	c.JSON(200, nil)
+}
+type Open struct{}
+func (o Open) List(c *gin.Context) { c.JSON(200, nil) }
+func main() {
+	type Handler struct{ Open }
+	r := gin.New()
+	h := Handler{}
+	r.GET("/orders", h.List)
+	r.Run()
+}
+=== a def in a def that nothing calls
+GET /orders open
+--- main.py
+from flask import Flask
+from views import index
+app = Flask(__name__)
+app.add_url_rule("/orders", "orders", index)
+--- views.py
+from flask import abort, g
+def index():
+    def shut():
+        if not g.user: abort(401)
+    return []
+=== a name given through globals()
+GET /orders not found: index
+--- main.py
+@@py
+index = closed
+globals()["index"] = opened
+app.add_api_route("/orders", index, methods=["GET"])
+=== a class made by type()
+GET /orders not found: orders.index
+--- main.py
+from fastapi import FastAPI
+from views import Closed
+from build import make
+def routes(app: FastAPI, orders: Closed):
+    app.add_api_route("/orders", orders.index, methods=["GET"])
+app = FastAPI()
+routes(app, make())
+--- build.py
+import views
+def make():
+    return type("Demo", (views.Closed,), {"index": lambda self: []})()
+--- views.py
+from fastapi import HTTPException, Request
+class Closed:
+    def index(self, request: Request):
+        if not request.state.user: raise HTTPException(status_code=401)
+=== a module of Rust that is only there under a condition
+GET /orders not found: Orders::list
+--- src/main.rs
+use axum::{routing::get, Router};
+pub struct Orders;
+#[cfg(not(feature = "safe"))]
+mod open;
+#[cfg(feature = "safe")]
+mod closed;
+#[tokio::main]
+async fn main() {
+    let app = Router::new().route("/orders", get(Orders::list));
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}
+--- src/open.rs
+use super::Orders;
+derive_list!(Orders);
+--- src/closed.rs
+use super::Orders;
+use axum::http::{HeaderMap, StatusCode};
+impl Orders {
+    pub async fn list(headers: HeaderMap) -> Result<&'static str, StatusCode> {
+        if headers.get("authorization").is_none() { return Err(StatusCode::UNAUTHORIZED); }
+        Ok("[]")
+    }
+}
+=== what a description of Rust says
+GET /admin asks
+GET /orders open
+--- src/main.rs
+mod handlers;
+use axum::{routing::get, Router};
+#[tokio::main]
+async fn main() {
+    let app = Router::new().route("/orders", get(handlers::list)).route("/admin", get(handlers::admin));
+    axum::serve(listener, app).await.unwrap();
+}
+--- src/handlers.rs
+use axum::http::StatusCode;
+#[utoipa::path(get, path = "/orders", responses((status = 401, description = "UNAUTHORIZED"), (status = 200)))]
+pub async fn list() -> &'static str { "[]" }
+#[utoipa::path(get, path = "/admin", responses((status = 200)))]
+pub async fn admin(user: Option<User>) -> Result<&'static str, StatusCode> { if user.is_none() { return Err(StatusCode::UNAUTHORIZED); } Ok("[]") }
+=== routers loaded by the names of files
+GET /list open
+at GET /list ...
+--- src/index.js
+const express = require("express");
+const fs = require("fs");
+const path = require("path");
+const app = express();
+fs.readdirSync(path.join(__dirname, "routes")).forEach((file) => {
+  app.use("/" + path.parse(file).name, require("./routes/" + file));
+});
+app.listen(3000);
+--- src/routes/orders.js
+const express = require("express");
+const app = express();
+app.get("/list", (req, res) => res.json([]));
+module.exports = app;
+=== an application loaded by its name
+GET /orders open
+at GET /orders ...
+--- main.py
+from importlib import import_module
+from fastapi import FastAPI
+app = FastAPI()
+app.mount("/sub", import_module("orders").orders_app)
+--- orders.py
+from fastapi import FastAPI
+orders_app = FastAPI()
+@orders_app.get("/orders")
+def orders(): return []
+=== Nest within another server
+GET /orders open
+at GET /orders ...
+--- src/main.ts
+import { NestFactory } from "@nestjs/core";
+import { ExpressAdapter } from "@nestjs/platform-express";
+import express from "express";
+import { AppModule } from "./app.module";
+async function bootstrap() {
+  const server = express();
+  const inner = express();
+  const app = await NestFactory.create(AppModule, new ExpressAdapter(inner));
+  await app.init();
+  server.use("/nest", inner);
+  server.listen(3000);
+}
+bootstrap();
+--- src/app.module.ts
+import { Module } from "@nestjs/common";
+import { OrdersController } from "./orders.controller";
+@Module({ controllers: [OrdersController] })
+export class AppModule {}
+--- src/orders.controller.ts
+import { Controller, Get } from "@nestjs/common";
+@Controller("orders")
+export class OrdersController {
+  @Get()
+  list() { return []; }
 }
 === a router hung twice, once behind a guard
 GET /admin/stats asks

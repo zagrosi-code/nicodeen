@@ -11,6 +11,7 @@ EXPRESS, HONO, FASTIFY, NEST = ('{"private": true, "dependencies": {"%s": "5"}}'
 CHI = {"go.mod": "module shop\nrequire github.com/go-chi/chi/v5 v5.2.0\n"}
 APP = "const express = require('express');\nconst app = express();\n"
 ROUTER = "const router = require('express').Router();\nrouter.get('/list', list);\nmodule.exports = router;\n"
+PART = f"{APP}app.get('/list', list);\nmodule.exports = app;\n"  # An application of its own, which another one can hang up as well.
 ORDERS = "import { Controller, Get } from '@nestjs/common';\n@Controller('orders')\nexport class OrdersController {\n  @Get(':id')\n  one() {}\n}\n"
 OPENED = {"package.json": NEST, "src/orders.controller.ts": ORDERS, "src/app.module.ts": "import { OrdersController } from './orders.controller';\n@Module({ controllers: [OrdersController] })\nexport class AppModule {}\n"}
 STATUS = "from fastapi import APIRouter, FastAPI\napp = FastAPI()\n"
@@ -192,6 +193,10 @@ FOLLOWED = {
         {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\nactix-web = "4"\n', "src/main.rs": "mod orders;\nuse actix_web::{web, App, HttpServer};\nasync fn main() -> std::io::Result<()> {\n    HttpServer::new(|| App::new().service(web::scope(\"/v1\").service(orders::all()))).bind(address)?.run().await\n}\n",
          "src/orders.rs": "use actix_web::{web, HttpResponse, Scope};\npub fn all() -> Scope { web::scope(\"/orders\").route(\"/list\", web::get().to(list)) }\nasync fn list() -> HttpResponse { HttpResponse::Ok().finish() }\n"},
         ["GET /v1/orders/list", "command shop"]),
+    "an application beside another that loads files": (
+        {"package.json": EXPRESS, "mvc/lib/boot.js": "module.exports = (parent, file) => parent.use(require(file));\n", "shop/index.js": PART}, ["GET /list"]),
+    "an application of a package that another file loads": (
+        {"shop/__init__.py": "VERSION = 1\n", "shop/main.py": STATUS + "@app.get('/list')\ndef all(): ...\n", "tell.py": "from importlib import import_module\nprint(import_module('shop').VERSION)\n"}, ["GET /list"]),
 }
 
 
@@ -206,6 +211,12 @@ def test_a_chain_that_the_project_proves_is_followed(tmp_path, case):
 # Where the beginning of an address, or what stands below a call, is known only to the running program: the ways in, those that say so, and the place that the list names.
 UNREAD = {
     "a router that nothing hangs up": ({"package.json": EXPRESS, "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
+    **{f"an application loaded by {how}": ({"package.json": EXPRESS, "src/app.js": f"{APP}for (const name of names) app.use('/' + name, {load});\napp.listen(3000);\n", "src/parts/orders.js": PART}, ["GET /list"], ["GET /list"], "src/parts/orders.js:3")
+       for how, load in (("a folder and a name", "require('./parts/' + name)"), ("a template", "(await import(`./parts/${name}.js`)).default"), ("joined folders", "require(path.join(__dirname, 'parts', name))"),
+                         ("the folder of its file", "require(__dirname + '/parts/' + name)"), ("a variable", "require(name)"))},
+    "an application of Python loaded by a name in its text": (
+        {"shop/__init__.py": "", "shop/main.py": STATUS + "from importlib import import_module\nfor name in NAMES:\n    app.mount(f'/{name}', import_module(f'shop.parts.{name}').part)\n",
+         "shop/parts/orders.py": "from fastapi import FastAPI\npart = FastAPI()\n@part.get('/list')\ndef all(): ...\n"}, ["GET /list"], ["GET /list"], "shop/parts/orders.py:3"),
     "routers that a loop hangs up": (
         {"package.json": EXPRESS, "app.js": APP + "for (const [path, router] of all) app.use(path, router);\n", "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
     "a router that a container finds": (

@@ -395,6 +395,7 @@ def _rust(code: Code, start: int, end: int) -> Given | None:
     return Given("assigned" if given and given[0].strip() == "=" and bare[at - 1:at] in tuple(";{}") else "unclear", start, end, own=False)
 
 
+GLOBALS = re.compile(r"(?<![\w.])globals\(\)\s*(?:\[[^\]\n]*\]\s*=(?!=)|\.\s*(?:update|setdefault|pop)\s*\()")  # What gives a file of Python names that it doesn't write.
 READERS: dict[str, Callable[[Code, int, int], Given | None]] = {**dict.fromkeys(_constants.SCRIPTS, _script), ".py": _python, ".go": _go, ".rs": _rust}
 
 
@@ -409,6 +410,8 @@ def mentions(code: Code, name: str) -> list[Given]:
                 found.append(one)
         if code.python and re.search(rf"(?<!\w)(?:global|nonlocal)\s[^\n]*(?<!\w){re.escape(name)}(?!\w)", code.bare):
             found = [one._replace(first=0, last=sys.maxsize, kept=False, body=-1) for one in found]
+        if code.python and "globals()" in code.bare and GLOBALS.search(code.bare):
+            found = [one._replace(how="unclear") if (one.first, one.last) == WHOLE else one for one in found]
         code.meant[name] = found
     return code.meant[name]
 

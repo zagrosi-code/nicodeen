@@ -244,6 +244,14 @@ class Code:
             at = close
         return "".join([*pieces, self.bare[at:end]])
 
+    def settled(self, start: int, end: int, *openings: int, idle: tuple[int, int] = (0, 0)) -> str:
+        """The text of this part, with blanks for what is `idle` and for each argument of these calls that only a condition puts there: `DEMO ? pass : signedIn`."""
+        text = self.text[start:end]
+        parts = (span for opening in openings for span in self.parts(opening) if (_IF_PYTHON if self.python else _IF).search(self.flat(*span)))
+        for first, last in (*parts, *([idle] if start <= idle[0] < idle[1] <= end else [])):
+            text = text[:first - start] + re.sub(r"[^\n]", " ", text[first - start:last - start]) + text[last - start:]
+        return text
+
     def block(self, start: int, longest: int = BODY_CHARS) -> str:
         """From `start` to the end of the function, class or statement that begins there."""
         if self.python:
@@ -362,6 +370,7 @@ class Answer(NamedTuple):
     missing: str | None = None  # The name of the function that answers, when its code was not found.
     file: str = ""
     start: int = 0  # Where in that file its code begins.
+    idle: tuple[int, int] = (0, 0)  # Where the route names a function that never runs, as what it is given to makes nothing of it.
 
 
 def hashed(*texts: str) -> str:
@@ -369,6 +378,8 @@ def hashed(*texts: str) -> str:
     return hashlib.sha256(" ".join("\n".join(texts).split()).encode()).hexdigest()[:12]
 
 
+_IF = re.compile(r"\A(?![\s\S]*(?:=>|\bfunction\b))[\s\S]*?(?:(?<!\?)\?(?![.?:])|&&)")  # An argument that a condition decides on, `DEMO ? pass : signedIn`,
+_IF_PYTHON = re.compile(r"\bif\b[\s\S]*\belse\b")  # `[] if DEMO else [Depends(signed_in)]`.
 _BEFORE = re.compile(r"(?:.*[,;}])?", re.DOTALL)  # What stands on a line in front of a definition and is no part of it.
 
 

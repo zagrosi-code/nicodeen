@@ -100,6 +100,6 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             for one in found:
                 said = GO_WRITTEN.match(one)
                 written, address = (said[1], one[said.end():]) if said else ("", one)
-                call = "\n".join(filter(None, (asks, text[at:code.end(opening) + 1], behind.text)))
+                call = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, idle=behind.idle), behind.text)))
                 for verb in [written] if written in VERBS else verbs or [verb.upper() for verb in named] or [GO_DOORS[link]]:
                     yield Door(verb, join_address(under, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing, opening=opening)

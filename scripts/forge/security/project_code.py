@@ -42,6 +42,8 @@ WORD = re.compile(r"(?<![\w$.\"'`:])[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*
 LISTS = re.compile(r"^(?P<app>(?:.*/)?app)/routes\.[jt]s$")
 LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix)\s*(?P<open>\()")
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
+PLAIN_NAME = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\s*\??\.\s*[A-Za-z_$][\w$]*)*\s*")
+MARKED = re.compile(r"^[ \t]*@(?P<name>\w+(?:\.\w+)*)[ \t]*(?P<called>\()?", re.MULTILINE)
 WRITTEN = re.compile(r"\s*(?:@|(?:async\s+)?def\b|class\b)")  # How a function or a class of Python begins.
 VIEWED = re.compile(r"[ \t]*\w+\s*(?::[^=\n]+)?=(?!=)\s*([\w.]+)\.as_view\(")
 VIEW = re.compile(r"\s*\.\s*as_view\b")
@@ -213,6 +215,8 @@ class Sources:
             return Answer()
         code = self.read(place[0])
         start = first_mark(code, place[1])
+        if code.python and start < place[1] and self.replaced(place[0], code.bare.rfind("\n", 0, start) + 1, place[1]):
+            return Answer()
         if code.python and further and (made := VIEWED.match(code.bare, start)) and (viewed := self._answer(self.place(made[1], place[0], made.start(1)), 0)).text:
             return viewed  # `orders = Orders.as_view("orders")`
         if code.python and (made := CLASS.match(code.bare, code.bare.find("class", place[1]))) and code.bare[place[1]:made.start()].strip() == "":
@@ -226,7 +230,7 @@ class Sources:
             return own._replace(missing=short_code(code.text[slice(*span)]))
         made, behind = self.running(place[0], *span), self.follow(place[0], code, [span], further - 1)  # `const list = asyncHandler(show)`
         shown = not (made.answer or made.unread or made.given) and re.search(r"\{|\A(?:await\s+)?new\b", code.bare[slice(*span)])  # What `router({ list: … })` is given stands there.
-        return own._replace(text=f"{own.text}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
+        return own._replace(text=f"{code.settled(start, start + len(own.text), idle=behind.idle)}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
 
     def _exported(self, file: str, name: str) -> tuple[str, int] | None:
         """Where the function or class is written that a script gives others under a name, None where the project's own files don't prove it."""
@@ -234,6 +238,14 @@ class Sources:
             return self.scripts.exported(file, name)
         except Unsure:
             return None
+
+    def replaced(self, name: str, start: int, end: int) -> str | None:
+        """The one of the decorators above a function of Python that makes nothing of it, so that another one answers."""
+        for match in MARKED.finditer(self.read(name).bare, start, end):
+            place = self.place(match["name"], name, match.start("name"))
+            if place and place[0].endswith(".py") and _held_members.replaces(self.read(place[0]), place[1], bool(match["called"])):
+                return f"@{match['name']}"
+        return None
 
     def in_front(self, text: str, near: str, at: int) -> str:
         """What the decorators and dependencies of a Python function do that stands at this place, which its own code only names."""
@@ -244,13 +256,35 @@ class Sources:
         """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
         if len(spans) > 1 and code.bare[spans[-1][0]] == "{":  # `app.get("/orders", list, { beforeHandle: signedIn })`
             spans = [*spans[:-2], spans[-1], spans[-2]]
-        *before, last = [self.running(name, *span) for span in spans] or [Running()]
+        *before, last = [self.running(name, *span) for span in (self._reached(name, code, spans) if code.script and len(spans) > 1 else spans)] or [Running()]
         front = [*(one for each in before for one in each.names), *last.front]
+        idle = (0, 0)
+        if last.answer and last.front and self._left_out(name, code, last.front[-1], last.answer[1]):
+            idle, last = (last.answer[1], last.answer[1] + len(last.answer[0])), last._replace(answer=None)  # `listOrders(findUser)` answers by itself.
         word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
         behind = self._function(word, name, at, further) if word and not last.given else Answer()
         ahead = [self._function(word, name, at, further) for word, at in front]
         first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start)]
-        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start)
+        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle)
+
+    def _reached(self, name: str, code: Code, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """These arguments of a script up to the first that answers and takes no `next`, as none behind it runs, and without those that only run after an error:
+        `(error, req, res, next) => …`."""
+        kept = []
+        for start, end in spans:
+            place = self.place(code.bare[start:end].strip(), name, start) if PLAIN_NAME.fullmatch(code.bare, start, end) else None
+            given = _held_members.takes(self.read(place[0]), place[1]) if place else []
+            if len(given) != 4:
+                kept.append((start, end))
+            if len(given) == 2 and re.search(rf"(?<![\w$.]){re.escape(given[1])}\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b", self.read(place[0]).block(place[1])):
+                break
+        return kept or spans
+
+    def _left_out(self, name: str, code: Code, around: tuple[str, int], at: int) -> bool:
+        """Whether the function of the project that is given one here makes nothing of it."""
+        place, opening = self.place(around[0], name, around[1]), next((one for one in code.around(at) if code.bare[one] == "("), None)
+        number = next((number for number, (start, end) in enumerate(code.parts(opening)) if start <= at < end), None) if place and opening is not None else None
+        return number is not None and _held_members.leaves_out(self.read(place[0]), place[1], number)
 
     def _function(self, word: str, near: str, at: int, further: int = 4) -> Answer:
         """What a function does that a route names. A class is none in a script, and what one of its methods checks says nothing about another."""

@@ -19,7 +19,7 @@ _WHO = "(?:" + "|".join(rf"[{word[0]}{word[0].upper()}]{word[1:]}|{word.upper()}
     "auth", "user", "session", "login", "logged", "admin", "token", "jwt", "permission", "role", "owner", "access", "member", "signature", "webhook", "identity", "credential")
     ) + r"|LogIn|log_in|WebHook|web_hook|[aA]pi_?[kK]ey|API_?K(?:ey|EY))"
 # requireUser, is_admin, withAuth. `checkoutSession` and `issueToken` only begin like one, and `checkUserInput`, `IsErrUserNotExist` or `isLoginEnabled` ask something else.
-_VERB = (r"\b(?!withCredentials\b|IsErr[A-Z]|[hH]as_?(?:[uU]sers|[aA]ny_?[uU]sers?)\b|[iI]s_?(?:[nN]ew|[fF]irst)_?(?:[uU]ser|[lL]ogin)|[iI]s\w*(?:[cC]lient|[tT]eam|[wW]ebhook|[cC]ollection|I[dD]|_id|[mM]embership|[cC]hecked|[cC]hanged|OAuth2?|[rR]oute|[pP]ath|[pP]age|[eE]ndpoint|U(?:rl|RL))\b|(?:[iI]s|[hH]as)(?!\w*[vV]alid)\w*[sS]ignature|\w*(?i:captcha|csrf|xsrf|turnstile|unauth|check_?(?:run|suite|out)|(?:check|rate)_?limit|(?:enabled|supported)\b|(?:auth|authentication|login|credential|key)_?(?:type|method|enabled)|authori[sz]ation_?code))"
+_VERB = (r"\b(?=VERBS)(?!withCredentials\b|IsErr[A-Z]|[hH]as_?(?:[uU]sers|[aA]ny_?[uU]sers?)\b|[iI]s_?(?:[nN]ew|[fF]irst)_?(?:[uU]ser|[lL]ogin)|[iI]s\w*(?:[cC]lient|[tT]eam|[wW]ebhook|[cC]ollection|I[dD]|_id|[mM]embership|[cC]hecked|[cC]hanged|OAuth2?|[rR]oute|[pP]ath|[pP]age|[eE]ndpoint|U(?:rl|RL))\b|(?:[iI]s|[hH]as)(?!\w*[vV]alid)\w*[sS]ignature|\w*(?i:captcha|csrf|xsrf|turnstile|unauth|check_?(?:run|suite|out)|(?:check|rate)_?limit|(?:enabled|supported)\b|(?:auth|authentication|login|credential|key)_?(?:type|method|enabled)|authori[sz]ation_?code))"
          r"(?:VERBS)(?:(?=_|[A-Z])\w*?)?" + _WHO + r"(?!\w*(?i:input|data|body|schema|email|name|exists|form|payload|agent|count|stats|ible|balance|limit|quota|validator|settings))\w*")
 _OTHER_GUARD = r"\w*(?:Throttl\w*|Limit\w*|Captcha\w*|(?:I|Ui|Uui)dGuard|SlugGuard)\b"  # It wants a pause, or a name in the address.
 _THE_CALL = r"\(\s*(?:\)|(?:Astro\.)?(?:req|request|ctx|c|event|headers|cookies|token|auth|r)\b(?!\.(?:param|query|body)))"
@@ -45,7 +45,7 @@ _TURNS_AWAY = (
     rf"\badmin_view\(|\bget_?[A-Za-z_]*?[aA]uthori[sz]ation_?(?i:header|data){_THE_CALL}",
     r"\b(?i:log_?in|jwt|token|auth|roles?|permissions?|admin|staff|staff_member|superuser|api_?key|scopes?|user|session|access|member|owner|verified|mfa|otp)(?:_required|Required)\b",
     r"\b(?i:admin|auth|user|member|owner|staff|login|logged_?in|signed_?in)s?(?:_only|Only)\b|\bprotect(?:Route)?\b|\brestrictTo\b|\buser_passes_test\b|\bpermission_(?!classes\b)\w+",
-    rf"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:(?:new\s+)?{_OTHER_GUARD}(?:\s*\(\s*\))?\s*(?:,\s*|(?=\))))*\))[^()\n]*|\b(?!{_OTHER_GUARD})(?=\w*{_WHO})[A-Z]\w*Guard\b",
+    rf"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:(?:new\s+)?{_OTHER_GUARD}(?:\s*\(\s*\))?\s*(?:,\s*|(?=\))))*\))[^()\n]*|\b(?=[A-Z]\w*Guard\b)(?!{_OTHER_GUARD})(?=\w*{_WHO})\w+",
     r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\b(?:express|koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)Middleware\b|\bgetToken\(\s*\{[^}]*\breq\b",
     r"\bconstruct_?[eE]vent\w*|\b(?:wh|svix|receiver|[wW]ebhooks?)\.(?:verify|unwrap)\b|\btimingSafeEqual\b|\bcompare_digest\b|\bConstantTimeCompare\b|\bhmac\b",
     r"\b(?i:protected|admin|authed|authenticated|private|user|member|org\w*|owner|staff|secure|signed_?in|logged_?in)_?[pP]rocedure\b|@[\w.]+\([^\n]*\bauth\s*=\s*(?!None\b)\w",
@@ -55,7 +55,11 @@ _TURNS_AWAY = (
     # It refuses someone. A comparison with 401 is about another server's answer.
     r"(?<![=!<>]= )(?<![=!<>]=)\b401\b|\bHTTP_401_\w+|\b(?!reject|IsErr[A-Z]|(?i:check|verify|handle))\w*(?i:unauthori[sz]ed|unauthenticated|not_?authenticated)\w*")
 _REFUSES = r"(?<![=!<>]= )(?<![=!<>]=)\b403\b|\bHTTP_403_\w+|\b(?!reject|IsErr[A-Z])\w*(?i:forbidden|access_?denied|permission_?denied)\w*"  # For any reason.
-CHECK, TURNS_AWAY = re.compile("|".join((*_NAMES, *_TURNS_AWAY, _REFUSES))), re.compile("|".join(_TURNS_AWAY))
+# What refuses where nobody has to be signed in: `!isAdmin(user)`, `if (!user) throw redirect("/")`, `if not request.user: raise PermissionDenied`.
+_DENIES = (r"(?:(?<!!)!\s*|\bnot\s+)(?:\(\s*)?(?:await\s+)?(?:\w+\??\.)*(?=\w*(?i:admin|staff|superuser|permission|role|owner|access|member)\w*\()" + _VERB.replace("VERBS", "[iI]s|[hH]as|[cC]an"),
+           rf"\bif\s*\(\s*!\s*(?:\w+\??\.)*(?=\w*{_WHO})\w+[^(){{}};]*\)(?=\s*\{{?\s*throw\s+(?:new\s+)?(?:redirect\b|\w*[aA]uth))",
+           rf"\bif\s+not\s+(?:\w+\.)*(?=\w*{_WHO})\w+[^\n:]*(?=:\s*raise\s+(?:\w+\.)*\w*(?:[aA]uth|[pP]ermission|[dD]enied|[fF]orbidden))")
+CHECK, TURNS_AWAY = re.compile("|".join((*_NAMES, *_TURNS_AWAY, _REFUSES))), re.compile("|".join((*_TURNS_AWAY, *_DENIES)))
 # The same in the text of strings: a header, a session's entry or a secret setting that the request is compared with.
 CHECK_TEXT = re.compile("|".join((
     r"\b(?:[gG]et|[hH]eaders?|getHeader|META)\s*(?:\(\s*(?:\w+\s*,\s*)?|\[\s*)[\"'`](?i:(?:http_)?authorization|[\w-]*(?:signature|secret|api[-_]key|auth[-_]token))[\"'`]\s*[\])](?!\s*=[^=])",
@@ -80,8 +84,9 @@ ASKS_NOBODY = re.compile(r"\b\w+[\"']?(?:\s*:?=|:)\s*(?:[fF]alse|None|null|undef
                          rf"|\b(?:[iI]s\w*Err(?:or)?|errors\.[AI]s)\({_INSIDE}\)"
                          r"|^[ \t]*from\s+[\w.]+\s+import\b.*"
                          r"|\bnext\(\s*(?!!)[^()?!=]*\?\s*[\"']route[\"'][^()]*\)"
-                         rf"|@Api\w*Response\({_INSIDE}\)|\bresponses\s*=\s*[\w.]*[(\[{{]{_INSIDE}[)\]}}]"
+                         rf"|@Api\w*Response\({_INSIDE}\)|#\[\s*utoipa::path\({_INSIDE}\)\s*\]|\bresponses\s*=\s*[\w.]*[(\[{{]{_INSIDE}[)\]}}]"
                          r"|^[ \t]*(?:(?:public|private|protected|async|static|override)\s+)*(?!(?:if|for|while|switch|catch|return|await)\b)\w+(?=\s*\((?:[^(){};]|\([^()]*\))*\)\s*(?::[^;{}=]*)?\{)", re.MULTILINE)
+INNER = re.compile(r"^(?P<margin>[ \t]+)(?:async[ \t]+)?def[ \t]+(?P<name>\w+)[^\n]*(?:\n(?:(?P=margin)[ \t]+\S[^\n]*|[ \t]*(?=\n)))*", re.MULTILINE)
 # What the function or class that answers is called, where it is written: at the left margin, or below its decorators.
 CALLED = re.compile(r"^(?:(?:export|default|async|unsafe|pub(?:\([^)\n]*\))?)\s+)*(?:(?:function\b\s*\*?|def|class|fn|func(?:\s*\([^()\n]*\))?)\s+(\w+)"
                     r"|(?:const|let|var)\s+(\w+)(?=\s*(?::[^=\n]+)?=\s*(?:\w[\w.]*\(\s*)?(?:async\b|function\b|\(|\w+\s*=>)))"
@@ -104,8 +109,21 @@ NAMED_ID = re.compile(r"\b(?:id|\w+Id|\w+_id)\b")
 TAKES = re.compile(r"=>|\)\s*(?::[^{=]+)?\{|\.(?:query|mutation)\(")  # Where what a function takes ends and what it does begins.
 
 
+def _optional(text: str) -> bool:
+    """Whether this can say that a sign-in is optional, which costs less to tell than what does."""
+    return any(word in text for word in ("ptional", "public", "equire"))
+
+
 def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match[0])
+
+
+def _idle(match: re.Match[str]) -> str:
+    """Blanks for a function of Python inside another one that nothing there names, so that it never runs."""
+    above, text = match.string[:match.start()], match.string
+    holds = re.findall(rf"^(?!{match['margin']})[ \t]*(?:async[ \t]+)?(def|class)\b", above, re.MULTILINE)
+    marked = above.rstrip().rpartition("\n")[2].lstrip().startswith(("@", ")"))
+    return match[0] if marked or holds[-1:] != ["def"] or len(re.findall(rf"\b{match['name']}\b", text)) > 1 else _blank(match)
 
 
 def _whose(text: str, given: set[str]) -> tuple[bool, bool]:
@@ -136,11 +154,10 @@ class Door:
     owner: bool = field(init=False)
 
     def __post_init__(self) -> None:
-        suffix, optional = PurePosixPath(self.file).suffix.lower(), OPTIONAL.search(self.text)
+        suffix, optional = PurePosixPath(self.file).suffix.lower(), _optional(self.text) and OPTIONAL.search(self.text)
         front = "" if optional else self.front  # What `auth({ optional: true })` lets pass, the code behind that name doesn't say.
         whole, text = f"{self.text}\n{front}", f"{self._asking(suffix)}\n{front}"
-        for everyone in (PUBLIC, OPTIONAL):
-            text = everyone.sub(_blank, text)
+        text = PUBLIC.sub(_blank, OPTIONAL.sub(_blank, text) if _optional(text) else text)
         if "UseGuards(" in text:
             text = TOLD.sub(lambda match: match[0] if re.search(rf"@(?:\w*|SetMetadata\(\s*[^()\s]*)(?i:{match[1]})\w*[\"']?\s*[(,]", text) else " " * len(match[0]), text)
         words = TURNS_AWAY if optional or PUBLIC.search(whole) else CHECK  # `request.user` may be nobody there.
@@ -157,7 +174,7 @@ class Door:
 
     def _asking(self, suffix: str) -> str:
         """The code that answers, with blanks for the words in it that sound like a check and ask nobody."""
-        text = ASKS_NOBODY.sub(_blank, self.text)
+        text = ASKS_NOBODY.sub(_blank, INNER.sub(_idle, self.text) if suffix == ".py" else self.text)
         own = [match.span(match.lastindex) for match in CALLED.finditer(text)]
         called, at = "|".join(text[start:end] for start, end in own), own[0][0] if own and self.opening is not None else 0
         for start, end in own:

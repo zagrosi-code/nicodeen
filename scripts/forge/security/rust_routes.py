@@ -60,7 +60,7 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if not given:
                     continue  # `web::delete().to(handler)`
                 behind = sources.follow(name, code, given)
-                yield from (Door(verb, path, name, sources.line(name, spans[0][0]), f"{text[found.start():close]}\n{behind.text}", behind.front, behind.missing, opening=found.start("open")) for path in paths)
+                yield from (Door(verb, path, name, sources.line(name, spans[0][0]), f"{code.settled(found.start(), close, idle=behind.idle)}\n{behind.text}", behind.front, behind.missing, opening=found.start("open")) for path in paths)
     own = [match for match in RUST_OWN.finditer(bare) if text.startswith("/", match.end("open"))]
     for match, after in zip(own, [*own[1:], None]):  # A macro that the project made itself, `route!(POST "/orders", serve: create)`, names last what answers.
         opening = next(code.around(match.start("verb")), len(bare))

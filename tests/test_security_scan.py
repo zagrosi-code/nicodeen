@@ -301,6 +301,64 @@ def test_what_only_other_code_says_is_not_found(scan, files, missing):
     assert (row["check"], row.get("not_found")) == (None, missing)
 
 
+@pytest.mark.parametrize("line,check", [
+    ("if (!user || !isAdmin(user)) { throw gone(); }", "!isAdmin"), ("if (!(await team.hasPermission(user, 'write'))) return null;", "!(await team.hasPermission)"),
+    ("if (!user) throw redirect('/login');", "if (!user)"), ("if (!session?.user) {\n    throw new AuthError('no');\n  }", "if (!session?.user)"),
+    ("if (user) return own(user);", None), ("const admin = !!user && isAdmin(user);", None), ("if (!user) return page();", None), ("if (!isLoggedIn) return page();", None), ("if (!user.isAdmin) notes.push('ask an admin');", None),
+    ("if (!user) throw new NotFoundError('no such user');", None), ("if (!order) throw redirect('/orders');", None)])
+def test_a_refusal_counts_behind_an_optional_sign_in(scan, line, check):
+    [row] = scan({"app/api/x/route.ts": f"export async function GET(request: Request) {{\n  const {{ user }} = await getOptionalSession(request);\n  {line}\n  return Response.json(shown(user));\n}}\n"})["doors"]
+    assert row["check"] == check
+
+
+@pytest.mark.parametrize("line,check", [
+    ("if not self.is_allowed_member(request):\n            raise Gone()", "not self.is_allowed_member"), ("if not request.user.is_active:\n            raise PermissionDenied", "if not request.user.is_active"),
+    ("if not user_agent:\n            raise Gone()", None), ("if not access.has_global_access and full:\n            warn()", None), ("if request.user.is_staff:\n            note()", None)])
+def test_a_refusal_counts_in_a_view_for_everyone(scan, line, check):
+    view = f"from rest_framework.views import APIView\n\n\nclass Join(APIView):\n    permission_classes = ()\n\n    def post(self, request):\n        {line}\n        return Response(shown(request.user))\n"
+    [row] = scan({"urls.py": 'from views import Join\nurlpatterns = [path("join/", Join.as_view())]\n', "views.py": view})["doors"]
+    assert row["check"] == check
+
+
+CLOSED = "const closed = (req, res, next) => {\n  if (!req.user) return res.sendStatus(401);\n  next();\n};\n"
+CHECKED = "def closed(request):\n    if not request.user:\n        raise HTTPException(401)\n    return []\n"
+
+
+@pytest.mark.parametrize("files,said", [
+    ({"a.js": f'{CLOSED}const app = express();\napp.get("/a", opened, (req, res) => (req.user ? res.json(1) : res.sendStatus(401)));\n'}, "asks"),
+    ({"a.js": f'{CLOSED}const app = express();\napp.use(live && closed);\napp.get("/a", (req, res) => res.json(1));\n'}, "open"),
+    ({"a.js": f'{CLOSED}const load = (req, res, next) => next();\nconst app = express();\napp.get("/a", load, closed);\n'}, "asks"),
+    ({"a.js": f'{CLOSED}const failed = (error, req, res, next) => next(error);\nconst app = express();\napp.get("/a", failed, closed);\n'}, "asks"),
+    ({"a.js": f'{CLOSED}const show = (ctx, next) => next();\nconst router = new Router();\nrouter.get("/a", show, closed);\n'}, "asks"),
+    *(({"a.js": f'{CLOSED}{wrapper}\nconst app = express();\napp.get("/a", caught(closed));\n'}, said) for wrapper, said in (
+        ("const caught = (run) => (req, res) => res.json(1);", "open"), ("const caught = (run) => (req, res, next) => run(req, res, next);", "asks"),
+        ("function caught(run) {\n  return (req, res) => res.json(1);\n}", "open"), ("function caught(run) {\n  return wrap.apply(this, arguments);\n}", "asks"),
+        ("declare function caught(run: Handler): Handler;\nfunction other() {}", "asks"))),
+    ({"a.js": f'{CLOSED}const caught = (run) => (req, res) => res.json(1);\nconst list = caught(closed);\nconst app = express();\napp.get("/a", list);\n'}, "open"),
+    *(({"a.py": f"{CHECKED}def made({given}):\n    {body}\napp.add_api_route('/a', made(closed), methods=['GET'])\n"}, said) for given, body, said in (
+        ("run", "return lambda request: []", "open"), ("run", "return functools.wraps(run)(run)", "asks"), ("*runs", "return runs[0]", "asks"))),
+    *(({"a.py": f"def wrap(run):\n    {body}\n\n\n@app.get('/a')\n@wrap\ndef a(user=Depends(current_user)):\n    return []\n"}, said) for body, said in (
+        ("return lambda: []", "not found: @wrap"), ("return lambda: run()", "asks"))),
+    *(({"a.py": f"def told(what):\n    {body}\n\n\n@app.get('/a')\n@told('x')\ndef a(user=Depends(current_user)):\n    return []\n"}, said) for body, said in (
+        ("return lambda run: what", "not found: @told"), ("return lambda run: run", "asks"), ("def inner(run):\n        return run\n    return inner", "asks"))),
+    *(({"a.py": f"@app.get('/a')\ndef a(request):\n{inner}    return {given}\n"}, said) for inner, given, said in (
+        ("    def shut():\n        if not request.user:\n            raise HTTPException(401)\n\n", "[]", "open"), ("    def shut():\n        if not request.user:\n            raise HTTPException(401)\n\n", "shut()", "asks"),
+        ("    @events.on\n    def shut():\n        if not request.user:\n            raise HTTPException(401)\n\n", "[]", "asks"))),
+    ({"a.py": f"{CHECKED}globals().update(load())\napp.add_api_route('/a', closed, methods=['GET'])\n"}, "not found: closed"),
+    ({"a.py": f"{CHECKED}print(globals()['closed'])\napp.add_api_route('/a', closed, methods=['GET'])\n"}, "asks"),
+    ({"src/main.rs": '#[get("/a")]\nasync fn a(user: Option<User>) -> Result<String, Error> {\n    user.ok_or(ErrorUnauthorized("no"))?;\n    Ok(String::new())\n}\n'}, "asks"),
+    ({"src/main.rs": '#[cfg(unix)]\nuse std::os;\nmod shop;\nfn app() -> Router {\n    Router::new().route("/a", get(shop::list))\n}\n', "src/shop.rs": "pub async fn list(user: Option<User>) -> StatusCode {\n    StatusCode::UNAUTHORIZED\n}\n",
+      "Cargo.toml": '[package]\nname = "shop"\n'}, "asks"),
+    ({"go.mod": "module shop\n", "main.go": 'package main\n\nimport "shop/go-orders"\n\nfunc main() {\n\tr := gin.New()\n\tr.GET("/a", orders.List)\n}\n', "go-orders/gen.go": "//go:build ignore\n\npackage main\n\nfunc main() {}\n",
+      "go-orders/orders.go": 'package orders\n\nfunc List(c *gin.Context) {\n\tif c.GetString("user") == "" {\n\t\tc.AbortWithStatus(401)\n\t}\n}\n'}, "asks")],
+    ids=["a condition in the handler", "a guard under a condition", "a handler that goes on", "one for errors in front", "Koa's next", "a wrapper without it", "a wrapper with it", "a function without it", "a function that hands on all", "a function that is only declared",
+         "a wrapped one under a name", "Python's without it", "Python's with it", "Python's with a list", "a decorator without it", "a decorator with it", "a told decorator without it", "a told one with it", "a told one with a def",
+         "a def nobody calls", "a def that is called", "a def that is handed on", "names from elsewhere", "names only read", "an attribute with the address", "a module that is always there", "a package beside its generator"])
+def test_only_what_runs_for_a_route_asks(scan, files, said):
+    [row] = scan(files)["doors"]
+    assert (f"not found: {row['not_found']}" if "not_found" in row else "asks" if row["check"] else "open") == said
+
+
 @pytest.mark.parametrize("text,found", [
     ("const app = new Elysia({ prefix: '/api' })\n  .guard({ beforeHandle: requireUser }, (app) =>\n    app.post('/orders', () => add()).get('/orders', () => list()))\n  .get('/', () => 'hi');\napp.get('/ping', () => 'pong');\n",
      "GET /api, GET /api/orders asks, GET /api/ping, POST /api/orders asks"),

@@ -691,7 +691,7 @@ def test_sign_in_is_one_area_wherever_its_pages_stand(tmp_path):
       for asked, name, tested in (
           ('await request(app).get("/")', "GET /", True), ('await page.goto("/")', "GET /", True), ('await client.getAsync("/")', "GET /", True), ('await app.request("/")', "GET /", True), ('fetch("/")', "GET /", True),
           ('budget("/", 3)', "GET /", False), ('new Widget("/")', "GET /", False), ('widgetPath("/")', "GET /", False), ('headers.get("/")', "GET /", False), ('cookies.get("/")', "GET /", False), ('nock("http://api.test").get("/")', "GET /", False),
-          ('await request(app).post("/")', "POST /${config.hook}", False))),
+          ('await request(app).post("/")', "POST /${config.hook}", True))),  # Which address that is, nobody can say here.
     ({"go.mod": "module x\n", "app.go": 'package a\nfunc run() { g.GET("/", list) }', "app_test.go": 'package a\nfunc Test() { r := httptest.NewRequest(http.MethodGet, "/", nil) }'}, "GET /", True),
     ({"config.py": "from django.urls import path\nurlpatterns = [path('done/', pick())]\n", "tests/test_done.py": "config = {}\n"}, "ALL /done/", False)])
 def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):

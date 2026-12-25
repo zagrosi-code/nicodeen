@@ -20,6 +20,8 @@ from .scanned_code import Code
 Place = tuple[str, int]  # A file and where in it.
 Block = tuple[int, int]
 IMPORT = re.compile(r"^\s*(?:import\s+)?(?:(?P<alias>\w+)\s+)?\"(?P<path>[^\"\n]+)\"\s*$", re.MULTILINE)
+PACKAGE = re.compile(r"(?:\s++|//[^\n]*+|/\*[\s\S]*?\*/)*+package\s+(\w+)")
+INNER = re.compile(r"^[ \t]+type[ \t]+(\w+)", re.MULTILINE)
 MODULE = re.compile(r"^module\s+\"?([^\s\"]+)", re.MULTILINE)
 FUNCTION = re.compile(r"^func\s+(?:\(\s*(?:\w+\s+)?\*?(?P<type>\w+)(?:\[[^\]\n]*\])?\s*\)\s*)?(?P<name>\w+)\s*(?:\[[^\]\n]*\]\s*)?(?P<open>\()", re.MULTILINE)
 STRUCT = re.compile(r"^(?:type\s+|\t)(?P<name>\w+)(?:\[[^\]\n]*\])?\s+struct\s*(?P<open>\{)", re.MULTILINE)
@@ -41,9 +43,9 @@ class Kind(NamedTuple):
     own: bool = True
 
 
-def go_packages(text: str) -> dict[str, str]:
-    """The packages that a file imports, by what it calls them."""
-    return {match["alias"] or re.sub(r"/v\d+$", "", match["path"]).rpartition("/")[2]: match["path"] for match in IMPORT.finditer(text)}
+def go_packages(text: str, called: Callable[[str], str] = lambda path: "") -> dict[str, str]:
+    """The packages that a file imports, by what it calls them. `called` says what one of the project calls itself, which need not be the name of its folder."""
+    return {match["alias"] or called(match["path"]) or re.sub(r"/v\d+$", "", match["path"]).rpartition("/")[2]: match["path"] for match in IMPORT.finditer(text)}
 
 
 class GoNames:
@@ -58,12 +60,27 @@ class GoNames:
 
     @functools.cache
     def imports(self, near: str) -> Mapping[str, str]:
-        return go_packages(self.read(near).text)
+        return go_packages(self.read(near).text, self._called)
 
     def package(self, word: str, near: str) -> str | None:
         """The folder of this project that a file imports under this name: `apiv1 "example.com/shop/routers/api/v1"`."""
-        path = self.imports(near).get(word, "")
+        return self._folder(self.imports(near).get(word, ""))
+
+    @functools.cache
+    def _folder(self, path: str) -> str | None:
+        """The folder of this project that has this path in an import."""
         return next((posixpath.normpath(f"{folder}/{path.removeprefix(module)}".replace("//", "/")) for module, folder in self.modules.items() if f"{path}/".startswith(f"{module}/")), None)
+
+    @functools.cache
+    def _called(self, path: str) -> str:
+        """What a package of this project calls itself, "" for one from outside. A program beside it, such as one that writes its code, is `main`."""
+        folder = self._folder(path)
+        return next((own[1] for file in (self.folders.get(folder, ()) if folder is not None else ()) if (own := PACKAGE.match(self.text(file))) and own[1] != "main"), "")
+
+    @functools.cache
+    def _inner(self, near: str) -> frozenset[str]:
+        """The types that functions of a file have for themselves, which can hide those of the package."""
+        return frozenset(INNER.findall(self.read(near).bare))
 
     @functools.cache
     def functions(self, folder: str) -> Mapping[tuple[str, str], list[Place]]:
@@ -134,7 +151,7 @@ class GoNames:
         """The type that a file calls so."""
         text = re.sub(r"\[.*", "", text).strip(" \t\n&*")
         package, dot, name = text.rpartition(".")
-        if not re.fullmatch(r"(?:\w+\.)?[A-Za-z_]\w*", text):
+        if not re.fullmatch(r"(?:\w+\.)?[A-Za-z_]\w*", text) or not dot and name in self._inner(near):
             return None
         folder = self.package(package, near) if dot else PurePosixPath(near).parent.as_posix()
         return Kind(folder, name) if folder is not None else Kind(self.imports(near).get(package, package), name, False)

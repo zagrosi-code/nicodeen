@@ -38,7 +38,8 @@ NAMED = re.compile(r"(?:await\s+)?(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s
 TYPE = re.compile(r"\s*(?:!|(?:as|satisfies)\b[^;,()]*)?\s*;?\s*\Z")  # What can follow a value of TypeScript and changes nothing: `as const`.
 BEGINS = re.compile(r"(?:\basync\s+)?\b(?:class|def|function\s*\*?|const|let|var)\s*\Z")  # What stands in front of a name that is declared.
 ALL = re.compile(r"^__all__\s*(?::[^=\n]+)?=\s*[\[(](?P<names>[^\])]*)[\])][ \t]*$", re.MULTILINE)
-BASED = re.compile(r"\bextends\s+([\w$.]+(?:\s*\((?:[^()]|\([^()]*\))*\))?)|^[ \t]*class\s+\w+\s*(?:\[[^\]\n]*\]\s*)?\(((?:[^()]|\([^()]*\))*)\)", re.MULTILINE)  # What one extends, also `mixed(Orders)`.
+BASED = re.compile(r"\bextends\s+([\w$.]+(?:\s*\((?:[^()]|\([^()]*\))*\))?)|^[ \t]*class\s+\w+\s*(?:\[[^\]\n]*\]\s*)?\(((?:[^()]|\([^()]*\))*)\)"
+                   r"|(?<![\w.])type\(\s*[^,()]+,\s*\(([^()]*)\)", re.MULTILINE)  # What one extends, also `mixed(Orders)` and `type("Demo", (Orders,), {…})`.
 
 
 class ScriptNames:
@@ -129,7 +130,7 @@ class ScriptNames:
         found: set[str] = set()
         for file in self.modules.code:
             for match in BASED.finditer(self.modules.code[file]) if file.endswith((".py", *_constants.SCRIPTS)) else ():
-                for word in WORD.findall(match[1] or match[2] or ""):
+                for word in WORD.findall(match[1] or match[2] or match[3] or ""):
                     found.update((word, self.origin(file, word)[1]))  # `import { Orders as Base }`
         return found
 

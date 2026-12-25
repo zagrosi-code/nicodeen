@@ -31,6 +31,7 @@ ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
 SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
 TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entry of Django's tables begins.
 SERVES = re.compile(r"\bNestFactory\s*\.\s*create\s*[(<]")
+ADAPTED = re.compile(r"\bnew\s+\w*Adapter\s*\(\s*(\w+)\s*[,)]")  # `NestFactory.create(AppModule, new ExpressAdapter(inner))`, and then `server.use("/nest", inner)`.
 NEST = re.compile(r"\b(?:create|use)(?:Express|Koa)Server\s*(?P<server>\()|\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
 
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
@@ -54,6 +55,7 @@ def nest(project: Project) -> Nest:
             continue
         code = project.sources.read(name)
         listed.update(word for match in LISTS.finditer(code.bare) for word in re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
+        sure = sure and not any(re.search(rf"\.\s*(?:use|route|register|mount)\s*\((?:[^;]*[(,])?\s*{match[1]}\s*[,)]", code.bare) for match in ADAPTED.finditer(code.bare))
         if SERVES.search(code.bare):
             folders["setGlobalPrefix" in text].add(PurePosixPath(name).parent)
         for match in NEST.finditer(code.bare):

@@ -111,22 +111,25 @@ def _least(sources: Sources, answer: Answer, names: tuple[str, ...], asks: Calla
 def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     text, bare = code.text, code.bare
     scopes = [Scope(match.end(), len(text), match["name"], beginning(code, match.start("open")),
-                    text[match.start():code.end(match.start("open")) + 1], given=match.start("name")) for match in PYTHON_ROUTERS.finditer(bare)]
+                    code.settled(match.start(), code.end(match.start("open")) + 1, match.start("open")), given=match.start("name")) for match in PYTHON_ROUTERS.finditer(bare)]
 
     def held(on: str, at: int) -> Scope:
         """What holds for a router at a place."""
         return (_meanings.scopes_of(scopes, on.rpartition(".")[2], _meanings.place(code, on, at)) or [Scope(0, 0, on)])[-1]
 
     for group, written in decorated(code):
-        whole = code.block(group[0].start())
-        front = sources.in_front(whole, name, group[0].start())
+        if ROUTED.keys().isdisjoint(one["verb"] for one in group):
+            continue
+        begins, other = group[0].start(), sources.replaced(name, group[0].start(), written.start())
+        whole = code.settled(begins, written.start() if other else begins + len(code.block(begins)), *(one.start("open") for one in group if one["open"]))
+        front = sources.in_front(whole, name, begins)
         # What a function takes that is no part of the address comes from the caller too, unless something else fills it in.
         takes = [bare[start:end] for start, end in code.parts(written.start("open"))] if written["open"] and written["kind"] == "def" else []
         sent = tuple(re.match(r"\**(\w*)", one)[1] for one in takes if not re.search(r"\b(?:Depends|Security|Annotated)\b", one))
         for one in group:
             spans = code.parts(one.start("open")) if one["open"] else []
             if one["verb"] in ("on_request", "on_call"):
-                yield Door(ROUTED[one["verb"]], written["name"], name, sources.line(name, one.start()), whole, front)
+                yield Door(ROUTED[one["verb"]], written["name"], name, sources.line(name, one.start()), whole, front, other)
             if one["verb"] not in ROUTED or not spans:
                 continue
             scope = held(one["on"].rstrip("."), one.start())
@@ -136,9 +139,9 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             for path in paths if "=" not in bare[slice(*first)] else ():
                 address = join_address(scope.prefix, path or "/")
                 if written["kind"] == "class":
-                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name, start=group[0].start()), scope.asks, one.start("open"))
+                    yield from _per_method(sources, name, first[0], address, Answer(whole, file=name, start=begins), scope.asks, one.start("open"))
                 else:
-                    yield Door(_verbs(code, spans, one["verb"]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", None, sent, opening=one.start("open"))
+                    yield Door(_verbs(code, spans, one["verb"]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", other, sent, opening=one.start("open"))
     for match in ADDED.finditer(bare):
         opening = match.start("open")
         spans = code.parts(opening)
@@ -152,7 +155,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:
                 yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
-                           f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
+                           f"{code.settled(match.start(), code.end(opening) + 1, opening, idle=behind.idle)}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
     for match in DJANGO.finditer(bare) if django(code) else ():
         spans = code.parts(match.start("open"))
         if len(spans) < 2 or not WORD.search(bare, *spans[1]):
@@ -160,7 +163,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         behind = sources.follow(name, code, spans[1:2])
         path = django_address(code, *spans[0], bool(behind.text))
         if path is not None and (not django_answers(code, *spans[1]) or CHECK.search(bare, *spans[1])):
-            given, view, lost = text[slice(*spans[1])], behind.text, behind.missing
+            given, view, lost = code.settled(*spans[1], idle=behind.idle), behind.text, behind.missing
             if re.search(r"^class\s", view, re.MULTILINE):
                 names = tuple(re.findall(r":\s*[\"'](\w+)", handed[1])) if (handed := HANDED_OVER.search(given)) else SET if match["set"] else VIEW
                 view, unknown = _least(sources, behind, names, lambda less: bool(Door("ALL", path, name, 0, f"{given}\n{less}", behind.front).check))

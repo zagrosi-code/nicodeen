@@ -61,7 +61,7 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
             if link in ("basePath", "prefix") and spans:
                 prefix = "".join(addresses(code, *spans[0], True)[:1])
             elif (link == "use" or link == "guard" and len(spans) == 1) and spans and code.bare[spans[0][0]] not in "\"'`":
-                asks += code.text[at:code.end(opening) + 1]
+                asks += code.settled(at, code.end(opening) + 1, opening)
         if (name := match["name"]) and (later := re.search(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*prefix\s*(\()", code.bare)) and (spans := code.parts(later.start(1))):
             prefix = "".join(addresses(code, *spans[0], True)[:1])  # Koa's `router.prefix("/users")` holds for all routes of the router.
         yield Scope(0, 0, name or "", prefix, asks, given=match.start("name")), match.end() - 1, end + 1
@@ -111,7 +111,8 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         if spans and (named := code.text[slice(*spans[-1])]) in names:
             held = (_meanings.scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
             paths = addresses(code, *spans[0], False) if len(spans) > 1 else []
-            asks = code.text[match.start():match.end()] + code.text[spans[0][1] if paths else match.end():spans[-1][0]] + held.asks
+            call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
+            asks = call[:front] + call[spans[0][1] - match.start() if paths else front:] + held.asks
             mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given) for path in paths or [""]]
     # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
     chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in _meanings.scopes_of(mounted, scope.name, scope.given) or [scope]]
@@ -134,7 +135,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             spans = code.parts(opening)
             if not spans:
                 continue
-            first, rest, call = spans[0], spans[1:], code.text[at:code.end(opening) + 1]
+            first, rest, call = spans[0], spans[1:], code.settled(at, code.end(opening) + 1, opening)
             shape = code.bare[first[0]]
             places: list[tuple[str, str]] = []
             where = first[0]
@@ -177,7 +178,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                     asks += call  # It stands in front of the rest of the chain.
                 continue
             behind = sources.follow(name, code, rest)
-            text = "\n".join(filter(None, (asks, call, behind.text)))
+            text = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, opening, idle=behind.idle) if any(behind.idle) else call, behind.text)))
             yield from (Door(verb, join_address(begins, one), name, sources.line(name, where), text, behind.front, behind.missing, tuple(own for own in filled if re.search(rf":{own}\b", one)), opening=opening) for verb, one in places)
 
 

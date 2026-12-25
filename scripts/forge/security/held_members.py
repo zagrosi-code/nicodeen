@@ -26,6 +26,12 @@ VALUED = re.compile(r"[=:|&<?>(,.+*/%-]\Z")  # What stands in front of a name in
 OWN = re.compile(r"(?<![\w$.])(?:this|self|cls)\s*[?!]?\.\s*\Z")
 LISTED = re.compile(r"[\[,(]\s*\Z")
 ANYTHING = re.compile(r"\bthis\s*\[[^\]\n]*\]\s*=(?!=)|\bassign\(\s*this\b|\bsetattr\(\s*self\b|\bself\s*\.\s*__dict__\b|\b__getattribute__\b")  # What can give a class a member of any name.
+NAMED = re.compile(r"(?:export\s+)?(?:(?:const|let|var)\s+|(?:module\s*\.\s*)?exports\s*\.\s*)?[\w$]+")
+ALONE = re.compile(r"(?:async\s+)?([\w$]+)\s*=>")  # `next => …`
+HEAD = re.compile(r"(?:(?:export|default|async|unsafe|static|public|private|protected|override|pub(?:\([^)\n]*\))?)\b\s*)*"
+                  r"(?:function\b\s*\*?\s*[\w$]*|(?:def|fn)\s+\w+|func(?:\s*\([^()]*\))?\s+\w+|[\w$]*)\s*(?:[<\[][^(){};]*[>\]]\s*)?(?=\()")
+OPENS = re.compile(r"\s*(?::[^={};]*)?(?:=>|\{)")  # What stands behind the names that a function of a script takes.
+TAKEN_AS = re.compile(r"\s*(?:\.\.\.|\*{1,2}|&)?\s*(?:mut\s+)?([\w$]+)")
 PROPERTY = re.compile(r"@(?:\w+\.)*(?:property|cached_property|overload|\w+\.setter)\b")
 
 # What leaves an object alone: it hands it out, asks what it is, or makes another one of it.
@@ -185,6 +191,36 @@ def _script(code: Code, begins: int, start: int, after: int) -> tuple[str, int] 
     if re.compile(r"\s*\??\s*(?:<[^();]*>\s*)?\(").match(code.flat(after, min(len(bare), after + 600))):
         return "method", start
     return ("value", value) if value is not None else ("kind", after) if re.compile(r"\s*[?!]?\s*(?:[:;}]|\n)").match(bare, after) else ("", start)
+
+
+def takes(code: Code, at: int) -> list[str]:
+    """The names of what the function takes that begins here, without `self`. None of them where that is not clear."""
+    named = NAMED.match(code.bare, at) if code.script else None
+    start = at if not named or (value := _constants.value(code, named.end())) is None else value
+    if alone := ALONE.match(code.bare, start):
+        return [alone[1]]
+    head = HEAD.match(code.bare, start)
+    close = code.closing.get(head.end()) if head else None
+    if close is None or code.script and not OPENS.match(code.bare, close + 1):
+        return []
+    found = [TAKEN_AS.match(code.bare, *span) for span in code.parts(head.end())]
+    return [] if None in found else [one[1] for one in found if one[1] not in ("self", "cls")]
+
+
+def leaves_out(code: Code, at: int, number: int) -> bool:
+    """Whether the function that begins here makes nothing of what it is given in this place: `func list(find Finder) gin.HandlerFunc { return open }`."""
+    own, end = takes(code, at)[number:number + 1], at + len(code.block(at))
+    return bool(own) and sum(at <= one < end for one in (*code.words.get(own[0], ()), *(code.words.get("arguments", ()) if code.script else ()))) < 2
+
+
+def replaces(code: Code, at: int, called: bool) -> bool:
+    """Whether a decorator of Python that begins here makes nothing of the function below it: `def instead(other): return lambda view: other`."""
+    head = HEAD.match(code.bare, at)
+    if not called or not head or head.end() not in code.closing:
+        return bool(head) and leaves_out(code, at, 0)
+    end = min(_meanings.python_block(code, code.bare.rfind("\n", 0, at) + 1, at), len(code.bare))
+    inner = re.compile(r"(?<![\w.])(?:def\s+\w+\s*\(|lambda\b)\s*(\w+)").search(code.bare, code.closing[head.end()], end)
+    return bool(inner) and sum(at <= one < end for one in code.words.get(inner[1], ())) < 2
 
 
 def gives_back(code: Code, at: int) -> list[tuple[int, int]]:

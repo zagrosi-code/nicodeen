@@ -39,6 +39,11 @@ LAST = re.compile(r"[\s\S]*\b(?P<word>import|export)\b")
 NAMES = re.compile(r"\b(?:from|import|(?:require|import)\s*\((?:\s*/\*.*?\*/)*)\s*[\"'`](?P<path>[^\"'`\n$]+)[\"'`]")  # The modules that a script names,
 NAMES_PY = re.compile(r"^[ \t]*(?:from[ \t]+(?P<module>[\w.]+)[ \t]+import[ \t]+(?P<taken>\([^)]*\)|[^\n#;]+)|import[ \t]+(?P<whole>[\w., \t]+))", re.MULTILINE)  # and a file of Python.
 REQUIRED = re.compile(r"(?<![\w$.])(?P<how>require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)")
+# What loads a file by a name that it puts together: `require("./routes/" + name)`, `import(`./${name}`)`, `require(path.join(__dirname, "routes", name))`, `require(file)`.
+LOADS = re.compile(r"(?<![\w$.])(?:require|import)\s*\(\s*(?:/\*[\s\S]*?\*/\s*)*(?:(?P<quote>[\"'`])(?P<path>\.{1,2}/[^\"'`$\n]*)(?=(?P=quote)\s*\+|\$\{)"
+                   r"|path\s*\.\s*(?:join|resolve)\(\s*__dirname(?P<beside>(?:\s*,\s*[\"'][^\"'\n]*[\"'])*)|`\$\{__dirname\}/(?P<under>[^`$\n]*)|__dirname\s*\+\s*[\"']/(?P<behind>[^\"'\n]*)|(?=[A-Za-z_$][\w$.]*\s*\)))")
+LOADS_PY = re.compile(r"(?<!\w)(?:import_module|__import__)\(\s*[fF]?(?P<quote>[\"'])(?P<path>[\w.]+)(?:(?P<more>\{|(?P=quote)\s*\+)|(?P=quote))")
+HANGS = re.compile(r"\.\s*(?:use|route|register|mount)\s*\(")
 MEMBER = re.compile(r"\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])")
 Given = tuple[str, str]  # The module that a name comes from and what it is called there.
 
@@ -201,6 +206,30 @@ class ModuleFiles:
                     if known[folder, path].startswith("/"):
                         found[known[folder, path]][near] = None
         return {module: list(names) for module, names in found.items()}
+
+    def loaded(self, file: str) -> bool:
+        """Whether the project may load a file with no import that names it: `require("./routes/" + name)`, `import_module("shop.orders")`."""
+        module = MODULE.sub("", file)
+        unnamed = "export" in self.code.get(file, "") and f"/{module}" not in self.importers
+        return any(module == place if how == "itself" else (unnamed or how == "below") and f"/{module}".startswith(f"/{place}".rstrip("/") + "/")
+                   for near, place, how in self._loads if near != file and near.endswith(".py") == file.endswith(".py"))
+
+    @functools.cached_property
+    def _loads(self) -> list[tuple[str, str, str]]:
+        """The files that load others so, each with the module that it names, `itself`, or with the folder with which that name begins: it can be any `below`. A
+        file that hangs up routers can have the name in a variable: that may be any file around which no import names, `unnamed`."""
+        found: list[tuple[str, str, str]] = []
+        for near, text in self.code.items():
+            for match in LOADS_PY.finditer(text) if near.endswith(".py") else ():
+                module = self.python((match["path"].rpartition(".")[0] or ".") if match["more"] else match["path"], near)
+                found += [(near, module[1:], "below" if match["more"] else "itself")] if module.startswith("/") else []
+            for match in LOADS.finditer(text) if near.endswith(tuple(SCRIPTS)) else ():
+                named = next((one for one in (match["path"], match["under"], match["behind"]) if one is not None), None)
+                begins = "/".join(re.findall(r"[\"']([^\"']*)[\"']", match["beside"])) if match["beside"] is not None else None if named is None else named.rpartition("/")[0]
+                if begins is not None or HANGS.search(text):
+                    place = posixpath.normpath(posixpath.join(posixpath.dirname(near), ".." if begins is None else begins.lstrip("/")))
+                    found.append((near, place.lstrip("."), "unnamed" if begins is None else "below"))
+        return found
 
     def stars(self, near: str, behind: int = 0) -> list[str]:
         """The modules of which a file hands on everything, where it says so behind a place."""

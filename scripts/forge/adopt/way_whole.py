@@ -59,6 +59,8 @@ class Whole(Hangers):
     @functools.cache
     def _known(self, made: Made, hung: bool) -> set[tuple[str, int]] | None:
         """The files and places of the calls that hang up a router, None where not all is known that the program does with it."""
+        if not hung and self.modules.loaded(made.file):
+            return None  # `app.use("/" + name, require("./routes/" + name))` can hang it up.
         try:
             return (RustUses if made.file.endswith(".rs") else Uses)(self, made, hung).know()
         except Unsure:

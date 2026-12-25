@@ -20,6 +20,7 @@ USE = re.compile(r"\buse\s+(?=[\w:{])")
 CRATE = re.compile(r"^\s*\[package\][^\[]*?^\s*name\s*=\s*\"([^\"\n]+)\"", re.MULTILINE)
 TOPS = ("lib", "main", "mod")  # Files that are the module of their folder.
 MODULE = re.compile(r"^(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;", re.MULTILINE)
+CONDITION = re.compile(r"^[ \t]*#\s*\[\s*cfg\b[^\n]*\]\s*(?:#\s*\[[^\]\n]*\]\s*)*(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;", re.MULTILINE)
 APART = re.compile(r"(?:^|/)(?:src/bin|examples|benches|tests)/[^/]+\.rs$")  # Each of these is a program of its own.
 PLACED = re.compile(r"\bpath\s*=\s*\"(?P<path>[^\"\n]+)\"\s*(?P<more>\)?)\s*\]\s*(?:#\s*\[[^\]\n]*\]\s*)*(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;")  # `#[path = "../shared/orders.rs"] mod orders;`
 INLINE = re.compile(r"\bmod\s+\w+\s*\Z")
@@ -100,6 +101,12 @@ class RustPaths:
                 for match in PLACED.finditer(self.read(file).text) if "path" in self.read(file).text else ():
                     found[module, match["name"]] = "" if match["more"] else self._module(posixpath.normpath(f"{posixpath.dirname(file)}/{match['path']}".lstrip("/")))
         return found
+
+    @functools.cached_property
+    def _optional(self) -> set[str]:
+        """The modules that a program has only under a condition, `#[cfg(feature = "demo")] mod demo;`, where another may have the same function."""
+        return {self._placed.get((module, match["name"]), f"{module}/{match['name']}".lstrip("/")) for module, files in self.modules.items() for file in files
+                if "cfg" in self.read(file).text for match in CONDITION.finditer(self.read(file).bare)}
 
     @staticmethod
     def _inline(code: Code, at: int | None) -> list[int]:
@@ -216,5 +223,5 @@ class RustPaths:
             found += [place for way in self._stars(file, here) for place in self.places([*way, *inner], file)
                       if way[:1] == ["super"] or PUBLIC.search(self.read(place[0]).bare, max(0, place[1] - 60), place[1])]
         if not found and rest and self._types[rest[-1]] < 2:
-            return [place for place in self.written(path[-1]) if place in self._within(place[0], rest[-1], path[-1])]  # `Orders::list`, where another file writes this function of the type.
+            return [place for place in self.written(path[-1]) if self._module(place[0]) not in self._optional and place in self._within(place[0], rest[-1], path[-1])]  # `Orders::list`, where another file writes this function of the type.
         return list(dict.fromkeys(found))
