@@ -156,8 +156,8 @@ def test_every_test_module_runs_once_on_each_platform():
     condition, selectors = steps[POSIX_STEP]
     assert (condition, sorted(selectors)) == (POSIX_CONDITION, sorted(POSIX_ONLY)), (
         "macOS and Linux run POSIX-only modules in their step")
-    expected = {("ubuntu-latest", "3.11"): 3, ("ubuntu-latest", "3.12"): 3, ("ubuntu-latest", "3.x"): 3,
-                ("macos-latest", "3.12"): 6, ("windows-latest", "3.12"): 16}
+    expected = {("ubuntu-latest", "3.11"): 4, ("ubuntu-latest", "3.12"): 4, ("ubuntu-latest", "3.x"): 4,
+                ("macos-latest", "3.12"): 9, ("windows-latest", "3.12"): 16}
     assert matrix_rows("workflow_dispatch") == matrix_rows("push"), "Manual runs must use the release matrix"
     selected = scheduled_modules(steps, matrix_rows("push"), expected)
     excused = {"Linux": set(), "macOS": {*LINUX_ONLY}, "Windows": {*LINUX_ONLY, *POSIX_ONLY, NATIVE}}
