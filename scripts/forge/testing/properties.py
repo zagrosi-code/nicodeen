@@ -8,6 +8,7 @@ from pathlib import Path
 from ..checks import mutable_inputs
 from ..core import output, storage, wording
 from ..core.throwaway import ThrowawayFolder
+from . import project_copy
 from .testing_cli import ADAPTERS
 
 SUCCESS = ("passed", "model_checked")
@@ -108,7 +109,7 @@ def _snapshot(target):
     head = provenance.commit_id(root, "HEAD")
     snapshot = change_snapshot.read(root)
     if not head or snapshot.gaps:
-        raise ValueError(" ".join(["Use a committed Git worktree without links, submodules or unreadable inputs.",
+        raise ValueError(" ".join(["Use a committed Git worktree without submodules, links that lead out of it or unreadable inputs.",
                                    *snapshot.gaps[:1]]))
     # A packet summarises this report. Including that generated file would invalidate the next read.
     for name in tuple(snapshot.files):
@@ -126,6 +127,7 @@ def _invoke(snapshot, args, request):
         snapshot.materialize(folder)
         result = change_snapshot.probe(folder, args.argv[1:], args.timeout,
                                        prompt=None if request is None else json.dumps(request), output_limit=LIMIT)
+        project_copy.refuse_installed(folder.parent, storage.existing_path(args.target_dir))
     if result["timed_out"]:
         raise ValueError("Check timed out.")
     if result["returncode"] or result.get("termination_error"):

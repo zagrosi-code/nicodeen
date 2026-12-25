@@ -98,7 +98,7 @@ def link_packages(target: Path, copy: Path, packages: list[dict]) -> None:
         for folder in plan._ancestors(target, target / row["package"]):
             dependency = folder / "node_modules"
             destination = copy / dependency.relative_to(target)
-            if dependency.is_dir() and not os.path.lexists(destination):
+            if os.path.isdir(dependency) and not os.path.lexists(destination):
                 try:
                     stage(dependency, destination, target, copy)
                 except OSError:  # Windows can prohibit directory symlinks.

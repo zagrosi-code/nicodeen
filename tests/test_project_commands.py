@@ -47,6 +47,19 @@ def unreadable(*paths: Path, mode: int = 0) -> Iterator[None]:
             path.chmod(0o755)
 
 
+@contextmanager
+def closed_places(monkeypatch: pytest.MonkeyPatch, project: Path, folder: Path) -> Iterator[None]:
+    """Let variables, PATH and a link in a project lead below a folder that is closed to this user, as one does to root's on
+    GitHub's Ubuntu, and to a name that is too long, as a command may be. Before Python 3.14, Path.exists raises for each."""
+    (project / ".git/info/exclude").write_text("build\nnode_modules\n")
+    (project / "build").symlink_to(folder / "in")
+    for name, value in {"MODULES": [folder / "in/modules", project / "build/modules"], "TOOL_OPTIONS": [f"-v --from={folder}/in/options"],
+                        "PATH": [folder / "in/bin", os.environ["PATH"]], "LAST": ["/run " + "x" * 300]}.items():
+        monkeypatch.setenv(name, os.pathsep.join(map(str, value)))
+    with unreadable(folder):
+        yield
+
+
 def saved_files(folder: Path) -> dict[Path, bytes]:
     """What a folder holds, but for the locks of a plan and the file that keeps them out of Git."""
     return {path: path.read_bytes() for path in folder.rglob("*")

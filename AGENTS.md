@@ -95,15 +95,15 @@ For a runtime change:
 
 1. Raise `project.version` in `pyproject.toml` to the next free patch. If `main`
    takes it first, take the next one.
-2. Run `python3 tools/sync_release.py` to copy it into `.claude-plugin/plugin.json`,
-   `.codex-plugin/plugin.json`, `package.json` and `gemini-extension.json`.
+2. Run `python3 tools/sync_release.py` to copy it into `docs7/index.mdx`, `package.json`,
+   `gemini-extension.json` and both `plugin.json` files.
 3. Add a `## X.Y.Z — title` entry at the top of `docs/releases.md`.
 
 To release, run `python3 tools/release_gate.py --create --notes-file FILE` on clean main.
 It needs that commit's green push run. The release starts
 `.github/workflows/publish.yml`, which checks again before npm gets it and whose first
 lines say how npm trusts it. Never move a tag or reuse a version: fix a bad release with
-the next patch. To publish by hand, use a fresh clone: npm packs untracked files.
+the next patch. `tools/release_status.py` shows how far it has come; `--help` says more.
 
 ## Manifests
 

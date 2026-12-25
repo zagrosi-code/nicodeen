@@ -1,7 +1,8 @@
 """The command line: every command runs through `main` and `invoke_command` here.
 
-A command's options stand in its folder's `<folder>_cli.py`; `handler` there names the module and the function that
-answer it. Those modules import no handler, so that a command loads only the code it runs.
+A command's options stand in its folder's `<folder>_cli.py`, those of `workflow` in `plan/workflow_cli.py`; `handler` there
+names the module and the function that answer it. Those modules import no handler, so that a command loads only the
+code it runs.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from .install import install_cli
 from .issues import issues_cli
 from .parallel import parallel_cli
 from .packages import packages_cli
-from .plan import plan_cli
+from .plan import plan_cli, workflow_cli
 from .project import project_cli
 from .pull_requests import pull_requests_cli
 from .review import review_cli
@@ -46,9 +47,9 @@ from .undo import undo_cli
 from .undo import undo_marks as _undo_marks
 
 # In the order `--help` lists their commands.
-FOLDERS = (project_cli, plan_cli, implement_cli, parallel_cli, detached_cli, testing_cli, checks_cli, changes_cli, review_cli,
-           pull_requests_cli, issues_cli, delivery_cli, team_cli, design_cli, security_cli, packages_cli, undo_cli, hooks_cli,
-           install_cli)
+FOLDERS = (project_cli, plan_cli, workflow_cli, implement_cli, parallel_cli, detached_cli, testing_cli, checks_cli, changes_cli,
+           review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, design_cli, security_cli, packages_cli, undo_cli,
+           hooks_cli, install_cli)
 
 
 def invoke_command(args: argparse.Namespace) -> int:

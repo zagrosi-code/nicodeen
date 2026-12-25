@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 import test_sealed_tests as sealed_tests
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, installing
 from test_compact_plan import SECTION, make_plan
 from test_sealed_tests import final_gates, git, invoke, record, repository
 
@@ -223,6 +223,12 @@ def test_probes_must_run_code_from_the_copies(forge, capsys, cleanup, tmp_path):
     (cleanup.target / "src/labels.py").write_text(TYPED, encoding="utf-8")
     code, result = check(forge, capsys, cleanup)
     assert code == 1 and result["error_code"] == "differential-no-change", result
+
+
+def test_a_probe_that_installs_a_copy_is_refused(forge, capsys, cleanup, tmp_path, monkeypatch):
+    declare(cleanup, {"id": "install", "argv": installing(tmp_path / "env", monkeypatch)})
+    code, result = check(forge, capsys, cleanup)
+    assert code == 1 and f"installed a copy, which is gone now, into {tmp_path / 'env'}" in result["error"], result
 
 
 def test_stale_tampered_and_dropped_records_fail_the_final_gate(forge, capsys, cleanup):

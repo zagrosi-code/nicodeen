@@ -6,15 +6,13 @@ import difflib
 import re
 from pathlib import Path
 
-from ..changes import change_snapshot, impact
+from ..changes import change_snapshot, impact, module_names
 from ..changes.provenance import git, repo_root
 from ..core import output
 from ..core.models import TeamError
 from ..core.throwaway import ThrowawayFolder
 from ..team import team
-
-EXPORT = re.compile(r"^\s*export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?"
-                    r"(?:class|interface|function|type|const|let|var|enum)\s+([\w$]+)", re.MULTILINE)
+from ..testing import project_copy, python_in_copy
 
 
 def _impact_lines(result):
@@ -29,7 +27,7 @@ def _impact_lines(result):
 def impact_command(args):
     try:
         root = repo_root(Path(args.target_dir))
-        snapshot = change_snapshot.read(root, sources_only=True)
+        snapshot = change_snapshot.read(root, only=change_snapshot.is_source)
         files = snapshot.sources()
         if args.source not in files or not args.symbol.strip():
             raise ValueError("Supply a repository-relative source file and a nonempty symbol.")
@@ -39,7 +37,8 @@ def impact_command(args):
             sessions = []
             snapshot.gaps.append("Team reservations are unavailable. Confirm ownership before editing.")
         result = impact.analyze(files, args.source, args.symbol, sessions)
-        result["gaps"].extend(snapshot.gaps)
+        unread = change_snapshot.unread(root, snapshot.listed)[args.source.endswith(".py")]
+        result["gaps"] += change_snapshot.not_searched(unread) + snapshot.gaps + snapshot.unread
         return output.print_json({"success": True, **result}, text=_impact_lines)
     except (OSError, ValueError, RecursionError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 1)
@@ -68,7 +67,7 @@ def _snapshots(root, args):
 
 def _definitions(text):
     names = {}
-    for node in ast.parse(text).body:
+    for node in module_names.parsed(text).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names[node.name] = node
         elif isinstance(node, ast.ImportFrom):
@@ -121,22 +120,26 @@ def _inspect(path, before, after, findings, gaps):
                 if name in new and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and isinstance(new[name], type(node)):
                     findings.extend(_weakened_guards(path, name, node, new[name], after))
         return names + sorted(new.keys() - old.keys())
-    return sorted({*EXPORT.findall(before), *EXPORT.findall(after),
-                   *impact.exported_aliases(before), *impact.exported_aliases(after)})
+    return sorted({*module_names.exported(before), *module_names.exported(after)})
 
 
-def _reproduce(base, head, args):
+def _reproduce(root, base, head, changed, args, gaps):
     if args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply the trusted reproduction command after --.")
-    runs = []
+    argv = args.argv[1:]
     with ThrowawayFolder(prefix="nicodeen-review-") as directory:
-        for label, snapshot in (("before", base), ("after", head)):
-            folder = Path(directory) / label
+        folders = [Path(directory) / label for label in ("before", "after")]
+        for folder, snapshot in zip(folders, (base, head)):
             snapshot.materialize(folder)
-            runs.append(change_snapshot.probe(folder, args.argv[1:], args.timeout))
-    before, after = runs
+        shared, note = project_copy.keep_apart(root, argv, folders[0])
+        before, after = (change_snapshot.probe(folder, argv, args.timeout, project=root, shared=shared, changed=changed) for folder in folders)
+        note = python_in_copy.doubt(note, folders, changed)
+    if note:
+        gaps.insert(0, note)
+    if before["returncode"] or before["timed_out"] or after["timed_out"]:
+        gaps.insert(0, "Probe timed out or the baseline failed. The result cannot isolate a regression.")
     return {"before": before["returncode"], "after": after["returncode"],
-            "timed_out": any(run["timed_out"] for run in runs),
+            "timed_out": before["timed_out"] or after["timed_out"],
             "diagnostic": (after["stderr"] or after["stdout"])[-1800:]}
 
 
@@ -164,18 +167,16 @@ def _review(args):
     root = repo_root(Path(args.target_dir))
     base, head = _snapshots(root, args)
     old, new = base.sources(), head.sources()
-    changed = sorted(path for path in base.files.keys() | head.files.keys()
-                     if base.files.get(path) != head.files.get(path)
-                     or (path in base.executable) != (path in head.executable))
+    changed = sorted(change_snapshot.changed(root, base, head))
     if not changed:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
         raise ValueError("No changed files found between the selected revisions.")
-    gaps, findings, analyses, patches = base.gaps + head.gaps, [], [], {}
+    gaps, findings, analyses, patches = base.gaps + base.unread + head.gaps + head.unread, [], [], {}
     indexes = {}
     remaining = 64000
     for path in changed:
-        contents = (base.files.get(path, b""), head.files.get(path, b""))
+        contents = (base.content(path) or b"", head.content(path) or b"")
         if max(map(len, contents)) > 500000:
             gaps.append(f"Review oversized source {path} separately.")
             continue
@@ -189,7 +190,7 @@ def _review(args):
             continue
         patch = "\n".join(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm=""))
         if not patch:
-            gaps.append(f"Check {path} for a mode, encoding, empty file or newline change.")
+            gaps.append(f"Check {path} for a mode, link, encoding, empty file or newline change.")
         if len(patch) > remaining:
             gaps.append(f"Patch excerpt truncated for {path}.")
         patches[path] = patch[:remaining]
@@ -214,11 +215,9 @@ def _review(args):
                 analyses.append({"revision": label, **result})
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    reproduction = _reproduce(base, head, args) if args.argv else None
+    reproduction = _reproduce(root, base, head, changed, args, gaps) if args.argv else None
     if not reproduction:
         gaps.insert(0, "No check ran. Confirm each candidate with a targeted reproduction.")
-    elif reproduction["before"] or reproduction["timed_out"]:
-        gaps.insert(0, "Probe timed out or the baseline failed. The result cannot isolate a regression.")
     gaps = list(dict.fromkeys(gaps))
     return {"success": True, "base": base.revision, "head": head.revision, "digest": head.digest(),
             "changed": changed, "patches": patches, "findings": findings, "impact": analyses,
