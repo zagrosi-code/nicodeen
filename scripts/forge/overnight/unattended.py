@@ -177,16 +177,26 @@ def built_elsewhere(root: Path, project: Path) -> Path | None:
 
 def elsewhere(target: Path) -> list[Path]:
     """The same folder in each other checkout of this repository in which a run is going on."""
-    try:
-        said = [_storage.git(asked, target) for asked in (["rev-parse", "--show-toplevel"], ["worktree", "list", "--porcelain"])]
-    except OSError:  # No Git.
+    if not (others := _checkouts(target)):
         return []
-    if any(answer.returncode for answer in said):
-        return []
-    own = Path(said[0].stdout.removesuffix("\n"))
-    others = [Path(line.removeprefix("worktree ")) for line in said[1].stdout.split("\n") if line.startswith("worktree ")]
-    inner = _storage.git(["rev-parse", "--show-prefix"], target).stdout.removesuffix("\n")  # As Git spells it, whatever this disk takes.
+    own, inner = (_storage.git(["rev-parse", asked], target).stdout.removesuffix("\n")  # As Git spells it, whatever this disk takes.
+                  for asked in ("--show-toplevel", "--show-prefix"))
     return [other / inner for other in others if not _storage.same_file(other, own) and other.is_dir() and running(other)]
+
+
+def nested(root: Path) -> list[Path]:
+    """Other checkouts of this repository that lie in this one, as Claude Code's do in `.claude/worktrees`. Someone else works there."""
+    return [other for other in map(_storage.resolve_path, _checkouts(root))
+            if _storage.holds(root, other) and not _storage.same_file(other, root)]
+
+
+def _checkouts(target: Path) -> list[Path]:
+    """All checkouts of this repository, the one at hand among them; none without Git."""
+    try:
+        said = _storage.git(["worktree", "list", "--porcelain"], target).stdout
+    except OSError:
+        return []
+    return [Path(line.removeprefix("worktree ")) for line in said.split("\n") if line.startswith("worktree ")]
 
 
 def approval() -> dict[str, Any] | None:
@@ -224,6 +234,8 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "rule that a changed requirement means the same"
     if given.get("issues_action") == "send" and given["approve"]:
         return "send anything to an issue"
+    if given.get("issues_action") == "sort" and given["source"]:  # A verdict can say that the user confirmed something.
+        return "sort issues"
     if given.get("confirmed"):
         return "confirm a requirement"
     if given.get("parallel_action") not in (None, "plan", "status", "check", "report"):
@@ -426,9 +438,11 @@ def check_command(argv: list[str], where: Path) -> None:
 
 
 def _keep_in(root: str, place: str | Path) -> None:
-    """Refuse work outside the checkout of a run, but for temporary folders, which keep nothing of anyone's."""
+    """Refuse work outside the checkout of a run, also in another one that lies in it, but for temporary folders, which keep nothing of
+    anyone's."""
     path, temps = _storage.resolve_path(place), () if os.name == "nt" else _shell_paths.TEMPS
-    if not any(_storage.holds(Path(folder), path) for folder in (root, tempfile.gettempdir(), *temps)):
+    if (not any(_storage.holds(Path(folder), path) for folder in (root, tempfile.gettempdir(), *temps))
+            or any(_storage.holds(other, path) for other in nested(Path(root)))):
         raise PermissionError(f"This run works only in {root}, not in {path}. Do it there, or go on without it and say so in your last "
                               "message.")
 
@@ -449,7 +463,8 @@ def _check(approved: dict[str, Any], argv: list[str], where: Path, line: str | N
         return
     commands, root = approved["commands"], Path(approved["root"])
     folder, given = in_folder([*argv[:2], *map(_marked, argv[2:])] if argv[:2] == ["sh", "-c"] else argv)
-    place = _storage.resolve_path(where / folder)
+    start = _storage.resolve_path(where)
+    place = _storage.resolve_path(os.path.normpath(start / folder))  # `cd` takes `..` from the name of a link, not from where that leads.
 
     def fits(words: list[str]) -> bool:
         return any(_for(root, meant, place) and any(covers(allowed, some, approved["decisions"]) for some in (words, _bare(words)))
@@ -458,7 +473,8 @@ def _check(approved: dict[str, Any], argv: list[str], where: Path, line: str | N
         what = f"In one of them, {IN_FULL}. Or" if fits([word.replace(NEXT, "") for word in given]) else "Use one of them, or"
         raise PermissionError(f"`{line or _wording.pretty_command(argv)}` is not among the commands approved for this run: "
                               f"{listed(commands)}. {what} go on without it and say so in your last message.")
-    _keep_in(approved["root"], place)
+    for here in (place, start / folder):  # Some shells go the other way where there is no such folder.
+        _keep_in(approved["root"], here)
 
 
 def _for(root: Path, folder: str, place: Path) -> bool:

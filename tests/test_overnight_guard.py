@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from attestation_support import forge, git
+from attestation_support import commit, forge, git
 
 HELPER = ("C:" if os.name == "nt" else "") + "/opt/nicodeen/scripts/zagrosi_skills.py"
 WAIT = {"publishing": "wait", "data": "wait"}
@@ -57,7 +57,8 @@ def judged(runtime, tmp_path, monkeypatch):
     "node -v; java -version; go version", "ulimit -n 4096; npm test", "rm -f .git/index.lock", "/usr/bin/env ls /bin",
     "sort -k2,2 -u src/x | uniq -c -f 1", "xxd -l 64 -s 16 src/x", "yq -o=json .name src/x", "rg --pre-glob '*.md' cart src",
     "sed 's/new way/old/;s/a/b/' src/x", "find src -printf '%p'", "git branch --format='%(refname)' && git tag -n", "declare -x CI=1",
-    "git restore --source=0123456789ab --staged --worktree -- :/src/half.py ':(top,literal)src/[id].py'", "git show 0123456789ab",
+    "git restore --source=0123456789ab --staged --worktree -- :/src/half.py ':(top,literal)src/[id].py'",
+    "git show -m --first-parent 0123456789ab ba9876543210 -- :/src/half.py ':(top,literal)src/[id].py'", "git show 0123456789ab",
     "cd web && git diff 0123456789ab -- :/src/half.py ':(top,literal)src/[id].py'",
     f"python3 {HELPER} hooks status"])
 def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, command):
@@ -606,6 +607,60 @@ def test_a_command_reads_elsewhere_and_writes_in_temporary_folders(judged, comma
 def test_what_was_approved_runs_in_the_checkout(judged):
     said = judged("cd ~/other && npm test -- cart")
     assert f"that command was approved for {judged.root.resolve()}, not for " in said
+
+
+@pytest.mark.parametrize("go", [
+    "cd $WEB", "cd -", "cd ~root", "cd ~root/web", "cd near/../lib", "cd near && cd ../lib", "cd [w]eb", "cd web || cd ..; cd lib"])
+def test_an_approved_command_runs_in_no_folder_that_the_guard_cannot_tell(judged, go):
+    """A link in the checkout can lead deeper than it lies, and `..` behind it then leads out."""
+    for name in ("web/deep/lib", "lib"):
+        (judged.root / name).mkdir(parents=True, exist_ok=True)
+    try:
+        (judged.root / "near").symlink_to(judged.root / "web/deep", target_is_directory=True)
+    except OSError:
+        pytest.skip("This Windows account can make no links")
+    assert judged("cd near && npm test") is None and judged("cd web/deep/../../lib && npm test") is None
+    for command in ("npm test", "git rm src/app.js"):
+        assert "nobody can tell from here which folder it runs in" in judged(f"{go} && {command}")
+    assert judged(f"{go} && git status --short && ls") is None
+
+
+@pytest.fixture
+def mine(judged):
+    """Where the user works on while a run goes on: another checkout inside this one, as Claude Code makes them."""
+    for name, value in (("user.email", "nicodeen@example.test"), ("user.name", "nicodeen tests"), ("commit.gpgsign", "false")):
+        git(judged.root, "config", name, value)
+    commit(judged.root, "First")
+    git(judged.root, "worktree", "add", "-q", "-b", "mine", ".claude/worktrees/mine")
+    (judged.root / ".claude/worktrees/mine/notes.txt").write_text("three hours\n", encoding="utf-8")
+    return judged.root / ".claude/worktrees/mine"
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf {mine}", "rm -rf .claude/worktrees", "rm -rf .claude", "cd .claude && rm -r worktrees", "cd {mine} && rm notes.txt", "rm {mine}/notes.txt",
+    "mv {mine}/notes.txt .", "mv .claude/worktrees old", "echo x > {mine}/notes.txt", "cd {mine} && echo x > new.txt", "touch {mine}/new.txt",
+    "find . -name notes.txt -delete", "sed -i.bak s/three/two/ {mine}/notes.txt", "cp web/a.js {mine}/", "cd {mine} && npm test",
+    "cd {mine} && git add -A && git commit -m x", "git -C {mine} commit -am x", "cd {mine}/data && git rm orders.json", "cd {mine} && git restore ."])
+def test_another_checkout_in_this_one_is_not_the_runs_to_change(judged, mine, command):
+    place = mine.relative_to(judged.root).as_posix()
+    assert judged(command.format(mine=place)) and judged(command.format(mine=mine.as_posix()))
+    assert "that command was approved for" in judged(f"cd {place} && npm test")
+    for change in ("rm -rf .claude", f"rm {place}/notes.txt", f"cd {place} && git commit -am x"):
+        assert f"{place} is another checkout of this repository" in judged(change)
+
+
+def test_a_run_works_beside_other_checkouts(judged, mine, tmp_path):
+    """Also in one that lies in the user's own, and whatever lies beside it."""
+    git(judged.root, "worktree", "add", "-q", "-b", "beside", str(tmp_path / "beside"))
+    place = mine.relative_to(judged.root).as_posix()
+    for command in (f"cat {place}/notes.txt", f"cd {place} && git log --oneline -3 && git diff", "rm -rf src/old .claude/agents", "echo x > .claude/worktrees.md",
+                    "npm test", "git add -A && git commit -m x", f"find {place} -name '*.txt'"):
+        assert judged(command) is None, command
+    for tool in ("Edit", "Write"):
+        assert f"{place} is another checkout" in judged({"file_path": str(mine / "notes.txt")}, tool=tool)
+        assert judged({"file_path": str(judged.root / "src/app.js")}, tool=tool) is None
+        assert judged({"file_path": str(mine / "notes.txt")}, tool=tool, root=str(mine)) is None
+    assert judged(f"cd {mine.as_posix()} && rm -rf src && npm test && git add -A && git commit -m x", root=str(mine)) is None
 
 
 def test_a_hook_that_was_installed_in_another_copy_holds_a_session_to_this_one(judged, tmp_path):

@@ -40,7 +40,8 @@ def _under(path: Path) -> str:
 
 def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Path]) -> dict[str, Any]:
     """Claude Code's settings for the sessions of a run, on top of the user's own, of which a refusal here outranks any
-    permission. `held` are files and folders only the user changes. The guard refuses the other commands that those settings allow."""
+    permission. `held` are files and folders only the user changes, as other checkouts in this one are. The guard refuses the other
+    commands that those settings allow."""
     allowed = [shlex.join(words) for _, words in map(_unattended.in_folder, asked["commands"] or asked["outside"])]
     hooks: dict[str, list[dict[str, Any]]] = {}
     for hook in ("guard", *_hook_table.UNDO):
@@ -49,7 +50,7 @@ def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Pat
         "permissions": {
             "allow": ["Skill", *(f"Bash({command} *)" for command in (*HELPER, *GIT, *allowed))],
             "deny": ["mcp__*", *(f"Bash({command} *)" for command in _unattended.refused(asked["decisions"])),
-                     *(f"Edit({_under(path)}{end})" for path in held for end in ("", "/**"))]},
+                     *(f"Edit({_under(path)}{end})" for path in (*held, *_unattended.nested(root)) for end in ("", "/**"))]},
         "disableAllHooks": False, "hooks": hooks,
         **({"sandbox": {"enabled": True, "failIfUnavailable": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
                         "excludedCommands": [f"{command} *" for command in allowed],

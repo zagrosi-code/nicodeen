@@ -359,6 +359,24 @@ def test_a_check_in_a_plan_that_reaches_others_waits_for_the_user_instead_of_sto
     assert any("Sessions may not run" in note and "`terraform validate`" in note for note in said["notes"])
 
 
+def test_a_unit_that_was_set_up_for_another_folder_is_named_before_the_night(house, tmp_path):
+    """Up to 0.10.0, no plan said where it lay when it was set up, so nobody can tell which folder here is meant."""
+    saved = plan_auth(house.root, house.project) / "implementation/zagrosi_implement_config.json"
+    saved.parent.mkdir(exist_ok=True)
+    for target, named in ((tmp_path / "old", True), (house.root, False), (house.root / "web", False)):
+        saved.write_text(json.dumps({"target_dir": str(target)}), encoding="utf-8")
+        notes = [note for note in house.start()[1]["notes"] if note.startswith(f"{AUTH} was set up for ")]
+        assert len(notes) == named and all(f"{target}, and sessions work only in {house.root}. " in note for note in notes)
+
+
+def test_the_user_works_on_where_no_session_changes_anything(house):
+    """The guard keeps Claude out of other checkouts in this one, as in `.claude/worktrees`. Codex has only its sandbox, which ends at this folder."""
+    on, = (note for note in house.start()[1]["notes"] if note.startswith("Until it ends, work in another copy of the project"))
+    assert on == f"Until it ends, work in another copy of the project. Ask, answer and stop here, in {house.root}."
+    on, = (note for note in house.start("--host", "codex")[1]["notes"] if note.startswith("Until it ends, work in another copy of the project"))
+    assert on.startswith("Until it ends, work in another copy of the project, outside this folder, since nothing keeps Codex from changing what lies in it. ")
+
+
 def test_what_git_ignored_before_the_last_run_has_to_be_settled_before_the_next(house):
     (house.root / ".gitignore").write_text("*.lock\n.env\n", encoding="utf-8")
     commit(house.root, "Ignore")
@@ -578,13 +596,15 @@ def test_a_session_gets_its_rules_from_the_run(house):
     runtime = forge()
     asked = {"commands": [["npm", "test"], ["sh", "-c", "cd web && npm run lint"]], "outside": [], "sandbox": False, "host": "claude",
              "decisions": runtime.decision_policy.read(house.root)}
+    git(house.root, "worktree", "add", "-q", "-b", "mine", ".claude/worktrees/mine")
     folder, brief = house.root / ".git/nicodeen/overnight", house.project / "requirements.md"
     rules = runtime.overnight_session.rules(asked, house.root, folder, [brief])
     allow, deny = rules["permissions"]["allow"], rules["permissions"]["deny"]
     assert {"Bash(npm test *)", "Bash(npm run lint *)"} <= set(allow) and not any("sh -c" in rule for rule in allow)
     assert f'Bash(python3 "{SCRIPT}" *)' in allow and "Bash(git commit *)" in allow
     assert "Bash(git push *)" in deny and "mcp__*" in deny and rules["disableAllHooks"] is False
-    assert any(rule.startswith("Edit(//") and rule.endswith("/project/requirements.md)") for rule in deny)
+    for held in ("/project/requirements.md)", "/.claude/worktrees/mine)", "/.claude/worktrees/mine/**)"):
+        assert any(rule.startswith("Edit(//") and rule.endswith(held) for rule in deny), held
     assert rules["hooks"]["PreToolUse"] and "sandbox" not in rules
     asked |= {"commands": None, "outside": [["docker", "compose"]], "sandbox": True}
     sandbox = runtime.overnight_session.rules(asked, house.root, folder, [brief])["sandbox"]

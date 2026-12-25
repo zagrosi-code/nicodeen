@@ -423,6 +423,83 @@ def test_where_nobody_can_tell_what_a_check_ran_on_the_rest_is_committed_and_nam
     assert (night.root / "src/util.py").exists() == (how != "refused") and git(night.root, "status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("how, title", [
+    ("a file in its folder's place", f"chore: keep what {AUTH} left unfinished"), ("gone", f"chore: keep what {AUTH} left unfinished"),
+    ("as it was", f"chore: keep what {AUTH} left unfinished"), ("the session commits that", "Take it back"), ("the next night", "Take it back")])
+def test_what_a_check_may_have_needed_is_named_where_a_commit_took_it_back(night, how, title):
+    """Nobody saw in time what that check ran on, and no record names the file: so the proven code can be broken without it."""
+    two_sections(night)
+    name = "src/util.py" if how == "as it was" else "src/deep/x.py"
+    if how == "as it was":
+        write(night.root / name, "BEFORE = True\n")
+        commit(night.root, "A file of before")
+
+    def takes_back():
+        if how == "as it was":
+            write(night.root / name, "BEFORE = True\n")
+        else:
+            (night.root / name).unlink()
+            (night.root / name).parent.rmdir()
+        if how == "a file in its folder's place":
+            write(night.root / "src/deep", "a file\n")
+        if title == "Take it back":
+            commit(night.root, title)
+
+    def commits_and_proves():
+        write(night.root / name, "NEEDED = True\n")
+        write(night.root / "src/early.py", "EARLY = True\n")
+        commit(night.root, "wip")
+        record(night.runtime, night.root, night.unit)
+        time.sleep(.05)
+        write(night.root / "src/more.py", "MORE = True\n")
+        if how != "the next night":
+            takes_back()
+        blocks(night, section=SECOND)()
+
+    _, rounds = night.go(commits_and_proves, night.build(BILLING, REPORTS))
+    if how == "the next night":
+        assert answer(rounds[0]["asked"][0], "Use a test key.", path=night.project)[0] == 0
+        commit(night.root, "Answer")
+        night.go(takes_back)
+    assert name in dict(dict(named(night))[AUTH])[title]
+    row, = report(night)["unproven_commits"]
+    shown = subprocess.run(shlex.split(row["look"]), cwd=night.root, check=True, capture_output=True, text=True).stdout
+    assert all(f"{word} = True" in shown for word in ("NEEDED", "EARLY", "MORE"))
+    # Once somebody puts it back, nothing is missing, and it is work that nothing proves again.
+    if (night.root / "src/deep").is_file():
+        (night.root / "src/deep").unlink()
+    write(night.root / name, "NEEDED = True\n")
+    commit(night.root, "Put it back")
+    left = dict(dict(named(night))[AUTH])
+    assert name in left["wip"] and name not in left.get(title, ())
+
+
+@pytest.mark.parametrize("before", [None, "BEFORE = True\n"])
+def test_what_the_user_takes_back_needs_no_word_though_a_check_may_have_needed_it(night, before):
+    two_sections(night)
+    if before:
+        write(night.root / "src/util.py", before)
+        commit(night.root, "A file of before")
+
+    def commits_and_proves():
+        write(night.root / "src/util.py", "NEEDED = True\n")
+        commit(night.root, "wip")
+        record(night.runtime, night.root, night.unit)
+        time.sleep(.05)
+        write(night.root / "src/more.py", "MORE = True\n")
+        blocks(night, section=SECOND)()
+
+    night.go(commits_and_proves, night.build(BILLING, REPORTS))
+    kept = f"chore: keep what {AUTH} left unfinished"
+    assert named(night) == [(AUTH, [("wip", ["src/util.py"]), (kept, ["src/more.py"])])]
+    if before:
+        write(night.root / "src/util.py", before)
+    else:
+        (night.root / "src/util.py").unlink()
+    commit(night.root, "Mine: without it")
+    assert named(night) == [(AUTH, [(kept, ["src/more.py"])])]
+
+
 @pytest.mark.parametrize("then", ["nothing", "another unit changed it", "Git threw away what the runner noted"])
 def test_a_checked_file_that_a_session_went_on_in_comes_back_by_the_command_with_the_rest(night, then):
     """The run itself puts that file back as it was checked, which is no change of anybody's since. Where nobody can tell, it may be one."""
@@ -764,12 +841,17 @@ def test_what_a_session_on_the_projects_own_records_does_to_code_is_named(night,
     assert named(night) == []
 
 
-@pytest.mark.parametrize("many", [20, 21])
-def test_a_command_for_part_of_the_work_is_none_to_take_it_back(night, many):
+@pytest.mark.parametrize("many, merged", [(20, False), (21, False), (21, True)])
+def test_a_command_for_part_of_the_work_is_none_to_take_it_back(night, many, merged):
     def session():
+        if merged:
+            git(night.root, "switch", "-q", "-c", "side")
         for number in range(many):
             write(night.root / f"src/part{number}.py", "HALF = True\n")
         commit(night.root, "wip: many files")
+        if merged:
+            git(night.root, "switch", "-q", "-")
+            git(night.root, "merge", "-q", "--no-ff", "-m", "wip: all of the side", "side")
 
     night.go(session, night.build(BILLING, REPORTS))
     row, = report(night)["unproven_commits"]
@@ -777,8 +859,10 @@ def test_a_command_for_part_of_the_work_is_none_to_take_it_back(night, many):
         do(night, row["take_back"])
         assert not [*night.root.glob("src/part*")]
     else:
-        made = git(night.root, "log", "--format=%H", "--grep=^wip").strip()[:12]
-        assert row["take_back"] is None and row["look"] == f"git show {made}" and f"To see it: git show {made}\n" in night.prompts[-1]
+        made = git(night.root, "log", "--first-parent", "--format=%H", "--grep=^wip").strip()[:12]
+        look = f"git show -m --first-parent {made}"  # Of a merge, Git shows no file otherwise.
+        assert row["take_back"] is None and row["look"] == look and f"To see it: {look}\n" in night.prompts[-1]
+        assert git(night.root, *shlex.split(look)[1:]).count("+HALF = True") == many
 
 
 @pytest.mark.parametrize("who", ["the session", "the user"])

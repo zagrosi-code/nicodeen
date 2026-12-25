@@ -11,7 +11,7 @@ import tempfile
 
 import pytest
 
-from attestation_support import forge, new_repository, run
+from attestation_support import commit, forge, git, new_repository, run
 from forge_test_helpers import ROOT
 from test_compact_plan import SECTION, make_plan
 
@@ -35,7 +35,7 @@ def approved(tmp_path, monkeypatch):
     """Approve a run that this process then belongs to, in the checkout it works in."""
     def approve(repo: Path, commands=None, root: Path | None = None) -> None:
         folder = tmp_path / "run"
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
         said = {"decisions": policy(repo), "commands": commands, "root": str(root or repo)}
         (folder / "approved.json").write_text(json.dumps(said), encoding="utf-8")
         monkeypatch.setenv("NICODEEN_UNATTENDED", str(folder))
@@ -171,6 +171,52 @@ def test_an_approved_command_runs_in_no_folder_outside_the_checkout(tmp_path, ap
         runtime.unattended.check_command(["sh", "-c", f"cd {folder.format(up='../' * len(tmp_path.parts))} && npm test"], tmp_path / "a")
     for inside in ("web/../api", "'my web'", '"my web"', "'it'\"'\"'s web'", f"'{(tmp_path / 'web').as_posix()}'"):
         runtime.unattended.check_command(["sh", "-c", f"cd {inside} && npm test"], tmp_path / "a")
+
+
+def test_a_link_leads_no_approved_command_out_of_the_checkout(tmp_path, approved):
+    """`cd` takes `..` from the name of a link, and not from where that leads."""
+    runtime, up = forge(), "../" * len(tmp_path.parts)
+    approved(tmp_path, [["npm", "test"], ["sh", "-c", "cd web && npx tsc"]])
+    deep = tmp_path.joinpath("web", *["deep"] * len(tmp_path.parts))
+    deep.mkdir(parents=True)
+    for name, place in (("far", deep), ("near", tmp_path / "web/deep")):
+        try:
+            (tmp_path / name).symlink_to(place, target_is_directory=True)
+        except OSError:
+            pytest.skip("This Windows account can make no links")
+
+    def check(folder: str, command: str = "npm test") -> None:
+        runtime.unattended.check_command(["sh", "-c", f"cd {folder} && {command}"], tmp_path)
+    with pytest.raises(PermissionError, match="This run works only in "):
+        check(f"far/{up}elsewhere")
+    with pytest.raises(PermissionError, match="is not among the commands approved for this run"):
+        check("near/..", "npx tsc")  # Not in `web`, but at the top.
+    for folder in ("far", "near/..", "near/../web"):
+        check(folder)
+    check("near/../web", "npx tsc")
+
+
+def test_the_helper_leaves_another_checkout_in_this_one_alone(tmp_path, approved, monkeypatch):
+    """There the user works on until the run ends, as in Claude Code's `.claude/worktrees`."""
+    runtime, repo = forge(), new_repository(tmp_path / "shop")
+    commit(repo, "First")
+    for place in (".claude/worktrees/mine", "../beside"):
+        git(repo, "worktree", "add", "-q", "-b", Path(place).name, place)
+    mine = repo / ".claude/worktrees/mine"
+    approved(tmp_path, [["npm", "test"]], repo)
+    refused = pytest.raises(PermissionError, match=re.escape(f"This run works only in {repo}, not in {mine}"))
+    with refused:
+        runtime.unattended.check(runtime.cli.build_parser().parse_args(["undo", "restore", "1", "--target-dir", str(mine)]))
+    with refused:
+        runtime.unattended.check_command(["npm", "test"], mine)
+    runtime.unattended.check_command(["npm", "test"], repo / ".claude")
+    monkeypatch.chdir(mine)
+    with refused:
+        runtime.unattended.check(runtime.cli.build_parser().parse_args(["undo", "save"]))
+    monkeypatch.delenv("NICODEEN_UNATTENDED")
+    approved(tmp_path, [["npm", "test"]], mine)  # Where the run itself works there, that is its own.
+    runtime.unattended.check(runtime.cli.build_parser().parse_args(["undo", "save"]))
+    runtime.unattended.check_command(["npm", "test"], mine)
 
 
 @pytest.mark.parametrize("command", [
@@ -354,6 +400,7 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     ("rule that a changed requirement means the same", ["project-settle --planning-dir . --change c --same-meaning fine"]),
     ("send anything to an issue", ["issues send --from drafts.json --approve a1"]),
     ("confirm a requirement", ["issues keep --planning-dir p --confirmed REQ-1 yes"]),
+    ("sort issues", ["issues sort --from verdicts.json", "issues sort --from -"]),
     ("start or steer other agents", [f"parallel {act} --planning-dir p" for act in (
         "run", "start --launch", "merge", "resume --section s", "stop --give-up", "clean")]),
     ("settle what does not match in the work of another agent", ["parallel check --planning-dir p --accept 1a --reason fine"]),
@@ -370,6 +417,14 @@ def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, ap
     for command in commands:
         with pytest.raises(PermissionError, match=f"cannot {what}: only the user can"):
             runtime.unattended.check(runtime.cli.build_parser().parse_args(command.split()))
+
+
+@pytest.mark.parametrize("command", ["issues sort", "issues list", "issues ready --brief brief.md", "issues send --from drafts.json"])
+def test_a_session_may_read_issues_and_draft_for_them(tmp_path, approved, command):
+    """But no verdicts of its own: one can say that the user confirmed a requirement, and a brief then repeats that."""
+    approved(tmp_path)
+    runtime = forge()
+    runtime.unattended.check(runtime.cli.build_parser().parse_args(command.split()))
 
 
 def test_the_command_line_itself_refuses_it(tmp_path, approved):

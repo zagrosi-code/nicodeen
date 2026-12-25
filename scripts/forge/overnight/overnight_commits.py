@@ -111,11 +111,13 @@ class _Files:
 
     def _since(self, rows: list[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
         """The commits to a file that still count: none before it was as a section was recorded with, and none that was taken
-        back since, whoever did that."""
+        back since. Where a check may have passed in between, that is so only if somebody else took them back."""
         left: list[Mapping[str, Any]] = []
 
         def stands(content: str | None) -> list[Mapping[str, Any]]:
-            back = next((number for number, row in enumerate(left) if row["files"][name][0] == content), len(left))
+            others = bool(left) and left[-1]["files"][name][1] != content
+            back = next((number for number, row in enumerate(left) if row["files"][name][0] == content
+                         and (others or not any(later["doubt"] for later in left[number:]))), len(left))
             return [] if self._proven(name, content) else left[:back]
 
         for row in rows:
@@ -139,8 +141,9 @@ class _Files:
         changed there since or put in the place, what is not committed yet or ignored by Git, or what a section was recorded with
         before it was changed again. Nor where proven code may need it, since nobody knows what its check ran on."""
         names = sorted({name for row in rows for name in row["files"]})
+        show = ["git", "show", "-m", "--first-parent", *(row["commit"][:12] for row in rows)]  # Of a merge, Git shows no file otherwise.
         if len(names) > _tree.SHOWN:
-            return {"take_back": None, "look": shlex.join(["git", "show", *(row["commit"][:12] for row in rows)])}
+            return {"take_back": None, "look": shlex.join(show)}
         before = {name: self.left[name][0]["files"][name][0] for name in names}
         theirs = self.here.keys() & {*names}
         whole = (not any(row["doubt"] for row in rows)
@@ -155,7 +158,10 @@ class _Files:
         paths = [f":/{name}" if _PLAIN.fullmatch(name) else f":(top,literal){name}"
                  for name in names if not any(folder in names for folder in _undo_scan.folders_above(name))]
         back = shlex.join(["git", "restore", f"--source={source[:12]}", "--staged", "--worktree", "--", *paths]) if source else None
-        return {"take_back": back, "look": shlex.join(["git", "diff", (source or rows[0]["since"])[:12], "--", *paths])}
+        since = source or rows[0]["since"]
+        then = _tree.contents(self.root, since, names)
+        look = show if any(then.get(name) == self.here.get(name) for name in names) else ["git", "diff", since[:12]]  # No diff has those.
+        return {"take_back": back, "look": shlex.join([*look, "--", *paths])}
 
     def _alone(self, name: str, key: tuple[str, str | None]) -> bool:
         """Whether a file is what the commits of this one unit made of it, step by step."""

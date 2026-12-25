@@ -23,6 +23,7 @@ from ..core import output as _output
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.command_args import command
+from ..implement import debugging as _debugging
 from ..install import hosts as _hosts
 from ..parallel import parallel_marker as _parallel_marker
 from ..project import decision_policy as _decision_policy
@@ -225,7 +226,7 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
     return paid
 
 
-def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
+def _notes(root: Path, asked: Mapping[str, Any], paid: str | None, units: list[str]) -> list[str]:
     """What the user would want to know before they go to sleep."""
     commands, notes = asked["commands"], []
     if commands is not None:
@@ -245,6 +246,10 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
             notes.append('Sessions cannot install packages. If a unit needs new ones, add that, such as --allow "npm install".')
         notes.append("Tests run code that the agent wrote, and nothing here limits what that does. --sandbox would.")
         notes.append("Commands that your own Claude Code settings allow do not count here: name what a unit needs with --allow.")
+    for unit in units:
+        if (target := _debugging.recorded_target(root / asked["project"] / unit)) and not _storage.holds(root, target):
+            notes.append(f"{unit} was set up for {target}, and sessions work only in {root}. Set it up here first: `implement-setup` with "
+                         "its --sections-dir, and as --target-dir the folder that holds its code.")
     if asked["sandbox"] and (out := _session.let_out(root)):
         notes.append(f"Your own Claude Code settings let more out of the sandbox: {_wording.some(out)}.")
     if asked["host"] == "codex":
@@ -269,7 +274,8 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None) -> list[str]:
     else:
         notes.append("It waits when your plan's usage runs out, and goes on after the reset. Codex does not say when it uses paid credits.")
     notes.append("The computer stays awake by itself, but needs its power supply and an open lid.")
-    notes.append(f"Until it ends, work in another copy of the project. Ask, answer and stop here, in {root}.")
+    beside = ", outside this folder, since nothing keeps Codex from changing what lies in it" if asked["host"] == "codex" else ""
+    notes.append(f"Until it ends, work in another copy of the project{beside}. Ask, answer and stop here, in {root}.")
     return notes
 
 
@@ -308,7 +314,7 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
             "units_left": left, "first_step": step.action, "may": may, "policy": _decision_policy.described(asked["decisions"]),
             "never": ["answer a question for you, change your brief or .nicodeen/config.json, rewrite commits or leave the branch",
                       *(["push, release, deploy or publish"] if _unattended.refused(asked["decisions"]) else [])],
-            "ends": _ends(asked, paid), "notes": _notes(root, asked, paid),
+            "ends": _ends(asked, paid), "notes": _notes(root, asked, paid, left),
             **({"changed_since_last_run": changed} if last and (changed := _changed(last["asked"], asked)) else {}),
             "session_command": _session.shown(asked, root, folder), "next_command": next_command}
 
