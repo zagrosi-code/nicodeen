@@ -10,12 +10,12 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 import re
 
-from ..security import constants as _constants
 from ..security import go_names as _go_names
 from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from .way import Project, Way, called, first_name, kebab
+from . import way_routers as _routers
 
 ARGUED = re.compile(r"\bdef\s+\w+\s*\((?P<takes>[^)]*)\)|(?<![\w.])(?:(?:self\.)?(?P<held>\w+)\s*(?::[^=\n]{1,80})?=\s*)?(?:\w+\.)*(?P<on>\w+)\.add_(?P<what>parser|subparsers)\s*(?P<open>\()")
 SCRIPTED = re.compile(r"\b(?:commander|yargs|cac|sade|caporal|gluegun|vorpal)\b")
@@ -144,7 +144,7 @@ class Clicked:
         for name, code, match in adds:
             if not (spans := code.parts(match.start("open"))) or not (child := self._key(name, code.text[slice(*spans[0])])):
                 continue
-            if (_constants.in_force(code, child[1], spans[0][0]) or ("",))[0] == "bound":  # `for one in groups: cli.add_command(one)`
+            if _routers.given(code, child[1], spans[0][0])[0] in ("bound", "taken", "unclear"):  # `for one in groups: cli.add_command(one)`
                 self.lost.append(f"{name}:{code.line(match.start())}")
             own = first_name(code, match.start("open"), 1) or self.names.get(child, "")
             self.held.setdefault(child, (self._key(name, match["on"]), own))

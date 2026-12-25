@@ -29,6 +29,20 @@ NAMES = ("name", "id", "dag_id", "actor_name")  # By which a decorator says what
 GIVEN = re.compile(r"[a-zA-Z]{0,2}[\"']")
 MADE = re.compile(r"(?<![\w.@])(?:\w+\.)*(?P<on>\w+)\.command\s*(?P<open>\()")
 FUNCTION = re.compile(r"\s*\(\s*(?:\w+\.)*(?P<own>\w+)\s*\)")
+BLUEPRINT = r"^[ \t]*{0}\s*(?::[^=\n]+)?=\s*(?:\w+\.)*Blueprint\s*(?P<open>\()"
+GROUP = re.compile(r"\bcli_group\s*=\s*(?:[\"'](?P<name>[^\"'\n]*)[\"'])?")
+
+
+def _blueprint(project: Project, file: str, on: str) -> str:
+    """Under which name Flask puts the commands of a blueprint: `@students.cli.command("import")`."""
+    if not (part := re.fullmatch(r"(\w+)\.cli\.", on)):
+        return ""
+    other, own = project.origin(file, part[1])
+    code = project.sources.read(other)
+    if not (made := re.compile(BLUEPRINT.format(re.escape(own)), re.MULTILINE).search(code.bare)):
+        return ""
+    said = GROUP.search(code.text, made.end(), code.end(made.start("open")))
+    return f"{said['name'] or ''} ".lstrip() if said else f"{first_name(code, made.start('open'))} "
 
 
 def decorated(project: Project) -> Iterator[Way]:
@@ -56,7 +70,7 @@ def decorated(project: Project) -> Iterator[Way]:
                     place = None  # What a job is given first may be when it runs.
                 own = place and called(code, *place) or (kebab(written["name"]) if kind == "command" else written["name"])
                 group = mark["on"].rstrip(".").rpartition(".")[2]
-                own = clicked.name(name, group, written["name"], own) if kind == "command" else own
+                own = _blueprint(project, name, mark["on"]) + clicked.name(name, group, written["name"], own) if kind == "command" else own
                 yield Way(kind, f"{kind} {own}", name, code.line(mark.start("verb")), code.block(mark.start()))
 
 

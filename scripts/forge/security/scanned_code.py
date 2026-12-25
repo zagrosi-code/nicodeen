@@ -20,18 +20,22 @@ INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)
 PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
 TAG = re.compile(r"<[\w.:-]+(?=\s)")
 ATTRIBUTE = re.compile(r"\s+(?:(?P<name>[\w.:@#$-]+)(?:\s*=\s*(?:([\"'])[^\"']*\2|\{))?|\{)")
+WORD = re.compile(r"(?<![\w$@#])[A-Za-z_$][\w$]*")
 MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])", re.MULTILINE)
 
 _BRACKET = re.compile(r"[()\[\]{}]")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 _STEP = re.compile(r"[,(\[{]")
-_END = re.compile(r"[;()\[\]{}]")
-_STOP = re.compile(r"[;()\[\]{}\n]")
+_END = {False: re.compile(r"[;()\[\]{}]"), True: re.compile(r"[,;()\[\]{}]")}  # What may end a piece of code, a comma only where that parts it from the next.
+_STOP = {False: re.compile(r"[;()\[\]{}\n]"), True: re.compile(r"[,;()\[\]{}\n]")}
+_TYPES = re.compile(r"(?<=[\w$=(,])\s?<(?=[\w$\[{(\"'])")  # `Map<string, Order>`
+_CLASS = re.compile(r"\s*(?:(?:export|default|abstract|declare)\s+)*(?:class|interface)\b")
 _OPEN = re.compile(r"(?:[-=.,?:&|+*/%<>!\\]|\b(?:await|new|and|or|not|in))[ \t]*$")  # What ends a line that goes on in the next,
 _ON = re.compile(r"\s*(?:[-=.,?:&|+*/%<>{]|(?:as|satisfies|instanceof|in|and|or)\b)")  # and what begins one that goes on with the line above.
 _LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
-_CALLED = re.compile(r"(?P<on>[\w$]*|\))\s*[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # What stands in front of a call: its router, or the end of the call before it.
+_CALLED = re.compile(r"[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # A call that stands on something: `.get(`
 _KEY = re.compile(r"(?:async\s+)?[\"']?([\w$]+)[\"']?\s*(?::\s*)?")
+_LAST = re.compile(r"[\w$]+\Z")
 # A list of parameters and a written-out return type also close at the top, but the body follows them.
 _GOES_ON = {"}": re.compile(r"\s*(?:[>{|&]|\[\])"), ")": re.compile(r"(?![ \t]*(?:;|\n(?!\s*[{.])|\Z))"), "]": re.compile("")}
 
@@ -42,7 +46,7 @@ class Code:
     def __init__(self, raw: str, suffix: str) -> None:
         self.text = _line_mutants.code(raw, suffix, strings=True)
         self.bare = _line_mutants.code(raw, suffix)
-        self.suffix, self.python = suffix, suffix == ".py"
+        self.suffix, self.python, self.script = suffix, suffix == ".py", suffix in _line_mutants.SCRIPTS
         self.closing: dict[int, int] = {}
         opened: list[re.Match[str]] = []
         for bracket in _BRACKET.finditer(self.bare):
@@ -53,7 +57,9 @@ class Code:
                     pass
                 self.closing[last.start()] = bracket.start()
         self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
-        self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it.
+        self._begun: dict[int, int] = {}  # What `begins` found.
+        self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it,
+        self.meant: dict[str, list[tuple]] = {}  # and what `meanings` did.
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)
@@ -87,6 +93,14 @@ class Code:
 
     def end(self, opening: int) -> int:
         return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
+
+    @functools.cached_property
+    def words(self) -> dict[str, list[int]]:
+        """Where each word stands, apart from a decorator's and a private member's: `list`, but neither `@list` nor `#list`."""
+        found: dict[str, list[int]] = {}
+        for word in WORD.finditer(self.bare):
+            found.setdefault(word[0], []).append(word.start())
+        return found
 
     @functools.cached_property
     def attributes(self) -> set[int]:
@@ -168,7 +182,54 @@ class Code:
         """The name in front of a call and where that begins, or a bracket and where the arguments of the call before it open, -1 where they don't."""
         if not (found := _CALLED.search(self.bare, max(0, opening - 200), opening)):
             return None
-        return (found["on"], found.start("on")) if found["on"] != ")" else (")", self.opening.get(found.start("on"), -1))
+        at = self._blanks(found.start())
+        named = _LAST.search(self.bare, max(0, at - 80), at)
+        return (")", self.opening.get(at - 1, -1)) if self.bare[at - 1:at] == ")" else (named[0], named.start()) if named else ("", at)
+
+    def _blanks(self, at: int) -> int:
+        """Where the blanks begin that stand in front of a place, or the comment."""
+        while at and self.bare[at - 1].isspace():
+            at -= 1
+        return at
+
+    def begins(self, at: int) -> int:
+        """Where the expression begins that ends here: `orders` in `orders.New(db).Routes`."""
+        bare, passed = self.bare, []
+        while at not in self._begun:
+            passed.append(at)
+            if named := _LAST.search(bare, max(0, at - 80), at):
+                at = named.start()
+            elif self.script and bare[at - 1:at] == ">" and (typed := self._typed(at - 1)):
+                at = typed
+                continue
+            elif at - 1 in self.opening:
+                at = self.opening[at - 1]
+                continue
+            front = self._blanks(at)
+            if bare[front - 1:front] != "." or bare[front - 2:front - 1] == ".":
+                break
+            at = self._blanks(front - (2 if bare[front - 2:front - 1] in tuple("?!") else 1))
+        else:
+            at = self._begun[at]
+        self._begun.update(dict.fromkeys(passed, at))
+        return at
+
+    def _typed(self, at: int) -> int:
+        """Where the `<` stands that this `>` closes behind the name of a function or a class, 0 where there is none."""
+        depth = 0
+        while at > 0:
+            if at in self.opening:
+                at = self.opening[at]
+            elif self.bare[at] == ">" and self.bare[at - 1] != "=":
+                depth += 1
+            elif self.bare[at] == "<":
+                depth -= 1
+            elif self.bare[at] in ";({[":
+                return 0
+            if not depth:
+                return at if _LAST.search(self.bare, max(0, at - 80), at) else 0
+            at -= 1
+        return 0
 
     def flat(self, start: int, end: int) -> str:
         """This part with the inside of its brackets blanked."""
@@ -185,8 +246,11 @@ class Code:
         if self.python:
             return self._indented(start, longest)
         at, limit = start, min(len(self.bare), start + longest)
-        while step := _END.search(self.bare, at, limit):
-            if step[0] in ")]}":
+        while step := _END[self.script].search(self.bare, at, limit):
+            if step[0] == "," and self._goes_on(start, step.start()):
+                at = step.end()
+                continue
+            if step[0] in ")]},":
                 return self.text[start:step.start()]
             if step[0] == ";":
                 return self.text[start:step.end()]
@@ -200,15 +264,22 @@ class Code:
 
     def until(self, start: int) -> int:
         """Where the value or the statement ends that goes on here."""
-        at = start
-        while step := _STOP.search(self.bare, at):
+        at, parted = start, self.script or self.python and next(self.around(start), None) is not None
+        while step := _STOP[parted].search(self.bare, at):
             if step[0] in "([{":
                 at = self.end(step.start()) + 1
+            elif step[0] == "," and self._goes_on(start, step.start()):
+                at = step.end()
             elif step[0] == "\n" and (_OPEN.search(self.bare, max(start, step.start() - 40), step.start()) or not self.python and _ON.match(self.bare, step.end())):
                 at = step.end()
             else:
                 return step.start()
         return len(self.bare)
+
+    def _goes_on(self, start: int, comma: int) -> bool:
+        """Whether a comma only parts the types of `Map<string, Order>`, or what a class implements, in the code of a script that begins here."""
+        front = re.sub(r"=>|[<>]=", "", self.flat(start, comma))
+        return self.script and (bool(_CLASS.match(front)) or len(_TYPES.findall(front)) > front.count(">"))
 
     def _indented(self, start: int, longest: int) -> str:
         first = self.text.rfind("\n", 0, start) + 1
@@ -266,6 +337,7 @@ class Scope(NamedTuple):
     asks: str = ""
     on: str = ""  # In Go: what the router is called on which it stands,
     made: bool = True  # and whether the file makes that one itself.
+    given: int = -1  # Where the router gets its name.
 
 
 class Answer(NamedTuple):
@@ -282,9 +354,16 @@ def hashed(*texts: str) -> str:
     return hashlib.sha256(" ".join("\n".join(texts).split()).encode()).hexdigest()[:12]
 
 
+_BEFORE = re.compile(r"(?:.*[,;}])?", re.DOTALL)  # What stands on a line in front of a definition and is no part of it.
+
+
 def first_mark(code: Code, start: int) -> int:
-    """Where the decorators or attributes above a definition begin, whatever comments stand between them."""
+    """Where the decorators or attributes above a definition begin, whatever comments stand between them. Behind another definition on its line it has none
+    above it: `const list = …, remove = …`."""
     first = at = code.text.rfind("\n", 0, start) + 1
+    inner = max(first, next(code.around(start), -1) + 1)
+    if (own := inner + _BEFORE.match(code.flat(inner, start)).end()) > first:
+        return own + len(re.match(r"\s*", code.bare[own:start])[0])
     while at:
         above = code.bare.rfind("\n", 0, at - 1) + 1
         line = code.bare[above:at].rstrip()

@@ -1,7 +1,7 @@
 """Follow a route through the calls that hang up its router, to the address that a caller uses.
 
 `Hung` is one such call, which `Mounts` reads out of the code of each language. A router can hang under another, and that one under a third: `Hangers` goes up
-from call to call, puts their addresses together and says whether the way ends at a router that the program starts."""
+from call to call and puts their addresses together."""
 
 from __future__ import annotations
 
@@ -18,10 +18,9 @@ from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security.caller_checks import Door
 from .way import Project
-from .way_routers import PY_ROUTER, Routers, nest
+from .way_routers import PY_ROUTER, On, Routers, nest
 
 APP_ROUTER = re.compile(r"(?<![\w.])(?!(?:self|cls)\b)(?P<on>\w+)\s*\.\s*$")  # aiohttp's `app.router` has the application's own routes.
-RUST_FUNCTION = re.compile(r"\bfn\s+\w+[^{};]*$")
 PREFIXED = re.compile(r"(?:url_)?prefix\s*=(?!=)\s*")
 
 
@@ -39,6 +38,8 @@ class Hung(NamedTuple):
     stood: str = ""  # What the door finder put in front as the routes stand below it, which `path` holds as well.
     on: str | None = None  # The router on which the call hangs them, where it does not stand on that itself: `addOrders(app)`.
     sure: bool = True  # Whether the code proves the address, and that these are the routes.
+    place: int = -1  # Where the router gets its name,
+    given: int = -1  # and where the call names what it hangs up.
 
 
 class Part(NamedTuple):
@@ -48,6 +49,7 @@ class Part(NamedTuple):
     start: int = 0
     end: int = sys.maxsize
     sure: bool = True
+    place: int = -1
 
 
 def under(prefix: str, path: str) -> str:
@@ -64,7 +66,8 @@ class Hangers:
         self.routers, self.nest = Routers(project), nest(project)
         self.lost: list[tuple[str, int]] = []  # The files and lines of calls that hang up what was not found,
         self.handed: list[tuple[str, Part | None]] = []  # the files that hand a group of routes to a function,
-        self.hangs: dict[str, set[int]] = defaultdict(set)  # and where in each file something is hung up.
+        self.hangs: dict[str, set[int]] = defaultdict(set)  # where in each file something is hung up,
+        self.followed: dict[str, dict[int, list[Part]]] = defaultdict(lambda: defaultdict(list))  # and what the calls that were read hang up, by the place where they name it.
 
     def addresses(self, door: Door) -> list[str]:
         """Each address under which a route answers."""
@@ -81,25 +84,6 @@ class Hangers:
             own = f"/{own.removeprefix(stood).lstrip('/')}"
         return list(dict.fromkeys(under(front, own) if front else own for front in self.over(door.file, at, door.opening is not None))) or [own]
 
-    def whole(self, door: Door) -> bool:
-        """Whether nothing stands in front of a route but what `addresses` says: its router was followed to one that the program starts."""
-        code = self.sources.read(door.file)
-        if door.opening is None and not door.file.endswith(".rs"):
-            return self.nest.sure or not PurePosixPath(door.file).suffix.lower() in _route_files.JS or not _script_routes.BASE.search(code.bare)
-        return self._certain(door.file, code.start(door.line) if door.opening is None else door.opening)
-
-    def _certain(self, file: str, at: int, on: str | None = None, seen: tuple[Hung, ...] = ()) -> bool:
-        held = [one for one in self._covering(file, at, self._on(file, at, on)) if one not in seen]
-        if held:
-            return all(one.sure and self._certain(one.near, one.at, one.on, (*seen, one)) for one in held)
-        return not (self._apart(file, at) if file.endswith(".rs") else self.routers.handed(file, self.routers.written(file, at) if on is None else on, at))
-
-    def _apart(self, file: str, at: int) -> bool:
-        """Whether Rust's routes here belong to a function that hangs up nothing itself, while a call elsewhere hangs up what was not found."""
-        code = self.sources.read(file)
-        body = next((opening for opening in code.around(at) if code.bare[opening] == "{" and RUST_FUNCTION.search(code.bare[max(0, opening - 300):opening])), None)
-        return any(near.endswith(".rs") for near, _ in self.lost) and (body is None or not any(body < call < code.end(body) for call in self.hangs[file]))
-
     def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None) -> list[str]:
         """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already."""
         on = self._on(file, at, on)
@@ -113,56 +97,69 @@ class Hangers:
                 found += [under(front, path) if path else front for front in self.over(one.near, one.at, door and one.inline, (*seen, one), one.on) or [""]]
         return list(dict.fromkeys(found)) or ([begins] if begins else [])
 
+    def unfound(self, doors: list[Door]) -> list[tuple[str, int]]:
+        """The files and lines of calls that hang up what was not found, or a router that an object holds and of which nothing was read: `exports.router.get(…)`."""
+        used = {(on.file, on.name) for door in doors if door.opening is not None and (on := self._on(door.file, door.opening)).name}
+        used |= {(on.file, on.name) for held in self.hung.values() for one in held if (on := self._on(one.near, one.at, one.on)).name}
+        return self.lost + [(one.near, self.sources.line(one.near, one.at)) for file, held in self.hung.items() for one in held
+                            if one.router and one.place < 0 <= one.given and not one.sure and (file, one.router) not in used]
+
     def elsewhere(self, doors: list[Door]) -> list[str]:
         """The files that hand a group to a function in which no route was found."""
         return sorted({near for near, part in self.handed if not part or not any(door.file == part.file and part.start <= (door.opening or 0) < part.end for door in doors)})
 
-    def _on(self, file: str, at: int, on: str | None = None) -> str:
-        """The router on which a call stands, or the one that it names: its name, or for a script's that has none the place where it is made."""
+    def _on(self, file: str, at: int, on: str | None = None) -> On:
+        """The router on which a call stands, or the one that it names. A script's that has no name is called by the place where it is made: `new Hono().get(…)`."""
         if file.endswith(".rs"):
-            return ""
+            return On(file, "")
         code = self.sources.read(file)
-        on, start = (on.rpartition(".")[2], 0) if on is not None else code.before(at)[:2]
+        word, start = (on, 0) if on is not None else (self.routers.written(file, at), code.before(at)[1])
+        name = re.split(r"\W+", word)[-1]
         if file.endswith(".go"):  # A group is a part of the router on which it stands.
-            return _scanned_code.scope_at(self.routers.go_scopes(file), on, at).on or on
-        if file.endswith(".py") and on == "router" and (front := APP_ROUTER.search(code.bare, max(0, start - 100), start)):
-            return front["on"]
-        return on if on or file.endswith(".py") else next((scope.name or str(opening) for scope, opening, _ in _script_routes.script_scopes(code) if opening == start), "")
+            return On(file, _scanned_code.scope_at(self.routers.go_scopes(file), name, at).on or name)
+        if file.endswith(".py") and name == "router" and (front := APP_ROUTER.search(code.bare, max(0, start - 100), start)):
+            word = front["on"]
+        if word or file.endswith(".py"):
+            return self.routers.origin(file, word, at) if word else On(file, "")
+        return next((On(file, scope.name, scope.given) if scope.name else On(file, str(opening)) for scope, opening, _ in _script_routes.script_scopes(code) if opening == start), On(file, ""))
 
-    def _covering(self, file: str, at: int, on: str) -> list[Hung]:
+    def _covering(self, file: str, at: int, on: On) -> list[Hung]:
         """The calls that hang up what stands here: its router where they name that wherever it is used, else the smallest part around this place, else the file."""
         there = [one for one in self.hung.get(file, ()) if one.start <= at < one.end]
-        origin, name = self.project.origin(file, on) if on else (file, "")
-        if named := [one for one in (there if origin == file else self.hung.get(origin, ())) if name and one.router == name and one.end == sys.maxsize]:
+        meant = [one for one in (there if on.file == file else self.hung.get(on.file, ())) if on.name and one.router == on.name and (one.place == on.place or -1 in (one.place, on.place))]
+        if named := [one for one in meant if one.end == sys.maxsize]:
             return named
-        parts = [one for one in there if one.router is None or one.router == name]
+        parts = [one for one in there if one.router is None or one in meant]
         smallest = min((one.end - one.start for one in parts), default=0)
         return [one for one in parts if one.end - one.start == smallest]
 
-    def _begins(self, file: str, on: str) -> tuple[str, bool]:
+    def _begins(self, file: str, on: On) -> tuple[str, bool]:
         """The address with which a router begins, and whether the door finder put it in front of what this file adds to the router."""
-        made, name = self.project.origin(file, on)
-        begins, shown = self._beginnings(made).get(name, ("", False))
-        return begins, shown and made == file
+        begins, shown = self._beginnings(on.file).get(on.name if on.place < 0 else on.place, ("", False))
+        return begins, shown and on.file == file
 
     @functools.cache
-    def _beginnings(self, file: str) -> dict[str, tuple[str, bool]]:
+    def _beginnings(self, file: str) -> dict[str | int, tuple[str, bool]]:
+        """The address with which each router of a file begins, by its name and by the place where it gets that."""
         code, found = self.sources.read(file), {}
         for match in PY_ROUTER.finditer(code.bare) if file.endswith(".py") else ():
             if given := _scanned_code.PREFIX.search(code.text, match.end(), code.end(match.start("open"))):
-                found[match["name"]] = given[1], match["maker"] != "Api"  # Which the door finder does not know.
+                found[match["name"]] = found[match.start("name")] = given[1], match["maker"] != "Api"  # Which the door finder does not know.
             elif given := next((path for start, end in code.parts(match.start("open")) if (key := PREFIXED.match(code.bare, start, end)) for path in _addresses.addresses(code, key.end(), end, True)), ""):
-                found[match["name"]] = self.project.known(given, file, match.end()), False  # `APIRouter(prefix=f"{settings.API}/users")`
-            elif match["maker"] == "Namespace" and (own := _addresses.addresses(code, *code.parts(match.start("open"))[0], True)):
-                found[match["name"]] = f"/{own[0].strip('/')}", False  # `Namespace("carts")`
+                found[match["name"]] = found[match.start("name")] = self.project.known(given, file, match.end()), False  # `APIRouter(prefix=f"{settings.API}/users")`
+            elif match["maker"].endswith("amespace") and (own := _addresses.addresses(code, *code.parts(match.start("open"))[0], True)):
+                found[match["name"]] = found[match.start("name")] = f"/{own[0].strip('/')}", False  # `Namespace("carts")`
         if PurePosixPath(file).suffix.lower() in _route_files.JS:
-            found = {scope.name or str(opening): (self.project.known(scope.prefix, file, opening), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix}
+            found = {key: (self.project.known(scope.prefix, file, opening), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix
+                     for key in ((scope.name, scope.given) if scope.name else (str(opening),))}
         return found
 
-    def _hang(self, part: Part | None, near: str, at: int, paths: list[str], sure: bool = True, **more: bool | str) -> None:
+    def _hang(self, part: Part | None, near: str, at: int, paths: list[str], sure: bool = True, given: int | None = None, **more: bool | str) -> None:
         self.hangs[near].add(at)
         if part:
-            self.hung[part.file] += [Hung(near, at, self.project.known(path, near, at), *part[1:4], sure=sure and part.sure, **more) for path in paths]
+            if given is not None:
+                self.followed[near][given].append(part)
+            self.hung[part.file] += [Hung(near, at, self.project.known(path, near, at), *part[1:4], sure=sure and part.sure, place=part.place, given=-1 if given is None else given, **more) for path in paths]
 
     def _lose(self, near: str, at: int) -> None:
         self.hangs[near].add(at)

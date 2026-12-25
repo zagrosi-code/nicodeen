@@ -15,6 +15,7 @@ ORDERS = "import { Controller, Get } from '@nestjs/common';\n@Controller('orders
 STATUS = "from fastapi import APIRouter, FastAPI\napp = FastAPI()\n"
 AXUM = {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n'}
 ROWS = "use axum::{routing::get, Router};\npub fn router() -> Router { Router::new().route(\"/{id}\", get(one)) }\nasync fn one() {}\n"
+KEPT = "from fastapi import APIRouter\nclass Orders:\n    def __init__(self):\n        self.router = APIRouter(prefix='/orders')\n        self.router.add_api_route('/{id}', self.one, methods=['GET'])\n    async def one(self, id): ...\n"
 HANDLER = 'package health\nimport "github.com/go-chi/chi/v5"\ntype Handler struct{}\nfunc New(db string) *Handler { return &Handler{} }\nfunc (h *Handler) Routes() chi.Router {\n\tr := chi.NewRouter()\n\tr.Get("/one", h.list)\n\treturn r\n}\n'
 
 
@@ -99,7 +100,7 @@ FOLLOWED = {
         {"main.py": "from aiohttp import web\nfrom routes import setup_routes\napp = web.Application()\nsetup_routes(app)\nweb.run_app(app)\n", "routes.py": "from views import index\ndef setup_routes(app):\n    app.router.add_get('/list', index)\n", "views.py": "async def index(request): ...\n"},
         ["GET /list"]),
     "Django's languages": (
-        {"manage.py": "", "shop/__init__.py": "", "shop/urls.py": "from django.conf.urls.i18n import i18n_patterns\nfrom django.urls import include, path\nfrom . import views\nurlpatterns = [path('health/', views.health)]\nurlpatterns += i18n_patterns(\n    path('orders/', views.orders),\n    path('cart/', include('shop.cart')),\n)\n",
+        {"shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/__init__.py": "", "shop/urls.py": "from django.conf.urls.i18n import i18n_patterns\nfrom django.urls import include, path\nfrom . import views\nurlpatterns = [path('health/', views.health)]\nurlpatterns += i18n_patterns(\n    path('orders/', views.orders),\n    path('cart/', include('shop.cart')),\n)\n",
          "shop/cart.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('add/', views.add)]\n", "shop/views.py": "def health(request): ...\ndef orders(request): ...\ndef add(request): ...\n"},
         ["ALL /health/", "ALL /${language}/orders/", "ALL /${language}/cart/add/"]),
     "the prefix of routing-controllers": (
@@ -107,11 +108,11 @@ FOLLOWED = {
          "users.ts": "import { JsonController, Get } from 'routing-controllers';\n@JsonController('/users')\nexport class Users {\n  @Get('/:id')\n  one() {}\n}\n"},
         ["GET /api/users/:id"]),
     "Axum's services and what a type's method gives": (
-        AXUM | {"src/main.rs": "mod orders;\nmod users;\nuse axum::Router;\nasync fn main() {\n    let app = Router::new()\n        .nest_service(\"/orders\", orders::router())\n        .nest(\"/users\", users::Users::new().router());\n}\n", "src/orders.rs": ROWS,
+        AXUM | {"src/main.rs": "mod orders;\nmod users;\nuse axum::Router;\nasync fn main() {\n    let app = Router::new()\n        .nest_service(\"/orders\", orders::router())\n        .nest(\"/users\", users::Users::new().router());\n    axum::serve(listener, app).await.unwrap();\n}\n", "src/orders.rs": ROWS,
                 "src/users.rs": "use axum::{routing::get, Router};\npub struct Users;\nimpl Users {\n    pub fn new() -> Self { Users }\n    pub fn router(self) -> Router { Router::new().route(\"/me\", get(me)) }\n}\nasync fn me() {}\n"},
         ["GET /orders/{id}", "GET /users/me", "command shop"]),
     "Axum, beside a type with a merge of its own": (
-        AXUM | {"src/main.rs": "mod table;\nuse axum::{routing::get, Router};\nfn app() -> Router { Router::new().route(\"/health\", get(health)) }\nasync fn health() {}\n",
+        AXUM | {"src/main.rs": "mod table;\nuse axum::{routing::get, Router};\nfn app() -> Router { Router::new().route(\"/health\", get(health)) }\nasync fn main() { axum::serve(listener, app()).await.unwrap(); }\nasync fn health() {}\n",
                 "src/table.rs": "pub struct Table;\nimpl Table {\n    fn merge(&mut self, id: u32) {}\n    pub fn all(&mut self, rows: Vec<u32>) {\n        for id in rows {\n            self.merge(id);\n        }\n    }\n}\n"},
         ["GET /health", "command shop"]),
     "Rocket's list in a function": (
@@ -125,6 +126,68 @@ FOLLOWED = {
         {"package.json": NEST, "src/main.ts": "import { API } from './constants';\napp.setGlobalPrefix(API);\n", "src/constants.ts": "export const API = 'api';\n", "src/orders.controller.ts": ORDERS}, ["GET /api/orders/:id"]),
     "Nest's versions in a header": (
         {"package.json": NEST, "src/main.ts": "app.enableVersioning({ type: VersioningType.HEADER, header: 'X-Version' });\n", "src/orders.controller.ts": ORDERS}, ["GET /orders/:id"]),
+    "a second router of the same name": (
+        {"package.json": EXPRESS, "app.js": APP + "const admin = express.Router();\nadmin.get('/stats', list);\nfunction addOpen(admin) {\n  admin.get('/open', list);\n}\naddOpen(app);\napp.use('/admin', admin);\n"},
+        ["GET /admin/stats", "GET /open"]),
+    "a second router of the same name in Python": (
+        {"app.py": "from fastapi import APIRouter, FastAPI\napp = FastAPI()\nadmin = APIRouter(prefix='/admin')\n@admin.get('/stats')\ndef stats(): ...\ndef add_open(admin):\n    @admin.get('/open')\n    def opened(): ...\nadd_open(app)\napp.include_router(admin)\n"},
+        ["GET /admin/stats", "GET /open"]),
+    "an application among several names of one statement": (
+        {"package.json": EXPRESS, "app.js": "const express = require('express'), app = express(),\n  routes = require('./routes');\napp.use('/api', routes);\napp.listen(3000);\n", "routes.js": ROUTER}, ["GET /api/list"]),
+    "a guard that the project's function makes": (
+        {"package.json": EXPRESS, "app.js": APP + "const { role, plan } = require('./guards');\napp.use(role('admin'), require('./a'));\napp.use(plan('paid'), require('./b'));\n", "a.js": ROUTER, "b.js": ROUTER.replace("list'", "bills'"),
+         "guards.js": "exports.role = (name) => (req, res, next) => {\n  if (!req.user) return next(new ApiError(401, 'Please authenticate'));\n  next();\n};\nexports.plan = (name) => (req, res, next) => req.user ? next() : res.status(402).send('Pay first');\n"},
+        ["GET /list", "GET /bills"]),
+    "an address that a list joins": (
+        {"package.json": EXPRESS, "app.js": APP + "const base = '/api';\napp.use([base, '/shop'].concat(), require('./a'));\n", "a.js": ROUTER}, ["GET /api/shop/list"]),
+    "Hono's router whose routes hang on the call that makes it": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nimport orders from './orders';\nimport users from './users';\nconst app = new Hono().basePath('/api');\nconst routes = app.route('/orders', orders).route('/users', users);\nexport type AppType = typeof routes;\nexport default app;\n",
+         "orders.ts": "import { Hono } from 'hono';\nconst app = new Hono()\n  .get('/', (c) => c.json([]))\n  .get('/:id', (c) => c.json({}));\nexport default app;\n", "users.ts": "import { Hono } from 'hono';\nexport default new Hono<{ Variables: Env }>().get('/me', (c) => c.json({}));\n"},
+        ["GET /api/orders", "GET /api/orders/:id", "GET /api/users/me"]),
+    "the namespaces that Flask-RESTX's Api makes": (
+        {"app.py": "from flask import Flask\nfrom flask_restx import Api, Resource\napp = Flask(__name__)\napi = Api(app, title='Shop')\nns = api.namespace('todos', description='What is to do')\nadmin = api.namespace('admin', path='/management')\n"
+                   "@ns.route('/<int:id>')\nclass Todo(Resource):\n    def get(self, id): ...\n@admin.route('/stats')\nclass Stats(Resource):\n    def get(self): ...\n@api.route('/hello')\nclass Hello(Resource):\n    def get(self): ...\n"},
+        ["GET /todos/<int:id>", "GET /management/stats", "GET /hello"]),
+    "Flask-RESTX's Api, to which another file gives the application": (
+        {"shop/__init__.py": "from flask import Flask\nfrom shop.apis import api\ndef create_app():\n    app = Flask(__name__)\n    api.init_app(app)\n    return app\n", "shop/apis/__init__.py": "from flask_restx import Api\nfrom .cats import api as cats\napi = Api(title='Zoo', prefix='/api/v1')\napi.add_namespace(cats)\n",
+         "shop/apis/cats.py": "from flask_restx import Namespace, Resource\napi = Namespace('cats')\n@api.route('/<id>')\nclass Cat(Resource):\n    def get(self, id): ...\n"},
+        ["GET /api/v1/cats/<id>"]),
+    "applications of Starlette below another": (
+        {"app/__init__.py": "", "app/admin.py": "from starlette.applications import Starlette\nfrom starlette.routing import Route\nasync def stats(request): ...\nadmin = Starlette(routes=[Route('/stats', stats)])\n",
+         "app/users.py": "from starlette.routing import Route, Router\nasync def me(request): ...\nroutes = [Route('/all', me)]\napp = Router([Route('/me', me)])\n",
+         "app/main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Mount, Route\nfrom app import users\nfrom app.admin import admin\nasync def home(request): ...\nroutes = [Route('/', home), Mount('/admin', app=admin), Mount('/users', users.app), Mount('/people', routes=users.routes)]\napp = Starlette(debug=True, routes=routes)\n"},
+        ["GET /", "GET /admin/stats", "GET /users/me", "GET /people/all"]),
+    "routers that objects keep under one name": (
+        {"app/__init__.py": "", "app/orders.py": KEPT, "app/users.py": "from fastapi import APIRouter\nclass Users:\n    router = APIRouter(prefix='/users')\n    @router.get('/me')\n    async def me(): ...\nusers = Users()\n",
+         "app/main.py": STATUS + "from app.orders import Orders\nfrom app.users import users\napp.include_router(Orders().router, prefix='/api')\napp.include_router(users.router, prefix='/v1')\n"},
+        ["GET /api/orders/{id}", "GET /v1/users/me"]),
+    "routers of objects that a class is given": (
+        {"package.json": EXPRESS, "server.ts": "import express, { Application } from 'express';\nimport { Orders } from './orders';\nimport { Users } from './users';\nexport class Server {\n  private readonly app: Application = express();\n"
+                                              "  constructor(private readonly orders: Orders, private readonly users: Users) {\n    this.app.use('/orders', this.orders.router);\n    this.app.use('/users', this.users.router);\n  }\n  start() { this.app.listen(3000); }\n}\n",
+         "orders.ts": "import { Router } from 'express';\nexport class Orders {\n  readonly router = Router();\n  constructor() { this.router.get('/', this.list); }\n  private list = (req, res) => { res.json([]); };\n}\n",
+         "users.ts": "import express, { Router } from 'express';\nexport class Users {\n  router: Router;\n  constructor() {\n    this.router = express.Router();\n    this.router.get('/:id', this.one.bind(this));\n  }\n  one(req, res) { res.json({}); }\n}\n"},
+        ["GET /orders", "GET /users/:id"]),
+    "a package of Go whose name a function gives its parameter": (
+        go("\t_ = r\n\tserver(nil).Start()\n", health="package health\nimport \"github.com/go-chi/chi/v5\"\ntype Service struct{}\nfunc Routes(s *Service) chi.Router {\n\tr := chi.NewRouter()\n\tr.Get(\"/{id}\", s.one)\n\treturn r\n}\nfunc (s *Service) one(w http.ResponseWriter, r *http.Request) {}\n")
+        | {"server.go": "package main\nimport (\n\t\"net/http\"\n\t\"shop/health\"\n\t\"github.com/go-chi/chi/v5\"\n)\ntype Server struct{ health *health.Service }\nfunc server(health *health.Service) *Server { return &Server{health: health} }\nfunc (s *Server) Start() error {\n\tr := chi.NewRouter()\n\tr.Mount(\"/health\", health.Routes(s.health))\n\treturn http.ListenAndServe(\":80\", r)\n}\n"},
+        ["GET /health/{id}", "command shop"]),
+    **{f"Rust, {how}": (AXUM | {"src/main.rs": f"mod orders;\nuse axum::{{routing::get, Router}};\n{outside}async fn main() {{\n{inside}}}\n", "src/orders.rs": ROWS}, [*(f"GET {path}" for path in paths), "command shop"]) for how, paths, outside, inside in (
+        ("where an import gives a function another name", ["/orders/{id}"], "use orders::router as build;\n", '    let app = Router::new().nest("/orders", build());\n    axum::serve(listener, app).await.unwrap();\n'),
+        ("where a variable hides the name of a module", ["/orders/{id}"], "", '    let orders = orders::router();\n    let app = Router::new().nest("/orders", orders);\n    axum::serve(listener, app).await.unwrap();\n'),
+        ("where one router hangs in two places", ["/{id}", "/v1/{id}"], "", '    let part = orders::router();\n    let app = Router::new().merge(part.clone()).nest("/v1", part);\n    axum::serve(listener, app).await.unwrap();\n'),
+        ("where the server says its type", ["/orders/{id}"], "", '    let app = Router::new().nest("/orders", orders::router());\n    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();\n'))},
+    "Rust, beside crates that hand out all they have": (
+        AXUM | {"src/main.rs": "mod orders;\nuse axum::Router;\nuse diesel::prelude::*;\nasync fn main() {\n    let app = Router::new().nest(\"/orders\", orders::router());\n    axum::serve(listener, app).await.unwrap();\n}\n",
+                "src/orders.rs": "use axum::{routing::get, Router};\nuse diesel::prelude::*;\nuse shop_core::handlers::*;\npub fn router() -> Router { Router::new().route(\"/{id}\", get(one)) }\n"}, ["GET /orders/{id}", "command shop"]),
+    "aiohttp's application below another, and its views": (
+        {"app/__init__.py": "", "app/admin.py": "from aiohttp import web\nasync def stats(request): ...\ndef create_admin():\n    admin = web.Application()\n    admin.router.add_get('/stats', stats)\n    return admin\n",
+         "app/routes.py": "from aiohttp import web\nasync def index(request): ...\nclass Me(web.View):\n    async def get(self): ...\ndef setup_routes(app):\n    app.router.add_get('/', index)\n    app.router.add_route('*', '/any', index)\n    app.add_routes([web.get('/users', index), web.view('/me', Me)])\n",
+         "app/main.py": "from aiohttp import web\nfrom app.admin import create_admin\nfrom app.routes import setup_routes\nasync def init():\n    app = web.Application()\n    setup_routes(app)\n    app.add_subapp('/admin/', create_admin())\n    return app\nweb.run_app(init())\n"},
+        ["GET /admin/stats", "GET /", "ALL /any", "GET /users", "GET /me"]),
+    "Actix's scope that a function gives back": (
+        {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\nactix-web = "4"\n', "src/main.rs": "mod orders;\nuse actix_web::{web, App, HttpServer};\nasync fn main() -> std::io::Result<()> {\n    HttpServer::new(|| App::new().service(web::scope(\"/v1\").service(orders::all()))).bind(address)?.run().await\n}\n",
+         "src/orders.rs": "use actix_web::{web, HttpResponse, Scope};\npub fn all() -> Scope { web::scope(\"/orders\").route(\"/list\", web::get().to(list)) }\nasync fn list() -> HttpResponse { HttpResponse::Ok().finish() }\n"},
+        ["GET /v1/orders/list", "command shop"]),
 }
 
 
@@ -176,6 +239,36 @@ UNREAD = {
         ["GET /"], ["GET /"], "routes/example/index.js:2"),
     "a router that a field holds": (
         CHI | {"main.go": 'package main\nfunc main() {\n\tserve(events)\n}\nfunc serve(e *Event) {\n\te.Router.Get("/files", list)\n}\n'}, ["GET /files", "command shop"], ["GET /files"], "main.go:6"),
+    "a router that takes the place of another": (
+        {"package.json": HONO, "app.ts": "import { Hono } from 'hono';\nconst app = new Hono();\nlet admin = new Hono();\nif (process.env.LOCKED) admin = new Hono().use(requireUser);\nadmin.get('/stats', list);\napp.route('/admin', admin);\nexport default app;\n"}, None, 1, "app.ts:5"),
+    "a router that a list or a loop holds": (
+        {"package.json": EXPRESS, "app.js": APP + "const [first] = [express.Router()];\nfirst.get('/first', (req, res) => res.json([]));\napp.use('/api', first);\nfor (const router of [app]) router.get('/second', list);\n"}, None, 2, "app.js:4"),
+    "routers that objects hold": (
+        {"package.json": EXPRESS, "app.js": APP + "const all = { orders: express.Router() };\nall.orders.get('/all', list);\napp.use('/orders', all.orders);\napp.use('/bills', require('./bills').router);\n",
+         "bills.js": "exports.router = require('express').Router();\nexports.router.get('/all', list);\n"}, [], [], "app.js:5, app.js:6"),
+    "one of two objects, as a setting says": (
+        {"package.json": EXPRESS, "app.js": APP + "const { Orders, Users } = require('./parts');\nlet part = new Orders();\nif (process.env.USERS) part = new Users();\napp.use('/part', part.router);\napp.use('/users', new Users().router);\n",
+         "parts.js": "const { Router } = require('express');\n" + "".join(f"exports.{name} = class {name} {{\n  constructor() {{\n    this.router = Router();\n    this.router.get('/{path}', list);\n  }}\n}};\n" for name, path in (("Orders", "all"), ("Users", "me")))},
+        None, 2, "parts.js:5"),
+    "an object that a function is given": (
+        {"app/__init__.py": "", "app/orders.py": KEPT, "app/users.py": KEPT.replace('Orders', 'Users').replace('orders', 'users'),
+         "app/main.py": STATUS + "from app.orders import Orders\nfrom app.users import Users\ndef hang(app, part):\n    app.include_router(part.router, prefix='/api')\nhang(app, Orders())\napp.include_router(Users().router, prefix='/api')\n"}, None, 2, "app/orders.py:5"),
+    "a router that a function of the project may hang up": (
+        {"package.json": EXPRESS, "app.js": APP + "const { mount } = require('hang-up');\nconst router = require('./a');\nmount(app, '/api', router);\n", "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
+    "an application that another program changes the address for": (
+        {"package.json": EXPRESS, "app.js": APP + "app.get('/list', list);\nconst server = http.createServer((req, res) => {\n  req.url = req.url.replace('/api', '');\n  app(req, res);\n});\nserver.listen(3000);\n"}, ["GET /list"], ["GET /list"], "app.js:3"),
+    "a namespace that a class keeps under another name": (
+        {"app/__init__.py": "from flask import Flask\nfrom flask_restx import Api\nfrom .users import api as users\napp = Flask(__name__)\napi = Api(app)\napi.add_namespace(users, path='/user')\n", "app/dto.py": "from flask_restx import Namespace\nclass UserDto:\n    api = Namespace('user')\n",
+         "app/users.py": "from flask_restx import Resource\nfrom .dto import UserDto\napi = UserDto.api\n@api.route('/<id>')\nclass User(Resource):\n    def get(self, id): ...\n"}, None, 1, "app/users.py:4"),
+    **{f"Rust, {how}": (AXUM | {"src/main.rs": f"mod orders;\nuse axum::Router;\n{outside}async fn main() {{\n{inside}    axum::serve(listener, app).await.unwrap();\n}}\n", "src/orders.rs": ROWS}, None, 1, "src/orders.rs:2") for how, outside, inside in (
+        ("a function of another crate", "", "    let app = Router::new().merge(shop_core::with_prefix(orders::router()));\n"),
+        ("a function without a name", "", '    let make = || orders::router();\n    let app = Router::new().nest("/api", make());\n'),
+        ("a macro of the project", 'macro_rules! api { ($at:expr, $part:expr) => { Router::new().nest(concat!("/api", $at), $part) } }\n', '    let app = api!("/orders", orders::router());\n'),
+        ("one of several values", "", '    let (part, _guard) = (orders::router(), 1);\n    let app = Router::new().nest("/orders", part);\n'),
+        ("a list that is folded", "fn parts() -> Vec<(&'static str, Router)> { vec![(\"/orders\", orders::router())] }\n", "    let app = parts().into_iter().fold(Router::new(), |app, (at, part)| app.nest(at, part));\n"),
+        ("a method that every router is given", 'trait Under { fn under_api(self) -> Router; }\nimpl Under for Router { fn under_api(self) -> Router { Router::new().nest("/api", self) } }\n', "    let app = orders::router().under_api();\n"),
+        ("a function that takes the one that makes it", 'fn build(make: fn() -> Router) -> Router { Router::new().nest("/api", make()) }\n', "    let app = build(orders::router);\n"),
+        ("a router that a condition puts below another", "", '    let mut app = Router::new();\n    app = app.nest("/orders", orders::router());\n    if admin() { app = Router::new().nest("/api", app); }\n'))},
 }
 
 

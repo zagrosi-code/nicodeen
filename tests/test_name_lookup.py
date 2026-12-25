@@ -1,6 +1,5 @@
 """Which function a name leads to: the one that the project's own imports, exports and types name, and never a neighbour that is only called the same."""
 
-import re
 
 import pytest
 from adopt_support import forge
@@ -159,27 +158,370 @@ def test_a_name_means_what_it_stands_for_where_it_is_used(tmp_path, case):
     assert {door["path"]: door.get("not_found") or bool(door["check"]) for door in forge.security_scan.scan(tmp_path)[0]["doors"]} == expected
 
 
-# A name marked with @@, and the place that gives it its value with >><<, if one does.
-IN_FORCE = {
-    "the closest block": (".ts", "const list = 1;\nfunction a() {\n  const >>list<< = 2;\n  use(@@list);\n}\n"),
-    "the file, behind that block": (".ts", "const >>list<< = 1;\nfunction a() {\n  const list = 2;\n}\nuse(@@list);\n"),
-    "the last before it": (".py", "handler = open\n>>handler<< = wrap(closed)\nuse(@@handler)\nhandler = other\n"),
-    "what a value names itself stood for before": (".ts", "import { >>list<< } from './orders';\nfunction a() {}\nlist = wrap(@@list);\n"),
-    "a parameter with a type": (".ts", "import { list } from './orders';\nconst add = (app, >>list<<: Handler) => {\n  app.get('/', @@list);\n};\n"),
-    "a parameter that has a value of its own": (".py", "from shop import orders\n\ndef add(app, >>orders<<: Orders = Orders()):\n    app.route(@@orders)\n"),
-    "what a loop takes in turn": (".ts", "import { router } from './shop';\nfor (const >>router<< of all) app.use(@@router);\n"),
-    "an entry of the same name": (".ts", "import { >>list<< } from './orders';\nconst routes = { list: open };\nuse(@@list);\n"),
-    "a function behind its use": (".ts", "app.register(@@orders);\nasync function >>orders<<(app) {}\n"),
-    "Go's variable in front of its package": (".go", 'import "shop/orders"\nfunc main() {\n\t>>orders<< := orders.New()\n\tr.GET("/", @@orders.List)\n}\n'),
-    "Go's package before that variable": (".go", 'import "shop/orders"\nfunc main() {\n\torders := @@orders.New()\n}\n'),
-    "a variable that only a header has": (".go", "func a(>>user<< *User) {\n\tif user := find(); user != nil {\n\t}\n\tuse(@@user)\n}\n"),
+# Handlers that each case below leads to: `open` answers anyone, `closed` asks who is calling.
+HANDLERS = {"src/handlers.ts": f"export const open = (req, res) => res.json([]);\nexport const closed = (req, res) => {{ {ASKS} }};\nexport const requireUser = (req, res, next) => {{ {ASKS} next(); }};\n"}
+CLASSES = {"src/classes.ts": f"export class Orders {{\n  list = (req, res) => {{ res.json([]); }};\n}}\nexport class Admin {{\n  list = (req, res) => {{ {ASKS} }};\n}}\nexport const orders = new Orders();\n"}
+PY_HANDLERS = {"shop/__init__.py": "", "shop/handlers.py": "def open(request):\n    return []\n\n\ndef closed(request):\n    if not request.state.user:\n        raise HTTPException(status_code=401)\n"}
+GO_HANDLERS = f"func open(c *gin.Context) {{ c.JSON(200, nil) }}\n\nfunc closed{GO_ASKS}"
+
+
+def ts(app: str, **files: str) -> dict[str, str]:
+    return HANDLERS | CLASSES | js(app=f"import {{ closed, open, requireUser }} from './handlers';\n{app}", **files)
+
+
+# The same, where a name gets a second meaning in one of the ways a language has. No address may say that it asks because of what the name means elsewhere.
+SECOND_MEANING = {
+    "a parameter, whatever stands behind it in the header": (
+        ts("import { orders, Admin } from './classes';\nexport function build(orders: Admin): string\nexport function build(orders: Admin, x?: string): string {\n  return x!;\n}\nexport declare function made(orders: Admin): void;\n"
+           "export function given(orders: Admin): (req: Request, res: Response) => void {\n  return (req, res) => orders.list(req, res);\n}\nexport function named(orders: Admin): Promise<(string | null)[]> {\n  return orders.names();\n}\napp.get('/orders', orders.list);\n"
+           "export function add(app: Express, closed: RequestHandler): { ok: boolean } {\n  app.get('/given', closed);\n  return { ok: true };\n}\n"),
+        {"/orders": False, "/given": "closed"}),
+    "a parameter or a receiver of Go": (
+        {"go.mod": "module shop\n", "main.go": f"{GIN}type Orders struct{{}}\ntype Admin struct{{}}\n\nvar orders = &Orders{{}}\n\nfunc build(orders *Admin) error {{ return nil }}\nfunc both(orders *Admin) (string, error) {{ return \"\", nil }}\nfunc typed[T any](orders *Admin, x T) T {{ return x }}\n\n"
+                   f"type Builds func(orders *Admin) error\n\nvar kept = func(orders *Admin) error {{ return nil }}\n\nfunc (orders *Admin) Name() string {{ return \"\" }}\n\nfunc main() {{\n\tr := gin.New()\n\tr.GET(\"/orders\", orders.List)\n}}\n\nfunc (o *Orders) List(c *gin.Context) {{ c.JSON(200, nil) }}\n\nfunc (o *Admin) List{GO_ASKS}"},
+        {"/orders": False}),
+    "a parameter of Go with the name of a package": (
+        {"go.mod": "module shop\n", "main.go": 'package main\n\nimport (\n\t"github.com/gin-gonic/gin"\n\t"shop/admin"\n\t"shop/orders"\n)\n\nfunc NewAdmin(orders *admin.Orders) *gin.Engine {\n\tr := gin.New()\n\tr.GET("/admin", orders.List)\n\treturn r\n}\n\nfunc Register(r *gin.Engine) {\n\tr.GET("/orders", orders.List)\n}\n',
+         "admin/admin.go": f'package admin\n\nimport "github.com/gin-gonic/gin"\n\ntype Orders struct{{}}\n\nfunc (o *Orders) List{GO_ASKS}', "orders/orders.go": 'package orders\n\nimport "github.com/gin-gonic/gin"\n\nfunc List(c *gin.Context) { c.JSON(200, nil) }\n'},
+        {"/admin": True, "/orders": False}),
+    "a value that takes the place of a missing one": (
+        ts("export function add(app, list, guard) {\n  if (!list) list = closed;\n  if (!guard) guard = requireUser;\n  app.get('/given', list);\n  app.get('/guarded', guard, open);\n}\nlet first = open;\nif (process.env.LOCKED) first = closed;\napp.get('/first', first);\n"
+           "let second = open;\nexport function later(app) {\n  if (process.env.LOCKED) second = closed;\n  app.get('/later', second);\n}\nvar third = open;\nif (process.env.LOCKED) {\n  var third = closed;\n}\napp.get('/third', third);\nlet fourth = open;\nfourth ||= closed;\napp.get('/fourth', fourth);\n"),
+        {"/given": "list", "/guarded": False, "/first": "first", "/later": "second", "/third": "third", "/fourth": "fourth"}),
+    "a value that takes the place of a missing one in Python": (
+        PY_HANDLERS | {"shop/main.py": "from fastapi import FastAPI\nfrom shop.handlers import closed, open\napp = FastAPI()\n\ndef add(app, view=None):\n    if view is None:\n        view = closed\n    app.add_api_route('/given', view)\n\nindex = open\nif LOCKED: index = closed\napp.add_api_route('/index', index)\n\n"
+                                       "def lock():\n    global listed\n    listed = closed\n\nlisted = open\napp.add_api_route('/listed', listed)\n\ntry:\n    from shop.extra import shown\nexcept ImportError:\n    from shop.handlers import closed as shown\napp.add_api_route('/shown', shown)\n"},
+        {"/given": "view", "/index": "index", "/listed": "listed", "/shown": "shown"}),
+    "a handler of Go whose address another function is given": (
+        {"go.mod": "module shop\n", "main.go": "package main\nimport (\n\t\"github.com/gin-gonic/gin\"\n\t\"shop/api\"\n)\nfunc main() {\n\tr := gin.New()\n\torders := api.Orders{DB: db}\n\tstream := api.NewStream(&orders)\n\tr.GET(\"/orders\", orders.List)\n\tr.GET(\"/stream\", stream.Run)\n"
+                                                "\tlist := closed\n\tpick(&list)\n\tr.GET(\"/list\", list)\n\tr.Run()\n}\nfunc closed" + GO_ASKS,
+         "api/api.go": f"package api\nimport \"github.com/gin-gonic/gin\"\ntype Orders struct {{ DB string }}\ntype Stream struct {{ orders *Orders }}\nfunc NewStream(orders *Orders) *Stream {{ return &Stream{{orders}} }}\nfunc (o *Orders) List{GO_ASKS}func (s *Stream) Run(c *gin.Context) {{ c.JSON(200, nil) }}\n"},
+        {"/orders": True, "/stream": False, "/list": "list"}),
+    "a value that Go sets again": (
+        {"go.mod": "module shop\n", "main.go": f"{GIN}func main() {{\n\tr := gin.New()\n\tlist := closed\n\tif demo {{\n\t\tlist = open\n\t}}\n\tr.GET(\"/orders\", list)\n\tshow := closed\n\tset(&show)\n\tr.GET(\"/shown\", show)\n}}\n\n{GO_HANDLERS}"},
+        {"/orders": "list", "/shown": "show"}),
+    "the default of a pattern": (
+        ts("export function add(app, options) {\n  const { list = closed } = options;\n  const { guard = requireUser } = options;\n  app.get('/given', list);\n  app.get('/guarded', guard, open);\n}\nexport function more(app, { open = closed } = {}) {\n  app.get('/more', open);\n}\napp.get('/orders', open);\n"),
+        {"/given": "list", "/guarded": False, "/more": "open", "/orders": False}),
+    "several values in one statement": (
+        PACKAGE | {"app.js": "const express = require('express'), list = require('./list'), requireUser = require('./auth');\nconst app = express();\napp.get('/orders', list);\napp.get('/mine', requireUser, list);\n"
+                             f"const show = (req, res) => res.json([]), remove = (req, res) => {{ {ASKS} }};\napp.get('/shown', show);\napp.delete('/removed', remove);\n",
+                   "list.js": "module.exports = (req, res) => res.json([]);\n", "auth.js": f"module.exports = (req, res, next) => {{ {ASKS} next(); }};\n"},
+        {"/orders": False, "/mine": True, "/shown": False, "/removed": True}),
+    "several functions on one line": (
+        PACKAGE | {"app.js": f"const express = require('express');\nconst {{ show, gone }} = require('./handlers');\nconst app = express();\nconst first = (req, res) => {{ {ASKS} }}, second = (req, res) => res.json([]);\nfunction third(req, res) {{ {ASKS} }} function fourth(req, res) {{ res.json([]); }}\n"
+                             f"class Orders {{ remove(req, res) {{ {ASKS} }} list(req, res) {{ res.json([]); }} }}\nconst orders = new Orders();\n" + "".join(f"app.get('/{path}', {name});\n" for path, name in (("show", "show"), ("gone", "gone"), ("first", "first"), ("second", "second"), ("third", "third"), ("fourth", "fourth"), ("list", "orders.list"), ("remove", "orders.remove"))),
+                   "handlers.js": f"module.exports = {{ gone: (req, res) => {{ {ASKS} }}, show: (req, res) => res.json([]) }};\n"},
+        {"/show": False, "/gone": True, "/first": True, "/second": False, "/third": True, "/fourth": False, "/list": False, "/remove": True}),
+    "a member that hides the one of the class above": (
+        ts("import { Admin } from './classes';\nexport abstract class Base {\n  protected controller = new Admin();\n  list = closed;\n}\nexport class Given extends Base {\n  constructor(app: Express, protected controller: Api) {\n    super();\n    app.get('/given', this.controller.list);\n  }\n}\n"
+           "export class Set extends Base {\n  constructor(app: Express) {\n    super();\n    this.controller = container.resolve('orders');\n    app.get('/set', this.controller.list);\n  }\n}\n"
+           "export class Own extends Base {\n  constructor(app: Express) {\n    super();\n    app.get('/own', this.list);\n  }\n  async list(req: Request<{ id: string }>, res: Response) {\n    res.json([]);\n  }\n}\n"),
+        {"/given": "this.controller.list", "/set": "this.controller.list", "/own": False}),
+    "a loop or a function with a word such as record in its header": (
+        ts("const handler = closed;\nfor (const record of all) {\n  const handler = open;\n  app.get('/loop', handler);\n}\nexport function add(app, namespace) {\n  const handler = open;\n  app.get('/added', handler);\n}\napp.get('/kept', handler);\n"),
+        {"/loop": "handler", "/added": "handler", "/kept": True}),
+    "a function of Go with such a word in its header": (
+        {"go.mod": "module shop\n", "main.go": f"{GIN}type Orders struct{{}}\ntype Admin struct{{}}\n\nvar h = &Admin{{}}\n\nfunc Register(r *gin.Engine, namespace string) {{\n\th := &Orders{{}}\n\tr.GET(\"/orders\", h.List)\n}}\n\nfunc (o *Orders) List(c *gin.Context) {{ c.JSON(200, nil) }}\n\nfunc (o *Admin) List{GO_ASKS}"},
+        {"/orders": "h.List"}),
+    "an array of handlers": (
+        ts("import { create } from './create';\nconst guards = [requireUser];\napp.post('/orders', create);\napp.get('/mine', ...guards, open);\n",
+           create=f"export const create = [\n  (req, res, next) => {{ {ASKS} next(); }},\n  body('title').trim().isLength({{ min: 1 }}),\n  asyncHandler(async (req, res) => {{ res.redirect('/'); }}),\n];\n"),
+        {"/orders": True, "/mine": True}),
+    "entries of an object, each with code of its own": (
+        ts("import { orders } from './orders';\napp.get('/list', orders.list);\napp.get('/short', orders.short);\napp.get('/bare', orders.bare);\napp.get('/remove', orders.remove);\n",
+           orders=f"import {{ open }} from './handlers';\nexport const orders = {{\n  list: asyncHandler(async (req, res) => {{ res.json([]); }}),\n  short: (req, res) => res.json([]),\n  bare: wrap(open),\n  remove: asyncHandler(async (req, res) => {{ {ASKS} }}),\n}};\n"),
+        {"/list": False, "/short": False, "/bare": False, "/remove": True}),
+    "a whole module beside its default export": (
+        ts("import * as orders from './orders';\napp.delete('/orders', orders.remove);\nconst late = await import('./orders');\napp.delete('/late', late.remove);\n",
+           orders="import { requireUser } from './handlers';\nexport async function remove(req, res) {\n  res.end();\n}\nexport default { remove: requireUser(remove) };\n"),
+        {"/orders": False, "/late": False}),
+    "one member, in whatever way it is named": (
+        ts("import { Orders, orders } from './orders';\napp.get('/bound', orders.list.bind(orders));\napp.get('/index', orders['list']);\napp.get('/cast', (orders as any).list);\napp.get('/maybe', orders?.list);\napp.get('/static', Orders.all.bind(Orders));\napp.get('/new', new Orders().index);\n",
+           orders=f"export const orders = {{\n  list: (req, res) => res.json([]),\n  remove: (req, res) => {{ {ASKS} }},\n}};\nexport class Orders {{\n  static all(req, res) {{ res.json([]); }}\n  index = (req, res) => {{ res.json([]); }};\n  remove(req, res) {{ {ASKS} }}\n}}\n"),
+        {"/bound": False, "/index": "orders['…']", "/cast": "(orders as any).list", "/maybe": False, "/static": False, "/new": "Orders().index"}),
+    "an object that gets its member twice": (
+        ts("const handlers = { list: requireUser(open) };\nif (process.env.DEMO) handlers.list = open;\napp.get('/changed', handlers.list);\nconst spread = { list: closed, ...given };\napp.get('/spread', spread.list);\nfunction make(demo) {\n  if (demo) return { list: open };\n  return { list: closed };\n}\n"
+           "const made = make(process.env.DEMO);\napp.get('/made', made.list);\nconst controllers = { list: closed, orders: { list: open } };\nconst { orders: { list } } = controllers;\napp.get('/deep', list);\n"),
+        {"/changed": "handlers.list", "/spread": "spread.list", "/made": "made.list", "/deep": "list"}),
+    "what each function and module of Rust uses": (
+        {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n', "src/orders.rs": "pub async fn list() -> &'static str { \"orders\" }\n",
+         "src/users.rs": "pub async fn list(user: Option<User>) -> StatusCode {\n    if user.is_none() { return StatusCode::UNAUTHORIZED; }\n    StatusCode::OK\n}\n",
+         "src/main.rs": "mod orders;\nmod users;\nuse axum::{routing::get, Router};\n\nfn orders_router() -> Router {\n    use crate::orders::list;\n    Router::new().route(\"/orders\", get(list))\n}\n\nfn users_router() -> Router {\n    use crate::users::list;\n    Router::new().route(\"/users\", get(list))\n}\n"},
+        {"/orders": False, "/users": True}),
+    "a router of Hono that another one may be": (
+        {"package.json": '{"type": "module", "dependencies": {"hono": "4"}}', "auth.js": "export const requireUser = async (c, next) => { if (!c.req.header('authorization')) return c.json({}, 401); await next(); };\n",
+         "app.js": "import { Hono } from 'hono';\nimport { requireUser } from './auth.js';\nimport * as open from './open.js';\nconst app = new Hono();\nconst admin = new Hono().use(requireUser);\nadmin.get('/stats', (c) => c.json([]));\nfunction addOpen(admin) { admin.get('/open', (c) => c.json([])); }\naddOpen(app);\napp.route('/admin', admin);\n"
+                   "{\n  const router = new Hono().use(requireUser);\n  router.get('/bills', (c) => c.json([]));\n  app.route('/pay', router);\n}\n{\n  const { router } = open;\n  router.get('/list', (c) => c.json([]));\n  app.route('/shop', router);\n}\n"
+                   "let changed = new Hono().use(requireUser);\nif (process.env.OPEN) changed = new Hono();\nchanged.get('/late', (c) => c.json([]));\napp.route('/changed', changed);\nlet locked = new Hono();\nif (process.env.LOCKED) locked = new Hono().use(requireUser);\nlocked.get('/late', (c) => c.json([]));\napp.route('/locked', locked);\nexport default app;\n",
+         "open.js": "import { Hono } from 'hono';\nexport const router = new Hono();\n"},
+        {"/admin/stats": True, "/open": False, "/pay/bills": True, "/shop/list": False, "/changed/late": False, "/locked/late": False}),
+    "a router that two classes keep": (
+        {"package.json": '{"type": "module", "dependencies": {"hono": "4"}}', "auth.js": "export const requireUser = async (c, next) => { if (!c.req.header('authorization')) return c.json({}, 401); await next(); };\n",
+         "app.js": "import { Hono } from 'hono';\nimport { requireUser } from './auth.js';\nconst app = new Hono();\nclass Admin {\n  router = new Hono().use(requireUser);\n}\nclass Open {\n  constructor(router) { this.router = router; this.router.get('/open', (c) => c.json([])); }\n}\napp.route('/admin', new Admin().router);\nnew Open(app);\nexport default app;\n"},
+        {"/open": False}),
+    "a router of FastAPI that another one may be": (
+        {"app/__init__.py": "", "app/main.py": "from fastapi import APIRouter, Depends, FastAPI, HTTPException\ndef require_user(token: str):\n    if not token:\n        raise HTTPException(status_code=401)\napp = FastAPI()\nadmin = APIRouter(prefix='/admin', dependencies=[Depends(require_user)])\n@admin.get('/stats')\ndef stats(): ...\n"
+                                                "def add_open(admin):\n    @admin.get('/open')\n    def opened(): ...\nadd_open(app)\napp.include_router(admin)\nchanged = APIRouter(prefix='/changed', dependencies=[Depends(require_user)])\nif OPEN:\n    changed = APIRouter(prefix='/changed')\n@changed.get('/late')\ndef late(): ...\napp.include_router(changed)\n"
+                                                "locked = APIRouter(prefix='/locked')\nif LOCKED:\n    locked = APIRouter(prefix='/locked', dependencies=[Depends(require_user)])\n@locked.get('/late')\ndef later(): ...\napp.include_router(locked)\n"},
+        {"/admin/stats": True, "/open": False, "/changed/late": False, "/locked/late": False}),
+    "a group of gin that a setting locks": (
+        {"go.mod": "module shop\n", "main.go": f"package main\nimport \"github.com/gin-gonic/gin\"\nfunc requireUser{GO_ASKS}func main() {{\n\tr := gin.New()\n\tadmin := r.Group(\"/admin\")\n\tif locked {{\n\t\tadmin = r.Group(\"/admin\", requireUser)\n\t}}\n\tadmin.GET(\"/stats\", func(c *gin.Context) {{ c.JSON(200, nil) }})\n\tr.Run()\n}}\n"},
+        {"/admin/stats": False}),
+    "two modules of Python that hand out one name": (
+        {"shop/__init__.py": "", "shop/admin.py": "def index(request):\n    if not request.state.user:\n        raise HTTPException(status_code=401)\n", "shop/orders.py": "def index(request):\n    return []\n",
+         "shop/main.py": "from fastapi import FastAPI\nfrom .admin import *\nfrom .orders import *\napp = FastAPI()\napp.add_api_route('/orders', index)\n"},
+        {"/orders": "index"}),
 }
 
 
-@pytest.mark.parametrize("case", IN_FORCE)
-def test_the_binding_in_force_decides(case):
-    suffix, marked = IN_FORCE[case]
-    used, given = re.sub(">>|<<", "", marked), re.sub("@@|<<", "", marked)
-    code, at = forge.scanned_code.Code(used.replace("@@", ""), suffix), used.index("@@")
-    found = forge.constants.in_force(code, re.match(r"\w+", code.text[at:])[0], at)
-    assert (found[1] if found else -1) == given.find(">>")
+@pytest.mark.parametrize("case", SECOND_MEANING)
+def test_a_name_with_a_second_meaning_leads_to_the_right_one_or_to_none(tmp_path, case):
+    files, expected = SECOND_MEANING[case]
+    write(tmp_path, files)
+    assert {door["path"]: door.get("not_found") or bool(door["check"]) for door in forge.security_scan.scan(tmp_path)[0]["doors"]} == expected
+
+
+TS, TSX, JS, PY, GO, RS = ".ts", ".tsx", ".js", ".py", ".go", ".rs"
+# How the `x` behind @@ gets what it means there, and in which line: "" where nothing in the file gives it that, "?" where the file does not prove it.
+MEANINGS = [
+    (TS, "imported 1", "import { x } from './a';\nuse(@@x);"),
+    (TS, "imported 1", "import x, { y } from './a';\nuse(@@x);"),
+    (TS, "imported 3", "import {\n  y,\n  x,\n} from './a';\nfunction f() { use(@@x); }"),
+    (TS, "", "import { x as y } from './a';\nuse(@@x);"),
+    (TS, "imported 1", "import { y as x } from './a';\nuse(@@x);"),
+    (TS, "imported 1", "import * as x from './a';\nuse(@@x.y);"),
+    (JS, "taken 1", "const { x } = require('./a');\nuse(@@x);"),
+    (JS, "", "const { x: y } = require('./a');\nuse(@@x);"),
+    (JS, "taken 1", "const { y: x } = require('./a');\nuse(@@x);"),
+    (JS, "assigned 1", "const x = require('./a').x;\nuse(@@x);"),
+    (JS, "assigned 1", "const a = require('a'), x = require('./x'),\n  c = require('./c');\nuse(@@x);"),
+    (JS, "assigned 2", "const a = require('a'),\n  x = require('./x');\nuse(@@x);"),
+    (JS, "assigned 2", "var a = 1\n  , x = open\n  , b = 2\nuse(@@x)"),
+    (JS, "taken 2", "function a() {\n  const { x } = require('./a');\n  use(@@x);\n}\nfunction b() {\n  const { x } = require('./b');\n}\n"),
+    (TS, "", "export { x } from './a';\nuse(@@x);"),
+    (TS, "declared 1", "function x() {}\nuse(@@x);"),
+    (TS, "declared 2", "use(@@x);\nexport default async function x() {}"),
+    (TS, "declared 1", "export abstract class x {}\nuse(@@x)"),
+    (TS, "", "class A {\n  x() {}\n  y = () => { use(@@x); };\n}"),
+    (TS, "assigned 1", "const x = 1;\nuse(@@x);"),
+    (TS, "assigned 1", "const x: Handler<{ id: string }, Y> = async (a) => {};\nuse(@@x);"),
+    (TS, "assigned 1", "const x: (req: Request, res: Response) => Promise<void> = async (a) => {};\nuse(@@x);"),
+    (TS, "assigned 1", "let x: { a: string; b: number } = y;\nuse(@@x);"),
+    (TS, "taken 1", "const { x } = makeX(db);\nuse(@@x);"),
+    (TS, "?", "const { y: { x } } = makeX(db);\nuse(@@x);"),
+    (TS, "?", "const [y, x] = makeX(db);\nuse(@@x);"),
+    (TS, "", "const { y = x } = makeX(db);\nuse(@@x);"),
+    (TS, "?", "const { x = closed } = options;\nuse(@@x);"),
+    (TS, "?", "const { ...x } = options;\nuse(@@x);"),
+    (TS, "?", "const { y: x = closed } = options;\nuse(@@x);"),
+    (TS, "?", "import { x } from './a';\nexport function f(app, x: Admin) {\n  use(@@x.y);\n}"),
+    (TS, "bound 2", "function f(app, x: Admin) {}\nfunction g(app, x: Orders) {\n  use(@@x.y);\n}"),
+    (TS, "imported 1", "import { x } from './a';\nfunction f(app: x.App, y: x) {\n  use(@@x.y);\n}"),
+    (TS, "bound 1", "function f({ x }: Deps) {\n  use(@@x.y);\n}"),
+    (TS, "bound 1", "const f = ({ y: x }) => {\n  use(@@x.y);\n};"),
+    (TS, "imported 1", "import { x } from './a';\nconst f = (app: App, x: Admin): Router => {\n  use(x.y);\n};\nuse(@@x)"),
+    (TS, "bound 1", "const f = x => use(@@x.y);"),
+    (TS, "bound 1", "const f = async (x: Admin) => use(@@x.y);"),
+    (TS, "imported 1", "import { x } from './a';\nclass A {\n  constructor(private readonly x: Admin) {\n    use(x.y);\n  }\n  b() { use(@@x); }\n}"),
+    (TS, "?", "import { x } from './a';\nfunction f(x: A): { ok: boolean } {\n  use(@@x);\n}"),
+    (TS, "?", "import { x } from './a';\nfunction f(x: A): Promise<{ a: string }> {\n  use(@@x);\n}"),
+    (TS, "?", "import { x } from './a';\nfunction f(x: A): (a: B) => void {\n  use(@@x);\n}"),
+    (TS, "?", "import { x } from './a';\nfunction f(x: A): { a: string } | null {\n  use(@@x);\n}\n"),
+    (TS, "imported 1", "import { x } from './a';\nfunction f(x: A): { ok: boolean } {\n  use(x);\n}\nuse(@@x)"),
+    (JS, "?", "const x = 1;\nfunction f({ x = closed } = {}) {\n  use(@@x);\n}"),
+    (JS, "imported 1", "import x from './x';\nfunction f({ x = closed } = {}) {\n  a();\n}\nuse(@@x)"),
+    (TS, "imported 1", "import x from './x';\nfunction f(x: A): void;\nfunction f(x: any) { a(); }\nuse(@@x)"),
+    (TS, "imported 1", "import x from './x';\ndeclare function f(x: A): void;\nuse(@@x)"),
+    (JS, "?", "import x from './x';\ntry { a(); } catch (x) {\n  use(@@x);\n}"),
+    (JS, "imported 1", "import x from './x';\ntry { a(); } catch (x) {\n  use(x);\n}\nuse(@@x)"),
+    (JS, "?", "import x from './x';\ntry { a(); } catch ({ x }) {\n  use(@@x);\n}"),
+    (JS, "?", "import x from './x';\nlist.forEach(function (a, x) {\n  use(@@x);\n});"),
+    (JS, "?", "import x from './x';\nconst o = { f(a, x) {\n  use(@@x);\n} };"),
+    (JS, "?", "import x from './x';\nclass A { set f(x) {\n  use(@@x);\n} }"),
+    (JS, "?", "import x from './x';\nfor (const x of list) {\n  use(@@x);\n}"),
+    (JS, "?", "let x = a;\nfor (x of list) {\n  use(@@x);\n}"),
+    (JS, "?", "let x = a;\nfor ([x] of list) {\n  use(@@x);\n}"),
+    (JS, "?", "let x = a;\nfor ({ x } of list) {}\nuse(@@x)"),
+    (JS, "?", "let x = a;\n[x, b] = [b, x];\nuse(@@x)"),
+    (JS, "?", "let x = a;\n({ x } = b);\nuse(@@x)"),
+    (JS, "?", "let x = a;\n({ y: [x] } = b);\nuse(@@x)"),
+    (JS, "?", "let x = a;\nif (c) x = b;\nuse(@@x)"),
+    (JS, "?", "let x = a;\nc && (x = b);\nuse(@@x)"),
+    (JS, "?", "let x = a;\nx ||= b;\nuse(@@x)"),
+    (JS, "?", "let x = a;\nx ??= b;\nuse(@@x)"),
+    (JS, "?", "let x = 1;\nx++;\nuse(@@x)"),
+    (JS, "?", "let x = 1;\n--x;\nuse(@@x)"),
+    (JS, "?", "let x = a;\nfunction g() { x = b }\nuse(@@x)"),
+    (JS, "?", "let x;\nx = b;\nuse(@@x)"),
+    (JS, "?", "var x = a;\nif (c) {\n  var x = b;\n}\nuse(@@x)"),
+    (JS, "?", "import x from './x';\nfunction f() {\n  if (c) {\n    var x = b;\n  }\n  use(@@x);\n}"),
+    (JS, "?", "import x from './x';\nfunction f() {\n  try { a() } catch (e) {\n    var x = b;\n  }\n  use(@@x);\n}"),
+    (JS, "?", "function x() {}\nx = b;\nuse(@@x)"),
+    (JS, "?", "import x from './x';\nif (a) {\n  function x() {}\n}\nuse(@@x)"),
+    (JS, "?", "function f() {\n  let x = a;\n  switch (b) {\n    case 1: [x] = [c];\n  }\n  use(@@x);\n}"),
+    (JS, "?", "function f() {\n  let x = a;\n  switch (b) {\n    case 1: {\n      [x] = [c];\n    }\n  }\n  use(@@x);\n}"),
+    (JS, "?", "let x = a;\nif (b) c(); else [x] = [d];\nuse(@@x)"),
+    (JS, "?", "let x = a;\nfor (const k in o) { ({ k: x } = o); }\nuse(@@x)"),
+    (TS, "?", "enum x { A }\nimport { x } from './x';\nuse(@@x)"),
+    (TS, "?", "namespace x { export const a = 1 }\nuse(@@x)"),
+    (TS, "imported 1", "import x = require('./x');\nuse(@@x)"),
+    (TS, "?", "function x(a: A): void;\nfunction x(a: B): void {}\nuse(@@x)"),
+    (JS, "?", "import x from './x';\nexport const f = (a, { b: [, x] }) => { use(@@x) }"),
+    (JS, "?", "import x from './x';\nconst { a: { b: x } } = c;\nuse(@@x)"),
+    (JS, "?", "const x = open;\n{\n  const x = closed;\n  use(@@x);\n}"),
+    (JS, "assigned 1", "const x = open;\n{\n  const x = closed;\n}\nuse(@@x)"),
+    (JS, "imported 1", "import x from './x';\nclass A { static { [x] = a } }\nuse(@@x)"),
+    (JS, "?", "let x = a;\nclass A { y = x = b }\nuse(@@x)"),
+    (JS, "?", "let x = a;\nconst f = (y = x = b) => {};\nuse(@@x)"),
+    (JS, "imported 1", "import x from './x';\nuse(x, a); b(a, x); [x]; ({ x }); ({ a: x }); ({ x: 1 }); a = x; a = !x; if (x) b(); if (x && y) c(); y ? x : z; return x;\nuse(@@x)"),
+    (JS, "assigned 1", "let x = wrap(a);\napp.get('/', x);\nexport { x };\nmodule.exports = { x, y: x };\nx.b = 1;\nx?.c();\nif (!x) d();\nreturn x\nuse(...x);\nuse(@@x)"),
+    (JS, "assigned 1", "const x = a;\nexport default x;\nuse(@@x)"),
+    (JS, "assigned 1", "const x = a;\nmodule.exports = x\nuse(@@x)"),
+    (TS, "assigned 1", "const x = a;\nuse(@@x as any, x as B)"),
+    (JS, "assigned 1", "let x = a\nx\nuse(@@x)"),
+    (JS, "assigned 1", "let x = a;\nconst b = { list: x, c };\nconst d = [x, b];\nd[x];\nuse(@@x)"),
+    (JS, "assigned 1", "let x = a;\nconst b = { x };\nuse(@@x)"),
+    (JS, "assigned 1", "let x = a;\ntypeof x;\nx instanceof B;\n`${x}`;\nuse(@@x)"),
+    (TSX, "?", "let x = a;\nconst B = () => <A x={x} y='1'>{x}</A>;\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nuse(@@x)"),
+    (PY, "imported 3", "from a import (\n    y,\n    x,\n)\nuse(@@x)"),
+    (PY, "imported 1", "from a import y as x\nuse(@@x)"),
+    (PY, "", "from a import x as y\nuse(@@x)"),
+    (PY, "imported 1", "import x.y\nuse(@@x.y.z)"),
+    (PY, "imported 1", "import a.b as x\nuse(@@x.y.z)"),
+    (PY, "declared 1", "def x():\n    pass\nuse(@@x)"),
+    (PY, "declared 5", "class A:\n    def b(self):\n        return 1\n\ndef x():\n    pass\nuse(@@x)"),
+    (PY, "", "class A:\n    def x(self):\n        pass\nuse(@@x)\n"),
+    (PY, "declared 1", "async def x(a: int) -> int:\n    pass\nuse(@@x)"),
+    (PY, "bound 1", "def f(app, x: Orders = Orders()):\n    use(@@x.y)\n"),
+    (PY, "imported 1", "from a import x\ndef f(app, y: x = x()):\n    use(@@x.y)\n"),
+    (PY, "imported 1", "from a import x\ndef f(app, x):\n    use(x.y)\n\nuse(@@x)"),
+    (PY, "?", "from a import x\ndef f(app, x):\n    use(@@x.y)\n"),
+    (PY, "?", "from a import x\ndef f(\n    app,\n    x,\n):\n    use(@@x.y)\n"),
+    (PY, "imported 1", "from a import x\ndef f(\n    app,\n    x,\n):\n    use(x.y)\n\n@app.get('/')\ndef g(): use(@@x)"),
+    (PY, "bound 1", "def f(app, *, x=None):\n    use(@@x.y)\n"),
+    (PY, "bound 1", "def f(app, **x):\n    use(@@x.y)\n"),
+    (PY, "?", "a, x = f(), g()\nuse(@@x)"),
+    (PY, "?", "x, b = f(), g()\nuse(@@x)"),
+    (PY, "?", "(a, x) = f()\nuse(@@x)"),
+    (PY, "?", "[a, x] = f()\nuse(@@x)"),
+    (PY, "?", "a, (b, x), c = f()\nuse(@@x)"),
+    (PY, "?", "a, *x = f()\nuse(@@x)"),
+    (PY, "?", "y = x = f()\nuse(@@x)"),
+    (PY, "?", "a, \\\n  x = f()\nuse(@@x)"),
+    (PY, "?", "a, x, \\\n  b = f()\nuse(@@x)"),
+    (PY, "assigned 1", "x = g()\nuse(@@x)"),
+    (PY, "assigned 1", "x: Orders = g()\nuse(@@x)"),
+    (PY, "?", "x = a\nx = b\nuse(@@x)"),
+    (PY, "?", "x = a\nif c: x = b\nuse(@@x)"),
+    (PY, "?", "x = a\nif c:\n    pass\nelse: x = b\nuse(@@x)"),
+    (PY, "?", "x = a\nif c:\n    pass\nelse: x, d = b\nuse(@@x)"),
+    (PY, "?", "x = a\nx += b\nuse(@@x)"),
+    (PY, "?", "x = a\nfor x in y:\n    pass\nuse(@@x)"),
+    (PY, "?", "x = a\nfor b, x in y:\n    pass\nuse(@@x)"),
+    (PY, "?", "x = a\nfor (b, x) in y:\n    pass\nuse(@@x)"),
+    (PY, "?", "from a import x\nuse([x for x in y])\nuse(@@x)"),
+    (PY, "?", "from a import x\nuse([a for a, x, b in y])\nuse(@@x)"),
+    (PY, "?", "from a import x\nuse(lambda a, x, b: x(a))\nuse(@@x)"),
+    (PY, "?", "from a import x\nh = lambda a, x, b: x(a)\nuse(@@x)"),
+    (PY, "?", "from a import x\nwith open(b) as x:\n    use(@@x)"),
+    (PY, "?", "from a import x\nwith open(b) as (c, x):\n    use(@@x)"),
+    (PY, "?", "from a import x\ntry:\n    b()\nexcept E as x:\n    pass\nuse(@@x)"),
+    (PY, "?", "from a import x\nif (x := b()):\n    pass\nuse(@@x)"),
+    (PY, "?", "from a import x\nmatch b:\n    case [c, x]:\n        pass\nuse(@@x)"),
+    (PY, "?", "from a import x\nmatch b:\n    case {'k': x}:\n        pass\nuse(@@x)"),
+    (PY, "?", "from a import x\nmatch b:\n    case x:\n        pass\nuse(@@x)"),
+    (PY, "?", "from a import x\ndel x\nuse(@@x)"),
+    (PY, "?", "from a import x\ndef f():\n    global x\n    x = b\nuse(@@x)"),
+    (PY, "?", "from a import x\ndef f():\n    global y, x\n    x = b\nuse(@@x)"),
+    (PY, "?", "try:\n    from a import x\nexcept ImportError:\n    from b import x\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\ndef f():\n    x = b\n    use(x)\nuse(@@x)"),
+    (PY, "?", "from a import x\ndef f():\n    x = b\n    use(@@x)\n"),
+    (PY, "assigned 2", "if a:\n    x = 1\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nclass A:\n    x = b\nuse(@@x)"),
+    (PY, "?", "from a import x\nfor a.b, x in y:\n    pass\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nasync def f(x): return x\nuse(@@x)"),
+    (PY, "?", "from a import x\ndef x2():\n    pass; x = 3\n    use(@@x)"),
+    (PY, "?", "from a import x\nif b: pass; x = c\nuse(@@x)"),
+    (PY, "?", "from a import x\nuse(b, y := x, x := 1)\nuse(@@x)"),
+    (PY, "?", "from a import x\nimport b as x\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nuse(b, x); use(x=1); c = x; d = [x, y]; e = {'a': x}; f = x if x else y; g = not x\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nh: x = x()\ndef f(b: x, c=x) -> x:\n    return x\nx[0] = 1\nx.b = 2\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nif x is None:\n    pass\nassert x == b\nraise x\nuse(*x, **x)\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nfor b in x:\n    pass\nc = [b for b in x if x]\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\n__all__ = ['x']\nurls = [\n    path('a', x),\n    path('b', x, name='c'),\n]\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\nuse(lambda: x)\nx\nuse(@@x)"),
+    (PY, "imported 1", "from a import x\norders: x = b\nuse(@@x)"),
+    (GO, "declared 3", "package a\n\nfunc x() {}\n\nfunc main() {\n\tuse(@@x)\n}\n"),
+    (GO, "", 'package a\n\nimport "b/x"\n\nfunc main() {\n\tuse(@@x.List)\n}\n'),
+    (GO, "", 'package a\n\nimport x "b/c"\n\nfunc main() {\n\tuse(@@x.List)\n}\n'),
+    (GO, "", 'package a\n\nimport (\n\tx "b/c"\n)\n\nfunc main() {\n\tuse(@@x.List)\n}\n'),
+    (GO, "assigned 4", "package a\n\nfunc main() {\n\tx := x.New(db)\n\tuse(@@x.List)\n}\n"),
+    (GO, "", "package a\n\nfunc main() {\n\tx := @@x.New(db)\n\tuse(x.List)\n}\n"),
+    (GO, "assigned 4", "package a\n\nfunc main() {\n\ta, x := both()\n\tuse(@@x.List)\n}\n"),
+    (GO, "assigned 4", "package a\n\nfunc main() {\n\tx, err := both()\n\tuse(@@x.List)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = closed\n\nfunc main() {\n\tuse(@@x)\n}\n"),
+    (GO, "assigned 5", "package a\n\nvar (\n\ta = 1\n\tx = closed\n)\n\nfunc main() {\n\tuse(@@x)\n}\n"),
+    (GO, "bound 3", "package a\n\nvar x Handler\n\nfunc main() {\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nvar x = closed\n\nfunc init() { x = open }\n\nfunc main() {\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nfunc main() {\n\tx := closed\n\tif a {\n\t\tx = open\n\t}\n\tuse(@@x)\n}\n"),
+    (GO, "assigned 4", "package a\n\nfunc main() {\n\tx := closed\n\tif a {\n\t\tx := open\n\t}\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nfunc main() {\n\tx := closed\n\ta, x, b = all()\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nfunc main() {\n\tx := closed\n\tx, b.c = all()\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nfunc main() {\n\tx := closed\n\tset(&x)\n\tuse(@@x)\n}\n"),
+    (RS, "declared 2", 'const A: Route = route!(GET "/a", x: @@x);\nasync fn x() {}\n'),
+    (RS, "?", 'const A: Route = route!(GET "/a", x: y, run: @@x);\nasync fn x() {}\n'),
+    (RS, "?", "async fn x() {}\nfn main() { let f = |a, x: x| route(@@x); }\n"),
+    (GO, "assigned 6", "package a\n\nfunc f(x *Admin) {}\n\nfunc main() {\n\tx := &Orders{}\n\tuse(@@x.List)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = &Orders{}\n\nfunc build(x *Admin) error { return nil }\nfunc main() {\n\tuse(@@x.List)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = &Orders{}\n\nfunc build(x *Admin) (a interface{}, err error) {\n\treturn nil\n}\nfunc main() {\n\tuse(@@x.List)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = &Orders{}\n\nfunc build[T any](x *Admin) interface{} {\n\treturn nil\n}\nfunc main() {\n\tuse(@@x.List)\n}\n"),
+    (GO, "?", "package a\n\nvar x = &Orders{}\n\nfunc build(x *Admin) interface{} {\n\tuse(@@x.List)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = &Orders{}\n\nfunc (x *Admin) build() {}\nfunc main() {\n\tuse(@@x.List)\n}\n"),
+    (GO, "?", "package a\n\nvar x = &Orders{}\n\nfunc main() {\n\teach(func(x *Admin) {\n\t\tuse(@@x.List)\n\t})\n}\n"),
+    (GO, "?", "package a\n\nvar x = &Orders{}\n\nfunc main() {\n\teach(func(x ...Admin) {\n\t\tuse(@@x)\n\t})\n}\n"),
+    (GO, "assigned 4", "package a\n\nfunc main() {\n\tfor _, x := range all {\n\t\tuse(@@x)\n\t}\n}\n"),
+    (GO, "?", "package a\n\nvar x = a\n\nfunc main() {\n\tif x := y(); x != nil {\n\t\tuse(@@x)\n\t}\n}\n"),
+    (GO, "?", "package a\n\nvar x = a\n\nfunc main() {\n\tswitch x := y.(type) {\n\tcase B:\n\t\tuse(@@x)\n\t}\n}\n"),
+    (GO, "?", "package a\n\nvar x = a\n\nfunc main() {\n\tselect {\n\tcase x := <-y:\n\t\tuse(@@x)\n\t}\n}\n"),
+    (GO, "?", "package a\n\nvar x = a\n\nfunc f(\n\ta A,\n\tx B,\n) error {\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nvar x = a\n\nfunc f() (x B, err error) {\n\tuse(@@x)\n}\n"),
+    (GO, "?", "package a\n\nvar x = a\n\nfunc main() {\n\tvar x B\n\tuse(@@x)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = a\n\nfunc main() {\n\tuse(@@x)\n\tx := b\n\tuse(x)\n}\n"),
+    (GO, "assigned 3", "package a\n\nvar x = a\n\nfunc main() {\n\tuse(b, x); y(x, 1); z := x; w := T{a: x, b: 1}; v := []T{x, y}; if x != nil {}; return x\n\tuse(@@x)\n}\n"),
+    (GO, "assigned 7", "package a\n\ntype T struct {\n\tx int\n}\n\nvar x = a\n\nfunc main() {\n\tt := T{x: 1}\n\tt.x = 3\n\tuse(@@x)\n}\n"),
+    (RS, "imported 1", "use crate::a::x;\nfn main() { use_it(@@x) }"),
+    (RS, "imported 1", "use crate::a::{x, y};\nfn main() { use_it(@@x) }"),
+    (RS, "imported 1", "use crate::{user::{self, used, x}};\nfn main() { use_it(@@x) }"),
+    (RS, "", "use crate::a::x as y;\nfn main() { use_it(@@x) }"),
+    (RS, "declared 1", "async fn x() {}\nfn main() { get(@@x) }"),
+    (RS, "imported 2", "fn a() {\n    use crate::a::x;\n    get(@@x);\n}\nfn b() {\n    use crate::b::x;\n}\n"),
+    (RS, "imported 5", "fn a() {\n    use crate::a::x;\n}\nfn b() {\n    use crate::b::x;\n    get(@@x);\n}\n"),
+    (RS, "declared 4", "fn main() {\n    let x = get(@@x);\n}\nasync fn x() {}"),
+    (RS, "assigned 2", "fn main() {\n    let x = get(list);\n    route(@@x);\n}\n"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    let (a, x) = both();\n    route(@@x);\n}\n"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    all.fold(0, |a, x, b| route(@@x));\n}\n"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    if let Some(x) = a {\n        route(@@x);\n    }\n}\n"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    match a {\n        x => route(@@x),\n    }\n}\n"),
+    (RS, "?", "async fn x() {}\nfn f(x: A) {\n    route(@@x);\n}\n"),
+    (RS, "declared 1", "async fn x() {}\nfn f(x: A) {\n    route(x);\n}\nfn main() { route(@@x) }"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    for x in all {\n        route(@@x);\n    }\n}\n"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    if let x = a {\n        route(@@x);\n    }\n}\n"),
+    (RS, "declared 1", 'async fn x() {}\nfn main() {\n    Router::new().route("/", get(x).post(y)).route("/b", post(y).get(x));\n    routes![x, y];\n    let h = x;\n    route(@@x);\n}\n'),
+    (RS, "declared 1", "async fn x() {}\nimpl A {\n    fn x(&self) {}\n}\nfn main() { route(@@x) }"),
+    (RS, "?", "async fn x() {}\nfn main() {\n    let A { x, b } = c;\n    route(@@x);\n}\n"),
+]
+
+
+@pytest.mark.parametrize("suffix", [TS, TSX, JS, PY, GO, RS])
+def test_what_a_file_proves_of_a_name(suffix):
+    def said(text):
+        code = forge.scanned_code.Code(text.replace("@@", "", 1), suffix)
+        try:
+            given = forge.meanings.meaning(code, "x", text.index("@@"))
+        except forge.meanings.Unsure:
+            return "?"
+        return f"{given.how} {code.line(given.start)}" if given else ""
+
+    assert [(text, said(text)) for kind, expected, text in MEANINGS if kind == suffix and said(text) != expected] == []

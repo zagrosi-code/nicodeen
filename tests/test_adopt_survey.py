@@ -42,6 +42,10 @@ DECLARED = {
     "click, where a function is given to a group": ({"cli.py": 'import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\ndef purge_all(): ...\ndef clean_up(): ...\ndb.command("purge")(purge_all)\ncli.command()(clean_up)\n'}, ["command db purge", "command clean-up"]),
     "click, with options over several lines": ({"cli.py": 'import click\n@click.group(\n    name="shop",\n    help="Manage the shop.",\n    short_help="Shop",\n    invoke_without_command=True,\n    no_args_is_help=True,\n    chain=False,\n    context_settings={\n        "auto_envvar_prefix": "SHOP",\n    },\n)\ndef cli(): ...\n'
                                                          '@cli.group()\n@click.option(\n    "--region",\n    default="eu",\n    help="Region",\n)\ndef orders(region): ...\n@orders.command("ls")\ndef list_orders(): ...\n'}, ["command orders ls"]),
+    "flask, with commands on its blueprints": (
+        {"shop/__init__.py": 'from flask import Blueprint\nbp = Blueprint("students", __name__)\nstaff = Blueprint("staff", __name__, cli_group="teachers")\nbare = Blueprint("bare", __name__, cli_group=None)\n',
+         "shop/cli.py": 'import click\nfrom shop import bare, bp, staff\n@bp.cli.command("import")\n@click.argument("path")\ndef import_students(path): ...\n@staff.cli.command("hire")\ndef hire(): ...\n@bare.cli.command("tidy")\ndef tidy(): ...\n'},
+        ["command students import", "command teachers hire", "command tidy"]),
     "typer": ({"cli.py": "import typer\napp = typer.Typer()\n@app.command()\ndef clean_up(): ..."}, ["command clean-up"]),
     "django command": ({"shop/management/commands/close_orders.py": "class Command(BaseCommand):\n    pass"}, ["command close_orders"]),
     "cobra": ({"go.mod": "module x\nrequire github.com/spf13/cobra v1.9.0", "cmd/add.go": 'var add = &cobra.Command{\n\tUse:   "add [name]",\n\tShort: "Add",\n}'}, ["command add"]),
@@ -307,7 +311,7 @@ HUNG = {
          "app.js": "const { shop, admin } = require('./routes');\nconst app = express();\napp.use('/shop', shop);\napp.use('/admin', requireAdmin, admin);\n"},
         ["GET /shop/products", "DELETE /admin/users/:id"]),
     "a router that the call requires itself, and a function that makes one": (
-        {"package.json": EXPRESS, "app.js": "const makeRefunds = require('./refunds');\napp.use('/carts', require('./carts'));\napp.use('/refunds', makeRefunds(db));\n",
+        {"package.json": EXPRESS, "app.js": "const makeRefunds = require('./refunds');\nconst app = express();\napp.use('/carts', require('./carts'));\napp.use('/refunds', makeRefunds(db));\n",
          "carts.js": "const router = require('express').Router();\nrouter.post('/checkout', pay);\nmodule.exports = router;\n",
          "refunds.js": "module.exports = (db) => {\n  const router = express.Router();\n  router.delete('/:id', remove);\n  return router;\n};\n"},
         ["POST /carts/checkout", "DELETE /refunds/:id"]),
@@ -331,7 +335,7 @@ HUNG = {
          "blog.py": 'bp = Blueprint("blog", __name__, url_prefix="/blog")\n@bp.get("/new")\ndef new(): ...\n', "app.py": 'from shop import bp as shop_bp\nimport blog\napp = Flask(__name__)\napp.register_blueprint(shop_bp, url_prefix="/shop")\napp.register_blueprint(blog.bp)\n'},
         ["GET /shop/orders/<int:id>", "GET /blog/new"]),
     "django": (
-        {"urls.py": 'from django.contrib import admin\nrouter = DefaultRouter()\nrouter.register(r"orders", OrderViewSet)\nurlpatterns = [\n    path("admin/", admin.site.urls),\n    path("api/", include(router.urls)),\n'
+        {"settings.py": 'ROOT_URLCONF = "urls"\n', "urls.py": 'from django.contrib import admin\nfrom django.urls import include, path\nrouter = DefaultRouter()\nrouter.register(r"orders", OrderViewSet)\nurlpatterns = [\n    path("admin/", admin.site.urls),\n    path("api/", include(router.urls)),\n'
                     '    path("teams/", include([path("", teams), path("<int:pk>/", team)])),\n    path("users/", include([path("<int:pk>/", user)])),\n]\n'},
         ["GET /admin/", "ALL /api/orders", "ALL /teams/", "ALL /teams/<int:pk>/", "ALL /users/<int:pk>/"]),
     "go, where functions are given a group": (
@@ -343,14 +347,14 @@ HUNG = {
         ["command x", "GET /debug/vars"]),
     "axum": (
         {"Cargo.toml": '[dependencies]\naxum = "0.8"\n', "src/users.rs": 'pub fn router() -> Router {\n    Router::new().route("/{id}", get(one).delete(remove))\n}\n',
-         "src/web.rs": 'mod users;\nfn app() -> Router {\n    Router::new().nest("/users", users::router()).nest("/inner", Router::new().route("/ping", get(ping)))\n}\n'},
+         "src/web.rs": 'mod users;\nfn app() -> Router {\n    Router::new().nest("/users", users::router()).nest("/inner", Router::new().route("/ping", get(ping)))\n}\nasync fn run() {\n    axum::serve(listener, app()).await.unwrap();\n}\n'},
         ["GET /users/{id}", "DELETE /users/{id}", "GET /inner/ping"]),
     "actix": (
         {"Cargo.toml": '[dependencies]\nactix-web = "4"\n', "src/users.rs": '#[get("/{id}")]\nasync fn one() {}\npub fn routes(cfg: &mut web::ServiceConfig) {\n    cfg.service(one);\n}\n',
          "src/web.rs": 'mod users;\nfn app() {\n    App::new().service(web::scope("/users").configure(users::routes));\n}\n'},
         ["GET /users/{id}"]),
     "axum, where several modules have a function of one name": (
-        {"src/main.rs": 'use crate::shop::{self, lines as rows};\nmod health;\nmod items;\nmod shop;\n\nfn app() -> Router {\n    let all = items::router();\n    let more = extra();\n    Router::new().nest("/health", health::router()).nest("/items", all).nest("/shop", shop::router()).nest("/rows", rows::router())\n'
+        {"src/main.rs": 'use crate::shop::{self, lines as rows};\nmod health;\nmod items;\nmod shop;\n\nasync fn main() {\n    axum::serve(listener, app()).await.unwrap();\n}\n\nfn app() -> Router {\n    let all = items::router();\n    let more = extra();\n    Router::new().nest("/health", health::router()).nest("/items", all).nest("/shop", shop::router()).nest("/rows", rows::router())\n'
                         '        .nest("/admin", admin()).nest("/more", more)\n}\n\nfn admin() -> Router {\n    Router::new().route("/", get(list)).nest("/sub", Router::new().route("/e", get(list)))\n}\n\nfn extra() -> Router {\n    Router::new().route("/f", get(list))\n}\n',
          "src/health/mod.rs": "mod routes;\npub use routes::router;\n", **{f"src/{file}.rs": f'pub fn router() -> Router {{\n    Router::new().route("/{own}", get(list))\n}}\n' for file, own in (("health/routes", "a"), ("items", "b"), ("shop/mod", "c"), ("shop/lines", "d"))}},
         ["GET /health/a", "GET /items/b", "GET /shop/c", "GET /rows/d", "GET /admin", "GET /admin/sub/e", "GET /more/f"]),
@@ -403,6 +407,11 @@ LEADS = {
          "app.ts": 'import { addItem, requireUser, limit } from "./cart";\nconst app = express();\napp.post("/a", requireUser, limit(5), addItem);\napp.get("/b", [\n  requireUser,\n], addItem);\napp.get("/c", requireUser, async (req, res) => { res.json(1); });\n'
                    'app.route("/d").get(requireUser, addItem);\napp.get("/e", addItem, (err, req, res, next) => { next(); });\n'},
         {"POST /a": ("cart.ts:1", "requireUser, limit(5), addItem"), "GET /b": ("cart.ts:1", "[requireUser], addItem"), "GET /c": ("", "requireUser, …"), "GET /d": ("cart.ts:1", "requireUser, addItem"), "GET /e": ("cart.ts:1", "addItem")}),
+    "a handler that a caller or a setting picks": (
+        {"package.json": EXPRESS, "orders.js": "exports.open = (req, res) => { res.json([]); };\nexports.closed = (req, res) => { res.status(401).end(); };\n",
+         "app.js": "const { closed, open } = require('./orders');\nconst app = express();\nfunction one(app, list = closed) { app.get('/one', list); }\nfunction two(app, { list } = { list: closed }) { app.get('/two', list); }\nfunction three(app, options) { const { list = closed } = options; app.get('/three', list); }\n"
+                   "function four(app, options) { const list = options.list || closed; app.get('/four', list); }\none(app, open);\ntwo(app, { list: open });\nthree(app, { list: open });\nfour(app, { list: open });\nconst list = process.env.DEMO ? open : closed;\napp.get('/five', list);\napp.get('/six', closed);\n"},
+        {**{f"GET /{path}": ("", "list") for path in ("one", "two", "three", "four", "five")}, "GET /six": ("orders.js:2", "closed")}),
     "fastify": (
         {"package.json": '{"dependencies": {"fastify": "5"}}', "cart.ts": "export async function addItem(req, res) {}\nexport function requireUser(req, res) {}\n",
          "app.ts": 'import { addItem, requireUser } from "./cart";\nconst app = Fastify();\napp.post("/a", { preHandler: [requireUser] }, addItem);\napp.route({ method: "GET", url: "/b", preHandler: requireUser, handler: addItem });\n'},
@@ -486,14 +495,14 @@ def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
     ("cli.js", 'require("yargs").commandDir("commands").argv;', "Commands that yargs takes from a folder"), ("models.py", "from peewee import Model", "Tables of an ORM that is not read"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
     ("icons.ts", 'export const icons = { discord, telegram };\nconst help = "ask us on discord";', None)])
 def test_what_a_project_uses_is_told_and_not_what_it_mentions(tmp_path, name, text, said):
-    write(tmp_path, {name: text, "app.js": "app.get('/orders', list);"})
+    write(tmp_path, {name: text, "app.js": "const app = express();\napp.get('/orders', list);"})
     gaps = adopt(tmp_path, "survey")[1]["gaps"]
     assert [gap.partition(" are not")[0] for gap in gaps] == ([said] if said else [])
 
 
 def test_a_call_that_may_be_another_librarys_is_no_queue_but_is_told(tmp_path):
     write(tmp_path, {"package.json": '{"dependencies": {"bullmq": "6", "amqplib": "1", "rate-limiter-flexible": "5"}}', "limits.js": "limiter.consume(req.ip, 1);\n", "threads.js": 'new Worker(file, { eval: true });\nnew Worker("./cut.js");\n',
-                     "examples/a.js": "limiter.consume(req.ip, 1);\n", "app.js": "app.get('/orders', list);\n"})
+                     "examples/a.js": "limiter.consume(req.ip, 1);\n", "app.js": "const app = express();\napp.get('/orders', list);\n"})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [way.name for way in ways] == ["GET /orders"]
     assert gaps == ["What may wait for messages in limits.js, threads.js is not in this list: those files don't name the library whose call that is."]

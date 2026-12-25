@@ -19,8 +19,9 @@ def join_address(prefix: str, path: str) -> str:
 
 def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
     """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
-    if code.bare[start:end][:1] == "[":
-        return [path for one in code.parts(start) for path in addresses(code, *one, loose)]
+    if code.bare[start:end][:1] == "[" and code.bare[code.end(start) + 1:end].strip() in ("", ".concat()"):
+        paths = [path for one in code.parts(start) for path in addresses(code, *one, loose or code.end(start) != end - 1)]
+        return paths if code.end(start) == end - 1 else ["".join(paths)]  # `[base, "/orders"].concat()`
     if code.bare[start:end][:1] == "(" and code.end(start) == end - 1:
         return addresses(code, *(code.parts(start) or [(end, end)])[0], loose)
     if code.bare[start:end][:1] == "/":

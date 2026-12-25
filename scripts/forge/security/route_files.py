@@ -15,6 +15,7 @@ JS = _integrity.JS_SUFFIXES
 METHODS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE", "del": "DELETE", "all": "ALL", "any": "ALL", "ws": "WS"}
 _MAKERS = (r"(?:new\s+)?(?:require\([\"'][\w@/.-]+[\"']\)(?:\.Router)?|(?:\w+\.)?Router|express|Hono|OpenAPIHono|[fF]astify|Elysia|Koa\w*|polka|(?:Auto|Itty)Router|createRouter|httpRouter"
            r"|restify\.createServer)\s*(?:<[^()]*>)?\(")
+MAKER = re.compile(rf"{_MAKERS}|(?:new\s+)?(?:[hH]api|require\([\"'](?:@hapi/)?hapi[\"']\))\.[sS]erver\(")
 MADE = re.compile(rf"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]+)?=\s*(?:await\s+)?)?(?<![\w$.]){_MAKERS}")
 
 # A file whose place is its address: what it hands out that answers there, and what must stand in it. An empty name means the whole file.
@@ -36,7 +37,7 @@ FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for 
     (r"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/.+?)\.[cm]?[jt]s$", "", {"default": "ALL", **VERBS},
      r"\A(?![\s\S]*\bmodule\.exports\s*=\s*(?:async\s+)?(?:function\b\s*\w*\s*)?\(?\s*(?:app|router|server|fastify)\b)[\s\S]*\b(?:_?req|request|VercelRequest)\b")))
 OWN_TEST = re.compile(r"[._](?:test|spec)s?\.\w+$|(?:^|/)__(?:tests|mocks)__/")
-PYTHON_ROUTERS = re.compile(r"^[ \t]*(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:\w*(?:Router|Blueprint)|FastAPI|Flask|Quart|Sanic|NinjaAPI|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
+PYTHON_ROUTERS = re.compile(r"^[ \t]*(?:self\.)?(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:\w*(?:Router|Blueprint)|FastAPI|Flask|Quart|Sanic|NinjaAPI|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
 GO_MADE = re.compile(r"\b(?P<name>\w+)\s*:?=\s*(?P<on>[\w.]+)\.(?:(?P<group>Group|Party|PathPrefix)|NewRouter|NewServeMux|NewMux|Default|New)(?P<open>\()"
                      r"|\b(?P<typed>\w+)\s+\*?(?:\w+\.(?:Router|RouterGroup)|chi\.Mux|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|fiber\.App)\b"
                      r"|\b(?P<outer>\w+)\.(?:Route|Group)(?P<inside>\()(?:[^{}()]|\([^{}()]*\))*?\bfunc\(\s*(?:(?P<inner>\w+)\s|\)\s*\{)")

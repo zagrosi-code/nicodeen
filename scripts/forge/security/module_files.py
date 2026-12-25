@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 
 from ..changes import integrity as _integrity
 from ..testing import line_mutants as _line_mutants
+from .meanings import declares
 from .scanned_code import Code
 
 SCRIPTS = _integrity.JS_SUFFIXES
@@ -29,11 +30,14 @@ NEEDS = re.compile(r"(?:^|/)(?:requirements[\w.-]*\.txt|pyproject\.toml|Pipfile|
 IMPORTS = re.compile(r"\b(?:import|export|const|let|var)\b(?P<names>[^;\"'`=()]{1,2000}?)(?:\bfrom\s*|=\s*(?:await\s+)?(?:require|import)\(\s*)[\"'](?P<script>[^\"'\n]+)[\"'](?:\s*\)\s*\.\s*(?P<part>[\w$]+)(?![\w$]|\s*\())?"
                      r"|^[ \t]*from\s+(?P<module>[\w.]+)\s+import\s+(?P<taken>\([^)]*|[^\n(]+)|^[ \t]*import\s+(?P<whole>[\w.]+(?:[ \t]+as[ \t]+\w+)?(?:[ \t]*,[ \t]*[\w.]+(?:[ \t]+as[ \t]+\w+)?)*)[ \t]*(?:[;#\n]|\Z)", re.MULTILINE)
 IMPORTED = re.compile(r"\b(?!(?:type|as)\b)(?P<name>[A-Za-z_$][\w$]*)(?:\s*(?::|\bas\b)\s*(?P<alias>[\w$]+))?")
+LATER = re.compile(r",\s*(?P<names>[\w$]+|\{[^{}=;]{1,1000}\})\s*=\s*(?:await\s+)?(?:require|import)\(\s*[\"'](?P<script>[^\"'\n]+)[\"']\s*\)(?:\s*\.\s*(?P<part>[\w$]+)(?![\w$]|\s*\())?")  # In a list, `const express = require("express"), orders = require("./orders")`.
 STARS = re.compile(r"\bexport\s*\*\s*from\s*[\"'](?P<script>[^\"'\n]+)[\"']|^[ \t]*from\s+(?P<module>[\w.]+)\s+import\s+\*", re.MULTILINE)
 PACKAGED = re.compile(r"(?:@[^/]+/)?[^/]+")
 CONFIGS = ("tsconfig.json", "jsconfig.json", "tsconfig.base.json")
 BUILT = re.compile(r"^(?:dist|build|lib|out|es|esm|cjs)/(?:(?:esm|cjs|es|umd|src)/)*")
 LAST = re.compile(r"[\s\S]*\b(?P<word>import|export)\b")
+NAMES = re.compile(r"(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*[\"'`](?P<script>[^\"'`\n$]+)[\"'`]"
+                   r"|^[ \t]*(?:from[ \t]+(?P<module>[\w.]+)[ \t]+import[ \t]+(?P<taken>\([^)]*\)|[^\n#;]+)|import[ \t]+(?P<whole>[\w., \t]+))", re.MULTILINE)
 Given = tuple[str, str]  # The module that a name comes from and what it is called there.
 
 
@@ -98,7 +102,7 @@ class ModuleFiles:
         return min(found, key=lambda name: (PurePosixPath(name).suffix in FRAMES, len(name), name), default=None)
 
     @functools.cache
-    def _statements(self, near: str) -> list[Statement]:
+    def statements(self, near: str) -> list[Statement]:
         """The imports of a file and what it hands on of other modules."""
         found, code = [], self.read(near)
         text = code.text
@@ -111,7 +115,7 @@ class ModuleFiles:
                 start, begins = (last.start("word"), last.end()) if last else (start, match.start("names"))
                 exported, module = text.startswith("export", start), self.script(match["script"], near)
                 head, _, listed = text[begins:match.end("names")].partition("{")
-                names |= {one["name"]: (module, match["part"] or "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head.replace("*", "")))}
+                names |= {one["name"]: (module, "" if head[:one.start()].rstrip().endswith("as") else match["part"] or "default") for one in IMPORTED.finditer(re.sub(r":.*", "", head))}
             elif match["module"]:
                 module, listed = self.python(match["module"], near), match["taken"]
             else:
@@ -119,27 +123,57 @@ class ModuleFiles:
                     names |= {one: (self.python(module, near), "") for one, module in ([(alias, path)] if alias else [(path.partition(".")[0],) * 2, (path, path)])}
             names |= {one["alias"] or one["name"]: (module, one["name"]) for one in IMPORTED.finditer(listed)}
             found.append(Statement(start, match.end(), exported, names))
+        for match in LATER.finditer(text) if code.script else ():
+            if code.bare[match.start()] == "," and declares(code, match.start("names")):
+                module = self.script(match["script"], near)
+                names = {one["alias"] or one["name"]: (module, one["name"]) for one in IMPORTED.finditer(match["names"])} if match["names"].startswith("{") else {match["names"]: (module, match["part"] or "default")}
+                found.append(Statement(match.start(), match.end(), False, names))
         return found
 
     @functools.cache
     def imports(self, near: str) -> dict[str, Given]:
         """The names that a file imports or hands on, each with its module and what it is called there: "default" is what a script hands out as a whole,
-        and "" a module of Python itself. A module of the project's own begins with a slash."""
-        return {name: given for one in self._statements(near) for name, given in one.names.items()}
+        and "" the module itself. A module of the project's own begins with a slash."""
+        return {name: given for one in self.statements(near) for name, given in one.names.items()}
 
     def imported(self, near: str, name: str, at: int) -> Given | None:
         """What the import at a place of a file gives a name."""
-        return next((one.names.get(name) for one in self._statements(near) if one.start <= at < one.end), None)
+        return next((one.names.get(name) for one in self.statements(near) if one.start <= at < one.end), None)
 
     @functools.cache
     def exported(self, near: str) -> dict[str, Given]:
         """What a script hands on of other modules, by its name there."""
-        return {name: given for one in self._statements(near) if one.exported for name, given in one.names.items()}
+        return {name: given for one in self.statements(near) if one.exported for name, given in one.names.items()}
+
+    @functools.cached_property
+    def importers(self) -> dict[str, list[str]]:
+        """The files that name each module of the project in an import, in whatever way."""
+        found: dict[str, dict[str, None]] = defaultdict(dict)
+        known: dict[tuple[str, str], str] = {}
+        for near, text in self.code.items():
+            suffix, folder = PurePosixPath(near).suffix.lower(), PurePosixPath(near).parent.as_posix()
+            for match in NAMES.finditer(text) if suffix == ".py" or suffix in SCRIPTS | FRAMES else ():
+                if suffix != ".py":
+                    paths = [match["script"]] if match["script"] else []
+                elif match["module"]:
+                    front = match["module"] if match["module"].endswith(".") else f"{match['module']}."
+                    paths = [match["module"], *(f"{front}{one}" for one in re.findall(r"(?<!\bas )\b[A-Za-z_]\w*", match["taken"]) if one != "as")]
+                else:
+                    paths = [one.split(" as ")[0].strip() for one in (match["whole"] or "").split(",")]
+                for path in filter(None, paths):
+                    if (folder, path) not in known:
+                        known[folder, path] = self.python(path, near) if suffix == ".py" else self.script(path, near)
+                    if known[folder, path].startswith("/"):
+                        found[known[folder, path]][near] = None
+        return {module: list(names) for module, names in found.items()}
+
+    def stars(self, near: str, behind: int = 0) -> list[str]:
+        """The modules of which a file hands on everything, where it says so behind a place."""
+        return [module for at, module in self._starred(near) if at >= behind]
 
     @functools.cache
-    def stars(self, near: str) -> list[str]:
-        """The modules of which a file hands on everything."""
-        return [self.script(match["script"], near) if match["script"] else self.python(match["module"], near) for match in STARS.finditer(self.read(near).text)]
+    def _starred(self, near: str) -> list[tuple[int, str]]:
+        return [(match.start(), self.script(match["script"], near) if match["script"] else self.python(match["module"], near)) for match in STARS.finditer(self.read(near).text)]
 
     def python(self, dotted: str, near: str) -> str:
         """The module that Python finds under `shop.orders`, or under `..orders`."""
@@ -147,16 +181,24 @@ class ModuleFiles:
         if up := len(dotted) - len(dotted.lstrip(".")):
             return posixpath.normpath("/".join([f"/{PurePosixPath(near).parent.as_posix()}", *[".."] * (up - 1), path]))
         outer = [folder for folder in _above(near) if f"{folder}/__init__.py".lstrip("/") not in self.code]  # A package does not look beside its own files.
-        for folder in [*outer, *(folder for folder in _above(near) if folder not in outer and not self._foreign(path))]:
+        for folder in [*outer, *(folder for folder in _above(near) if folder not in outer and not self._foreign(path.partition("/")[0]))]:
             for place in (f"{folder}/{path}", f"{folder}/src/{path}"):
                 if place.lstrip("/") in self.files or place.lstrip("/") in self.folders:
                     return f"/{place.lstrip('/')}"
-        places = {name for name in (*self.files, *self.folders) if name.endswith(f"/{path}")} if "/" in path else set()
+        places = {name for name in self._ends.get(path.rpartition("/")[2], ()) if name.endswith(f"/{path}")} if "/" in path else set()
         return f"/{places.pop()}" if len(places) == 1 else path
 
-    def _foreign(self, path: str) -> bool:
+    @functools.cached_property
+    def _ends(self) -> dict[str, list[str]]:
+        """The files and folders by the last word of their paths."""
+        found = defaultdict(list)
+        for name in (*self.files, *self.folders):
+            found[name.rpartition("/")[2]].append(name)
+        return found
+
+    @functools.cache
+    def _foreign(self, top: str) -> bool:
         """Whether a module's name is one of Python's own or of a package that the project says it needs."""
-        top = path.partition("/")[0]
         return top in sys.stdlib_module_names or bool(re.search(rf"(?<![\w-]){re.escape(top)}(?![\w-])", self._needed))
 
     @functools.cached_property

@@ -100,8 +100,8 @@ def git(root: Path, *args: str) -> str:
 
 
 def begin(root: Path) -> None:
-    """Make the folder a repository whose commits have an author, as a computer may know none."""
-    for command in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"]):
+    """Make the folder a repository whose commits have an author, as a computer may know none, and which Git does not tidy while a test copies it."""
+    for command in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "A"], ["config", "maintenance.auto", "false"], ["config", "gc.auto", "0"]):
         git(root, *command)
 
 

@@ -16,8 +16,8 @@ from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
 from ..security import caller_checks as _caller_checks
 from ..security import constants as _constants
-from ..security import project_code as _project_code
 from ..security import python_routes as _python_routes
+from ..security import running_names as _running_names
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security import unread_routes as _unread_routes
@@ -28,6 +28,7 @@ from . import way_hung as _hung
 from . import way_mounts as _mounts
 from . import way_pages as _pages
 from . import way_patterns as _patterns
+from . import way_routers as _routers
 from . import way_tables as _tables
 from .way import ASIDE, Project, Way, by_constant, called, kebab, some
 
@@ -64,7 +65,7 @@ def _given(code: _scanned_code.Code, door: _caller_checks.Door) -> list[tuple[in
     if len(spans) == 1 and code.bare[spans[0][0]] == "{":  # `fastify.route({ method, url, preHandler, handler })`
         entries = code.entries(spans[0][0])
         return [entries[name] for name in (*_script_routes.FASTIFY_FIRST, "handler") if name in entries]
-    if code.python and _python_routes.DJANGO_FILE.search(code.bare) and _python_routes.DJANGO.search(code.bare, code.start(door.line), door.opening + 1):
+    if _python_routes.django(code) and _python_routes.DJANGO.search(code.bare, code.start(door.line), door.opening + 1):
         return spans[1:2]  # What follows the view is its name.
     spans = [(start, end) for start, end in spans if not ADDRESS.match(code.text, start, end) and not (code.python and _python_routes.HANDLER_NAME.match(code.bare[start:end]))]
     if door.file.endswith(".go") and "labstack/echo" in code.text:
@@ -88,21 +89,21 @@ def _behind(project: Project, door: _caller_checks.Door) -> tuple[str, str, str]
 
 
 def _place_of(project: Project, file: str, start: int, end: int, further: bool = True) -> tuple[str, int] | None:
-    """Where the function or class stands that this part of a file names, also through one name that the file gives it."""
+    """Where the function or class stands that this part of a file names, in Rust also through one name that the file gives it."""
     code = project.sources.read(file)
-    words = {match[0]: (bool(re.match(r"\s*\(", code.bare[match.end():end])), match.start())
-             for match in _project_code.WORD.finditer(code.bare, start, end) if match[0] not in _project_code.NO_NAME}
-    for word, at in reversed([(word, at) for word, (calls, at) in words.items() if not calls] or [(word, at) for word, (_, at) in words.items()]):  # `wrap(handler)` is about the one it does not call.
-        if place := project.sources.place(word, file, at):
-            there, modules = project.sources.read(place[0]), project.sources.modules
-            if there.python and (named := NAMED_CLASS.search(there.text, place[1], there.until(place[1]))):  # `view = get_class("shop.views", "CartView")`
-                module = modules.file(modules.python(named["module"], place[0]), place[0])
-                return project.sources.place(named["name"], module) if module else None
-            return place
-        given = _constants.in_force(code, word, at) if further else None
-        if given and _constants.settled(code, word, given, at) and (start := _constants.value(code, given[2])) and (place := _place_of(project, file, start, code.until(start), False)):
-            return place  # `let list = get(orders::list);`
-    return None
+    found = _running_names.running(code, start, end)
+    if found.unread or found.written or not found.names:
+        return None
+    word, at = found.names[-1]
+    if place := project.sources.place(word, file, at):
+        there, modules = project.sources.read(place[0]), project.sources.modules
+        if there.python and (held := NAMED_CLASS.search(there.text, place[1], there.until(place[1]))):  # `view = get_class("shop.views", "CartView")`
+            module = modules.file(modules.python(held["module"], place[0]), place[0])
+            return project.sources.place(held["name"], module) if module else None
+        return place
+    how, _, stop = _routers.given(code, word, at) if further and file.endswith(".rs") else ("", 0, 0)
+    value = _constants.value(code, stop) if how == "assigned" else None
+    return _place_of(project, file, value, code.until(value), False) if value is not None else None  # `let list = get(orders::list);`
 
 
 def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
@@ -122,7 +123,7 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
 def _routes(project: Project) -> Iterator[Way]:
     mounts = _mounts.Mounts(project)
     yield from _plain(project, mounts)
-    if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.lost) if not ASIDE.search(file)]:
+    if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.unfound(project.doors)) if not ASIDE.search(file)]:
         project.gaps.append(f"What is hung up at {some(lost)} was not found: its routes are not in this list, or without the address in front of them.")
     if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart]):
         project.gaps.append(f"What {some(apart)} takes out of the prefix {mounts.nest.prefix} shows with it in this list.")

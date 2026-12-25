@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Iterator
 
+from . import meanings as _meanings
 from .addresses import addresses, join_address
 from .caller_checks import CHECK, Door
 from .project_code import NO_NAME, WORD, Sources
 from .route_files import METHODS, PYTHON_ROUTERS
-from .scanned_code import PREFIX, Answer, Code, Scope, first_mark, scope_at
+from .scanned_code import PREFIX, Answer, Code, Scope, first_mark
 
 DECORATOR = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)(?P<verb>\w+)[ \t]*(?P<open>\()?", re.MULTILINE)
 DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P<open>\()?")
 FURTHER = re.compile(r"\s*@")
 ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
-ADDED = re.compile(r"\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
+ADDED = re.compile(r"\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|web\.(?:route|view)|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
 HTTP_METHODS = re.compile(r"\bmethods?\s*=\s*(?:[\[({][^\])}]*|[\"']\w+)")
 OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
 HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_slashes)\s*=")
@@ -24,6 +26,12 @@ DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<
 DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
 PLAIN_VIEW = re.compile(r"^(?:(?:include|RedirectView|TemplateView|static|serve)(?!\w)|admin(?:\.site\b|$))")
 TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
+
+
+@functools.cache
+def django(code: Code) -> bool:
+    """Whether a file has a table of Django's addresses."""
+    return code.python and bool(DJANGO_FILE.search(code.bare))
 
 
 def decorated(code: Code) -> Iterator[tuple[list[re.Match[str]], re.Match[str]]]:
@@ -70,7 +78,12 @@ def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer,
 def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     text, bare = code.text, code.bare
     scopes = [Scope(match.end(), len(text), match["name"], given[1] if (given := PREFIX.search(text, match.end(), code.end(match.start("open")))) else "",
-                    text[match.start():code.end(match.start("open")) + 1]) for match in PYTHON_ROUTERS.finditer(bare)]
+                    text[match.start():code.end(match.start("open")) + 1], given=match.start("name")) for match in PYTHON_ROUTERS.finditer(bare)]
+
+    def held(on: str, at: int) -> Scope:
+        """What holds for a router at a place."""
+        return (_meanings.scopes_of(scopes, on.rpartition(".")[2], _meanings.place(code, on, at)) or [Scope(0, 0, on)])[-1]
+
     for group, written in decorated(code):
         whole = code.block(group[0].start())
         front = sources.in_front(whole, name, group[0].start())
@@ -83,7 +96,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 yield Door(ROUTED[one["verb"]], written["name"], name, sources.line(name, one.start()), whole, front)
             if one["verb"] not in ROUTED or not spans:
                 continue
-            scope = scope_at(scopes, one["on"].rstrip("."), one.start())
+            scope = held(one["on"].rstrip("."), one.start())
             named = next((start + key.end() for start, end in spans if (key := re.match(r"(?:path|rule|route)\s*=\s*", bare[start:end]))), None)
             first = spans[0] if named is None else (named, next(end for start, end in spans if start < named <= end))
             paths = [path for path in addresses(code, *first, bool(scope.end)) if path.startswith(("/", "$", "{")) or not path and one["on"]]
@@ -97,17 +110,17 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         opening = match.start("open")
         spans = code.parts(opening)
         paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])] or [span for span in spans[:1] if OTHER_PATH.match(text[slice(*span)]) and len(spans) > 1]
-        asks = scope_at(scopes, bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip().rstrip("."), match.start())
+        asks = held(bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip().rstrip("."), match.start())
         rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)])]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
-        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)]))
+        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)])) or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
         for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:
                 yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
                            f"{text[match.start():code.end(opening) + 1]}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
-    for match in DJANGO.finditer(bare) if DJANGO_FILE.search(bare) else ():
+    for match in DJANGO.finditer(bare) if django(code) else ():
         spans = code.parts(match.start("open"))
         if len(spans) < 2 or not WORD.search(bare, *spans[1]):
             continue

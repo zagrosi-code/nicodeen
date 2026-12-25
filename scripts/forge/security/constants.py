@@ -19,7 +19,6 @@ METHODS = SCRIPTS | {".java", ".cs", ".dart", ".c", ".cc", ".cpp", ".h", ".hpp"}
 HIDDEN = SCRIPTS | {".py", ".php", ".rs"}  # Where a name alone does not reach what stands in the class around it.
 HANDS = frozenset({".py", ".rs", ".java", ".kt", ".kts", ".scala", ".cs", ".groovy"})  # Where `name=` in a call says what is handed over.
 PAIRED = frozenset({".py", ".rb", ".go"})  # Where `a, b = c` gives both names a value.
-STEPWISE = frozenset({".go", ".rs"})  # Where a name of a function stands for something only behind the place that gives it.
 NO_ARROWS = frozenset({".php", ".rb", ".rs"})  # Where `=>` stands between a key and its value.
 _HOLDERS = "class|enum|interface|object|struct|module|namespace|trait|impl|extension|record|mod"
 _ENDS = (r"(?:\.(?:freeze\b|(?:to_string|to_owned|into)\(\)))?(?:\s+as\s+(?:const|string)\b)?[ \t]*(?:[;)\]}%s]|\Z"
@@ -35,7 +34,6 @@ LISTED = re.compile(r"\bimport\b[^;\"'()={}]*$")  # What stands in front of the 
 REQUIRED = re.compile(r"\s*=\s*(?:await\s+)?(?:require|import)\s*\(")  # `const { API } = require("./paths")`
 DECLARED = re.compile(rf"\b(?:{_HOLDERS}|def|function\s*\*?|fn|func|fun|type)\s*$")
 VARIABLE = re.compile(r"\bvar[ \t]+(?:\w+[ \t]*,[ \t]*)*$")  # Go's, whose type stands behind it.
-HEADER = re.compile(r"\b(?:if|for|switch)\b[^;{}\n]*$")
 NAMED = re.compile(r"\b(?:as|global|nonlocal|catch|except)\s+$|\blambda\b[^:\n]*$|\bfor(?:each)?\b(?:(?!\b(?:in|of)\b)[^=;:\n])*$")
 USED = re.compile(r"\s*(?P<dot>\??\.(?!\.)|::)|\s+as\b")  # `orders.list`, `list as listOrders`: a name in front of these is used, not given.
 ENTRY = re.compile(r"\s*\??:(?!:)")
@@ -47,11 +45,12 @@ METHOD = re.compile(r"(?<![\w$])(?!(?:if|for|while|switch|with|return|synchroniz
 MAKES = re.compile(r"(?<![\w$.])(?:init|constructor)\s*$")  # Swift's and Kotlin's own
 APART = re.compile(r"\b(?:const|let|var|val|final)\s*$")
 VALUE = re.compile(r"(?:[(,\[:={?|&]|\b(?:return|default))\s*$")  # What stands in front of an object, and not of a block.
-HOLDER = re.compile(rf"(?:^|\s)(?:{_HOLDERS})\b\s*(?:<[^{{}};]*>\s*)?(?:[\w$][^;{{}}]*)?$")
+_MARKS = (r"export|default|public|private|protected|internal|fileprivate|static|abstract|final|sealed|partial|open|data|inner|pub|unsafe|declare|readonly|file|override|companion"
+          r"|inline|value|annotation|typedef|indirect|expect|actual|auto|case(?=\s+(?:class|object)\b)|const(?=\s+enum\b)|enum(?=\s+(?:class|struct)\b)|type\s+\w+(?=\s+(?:struct|interface)\b)")
+HOLDER = re.compile(rf"(?:(?:^|[;{{}}\n)\]>])[ \t]*|(?<![\w$.])(?:{_MARKS})\s+|(?:[=(,:]|\breturn\b)\s*(?=class\b))(?:{_HOLDERS})\b\s*(?:<[^{{}};]*>\s*)?(?:[\w$](?:[^;{{}}()]|\((?:[^()]|\([^()]*\))*\))*)?$")
 OBJECT = re.compile(r"\s*(?::[^=\n]+)?=\s*(?:Object\s*\.\s*freeze\s*\(\s*)?(?=\{)")
 MADE = re.compile(r"\s*(?::[^=\n]+)?=\s*(?:new\s+)?(?:\w+\.)*(?P<kind>[A-Z]\w*)\s*\(\s*\)")  # `settings = Settings()`, which is given nothing else than the class says.
 EXPORTED = re.compile(r"\b(?:module\s*\.\s*exports\s*=|export\s+default)\s*(?:Object\s*\.\s*freeze\s*\(\s*)?(?=\{)")
-OWN_NAME = re.compile(r"\b(?:const|let|var|val|final|function\s*\*?|class|fn|import|enum|interface|type)\b[^;=\n]*$")  # What begins a variable, and is no new value for one.
 MEMBERS = {"assigned": "member", "declared": "method"}  # What a place in a class does.
 Block = tuple[int, int]  # From where to where it goes, without its brackets.
 
@@ -200,83 +199,6 @@ def _given(code: Code, name: str) -> list[tuple[str, int, int]]:
 def _text(code: Code, end: int) -> str | None:
     """The text that a name is given which ends here."""
     return _literal(code, given.end()) if (given := ASSIGNED.match(code.bare, end)) and given["how"] in (None, ":") else None
-
-
-def _header(code: Code, start: int) -> int | None:
-    """Where the block opens to which alone Go gives the names in front of it: `if admin := user(c); admin != nil {`."""
-    header = code.suffix == ".go" and HEADER.search(code.bare, max(code.bare.rfind("\n", 0, start), 0), start)
-    body = code.bare.find("{", start) if header else -1
-    return body if body in code.closing else None
-
-
-def _reach(code: Code, how: str, start: int, end: int) -> Block:
-    """From where to where a name stands for what it is given here: in the block around that, and where a function takes it, in that function."""
-    if (body := _header(code, start)) is not None:
-        last = code.end(body)
-        while other := re.compile(r"\}\s*else\b[^{\n]*(?=\{)").match(code.bare, last):
-            last = code.end(other.end())
-        return start, last
-    held = [(opening, kind) for opening, kind in _outward(code, start) if kind]
-    opening = next((opening for opening, kind in held if kind == how == "bound"), None)
-    if how == "bound" and code.suffix not in INDENTED:
-        if opening is not None:
-            first, body = opening, BODY.match(code.bare, code.closing[opening] + 1)
-        else:
-            first, body = start, re.compile(r"\s*(?P<sign>=>)").match(code.bare, end)
-        if body and code.bare[body.start("sign")] == "{":
-            return first, code.end(body.start("sign"))
-        if body:
-            inside = body.end() + len(re.match(r"\s*", code.bare[body.end():body.end() + 200])[0])
-            return first, code.end(inside) if code.bare[inside:inside + 1] == "{" else inside + len(code.block(inside))
-    if opening is not None and code.python:
-        first = code.bare.rfind("\n", 0, opening) + 1
-        return first, _below(code, first, len(code.bare[first:]) - len(code.bare[first:].lstrip()))
-    return block_around(code, held[-1][0] if held else start)[:2]
-
-
-def _behind(code: Code, start: int) -> int:
-    """Where the value ends that a name is given here."""
-    return code.until(start) if (body := _header(code, start)) is None else body
-
-
-def in_force(code: Code, name: str, at: int | None) -> tuple[str, int, int] | None:
-    """How and where a file gives a name what it stands for at a place, or at the file's top: the closest block around the place decides, and in it what
-    stands last before the place. A value that uses the name itself, as in `list = wrap(list)`, uses what that stood for until then."""
-    held = []
-    for how, start, end in _given(code, name):
-        first, last = _reach(code, how, start, end) if how not in MEMBERS.values() else (0, -1)
-        if first <= at < last if at is not None else first == 0 and last == len(code.bare):
-            held.append((first, at is None or start <= at, start, (how, start, end)))
-    for first, before, start, given in sorted(held, reverse=True):
-        if at is None or not (code.suffix in STEPWISE and first and not before) and not (given[0] in ("assigned", "taken") and start < at < _behind(code, start)):
-            return given
-    return None
-
-
-def _under_condition(code: Code, how: str, start: int, end: int, at: int | None) -> bool:
-    """Whether what a name is given here may be passed by on the way to a place, or to the end of the file."""
-    if not code.python:
-        return bool(re.search(r"(?:\)|\belse)\s*$", code.bare[max(0, start - 100):start]))
-    line, indent = code.margins[bisect_right(code.margins, (start, sys.maxsize)) - 1]
-    block, _, header = block_around(code, start)
-    above = code.margins[bisect_right(code.margins, (block, sys.maxsize)) - 1][1] if header else -1
-    outer = min((depth for begins, depth in code.margins if begins > block and depth > above and begins <= line), default=indent)
-    return indent > outer and not (at is not None and line <= at < _below(code, line, indent - 1))
-
-
-def rivals(code: Code, name: str, given: tuple[str, int, int]) -> list[tuple[str, int, int]]:
-    """What else gives a name a value for which one place already does, in the same block or further inside, where it is no other variable of that name."""
-    block = _reach(code, *given)
-    return [one for one in _given(code, name) if one != given and one[0] not in ("bound", *MEMBERS.values()) and (
-        (reach := _reach(code, *one)) == block or not code.python and block[0] <= reach[0] and reach[1] <= block[1] and not OWN_NAME.search(code.bare[max(0, one[1] - 100):one[1]])
-        and not re.match(r"[ \t]*:=", code.bare[one[2]:one[2] + 10]))]
-
-
-def settled(code: Code, name: str, given: tuple[str, int, int], at: int | None) -> bool:
-    """Whether what gives a name its value at a place does so for certain, and nothing under a condition replaces that before."""
-    others, block = rivals(code, name, given), _reach(code, *given)
-    return not others or not _under_condition(code, *given, at) and not any(
-        (at is None or one[1] < at) and one[1] > given[1] and (_reach(code, *one) != block or _under_condition(code, *one, at)) for one in others)
 
 
 def _reaches(code: Code, start: int, at: int | None) -> bool:

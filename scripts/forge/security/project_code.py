@@ -15,16 +15,19 @@ from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
 from .addresses import addresses
+from .constants import value
 from .go_names import GoNames
+from .meanings import Unsure
 from .module_files import ModuleFiles
 from .route_files import OWN_TEST, is_addressed, makes_routes
+from .running_names import SAME, Running, running
 from .rust_paths import CRATE, RustPaths
-from .scanned_code import INLINE, Answer, Code, first_mark, written
-from .script_names import EXPORTS, SELF, ScriptNames
+from .scanned_code import Answer, Code, first_mark, written
+from .script_names import CLASS, EXPORTS, SELF, ScriptNames
 
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
 TESTS = re.compile(r"\b(?:describe|it|test|expect|suite|beforeEach|supertest|pytest|unittest)\b\s*[.(]|\bassert\b|\btesting\.T\b|\bdef test_")
-FROM = re.compile(r"\s*(?:from\s*[\"']([^\"']+)[\"']|=\s*([\w$.]+))")
+FROM = re.compile(r"\s*(?:from\s*[\"'][^\"']+[\"']|=[^\n;]*)")
 NEEDED = re.compile(r"(?:^[ \t]*@|\b(?:Depends|Security|method_decorator)\(\s*)(\w+(?:\.\w+)*)", re.MULTILINE)
 
 DEFINED = re.compile(r"(?:\bfunction\s*\*?\s+|\b(?:const|let|var)\s+|\bdef\s+|\bfn\s+|\bfunc\s+(?:\([^)]*\)\s*)?|\bclass\s+|\bexports\.)(?P<name>[A-Za-z_$][\w$]*)\s*(?=[=(:<{]|(?:extends|implements)\b)"
@@ -37,8 +40,6 @@ WORD = re.compile(r"(?<![\w$.\"'`:])[A-Za-z_$][\w$]*(?:(?:\.|::)[A-Za-z_$][\w$]*
 LISTS = re.compile(r"^(?P<app>(?:.*/)?app)/routes\.[jt]s$")
 LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix)\s*(?P<open>\()")
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
-RECEIVERS = SELF | {"bind", "call", "as_view", "default"}  # Parts of a name that name no code of the project.
-MADE_ANSWER = re.compile(r"[)}]\s*\.\s*(\w+)\s*$")
 WRITTEN = re.compile(r"\s*(?:@|(?:async\s+)?def\b|class\b)")  # How a function or a class of Python begins.
 VIEWED = re.compile(r"[ \t]*\w+\s*(?::[^=\n]+)?=(?!=)\s*([\w.]+)\.as_view\(")
 
@@ -83,7 +84,7 @@ class Sources:
         self._read: dict[str, Code] = {}
         self.modules = ModuleFiles(self.code, self.names, self.text, self.read)
         self.go = GoNames([name for name in self.code if name.endswith(".go")], self.names, self.text, self.read)
-        self.scripts = ScriptNames(self.modules, self.read, lambda name, file: self._defined.get(name, {}).get(file, []))
+        self.scripts = ScriptNames(self.modules, self.read)
 
     def text(self, name: str) -> str:
         return written(self.root / name)
@@ -122,23 +123,25 @@ class Sources:
     @functools.cached_property
     def rust(self) -> RustPaths:
         crates = {own[1]: PurePosixPath(name).parent.as_posix().removeprefix(".") for name in self.names if PurePosixPath(name).name == "Cargo.toml" and (own := CRATE.search(self.text(name)))}
-        return RustPaths((name for name in self.code if name.endswith(".rs")), crates, self.read, lambda name: [(file, at) for file, places in self._defined.get(name, {}).items() if file.endswith(".rs") for at in places])
+        return RustPaths((name for name in self.code if name.endswith(".rs")), crates, self.read, lambda name: [(file, at) for file, places in self.defined.get(name, {}).items() if file.endswith(".rs") for at in places])
 
     def place(self, word: str, near: str, at: int | None = None) -> tuple[str, int] | None:
-        """Where the function or class is written that a file calls so, `orders.list`, at this place in it. None where the imports and the project's own files
-        don't say it, or name several."""
-        words = re.split(r"\s*(?:\??\.|::)\s*", word)
-        if near.endswith(".rs"):
-            found = self.rust.places(words, near, at)
-        elif near.endswith(".go"):
-            found = self.go.places(words, near, at)
-        else:
-            named = [part for part in words if part not in RECEIVERS]
-            found = self.scripts.places(named, near, words[0] in SELF, at=at) if named else []
+        """Where the function or class is written that a file calls so, `orders.list`, at this place in it. None where the project's own files don't prove it."""
+        words = re.split(r"\s*(?:[?!]?\.|::)\s*", word)
+        try:
+            if near.endswith(".rs"):
+                found = self.rust.places(words, near, at)
+            elif near.endswith(".go"):
+                found = self.go.function(near, at, at + len(word)) if at is not None and re.search(r"[)}]", word) else self.go.places(words, near, at)
+            else:
+                member = words[0] in SELF and len(words) > 1
+                return self.scripts.place(words[member:len(words) - (words[-1] in SAME and len(words) > 1 + member)], near, member, at)
+        except Unsure:
+            return None
         return found[0] if len(found) == 1 else None
 
     @functools.cached_property
-    def _defined(self) -> dict[str, dict[str, list[int]]]:
+    def defined(self) -> dict[str, dict[str, list[int]]]:
         """Where every function and class is written, by its name and file."""
         found: dict[str, dict[str, list[int]]] = {}
         for file, text in self.code.items():
@@ -158,9 +161,16 @@ class Sources:
         start = first_mark(code, place[1])
         if not code.python or WRITTEN.match(code.bare, start):
             return Answer(code.block(start), file=place[0], start=start)
-        if further and (value := VIEWED.match(code.bare, start)) and (viewed := self._answer(self.place(value[1], place[0], start), False)).text:
+        if further and (made := VIEWED.match(code.bare, start)) and (viewed := self._answer(self.place(made[1], place[0], start), False)).text:
             return viewed  # `orders = Orders.as_view("orders")`
         return Answer(code.text[start:code.until(place[1])], file=place[0], start=start)
+
+    def _exported(self, file: str, name: str) -> tuple[str, int] | None:
+        """Where the function or class is written that a script gives others under a name, None where the project's own files don't prove it."""
+        try:
+            return self.scripts.exported(file, name)
+        except Unsure:
+            return None
 
     def in_front(self, text: str, near: str, at: int) -> str:
         """What the decorators and dependencies of a Python function do that stands at this place, which its own code only names."""
@@ -169,28 +179,19 @@ class Sources:
 
     def follow(self, name: str, code: Code, spans: list[tuple[int, int]]) -> Answer:
         """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
-        own, front, file, missing = [], [], "", None
-        for start, end in spans:
-            inline = INLINE.search(code.bare[start:end])
-            words: dict[str, tuple[bool, int]] = {}  # Whether each is called here, as `wrap` is in `wrap(handler)`, and where it stands.
-            for match in WORD.finditer(code.bare, start, start + inline.start() if inline else end):
-                if match[0] not in NO_NAME and len(words) < 8:
-                    words.setdefault(match[0], (bool(re.match(r"\s*\(", code.bare[match.end():end])), match.start()))
-            if name.endswith(".go") and (start, end) == spans[-1] and (whole := MADE_ANSWER.search(code.bare[start:end])):  # `orders.New(db).List`
-                found = self.go.function(name, start, end)
-                behind = self._answer(found[0] if len(found) == 1 else None)
-                own.append(behind.text)
-                file, missing, words = behind.file or file, whole[1], {}
-            answers = [] if inline or (start, end) != spans[-1] else [word for word, (called, _) in words.items() if not called] or list(words)
-            for word, (called, at) in words.items():
-                found = self.definition(word, name, at) if called or not inline else Answer()
-                if word in answers:
-                    own.append(found.text)
-                    file, missing = found.file or file, word
-                    front.append(self.in_front(found.text, found.file, found.start))
-                else:
-                    front.append(found.text)
-        return Answer("\n".join(filter(None, own)), "\n".join(filter(None, front)), None if any(own) else missing, file)
+        if len(spans) > 1 and code.bare[spans[-1][0]] == "{":  # `app.get("/orders", list, { beforeHandle: signedIn })`
+            spans = [*spans[:-2], spans[-1], spans[-2]]
+        *before, last = [running(code, *span) for span in spans] or [Running()]
+        front = [*(one for each in before for one in each.names), *last.front]
+        word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
+        behind = self._function(word, name, at) if word else Answer()
+        first = [*(self._function(*one).text for one in ((word, name, at) for word, at in front)), self.in_front(behind.text, behind.file, behind.start)]
+        return Answer(behind.text, "\n".join(filter(None, first)), None if behind.text else re.sub(r"\s+", "", word) or last.unread or None, behind.file)
+
+    def _function(self, word: str, near: str, at: int) -> Answer:
+        """What a function does that a route names. A class is none in a script, and what one of its methods checks says nothing about another."""
+        place = self.place(word, near, at)
+        return Answer() if place and self.read(place[0]).script and CLASS.match(self.read(place[0]).bare, place[1]) else self._answer(place)
 
     def exports(self, name: str) -> Iterator[tuple[str, int, Answer]]:
         """What a script hands out: each name, where it stands and the code behind it."""
@@ -200,13 +201,13 @@ class Sources:
                 close = code.end(match.start("list"))
                 source = FROM.match(code.text, close + 1)
                 for start, end in code.parts(match.start("list")):
-                    own, _, given = code.text[start:end].partition(" as ")
-                    found = self.scripts.exported(name, given.strip() or own.strip()) if not source or source[1] else []
-                    text = (self.definition(source[2], name, start) if source and source[2] else self._answer(found[0] if len(found) == 1 else None)).text
+                    own, _, given = re.sub(r"\s*:\s*", " as ", code.text[start:end]).partition(" as ")
+                    text = self._answer(self._exported(name, given.strip() or own.strip())).text
                     yield given.strip() or own.strip(), start, Answer(code.text[match.start():source.end() if source else close + 1] + "\n" + text, missing=None if text else own.strip())
                 continue
             answer = Answer(code.block(match.start()))
-            if not match["function"] and not match["its"]:  # A value, which may only name the function.
-                behind = self.follow(name, code, [(match.end(), match.start() + len(answer.text))])
+            start = value(code, match.end()) if match["name"] else match.end()
+            if not match["function"] and not match["its"] and start is not None:  # A value, which may only name the function.
+                behind = self.follow(name, code, [(start, match.start() + len(answer.text))])
                 answer = behind._replace(text=f"{answer.text}\n{behind.text}")
             yield match["named"] or match["name"] or match["common"] or "default", match.start(), answer

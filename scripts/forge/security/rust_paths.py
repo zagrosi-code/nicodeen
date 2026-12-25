@@ -1,20 +1,34 @@
-"""Find the function to which a path of Rust leads, such as `admin::list`, by what a file takes with `use` and by the files that are modules."""
+"""Find the function to which a path of Rust leads, such as `admin::list`, by what a file takes with `use` and by the files that are modules.
+
+Of several ways that a path can go, none is taken."""
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
+import functools
 import posixpath
 import re
+from typing import NamedTuple
 
-from . import constants as _constants
+from . import meanings as _meanings
+from .meanings import Unsure
 from .scanned_code import Code
 
 Place = tuple[str, int]  # A file and where in it.
 USE = re.compile(r"\buse\s+(?=[\w:{])")
 CRATE = re.compile(r"^\s*\[package\][^\[]*?^\s*name\s*=\s*\"([^\"\n]+)\"", re.MULTILINE)
 TOPS = ("lib", "main", "mod")  # Files that are the module of their folder.
+PUBLIC = re.compile(r"\bpub\b(?:\s*\([^)\n]*\))?(?:\s+(?:async|const|unsafe))*\s*\Z")
 METHODS = re.compile(r"\b(?:trait\s+(?P<trait>\w+)|impl\b(?:\s*<[^{;]*?>)?\s*(?:[^{;]*?\sfor\s+)?&?(?:\w+::)*(?P<type>\w+))[^{;}]*$")  # What stands in front of a type's functions.
+
+
+class Used(NamedTuple):
+    """What a `use` gives a file, or a block of it: a name, "*" for all of a module, and the path that it stands for."""
+    name: str
+    path: list[str]
+    first: int  # From where to where it does.
+    last: int
 
 
 def _taken(code: Code, start: int, end: int, front: list[str]) -> Iterator[tuple[str, list[str]]]:
@@ -42,7 +56,7 @@ class RustPaths:
         self.named: dict[str, list[str]] = defaultdict(list)  # The modules by their own names.
         for module in self.modules:
             self.named[module.rpartition("/")[2]].append(module)
-        self._uses: dict[str, tuple[dict[str, list[str]], list[list[str]]]] = {}
+        self._uses: dict[str, list[Used]] = {}
         self._found: dict[tuple[str, tuple[str, ...], int | None], list[Place]] = {}
 
     def places(self, words: list[str], near: str, at: int | None = None) -> list[Place]:
@@ -56,7 +70,7 @@ class RustPaths:
 
     def own(self, words: list[str], near: str) -> bool:
         """Whether a path leads into another module of this project, also where the function at its end is not found."""
-        path = [*self._used(near)[0].get(words[0], words[:1]), *words[1:]]
+        path = [*next((one.path for one in self._used(near) if one.name == words[0]), words[:1]), *words[1:]]
         return path[0] in ("crate", "self", "super") or self._leads(path[:-1], near)[0] != self._module(near)
 
     @staticmethod
@@ -64,18 +78,18 @@ class RustPaths:
         folder, _, stem = file.removesuffix(".rs").rpartition("/")
         return folder if stem in TOPS else f"{folder}/{stem}".lstrip("/")
 
-    def _used(self, file: str) -> tuple[dict[str, list[str]], list[list[str]]]:
-        """The paths that a file's own names stand for, and the modules of which it takes everything."""
+    def _used(self, file: str) -> list[Used]:
+        """What a file takes with `use`."""
         if file not in self._uses:
-            code, names, whole = self.read(file), {}, []
-            for use in USE.finditer(code.bare):
-                for name, words in _taken(code, use.end(), code.bare.find(";", use.end()) % (len(code.bare) + 1), []):
-                    if name == "*":
-                        whole.append(words[:-1])
-                    else:
-                        names[name] = words
-            self._uses[file] = names, whole
+            code = self.read(file)
+            self._uses[file] = [Used(name, words[:-1] if name == "*" else words, *_meanings.block(code, use.start())) for use in USE.finditer(code.bare)
+                                for name, words in _taken(code, use.end(), code.bare.find(";", use.end()) % (len(code.bare) + 1), [])]
         return self._uses[file]
+
+    def _paths(self, file: str, name: str, at: int | None) -> list[list[str]]:
+        """The paths for which a name, or "*", stands at a place of a file, or at its top."""
+        found = [one.path for one in self._used(file) if one.name == name and (one.first <= at < one.last if at is not None else (one.first, one.last) == _meanings.WHOLE)]
+        return [path for number, path in enumerate(found) if path not in found[:number]]
 
     def _root(self, near: str) -> str:
         """The module at the top of the package to which a file belongs."""
@@ -133,32 +147,52 @@ class RustPaths:
             found = [at for at in found if around.issuperset(code.around(at)) and not METHODS.search(code.bare[max(0, (opening := next(code.around(at), 0)) - 300):opening])]
         return [(file, at) for at in found]
 
-    def _places(self, words: list[str], near: str, at: int | None) -> list[Place]:
-        names, _ = self._used(near)
-        if words[0] in ("self", "Self"):
-            words = [self._type(self.read(near), at) if at is not None else "", *words[1:]]
-        if not words[0] or len(words) == 1 and at is not None and (_constants.in_force(self.read(near), words[0], at) or [""])[0] in ("assigned", "taken", "bound"):
-            return []  # A variable, which can hold any function.
+    def _whole(self, words: list[str], near: str, at: int | None) -> list[str]:
+        """The path that a file means by these words, with what its `use` puts in front of the first: none where that is not clear."""
         path = words
         for _ in range(4):  # `use crate::shop; use shop::orders;`
-            if path[0] not in names or names[path[0]] == path[:1]:
+            taken = self._paths(near, path[0], at)
+            if len(taken) > 1:
+                return []
+            if not taken or taken[0] == path[:1]:
                 break
-            taken = names[path[0]]
-            path = [*taken, *path[1:]]
-            if taken[0] == words[0]:
+            path = [*taken[0], *path[1:]]
+            if taken[0][0] == words[0]:
                 break
+        return path
+
+    @functools.cached_property
+    def _types(self) -> Counter[str]:
+        """How often the project writes a type of each name."""
+        return Counter(name for held in self.modules.values() for file in held for name in re.findall(r"\b(?:struct|enum|union|trait|type)\s+(\w+)", self.read(file).bare))
+
+    def _stars(self, near: str, at: int | None) -> Iterator[list[str]]:
+        """The modules of this project of which a file takes all."""
+        for way in self._paths(near, "*", at):
+            if (path := self._whole(way, near, at)) and not self._leads(path, near)[1]:
+                yield way
+
+    def _places(self, words: list[str], near: str, at: int | None) -> list[Place]:
+        if words[0] in ("self", "Self"):
+            words = [self._type(self.read(near), at) if at is not None else "", *words[1:]]
+        try:
+            given = _meanings.meaning(self.read(near), words[0], at) if len(words) == 1 else None
+        except Unsure:
+            return []
+        if not words[0] or given and given.how not in ("imported", "declared"):
+            return []  # A variable can hold any function.
+        if not (path := self._whole(words, near, at)):
+            return []
         module, rest = self._leads(path[:-1], near) if len(path) > 1 else ("", [])
         files = self.modules.get(module, []) if len(path) > 1 else [near]
-        for file in files:
-            if found := self._within(file, rest[-1] if rest else "", path[-1], at if file == near else None):
-                return found
+        if found := [place for file in files for place in self._within(file, rest[-1] if rest else "", path[-1], at if file == near else None)]:
+            return found
+        found, inner = [], [*rest, path[-1]]
         for file in files:  # What a module takes from another it can hand on: `pub use routes::router;`.
-            taken, whole = self._used(file)
-            inner = [*rest, path[-1]]
-            ways = [[*taken[inner[0]], *inner[1:]]] if inner[0] in taken else [[*front, *inner] for front in whole]
-            for way in ways:
-                if found := self.places(way, file):
-                    return found
-        if rest:  # `Orders::list`, where another file writes this function of the type.
-            return [place for place in self.written(path[-1]) if place in self._within(place[0], rest[-1], path[-1])]
-        return []
+            here = at if file == near else None
+            found += [place for way in self._paths(file, inner[0], here) for place in self.places([*way, *inner[1:]], file)] if len(path) > 1 else []
+            found += [place for way in self._stars(file, here) for place in self.places([*way, *inner], file)
+                      if way[:1] == ["super"] or PUBLIC.search(self.read(place[0]).bare, max(0, place[1] - 60), place[1])]
+        if not found and rest and self._types[rest[-1]] < 2:
+            return [place for place in self.written(path[-1]) if place in self._within(place[0], rest[-1], path[-1])]  # `Orders::list`, where another file writes this function of the type.
+        return list(dict.fromkeys(found))

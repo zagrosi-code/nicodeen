@@ -123,7 +123,7 @@ def units(project: Path, target: Path | None) -> tuple[list[Plan], dict[str, str
         elif unit.error:
             others[split] = unit.error
         elif split in manifest.ownership.adopted:
-            others[split] = "is code that is not taken over yet"
+            others[split] = "is code that is not taken over yet" if unit.state == "missing" else f"waits until adopt check --area {split} finds nothing left to settle"
         elif unit.state in {"missing", "unplanned"}:
             others[split] = "has no plan yet"
         elif unit.state == "finishing":

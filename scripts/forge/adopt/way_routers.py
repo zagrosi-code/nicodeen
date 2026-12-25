@@ -1,7 +1,7 @@
-"""Tell a router that the program starts from one that is handed over, so that no address passes for whole that may lack its beginning.
+"""Find what makes each router of a project, so that no address passes for whole that may lack its beginning.
 
-`app = FastAPI()` starts one. A parameter, what a loop takes in turn, `APIRouter()` and what a function of the project hands
-back answer wherever a call hangs them up. `Mounts` looks for that call; where it finds none, `handed` says that it is missing."""
+`app = FastAPI()` starts one. A parameter, `APIRouter()` and a list of routes answer wherever a call hangs them up: `maker` says so, `Mounts` looks for that
+call, and `Uses` follows the router from here to see whether anything else is done with it."""
 
 from __future__ import annotations
 
@@ -13,19 +13,23 @@ from typing import NamedTuple
 from ..security import addresses as _addresses
 from ..security import constants as _constants
 from ..security import go_routes as _go_routes
-from ..security import project_code as _project_code
+from ..security import meanings as _meanings
+from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
-from ..security import script_names as _script_names
 from ..security import script_routes as _script_routes
 from .way import Project
 
-PY_ROUTER = re.compile(r"^[ \t]*(?:self\.)?(?P<name>\w+)\s*(?::[^=\n]{1,80})?=\s*(?:\w+\.)*(?P<maker>\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Starlette|Application|RouteTableDef)|Api|Namespace(?=\(\s*[\"']))(?P<open>\()", re.MULTILINE)
+PY_MAKER = re.compile(r"(?:\w+\.)*(?P<maker>\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Starlette|Application|RouteTableDef)|Api|[nN]amespace(?=\(\s*[\"']))(?P<open>\()")
+PY_ROUTER = re.compile(rf"^[ \t]*(?:self\.)?(?P<name>\w+)\s*(?::[^=\n]{{1,80}})?=\s*{PY_MAKER.pattern}", re.MULTILINE)
+PY_WAITS = re.compile(r"Router|Blueprint|amespace|RouteTableDef|^Api$|Ninja")
 MAKES = re.compile(r"Router\b|\b(?:[eE]xpress|Application|Hono|OpenAPIHono|[fF]astify\w*|Elysia|Koa\w*|polka|restify)\b|\brequire\([^()\n]*\)\s*\(")  # Without one of these no script makes a router.
 EXPRESS = re.compile(r"\b(?:express|koa|koa-router|@koa/router)\b")
 GO_MAKES = re.compile(r"[\w.]+\.(?:NewRouter|NewServeMux|NewMux|Default|New)\(")
 IN_FRONT = re.compile(r"(?:[\w$]+\s*\??\.\s*)*$")
-STEPS = 5  # From one name for a router to the next.
+ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
+SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
+TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entry of Django's tables begins.
 SERVES = re.compile(r"\bNestFactory\s*\.\s*create\s*[(<]")
 NEST = re.compile(r"\b(?:create|use)(?:Express|Koa)Server\s*(?P<server>\()|\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
 
@@ -63,6 +67,33 @@ def nest(project: Project) -> Nest:
     return Nest(f"/{prefixes.pop()}" if proven else "", sure and (proven or not prefixes), apart)
 
 
+def given(code: _scanned_code.Code, word: str, at: int | None = None) -> tuple[str, int, int]:
+    """How and where a file gives a name, or a member such as `this.router`, what it stands for at a place, or at its top, as `meanings` says it: "imported" also
+    with `require`, "unclear" where that is not certain, and "" where the file gives it nothing."""
+    if not (found := _meanings.giver(code, word, at)):
+        return "unclear" if _meanings.near(code, word, at) else "", 0, 0
+    end = found.end if found.how != "taken" else code.closing[next(code.around(found.start))] + 1
+    return "imported" if found.how in ("assigned", "taken") and _constants.REQUIRED.match(code.bare, end) else found.how, found.start, found.end
+
+
+class Made(NamedTuple):
+    """What gives a file a router: the call that makes it, or the name of what a function takes."""
+    file: str
+    start: int
+    end: int
+    waits: bool  # Whether its routes answer only where another call hangs it up.
+    name: str = ""
+    taken: bool = False
+    place: int = -1  # Where it gets its name.
+
+
+class On(NamedTuple):
+    """The router on which something stands: the file that gives it its name, that name, and the place there, -1 where this is not certain."""
+    file: str
+    name: str
+    place: int = -1
+
+
 class Routers:
     """The names of a project's routers, and where each comes from."""
 
@@ -82,13 +113,18 @@ class Routers:
     def made(code: _scanned_code.Code) -> set[str]:
         return {match["name"] for made in (_script_routes.TYPED, _route_files.MADE) for match in made.finditer(code.text) if match["name"]} if MAKES.search(code.text) else set()
 
-    @functools.cache
-    def waiting(self, file: str) -> set[str]:
-        """The names of the routers that this file makes for another call to hang up."""
-        text = self.sources.code[file]
-        if file.endswith(".py"):
-            return {match["name"] for match in PY_ROUTER.finditer(text) if re.search(r"APIRouter|Blueprint|Namespace", match["maker"])}
-        return {match["name"] for match in _route_files.MADE.finditer(text) if "Router(" in match[0]} if EXPRESS.search(text) or EXPRESS.search(self.project.above(file)) else set()
+    @functools.cached_property
+    def roots(self) -> set[str]:
+        """The tables with which Django begins, as the settings name them."""
+        code = self.sources.code
+        named = [(name, match[1]) for name, text in code.items() if name.endswith(".py") and "ROOT_URLCONF" in text for match in ROOT.finditer(text)]
+        found = {self.sources.modules.file(self.sources.modules.python(module, name), name) for name, module in named}
+        return set() if any("FORCE_SCRIPT_NAME" in text and SCRIPT_NAME.search(text) for name, text in code.items() if name.endswith(".py")) else {name for name in found if name}
+
+    @functools.cached_property
+    def decorated(self) -> set[str]:
+        """The names that `app.decorate("authenticate", …)` of Fastify gives an application."""
+        return {match[1] for text in self.sources.code.values() if "decorate(" in text for match in re.finditer(r"\bdecorate\(\s*[\"'](\w+)[\"']", text)}
 
     def written(self, file: str, at: int) -> str:
         """The router on which the call stands whose arguments open here, as the file writes it: `this.app`."""
@@ -96,58 +132,78 @@ class Routers:
         on, start, _ = code.before(at)
         return IN_FRONT.search(code.bare, max(0, start - 100), start)[0] + on if on else ""
 
-    def handed(self, file: str, word: str, at: int, steps: int = STEPS) -> bool:
-        """Whether a router comes from elsewhere, so that its routes answer where that hangs it up. What nothing in the project says anything about does not."""
-        head, *rest = re.split(r"\s*\??\.\s*", word)
-        if not head or not steps:
-            return bool(head)
+    def origin(self, file: str, word: str, at: int | None = None) -> On:
+        """Where a router gets the name by which a file calls it at a place, or at its top."""
+        (how, start, _), name = given(self.sources.read(file), word, at), re.split(r"\W+", word)[-1]
+        if how not in ("", "unclear", "imported"):
+            return On(file, name, start)
+        made, own = self.project.origin(file, name)
+        place = -1 if how != "imported" else start if made == file else _meanings.place(self.sources.read(made), own)
+        return On(made, own, place)
+
+    def tabled(self, file: str, at: int) -> bool:
+        """Whether what opens here is an entry of Django's tables, which hang by the file in which they stand."""
+        code = self.sources.read(file)
+        return _python_routes.django(code) and bool(TABLED.search(code.bare, max(0, at - 20), at))
+
+    def maker(self, file: str, word: str, at: int) -> Made | None:
+        """What certainly gives a file the router which it calls so at a place, or on which the call without a name stands whose arguments open here."""
+        code, (head, *rest) = self.sources.read(file), re.split(r"\s*\??\.\s*", word)
+        if file.endswith(".rs"):
+            return Made(file, at, at, False)  # `RustUses` finds it from here.
         if file.endswith(".go"):
-            return self._handed_go(file, word, at, steps)
-        code = self.sources.read(file)
-        if head in _script_names.SELF and rest:
-            given = [match.end() for match in re.finditer(rf"\b(?:this|self)\s*\.\s*{re.escape(rest[0])}\s*(?::[^=\n]+)?=(?!=)\s*|^[ \t]+(?:(?:public|private|protected|readonly|static)\s+)*{re.escape(rest[0])}\s*(?::[^=\n]+)?=(?!=)\s*",
-                                                           code.bare, re.MULTILINE)]
-            return not given or rest[0] in self.waiting(file) or any(self._comes(file, start, steps - 1) for start in given)
-        made, own = self.project.origin(file, head)
-        if own in self.waiting(made):
-            return True
-        code = self.sources.read(made)
-        how, _, end = _constants.in_force(code, own, at if made == file else None) or ("", 0, 0)
-        value = _constants.value(code, end) if how == "assigned" else None
-        return how in ("bound", "taken") or value is not None and self._comes(made, value, steps - 1)
+            return self._maker_go(file, word, at)
+        if not head:
+            return self.made_at(file, code.begins(at)) or self.made_at(file, code.begins(code.before(at)[1])) or self._listed(file, at)
+        if head not in _meanings.SELF:
+            word, rest = head, [] if code.python and rest == ["router"] else rest  # aiohttp's `app.router` has the application's own routes.
+        on = self.origin(file, word, at)
+        one = _meanings.giver(self.sources.read(on.file), word if on.file == file else on.name, at if on.file == file else None) if on.place >= 0 else None
+        if one and one.how == "imported":  # `web.get("/orders", list)`
+            return self._listed(file, at)
+        if not one or head not in _meanings.SELF and rest or one.how not in ("assigned", "bound"):
+            return None
+        value = _constants.value(self.sources.read(on.file), one.end) if one.how == "assigned" else None
+        return Made(on.file, one.start, one.end, True, on.name, True, one.start) if one.how == "bound" else self.made_at(on.file, value, on.name, one.start) if value is not None else None
 
-    def _comes(self, file: str, start: int, steps: int) -> bool:
-        """Whether what stands here is a router from elsewhere: another name of one, or what a function or class of the project gives."""
+    def _listed(self, file: str, at: int) -> Made | None:
+        """The list around a route, or the route itself, `{ method, path, handler }`, which a call hangs up."""
         code = self.sources.read(file)
-        named = _script_names.NAMED.match(code.bare, start)
-        if not named or named["word"] in _project_code.NO_NAME:
-            return False
-        if not named["open"]:
-            return self.handed(file, named["word"], start, steps)
-        front = named["word"].rpartition(".")[0].strip(" ?\t")  # `const api = app.basePath("/api")`
-        return self.sources.place(named["word"], file, start) is not None or bool(front) and re.split(r"\W+", front)[-1] in self.named(file) and self.handed(file, front, start, steps)
+        opening = next((one for one in code.around(at) if code.bare[one] == "["), at if code.bare[at] == "{" else None)
+        return None if opening is None else Made(file, opening, code.closing[opening] + 1, True)
 
-    def _handed_go(self, file: str, word: str, at: int, steps: int) -> bool:
+    def default(self, file: str, word: str) -> bool:
+        """Whether a router is the one that Go's `net/http` has itself, and that the project hands to nothing."""
+        return file.endswith(".go") and self.sources.go.imports(file).get(word) == "net/http" and not any(".DefaultServeMux" in text for text in self.sources.code.values())
+
+    def made_at(self, file: str, start: int, name: str = "", place: int = -1) -> Made | None:
+        """The router that a call makes which begins here."""
+        code = self.sources.read(file)
+        start = re.compile(r"(?:await\s+)?").match(code.bare, start).end()
+        if file.endswith(".py"):
+            made = PY_MAKER.match(code.bare, start)
+            return Made(file, start, code.end(made.start("open")) + 1, bool(PY_WAITS.search(made["maker"])), name, place=place) if made else None
+        made = _route_files.MAKER.match(code.text, start)
+        waits = bool(made) and "Router(" in made[0] and bool(EXPRESS.search(code.text) or EXPRESS.search(self.project.above(file)))
+        return Made(file, start, code.end(made.end() - 1) + 1, waits, name, place=place) if made else None
+
+    def _maker_go(self, file: str, word: str, at: int) -> Made | None:
         code, name = self.sources.read(file), word.rpartition(".")[2].strip()
         scope = _scanned_code.scope_at(self.go_scopes(file), name, at)
-        if scope.end and scope.made:
-            return False
-        name = scope.on or name
-        how, start, _ = _constants.in_force(code, name, at) or ("", 0, 0)
-        if how in ("assigned", "taken", "bound") and (scope.end or "." not in word):
-            value = self.sources.go.value(file, start) if how != "bound" else None
-            return not value or self._made_elsewhere(file, value[0], steps)
-        given = [(other, match.end()) for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())
-                 for match in re.finditer(rf"(?<!\w){re.escape(name)}\s*(?::?=(?!=)|:(?!=))\s*", self.sources.read(other).bare)]
-        return any(self._made_elsewhere(*one, steps) for one in given) if given else "." in word or bool(scope.end)
-
-    def _made_elsewhere(self, file: str, start: int, steps: int) -> bool:
-        """Whether Go gives a name or a field a router here that something else made."""
-        code = self.sources.read(file)
-        if GO_MAKES.match(code.bare, start):
-            return False
-        named = re.compile(r"\w+(?:\.\w+)*(?=\s*[\n,;}])").match(code.bare, start)
-        return not named or self.handed(file, named[0], start, steps - 1)
+        made = _route_files.GO_MADE.match(code.bare, scope.start) if scope.end else None
+        if made and (outer := made["on"] if made["group"] else made["outer"]):  # A group is a part of the router on which it stands: `r.Route("/orders", func(r chi.Router) {`
+            return self._maker_go(file, outer, scope.start - 1) if _go_routes.certain(code, scope, word, at) else None
+        if "." not in word and _meanings.near(code, name, at):
+            if not (one := _meanings.giver(code, name, at)):
+                return None
+            if one.how == "bound":
+                return Made(file, one.start, one.end, True, name, True, one.start)
+            places = [(file, value)] if one.how == "assigned" and (value := _constants.value(code, one.end)) is not None else []
+        else:  # A member of a type, or a name that the whole package has.
+            near = {other: self.sources.read(other).bare for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())}
+            places = [(other, match.end()) for other, bare in near.items() for match in re.finditer(rf"(?<!\w){re.escape(name)}\s*(?::?=(?!=)|:(?!=))\s*", bare)]
+        made = GO_MAKES.match(self.sources.read(places[0][0]).bare, places[0][1]) if len(places) == 1 else None
+        return Made(*places[0], self.sources.read(places[0][0]).end(made.end() - 1) + 1, False, name) if made else None
 
     @functools.cache
     def go_scopes(self, file: str) -> list[_scanned_code.Scope]:

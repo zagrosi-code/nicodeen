@@ -128,6 +128,11 @@ def test_several_agents_can_build_on_an_area(root):
     assert forge.parallel_choice.units(root / PRODUCT, root) == ([], {"02-gift": "has no plan yet"})
     assert adopt(root, "area", "health", "--covers", "/health", "--later")[0] == 0
     assert forge.parallel_choice.units(root / PRODUCT, root)[1]["03-health"] == "is code that is not taken over yet"
+    edit(root, SENTENCES, "whoever put it there.\n", "whoever put it there.\n- REQ-CART-03: The cart holds each product once.\n")
+    edit(root, MANIFEST, "REQ-CART-02", "REQ-CART-02, REQ-CART-03")
+    edit(root, SPEC, "### REQ-CART-02 Empty the cart", "### REQ-CART-03 Hold a product once\n\n- Ways in: `POST /cart`\n- Code: `src/cart.ts#addItem`\n- Proof: none: no test adds one twice\n\n### REQ-CART-02 Empty the cart")
+    waits = forge.parallel_choice.units(root / PRODUCT, root)[1]
+    assert waits["01-cart"] == "waits until adopt check --area 01-cart finds nothing left to settle" and waits["02-gift"] == "waits for 01-cart"
 
 
 def test_a_build_says_what_is_wrong_with_the_records_of_an_area(root):

@@ -12,7 +12,7 @@ import re
 
 from .caller_checks import Door
 from .project_code import Sources
-from .python_routes import ADDED, DECORATOR, DJANGO, DJANGO_FILE, django_answers
+from .python_routes import ADDED, DECORATOR, DJANGO, django, django_answers
 from .route_files import JS, METHODS
 from .rust_routes import RUST_ROUTE
 from .scanned_code import Code
@@ -71,7 +71,7 @@ def _python(code: Code, read: Read) -> Iterator[Call]:
         spans = code.parts(call.start("open"))
         if len(spans) > 1 and "/" in code.text[slice(*spans[0])] and not read(call.start("open"), call.end()):
             yield call.start(), re.split(r"\W", call[0].rstrip("("))[-1]
-    for call in DJANGO.finditer(code.bare) if DJANGO_FILE.search(code.bare) else ():
+    for call in DJANGO.finditer(code.bare) if django(code) else ():
         spans = code.parts(call.start("open"))
         named = re.search(r"(?:\.|\bdef\s+)$", code.bare[max(0, call.start() - 40):call.start()])  # `def url(self, name)`, `storage.url(name, None)`
         if len(spans) > 1 and not named and not django_answers(code, *spans[1]) and not read(call.start("open"), call.end()):

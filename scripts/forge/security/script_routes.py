@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from . import meanings as _meanings
 from .addresses import addresses, join_address
 from .caller_checks import PUBLIC, Door
 from .project_code import Sources
@@ -61,7 +62,7 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
                 asks += code.text[at:code.end(opening) + 1]
         if (name := match["name"]) and (later := re.search(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*prefix\s*(\()", code.bare)) and (spans := code.parts(later.start(1))):
             prefix = "".join(addresses(code, *spans[0], True)[:1])  # Koa's `router.prefix("/users")` holds for all routes of the router.
-        yield Scope(0, 0, name or "", prefix, asks), match.end() - 1, end + 1
+        yield Scope(0, 0, name or "", prefix, asks, given=match.start("name")), match.end() - 1, end + 1
 
 
 def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], list[tuple[int, int]]]:
@@ -89,23 +90,25 @@ def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
 
 def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     """`app.get("/users", …)`, `router.route("/users").get(…)`, `fastify.route({ method, url, handler })` and their like."""
-    made = {match["name"]: Scope(0, 0, match["name"]) for match in TYPED.finditer(code.text)}
     own = [(scope, end) for scope, _, end in script_scopes(code)]
-    made |= {scope.name: scope for scope, _ in own if scope.name}
+    made = [scope for scope, _ in own if scope.name]
+    names = {match["name"] for match in TYPED.finditer(code.text)} | {scope.name for scope in made}
     handed = {match["name"] for match in HANDED.finditer(code.text)}
-    mounted: dict[str, list[Scope]] = {}
+    mounted: list[Scope] = []
     for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`, and there can be several.
         spans = code.parts(match.start("open"))
-        if len(spans) > 1 and (held := made.get(code.text[slice(*spans[-1])])):
+        if len(spans) > 1 and (named := code.text[slice(*spans[-1])]) in names:
+            held = (_meanings.scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
             asks = code.text[match.start():match.end()] + code.text[spans[0][1]:spans[-1][0]] + held.asks
-            mounted.setdefault(held.name, []).extend(held._replace(prefix=join_address(path, held.prefix), asks=asks) for path in addresses(code, *spans[0], False))
+            mounted += [held._replace(prefix=join_address(path, held.prefix), asks=asks, given=given) for path in addresses(code, *spans[0], False)]
     # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
-    chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in mounted.get(scope.name) or [scope]]
+    chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in _meanings.scopes_of(mounted, scope.name, scope.given) or [scope]]
     for match in ON.finditer(code.bare):
         on = match["on"]
-        if not CLIENTS.match(on) or on in made:
-            sure = 2 if on in made else 1 if ROUTERS.match(on) or on in handed else 0
-            chains.extend((sure, scope, match.end()) for scope in mounted.get(on) or [made.get(on, Scope(0, 0, on))])
+        if not CLIENTS.match(on) or on in names:
+            sure = 2 if on in names else 1 if ROUTERS.match(on) or on in handed else 0
+            given = _meanings.place(code, match[0], match.start("on")) if on in names else -1
+            chains.extend((sure, scope, match.end()) for scope in _meanings.scopes_of(mounted, on, given) or _meanings.scopes_of(made, on, given)[-1:] or [Scope(0, 0, on)])
     hono = "hono" in code.text.lower()
     for sure, scope, start in chains:
         path: list[str] | None = None

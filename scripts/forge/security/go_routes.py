@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 
+from . import meanings as _meanings
 from .addresses import addresses, join_address
 from .caller_checks import Door
 from .project_code import Sources
@@ -38,23 +39,35 @@ def _until(code: Code, at: int, end: int) -> int:
     return block_around(code, at)[1] if re.match(r"\s*:=", code.bare[end:end + 20]) else len(code.bare)
 
 
+def certain(code: Code, scope: Scope, word: str, at: int) -> bool:
+    """Whether a router is for certain the one of a scope at a place. A member such as `s.admin` is where the same function has made it, and nothing else does."""
+    if "." not in word:
+        return scope.given == _meanings.place(code, word, at) >= 0
+    begins, end = scope.given - len(word) + len(scope.name), scope.given + len(scope.name)
+    given = re.findall(rf"\.\s*{scope.name}\s*(?:,[^=\n]*)?=(?!=)", code.bare)
+    return code.bare[begins:end] == word and len(given) == 1 and [*code.around(at)][-1:] == [*code.around(begins)][-1:]
+
+
 def go_scopes(code: Code) -> list[Scope]:
     """The routers and groups that a file makes or is given, each with the address it begins with there."""
     text, bare = code.text, code.bare
     scopes: list[Scope] = []
     for match in GO_MADE.finditer(bare):
         if match["typed"]:
-            scopes.append(Scope(match.start(), _until(code, *match.span("typed")), match["typed"], on=match["typed"], made=False))
+            scopes.append(Scope(match.start(), _until(code, *match.span("typed")), match["typed"], on=match["typed"], made=False, given=match.start("typed")))
             continue
         opening, own = match.start("open") if match["open"] else match.start("inside"), match["name"] or match["inner"] or match["outer"]
-        group, on = match["group"] or match["inside"], (match["on"] or match["outer"]).rpartition(".")[2]
+        group, front = match["group"] or match["inside"], match["on"] or match["outer"]
+        on = front.rpartition(".")[2]
         parent = scope_at(scopes, on, match.start())
+        held = parent.asks if parent.asks and certain(code, parent, front, match.start()) else ""
         spans = code.parts(opening) if group else []
         path = "".join(addresses(code, *spans[0], bool(parent.end or GO_ROUTERS.match(on)))[:1]) if spans else ""
         # A group of routes: what its making asks holds for all of them, also behind the function that adds them, as in `m.Group("/orders", func() {…}, signedIn)`.
-        asks = parent.asks + (text[match.start("on"):code.end(opening) + 1] if match["group"] else " ".join(text[slice(*span)] for span in spans if span[0] > match.end()))
+        asks = held + (text[match.start("on"):code.end(opening) + 1] if match["group"] else " ".join(text[slice(*span)] for span in spans if span[0] > match.end()))
         scopes.append(Scope(match.start(), _until(code, *match.span("name")) if match["open"] else code.end(opening), own, join_address(parent.prefix, path) if path else parent.prefix, asks,
-                            (parent.on or on) if group else own, bool(parent.end and parent.made) if group else True))
+                            (parent.on or on) if group else own, bool(parent.end and parent.made) if group else True,
+                            match.start("name") if match["name"] else match.start("inner") if match["inner"] else _meanings.place(code, own, match.start())))
     return scopes
 
 
@@ -68,7 +81,7 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         links = [(link, at, opening, code.parts(opening)) for link, at, opening in code.links(match.end())]
         named = [verb or word for link, _, opening, _ in links if link == "Methods" for word, verb in GO_NAMED.findall(text, opening, code.end(opening))]
         path = next((one for link, _, _, spans in links if link in ("Path", "PathPrefix", "Combo") and spans for one in addresses(code, *spans[0], True)), None)
-        asks, under = scope.asks, scope.prefix
+        asks, under = scope.asks if scope.asks and certain(code, scope, match["on"], match.start()) else "", scope.prefix
         for link, at, opening, spans in links:
             several = link == "Methods" and len(spans) > 1 and re.match(r"[\"`][/\"`]", text[spans[1][0]:])  # `m.Methods("GET, HEAD", "/orders", list)`
             if link not in GO_DOORS and not several or not spans:  # `g.Group("/user").Use(requireAdmin).POST("", create)` makes its group on the way.

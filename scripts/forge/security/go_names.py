@@ -1,6 +1,6 @@
 """Follow a name of Go to the function or method that it stands for, by the packages and types that the project's own files declare.
 
-`orders.List` is a function of the package `orders`, or the method of the type that the variable `orders` has at that place. Where the project does not say
+`orders.List` is a function of the package `orders`, or the method of the type that the variable `orders` has at that place. Where the project does not prove
 which one that is, as behind an interface with several types, it has no place."""
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ import posixpath
 import re
 from typing import NamedTuple
 
-from . import constants as _constants
+from . import meanings as _meanings
+from .meanings import Unsure
 from .scanned_code import Code
 
 Place = tuple[str, int]  # A file and where in it.
@@ -27,7 +28,7 @@ EMBEDDED = re.compile(r"^\s*\*?(?P<type>(?:\w+\.)?\w+)\s*(?:_*`[^`\n]*`)?\s*$", 
 TYPED = r"[ \t]+(?:\.\.\.)?\*?(?P<type>[A-Za-z_][\w.]*)"
 KIND = re.compile(rf"(?:\s*,\s*\w+)*{TYPED}")  # What stands behind a name that is given a type: `list, get Handler`.
 GIVEN = re.compile(r"\w+(?P<more>(?:[ \t]*,[ \t]*[\w*.]+)*)[ \t]*:?=(?!=)[ \t]*")
-RETURN = re.compile(r"\breturn[ \t]+")
+RETURN = re.compile(r"\breturn[ \t]+(?!nil\b)")
 STEPS = 8
 
 
@@ -83,7 +84,10 @@ class GoNames:
     def places(self, words: list[str], near: str, at: int | None = None, steps: int = STEPS) -> list[Place]:
         """Where the function is written that a file calls so at this place, or at its top."""
         *front, name = words
-        given = self._variable(near, words[0], at)
+        try:
+            given = self._variable(near, words[0], at)
+        except Unsure:
+            return self.method(self.kind(front, near, at, steps), name) if front else []
         if not front:
             if not given:
                 return list(self.functions(PurePosixPath(near).parent.as_posix()).get(("", name), ()))
@@ -95,13 +99,18 @@ class GoNames:
         return self.method(self.kind(front, near, at, steps), name)
 
     def method(self, kind: Kind | None, name: str, steps: int = STEPS) -> list[Place]:
-        """Where a type's method is written, or that of a type within it."""
+        """Where a type's method is written, or that of the one type within it that has such a method."""
         if not kind or not kind.own or not steps:
             return []
         if found := self.functions(kind.package).get((kind.name, name)):
             return list(found)
         file, held = self.structs(kind.package).get(kind.name, ("", ""))
-        return next(filter(None, (self.method(self.named(match["type"], file), name, steps - 1) for match in EMBEDDED.finditer(held))), [])
+        if re.search(rf"^\s*(?:\w+\s*,\s*)*{re.escape(name)}(?!\w)", held, re.MULTILINE):
+            return []  # A field, which can hold any function.
+        within = [self.named(match["type"], file) for match in EMBEDDED.finditer(held)]
+        direct = [found for one in within if one and one.own and (found := self.functions(one.package).get((one.name, name)))]
+        found = direct or [found for one in within if (found := self.method(one, name, steps - 1))]
+        return list(found[0]) if len(found) == 1 and (direct or all(one and one.own for one in within)) else []
 
     def named(self, text: str, near: str) -> Kind | None:
         """The type that a file calls so."""
@@ -123,9 +132,16 @@ class GoNames:
 
     def _variable(self, file: str, name: str, at: int | None) -> tuple[int, int] | None:
         """The place that gives a variable or a parameter of this name what it stands for at a place of a file, or at its top."""
-        code = self.read(file)
-        how, start, end = _constants.in_force(code, name, at) or ("", 0, 0)
-        return (start, end) if how not in ("", "imported") and not re.search(r"\b(?:func|type)\s*$", code.bare[max(0, start - 10):start]) else None
+        given = _meanings.meaning(self.read(file), name, at)
+        if not given or given.how == "declared":
+            return None
+        if (given.first, given.last) == _meanings.WHOLE and any(_meanings.near(self.read(other), name) for other in self._others(file)):
+            raise Unsure(name)
+        return given.start, given.end
+
+    def _others(self, file: str) -> list[str]:
+        """The other files of a package."""
+        return [other for other in self.folders.get(PurePosixPath(file).parent.as_posix(), ()) if other != file]
 
     def value(self, file: str, start: int) -> Block | None:
         """What a variable is given whose name begins here: in `users, orders := NewUsers(), NewOrders()` the value at its own place. Of what one call gives
@@ -140,15 +156,18 @@ class GoNames:
         return values[before] if before < len(values) in (1 - before, before + given["more"].count(",") + 1) else None
 
     def _kind(self, name: str, near: str, at: int | None, steps: int) -> Kind | None:
-        """The type of a variable at a place of a file: one of the function around it, or one of the package."""
-        files = [near, *(file for file in self.folders.get(PurePosixPath(near).parent.as_posix(), ()) if file != near)]
-        file, given = next(((file, given) for file in files if (given := self._variable(file, name, at if file == near else None))), (near, None))
-        if not given:
+        """The type of a variable at a place of a file: one of the function around it, or one of the package. What it is given later cannot change its type, and
+        nor can a function that is given its address: `NewStream(&orders)`."""
+        held = [(file, one) for file in (near, *self._others(near)) for one in _meanings.near(self.read(file), name, at if file == near else None) if one.how != "declared"]
+        own = [(file, one) for file, one in held if one.own]
+        if len(own) != 1 or any(one.how == "unclear" and self.read(file).bare[one.start - 1] != "&" for file, one in held):
             return None
-        if typed := KIND.match(self.read(file).bare, given[1]):
+        file, given = own[0]
+        code = self.read(file)
+        if typed := KIND.match(code.bare, given.end):
             return self.named(typed["type"], file)
-        value = self.value(file, given[0])
-        return self.valued(file, *value, steps) if value else None
+        value = self.value(file, given.start)
+        return self.valued(file, *value, steps) if value and (len(held) == 1 or code.bare[value[0]:value[1]].rstrip().endswith("}")) else None
 
     def valued(self, near: str, start: int, end: int | None = None, steps: int = STEPS) -> Kind | None:
         """The type of what stands here: `&Handler{db}`, `orders.New(db)`, `server.orders`."""
@@ -185,17 +204,15 @@ class GoNames:
     def _result(self, near: str, start: int, end: int, steps: int) -> Kind | None:
         """The type that a call of this function gives, first of several."""
         found = self.function(near, start, end, steps)
-        if not found:  # `orders.NewHandler(db)`, whose code is not at hand.
-            front, _, name = self.read(near).bare[start:end].strip().rpartition(".")
-            kind = self.named(f"{front}.{name.removeprefix('New')}" if front else name.removeprefix("New"), near) if name.startswith("New") and name != "New" else None
-            return kind if kind and any(own == kind.name for own, _ in self.functions(kind.package)) else None
+        if len(found) != 1:
+            return None
         file, at = found[0]
         code = self.read(file)
         if not (made := FUNCTION.match(code.bare, at)) or not (result := RESULT.match(code.bare, code.end(made.start("open")) + 1)):
             return None
         kind = self.named(result["type"], file)
         if kind and kind.own and not any(own == kind.name for own, _ in self.functions(kind.package)):  # An interface: what it hands back has a type of its own.
-            handed = {self.valued(file, match.end(), None, steps) for match in RETURN.finditer(code.bare, at, at + len(code.block(at)))} - {None}
+            handed = {self.valued(file, match.end(), None, steps) for match in RETURN.finditer(code.bare, at, at + len(code.block(at)))}
             return handed.pop() if len(handed) == 1 else kind
         return kind
 
@@ -211,14 +228,4 @@ class GoNames:
 
     def called(self, near: str, opening: int) -> list[Place]:
         """Where the function is written whose arguments begin here."""
-        code = self.read(near)
-        return self.function(near, self.begins(code, opening), opening)
-
-    @staticmethod
-    def begins(code: Code, at: int) -> int:
-        """Where the expression begins that ends here: `orders` in `orders.New(db).Routes`."""
-        while True:
-            at = re.compile(r"(?:\w|\.\s*)*$").search(code.bare, max(0, at - 300), at).start()
-            if (opened := code.opening.get(at - 1)) is None or code.bare[at - 1] == "]":
-                return at
-            at = opened
+        return self.function(near, self.read(near).begins(opening), opening)
