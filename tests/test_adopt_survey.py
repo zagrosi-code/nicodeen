@@ -659,7 +659,11 @@ def test_sign_in_is_one_area_wherever_its_pages_stand(tmp_path):
     *(({"cli.py": 'import argparse\nsub = argparse.ArgumentParser().add_subparsers()\nbring = sub.add_parser("import").add_subparsers()\nbring.add_parser("z")', "tests/test_cli.py": f"def test_it():\n    assert run({words})"}, "command import z", tested)
       for words, tested in ((["add", "z"], False), (["import", "z"], True), (["import z --merge"], True))),
     ({"app.go": 'package a\nfunc run() { g.GET("/current/user", a.GetUser) }', "app_test.go": 'package a\nfunc Test() { get("current/user") }'}, "GET /current/user", True),
-    ({"go.mod": "module x\n", "app.go": 'package a\nfunc run(a *API) { g.GET("/me", a.CurrentUser) }', "user.go": "package a\nfunc (a *API) CurrentUser() {}", "user_test.go": "package a\nfunc Test() { a.CurrentUser() }"}, "GET /me", True)])
+    ({"go.mod": "module x\n", "app.go": 'package a\nfunc run(a *API) { g.GET("/me", a.CurrentUser) }', "user.go": "package a\nfunc (a *API) CurrentUser() {}", "user_test.go": "package a\nfunc Test() { a.CurrentUser() }"}, "GET /me", True),
+    *(({"shop/urls.py": "from django.conf.urls.i18n import i18n_patterns\nfrom django.urls import path\nfrom . import views\nurlpatterns = i18n_patterns(path('', views.home), path('offers/<slug:slug>/', views.page))\n",
+        "shop/views.py": "def home(request): ...\ndef page(request, slug): ...\n", "tests/test_shop.py": f"def test_it(client):\n    {asked}\n"}, f"ALL /${{language}}/{name}", tested)
+      for asked, name, tested in (("client.get(f'/offers/{slug}/')", "offers/<slug:slug>/", True), ("client.get('/orders/')", "offers/<slug:slug>/", False), ("client.get('/')", "", True), ("'/'.join(words)", "", False))),
+    ({"config.py": "from django.urls import path\nurlpatterns = [path('done/', pick())]\n", "tests/test_done.py": "config = {}\n"}, "ALL /done/", False)])
 def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):
     write(tmp_path, files)
     listed = {one["name"]: one for one in survey(tmp_path, "--all")[1]["list"]}

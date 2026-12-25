@@ -300,7 +300,7 @@ class Mounts(Whole):
                 self._hang(part, name, opening, [""], given=match.start("what"), on=on)
         for match in LANGUAGES.finditer(code.bare):
             if "prefix_default_language" not in code.bare[match.start("open"):code.end(match.start("open"))]:
-                self._hang(Part(name, None, match.end("open"), code.end(match.start("open"))), name, match.start("open"), ["/${language}"])
+                self._hang(Part(name, None, match.end("open"), code.end(match.start("open"))), name, match.start("open"), ["/${language}/"])
         for match in PYTHON.finditer(code.bare):
             opening = match.start("open") if match["open"] else match.start("opened")
             plain, given = [], {}

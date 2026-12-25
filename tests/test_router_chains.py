@@ -100,9 +100,9 @@ FOLLOWED = {
         {"main.py": "from aiohttp import web\nfrom routes import setup_routes\napp = web.Application()\nsetup_routes(app)\nweb.run_app(app)\n", "routes.py": "from views import index\ndef setup_routes(app):\n    app.router.add_get('/list', index)\n", "views.py": "async def index(request): ...\n"},
         ["GET /list"]),
     "Django's languages": (
-        {"shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/__init__.py": "", "shop/urls.py": "from django.conf.urls.i18n import i18n_patterns\nfrom django.urls import include, path\nfrom . import views\nurlpatterns = [path('health/', views.health)]\nurlpatterns += i18n_patterns(\n    path('orders/', views.orders),\n    path('cart/', include('shop.cart')),\n)\n",
-         "shop/cart.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('add/', views.add)]\n", "shop/views.py": "def health(request): ...\ndef orders(request): ...\ndef add(request): ...\n"},
-        ["ALL /health/", "ALL /${language}/orders/", "ALL /${language}/cart/add/"]),
+        {"shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/__init__.py": "", "shop/urls.py": "from django.conf.urls.i18n import i18n_patterns\nfrom django.urls import include, path\nfrom . import views\nurlpatterns = [path('health/', views.health)]\nurlpatterns += i18n_patterns(\n    path('', views.home),\n    path('orders/', views.orders),\n    path('cart/', include('shop.cart')),\n)\n",
+         "shop/cart.py": "from django.urls import path\nfrom . import views\nurlpatterns = [path('add/', views.add)]\n", "shop/views.py": "def health(request): ...\ndef home(request): ...\ndef orders(request): ...\ndef add(request): ...\n"},
+        ["ALL /health/", "ALL /${language}/", "ALL /${language}/orders/", "ALL /${language}/cart/add/"]),
     "the prefix of routing-controllers": (
         {"package.json": EXPRESS.replace("express", "routing-controllers"), "app.ts": "import { createExpressServer } from 'routing-controllers';\nimport { Users } from './users';\ncreateExpressServer({ routePrefix: '/api', controllers: [Users] }).listen(3000);\n",
          "users.ts": "import { JsonController, Get } from 'routing-controllers';\n@JsonController('/users')\nexport class Users {\n  @Get('/:id')\n  one() {}\n}\n"},
