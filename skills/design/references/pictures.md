@@ -68,4 +68,4 @@ itself. Take the page's colours from the ones it prints, and the one bright deta
 photograph's edges into those colours with a mask, never into black.
 
 Give each `<img>` its width, height, a description of what it shows and a `background` in its own main tone, so that words on it can be read before it arrives.
-Preload the first, load the rest lazily, and keep each under 250 KB; `srcset` hands the large one to sharp screens only.
+Preload the first, [marked](motion.md#a-scene), load the rest lazily, and keep each under 250 KB; `srcset` hands the large one to sharp screens only.
