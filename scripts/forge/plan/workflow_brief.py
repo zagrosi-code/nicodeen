@@ -9,6 +9,7 @@ import unicodedata
 
 from ..changes import change_range, change_snapshot, impact, integrity, leftovers, module_names, provenance
 from ..core import models, output, recognize_tests, storage, wording
+from ..packages import package_files
 from ..project import features, handover, lesson_commands, lessons, rule_scope
 from ..pull_requests import pr_split, pull_requests
 from ..team import team, team_state
@@ -26,8 +27,8 @@ ROLLOUT = {
     "dependencies": "Check version limits, the build and a fresh installation.",
 }
 DEEP = ("sign-in or permissions", "payments", "database schema")
-BUILDS = re.compile("|".join((pr_split.PACKAGES.pattern, declared_packages.REQUIREMENTS.pattern, declared_packages.OTHERS.pattern,
-                              r"(?:^|/)(?:CMakeLists\.txt|Makefile)$")))
+# Files that say how a project is built, beside the manifests and lockfiles that `package_files` knows.
+BUILDS = re.compile(r"(?:^|/)(?:CMakeLists\.txt|Makefile|build\.sbt|settings\.gradle(?:\.kts)?|conanfile\.(?:py|txt)|vcpkg\.json|pnpm-workspace\.yaml|[^/]+\.(?:cabal|gemspec|lock|versions\.toml))$")
 PROSE = (".md", ".mdx", ".rst", ".txt")
 WORKLOAD = re.compile(r"(?<![a-z0-9])(?:bench(?:mark)?s?|perf|workloads?)(?![a-z0-9])", re.IGNORECASE)
 
@@ -85,13 +86,18 @@ def _callers(index: impact.Index, sources: dict[str, str], files: list[str], gap
     return callers, used
 
 
+def _builds(path: str) -> bool:
+    """Whether a file says what the project takes from others, or how it is built."""
+    return bool(package_files.manifest(path) or package_files.lockfile(path) or package_files.other(path) or BUILDS.search(path))
+
+
 def _why_unknown(root: Path, path: str, accepted: set[str], index: impact.Index, sure: bool) -> str | None:
     """Why nobody can say who uses a file that no import leads to; None where that is no question. It is `sure` when no import was left unread."""
     if not os.path.lexists(root / path) and path not in accepted:
         return "Not in this project, so nothing was traced"
     if (root / path).is_dir():
         return "A folder, so name the files in it to have them traced"
-    if recognize_tests.is_test_path(path) or path.endswith(PROSE) or BUILDS.search(path):
+    if recognize_tests.is_test_path(path) or path.endswith(PROSE) or _builds(path):
         return None
     if index.scripts.offered(path):
         return "Named by a package.json, so whoever uses the package may use it"
@@ -103,7 +109,7 @@ def _why_unknown(root: Path, path: str, accepted: set[str], index: impact.Index,
 
 
 def _rollout(files: list[str]) -> list[dict[str, Any]]:
-    kinds = {path: {*pull_requests.risks_of(path), *(["dependencies"] if BUILDS.search(path) else [])} for path in files if not recognize_tests.is_test_path(path)}
+    kinds = {path: {*pull_requests.risks_of(path), *(["dependencies"] if _builds(path) else [])} for path in files if not recognize_tests.is_test_path(path)}
     rows = [{"kind": kind, "files": [path for path in kinds if kind in kinds[path]], "note": note} for kind, note in ROLLOUT.items()]
     return [row for row in rows if row["files"]]
 

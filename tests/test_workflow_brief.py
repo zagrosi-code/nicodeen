@@ -331,7 +331,8 @@ def test_an_import_of_an_installed_package_is_none_of_the_project(shop):
 
 
 def test_a_package_is_known_however_a_python_project_asks_for_it(shop):
-    lines = ["pinned==1.0 \\\n    --hash=sha256:00", "extras[a,b] >= 2 ; python_version > '3'", "brackets (>=1)", "bare  # why", "built --config-setting=a=b", "address @ git+https://example.org/x.git"]
+    lines = ["pinned==1.0 \\\n    --hash=sha256:00", "extras[a,b] >= 2 ; python_version > '3'", "brackets (>=1)", "bare  # why", "built --config-setting=a=b",
+             "address @ git+https://example.org/x.git", "git+https://example.org/link.git", "wheels/x.whl", "-r listed.txt", "-e ./folder", "./dotted", "# comment"]
     toml = """[build-system]
 requires = ["builder>=1"]
 [project]
@@ -344,15 +345,16 @@ test = ["grouped", {include-group = "docs"}]
 dev-dependencies = ["uvdev"]
 [tool.poetry.dependencies]
 poetic = "^2"
+beside = {path = "../beside"}
 [tool.poetry.dev-dependencies]
 poetdev = "*"
 """
-    known = ["pinned", "extras", "brackets", "bare", "built", "address", "builder", "main", "optional", "grouped", "uvdev", "poetic", "poetdev", "locked"]
-    others = {"-r listed.txt": "listed", "-e ./folder": "folder", "./dotted": "dotted", "wheels/x.whl": "wheels", "git+https://example.org/link.git": "git", "# comment": "comment"}
-    write(shop, {"shop/forms.py": "", "dev-requirements.txt": "\n".join([*lines, *others, ""]), "pyproject.toml": toml, "lib/poetry.lock": '[[package]]\nname = "locked"\n',
-                 "old/pyproject.toml": "[project\ndependencies = ['broken']\n",
-                 **{f"blog/of_{name}.py": f"from {name} import forms\n" for name in (*known, *others.values(), "broken")}})
-    assert users(brief(shop, "shop/forms.py")) == {f"blog/of_{name}.py": "uncertain" for name in (*others.values(), "broken")}
+    known = ["pinned", "extras", "brackets", "bare", "built", "address", "builder", "main", "optional", "grouped", "uvdev", "poetic", "poetdev", "link", "locked", "numbered"]
+    others = ["listed", "folder", "dotted", "wheels", "git", "comment", "beside", "broken", "setting"]
+    write(shop, {"shop/forms.py": "", "dev-requirements.txt": "\n".join([*lines, ""]), "pyproject.toml": toml, "lib/poetry.lock": '[[package]]\nname = "locked"\n',
+                 "old/pyproject.toml": "[project\ndependencies = ['broken']\n", "odd/pyproject.toml": "[project]\nname = 3\ndependencies = ['numbered']\n",
+                 "setup.py": "setting = 1\n", **{f"blog/of_{name}.py": f"from {name} import forms\n" for name in (*known, *others)}})
+    assert users(brief(shop, "shop/forms.py")) == {f"blog/of_{name}.py": "uncertain" for name in others}
 
 
 def test_a_model_of_another_app_or_package_is_not_the_one_that_is_edited(shop):
@@ -433,7 +435,7 @@ def test_names_passed_on_by_two_wildcards_are_said_to_be_unknown(shop):
 
 @pytest.mark.parametrize("files,depth,kinds", [
     (["package.json"], "lean", ["dependencies"]), (["requirements/base.txt", "dev-requirements.txt", "setup.cfg"], "lean", ["dependencies"]),
-    (["go.mod", "uv.lock", "CMakeLists.txt"], "lean", ["dependencies"]), (["docker-compose.yml"], "lean", ["CI or deployment"]),
+    (["composer.json", "package-lock.json", "CMakeLists.txt", "shop.gemspec"], "lean", ["dependencies"]), (["go.mod", "uv.lock"], "lean", ["dependencies"]), (["docker-compose.yml"], "lean", ["CI or deployment"]),
     (["billing/charge.py"], "deep", ["payments"]), (["src/login.ts"], "deep", ["sign-in or permissions"]),
     (["src/auth_service.py"], "deep", ["sign-in or permissions"]), (["migrations/001.sql"], "deep", ["database schema"]),
     (["src/useAuth.ts"], "deep", ["sign-in or permissions"]), (["src/SSOButton.tsx"], "deep", ["sign-in or permissions"]), (["lib/refreshTokens.js"], "deep", ["sign-in or permissions"]),
@@ -443,7 +445,7 @@ def test_names_passed_on_by_two_wildcards_are_said_to_be_unknown(shop):
     ([f"src/part{number}.py" for number in range(5)], "standard", []), ([f"tests/test_part{number}.py" for number in range(5)], "lean", [])])
 def test_only_what_is_edited_decides_the_depth_and_the_rollout_notes(module, files, depth, kinds):
     rollout = module._rollout(files)
-    assert [row["kind"] for row in rollout] == kinds
+    assert {row["kind"]: row["files"] for row in rollout} == dict.fromkeys(kinds, files)
     assert module._depth(files, [], rollout, [])[0] == depth
 
 
