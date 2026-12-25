@@ -122,7 +122,8 @@ def answer(root: Path, text: str, most: int) -> dict[str, Any]:
         for file in past.commits[age].files:
             asked[file.now] = max(asked.get(file.now, (0., 0)), (share, -age))
     shown = {place.path: sources.code[place.path] for place in first}
-    finder, places = _test_finder.Tests(root, sources.names), []
+    # A link to a file is no other file of its name.
+    finder, places = _test_finder.Tests(root, {name: raw for name, raw in sources.names.items() if sources.unread.get(name) != _own_code.LINK}), []
     covered = finder.of(shown, NAMED)
     for place in first:
         text = shown[place.path]

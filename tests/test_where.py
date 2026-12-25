@@ -29,6 +29,17 @@ def test_its_tests_stand_below_a_place(shop):
     assert "    tests: tests/test_letters.py, tests/test_parcels.py\n" in run_raw("where", "letters", "customers", "--target-dir", str(shop), "--pretty").stdout
 
 
+def test_a_link_to_a_file_is_no_other_file_of_its_name(shop):
+    write(shop, {"desk/core/PriceQuote.h": "class PriceQuote {\n};\n", "tests/desk/PriceQuoteTest.cpp": "TEST(Desk, Works) {\n    PriceQuote quote;\n}\n", "desk/include/README.md": ""})
+    try:
+        (shop / "desk/include/PriceQuote.h").symlink_to("../core/PriceQuote.h")
+    except OSError:
+        pytest.skip("needs symbolic links")
+    git(shop, "add", "-A")
+    place = where(shop, "price", "quote")["places"][0]
+    assert (place["path"], place["tests"]) == ("desk/core/PriceQuote.h", ["tests/desk/PriceQuoteTest.cpp"])
+
+
 def test_what_older_changes_were_called_finds_code_that_never_says_it(forge, shop):
     report = where(shop, "Remind", "customers", "overdue")
     commit(shop, {"shop/ledger.py": '"""Sums."""\n\n\ndef rows(book):\n    return [row for row in book if row.open]\n'}, "Keep a ledger")

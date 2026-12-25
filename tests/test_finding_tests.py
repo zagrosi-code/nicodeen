@@ -96,6 +96,7 @@ ABOUT = {
     **{f"the one called {name} of many that bring it in": (
         {f"{path}/test_flow{number}{ending}": text for number in range(13)} | {f"{path}/{name}{ending}": text}, source, [f"{path}/{name}{ending}"])
        for name, ending, path, source, text in (("test_main", ".py", "tests", "shop/main.py", brings("from shop.main import PriceFilter", "PriceFilter()")),
+                                                ("test_mail", ".py", "tests", "shop/mail/__init__.py", brings("from shop.mail import PriceFilter", "PriceFilter()")),
                                                 ("index", ".test.ts", "test/unit/till", "packages/till/src/index.ts", "import { PriceFilter } from '../../../packages/till/src';\nit('works', PriceFilter);\n"))},
     "one called after it and its folder, wherever that lies": (
         {"src/lib/till/filters.ts": "export function PriceFilter() {}\nexport function priceRange() {}\n", "test/unit/till-filters.test.ts": "import { PriceFilter } from '../../src/lib/till/filters';\nit('works', PriceFilter);\n",
@@ -169,7 +170,8 @@ LAYOUTS = [("shop/billing.py", "tests/test_billing.py"), ("web/shop/billing.py",
            ("core/src/main/java/Billing.java", "core/src/integrationTest/java/BillingTests.java"), ("lib/billing.rb", "spec/billing_spec.rb"), ("app/models/billing.rb", "test/models/billing_test.rb"),
            ("till/lib/till/billing.rb", "till/test/cases/billing_test.rb"), ("src/Billing.php", "tests/BillingTest.php"), ("Shop.Api/Till/Billing.cs", "tests/Shop.Desk.Integration.Tests/Till/BillingTests.cs"),
            ("src/Shop/Billing.Totals.cs", "tests/Shop.Tests/BillingTests.cs"), ("crates/till/src/billing.rs", "crates/till/tests/billing.rs"), ("src/billing.rs", "tests/it/billing.rs"),
-           ("Sources/Shop/Billing.swift", "Tests/ShopTests/BillingTests.swift"), ("lib/shop/billing.ex", "test/shop/billing_test.exs")]
+           ("Sources/Shop/Billing.swift", "Tests/ShopTests/BillingTests.swift"), ("lib/shop/billing.ex", "test/shop/billing_test.exs"), ("till/src/Billing.cpp", "till/testsuite/src/BillingTest.cpp"),
+           ("till/billing.cc", "till/testing/billing_test.cc"), ("src/till/billing.cpp", "unittests/billing_test.cc"), ("src/billing.rs", "tests/suite/billing.rs")]
 DEFINES = {".py": "class PriceFilter: ...\n\n\ndef price(): ...\n", ".ts": "export function PriceFilter() {}\n", ".php": "class PriceFilter {}\n", ".java": "public class PriceFilter {}\n"}
 
 
@@ -186,7 +188,44 @@ def a_test(path):
 
 @pytest.mark.parametrize(("source", "test"), LAYOUTS)
 def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, source, test):
-    files = project(tmp_path, {source: "", test: a_test(test), "tests/it/main.rs": "mod billing;\n", "runtime-tests/deno/billing.test.ts": A_TEST[".ts"]})
+    files = project(tmp_path, {source: "", test: a_test(test), "tests/it/main.rs": "mod billing;\n", "tests/suite/main.rs": "mod billing;\n", "runtime-tests/deno/billing.test.ts": A_TEST[".ts"]})
+    assert forge.test_finder.Tests(tmp_path, files).of({source: ""}) == {source: [test]}
+
+
+@pytest.mark.parametrize(("source", "test", "says"), [
+    ("lib/price_card.dart", "test/price_card_test.dart", "testWidgets('shows a price', (tester) async {\n  await tester.pumpWidget(PriceCard());\n});\n"),
+    ("lib/price_cubit.dart", "test/price_cubit_test.dart", "blocTest<PriceCubit, int>(\n  'adds',\n  build: PriceCubit.new,\n);\n"),
+    ("app/models/invoice.rb", "spec/models/invoice_spec.rb", "RSpec.describe Invoice, type: :model do\n  include_examples :priced\nend\n"),
+    ("app/models/invoice.rb", "spec/models/invoice_spec.rb", "describe Invoice do\n  it { should belong_to(:account) }\nend\n"),
+    ("src/Invoice.java", "test/InvoiceTest.java", "public class InvoiceTest extends TestCase {\n    public void testTotal() {}\n}\n"),
+    ("src/Invoice.java", "test/InvoiceTest.java", "class InvoiceTest {\n    @TestFactory Stream<DynamicTest> totals() { return all(); }\n}\n"),
+    ("src/Invoice.php", "tests/InvoiceTest.php", "final class InvoiceTest extends AbstractLetterTestCase\n{\n    protected function make(): Invoice { return new Invoice(); }\n}\n"),
+    ("Shop/Invoice.m", "Tests/InvoiceTests.m", "@implementation InvoiceTests\n\n- (void)testTotal {\n}\n\n@end\n"), ("src/invoice.c", "tests/test_invoice.c", "static void test_total(void **state) {\n}\n"),
+    ("till/invoice.go", "till/invoice_test.go", 'var _ = Describe("Invoice", func() {})\n'), ("till/invoice.go", "till/invoice_test.go", "func (s *InvoiceSuite) TestTotal() {}\n"),
+    ("lib/invoice.js", "test/invoice.js", "const t = require('tap');\n\nt.test('adds', async t => {});\n"), ("lib/invoice.js", "test/invoice.js", "const tape = require('tape');\n\ntape('adds', t => t.end());\n"),
+    ("lib/invoice.ts", "lib/invoice.test.ts", "import { ruleTester } from './shared';\n\nruleTester.run('invoice', rule, { valid: [], invalid: [] });\n")])
+def test_ways_to_write_a_test(forge, tmp_path, source, test, says):
+    files = project(tmp_path, {source: "", test: says})
+    assert forge.test_finder.Tests(tmp_path, files).of({source: ""}) == {source: [test]}
+
+
+@pytest.mark.parametrize(("header", "code", "test", "says"), [
+    ("src/PriceQuote.h", "src/PriceQuote.cpp", "tests/desk/PriceQuoteTest.cpp", "TEST(Desk, Works) {\n    PriceQuote quote;\n}\n"), ("include/shop/price_quote.hpp", "src/price_quote.cc", "test/price_quote_test.cc", A_TEST[".cc"]),
+    ("till/include/price_quote.h", "till/src/price_quote.cc", "till/src/price_quote_test.cc", "TEST(Desk, Works) {\n    PriceQuote quote;\n}\n"),
+    ("Shop/PriceQuote.h", "Shop/PriceQuote.m", "Tests/Tests/PriceQuoteTests.m", "- (void)testIt {\n    [PriceQuote new];\n}\n")])
+def test_a_header_of_c_and_the_code_to_it_share_their_test(forge, tmp_path, header, code, test, says):
+    files = project(tmp_path, {header: "class PriceQuote {\n};\n", code: "class PriceQuote {\n};\n", test: says})
+    assert forge.test_finder.Tests(tmp_path, files).of({path: files[path] for path in (header, code)}) == {header: [test], code: [test]}
+
+
+@pytest.mark.parametrize(("source", "test", "says", "help"), [
+    ("app/api/routes/users.py", "tests/api/routes/test_users.py", brings("from tests.utils.users import create_user", "client.get('/users')"), "tests/utils/users.py"),
+    ("shop/views/orders.py", "tests/views/test_orders.py", brings("from tests.factories.orders import OrderFactory", "client.get('/orders')"), "tests/factories/orders.py"),
+    ("src/routes/invoices.ts", "tests/routes/invoices.test.ts", "import { paid } from '../fixtures/invoices';\nit('works', () => request(app).get('/invoices').expect(paid));\n", "tests/fixtures/invoices.ts"),
+    ("src/parse.ts", "test/parse.js", "import { parse } from '../lib/index.js';\nimport output from './fixtures/parse/output.json';\nit('works', () => expect(parse('1')).toEqual(output));\n", "test/fixtures/parse/output.json"),
+    ("src/commands/build.ts", "test/commands/build.test.ts", "import config from '../fixtures/build/config';\nit('works', () => run('build', config));\n", "test/fixtures/build/config.ts")])
+def test_a_test_may_bring_in_help_that_is_called_like_its_file(forge, tmp_path, source, test, says, help):
+    files = project(tmp_path, {source: "", test: says, help: ""})
     assert forge.test_finder.Tests(tmp_path, files).of({source: ""}) == {source: [test]}
 
 
@@ -279,7 +318,17 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
      "test/tagged_logging_test.rb": f"{A_TEST['.rb']}TaggedLogging.new(tagged_logger)\n"},
     {"lib/desks/euro/price_quote.rb": "class PriceQuote\nend\n", "lib/desks/pound/price_quote.rb": "class PriceQuote\nend\n", "test/cases/letters/price_quote_test.rb": f"{A_TEST['.rb']}PriceQuote.new\n"},
     {"lib/desks/euro/price_quote.rb": "class PriceQuote\nend\n", "lib/desks/pound/price_quote.rb": "class PriceQuote\nend\n", "test/cases/price_quote_test.rb": f"{A_TEST['.rb']}PriceQuote.new\n"},
+    {"src/bench/pool.cpp": "", "src/pool.h": "", "src/test/pool_tests.cpp": A_TEST[".cpp"]}, {"src/lamp/pool.h": "", "src/desk/pool.h": "", "tests/pool_test.cc": A_TEST[".cc"]},
+    {"include/shop/pool.h": "", "src/bench/pool.cc": "", "test/pool_test.cc": A_TEST[".cc"]},
+    {"desk/pool.cpp": "class Pool {\n};\n", "desk/pool.h": "class Pool {\n};\n", "desk/till/pool.h": "class Pool {\n};\n", "desk/till/test/pool_test.cpp": "TEST(Till, Works) {\n    Pool pool;\n}\n"},
+    # What lies beside a test that brings it in, or is only called like one.
+    {"shop/models.py": "", "tests/models.py": "class Desk: ...\n", "tests/test_models.py": brings("from .models import Desk", "Desk()")},
+    {"lib/install.js": "", "lib/install-test.js": "module.exports = () => 1;\n", "test/lib/install-test.js": "const run = require('../../lib/install-test.js');\ntest('works', run);\n"},
+    # That of another package, by the language's own mark, or in a folder at the top that is not called for tests.
+    {"packages/till_tools/bin/till.dart": "", "packages/till_tools/pubspec.yaml": "", "packages/till_test/pubspec.yaml": "", "packages/till_test/lib/till_test.dart": "test('works', () {});\n"}, {"src/billing.ts": "", "integration/billing.spec.ts": A_TEST[".ts"]},
     # What a runner never takes for a test, whatever it is called and says of tests.
+    {"src/Invoice.php": "", "tests/InvoiceTest.php": "class InvoiceTest extends TestCase\n{\n}\n"},
+    {"src/billing.ts": "", "test/billing.ts": "import '../src/billing';\n\nexport const late = (t: RegExp, day: string) => t.test(day);\n"},
     {"src/polyfill.ts": "", "src/setupTests.ts": "import './polyfill';\n// Run `CI=1 npm test` to see more.\n"},
     {"src/shop.ts": "", ".shop-test.js": "module.exports = defineConfig({ files: `out/${suite.name.toLowerCase()}/test/`, root: `out/test` });\n"},
     {"src/lib/folder.ts": "export function folderOf() {}\n", "src/cli/shop-test.ts": "import { folderOf } from '../lib/folder';\n/** What `shop test` (or test('all')) does. */\nexport const shopTest = () => folderOf();\n"},
@@ -312,7 +361,7 @@ def test_a_file_is_not_given_the_tests_of_another(forge, tmp_path, files):
     *(("shop/desk.py", "class PriceDesk: ...\n", "tests/test_mail.py", f"pytester.makepyfile({quotes}\nfrom shop.desk import PriceDesk\n{quotes})") for quotes in ('"' * 3, "'" * 3)),
     # Only a test of the same package tells, whether that has a `src` or not.
     *((f"packages/{one}desk.ts", "export class PriceDesk {}\n", f"packages/{other}mail.test.ts", f"import {{ PriceDesk }} from '{way}desk';\n") for one, other, way in (("core/", "mail/", "../core/"), ("lib/", "app/", "../lib/"), ("lib/src/", "mail/src/", "../../lib/src/"))),
-    ("till/src/desk.ts", "export default 1;\n", "mail/test/mail.test.ts", "import page from '../../till/src/desk';"), ("libs/till/till/desk.py", "class PriceDesk: ...\n", "libs/mail/tests/test_mail.py", "from till.desk import PriceDesk")])
+    ("till/src/desk.ts", "export default 1;\n", "mail/test/mail.test.ts", "import page from '../../till/src/desk';"), ("src/desk.ts", "export default 1;\n", "attestation/mail.test.ts", "import page from '../src/desk';"), ("libs/till/till/desk.py", "class PriceDesk: ...\n", "libs/mail/tests/test_mail.py", "from till.desk import PriceDesk")])
 def test_what_does_not_tell_that_a_test_is_about_a_file(forge, tmp_path, source, text, test, says):
     packages = {f"{folder}/{name}": text for folder in ("packages/core", "packages/mail", "packages/lib", "packages/app", "libs/till", "libs/mail") for name, text in (("package.json", "{}"), ("pyproject.toml", ""))}
     files = project(tmp_path, packages | {source: text, test: f"{a_test(test)}{says}\n"})

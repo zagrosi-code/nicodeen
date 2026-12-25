@@ -35,7 +35,7 @@ def send(address, text):
 A_TEST = {".py": "def test_it(): ...\n", ".ts": "it('works', () => {});\n", ".js": "test('works', () => {});\n", ".mjs": "test('works', () => {});\n", ".go": "func TestIt(t *testing.T) {}\n",
           ".java": "class NAME {\n    @Test void works() {}\n}\n", ".kt": "class NAME {\n    @Test fun works() {}\n}\n", ".rb": "it 'works' do\nend\n", ".php": "public function testIt() {}\n",
           ".cs": "public class NAME\n{\n    [Fact] public void Works() {}\n}\n", ".rs": "#[test]\nfn works() {}\n", ".swift": "final class NAME: XCTestCase {\n    func testIt() {}\n}\n",
-          ".exs": 'test "works" do\nend\n'}
+          ".exs": 'test "works" do\nend\n', ".cc": "TEST(Till, Works) {\n}\n", ".cpp": "TEST(Till, Works) {\n}\n"}
 
 
 @pytest.fixture(scope="module")
