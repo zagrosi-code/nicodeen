@@ -113,7 +113,7 @@
       return [[digest([el.getAttribute("viewBox"), el.getAttribute("preserveAspectRatio"), ...drawn.map(([shape]) => shape)].join("\n")), ...new Set(files.map(whole))].join(" "), `${inks(1)}/${inks(2)};${inks(3)}/${inks(4)}`];
     }
     const [w, h] = { img: [el?.naturalWidth, el?.naturalHeight], video: [el?.videoWidth, el?.videoHeight], canvas: [el?.width, el?.height] }[el?.localName] ?? [];
-    return [[...(w === undefined ? [] : [`${w} × ${h}`]), ...(el?.localName === "canvas" ? [dots(el)] : el?.localName === "video" && el.poster ? [cut(here(el.poster))] : el?.localName === "iframe" && el.srcdoc ? [digest(el.srcdoc)] : []), ...(lent.size ? [digest(borrowed(lent, getComputedStyle(root)).map(([shape, lines, , letters]) => `${shape},${lines},${letters}`).join("\n"))] : [])].join(" "), ""];
+    return [[...(w === undefined ? [] : [`${w} × ${h}`]), ...(el?.localName === "canvas" ? [dots(el)] : el?.localName === "video" && el.poster ? [cut(here(el.poster))] : el?.localName === "iframe" && el.srcdoc ? [digest(el.srcdoc)] : el?.localName === "input" && el.type === "image" ? [cut(here(el.src))] : []), ...(lent.size ? [digest(borrowed(lent, getComputedStyle(root)).map(([shape, lines, , letters]) => `${shape},${lines},${letters}`).join("\n"))] : [])].join(" "), ""];
   };
   // On how many lines an element's own words stand, where along them, how far down in its box, how wide each line is, and how far they stick out beside the box, and above or below it.
   const lines = (el, box, s) => {
@@ -162,14 +162,14 @@
       : name === "padding" || name === "margin" ? shorthand(SIDES.map(side => written(s, map, `${name}-${side}`))) : written(s, map, name));
   // Everything that decides how an element looks, but what is the same without effect, such as the colour of no border, is left out.
   const look = (s, rest, map, el) => {
-    const get = name => s.getPropertyValue(name), ink = get("color"), edge = (kind, side) => {
+    const get = name => { const value = s.getPropertyValue(name); return value.includes("url(") ? here(value) : value; }, ink = get("color"), edge = (kind, side) => {
       const on = `${kind}${side && `-${side}`}`, style = get(`${on}-style`), width = get(`${on}-width`), colour = get(`${on}-color`);
       return style === "none" || style === "hidden" || width === "0px" ? "none" : `${width} ${style} ${colour === ink ? "currentcolor" : colour}${kind === "outline" && get("outline-offset") !== "0px" ? ` ${get("outline-offset")} away` : ""}`;
     };
     // Without a picture the only one of its properties that shows is how far a plain ground reaches.
     const painted = (kind, usual) => {
       const image = get(`${kind}-image`), even = kind === "background" && get("background-color") !== "rgba(0, 0, 0, 0)" ? ["clip"] : [], counts = Object.entries(usual).filter(([part]) => image !== "none" || even.includes(part));
-      return here([image, ...counts.map(([part, value]) => [get(`${kind}-${part}`), value]).filter(([own, value]) => own !== value).map(([own]) => own)].join(" "));
+      return [image, ...counts.map(([part, value]) => [get(`${kind}-${part}`), value]).filter(([own, value]) => own !== value).map(([own]) => own)].join(" ");
     };
     const shown = picture(el, new Set([...LENT.map(get).join(" ").matchAll(/url\("#(.*?)"\)/g)].map(([, id]) => id))), special = {
       border: () => { const all = SIDES.map(side => edge("border", side)); return new Set(all).size === 1 ? all[0] : all.map((one, i) => `${SIDES[i]} ${one}`).join(", "); },
@@ -179,7 +179,7 @@
       "background-image": () => painted("background", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box", attachment: "scroll", origin: "padding-box", "blend-mode": "normal"}),
       "mask-image": () => painted("mask", {size: "auto", position: "0% 0%", repeat: "repeat", clip: "border-box", origin: "border-box", mode: "match-source", composite: "add"}),
       "font-family": () => kept.wrote.family(s),
-      picture: () => shown[0], ink: () => shown[1], besides: () => (el ? besides(el).join("\n") : ""), rest: () => rest,
+      picture: () => shown[0], ink: () => shown[1], besides: () => (el ? besides(el).join("\n") : ""), rest: () => here(rest),
       rows: () => String(el?.localName === "textarea" ? el.rows : el?.localName === "select" ? el.size : ""),
       cols: () => String(el?.localName === "textarea" ? el.cols : el?.localName === "input" ? el.size : ""),
       title: () => (el === root ? clean(document.title) : ""),

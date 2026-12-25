@@ -17,7 +17,7 @@ from . import design_look as _look
 from . import design_plan, page_script, site_pages
 from .held_page import HeldPage
 
-SEEN, SEEN_SHA256 = "design_seen.js", "637960035eaab27b72865d77af1867e2d3ff45ac9be56b75c3a65d914d977361"
+SEEN, SEEN_SHA256 = "design_seen.js", "75420f0d3419f24beab57e43c592908f052a35e0dbe0af6adf9ac17d5a3a3830"
 WROTE, WROTE_SHA256 = "design_wrote.js", "ae70b7d4219ee4f388db6a5659fbcc8b805f6378d675f73972223b18a5410bba"
 ENTRANCE, REST, PASS = 2000, 700, 100  # Milliseconds a page lives as it opens, at each stop, and at each step of the first read-through.
 TRAIL = 1500  # And at a place that is only read, so that what trails behind the scroll has caught up.
@@ -116,6 +116,7 @@ class Visit:
     asked: set[str] = field(default_factory=set)  # All that the page asked its own server for.
     problems: dict[str, str] = field(default_factory=dict)  # What the console says, by the words that stay the same when a script grows by a line.
     missed: dict[str, bool] = field(default_factory=dict)  # What the page asked its own server for in vain, and whether it is a style or a script.
+    broken: str = ""  # The first file that never came from there, or only in part, as the connection broke off, and what the browser says of that.
 
     @property
     def fits(self) -> int:
@@ -221,6 +222,7 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             said, *frames = clean(note.replace(f"{home.scheme}://{seen.host}", "").replace(f"{home.scheme}://{home.netloc}", "")).split("\n")
             seen.problems.setdefault(PLACE.sub("", said), " ".join([said, *(frame.strip() for frame in frames[:1] if frame.strip().startswith("at "))]))
         seen.missed = _missed(page, home.netloc)
+        seen.broken = _broken(page, home.netloc)
         _given(seen, page, home.netloc, served)
         seen.lengths = {at: (laid, written) for at, laid, written in _ask(page, "", [], [], base, False, True)}
         return seen
@@ -261,6 +263,17 @@ def _missed(page: HeldPage, host: str) -> dict[str, bool]:
         if urlsplit(answer["url"]).netloc == host and kind != "Document" and (answer["status"] >= 400 or kind in ("Stylesheet", "Script", "Image", "Font") and answer.get("mimeType") == "text/html"):
             found[server_path(answer["url"])] = kind in ("Stylesheet", "Script")
     return found
+
+
+def _broken(page: HeldPage, host: str) -> str:
+    """The first file that a page asked its own server for and that never came, and the browser's words for why. What the page gave up on, or does not allow, is no fault of the connection.
+    A server may end a stream of events when it likes, and hang up on what a page sends it before it has read all of that."""
+    asked = {event["requestId"]: event["request"] for event in page.events("Network.requestWillBeSent")}
+    for event in page.events("Network.loadingFailed"):
+        request = asked.get(event["requestId"], {"url": "", "method": ""})
+        if urlsplit(request["url"]).netloc == host and request["method"] == "GET" and event["type"] != "EventSource" and not event.get("canceled") and not event.get("blockedReason"):
+            return f"{clean(server_path(request['url']))} never arrived ({event['errorText']})"
+    return ""
 
 
 def _given(seen: Visit, page: HeldPage, host: str, served: bool) -> None:

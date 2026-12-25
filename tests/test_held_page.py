@@ -1,10 +1,11 @@
 """A page that `design compare` holds still is the same on every visit, whatever moves on it and however slow the computer is."""
+from pathlib import Path
 import threading
 import time
 
 import pytest
 
-from design_support import FORGE, LAPTOP, held, server  # noqa: F401
+from design_support import FORGE, LAPTOP, both, held, server, site  # noqa: F401
 
 START = 1_800_000_000_000  # What the clock of the pages says as they open.
 # Two frames, red and blue, for ever.
@@ -170,6 +171,30 @@ def test_a_request_that_never_ends_is_waited_for_once(page, monkeypatch):
             assert time.monotonic() - begun < 50
         finally:
             release.set()
+
+
+@pytest.mark.parametrize("name", ["styles.css", "map.svg", "rows.json"])
+def test_a_page_whose_server_hangs_up_on_it_is_opened_once_more(site, monkeypatch, name):
+    whole, left, asked = FORGE.design._Files.do_GET, {}, []
+
+    def hangs_up(self):
+        side = Path(self.directory).name
+        if self.path != f"/{name}" or (turns := left.get(side, 0)) < 1:
+            return whole(self)
+        left[side], self.close_connection = turns - 1, True
+        asked.append(side)
+
+    monkeypatch.setattr(FORGE.design._Files, "do_GET", hangs_up)
+    old, new = ({**files, "rows.json": '["Ropes"]'} for files in both("<aside>Menu</aside><img src=map.svg alt=Map><p id=rows></p><script type=module>rows.textContent = await (await fetch('rows.json')).json()</script>", "aside{width:«200¦240»px}"))
+    for turns, why in (({"old": 1, "new": 1}, ""), ({"old": 9}, "cannot be compared, as the old version cannot be read"), ({"new": 9}, "can no longer be read"), ({"old": 9, "new": 9}, "cannot be read in either version")):
+        asked.clear()
+        left.update({"old": 0, "new": 0} | turns)
+        own, _, wrong = site(old, new)
+        assert {*asked} == {*turns}
+        if why:
+            assert [line.partition(" (net::ERR_")[0] for line in own + wrong] == [f"{why}: /{name} never arrived"]
+        else:
+            assert own == ["aside “Menu”: width 200px → 240px, 200 → 240 px wide"] and not wrong and not site.got.unsteady
 
 
 def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):

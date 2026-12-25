@@ -13,9 +13,9 @@ from . import design_look as _look
 from . import page_script
 from .compare_elements import Change, Fact, Moment
 from .compare_visit import Row, Stop, Visit
-from .element_readings import BY_HAND, DRAWN, FIELDS, ONE, PAINTED, PAINTS, PIXELS, PLACED, holders, under
+from .element_readings import ADDRESSED, BY_HAND, DRAWN, FIELDS, ONE, PAINTED, PAINTS, PIXELS, PLACED, TURNS, holders, under
 from .held_page import TILE
-from .picture_files import FILMS
+from .picture_files import ADDRESS, FILMS
 
 APART, APART_SHA256 = "compare_pixels.js", "4daaa091cfd74874956f32c916549c25c269e6c8569954266af9a3030fcc9a12"
 LEAST = 4  # Pixels that make a spot.
@@ -76,7 +76,7 @@ def _stretches(values: tuple[str, ...], names: tuple[str, ...]) -> bool:
     while (less := INNER.sub("", ground)) != ground:
         ground = less
     return bool("gradient" in ground and "px" not in ground or re.search(r"cover|contain|%", ground) or "%" in look["clip-path"] + look["border-radius"] or not look["border-image"].startswith("none")
-                or look["rotate"] != "none" or look["scale"] != "none" or re.search("rotate|scale|skew|matrix|perspective", look["transform"]))
+                or look["rotate"] != "none" or look["scale"] != "none" or TURNS.search(look["transform"]))
 
 
 def _parted(row: Row) -> bool:
@@ -101,6 +101,11 @@ def _spread(stop: Stop, rows: dict[int, Row], below: dict[int, list[int]], at: i
     own = drawn[0][2] if drawn[0][0] == at else (left, top, max(box[0] + box[2] for *_, box in drawn) - left, max(box[1] + box[3] for *_, box in drawn) - top)
     around = _wider(own, room)
     return own, [around, *(wide for _, row, box in drawn if not _within(wide := _wider(box, _reach(row, names)), around))]
+
+
+def _pictured(change: Change, tag: str) -> bool:
+    """Whether a change says of itself that an element shows another picture, or one that has another address."""
+    return any(fact.name in FILES | {"there"} or fact.name == "words" and tag in ADDRESSED or ADDRESS.findall(fact.before) != ADDRESS.findall(fact.now) for fact in change.facts)
 
 
 def _far(old: Box, new: Box) -> tuple[float, float]:
@@ -152,7 +157,8 @@ class Pictures:
         seen: dict[int, set[int]] = {}
         dark: list[int] = []  # Stops that differ though no change is seen in them.
         grounds = {at for at, kin in new.kin.items() if kin.tag in ("html", "body")}
-        unread = {at for at, other in shows.items() if other is not False and known}  # Those whose picture may be another one, until they were compared.
+        unread = {at for at, other in shows.items() if other is not False and known}  # Those whose picture may be another one, until they were compared,
+        differ: set[int] = set()  # and those of them that did not look the same then.
         far = max((max(_reach(row, moments[0].names)) for one in (old, new) for row in one.rows.values()), default=ROOM)
         for stop, (was, now) in enumerate(zip(old.stops, new.stops)):
             moment = moments[stop]
@@ -176,9 +182,10 @@ class Pictures:
                     around = [[*_edges(*boxes, room)]] * 2
                 elif change.now in grounds and (change.now in stretched or any(fact.name.startswith("background") for fact in change.facts)):
                     around = [[*everywhere, (0, 0, self.size.width, self.size.height)] for everywhere in around]  # What lies behind the page fills the screen.
+                bare = moment.bare(change.now, change.was)
                 for side, everywhere in zip(others, around):
-                    expected += everywhere
-                    side += [(change.now, box) for box in everywhere]
+                    expected += everywhere if bare is not False else []  # What only may do something to what it holds explains nothing there,
+                    side += [(change.now, box) for box in everywhere] if bare is None else []  # and what shows nothing itself covers nothing.
                 if change.kind not in ("own", "then"):
                     continue
                 if all(boxes) and moment.shift(change.now) != moment.shift(new.kin[change.now].up):
@@ -189,9 +196,10 @@ class Pictures:
                     whole, *beyond = spreads[1][1]
                     anew = _between(rows, now.scale) if (rows := moment.drawn(change.now)) else 0
                     places += (of_it := [[box[0] - x, box[1] - y, *box, 1, anew] for box in (boxes[1] if OUTSIDE.isdisjoint(fact.name for fact in change.facts) else whole, *beyond[:8])])
-                else:
-                    x, y = min(box[0] for box in boxes if box), min(box[1] for box in boxes if box)
-                    places += (of_it := [[x, y, x, y, max(box[0] + box[2] for box in boxes if box) - x, max(box[1] + box[3] for box in boxes if box) - y, 1, 0]])
+                else:  # Of a box that shows nothing itself, whatever it holds may look different, or be cut off past its edges.
+                    parts = [box for box in boxes if box] if bare is None else [box for everywhere in around for box in everywhere if meets(box, self.size)]
+                    x, y = min(box[0] for box in parts), min(box[1] for box in parts)
+                    places += (of_it := [[x, y, x, y, max(box[0] + box[2] for box in parts) - x, max(box[1] + box[3] for box in parts) - y, int(bare is None), 0]])
                 asked += [index] * len(of_it)
             for side, strayed in zip(others, self._strayed(moment, was, now, near)):
                 expected += [box for _, box in strayed]
@@ -208,6 +216,7 @@ class Pictures:
             altered = stretched | {change.now for change in changes if change.kind in ("own", "then") and not THROUGH.isdisjoint(fact.name for fact in change.facts)}
             counts, laid = dict(zip(drawn, got["counts"][len(asked):])), self._laid_on(moment, changes)
             apart = [at for at, count in counts.items() if abs(count) >= LEAST]
+            differ |= {at for at in apart if known and shows.get(at, False) is not False}
             behind = {up for at in apart for up in holders(new, at)}
             apart = [at for at in apart if at not in behind or new.kin[at].tag in DRAWN or shows.get(at, False) is not False]  # The words around a drawing are as they were.
             films = [now.box(moment.news[at]) for at in apart if new.kin[at].tag in FILMS]
@@ -229,11 +238,16 @@ class Pictures:
             if got["all"] >= LEAST and not any(stop in stops for stops in seen.values()):
                 dark.append(stop)
         self._pushed(moments, changes, seen, dark, old.height != new.height)
-        own, looks = {change.now for change in changes if change.kind == "own"}, {change.now: change for change in changes if change.facts == [Fact("picture", "", "")]}
-        for at in (at for at in new.kin if at in unread - own and at in moments[0].pairs):
+        own, looks = {change.now: change for change in changes if change.kind == "own"}, {change.now: change for change in changes if change.facts == [Fact("picture", "", "")]}
+        unread |= differ
+        for at in (at for at in new.kin if at in unread and at in moments[0].pairs):
+            fact = Fact("file" if shows[at] else "unsure", "", "")
+            if at in own:  # Whatever else was edited about it.
+                own[at].facts[:0] = [] if _pictured(own[at], new.kin[at].tag) else [fact]
+                continue
             if at not in looks:
                 changes.append(looks.setdefault(at, Change("own", at, moments[0].pairs[at])))
-            looks[at].kind, looks[at].facts = "own", [Fact("file" if shows[at] else "unsure", "", "")]
+            looks[at].kind, looks[at].facts = "own", [fact]
         if not any(change.kind == "own" for change in changes):  # There is nothing that a picture could follow.
             for change in changes:
                 change.kind = "own" if change.facts and {fact.name for fact in change.facts} <= {"picture", "stays"} else change.kind
@@ -362,13 +376,15 @@ class Pictures:
         return lambda at: any(kin[one].up in emptied or any(other != one and other in grown for other in moment.below[kin[one].up]) for one in (at, *holders(moment.new, at)))
 
     def _laid_on(self, moment: Moment, changes: list[Change]) -> set[int]:
-        """What stands on the ground of a box that came, or no longer on that of one that went."""
+        """What stands on the ground of a box that came, or no longer on that of one that went, and all to which such a box gives another look."""
         found: set[int] = set()
         for change in changes:
             new = change.was is None
             at, rows, below = (change.now, moment.news, moment.below) if new else (change.was, moment.olds, moment.held)
-            if change.facts[:1] == [Fact("there", "", "new") if new else Fact("there", "gone", "")] and (row := rows.get(at)) and any(moment.says(row, name) != PAINTS[name] for name in ("background-color", "background-image", "backdrop-filter")):
-                found |= {one if new else moment.now.get(one, -1) for one in under(at, below)}
+            if change.facts[:1] == [Fact("there", "", "new") if new else Fact("there", "gone", "")]:
+                for box in under(at, below):
+                    if moment.veils[new].get(box) or box == at and (row := rows.get(at)) and any(moment.says(row, name) != PAINTS[name] for name in ("background-color", "background-image", "backdrop-filter")):
+                        found |= {one if new else moment.now.get(one, -1) for one in under(box, below)}
         return found
 
     def _follows(self, moment: Moment, at: int, shone: bool, altered: set[int | None]) -> bool:

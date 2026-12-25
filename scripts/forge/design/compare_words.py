@@ -11,7 +11,7 @@ import re
 from .compare_elements import Fact
 from .compare_visit import Visit, clean, server_path, unbroken
 from .element_match import steady_id
-from .element_readings import DRAWN, FIELDS, under
+from .element_readings import ADDRESSED, DRAWN, FIELDS, under
 from .picture_files import FRAMES
 
 CLASS = re.compile(r"[A-Za-z][\w-]{1,30}")
@@ -78,7 +78,7 @@ def fact(one: Fact, tag: str = "") -> str:
     if one.name == "lines":
         return f"{one.now} lines, was {one.before}" if one.now != "1" else f"1 line, was {one.before}"
     before, now = clean(one.before), clean(one.now)
-    if one.name == "words" and tag in DRAWN - FIELDS - {"svg"}:
+    if one.name == "words" and tag in ADDRESSED:
         before, now = (cut(PurePosixPath(server_path(address)).name or address, 60) for address in (before, now))
         return f"shows {now or 'nothing'}, was {before or 'nothing'}" if before != now else f"shows another {now}"
     if one.name == "words":

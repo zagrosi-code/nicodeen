@@ -12,14 +12,15 @@ ADDRESS = re.compile(r'url\("([^"]*)"\)')
 
 
 def _addresses(seen: Visit, names: tuple[str, ...]) -> dict[int, set[str]]:
-    """Where each element has its pictures from: its own, those that a drawing takes in, the one before a film starts, or the one behind it."""
-    behind, picture = [names.index(name) for name in ("background-image", "mask-image")], names.index("picture")
+    """Where each element has its pictures from: its own, those that a drawing takes in, the one before a film starts, the one behind it or around it, or the one before an item of a list."""
+    behind, (picture, display, mark) = [names.index(name) for name in ("background-image", "mask-image", "border-image")], map(names.index, ("picture", "display", "list-style-image"))
     found: dict[int, set[str]] = {}
     for rows in (seen.rows, *(stop.rows for stop in seen.stops)):
         for at, row in rows.items():
             tag, drawn = seen.kin[at].tag, row.look[picture].split(" ")
-            addresses = [row.words, *drawn[3:]] if tag in FRAMES | {"img", "video"} else drawn[2:] if tag == "svg" else []
-            for address in [*addresses, *ADDRESS.findall(" ".join([*(row.look[one] for one in behind), row.words if tag[0] == ":" else ""]))]:
+            addresses = [row.words, *drawn[3:]] if tag in FRAMES | {"img", "video"} else drawn[2:] if tag == "svg" else drawn if tag == "input" else []
+            behind_it = [*(row.look[one] for one in behind), row.look[mark] if row.look[display] == "list-item" else "", row.words if tag[0] == ":" else ""]
+            for address in [*addresses, *ADDRESS.findall(" ".join(behind_it))]:
                 if address.partition("#")[0].strip("/"):
                     found.setdefault(at, set()).add(address.partition("#")[0])
     return found

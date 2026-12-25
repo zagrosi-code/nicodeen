@@ -233,22 +233,27 @@ def _chosen(seen: dict[int, set[int]], most: int) -> list[int]:
 
 def _reach(browser: _browser.Browser, look: Callable[..., Visit], site: str, **more: Any) -> Visit | Gone:
     """A visit, or what stood in its way. One page that nobody can read leaves the answer for all others as it is, as long as the browser itself is well."""
-    seen, late = None, None
-    while seen is None:
+    late = None
+    while True:
         try:
             seen = look(site, **more)
+            if seen.status >= 400:
+                return Gone("be opened", f"the server answers {seen.status}", seen.status)
+            if not seen.broken:
+                return seen
+            why = seen.broken
         except design_plan.LostStep as exc:
             return late or Gone("be reached", clean(str(exc)))
         except _browser.BrowserError as exc:
             browser.call("Browser.getVersion", seconds=10)
             if isinstance(exc, _browser.Unreachable):
                 return Gone("be opened", clean(str(exc).partition(": ")[2]), trouble=not isinstance(exc, _browser.NoPage))
-            if late:
-                return late
             waited = str(exc).rpartition(" within ")[2].rstrip(".") if isinstance(exc, _browser.Unanswered) else ""
-            # The browser may only have lost a frame, as it does on a busy computer. A page that hangs does so again.
-            late = Gone("be read", f"it did not answer within {waited}" if waited else clean(str(exc)), trouble=True)
-    return seen if seen.status < 400 else Gone("be opened", f"the server answers {seen.status}", seen.status)
+            why = f"it did not answer within {waited}" if waited else clean(str(exc))
+        if late:
+            return late
+        # On a busy computer the browser loses a frame now and then, or a file on its way. A page that hangs, or whose server hangs up on it, does so again.
+        late = Gone("be read", why, trouble=True)
 
 
 def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how: dict[str, Any], start: float, *, path: str = "", whole: bool, meant: Sequence[str] = (),

@@ -1,4 +1,6 @@
 """What another change makes an element do, by the room that is left or the words beside it, is no change of its own. What nobody else explains is."""
+import re
+
 import pytest
 
 from design_support import LAPTOP, MAP, both, held, plain, site  # noqa: F401
@@ -198,3 +200,48 @@ def test_a_menu_that_a_script_keeps_beside_its_button_went_along(site):
     assert own == ["aside.side “Menu”: width 200px → 240px, 200 → 240 px wide"] and "Other elements moved 40 px to the right" in followed, (own, followed)
     own, _, _ = site(app(page, looks, 200), app(page.replace("+ 4", "+ 9"), looks, 240))
     assert len(own) == 2 and own[1].startswith("div.menu “Edit”: transform translate("), own
+
+
+SAIL = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='80'><rect width='300' height='80' fill='#c60'/><circle cx='80' cy='40' r='{}' fill='#06c'/></svg>"
+BOXES = {"faded": "<h2>Boats</h2>", "grey": "<i class=sail></i>", "round": "<img src=sail.svg alt=Sail>", "cut": "<img src=sail.svg alt=Mast>", "idle": "<h2>Crew</h2>", "above": "<h2>Ropes</h2>"}
+VEILS = """h2{margin:0 0 8px}img,.sail{display:block}.sail{width:200px;height:60px;background:teal}a{color:inherit}
+.faded{opacity:.4}.grey{filter:grayscale(1)}.round{overflow:hidden;border-radius:24px;width:300px}.cut{overflow:hidden;width:150px}.above{position:relative;z-index:1}"""
+
+
+@pytest.mark.parametrize("said, room, own, more", [
+    ("Quay", "«16px¦1.3em»", "header “Quay”: padding 16px → 20.8px, 56 → 66 px tall", ["div.above “Ropes”: new"]),  # Words at another part of a pixel cannot be compared.
+    ("«Open¦Shut»", "16px", "header “Shut”: “Open” → “Shut”", [])])
+def test_a_box_that_may_give_what_is_in_it_another_look_is_told_beside_another_change(site, said, room, own, more):
+    held = "".join(f"«¦<div class={name}>»{inner}«¦</div>»" for name, inner in BOXES.items())
+    old, new = ({**files, "sail.svg": SAIL.format(30)} for files in both(f"<header>{said}</header>{held}«¦<a href=#x>»<h2>Masts</h2>«¦</a>»", f"header{{padding:{room}}}{VEILS}"))
+    boxes = ["a “Masts”: new", "div.cut “Mast”: new", "div.faded “Boats”: new", "div.grey: new", "div.round “Sail”: new", *more]
+    told, followed, _ = site(old, new)
+    assert sorted(told) == sorted([own, *boxes]) and followed == ["Drawn differently with it: div.round > img and div.cut > img", *(["Other elements moved 10 px down"] if more else [])]
+    assert sorted(line for line in site(new, old)[0] if not line.startswith("header")) == sorted(line.replace(": new", ": gone") for line in boxes)
+
+
+@pytest.mark.parametrize("looks", ["overflow-x:clip", "position:relative;z-index:1", "isolation:isolate"])
+def test_a_box_around_the_whole_page_explains_nothing_that_it_may_not_have_done(site, looks):
+    dial = """<x-dial></x-dial><script>customElements.define("x-dial", class extends HTMLElement { connectedCallback() {
+      this.attachShadow({ mode: "closed" }).innerHTML = "<b style='display:block;width:120px;height:60px;background:«teal¦navy»'></b>"; } })</script>"""  # Nobody can read in there, so only the picture tells.
+    old, new = both(f"«¦<div class=page>»<header>«Open¦Shut»</header>{dial}«¦</div>»", f".page{{{looks}}}x-dial{{display:block;width:120px;height:60px}}")
+    for versions in ((old, new), (new, old)):
+        assert {line.partition(": ")[0].partition(" ")[0] for line in site(*versions)[0]} == {"div.page", "header", "x-dial"}
+
+
+def test_a_picture_that_was_replaced_is_told_whatever_else_was_edited_about_it(site):
+    shown = "<img src=sail.svg alt=Sail><div class=card>Boats</div><input value=Find><input type=image src=sail.svg alt=Go><img srcset='sail.svg 300w, sea.svg 3000w' sizes=100vw alt=Sea><picture><source srcset=«old¦new».svg><img src=sea.svg alt=Crew></picture>"
+    old, new = both(shown, "img,input{display:block}img{border-radius:«0¦20px»}.card{height:80px;background:url(sail.svg) «0¦9px» 0 no-repeat}input{padding-left:«20¦24»px;background:url(sail.svg)}")
+    files = {name: SAIL.format(30) for name in ("sail.svg", "sea.svg", "old.svg", "new.svg")}
+    other, round_ = "another file under the same name", "border-radius 0px → 20px"
+    own, _, _ = site({**old, **files}, {**new, **files, "sail.svg": SAIL.format(20)})
+    assert [line for line in own if other in line] == [line for line in own if re.search("^div.card|^input|“Sail”", line)] and len(own) == 6, own
+    assert {line.partition("“")[2] for line in own if "img" in line} == {f"Sail”: {other}, {round_}", f"Sea”: {round_}", f"Crew”: shows new.svg, was old.svg, {round_}"}, own
+    assert other not in " ".join(site({**old, **files}, {**new, **files})[0])
+
+
+def test_a_picture_around_a_box_or_before_an_item_is_the_same_wherever_it_moved_until_it_is_replaced(site):
+    old, new = both("<header>Quay</header><p class=frame>Boats</p><ul><li>Ropes</ul>", "header{padding:«16px¦1.3em»}.frame{border:20px solid;border-image:url(sail.svg) 20}ul{padding-left:320px;list-style-image:url(sail.svg)}")
+    own = "header “Quay”: padding 16px → 20.8px, 56 → 66 px tall"
+    assert site({**old, "sail.svg": SAIL.format(30)}, {**new, "sail.svg": SAIL.format(30)})[0] == [own]
+    assert site({**old, "sail.svg": SAIL.format(30)}, {**new, "sail.svg": SAIL.format(20)})[0] == [own, "p.frame “Boats”: drawn differently", "li “Ropes”: another file under the same name"]

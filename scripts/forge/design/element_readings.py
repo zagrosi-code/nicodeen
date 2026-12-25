@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import takewhile
 import re
 
@@ -23,9 +23,14 @@ LINES = {"border", "outline", "column-rule", "text-decoration"}  # Which name th
 IN_LINE = {"float": "none", "clear": "none", "transform": "none", "translate": "none", "rotate": "none", "scale": "none", "zoom": "1"}
 IDLE = {"overflow": "visible", "aspect-ratio": "auto", "column-count": "auto", "column-width": "auto", "border": "none", "margin": "0px", "padding": "0px", "width": "auto", "height": "auto",
         "min-width": "auto", "min-height": "auto", "max-width": "none", "max-height": "none", "rest": ""}
+# What gives all in a box another look, though the box shows nothing itself, and what may do so: cut something off, or put it before or behind something else.
+VEILS = {"opacity": "1", "filter": "none", "mix-blend-mode": "normal", "clip-path": "none", "mask-image": "none"}
+HANDLES = {"overflow": "visible", "rotate": "none", "scale": "none", "z-index": "auto", "rest": ""}
+TURNS = re.compile("rotate|scale|skew|matrix|perspective")  # A `transform` that does more than move.
 ITEM = {"flex-grow": "0", "flex-shrink": "1", "flex-basis": "auto", "order": "0", "align-self": "auto", "justify-self": "auto", "grid-area": "auto"}
 FIELDS = {"input", "select", "textarea"}
-DRAWN = {"img", "svg", "canvas", "video", "iframe", "object", "embed", "meter", "progress"} | FIELDS
+ADDRESSED = {"img", "canvas", "video", "iframe", "object", "embed", "meter", "progress"}  # Whose words are the address of what they show, or how far along they are.
+DRAWN = ADDRESSED | FIELDS | {"svg"}
 # What an element shows of itself, however empty it is, and the value that shows nothing.
 PAINTS = {"background-color": "rgba(0, 0, 0, 0)", "background-image": "none", "border": "none", "box-shadow": "none", "outline": "none", "backdrop-filter": "none"}
 
@@ -51,6 +56,15 @@ def same_ink(before: str, now: str, parts: bool) -> bool:
     """Whether a drawing has the ink it had, in its lines and in its letters: its own, or as before that of the text around it. An icon may have the colour of the text by chance. Where it has the `parts`
     it had, each has its own, and else, as a script drew it anew, all of them together have the same."""
     return all(any(a == b or not parts and a.partition("+")[0] == b.partition("+")[0] for a, b in zip(*(kind.split("/") for kind in kinds))) for kinds in zip(before.split(";"), now.split(";")))
+
+
+@lru_cache(4096)
+def _veils(values: tuple[str, ...], names: tuple[str, ...]) -> bool | None:
+    """Whether a box gives all in it another look by what it says of itself, or None where it may."""
+    look = dict(zip(names, values))
+    if any(look[name] != usual for name, usual in VEILS.items()):
+        return True
+    return None if TURNS.search(look["transform"]) or any(look[name] != usual for name, usual in HANDLES.items()) else False
 
 
 def _spelt(name: str, value: str, ink: str) -> str:
@@ -154,6 +168,27 @@ class Readings:
     def boxes(self) -> tuple[dict[int, bool], ...]:
         """Those of the old version, and those of the new one, each with whether it moves what is in it, or beside it, or gives it another size."""
         return tuple({box: self._acts(side, box) for box in {box for at in self.pairs.boxed for box in self._boxed(side, at if side else self.pairs[at])}} for side in (0, 1))
+
+    @cached_property
+    def veils(self) -> tuple[dict[int, bool], ...]:
+        """The boxes that only one version has around something that both have and that may give that another look, each with whether it does so to all of it, or draws a line under the words there."""
+        found: tuple[dict[int, bool], ...] = {}, {}
+        for side, boxes in enumerate(found):
+            seen, below, rows, known = self._side(side)
+            for box, row in rows.items():
+                if box in known or not row.see or (veils := _veils(row.look, self.names)) is False and self.says(row, "text-decoration") == "none":
+                    continue
+                inside = [one for one in under(box, below) if one in known and one in rows]
+                lined = self.says(row, "text-decoration") != "none" and any(rows[one].words and seen.kin[one].tag not in DRAWN for one in inside)
+                if inside and (veils is not False or lined):
+                    boxes[box] = bool(veils) or lined
+        return found
+
+    def bare(self, now: int | None, was: int | None) -> bool | None:
+        """The same of what came or went, by its number in either version, if it is such a box and shows nothing of its own."""
+        side, at = (0, was) if now is None else (1, now)
+        seen, _, rows, _ = self._side(side)
+        return self.veils[side].get(at) if None in (now, was) and not self.paints(seen, rows.get(at), at) else None
 
     def _in_line(self, row: Row) -> bool:
         """Whether a box is where it comes among the others."""
@@ -275,12 +310,14 @@ class Readings:
         """Whether an element without anything in it keeps others apart."""
         return bool(row) and row.see == 2 and min(row.w, row.h) >= ONE and self.says(row, "position") not in BY_HAND and seen.kin[at].tag[0] != ":"
 
-    def _outermost(self, seen: Visit, rows: dict[int, Row], chosen: set[int], below: dict[int, list[int]]) -> Iterator[int]:
-        """The elements that show something, or are there for the room they take up, and that nothing else holds which came or went with them."""
+    def _outermost(self, side: int, passed: set[int]) -> Iterator[int]:
+        """The elements that show something, or give what is in them another look, or are there for the room they take up, and that nothing else holds which came or went with them."""
+        (seen, below, rows, _), veils = self._side(side), self.veils[side]
+        chosen = passed | veils.keys()
         for at in seen.kin:
             if at in chosen and seen.kin[at].up not in chosen:
                 inside = [*under(at, below)]
-                if any(self.paints(seen, rows.get(one), one) for one in inside if one in chosen) or chosen.issuperset(inside) and self._spaces(seen, rows.get(at), at):
+                if any(one in veils or self.paints(seen, rows.get(one), one) for one in inside if one in chosen) or chosen.issuperset(inside) and self._spaces(seen, rows.get(at), at):
                     yield at
 
     @cached_property
@@ -303,7 +340,7 @@ class Readings:
     def passers(self) -> tuple[list[int], list[int]]:
         """What came and what went in sight, by its outermost elements."""
         came, went = self.passed
-        return [*self._outermost(self.new, self.news, came, self.below)], [*self._outermost(self.old, self.olds, went, self.held)]
+        return [*self._outermost(1, came)], [*self._outermost(0, went)]
 
     @cached_property
     def visited(self) -> set[int]:

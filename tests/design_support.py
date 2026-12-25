@@ -117,7 +117,7 @@ def both(body, style=""):
 
 @pytest.fixture
 def site(held, tmp_path):
-    """Compares two versions of a page at one width: what changed, what only followed, and what is wrong."""
+    """Compares two versions of a page at one width: what changed or kept them from being compared, what only followed, and what is wrong."""
     def compare(old, new, size=LAPTOP, **how):
         for side, files in (("old", old), ("new", new)):
             (tmp_path / side).mkdir(exist_ok=True)
@@ -127,7 +127,8 @@ def site(held, tmp_path):
             got = FORGE.compare_screen.compare(held, f"{before}/index.html", f"{now}/index.html", size, how, 1_800_000_000_000, whole=True, files=lambda: [name for name in new if old.get(name) != new[name]] or None)
         data = FORGE.compare_report.answer([FORGE.compare_report.Look("index.html", size.width, False, got, ["styles.css"], "index.html", False)], "before", notes=[])
         compare.got = got
-        return [f"{change['element']}: {change['says']}" for change in data["changes"]], data["followed"], [row["says"] for row in data["wrong"]]
+        print(*FORGE.compare_report.lines(data), sep="\n")  # Which a test that fails shows.
+        return [*data["blocked"].values(), *(f"{change['element']}: {change['says']}" for change in data["changes"])], data["followed"], [row["says"] for row in data["wrong"]]
     return compare
 
 
