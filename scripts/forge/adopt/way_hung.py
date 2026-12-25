@@ -18,6 +18,7 @@ from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security.caller_checks import Door
 from .way import Project
+from .way_members import Members
 from .way_routers import PY_ROUTER, On, Routers, nest
 
 APP_ROUTER = re.compile(r"(?<![\w.])(?!(?:self|cls)\b)(?P<on>\w+)\s*\.\s*$")  # aiohttp's `app.router` has the application's own routes.
@@ -39,6 +40,7 @@ class Hung(NamedTuple):
     sure: bool = True  # Whether the code proves the address, and that these are the routes.
     place: int = -1  # Where the router gets its name,
     given: int = -1  # and where the call names what it hangs up.
+    alone: bool = False  # hapi puts nothing in front of an address that stands beside the plugin.
 
 
 class Part(NamedTuple):
@@ -62,7 +64,7 @@ class Hangers:
     def __init__(self, project: Project) -> None:
         self.project, self.sources, self.modules = project, project.sources, project.sources.modules
         self.hung: dict[str, list[Hung]] = defaultdict(list)
-        self.routers, self.nest = Routers(project), nest(project)
+        self.routers, self.nest, self.members = Routers(project), nest(project), Members(self.sources)
         self.lost: list[tuple[str, int]] = []  # The files and lines of calls that hang up what was not found,
         self.handed: list[tuple[str, Part | None]] = []  # the files that hand a group of routes to a function,
         self.hangs: dict[str, set[int]] = defaultdict(set)  # where in each file something is hung up,
@@ -100,7 +102,8 @@ class Hangers:
             if one not in seen and not self._handed_on(file, at, word, one):
                 path = "" if door and one.shown else one.path
                 path = under(path, begins) if begins and not one.replaces else path
-                found += [under(front, path) if path else front for front in self.over(one.near, one.at, door and one.inline, (*seen, one), one.on) or [""]]
+                fronts = () if one.alone else self.over(one.near, one.at, door and one.inline, (*seen, one), one.on)
+                found += [under(front, path) if path else front for front in fronts or [""]]
         return list(dict.fromkeys(found)) or ([begins] if begins else [])
 
     def _handed_on(self, file: str, at: int, word: str, one: Hung) -> bool:

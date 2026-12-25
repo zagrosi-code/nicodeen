@@ -5,17 +5,15 @@ follows a router, and `Whole` asks of the second what it asks of any. Where that
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 import functools
 import re
 
-from ..security import constants as _constants
-from ..security import go_names as _go_names
 from ..security import scanned_code as _scanned_code
 from ..security.meanings import before
-from .way_hung import Hangers, Part
-from .way_routers import Made, given
-from .way_uses import CALL, CALLED, THING, Path, Uses, callee
+from .way_hung import Hangers
+from .way_routers import Made
+from .way_uses import CALL, CALLED, MEMBER, THING, Path, Uses, callee
 
 MOST = 20  # A file with more servers than that is not read.
 INSTANCE = re.compile(r"[?!]?\.\s*getInstance\s*(?:<[\w\s.,<>]{0,100}>\s*)?\(")
@@ -26,7 +24,7 @@ EXTENDS = re.compile(rf"\bclass\s+(\w+)\s+extends\s+(?:{ADAPTER}|AbstractHttpAda
 TOLD = re.compile(r"(?<![\w$.])(?:new\s+(?P<kind>\w+)|use(?:Express|Koa)Server)\s*\(")
 WRITTEN = re.compile(r"(?P<name>[\w$]+(?:\s*\.\s*[\w$]+)*)(?:!|\s+(?:as|satisfies)\b[^()]*)?")
 CLASS = re.compile(r"(?:\A|\.)\s*[A-Z][\w$]*\Z")
-HEAD = re.compile(r"(?:[\s(]|\b(?:await|new)\b){0,40}(?P<name>[A-Za-z_$][\w$]*)")
+KIND = r"(?<![\w$]){0}\s*(?:[?!]?:\s*(?P<type>(?:[\w$]+\.)*[A-Z][\w$]*)(?![\w$.])|(?:[?!]?:[^=;\n]{{0,200}})?=\s*new\s+(?P<made>[\w$.]+))"
 TOP = re.compile(r"([\"'`])/?\1")
 HANGS = re.compile(r"\.\s*(?P<how>use|route|register|mount)\s*(?:<[^<>()]{0,100}>\s*)?\(")
 # `server.emit("request", req, res)` hands on requests to a server of any name, and `server.listeners("request")[0]` gives what answers them.
@@ -49,15 +47,26 @@ def own_adapters(texts: Iterable[str]) -> set[str]:
     return {name for text in texts if "Adapter" in text for name in EXTENDS.findall(text)}
 
 
+def _adapts(code: _scanned_code.Code, held: str) -> bool:
+    """Whether what is written so may be an adapter: not `Database`, which gives the one of its class, nor `this.redis` beside `private redis: RedisService`."""
+    if "dapter" in held or held == "this" or CLASS.search(held):
+        return "dapter" in held or held == "this" and "dapter" in code.bare
+    kinds = _kinds(code, re.split(r"\W+", held.rstrip("?! \n"))[-1])
+    return not kinds or any("dapter" in kind or kind.endswith("HttpServer") for kind in kinds)
+
+
+@functools.cache
+def _kinds(code: _scanned_code.Code, name: str) -> list[str]:
+    """The types that a file gives what it calls so."""
+    return [one["type"] or one["made"] for one in re.finditer(KIND.format(re.escape(name)), code.bare)]
+
+
 def servers(code: _scanned_code.Code) -> Iterator[tuple[int, int]]:
-    """Where each expression begins and ends that gives the server which NestJS or routing-controllers made."""
+    """Where each expression begins and ends that gives the server which NestJS or routing-controllers made, or that may do so."""
     for match in INSTANCE.finditer(code.bare):
         at = before(code, match.start())
         start = code.begins(at)
-        held = code.bare[max(start, at - 200):at]
-        how, _, end = given(code, held, start) if re.fullmatch(r"[\w$]+", held) else ("", 0, 0)
-        value = _constants.value(code, end) if how == "assigned" else None
-        if "dapter" in held or value is not None and "dapter" in code.bare[value:code.until(value)] or hanging(code) and not CLASS.search(held):
+        if _adapts(code, code.bare[max(start, at - 200):at]):
             yield start, code.end(match.end() - 1) + 1
     for match in MAKES.finditer(code.bare):
         yield match.start(), code.end(match.end() - 1) + 1
@@ -71,11 +80,11 @@ def told(code: _scanned_code.Code, own: set[str]) -> Iterator[tuple[int, int]]:
 
 
 class Served(Uses):
-    """The way of the servers that NestJS made."""
+    """The way of the servers that NestJS made. `certain` says of a call that hangs something up whether all is known that is done with what it stands on."""
 
-    def __init__(self, hangers: Hangers, made: Iterable[tuple[str, int, int]]) -> None:
+    def __init__(self, hangers: Hangers, made: Iterable[tuple[str, int, int]], certain: Callable[[str, int], bool]) -> None:
         super().__init__(hangers, Made("", -1, -1, False), False)
-        self.files: set[str] = set()  # Those that give it to a member of something.
+        self.certain = certain
         for one in made:
             self._follow(*one, ())
 
@@ -88,34 +97,17 @@ class Served(Uses):
         opening, front = next(code.around(start), None), before(code, start)
         *others, last = code.parts(opening) if opening is not None and code.bare[opening] == "(" and callee(code, opening)[1].endswith(".use") else [(0, 0)]
         if path in ((), (THING,)) and last == (start, end) and all(TOP.fullmatch(code.text, *one) for one in others):  # `site.use(server)`
-            if any(address.strip("/") for address in self.hangers.over(file, opening)):
+            if not self.certain(file, opening) or any(address.strip("/") for address in self.hangers.over(file, opening)):
                 self._stop(file, start)
         elif code.bare[front - 2:front] in ("??", "||"):  # `server = server ?? (await start())`
             self._follow(file, code.begins(before(code, front - 2)), end, path)
         else:
             super()._used(file, code, start, end, path)
 
-    def _member(self, file: str, name: str, path: Path, kind: _go_names.Kind | None = None) -> None:
-        self.files.add(file)
-        super()._member(file, name, path, kind)
-
-    def _holds(self, part: Part, said: str) -> bool:
-        return part.file in self.files
-
     def _meant(self, file: str, near: str, at: int, path: Path, end: int = 0) -> bool:
-        """Methods of many classes have the same name, `init` or `start`. One counts where it is known to be the file's, where what it gives back is used, and
-        where something is hung up."""
+        """Methods of many classes have the same name, `init` or `start`. One counts where what it gives back is used, or where it may be the file's and is handed
+        on itself."""
         code = self.sources.read(near)
-        used = end and CALLED.match(code.bare, end) and not THROWN.search(code.bare, max(0, at - 200), at)
-        return path[:1] != (CALL,) or bool(used or hanging(code)) or self._from(file, near, at)
-
-    def _from(self, file: str, near: str, at: int, steps: int = 4) -> bool:
-        """Whether what begins here is known to be of a file: `Made`, or the `made` of `const made = new Made()`."""
-        code = self.sources.read(near)
-        if near == file or not steps or not (named := HEAD.match(code.bare, at)):
-            return near == file
-        how, _, end = given(code, named["name"], named.start("name"))
-        if how == "assigned" and (value := _constants.value(code, end)) is not None:
-            return self._from(file, near, value, steps - 1)
-        module, own = self.modules.imports(near).get(named["name"], ("", ""))
-        return bool(module) and file in (self.modules.file(module, near), self.modules.file(f"{module}/{own}", near))
+        if opened := CALLED.match(code.bare, end) if end and path[:1] == (CALL,) else None:
+            return not THROWN.search(code.bare, max(0, at - 200), at) or bool(MEMBER.match(code.bare, code.end(opened.end() - 1) + 1))
+        return super()._meant(file, near, at, path, 0 if path[:1] == (CALL,) else end)

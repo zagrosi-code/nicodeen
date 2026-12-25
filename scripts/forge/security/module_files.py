@@ -48,6 +48,14 @@ MEMBER = re.compile(r"\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])")
 Given = tuple[str, str]  # The module that a name comes from and what it is called there.
 
 
+class Place(NamedTuple):
+    """From where files load others by a name that they put together: the module that they name, `itself`, or the folder with which that name begins, for it can be
+    any `below`. A file that hangs up routers can take the name from elsewhere: that may be any file around which no import names, `unnamed`."""
+    path: str
+    how: str
+    python: bool
+
+
 class Statement(NamedTuple):
     """One import, or an export of what another module has: from where to where it goes and what gives each name in it."""
     start: int
@@ -208,28 +216,56 @@ class ModuleFiles:
         return {module: list(names) for module, names in found.items()}
 
     def loaded(self, file: str) -> bool:
-        """Whether the project may load a file with no import that names it: `require("./routes/" + name)`, `import_module("shop.orders")`."""
-        module = MODULE.sub("", file)
-        unnamed = "export" in self.code.get(file, "") and f"/{module}" not in self.importers
-        return any(module == place if how == "itself" else (unnamed or how == "below") and f"/{module}".startswith(f"/{place}".rstrip("/") + "/")
-                   for near, place, how in self._loads if near != file and near.endswith(".py") == file.endswith(".py"))
+        """Whether the project may load a file with no import that names it."""
+        return any(near != file for place in self._places(file) for near in self._loads[place])
+
+    def _places(self, file: str) -> Iterator[Place]:
+        """The places from which files of its kind load others, where a file is one of these."""
+        module, python = "/" + MODULE.sub("", file), file.endswith(".py")
+        hows = ("below", "unnamed") if "export" in self.code.get(file, "") and module not in self.importers else ("below",)
+        folders = (module[:one.start()] for one in re.finditer("/", module))
+        yield from (place for place in (Place(module, "itself", python), *(Place(folder, how, python) for folder in folders for how in hows)) if place in self._loads)
+
+    @functools.cache
+    def program(self, file: str) -> frozenset[str]:
+        """The files that can be of one program with a file: all that is brought in, at whatever remove, by one that so brings in this."""
+        found: set[str | Place] = {file}
+        for ways in self._ways:
+            todo = list(found)
+            while todo:
+                more = ways[todo.pop()] - found
+                found |= more
+                todo += more
+        return frozenset(one for one in found if isinstance(one, str))
 
     @functools.cached_property
-    def _loads(self) -> list[tuple[str, str, str]]:
-        """The files that load others so, each with the module that it names, `itself`, or with the folder with which that name begins: it can be any `below`. A
-        file that hangs up routers can take the name from elsewhere: that may be any file around which no import names, `unnamed`."""
-        found: list[tuple[str, str, str]] = []
+    def _ways(self) -> tuple[dict[str | Place, set[str | Place]], dict[str | Place, set[str | Place]]]:
+        """The files that import each one or load from a place where it is, and those that each one so brings in. A place stands between the two, as each file that
+        loads from it can load each file there."""
+        above, below = defaultdict(set), defaultdict(set)
+        named = ((file, near) for module, nears in self.importers.items() for file in self.files.get(module[1:], ()) for near in nears)
+        placed = ((file, place) for file in (self.code if self._loads else ()) for place in self._places(file))
+        for brought, by in (*named, *placed, *((place, near) for place, nears in self._loads.items() for near in nears)):
+            above[brought].add(by)
+            below[by].add(brought)
+        return above, below
+
+    @functools.cached_property
+    def _loads(self) -> dict[Place, list[str]]:
+        """The files that load others by a name that they put together, by the place from which they do."""
+        found: dict[Place, list[str]] = defaultdict(list)
         for near, text in self.code.items():
             for match in LOADS_PY.finditer(text) if near.endswith(".py") else ():
                 module = self.python((match["path"].rpartition(".")[0] or ".") if match["more"] else match["path"], near)
-                found += [(near, module[1:], "below" if match["more"] else "itself")] if module.startswith("/") else []
+                if module.startswith("/"):
+                    found[Place(module.rstrip("/"), "below" if match["more"] else "itself", True)].append(near)
             for match in LOADS.finditer(text) if near.endswith(tuple(SCRIPTS)) else ():
                 named = next((one for one in (match["path"], match["under"], match["behind"]) if one is not None), None)
                 begins = "/".join(re.findall(r"[\"']([^\"']*)[\"']", match["beside"])) if match["beside"] is not None else None if named is None else named.rpartition("/")[0]
                 if begins is not None or HANGS.search(text):
-                    place = posixpath.normpath(posixpath.join(posixpath.dirname(near), ".." if begins is None else begins.lstrip("/")))
-                    found.append((near, place.lstrip("."), "unnamed" if begins is None else "below"))
-        return found
+                    folder = posixpath.normpath(posixpath.join(posixpath.dirname(near), ".." if begins is None else begins.lstrip("/")))
+                    found[Place(f"/{folder.lstrip('.')}".rstrip("/"), "unnamed" if begins is None else "below", False)].append(near)
+        return dict(found)
 
     def stars(self, near: str, behind: int = 0) -> list[str]:
         """The modules of which a file hands on everything, where it says so behind a place."""

@@ -180,8 +180,13 @@ def declares(code: Code, at: int) -> str:
 
 def literal(code: Code, start: int) -> tuple[list[int], int | None]:
     """The lists, objects and patterns around a place, the innermost first, and the bracket around these."""
+    return ([], None) if (inner := next(code.around(start), None)) is None else _literal(code, inner)
+
+
+@functools.cache
+def _literal(code: Code, inner: int) -> tuple[list[int], int | None]:
     bare, found = code.bare, []
-    for opening in code.around(start):
+    for opening in (inner, *code.around(inner)):
         at = before(code, opening)
         sign, word = bare[at - 1:at], _word(code, at)
         if bare[opening] == "[" and _constants.controlled(code, at):  # `if (demo) [list] = [open]`
@@ -273,12 +278,12 @@ def taken_from(code: Code, start: int) -> tuple[int, str] | None:
 def picked(code: Code, name: str) -> list[tuple[int, int]]:
     """The patterns of a script that take a member of this name out of a value, `const { app: list } = orders`, and where the value begins. The pattern itself
     stands for one that is not seen there: `({ app }) =>`, `for (const { app } of all)`."""
-    found = []
+    found, begins = [], functools.cache(lambda around: frozenset(one[0] for one in code.parts(around)))
     for start in code.words.get(name, ()):
         written, around = literal(code, start)
         if written and code.bare[written[0]] == "{" and code.bare[before(code, start) - 1] in "{,":
             outer = written[-1]
-            if declares(code, outer) or TARGET.match(code.bare, code.closing[outer] + 1) or around is not None and ends(code, around) is not None and any(one[0] == outer for one in code.parts(around)):
+            if declares(code, outer) or TARGET.match(code.bare, code.closing[outer] + 1) or around is not None and ends(code, around) is not None and outer in begins(around):
                 value = _constants.value(code, code.closing[outer] + 1)
                 found.append((written[0], outer if value is None else value))
     return found
@@ -436,11 +441,11 @@ def mentions(code: Code, name: str) -> list[Given]:
     return code.meant[name]
 
 
-def near(code: Code, name: str, at: int | None = None) -> list[Given]:
-    """All that gives a name something at a place of a file, or at the file's top, or that may do so."""
+def near(code: Code, name: str, at: int | None = None, among: list[Given] | None = None) -> list[Given]:
+    """All that gives a name something at a place of a file, or at the file's top, or that may do so, or those of these."""
     if code.suffix not in READERS:
         raise Unsure(name)
-    held = [one for one in mentions(code, name) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
+    held = [one for one in (mentions(code, name) if among is None else among) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
                                                                         else (one.first, one.last) == WHOLE)]
     own = [one for one in held if one.own]
     if len(own) == 1 and own[0].kept:  # What another function does there with a name cannot change this one.

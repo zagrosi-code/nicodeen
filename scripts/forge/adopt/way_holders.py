@@ -1,9 +1,11 @@
-"""Say how a program comes to a function, and what a function calls that which it is given.
+"""Say how a program comes to a function, what a function calls that which it is given, and how far a name brings it.
 
-`Uses` follows a router with it out of the function that gives it back, and into the one that takes it."""
+`Uses` follows a router with it out of the function that gives it back, into the one that takes it, and to each place of its names."""
 
 from __future__ import annotations
 
+from collections import defaultdict
+import functools
 import re
 from typing import NamedTuple
 
@@ -19,6 +21,8 @@ PROPERTY = re.compile(r"@(?:\w+\.)*(?:cached_)?property\b")
 GO = re.compile(r"(?<!\w)func(?:\s+(?P<type>\([^()]*\)\s*)?(?P<name>\w+)\s*(?:\[[^\]\n]*\]\s*)?(?P<open>\()|\s*(?P<inline>\())")
 MADE = {".py": re.compile(r"\bdef\s+__init__\s*(?P<open>\()"), "": re.compile(r"(?<![\w$.])constructor\s*(?P<open>\()")}
 ALONE = re.compile(r"(?:(?:const|let|var)\s+[\w$]+\s*=\s*)?(?:async\s+)?(?P<name>[\w$]+)\s*=>")  # `app => …`
+EXPORTED = re.compile(r"(?<![\w$.])export\s+(?:declare\s+)?(?:const|let|var)\b")
+MOST = 500_000  # Pairs of a name and what it may have been given that are looked at in one file.
 TAKEN = re.compile(r"(?P<marks>(?:(?:public|private|protected|readonly|override)\s+)*)(?P<name>[A-Za-z_$][\w$]*)(?![\w$]|\s*\.)")
 
 
@@ -38,6 +42,28 @@ def word(code: _scanned_code.Code, at: int) -> str:
     """The word that ends here, unless it is a member of something."""
     found = WORD.search(code.bare, max(0, at - 60), at)
     return found[0] if found and code.bare[found.start() - 1:found.start()] != "." else ""
+
+
+@functools.cache
+def reached(code: _scanned_code.Code, name: str) -> dict[int, list[int]] | None:
+    """Where else a name stands to which it can bring what it is given at each place, by that place, and by -1 where nothing in the file gives it anything. None
+    for a file with too many of both."""
+    found, todo, there, steps = defaultdict(list), sorted(_meanings.mentions(code, name), key=lambda one: -one.first), [], 0
+    for start in code.words.get(name, ()):
+        while todo and todo[-1].first <= start:
+            there.append(todo.pop())
+        there = [one for one in there if start < one.last]
+        if (steps := steps + len(there)) > MOST:
+            return None
+        for one in _meanings.near(code, name, start, there) or [None]:
+            found[-1 if one is None else one.start].append(start)
+    return found
+
+
+def exported(code: _scanned_code.Code, start: int) -> bool:
+    """Whether a script may hand out the name that it declares here: `export let app;`, `export const { app } = make()`."""
+    *_, last = 0, *(one.end() for one in EXPORTED.finditer(code.bare, max(0, start - 4000), start))
+    return last > 0 and ";" not in code.bare[last:start]
 
 
 def alone(code: _scanned_code.Code, start: int) -> bool:

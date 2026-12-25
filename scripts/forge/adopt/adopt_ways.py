@@ -119,8 +119,10 @@ def _routes(project: Project) -> Iterator[Way]:
     yield from _plain(project, mounts)
     if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.unfound(project.doors)) if not ASIDE.search(file)]:
         project.gaps.append(f"What is hung up at {some(lost)} was not found: its routes are not in this list, or without the address in front of them.")
-    if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart]):
+    if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart if not ASIDE.search(file)]):
         project.gaps.append(f"What {some(apart)} takes out of the prefix {mounts.nest.prefix} shows with it in this list.")
+    if mounts.nest.prefix and (bare := [f"{file}:{line}" for file, line in mounts.nest.bare if not ASIDE.search(file)]):
+        project.gaps.append(f"What only the server at {some(bare)} answers has no prefix {mounts.nest.prefix}, but shows with it in this list.")
     if files := [file for file in mounts.elsewhere(project.doors) if not ASIDE.search(file)]:
         project.gaps.append(f"Routes that are added to a group elsewhere are not in this list: read what is hung below it in {some(files)}.")
     shown: set[tuple[str, str, str]] = set()
@@ -320,8 +322,9 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     kinds = {way.kind for way in ways}
     gaps = [gap for gap in _unread_routes.unread(project.sources, project.doors, ASIDE)
             if not (gap.startswith("No route was found") and "listens" not in gap) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
-    for what, files, content, how in _patterns.GAPS:
-        if held := [name for name, text in project.sources.code.items() if files.search(name) and content.search(text) and not ASIDE.search(name)]:
+    for what, files, content, how, needs in _patterns.GAPS:
+        held = [name for name, text in project.sources.code.items() if files.search(name) and content(text) and not ASIDE.search(name)]
+        if held and (not needs or any(needs(text) for text in project.sources.code.values())):
             gaps.append(f"{what} are not in this list: {how} in {some(held)}.")
     if unsure := [f"{way.file}:{way.line}" for way in ways if way.unsure]:
         gaps.append(f"{len(unsure)} of {_wording.plural(sum(way.kind in ('route', 'webhook', 'procedure') for way in ways), 'route')} may lack the beginning of the address, as what hangs up the router was not followed "

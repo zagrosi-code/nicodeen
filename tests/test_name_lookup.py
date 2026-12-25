@@ -556,3 +556,11 @@ def test_what_a_file_proves_of_a_name(suffix):
         return f"{given.how} {code.line(given.start)}" if given else ""
 
     assert [(text, said(text)) for kind, expected, text in MEANINGS if kind == suffix and said(text) != expected] == []
+
+
+def test_a_function_without_its_last_brace_leads_nowhere(tmp_path):
+    """As a file is while somebody writes in it."""
+    write(tmp_path, {**PACKAGE, "src/handlers.ts": "export function handlers() {\n  return { remove: async (req, res) => { await db.users.delete(req.params.id); } };\n",
+                     "src/app.ts": "import { handlers } from './handlers';\nconst app = express();\nconst { remove } = handlers();\napp.delete('/admin/:id', remove);\n"})
+    [door] = forge.security_scan.scan(tmp_path)[0]["doors"]
+    assert (door["path"], door["not_found"]) == ("/admin/:id", "remove")

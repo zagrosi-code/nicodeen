@@ -72,7 +72,7 @@ class Whole(Hangers):
             made += [(file, *one) for one in here]
             told += [(file, *one) for one in there]
         try:
-            _nest.Served(self, made).know()
+            _nest.Served(self, made, self._certain).know()
         except Unsure:
             return False
         return all(self._told(*one) for one in told) and not any(

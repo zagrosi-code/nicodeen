@@ -6,7 +6,7 @@ description: Get a list of what a legacy or inherited codebase does today, each 
 
 Nobody wrote down what the old code has to keep doing. So an agent changes one thing, breaks another,
 and a customer finds out. nicodeen writes that list from the code as it is, shows which lines a test
-guards, and holds every later change to it.
+guards, and holds every change to it.
 
 ```text
 Use nicodeen to take over this codebase.
@@ -48,7 +48,7 @@ REQ-CART-01 Put a product in the cart: partly-proven, its tests noticed 2 of 7 m
   src/cart.js:9 `cart.set(req.body.id, count);` -> nothing: no test that ran fails
 ```
 
-The second line is bad: the cart could forget what people put in it, and every test would still pass.
+The second line is bad: the cart could forget everything, and every test would still pass.
 One more test, and it says `verified, its tests noticed 8 of 8 mistakes`.
 
 ## When the code changes
@@ -60,8 +60,8 @@ Weeks later someone doubles the limit and adds a route. `adopt check` fails:
 ! New way in: GET /cart/export (src/app.js:11). Name it in a requirement, or under Left out with a reason.
 ```
 
-If that was meant, its sentence and its test change with it. If not, you caught it. Moved lines, new
-comments and another layout don't count as changes. [Let CI ask](/ci) on every pull request.
+If that was meant, its sentence and its test change with it. If not, you caught it. Moved lines,
+comments and layout don't count. [Let CI ask](/ci) on every pull request.
 
 ## Ask for what you need
 
@@ -85,8 +85,8 @@ python3 "$helper" adopt check --pretty
 python3 "$helper" adopt prove --area 01-cart --pretty -- npm test -- "{tests}"
 ```
 
-Leave `{tests}` as it is: it stands for the test files that a behavior names. A run ends after 100
-seconds unless `--budget` gives it more; the next goes on from there.
+Leave `{tests}` as it is: it stands for a behavior's test files. A run ends after 100 seconds unless
+`--budget` gives it more; the next goes on from there.
 
 ## What it reads
 
@@ -99,7 +99,8 @@ seconds unless `--budget` gives it more; the next goes on from there.
 | Tables | SQL, Prisma, Drizzle, TypeORM, Sequelize, Mongoose, Django, SQLAlchemy, Rails, Laravel, JPA, Entity Framework, GORM, Diesel, Ecto |
 | Public functions | What a library exports |
 
-It says what it could not read, such as a desktop program's windows. The agent lists those by hand.
+Addresses are the program's own, without what a proxy or host puts in front. It says what it could not
+read, such as a desktop program's windows. The agent lists those by hand.
 
 ## Know the limits
 
@@ -107,8 +108,8 @@ It says what it could not read, such as a desktop program's windows. The agent l
   sentence, so read them.
 - **`verified` is not “can't break”.** Each behavior gets up to eight small mistakes, missing access
   checks and filters first; `--each 30` tries more.
-- **A named access check is a place to look,** and no proof that the door is locked: nicodeen reads it
-  from the code's text.
+- **A named access check is a place to look,** and no proof that the door is locked: nicodeen only reads
+  the code.
 - **Slow tests take their time.** Eight runs of a five-minute suite are forty minutes: name the fastest
   command.
 - It runs your code and tests with your permissions, on the database they always use: point them at a

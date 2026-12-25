@@ -163,6 +163,17 @@ class Code:
         """The values of an object by their names."""
         return {key[1]: (key.end(), end) for start, end in self.parts(opening) if (key := _KEY.match(self.text, start, end))}
 
+    def setting(self, opening: int, name: str) -> tuple[tuple[int, int] | None, bool]:
+        """Where the value stands that an object has under a name, the name itself in `{ prefix }`, and whether no other one can be there: what is spread
+        behind it, or has a name in brackets, can give it another."""
+        found, sure = None, True
+        for start, end in self.parts(opening):
+            if (key := _KEY.match(self.text, start, end)) and key[1] == name:
+                found, sure = (key.end() if key.end() < end else start, end), True
+            elif self.text.startswith(("...", "["), start):
+                sure = False
+        return found, sure
+
     def links(self, at: int) -> Iterator[tuple[str, int, int]]:
         """Each call of a chain such as `.route("/a").get(b)`: its name, where that stands and where its arguments open."""
         while link := _LINK.match(self.bare, at):

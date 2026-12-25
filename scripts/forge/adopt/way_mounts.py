@@ -224,8 +224,8 @@ class Mounts(Whole):
             if match["how"] == "register":
                 if REQUIRED.match(code.text, begins := code.begins(opening)) and not self.routers.made_at(name, begins):
                     continue  # `require("./orders").register(app)` calls a function of the project.
-                for start, end, paths, sure in self._registered(code, spans):
-                    self._hang_script(name, code, match, paths, sure, start, end)
+                for start, end, paths, sure, alone in self._registered(code, spans):
+                    self._hang_script(name, code, match, paths, sure, start, end, alone=alone)
                 continue
             hung, sure = spans[1:], True
             if match["how"] == "route" and not hung and code.bare[spans[0][0]] in "[{":  # `server.route({ method, path, handler })`
@@ -252,18 +252,28 @@ class Mounts(Whole):
         return len(spans) > 1 and (start, end) == spans[-1] and code.text[start:end] in made and bool(_addresses.addresses(code, *spans[0], False))
 
     @staticmethod
-    def _registered(code: _scanned_code.Code, spans: list[tuple[int, int]]) -> Iterator[tuple[int, int, list[str], bool]]:
+    def _registered(code: _scanned_code.Code, spans: list[tuple[int, int]]) -> Iterator[tuple[int, int, list[str], bool, bool]]:
         """What `register(shop, { prefix: "/shop" })` of Fastify and `register({ plugin: shop, routes: { prefix: "/shop" } })` of hapi hang up, and where."""
+        beside = Mounts._prefix(code, spans[1][0]) if len(spans) > 1 else (None, True)
         for start, end in code.parts(spans[0][0]) if code.bare[spans[0][0]] == "[" else spans[:1]:
-            own = code.entries(start) if code.bare[start] == "{" else {}
-            given = own if "plugin" in own else code.entries(spans[1][0]) if len(spans) > 1 and code.bare[spans[1][0]] == "{" else {}
-            routes = given.get("routes", (0, 0))
-            prefix = given.get("prefix") or (code.entries(routes[0]).get("prefix") if code.bare[routes[0]:routes[1]].startswith("{") else None)
-            held = start if "plugin" in own else spans[1][0] if len(spans) > 1 else 0
-            spread = any(code.bare.startswith("...", one) and (not prefix or one > prefix[0]) for one, _ in (code.parts(held) if code.bare[held] == "{" else ()))  # It can hold another.
-            yield *(own.get("plugin") or (start, end)), _addresses.addresses(code, *prefix, True) if prefix else [""], not spread and (bool(prefix) or len(spans) < 2 or code.bare[held] == "{")
+            plugin = code.setting(start, "plugin")[0] if code.bare[start] == "{" else None
+            own, sure = prefix, _ = Mounts._prefix(code, start) if plugin else (None, True)  # What stands beside the plugin comes first.
+            if sure and not own:
+                prefix, sure = beside
+            yield *(plugin or (start, end)), _addresses.addresses(code, *prefix, True) if prefix else [""], sure, bool(own)
 
-    def _hang_script(self, name: str, code: _scanned_code.Code, match: re.Match[str], paths: list[str], sure: bool, start: int, end: int, shown: bool = False) -> None:
+    @staticmethod
+    def _prefix(code: _scanned_code.Code, start: int) -> tuple[tuple[int, int] | None, bool]:
+        """Where the settings of a plugin say its address, `{ prefix: "/shop" }` or `{ routes: { prefix: "/shop" } }`, and whether they can say no other."""
+        if code.bare[start] != "{":
+            return None, False
+        (prefix, sure), (routes, whole) = code.setting(start, "prefix"), code.setting(start, "routes")
+        if prefix or not routes:
+            return prefix, sure
+        inner, certain = code.setting(routes[0], "prefix") if code.bare[routes[0]] == "{" else (None, False)
+        return inner, whole and certain
+
+    def _hang_script(self, name: str, code: _scanned_code.Code, match: re.Match[str], paths: list[str], sure: bool, start: int, end: int, **more: bool) -> None:
         """Hang what this part of a script names: a router, the function or class that makes one, or what is written there."""
         written, opening, on = code.text[start:end], match.start("open"), code.before(match.start("open"))[0]
         routes = not on or on in self.routers.made(code) or bool(_script_routes.ROUTERS.match(on))  # And not a page's `route` or a registry's `register`.
@@ -279,13 +289,13 @@ class Mounts(Whole):
             if word and (not part or not part.sure) and (router := KOA.fullmatch(word["word"])):  # `app.use(orders.routes())`
                 part = self._meant(router["on"], name, at=start) or part
             if not part and (not word or word["word"] in _project_code.NO_NAME or _route_files.MADE.match(written)):
-                part = Part(name, None, start, end)
+                part = Part(name, None, start, end, sure=code.bare[start] not in "(<" or "=>" in code.bare[start:end])  # And not `(made as any).app`.
             if not part and routes and match["how"] == "route" and len(code.parts(opening)) == 2:
                 self._lose(name, opening)
         if part and not part.router and match["how"] == "register" and routes:  # `fastify.register(orders)`
             whole = _script_names.WHOLE.search(self.sources.read(part.file).bare) if not part.start else None
             self._expect(part, self._taken(part.file, whole.end() if whole else part.start, 0) or "fastify")
-        self._hang(part, name, opening, paths, sure, start, shown=shown)
+        self._hang(part, name, opening, paths, sure, start, **more)
 
     def _python(self, name: str, code: _scanned_code.Code) -> None:
         """`app.include_router(shop.router, prefix="/shop")`, `path("shop/", include("shop.urls"))` and their like."""

@@ -21,12 +21,13 @@ from . import way_holders as _holders
 from . import way_words as _words
 from .way_holders import Holder, word
 from .way_hung import Hangers, Part
+from .way_members import Owner, classed
 from .way_routers import Made
 
 CALL = "()"  # What a call gives,
 THING = "?"  # and what a package made of the router: `handler = serverless(app)`.
 Path = tuple[str | int, ...]  # How an expression leads to the router: () is the router, ("()",) what a call gives, ("app",) a member, (0,) the first of several.
-MOST = 5000  # Expressions that are followed for one router.
+MOST, LOOKED = 5_000, 200_000  # Expressions that are followed for one router, and places with the name of a member that are looked at.
 
 CALLED = re.compile(r"[ \t]*(?:<[^(){};=]*>[ \t]*)?\(")
 MEMBER = re.compile(r"\s*(?:\?\.|!?\.(?!\.))\s*(?P<word>[A-Za-z_$][\w$]*)(?:[ \t]*(?:<[^(){};=]*>[ \t]*)?(?P<open>\())?")
@@ -59,8 +60,8 @@ class Uses:
     """The way of one router through a project. `hung` says whether a call that `Mounts` read hangs it up."""
 
     def __init__(self, hangers: Hangers, made: Made, hung: bool) -> None:
-        self.hangers, self.made, self.hung = hangers, made, hung
-        self.sources, self.modules = hangers.sources, hangers.modules
+        self.hangers, self.made, self.hung, self.looked = hangers, made, hung, 0
+        self.sources, self.modules, self.members = hangers.sources, hangers.modules, hangers.members
         self.todo: list[tuple[str, int, int, Path]] = []
         self.seen: set[tuple[object, ...]] = set()
         self.names, self.places = {None, made.name}, {-1, made.place}  # What its file calls the router, and where it gets these names.
@@ -105,7 +106,7 @@ class Uses:
             elif one.name in ("ServeHTTP", "__call__"):  # Whatever has this method can be hung up in place of the router.
                 self._stop(file, one.start)
             else:
-                self._member(file, one.name, own, self.sources.go.named(one.kind, file) if one.kind else None)
+                self._member(file, one.name, own, self.sources.go.named(one.kind, file) if one.kind else None, self.members.owner(file, one.start))
 
     def _around(self, file: str, at: int, path: Path, arrow: int | None = None) -> None:
         """Go on with the function around a place, which gives the value back or stands for it."""
@@ -246,7 +247,7 @@ class Uses:
         if part.file != self.made.file or not part.start <= self.made.start < part.end or part.router not in self.names or part.place not in self.places:
             return False
         code, member = self.sources.read(part.file), re.search(r"\.\s*([\w$]+)\Z", said)
-        return not (part.router is None and member and _script_names.CLASS.match(code.bare, part.start)) or member[1] in self.names
+        return not (part.router is None and member and classed(code, part.start)) or member[1] in self.names
 
     def _entry(self, file: str, code: _scanned_code.Code, opening: int, start: int, path: Path) -> None:
         """What an object or a struct has under a name: `{ app, server }`, `&http.Server{Handler: r}`, and what a script exports so."""
@@ -335,16 +336,16 @@ class Uses:
         whole = code.begins(at + len(name)) if bare[front - 1:front] == "." else at
         if whole != at:
             holder = re.sub(r"\s", "", bare[whole:front - 1])
+            if holder in ("global", "globalThis"):  # Every file has that then, by its name alone.
+                self._stop(file, at)
             if code.script and (holder in ("exports", "module.exports") or (holder, name) == ("module", "exports")):
                 self._out(file, "=" if holder == "module" else name, path)
             else:
-                self._member(file, name, path, self._kind(file, whole, front - 1))
+                self._member(file, name, path, self.members.kind(file, whole, front - 1), self.members.owner(file, at, holder))
         elif code.script and inner is not None and bare[inner] == "{" and _meanings.CLASSED.search(bare, max(0, inner - 300), inner) or code.python and _constants.block_around(code, at)[2].startswith("class"):
-            self._member(file, name, path)
+            self._member(file, name, path, None, self.members.owner(file, at))
         else:
             self._name(file, name, at, path)
-            if code.script and re.search(r"\bexport\s+(?:const|let|var)\s*\Z", bare[max(0, front - 30):at]):
-                self._out(file, name, path)
         if bare[before(code, whole) - 1:before(code, whole)] == "=":  # `const app = module.exports = express()`
             self._follow(file, whole, end, path)
 
@@ -382,48 +383,38 @@ class Uses:
             self.names.add(name)
             self.places.add(at)
         self._mentioned(file, code, name, at, path)
-        if not code.script and any(one.start == at and (one.first, one.last) == _meanings.WHOLE for one in _meanings.mentions(code, name)):
-            (self._out if code.python else self._packaged)(file, name, path)
+        if _holders.exported(code, at) if code.script else any(one.start == at and (one.first, one.last) == _meanings.WHOLE for one in _meanings.mentions(code, name)):
+            (self._packaged if code.suffix == ".go" else self._out)(file, name, path)
 
     def _mentioned(self, file: str, code: _scanned_code.Code, name: str, at: int | None, path: Path) -> None:
         """All that a file does with a name that is given the value at a place of it, or that another file gives it."""
-        bare, given = code.bare, {one.start: one for one in _meanings.mentions(code, name)}
+        bare, given, reached = code.bare, {one.start: one for one in _meanings.mentions(code, name)}, _holders.reached(code, name)
+        if reached is None or at is not None and (at not in given or code.script and not any(one.own for one in given.values())):
+            self._stop(file, at or 0)  # `app = express()` with no `let app` gives every file that name.
         imports = self.modules.statements(file) if code.suffix != ".go" else ()
-        for start in code.words.get(name, ()):
+        for start in reached.get(-1 if at is None else at, ()):
             end, front, inner = start + len(name), before(code, start), next(code.around(start), None)
-            if start == at or bare[front - 1:front] == "." and bare[front - 3:front] != "..." or any(one.start <= start < one.end for one in imports):
+            if bare[front - 1:front] == "." and bare[front - 3:front] != "..." or any(one.start <= start < one.end for one in imports):
                 continue
-            held = _meanings.near(code, name, start)
-            if held if at is None else all(one.start != at for one in held):
-                continue  # Another one of that name.
             if start in given:
                 if given[start].how == "unclear" and not (_meanings.declares(code, start) and NOTHING.match(bare, end)):
                     self._stop(file, start)
+                if code.script and _holders.exported(code, start):  # `export let app: Express;`
+                    self._out(file, name, path)
                 continue
             entry = inner is not None and (bare[inner] == "{" and re.compile(r"\s*\??:(?![:=])").match(bare, end) and (bare[front - 1:front] in tuple("{,;") or "\n" in bare[front:start])
                                            or code.python and bare[inner] == "(" and re.compile(r"\s*=(?!=)").match(bare, end))
             if not entry:
                 self._follow(file, start, end, path)
 
-    def _kind(self, file: str, start: int, end: int) -> _go_names.Kind | None:
-        """The type in Go of what stands here and has a member."""
-        try:
-            return self.sources.go.valued(file, start, end) if file.endswith(".go") else None
-        except Unsure:
-            return None
-
-    def _apart(self, kind: _go_names.Kind | None, there: _go_names.Kind | None, name: str) -> bool:
-        """Whether the project proves that a member of this name belongs to another type of Go."""
-        go = self.sources.go
-        return bool(kind and there and there != kind) and (not there.own or bool(go.functions(there.package).get((there.name, name)))
-                                                           or bool(re.search(rf"^\s*(?:\w+\s*,\s*)*{name}\b", go.structs(there.package).get(there.name, ("", ""))[1], re.MULTILINE)))
-
-    def _member(self, file: str, name: str, path: Path, kind: _go_names.Kind | None = None) -> None:
-        """Every use of a member of this name, whatever has it, but for what is proven to be of another type."""
+    def _member(self, file: str, name: str, path: Path, kind: _go_names.Kind | None = None, owner: Owner | None = Owner()) -> None:
+        """Every use of a member of this name but for what is proven to be another. `owner` is the class that gives it the value, None where that can be any."""
         go = file.endswith(".go")
-        if (file, name, kind, path) in self.seen or kind and (kind.package, kind.name) == ("net/http", "Server"):
+        if (file, name, kind, path, owner) in self.seen or kind and (kind.package, kind.name) == ("net/http", "Server"):
             return
-        self.seen.add((file, name, kind, path))
+        self.seen.add((file, name, kind, path, owner))
+        if file == self.made.file and not path:
+            self.names.add(name)
         suffixes = (".go",) if go else (".py",) if file.endswith(".py") else (*_route_files.JS, *_module_files.FRAMES)
         near = self.sources.go.folders[PurePosixPath(file).parent.as_posix()] if go and not name[0].isupper() else self.sources.code
         for other in (one for one in near if one.endswith(suffixes) and name in self.sources.code.get(one, "")):
@@ -431,22 +422,30 @@ class Uses:
             for opening, value in _meanings.picked(code, name) if code.script else ():
                 if self._meant(file, other, value, path):
                     self._pattern(other, opening, (name, *path))
-            for start in code.words.get(name, ()):
+            for said in re.finditer(rf"\[\s*([\"'`]){re.escape(name)}\1\s*\]", code.text) if code.script else ():
+                if (begins := code.begins(said.end())) < said.start() and self._meant(file, other, begins, path):
+                    self._follow(other, begins, said.end(), path)  # `made["app"]`
+            self.looked += len(places := code.words.get(name, ()))
+            if self.looked > LOOKED:
+                self._stop(other, places[0])
+            for start in places:
                 front, end, begins = before(code, start), start + len(name), code.begins(start + len(name))
                 if other != self.made.file and (other, begins, end, path) in self.hangers.idle:
                     continue
-                if code.bare[front - 1:front] != "." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and EMPTY.match(code.bare, end):
-                    continue  # It gets a value here, or it is a method.
-                holder = re.sub(r"\s", "", code.bare[begins:front - 1])
-                read = self.hangers.followed[other].get(begins, [])
-                if read and all(part.sure and not self._holds(part, code.bare[begins:end]) for part in read):
-                    continue  # This is the member of another, which is hung up here.
-                if holder not in ("exports", "module.exports") and not (go and (holder in self.sources.go.imports(other) or self._apart(kind, self._kind(other, begins, front - 1), name))) and self._meant(file, other, begins, path, end):
+                if word(code, ahead := before(code, begins)) == "new":
+                    begins = ahead - len("new")  # `new Shop().app`
+                if code.bare[front - 1:front] != "." or code.bare[front - 3:front] == "..." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and EMPTY.match(code.bare, end):
+                    continue  # It is no member, it gets a value here, or it is a method.
+                on, read = re.sub(r"\s", "", code.bare[begins:front - 1]), self.hangers.followed[other].get(begins, [])
+                if owner and (read and all(part.sure and not self._holds(part, code.bare[begins:end]) and self.members.other(part.file, part.start, part.end, name, owner) for part in read)
+                              or on in ("this", "self") and self.members.own(other, begins, name, owner)):
+                    continue  # This is the member of another, which is hung up here or its own.
+                if on not in ("exports", "module.exports") and not (go and (on in self.sources.go.imports(other) or self.members.apart(kind, self.members.kind(other, begins, front - 1), name))) and self._meant(file, other, begins, path, end):
                     self._follow(other, begins, end, path)
 
     def _meant(self, file: str, near: str, at: int, path: Path, end: int = 0) -> bool:
         """Whether what begins here may have the member that a file gives a value. Its name ends at `end`, if it isn't taken out by a pattern."""
-        return True
+        return bool(end) or self.members.reach(file, near, at)
 
     def _packaged(self, file: str, name: str, path: Path) -> None:
         """All that the other files of a project do with a name of a package of Go."""

@@ -98,6 +98,18 @@ FOLLOWED = {
         {"package.json": EXPRESS.replace("express", "@hapi/hapi"), "app.js": "const server = require('@hapi/hapi').server({ port: 3000 });\nserver.register(require('./a'), { routes: { prefix: '/api' } });\nserver.register({ plugin: require('./b'), routes: { prefix: '/v2' } });\n",
          **{f"{name}.js": f"exports.plugin = {{\n  name: '{name}',\n  register: async (server) => {{\n    server.route({{ method: 'GET', path: '/{name}', handler: list }});\n  }},\n}};\n" for name in "ab"}},
         ["GET /api/a", "GET /v2/b"]),
+    "hapi's plugins, whose settings stand beside them or in the second argument": (
+        {"package.json": EXPRESS.replace("express", "@hapi/hapi"), "app.js": "const server = require('@hapi/hapi').server({ port: 3000 });\nserver.register({ plugin: a }, { routes: { prefix: '/api' } });\nserver.register({ plugin: b, routes: { prefix: '/v2' } }, { routes: { prefix: '/api' } });\n"
+                                                                             "async function a(server) {\n  server.route({ method: 'GET', path: '/a', handler: list });\n  await server.register({ plugin: c, routes: { prefix: '/v3' } });\n}\n"
+                                                                             "async function b(server) {\n  server.route({ method: 'GET', path: '/b', handler: list });\n}\nasync function c(server) {\n  server.route({ method: 'GET', path: '/c', handler: list });\n}\n"},
+        ["GET /api/a", "GET /v2/b", "GET /v3/c"]),
+    "Fastify's prefix from a variable of that name": (
+        {"package.json": FASTIFY, "app.js": "const fastify = require('fastify')();\nconst prefix = '/api';\nfastify.register(orders, { prefix });\nasync function orders(app) {\n  app.get('/orders', list);\n}\nfastify.listen({ port: 3000 });\n"}, ["GET /api/orders"]),
+    "an application of a class, beside pages and packages that use its name": (
+        {"package.json": EXPRESS, "parts.ts": PARTS, "index.ts": "import { Parts } from './parts';\nnew Parts().app.listen(3000);\n", "test/parts.test.ts": "import request from 'supertest';\nimport { Parts } from '../parts';\nconst { app } = new Parts();\nit('lists', () => request(app).get('/orders'));\n",
+         "desktop/main.js": "const { app, BrowserWindow } = require('electron');\nopened(app);\napp.on('activate', () => new BrowserWindow());\n", "web/plugin.js": "export default ({ app }) => {\n  app.use(i18n);\n  hand(app);\n};\n",
+         "web/card.jsx": "export function Card({ app, ...rest }) {\n  return <Title app={app} {...rest} />;\n}\n", "web/fire.ts": "const { app } = initFirebase();\nexport const db = getFirestore(app);\n", "web/title.ts": "import config from './config.json';\nconst { app } = config;\nshow(app);\n"},
+        ["GET /orders"]),
     "Flask-RESTful on a blueprint": (
         {"shop/__init__.py": "", "shop/main.py": "from flask import Flask\nfrom shop.api import bp\napp = Flask(__name__)\napp.register_blueprint(bp, url_prefix='/v1')\n",
          "shop/api.py": "from flask import Blueprint\nfrom flask_restful import Api, Resource\nbp = Blueprint('api', __name__)\napi = Api(bp, prefix='/api')\nclass Orders(Resource):\n    def get(self): ...\napi.add_resource(Orders, '/orders')\n"},
@@ -144,8 +156,8 @@ FOLLOWED = {
        for how, nest, main in (
            ("itself", "", "const app = await NestFactory.create(AppModule);\nsite.use(app.getHttpAdapter().getInstance());"),
            ("made in its file", "", "const inner: Express = express();\nconst app = await NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use(inner);"),
-           ("from a function", "export default class Made {\n  static async init(site, httpServer) {\n    const app = await NestFactory.create(AppModule);\n    app.useWebSocketAdapter(new RedisIoAdapter(httpServer));\n"
-            "    this.server = app.getHttpAdapter().getInstance();\n    const own: Express = app.getHttpAdapter().getInstance();\n    own.set('x', 1);\n    return app.getHttpAdapter().getInstance();\n  }\n}", "site.use(await Made.init(site, http));"))},
+           ("from a function", "export default class Made {\n  static async init(httpServer) {\n    const app = await NestFactory.create(AppModule);\n    app.useWebSocketAdapter(new RedisIoAdapter(httpServer));\n"
+            "    this.server = app.getHttpAdapter().getInstance();\n    const own: Express = app.getHttpAdapter().getInstance();\n    own.set('x', 1);\n    return app.getHttpAdapter().getInstance();\n  }\n}", "site.use(await Made.init(http));"))},
     **{f"Nest that starts itself, {how}": (files, ["GET /orders/:id", *others]) for how, files, *others in (
         ("with settings of its server", nest(STARTED + "app.getHttpAdapter().getInstance().set('trust proxy', 1);\nconst server = app.getHttpAdapter().getInstance<Express>();\nserver.disable('x-powered-by');\nserver.use('/files', express.static('files'));\nawait app.listen(3000);\n"), "GET /files/*"),
         ("on Fastify", nest("const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(options));\nconst server = app.getHttpAdapter().getInstance();\nserver.addHook('onRequest', first);\nawait server.register(helmet);\nawait app.listen(3000);\n", "import helmet from '@fastify/helmet';\nimport { options } from './options';\n") | {"src/options.ts": "export const options = { trustProxy: true };\n"}),
@@ -160,7 +172,8 @@ FOLLOWED = {
     **{f"routing-controllers, {how}": (PLAIN | {"src/main.ts": f"import express from 'express';\nimport {{ createExpressServer, useExpressServer }} from 'routing-controllers';\n{main}"}, [found]) for how, main, found in (
         ("whose server is made", "const app = createExpressServer({ controllers: [OrdersController] });\napp.listen(3000);\n", "GET /orders/:id"),
         ("whose server is told", "export class App {\n  app = express();\n  constructor() { useExpressServer(this.app, { controllers: [OrdersController] }); }\n}\nnew App().app.listen(3000);\n", "GET /orders/:id"),
-        ("whose server is told a prefix", "const app = express();\nuseExpressServer(app, { routePrefix: '/api', controllers: [OrdersController] });\napp.listen(3000);\n", "GET /api/orders/:id"))},
+        ("whose server is told a prefix", "const app = express();\nuseExpressServer(app, { routePrefix: '/api', controllers: [OrdersController] });\napp.listen(3000);\n", "GET /api/orders/:id"),
+        ("whose prefix stands behind other settings", "const base = { routePrefix: '/v2' };\ncreateExpressServer({ ...base, routePrefix: '/api', controllers: [OrdersController] }).listen(3000);\n", "GET /api/orders/:id"))},
     **{f"{made} hung up in its own file {how}": ({"package.json": EXPRESS, "app.js": f"{APP}const inner = {made};\ninner.get('/list', list);\nconst other = express.Router();\n{line}\napp.listen(3000);\n"}, found) for made in ("express()", "express.Router()") for how, line, found in (
         ("in a list", "app.use('/shop', [guard, inner]);", ["GET /shop/list"]), ("in a list alone", "app.use('/shop', [inner]);", ["GET /shop/list"]), ("behind a guard, in a list", "app.use('/shop', guard, [inner]);", ["GET /shop/list"]),
         ("in a list, under two addresses", "app.use(['/a', '/b'], [guard, inner]);", ["GET /a/list", "GET /b/list"]), ("before another router", "app.use('/shop', inner, other);", ["GET /shop/list"]))},
@@ -205,6 +218,11 @@ FOLLOWED = {
          "orders.ts": "import { Router } from 'express';\nexport class Orders {\n  readonly router = Router();\n  constructor() { this.router.get('/', this.list); }\n  private list = (req, res) => { res.json([]); };\n}\n",
          "users.ts": "import express, { Router } from 'express';\nexport class Users {\n  router: Router;\n  constructor() {\n    this.router = express.Router();\n    this.router.get('/:id', this.one.bind(this));\n  }\n  one(req, res) { res.json({}); }\n}\n"},
         ["GET /orders", "GET /users/:id"]),
+    "routers that classes make under one name, and give under others": (
+        {"package.json": EXPRESS, "server.ts": "import express from 'express';\nimport { Bills } from './bills';\nimport { Orders } from './orders';\nimport { Users } from './users';\nconst app = express();\napp.use('/orders', new Orders().router);\napp.use('/bills', new Bills().router);\napp.use('/users', new Users().getRouter());\napp.listen(3000);\n",
+         "orders.ts": "import { Router } from 'express';\nexport class Orders {\n  router = Router();\n  constructor() { this.router.get('/:id', one); }\n}\n", "bills.ts": "import { Router } from 'express';\nexport class Bills {\n  router: Router;\n  constructor() {\n    const router = Router();\n    router.get('/all', list);\n    this.router = router;\n  }\n}\n",
+         "users.ts": "import { Router } from 'express';\nexport class Users {\n  private router = Router();\n  constructor() { this.router.get('/me', one); }\n  getRouter() { return this.router; }\n}\n"},
+        ["GET /orders/:id", "GET /bills/all", "GET /users/me"]),
     "a package of Go whose name a function gives its parameter": (
         go("\t_ = r\n\tserver(nil).Start()\n", health="package health\nimport \"github.com/go-chi/chi/v5\"\ntype Service struct{}\nfunc Routes(s *Service) chi.Router {\n\tr := chi.NewRouter()\n\tr.Get(\"/{id}\", s.one)\n\treturn r\n}\nfunc (s *Service) one(w http.ResponseWriter, r *http.Request) {}\n")
         | {"server.go": "package main\nimport (\n\t\"net/http\"\n\t\"shop/health\"\n\t\"github.com/go-chi/chi/v5\"\n)\ntype Server struct{ health *health.Service }\nfunc server(health *health.Service) *Server { return &Server{health: health} }\nfunc (s *Server) Start() error {\n\tr := chi.NewRouter()\n\tr.Mount(\"/health\", health.Routes(s.health))\n\treturn http.ListenAndServe(\":80\", r)\n}\n"},
@@ -289,14 +307,50 @@ UNREAD = {
            ("a router has", "", f"{STARTED}const api = express.Router();\napi.use(app.getHttpAdapter().getInstance());\nsite.use('/nest', api);"),
            ("module.exports has", "const inner = express();\nmodule.exports = { inner, made: () => NestFactory.create(AppModule, new ExpressAdapter(inner)) };", "const { inner } = require('./nest');\nsite.use('/nest', inner);"),
            ("is handed out under a name", "const inner = express();\nNestFactory.create(AppModule, new ExpressAdapter(inner));\nexport { inner as nest };", "import { nest } from './nest';\nsite.use('/nest', nest);"),
-           ("a member of a class gives", f"export class Made {{\n  server: Express;\n  async init() {{\n    {STARTED}    this.server = app.getHttpAdapter().getInstance();\n  }}\n}}", "import { Made } from './nest';\nconst made = new Made();\nawait made.init();\nconst { server: inner } = made;\nsite.use('/nest', inner);"))},
+           ("a member of a class gives", f"export class Made {{\n  server: Express;\n  async init() {{\n    {STARTED}    this.server = app.getHttpAdapter().getInstance();\n  }}\n}}", "import { Made } from './nest';\nconst made = new Made();\nawait made.init();\nconst { server: inner } = made;\nsite.use('/nest', inner);"),
+           ("another file hands out later", f"export let inner: Express;\nexport async function start() {{\n  {STARTED}  inner = app.getHttpAdapter().getInstance();\n}}", "import { inner, start } from './nest';\nawait start();\nsite.use('/nest', (req, res) => inner(req, res));"),
+           ("a global name has", f"export async function start() {{\n  {STARTED}  global.nest = app.getHttpAdapter().getInstance();\n}}", "import { start } from './nest';\nawait start();\nsite.use('/nest', nest);"),
+           ("a method gives that a pattern takes out", f"export class Made {{\n  init = async () => {{\n    {STARTED}    return app.getHttpAdapter().getInstance();\n  }};\n}}\nexport const made = new Made();", "import { made } from './nest';\nconst { init } = made;\nsite.use('/nest', await init());"),
+           ("an adapter gives that a pattern takes out", f"export async function made() {{\n  {STARTED}  const {{ httpAdapter: http }} = app.get(HttpAdapterHost);\n  return http.getInstance();\n}}", "import { made } from './nest';\nsite.use('/nest', await made());"),
+           ("is given to what makes it", f"export class Made {{\n  async init(site) {{\n    {STARTED}    return app.getHttpAdapter().getInstance();\n  }}\n}}", "import { Made } from './nest';\nsite.use(await new Made().init(site));"),
+           ("is a parameter", f"export async function start(router) {{\n  {STARTED}  router.use(app.getHttpAdapter().getInstance());\n}}", "import { start } from './nest';\nconst api = express.Router();\nawait start(api);\nsite.use('/nest', api);"),
+           ("is a member of a parameter", f"export async function start(shop) {{\n  {STARTED}  shop.api.use(app.getHttpAdapter().getInstance());\n}}", "import { start } from './nest';\nconst api = express.Router();\nawait start({ api });\nsite.use('/nest', api);"),
+           ("a class is given", f"export class Made {{\n  constructor(private router) {{}}\n  async start() {{\n    {STARTED}    this.router.use(app.getHttpAdapter().getInstance());\n  }}\n}}", "import { Made } from './nest';\nconst api = express.Router();\nawait new Made(api).start();\nsite.use('/nest', api);"),
+           *((f"hangs in a third one, {how}", "", f"const outer = express();\n{STARTED}outer.use({top}app.getHttpAdapter().getInstance());\n{line}") for how, top, line in (
+               ("by an arrow", "", "site.use('/nest', (req, res) => outer(req, res));"), ("in a wrapper", "'/', ", "site.use('/nest', timed(outer));"), ("under a condition", "", "site.use('/nest', process.env.DEMO ? guard : outer);"),
+               ("in a list with a name", "", "const all = [guard, outer];\nsite.use('/nest', all);"))))},
+    "Nest's prefix under a condition": (nest(STARTED + "if (process.env.API) app.setGlobalPrefix('api');\nawait app.listen(3000);\n"), None, 1, "src/orders.controller.ts:4"),
     "routing-controllers, whose settings have a name": (
         PLAIN | {"src/main.ts": "import { createExpressServer } from 'routing-controllers';\nconst settings = { routePrefix: '/api', controllers: [OrdersController] };\ncreateExpressServer(settings).listen(3000);\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4"),
+    "routing-controllers, whose prefix other settings may change": (
+        PLAIN | {"src/main.ts": "import { createExpressServer } from 'routing-controllers';\nconst base = { routePrefix: '/v2' };\ncreateExpressServer({ routePrefix: '/api', controllers: [OrdersController], ...base }).listen(3000);\n"}, None, 1, "src/orders.controller.ts:4"),
+    "routing-controllers, a server with a prefix beside one without": (
+        PLAIN | {"src/main.ts": "import express from 'express';\nimport { useExpressServer } from 'routing-controllers';\nconst app = express();\nuseExpressServer(app, { routePrefix: '/api', controllers: [OrdersController] });\nuseExpressServer(app, { controllers: [HealthController] });\napp.listen(3000);\n",
+                 "src/health.controller.ts": PLAIN["src/orders.controller.ts"].replace("Orders", "Health").replace("orders", "health")}, None, 2, "src/health.controller.ts:4"),
+    **{f"hapi's plugin, {how}": ({"package.json": EXPRESS.replace("express", "@hapi/hapi"), "app.js": f"const server = require('@hapi/hapi').server({{ port: 3000 }});\nserver.register({call});\nasync function orders(server) {{\n  server.route({{ method: 'GET', path: '/orders', handler: list }});\n}}\n"}, None, 1, "app.js:4")
+       for how, call in (("whose settings another file has", "{ plugin: orders }, require('./settings')"), ("whose address other settings may change", "{ plugin: orders }, { routes: { prefix: '/api', ...more } }"))},
+    "Fastify's prefix that other settings may change": (
+        {"package.json": FASTIFY, "app.js": "const fastify = require('fastify')();\nfastify.register(orders, { prefix: '/api', ...more });\nasync function orders(app) {\n  app.get('/orders', list);\n}\nfastify.listen({ port: 3000 });\n"}, None, 1, "app.js:4"),
     **{f"routing-controllers inside another server, {how}": (PLAIN | {"src/main.ts": f"import express from 'express';\nimport {{ createExpressServer, useExpressServer }} from 'routing-controllers';\nconst site = express();\n{main}site.use('/v1', inner);\nsite.listen(3000);\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4") for how, main in (
         ("made", "const inner = createExpressServer({ controllers: [OrdersController] });\n"), ("told", "const inner = express();\nuseExpressServer(inner, { controllers: [OrdersController] });\n"))},
     **{f"an application that a class has and {how}": ({"package.json": EXPRESS, "parts.ts": PARTS, "app.ts": f"import express from 'express';\nimport {{ Parts }} from './parts';\nconst site = express();\n{main}\nsite.listen(3000);\n"}, ["GET /orders"], ["GET /orders"], "parts.ts:4") for how, main in (
         ("a pattern takes out", "const { app } = new Parts();\nsite.use('/shop', app);"), ("a pattern takes out under a name", "const { app: inner = other }: Parts = new Parts();\nsite.use('/shop', inner);"),
-        ("a function takes out", "hang(new Parts());\nfunction hang({ app: inner }) { site.use('/shop', inner); }"), ("a loop takes out", "for (const { app } of [new Parts()]) site.use('/shop', app);"))},
+        ("a function takes out", "hang(new Parts());\nfunction hang({ app: inner }) { site.use('/shop', inner); }"), ("a loop takes out", "for (const { app } of [new Parts()]) site.use('/shop', app);"),
+        ("a file takes out too often", "const made = new Parts();\n" + "var { app } = made;\n" * 800))},
+    **{f"an application that a class has and another file hands out {how}": (
+        {"package.json": EXPRESS, "parts.ts": PARTS, "made.ts": f"import {{ Parts }} from './parts';\n{made}\n", "app.ts": "import express from 'express';\nimport { app } from './made';\nconst site = express();\nsite.use('/shop', (req, res) => app(req, res));\nsite.listen(3000);\n"}, ["GET /orders"], ["GET /orders"], "parts.ts:4")
+       for how, made in (("later", "export let app: Express;\napp = new Parts().app;"), ("by a pattern", "export const { app } = new Parts();"))},
+    "an application that a function of another file takes out of what it is given": (
+        {"package.json": EXPRESS, "parts.ts": PARTS, "hang.ts": "export default (site, { app }) => site.use('/shop', app);\n", "app.ts": "import express from 'express';\nimport hang from './hang';\nimport { Parts } from './parts';\nconst site = express();\nhang(site, new Parts());\nsite.listen(3000);\n"}, ["GET /orders"], ["GET /orders"], "parts.ts:4"),
+    **{f"an application that is given to an object of a third file, {how}": (
+        {"package.json": EXPRESS, "holder.ts": f"export class Holder {{\n  {has}\n}}\nexport const holder = new Holder();\n", "shop.ts": f"import express from 'express';\nimport {{ holder }} from './holder';\nexport function start() {{\n  const inner = express();\n  inner.get('/orders', list);\n  {gives};\n}}\n",
+         "app.ts": f"import express from 'express';\nimport {{ holder }} from './holder';\nimport {{ start }} from './shop';\nconst site = express();\nstart();\nsite.use('/shop', {used});\nsite.listen(3000);\n"}, ["GET /orders"], ["GET /orders"], "shop.ts:5")
+       for how, has, gives, used in (("which names it", "server;", "holder.server = inner", "holder.server"), ("which has another first", "server = made();", "holder.server = inner", "holder.server"), ("in brackets", "server;", "holder.server = inner", "(holder as any).server"),
+                                     ("by a setter", "set server(one) { this.kept = one; }\n  get server() { return this.kept; }", "holder.server = inner", "holder.server"), ("by a method", "server;\n  set(one) { this.server = one; }", "holder.set(inner)", "holder.server"),
+                                     ("whose method gives it", "inner;\n  server() { return this.inner; }", "holder.inner = inner", "holder.server()"), ("by the text of its name", "server;", "holder.server = inner", "holder['server']"))},
+    "a router of Go that a field holds and a method gives": (
+        go('\tr.Mount("/api", health.New().Router())\n', health='package health\nimport "github.com/go-chi/chi/v5"\ntype Handler struct{ router chi.Router }\nfunc New() *Handler {\n\tr := chi.NewRouter()\n\th := &Handler{router: r}\n\tr.Get("/one", h.one)\n\treturn h\n}\nfunc (h *Handler) Router() chi.Router { return h.router }\n'),
+        ["GET /one", "command shop"], ["GET /one"], "health/health.go:7"),
     "an application of Python loaded by a name in its text": (
         {"shop/__init__.py": "", "shop/main.py": STATUS + "from importlib import import_module\nfor name in NAMES:\n    app.mount(f'/{name}', import_module(f'shop.parts.{name}').part)\n",
          "shop/parts/orders.py": "from fastapi import FastAPI\npart = FastAPI()\n@part.get('/list')\ndef all(): ...\n"}, ["GET /list"], ["GET /list"], "shop/parts/orders.py:3"),
@@ -411,7 +465,32 @@ def test_a_call_whose_routes_are_not_found_is_named_and_no_other(tmp_path):
     assert [gap for gap in gaps if "hung up" in gap] == ["What is hung up at app.js:3 was not found: its routes are not in this list, or without the address in front of them."]
 
 
-def test_what_a_prefix_leaves_out_is_named(tmp_path):
-    write(tmp_path, {"package.json": NEST, "src/main.ts": "app.setGlobalPrefix('api', { exclude: ['health'] });\n", "src/orders.controller.ts": ORDERS})
+CLOSES = "const app = await NestFactory.create(AppModule);\n%swriteFileSync('openapi.json', JSON.stringify(SwaggerModule.createDocument(app, config)));\n%sawait app.close();\n%s"
+
+
+@pytest.mark.parametrize("file,text", [
+    ("scripts/openapi.ts", CLOSES % ("", "", "")), ("scripts/openapi.ts", "async function write() {\n" + CLOSES % ("try {\n", "} finally {\n", "}\n") + "}\nwrite();\n"),
+    *((file, f"export async function start() {{\n  {STARTED}  await app.listen(0);\n  return app;\n}}\n") for file in ("e2e/start.ts", "testing/server.ts", "cypress/support/server.ts", "playwright/server.ts", "apps/api-e2e/src/start.ts"))])
+def test_a_start_that_answers_nobody_leaves_the_prefix_as_it_is(tmp_path, file, text):
+    write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", file: text})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
-    assert [way.name for way in ways] == ["GET /api/orders/:id"] and "What src/main.ts:1 takes out of the prefix /api shows with it in this list." in gaps
+    assert [(way.name, way.unsure) for way in ways] == [("GET /api/orders/:id", False)] and not gaps
+
+
+@pytest.mark.parametrize("text", [
+    "await app.listen(3001);\n", "process.on('SIGTERM', () => app.close());\nawait start(app);\n", "if (process.env.DOC) {\n  await app.close();\n  process.exit();\n}\nawait start(app);\n", "if (process.env.DOC)\n  await app.close();\nelse await start(app);\n",
+    "try {\n  await start(app);\n} catch (error) {\n  await app.close();\n}\n", "await start(app);\nawait stopped;\nawait app.close();\n", "await app.init();\napp.getHttpServer().listen(3001);\nawait stopped;\nawait app.close();\n"])
+def test_a_second_server_without_the_prefix_counts(tmp_path, text):
+    write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", "apps/admin/src/start.ts": "export const start = (app) => app.listen(3001);\n",
+                              "apps/admin/src/main.ts": "import { start } from './start';\n" + STARTED.replace("AppModule", "AdminModule") + text})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.unsure for way in ways] == [True] or any("the server at apps/admin/src/main.ts:2 answers" in gap for gap in gaps)
+
+
+@pytest.mark.parametrize("given,file,said", [
+    ("{ exclude: ['health'] }", "", "What src/main.ts:2 takes out of the prefix /api shows with it in this list."),
+    ("{}", "src/workers.ts", "What only the server at src/workers.ts:1 answers has no prefix /api, but shows with it in this list.")])
+def test_what_answers_without_the_prefix_is_named(tmp_path, given, file, said):
+    write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api', {given});\nawait app.listen(3000);\n"} | ({file: STARTED.replace("AppModule", "WorkerModule") + "await app.listen(3001);\n"} if file else {}))
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    assert [way.name for way in ways if not way.unsure] == ["GET /api/orders/:id"] and said in gaps

@@ -5,7 +5,9 @@ call, and `Uses` follows the router from here to see whether anything else is do
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import functools
+import itertools
 from pathlib import PurePosixPath
 import re
 from typing import NamedTuple
@@ -30,47 +32,97 @@ IN_FRONT = re.compile(r"(?:[\w$]+\s*\??\.\s*)*$")
 ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
 SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
 TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entry of Django's tables begins.
-SERVES = re.compile(r"\bNestFactory\s*\.\s*create\s*[(<]")
-NEST = re.compile(r"\b(?:create|use)(?:Express|Koa)Server\s*(?P<server>\()|\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
+STARTS = re.compile(r"(?:(?<![\w$])(?P<name>[\w$]+)\s*(?::[^=;(){}\n]{1,80})?=\s*)?(?:await\s+)?\bNestFactory\s*\.\s*create\s*(?:<[^(){};]{1,200}>\s*)?(?P<open>\()")
+SERVER = re.compile(r"\b(?:(?:create|use)(?:Express|Koa)Server|createExecutor)\s*(?P<open>\()")  # Of routing-controllers.
+NEST = re.compile(r"\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
+CLOSED = r"(?:[;{{}}]|(?<!\belse)(?<=[\w$)\]\"'`])[^\S\n]*\n)\s*(?P<what>(?:(?:await|void|return)\s+)?{0}\s*\.\s*close\s*\()"  # A statement that closes a server.
+TRIED = re.compile(r"(?:^|/)(?:[\w.-]*e2e[\w.-]*|testing|cypress|playwright)/")  # Where a server starts for tests, beside the folders of `is_test_path`.
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
+DEEP = 100  # Brackets around a call that are looked at.
 
 
 class Nest(NamedTuple):
-    """What NestJS puts in front of every controller, whether the code proves that, the files and lines that leave some routes out of it, and the names in
-    the lists of controllers: a class that no module lists answers nothing."""
+    """What NestJS puts in front of every controller, whether the code proves that, the files and lines that leave some routes out of it, those that start a
+    server without it, and the names in the lists of controllers: a class that no module lists answers nothing."""
     prefix: str
     sure: bool
     apart: list[tuple[str, int]]
+    bare: list[tuple[str, int]]
     listed: set[str]
 
 
 def nest(project: Project) -> Nest:
     """The one text that all of `setGlobalPrefix`, or `routePrefix` of routing-controllers, prove. A second one, versions in the address, modules with an
     address of their own and an app that begins with none next to one that does are not read."""
-    prefixes, sure, apart, listed, folders = set(), True, [], set(), {True: set(), False: set()}
+    (prefixes, sure), apart, begun, listed, folders = _served(project), [], [], set(), {True: set(), False: set()}
     for name, text in project.sources.code.items():
-        if PurePosixPath(name).suffix.lower() not in _route_files.JS or not re.search(r"\b(?:setGlobalPrefix|RouterModule|enableVersioning|NestFactory|routePrefix)\b|[cC]ontrollers\b", text):
+        if PurePosixPath(name).suffix.lower() not in _route_files.JS or not re.search(r"\b(?:setGlobalPrefix|RouterModule|enableVersioning|NestFactory)\b|[cC]ontrollers\b", text):
             continue
         code = project.sources.read(name)
         listed.update(word for match in LISTS.finditer(code.bare) for word in re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
-        if SERVES.search(code.bare):
+        if (starts := list(_begun(project, name, code))) or "setGlobalPrefix" in text and STARTS.search(code.bare):
             folders["setGlobalPrefix" in text].add(PurePosixPath(name).parent)
+            begun += starts
         for match in NEST.finditer(code.bare):
-            if match["server"]:
-                settings = code.parts(match.start("server"))[-1:]
-                spans = [entry for span in settings if code.bare[span[0]] == "{" and (entry := code.entries(span[0]).get("routePrefix"))]
-                if not spans:  # Settings from elsewhere can have one.
-                    sure = sure and not (any(code.bare[start] != "{" or "..." in code.bare[start:end] for start, end in settings) and any("routePrefix" in other for other in project.sources.code.values()))
-                    continue
-            else:
-                spans = code.parts(match.start("open")) if match["open"] else []
-            sure = sure and bool(spans)
+            spans = code.parts(match.start("open")) if match["open"] else []
+            sure = sure and bool(spans) and not _sometimes(code, match.start("open"))
             prefixes.update(project.known(path, name, match.start()).strip("/") for path in (_addresses.addresses(code, *spans[0], True) or ["${}"] if spans else ()))
             if len(spans) > 1 and (code.bare[spans[1][0]] != "{" or "exclude" in code.entries(spans[1][0])):
                 apart.append((name, code.line(match.start())))
     alone = all(any(folder.is_relative_to(other) for other in folders[True]) for folder in folders[False] if folders[True])
     proven = alone and len(prefixes) == 1 and "${" not in "".join(prefixes)
-    return Nest(f"/{prefixes.pop()}" if proven else "", sure and (proven or not prefixes), apart, listed)
+    prefix = prefixes.pop() if proven else ""
+    bare = [(name, line) for name, line, gets, listens in begun if listens and not gets] if any(gets for _, _, gets, _ in begun) else []
+    return Nest(f"/{prefix}" if prefix else "", sure and (proven or not prefixes), apart, bare, listed)
+
+
+def _served(project: Project) -> tuple[set[str], bool]:
+    """What servers of routing-controllers put in front of all that they answer, an empty text for one without `routePrefix`, and whether none can get another."""
+    prefixes, sure, read = set(), True, 0
+    for name, text in project.sources.code.items():
+        if PurePosixPath(name).suffix.lower() not in _route_files.JS or not SERVER.search(text):
+            continue
+        code = project.sources.read(name)
+        for match in SERVER.finditer(code.bare):
+            settings = code.parts(match.start("open"))[-1:]
+            prefix, certain = code.setting(settings[0][0], "routePrefix") if settings and code.bare[settings[0][0]] == "{" else (None, not settings)
+            if prefix or "routing-controllers" in text:  # And not a function of the project with such a name.
+                sure, read = sure and certain, read + bool(prefix)
+                prefixes.update(project.known(path, name, match.start()).strip("/") for path in (_addresses.addresses(code, *prefix, True) or ["${}"] if prefix else [""]))
+    return prefixes, sure or read == sum(project.sources.read(name).text.count("routePrefix") for name, text in project.sources.code.items() if "routePrefix" in text)
+
+
+def _sometimes(code: _scanned_code.Code, opening: int) -> bool:
+    """Whether a call runs only in some cases of its function: `if (live) app.setGlobalPrefix("api")`. One that stands too deep to tell counts as such."""
+    if len(around := list(itertools.islice(code.around(opening), DEEP + 1))) > DEEP:
+        return True
+    within = _meanings.function_around(code, opening)[0]
+    places = [code.begins(opening), *(one for one in around if one > within and code.bare[one] == "{")]
+    return any(_constants.controlled(code, at) or re.search(r"(?:\belse|&&|\|\||[?:])\s*\Z", code.bare[max(0, at - 40):at]) for at in places)
+
+
+def _always(code: _scanned_code.Code, at: int, function: int) -> bool:
+    """Whether a statement runs in every case of its function in which nothing fails before."""
+    return not _constants.controlled(code, at) and all(re.search(r"\b(?:try|finally)\s*\Z", code.bare[max(0, one - 20):one]) for one in code.around(at) if one > function)
+
+
+def _begun(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tuple[str, int, bool, bool]]:
+    """The file and line in which a script starts each server of NestJS, whether that gets a prefix there, or from what takes it in this file or in one from
+    which something is imported, and whether it listens. One for tests is left out, and one that is closed again: that only writes down what is there."""
+    if TRIED.search(name):
+        return
+    modules, code_of = project.sources.modules, project.sources.code
+    takers = {project.origin(name, word)[0] if own else modules.file(module, name) for word, (module, own) in modules.imports(name).items()} - {name}
+    listened = any(re.search(r"\blisten\b", text) for text in (code.bare, *(code_of.get(file or "", "") for file in takers)))
+    helped, times = any("setGlobalPrefix" in code_of.get(file or "", "") for file in takers), code.bare.count("setGlobalPrefix")
+    for match in STARTS.finditer(code.bare):
+        start, end = _meanings.function_around(code, match.start())
+        body, on, behind = code.bare[start:end], re.escape(match["name"] or ""), code.end(match.start("open")) + 1
+        calls = set(re.findall(rf"(?<![\w$.]){on}\s*\.\s*(\w+)\s*\(", body) if on else re.findall(r"\A\s*\)*\s*\.\s*(\w+)\s*\(", code.bare[behind:behind + 80]))
+        if on and not listened and any(_always(code, start + one.start("what"), start) for one in re.finditer(CLOSED.format(on), body)):
+            continue
+        handed = times > body.count("setGlobalPrefix") and bool(on) and bool(re.search(rf"[(,]\s*{on}\s*[,)]", body))
+        yield name, code.line(match.start("open")), helped or handed or "setGlobalPrefix" in calls or not on and "setGlobalPrefix" in body, "listen" in calls
 
 
 def given(code: _scanned_code.Code, word: str, at: int | None = None) -> tuple[str, int, int]:

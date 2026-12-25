@@ -238,7 +238,7 @@ def gives_back(code: Code, at: int) -> list[tuple[int, int]]:
     elif (opening := _body(code, start)) is None:
         raise Unsure(code.bare[at:at + 40])
     else:
-        body, end = opening, code.closing[opening]
+        body, end = opening, code.end(opening)
     found = [BLANK.match(code.bare, match.end()).end() for match in re.compile(r"(?<![\w$.])(?:return|yield)\b").finditer(code.bare, body, min(end, len(code.bare)))
              if (_constants.block_around(code, match.start())[0] if code.python else _meanings.function_around(code, match.start())[0]) == body]
     return [(begins, code.until(begins)) for begins in found]

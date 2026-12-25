@@ -7,6 +7,7 @@ libraries have a call of the same name, a last `True` says that the file itself 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 from typing import NamedTuple
 
@@ -132,8 +133,32 @@ DECORATED = {
     **dict.fromkeys(("periodic_task", "db_periodic_task", "scheduled_job", "dag"), ("schedule", re.compile(r""))),
     "agent": ("queue", re.compile(r"\bfaust\b")), "subscriber": ("queue", re.compile(r"\bfaststream\b"))}
 
-# Whose code can hold what no row above names, and how to list it by hand.
-GAPS = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how) for what, files, content, how in (
+# What stands in front of all pages: the settings that say so, by the file, and what a router is given. An address of "/" or "./" and one of another server say nothing,
+# and `import.meta.env.BASE_URL` what Vite's own settings say, `process.env.BASE_URL` what those of Vue's tools do.
+_BUILT = r"(?:import\.meta|process)\.env\.BASE_URL\b(?!\s*\+)"
+_SAYS = rf"(?![\s{{]*(?:{_BUILT}|(?:{_Q}(?:\.?/)?{_Q}|false\b|null\b|undefined\b)\s*(?![\s+.?|&\[])|[^,\n{{}}]{{0,200}}https?:))"
+_SHORT = r"[,}](?![^{}\n]{0,200}\}?\s*(?:from\b|=))"  # `{ basePath, … }`, and not `import { basename, join } from "path"`
+_ONE = r"(?:\bdefine\w*Config\s*\(|\bexport\s+default|=)"
+_OPTIONS = r"\s*,\s*\{(?:[^{}]{0,200}\{[^{}]{0,200}\}){0,3}[^{}]{0,200}"
+_IN = rf"\s*\{{(?:[^{{}}]|{_BRACES})*?"  # What stands in an object itself, and not in one that this holds: `app: { head: { … }, baseURL: "/shop" }`
+_TAKES = rf"\b(?:createWeb\w*History\s*\(|base(?:name|path)?\s*[=:])[\s{{]*{_BUILT}"
+FRONTS = (
+    *((rf"(?:^|/)(?:{names})\.config\.[cm]?[jt]s$", rf"{''.join(around)}(?<!\$\{{)\b{key}\s*(?:{_SHORT}|:{_SAYS})", f"read {key}", needs) for names, key, needs, *around in (
+        ("next", "basePath", ""), ("nuxt", "baseURL", "", r"\bapp\s*:", _IN), ("nuxt", "base", "", r"\brouter\s*:", _IN), ("app", "baseURL", "", r"\bserver\s*:", _IN), ("nitro", "baseURL", "", _ONE, _IN),
+        ("astro|svelte", "base", ""), ("vite|react-router|remix", "basename", ""), ("vite", "base", _TAKES), ("vue", "publicPath", _TAKES))),
+    (JS, rf"<\w*Router\b[^<>]{{0,300}}\bbase(?:name|path)?\s*={_SAYS}|\bAPP_BASE_HREF\s*,\s*use(?:Value|Factory)\s*:(?![^;]{{0,200}}\bgetBaseHref){_SAYS}|\bcreateWeb\w*History\s*\((?!\s*\)){_SAYS}|(?:\bcreate\w*Router\s*\([^()\[\]{{}}]{{0,200}}|[\])]){_OPTIONS}\bbasename\s*(?:{_SHORT}|:{_SAYS})"
+         rf"|\b(?:createRouter|new\s+(?:Vue)?Router)\s*\(\s*\{{[^{{}}]{{0,300}}\bbase(?:path)?\s*:{_SAYS}", "read what the router is given", "", "basename", "createWeb", "Router", "APP_BASE_HREF"))
+
+
+def _fits(pattern: str, *words: str) -> Callable[[str], bool]:
+    """Whether a text holds what a pattern says. Where one of some words has to stand in it for that, most files are passed over without the pattern."""
+    search = re.compile(pattern, re.MULTILINE).search
+    return lambda text: (not words or any(word in text for word in words)) and bool(search(text))
+
+
+# Whose code can hold what no row above names, how to list it by hand, and what another file has to say for that.
+GAPS = tuple((what, re.compile(files), _fits(content, *words), how, needs and _fits(needs, "BASE_URL")) for what, files, content, how, needs, *words in (
+    *(("Addresses that all pages have in front", *front) for front in FRONTS), *((*row, "") for row in (
     ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
     ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,(?:[^;()]|\((?:[^()]|\([^()]*\))*\))*?\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer)\b",
@@ -141,11 +166,10 @@ GAPS = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how) f
     ("Messages that another library may hand over", r"\.go$", r"\.(?:(?:P?Subscribe|Consume|ReceiveMessage)\(\s*(?:\w+\.)*(?:[cC]tx|[cC]ontext)\b|Consume\(\s*func\b)", "read what each Subscribe and Consume listens to"),
     ("Jobs that a timer repeats", r"\.go$", r"\btime\.(?:NewTicker|Tick)\(", "read what each one starts"),
     ("Commands that yargs takes from a folder", r"\.[cm]?[jt]s$", r"\.\s*commandDir\(", "read each file that commandDir names"),
-    ("Addresses that all pages have in front", r"(?:^|/)next\.config\.[cm]?[jt]s$", r"\bbasePath\s*:", "read basePath"),
     ("Tables of an ORM that is not read", r"\.(?:py|[cm]?[jt]s)$", r"^[ \t]*(?:from|import)\s+(?:peewee|tortoise|mongoengine|pony|beanie|odmantic|piccolo|ormar)\b|(?:\bfrom\s*|\brequire\(\s*)[\"'](?:objection|bookshelf|waterline)[\"']",
      "read each model"),
     ("Commands and jobs of a shell script", r"\.(?:sh|bash|zsh|ps1)$", r"\bcase\s+[\"']?\$\{?1\b|\bgetopts\b|^param\(", "read what each argument does"),
     ("Addresses in front of pages that loadChildren brings in", r"\.ts$", r"\bloadChildren\s*:", "read each loadChildren"),
     ("Screens that a Flutter app names in code of its own", r"\.dart$", r"\b(?:AutoRoute|MaterialPageRoute|CupertinoPageRoute)\(|\bonGenerateRoute\b", "read each route"),
     ("Handlers of a bot", r"\.(?:py|[cm]?[jt]s)$", r"^[ \t]*(?:import|from)\s+(?:discord|telegram|telebot|aiogram|slack_bolt)\b|(?:\bfrom\s*|\brequire\(\s*|\bimport\s*)[\"'](?:discord\.js|@slack/bolt|grammy|telegraf|node-telegram-bot-api)[\"'/]",
-     "read each command and event it answers")))
+     "read each command and event it answers")))))

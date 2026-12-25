@@ -487,19 +487,41 @@ def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
     assert gaps == ["1 way in under examples left out: they show the product, they are not it."]
 
 
+FRONT = "Addresses that all pages have in front"
+
+
 @pytest.mark.parametrize("name,text,said", [
     ("mobile/router.dart", "AutoRoute(page: Home.page, initial: true),", "Screens that a Flutter app names in code of its own"), ("views.py", "from flask_appbuilder import expose", "Flask-AppBuilder's routes"),
     ("bot.js", 'const { Client } = require("discord.js");', "Handlers of a bot"), ("bot.py", "from telegram.ext import Application", "Handlers of a bot"),
     ("cache.go", 'package shop\nfunc hear() {\n\trdb.Subscribe(r.Context(), "cache")\n}', "Messages that another library may hand over"), ("bus.go", "package shop\nfunc hear() {\n\tevents.Subscribe(ch)\n}", None),
     ("sweep.go", "package shop\nfunc sweep() {\n\ttick := time.NewTicker(5 * time.Minute)\n}", "Jobs that a timer repeats"),
     ("board.js", 'app.use("/admin/queues", requireAdmin, serverAdapter.getRouter());', "Addresses below which a library answers"),
-    ("board.js", 'app.use(\n  "/admin/queues",\n  mayRead("jobs"),\n  serverAdapter.getRouter(),\n);', "Addresses below which a library answers"), ("next.config.js", 'module.exports = { basePath: "/shop" };', "Addresses that all pages have in front"),
+    ("board.js", 'app.use(\n  "/admin/queues",\n  mayRead("jobs"),\n  serverAdapter.getRouter(),\n);', "Addresses below which a library answers"), ("next.config.js", 'module.exports = { basePath: "/shop" };', FRONT),
+    ("next.config.mjs", "const basePath = process.env.BASE;\nexport default { basePath, output: 'export' };", FRONT), ("nuxt.config.ts", "export default defineNuxtConfig({ app: { baseURL: '/docs/' } });", FRONT),
+    ("astro.config.mjs", "export default defineConfig({ site: 'https://shop.example', base: '/docs' });", FRONT), ("svelte.config.js", "const config = { kit: { paths: { base: dev ? '' : '/docs' } } };", FRONT),
+    ("vite.config.ts", "export default { plugins: [remix({ basename: '/docs' })] };", FRONT), ("pages.tsx", "const pages = <BrowserRouter\n  basename='/docs'\n><Pages /></BrowserRouter>;", FRONT),
+    ("pages.tsx", "createBrowserRouter([{ path: '/a', element: <A /> }], { basename: '/docs' });", FRONT), ("pages.ts", "createRouter({ history: createWebHistory('/docs/'), routes });", FRONT), ("pages.js", "new VueRouter({ mode: 'history', base: '/docs/', routes });", FRONT),
+    ("astro.config.mjs", "export default defineConfig({ base: '/' });", None), ("vite.config.ts", "export default { base: './' };\nconsole.warn(`${basename} not built`);", None), ("nuxt.config.ts", "runtimeConfig: { public: { baseURL: 'https://api.example' } }", None),
+    ("nuxt.config.js", "export default { router: { middleware: ['auth'], base: '/docs/' } };", FRONT), ("app.config.ts", "export default defineConfig({ server: { preset: 'static', baseURL: '/docs' } });", FRONT),
+    ("nitro.config.ts", "export default defineNitroConfig({ routeRules: { '/a/**': { cors: true } }, baseURL: '/docs' });", FRONT), ("pages.tsx", "const pages = <Router base='/docs'><Pages /></Router>;", FRONT),
+    ("pages.ts", "const providers = [{ provide: APP_BASE_HREF, useValue: '/docs' }];", FRONT), ("pages.ts", "const providers = [{ provide: APP_BASE_HREF, useValue: '/' }];", None),
+    ("nuxt.config.ts", "export default defineNuxtConfig({ app: { head: { title: 'Shop' } }, auth: { baseURL: '/api/auth' }, runtimeConfig: { public: { baseURL: process.env.API } } });", None),
+    ("nitro.config.ts", "export default defineNitroConfig({ publicAssets: [{ baseURL: 'images', dir: 'public' }] });", None), ("pages.tsx", "const pages = <Router base={import.meta.env.BASE_URL.replace(/\\/$/, '')}><Pages /></Router>;", None),
+    ("pages.ts", "createRouter({ history: createWebHistory(), routes });", None), ("pages.ts", "createRouter({ history: createWebHistory(import.meta.env.BASE_URL), routes });", None),
     ("cli.js", 'require("yargs").commandDir("commands").argv;', "Commands that yargs takes from a folder"), ("models.py", "from peewee import Model", "Tables of an ORM that is not read"), ("limits.js", 'app.use("/api", rateLimit({ max: 5 }));', None),
     ("icons.ts", 'export const icons = { discord, telegram };\nconst help = "ask us on discord";', None)])
 def test_what_a_project_uses_is_told_and_not_what_it_mentions(tmp_path, name, text, said):
     write(tmp_path, {name: text, "app.js": "const app = express();\napp.get('/orders', list);"})
     gaps = adopt(tmp_path, "survey")[1]["gaps"]
     assert [gap.partition(" are not")[0] for gap in gaps] == ([said] if said else [])
+
+
+def test_the_base_of_vite_is_told_where_a_router_takes_it(tmp_path):
+    """Otherwise it stands in front of what the pages load, and of no page."""
+    write(tmp_path, {"vite.config.ts": "export default defineConfig({ base: '/docs/' });", "app.js": "const app = express();\napp.get('/orders', list);"})
+    assert adopt(tmp_path, "survey")[1]["gaps"] == []
+    write(tmp_path, {"pages.ts": "createRouter({ history: createWebHistory(import.meta.env.BASE_URL), routes });"})
+    assert adopt(tmp_path, "survey")[1]["gaps"] == [f"{FRONT} are not in this list: read base in vite.config.ts."]
 
 
 def test_a_call_that_may_be_another_librarys_is_no_queue_but_is_told(tmp_path):
@@ -631,6 +653,16 @@ def test_long_lines_and_many_files_take_no_longer_than_their_size(tmp_path):
     assert [(one["name"], one["why"]) for one in found["list"]] == [("GET /a", [])] and time.process_time() - started < 15  # Under a second here.
 
 
+@pytest.mark.parametrize("line", ["k={" + "a:{a:1,b:2,c:[1,2]}," * 4_000 + "}", "f=(" + "{app}," * 20_000 + "x)=>1", "[" * 20_000 + "app," * 20_000 + "]" * 20_000, "".join(f"class A{one}{{b(x){{this.app=x.app}}}}" for one in range(4_000))],
+                         ids=["the types of a name", "patterns that a function takes", "lists in lists", "classes that take a member of another"])
+def test_a_packed_file_beside_a_server_takes_seconds(tmp_path, line):
+    write(tmp_path, {"package.json": '{"private": true, "dependencies": {"@nestjs/core": "11", "express": "5"}}', "src/packed.js": f"const b = 1;{line};{'a.getInstance();' * 6}\n",
+                     "src/shop.js": "const express = require('express');\nclass Shop {\n  constructor() {\n    this.app = express();\n    this.app.get('/orders', list);\n  }\n}\nnew Shop().app.listen(3000);\n",
+                     "src/items.controller.ts": "import { Controller, Get } from '@nestjs/common';\n@Controller('items')\nexport class ItemsController {\n  @Get()\n  all() {}\n}\n", "src/app.module.ts": "@Module({ controllers: [ItemsController] })\nexport class AppModule {}\n", "src/main.ts": "const app = await NestFactory.create(AppModule);\nawait app.listen(3001);\n"})
+    started = time.process_time()
+    assert {way.name for way in forge.adopt_ways.find(tmp_path)[1]} == {"GET /items", "GET /orders"} and time.process_time() - started < 15  # Under two seconds here.
+
+
 def test_many_functions_of_one_name_take_no_longer_than_their_number(tmp_path):
     """As the views of a thousand Django apps have: each route looks for its own."""
     write(tmp_path, {"shop/urls.py": "from . import views\nurlpatterns = [\n" + "".join(f'    path("a{number}/", views.index),\n' for number in range(300)) + "]\n",
@@ -660,6 +692,29 @@ def test_twice_as_many_parts_take_twice_the_work(tmp_path, kind):
         return sum(one.callcount for one in counted.getstats())
 
     assert calls(120) < calls(60) * 2.6
+
+
+def test_files_that_can_load_each_other_are_of_one_program():
+    """Twice as many take twice the work: each pair of them would be four times as much, and fill the memory in a large project."""
+    def calls(number):
+        code = {**{f"src/part{one}.ts": "export const part = (name) => require('./' + name);\n" for one in range(number)}, "web/main.ts": "start();\n"}
+        files, counted = forge.module_files.ModuleFiles(code, list(code), code.get, lambda name: forge.scanned_code.Code(code[name], ".ts")), cProfile.Profile()
+        assert counted.runcall(files.program, "src/part0.ts") == frozenset(code) - {"web/main.ts"}
+        return sum(one.callcount for one in counted.getstats())
+
+    assert calls(400) < calls(200) * 2.6
+
+
+def test_many_classes_that_each_keep_a_router_take_seconds(tmp_path):
+    """As the usual starters for TypeScript write a route: each router is `router`, so each one is met wherever another is hung up."""
+    parts = range(300)
+    write(tmp_path, {"package.json": EXPRESS,
+                     "src/app.ts": "import express from 'express';\n" + "".join(f"import {{ Part{one} }} from './part{one}';\n" for one in parts)
+                     + "const app = express();\n" + "".join(f"app.use('/part{one}', new Part{one}().router);\n" for one in parts) + "app.listen(3000);\n",
+                     **{f"src/part{one}.ts": f"import {{ Router }} from 'express';\nexport class Part{one} {{\n  router = Router();\n  constructor() {{ this.router.get('/:id', show); }}\n}}\n" for one in parts}})
+    started = time.process_time()
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert {way.name for way in ways} == {f"GET /part{one}/:id" for one in parts} and not any(way.unsure for way in ways) and time.process_time() - started < 15  # Two seconds here.
 
 
 STAFF = {"urls.py": "\n".join(['urlpatterns = [', *(f'    path("{path}", view),' for path in (
