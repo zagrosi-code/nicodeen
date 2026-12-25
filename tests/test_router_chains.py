@@ -131,6 +131,13 @@ FOLLOWED = {
          "src/controllers.ts": "import { OrdersController } from './orders.controller';\nexport const controllers: Type<unknown>[] = [OrdersController];\n"}, ["GET /orders/:id"]),
     "Nest's versions in a header": (
         {**OPENED, "src/main.ts": "app.enableVersioning({ type: VersioningType.HEADER, header: 'X-Version' });\n"}, ["GET /orders/:id"]),
+    **{f"Nest inside another server without an address, {how}": (
+        {**OPENED, "src/nest.ts": f"{nest}\n", "src/main.ts": f"import express from 'express';\nconst site = express();\nsite.use('/', packed(), (req, res, next) => {{ next(); }});\n{main}\nsite.listen(3000);\n"}, ["GET /orders/:id"])
+       for how, nest, main in (
+           ("itself", "", "const app = await NestFactory.create(AppModule);\nsite.use(app.getHttpAdapter().getInstance());"),
+           ("made in its file", "", "const inner: Express = express();\nconst app = await NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use(inner);"),
+           ("from a function", "export default class Made {\n  static async init(site, httpServer) {\n    const app = await NestFactory.create(AppModule);\n    app.useWebSocketAdapter(new RedisIoAdapter(httpServer));\n"
+            "    this.server = app.getHttpAdapter().getInstance();\n    const own: Express = app.getHttpAdapter().getInstance();\n    own.set('x', 1);\n    return app.getHttpAdapter().getInstance();\n  }\n}", "site.use(await Made.init(site, http));"))},
     "a second router of the same name": (
         {"package.json": EXPRESS, "app.js": APP + "const admin = express.Router();\nadmin.get('/stats', list);\nfunction addOpen(admin) {\n  admin.get('/open', list);\n}\naddOpen(app);\napp.use('/admin', admin);\n"},
         ["GET /admin/stats", "GET /open"]),
@@ -223,6 +230,12 @@ UNREAD = {
            ("another file has", "export const inner = express();\nexport const made = () => NestFactory.create(AppModule, new ExpressAdapter(inner));", "site.use('/nest', inner);"),
            ("it hands out itself", "export const made = () => NestFactory.create(AppModule);", "const app = await NestFactory.create(AppModule);\nsite.use('/nest', app.getHttpAdapter().getInstance());"),
            ("holds it under a name", "", "const app = await NestFactory.create(AppModule);\nconst inner = app.getHttpAdapter().getInstance();\nsite.use('/nest', inner);"),
+           ("a function gives back", "export async function made(): Promise<Express> {\n  const app = await NestFactory.create(AppModule);\n  return app.getHttpAdapter().getInstance();\n}", "site.use('/nest', await nest.made());"),
+           ("a class holds", "export class Made {\n  static server: Express;\n  static async init() {\n    const app = await NestFactory.create(AppModule);\n    Made.server = app.getHttpAdapter().getInstance();\n  }\n}", "await Made.init();\nsite.use('/nest', Made.server);"),
+           ("a function gives back under another name", "export async function made() {\n  return (await NestFactory.create(AppModule)).getHttpAdapter().getInstance();\n}", "import { made as other } from './nest';\nsite.use('/nest', await other());"),
+           ("a function without a name gives back", "export default async function () {\n  return (await NestFactory.create(AppModule)).getHttpAdapter().getInstance();\n}", "import other from './nest';\nsite.use('/nest', await other());"),
+           ("a class makes", "export class Made {\n  server = express();\n  init = () => NestFactory.create(AppModule, new ExpressAdapter(this.server));\n}", "const made = new Made();\nawait made.init();\nsite.use('/nest', made.server);"),
+           ("a function is told", "", "const made = async (server) => NestFactory.create(AppModule, new ExpressAdapter(server));\nconst inner = express();\nawait made(inner);\nsite.use('/nest', inner);"),
            ("calls it", "", "const inner = express();\nawait NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use('/nest', (req, res, next) => inner(req, res, next));"))},
     "an application of Python loaded by a name in its text": (
         {"shop/__init__.py": "", "shop/main.py": STATUS + "from importlib import import_module\nfor name in NAMES:\n    app.mount(f'/{name}', import_module(f'shop.parts.{name}').part)\n",
