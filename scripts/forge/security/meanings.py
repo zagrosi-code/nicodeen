@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable
+import functools
 import re
 import sys
 from typing import NamedTuple
@@ -158,19 +159,23 @@ def _elsewhere(code: Code, start: int, at: int | None) -> bool:
 
 def declares(code: Code, at: int) -> str:
     """`const`, `let` or `var` where that word declares the name or the pattern which begins here, also as a later one of its list."""
-    bare, at, listed = code.bare, before(code, at), False
-    while at > 0:
+    bare, at, found, passed = code.bare, before(code, at), "", []
+    while at > 0 and not found:
         if word := WORD.search(bare, max(0, at - 60), at):
-            if word[0] in ("const", "let", "var") and bare[word.start() - 1:word.start()] != ".":
-                return word[0]
-            at = word.start() if listed else 0
+            found = word[0] if word[0] in ("const", "let", "var") and bare[word.start() - 1:word.start()] != "." else ""
+            at = word.start() if passed else 0
         elif (sign := bare[at - 1]) == ",":
-            at, listed = at - 1, True
-        elif not listed or sign in "([{;" or sign == "\n" and bare[before(code, at) - 1] not in ",=(?:&|+" and bare[behind(code, at)] != ",":
-            return ""
+            at -= 1
+            if at in code.listed:  # What stands in front of a comma is the same for all behind it.
+                found = code.listed[at]
+                break
+            passed.append(at)
+        elif not passed or sign in "([{;" or sign == "\n" and bare[before(code, at) - 1] not in ",=(?:&|+" and bare[behind(code, at)] != ",":
+            break
         else:
             at = code.opening.get(at - 1, 0) if sign in ")]}" else at - 1
-    return ""
+    code.listed.update(dict.fromkeys(passed, found))
+    return found
 
 
 def literal(code: Code, start: int) -> tuple[list[int], int | None]:
@@ -262,6 +267,21 @@ def taken_from(code: Code, start: int) -> tuple[int, str] | None:
         return None
     named = re.compile(r"([\w$]+)[\"']?\s*:\s*\Z").search(code.text, opening, start)
     return value, named[1] if named else re.compile(r"[\w$]+").match(code.bare, start)[0]
+
+
+@functools.cache
+def picked(code: Code, name: str) -> list[tuple[int, int]]:
+    """The patterns of a script that take a member of this name out of a value, `const { app: list } = orders`, and where the value begins. The pattern itself
+    stands for one that is not seen there: `({ app }) =>`, `for (const { app } of all)`."""
+    found = []
+    for start in code.words.get(name, ()):
+        written, around = literal(code, start)
+        if written and code.bare[written[0]] == "{" and code.bare[before(code, start) - 1] in "{,":
+            outer = written[-1]
+            if declares(code, outer) or TARGET.match(code.bare, code.closing[outer] + 1) or around is not None and ends(code, around) is not None and any(one[0] == outer for one in code.parts(around)):
+                value = _constants.value(code, code.closing[outer] + 1)
+                found.append((written[0], outer if value is None else value))
+    return found
 
 
 def python_block(code: Code, first: int, at: int) -> int:

@@ -31,18 +31,21 @@ MOST = 5000  # Expressions that are followed for one router.
 CALLED = re.compile(r"[ \t]*(?:<[^(){};=]*>[ \t]*)?\(")
 MEMBER = re.compile(r"\s*(?:\?\.|!?\.(?!\.))\s*(?P<word>[A-Za-z_$][\w$]*)(?:[ \t]*(?:<[^(){};=]*>[ \t]*)?(?P<open>\())?")
 INDEX = re.compile(r"[ \t]*(?:\?\.)?(?P<open>\[)")
+NOTHING = re.compile(r"\s*(?::[^=;\n]*)?(?:[;,\n]|\Z)")  # `let server: Server;` says nothing of what that will be.
 CAST = re.compile(r"!(?!=)|\s+(?:as|satisfies)\s+(?:typeof\s+)?[\w$.]+(?:<[^;()=]*?>)?(?:\[\])?|\.\(\s*\*?[\w.]+\s*\)")
 GENERIC = re.compile(r"<[^<>(){};]*(?:<[^<>]*>[^<>(){};]*)*>\Z")
 COMPARED = re.compile(r"[=!]==?|&&|\?(?![.?:])|(?:instanceof|is|and)\b")
 RETURNED = re.compile(r"(?<![\w$.])(?:return|yield)\b")
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 TEXT = re.compile(r"[rRbBfFuU]{0,2}[\"'`]")
+PLAIN = re.compile(r"([\"'`])[^\"'`$]*\1")
+EMPTY = re.compile(r"\(\s*\)")
 PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address beside a router.
 CHANGED = re.compile(r"\.\s*(?:url|baseUrl|originalUrl|pathname|URL|Path|RawPath|RequestURI)\s*=(?!=)|\[\s*[\"'](?:PATH_INFO|SCRIPT_NAME|(?:root_|raw_)?path)[\"']\s*\]\s*=(?!=)")
 UNLESS = re.compile(r"\bif\s+(?P<setting>\w+(?:\.\w+)+)\s*!=\s*\"\"\s*\{[^{}]*\Z")  # `if setting.SubURL != "" {`: without that setting the address is as the code says.
 
 
-def _callee(code: _scanned_code.Code, opening: int) -> tuple[int, str]:
+def callee(code: _scanned_code.Code, opening: int) -> tuple[int, str]:
     """Where what is called with these arguments begins and how it is written, "" where the brackets call nothing."""
     at = before(code, opening)
     if typed := GENERIC.search(code.bare, max(0, at - 200), at):
@@ -119,7 +122,7 @@ class Uses:
                 start = at - len(front)
             elif code.suffix == ".go" and sign in ("&", "*"):
                 start = at - 1
-            elif sign == "(" and code.bare[after:after + 1] == ")" and not _callee(code, at - 1)[1]:
+            elif sign == "(" and code.bare[after:after + 1] == ")" and not callee(code, at - 1)[1]:
                 start, end = at - 1, after + 1
             else:
                 self._used(file, code, start, end, path)
@@ -169,7 +172,7 @@ class Uses:
                     return None  # What a package made of the router has more to it.
                 elif name == "basePath" and start != self.made.start and not MEMBER.match(bare, close):
                     self._stop(file, end)  # `const api = app.basePath("/api")` has an address that the routes on it don't show.
-                elif spans and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name in ("basePath", "prefix") and code.script and self._text(code, spans):
+                elif spans and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name in ("basePath", "prefix") and code.script and len(spans) == 1 and PLAIN.fullmatch(code.text, *spans[0]):
                     end = close
                 elif name in _words.KEEPS or name == "ServeHTTP":
                     if not self._asked(file, code, start, opening, path):
@@ -188,11 +191,6 @@ class Uses:
         return self.made.taken and any(one.near == file and one.at in (start, front, before(code, end), code.bare.find("(", end)) and one.start <= self.made.start < one.end
                                        and one.router in self.names for one in self.hangers.hung[self.made.file])
 
-    @staticmethod
-    def _text(code: _scanned_code.Code, spans: list[tuple[int, int]]) -> bool:
-        """Whether a call is given one plain text."""
-        return len(spans) == 1 and bool(re.fullmatch(r"([\"'`])[^\"'`$]*\1", code.text[slice(*spans[0])]))
-
     def _asked(self, file: str, code: _scanned_code.Code, start: int, opening: int, path: Path) -> bool:
         """Whether a call hands the router a request as it came: `app(req, res)`. The function around it stands for the router then."""
         for span in code.parts(opening):
@@ -209,10 +207,7 @@ class Uses:
 
     def _beside(self, file: str, code: _scanned_code.Code, opening: int | None, at: int) -> bool:
         """Whether an address may stand beside this in the call that is given it."""
-        if opening is None or code.bare[opening] != "(":
-            return False
-        others = [one for one in code.parts(opening) if not one[0] <= at < one[1]]
-        return any(PLACED.search(code.text, *one) for one in others)
+        return opening is not None and code.bare[opening] == "(" and any(PLACED.search(code.text, *one) for one in code.parts(opening) if not one[0] <= at < one[1])
 
     def _used(self, file: str, code: _scanned_code.Code, start: int, end: int, path: Path) -> None:
         """What is done with a whole expression."""
@@ -271,7 +266,7 @@ class Uses:
 
     def _argument(self, file: str, code: _scanned_code.Code, opening: int, start: int, end: int, path: Path) -> None:
         """What a call does with the router that it is given."""
-        begins, called = _callee(code, opening)
+        begins, called = callee(code, opening)
         if called in _words.CONTROLS:
             return
         spans, last = code.parts(opening), re.split(r"\W+", called)[-1]
@@ -346,7 +341,6 @@ class Uses:
                 self._member(file, name, path, self._kind(file, whole, front - 1))
         elif code.script and inner is not None and bare[inner] == "{" and _meanings.CLASSED.search(bare, max(0, inner - 300), inner) or code.python and _constants.block_around(code, at)[2].startswith("class"):
             self._member(file, name, path)
-            return
         else:
             self._name(file, name, at, path)
             if code.script and re.search(r"\bexport\s+(?:const|let|var)\s*\Z", bare[max(0, front - 30):at]):
@@ -403,7 +397,7 @@ class Uses:
             if held if at is None else all(one.start != at for one in held):
                 continue  # Another one of that name.
             if start in given:
-                if given[start].how == "unclear":
+                if given[start].how == "unclear" and not (_meanings.declares(code, start) and NOTHING.match(bare, end)):
                     self._stop(file, start)
                 continue
             entry = inner is not None and (bare[inner] == "{" and re.compile(r"\s*\??:(?![:=])").match(bare, end) and (bare[front - 1:front] in tuple("{,;") or "\n" in bare[front:start])
@@ -434,18 +428,25 @@ class Uses:
         near = self.sources.go.folders[PurePosixPath(file).parent.as_posix()] if go and not name[0].isupper() else self.sources.code
         for other in (one for one in near if one.endswith(suffixes) and name in self.sources.code.get(one, "")):
             code = self.sources.read(other)
+            for opening, value in _meanings.picked(code, name) if code.script else ():
+                if self._meant(file, other, value, path):
+                    self._pattern(other, opening, (name, *path))
             for start in code.words.get(name, ()):
                 front, end, begins = before(code, start), start + len(name), code.begins(start + len(name))
                 if other != self.made.file and (other, begins, end, path) in self.hangers.idle:
                     continue
-                if code.bare[front - 1:front] != "." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and re.compile(r"\(\s*\)").match(code.bare, end):
+                if code.bare[front - 1:front] != "." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and EMPTY.match(code.bare, end):
                     continue  # It gets a value here, or it is a method.
                 holder = re.sub(r"\s", "", code.bare[begins:front - 1])
                 read = self.hangers.followed[other].get(begins, [])
                 if read and all(part.sure and not self._holds(part, code.bare[begins:end]) for part in read):
                     continue  # This is the member of another, which is hung up here.
-                if holder not in ("exports", "module.exports") and not (go and (holder in self.sources.go.imports(other) or self._apart(kind, self._kind(other, begins, front - 1), name))):
+                if holder not in ("exports", "module.exports") and not (go and (holder in self.sources.go.imports(other) or self._apart(kind, self._kind(other, begins, front - 1), name))) and self._meant(file, other, begins, path, end):
                     self._follow(other, begins, end, path)
+
+    def _meant(self, file: str, near: str, at: int, path: Path, end: int = 0) -> bool:
+        """Whether what begins here may have the member that a file gives a value. Its name ends at `end`, if it isn't taken out by a pattern."""
+        return True
 
     def _packaged(self, file: str, name: str, path: Path) -> None:
         """All that the other files of a project do with a name of a package of Go."""

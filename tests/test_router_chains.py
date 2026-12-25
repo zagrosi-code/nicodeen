@@ -14,6 +14,9 @@ ROUTER = "const router = require('express').Router();\nrouter.get('/list', list)
 PART = f"{APP}app.get('/list', list);\nmodule.exports = app;\n"  # An application of its own, which another one can hang up as well.
 ORDERS = "import { Controller, Get } from '@nestjs/common';\n@Controller('orders')\nexport class OrdersController {\n  @Get(':id')\n  one() {}\n}\n"
 OPENED = {"package.json": NEST, "src/orders.controller.ts": ORDERS, "src/app.module.ts": "import { OrdersController } from './orders.controller';\n@Module({ controllers: [OrdersController] })\nexport class AppModule {}\n"}
+STARTED = "const app = await NestFactory.create(AppModule);\n"
+PLAIN = {"package.json": '{"private": true, "dependencies": {"routing-controllers": "0.11"}}', "src/orders.controller.ts": "import { Get, JsonController } from 'routing-controllers';\n@JsonController('/orders')\nexport class OrdersController {\n  @Get('/:id')\n  one() {}\n}\n"}
+PARTS = "import express from 'express';\nexport class Parts {\n  app = express();\n  constructor() { this.app.get('/orders', list); }\n}\n"
 STATUS = "from fastapi import APIRouter, FastAPI\napp = FastAPI()\n"
 AXUM = {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n'}
 ROWS = "use axum::{routing::get, Router};\npub fn router() -> Router { Router::new().route(\"/{id}\", get(one)) }\nasync fn one() {}\n"
@@ -24,6 +27,11 @@ HANDLER = 'package health\nimport "github.com/go-chi/chi/v5"\ntype Handler struc
 def go(body: str, **files: str) -> dict[str, str]:
     """A Go program whose main function holds these lines, and the files of its other packages."""
     return CHI | {"main.go": f'package main\nimport (\n\t"net/http"\n\t"shop/health"\n\t"github.com/go-chi/chi/v5"\n)\nfunc main() {{\n\tr := chi.NewRouter()\n{body}}}\n'} | {f"{name}/{name}.go": text for name, text in files.items()}
+
+
+def nest(main: str, taken: str = "", file: str = "src/main.ts") -> dict[str, str]:
+    """A program of NestJS with one controller, the file that starts it, and what that takes besides."""
+    return OPENED | {file: "import { NestFactory } from '@nestjs/core';\nimport { ExpressAdapter } from '@nestjs/platform-express';\nimport { FastifyAdapter } from '@nestjs/platform-fastify';\nimport express from 'express';\nimport { AppModule } from './app.module';\n" + taken + main}
 
 
 # What the project's own files prove, each with the addresses at which the running program answers.
@@ -138,6 +146,24 @@ FOLLOWED = {
            ("made in its file", "", "const inner: Express = express();\nconst app = await NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use(inner);"),
            ("from a function", "export default class Made {\n  static async init(site, httpServer) {\n    const app = await NestFactory.create(AppModule);\n    app.useWebSocketAdapter(new RedisIoAdapter(httpServer));\n"
             "    this.server = app.getHttpAdapter().getInstance();\n    const own: Express = app.getHttpAdapter().getInstance();\n    own.set('x', 1);\n    return app.getHttpAdapter().getInstance();\n  }\n}", "site.use(await Made.init(site, http));"))},
+    **{f"Nest that starts itself, {how}": (files, ["GET /orders/:id", *others]) for how, files, *others in (
+        ("with settings of its server", nest(STARTED + "app.getHttpAdapter().getInstance().set('trust proxy', 1);\nconst server = app.getHttpAdapter().getInstance<Express>();\nserver.disable('x-powered-by');\nserver.use('/files', express.static('files'));\nawait app.listen(3000);\n"), "GET /files/*"),
+        ("on Fastify", nest("const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(options));\nconst server = app.getHttpAdapter().getInstance();\nserver.addHook('onRequest', first);\nawait server.register(helmet);\nawait app.listen(3000);\n", "import helmet from '@fastify/helmet';\nimport { options } from './options';\n") | {"src/options.ts": "export const options = { trustProxy: true };\n"}),
+        ("on two ports", nest("const server = express();\nconst app = await NestFactory.create(AppModule, new ExpressAdapter(server));\nawait app.init();\nhttp.createServer(server).listen(80);\nhttps.createServer(keys, server).listen(443);\n", "import http from 'http';\nimport https from 'https';\n")),
+        ("in a function of a cloud", nest("let server: Handler;\nasync function start() {\n  " + STARTED + "  await app.init();\n  return serverless({ app: app.getHttpAdapter().getInstance() });\n}\nexport const handler = async (event, context, done) => {\n  server = server ?? (await start());\n  return server(event, context, done);\n};\n", "import serverless from '@codegenie/serverless-express';\n")),
+        ("in a function that is told the server", nest("const server = express();\nconst start = async (on) => {\n  const app = await NestFactory.create(AppModule, new ExpressAdapter(on));\n  await app.init();\n};\nstart(server).then(() => console.log('up'));\nexport const api = functions.https.onRequest(server);\n", "import * as functions from 'firebase-functions';\n"), "onRequest api"),
+        ("where a request comes in", nest("let app;\nexport default async (req, res) => {\n  if (!app) {\n    app = await NestFactory.create(AppModule);\n    await app.init();\n  }\n  const server = app.getHttpAdapter().getInstance();\n  return server(req, res);\n};\n")),
+        ("in a class", nest("export class Server {\n  private server: Express;\n  async start() {\n    " + STARTED + "    this.server = app.getHttpAdapter().getInstance();\n    this.server.disable('x-powered-by');\n    await app.listen(3000);\n  }\n}\nnew Server().start();\n")),
+        ("beside other instances and adapters", nest(STARTED + "const board = new ExpressAdapter();\nboard.setBasePath('/queues');\ncreateBullBoard({ queues: queues.map((queue) => new BullMQAdapter(queue)), serverAdapter: board });\napp.use('/queues', board.getRouter());\nawait app.listen(3000);\n")
+         | {"src/cache.ts": "export class Cache {\n  constructor(private redis: RedisService) {}\n  all() { return read(this.redis.getInstance(), Config.getInstance()); }\n}\nexport const pay = { useFactory: (client) => new PayAdapter(client) };\n"}),
+        ("at the root of another server", nest("const site = express();\n" + STARTED + "await app.init();\nsite.get('/', home);\nsite.use('/', app.getHttpAdapter().getInstance());\nsite.listen(3000);\n"), "GET /"))},
+    **{f"routing-controllers, {how}": (PLAIN | {"src/main.ts": f"import express from 'express';\nimport {{ createExpressServer, useExpressServer }} from 'routing-controllers';\n{main}"}, [found]) for how, main, found in (
+        ("whose server is made", "const app = createExpressServer({ controllers: [OrdersController] });\napp.listen(3000);\n", "GET /orders/:id"),
+        ("whose server is told", "export class App {\n  app = express();\n  constructor() { useExpressServer(this.app, { controllers: [OrdersController] }); }\n}\nnew App().app.listen(3000);\n", "GET /orders/:id"),
+        ("whose server is told a prefix", "const app = express();\nuseExpressServer(app, { routePrefix: '/api', controllers: [OrdersController] });\napp.listen(3000);\n", "GET /api/orders/:id"))},
+    **{f"{made} hung up in its own file {how}": ({"package.json": EXPRESS, "app.js": f"{APP}const inner = {made};\ninner.get('/list', list);\nconst other = express.Router();\n{line}\napp.listen(3000);\n"}, found) for made in ("express()", "express.Router()") for how, line, found in (
+        ("in a list", "app.use('/shop', [guard, inner]);", ["GET /shop/list"]), ("in a list alone", "app.use('/shop', [inner]);", ["GET /shop/list"]), ("behind a guard, in a list", "app.use('/shop', guard, [inner]);", ["GET /shop/list"]),
+        ("in a list, under two addresses", "app.use(['/a', '/b'], [guard, inner]);", ["GET /a/list", "GET /b/list"]), ("before another router", "app.use('/shop', inner, other);", ["GET /shop/list"]))},
     "a second router of the same name": (
         {"package.json": EXPRESS, "app.js": APP + "const admin = express.Router();\nadmin.get('/stats', list);\nfunction addOpen(admin) {\n  admin.get('/open', list);\n}\naddOpen(app);\napp.use('/admin', admin);\n"},
         ["GET /admin/stats", "GET /open"]),
@@ -227,16 +253,50 @@ UNREAD = {
         {"package.json": NEST, "src/nest.ts": f"import express from 'express';\n{nest}\n", "src/main.ts": f"import express from 'express';\nconst site = express();\n{main}\nsite.listen(3000);\n", "src/orders.controller.ts": ORDERS,
          "src/app.module.ts": "@Module({ controllers: [OrdersController] })\nexport class AppModule {}\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4")
        for how, nest, main in (
-           ("another file has", "export const inner = express();\nexport const made = () => NestFactory.create(AppModule, new ExpressAdapter(inner));", "site.use('/nest', inner);"),
+           ("another file has", "export const inner = express();\nexport const made = () => NestFactory.create(AppModule, new ExpressAdapter(inner));", "import { inner } from './nest';\nsite.use('/nest', inner);"),
            ("it hands out itself", "export const made = () => NestFactory.create(AppModule);", "const app = await NestFactory.create(AppModule);\nsite.use('/nest', app.getHttpAdapter().getInstance());"),
            ("holds it under a name", "", "const app = await NestFactory.create(AppModule);\nconst inner = app.getHttpAdapter().getInstance();\nsite.use('/nest', inner);"),
-           ("a function gives back", "export async function made(): Promise<Express> {\n  const app = await NestFactory.create(AppModule);\n  return app.getHttpAdapter().getInstance();\n}", "site.use('/nest', await nest.made());"),
-           ("a class holds", "export class Made {\n  static server: Express;\n  static async init() {\n    const app = await NestFactory.create(AppModule);\n    Made.server = app.getHttpAdapter().getInstance();\n  }\n}", "await Made.init();\nsite.use('/nest', Made.server);"),
+           ("a function gives back", "export async function made(): Promise<Express> {\n  const app = await NestFactory.create(AppModule);\n  return app.getHttpAdapter().getInstance();\n}", "import * as nest from './nest';\nsite.use('/nest', await nest.made());"),
+           ("a class holds", "export class Made {\n  static server: Express;\n  static async init() {\n    const app = await NestFactory.create(AppModule);\n    Made.server = app.getHttpAdapter().getInstance();\n  }\n}", "import { Made } from './nest';\nawait Made.init();\nsite.use('/nest', Made.server);"),
            ("a function gives back under another name", "export async function made() {\n  return (await NestFactory.create(AppModule)).getHttpAdapter().getInstance();\n}", "import { made as other } from './nest';\nsite.use('/nest', await other());"),
            ("a function without a name gives back", "export default async function () {\n  return (await NestFactory.create(AppModule)).getHttpAdapter().getInstance();\n}", "import other from './nest';\nsite.use('/nest', await other());"),
-           ("a class makes", "export class Made {\n  server = express();\n  init = () => NestFactory.create(AppModule, new ExpressAdapter(this.server));\n}", "const made = new Made();\nawait made.init();\nsite.use('/nest', made.server);"),
+           ("a class makes", "export class Made {\n  server = express();\n  init = () => NestFactory.create(AppModule, new ExpressAdapter(this.server));\n}", "import { Made } from './nest';\nconst made = new Made();\nawait made.init();\nsite.use('/nest', made.server);"),
            ("a function is told", "", "const made = async (server) => NestFactory.create(AppModule, new ExpressAdapter(server));\nconst inner = express();\nawait made(inner);\nsite.use('/nest', inner);"),
-           ("calls it", "", "const inner = express();\nawait NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use('/nest', (req, res, next) => inner(req, res, next));"))},
+           ("calls it", "", "const inner = express();\nawait NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use('/nest', (req, res, next) => inner(req, res, next));"),
+           ("an arrow gives back", "export const made = async () => (await NestFactory.create(AppModule)).getHttpAdapter().getInstance()", "import { made } from './nest'\nsite.use('/nest', await made())"),
+           ("a promise gives", "export const made = () => NestFactory.create(AppModule).then((app) => app.getHttpAdapter().getInstance());", "import { made } from './nest';\nsite.use('/nest', await made());"),
+           ("a function names and gives back", f"export async function made() {{\n  {STARTED}  const inner = app.getHttpAdapter().getInstance();\n  return inner;\n}}", "import { made } from './nest';\nsite.use('/nest', await made());"),
+           ("a function makes and gives back", "export async function made() {\n  const inner = express();\n  await NestFactory.create(AppModule, new ExpressAdapter(inner));\n  return inner;\n}", "import { made } from './nest';\nsite.use('/nest', await made());"),
+           ("a function gives back in an object", "export async function made() {\n  const inner = express();\n  const app = await NestFactory.create(AppModule, new ExpressAdapter(inner));\n  return { app, server: inner };\n}", "import { made } from './nest';\nconst { server } = await made();\nsite.use('/nest', server);"),
+           ("a function in a function gives back", f"export function maker() {{\n  return async function () {{\n    {STARTED}    return app.getHttpAdapter().getInstance();\n  }};\n}}", "import { maker } from './nest';\nsite.use('/nest', await maker()());"),
+           ("an application of another file has", f"export async function made() {{\n  {STARTED}  return app;\n}}", "import { made } from './nest';\nconst app = await made();\nsite.use('/nest', app.getHttpAdapter().getInstance());"),
+           ("an adapter of another file has", f"export async function made() {{\n  {STARTED}  return app.getHttpAdapter();\n}}", "import { made } from './nest';\nconst nest = await made();\nconst inner = nest.getInstance();\nsite.use('/nest', inner);"),
+           ("a new adapter has", "", "const adapter = new ExpressAdapter();\nawait NestFactory.create(AppModule, adapter);\nsite.use('/nest', adapter.getInstance());"),
+           ("an adapter of the project's own is told", "class Own extends ExpressAdapter {}", "const inner = express();\nawait NestFactory.create(AppModule, new Own(inner));\nsite.use('/nest', inner);"),
+           ("answers by its HTTP server", "", f"{STARTED}site.use('/nest', app.getHttpServer());"),
+           ("is handed requests by its HTTP server", f"export async function made() {{\n  {STARTED}  return app.getHttpServer();\n}}", "import { made } from './nest';\nconst inner = await made();\nsite.use('/nest', (req, res) => inner.emit('request', req, res));"),
+           ("Fastify registers", "", "const adapter = new FastifyAdapter();\nawait NestFactory.create(AppModule, adapter);\nsite.register(adapter.getInstance(), { prefix: '/nest' });"),
+           ("stands in a list", "", f"{STARTED}const inner = app.getHttpAdapter().getInstance();\nsite.use('/nest', [guard, inner]);"),
+           ("another class is given in a class", f"export class Made {{\n  server: Express;\n  async init() {{\n    {STARTED}    this.server = app.getHttpAdapter().getInstance();\n  }}\n}}",
+            "import { Made } from './nest';\nclass Site {\n  constructor(private made: Made) {}\n  open() {\n    const inner = this.made.server;\n    site.use('/nest', inner);\n  }\n}\nconst made = new Made();\nawait made.init();\nnew Site(made).open();"),
+           ("a method gives another class", f"export class Made {{\n  async init() {{\n    {STARTED}    return app.getHttpAdapter().getInstance();\n  }}\n}}",
+            "import { Made } from './nest';\nclass Site {\n  constructor(private made: Made) {}\n  async open() {\n    const inner = await this.made.init();\n    site.use('/nest', inner);\n  }\n}\nnew Site(new Made()).open();"),
+           ("a third class hands on", f"export class Made {{\n  async init() {{\n    {STARTED}    return app.getHttpAdapter().getInstance();\n  }}\n}}",
+            "import { Made } from './nest';\nclass Parts {\n  constructor(private made) {}\n  inner() { return this.made.init(); }\n}\nconst inner = await new Parts(new Made()).inner();\nsite.use('/nest', inner);"),
+           ("answers for its listener", f"export async function made() {{\n  {STARTED}  return app.getHttpServer().listeners('request')[0];\n}}", "import { made } from './nest';\nsite.use('/nest', await made());"),
+           ("a list has", "", f"const parts = [];\n{STARTED}parts.push(app.getHttpAdapter().getInstance());\nfor (const part of parts) site.use('/nest', part);"),
+           ("a name gets later", "", f"let inner: Express;\nlet other;\nasync function start() {{\n  {STARTED}  inner = app.getHttpAdapter().getInstance();\n  other = inner;\n}}\nawait start();\nsite.use('/nest', other);"),
+           ("a router has", "", f"{STARTED}const api = express.Router();\napi.use(app.getHttpAdapter().getInstance());\nsite.use('/nest', api);"),
+           ("module.exports has", "const inner = express();\nmodule.exports = { inner, made: () => NestFactory.create(AppModule, new ExpressAdapter(inner)) };", "const { inner } = require('./nest');\nsite.use('/nest', inner);"),
+           ("is handed out under a name", "const inner = express();\nNestFactory.create(AppModule, new ExpressAdapter(inner));\nexport { inner as nest };", "import { nest } from './nest';\nsite.use('/nest', nest);"),
+           ("a member of a class gives", f"export class Made {{\n  server: Express;\n  async init() {{\n    {STARTED}    this.server = app.getHttpAdapter().getInstance();\n  }}\n}}", "import { Made } from './nest';\nconst made = new Made();\nawait made.init();\nconst { server: inner } = made;\nsite.use('/nest', inner);"))},
+    "routing-controllers, whose settings have a name": (
+        PLAIN | {"src/main.ts": "import { createExpressServer } from 'routing-controllers';\nconst settings = { routePrefix: '/api', controllers: [OrdersController] };\ncreateExpressServer(settings).listen(3000);\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4"),
+    **{f"routing-controllers inside another server, {how}": (PLAIN | {"src/main.ts": f"import express from 'express';\nimport {{ createExpressServer, useExpressServer }} from 'routing-controllers';\nconst site = express();\n{main}site.use('/v1', inner);\nsite.listen(3000);\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4") for how, main in (
+        ("made", "const inner = createExpressServer({ controllers: [OrdersController] });\n"), ("told", "const inner = express();\nuseExpressServer(inner, { controllers: [OrdersController] });\n"))},
+    **{f"an application that a class has and {how}": ({"package.json": EXPRESS, "parts.ts": PARTS, "app.ts": f"import express from 'express';\nimport {{ Parts }} from './parts';\nconst site = express();\n{main}\nsite.listen(3000);\n"}, ["GET /orders"], ["GET /orders"], "parts.ts:4") for how, main in (
+        ("a pattern takes out", "const { app } = new Parts();\nsite.use('/shop', app);"), ("a pattern takes out under a name", "const { app: inner = other }: Parts = new Parts();\nsite.use('/shop', inner);"),
+        ("a function takes out", "hang(new Parts());\nfunction hang({ app: inner }) { site.use('/shop', inner); }"), ("a loop takes out", "for (const { app } of [new Parts()]) site.use('/shop', app);"))},
     "an application of Python loaded by a name in its text": (
         {"shop/__init__.py": "", "shop/main.py": STATUS + "from importlib import import_module\nfor name in NAMES:\n    app.mount(f'/{name}', import_module(f'shop.parts.{name}').part)\n",
          "shop/parts/orders.py": "from fastapi import FastAPI\npart = FastAPI()\n@part.get('/list')\ndef all(): ...\n"}, ["GET /list"], ["GET /list"], "shop/parts/orders.py:3"),

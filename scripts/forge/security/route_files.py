@@ -16,7 +16,7 @@ METHODS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete
 _MAKERS = (r"(?:new\s+)?(?:require\([\"'][\w@/.-]+[\"']\)(?:\.Router)?|(?:\w+\.)?Router|express|Hono|OpenAPIHono|[fF]astify|Elysia|Koa\w*|polka|(?:Auto|Itty)Router|createRouter|httpRouter"
            r"|restify\.createServer)\s*(?:<[^()]*>)?\(")
 MAKER = re.compile(rf"{_MAKERS}|(?:new\s+)?(?:[hH]api|require\([\"'](?:@hapi/)?hapi[\"']\))\.[sS]erver\(")
-MADE = re.compile(rf"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]+)?=\s*(?:await\s+)?)?(?<![\w$.]){_MAKERS}")
+MADE = re.compile(rf"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]{{1,300}})?=\s*(?:await\s+)?)?(?<![\w$.]){_MAKERS}")
 
 # A file whose place is its address: what it hands out that answers there, and what must stand in it. An empty name means the whole file.
 VERBS = {verb: verb for verb in ("GET", "POST", "PUT", "PATCH", "DELETE")}

@@ -9,12 +9,14 @@ import functools
 from pathlib import PurePosixPath
 import re
 
+from ..security import constants as _constants
 from ..security import held_members as _held_members
 from ..security import module_files as _module_files
 from ..security import route_files as _route_files
 from ..security import script_routes as _script_routes
 from ..security.caller_checks import Door
 from ..security.meanings import Unsure
+from . import way_nest as _nest
 from .way_hung import Hangers, Hung
 from .way_routers import ROOT, Made
 from .way_rust import RustUses
@@ -37,7 +39,7 @@ class Whole(Hangers):
                 return not path.name.startswith("_")  # `pages/setup/_getServerSideProps.ts` belongs to a page that another file hands out.
             around = set(code.around(code.start(door.line)))
             held = next((match[1] for match in CLASS.finditer(code.bare) if _held_members.body_of(code, match.end()) in around), None)
-            return not door.path.startswith("/") or self.nest.sure and held in self.nest.listed and all(re.search(rf"\bimport\s*\{{[^}}]*\b{match['kind']}\b[^}}]*\}}\s*from\s*{DECORATES}", code.text) for match in _script_routes.BASE.finditer(code.bare))
+            return not door.path.startswith("/") or self.nest.sure and held in self.nest.listed and self._on_top and all(re.search(rf"\bimport\s*\{{[^}}]*\b{match['kind']}\b[^}}]*\}}\s*from\s*{DECORATES}", code.text) for match in _script_routes.BASE.finditer(code.bare))
         return self._certain(door.file, code.start(door.line) if door.opening is None else door.opening)
 
     def _certain(self, file: str, at: int, on: str | None = None, seen: tuple[Hung, ...] = ()) -> bool:
@@ -55,6 +57,38 @@ class Whole(Hangers):
         made = self.routers.maker(file, word, at)
         passed = self._known(made, bool(held)) if made and (held or not made.waits) else None
         return passed is not None and passed <= {(one.near, one.given) for one in held}
+
+    @functools.cached_property
+    def _on_top(self) -> bool:
+        """Whether each server on which controllers answer starts the program, and nothing puts an address in front of one."""
+        scripts = {file: text for file, text in self.sources.code.items() if PurePosixPath(file).suffix.lower() in _route_files.JS}
+        own, made, told = _nest.own_adapters(scripts.values()), [], []
+        used = re.compile("|".join((*_nest.USED, *(rf"\b{name}\b" for name in sorted(own)))))
+        for file in (file for file, text in scripts.items() if used.search(text)):
+            code = self.sources.read(file)
+            here, there = list(_nest.servers(code)), list(_nest.told(code, own))
+            if len(here) + len(there) > _nest.MOST or here and self.modules.loaded(file):
+                return False
+            made += [(file, *one) for one in here]
+            told += [(file, *one) for one in there]
+        try:
+            _nest.Served(self, made).know()
+        except Unsure:
+            return False
+        return all(self._told(*one) for one in told) and not any(
+            _nest.ASKED.search(text) or _nest.OTHER.search(text) and any(_nest.OTHER.search(self.sources.read(file).bare, *one) for one in _nest.hanging(self.sources.read(file))) for file, text in scripts.items())
+
+    def _told(self, file: str, start: int, end: int) -> bool:
+        """Whether an adapter is told a server that starts the program, with no address in front, or none."""
+        code = self.sources.read(file)
+        if code.bare[start] == "{" or _route_files.MAKER.match(code.text, start):  # Its settings, or a server that nothing else has.
+            return True
+        if not (word := _nest.WRITTEN.fullmatch(code.bare, start, end)):
+            return False
+        on = self.routers.origin(file, word["name"], start)
+        there = self.sources.read(on.file)
+        value = _constants.value(there, on.place + len(on.name)) if on.place >= 0 else None
+        return value is not None and there.bare[value] == "{" or self._certain(file, start, word["name"]) and not any(address.strip("/") for address in self.over(file, start, on=word["name"]))
 
     @functools.cache
     def _known(self, made: Made, hung: bool) -> set[tuple[str, int]] | None:

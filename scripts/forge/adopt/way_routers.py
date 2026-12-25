@@ -5,7 +5,6 @@ call, and `Uses` follows the router from here to see whether anything else is do
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 import functools
 from pathlib import PurePosixPath
 import re
@@ -32,14 +31,7 @@ ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
 SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
 TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entry of Django's tables begins.
 SERVES = re.compile(r"\bNestFactory\s*\.\s*create\s*[(<]")
-# A server inside another one: `NestFactory.create(AppModule, new ExpressAdapter(inner))` or `const inner = app.getHttpAdapter().getInstance()`, and then `site.use("/nest", inner)`.
-TOLD = re.compile(r"\bnew\s+(?!\w*(?:Io|Ws|Socket)\w*\()\w*Adapter\s*\(\s*(?:\w+\s*\.\s*)*(\w+)\s*[,)]")
-TAKEN = re.compile(r"\b(\w+)\s*(?::[^=;(){}]{0,200})?=(?!=)[^;=]*\bgetInstance\s*\(")
-GIVES_BACK = re.compile(r"\breturn\b[^;\n]{0,400}\bgetInstance\s*\(")
-NAMED = re.compile(r"(\w+)\s*(?:=\s*(?:async\b\s*)?(?:function\b\s*)?)?\((?:[^()]|\([^()]*\))*\)[^(){}]*\Z")  # What a function is called, in front of its brace.
-MOUNTS = re.compile(r"\.\s*(?P<how>use|route|register|mount)\s*(?P<open>\()")
 NEST = re.compile(r"\b(?:create|use)(?:Express|Koa)Server\s*(?P<server>\()|\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
-
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
 
 
@@ -52,49 +44,23 @@ class Nest(NamedTuple):
     listed: set[str]
 
 
-def _hangs(code: _scanned_code.Code, names: Iterable[str]) -> bool:
-    """Whether a file hangs one of these up in a server with an address in front: `site.use(inner)` puts nothing there."""
-    word = re.compile(rf"\b(?:{'|'.join(sorted(names))})\s*(?:[,()]|\Z)")
-    calls = ((match["how"], code.parts(match.start("open"))) for match in MOUNTS.finditer(code.bare))
-    return any(word.search(code.bare[start:end]) for how, spans in calls if how != "use" or len(spans) > 1 for start, end in spans)
-
-
-def _lent(code: _scanned_code.Code) -> tuple[bool, set[str]]:
-    """Whether the server on which NestJS answers hangs in another one of its file or can hang in one of another file, as far as this file tells, and the
-    names by which other files can have it: what holds it, and the functions that give it back."""
-    if "Adapter" not in code.bare:
-        return False, set()
-    told, names = ({match[1] for match in form.finditer(code.bare)} for form in (TOLD, TAKEN))
-    own = {name for name in told if re.search(rf"\b{name}\s*(?::[^=;]{{1,200}})?=(?!=)", code.bare)}
-    names |= own
-    # Another file can import what a file exports, and what a function without a name gives back, under any name. A function can be told any server.
-    free, called = own != told or bool(names and re.search(rf"\bexports?\b[^;\n]{{0,400}}\b(?:{'|'.join(names)})\b", code.bare)), set()
-    for match in GIVES_BACK.finditer(code.bare):
-        opening = max(0, _meanings.function_around(code, match.start())[0])
-        head = code.bare[max(0, opening - 400):opening]
-        named = NAMED.search(head)
-        free = free or not named or bool(re.search(r"\bdefault\b[^;{}]*\Z", head))
-        called.update(named.groups() if named else ())
-    return free or _hangs(code, {"getInstance", *names, *called}), names | called
-
-
 def nest(project: Project) -> Nest:
     """The one text that all of `setGlobalPrefix`, or `routePrefix` of routing-controllers, prove. A second one, versions in the address, modules with an
     address of their own and an app that begins with none next to one that does are not read."""
-    prefixes, sure, apart, listed, folders, names = set(), True, [], set(), {True: set(), False: set()}, set()
+    prefixes, sure, apart, listed, folders = set(), True, [], set(), {True: set(), False: set()}
     for name, text in project.sources.code.items():
         if PurePosixPath(name).suffix.lower() not in _route_files.JS or not re.search(r"\b(?:setGlobalPrefix|RouterModule|enableVersioning|NestFactory|routePrefix)\b|[cC]ontrollers\b", text):
             continue
         code = project.sources.read(name)
         listed.update(word for match in LISTS.finditer(code.bare) for word in re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
-        lent, held = _lent(code)
-        sure, names = sure and not lent, names | held
         if SERVES.search(code.bare):
             folders["setGlobalPrefix" in text].add(PurePosixPath(name).parent)
         for match in NEST.finditer(code.bare):
             if match["server"]:
-                spans = [entry for span in code.parts(match.start("server")) if code.bare[span[0]] == "{" and (entry := code.entries(span[0]).get("routePrefix"))]
-                if not spans:
+                settings = code.parts(match.start("server"))[-1:]
+                spans = [entry for span in settings if code.bare[span[0]] == "{" and (entry := code.entries(span[0]).get("routePrefix"))]
+                if not spans:  # Settings from elsewhere can have one.
+                    sure = sure and not (any(code.bare[start] != "{" or "..." in code.bare[start:end] for start, end in settings) and any("routePrefix" in other for other in project.sources.code.values()))
                     continue
             else:
                 spans = code.parts(match.start("open")) if match["open"] else []
@@ -102,10 +68,6 @@ def nest(project: Project) -> Nest:
             prefixes.update(project.known(path, name, match.start()).strip("/") for path in (_addresses.addresses(code, *spans[0], True) or ["${}"] if spans else ()))
             if len(spans) > 1 and (code.bare[spans[1][0]] != "{" or "exclude" in code.entries(spans[1][0])):
                 apart.append((name, code.line(match.start())))
-    if sure and names:
-        used, renamed = (re.compile(rf"\b(?:{'|'.join(names)})\b{more}") for more in ("", r"\s+as\s+\w"))
-        sure = not any(renamed.search(text) or _hangs(project.sources.read(name), names) for name, text in project.sources.code.items()
-                       if PurePosixPath(name).suffix.lower() in _route_files.JS and used.search(text))
     alone = all(any(folder.is_relative_to(other) for other in folders[True]) for folder in folders[False] if folders[True])
     proven = alone and len(prefixes) == 1 and "${" not in "".join(prefixes)
     return Nest(f"/{prefixes.pop()}" if proven else "", sure and (proven or not prefixes), apart, listed)

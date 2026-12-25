@@ -62,7 +62,8 @@ class Code:
         self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
         self._begun: dict[int, int] = {}  # What `begins` found.
         self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it,
-        self.meant: dict[str, list[tuple]] = {}  # and what `meanings` did.
+        self.meant: dict[str, list[tuple]] = {}  # and what `meanings` did,
+        self.listed: dict[int, str] = {}  # also of what stands in front of a comma.
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)

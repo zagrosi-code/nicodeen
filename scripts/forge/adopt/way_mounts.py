@@ -248,8 +248,8 @@ class Mounts(Whole):
 
     @staticmethod
     def _shown(code: _scanned_code.Code, spans: list[tuple[int, int]], start: int, end: int, made: set[str]) -> bool:
-        """Whether the door finder puts the address of this call in front of the routes on such a router of the same file."""
-        return len(spans) > 1 and code.text[start:end] in made and bool(_addresses.addresses(code, *spans[0], False))
+        """Whether the door finder puts the address of this call in front of the routes on such a router of the same file: it reads no list, and only the last one."""
+        return len(spans) > 1 and (start, end) == spans[-1] and code.text[start:end] in made and bool(_addresses.addresses(code, *spans[0], False))
 
     @staticmethod
     def _registered(code: _scanned_code.Code, spans: list[tuple[int, int]]) -> Iterator[tuple[int, int, list[str], bool]]:
