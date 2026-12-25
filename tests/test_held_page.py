@@ -197,9 +197,12 @@ def test_a_page_whose_server_hangs_up_on_it_is_opened_once_more(site, monkeypatc
             assert own == ["aside “Menu”: width 200px → 240px, 200 → 240 px wide"] and not wrong and not site.got.unsteady
 
 
-def test_what_a_page_asks_for_in_vain_while_a_state_is_offline_was_not_lost(site):
+def test_what_a_page_asks_for_in_vain_was_lost_unless_its_state_is_offline(site, monkeypatch):
     old, new = both("<aside>Menu</aside><p id=note>Up to date</p><script>addEventListener('offline', () => fetch('rows.json').catch(() => { note.textContent = '«No signal¦Kept here»'; }))</script>", "aside{width:«200¦240»px}")
     assert site(old, new, offline=True) == (["aside “Menu”: width 200px → 240px, 200 → 240 px wide", "#note “Kept here”: “No signal” → “Kept here”"], [], [])
+    reach = FORGE.design_plan.reach
+    monkeypatch.setattr(FORGE.design_plan, "reach", lambda page, how: reach(page, {"offline": True}))  # The computer itself loses its network, whatever the state is.
+    assert site(old, new) == (["cannot be read in either version: /rows.json never arrived (net::ERR_INTERNET_DISCONNECTED)"], [], [])
 
 
 def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):

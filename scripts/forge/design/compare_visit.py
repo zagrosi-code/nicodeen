@@ -222,7 +222,7 @@ def visit(browser: _browser.Browser, site: str, size: _look.View, how: dict[str,
             said, *frames = clean(note.replace(f"{home.scheme}://{seen.host}", "").replace(f"{home.scheme}://{home.netloc}", "")).split("\n")
             seen.problems.setdefault(PLACE.sub("", said), " ".join([said, *(frame.strip() for frame in frames[:1] if frame.strip().startswith("at "))]))
         seen.missed = _missed(page, home.netloc)
-        seen.broken = _broken(page, home.netloc)
+        seen.broken = _broken(page, home.netloc, offline=bool(how.get("offline")))
         _given(seen, page, home.netloc, served)
         seen.lengths = {at: (laid, written) for at, laid, written in _ask(page, "", [], [], base, False, True)}
         return seen
@@ -265,14 +265,14 @@ def _missed(page: HeldPage, host: str) -> dict[str, bool]:
     return found
 
 
-def _broken(page: HeldPage, host: str) -> str:
-    """The first file that a page asked its own server for and that never came, and the browser's words for why. What the page gave up on, does not allow, or asked for in a state that is offline,
-    is no fault of the server, which may also end a stream of events when it likes, and hang up on what a page sends it before it has read all of that."""
+def _broken(page: HeldPage, host: str, *, offline: bool) -> str:
+    """The first file that a page asked its own server for and that never came, and the browser's words for why. What the page gave up on, does not allow, or asked for in a state that is `offline`,
+    is no fault of the connection. A server may end a stream of events when it likes, and hang up on what a page sends it before it has read all of that."""
     asked = {event["requestId"]: event["request"] for event in page.events("Network.requestWillBeSent")}
     for event in page.events("Network.loadingFailed"):
         request = asked.get(event["requestId"], {"url": "", "method": ""})
-        if (urlsplit(request["url"]).netloc == host and request["method"] == "GET" and event["type"] != "EventSource" and not event.get("canceled") and not event.get("blockedReason")
-                and event["errorText"] != "net::ERR_INTERNET_DISCONNECTED"):
+        meant = event.get("canceled") or event.get("blockedReason") or offline and event["errorText"] == "net::ERR_INTERNET_DISCONNECTED"
+        if urlsplit(request["url"]).netloc == host and request["method"] == "GET" and event["type"] != "EventSource" and not meant:
             return f"{clean(server_path(request['url']))} never arrived ({event['errorText']})"
     return ""
 
