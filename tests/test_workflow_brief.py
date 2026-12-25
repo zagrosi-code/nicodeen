@@ -357,6 +357,13 @@ poetdev = "*"
     assert users(brief(shop, "shop/forms.py")) == {f"blog/of_{name}.py": "uncertain" for name in others}
 
 
+@pytest.mark.parametrize("file,text", [("pyproject.toml", "[project]\nname = 'acme'\n"), ("setup.cfg", "[metadata]\nname = acme\n"),
+                                       ("setup.py", "from setuptools import setup\nsetup(name='acme', package_dir={'acme': 'src'})\n")])
+def test_a_project_that_asks_for_itself_is_not_taken_for_an_installed_package(shop, file, text):
+    write(shop, {"src/forms.py": "", "blog/a.py": "from acme import forms\n", "requirements.txt": "acme @ git+https://example.org/acme.git\n", file: text})
+    assert users(brief(shop, "src/forms.py")) == {"blog/a.py": "uncertain"}
+
+
 def test_a_model_of_another_app_or_package_is_not_the_one_that_is_edited(shop):
     write(shop, {"shop/models.py": "", "blog/models.py": "from django.db import models\n", "blog/views.py": "from shop.models import Order\n",
                  "apps/__init__.py": "", "apps/shop/models.py": "", "apps/shop/views.py": "from company.shop.models import Order\n"})
