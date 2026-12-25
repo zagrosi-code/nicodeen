@@ -17,7 +17,7 @@ from .element_readings import BY_HAND, DRAWN, FIELDS, ONE, PAINTED, PAINTS, PIXE
 from .held_page import TILE
 from .picture_files import FILMS
 
-APART, APART_SHA256 = "compare_pixels.js", "b50af1fcb15e3e14c6a97977289634b8ec0760ea50789cf23254fa3bb9ed3706"
+APART, APART_SHA256 = "compare_pixels.js", "4daaa091cfd74874956f32c916549c25c269e6c8569954266af9a3030fcc9a12"
 LEAST = 4  # Pixels that make a spot.
 ROOM = 2  # Pixels around an element that belong to it: smoothed edges, and an outline.
 LAYER = re.compile(r"(?<=px), |(?<=inset), ")  # Between two shadows of one element.
@@ -277,8 +277,8 @@ class Pictures:
                     if moment.looks(one) and (both := moment.drawn(one)) and both[0].see == both[1].see == 2 and moment.paints(moment.new, both[1], one):
                         for cover, box, stop, row in zip(covers, boxes, (was, now), both):
                             cover += [wide] if _touch(wide := _wider(stop.box(row), _reach(row, moment.names)), box) else []
-            anew = _between(rows, now.scale) or rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows))
-            yield at, [*boxes[0][:2], *boxes[1], 0, int(anew) * (1 + (moment.new.kin[at].tag in FIELDS)), covers]
+            anew, letters = _between(rows, now.scale) or rows[0][2:4] != rows[1][2:4] and any(map(_parted, rows)), moment.new.kin[at].tag in FIELDS and shows.get(at, False) is False
+            yield at, [*boxes[0][:2], *boxes[1], 0, int(anew) * (1 + letters), covers]
 
     def _pushed(self, moments: list[Moment], changes: list[Change], seen: dict[int, set[int]], dark: list[int], taller: bool) -> None:
         """Find who moved the others, or made the page `taller`: an element whose margin grew looks as it did. Where nobody did, the first of those that moved is the change."""

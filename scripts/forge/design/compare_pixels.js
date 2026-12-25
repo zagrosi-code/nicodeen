@@ -1,6 +1,6 @@
 // Finds where two pictures of one stop differ. compare_pixels.py runs it and pins this file by its digest.
 // `places` are compared with each other: x and y in both, width and height, whether something about them is known to have changed, whether they lie at another part of a pixel, 2 where they are
-// fields, and the boxes in which something else covers them in either picture. In the boxes of `expected` a difference goes without saying.
+// fields that show the same files, and the boxes in which something else covers them in either picture. In the boxes of `expected` a difference goes without saying.
 // Gives how many pixels differ in all and in each place, neither counted further than `least`, and the spots that differ outside the boxes. The count of a place is below zero
 // where what lies right around it differs as well: a drawing that moved over a photograph shows another part of it between its lines.
 async (a, b, places, expected, least) => {

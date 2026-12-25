@@ -252,12 +252,15 @@ DRAWINGS = "".join(f"<svg viewBox='0 0 24 24' width={size} height={size} fill=no
 
 
 def test_a_drawing_at_another_part_of_a_pixel_is_the_same_drawing_until_its_ink_changes(site):
-    old = {"index.html": f"<!doctype html><meta charset=utf-8><title>Icons</title><link rel=stylesheet href=styles.css><p class=above>Above</p><div class=row>{DRAWINGS}</div>", "styles.css": ".above{height:40px;background:#eee}"}
+    lens = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='#999' stroke-width='2'><circle cx='7' cy='7' r='5'/><path d='M11 11l4 4'/></svg>"
+    old = {"index.html": f"<!doctype html><meta charset=utf-8><title>Icons</title><link rel=stylesheet href=styles.css><p class=above>Above</p><div class=row>{DRAWINGS}</div><input value=Quay>", "lens.svg": lens,
+           "styles.css": ".above{height:40px;background:#eee}input{margin-top:20px;padding-left:32px;background:url(lens.svg) 8px 50% no-repeat}"}
     lower = {**old, "styles.css": old["styles.css"].replace("40px", "52.4px")}
     own, followed, _ = site(old, lower)
     assert own == ["p.above “Above”: height 40px → 52.4px, 40 → 52 px tall"] and followed == ["Other elements moved 12 px down"]
     own, _, _ = site(old, {**lower, "styles.css": lower["styles.css"] + "svg:first-child *{stroke:#666}"})
     assert own[1:] == ["svg:nth-of-type(1): drawn differently"]
+    assert site(old, {**lower, "lens.svg": lens.replace("#999", "#777")})[0][1:] == ["input “Quay”: drawn differently"]
     assert site(old, {**old, "styles.css": old["styles.css"] + "text{fill:#555}"})[0] == ["3 × svg (such as “Ag9”): drawn differently"]
 
 
