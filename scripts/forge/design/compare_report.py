@@ -59,9 +59,10 @@ def _between(sizes: Iterable[float]) -> str:
 
 
 def _by(sizes: list[float], more: str, less: str) -> str:
-    """How much larger or smaller, or how far one way and the other, in one phrase."""
+    """How much larger or smaller, or how far one way and the other, in one phrase: `up to` so much where some of them did neither."""
     parts = ((more, [size for size in sizes if size >= 0.5]), (less, [size for size in sizes if size <= -0.5]))
-    return " or ".join(f"{_between(some)} px {word}" for word, some in parts if some)
+    still = any(abs(size) < 0.5 for size in sizes)
+    return " or ".join(f"up to {_between([max(some, key=abs)])} px {word}" if still else f"{_between(some)} px {word}" for word, some in parts if some)
 
 
 def _ways(shifts: Iterable[tuple[float, float]]) -> str:
@@ -70,12 +71,19 @@ def _ways(shifts: Iterable[tuple[float, float]]) -> str:
     return ", ".join(filter(None, (_by([*down], "down", "up"), _by([*across], "to the right", "to the left")))) or "by less than a pixel"
 
 
-def _where(looks: Iterable[Look], among: dict[str, list[str]]) -> str:
-    """The widths at which something was found, unless it was at every one its screens were looked at."""
-    found: dict[str, list[str]] = {}
+def _at(looks: Iterable[Look], among: dict[str, list[str]]) -> dict[str, list[str]]:
+    """The screens on which something was found, by the widths at which it was: none where it was at every one the screen was looked at."""
+    found, at = defaultdict(list), defaultdict(list)
     for look in looks:
-        found.setdefault(look.screen, []).append(look.at)
-    return "" if all({*places} == {*among[screen]} for screen, places in found.items()) else _places(place for places in found.values() for place in places)
+        found[look.screen].append(look.at)
+    for screen, places in found.items():
+        at["" if {*places} == {*among[screen]} else _places(places)].append(screen)
+    return at
+
+
+def _where(at: dict[str, list[str]]) -> str:
+    """The widths at which something was found, on which screens where that differs."""
+    return next(iter(at)) if len(at) == 1 else ", ".join(f"{places or 'at every width'} on {listed(screens, 5)}" for places, screens in at.items())
 
 
 @dataclass
@@ -96,14 +104,20 @@ class Group:
         return list(dict.fromkeys(told.name for _, told in self.found))
 
     @property
+    def alike(self) -> bool:
+        """Whether it is one element that says the same on every screen. At another width it may say less."""
+        first = dict.fromkeys(self.screens, "") | {look.screen: told.says for look, told in reversed(self.found) if told.says}
+        return len(self.names) == 1 and len({*first.values()}) == 1
+
+    @property
     def element(self) -> tuple[str, str]:
         """The element, or what all of them have in common, and the words by which a person knows it."""
         says = [f"“{word}”" for word in dict.fromkeys(told.says for _, told in self.found if told.says)]
-        if len(self.names) == 1:
+        if self.alike:
             return self.names[0], says[0] if says else ""
         count, paths = Counter((look.screen, look.at) for look, _ in self.found).values(), [NTH.sub("", name).split(" > ")[::-1] for name in self.names]
         # The rows of one list, and the like, have the end of their path in common.
-        kind = " > ".join(reversed([steps[0] for steps in takewhile(lambda steps: len({*steps}) == 1, zip(*paths))]))
+        kind = self.names[0] if len(self.names) == 1 else " > ".join(reversed([steps[0] for steps in takewhile(lambda steps: len({*steps}) == 1, zip(*paths))]))
         if not kind:
             shared, tags = [name for name in self.found[0][1].classes.split() if all(name in told.classes.split() for _, told in self.found)], sorted({told.tag for _, told in self.found})
             # With more classes than that, they are the utilities of a framework, and name nothing.
@@ -114,7 +128,7 @@ class Group:
     @property
     def subject(self) -> str:
         element, words = self.element
-        return f"{element} ({words})" if words and len(self.names) > 1 else f"{element} {words}".rstrip()
+        return f"{element} ({words})" if words and not self.alike else f"{element} {words}".rstrip()
 
     @property
     def what(self) -> list[str]:
@@ -123,11 +137,12 @@ class Group:
 
     @property
     def _what(self) -> list[str]:
-        sizes = [told.size for _, told in self.found if told.size and (told.tag not in ("html", "body") or not told.facts)]
-        if sizes and len({(told.name, told.size) for _, told in self.found}) == 1:
+        sizes = [told.size or (0, 0, 0, 0) for _, told in self.found if told.tag not in ("html", "body") or not told.facts]
+        grew = any(map(any, sizes))
+        if grew and len({(told.name, told.size) for _, told in self.found}) == 1:
             return [*self.facts, _words.size(sizes[0])]
-        grown = [_by([wide - w for w, _, wide, _ in sizes], "wider", "narrower"), _by([tall - h for _, h, _, tall in sizes], "taller", "shorter")] if sizes else []
-        shifts = {told.shift for _, told in self.found} if self.kind == "own" and not sizes else set()
+        grown = [_by([wide - w for w, _, wide, _ in sizes], "wider", "narrower"), _by([tall - h for _, h, _, tall in sizes], "taller", "shorter")]
+        shifts = {told.shift for _, told in self.found} if self.kind == "own" and not grew else set()
         moved = [_words.moved(*next(iter(shifts)))] if len(shifts) == 1 and max(map(abs, *shifts)) >= 1 else [f"moved {_ways(shifts)}"] if shifts and not self.facts else []
         return [*self.facts, *filter(None, [", ".join(filter(None, grown))]), *moved]
 
@@ -156,7 +171,7 @@ def _varied(groups: list[Group]) -> list[list[Group]]:
 
 def _line(groups: list[Group], among: dict[str, list[str]]) -> dict[str, Any]:
     """One change as the answer gives it."""
-    ways = [(_where((look for look, _ in group.found), among), ", ".join(group.what)) for group in groups]
+    ways = [(_where(_at((look for look, _ in group.found), among)), ", ".join(group.what)) for group in groups]
     found = [pair for group in groups for pair in group.found]
     return {"kind": groups[0].kind, "meant": groups[0].meant, "screens": list(groups[0].screens), "element": groups[0].subject, "selectors": list(dict.fromkeys(told.name for _, told in found))[:20],
             "says": "; ".join(f"{what}{f' {where}' if where else ''}" for where, what in ways)}
@@ -173,9 +188,9 @@ def followed(looks: list[Look]) -> list[str]:
 
     def on(found: Iterable[Look]) -> str:
         """At which widths and on which screens, where that isn't clear."""
-        found = list(found)
-        where = _where(found, among)
-        return f"{f' {where}' if where else ''}{_on(dict.fromkeys(look.screen for look in found), among)}"
+        at = _at(found, among)
+        where = _where(at)
+        return f"{f' {where}' if where else ''}{_on(*at.values(), among) if len(at) == 1 else ''}"
 
     said = [f"{group.subject}: {', '.join(group.what)}{on(look for look, _ in group.found)}" for group in groups]
     if len(said) > FOLLOWED:
@@ -246,7 +261,7 @@ def answer(looks: list[Look], named: str, *, meant: Collection[str] = (), unfit:
         "success": not (wrong or stray or blocked), "compared_with": named, "gate": gate, "meant": [*meant], "unfit": [*unfit], "stray": stray, "blocked": blocked,
         "looked_at": {screen: {"at": places, "opened_before": any(look.got.looked for look in looks if look.screen == screen)} for screen, places in among.items()}, **states,
         "same": same, "leads": {look.screen: shown(look.got.leads) for look in looks if look.got.leads}, "loaded": None if None in quiet else sorted({file for files in quiet for file in files}),
-        "wrong": [{"screen": screen, "says": said, "at": _where(found, among)} for (screen, said), found in wrong.items()],
+        "wrong": [{"screen": screen, "says": said, "at": _where(_at(found, among))} for (screen, said), found in wrong.items()],
         "changes": changes, "followed": followed(looks), "own": sorted(own), "through": through,
         "unsteady": {screen: names for screen in among if (names := list(dict.fromkeys(name for look in looks if look.screen == screen for name in look.got.unsteady)))},
         "once": {look.screen: look.got.once for look in looks if look.got.once},

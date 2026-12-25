@@ -57,6 +57,44 @@ def says(data):
     return [(change["screens"], f"{change['element']}: {change['says']}") for change in data["changes"]]
 
 
+def told_as_one(kind, facts, **screens):
+    """The answer's lines for one button. Each screen gives, by width, its words and how much wider and taller it is now."""
+    report, screen = FORGE.compare_report, FORGE.compare_screen
+    looks = [report.Look(name, width, False, screen.Screen(changes=[
+        screen.Told(kind, "p > a.button", at[width][0], "a", "button", False, False, facts, (100, 40, 100 + at[width][1], 40 + at[width][2]) if any(at[width][1:]) else None, (0, 0))] if width in at else []), None, None, False)
+        for name, at in screens.items() for width in (390, 800)]
+    return [line for line in report.lines(report.answer(looks, "main", notes=[])) if line.startswith("- ")]
+
+
+@pytest.mark.parametrize("home, team, button", [
+    (("Buy", "Buy"), ("Invite", "Invite"), "p > a.button (such as “Buy” and “Invite”)"),
+    (("Buy", "Buy"), ("", ""), "p > a.button (such as “Buy”)"),
+    (("Buy", "Buy"), ("", "Buy"), "p > a.button “Buy”"),
+    (("Menu", "Open the menu"), ("Menu", "Open the menu"), "p > a.button “Menu”"),
+    (("", ""), ("", ""), "p > a.button"),
+])
+def test_a_line_for_several_screens_gives_none_of_them_the_words_of_another(home, team, button):
+    lines = told_as_one("own", [FORGE.compare_elements.Fact("color", "#000000", "#cc0000")], **{name: {390: (small, 0, 0), 800: (wide, 0, 0)} for name, (small, wide) in (("home", home), ("team", team))})
+    assert lines == [f"- {button}: color #000000 → #cc0000"]
+
+
+@pytest.mark.parametrize("kind, home, team, says", [
+    ("own", {390: (0, 16), 800: (0, 16)}, {390: (0, 8), 800: (0, 16)}, "8 to 16 px taller"),
+    ("own", {390: (0, 16), 800: (0, 16)}, {390: (0, 0), 800: (0, 0)}, "up to 16 px taller"),
+    ("own", {390: (0, 16), 800: (0, 8)}, {390: (0, 0), 800: (0, -4)}, "up to 16 px taller or up to 4 px shorter"),
+    ("own", {390: (0, 16), 800: (0, 16)}, {800: (0, 16)}, "40 → 56 px tall at every width on home, at 800 px on team"),
+    ("own", {390: (0, 16)}, {800: (0, 16)}, "40 → 56 px tall at 390 px on home, at 800 px on team"),
+    ("own", {800: (0, 16)}, {800: (0, 16)}, "40 → 56 px tall at 800 px"),
+    ("then", {390: (2, 0), 800: (2, 0)}, {390: (0, 24), 800: (0, 24)}, "up to 2 px wider, up to 24 px taller, on every screen"),
+    ("then", {390: (2, 0), 800: (2, 0)}, {800: (2, 0)}, "100 → 102 px wide at every width on home, at 800 px on team"),
+    ("then", {390: (2, 0)}, {390: (2, 0)}, "100 → 102 px wide at 390 px, on every screen"),
+])
+def test_a_line_for_several_screens_says_of_none_of_them_what_only_another_did(kind, home, team, says):
+    facts = [FORGE.compare_elements.Fact("padding", "4px", "12px")] if kind == "own" else []
+    lines = told_as_one(kind, facts, **{name: {width: ("Buy", *grew) for width, grew in at.items()} for name, at in (("home", home), ("team", team))})
+    assert lines == [f"- p > a.button “Buy”: {'padding 4px → 12px, ' if facts else ''}{says}"]
+
+
 def test_a_branch_tells_what_it_did_to_each_screen_and_first_what_lies_outside_its_pages(shop, compare, monkeypatch):
     visits, visit = [], FORGE.compare_screen.visit
     monkeypatch.setattr(FORGE.compare_screen, "visit", lambda *args, path, **more: visits.append(path.lstrip("/")) or visit(*args, path=path, **more))
