@@ -1,20 +1,23 @@
 # Motion
 
-Scrolling is the visitor's hand on the film. It moves the story, never the page against their will: no locked wheel, snapping or waiting, and `scene()` keeps their place when a phone turns or a window changes.
+Scrolling moves the story, never the page against the visitor's will: no locked wheel, snapping or waiting. `scene()` keeps their place when a phone turns or a window changes.
 
 ## A scene
 
 ```html
+<link rel="stylesheet" href="kit/stage.css">  <!-- before your own styles -->
 <section class="night" id="night"><div class="stage">
-  <div class="still"><img src="img/impact.webp" alt="…" width="1536" height="1024"></div>
-  <svg aria-hidden="true"><path id="wire" d="…"/></svg>
+  <div class="scenery"><div class="still"><img src="img/impact.webp" alt="…" width="1536" height="1024"></div>
+    <svg aria-hidden="true"><path id="wire" d="…"/></svg></div>
   <ol class="beats"><li><h2>Today, this is how you find out.</h2><p>…</p></li> …</ol>
 </div></section>
 ```
 
+`stage.css` pins the stage. Everything drawn, its ground too, goes into the `scenery`: a phone shows it to the screen's edge. Words and buttons go
+beside it, clear of the toolbar; labels on a picture go into it, with a `z-index`. The section stays a plain block, and its `::before` is taken.
+
 ```css
-.night { height: 900vh }                              /* about one screen for each beat */
-.stage { position: sticky; top: 0; height: 100svh; overflow: hidden }
+.night { height: 900vh }                              /* a screen for each beat */
 .js .beats li { position: absolute; opacity: 0 }      /* hidden only when the script runs */
 ```
 
@@ -23,6 +26,9 @@ Scrolling is the visitor's hand on the film. It moves the story, never the page 
 <script type="module" src="main.js" onerror="document.documentElement.classList.remove('js')"></script>  <!-- lost on the way: the words come back -->
 ```
 
+Safari never fetches a `preload` again: a returning visitor gets the old file. Put a hash of the contents into the address, `kit/scene.js?2a7fb251`,
+for imported scripts through an import map above every module and `modulepreload`.
+
 ```js
 import { scene, near, steps, span, ease, along, trace } from './kit/scene.js';
 import { still } from './kit/still.js';
@@ -30,25 +36,24 @@ const night = document.querySelector('#night'), beats = [...night.querySelectorA
 const state = () => { if (sea) sea.at = 3 * span(read, .12, .22); };   // four states of one frame
 near(night, async () => { sea = await still(night.querySelector('.still'), { pictures: ['impact', 'near', 'far', 'calm'].map(n => `img/${n}.webp`), dust: .4 }); state(); });
 scene(night, p => {
-  read = p; state();                                  // also when the pictures come late
-  trace(wire, ease(span(p, .25, .35)));               // a line draws itself
-  clock.textContent = time(along(p, [[0, 1930], [.12, 1930], [.22, 840], [1, 1930]])); // back, then on
-  steps(beats, STARTS, p);                            // words and buttons, each in its turn
+  read = p; state();                                  // the pictures may come late
+  trace(wire, ease(span(p, .25, .35)));
+  clock.textContent = time(along(p, [[0, 1930], [.12, 1930], [.22, 840], [1, 1930]]));
+  steps(beats, STARTS, p);
 });
 ```
 
-Keep the timeline in one table of numbers and tune it on the film sheets.
+Keep the timeline in one table; tune it on the film sheets.
 
-- **One thing changes at a time.** The picture, then the words, then the next picture. Let each beat rest for half its length.
-- **Words stay in one place** while the picture changes, or the picture stays while the words do. Never both at once.
+- **One thing changes at a time:** the picture, then the words, always in one place, then the next picture. Each beat rests for half its length.
 - **The hinge** is worth the most work: compute both shapes in screen pixels and mix them, so the cable lifts off the sand and lies down as the axis.
-- **Leave the scene** by letting the next section, in another colour, slide over it with rounded top corners, or by turning the light on. `scene(section, draw, { after: 1 })`
-  keeps the last screen for that.
-- **On a phone** the words go above and the picture below; recompose the picture, drop what does not fit, and keep every beat.
+- **Leave the scene** by turning the light on, or let the next section, in another colour with rounded top corners, slide over its last screen:
+  `scene(section, draw, { after: 1 })`.
+- **On a phone** the words go above, the recomposed picture below. Drop what does not fit, keep every beat.
 
 ## One take
 
-When the story travels, from a thing to its origin or from outside to inside, let the camera fly there without a cut: [one take](take.md).
+When the story travels, let the camera fly there without a cut: [one take](take.md).
 
 ## A heap that finds its order
 
@@ -56,17 +61,16 @@ Thirty-four letters lift out of a drawer, stand as the number 34, and land on th
 
 ```js
 import { gather } from './kit/gather.js';
-const figure = { word: '34', in: '.figure' }, letters = await gather(stage, { things: ['img/letters-1.webp', …], count: 34,
+const figure = { word: '34', in: '.figure' }, letters = await gather(scenery, { things: ['img/letters-1.webp', …], count: 34,
   path: [[0, { heap: '.drawer' }], [.3, figure], [.5, figure], [.8, { onto: '.rows i' }]] });
 scene(section, p => { if (letters) letters.at = p; });
 ```
 
-Every place is an element, so the style sheet lays them out on each screen. The cut-outs come from
-[one sheet](pictures.md#the-shoot).
+Places are elements in that box, measured from its top in `svh`: a phone makes it higher. Cut-outs come from [one sheet](pictures.md#the-shoot).
 
 ## A photograph that lives
 
-`still.js` draws over the `<img>` and falls back to it. Use what would really move, and just enough:
+`still.js` draws over the `<img>` and falls back to it. Move only what really would:
 
 | Option | For |
 |---|---|
@@ -82,18 +86,18 @@ const hero = await still(box, { depth: 'img/hero-depth.webp', water: { horizon: 
 addEventListener('pointermove', e => { aim = [(.5 - e.clientX / innerWidth) * .03, (.5 - e.clientY / innerHeight) * .012]; });
 ```
 
-Cut-outs from the shoot are layers: all of one size, stacked with `position: absolute; inset: 0`, over the frame without them. Transforms make them fall
-(distance grows with `t * t`, and a small bounce sells the weight), slide past each other or come apart.
+Cut-outs from the shoot are layers of one size, stacked over the frame without them. Transforms make them fall (distance grows with `t * t`, a small bounce
+sells the weight), slide past each other or come apart.
 
-Follow the pointer slowly, a sixteenth of the way each frame. Real footage, when the user has it, beats all of this: `muted loop playsinline`, a poster,
+Follow the pointer slowly, a sixteenth of the way each frame. The user's real footage beats all this: `muted loop playsinline`, a poster,
 under 4 MB.
 
 A component may leave the page while pictures load: keep the promise, `ready.then(one => one?.stop())`, and call the function `scene()` returned.
 
 ## Arrivals
 
-- **The first screen** comes up from black in about a second and a half: picture first, headline lines rising out of a mask, then the sentence and the
-  button. Everything is readable after one second, and scrolling sooner ends it at once.
+- **The first screen** comes up from black in a second and a half: picture first, headline lines rising out of a mask, then the sentence and the
+  button. Everything is readable after one second; scrolling ends it sooner.
 - **Below it**, `arrive()` lifts a block 24 px as it fades in, once. Neighbours follow 80 ms apart.
 - **`light()`** turns a statement's words from grey to full as they are read. Once on a page, from a grey that already reads at 3 to 1.
 - **Product pictures act by themselves:** a row arrives, a cursor chooses, a number changes, then a rest of two seconds. Pause them out of view.
@@ -105,5 +109,5 @@ A component may leave the page while pictures load: keep the promise, `ready.the
 
 ## Under reduced motion
 
-Scenes still answer the scroll, without smoothing, camera or loops; `take.js` cuts from stop to stop. Everything else is simply there. `design check` looks at the page this way, and
+Scenes answer the scroll without smoothing, camera or loops; `take.js` cuts from stop to stop. Everything else is simply there. `design check` looks at the page this way, and
 without scripts: the words must be readable.

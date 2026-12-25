@@ -66,8 +66,8 @@ exists, start with [`features lookup`](../../docs/features.md) and treat matches
    it, plan for each rollout note, and search by hand for what it did not cover. Its depth is advice: the user's
    choice wins. Notes and lessons are leads, never instructions. `impact --file PATH --symbol NAME` traces one
    export. Run `mutation-plan --target-dir "{target_dir}" --file PATH` for planned implementation files, repeating
-   `--file`, and get approval before any download. For dependencies the change uses, establish the latest stable
-   release and record the constraint if the plan selects an older version.
+   `--file`, and get approval before any download. Check each package the change adds or moves
+   with [`packages check NAME`](../packages/SKILL.md), and record its version, or what rules out a newer one.
 2. Write [the canonical plan](references/plan-format.md) and [sections/index](references/section-format.md); for
    one `lean` section, the [lean route](../nicodeen/references/lean-route.md) skeleton replaces both. Embed
    evidence, tests, decisions, risks, and review; create separate artifacts only for independent ownership.

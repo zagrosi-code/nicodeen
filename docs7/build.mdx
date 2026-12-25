@@ -84,16 +84,11 @@ an owner check on every record, limits on sign-in and on calls that cost money.
 ## Upgrade, migrate or port something
 
 ```text
-Use nicodeen to upgrade React to the newest major version. First list what breaks for us.
-```
-
-It reads the official notes for every version in between and names the lines of yours that each
-breaking change touches, then upgrades one step at a time. Your tests run on the old version first, so
-you can tell an old failure from a new one. The same works for a port:
-
-```text
 Use nicodeen to port billing.py to TypeScript. Run the old and the new one on the same inputs.
 ```
+
+The old version stays runnable until nothing calls it. To upgrade React, Django or everything in your
+lockfile, see [Packages and upgrades](/packages).
 
 ## Show that it works
 

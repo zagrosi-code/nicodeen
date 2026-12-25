@@ -134,6 +134,9 @@ _OTHERS = re.compile(
     r"|^> Task (?::[^\s:]+)*:(?-i:test|\w*Tests?)(?: UP-TO-DATE| FROM-CACHE)?$", re.I | re.M)  # Not compileTestJava or testClasses.
 _TAP = re.compile(r"^ok [1-9](?![^\n]*# (?:SKIP|TODO))", re.I | re.M)
 _TASKS = re.compile(r"^ *Tasks: [^\n]+$", re.M)  # Turborepo counts the scripts it ran.
+# How a tool that runs one script in many packages says that it starts one: pnpm, Turborepo, then yarn. What the script prints follows
+# line by line behind the same mark, mixed with the lines of the others.
+_STARTS = re.compile(r"^(?:(?P<pnpm>(?P<folder>\S+) [\w.:-]+)\$ |(?P<turbo>[^\s:]+:[\w.:-]+): cache |(?P<yarn>\[\S+\]): Process started$)", re.M)
 # What linters say when they had no files, pre-commit of each hook, then Pyright, Black, ruff and ty of a whole run, and when they had some.
 _NO_FILES = re.compile(r"\(no files to check\)Skipped$|^No source files found\.$|^No Python files are present to be formatted\."
                        r"|^(?:warning:|WARN) No [Pp]ython files found under the given path\(s\)$", re.M)
@@ -230,19 +233,32 @@ def _others(texts: list[str]) -> bool:
     return False
 
 
+def _parts(texts: list[str]) -> list[tuple[str, str]]:
+    """What each package printed, with its folder as far as the output names it, where a tool ran a script in many of them at once; else the texts as they are."""
+    marks = {match["pnpm"] or match["turbo"] or match["yarn"]: match["folder"] or "" for text in texts for match in _STARTS.finditer(text)}
+    parts = []
+    for text in texts:
+        lines: dict[str, list[str]] = {mark: [] for mark in ("", *marks)}
+        for line in text.split("\n") if marks else ():
+            mark, _, said = line.partition(": ")
+            lines[mark if mark in marks else ""].append(said if mark in marks else line)
+        parts += [("\n".join(rows), marks.get(mark, "")) for mark, rows in lines.items() if rows] if marks else [(text, "")]
+    return parts
+
+
 def read(*streams: str, root: Path) -> dict[str, int] | None:
     """The tests that passed, failed and were skipped, over every summary in the output, or None when no runner known
     here printed one or when some ran that it doesn't count. `root` is the folder the command ran in."""
-    texts = [redaction.ANSI.sub("", stream).replace("\r\n", "\n") for stream in streams]
+    parts = _parts([redaction.ANSI.sub("", stream).replace("\r\n", "\n") for stream in streams])
     found, unsure = [], False
-    for text in texts:
-        for counts, doubt in (_go(text), _listed(text), _node(text, root)):
+    for text, folder in parts:
+        for counts, doubt in (_go(text), _listed(text), _node(text, root / folder)):
             if counts is None:
                 return None
             found += counts
             unsure |= doubt
     tests = {kind: sum(count[kind] for count in found) for kind in KINDS}
-    return tests if found and (executed(tests) or not unsure and not _others(texts)) else None
+    return tests if found and (executed(tests) or not unsure and not _others([text for text, _ in parts])) else None
 
 
 def executed(tests: dict[str, int]) -> int:

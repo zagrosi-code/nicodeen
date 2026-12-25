@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: packages-fires-on-dependabot-alerts
+description: A pile of alerts about old packages should start Packages.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    Dependabot has 23 open alerts on this shop and I've ignored them for a year. Next is still on 14.
+    Can you get us current without breaking the checkout?
+graders:
+  - name: packages-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?packages"'
