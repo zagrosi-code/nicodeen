@@ -94,6 +94,13 @@ class History:
                 names |= {file.old: file.now for file in commit.files if file.status == "R"}
         return names
 
+    def went(self, names: Collection[str]) -> dict[str, str]:
+        """What the files are called now that had one of these names until a commit took it away, the last one that did, where that renamed the file."""
+        last: dict[str, File] = {}
+        for file in (file for commit in self.commits for file in commit.files if file.status in "DR" and file.old in names):
+            last.setdefault(file.old, file)
+        return {name: file.now for name, file in last.items() if file.status == "R"}
+
     def earlier(self) -> dict[str, set[str]]:
         """The names that files had before the one that each has now."""
         names: dict[str, set[str]] = defaultdict(set)

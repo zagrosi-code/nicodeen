@@ -19,6 +19,12 @@ def orders(lines):
     return '"""Orders."""\n' + "ORDER = 1\n" * lines
 
 
+def raised(root, **sizes):
+    """The kept file with these sizes in it, as a person writes them."""
+    held = json.loads((root / FILE).read_text())
+    return {FILE: json.dumps(held | {"sizes": held["sizes"] | {f"shop/{name}.py": size for name, size in sizes.items()}}, indent=2, sort_keys=True) + "\n"}
+
+
 def broken(root):
     return [(item["kind"], item["path"]) for item in ask(root, "--check", code=1)["broken"]]
 
@@ -115,10 +121,71 @@ def test_any_other_long_file_is_told_as_it_is(two):
     write(two, {"shop/till.py": DESK, "shop/desk.py": "from .till import *\n"})  # The old name is still there.
     assert ask(two, "--check", code=1)["broken"] == [told]
     ask(two, "--keep")
-    held = json.loads((two / FILE).read_text())
-    assert held["sizes"] == {"shop/new_desk.py": len(MAIL)}
-    write(two, {FILE: json.dumps(held | {"sizes": held["sizes"] | {"shop/till.py": len(DESK)}})})
+    assert json.loads((two / FILE).read_text())["sizes"] == {"shop/new_desk.py": len(MAIL)}
+    write(two, raised(two, till=len(DESK)))
     assert ask(two, "--check")["success"]
+
+
+@pytest.mark.parametrize("after", ["another was raised", "a short file got the name", "two branches came together"])
+def test_a_size_goes_along_though_the_ceilings_were_written_since(two, after):
+    """What touches the file last need not have written each name in it."""
+    longer = MAIL + "MAIL = 1\n" * 2000
+    git(two, "switch", "-qc", "other")
+    if after == "two branches came together":
+        commit(two, raised(two, desk=len(DESK) - 1), "Hold the desk a little lower")
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    commit(two, {}, "Call it a till")
+    git(two, "switch", "-q", "main")
+    if after == "two branches came together":
+        # In another place of the file, and it changes the desk that the other branch renames.
+        commit(two, {"shop/new_desk.py": longer, "shop/desk.py": DESK.replace('"""The desk."""', '"""The desk of the shop."""')}, "Write more of the new desk")
+        commit(two, {FILE: (two / FILE).read_text().replace('"floods": []', '"floods": ["api/"]')}, "Let the interface come up")
+        git(two, "merge", "-q", "other", "-m", "Bring the till")
+        assert '"floods": ["api/"]' in (two / FILE).read_text() and f'"shop/desk.py": {len(DESK) - 1}' in (two / FILE).read_text()
+        (two / "shop/new_desk.py").write_text(MAIL)
+    else:
+        git(two, "merge", "-q", "other")
+        if after == "a short file got the name":
+            commit(two, {"shop/desk.py": "from .till import *\n"}, "Let the old name lead to the till")
+        commit(two, {"shop/new_desk.py": longer} | raised(two, new_desk=len(longer)), "Let the new desk be this long")
+    assert "shop/desk.py" in json.loads((two / FILE).read_text())["sizes"]
+    assert ask(two, "--check")["success"]
+    ask(two, "--keep")
+    assert [*json.loads((two / FILE).read_text())["sizes"]] == ["shop/new_desk.py", "shop/till.py"]
+
+
+def test_a_size_stays_with_a_long_file_that_took_a_name_over(two):
+    git(two, "mv", "shop/desk.py", "shop/till.py")
+    commit(two, {}, "Call it a till")
+    commit(two, {"shop/desk.py": MAIL.replace("MAIL", "BELL")} | raised(two, desk=len(MAIL), till=len(DESK)), "Write another desk, as long as the mail")
+    write(two, {"shop/till.py": DESK + "DESK = 1\n" * 1000})
+    assert broken(two) == [("size", "shop/till.py")]
+
+
+@pytest.mark.parametrize(("told", "now"), [
+    (["R desk till"], {"desk": "till"}), (["M desk desk", "R desk till"], {"desk": "till"}), (["R till bar", "R desk till"], {"desk": "bar"}), (["R mail post"], {}),
+    (["A desk desk", "R desk till"], {"desk": "till"}), (["D desk desk", "A desk desk", "R desk till"], {}), (["R desk till", "D desk desk"], {"desk": "till"})])
+def test_what_became_of_the_file_that_had_a_name(forge, told, now):
+    """The newest commit comes first. One of another branch may still change a file that this one renamed."""
+    File, Commit = forge.past_changes.File, forge.past_changes.Commit
+    today, commits = {}, []
+    for number, (status, old, new) in enumerate(map(str.split, told)):
+        file = File(status, old, new, today.get(new, new), "")
+        today[old] = file.now
+        commits.append(Commit(str(number), "", "", (file,)))
+    assert forge.past_changes.History(commits, False, {}).went(["desk"]) == now
+
+
+def test_a_file_that_came_back_under_its_name_keeps_its_size(two):
+    """Moved in one commit and brought back in the next, a file is split so that Git still knows who wrote both parts."""
+    git(two, "mv", "shop/desk.py", "shop/old_desk.py")
+    commit(two, {}, "Move the desk")
+    commit(two, {"shop/desk.py": DESK[:-900], "shop/old_desk.py": DESK[:900]}, "Leave only the old part there")
+    assert ask(two, "--check")["success"]
+    write(two, {"shop/post.py": orders(5000)})
+    assert broken(two) == [("size", "shop/post.py")]
+    ask(two, "--keep")
+    assert json.loads((two / FILE).read_text())["sizes"] == {"shop/desk.py": len(DESK) - 900, "shop/new_desk.py": len(MAIL)}
 
 
 def test_a_file_that_was_not_read_is_not_called_short(forge):
@@ -167,12 +234,20 @@ def test_a_person_may_raise_the_ceiling_of_a_file_that_moved(two):
     git(two, "mv", "shop/desk.py", "shop/bar.py")
     write(two, {"shop/bar.py": DESK + "DESK = 1\n" * 1000})
     assert broken(two) == [("size", "shop/bar.py")]
-    held = json.loads((two / FILE).read_text())
-    held["sizes"]["shop/bar.py"] = len(DESK) + 9000  # Beside that of its old name.
-    write(two, {FILE: json.dumps(held)})
+    write(two, raised(two, bar=len(DESK) + 9000))  # Beside that of its old name.
     assert ask(two, "--check")["success"]
-    write(two, {"shop/post.py": orders(5000)})  # Another one doesn't take that back.
+    # Another one doesn't take that back, nor the size of a new file under the old name.
+    write(two, {"shop/post.py": orders(5000), "shop/desk.py": DESK.replace("DESK", "BELL")})
     assert broken(two) == [("size", "shop/post.py")]
+
+
+def test_of_two_sizes_for_one_file_the_greater_counts(two):
+    git(two, "mv", "shop/desk.py", "shop/bar.py")
+    write(two, raised(two, bar=len(DESK) - 4500))
+    assert ask(two, "--check")["success"]  # That of its old name.
+    write(two, {"shop/bar.py": DESK + "DESK = 1\n" * 1000} | raised(two, bar=len(DESK) + 2000))
+    [grown] = ask(two, "--check", code=1)["broken"]
+    assert grown["text"] == f"{len(DESK) + 9000:,} bytes; it was kept at {len(DESK) + 2000:,} and may pass that by 5%"
 
 
 def test_a_new_file_says_what_it_is_for_where_all_others_do(shop):
@@ -257,6 +332,24 @@ def test_the_file_that_fell_silent_is_named(shop):
     assert broken(shop) == [("silent", "shop/part7.py")]
 
 
+def test_a_silent_helper_of_the_tests_is_new_in_the_code(shop):
+    commit(shop, {f"shop/part{number}.py": f'"""Part {number} of the shop and what it sells."""\n' for number in range(12)} | {"tests/samples.py": "def sample(): ...\n"}, "Sell parts")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    git(shop, "mv", "tests/samples.py", "shop/samples.py")
+    commit(shop, {}, "Give samples to customers")
+    commit(shop, {"shop/version.py": "VERSION = 2\n\n\ndef version(): ...\n"}, "Tell the version")
+    assert broken(shop) == [("silent", "shop/samples.py")]
+    assert "1 .py file that says nothing about itself" in run_raw("agent-ready", "--target-dir", str(shop), "--check", "--pretty").stdout
+
+
+def test_what_can_not_be_read_any_more_is_not_blamed(forge, shop, monkeypatch):
+    commit(shop, {"shop/part.py": "def sell(): ...\n" * 10}, "Sell parts")
+    done = forge.replay.judged(shop, forge.own_code.read(shop), forge.past_changes.read(shop), most=0)[0]
+    monkeypatch.setattr(forge.change_snapshot, "MAX_TEXT", 100)
+    assert forge.ceilings._silent_before(shop, ["shop/part.py", "shop/version.py", "shop/gone.py"], done) == {name: name for name in ("shop/part.py", "shop/version.py")}
+
+
 @pytest.mark.parametrize("told", [True, False])
 def test_a_silent_file_may_change_its_language(shop, told):
     said = "// Sells what a customer asks for.\nexport function sell() {}\n"
@@ -317,6 +410,19 @@ def test_what_a_tool_wrote_may_move(shop, told):
     assert broken(shop) == [("flood", "shop/server.py")]
 
 
+def test_a_place_that_moved_brings_no_new_file_along(shop):
+    chunk = "// remind customers of overdue invoices, reserve only free items\n" * 9 + "var a=1;" * 9000
+    commit(shop, {f"desk/dist/chunk{number}.js": chunk for number in range(3)}, "Build the desk")
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    git(shop, "mv", "desk", "counter")
+    write(shop, {"counter/dist/chunk3.js": chunk})
+    ask(shop, "--keep")
+    assert json.loads((shop / FILE).read_text())["floods"] == [f"counter/dist/chunk{number}.js" for number in range(3)]
+    [flood] = ask(shop, "--check", code=1)["broken"]
+    assert flood["path"] == "counter/dist/" and flood["text"].startswith("1 file that a tool wrote")
+
+
 def test_keeping_again_takes_no_new_place_for_granted(shop):
     ask(shop, "--keep")
     commit(shop, {f"api/client{number}.py": "# Code generated by a tool. DO NOT EDIT.\nzebra = 1\n" for number in range(3)}, "Bring the interface")
@@ -359,6 +465,10 @@ def test_programs_are_held_whatever_their_ending_looks_like(shop):
     kept = ask(shop, "--keep")
     assert json.loads((shop / FILE).read_text())["sizes"] == {"shop/ORDERS.PY": 48_000} and kept["not_looked_at"] == ["shop/trips.py: not text"]
     assert ask(shop, "--check")["not_looked_at"] == kept["not_looked_at"]
+    # What has no limits is told, or a team that writes Perl would take a green check for one of its code.
+    write(shop, {"shop/dist/pack.pl": long, "shop/trips.pl": "sub trip { }\n"})
+    assert ask(shop, "--check")["not_held"] == {".css": 1, ".html": 1, ".pl": 2, ".sql": 1}
+    assert "\nNot held: 5 files in .pl, .css, .html, .sql, where no definitions are read.\n" in run_raw("agent-ready", "--target-dir", str(shop), "--check", "--pretty").stdout
 
 
 @pytest.mark.parametrize(("module", "limit", "why"), [
@@ -456,7 +566,8 @@ def test_what_two_branches_kept_comes_together(two, renamed):
     with pytest.raises(subprocess.CalledProcessError):
         git(two, "merge", "-q", "other")
     for args in ([], ["--check"], ["--keep"]):
-        assert f"{FILE} holds a merge conflict" in ask(two, *args, code=1)["error"]
+        told = ask(two, *args, code=1)["error"]
+        assert f"{FILE} holds a merge conflict" in told and told.endswith("Then write in again what was raised or added on the other side.")
     git(two, "checkout", "--ours", FILE)
     ask(two, "--keep")
     git(two, "add", "-A")
@@ -486,6 +597,17 @@ def test_ceilings_that_cannot_be_written_are_told_as_such(shop):
     assert told.startswith(f"{FILE} cannot be written: ") and shop.name not in told.removeprefix(FILE)
 
 
+def test_keeping_again_needs_what_came_since(forge, shop, tmp_path):
+    ask(shop, "--keep")
+    commit(shop, {}, "Keep it so")
+    commit(shop, {"shop/stock.py": STOCK.replace("item.free", "item.free_on_the_shelf")}, "Reserve what stands on the shelf")
+    git(tmp_path, "clone", "-q", "--depth", "2", shop.as_uri(), "clone")
+    with pytest.raises(ValueError, match="fetch-depth: 0"):
+        forge.ceilings.keep(tmp_path / "clone", 1)
+    (tmp_path / "clone" / FILE).unlink()
+    assert forge.ceilings.keep(tmp_path / "clone", 1)["written"]  # The one change that it was asked for is there.
+
+
 def test_a_check_that_cannot_compare_says_why(shop, tmp_path):
     ask(shop, "--keep")
     commit(shop, {}, "Keep it easy to find the way")
@@ -493,6 +615,9 @@ def test_a_check_that_cannot_compare_says_why(shop, tmp_path):
     assert "fetch-depth: 0" in ask(tmp_path / "clone", "--check", code=1)["error"]
     file = shop / FILE
     held = json.loads(file.read_text())
+    # Where no change was kept, none is missed, but a file may have been renamed.
+    write(tmp_path / "clone", {FILE: json.dumps(held | {"found": [], "missed": []})})
+    assert "fetch-depth: 0" in ask(tmp_path / "clone", "--check", code=1)["error"]
     file.write_text(json.dumps(held | {"version": 0}))
     report = ask(shop, "--check")
     assert report["success"] and "--keep" in report["note"] and report["since_kept"] is None

@@ -82,17 +82,18 @@ did the big files that, by the report, a split would hardly have helped.
 python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty where --target-dir "{target_dir}" overdue invoice reminder
 ```
 
-It names the five places to open first, each with its line, what the file is for, why it came up, and the tests whose
-name or import shows that they are about it. Where it names no test, there may still be one: search for it. Give it words
-that names in the code would hold. The report's second line says how many past changes it finds, next to plain search.
+It names the five places to open first, each with its line, what the file is for, why it came up, and the tests that are
+about it, as their name, an import or the file itself shows. Where it names no test, there may still be one: search for
+it. Give it words that names in the code would hold. The report's second line says how many past changes it finds, next
+to plain search.
 
 ## Keep it so
 
 1. Run `--keep` again. It only lowers what it holds. Commit `.nicodeen/agent-ready.json`.
 2. `agent-ready --check` then fails when a file of code outgrows its kept size by more than 5%, a new one passes 40,000
    bytes, new generated files turn up in searches, a new file doesn't say what it is for in a language where at least 80%
-   of ten or more files do, or clearly fewer of the kept changes are found. Tests, pages, style sheets and queries have
-   no limit.
+   of ten or more files do, or clearly fewer of the kept changes are found. Tests have no limits, nor do the languages
+   that it lists as not held.
 3. Offer it for CI or as a finish check: [let a check hold it](references/keep.md).
 4. When it fails, fix the cause. Only the user raises a number in the file, for code that has to grow.
 

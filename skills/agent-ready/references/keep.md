@@ -10,7 +10,8 @@ says what got worse, and needs Python 3.11 and the whole Git history. Time one r
 - A limit belongs to a name. It goes along when Git shows the file as renamed, so `git add` a moved one first. Any other
   long file counts as new. A deleted file's name keeps its limit until the next `--keep`.
 - Where two branches ran `--keep`, the file may end in a merge conflict. Take one side whole, with
-  `git checkout --ours .nicodeen/agent-ready.json`, and run `--keep`, which brings it up to date.
+  `git checkout --ours .nicodeen/agent-ready.json`, and run `--keep`, which brings it up to date. Then write in again what
+  was raised or added on the other side: `git show MERGE_HEAD:.nicodeen/agent-ready.json` has it.
 
 ## In CI
 

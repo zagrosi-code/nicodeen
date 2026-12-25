@@ -75,7 +75,8 @@ def load(root: Path) -> State | None:
         why = exc.strerror if isinstance(exc, OSError) else f"line {exc.lineno}, {exc.msg}" if isinstance(exc, json.JSONDecodeError) else "it is not UTF-8"
         raise ValueError(f"{FILE} cannot be read: {why}. {RESTORE}") from exc
     if clash:
-        raise ValueError(f"{FILE} holds a merge conflict. Take one side whole, with git checkout --ours {FILE}, and run agent-ready --keep, which brings it up to date.")
+        raise ValueError(f"{FILE} holds a merge conflict. Take one side whole, with git checkout --ours {FILE}, and run agent-ready --keep, which brings it up to date. "
+                         "Then write in again what was raised or added on the other side.")
     shape = {"version": int, "sizes": dict, "floods": list, "silent": dict, "found": list, "missed": list}
     wrong = [name for name, kind in shape.items() if not isinstance(held, dict) or type(held.get(name, kind())) is not kind]
     wrong += [name for name in ("sizes", "silent") if name not in wrong and not all(type(number) is int and 0 <= number < 1 << 60 for number in held.get(name, {}).values())]
@@ -137,12 +138,26 @@ def _look(root: Path, commit: str | None, names: Collection[str]) -> tuple[set[s
     return seen.names, {path: _own_code.text_of(_own_code.plain(data)) for path, data in seen.texts.items()}
 
 
+def _over(sizes: dict[str, int], ceilings: dict[str, int]) -> list[str]:
+    """The files that pass their ceiling by more than they may, or that have none."""
+    return [path for path, size in sorted(sizes.items()) if size > ceilings.get(path, 0) * (1 + SLACK)]
+
+
 def _moved(root: Path, old: State, sizes: dict[str, int], done: Replay) -> dict[str, str]:
-    """What the files are called now whose size is kept under another name, where Git says that they were renamed since the sizes were written."""
-    if all(size <= old.sizes.get(path, 0) * (1 + SLACK) for path, size in sizes.items()):
+    """What the files are called now that need the size kept under another name, where Git says that they were renamed: since the sizes were written,
+    or whenever that was if no long file has the old name any more, for another size may have been raised since. What fits the size under its own name
+    needs no other, as long as that didn't go with the file that had the name before."""
+    if not (need := _over(sizes, old.sizes)):
         return {}
     commit, later = _written(root)  # A file may also have been moved after them and before the commit that brought both.
-    return {name: path for name, path in done.history.renamed({commit, *later}).items() if name in old.sizes}
+    names = done.history.went(old.sizes.keys() - sizes.keys()) | done.history.renamed({commit, *later})
+    moved: dict[str, str] = {}
+    while need:
+        path = need.pop()
+        came = [name for name in names.keys() & old.sizes.keys() - moved.keys() if names[name] == path]
+        moved |= dict.fromkeys(came, path)
+        need += [name for name in came if name in sizes]
+    return moved
 
 
 def _too_long(old: State, sizes: dict[str, int], sources: Sources, moved: dict[str, str]) -> tuple[dict[str, int], list[dict[str, Any]]]:
@@ -158,16 +173,16 @@ def _too_long(old: State, sizes: dict[str, int], sources: Sources, moved: dict[s
         kept = f"the size under its name went with another file to {moved[path]}" if path in moved else "no size is kept for it"
         return f"one read shows {ONE_READ:,}, and {kept}" + f". Kept for files that are gone or short now: {_wording.some(idle, 3)}" * bool(idle)
 
-    return ceilings, [{"kind": "size", "path": path, "text": f"{size:,} bytes; {why(path)}"} for path, size in sorted(sizes.items()) if size > ceilings.get(path, 0) * (1 + SLACK)]
+    return ceilings, [{"kind": "size", "path": path, "text": f"{sizes[path]:,} bytes; {why(path)}"} for path in _over(sizes, ceilings)]
 
 
 def _silent_before(root: Path, mute: Collection[str], done: Replay) -> dict[str, str]:
-    """Those of these files that stood there when the ceilings were written and said nothing about themselves, as far as Git knows, with the name
-    that each had then."""
+    """Those of these files that were code when the ceilings were written and said nothing about themselves, as far as Git knows, with the name that
+    each had then."""
     commit, later = _written(root)
     names = {path: name for name, path in done.history.renamed(later).items()}
     stood, was = _look(root, commit, {names.get(path, path) for path in mute})
-    return {path: name for path in mute if (name := names.get(path, path)) in stood and (name not in was or _mute(name, was[name]))}
+    return {path: name for path in mute if (name := names.get(path, path)) in stood and done.sources.written(name) and (name not in was or _mute(name, was[name]))}
 
 
 def _newest(root: Path, paths: Collection[str], done: Replay) -> list[str]:
@@ -259,14 +274,20 @@ def since(done: Replay, old: State | None) -> dict[str, int] | None:
     return {"changes": len(done.changes), "then": _then(old, done), "now": done.score.within} if old and done.changes else None
 
 
+def _whole(old: State, history: History) -> bool:
+    """Whether a clone holds all commits since the ceilings were written, going by the kept changes, which came before them."""
+    return not history.shallow or bool(old.pinned) and old.pinned <= {commit.sha[:12] for commit in history.commits}
+
+
 def _faded(old: State, done: Replay) -> bool:
     """Whether most of the kept changes can no longer be judged, because their lines are gone or another version of the measure kept them."""
     return len(done.changes) * 2 < len({*old.found, *old.missed}) or not done.changes
 
 
 def _report(held: State, broken: list[dict[str, Any]], compared: dict[str, int] | None, sources: Sources) -> dict[str, Any]:
+    free = Counter(_kind(path) for path in sources.code if path not in sources.made and not _own_code.is_program(path))
     return {"success": not broken, "file": FILE, "ceilings": {"sizes": len(held.sizes), "floods": len(held.floods), "silent": held.silent}, "since_kept": compared, "broken": broken,
-            "not_looked_at": _leftovers.few(sources.not_read)}
+            "not_held": dict(sorted(free.items())), "not_looked_at": _leftovers.few(sources.not_read)}
 
 
 def check(root: Path, most: int) -> dict[str, Any]:
@@ -275,7 +296,7 @@ def check(root: Path, most: int) -> dict[str, Any]:
         raise ValueError(f"There is no {FILE} to check against. Write it once with agent-ready --keep, and commit it.")
     sources, history = _own_code.read(root), _past_changes.read(root)
     last, done = judged(root, sources, history, most=most if _unknown(old, sources, history) else 0, pinned=old.pinned)
-    if done.history.shallow and old.pinned - {commit.sha[:12] for commit in done.history.commits}:
+    if not _whole(old, done.history):
         raise ValueError(PARTIAL)
     count = len({*old.found, *old.missed})
     note = (f"Only {len(done.changes)} of {_wording.plural(count, 'kept change')} can still be compared: run agent-ready --keep, which takes newer ones." if count else
@@ -287,7 +308,7 @@ def keep(root: Path, most: int) -> dict[str, Any]:
     """Write today's state down. Where there is one already, only what is lower takes its place."""
     old = load(root)
     last, kept = replay(root, most=most, pinned=old.pinned if old else ())
-    if last.history.shallow and len(last.changes) < most:
+    if last.history.shallow and len(last.changes) < most or old and not _whole(old, last.history):
         raise ValueError(PARTIAL)
     if last.sources.outside:
         raise ValueError(SPARSE.format(_wording.plural(len(last.sources.outside), "file")))
@@ -319,7 +340,10 @@ def text(report: dict[str, Any]) -> list[str]:
     lines += [advice for kind, advice in ADVICE.items() if any(item["kind"] == kind for item in report["broken"])]
     if compared := report["since_kept"]:
         lines.append(f"Of {_wording.plural(compared['changes'], 'kept change')}, searches find {compared['now']} in time; it was {compared['then']}.")
-    silent = "".join(f", {_wording.plural(count, f'{kind} file')} that say nothing about themselves" for kind, count in sorted(held["silent"].items()) if count)
+    silent = "".join(f", {_wording.plural(count, f'{kind} file')} that {'says nothing about itself' if count == 1 else 'say nothing about themselves'}"
+                     for kind, count in sorted(held["silent"].items()) if count)
     floods = f", {_wording.plural(held['floods'], 'place')} with generated files" if held["floods"] else ""
     lines.append(f"Held: {_wording.plural(held['sizes'], 'file')} of more than {ONE_READ:,} bytes{silent}{floods}.")
+    if free := report["not_held"]:
+        lines.append(f"Not held: {_wording.plural(sum(free.values()), 'file')} in {_wording.some(sorted(free, key=lambda kind: (-free[kind], kind)))}, where no definitions are read.")
     return lines + [f"Not looked at: {gap}" for gap in report["not_looked_at"]] + ([note] if (note := report.get("note")) else [])

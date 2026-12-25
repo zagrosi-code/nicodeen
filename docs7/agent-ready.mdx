@@ -28,9 +28,8 @@ What held the searches up, by the reading a fix saves
   54.2%  docs/ (336 files, 17.6 MB): a tool wrote them, or they come from elsewhere; no sign of that in … Helps 158 changes, finds 100 more.
 ```
 
-Each fix in the list was replayed too, so you see what it would have saved before you make it. The newest
-searches that failed follow, each with its reason. No model takes part, none of your code runs, and a
-second run says the same.
+Each fix in the list was replayed too, so you see what it would have saved. The newest searches that failed
+follow, each with its reason. No model takes part, none of your code runs, and a second run says the same.
 
 What the number means:
 
@@ -40,7 +39,7 @@ What the number means:
   does. Words that a change itself brought in don't count. With issues on GitHub, say “use the issue
   titles too”.
 - **It counts reading, not solved tasks.** Left out are releases, a bot's work, commits to more than eight
-  code files or too vague to search for, and those whose code is gone. The report says how many.
+  code files or too vague to search for, and those whose code is gone.
 
 ## Fix what held searches up
 
@@ -78,9 +77,9 @@ Source/Features/RetryPolicy.swift:29  A retry policy that retries requests using
     tests: Tests/RetryPolicyTests.swift
 ```
 
-It goes by names, definitions and what earlier changes with such words touched. On all sixteen open-source
-projects we tried, it found more past changes than a plain search. It names a test only where its name or an
-import shows what it covers, so there may be others. Sessions that don't ask pay nothing.
+It goes by names, definitions and what earlier changes touched. On all sixteen open-source projects we
+tried, it found more past changes than a plain search. It names a test only where its name, an import or, in
+Rust, the file itself shows what it covers, so there may be others. Sessions that don't ask pay nothing.
 
 ## Run it yourself
 
@@ -104,13 +103,14 @@ Use nicodeen to fail our CI when code gets harder for agents to find.
 `--keep` only lowers them, and `agent-ready --check` fails when:
 
 - a big file of code grows by more than 5%, or a new one passes 40,000 bytes, the most that Claude Code,
-  Codex and Gemini CLI all show whole (tests, pages, style sheets and queries have no limit);
+  Codex and Gemini CLI all show whole;
 - new generated files turn up in searches, maybe only for a change that came after them;
 - a new file doesn't say what it is for, in a language where at least 80% of ten or more files do;
 - searches find clearly fewer of the kept changes.
 
-If a file has to grow, raise its number yourself. Limits follow files that Git shows as renamed. A
-deleted file's name keeps its limit until the next `--keep`.
+Tests have no limits, nor do the languages that the check lists as not held. If a file has to grow, raise
+its number yourself. Limits follow files that Git shows as renamed. A deleted file's name keeps its limit
+until the next `--keep`.
 
 In GitHub Actions, add it to the [checks that need no model](/ci#fail-a-build-without-a-model). It reads
 the history, so give the checkout `fetch-depth: 0`. Your agent hears of it sooner as a
