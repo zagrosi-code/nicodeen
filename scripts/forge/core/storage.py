@@ -83,8 +83,7 @@ def ignored_folder(state: str, name: str) -> str:
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError(f"{ignore} is not a regular file or has another hard link")
     longest = max(map(len, IGNORES_ALL))
-    if info.st_size > longest or _retry(lambda: read_no_follow(ignore, longest), REPLACE_WAIT_SECONDS,
-                                        lambda exc: isinstance(exc, PermissionError)) not in IGNORES_ALL:
+    if info.st_size > longest or _once_free(Path(ignore), lambda: read_no_follow(ignore, longest)) not in IGNORES_ALL:
         raise ValueError(f"{ignore} does not hold just the line *; delete it to have it written again")
     return folder
 
@@ -95,7 +94,7 @@ def now_iso() -> str:
 
 def _read_utf_8(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8")
+        return _once_free(path, lambda: path.read_text(encoding="utf-8"))
     except UnicodeDecodeError as exc:
         exc.reason += f" in {path}"  # Its message names no file.
         raise
@@ -121,8 +120,7 @@ def file_signature(path: Path, current=None) -> tuple:
     if os.name == "nt" and stat.S_ISREG(current.st_mode):
         # Windows ctime is creation time; restored mtime cannot establish freshness.
         import hashlib
-
-        with path.open("rb") as handle:
+        with _once_free(path, lambda: path.open("rb")) as handle:
             return (*signature, hashlib.file_digest(handle, "sha256").digest())
     return signature
 
@@ -161,8 +159,7 @@ def _atomic_write(path: Path, mode: str, *, new_mode: int | None = None, **optio
             temporary.chmod(path.stat().st_mode & 0o777)
         elif new_mode is not None:
             temporary.chmod(new_mode)
-        _retry(lambda: os.replace(temporary, path), REPLACE_WAIT_SECONDS,
-               lambda exc: isinstance(exc, PermissionError))
+        _once_free(path, lambda: os.replace(temporary, path))
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -238,9 +235,8 @@ def absolute_path_no_follow(raw: str | os.PathLike[str]) -> Path:
     return (folder if real == real_path(folder) else real) / path.relative_to(above)
 
 
-# Commands hold these locks across Git and subprocess work, so a waiter must
-# outlast a peer's whole command. The OS releases a lock when its owner exits,
-# so a long wait never outlives a crashed peer.
+# Commands hold these locks across Git and subprocess work, so a waiter must outlast a peer's whole command. The OS
+# releases a lock when its owner exits, so a long wait never outlives a crashed peer.
 LOCK_WAIT_SECONDS = 60.0
 _LOCK_BUSY = frozenset({errno.EACCES, errno.EAGAIN, errno.EDEADLK})
 
@@ -256,8 +252,7 @@ def _lock_first_byte(descriptor: int, *, release: bool = False) -> None:
 
 
 def _retry(action: Callable[[], _Got], timeout_seconds: float, transient: Callable[[OSError], bool]) -> _Got:
-    """What action returns, retrying with capped backoff while it fails with a transient error and the wait lasts; then
-    raise the last error."""
+    """What action returns, retried with capped backoff while a transient error and the wait last; then the last error."""
     deadline = time.monotonic() + timeout_seconds
     delay = 0.01
     while True:
@@ -269,6 +264,11 @@ def _retry(action: Callable[[], _Got], timeout_seconds: float, transient: Callab
                 raise
             time.sleep(min(delay, remaining))
             delay = min(delay * 2, 0.1)
+
+
+def _once_free(path: Path, action: Callable[[], _Got]) -> _Got:
+    """What action returns, once no other process reads or replaces the file: see `REPLACE_WAIT_SECONDS`. A folder never opens."""
+    return _retry(action, REPLACE_WAIT_SECONDS, lambda exc: isinstance(exc, PermissionError) and not os.path.isdir(path))
 
 
 @contextmanager

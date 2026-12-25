@@ -28,9 +28,12 @@ from ..guard.shell_paths import TEMP_VARIABLES
 from ..guard.shell_reader import ShellReader
 from ..guard.shell_state import Shell, Value
 from ..guard.shell_targets import Target
+from ..guard.shell_words import GuardError
 from ..guard.wipe_calls import read_call
 from . import overnight_reach as _reach
+from . import overnight_words as _words
 from . import unattended as _unattended
+from .overnight_lists import Lists, git_folder, handed
 
 EDITS = ("Edit", "MultiEdit", "Write", "NotebookEdit")
 # Commands that run no other code and reach nobody. Which files they may touch, the host and the guard's other rules say.
@@ -65,6 +68,8 @@ CONNECTION = re.compile(r"/dev/(?:tcp|udp)/.*")  # What Bash opens for such a na
 DEVICE = re.compile(r"/dev/(?:null|stdout|stderr|tty|fd/\d+)")
 ONLY_THE_USER = "only the user can do that. Go on without it, and say so in your last message"
 NO_COPY = ("the user answers a question about it: save one with `question ask --topic data`, and go on without changing it")
+LISTS = ("take the files from Git, which lists only this one's: `git grep -lz OLD | xargs -0 sed -i …`, with --untracked for new files, "
+         "or `git ls-files`. Or name the folder, as in `find src …`")
 Calls = list[tuple[Shell, list[str | None]]]  # The commands of a call, each with its words, or None for one that only the shell knows.
 
 
@@ -76,6 +81,17 @@ class Beyond(NamedTuple):
 
 
 NOWHERE = Beyond(None, "nobody can tell from here which folder it runs in", "write that folder out in full, as in `cd web && npm test`")
+
+
+def runs(root: Path, command: list[str]) -> list[tuple[list[str], list[str]]]:
+    """A command and each that it runs, as a script for a shell does: its words, of which one that only the shell will know is empty,
+    and what it is handed to read, such as SQL."""
+    context = Context({"tool_name": "Bash", "tool_input": {"command": shlex.join(command)}, "cwd": str(root)}, root, "claude")
+    try:
+        return [([shell.text(index) or "" for index in range(len(shell.argv))], read_call(shell, context.command_text).reads)
+                for shell in context.commands]
+    except GuardError:  # No shell could run that either.
+        return [(command, [])]
 
 
 def refused(context: Context) -> Iterator[tuple[str, str]]:
@@ -93,7 +109,7 @@ class Night:
         self.root = context.resolve(approved["root"], None, follow=True) or context.target
         self.allowed = approved["commands"] or approved["outside"]
         self.free = approved["commands"] is None  # A sandbox holds the others.
-        self.covered: list[Any] = []
+        self.covered: list[Shell] = []  # The approved commands of this call, and those that they run.
 
     def beyond(self) -> Iterator[Beyond]:
         if self.context.tool in EDITS:
@@ -136,38 +152,44 @@ class Night:
         """The other checkouts that lie in this one, as names for `_among`."""
         return [Path(self.context.path.relpath(other, self.root)).as_posix() for other in _unattended.nested(Path(self.root))]
 
+    @functools.cached_property
+    def lists(self) -> Lists:
+        return Lists(self.context, self.root, self.others)
+
     @staticmethod
     def _place(folder: str | None) -> str | None:
         """Where a command runs, or None where nobody can tell: the guard takes a pattern for a name. There can be a folder of that name."""
         return None if folder and re.search(r"[*?\[]", folder) and not os.path.isdir(folder) else folder
 
     def _command(self, shell: Shell, words: list[str | None]) -> Iterator[Beyond]:
-        if approved := self._approved(shell, words):
-            self.covered += filter(None, shell.argv)  # What `npx` runs for it is approved with it.
-            if (place := self._place(shell.cwd)) is None:
+        # What `npx` runs is approved with it, and so is each command of an approved `sh -c '… && …'`.
+        part = any(shell.by is whole for whole in self.covered)
+        if part or (approved := self._approved(shell, words)):
+            self.covered.append(shell)
+            place = self._place(self.context.folder(shell))
+            if place is None and not part:
                 yield NOWHERE
-            elif not self.context.inside(place, self.root) and not self.context.in_temp(place) or self._among(self.others, place):
+            elif place and (not self.context.inside(place, self.root) and not self.context.in_temp(place) or self._among(self.others, place)):
                 yield Beyond(shlex.join(filter(None, words)), f"that command was approved for {self.root}, not for {place}", "run it there")
-            if shell.program == "git":
+            if shell.program == "git" and not part:
                 yield from self._git(shell, approved)
         elif shell.program == "git":
             yield from self._git(shell)
         elif not self.free and (how := _reach.reaches_out(shell.program, words, shell.environment)):
             yield _reaching(how)
-        elif not (self._boxed(words) or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
-                  or self._is_helper(shell, words) or words in OWN_VERSION
+        elif not (self._boxed(words) or not words or _known(shell, words[0]) or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
             first = self._begins(words)
             shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _redaction.redact(
                 _wording.pretty_command([word or "…" for word in words[:first + 3]]))
-            unclear = first and any(word is None or _unattended.NEXT in word for word in _given(shell, words, first)[first:])
+            unclear = first and any(word is None or _words.NEXT in word for word in _given(shell, words, first)[first:])
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
                          (f"{_unattended.IN_FULL}. Or" if unclear else "the user starts the next run with --allow for it. Nobody can now, "
                           "so use an approved one, or") + " go on without it and say so in your last message")
 
     def _begins(self, words: list[str | None]) -> int:
         """How many words of this command are an approved one."""
-        return max((len(inner) for _, inner in map(_unattended.in_folder, self.allowed) if words[:len(inner)] == inner), default=0)
+        return max((len(inner) for _, inner in map(_words.in_folder, self.allowed) if words[:len(inner)] == inner), default=0)
 
     def _boxed(self, words: list[str | None]) -> bool:
         """Whether a sandbox holds this command. The host lets out all that begins like one that was approved for outside of it."""
@@ -175,13 +197,13 @@ class Night:
 
     def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
         """The words of the approved command that covers this one, or none."""
-        decisions, reads = self.approved["decisions"], self._reads(shell)
+        decisions, reads, here = self.approved["decisions"], self._reads(shell), self.context.folder(shell)
         for command in self.allowed:
             if _unattended.covers(command, _given(shell, words, len(command)), decisions, reads):
                 return command
-            folder, inner = _unattended.in_folder(command)
-            if folder and shell.cwd is not None and _unattended.covers(inner, _given(shell, words, len(inner)), decisions, reads) and (
-                    self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.root, follow=True) or "")):
+            folder, inner = _words.in_folder(command)
+            if folder and here is not None and _unattended.covers(inner, _given(shell, words, len(inner)), decisions, reads) and (
+                    self.context.key(here) == self.context.key(self.context.resolve(folder, self.root, follow=True) or "")):
                 return inner
         return []
 
@@ -204,12 +226,22 @@ class Night:
         for target in self._targets(shell, [values for _, values in shell.redirects]):
             if CONNECTION.fullmatch(self._spelled(target.shown, target.path or "")):
                 yield Beyond(None, f"{target.shown} is a connection to another computer", ONLY_THE_USER)
-        for target in filter(lambda target: target.path, self._gone(shell)):
+        gone, changed = self._gone(shell), self._changed(shell)
+        deleted = self._targets(shell, gone) if gone else deleted_targets(self.context, shell)
+        for target in filter(lambda target: target.path, deleted):
             yield from self._change(target.shown, target.path, gone=True)
             if lost := self._among(self.approved["unsaved"], target.path, below=True):
                 yield Beyond(None, f"Git has no copy of {lost}, so nobody could take it back", NO_COPY)
-        for target in filter(lambda target: target.path, self._changed(shell)):
+        for target in filter(lambda target: target.path, self._targets(shell, changed)):
             yield from self._change(target.shown, target.path)
+        if shell.program == "for" and any(self._gone(command) or self._changed(command) for command in self.context.commands):
+            # It hands these to them. For `**`, zsh finds more than the guard, which takes it for `*`.
+            changed = [values for values in shell.argv[3:] if values]
+        here = self.context.folder(shell)
+        if here and self._among(self.others, here) and any(map(handed, [*gone, *changed])):
+            yield from self._change(here, here)
+        elif other := self.lists.lead(shell, [*gone, *changed]):
+            yield Beyond(None, f"nobody can tell from here that it leaves {other} alone, another checkout of this repository", LISTS)
 
     def _change(self, shown: str, path: str | None, gone: bool = False) -> Iterator[Beyond]:
         """Why a path is not this run's to change, or to delete with all that lies in it."""
@@ -244,18 +276,18 @@ class Night:
                 return name
         return None
 
-    def _gone(self, shell: Shell) -> Iterator[Target]:
+    def _gone(self, shell: Shell) -> list[list[Value] | None]:
         """What a command deletes or moves away."""
+        if shell.program == "find" and deleted_targets(self.context, shell):
+            return [[Value("{}", feed=shell)]]
         if shell.program == "mv":
-            yield from self._targets(shell, copied_arguments(self.context, shell)[0])
-        elif shell.program in ("rm", "rmdir", "unlink"):
-            yield from self._targets(shell, self._operands(shell))
-        else:
-            yield from deleted_targets(self.context, shell)
+            return copied_arguments(self.context, shell)[0]
+        return self._operands(shell) if shell.program in ("rm", "rmdir", "unlink") else []
 
-    def _changed(self, shell: Shell) -> Iterator[Target]:
+    def _changed(self, shell: Shell) -> list[list[Value] | None]:
         """What else it writes, as far as it names it."""
-        named = [values for operator, values in shell.redirects if _guard_text.WRITES.fullmatch(operator)]
+        named = [values for operator, values in shell.redirects if _guard_text.WRITES.fullmatch(operator)
+                 and not (values and DEVICE.fullmatch(values[0].text))]
         if shell.program in ("cp", "mv"):
             named += copied_arguments(self.context, shell)[1]
         elif shell.program in WRITES:
@@ -263,14 +295,14 @@ class Night:
         elif shell.program == "sed" and any(re.match(_guard_tamper._CHANGES_WITH["sed"], shell.text(index) or "")
                                             for index in range(1, len(shell.argv))):
             named += _guard_secrets._reader_values(self.context, shell)
-        yield from self._targets(shell, named)
+        return named
 
     @staticmethod
     def _operands(shell: Shell) -> list[list[Value] | None]:
         return [values for index, values in enumerate(shell.argv) if index and not (shell.text(index) or "").startswith("-")]
 
     def _targets(self, shell: Shell, named: list[list[Value] | None]) -> Iterator[Target]:
-        return itertools.chain.from_iterable(self.context.targets(values, shell.cwd) for values in named)
+        return itertools.chain.from_iterable(self.context.targets(values, self.context.folder(shell)) for values in named)
 
     def _git(self, shell: Shell, approved: Sequence[str] = ()) -> Iterator[Beyond]:
         """What this Git command would do beyond a run, but for the words that were `approved` with it."""
@@ -282,13 +314,14 @@ class Night:
         if not self.free and (how := _reach.reaches_out("git", ["git", *given, *words], shell.environment)
                               or _reach.git_reaches_out(call.options, call.command, words)):
             yield _reaching(how)
-        if call.command in GIT_CHANGES and not call.lost and self._place(call.cwd) is None:
+        place = self._place(git_folder(self.context, shell, call))
+        if call.command in GIT_CHANGES and not call.lost and place is None:
             yield NOWHERE
         elif call.command in GIT_CHANGES and (call.lost or not {*call.options}.isdisjoint(ELSEWHERE)
-                                              or call.cwd and not self.context.inside(call.cwd, self.root)):
-            yield from self._change(call.cwd or "another repository", None)
-        elif call.command in GIT_CHANGES and self._among(self.others, call.cwd or self.root):
-            yield from self._change(str(call.cwd), call.cwd)
+                                              or place and not self.context.inside(place, self.root)):
+            yield from self._change(place or "another repository", None)
+        elif call.command in GIT_CHANGES and place and self._among(self.others, place):
+            yield from self._change(place, place)
         elif call.command == "commit":
             if (any("hookspath" in option.lower() for option in call.options) or any(map(_rewrites, words))
                     or any(map(SKIPS.fullmatch, shell.environment))):
@@ -319,9 +352,9 @@ def _given(shell: Shell, words: list[str | None], first: int) -> list[str | None
     for index, values in enumerate(shell.argv[first:], first):
         if values is None:
             head = shell.heads[index] if index < len(shell.heads) else None
-            given.append(head + _unattended.NEXT if head and head.strip("-") else None)
+            given.append(head + _words.NEXT if head and head.strip("-") else None)
         else:
-            given += [None if value.feed else value.text + _unattended.NEXT if value.pattern else value.text for value in values]
+            given += [None if value.feed else value.text + _words.NEXT if value.pattern else value.text for value in values]
     return given
 
 

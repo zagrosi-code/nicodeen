@@ -108,6 +108,8 @@ def command(host: str, cwd: Path, *, settings: Path | None = None, plugin: Path 
 def spawn(argv: list[str], cwd: Path, env: Mapping[str, str], stdin: IO[bytes] | int, stdout: IO[bytes],
           stderr: IO[bytes]) -> subprocess.Popen[bytes]:
     """Start a process that goes on after this one has ended."""
+    env = {**env, "PWD": str(cwd)}  # A shell and the guard name the folder by it, and it can name another one, or this one by a link.
+
     def begin(flags: int) -> subprocess.Popen[bytes]:
         return subprocess.Popen(argv, cwd=cwd, env=env, stdin=stdin, stdout=stdout, stderr=stderr, creationflags=flags,
                                 start_new_session=os.name != "nt")

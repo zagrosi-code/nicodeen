@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from forge_test_helpers import SCRIPT
 from parallel_support import planned_project
 from test_headless import wait_until
 from test_policy import config
-from test_project_commands import BOUND_BY_PERMISSIONS
+from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 from test_project_ledger import AUTH, BILLING, SECTION, plan_auth, project_repo
 
 HOST = '''
@@ -49,6 +50,7 @@ class House:
     """A project on its own branch, and a host program that builds a unit whenever it is asked to."""
 
     def __init__(self, tmp_path: Path, monkeypatch):
+        self.runtime = forge()
         self.root, self.project = project_repo(tmp_path)
         (self.root / ".gitignore").write_text("*.lock\n", encoding="utf-8")
         (self.root / "package.json").write_text('{"scripts": {"test": "node --test"}}', encoding="utf-8")
@@ -72,7 +74,7 @@ class House:
         (self.hosts / "account").write_text(said, encoding="utf-8")
 
     def start(self, *options: str) -> tuple[int, dict]:
-        return run(forge(), "overnight", "start", "--path", str(self.project), *options)
+        return run(self.runtime, "overnight", "start", "--path", str(self.project), *options)
 
     def helper(self, *args: str) -> dict:
         """As an agent or a terminal runs it: a process that is over long before the run is."""
@@ -89,10 +91,10 @@ class House:
 
     @property
     def state(self) -> dict:
-        return json.loads((self.root / ".git/nicodeen/overnight/run.json").read_text(encoding="utf-8"))
+        return self.runtime.storage.load_json(self.root / ".git/nicodeen/overnight/run.json")  # Which waits while the runner saves it.
 
     def over(self) -> bool:
-        return wait_until(lambda: self.state["ended"] and forge().unattended.running(self.root) is None, 120)
+        return wait_until(lambda: self.state["ended"] and self.runtime.unattended.running(self.root) is None, 120)
 
 
 @pytest.fixture
@@ -359,22 +361,65 @@ def test_a_check_in_a_plan_that_reaches_others_waits_for_the_user_instead_of_sto
     assert any("Sessions may not run" in note and "`terraform validate`" in note for note in said["notes"])
 
 
+def test_a_script_waits_for_the_user_where_one_of_its_commands_would(house):
+    """They agree to a list, in which the middle of a script is easy to overlook."""
+    unit = plan_auth(house.root, house.project)
+    section = unit / "sections" / f"{SECTION}.md"
+    fine = ["sh -c 'npx tsc && node --test | tee log'", "sh -c 'if npx jest; then node lint.js; fi'"]
+    waits = ["sh -c 'npx tsc && terraform apply'", "sh -c 'dropdb shop_test; npm test'",
+             "bash -lc 'if npm test; then npx prisma db push --force-reset; fi'", "sh -c 'npm test && psql -c \"DROP TABLE carts\"'",
+             "sh -c 'X=$(helm list) npm test'", "timeout 60 sh -c 'cd web && kubectl get pods'",
+             "sh -c 'echo \"DROP SCHEMA public CASCADE\" | psql shop && npm test'", "dropdb shop_test", "cd ../api && npm run lint"]
+    section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in fine + waits)]), encoding="utf-8")
+    offered, others = house.runtime.overnight_session.commands(house.root, house.project, house.runtime.decision_policy.read(house.root))
+    assert [line for line in fine + waits if shlex.split(line) in offered] == fine
+    assert [line for line in fine + waits if house.runtime.overnight_words.words(line) in others] == waits
+    commit(house.root, "Plan")
+    said = house.start("--allow", "sh -c 'dropdb shop_test; npm test'")[1]  # Their own word for it is enough.
+    assert said["error_code"] == "approval-required" and "`sh -c 'dropdb shop_test; npm test'`" in said["may"][1]
+    note, = (note for note in said["notes"] if note.startswith("Sessions may not run "))
+    assert note.startswith("Sessions may not run `sh -c 'npx tsc && terraform apply'`, ") and "dropdb shop_test; npm test" not in note
+    said = house.start("--allow", "sh -c 'npx tsc && terraform apply'")[1]["error"]
+    assert "`sh -c 'npx tsc && terraform apply'` lets sessions run `terraform`, which reaches others" in said
+    assert "give the plain words a command starts with" in house.start("--allow", "sh -c 'dropdb shop; npm test'")[1]["error"]
+    assert f"../api is not in {house.root}" in house.start("--allow", "cd ../api && npm run lint")[1]["error"]
+
+
 def test_a_unit_that_was_set_up_for_another_folder_is_named_before_the_night(house, tmp_path):
     """Up to 0.10.0, no plan said where it lay when it was set up, so nobody can tell which folder here is meant."""
     saved = plan_auth(house.root, house.project) / "implementation/zagrosi_implement_config.json"
     saved.parent.mkdir(exist_ok=True)
-    for target, named in ((tmp_path / "old", True), (house.root, False), (house.root / "web", False)):
+    (house.root / ".gitignore").write_text("*.lock\n.claude/worktrees/\n", encoding="utf-8")
+    commit(house.root, "Ignore the worktrees")
+    beside = house.root / ".claude/worktrees/mine"  # Where a session set it up whose branch was merged since.
+    git(house.root, "worktree", "add", "-q", "-b", "mine", str(beside))
+    for target, named in ((tmp_path / "old", True), (house.root, False), (house.root / "web", False), (beside, True), (beside / "web", True)):
         saved.write_text(json.dumps({"target_dir": str(target)}), encoding="utf-8")
         notes = [note for note in house.start()[1]["notes"] if note.startswith(f"{AUTH} was set up for ")]
         assert len(notes) == named and all(f"{target}, and sessions work only in {house.root}. " in note for note in notes)
+    code, said = house.start("--allow", "cd .claude/worktrees/mine && npm test")
+    assert code == 1 and f".claude/worktrees/mine is not in {house.root}, and a run works only there" in said["error"]
 
 
 def test_the_user_works_on_where_no_session_changes_anything(house):
-    """The guard keeps Claude out of other checkouts in this one, as in `.claude/worktrees`. Codex has only its sandbox, which ends at this folder."""
-    on, = (note for note in house.start()[1]["notes"] if note.startswith("Until it ends, work in another copy of the project"))
-    assert on == f"Until it ends, work in another copy of the project. Ask, answer and stop here, in {house.root}."
-    on, = (note for note in house.start("--host", "codex")[1]["notes"] if note.startswith("Until it ends, work in another copy of the project"))
-    assert on.startswith("Until it ends, work in another copy of the project, outside this folder, since nothing keeps Codex from changing what lies in it. ")
+    """The guard keeps Claude out of other checkouts in this one, but cannot see where an approved command goes. Codex has only its sandbox."""
+    for host, why in (("claude", "a command it may run, such as a formatter, can change what lies in it"),
+                      ("codex", "nothing keeps Codex from changing what lies in it")):
+        assert (f"Until it ends, work in another copy of the project, outside this folder, since {why}. Ask, answer and stop here, in {house.root}."
+                in house.start("--host", host)[1]["notes"])
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_checkout_that_this_user_cannot_enter_stops_no_start(house):
+    (house.root / ".gitignore").write_text("*.lock\n.claude/\n", encoding="utf-8")
+    commit(house.root, "Ignore the worktrees")
+    closed = [house.root / ".claude/locked", house.root / ".claude/worktrees/mine", house.root.parent / "away"]
+    for place in (closed[0] / "a", closed[1], closed[2] / "b"):
+        git(house.root, "worktree", "add", "-q", "-b", place.name, str(place))
+    with unreadable(*closed):
+        said = house.start()[1]
+    assert "next_command" in said, said
+    assert "Git ignores these too, and the run cannot copy them: .claude/locked/ (not readable)." in " ".join(said["notes"])
 
 
 def test_what_git_ignored_before_the_last_run_has_to_be_settled_before_the_next(house):
@@ -534,7 +579,7 @@ def test_a_check_of_a_unit_in_a_folder_is_offered_for_the_folder_it_leads_to(hou
     section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in leads)]), encoding="utf-8")
     decisions = runtime.decision_policy.read(root)
     offered, others = runtime.overnight_session.commands(root, house.project, decisions)
-    assert {runtime.unattended.in_folder(argv)[0] for argv in offered} == {"", "api", "web/e2e", "web/new"}
+    assert {runtime.overnight_words.in_folder(argv)[0] for argv in offered} == {"", "api", "web/e2e", "web/new"}
     assert [argv for argv in others if "cd" in argv[-1]] == [["sh", "-c", "cd ../.. && npm run lint"]]
     (house.hosts / "approved.json").write_text(json.dumps({"decisions": decisions, "commands": offered, "root": str(root)}), encoding="utf-8")
     monkeypatch.setenv("NICODEEN_UNATTENDED", str(house.hosts))
@@ -545,6 +590,36 @@ def test_a_check_of_a_unit_in_a_folder_is_offered_for_the_folder_it_leads_to(hou
         if leads[line] and root.as_posix() not in line:  # Elsewhere, the same words lead to another folder.
             with pytest.raises(PermissionError, match="is not among the commands approved"):
                 runtime.unattended.check_command(argv, root / "api/deeper")
+
+
+def test_a_check_passes_at_every_door_as_the_plan_has_it(house, monkeypatch):
+    """A session types it, or hands it to the helper, as words or as a line for a shell. On Windows, `cmd` reads that line."""
+    runtime, root, unit = house.runtime, house.root, plan_auth(house.root, house.project)
+    (root / "web").mkdir()
+    only_sh = ["go test -run 'TestCart|TestOrder' ./...", "go test -run ^TestCart$ ./...", "npx vitest run -t 'pays $5 & ships; <b>`now`</b>'",
+               "cd web && npx mocha -g 'cart|orders' test/{cart,orders}.js", "sh -c 'npx tsc --noEmit && node --test test/*.test.js'"]
+    checks = [*only_sh, 'go test -run "^TestCart$" ./...', "npx jest src/{cart,orders}/*.test.ts --coverage", 'cd web && npx eslint "src/a & b.js"']
+    section = unit / "sections" / f"{SECTION}.md"
+    section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in checks)]), encoding="utf-8")
+    decisions = runtime.decision_policy.read(root)
+    offered, _ = runtime.overnight_session.commands(root, house.project, decisions)
+    (house.hosts / "approved.json").write_text(json.dumps({
+        "decisions": decisions, "commands": offered, "outside": [], "root": str(root), "helper": "/x.py", "unsaved": []}), encoding="utf-8")
+    monkeypatch.setenv("NICODEEN_UNATTENDED", str(house.hosts))
+    monkeypatch.chdir(root)
+
+    def typed(line: str) -> str:
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(root), "session_id": "s", "tool_input": {"command": line}}
+        return json.dumps(runtime.guardrails.decide(event, root, host="claude"))
+    for line in checks:
+        assert typed(line) == "null", line
+        runtime.unattended.check_command(["sh", "-c", line] if line.startswith("cd ") else shlex.split(line), root)
+        if os.name != "nt" or line not in only_sh:
+            runtime.unattended.check_line(line, root)
+        for more in ("&& node x.js", "; node x.js", "| node x.js", "$(node x.js)", "\nnode x.js"):
+            assert "`node x.js` is not among the commands approved" in typed(f"{line} {more}"), (line, more)
+            with pytest.raises(PermissionError, match=r"node x\.js\)?` is not among the commands approved"):
+                runtime.unattended.check_line(f"{line} {more}", root)
 
 
 @pytest.mark.parametrize("line, stem", [

@@ -33,11 +33,13 @@ from ..team import team as _team
 from . import overnight_branch as _overnight_branch
 from . import overnight_cli as _overnight_cli
 from . import overnight_copies as _copies
+from . import overnight_guard as _overnight_guard
 from . import overnight_run as _overnight_run
 from . import overnight_session as _session
 from . import overnight_state as _state
 from . import overnight_tree as _tree
 from . import overnight_units as _units
+from . import overnight_words as _words
 from . import unattended as _unattended
 
 APPROVAL = "approval-required"
@@ -103,13 +105,15 @@ def _host() -> str:
     return detected if detected in _headless.HOSTS else next((name for name in _headless.HOSTS if shutil.which(name)), "claude")
 
 
-def _allowed(text: str, root: Path) -> list[str]:
-    """The words of a command that --allow gives, which every later one is held against as they stand."""
+def _allowed(text: str, root: Path, named: list[list[str]]) -> list[str]:
+    """The words of a command that --allow gives, which every later one is held against as they stand. One that a plan has `named`
+    can be a script, since the user saw all of it."""
     try:
-        folder, words = _unattended.in_folder(given := _unattended.words(text))
+        folder, words = _words.in_folder(given := _words.words(text))
     except ValueError as exc:
         raise ValueError(f"--allow {text}: {exc}.") from None
-    if not words or words[0].startswith("-") or "=" in words[0] or not all(map(PLAIN.fullmatch, (folder or ".", *words))):
+    clear = given in named or all(map(PLAIN.fullmatch, (folder or ".", *words)))
+    if not words or words[0].startswith("-") or "=" in words[0] or not clear:
         raise ValueError(f'--allow {text}: give the plain words a command starts with, such as --allow "npm test" or --allow "cd web '
                          '&& npm test". They end where a *, a variable, a pipe or another command would come.')
     if words[0].rpartition("/")[2] == "git" and (len(words) == 1 or words[1].startswith("-")):
@@ -128,11 +132,11 @@ def _asked(args: argparse.Namespace, root: Path, project: Path) -> dict[str, Any
         raise ValueError("--network opens Codex's sandbox. For Claude Code, --allow the commands that need the network.")
     if not 0 < args.hours <= _overnight_cli.MOST_HOURS:
         raise ValueError(f"--hours takes up to {_overnight_cli.MOST_HOURS}.")
-    allowed, decisions = [_allowed(text, root) for text in args.allow], _decision_policy.read(root)
-    if allowed and host == "codex":
+    if args.allow and host == "codex":
         raise ValueError("--allow is for Claude Code: Codex runs any command in its sandbox, and none outside it.")
-    free = args.sandbox or host == "codex"  # A sandbox holds whatever runs in it.
-    found = _session.commands(root, project, decisions)[0] if not free else []
+    free, decisions = args.sandbox or host == "codex", _decision_policy.read(root)  # A sandbox holds whatever runs in it.
+    found, others = _session.commands(root, project, decisions) if not free else ([], [])
+    allowed = [_allowed(text, root, others) for text in args.allow]
     return {"project": project.relative_to(root).as_posix(), "branch": _branch(root, project), "host": host, "model": args.model,
             "each": args.each, "commands": [*allowed, *(argv for argv in found if argv not in allowed)] if not free else None,
             "outside": allowed if free else [], "sandbox": args.sandbox,
@@ -212,7 +216,8 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
     if refused := _tree.unable(root):
         raise ValueError(f"A run commits what it builds, and Git can commit nothing here: {refused}")
     for argv in asked["commands"] or asked["outside"]:
-        if text := _unattended.reaches_others(argv, asked["decisions"]):
+        reached = (_unattended.reaches_others(words, asked["decisions"]) for words, _ in _overnight_guard.runs(root, argv))
+        if text := next(filter(None, reached), None):
             said, wide = _wording.pretty_command(argv), text != _wording.pretty_command(argv)
             raise ValueError(f"`{said}`{f' lets sessions run `{text}`, which' if wide else ''} reaches others, and what is published waits "
                              f"for you. {'Name the commands you mean. ' if wide else ''}To leave that to the agent, set "
@@ -232,11 +237,11 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None, units: list[s
     if commands is not None:
         if not commands:
             notes.append('No check was found in this project. Without one, sessions cannot run tests: add it, such as --allow "npm test".')
-        for words in (_unattended.in_folder(argv)[1] for argv in commands):
+        for words in (_words.in_folder(argv)[1] for argv in commands):
             if _unattended.anything(words):
                 notes.append(f"`{_wording.pretty_command(words)}` can run anything, so allowing it allows everything.")
         for argv in commands:
-            if (inner := _unattended.in_folder(argv)[0]) and not (root / inner).is_dir():
+            if (inner := _words.in_folder(argv)[0]) and not (root / inner).is_dir():
                 notes.append(f"There is no folder {inner} here yet, which {_unattended.listed([argv])} is for.")
         others = [argv for argv in _session.commands(root, root / asked["project"], asked["decisions"])[1] if argv not in commands]
         if others:
@@ -247,7 +252,7 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None, units: list[s
         notes.append("Tests run code that the agent wrote, and nothing here limits what that does. --sandbox would.")
         notes.append("Commands that your own Claude Code settings allow do not count here: name what a unit needs with --allow.")
     for unit in units:
-        if (target := _debugging.recorded_target(root / asked["project"] / unit)) and not _storage.holds(root, target):
+        if (target := _debugging.recorded_target(root / asked["project"] / unit)) and not _unattended.inside(root, target):
             notes.append(f"{unit} was set up for {target}, and sessions work only in {root}. Set it up here first: `implement-setup` with "
                          "its --sections-dir, and as --target-dir the folder that holds its code.")
     if asked["sandbox"] and (out := _session.let_out(root)):
@@ -274,8 +279,9 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None, units: list[s
     else:
         notes.append("It waits when your plan's usage runs out, and goes on after the reset. Codex does not say when it uses paid credits.")
     notes.append("The computer stays awake by itself, but needs its power supply and an open lid.")
-    beside = ", outside this folder, since nothing keeps Codex from changing what lies in it" if asked["host"] == "codex" else ""
-    notes.append(f"Until it ends, work in another copy of the project{beside}. Ask, answer and stop here, in {root}.")
+    reach = "nothing keeps Codex from changing" if asked["host"] == "codex" else "a command it may run, such as a formatter, can change"
+    notes.append(f"Until it ends, work in another copy of the project, outside this folder, since {reach} what lies in it. Ask, answer and "
+                 f"stop here, in {root}.")
     return notes
 
 

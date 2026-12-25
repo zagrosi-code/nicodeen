@@ -34,12 +34,12 @@ def judged(runtime, tmp_path, monkeypatch):
     for name in ("TMPDIR", "TEMP", "TMP"):
         monkeypatch.setenv(name, str(tmp_path / "temp"))
 
-    def judge(call: str | dict, tool: str = "Bash", hook: Path | None = None, **approved) -> str | None:
+    def judge(call: str | dict, tool: str = "Bash", hook: Path | None = None, cwd: Path = root, **approved) -> str | None:
         (folder / "approved.json").write_text(json.dumps({
             "commands": [["npm", "test"], ["npx", "tsc"], ["sh", "-c", "cd web && npm run lint"]], "outside": [], "helper": HELPER,
             "unsaved": ["data/orders.json", "uploads/"], "uncopied": ["uploads/"], "decisions": WAIT, "root": str(root), **approved}),
             encoding="utf-8")
-        event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(root), "session_id": "s",
+        event = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(cwd), "session_id": "s",
                  "tool_input": {"command": call} if isinstance(call, str) else call}
         said = runtime.guardrails.decide(event, hook or root, host="claude")
         return said and said["hookSpecificOutput"]["permissionDecisionReason"]
@@ -239,6 +239,38 @@ def test_a_word_that_only_a_shell_will_know_counts_as_the_worst_it_can_be(judged
     commands = [approved.split()]
     assert judged(passes, commands=commands) is None
     assert "write each name in full" in (judged(refused, commands=commands) or "")
+
+
+TWO = "npx tsc --noEmit && node --test"  # A check of two parts, of which neither is approved by itself.
+
+
+@pytest.mark.parametrize("command", [
+    "sh -c '{0}'", "sh -c \"{0}\"", "cd web && sh -c '{0}'", "CI=1 timeout 60 sh -c '{0}' 2>&1 | tail -5", "sh -c '{0}' && sh -c '{0}' ; echo $?"])
+def test_a_script_runs_as_it_was_approved(judged, command):
+    assert judged(command.format(TWO), commands=[["sh", "-c", TWO]]) is None
+
+
+@pytest.mark.parametrize("script", [
+    'cd "$OUT" && npx tsc && node --test', "npx eslint $(cat files) || node lint.js", "for d in a b; do (cd $d && node --test); done",
+    "npx tsc | tee log; sh -c 'node x.js && npx jest'", "git stash && node --test"])
+def test_whatever_an_approved_script_runs_was_approved_with_it(judged, script):
+    assert judged(f"sh -c {shlex.quote(script)}", commands=[["sh", "-c", script]]) is None
+
+
+@pytest.mark.parametrize("command, shown", [
+    ("npx tsc --noEmit", "npx tsc --noEmit"), ("node --test", "node --test"), ("{0}", "npx tsc --noEmit"), ("bash -c '{0}'", "npx tsc --noEmit"),
+    ("sh -c '{0} && node x.js'", "npx tsc --noEmit"), ("sh -c 'npx tsc --noEmit || node --test'", "npx tsc --noEmit"),
+    ("sh -c '{0}\nnode x.js'", "npx tsc --noEmit"), ("sh -c '{0}'; node x.js", "node x.js"), ("sh -c '{0}' $(node x.js)", "node x.js"),
+    ("X=$(node x.js) sh -c '{0}'", "node x.js"), ("sh -c '{0}' < <(node x.js)", "node x.js"), ("node x.js | sh -c '{0}'", "node x.js"),
+    ("sh -c 'node x.js' && sh -c '{0}'", "node x.js"), ("sh -c \"sh -c '{0}'; node x.js\"", "node x.js")])
+def test_nothing_else_comes_with_an_approved_script(judged, command, shown):
+    assert f"`{shown}` is not among the commands approved" in (judged(command.format(TWO), commands=[["sh", "-c", TWO]]) or "")
+
+
+def test_an_approved_script_leaves_what_a_run_leaves_alone(judged, mine):
+    script = "cd mine && rm -rf ../../../data && node --test"
+    reason = judged(f"cd .claude/worktrees && sh -c {shlex.quote(script)}", commands=[["sh", "-c", script]])
+    assert "Git has no copy of data/orders.json" in reason and f"not for {mine}" in reason
 
 
 @pytest.mark.parametrize("approved, passes, refused", [
@@ -619,7 +651,11 @@ def test_an_approved_command_runs_in_no_folder_that_the_guard_cannot_tell(judged
         (judged.root / "near").symlink_to(judged.root / "web/deep", target_is_directory=True)
     except OSError:
         pytest.skip("This Windows account can make no links")
-    assert judged("cd near && npm test") is None and judged("cd web/deep/../../lib && npm test") is None
+    assert judged("cd near && npm test") is None  # Windows can name a folder behind a link in two ways, and it is one folder.
+    assert judged("cd near && git add -A") is None
+    assert judged("cd near && npm run lint", commands=[["sh", "-c", "cd web/deep && npm run lint"]]) is None
+    assert "only the user changes web/deep/notes.md" in judged("cd near && rm notes.md", held=["web/deep/notes.md"])
+    assert judged("cd web/deep/../../lib && npm test") is None
     for command in ("npm test", "git rm src/app.js"):
         assert "nobody can tell from here which folder it runs in" in judged(f"{go} && {command}")
     assert judged(f"{go} && git status --short && ls") is None
@@ -647,6 +683,97 @@ def test_another_checkout_in_this_one_is_not_the_runs_to_change(judged, mine, co
     assert "that command was approved for" in judged(f"cd {place} && npm test")
     for change in ("rm -rf .claude", f"rm {place}/notes.txt", f"cd {place} && git commit -am x"):
         assert f"{place} is another checkout of this repository" in judged(change)
+
+
+EDIT = "sed -i.bak s/three/two/"  # As in a rename over the whole project.
+
+
+@pytest.mark.parametrize("command", [
+    "find . -name '*.txt' -exec {edit} {{}} +", "find . -type f | xargs {edit}", "find . -type f -print0 | sort -z | xargs -0 {edit}",
+    "find . -type f | while read f; do {edit} \"$f\"; done", "for f in $(find . -type f); do {edit} $f; done",
+    "cd web && find .. -type f | xargs {edit}",
+    "find .claude -type f | xargs touch", "find . -name '*.txt' | while read f; do echo x >> \"$f\"; done", "find . -type f -exec chmod u-w {{}} +",
+    "find . -name notes.txt | xargs -I{{}} cp web/a.js {{}}", "find . -name notes.txt -exec sh -c '{edit} \"$1\"' _ {{}} \\;",
+    "grep -rl three . --include='*.txt' | xargs {edit}", "grep -lR three | xargs -n1 {edit}", "rg -l --hidden three . | xargs {edit}",
+    "rg -l -uu three | xargs {edit}",
+    "for f in $(grep -rl three .); do {edit} $f; done", "{edit} $(grep -rl three .)", "grep -rl three . | while read f; do rm \"$f\"; done",
+    "FILES=$(grep -rl three .); {edit} $FILES", "FILES=$(grep -rl three .); echo \"$FILES\" | xargs {edit}", "chmod -R u-w .",
+    "grep -rn three src . | cut -d: -f1 | sort -u | xargs {edit}", "find . -type f | xargs grep -l three | xargs {edit}",
+    "timeout 60 grep -rl three . | xargs {edit}", "sh -c 'grep -rl three .' | xargs {edit}", "ls -d .claude/worktrees/* | xargs touch",
+    "git ls-files; for f in $(grep -rl three .); do {edit} $f; done", "for f in $(git grep -l three; grep -rl three .); do {edit} $f; done",
+    'cd "$(git rev-parse --show-toplevel)" && grep -rl three . | xargs {edit}', "cat list | xargs {edit}", "xargs {edit} < list",
+    "sort -u < list | xargs {edit}", "while read f; do {edit} \"$f\"; done < list", "for f in $(cat list); do {edit} $f; done", "{edit} $(cat list)",
+    "for f in $(npx tsc --listFilesOnly); do {edit} $f; done", "{edit} .claude/**/*.txt", "rg -l three .claude | xargs {edit}",
+    "git ls-files -o | xargs {edit}", "git ls-files -z --others | xargs -0 {edit}",
+    "git grep -l --no-index three . | xargs {edit}", "git diff --name-only --no-index . web | xargs {edit}",
+    "git status --short | cut -c4- | xargs {edit}",
+    "for f in $(git ls-files); do cp $f .claude/worktrees/mine/$f; done", "git ls-files | xargs -I{{}} cp {{}} .claude/worktrees/mine/{{}}"])
+def test_no_list_of_files_leads_into_another_checkout(judged, mine, command):
+    """Nobody has a copy of what is not committed there."""
+    (judged.root / "list").write_text(".claude/worktrees/mine/notes.txt\n", encoding="utf-8")
+    command = command.format(edit=EDIT)
+    said = judged(command)
+    assert said and "nobody can tell from here that it leaves .claude/worktrees/mine alone, another checkout of this repository" in said, said
+    git(judged.root, "worktree", "remove", "--force", str(mine))
+    assert judged(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    "find src web -name '*.txt' -exec {edit} {{}} +", "find src -type f | xargs {edit}", "for f in $(find src -type f); do {edit} $f; done",
+    "grep -rl three src web | xargs {edit}", "grep -rn three src | cut -d: -f1 | sort -u | xargs {edit}",
+    "cd src && grep -rl three . | xargs {edit}",
+    "cd src && grep -lr three | xargs {edit}", "rg -l three src | head -20 | xargs {edit}", "grep -rl three src | xargs {edit} && grep -rn three .",
+    "git ls-files '*.txt' | xargs {edit}", "git grep -lz three -- '*.txt' | xargs -0 {edit}", "git ls-files -m | grep -v src/a.txt | xargs {edit}",
+    "git ls-files | xargs grep -l three | xargs {edit}", "{edit} $(git grep -l three)", "git diff --name-only | xargs {edit}",
+    "for f in $(git ls-files '*.txt' | sort); do echo $f; {edit} $f; chmod u+w $f; done", "git grep -l three | while read f; do {edit} \"$f\"; done",
+    'cd "$(git rev-parse --show-toplevel)" && git grep -l --untracked three | xargs {edit}', "grep -l three $(find src -type f) | xargs {edit}",
+    'FILES=$(git grep -l three); echo "$FILES" | xargs {edit}', "printf '%s\\n' src/a.txt src/b.txt | xargs {edit}", "rg --files src | xargs {edit}",
+    "rg -l three | xargs {edit}",
+    "{edit} **/*.txt", "for f in **/*.txt; do {edit} $f; done", "for i in 1 2 3; do npm test > $TMPDIR/$i.txt; done",
+    "for f in $(grep -rl three src); do {edit} $f; done", "for f in src/*.txt; do {edit} $f; done",
+    "git ls-files | xargs -n1 dirname | xargs mkdir -p",
+    "chmod -R u+w src", "chmod u+w .", "cp web/a.js .", "touch . && mkdir -p .claude/notes", "F=src/a.txt; {edit} $F", "{edit} src/*.txt",
+    "T=$(mktemp) && echo x > $T", "LOG=/tmp/test-$(date +%s).log; npm test > \"$LOG\" 2>&1; tail -5 \"$LOG\"", "npm test > $TMPDIR/log.txt",
+    "for i in $(seq 1 5); do npm test > $TMPDIR/$i.txt; done", "rm $X", "grep -rl three . | xargs grep -c two", "find . -name '*.txt' | xargs cat",
+    "mkdir -p src/x; cd src/x; echo x > a; rm a", "git rm -rq src", "rg --files | xargs wc -l; ls | wc -l",
+    "for p in $(cat pids); do ps -p $p 2>/dev/null; done; echo x > src/log", "find . -name '*.txt' | xargs grep three 2>/dev/null"])
+def test_lists_that_stay_out_of_it_are_fine(judged, mine, command):
+    (judged.root / "src/a.txt").write_text("three\n", encoding="utf-8")
+    assert judged(command.format(edit=EDIT)) is None
+
+
+@pytest.mark.parametrize("command", [
+    "git ls-files | xargs {edit}", "{edit} $(git ls-files)", "rm $(git ls-files)", "for f in $(git ls-files); do {edit} $f; done", "echo x > $X",
+    "git grep -l three | while read f; do {edit} \"$f\"; done", "{edit} $X", "rm $X", "git ls-files | sort | xargs -n1 touch", "find src | xargs rm"
+    ])
+def test_whatever_makes_the_list_the_folder_of_the_command_counts(judged, mine, command):
+    """A session stays in the folder that an earlier call went to, and Git lists what is there."""
+    command = command.format(edit=EDIT)
+    for said in (judged(command, cwd=mine), judged(f"cd .claude && cd worktrees/mine && {command}")):
+        assert said and ".claude/worktrees/mine is another checkout of this repository, and this run changes only its own" in said, said
+    assert judged(f"cd ../../.. && {command}", cwd=mine) is None
+
+
+def test_a_list_from_another_checkout_is_none_for_a_command_in_this_one(judged, mine):
+    there = "cd .claude && cd worktrees/mine && git ls-files | sed \"s|^|$PWD/|\""
+    assert "nobody can tell from here that it leaves .claude/worktrees/mine alone" in judged(f"({there}) | xargs {EDIT}")
+    assert judged(f"({there}) | xargs wc -l") is None and judged("git ls-files | xargs cat; cat $X; git log -3", cwd=mine) is None
+    assert "nobody can tell from here that it leaves .claude/worktrees/mine alone" in judged(f"cd $WEB && git ls-files | xargs {EDIT}")
+    assert judged(f"cd $WEB && git ls-files | xargs {EDIT}", root=str(mine), cwd=mine) is None
+
+
+@pytest.mark.parametrize("command", [
+    "rm -f **/*.txt", "{edit} **/*.txt", "{edit} work/**/*.txt", "for f in **/*.txt; do {edit} \"$f\"; done",
+    "grep -l three **/*.txt | xargs {edit}",
+    "ls **/*.txt | xargs {edit}", "rg -l three | xargs {edit}", "chmod u-w work/**"])
+def test_a_double_star_and_rg_go_into_a_checkout_in_a_folder_without_a_dot(judged, mine, command):
+    """zsh goes down into every folder for `**`, but for those that start with a dot."""
+    assert judged(command.format(edit=EDIT)) is None
+    git(judged.root, "worktree", "add", "-q", "-b", "open", "work/trees/open")
+    said = judged(command.format(edit=EDIT))
+    assert said and "nobody can tell from here that it leaves work/trees/open alone, another checkout of this repository" in said, said
+    assert judged(command.format(edit=EDIT).replace("**", "src/**").replace("work/src/", "src/").replace("-l three |", "-l three src |")) is None
+    assert judged("for f in **/*.txt; do wc -l $f 2>/dev/null; done; npm test") is None
 
 
 def test_a_run_works_beside_other_checkouts(judged, mine, tmp_path):
@@ -709,6 +836,25 @@ def test_what_git_ignores_is_copied_first_and_a_change_to_it_is_seen(tmp_path):
     found = copies.changed(root, place, made["taken"])
     assert [(row["path"], row["how"]) for row in found] == [(".env", "changed"), ("data/orders.json", "is gone")]
     assert Path(found[1]["copy"]).read_text(encoding="utf-8") == "[1]"
+
+
+@pytest.mark.parametrize("rule", [".claude/worktrees/", ".claude/worktrees/*", ".claude/", "*.db"])
+def test_nothing_of_another_checkout_is_copied_or_named_in_the_morning(judged, mine, rule):
+    """It lies among what Git ignores. Whoever puts such a copy back would undo what they did there meanwhile."""
+    copies, root = forge().overnight_copies, judged.root
+    (root / ".gitignore").write_text(f"{rule}\nshop.db\n", encoding="utf-8")
+    for name in ("shop.db", ".claude/worktrees/mine/shop.db", ".claude/shop.db", ".claude/worktrees/notes.db"):
+        (root / name).write_text("1", encoding="utf-8")
+    try:
+        (mine / "near").symlink_to(root / "web", target_is_directory=True)
+    except OSError:
+        pytest.skip("This Windows account can make no links")
+    made = copies.make(root, [], root.parent / "run")
+    assert set(made["taken"]) == {"shop.db", ".claude/shop.db", ".claude/worktrees/notes.db"} and made["left"] == []
+    for name in ("notes.txt", "shop.db", "src/new.js"):
+        (mine / name).parent.mkdir(exist_ok=True)
+        (mine / name).write_text("four hours", encoding="utf-8")
+    assert copies.changed(root, Path(made["folder"]), made["taken"]) == []
 
 
 def test_a_copy_that_may_still_be_needed_outlasts_later_runs(tmp_path):

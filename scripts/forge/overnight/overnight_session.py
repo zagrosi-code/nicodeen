@@ -22,6 +22,8 @@ from ..plan import evidence as _evidence
 from ..plan import sections as _sections
 from ..project import projects as _projects
 from ..undo import undo_pick as _undo_pick
+from . import overnight_guard as _overnight_guard
+from . import overnight_words as _words
 from . import unattended as _unattended
 from .overnight_units import Step
 
@@ -42,7 +44,7 @@ def rules(asked: Mapping[str, Any], root: Path, folder: Path, held: Iterable[Pat
     """Claude Code's settings for the sessions of a run, on top of the user's own, of which a refusal here outranks any
     permission. `held` are files and folders only the user changes, as other checkouts in this one are. The guard refuses the other
     commands that those settings allow."""
-    allowed = [shlex.join(words) for _, words in map(_unattended.in_folder, asked["commands"] or asked["outside"])]
+    allowed = [shlex.join(words) for _, words in map(_words.in_folder, asked["commands"] or asked["outside"])]
     hooks: dict[str, list[dict[str, Any]]] = {}
     for hook in ("guard", *_hook_table.UNDO):
         hooks.setdefault(_hook_table.HOOKS[hook][0], []).append(_hook_entries.render_group("claude", hook, root))
@@ -138,21 +140,22 @@ def commands(root: Path, project: Path, decisions: Mapping[str, str]) -> tuple[l
     others: list[list[str]] = []
     for text, target in (*((text, root) for text in named), *planned):
         with suppress(ValueError):  # A line for a shell: the user can allow what it runs.
-            folder, words = _unattended.in_folder(_unattended.words(text))
+            folder, words = _words.in_folder(_words.words(text))
             words = _verification.declared_command(shlex.join(words) if folder else text)[1]  # Without the variables it sets.
             if folder and (known := _undo_pick.inside(root, folder, target)):  # As the checkout calls it, seen from its top.
                 folder = "" if known == "." else known
             stem = _stem(words)
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue
-            unsafe = (words[0].startswith("-") or _unattended.reaches_others(stem, decisions)  # The first is no command.
-                      or not _unattended.inside(root, folder) or any(_unattended.unsafe(word, decisions) for word in _unattended.plain(stem)))
+            unsafe = (words[0].startswith("-") or not _unattended.inside(root, folder)  # The first is no command.
+                      or any(_unattended.unsafe(word, decisions) for word in _unattended.plain(stem))
+                      or any(_unattended.waits(*part, decisions) for part in _overnight_guard.runs(root, stem)))
             if unsafe or text in named and not any(map(_checks, stem)):
-                others.append(_unattended.placed(folder, words))
+                others.append(_words.placed(folder, words))
                 continue
             for command in (stem, *([*stem[:-1], more] for more in ALSO.get(tuple(stem), ())),
                             *([[stem[0], stem[2]]] if stem[1:] == ["run", "test"] else [])):
-                found.append(_unattended.placed(folder, command))
+                found.append(_words.placed(folder, command))
     return _shortest(found), _shortest(others)
 
 

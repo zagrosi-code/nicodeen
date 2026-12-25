@@ -23,7 +23,7 @@ read any code: they may be leaving.
 4. On their yes to this very preview, log their answers and run its `next_command`, which commits them on the run's branch.
    What they said before they saw it is no yes to it. Where nobody can answer, end with the preview: they can run that
    command themselves.
-5. Tell them to work in another copy of the project until it ends, and to ask, answer and stop here: `overnight report`,
+5. Tell them to work in a copy outside this folder until it ends, and to ask, answer and stop here: `overnight report`,
    `question answer` and `overnight stop`.
 
 `question policy` says who decides what. The levels are the user's. Change one only when they ask, in

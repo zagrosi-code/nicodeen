@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -116,21 +117,48 @@ def test_a_line_for_a_shell_holds_only_what_was_approved(tmp_path, approved, lin
     assert ran["outcome"] == "passed" and ran["stdout_tail"].strip() == "hi there"
 
 
+@pytest.mark.parametrize("line, sh, cmd", [
+    ("npm test 'a & b; c | d'", True, False), ('npm test "a & b; c | d"', True, True), ("npm test '$a `b`'", True, False),
+    ('npm test "$a"', False, True),
+    ('npm test "`b`"', False, True), ('npm test "50%"', True, False), ("npm test '50%'", True, False), ("npm test %a%", True, False),
+    ("npm test a\\&b", True, False), ("npm test a^&b", False, False), ("npm test a&b", False, False), ("npm test ^a$", True, False),
+    ("npm test $a", False, False), ('npm test "a\\" & b"', True, False), ('npm test "a\\\\" & b "c"', False, False),
+    ("npm test 'a' & b 'c'", False, False),
+    ('npm test "it\'s $a" & b \'c\'', False, False), ('npm test "a', True, True), ('npm test "a & b', False, False),
+    ("npm test 'a\nb'", False, False),
+    ('cd "my web" && npm test', True, True), ("cd my\\ web && npm test", True, False), ('cd "$a" && npm test', False, True),
+    ("cd web & npm test", False, False),
+    ("cd web && npm test && b", False, False), ("npm test && b", False, False), ("(npm test; b)", False, False), ("npm test < a", False, False)])
+def test_no_command_hides_in_what_a_shell_takes_as_it_stands(line, sh, cmd):
+    """Each was tried in `sh`, or read off how `cmd` takes quotes: it knows only double ones, in which a variable still counts."""
+    words = forge().overnight_words
+    assert (bool(words.one_program(line)), bool(words.one_program(line, cmd=True))) == (sh, cmd)
+
+
 @pytest.mark.parametrize("line", ["make test dep*", "make test [d]eploy", "make test deplo?", "make test d{e,}ploy", "make test -C *",
-                                  "make test @(deploy)", "node --test {--push,x}", "node --test --{push,x}"])
+                                  "make test @(deploy)", "node --test {--push,x}", "node --test --{push,x}", "make test {d..d}eploy",
+                                  "make test {de,'}'}ploy", 'node --test {"--push",x}', "make test {de,\\,x}ploy", "make test {x,{y,de}}ploy",
+                                  "make test unit:{x,release}", "make test x{,,}" + "{a,b}" * 6, "make test " + "{a,b}" * 2000,
+                                  "node --test --cache-{to,from}=type=registry,x"])
 def test_a_shell_adds_no_task_that_nobody_approved(tmp_path, approved, line):
     """It turns a pattern into the name of a file, and one named `deploy` is that task to `make`. Braces can hold an option, too."""
     runtime = forge()
     approved(tmp_path, [["make", "test"], ["node", "--test"], ["pytest", "test_*.py"]])
-    there = f"cd web && {line}"
-    for ask, shown in ((lambda: runtime.unattended.check_line(line, tmp_path), line), (lambda: runtime.unattended.check_line(there, tmp_path), there),
-                       (lambda: runtime.unattended.check_command(["sh", "-c", there], tmp_path), "sh -c ")):
+
+    def doors(line: str):
+        """Each way to hand it to the helper, with what a refusal shows. On Windows, `cmd` reads a line, and takes no single quote for one."""
+        there = f"cd web && {line}"
+        yield runtime.unattended.check_command, ["sh", "-c", there], "sh -c "
+        for text in (line, there) if os.name != "nt" or "'" not in line else ():
+            yield runtime.unattended.check_line, text, text
+    for check, given, shown in doors(line):
         with pytest.raises(PermissionError, match=f"`{re.escape(shown)}.*` is not among the commands approved .*, write each name in full"):
-            ask()
+            check(given, tmp_path)
     for fine in ("make test 'dep*'", 'make test "dep*" dep\\*', "node --test test/*.test.js", "node --test it[1]", "pytest test_*.py",
-                 "pytest test_*.py x/*.py"):
-        runtime.unattended.check_line(fine, tmp_path)
-        runtime.unattended.check_command(["sh", "-c", f"cd web && {fine}"], tmp_path)
+                 "pytest test_*.py x/*.py", "make test {unit,e2e}", "node --test src/{cart,orders}/*.test.js", "make test 'd{e,}ploy'",
+                 "node --test test/{unit,api/{v1,v2}}/x.js --test-reporter={spec,tap}"):
+        for check, given, _ in doors(fine):
+            check(given, tmp_path)
     runtime.unattended.check_command(["make", "test", "dep*"], tmp_path)  # No shell reads these words.
 
 
@@ -173,14 +201,14 @@ def test_no_second_line_comes_with_an_approved_command_through_the_helper(tmp_pa
 @pytest.mark.parametrize("folder, said", [
     ("{up}elsewhere", "This run works only in "), ("'{up}elsewhere'", "This run works only in "), ("/elsewhere", "This run works only in "),
     *((folder, "is not among the commands approved for this run: `npm test`") for folder in (
-        "~", "~/other", "~root", "../o*", ".[.]/other", "{{../other,}}", "..\\/other", "-", "-P", "'-'", "web 'x"))])
+        "~", "~/other", "~root", "../o*", ".[.]/other", "{{../other,}}", "-", "-P", "'-'", "web 'x"))])
 def test_an_approved_command_runs_in_no_folder_outside_the_checkout(tmp_path, approved, folder, said):
     """The guard refuses the same command where a session types it. What a shell makes of `~` or `*` nobody can tell from here."""
     runtime = forge()
     approved(tmp_path, [["npm", "test"]])
     with pytest.raises(PermissionError, match=re.escape(said)):
         runtime.unattended.check_command(["sh", "-c", f"cd {folder.format(up='../' * len(tmp_path.parts))} && npm test"], tmp_path / "a")
-    for inside in ("web/../api", "'my web'", '"my web"', "'it'\"'\"'s web'", f"'{(tmp_path / 'web').as_posix()}'"):
+    for inside in ("web/../api", "'my web'", '"my web"', "my\\ web", "..\\/api", "'it'\"'\"'s web'", f"'{(tmp_path / 'web').as_posix()}'"):
         runtime.unattended.check_command(["sh", "-c", f"cd {inside} && npm test"], tmp_path / "a")
 
 

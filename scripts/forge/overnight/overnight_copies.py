@@ -16,6 +16,7 @@ from ..changes import provenance as _provenance
 from ..core import policy as _policy
 from ..core import tool_files as _tool_files
 from ..undo import undo_save as _undo_save
+from . import unattended as _unattended
 
 FOLDER = "copies"
 MOST_BYTES, MOST_FILES = 200 * 1024 * 1024, 2000
@@ -36,9 +37,12 @@ def _made(name: str) -> bool:
 
 def ignored(root: Path, own: Collection[str]) -> tuple[list[str], dict[str, str]]:
     """The files Git ignores here that no tool could make again, and each folder or file of them that cannot be copied, with
-    why. `own` are the project's paths, whose records a run writes itself, also where Git ignores the whole project."""
+    why. `own` are the project's paths, whose records a run writes itself, also where Git ignores the whole project. In another
+    checkout someone else works, so nothing there is copied, or named in the morning."""
+    others = {Path(os.path.relpath(other, root)).as_posix() for other in _unattended.nested(root)}
+
     def mine(name: str) -> bool:
-        return any(name.rstrip("/") == path or name.startswith(f"{path}/") for path in own)
+        return any(name.rstrip("/") == path or name.startswith(f"{path}/") for path in (*own, *others))
 
     listed = str(_provenance.git(root, "ls-files", "-z", "--others", "--ignored", "--directory", "--exclude-standard"))
     found: dict[str, dict[str, int]] = {}
@@ -46,7 +50,7 @@ def ignored(root: Path, own: Collection[str]) -> tuple[list[str], dict[str, str]
     for name in sorted(filter(None, listed.split("\0"))):  # Git names a folder and what is in it, the folder first here.
         if (name != "./" and not _made(name) and not mine(name)
                 and not any(name.startswith(folder) for folder in found if folder.endswith("/"))):
-            found[name] = {file: size for file, size in _files(root, name, left) if not mine(file)}
+            found[name] = {file: size for file, size in _files(root, name, others, left) if not mine(file)}
     taken: list[str] = []
     room = MOST_BYTES
     for name, files in sorted(found.items(), key=lambda item: sum(item[1].values())):
@@ -57,15 +61,16 @@ def ignored(root: Path, own: Collection[str]) -> tuple[list[str], dict[str, str]
     return sorted(taken), left
 
 
-def _files(root: Path, name: str, left: dict[str, str]) -> Iterator[tuple[str, int]]:
-    """The files at a path, by their own path, each with its size. Folders that tools make are passed over; links, and what
-    this user cannot read, go into `left`."""
+def _files(root: Path, name: str, others: Collection[str], left: dict[str, str]) -> Iterator[tuple[str, int]]:
+    """The files at a path, by their own path, each with its size. Other checkouts and folders that tools make are passed over;
+    links, and what this user cannot read, go into `left`."""
     def closed(error: OSError) -> None:
         left[f"{Path(os.fsdecode(error.filename)).relative_to(root).as_posix()}/"] = "not readable"
 
     walked = os.walk(root / name, onerror=closed) if name.endswith("/") else [(str((root / name).parent), [], [Path(name).name])]
     for folder, folders, files in walked:
-        folders[:] = [entry for entry in folders if entry.casefold() not in MADE]
+        folders[:] = [entry for entry in folders if entry.casefold() not in MADE
+                      and Path(folder, entry).relative_to(root).as_posix() not in others]
         for path in (Path(folder, entry) for entry in (*folders, *files) if not MADE_FILES.search(entry)):
             own = path.relative_to(root).as_posix()
             if path.is_symlink():

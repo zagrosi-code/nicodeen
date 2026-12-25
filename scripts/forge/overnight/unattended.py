@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager
 from itertools import dropwhile, pairwise, takewhile
 from operator import eq
 import os
 from pathlib import Path
 import re
-import shlex
 import tempfile
 from typing import Any
 
@@ -19,6 +18,7 @@ from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..guard import shell_paths as _shell_paths
+from . import overnight_words as _words
 
 MARKER = "NICODEEN_UNATTENDED"  # In the environment of a run's sessions: the run's folder.
 APPROVED = "approved.json"  # There: the policy, and the commands a session may give the helper to run, or null for any.
@@ -76,8 +76,6 @@ VERSION_OF = re.compile(r"(?:(?<=\w)-cli|(?<=python)[\d.]+)?(?:(?<=.)@.*)?$")  #
 KNOWN = {*MANAGERS, *TASKS, *TASKED, "npm", "poetry", "dotnet", "swift"}  # The programs that these speak of.
 CONTAINED = re.compile(r"-[diqtPT]*[^-diqtPT]|--(?!(?:build|detach|init|interactive|no-\S+|oom-kill-disable|privileged|publish-all|quiet\S*"
                        r"|read-only|remove-orphans|rm|service-ports|sig-proxy|tty|use-\S+)$)[^=]+")  # For a container, with a value.
-# How a script begins that runs one command in a folder, under a name that every shell takes as it stands.
-INTO = r"cd +(?:[\w@%+=:,./-]|'[^'\r\n]*'|\"[^\"$`\\\r\n]*\")+ +&& +"
 # What a command may not set for itself: the mark of its run, and where a program, a folder or a temporary file is looked for.
 STEERS = re.compile(rf"{MARKER}|PATH|CDPATH|TMPDIR|TE?MP|(?:LD|DYLD)_\w+", re.I)
 # The options that say where a command works, and what it writes, clears away or writes beside. What it only reads has other names.
@@ -87,12 +85,9 @@ PLACES = ("target_dir", "planning_dir", "project_dir", "path", "file", "sections
 GATES = _policy.LOCAL_GATE_COMMANDS | {"gate-batch", "implementation-drift", "patch-scope", "report"}
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
-NEXT = "\0"  # Stands for a word that no command has. In a word, it says that only a shell will know the rest, or all of it.
-# What such a word can be at its worst: a task that waits for the user, an option that sends, what one takes for its value, and SQL.
+# A word that only a shell will know, at its worst: a task that waits for the user, an option that sends, what one takes, and SQL.
 AT_WORST = ("deploy", "reset", "--push", "type=registry", "DROP TABLE x")
 IN_FULL = "write each name in full: a pattern, a variable or `$(…)` can stand for more than what was approved"
-ONE = re.compile(rf"(?!.*[%^])(?:{INTO})?[^;&|<>$`\r\n]+")  # A line for a shell that runs one program.
-PATTERN = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|([*?\[{(])")  # In it: what stands as it is, and what a shell makes other words of.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
 
@@ -181,7 +176,7 @@ def elsewhere(target: Path) -> list[Path]:
         return []
     own, inner = (_storage.git(["rev-parse", asked], target).stdout.removesuffix("\n")  # As Git spells it, whatever this disk takes.
                   for asked in ("--show-toplevel", "--show-prefix"))
-    return [other / inner for other in others if not _storage.same_file(other, own) and other.is_dir() and running(other)]
+    return [other / inner for other in others if not _storage.same_file(other, own) and running(other)]
 
 
 def nested(root: Path) -> list[Path]:
@@ -191,12 +186,12 @@ def nested(root: Path) -> list[Path]:
 
 
 def _checkouts(target: Path) -> list[Path]:
-    """All checkouts of this repository, the one at hand among them; none without Git."""
+    """All checkouts of this repository that this user can reach, the one at hand among them; none without Git."""
     try:
         said = _storage.git(["worktree", "list", "--porcelain"], target).stdout
     except OSError:
         return []
-    return [Path(line.removeprefix("worktree ")) for line in said.split("\n") if line.startswith("worktree ")]
+    return [Path(path) for line in said.split("\n") if line.startswith("worktree ") and os.path.isdir(path := line.removeprefix("worktree "))]
 
 
 def approval() -> dict[str, Any] | None:
@@ -258,8 +253,15 @@ def refused(decisions: Mapping[str, str]) -> tuple[str, ...]:
 
 def reaches_others(argv: Sequence[str], decisions: Mapping[str, str]) -> str | None:
     """Which of those commands this one can be, or bring along where it was approved, as `gh` does `gh pr`."""
-    meant = [[program, *_named(more)] for program, *more in _meant(in_folder([*argv])[1])]
+    meant = [[program, *_named(more)] for program, *more in _meant(_words.in_folder([*argv])[1])]
     return next((text for text in refused(decisions) if any(all(map(eq, words, text.split())) for words in meant)), None)
+
+
+def waits(argv: Sequence[str], reads: Sequence[str], decisions: Mapping[str, str]) -> bool:
+    """Whether a command of a plan publishes something or throws data away, so that the user has to name it."""
+    from ..guard.guard_data import emptied
+
+    return bool(reaches_others(argv, decisions) or decisions["data"] != "decide" and emptied(argv, reads))
 
 
 def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[str, str], reads: Sequence[str] = ()) -> bool:
@@ -268,10 +270,10 @@ def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[st
     only a shell will know counts as the worst it can be. It is None where nobody knows how it begins, or whether it is one word."""
     from ..guard.guard_data import emptied
 
-    if [word and word.replace(NEXT, "") for word in argv[:len(allowed)]] != allowed:
+    if [word and word.replace(_words.NEXT, "") for word in argv[:len(allowed)]] != allowed:
         return False
     behind = argv[len(allowed):]
-    if any(word is None or NEXT in word for word in behind):
+    if any(word is None or _words.NEXT in word for word in behind):
         return all(covers(allowed, [*allowed, *(part for word in behind for part in _at_worst(word, worst))], decisions, reads)
                    for worst in AT_WORST)
     words, more = ([word for word in part if word] for part in ([*allowed, *behind], behind))
@@ -284,11 +286,11 @@ def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[st
 def _at_worst(word: str | None, worst: str) -> list[str]:
     """What a word is, or what a shell can make of it. One that begins as an option or sets something still does. Any other can be
     several, of which an option before them takes only the first, but the names of files are no options."""
-    if word is None or f"{{{NEXT}" in word:  # What braces hold is no name of a file.
-        return [worst, worst]
-    if NEXT in word and _named([word]):
+    if word is None or f"{{{_words.NEXT}" in word:  # What braces hold is no name of a file.
+        return [part for one in (word and _words.several(word)) or [worst, worst] for part in _at_worst(one, worst)]
+    if _words.NEXT in word and _named([word]):
         return [worst.lstrip("-")] * 2
-    return [word.replace(NEXT, worst)]
+    return [word.replace(_words.NEXT, worst)]
 
 
 def unsafe(word: str, decisions: Mapping[str, str]) -> bool:
@@ -299,9 +301,9 @@ def unsafe(word: str, decisions: Mapping[str, str]) -> bool:
 
 def anything(words: Sequence[str]) -> bool:
     """Whether any program can stand behind these words, so that allowing them allows everything."""
-    said = plain([*words, NEXT])
+    said = plain([*words, _words.NEXT])
     names = [name.rpartition("/")[2] for name in _named(said[:-1])]
-    return said[-1:] == [NEXT] and names != [] and (names[-1] in OPEN or names[-1] == "run" and not {*ANY}.isdisjoint(names))
+    return said[-1:] == [_words.NEXT] and names != [] and (names[-1] in OPEN or names[-1] == "run" and not {*ANY}.isdisjoint(names))
 
 
 def _tasks(words: Sequence[str]) -> set[str]:
@@ -370,38 +372,16 @@ def plain(words: Sequence[str]) -> list[str]:
     return kept
 
 
-def words(text: str) -> list[str]:
-    """The words of a command that someone wrote down. `cd web && npm test` stays one command for that folder."""
-    given = shlex.split(text)
-    return placed(given[1], given[3:]) if given[:1] == ["cd"] and given[2:3] == ["&&"] and given[3:] else given
-
-
-def inside(root: Path, folder: str) -> bool:
-    """Whether the folder that a command names lies in the checkout, where alone a run works."""
-    return _storage.holds(root, _storage.resolve_path(root / folder))
-
-
-def placed(folder: str, words: list[str]) -> list[str]:
-    """A command for a folder of the checkout, or for any where that is empty, the way `in_folder` reads it."""
-    return ["sh", "-c", f"cd {shlex.quote(folder)} && {shlex.join(words)}"] if folder else words
-
-
-def in_folder(command: list[str]) -> tuple[str, list[str]]:
-    """The folder of the checkout that an approved command is for, and its words there: a check of a subfolder reads
-    `sh -c 'cd web && npm test'`, and a session that went there runs `npm test`. A script of several lines is no such command: a shell
-    runs each of them, where `shlex` takes the break for a space."""
-    if command[:2] == ["sh", "-c"] and len(command) == 3 and re.fullmatch(INTO + r"[^;&|<>$`\r\n]+", command[2]):
-        with suppress(ValueError):  # A quote that nothing closes.
-            _, folder, _, *words = shlex.split(command[2])
-            if not folder.startswith("-"):
-                return folder, words
-    return "", command
+def inside(root: Path, place: str | Path) -> bool:
+    """Whether a folder lies in the checkout, where alone a run works, and in no other one that lies in it."""
+    path = _storage.resolve_path(root / place)
+    return _storage.holds(root, path) and not any(_storage.holds(other, path) for other in nested(root))
 
 
 def listed(commands: Iterable[list[str]]) -> str:
     """The commands in a line of text, each once with the folders of the checkout that it is for."""
     places: dict[str, list[str]] = {}
-    for folder, words in map(in_folder, commands):
+    for folder, words in map(_words.in_folder, commands):
         places.setdefault(_wording.pretty_command(words), []).append(folder)
     return ", ".join(f"`{text}`" + _where(folders) for text, folders in places.items()) or "none"
 
@@ -450,27 +430,22 @@ def _keep_in(root: str, place: str | Path) -> None:
 def check_line(line: str, where: Path) -> None:
     """The same for a line that a shell reads. It may hold one command, here or in a folder, and nothing that brings along another."""
     if (approved := approval()) is not None:
-        _check(approved, words(_marked(line)) if ONE.fullmatch(line) else [line], where, line)
-
-
-def _marked(line: str) -> str:
-    """A line with a mark in each word that a shell makes others of."""
-    return PATTERN.sub(lambda found: found[0] + NEXT if found[1] else found[0], line)
+        _check(approved, _words.words(_words.marked(line)) if _words.one_program(line, cmd=os.name == "nt") else [line], where, line)
 
 
 def _check(approved: dict[str, Any], argv: list[str], where: Path, line: str | None = None) -> None:
     if not argv:
         return
     commands, root = approved["commands"], Path(approved["root"])
-    folder, given = in_folder([*argv[:2], *map(_marked, argv[2:])] if argv[:2] == ["sh", "-c"] else argv)
+    folder, given = _words.in_folder([*argv[:2], *map(_words.marked, argv[2:])] if argv[:2] == ["sh", "-c"] else argv)
     start = _storage.resolve_path(where)
     place = _storage.resolve_path(os.path.normpath(start / folder))  # `cd` takes `..` from the name of a link, not from where that leads.
 
     def fits(words: list[str]) -> bool:
         return any(_for(root, meant, place) and any(covers(allowed, some, approved["decisions"]) for some in (words, _bare(words)))
-                   for meant, allowed in map(in_folder, commands))
+                   for meant, allowed in map(_words.in_folder, commands))
     if commands is not None and not fits(given):
-        what = f"In one of them, {IN_FULL}. Or" if fits([word.replace(NEXT, "") for word in given]) else "Use one of them, or"
+        what = f"In one of them, {IN_FULL}. Or" if fits([word.replace(_words.NEXT, "") for word in given]) else "Use one of them, or"
         raise PermissionError(f"`{line or _wording.pretty_command(argv)}` is not among the commands approved for this run: "
                               f"{listed(commands)}. {what} go on without it and say so in your last message.")
     for here in (place, start / folder):  # Some shells go the other way where there is no such folder.

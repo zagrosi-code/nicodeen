@@ -57,7 +57,7 @@ def test_a_session_outlives_the_process_that_started_it(tmp_path):
         asked = sys.stdin.buffer.read().decode("utf-8")
         while not os.path.exists({str(gate)!r}):
             time.sleep(.05)
-        print(json.dumps({{"type": "result", "subtype": "success", "result": asked, "session_id": "s-1"}}))
+        print(json.dumps({{"type": "result", "subtype": "success", "result": asked + " in " + os.environ["PWD"], "session_id": "s-1"}}))
     """
     starter = f"""
         import os, sys
@@ -65,14 +65,15 @@ def test_a_session_outlives_the_process_that_started_it(tmp_path):
         sys.path.insert(0, {str(ROOT / "tests")!r})
         from runtime_support import load_runtime
         headless = load_runtime({str(SCRIPT)!r}).headless
-        headless.start(Path({str(folder)!r}), "claude", {python(body)!r}, Path({str(tmp_path)!r}), "Günaydın", dict(os.environ))
+        elsewhere = {{**os.environ, "PWD": "/elsewhere"}}
+        headless.start(Path({str(folder)!r}), "claude", {python(body)!r}, Path({str(tmp_path)!r}), "Günaydın", elsewhere)
     """
     subprocess.run(python(starter), check=True, timeout=120)
     assert headless.running(folder)
     gate.touch()
     assert wait_until(lambda: not headless.running(folder))
     ending = headless.read(folder)
-    assert (ending.how, ending.said, ending.session) == ("finished", "Günaydın", "s-1")
+    assert (ending.how, ending.said, ending.session) == ("finished", f"Günaydın in {tmp_path}", "s-1")
     with pytest.raises(FileExistsError):  # One folder holds one session.
         headless.start(folder, "claude", python("pass"), tmp_path, "", dict(os.environ))
 
