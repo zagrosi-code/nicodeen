@@ -427,6 +427,8 @@ def run(args) -> int:
                 "the flags with git update-index --no-assume-unchanged or --no-skip-worktree, then run the check again.")
         if args.approve != digest:
             return _approval(args, planning, target, declared, digest, base_ref)
+        if declared["python"]:
+            unattended.check_command(declared["python"], target)
         started, started_at = time.monotonic(), storage.now_iso()
         # No verification lock: implement-verify holds it while it captures this command, so a divergence can stand
         # as a section's failed receipt. Writes are atomic, and the snapshot check below catches concurrent edits.

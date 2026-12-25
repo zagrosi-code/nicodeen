@@ -22,6 +22,7 @@ from ..guard import guard_text as _guard_text
 from ..guard.guard_context import Context
 from ..guard.guard_copies import copied_arguments
 from ..guard.guard_delete import deleted_targets
+from ..guard.shell_paths import TEMP_VARIABLES
 from ..guard.shell_reader import ShellReader
 from ..guard.shell_state import Shell, Value
 from ..guard.shell_targets import Target
@@ -62,6 +63,7 @@ CONNECTION = re.compile(r"/dev/(?:tcp|udp)/.*")  # What Bash opens for such a na
 DEVICE = re.compile(r"/dev/(?:null|stdout|stderr|tty|fd/\d+)")
 ONLY_THE_USER = "only the user can do that. Go on without it, and say so in your last message"
 NO_COPY = ("the user answers a question about it: save one with `question ask --topic data`, and go on without changing it")
+Calls = list[tuple[Shell, list[str | None]]]  # The commands of a call, each with its words, or None for one that only the shell knows.
 
 
 class Beyond(NamedTuple):
@@ -100,14 +102,29 @@ class Night:
                 yield from self._files(shell)
             if self._unmarks(calls):
                 yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
+            if name := self._astray(calls):
+                yield Beyond(None, f"a command here sets {name}, which can lead it out of {self.root}", "leave that variable as it is")
 
-    def _unmarks(self, calls: list[tuple[Shell, list[str | None]]]) -> bool:
-        """Whether the helper or an approved command could run without the mark of the run. A shell has many ways to change a
-        variable, such as `let` and `((…))`, so the name of the mark beside one of them is enough."""
-        said = (re.sub(r"[\"'\\\n]", "", self.context.command_text), *(word for _, words in calls for word in words if word))
+    def _unmarks(self, calls: Calls) -> bool:
+        """Whether the helper or an approved command could run without the mark of the run."""
         return (any(not {_unattended.MARKER, "*"}.isdisjoint(shell.environment) or _clears(words) for shell, words in calls)
-                or any(_unattended.MARKER in text.upper() for text in said)
-                and any(self._is_helper(*call) or self._approved(*call) for call in calls))
+                or self._names(_unattended.MARKER, calls))
+
+    def _names(self, variable: str, calls: Calls) -> bool:
+        """Whether this name stands beside the helper or an approved command. A shell has many ways to change a variable, such as
+        `let` and `((…))`, so that is enough."""
+        said = (re.sub(r"[\"'\\\n]", "", self.context.command_text), *(word for _, words in calls for word in words if word))
+        return any(variable in text.upper() for text in said) and any(map(self._ours, calls))
+
+    def _ours(self, call: tuple[Shell, list[str | None]]) -> bool:
+        return self._is_helper(*call) or bool(self._approved(*call))
+
+    def _astray(self, calls: Calls) -> str | None:
+        """What would have the helper or an approved command work outside the checkout: the folders in which `cd` looks for a name, or
+        another one for temporary files, where a run may write."""
+        if self._names("CDPATH", calls):
+            return "CDPATH"
+        return next((name for call in calls if self._ours(call) for name in sorted(call[0].environment) if name.upper() in TEMP_VARIABLES), None)
 
     def _command(self, shell: Shell, words: list[str | None]) -> Iterator[Beyond]:
         if approved := self._approved(shell, words):
@@ -151,11 +168,14 @@ class Night:
         return read_call(shell, self.context.command_text).reads if shell.argv else []
 
     def _is_helper(self, shell: Shell, words: list[str | None]) -> bool:
-        """Whether it runs the helper, but for what only the host has it do: a hook can be given any command as its check."""
+        """Whether it runs the helper, but for what only the host has it do: a hook can be given any command as its check. So its own
+        command has to stand there in full."""
         given, helper = shell.text(1), self.approved["helper"]
         path = self.context.resolve(given, shell.cwd) if shell.program in ("python3", "python", "py") and given else None
-        return (path is not None and self.context.key(path) == self.context.key(self.context.resolve(helper, None) or helper)
-                and [word for word in words[2:] if word != "--pretty"][:2] != ["hooks", "run"])
+        if path is None or self.context.key(path) != self.context.key(self.context.resolve(helper, None) or helper):
+            return False
+        asked = [word if word and re.fullmatch(r"[\w-]+", word) else None for word in words[2:] if not (word or "").startswith("-")]
+        return asked[:1] != [None] and not (asked[:1] == ["hooks"] and asked[1:2] in (["run"], [None]))
 
     def _files(self, shell: Shell) -> Iterator[Beyond]:
         """What a command would do to files that a run leaves alone. Paths that nobody can tell from its words pass."""

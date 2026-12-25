@@ -64,9 +64,11 @@ def invoke_command(args: argparse.Namespace) -> int:
             return _output.print_json(_models.detached_error_payload(exc, mode="detached-frozen"), 1)
     try:
         if "NICODEEN_UNATTENDED" in os.environ:  # `unattended.MARKER`: nobody watches this session.
+            from .implement import debugging
             from .overnight import unattended
 
-            unattended.check(args)
+            planning = None if getattr(args, "target_dir", None) else _command_guard.planning_from_args(args)
+            unattended.check(args, planning and debugging.recorded_target(planning))
         _command_guard.check_command(args)
         code = getattr(import_module(f".{module}", __package__), handler)(args)
     except _models.TeamError as exc:

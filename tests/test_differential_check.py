@@ -129,6 +129,20 @@ def test_a_probe_cut_off_at_one_second_names_its_limit_in_the_singular(forge, ca
     assert [item["error"] for item in result["errors"]] == ["base: timed out after 1 second"], result
 
 
+def test_a_night_starts_no_interpreter_that_a_probes_file_names(forge, capsys, cleanup, tmp_path, monkeypatch):
+    """The session writes that file itself, and can approve what it lists."""
+    (tmp_path / "approved.json").write_text(json.dumps({"decisions": forge.decision_policy.read(cleanup.target), "commands": [["uv", "run"]],
+                                                        "root": str(cleanup.target)}), encoding="utf-8")
+    monkeypatch.setenv("NICODEEN_UNATTENDED", str(tmp_path))
+    monkeypatch.chdir(cleanup.target)
+    probe, marker = {"id": "normalize", "callable": "src.labels:normalize", "examples": [[" a "]]}, tmp_path / "ran"
+    declare(cleanup, probe, python=[sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
+    code, said = check(forge, capsys, cleanup)
+    assert code == 1 and "is not among the commands approved for this run: `uv run`" in said["error"] and not marker.exists()
+    declare(cleanup, probe)
+    assert check(forge, capsys, cleanup)[0] == 0
+
+
 def test_plan_text_never_runs_unapproved(forge, capsys, cleanup, tmp_path):
     marker = tmp_path / "ran"
     probe = [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"]

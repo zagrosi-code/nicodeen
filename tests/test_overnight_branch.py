@@ -687,6 +687,33 @@ def test_the_page_comes_whatever_became_of_the_branch(night, then, capsys):
     assert named(night) == [] and text(night, capsys)
 
 
+def test_a_run_begins_though_the_commit_that_a_check_ran_on_is_gone(night):
+    """The user gave the commits of the night before other titles, and Git threw the old ones away: only what they had is still there."""
+    two_sections(night)
+
+    def session():
+        night.prove()
+        commit(night.root, "feat: sign in")
+        green = capture(night.runtime, night.root, night.unit, 0, "--section", SECTION)
+        section_record(night.runtime, night.root, night.unit, green["receipt_path"])
+        night.runner.note_check()
+        wip(night)()
+        night.now += 9 * 3600
+
+    assert night.go(session)[0].how == "deadline"
+    ran_on = night.state()["stood"]["at"]
+    before = git(night.root, "rev-parse", f"{ran_on}~1").strip()
+    for one in git(night.root, "log", "--reverse", "--format=%H", f"{before}..HEAD").split():
+        before = git(night.root, "commit-tree", f"{one}^{{tree}}", "-p", before, "-m", "Reworded").strip()
+    git(night.root, "reset", "-q", "--soft", before)
+    git(night.root, "reflog", "expire", "--expire=now", "--all")
+    git(night.root, "gc", "-q", "--prune=now")
+    assert night.runtime.provenance.commit_id(night.root, ran_on) is None
+    assert night.runtime.overnight_tree.kept(night.root, night.state()["stood"]["tree"])
+    end, _ = night.go(lambda: None, night.build(BILLING, REPORTS))
+    assert end.how == "waiting", end
+
+
 @pytest.mark.parametrize("who", ["the project", "a unit"])
 def test_what_the_run_itself_commits_right_before_a_crash_is_named(night, who):
     two_sections(night) if who == "a unit" else unowned(night)

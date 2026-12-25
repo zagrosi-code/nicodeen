@@ -97,7 +97,7 @@ def _now(root: Path, folder: Path, state: Mapping[str, Any]) -> dict[str, Any]:
         return {"state": "over", **facts, "ended_at": ended["at"], "how": ended["how"], "said": ended["said"]}
     if not _unattended.running(root):
         over = _state.over(folder, state)
-        return {"state": "cut off", **facts, "session_still_works": over is None, "until": over or datetime.now().timestamp()}
+        return {"state": "cut off", **facts, "session_still_works": over is None, "until": over}
     if state["waiting"]:
         return {"state": "waiting", **facts, "until": state["waiting"]["until"], "why": state["waiting"]["why"]}
     here = rounds[-1] if rounds and "ended_at" not in rounds[-1] else None
@@ -256,7 +256,7 @@ def _headline(payload: Mapping[str, Any]) -> str:
 def _run_line(run: Mapping[str, Any]) -> str:
     start = datetime.fromisoformat(run["started_at"])
     end = (datetime.fromisoformat(run["ended_at"]) if run["state"] == "over" else
-           datetime.fromtimestamp(run["until"]).astimezone() if run["state"] == "cut off" else datetime.now().astimezone())
+           datetime.fromtimestamp(run["until"]).astimezone() if run["state"] == "cut off" and run["until"] else datetime.now().astimezone())
     minutes = max(1, round((end - start).total_seconds() / 60))
     lasted = f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"
     did = f"{_wording.plural(run['sessions'], 'session')}, {_wording.plural(run['commits'], 'commit')} on {run['branch']}, {lasted}"

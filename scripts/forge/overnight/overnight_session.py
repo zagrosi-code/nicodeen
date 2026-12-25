@@ -16,10 +16,12 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..hooks import hook_entries as _hook_entries
 from ..hooks import hook_table as _hook_table
+from ..implement import debugging as _debugging
 from ..install import hosts as _hosts
 from ..plan import evidence as _evidence
 from ..plan import sections as _sections
 from ..project import projects as _projects
+from ..undo import undo_pick as _undo_pick
 from . import unattended as _unattended
 from .overnight_units import Step
 
@@ -125,16 +127,20 @@ def commands(root: Path, project: Path, decisions: Mapping[str, str]) -> tuple[l
     planned = []
     for unit in _projects.read_manifest(project, []).splits:
         progress = _sections.check_section_progress(project / unit)
-        planned.append(progress.get("project_config", {}).get("test_command") or "")
+        target = _debugging.recorded_target(project / unit) or root  # Where its checks start.
+        planned.append((progress.get("project_config", {}).get("test_command") or "", target))
         for name in progress.get("sections", []):
             path = project / unit / "sections" / f"{name}.md"
-            planned += _COMMAND.findall(_markdown_layout.visible_markdown(_storage.read_text(path)) if path.is_file() else "")
+            page = _markdown_layout.visible_markdown(_storage.read_text(path)) if path.is_file() else ""
+            planned += [(line, target) for line in _COMMAND.findall(page)]
     found: list[list[str]] = []
     others: list[list[str]] = []
-    for text in (*named, *planned):
+    for text, target in (*((text, root) for text in named), *planned):
         with suppress(ValueError):  # A line for a shell: the user can allow what it runs.
             folder, words = _unattended.in_folder(_unattended.words(text))
             words = _verification.declared_command(shlex.join(words) if folder else text)[1]  # Without the variables it sets.
+            if folder and (known := _undo_pick.inside(root, folder, target)):  # As the checkout calls it, seen from its top.
+                folder = "" if known == "." else known
             stem = _stem(words)
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue

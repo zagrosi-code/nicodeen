@@ -84,9 +84,10 @@ def _integration(unit_dir: Path) -> _Integration | None:
         started, tree = _moment(receipt.get("started_at")) or _moment(receipt.get("completed_at")), _tree(receipt)
         if started is None or tree is None:
             return None
-        if receipt["source"] == "captured" and not verification.runs_declared_command(
-                receipt["command"], verification.integration_command(unit_dir)[1]):
-            return None
+        if receipt["source"] == "captured":
+            environment, declared = verification.integration_command(unit_dir)
+            if not verification.runs_declared_command(receipt["command"], declared, environment):
+                return None
     except (OSError, ValueError):
         return None
     return _Integration(started, tree, receipt["source"] == "captured", receipt["snapshot"].get("target_dir"))

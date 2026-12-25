@@ -110,6 +110,24 @@ sys.exit(not os.path.exists(sys.argv[1]))
     assert not (here / "report.txt").exists(), "a new file goes into the copy too"
 
 
+def test_a_night_judges_a_check_in_a_copy_by_what_it_is_here(tmp_path, monkeypatch):
+    """There a full path leads into the copy, and Windows has another name for the program, which nobody approved."""
+    runtime = forge()
+    here = checkout(started(runtime, tmp_path, SECTION, sections=(SECTION,)), "clone")
+    script = here / "exists.py"
+    script.write_text("import os, sys\nsys.exit(not all(map(os.path.isfile, sys.argv[1:])))\n")
+    to_prove(runtime, here, SECTION)
+    argv, folder = ["python" if os.name == "nt" else sys.executable, str(script), SOURCES[SECTION]], tmp_path / "run"
+    folder.mkdir()
+    (folder / "approved.json").write_text(json.dumps({"decisions": runtime.decision_policy.read(here), "commands": [argv[:2]], "root": str(here)}))
+    monkeypatch.setenv("NICODEEN_UNATTENDED", str(folder))
+    monkeypatch.chdir(here)
+    result = capture(runtime, here, SECTION, argv, "--before")
+    assert result["outcome"] == "failed" and result["before"]["changed"] == [SOURCES[SECTION]]
+    refused = capture(runtime, here, SECTION, check(SOURCES[SECTION]), "--before", ok=False)
+    assert "is not among the commands approved for this run" in refused["error"]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="needs links, which Windows gives only to some users")
 def test_an_install_in_a_copy_leaves_the_packages_here(tmp_path):
     """A workspace's own package leads to its source in the copy, and the others to what is installed here."""

@@ -6,12 +6,15 @@ import ntpath
 import os
 import posixpath
 import re
+import sys
 from collections.abc import Iterable
 from typing import Any
 
 from .shell_words import GuardError
 
 TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+# Where temporary files go without them; on a Mac, `mktemp` takes a folder of its own.
+TEMPS = ("/tmp", "/private/tmp", *filter(None, [os.confstr(65537) if sys.platform == "darwin" else None]))
 
 
 def _windows_path(text: str) -> str | None:
@@ -121,7 +124,7 @@ class ShellPaths:
         """Temp folders, read at call time; one that is a root, `H` or a parent of `H` is ignored."""
         if self._temps is None:
             names = [self.env.get(name) for name in TEMP_VARIABLES]
-            self._temps = [path for name in [*names, *(() if self.nt else ("/tmp", "/private/tmp"))]
+            self._temps = [path for name in [*names, *(() if self.nt else TEMPS)]
                            if name and (path := self.resolve(name, None, follow=True))
                            and not self.is_root(path) and not (self.home and self.inside(self.home, path))]
         return self._temps

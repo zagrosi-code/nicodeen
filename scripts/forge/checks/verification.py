@@ -6,6 +6,7 @@ Text in a plan is never executed or treated as an outcome.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -208,11 +209,14 @@ def integration_command(planning_dir: Path) -> tuple[list[str], list[str]]:
 
 def host_shell_inputs(environment: list[str]) -> str:
     """Name the declared NAME=value words, which a receipt leaves to the host shell."""
-    return f"Set {shlex.join(environment)} in the host shell first; the receipt binds only the command after them."
+    given = shlex.join(environment)
+    return f"Set {given} in the host shell first, which the receipt does not bind, or put `env {given}` before the command."
 
 
-def runs_declared_command(command: list[str], declared: list[str]) -> bool:
-    """Only the program may differ: by directory, Windows suffix or Python version."""
+def runs_declared_command(command: list[str], declared: list[str], environment: Sequence[str] = ()) -> bool:
+    """Only the program may differ: by directory, Windows suffix or Python version. `env` may set the declared `environment` first."""
+    if environment and command[:len(environment) + 1] == ["env", *environment]:
+        command = command[len(environment) + 1:]
     return (len(command) == len(declared) and command[1:] == declared[1:]
             and recognize_tests.program_name(command[0]) == recognize_tests.program_name(declared[0]))
 
@@ -222,9 +226,10 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
     try:
         receipt = storage.load_json(path) if path.is_file() else None
         error, changed = receipt_status(receipt, planning_dir, target_dir)
-        if (error is None and receipt["source"] == "captured"
-                and not runs_declared_command(receipt["command"], integration_command(planning_dir)[1])):
-            error = "Integration receipt ran a command other than the declared test_command; capture it again."
+        if error is None and receipt["source"] == "captured":
+            environment, declared = integration_command(planning_dir)
+            if not runs_declared_command(receipt["command"], declared, environment):
+                error = "Integration receipt ran a command other than the declared test_command; capture it again."
     except (OSError, ValueError) as exc:
         receipt, error, changed = None, str(exc), None
     return {"success": error is None, "receipt_path": str(path), "error": error,
@@ -235,14 +240,16 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
                and receipt.get("source") == "captured" and "seconds" in receipt else {})}
 
 
-def run_check(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True) -> dict:
-    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`.
+def run_check(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True,
+              meant: tuple[list[str], Path] | None = None) -> dict:
+    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`. In a copy of the checkout, it
+    is judged by the command that is `meant`, and by its folder here.
 
     A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""
     from ..core.child_process import execute
     from ..overnight.unattended import check_command
 
-    check_command(command, target)  # It may come from a record or a plan, which a session can write.
+    check_command(*(meant or (command, target)))  # It may come from a record or a plan, which a session can write.
     started = datetime.now(timezone.utc)
     result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
     outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"

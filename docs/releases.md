@@ -9,6 +9,7 @@ Say “use nicodeen to keep building tonight and don't stop for questions”, an
 - **You say what it may decide.** `question policy` shows who decides what, and `.nicodeen/config.json` changes it. Money, data, security, legal texts and publishing wait for you unless you say otherwise. Silence is never a yes, and no session can widen its own permission.
 - **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
 - **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
+- A plan's `test_command` that sets a variable, such as `CI=1 npm test`, can now be checked as `env CI=1 npm test`.
 
 ## 0.13.0 — build one plan with several agents at once
 

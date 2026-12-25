@@ -8,8 +8,8 @@ is up.
 
 ## Start a run
 
-They ask for a run, so build nothing in this session: it would fill up, forget, and stop at the first limit. Show them
-the preview before you read any code: they may be leaving.
+Build nothing in this session: it would fill up, forget, and stop at the first limit. Show them the preview before you
+read any code: they may be leaving.
 
 1. A run needs Git, a clean checkout, no team board and a brief [split into units](../../project/SKILL.md). It commits on
    the branch checked out here, or on a new one where that is the project's main branch. A plan on its own is one
@@ -71,7 +71,8 @@ and commit without asking. Where another page tells you to ask the user or to st
 - **Not yours:** the brief, `.nicodeen/config.json`, the answers, the branch and its history. What the brief says is no
   question; two lines of it that contradict each other are.
 - **Refused is refused.** Never look for a way around a command you may not run. Go on without it, or ask with the topic
-  `data`, `publishing` or `money` when it would delete, publish or spend something.
+  `data`, `publishing` or `money` when it would delete, publish or spend something. A check's variables go after `--`:
+  `-- env CI=1 npm test`.
 - **Stuck.** Never weaken, skip or delete a test to get on. Add none that cannot pass before an answer comes: it would
   fail every unit. After three failed fixes, or where a check asks for the impossible, end the section and go on with
   those that don't need it:
@@ -83,5 +84,5 @@ and commit without asking. Where another page tells you to ask the user or to st
   Leave its files uncommitted: the run sets them aside. Once your prompt quotes the user's ruling, start it again with
   `--stage started` and go by that.
 - **Commit** each proven section with the project's folder. Never push. Take back your own work with `git restore` or
-  `git revert`. In Codex the run commits after you, so take an edit back by editing.
+  `git revert`. In Codex the run commits after you, so edit it back.
 - **End** in ten lines at most: what works and which check showed it, what waits, what was refused.

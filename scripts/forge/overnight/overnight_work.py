@@ -296,12 +296,14 @@ class Work:
         """Set aside what a unit left unfinished, since a check that fails for this one would fail for each that goes on: what stood
         here at its last check is as it was then. Its next session hears where the rest is. That is committed and named instead where
         nobody knows what stood at the check, since proven code may need some of it, but for what only its other sections plan, and
-        where it cannot go away, as when a file that Git ignores is in the place of one before. Returns what is left here of the
+        where a file that Git ignores is in the place of one before, which cannot come back then. Returns what is left here of the
         unit's work."""
         left, since = self._left(unit)
         if since is None:
             later = self._open(unit, left)
             left, since = self._stays(unit, left - later) | later, set()
+        taken = since & {place for name in _tree.ignored(self.root, since) for place in _undo_scan.folders_above(name)}
+        left, since = (names - _tree.within(self.root, names, taken) for names in (left, since))
         stood, back = self.state["stood"]["tree"], {place for name in since for place in _undo_scan.lineage(name)}
         # A file can stand where one of the folders was that come back.
         if aside := _tree.saved(self.root, f"what {unit} left unfinished", {name: stood if name in back else None for name in left}):

@@ -503,6 +503,32 @@ def test_the_checks_a_plan_names_are_offered_without_what_they_ran_on(house):
     assert others == [*found[1], ["sh", "-c", "cd ../api && npm test"]]  # A run works only in this checkout.
 
 
+def test_a_check_of_a_unit_in_a_folder_is_offered_for_the_folder_it_leads_to(house, monkeypatch):
+    """The plan's checks start in the folder it was set up for, and the user reads names seen from the top."""
+    runtime, root, unit = forge(), house.root, plan_auth(house.root, house.project)
+    for name in ("web/e2e", "api"):
+        (root / name).mkdir(parents=True)
+    code, said = run(runtime, "implement-setup", "--sections-dir", str(unit / "sections"), "--target-dir", str(root / "web"), "--flight", "off")
+    assert code == 0, said
+    leads = {"cd ../api && npm run lint": "api", "cd e2e && CI=1 npm run lint -- cart": "web/e2e", "cd new && npm run lint": "web/new",
+             "cd .. && npm run typecheck": "", f"cd {root.as_posix()}/api && npm run build": "api", "cd ../.. && npm run lint": None}
+    section = unit / "sections" / f"{SECTION}.md"
+    section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in leads)]), encoding="utf-8")
+    decisions = runtime.decision_policy.read(root)
+    offered, others = runtime.overnight_session.commands(root, house.project, decisions)
+    assert {runtime.unattended.in_folder(argv)[0] for argv in offered} == {"", "api", "web/e2e", "web/new"}
+    assert [argv for argv in others if "cd" in argv[-1]] == [["sh", "-c", "cd ../.. && npm run lint"]]
+    (house.hosts / "approved.json").write_text(json.dumps({"decisions": decisions, "commands": offered, "root": str(root)}), encoding="utf-8")
+    monkeypatch.setenv("NICODEEN_UNATTENDED", str(house.hosts))
+    for line in leads:
+        argv = ["sh", "-c", line]
+        if leads[line] is not None:
+            runtime.unattended.check_command(argv, root / "web")
+        if leads[line] and root.as_posix() not in line:  # Elsewhere, the same words lead to another folder.
+            with pytest.raises(PermissionError, match="is not among the commands approved"):
+                runtime.unattended.check_command(argv, root / "api/deeper")
+
+
 @pytest.mark.parametrize("line, stem", [
     ("pytest tests/test_a.py -q", "pytest"), ("uv run pytest -q tests", "uv run pytest"),
     ("python -m unittest tests.test_a", "python -m unittest"),

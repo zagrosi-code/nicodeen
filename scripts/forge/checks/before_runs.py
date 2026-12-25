@@ -62,8 +62,8 @@ class Copy(NamedTuple):
     def run(self, command: list[str], timeout: float) -> dict[str, Any]:
         """A check in the copy, saved as the command it is here."""
         argv, environment = self._launch(command)
-        return {**verification.run_check(argv, self.target, timeout, environment, inherit=False), "command": command,
-                "before": {"commit": self.commit, "changed": sorted(self.reverted)}}
+        result = verification.run_check(argv, self.target, timeout, environment, inherit=False, meant=(command, self.here))
+        return {**result, "command": command, "before": {"commit": self.commit, "changed": sorted(self.reverted)}}
 
     def unread(self, names: Iterable[str], command: list[str], timeout: float) -> dict[str, Any]:
         """Whether a check passes without any source in these files, so that it reads them somewhere else, such as in an

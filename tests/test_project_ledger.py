@@ -10,13 +10,14 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sys
 import time
 
 import pytest
 
 from attestation_support import RULINGS, commit, forge, git, new_repository, run
-from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red
+from forge_test_helpers import MANUAL_WAIVER, ROOT, declare_test_command, seed_red, write_test_command
 from test_compact_plan import SECTION, make_plan
 from test_project_commands import BOUND_BY_PERMISSIONS, cause_of, link_to_itself, unreadable
 from test_verification_symlinks import symlink
@@ -174,6 +175,23 @@ def test_status_reads_each_requirement_of_a_project(tmp_path):
     assert payload["next_action"] == f"plan unit {BILLING}: /nicodeen:plan {BILLING}/spec.md"
     assert "next_command" not in payload
     assert runtime.agent_view.agent_view(payload) == payload
+
+
+@pytest.mark.skipif(shutil.which("env") is None, reason="needs env")
+def test_a_check_that_sets_a_variable_proves_its_unit_through_env(tmp_path):
+    """A session that nobody watches cannot set one in its shell, where a host asks first."""
+    runtime = forge()
+    repo, project = project_repo(tmp_path)
+    unit = plan_auth(repo, project)
+    write_test_command(unit, shlex.join(["NICODEEN_TEST_EXIT=0", "CI=a b", *CHECK]))
+    record(runtime, repo, unit)
+    verify = ("implement-verify", "--planning-dir", str(unit), "--target-dir", str(repo), "--")
+    for other in (["env", "NICODEEN_TEST_EXIT=0", *CHECK], ["env", "CI=a b", "NICODEEN_TEST_EXIT=0", *CHECK], ["env", *CHECK]):
+        assert "must run the declared test_command" in run(runtime, *verify, *other)[1]["error"]
+    assert run(runtime, *verify, "env", "NICODEEN_TEST_EXIT=0", "CI=a b", *CHECK)[0] == 0
+    run(runtime, "implement-progress", "--planning-dir", str(unit), "--section", SECTION, "--stage", "review", "--notes", RULINGS)
+    commit(repo, "auth")
+    assert ledger(runtime, project)[1]["REQ-001"]["state"] == "verified"
 
 
 def test_ledger_lists_unowned_uncovered_and_untracked_requirements(tmp_path):

@@ -20,11 +20,14 @@ GIT_OPTIONS = {name: re.compile(pattern, re.S) for name, pattern in {
 VALUED = {"uniq": ("-f", "-s", "-w"), "xxd": ("-c", "-g", "-l", "-n", "-o", "-R", "-s")}  # Their second file is the one they write.
 # Variables that make a program load code, run another one than its name or its arguments say, or write a file.
 LOADERS = re.compile(r"(?:LD|DYLD)_\w+|PATH|BASH_ENV|ENV|HOME|XDG_CONFIG_HOME|ZDOTDIR")
-_LESS, _PYTHON = r"LESS\w*", r"PYTHON(?!DONTWRITEBYTECODE|HASHSEED|IOENCODING|UNBUFFERED|UTF8)\w+"
+_LESS = r"LESS\w*"
+_GIT = (r"EDITOR|VISUAL|SSH_ASKPASS|GIT_(?:ASKPASS|CONFIG\w*|(?:SEQUENCE_)?EDITOR|EXEC_PATH|EXTERNAL_DIFF|PROXY_COMMAND|REDIRECT_\w+"
+        r"|SSH\w*|TRACE\w*)")
+# The helper is the only Python program that needs no yes of its own. It starts Git, here and nowhere else, and a browser.
+_PYTHON = (rf"PYTHON(?!DONTWRITEBYTECODE|HASHSEED|IOENCODING|UNBUFFERED|UTF8)\w+|{_GIT}|GIT_\w*(?:DIR|TREE|FILE|DIRECTOR(?:Y|IES))"
+           r"|NICODEEN_BROWSER|CHROME_PATH|PLAYWRIGHT_BROWSERS_PATH|(?:LOCAL)?APPDATA|PROGRAMFILES\S*|SYSTEMROOT|COMSPEC")
 OWN_LOADERS = {name: re.compile(pattern) for name, pattern in {
-    "less": _LESS, "more": _LESS, "python": _PYTHON, "python3": _PYTHON, "py": _PYTHON, "rg": "RIPGREP_CONFIG_PATH",
-    "git": r"EDITOR|VISUAL|SSH_ASKPASS|GIT_(?:ASKPASS|CONFIG\w*|(?:SEQUENCE_)?EDITOR|EXEC_PATH|EXTERNAL_DIFF|PROXY_COMMAND|REDIRECT_\w+"
-           r"|SSH\w*|TRACE\w*)"}.items()}
+    "less": _LESS, "more": _LESS, "python": _PYTHON, "python3": _PYTHON, "py": _PYTHON, "rg": "RIPGREP_CONFIG_PATH", "git": _GIT}.items()}
 # Parts of the shell itself, which such a variable does not change.
 BUILTIN = frozenset(": [ [[ break cd continue declare echo exit export false local popd printf pushd pwd read readonly return set shift "
                     "test true type typeset unset wait".split())

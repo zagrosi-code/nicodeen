@@ -595,6 +595,29 @@ def test_what_git_ignores_stays_in_the_place_of_a_file_or_a_folder(night, was, h
     assert [one["files"] for one in row["commits"]] == [[was]] and row["take_back"] is None and not git(night.root, "status", "--porcelain")
 
 
+@pytest.mark.parametrize("built", [False, True])
+def test_the_page_tells_that_a_proven_file_cannot_come_back(night, built):
+    """Git ignores a file in its place. Where a commit had it, that it is gone is named, and else what is there now."""
+    two_sections(night)
+
+    def stuck():
+        write(night.root / "src/util.py", "def trim(name):\n    return name.strip()\n")
+        night.prove(auth="from src.util import trim\n")
+        if built:
+            commit(night.root, "feat: sign in")
+        (night.root / "src/util.py").unlink()
+        write(night.root / "src/util.py/main.py", "HALF = (\n")
+        write(night.root / "src/util.py/orders.lock", "the only copy")
+        write(night.root / "src/half.py", "HALF = (\n")
+        blocks(night, section=SECOND)()
+
+    night.go(stuck, night.build(BILLING, REPORTS))
+    assert (night.root / "src/util.py/orders.lock").read_text(encoding="utf-8") == "the only copy" and not (night.root / "src/half.py").exists()
+    row, = run(night.runtime, "overnight", "report", "--path", str(night.project))[1]["unproven_commits"]
+    assert row["commits"][-1]["files"] == ["src/util.py" if built else "src/util.py/main.py"]
+    assert git(night.root, "status", "--porcelain") == ""
+
+
 def test_more_new_files_than_a_note_would_list_are_all_set_aside(night, monkeypatch):
     monkeypatch.setattr(night.runtime.handover, "MANY", 3)
 

@@ -4,12 +4,16 @@ import argparse
 import json
 from pathlib import Path
 import re
+import signal
+import subprocess
 import sys
 import tempfile
 
 import pytest
 
 from attestation_support import forge, new_repository, run
+from forge_test_helpers import ROOT
+from test_compact_plan import SECTION, make_plan
 
 DEFAULT = {"money", "data", "security", "legal", "publishing"}
 
@@ -28,13 +32,14 @@ def policy(repo: Path) -> dict[str, str]:
 
 @pytest.fixture
 def approved(tmp_path, monkeypatch):
-    """Approve a run that this process then belongs to."""
+    """Approve a run that this process then belongs to, in the checkout it works in."""
     def approve(repo: Path, commands=None, root: Path | None = None) -> None:
         folder = tmp_path / "run"
         folder.mkdir()
         said = {"decisions": policy(repo), "commands": commands, "root": str(root or repo)}
         (folder / "approved.json").write_text(json.dumps(said), encoding="utf-8")
         monkeypatch.setenv("NICODEEN_UNATTENDED", str(folder))
+        monkeypatch.chdir(root or repo)
     return approve
 
 
@@ -167,11 +172,116 @@ def test_the_helper_works_only_in_the_checkout_of_the_run(tmp_path, approved, mo
         check(place)
 
 
-def test_the_folder_that_a_session_went_to_counts_too(tmp_path, approved, monkeypatch):
+@pytest.mark.parametrize("command", [
+    "undo list", "lessons add --title Tidy --applies-when always --retire-when never", "commands", "status --path {0}", "rules select --touched x"])
+def test_the_folder_that_a_session_went_to_counts_too(tmp_path, approved, monkeypatch, command):
+    """A command that gets no other place works there."""
     approved(tmp_path, [["npm", "test"]])
     monkeypatch.chdir(tmp_path.anchor)
-    code, said = run(forge(), "undo", "list")
+    code, said = run(forge(), *command.format(tmp_path.as_posix()).split())
     assert code == 1 and said["error"].startswith(f"This run works only in {tmp_path}, not in {Path(tmp_path.anchor)}.")
+
+
+@pytest.mark.parametrize("go", [
+    ["preflight", "--phase", "plan"], ["postflight", "--phase", "plan"],
+    ["postflight", "--phase", "implement", "--write-report", "--staged", "--section-file", f"sections/{SECTION}.md"]])
+def test_the_helpers_own_checks_run_in_a_night_as_they_do_by_day(tmp_path, approved, monkeypatch, go):
+    """It starts some of them in its own folder, and nearly all where the system has no timer, as Windows has none."""
+    runtime, repo = forge(), new_repository(tmp_path / "shop")
+    plan = make_plan(repo / "plan")
+    go = [*(str(plan / word) if word.startswith("sections/") else word for word in go), "--planning-dir", str(plan), "--target-dir", str(repo),
+          *(["--file", str(plan / "spec.md")] if "plan" in go else []), "--full-output"]
+    monkeypatch.delattr(signal, "setitimer", raising=False)
+    by_day = run(runtime, *go)
+    assert len(by_day[1]["gates"]) > 1 and "This run works only in" not in json.dumps(by_day)
+    approved(repo, [["npm", "test"]])
+    assert run(runtime, *go) == by_day
+
+
+def test_a_session_does_nothing_else_in_the_helpers_own_folder(tmp_path, approved, monkeypatch):
+    runtime = forge()
+    approved(tmp_path, [["npm", "test"]])
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # This checkout can lie in a temporary folder, where a run may work.
+    monkeypatch.setattr(runtime.shell_paths, "TEMPS", ())
+    for command in ("undo list", "lessons add --title Tidy --applies-when always --retire-when never", "eval-suite --examples-dir examples",
+                    f"report --planning-dir {ROOT.as_posix()}"):
+        code, said = run(runtime, *command.split())
+        assert code == 1 and said["error"].startswith(f"This run works only in {tmp_path}, not in {ROOT}")
+
+
+@pytest.fixture
+def unit(tmp_path):
+    """A checkout, and what makes its plan one for a folder."""
+    root = tmp_path / "shop"
+    (root / "web").mkdir(parents=True)
+    plan = make_plan(root / "plan")
+
+    def set_up(target: Path) -> Path:
+        saved = plan / "implementation/zagrosi_implement_config.json"
+        saved.parent.mkdir(exist_ok=True)
+        saved.write_text(json.dumps({"planning_dir": str(plan), "target_dir": str(target)}), encoding="utf-8")
+        return plan
+    return root, set_up
+
+
+@pytest.mark.parametrize("argv", ["cd ../api && npm test", "cd '../api' && CI=1 npm test -- cart"])
+@pytest.mark.parametrize("command", ["implement-verify --planning-dir {0} --section " + SECTION, "mutation-gate --planning-dir {0}",
+                                     "debug-record --planning-dir {0} --symptom x", "review-map --planning-dir {0} --base HEAD"])
+def test_a_check_is_judged_in_the_folder_its_plan_is_for(approved, unit, command, argv):
+    root, set_up = unit
+    approved(root, [["sh", "-c", "cd api && npm test"]])
+    said = run(forge(), *command.format(set_up(root / "web")).split(), "--", "sh", "-c", argv)[1]
+    assert "This run works only in" not in str(said) and "is not among the commands approved" not in str(said)
+    for here in ("web/deeper", "api/deeper"):  # The same words lead somewhere else from there.
+        said = run(forge(), *command.format(set_up(root / here)).split(), "--", "sh", "-c", argv)[1]
+        assert "is not among the commands approved" in said["error"]
+
+
+@pytest.mark.parametrize("command", ["status --path {0}", "sealed-tests reveal --planning-dir {0}", "next-section --planning-dir {0}"])
+def test_a_plan_that_was_set_up_for_another_project_leads_no_session_there(tmp_path, approved, unit, command):
+    """A session can write the folder into the plan itself."""
+    root, set_up = unit
+    approved(root, [["npm", "test"]])
+    away = Path(tmp_path.anchor, "elsewhere")
+    code, said = run(forge(), *command.format(set_up(away)).split())
+    assert code == 1 and said["error"].startswith(f"This run works only in {root}, not in {away}.")
+
+
+@pytest.mark.parametrize("argv", [
+    ["sh", "-c", "cd web && CI=1 npm test"], ["sh", "-c", "cd web && CI=1 PYTHONPATH='a b' npm test -- cart"], ["env", "CI=1", "npm", "test"],
+    ["sh", "-c", "cd web && env CI=1 npm test"], ["sh", "-c", "cd  web  &&  npm test"], ["CI=1", "npm", "test"]])
+def test_a_check_may_set_variables_of_its_own(tmp_path, approved, argv):
+    """The list names it without them, so that a session can add what else it needs."""
+    approved(tmp_path, [["npm", "test"], ["sh", "-c", "cd web && npm test"]])
+    forge().unattended.check_command(argv, tmp_path)
+
+
+@pytest.mark.parametrize("argv", [
+    *(words for name in ("NICODEEN_UNATTENDED", "nicodeen_unattended", "TMPDIR", "TEMP", "TMP", "CDPATH", "PATH", "Path", "LD_PRELOAD",
+                         "DYLD_INSERT_LIBRARIES")
+      for words in (["env", "CI=1", f"{name}=x", "npm", "test"], ["sh", "-c", f"cd web && {name}=x npm test"])),
+    ["env", "-u", "CI", "npm", "test"], ["env", "-i", "npm", "test"], ["env", "CI=1"], ["env"], ["env", "CI=1", "npm", "publish"],
+    ["sh", "-c", "cd web && CI=1 npm publish"], ["sh", "-c", "CI=1 npm test"], ["uv", "run", "pytest"]])
+def test_no_variable_leads_an_approved_command_astray(tmp_path, approved, argv):
+    approved(tmp_path, [["npm", "test"], ["env", "SHOP_DB=test", "uv", "run", "pytest"]])
+    with pytest.raises(PermissionError, match="is not among the commands approved for this run"):
+        forge().unattended.check_command(argv, tmp_path)
+    forge().unattended.check_command(["env", "SHOP_DB=test", "uv", "run", "pytest", "-q"], tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has such a folder")
+def test_a_mac_keeps_temporary_files_in_a_folder_of_its_own(tmp_path, approved, monkeypatch):
+    approved(ROOT, [["npm", "test"]])
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    made = Path(subprocess.run(["mktemp", "-d"], capture_output=True, text=True, check=True).stdout.strip())
+    try:
+        assert not made.is_relative_to("/tmp")
+        forge().unattended.check_command(["npm", "test"], made)
+    finally:
+        made.rmdir()
 
 
 def test_a_command_runs_in_the_checkout_wherever_a_record_leads_it(tmp_path, approved):
@@ -219,6 +329,9 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
         "run", "start --launch", "merge", "resume --section s", "stop --give-up", "clean")]),
     ("settle what does not match in the work of another agent", ["parallel check --planning-dir p --accept 1a --reason fine"]),
     ("start or stop a run", ["overnight start", "overnight stop"]),
+    ("choose the program that opens a page", [f"design {act} --browser ./chrome" for act in (
+        "look x.html --out o", "check x.html", "film x.html --out o", "type --text Hi --out o", "prepare x.png --out o")]),
+    ("try out a release or what is installed", ["hooks self-test --host claude", "release-check --plugin-root . --run-tests"]),
     ("put a certificate beside the checkout", ["certificate build shop.intoto.json"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""

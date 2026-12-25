@@ -104,7 +104,7 @@ def implement_verify(args) -> int:
                 receipts[verification.receipt_path(planning)] = {**before, "section": None}
             if command and verification.receipt_path(planning) in receipts:
                 environment, declared = verification.integration_command(planning)
-                if not verification.runs_declared_command(command, declared):
+                if not verification.runs_declared_command(command, declared, environment):
                     raise ValueError(f"Integration verification must run the declared test_command {shlex.join(declared)}, "
                                      f"not {shlex.join(command)}." + (f" {verification.host_shell_inputs(environment)}" if environment else ""))
             allowance = verification_allowance.Allowance(planning, target, total) if command else None

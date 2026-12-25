@@ -65,8 +65,9 @@ def strike(root: Path, rows: Iterable[Mapping[str, Any]], key: tuple[str, str | 
     """These commits without what the last check of one unit passed with, as far as it tells that of these files: all that they had
     made of one by then, or until it was like that again. What is left of a file begins with what the check found, which no
     commit may have."""
-    then, now = (_tree.contents(root, tree, names) for tree in (stood["tree"], "HEAD"))
-    later = {commit["commit"] for commit in made(root, stood["at"])}
+    then, now, at = *(_tree.contents(root, tree, names) for tree in (stood["tree"], "HEAD")), stood["at"]
+    # Where the commit that the check ran on is gone, as once the user has changed its title, nobody can tell which came before it.
+    later = {row["commit"] for row in (made(root, at) if at and _provenance.commit_id(root, at) else rows)}
     kept = [{**row, "files": {**row["files"]}} for row in rows]
     for name in names:
         found, steps = then.get(name), [row for row in kept if (row["project"], row["unit"]) == key and name in row["files"]]

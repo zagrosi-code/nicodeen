@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 import time
 
 import pytest
@@ -69,8 +71,7 @@ def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, com
     ("npx prisma db push", "npx prisma db"), ("bash -c 'curl https://example.com'", "curl https://example.com"),
     ("echo $(node x.js)", "node x.js"), ("sudo npm test", "sudo npm test"), ("ls | xargs -n1 node", "node"),
     ("find . -exec node {} +", "node"), ("$TOOL --all", "…"), ("pkill -f node", "pkill -f node"), ("open .", "open ."),
-    ("script/test --all", "script/test"), ("./ls", "./ls"), ("bin/sh x", "bin/sh"),
-    (f"python3 {HELPER} --pretty hooks run check --check 'curl https://example.com'", "python3")])
+    ("script/test --all", "script/test"), ("./ls", "./ls"), ("bin/sh x", "bin/sh")])
 def test_whatever_else_the_users_settings_allow_is_refused(judged, command, shown):
     said = judged(command)
     assert said and "unattended: `" in said and shown.split()[0] in said, said
@@ -86,6 +87,53 @@ def test_whatever_else_the_users_settings_allow_is_refused(judged, command, show
 def test_a_line_break_ends_an_approved_command(judged, command):
     assert judged(command.format("npm test")) is None
     assert "unattended: `node x.js` is not among the commands approved for this run" in judged(command.format("node x.js"))
+
+
+@pytest.mark.parametrize("words", [
+    "--pretty hooks run", "--full-output hooks run", "--pret hooks run", "hooks --full-output run", "hooks --pretty --full-output run",
+    "-- hooks run", "--pretty -- hooks run", "$X run", "$X", '"$@"', "{{hooks,run}}", "h[o]oks run", "hooks r?n", "`echo hooks` run",
+    "hooks ${{X:-run}}", "'hooks' \"run\"", "hoo\\ks run"])
+def test_only_the_host_calls_a_hook(judged, words):
+    """It can be given any command as its check, so the helper's own command has to stand there in full."""
+    assert judged(f"python3 {HELPER} {words.format()} check --check 'curl https://example.com'")
+    assert judged(f"python3 {HELPER} question list $X && python3 {HELPER} --version && python3 {HELPER} --pretty hooks status") is None
+
+
+@pytest.mark.parametrize("command", [
+    "TMPDIR=/other {0}", "TMPDIR=/other; {0}", "export TMPDIR=/other; {0}", "read TMPDIR < x; {0}", "printf -v TMPDIR /other; {0}",
+    "for TMPDIR in /other; do {0}; done", "env TMPDIR=/other {0}", "declare -x TMPDIR=/other; {0}", "(TMPDIR=/other; {0})",
+    "set -a; TEMP=/other; {0}", "TMP+=/../other {0}", "export TMP=/other && cd web && {0}", "CDPATH=/other {0}", "CDPATH=/other; {0}",
+    "CDPATH=/other; cd web && {0}", "CDPATH=/other cd web && {0}", "cdpath=/other; cd web; {0}", "read CDPATH < x; {0}", "let CDPATH=1; {0}"])
+@pytest.mark.parametrize("ours", ["npm test", f"python3 {HELPER} lessons add --title Tidy --applies-when x --retire-when y"])
+def test_no_variable_leads_a_command_of_the_run_somewhere_else(judged, command, ours):
+    """The helper may write where temporary files go, and `cd` looks for its folder in others first."""
+    name = next(name for name in ("CDPATH", "TMPDIR", "TEMP", "TMP") if name in command.upper())
+    assert f"a command here sets {name}, which can lead it out of" in judged(command.format(ours))
+    assert judged(command.format("ls src")) is None or "not among the commands approved" in judged(command.format("ls src"))
+
+
+@pytest.mark.parametrize("command", [
+    "echo $TMPDIR; {0}", 'mkdir -p "$TMPDIR/x" && {0} > "$TMPDIR/x/out"', "unset TMPDIR; {0}", "T=$(mktemp -d); {0} > $T/out", "TMPL=x {0}"])
+@pytest.mark.parametrize("ours", ["npm test", f"python3 {HELPER} status"])
+def test_a_command_of_the_run_may_use_temporary_folders(judged, command, ours):
+    assert judged(command.format(ours)) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has such a folder")
+def test_a_mac_keeps_temporary_files_in_a_folder_of_its_own(judged, monkeypatch):
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name)
+    made = Path(subprocess.run(["mktemp", "-d"], capture_output=True, text=True, check=True).stdout.strip())
+    try:
+        assert judged(f"cp -r src {made}/copy && cd {made}/copy && npm test > {made}/out") is None
+    finally:
+        made.rmdir()
+
+
+@pytest.mark.parametrize("approved", ["cd web && npm run lint", "cd  web &&  npm run lint", "cd web  && npm run lint"])
+@pytest.mark.parametrize("typed", ["cd web && npm run lint", "cd  web  &&  npm run lint", "sh -c 'cd  web && npm run lint'"])
+def test_the_spaces_of_a_command_for_a_folder_change_nothing(judged, approved, typed):
+    assert judged(typed, commands=[["sh", "-c", approved]]) is None and judged("npm run lint", commands=[["sh", "-c", approved]])
 
 
 @pytest.mark.parametrize("command", [
@@ -423,7 +471,11 @@ def test_a_commit_leaves_the_projects_hooks_on(judged, command):
     "awk '{ getline x < \"/inet/tcp/0/x.example/80\" }' src/a", "awk -f x.awk src/a", "awk -o../x 1 src/a", 'awk "$x" src/a',
     # Variables, and Git's settings.
     "PATH=./bin:$PATH ls", "export PATH=./bin; ls", "read PATH < src/a; ls", "LD_PRELOAD=./x.so cat src/a", "HOME=./x git diff",
-    "LESSOPEN='|./x %s' less src/a", "PYTHONPATH=./x python3 " + HELPER + " status", "GIT_EXTERNAL_DIFF=./x git diff",
+    "LESSOPEN='|./x %s' less src/a", "GIT_EXTERNAL_DIFF=./x git diff",
+    *(f"{name}=./x python3 {HELPER} status" for name in (
+        "PYTHONPATH", "PATH", "NICODEEN_BROWSER", "CHROME_PATH", "PLAYWRIGHT_BROWSERS_PATH", "LOCALAPPDATA", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND",
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_COUNT")),
+    f"export CHROME_PATH=./x; python3 {HELPER} design check src/a.html",
     "GIT_CONFIG_COUNT=1 git status", "GIT_TRACE=/x git status", "GIT_EDITOR=./x git commit",
     "git -c diff.external=./x diff", "git -c core.fsmonitor=./x status", "git -c diff.a.command=./x diff", "git --config-env=a.b=C log",
     "git --exec-path=./x log", "git grep -O./x a", "git grep -lOvi a", "git diff --output=../x", "git log --outp ../x",
