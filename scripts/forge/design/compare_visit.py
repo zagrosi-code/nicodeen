@@ -119,6 +119,11 @@ class Visit:
     broken: str = ""  # The first file that never came from there, or only in part, as the connection broke off, and what the browser says of that.
 
     @property
+    def every_name(self) -> tuple[str, ...]:
+        """The names of all that a look holds, in its order."""
+        return tuple(name for part in self.names for name in part)
+
+    @property
     def fits(self) -> int:
         """Which of those selectors fit an element here."""
         return reduce(or_, (one.meant for one in self.kin.values()), 0)
@@ -157,7 +162,7 @@ class Visit:
 
     def driven(self) -> dict[int, set[str]]:
         """What the scroll drives: the properties of each element that are not the same at every stop, `words`, `there` for what comes and goes, and `new` as well for what was not on the page before."""
-        names, found, known = [name for part in self.names for name in part], defaultdict(set), dict(self.rows)
+        found, known = defaultdict(set), dict(self.rows)
         for stop in self.stops:
             for at, row in stop.rows.items():
                 first = known.setdefault(at, row)
@@ -168,7 +173,7 @@ class Visit:
                 if first.words != row.words:
                     found[at].add("words")
                 if first.look != row.look:
-                    found[at] |= {name for name, before, now in zip(names, first.look, row.look) if before != now}
+                    found[at] |= {name for name, before, now in zip(self.every_name, first.look, row.look) if before != now}
         return found
 
 

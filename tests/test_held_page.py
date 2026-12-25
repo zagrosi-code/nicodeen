@@ -1,5 +1,7 @@
 """A page that `design compare` holds still is the same on every visit, whatever moves on it and however slow the computer is."""
+import itertools
 from pathlib import Path
+import re
 import threading
 import time
 
@@ -203,6 +205,33 @@ def test_what_a_page_asks_for_in_vain_was_lost_unless_its_state_is_offline(site,
     reach = FORGE.design_plan.reach
     monkeypatch.setattr(FORGE.design_plan, "reach", lambda page, how: reach(page, {"offline": True}))  # The computer itself loses its network, whatever the state is.
     assert site(old, new) == (["cannot be read in either version: /rows.json never arrived (net::ERR_INTERNET_DISCONNECTED)"], [], [])
+
+
+SAIL = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='60'><rect width='200' height='60' fill='{}'/>{}</svg>"
+# What a program answers for the pages and pictures in a page: some with a mark that is another one each time, @, and one that names its folder.
+WITHIN = {"token": "<!doctype html>@<p>Open", "folder": "<!doctype html><!--«old¦new»--><p>Open", "anew": SAIL.format("teal", "@"), "hidden": "<!doctype html>@<p>Open", "both": "<!doctype html>@<p>«Open¦Closed»",
+          "edged": "<!doctype html>@<p>Open", "other": "<!doctype html><p>«Open¦Closed»", "swapped": SAIL.format("«teal¦navy»", "")}
+
+
+@pytest.mark.parametrize("again", [True, False])  # Without the button nobody gets there a second time.
+def test_what_a_program_writes_anew_each_time_is_no_other_file(held, again):
+    count, frame, picture, edge = itertools.count(), "<iframe id={0} src={0} {1}></iframe>", "<img id={0} src={0} {1}>", "style='border:«0¦1px solid #888»'"
+    body = "<!doctype html><style>*{margin:0}iframe,img{display:block;border:0;width:200px;height:60px;margin-bottom:40px}</style>" + "".join((
+        "<p>«One¦Two»</p>", frame.format("token", ""), "<p>«One¦Two»</p>", frame.format("folder", ""), "<p>«One¦Two»</p>", picture.format("anew", ""), frame.format("hidden", "style=display:none"), frame.format("both", ""),
+        frame.format("edged", edge), frame.format("other", edge), picture.format("swapped", edge)))
+
+    def side(number):
+        page, *rest = (re.sub("«(.*?)¦(.*?)»", rf"\{number}", text) for text in (body, *WITHIN.values()))
+        given, buttons = dict(zip(WITHIN, rest)), ["<button>Next</button>"] * (9 if again else 1)
+        return lambda path: page + (buttons.pop() if buttons else "") if path == "/" else given.get(path[1:], "").replace("@", f"<!--{next(count)}-->")
+
+    with server(side(1)) as before, server(side(2)) as now:
+        got = FORGE.compare_screen.compare(held, before, now, LAPTOP, {"do": [{"click": "text=Next"}]}, START, whole=True, served=True)
+    edged, unknown = "border none → 1px solid #888888", "may show something else, which nobody could compare"
+    told = {"#both": ["drawn differently"], "#other": [unknown, edged]}
+    told |= {"#edged": [edged], "#swapped": ["another file under the same name", edged]} if again else {"#anew": [unknown], "#hidden": [unknown], "#edged": [unknown, edged], "#swapped": [unknown, edged]}
+    assert {change.name: FORGE.compare_words.facts(change.facts, change.tag) for change in got.changes if change.kind == "own" and change.tag != "p"} == told
+    assert (sorted(got.unsteady), bool(got.once)) == (["#anew", "#edged", "#hidden"] if again else [], not again)
 
 
 def test_nobody_waits_for_the_icon_of_a_page_that_led_on_to_another(page):

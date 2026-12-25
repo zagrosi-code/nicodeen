@@ -124,7 +124,10 @@ class Apart:
         if shifted:
             scroll_driven.sweep(old, new, moments, turns, pictures.size.height, look)
         found.changes = merged([*(changes for _, changes in turns), stays(moments)])
-        found.seen = pictures.visible(old, new, moments, found.changes, replaced(old, new, moments[0].names, files, served, same and plain), files is not None)
+        shows = replaced(old, new, files, served, same and plain)
+        if served:  # A program may name its folder in what it answers, so of a page in this one only the picture tells.
+            shows.update({at: None for at, other in shows.items() if other and new.kin[at].tag in FRAMES})
+        found.seen = pictures.visible(old, new, moments, found.changes, shows, files is not None)
         found.beyond = pictures.beyond(old, new, moments, found.changes, found.seen)
         early = found._opening(Moment(old, new, pairs, old.rows | old.opening, new.rows | new.opening, same, plain))
         found.early |= {*range(len(found.changes), len(found.changes) + len(early))}
@@ -212,7 +215,7 @@ def _steady(apart: Apart, loose: tuple[Unsteady, Unsteady]) -> tuple[dict[int, C
             around |= set().union(*(wild.get(one, set()) for one in above))
             near |= around.union(*(wild.get(one, set()) for one in under(at, below) if at is not None))
         facts = [fact for fact in change.facts if fact.name not in own and not (fact.name == "there" and passing)
-                 and not (fact.name == "picture" and near - {"place"}) and not (fact.name == "lines" and "size" in own)]
+                 and not (fact.name == "picture" and near - {"place", "file", "unsure"}) and not (fact.name == "lines" and "size" in own)]
         size, shift = None if own & {"size", "inside"} else change.size, (0, 0) if "place" in around else change.shift
         if (facts, size, shift) != (change.facts, change.size, change.shift):
             less.add(index)
@@ -302,7 +305,7 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
     if at or ends:
         places = [[*(seen.stops[stop].top for stop in at), *(end[side] for end in ends)] for side, seen in enumerate((was, now))]
         fine = [*map(at.index, stops), *range(len(at), len(at) + len(ends))]
-        looks = [reach(site, places=lambda _, tops=tops: tops, fine=fine) for site, tops in zip((old, new), places)]
+        looks = [reach(site, places=lambda _, tops=tops: tops, fine=fine, served=served) for site, tops in zip((old, new), places)]
         missed = next((str(lost) for lost in looks if isinstance(lost, Gone)), "")  # A step that deletes something can be taken once.
         again = [] if missed else looks
     loose = apart.at_home()
@@ -310,6 +313,11 @@ def compare(browser: _browser.Browser, old: str, new: str, size: _look.View, how
         for wild, seen, other in zip(loose, (was, now), again):
             for number, facts in Apart.between(pictures, seen, other, element_match.match(seen, other)).unsteady().items():
                 wild[number] |= facts
+            for number, other_file in replaced(other, seen, (), served, True).items():
+                wild[number] |= {"file", "unsure"} if other_file else set()  # A server may write a page or a picture anew each time.
+    elif served:  # So nobody knows whether another file is another one.
+        for change in apart.changes:
+            change.facts = [Fact("unsure", "", "") if fact.name == "file" else fact for fact in change.facts]
     shots = [(stop, *(seen.stops[at.index(stop)] for seen in again)) for stop in stops] + [(None, *(seen.stops[len(at) + number] for seen in again)) for number in range(len(ends))] if again else [
         (stop, was.stops[stop], now.stops[stop]) for stop in stops]
     screen = _told(apart, *_steady(apart, loose), shots, size)
@@ -325,11 +333,11 @@ def _face(seen: Visit | Gone) -> Face:
 
 
 def _doubt(apart: Apart, served: bool) -> bool:
-    """Whether something differs that may do so from visit to visit: words, pictures, what comes and goes, or a complaint in the console. A colour that was edited does not,
+    """Whether something differs that may do so from visit to visit: words, pictures, what comes and goes, or a complaint in the console. A colour or a file that was edited does not,
     unless the page is `served` by a program, which may choose one. Where no picture shows any of it, one more look tells whether there is anything to say."""
-    unseen = served or not any(apart.seen.values())
+    unseen = not any(apart.seen.values())
     return any(note not in apart.old.problems for note in apart.new.problems) or any(
-        change.kind == "own" and change.facts != [Fact("file", "", "")] and (unseen or not change.facts or any(fact.name in RESTLESS for fact in change.facts)) or change.facts == [Fact("picture", "", "")]
+        change.kind == "own" and (served or change.facts != [Fact("file", "", "")] and (unseen or not change.facts or any(fact.name in RESTLESS for fact in change.facts))) or change.facts == [Fact("picture", "", "")]
         for change in apart.changes)
 
 

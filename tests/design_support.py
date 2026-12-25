@@ -143,7 +143,7 @@ def server(answers):
             self.send_response(words if isinstance(words, int) else 302 if leads else 200 if words else 404)
             if leads:
                 self.send_header("Location", words)
-            self.send_header("Content-Type", "text/html" if self.path == "/" or body.startswith(b"<!doctype html>") else "application/json")
+            self.send_header("Content-Type", "text/html" if self.path == "/" or body.startswith(b"<!doctype html>") else "image/svg+xml" if body.startswith(b"<svg") else "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

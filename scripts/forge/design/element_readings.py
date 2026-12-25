@@ -87,7 +87,7 @@ class Readings:
         self.old, self.new, self.pairs, self.olds, self.news = old, new, pairs, olds, news
         self.screens = screens  # From where to where a reader sees either page, if this is a stop and not the whole of it.
         self.now = {was: at for at, was in pairs.items()}
-        self.names = tuple(name for part in new.names for name in part)
+        self.names = new.every_name
         self.below, self.held = held_by(new.kin), held_by(old.kin)  # What each element of the new page holds, and of the old one.
         self.root = next(iter(new.kin))
         self._looks: dict[int, dict[str, tuple[str, str]]] = {}

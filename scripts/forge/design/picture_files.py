@@ -39,10 +39,10 @@ def _any(answers: Iterable[bool | None]) -> bool | None:
     return True if True in every else None if None in every else False
 
 
-def replaced(old: Visit, new: Visit, names: tuple[str, ...], files: Collection[str] | None, served: bool, redrawn: bool) -> dict[int, bool | None]:
+def replaced(old: Visit, new: Visit, files: Collection[str] | None, served: bool, redrawn: bool) -> dict[int, bool | None]:
     """For all that show a picture whether that is another one, or None where nobody knows. `files` are those that changed, unless programs have `served` both pages, and None where nobody knows those
     either. A canvas that cannot be read, or a picture that a script made, is the same where scripts have `redrawn` theirs from the same."""
-    ours = [(f"/{file.lstrip('/')}".casefold(), file) for file in files or ()]
+    names, ours = new.every_name, [f"/{file.lstrip('/')}".casefold() for file in files or ()]
     inside = {address for address in old.frames.keys() | new.frames.keys() if old.frames.get(address) != new.frames.get(address)}
     shown = _addresses(new, names)
     stray = inside - set().union(*(addresses for at, addresses in shown.items() if new.kin[at].tag in FRAMES))  # In a page inside one of those.
@@ -55,7 +55,7 @@ def replaced(old: Visit, new: Visit, names: tuple[str, ...], files: Collection[s
             elif served:
                 answers.append(_other(old.pictures, new.pictures, address) if kin.tag not in FRAMES else False)
             elif path := server_path(address).casefold():
-                answers.append(any(name.endswith(path) for name, _ in ours))
+                answers.append(any(file.endswith(path) for file in ours))
         if kin.tag in FRAMES:
             answers.append(bool(stray or inside & shown.get(at, set())))
         if kin.tag == "canvas":
