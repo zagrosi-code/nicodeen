@@ -37,7 +37,7 @@ runs.
 Use nicodeen to upgrade Next.js.
 ```
 
-1. **Your checks run first,** so that a test which fails today isn't blamed on the upgrade.
+1. **Your checks run first,** so a test that fails today isn't blamed on the upgrade.
 2. **It plans the steps,** one major version at a time, with what each one mends, what holds it back
    and where your code uses the package. A version that another of your packages refuses has to wait.
 3. **It reads the migration notes** and holds each breaking change against your code.
@@ -76,7 +76,7 @@ so does nicodeen. For the list alone, add “change nothing”.
 
 ## See what a step broke
 
-After each step you see the checks beside those from before it:
+After each step you see the checks beside those from before:
 
 ```text
 Moved (1): npm:chalk 4.1.2 -> 5.6.2
@@ -86,8 +86,8 @@ broken: npm test: it passed before the step and fails now (1.854 s, 2 tests)
 passes: npm run lint (1.428 s)
 ```
 
-nicodeen also stops when fewer tests ran than before, when the lockfile doesn't fit the manifest, and
-when other packages than those in the lockfile are installed, since the checks would then prove nothing.
+nicodeen also stops when fewer tests ran than before, the lockfile doesn't fit the manifest, or other
+packages than the lockfile's are installed: the checks would then prove nothing.
 
 ## What it reads, and whom it asks
 
@@ -95,13 +95,13 @@ It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requ
 workspaces. Without a lockfile nobody knows which versions you have, and it says so, as it does for
 packages of Cargo, Go and others, which it can't look up.
 
-Names and versions of public packages go to npm or PyPI and to the vulnerability database
+Names and versions of public packages go to npm or PyPI and the vulnerability database
 [OSV](https://osv.dev). A name that your settings, lockfiles or workflows tie to a private registry or
 scope stays here and is listed as not checked. If such a registry also passes public packages on, say
 which ones are public. [Files and privacy](/files-and-privacy#what-it-sends-and-when) has the rest.
 
-Before an install, what came along is checked in the lockfile. Python's tools need more care: to lock a
-package that has only its source, they run its setup code. nicodeen checks such packages first.
+Before an install, what came along is checked in the lockfile. Locking a Python package that has only its
+source runs its setup code, so nicodeen checks such packages first.
 
 “Fine” is no promise. Nobody knows of new malware until someone finds it, so a version less than a
 day old always says “look first”.
@@ -116,8 +116,11 @@ python3 "$helper" packages outdated --pretty
 python3 "$helper" packages upgrade next --to 15 --pretty
 ```
 
-`--changed` checks what your branch added or moved, as a reviewer would want: what was true of the
-version before too, such as its licence, is only noted. It ends with exit code 0 only when every package
-is fine, so a CI job can use it; let `actions/checkout` fetch the whole history there (`fetch-depth: 0`),
-since it compares with the point where the branch began. For a push to `main` itself, add `--base HEAD^`.
-Answers are kept for six hours, with their date shown; `--fresh` asks again.
+`--changed` checks what your branch added or moved; what was true of the version before too, such as its
+licence, is only noted. It also names a Dockerfile, script or workflow that may install something else now,
+but it follows a variable only inside one file. Where another, such as `compose.yml` or `.env`, says what to
+install, look yourself.
+
+Exit code 0 means every package it saw is fine, so a CI job can use it; let `actions/checkout` fetch the
+whole history (`fetch-depth: 0`), since it compares with where the branch began. For a push to `main`, add
+`--base HEAD^`. Answers are kept for six hours, with their date shown; `--fresh` asks again.
