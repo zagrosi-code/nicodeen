@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import replace
 
 from .addresses import addresses, join_address
 from .caller_checks import Door
@@ -62,14 +63,17 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 yield from (Door(verb, path, name, sources.line(name, spans[0][0]), f"{text[found.start():close]}\n{behind.text}", behind.front, behind.missing, opening=found.start("open")) for path in paths)
     own = [match for match in RUST_OWN.finditer(bare) if text.startswith("/", match.end("open"))]
     for match, after in zip(own, [*own[1:], None]):  # A macro that the project made itself, `route!(POST "/orders", serve: create)`, names last what answers.
-        within = code.end(next(code.around(match.start("verb")), len(bare)))
+        opening = next(code.around(match.start("verb")), len(bare))
+        within, macro = code.end(opening), re.search(r"(\w+)!\s*\Z", bare[max(0, opening - 80):opening])
         said = text[match.start("verb"):min(within, after.start()) if after else within]
         flat = code.flat(match.end(), match.start("verb") + len(said)).rstrip(" \t\n,;")
         if not flat:
             continue  # `log!(GET "/orders")` names nothing that answers.
         at = match.end() + max(flat.rfind(",") + 1, flat.rfind("=>") + 2)
+        told = flat[:max(flat.rfind(","), flat.rfind("=>"), 0)].strip(" \t\n,")
         behind = sources.follow(name, code, [(entry.end() if (entry := RUST_ENTRY.match(bare, at)) else at, match.end() + len(flat))])
-        yield Door(match["verb"], text[match.end("open"):match.end() - 1], name, sources.line(name, match.start("verb")), f"{said}\n{behind.text}", behind.front, behind.missing)
+        door = Door(match["verb"], text[match.end("open"):match.end() - 1], name, sources.line(name, match.start("verb")), f"{said}\n{behind.text}", behind.front, behind.missing)
+        yield replace(door, missing=f"{macro[1]}!") if told and macro and not (door.check or door.missing) else door  # Only the macro knows what `scopes: ORDERS_WRITE` asks for.
     for match in RUST_ATTRIBUTE.finditer(bare):
         given = text[match.start("open"):code.end(match.start("open"))]
         if path := re.search(r"\"([^\"]*)\"", given):

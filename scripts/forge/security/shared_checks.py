@@ -8,7 +8,7 @@ from typing import Any
 
 from ..testing import line_mutants as _line_mutants
 from .addresses import addresses
-from .caller_checks import CHECK, CHECK_TEXT, PUBLIC
+from .caller_checks import CHECK, CHECK_TEXT, OPTIONAL, PUBLIC
 from .project_code import NO_NAME, WORD, Sources
 from .route_files import ROUTE_CALL
 from .scanned_code import hashed, short_code
@@ -64,6 +64,8 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
                 under = (addresses(code, *spans[0], False) or [""])[0].rstrip("/*") if spans else ""
                 # A bare `auth` in a list of arguments is a check, unless it is the router for /auth.
                 call = f",{code.text[opening + 1:code.end(opening)]}" + ("" if under.endswith("auth") else ",")
+                if OPTIONAL.search(call):  # It lets everyone through.
+                    continue
                 note = f", for {under}" if under else ""
                 own, first = sources.follow(name, code, spans)[:2]
                 whole = "\n".join([call, first, "" if ROUTE_CALL.search(own) else own])  # The routes it stands in front of are no part of a check.

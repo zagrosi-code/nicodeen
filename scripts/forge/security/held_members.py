@@ -11,13 +11,14 @@ import sys
 
 from . import constants as _constants
 from . import meanings as _meanings
-from .meanings import before, behind
+from .meanings import Unsure, before, behind
 from .scanned_code import Code, first_mark
 
 Words = tuple[str, ...]
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
 ALONG = re.compile(r"(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*")
 BLANK = re.compile(r"\s*")
+FUNCTION = re.compile(r"(?:async\b\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()]*)*\)\s*(?::[^={}]*)?(?:=>|\{)|[\w$]+\s*=>)|lambda\b")
 KIND = re.compile(r"\s*[?!]?\s*:\s*(?P<kind>[A-Z][\w$]*)(?=\s*(?:[,;)=\n]|\Z))")
 KEPT = re.compile(r"(?<![\w$.])(?:(?:private|public|protected|readonly|override)\s+)+\Z")  # A parameter that is a member as well.
 FIELD = re.compile(r"(?:^|[;{}\n])\s*(?:@[\w$.]+\s*(?:\(\s*\))?\s*)*(?P<marks>(?:(?:private|public|protected|readonly|static|declare|override|async|abstract|accessor|get|set)\s+|\*\s*)*)\Z")
@@ -184,3 +185,37 @@ def _script(code: Code, begins: int, start: int, after: int) -> tuple[str, int] 
     if re.compile(r"\s*\??\s*(?:<[^();]*>\s*)?\(").match(code.flat(after, min(len(bare), after + 600))):
         return "method", start
     return ("value", value) if value is not None else ("kind", after) if re.compile(r"\s*[?!]?\s*(?:[:;}]|\n)").match(bare, after) else ("", start)
+
+
+def gives_back(code: Code, at: int) -> list[tuple[int, int]]:
+    """From where to where each expression goes that the function which begins here gives back, without those of the functions in it."""
+    named = None if FUNCTION.match(code.bare, at) or code.bare.startswith("async def", at) else re.compile(r"(?:(?:const|let|var)\s+)?[\w$]+").match(code.bare, at)
+    start = at if not named or (given := _constants.value(code, named.end())) is None else given
+    if arrow := re.compile(r"(?:async\s*)?(?:[\w$]+|\((?:[^()]|\([^()]*\))*\)\s*(?::[^={}]*)?)\s*=>\s*(?!\{)").match(code.bare, start):
+        if code.bare[arrow.end():arrow.end() + 1] != "(" or FUNCTION.match(code.bare, arrow.end()):
+            return [(arrow.end(), code.until(arrow.end()))]
+        return [(arrow.end() + 1, code.end(arrow.end()))]
+    if code.python:
+        body = code.bare.rfind("\n", 0, start) + 1
+        end = _meanings.python_block(code, body, start)
+    elif (opening := _body(code, start)) is None:
+        raise Unsure(code.bare[at:at + 40])
+    else:
+        body, end = opening, code.closing[opening]
+    found = [BLANK.match(code.bare, match.end()).end() for match in re.compile(r"(?<![\w$.])(?:return|yield)\b").finditer(code.bare, body, min(end, len(code.bare)))
+             if (_constants.block_around(code, match.start())[0] if code.python else _meanings.function_around(code, match.start())[0]) == body]
+    return [(begins, code.until(begins)) for begins in found]
+
+
+def _body(code: Code, start: int) -> int | None:
+    """Where the body of the function opens that begins here."""
+    if alone := re.compile(r"(?:async\s+)?[\w$]+\s*=>\s*(?=\{)").match(code.bare, start):
+        return alone.end() if alone.end() in code.closing else None
+    takes = re.compile(r"(?:async\s+)?(?:function\b\s*\*?\s*)?[\w$]*\s*(?:<[^(){};]*>\s*)?(?=\()").match(code.bare, start)
+    at = behind(code, code.closing[takes.end()] + 1) if takes and takes.end() in code.closing else -1
+    while at >= 0 and (step := re.compile(r"[;{(\[]").search(code.bare, at)) and step[0] != ";":
+        after = behind(code, code.closing.get(step.start(), len(code.bare)) + 1)
+        if step[0] == "{" and code.bare[after:after + 1] not in tuple("{>|&[="):
+            return step.start()
+        at = after
+    return None

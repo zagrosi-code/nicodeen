@@ -9,8 +9,9 @@ from collections.abc import Callable
 import re
 from typing import NamedTuple
 
+from .held_members import FUNCTION
 from .scanned_code import Code, short_code
-from .script_names import CLASS, FUNCTION, PLAIN
+from .script_names import CLASS, PLAIN
 
 FRONT = re.compile(r"\s*(?:(?:await|new|return)\s+|&|\.\.\.|[A-Za-z_]\w*\s*=(?!=)\s*)*")
 NAME = re.compile(r"(?P<word>[A-Za-z_$][\w$]*(?:\s*(?:[?!]?\.|::)\s*[A-Za-z_$][\w$]*)*)(?:\s*(?:::\s*)?<[^()]*>)?\s*(?P<open>\()?")

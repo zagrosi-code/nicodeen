@@ -23,6 +23,7 @@ MOUNT = re.compile(r"\.\s*(?:use|route)\s*(?P<open>\()")
 ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b(?!\s*\??\.)[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
 PARAM = re.compile(r"\.\s*param\(\s*[\"'`](\w+)[\"'`]\s*,")  # `app.param("user", find)` puts there what the address names, and not who is calling.
+INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app.get(…)`
 LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
 HANDLED = re.compile(r"\bhandler\b")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
@@ -59,7 +60,7 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
             spans = code.parts(opening)
             if link in ("basePath", "prefix") and spans:
                 prefix = "".join(addresses(code, *spans[0], True)[:1])
-            elif link in ("use", "guard") and spans and code.bare[spans[0][0]] not in "\"'`":
+            elif (link == "use" or link == "guard" and len(spans) == 1) and spans and code.bare[spans[0][0]] not in "\"'`":
                 asks += code.text[at:code.end(opening) + 1]
         if (name := match["name"]) and (later := re.search(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*prefix\s*(\()", code.bare)) and (spans := code.parts(later.start(1))):
             prefix = "".join(addresses(code, *spans[0], True)[:1])  # Koa's `router.prefix("/users")` holds for all routes of the router.
@@ -121,10 +122,13 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             given = _meanings.place(code, match[0], match.start("on")) if on in names else -1
             chains.extend((sure, scope, match.end()) for scope in _meanings.scopes_of(mounted, on, given) or _meanings.scopes_of(made, on, given)[-1:] or [Scope(0, 0, on)])
     hono, scope_ends = "hono" in code.text.lower(), {scope.given: end for scope, end in own}  # Where a router is made, its own chain has said how it begins.
+    inside: dict[int, tuple[str, str, str]] = {}  # Elysia's `.guard({ beforeHandle: signedIn }, (app) => app.get(…))`: how it calls the application there, and what holds for that.
     for sure, scope, start in chains:
         begins, path = scope.prefix, None
         last: list[str] = []  # Where a method names no address, Hono takes the one before: `.get("/orders", list).post(add)`.
         asks = scope.asks
+        if guarded := next((inside[at] for at in code.around(start) if at in inside), None) if inside else None:
+            begins, asks = (join_address(guarded[1], begins), guarded[2] + asks) if guarded[0] == scope.name else (begins, asks)
         links = list(code.links(start))
         for link, at, opening in links:
             spans = code.parts(opening)
@@ -166,7 +170,10 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             if not sure and not (places and ASKED.match(code.bare, rest[-1][0])):
                 break
             if not places:
-                if link in ("use", "guard", "onBeforeHandle", "derive") and shape not in "\"'`":
+                if link == "guard" and rest:
+                    if own_name := INNER.match(code.bare, *rest[-1]):
+                        inside[opening] = own_name[1], begins, asks + code.text[slice(*first)]
+                elif link in ("use", "guard", "onBeforeHandle", "derive") and shape not in "\"'`":
                     asks += call  # It stands in front of the rest of the chain.
                 continue
             behind = sources.follow(name, code, rest)

@@ -16,15 +16,14 @@ import sys
 from . import constants as _constants
 from . import held_members as _held_members
 from . import meanings as _meanings
-from .held_members import BLANK, KIND, WORD
+from .held_members import BLANK, FUNCTION, KIND, WORD, gives_back
 from .meanings import NoFunction, Unsure
 from .module_files import IMPORTED, ModuleFiles
+from .python_views import GIVES, SET, VIEW
 from .scanned_code import Code
 
 Place = tuple[str, int]  # A file and where in it.
 STEPS = 16  # From file to file, and from a name to what it is given.
-ANSWERS = ("get", "post", "put", "patch", "delete", "list", "create", "retrieve", "update", "partial_update", "destroy")  # The methods that answer in a class of Python,
-VIEWS = frozenset(("View", "APIView", "GenericAPIView", "MethodView"))  # and the classes of packages that write none of them.
 SELF = frozenset({"this", "self", "cls"})
 PLAIN = re.compile(r"(?:[rRbBfFuU]{0,2}(?P<quote>\"\"\"|'''|[\"'`])[^\"'`]*(?P=quote)|/[^/\n]+/\w*|-?\d[\w.]*|(?:true|false|null|undefined|nil|None|True|False)\b)\s*;?\s*\Z")
 WHOLE = re.compile(r"\bexport\s+default\s+|\bmodule\.exports\s*=(?!=)\s*")
@@ -34,7 +33,6 @@ HANDS = re.compile(r"(?<![\w$.])(?:module\s*\.\s*)?exports\b(?!\s*(?:\.\s*[\w$]+
 FROM = re.compile(r"\s*from\b")
 ALSO = re.compile(r"(?<![\w$.])([\w$]+)\s*=\s*(?:exports\s*=\s*)?module\s*\.\s*exports\s*=\s*(?:exports\s*=\s*)?\Z")
 FRONT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[\w$]+)*\s*[?!]?\Z")  # What stands in front of `.list = open`.
-FUNCTION = re.compile(r"(?:async\b\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()]*)*\)\s*(?::[^={}]*)?(?:=>|\{)|[\w$]+\s*=>)|lambda\b")
 CLASS = re.compile(r"(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b\s*(?!extends\b)(?P<name>[\w$]*)\s*(?:<[^{]*?>\s*)?(?:\((?P<bases>[^)]*)\)|extends\s+(?P<base>[\w$.]+))?")
 NAMED = re.compile(r"(?:await\s+)?(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*)\s*(?:<[^()]*>\s*)?(?P<open>\()?")
 TYPE = re.compile(r"\s*(?:!|(?:as|satisfies)\b[^;,()]*)?\s*;?\s*\Z")  # What can follow a value of TypeScript and changes nothing: `as const`.
@@ -167,9 +165,9 @@ class ScriptNames:
             if len(given) > 1 or not kind or not rest:
                 raise Unsure(name)
             return self._typed(file, kind["kind"], at, rest, steps - 1)
-        bases = [own["base"]] if own["base"] else [base for part in (own["bases"] or "").split(",") if (base := re.sub(r"\[.*", "", part).strip()) and "=" not in base and base not in ("object", "ABC", "abc.ABC")]
+        bases = self._bases(own)
         for base in bases:
-            if name in ANSWERS and base.rpartition(".")[2] in VIEWS and self.outside(file, base.partition(".")[0], at):
+            if name in (*VIEW, *SET) and name not in GIVES.get(base.rpartition(".")[2], (name,)) and self.outside(file, base.partition(".")[0], at):
                 continue
             above = self._sure(self._name(file, base.split("."), at, steps - 1), [base])
             if found := self._held(*above, words, steps - 1, True):
@@ -177,6 +175,12 @@ class ScriptNames:
                     raise Unsure(name)
                 return found
         return None
+
+    @staticmethod
+    def _bases(own: re.Match[str]) -> list[str]:
+        """What a class extends."""
+        named = [own["base"]] if own["base"] else [re.sub(r"\[.*", "", part).strip() for part in (own["bases"] or "").split(",")]
+        return [base for base in named if base and "=" not in base and base not in ("object", "ABC", "abc.ABC")]
 
     @functools.cache
     def _class(self, file: str, at: int, begins: int) -> tuple[int, bool]:
@@ -280,14 +284,26 @@ class ScriptNames:
         return self._value(file, value, end, rest, steps - 1) if value != start else self._name(file, words, start, steps - 1)
 
     @functools.cache
-    def inherits(self, file: str, at: int) -> bool:
-        """Whether the class of Python that stands here may answer with a method that it has from a base. One outside the project can have any."""
-        end = self._class(file, at, at)[0]
+    def inherits(self, file: str, at: int, name: str) -> bool:
+        """Whether the class of Python that stands here certainly has a method from another one of the project."""
         try:
-            found = [self._held(file, at, [name], STEPS, True) for name in ANSWERS]
+            found = self._held(file, at, [name], STEPS, True)
         except Unsure:
-            return True
-        return any(one and not (one[0] == file and at < one[1] < end) for one in found)
+            return False
+        return bool(found) and not (found[0] == file and at < found[1] < self._class(file, at, at)[0])
+
+    @functools.cache
+    def ready_made(self, file: str, at: int, steps: int = STEPS) -> tuple[str, ...]:
+        """The classes of packages that the class of Python here extends, also through others of the project, and those of which nobody can tell what they are."""
+        found: list[str] = []
+        for base in self._bases(CLASS.match(self.read(file).bare, at)):
+            try:
+                above = None if self.outside(file, base.partition(".")[0], at) else self._sure(self._name(file, base.split("."), at, steps), [base])
+            except Unsure:
+                above = None
+            known = above and steps and CLASS.match(self.read(above[0]).bare, above[1])
+            found += self.ready_made(*above, steps - 1) if known else [base.rpartition(".")[2]]
+        return tuple(dict.fromkeys(found))
 
     def outside(self, file: str, name: str, at: int | None) -> bool:
         """Whether a name certainly comes from a package at a place of a file."""
@@ -456,37 +472,3 @@ def made_there(code: Code, at: int) -> tuple[int, int] | None:
     if given is None and call and call["open"] and bare[_meanings.behind(code, code.end(call.start("open")) + 1):][:1] in ("{", ":"):
         return None  # A method, `list(req, res) {`.
     return start, code.until(start)
-
-
-def gives_back(code: Code, at: int) -> list[tuple[int, int]]:
-    """From where to where each expression goes that the function which begins here gives back, without those of the functions in it."""
-    named = None if FUNCTION.match(code.bare, at) or code.bare.startswith("async def", at) else re.compile(r"(?:(?:const|let|var)\s+)?[\w$]+").match(code.bare, at)
-    start = at if not named or (given := _constants.value(code, named.end())) is None else given
-    if arrow := re.compile(r"(?:async\s*)?(?:[\w$]+|\((?:[^()]|\([^()]*\))*\)\s*(?::[^={}]*)?)\s*=>\s*(?!\{)").match(code.bare, start):
-        if code.bare[arrow.end():arrow.end() + 1] != "(" or FUNCTION.match(code.bare, arrow.end()):
-            return [(arrow.end(), code.until(arrow.end()))]
-        return [(arrow.end() + 1, code.end(arrow.end()))]
-    if code.python:
-        body = code.bare.rfind("\n", 0, start) + 1
-        end = _meanings.python_block(code, body, start)
-    elif (opening := _body(code, start)) is None:
-        raise Unsure(code.bare[at:at + 40])
-    else:
-        body, end = opening, code.closing[opening]
-    found = [BLANK.match(code.bare, match.end()).end() for match in re.compile(r"(?<![\w$.])(?:return|yield)\b").finditer(code.bare, body, min(end, len(code.bare)))
-             if (_constants.block_around(code, match.start())[0] if code.python else _meanings.function_around(code, match.start())[0]) == body]
-    return [(begins, code.until(begins)) for begins in found]
-
-
-def _body(code: Code, start: int) -> int | None:
-    """Where the body of the function opens that begins here."""
-    if alone := re.compile(r"(?:async\s+)?[\w$]+\s*=>\s*(?=\{)").match(code.bare, start):
-        return alone.end() if alone.end() in code.closing else None
-    takes = re.compile(r"(?:async\s+)?(?:function\b\s*\*?\s*)?[\w$]*\s*(?:<[^(){};]*>\s*)?(?=\()").match(code.bare, start)
-    at = _meanings.behind(code, code.closing[takes.end()] + 1) if takes and takes.end() in code.closing else -1
-    while at >= 0 and (step := re.compile(r"[;{(\[]").search(code.bare, at)) and step[0] != ";":
-        after = _meanings.behind(code, code.closing.get(step.start(), len(code.bare)) + 1)
-        if step[0] == "{" and code.bare[after:after + 1] not in tuple("{>|&[="):
-            return step.start()
-        at = after
-    return None

@@ -604,6 +604,7 @@
   "scripts/forge/security/module_files.py",
   "scripts/forge/security/project_code.py",
   "scripts/forge/security/python_routes.py",
+  "scripts/forge/security/python_views.py",
   "scripts/forge/security/route_files.py",
   "scripts/forge/security/running_names.py",
   "scripts/forge/security/rust_paths.py",

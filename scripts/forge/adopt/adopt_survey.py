@@ -164,8 +164,8 @@ class _Tests:
         parts = [part for part in own.split("/") if part]
         while parts and parts[0].startswith("${"):  # A test can leave out the language, or what a setting puts in front.
             parts = parts[1:]
-        if not parts:  # An address of which nothing is known is not the first page.
-            return own.strip("/") in ("", "${language}") and any(not KEPT.search(self.text, max(self.text.rfind("\n", 0, one.start()), one.start() - 200), one.start()) for one in HOME.finditer(self.text))
+        if not parts:  # Of an address that is only a name, nobody can say whether a test asks for it.
+            return own.strip("/") not in ("", "${language}") or any(not KEPT.search(self.text, max(self.text.rfind("\n", 0, one.start()), one.start() - 200), one.start()) for one in HOME.finditer(self.text))
         plain = [part for part in parts if re.fullmatch(r"[\w.-]+", part)]
         shape = re.compile("/".join(re.escape(part) if part in plain else r"[^/]+" for part in parts) + r"/?$", re.IGNORECASE)
         return bool(plain) and any(shape.search(path) for path in self.addresses.get(plain[-1].lower(), ()))

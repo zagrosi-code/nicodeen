@@ -14,6 +14,7 @@ import re
 from ..security import addresses as _addresses
 from ..security import constants as _constants
 from ..security import go_routes as _go_routes
+from ..security import held_members as _held_members
 from ..security import meanings as _meanings
 from ..security import project_code as _project_code
 from ..security import python_routes as _python_routes
@@ -107,7 +108,7 @@ class Mounts(Whole):
     def _runs(self, file: str, start: int, end: int, steps: int = 4) -> bool:
         """Whether what stands here is for certain what runs in front of the routes, and no text."""
         code = self.sources.read(file)
-        word = None if _script_names.FUNCTION.match(code.bare, start, end) else NAMED.match(code.bare, start, end)
+        word = None if _held_members.FUNCTION.match(code.bare, start, end) else NAMED.match(code.bare, start, end)
         if not word or not steps:
             return bool(steps)
         flat = code.flat(start, end)
@@ -118,12 +119,12 @@ class Mounts(Whole):
             value = _constants.value(there, named.end()) if named else None
             if value is not None or _script_names.NAMED.match(there.bare, place[1]) and not WRITTEN.match(there.bare, place[1]):  # `const base = config.get("base")`
                 value = place[1] if value is None else value
-                if not _script_names.FUNCTION.match(there.bare, value):
+                if not _held_members.FUNCTION.match(there.bare, value):
                     return self._runs(place[0], value, there.until(value), steps - 1)
             if not called or _script_names.CLASS.match(there.bare, place[1]):
                 return True
             try:
-                return not any(self._text(there.text[slice(*span)]) for span in _script_names.gives_back(there, place[1]))
+                return not any(self._text(there.text[slice(*span)]) for span in _held_members.gives_back(there, place[1]))
             except _meanings.Unsure:
                 return False
         how, _, given = _given(code, word["word"], start)
@@ -135,7 +136,7 @@ class Mounts(Whole):
     @staticmethod
     def _text(what: str) -> bool:
         """Whether an expression looks like one for a text: `"/v1" + path`, `config.get("base")`, `process.env.BASE`."""
-        return not _script_names.FUNCTION.match(what) and (bool(re.search(r"[\"'`?]", what)) or any(TEXT.fullmatch(one) for one in re.findall(r"[\w$]+", what)))
+        return not _held_members.FUNCTION.match(what) and (bool(re.search(r"[\"'`?]", what)) or any(TEXT.fullmatch(one) for one in re.findall(r"[\w$]+", what)))
 
     def _give(self, name: str, code: _scanned_code.Code) -> None:
         """`addOrders(app)` and `require("./orders")(app)`: a function that is given a router adds its routes to that one."""

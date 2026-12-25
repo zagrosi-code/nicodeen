@@ -124,7 +124,8 @@ def listed(report):
     ({"src/routes/a/+page.server.ts": "export const load = async () => 1;\n", "src/routes/a/x.remote.ts": "export const one = query(z.string(), async (id) => 1);\nexport const drop = command(async () => 1);\n",
       "src/routes/b/+server.ts": "export const fallback = async () => 1;\n"}, "ALL /b, LOAD /a, command drop, query one"),
     ({"app/routes/orders/route.tsx": "export const loader = async () => 1;\n", "app/routes/_auth.orders_.$id.tsx": "export async function action() {}\n"}, "ACTION /orders/$id, LOADER /orders"),
-    ({"server/api/orders/[id].delete.ts": "export default defineEventHandler(async (event) => 1);\n", "server/routes/feed.ts": "const feed = eventHandler(() => 1);\nexport default feed;\n"}, "ALL /feed, DELETE /api/orders/[id]"),
+    ({"server/api/orders/[id].delete.ts": "export default defineEventHandler(async (event) => 1);\n", "server/routes/feed.ts": "const feed = eventHandler(() => 1);\nexport default feed;\n",
+      "server/api/ping.ts": "export default (event) => 'pong';\n", "server/api/kinds.ts": "export default { a: 1 };\n"}, "ALL /api/ping, ALL /feed, DELETE /api/orders/[id]"),
     ({"src/pages/api/a.ts": "export const ALL = async () => 1;\n", "src/pages/me.astro": "---\nconst me = Astro.locals.user;\n---\n<p>x</p>\n", "src/pages/index.astro": "<p>x</p>\n",
       "src/actions/index.ts": "export const server = {\n  drop: defineAction({ handler: async () => 1 }),\n};\n"}, "ALL /api/a, GET /me asks, defineAction drop"),
     ({"convex/http.ts": 'const http = httpRouter();\nhttp.route({ path: "/hook", method: "POST", handler: httpAction(async () => 1) });\n', "convex/a.ts": "export const a = authedQuery({});\nexport const b = internalMutation({});\n"}, "POST /hook, authedQuery a asks"),
@@ -189,8 +190,13 @@ def test_a_bracket_that_nothing_closes_stops_nothing(scan, name, text, found):
     ({"api.py": '@app.get("/keys", dependencies=[ServiceToken, Bundle], responses={status.HTTP_401_UNAUTHORIZED: {}})\ndef keys():\n    return []\n'}, "dependencies=[ServiceToken, Bundle]"),
     ({"a.ts": '@Controller("a")\n@UseGuards(RolesGuard)\nclass A {\n  @Roles(["admin"])\n  @Get()\n  a() {}\n}\n'}, "UseGuards(RolesGuard)"),
     ({"a.ts": '@Controller("a")\n@UseGuards(PermissionsGuard)\n@SetMetadata("permissions", ["read"])\nclass A {\n  @Get()\n  a() {}\n}\n'}, "UseGuards(PermissionsGuard)"),
-    ({"a.ts": '@Controller("a")\n@UseGuards(PermissionsGuard)\nclass A {\n  @UseGuards(OwnerGuard)\n  @Get()\n  a() {}\n}\n'}, "UseGuards(OwnerGuard)")],
-    ids=["script", "go", "a list of dependencies", "a guard told by a decorator", "a guard told by metadata", "a guard beside one that nothing tells"])
+    ({"a.ts": '@Controller("a")\n@UseGuards(PermissionsGuard)\nclass A {\n  @UseGuards(OwnerGuard)\n  @Get()\n  a() {}\n}\n'}, "UseGuards(OwnerGuard)"),
+    ({"a.ts": '@Controller("a")\n@UseGuards(AdminRoleGuard)\nclass A {\n  @Get()\n  a() {}\n}\n'}, "UseGuards(AdminRoleGuard)"),
+    ({"a.ts": '@Controller("a")\n@UseGuards(OptionalAuthGuard)\nclass A {\n  @UseGuards(OwnerGuard)\n  @Get()\n  a() {}\n}\n'}, "UseGuards(OwnerGuard)"),
+    ({"s.js": 'const app = express();\napp.get("/me", optionalAuth, (req, res) => {\n  if (!req.user) return res.sendStatus(401);\n  res.json(req.user);\n});\n'}, "401"),
+    ({"urls.py": 'from views import Hook\nurlpatterns = [path("hook/", Hook.as_view())]\n', "views.py": "from rest_framework.views import APIView\n\n\nclass Hook(APIView):\n    permission_classes = ()\n\n    def post(self, request):\n        log(request.user)\n        verify_signature(request)\n"}, "verify_signature")],
+    ids=["script", "go", "a list of dependencies", "a guard told by a decorator", "a guard told by metadata", "a guard beside one that nothing tells", "a guard that names who may",
+         "a guard beside an optional one", "a refusal behind an optional one", "a signature where everyone may call"])
 def test_what_asks_is_named_beside_words_that_do_not(scan, files, check):
     assert [row["check"] for row in scan(files)["doors"]] == [check]
 
@@ -219,7 +225,11 @@ def test_code_that_answers_nobody_is_no_door(scan):
     ("if (isWithinUsersLimit(count)) return;", False), ("if (!isLoginEnabled()) return;", False), ("redirect(authorizeUrl(client));", False), ("const authors = getAuthors();", False), ("const user = getUserOrThrow(request);", True),
     ("const header = get_authorization_header(request);", True), ("const data = getAuthorizationData(request);", True), ("redirect(getAuthorizationUrl(request));", False), ("const all = getAllBlogAuthors();", False),
     ("return Response.json(auth.providers);", False), ("if (hasUsers()) return;", False), ("if (!session.hasUser()) return;", True), ("use(isApiKeyAuthEnabledMiddleware);", False), ("if (auth.isErrNotFound(e)) return;", False), ("check_limit_login(ip);", False), ("if (!isSmsLoginSupported()) return;", False),
-    ("const source = auth.getSourceByName(name);", False), ("const user = auth.getUserByToken(token);", True), ("return Response.json({ authorization_servers: [] });", False), ("if (isErr(e) && IsErrFileForbidden(e)) return;", False)])
+    ("const source = auth.getSourceByName(name);", False), ("const user = auth.getUserByToken(token);", True), ("return Response.json({ authorization_servers: [] });", False), ("if (isErr(e) && IsErrFileForbidden(e)) return;", False),
+    ("if (isStatusError(e)) retry();", False), ("if (isUnknownError(e, Code.Forbidden)) retry();", False), ("save({ allowEmbedSession: true });", False), ("checkOAuthSettings();", False), ("if (isAuthRoute(request.url)) skip();", False),
+    ("await verifyCodeUnauthenticated(body.code);", False), ("await handleUnauthenticatedWebhook(body);", False), ("checkLimitUnauthenticated(ip);", False), ("validateCheckoutSessionRequest(body);", False), ("handlers.set(CheckRunEventWebhook);", False),
+    ("const devices = await Authenticator.list();", False), ("const one: AuthenticatedMeResponse = {};", False), ("if (isSystemWebhook) skip();", False), ("if (user.isOAuth2()) skip();", False), ("const kind = auth.PAM;", False), ("await auth.sealVisitor(app);", False),
+    ("if (isClearingSignature) clear();", False), ("if (!isValidSignature(text)) return;", True), ("const id = auth.UserID(request);", True), ("if (!isSuperuser) return;", True), ("if (!isLogIn()) return;", True), ("if (!verifyWebHook(text)) return;", True)])
 def test_a_check_is_told_from_its_look_alikes(scan, body, asks):
     assert doors(scan({"app/api/x/route.ts": f"export async function POST(request: Request) {{\n  {body}\n}}\n"})) == [("POST /api/x", asks)]
 
@@ -243,12 +253,61 @@ def test_a_check_is_told_from_its_look_alikes(scan, body, asks):
     {"urls.py": 'from views import Login\nurlpatterns = [path("login/", Login.as_view())]\n', "views.py": "class Login(BaseView):\n    auth_required = False\n\n    def get(self, request):\n        return page(request)\n"},
     {"app.py": '@app.post("/login")\ndef login():\n    session["user_id"] = find(request.form["name"])["id"]\n    return "ok"\n'},
     {"s.js": 'const app = express();\napp.delete("/session", (req, res, next) => next(req.headers.authorization ? "route" : undefined), (req, res) => res.end());\n'},
-    {"s.js": 'const app = express();\napp.param("user", find);\napp.get("/users/:user", (req, res) => res.json(req.user));\n'}],
+    {"s.js": 'const app = express();\napp.param("user", find);\napp.get("/users/:user", (req, res) => res.json(req.user));\n'},
+    {"a.ts": '@Controller("a")\nclass A {\n  @UseGuards(OrderUidGuard, OptionalAuthGuard)\n  @Get(":uid")\n  a(@Req() req) {\n    return find(req.user);\n  }\n}\n'},
+    {"s.ts": 'import { auth } from "./auth";\nconst router = new Router();\nrouter.post("files.info", auth({ optional: true }), (ctx) => find(ctx.state.auth.user));\n',
+     "auth.ts": "export function auth(options = {}) {\n  return (ctx, next) => {\n    if (!ctx.token && !options.optional) throw new UnauthenticatedError();\n    return next();\n  };\n}\n"},
+    {"app.py": '@app.get("/feed")\n@jwt_required(optional=True)\ndef feed():\n    return page(get_jwt_identity())\n'},
+    {"app/api/x/route.ts": "export async function GET(request: Request) {\n  const { user } = await getOptionalSession(request);\n  return Response.json(page(user));\n}\n"},
+    {"urls.py": 'from views import Join\nurlpatterns = [path("join/", Join.as_view())]\n', "views.py": "from rest_framework.views import APIView\n\n\nclass Join(APIView):\n    permission_classes = ()\n\n    def post(self, request):\n        if full():\n            return Response(status=403)\n        return Response(shown(request.user))\n"},
+    {"urls.py": 'from views import Login\nurlpatterns = [path("login/", Login.as_view())]\n', "views.py": "from django.views import View\n\n\nclass Login(View):\n    auth_required = False\n\n    def get(self, request):\n        return onward() if request.user.is_authenticated else page()\n"},
+    {"src/main.rs": 'fn app() -> Router {\n    Router::new().route("/purge", get(purge))\n}\n\nasync fn purge(org: OrgIdGuard) {\n    let held = EntryMapGuard::new();\n}\n'},
+    {"a.ts": '@Controller("a")\n@Authenticated()\nclass A {\n  @Authenticated({ public: true })\n  @Get("ping")\n  ping() {}\n}\n'},
+    {"a.ts": '@Controller("a")\nclass A {\n  @Post("/login", { skipAuth: true })\n  login(req: AuthenticatedRequest) {}\n}\n'},
+    {"api.py": '@app.get("/pages", auth=[Token(), AllowAnonymous()])\ndef pages(request):\n    return shown(request.user)\n'},
+    {"main.go": 'func f() {\n\tr := gin.Default()\n\tr.GET("/keys", webAuth.AllowOAuth2, keys)\n}\nfunc keys(c *gin.Context) {\n\tif errors.Is(find(c), ErrPermissionDenied) {\n\t\tc.Status(404)\n\t}\n}\n'},
+    {"app.py": '@app.get("/hooks")\ndef hooks():\n    from shop.auth.helper import Helper\n    return Helper.all()\n'}],
     ids=["comments", "allow any", "allow any class", "path", "throttle", "group's name", "limits", "for everyone", "told by no decorator", "described", "described in Python", "own name", "own name in a table", "a method's name",
-         "a package of handlers", "an error", "switched off", "signs in", "sends the others on", "whom the address names"])
+         "a package of handlers", "an error", "switched off", "signs in", "sends the others on", "whom the address names", "an optional guard", "a check told to be optional", "an optional token", "an optional session",
+         "a refusal for another reason where everyone may call", "a name where nobody has to sign in", "a guard of something else",
+         "a decorator told to be public", "a route that skips it", "one of a list lets everyone in", "what is allowed and what another refused", "an import"])
 def test_words_about_a_check_are_none(scan, files):
     [row] = scan(files)["doors"]
     assert row["check"] is None
+
+
+ASKED = "        if not request.user.is_authenticated:\n            return HttpResponseForbidden()\n"
+VIEWS = "from django.views.generic import DeleteView, DetailView, FormView, ListView, TemplateView, View\nfrom django.views.generic.detail import SingleObjectMixin\nfrom rest_framework import generics, mixins, viewsets\nfrom shop_kit import JsonView\n"
+
+
+@pytest.mark.parametrize("base,methods,view,said", [
+    ("SingleObjectMixin, View", "post", "", "asks"), ("Panel", "get", "", "asks"), ("mixins.ListModelMixin, generics.GenericAPIView", "get", "", "asks"), ("generics.CreateAPIView", "post", "", "asks"),
+    ("generics.CreateAPIView", "create", "", "asks"), ("generics.UpdateAPIView", "put", "", "open"), ("generics.UpdateAPIView", "update", "", "asks"), ("FormView", "get post", "", "asks"), ("FormView", "post", "", "open"),
+    ("ListView", "post", "", "open"), ("DeleteView", "get post", "", "open"), ("viewsets.ViewSet", "list retrieve", "set", "asks"), ("viewsets.ModelViewSet", "destroy", "set", "open"),
+    ("viewsets.ModelViewSet", "destroy", '{"delete": "destroy"}', "asks"), ("viewsets.ModelViewSet", "destroy", '{"get": "list", "delete": "destroy"}', "open"), ("JsonView", "post", "", "not found: JsonView"), ("Panel, JsonView", "get post", "", "not found: JsonView")])
+def test_a_ready_made_class_answers_what_nobody_wrote(scan, base, methods, view, said):
+    text = f"{VIEWS}\n\nclass Panel(TemplateView):\n    pass\n\n\nclass Orders({base}):\n" + "\n".join(f"    def {method}(self, request):\n{ASKED}        return show(request)\n" for method in methods.split())
+    route = 'router.register("orders", Orders)' if view == "set" else f'path("orders/", Orders.as_view({view}))'
+    [row] = scan({"shop/views.py": text, "shop/urls.py": f"from .views import Orders\nurlpatterns = [{route}]\n" if view != "set" else f"from .views import Orders\nrouter = DefaultRouter()\n{route}\n"})["doors"]
+    assert ("asks" if row["check"] else f"not found: {row['not_found']}" if "not_found" in row else "open") == said
+
+
+@pytest.mark.parametrize("files,missing", [
+    ({"src/lib.rs": 'pub const ROUTE: Route = route!(\n    DELETE "/orders/:id",\n    scopes: ORDERS_WRITE,\n    action: action\n);\n\nasync fn action(context: &mut Context) {}\n'}, "route!"),
+    ({"src/lib.rs": 'routes! { DELETE "/orders/:id" => drop }\n\nasync fn drop(context: &mut Context) {}\n'}, None),
+    ({"shop/urls.py": 'api = OrdersRouter("orders")\nurlpatterns = [path("orders/", api.urls)]\n'}, "api.urls")], ids=["a macro told more", "a macro told nothing", "a package's table"])
+def test_what_only_other_code_says_is_not_found(scan, files, missing):
+    [row] = scan(files)["doors"]
+    assert (row["check"], row.get("not_found")) == (None, missing)
+
+
+@pytest.mark.parametrize("text,found", [
+    ("const app = new Elysia({ prefix: '/api' })\n  .guard({ beforeHandle: requireUser }, (app) =>\n    app.post('/orders', () => add()).get('/orders', () => list()))\n  .get('/', () => 'hi');\napp.get('/ping', () => 'pong');\n",
+     "GET /api, GET /api/orders asks, GET /api/ping, POST /api/orders asks"),
+    ("new Elysia()\n  .guard({ body: t.Object({}) }, (app) =>\n    app.guard({ beforeHandle: [requireUser] }, (app) => app.post('/orders', () => add())).get('/open', () => 1))\n  .listen(3000);\n", "GET /open, POST /orders asks"),
+    ("new Elysia().get('/', () => 1).guard({ beforeHandle: requireUser }).get('/orders', () => list());\n", "GET /, GET /orders asks")], ids=["its callback alone", "one in another", "what follows"])
+def test_a_guard_holds_where_it_stands(scan, text, found):
+    assert listed(scan({"src/app.ts": f'import {{ Elysia, t }} from "elysia";\n{text}'})) == found
 
 
 @pytest.mark.parametrize("imported,file,text", [
@@ -358,7 +417,8 @@ def test_each_framework_shows_what_stands_in_front(scan, file, text):
     assert row["file"] == file and row["line"] == (5 if "gate" in text else 3 if ".Use(" in text else 2 if "layout" in file or file.endswith(".rs") else 1)
 
 
-@pytest.mark.parametrize("line", ['// app.use("/admin", requireAdmin);', "app.use(express.json());", 'app.use("/auth", auth);', 'app.use(cors({ credentials: true }));', 'log("app.use(requireAdmin)");'])
+@pytest.mark.parametrize("line", ['// app.use("/admin", requireAdmin);', "app.use(express.json());", 'app.use("/auth", auth);', 'app.use(cors({ credentials: true }));', 'log("app.use(requireAdmin)");',
+                                  "app.use(authMiddleware({ optional: true }));", 'app.use("/", auth.routes());', "app.use(cors(auth.corsConfig(settings)));"])
 def test_what_stands_in_front_and_asks_nobody_is_no_check(scan, line):
     assert scan({"src/app.js": f"{line}\n"})["shared_checks"] == []
 
