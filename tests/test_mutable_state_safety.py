@@ -245,6 +245,9 @@ LOCK_SITES = {
     ("progress.py", "_save_amendment"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("progress.py", "implement_progress"): {"nicodeen-progress.json.lock", "forge-progress.json.lock"},
     ("session_links.py", "_add"): set(),
+    # A run's own, and the one of an answer: both in its folder under the Git directory.
+    **{site: set() for site in (("overnight_run.py", "close"), ("overnight_run.py", "go"), ("unattended.py", "alone"),
+                                ("unattended.py", "running"))},
     **{site: set() for site in (("undo_restore.py", "restore"), ("undo_restore.py", "show"), ("undo_save.py", "current"),
                                 ("undo_save.py", "save"), ("undo_store.py", "open_store"))},  # Its store, outside any plan.
     ("verification.py", "verification_lock"): {".mutable-state.lock"},

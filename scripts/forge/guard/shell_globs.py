@@ -40,7 +40,11 @@ def _split_top(text: str, separator: str) -> list[str]:
 
 
 def braces(text: str) -> list[str]:
-    """Bash brace expansion of comma lists; ranges and lone braces stay literal."""
+    """Bash brace expansion of comma lists, up to the first word too many; ranges and lone braces stay literal."""
+    return [*islice(_expanded(text), CANDIDATES + 1)]
+
+
+def _expanded(text: str) -> Iterator[str]:
     level, start = 0, -1
     for index, char in enumerate(text):
         if char == "{":
@@ -50,8 +54,10 @@ def braces(text: str) -> list[str]:
             level -= 1
             if level == 0 and len(options := _split_top(text[start + 1:index], ",")) > 1:
                 head, tail = text[:start], text[index + 1:]
-                return [expanded for option in options for expanded in braces(head + option + tail)][:CANDIDATES + 1]
-    return [text]
+                for option in options:
+                    yield from _expanded(head + option + tail)
+                return
+    yield text
 
 
 def brace_words(parts: list[tuple[str, Any]]) -> list[list[tuple[str, Any]]]:

@@ -47,6 +47,7 @@ class Shell:
     feed: Shell | None = None
     stdin: list[Value] | None = None
     wrapper: bool = False  # Runs the commands unwrapped after it rather than acting itself.
+    by: Shell | None = None  # The wrapper, shell or `find` that runs it.
     environment: frozenset[str] = frozenset()  # Variables it gets set: as a prefix, through env, or exported.
     prefixed: frozenset[str] = frozenset()  # Of those, the ones its prefix or a wrapper sets; "*" all after env -i.
     heads: tuple[str | None, ...] = ()  # Per argument, the text an unknown one that stays one word starts with.

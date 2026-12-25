@@ -232,6 +232,7 @@ def test_integration_command_names_host_shell_assignments(tmp_path):
     result = forge.actions.implementation_commands(planning, target_dir=target)
     assert result["commands"]["verify_integration"][-4:] == ["--", "python3", "-m", "unittest"]
     assert "Set PYTHONPATH=src in the host shell" in result["integration_inputs"]
+    assert "put `env PYTHONPATH=src` before the command" in result["integration_inputs"]
     # Agent hosts' compact view keeps both: the declared argv as next_command and the host-shell inputs.
     view = forge.agent_view.agent_view(result)
     assert view["next_command"].endswith(" -- python3 -m unittest")

@@ -135,6 +135,16 @@ def test_shell_lexer_follows_folders_builtin_and_command_change(forge, root, com
     assert rm.program == "rm" and rm.cwd == os.path.realpath(root / "sub"), command
 
 
+def test_shell_lexer_expands_braces_only_as_far_as_it_reads_them(forge, root, monkeypatch):
+    """A short word can stand for more words than fit in a computer, and a host does not wait for a guard that takes so long."""
+    globs, calls = forge.shell_globs, []
+    split = globs._split_top
+    monkeypatch.setattr(globs, "_split_top", lambda *given: calls.append(given) or split(*given))
+    assert len(globs.braces("{a,b}" * 16)) == globs.CANDIDATES + 1 and len(calls) < 1000
+    assert globs.braces("x{a,{b,c}d}{1,2}") == ["xa1", "xa2", "xbd1", "xbd2", "xcd1", "xcd2"]
+    assert "rm" in programs(forge, root, f"echo {'{a,b}' * 40}; rm -rf ~")
+
+
 def test_shell_lexer_reads_an_array_as_a_value_whose_words_may_run(forge, root):
     (root / "sub").mkdir()
     for command in ("F=(); cd sub; rm x", "F=(a 'b c' # it's d\n e); F+=($X); cd sub; rm x", "declare -a F=(); cd sub; rm x",

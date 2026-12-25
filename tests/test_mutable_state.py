@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -186,6 +187,38 @@ def test_atomic_write_waits_briefly_for_a_reader_to_close_the_file(forge, tmp_pa
         forge.storage.write_json(path, {"value": "again"})
     assert len(calls) > 1 and json.loads(path.read_text()) == {"value": "after"}
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_file_that_windows_shuts_while_it_is_replaced_is_read_a_moment_later(forge, tmp_path, monkeypatch):
+    """As when someone asks how far a run is while its runner saves that."""
+    path, real, refused = tmp_path / "run.json", Path.read_text, []
+    forge.storage.write_json(path, {"round": -1})
+
+    def replacing(self, *args, **options):
+        if self == path and len(refused) < 2:
+            refused.append(self)
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real(self, *args, **options)
+
+    monkeypatch.setattr(Path, "read_text", replacing)
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 30.0)
+    assert forge.storage.load_json(path) == {"round": -1} and len(refused) == 2
+    monkeypatch.setattr(forge.storage, "REPLACE_WAIT_SECONDS", 0.0)
+    refused.clear()
+    with pytest.raises(PermissionError):  # Elsewhere it is shut for good.
+        forge.storage.load_json(path)
+
+
+def test_a_state_can_be_read_while_it_is_saved_again_and_again(forge, tmp_path):
+    path = tmp_path / "run.json"
+    forge.storage.write_json(path, {"round": 0})
+    writer = threading.Thread(target=lambda: [forge.storage.write_json(path, {"round": number}) for number in range(1, 200)])
+    writer.start()
+    rounds = [0]
+    while writer.is_alive():
+        rounds.append(forge.storage.load_json(path)["round"])
+    writer.join()
+    assert rounds == sorted(rounds) and forge.storage.load_json(path) == {"round": 199}
 
 
 def test_lock_is_released_when_owner_process_exits(forge, tmp_path):

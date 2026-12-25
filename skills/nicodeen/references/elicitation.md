@@ -33,7 +33,8 @@ When unsure, treat the choice as costly. Never invent answers.
   none.
 - Name the defaults you took, so the user can override them.
 - Ask again only when an answer opens a new costly choice. An unanswered costly choice stays an open question,
-  outside the log; stop before admission.
+  outside the log; stop before admission. When the user is away or wants no stops,
+  [save it and go on](overnight.md#work-in-a-session-nobody-watches).
 
 ## Log
 

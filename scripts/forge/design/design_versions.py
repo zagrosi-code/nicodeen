@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from ..changes import change_range, provenance
 from ..core import left_behind
+from ..overnight import unattended
 from ..pull_requests import rehearsal
 from . import design as _design
 from . import version_servers
@@ -197,6 +198,8 @@ def versions(root: Path, before: str | None, after: str | None, serve: str | Non
         repo = provenance.repo_root(root)
     except ValueError:
         raise ValueError(f"{root} is in no Git repository, so say with --before where the old version is: a folder or an address.") from None
+    if serve:
+        unattended.check_line(serve.replace("{port}", "1"), repo)  # As a shell reads it, with a number there.
     start, head = change_range.start_of(repo, before), provenance.commit_id(repo, "HEAD")
     inside = root.resolve().relative_to(repo).as_posix()
     known = f"where this branch left {start.ref}" if start.ref else "the last commit" if start.commit == head else before

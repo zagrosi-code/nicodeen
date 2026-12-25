@@ -240,6 +240,10 @@ class ShellWrappers(ShellExpansion):
             index += 1
         return commands
 
+    def folder(self, shell: Shell) -> str | None:
+        """The folder a command runs in, also where only its relative paths are unknown, as past a link on Windows."""
+        return shell.cwd or (self.resolve(shell.pwd[0], None, follow=True) if shell.pwd else None)
+
     def _child(self, shell: Shell, state: State, dialect: str) -> State:
         """A new shell's state: the folder `shell` runs in and the variables the caller exports, with the values
         it gave them, the functions `export -f` passes, which only bash surely reads, and the parameters that
@@ -247,7 +251,7 @@ class ShellWrappers(ShellExpansion):
         code the guard did not read, so does any variable the command sets no value to, and when bash first runs
         the file BASH_ENV names, everything. It names its folder as its caller did, by the PWD it inherits when
         that names the folder, or by the folder's path."""
-        folder = shell.cwd or (self.resolve(shell.pwd[0], None, follow=True) if shell.pwd else None)
+        folder = self.folder(shell)
         inherited = None if "PWD" in shell.prefixed else (
             self._variable("PWD", state, "posix") if shell.dialect == "posix" else self._exported("PWD", state))
         child = State(folder, exported=set(shell.environment),

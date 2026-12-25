@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from attestation_support import read_only_git
 from forge_test_helpers import ROOT
 from runtime_support import load_runtime
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
@@ -177,6 +178,14 @@ def test_start_names_status_only_where_status_reads_the_folder(run, workspace, n
     way = "resume with status, or start" if reads else "start"
     assert payload["error"].endswith(f" already holds {name.split('/')[0]}; {way} Direct in a new planning directory.")
     assert run("status", "--path", str(planning))[0] == (0 if reads else 1)
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_sandbox_that_closes_gits_folder_leaves_the_work_to_plan(run, workspace):
+    (workspace / "src/new.py").write_text("NEW = True\n")
+    with read_only_git(workspace):
+        _, code, payload = start(run, workspace)
+    assert code == 1 and payload["error"].endswith("in Git's own folder, which a sandbox can close: use Plan instead.")
 
 
 def test_red_green_integration_review_complete_one_record(run, workspace):

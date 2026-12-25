@@ -7,8 +7,10 @@ import subprocess
 
 import pytest
 
+from attestation_support import read_only_git
 from forge_test_helpers import MANUAL_WAIVER, load_zagrosi_module
 from test_compact_plan import SECTION, make_plan
+from test_project_commands import BOUND_BY_PERMISSIONS
 
 
 @pytest.fixture(scope="module")
@@ -358,6 +360,18 @@ def test_scan_ignores_user_diff_settings_and_pairs_unstaged_moves(forge, capsys,
     code, payload = scan(forge, capsys, planning, repo)
     assert [(flag["kind"], flag["path"]) for flag in payload["flags"]] == [
         ("test-skip", "tests/unit/test_labels.py"), ("assertion-removed", "tests/unit/test_labels.py")]
+
+
+@BOUND_BY_PERMISSIONS
+@pytest.mark.parametrize("name", ["shop", "a:b", '"quoted'])
+def test_scan_writes_nothing_into_gits_folder(forge, capsys, tmp_path, repo, name):
+    planning, repo = make_plan(tmp_path / "plan"), repo.rename(tmp_path / name)
+    (repo / "tests/unit").mkdir()
+    (repo / "tests/test_labels.py").rename(repo / "tests/unit/test_labels.py")
+    (repo / "tests/test_new.test.js").write_text("it.only('runs alone', () => {});\n")
+    with read_only_git(repo):
+        code, payload = scan(forge, capsys, planning, repo, "--base", "HEAD")
+    assert code == 1 and kinds(payload["flags"]) == ["test-focus"], payload
 
 
 def test_scan_skips_a_planning_folder_inside_the_target(forge, capsys, repo):

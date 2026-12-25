@@ -14,6 +14,7 @@ import time
 from ..changes import change_snapshot, provenance
 from ..core import child_process, output, storage, wording
 from ..core.throwaway import ThrowawayFolder
+from ..overnight import unattended
 from ..project import rule_globs
 from ..testing import mutation_workspace, project_copy
 from . import performance, run_counts
@@ -270,6 +271,8 @@ def _report(root, args):
     given = [command(row) for row in plan.get("checks", [])]
     checks = list(dict.fromkeys(argv for argv in given if argv != integration))
     specs = [_workload(row) for row in plan.get("workloads", [])]
+    for argv in (integration, *checks, *(argv for _, argv, _ in specs)):
+        unattended.check_command(list(argv), root)
 
     rows, workloads, errors, notes = [], [], [], []
     snapshot = None

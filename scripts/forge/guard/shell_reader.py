@@ -278,6 +278,7 @@ class ShellReader(ShellEffects):
             shell.wrapper = True
         for command in inner:
             command.sure &= shell.sure and name not in ("find", "xargs")  # They may run it on nothing.
+            command.by = command.by or shell
             yield command
             if not walked and (command.cwd is not None or command.argv):
                 yield from self.unwrap(command, depth + 1, state)

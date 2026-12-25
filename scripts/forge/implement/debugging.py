@@ -149,7 +149,7 @@ def _well_formed(entry: dict[str, Any]) -> bool:
 def _brought(planning: Path, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The entries as they stand in this checkout of the plan: a run in the plan's target elsewhere is one to repeat in the
     target here, so that its case can go on here."""
-    if (own := _plan_target(planning)) is None:
+    if (own := recorded_target(planning)) is None:
         return entries
     home = load_implementation_config(planning).get("planning_dir")
 
@@ -444,7 +444,7 @@ def _own_files(planning: Path, target: Path) -> tuple[Path, ...]:
     return (planning, *((spec,) if spec else ()))
 
 
-def _plan_target(planning: Path) -> Path | None:
+def recorded_target(planning: Path) -> Path | None:
     """The target a state-first or Direct record names, else the one implement-setup saved; None when the plan names
     none or cannot be read, so a damaged plan never stops a capture."""
     try:
@@ -464,9 +464,9 @@ def _allowance_target(planning: Path, target: Path, total: float | None, home: s
     path = verification_allowance.checked_path(planning)
     saved = storage.load_json(path) if path.exists() else None
     if isinstance(saved, dict) and isinstance(saved.get("target_dir"), str):
-        own = _plan_target(planning)
+        own = recorded_target(planning)
         return own if own and mutable_inputs.came_from(planning, own, saved, {}) else Path(saved["target_dir"])
-    return (_plan_target(planning) or Path(home or target)) if total is not None else target
+    return (recorded_target(planning) or Path(home or target)) if total is not None else target
 
 
 def _capture(planning: Path, command: list[str], target: Path, timeout: float, total: float | None, home: str | None,
