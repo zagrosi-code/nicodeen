@@ -10,6 +10,7 @@ import re
 import shlex
 import subprocess
 import sys
+import venv
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -160,6 +161,70 @@ def without_user_excludes(repo: Path) -> None:
     excludes.write_bytes(b"")  # Not the null device, which Windows Git refuses as an excludes file.
     subprocess.run(["git", "-C", str(repo), "config", "core.excludesFile", excludes.as_posix()], check=True,
                    capture_output=True, timeout=10)
+
+
+# What setuptools installs for a project whose packages don't fill a folder of their own.
+FINDER = """import sys
+from importlib.machinery import ModuleSpec
+from importlib.util import spec_from_file_location
+MAPPING = {{{0!r}: {1!r}}}
+
+
+class Finder:
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        if name in MAPPING:
+            return spec_from_file_location(name, MAPPING[name] + "/__init__.py")
+        return ModuleSpec(name, None, is_package=True) if any(known.startswith(name + ".") for known in MAPPING) else None
+
+
+def install():
+    sys.meta_path.append(Finder)
+"""
+
+
+def install_editable(repo: Path, folder: str, *, finder: str = "", environment: Path | None = None) -> tuple[str, Path]:
+    """Give the project a `.venv`, or an environment elsewhere, with an editable install of the package in one of its folders, which a finder
+    knows by the name that is given. Return its Python as a command of the project names it, and the file that leads to the package."""
+    place = environment or repo / ".venv"
+    venv.create(place, symlinks=os.name != "nt")
+    installed = [*place.glob("lib/python*/site-packages"), place / "Lib/site-packages"][0]
+    source = repo / folder
+    link, name = installed / f"_{source.name}.pth", f"__editable___{source.name}_1_0_finder"
+    if finder:
+        (installed / f"{name}.py").write_text(FINDER.format(finder, str(source)), encoding="utf-8")
+    link.write_text(f"import {name}; {name}.install()\n" if finder else f"{source.parent}\n", encoding="utf-8")
+    python = place / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return str(python if environment else python.relative_to(repo)), link
+
+
+def installing(folder: Path, monkeypatch) -> list[str]:
+    """Activate an environment, and return a command that installs the folder it runs in there, as `uv run --active` and `pip install -e .` do."""
+    (folder / "lib/python3/site-packages").mkdir(parents=True)
+    monkeypatch.setenv("VIRTUAL_ENV", str(folder))
+    place = "pathlib.Path(os.environ['VIRTUAL_ENV'], 'lib/python3/site-packages/_shop.pth')"
+    return [sys.executable, "-c", f"import os, pathlib; {place}.write_text(os.getcwd())"]
+
+
+# A Python that starts the program which its arguments name.
+STARTS = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+
+
+def unproven(*copies: str) -> str:
+    """What is said of a command where nothing shows that these copies ran their own code."""
+    return (f"None of the Python files that differ was seen to load from the {' or '.join(copies)} copy: the command may not run them, or may have run "
+            "the project's own.")
+
+
+def write_program(folder: Path, name: str, code: str) -> None:
+    """Give a folder that PATH can name a program, which runs the Python file beside it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.py").write_text(code, encoding="utf-8")
+    if os.name == "nt":
+        (folder / f"{name}.cmd").write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\n', encoding="utf-8")
+    else:
+        (folder / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/{name}.py" "$@"\n', encoding="utf-8")
+        (folder / name).chmod(0o755)
 
 
 def load_zagrosi_module(script: Path = SCRIPT):

@@ -1,8 +1,10 @@
 """Static consumers stay distinct from runtime or compilation evidence."""
 import ast
 import json
+import re
 import shutil
 import subprocess
+import time
 
 import pytest
 from forge_test_helpers import ROOT, load_zagrosi_module
@@ -93,6 +95,76 @@ def test_direct_local_export_aliases_default_import_and_alias_false_positives():
         assert any("generated.ts" in gap for gap in result["gaps"])
 
 
+def test_a_name_is_read_wherever_a_statement_or_a_text_holds_it():
+    files = {"model.ts": "/** All. */ export class Orders {}; export const marks = /['`]/, plain = clean(/[/\"]/g), load = 1;\nexport default async function save() {}\n",
+             "page.ts": "import * as model from './model';\nconst text = `All\n  ${row({ sum: model?.load })}`;\nmodel.plain!.length;\n", "form.ts": "import put from './model';\n",
+             "tour.ts": "import * as own from './model';\nconst title = `${name ? `${name}'s ${own.plain}` : 'Your'} tour`;\nown.marks;\nconst all = `${title ? `It's\n${own.Orders}` : \"{\"}`;\n"}
+    module = load_zagrosi_module()
+    assert module.module_names.exported(files["model.ts"]) == ["Orders", "marks", "plain", "load", "save"]
+    index = module.impact.Index(files, [])
+    used = {name: [(row["path"], row["line"]) for row in index.analyze("model.ts", name)["callers"]] for name in ("Orders", "marks", "plain", "load", "save")}
+    assert used == {"Orders": [("tour.ts", 5)], "marks": [("tour.ts", 3)], "plain": [("page.ts", 4), ("tour.ts", 2)], "load": [("page.ts", 3)], "save": [("form.ts", 1)]}
+
+
+def test_the_end_of_a_comment_that_never_ends_is_looked_for_once(monkeypatch):
+    """Each look goes up to the end of the file, and a damaged one can hold thousands. What comes after the damage counts."""
+    module, looks = load_zagrosi_module(), []
+    names, settings, endless = module.module_names, module.script_paths._BESIDE_JSON, r"/\*[\s\S]*?\*/"
+    assert [name for name, one in vars(names).items() if isinstance(one, re.Pattern) and endless in one.pattern] == []
+
+    class Looks:
+        pattern, real = names.SCRIPT.pattern, names.SCRIPT
+
+        def finditer(self, *place):
+            for found in self.real.finditer(*place):
+                if found["open"] is not None:
+                    looks.append(found.start())
+                yield found
+
+    monkeypatch.setattr(names, "SCRIPT", Looks())
+    for text in ("/* " * 99, "const text = `${" + "/* " * 99 + "}`;", "export const a = 1 " + "/* " * 99):
+        source = f"{text}\nimport {{ load }} from './a';\nexport const last = 1;\n"
+        rows = module.impact.Index({"a.ts": "export const load = 1;\n", "b.ts": source}, []).importers("a.ts", ["load"])
+        assert [(row["path"], row["line"], row["confidence"]) for row in rows] == [("b.ts", 2, "static")] and len(looks) == 1, text
+        assert names.exported(source)[-1] == "last"
+        looks.clear()
+    for text in ("{" + "/* " * 99, '{"' + '\\"' * 99):  # Whatever stays open in settings takes the rest.
+        assert [found.span() for found in settings.finditer(text)] == [(1, len(text))]
+
+
+def test_templates_that_open_within_each_other_are_read_quickly():
+    """Each could go on to the end of the file, as one that is damaged or made up."""
+    started, files = time.process_time(), {"a.ts": "export const load = 1;\n", "b.ts": "`}${`x" * 16666 + "\nimport { load } from './a';\n"}
+    rows = load_zagrosi_module().impact.Index(files, []).importers("a.ts", ["load"])
+    assert [(row["path"], row["line"], row["confidence"]) for row in rows] == [("b.ts", 2, "static")]
+    assert time.process_time() - started < 6  # Less than one second here, and 16 without the bound.
+
+
+def test_a_long_file_is_gone_through_once():
+    """Neither the lines before each value nor the names found so far are looked at again for the next one."""
+    class Text(str):
+        passed = 0
+
+        def count(self, part, start=0, end=None):
+            Text.passed += (len(self) if end is None else end) - start
+            return super().count(part, start, end)
+
+    class Name(str):
+        asked = 0
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            Name.asked += 1
+            return super().__eq__(other)
+
+    module, text = load_zagrosi_module(), Text("`" + "\n${money.shown}" * 500 + "`")
+    assert [*module.module_names.inserted(text)] == [("money.shown", line) for line in range(1, 501)] and Text.passed <= len(text)
+    uses, files = sorted(f"m{number}" for number in range(500)), {"a.ts": "export const m1 = 1;\n", "b.ts": "import * as a from './a';\n"}
+    files["b.ts"] += "".join(f"a.{name};\n" for name in uses)
+    assert module.impact.Index(files, []).importers("a.ts", map(Name, uses)) == [{"path": "b.ts", "line": 2, "uses": uses, "confidence": "static"}]
+    assert Name.asked < 20 * len(uses)
+
+
 def test_consumer_compilation_detects_removal_missed_by_library_check(tmp_path):
     compiler = ROOT / "tools/node_modules/typescript/bin/tsc"
     if not compiler.exists() or not shutil.which("node"):
@@ -126,6 +198,13 @@ def test_standard_library_import_is_not_a_project_caller():
              "ambiguous.py": "from missing_module import Any"}
     rows = load_zagrosi_module().impact.analyze(files, "types_extra.py", "Any", [])["callers"]
     assert {row["path"]: row["confidence"] for row in rows} == {"real.py": "static", "ambiguous.py": "uncertain"}
+
+
+def test_a_module_of_a_folder_is_no_name_that_leads_nowhere():
+    """Without an __init__.py in `routers`, only the module is here, and its importer uses nothing that it does not name."""
+    files = {"app/utils.py": "def money(): return 1", "app/routers/items.py": "from utils import money", "app/main.py": "from routers import items"}
+    rows = load_zagrosi_module().impact.analyze(files, "app/utils.py", "money", [])["callers"]
+    assert [row["path"] for row in rows] == ["app/routers/items.py"]
 
 
 def test_imports_are_found_in_every_block_as_a_whole_walk_finds_them():
@@ -167,5 +246,6 @@ else:
 import s
 """
     tree = ast.parse(source)
-    walked = [(ast.dump(node), node.lineno, node in tree.body) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
-    assert len(walked) == 17 and walked == [(ast.dump(node), node.lineno, top) for node, top in load_zagrosi_module().impact._imports(source)]
+    within = {node for scope in ast.walk(tree) if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for node in ast.walk(scope)}
+    walked = [(ast.dump(node), node.lineno, node not in within) for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    assert len(walked) == 17 and walked == [(ast.dump(node), node.lineno, top) for node, top in load_zagrosi_module().module_names.imports(source)]

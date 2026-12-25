@@ -271,6 +271,7 @@ def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget:
                 raise _sealed.SealError("copy-too-slow", f"Copying the project and reading the change took {time.monotonic() - started:.0f} of the {budget:g} seconds "
                                         "there were, which leaves too few for the tests. Give more time with --budget.", **about)
             first = tests.first()
+            _project_copy.refuse_installed(copy.parent, target)
             if first["timed_out"]:
                 raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
                                         "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))

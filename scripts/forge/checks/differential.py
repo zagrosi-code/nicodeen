@@ -457,6 +457,7 @@ def run(args) -> int:
                         for probe, result in zip(declared["probes"], first)]
 
             again, head = rerun("base"), rerun("head")
+            project_copy.refuse_installed(Path(temporary), target)
         entries, divergences = [], []
         for probe, *results in zip(declared["probes"], first, again, head):
             entry, found = _compare(probe, *results)

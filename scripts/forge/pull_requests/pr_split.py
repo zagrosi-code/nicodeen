@@ -151,7 +151,7 @@ def _editable(target: Path, argv: list[str], scratch: Path) -> set[str]:
     for python in {found for place in places for name in ("python", "python3") if (found := shutil.which(name, path=place or None))}:
         said = _child_process.execute([python, "-c", IMPORTS], target, env={"PYTHONPATH": "", "PYTHONIOENCODING": "utf-8"})["stdout"]
         folders |= {Path(os.path.realpath(line)) for line in said.splitlines() if os.path.isabs(line)}
-    inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and folder.is_dir()}
+    inside = {folder.relative_to(target).as_posix() for folder in folders if folder.is_relative_to(target) and os.path.isdir(folder)}
     return {folder for folder in inside if not _tool_files.is_tool_file(folder)} | {str(folder) for folder in folders if folder.is_relative_to(scratch)}
 
 
@@ -191,7 +191,7 @@ def _check(target: Path, checkout: Path, setup: dict[str, str], commit: str, nam
     packages = [{"package": str(path.parent.relative_to(copy))} for path in sorted(copy.rglob("package.json"))]
     _mutation_stryker.link_packages(target, copy, packages)
     env, dropped, _ = _project_copy.clean_environment(copy, [], target)
-    env = {name: value for name, value in env.items() if name not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}  # uv would install there.
+    env.pop("VIRTUAL_ENV", None)  # uv would install there.
     env["PYTHONPATH"] = os.pathsep.join([env["PYTHONPATH"], *(str(copy / folder) for folder in sorted(folders))])
     ran = _child_process.execute(_project_copy.command_in_copy(argv, copy, target), copy, timeout=timeout, env=env, inherit_env=False,
                                  output_limit=_run_counts.LIMIT)

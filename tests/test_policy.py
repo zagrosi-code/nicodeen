@@ -134,6 +134,17 @@ def test_a_shell_adds_no_task_that_nobody_approved(tmp_path, approved, line):
     runtime.unattended.check_command(["make", "test", "dep*"], tmp_path)  # No shell reads these words.
 
 
+@pytest.mark.parametrize("plan", [{"integration": ["mkdir", "ran"]}, {"integration": ["npm", "test"], "checks": [["mkdir", "ran"]]},
+                                  {"integration": ["npm", "test"], "base": "HEAD", "workloads": [
+                                      {"argv": ["mkdir", "ran"], "files": ["*"], "budgets": {"slowdown_pct": 5}}]}])
+def test_checks_side_by_side_run_only_what_was_approved(tmp_path, approved, plan):
+    repo = new_repository(tmp_path / "shop")
+    approved(repo, [["npm", "test"]])
+    (tmp_path / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    code, payload = run(forge(), "workflow", "checks", "--target-dir", str(repo), "--plan", str(tmp_path / "plan.json"))
+    assert code == 1 and "`mkdir ran` is not among the commands approved for this run: `npm test`" in payload["error"]
+
+
 def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper(tmp_path, approved):
     approved(tmp_path, [["npm", "test"], ["uv", "run", "pytest"]])
     check = ["implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--section", "section-01-x", "--"]

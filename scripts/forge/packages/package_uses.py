@@ -15,7 +15,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from ..changes import impact as _impact
+from ..changes import module_names as _module_names
 from ..changes import provenance as _provenance
 from ..core import storage as _storage
 from ..core import wording as _wording
@@ -84,7 +84,7 @@ def _script(code: str, name: str) -> Iterator[tuple[str, str]]:
         if re.search(r"\bfrom$", before):
             words = list(re.finditer(r"\b(?:import|export)\b", before))
             spec = before[words[-1].end():-4].strip() if words else ""
-            pairs = list(_impact.imported(re.sub(r"^type\b\s*", "", spec))) if spec else []
+            pairs = list(_module_names.items(re.sub(r"^type\b\s*", "", spec))) if spec else []
         elif call := CALLED.search(before):
             taken = call["taken"] or ""
             if taken:

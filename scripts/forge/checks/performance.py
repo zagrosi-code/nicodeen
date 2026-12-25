@@ -10,8 +10,18 @@ from statistics import median
 from ..changes import change_snapshot, provenance
 from ..core import output
 from ..core.throwaway import ThrowawayFolder
+from ..testing import mutation_workspace, project_copy, python_in_copy
+from . import run_counts
 
-COUNTERS = ("queries", "network_calls")
+COUNTERS = ("queries", "network_calls", "memory_bytes")
+
+
+class WorkloadFailed(ValueError):
+    """A workload that did not end well, with the end of what it printed."""
+
+    def __init__(self, why: str, said: str) -> None:
+        super().__init__(f"The workload failed, {why}")
+        self.why, self.said = why, said
 
 
 def _number(value):
@@ -23,11 +33,16 @@ def _fingerprint(value):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _sample(folder, args, budgets):
-    result = change_snapshot.probe(folder, args.argv[1:], args.timeout)
-    if result["returncode"] or result.get("stdout_truncated"):
-        raise ValueError(f"Workload exited {result['returncode']} or exceeded its output limit.")
-    data = json.loads(result["stdout"])
+def _sample(root, folder, args, budgets, shared, changed):
+    result = change_snapshot.probe(folder, args.argv[1:], args.timeout, project=root, shared=shared, changed=changed)
+    if why := run_counts.failure(result, args.timeout, folder):
+        raise WorkloadFailed(why, run_counts.last_words(result))
+    if result.get("stdout_truncated"):
+        raise ValueError("The workload printed more than its output limit.")
+    try:
+        data = json.loads(result["stdout"])
+    except ValueError:
+        data = None
     if (not isinstance(data, dict) or not isinstance(data.get("workload"), str)
             or not data["workload"].strip() or "result" not in data):
         raise ValueError("The workload must emit JSON with a workload ID and a result.")
@@ -53,32 +68,41 @@ def _time(before, after, limit):
 
 
 def _compare(args):
-    budgets = {key: getattr(args, "max_" + key) for key in COUNTERS if getattr(args, "max_" + key) is not None}
+    root = provenance.repo_root(Path(args.target_dir))
+    base, head = (change_snapshot.read(root, ref) for ref in (args.base, args.head))
+    return compare_snapshots(root, args, base, head)
+
+
+def compare_snapshots(root, args, base, head):
+    """Compare a pinned pair, also used by the trusted check scheduler. Both run with the packages that are installed in the project."""
+    budgets = {key: getattr(args, "max_" + key) for key in COUNTERS if getattr(args, "max_" + key, None) is not None}
     limit = args.max_slowdown_pct
     if not budgets and limit is None:
-        raise ValueError("Declare a query, network or timing budget.")
+        raise ValueError("Declare a query, network, memory or timing budget.")
     if not all(_number(value) for value in [*budgets.values(), *([] if limit is None else [limit])]):
         raise ValueError("Budgets must be finite and non-negative.")
     if not 3 <= args.runs <= 25 or args.argv[:1] != ["--"] or len(args.argv) < 2:
         raise ValueError("Supply 3 to 25 runs and a trusted workload command after --.")
-    root = provenance.repo_root(Path(args.target_dir))
-    base, head = (change_snapshot.read(root, ref) for ref in (args.base, args.head))
     before, after = [], []
     with ThrowawayFolder(prefix="nicodeen-perf-") as directory:
         pair = [(Path(directory) / "base", before), (Path(directory) / "candidate", after)]
         for snapshot, (folder, _) in zip((base, head), pair):
             snapshot.materialize(folder)
+            mutation_workspace.link_packages(root, folder)
+        shared, note = project_copy.keep_apart(root, args.argv[1:], pair[0][0])
+        changed = change_snapshot.changed(root, base, head)
         for i in range(args.runs):
             for folder, samples in (pair if i % 2 == 0 else reversed(pair)):
-                samples.append(_sample(folder, args, budgets))
+                samples.append(_sample(root, folder, args, budgets, shared, changed))
+        note = python_in_copy.doubt(note, [folder for folder, _ in pair], changed)
     report = {"version": 1, "base": base.revision, "head": head.revision, "digest": head.digest(),
-              "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs}
+              "command": _fingerprint(args.argv[1:]), "workload": before[0]["workload"], "runs": args.runs, **({"note": note} if note else {})}
     if len({(row["workload"], row["result"]) for row in before + after}) != 1:
         return {**report, "status": "mismatch", "equivalent": False}
     counters = {}
     for key, maximum in budgets.items():
         a, b = ({row[key] for row in samples} for samples in (before, after))
-        stable = len(a) == len(b) == 1
+        stable = len(a) == len(b) == 1 or key == "memory_bytes"  # A peak differs a little from run to run: the highest one counts.
         counters[key] = {"before": max(a), "after": max(b), "limit": maximum,
                          "status": "inconclusive" if not stable else "regression" if max(b) > maximum else "passed"}
     timing = _time(before, after, limit)
@@ -119,7 +143,7 @@ def packet(path: Path, target: Path) -> str:
 
 
 def _text(report):
-    lines = [f"Performance {report['status']} · {report['base']} → {report['head']}"]
+    lines = [f"Performance {report['status']} · {report['base']} → {report['head']}", *([report["note"]] if "note" in report else [])]
     if not report["equivalent"]:
         return lines + ["Workload or output changed. No comparison is valid."]
     for key, row in report["counters"].items():
@@ -133,6 +157,7 @@ def run(args):
     try:
         report = _compare(args)
     except (ValueError, OSError, RecursionError) as exc:
-        return output.print_json({"success": False, "status": "error", "error": str(exc)}, 1)
+        said = {"output": exc.said} if isinstance(exc, WorkloadFailed) else {}
+        return output.print_json({"success": False, "status": "error", "error": str(exc), **said}, 1)
     success = report["status"] == "passed"
     return output.print_json({"success": success, **report}, 0 if success else 1, text=_text)

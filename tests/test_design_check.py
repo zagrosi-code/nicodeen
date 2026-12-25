@@ -781,6 +781,57 @@ def test_steps_that_share_a_moment_are_found(browser, tmp_path):
     assert "text-overlap" in {row["rule"] for row in found.rows()}
 
 
+@pytest.mark.parametrize("scroller", ["window", "main"])
+def test_a_collision_that_vanishes_is_met_by_whoever_does_not_wait(browser, tmp_path, monkeypatch, scroller):
+    path, calls = tmp_path / "page.html", []
+    path.write_text(f"""<!doctype html><html lang=en><meta name=viewport content="width=device-width"><title>t</title><style>body{{margin:0}}h1,h2{{position:fixed;top:60px;left:0;margin:0}}
+      h2{{top:200px}}header{{position:sticky;top:0;padding:12px;background:#fff}}p{{padding:0 0 60px 50%}}{'body{height:100vh;overflow:hidden}main{height:100vh;overflow:auto}' if scroller == 'main' else ''}</style>
+      <main><header>Harbour ferry</header><h1>Fares</h1><h2>Times</h2>{'<p>Returns cost six pounds</p>' * 40}</main><script>let late; const reader = {'document.querySelector("main")' if scroller == 'main' else 'window'};
+      reader.addEventListener("scroll", () => {{ const two = document.querySelector("h2"); two.style.top = "60px"; clearTimeout(late); late = setTimeout(() => {{ two.style.top = ""; }}, 250); }})</script>""", encoding="utf-8")
+    call = FORGE.browser.Page.call
+    monkeypatch.setattr(FORGE.browser.Page, "call", lambda page, method, *rest: calls.append((method, *rest)) or call(page, method, *rest))
+    met = [(width, page.evaluate(FORGE.design_look.PLACE) > 0, {row["note"] for row in page.evaluate(FORGE.design_check.probe(), "clashes")["findings"]})
+           for page, width in FORGE.design_look.hurried(browser, path.as_uri(), {})]
+    assert [width for width, *_ in met] == [1440, *[390] * 4, 844, 844] and [down for _, down, _ in met[1:5]] == [True, True, True, False]
+    notes = set().union(*(found for *_, found in met[1:]))
+    assert len(notes) == 1 and "Fares" in str(notes) and "Times" in str(notes), met  # And no word that passes under the bar.
+    assert any(found for width, _, found in met if width == 390)
+    slow, opened = calls.index(("Emulation.setCPUThrottlingRate", {"rate": 4})), [i for i, (method, *_) in enumerate(calls) if method == "Page.navigate"]
+    assert opened[0] < slow < opened[1] and "Network.emulateNetworkConditions" in [method for method, *_ in calls[slow:opened[1]]]
+    assert ("text-overlap", "h2") not in read(browser, path)
+
+
+def test_nobody_hurries_over_a_page_that_shows_nothing_yet(browser, tmp_path, monkeypatch):
+    """Its second style sheet keeps the browser from drawing, and until then the script finds one line on the other."""
+    sheets = {"/one.css": b"h1,h2{position:absolute;top:0}", "/two.css": b"h2{top:200px}"}
+
+    class Late(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/two.css":
+                time.sleep(2)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css" if self.path in sheets else "text/html")
+            self.end_headers()
+            self.wfile.write(sheets.get(self.path, b"<!doctype html><link rel=stylesheet href=/one.css><link rel=stylesheet href=/two.css><title>t</title><h1>Fares</h1><h2>Times</h2>"))
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Late) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        met = [(width, page.evaluate(FORGE.design_check.probe(), "clashes")["findings"])
+               for page, width in FORGE.design_look.hurried(browser, f"http://127.0.0.1:{server.server_port}/", {})]
+        server.shutdown()
+    assert {width for width, _ in met} == {1440, 390, 844} and not any(found for _, found in met), met
+    monkeypatch.setattr(FORGE.design_look, "LONG", 1)
+    for wide, said in (("", ("a laptop shows nothing for 1 s", [1440])), ("@media(min-width:600px){div::before{content:'Fares'}}", ("a slow phone shows nothing for 1 s", [390]))):
+        (tmp_path / "page.html").write_text(f"<!doctype html><meta name=viewport content='width=device-width'><title>t</title><style>{wide}</style><div></div>", encoding="utf-8")
+        found, lab = FORGE.design_check.Findings(), browser.page()
+        FORGE.design_check._motion(browser, lab, (tmp_path / "page.html").as_uri(), {}, found)
+        lab.close()
+        assert [(row["rule"], row["note"], row["widths"]) for row in found.rows()] == [("heavy-start", *said)]
+
+
 def test_a_scene_is_read_on_a_small_laptop_too(browser, tmp_path):
     """Its list has room on a tall screen, and runs over the headline on a low one."""
     page = tmp_path / "page.html"

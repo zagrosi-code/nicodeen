@@ -15,8 +15,9 @@ holds the limits and the performance check. Set `helper` to the absolute path of
   project. Check unresolved items and large or unsupported files by hand.
 - Static matches are leads: follow re-exports, and check dynamic imports and runtime uses yourself. Success
   means the report was produced. Its excerpts can hold private code.
-- A check after `--` runs on two temporary copies without Git metadata or ignored dependencies. The copies are
-  **not a sandbox**, so run only commands you trust. Reading a remote PR never runs one.
+- A check after `--` runs on two temporary copies without Git metadata or ignored dependencies, each with
+  [its own code](#application-performance). They are **not a sandbox**, so run only commands you trust. Reading a remote
+  PR never runs one.
 
 ## Reproduce a finding
 
@@ -35,7 +36,7 @@ Write one workload that runs in both revisions and prints a JSON object with the
 of it. The result must be identical on every run, so leave out times and sort unordered rows:
 
 ```json
-{"workload":"page-100","result":{"rows":100,"total":527},"queries":2,"network_calls":1,"elapsed_ms":18}
+{"workload":"page-100","result":{"rows":100,"total":527},"queries":2,"network_calls":1,"memory_bytes":9100000,"elapsed_ms":18}
 ```
 
 ```sh
@@ -43,13 +44,23 @@ python3 "$helper" performance --base main --runs 5 --max-queries 2 --max-network
 python3 "$helper" review-packet --planning-dir planning/page --performance-report ../page-cost.json
 ```
 
-- Each counter limit is an absolute cap: 102 queries fail a cap of 2. `--max-slowdown-pct` compares the two
-  medians, and without `elapsed_ms` the whole process is timed.
-- A changed result or workload reads `mismatch` and blocks the comparison. Varying counts, or a timing spread
-  above 10% of a median, make that measurement inconclusive, which fails the comparison only when you set a
-  limit for it.
-- Each side runs 3 to 25 times in its own copy, in alternating order. Reset fixtures inside the workload and
-  avoid live services.
+- Each counter limit is an absolute cap: 102 queries fail a cap of 2. `--max-memory-bytes` caps the highest
+  `memory_bytes` that the changed version reports. `--max-slowdown-pct` compares the two medians, and without
+  `elapsed_ms` the whole process is timed.
+- A changed result or workload reads `mismatch` and blocks the comparison. Varying queries or calls, or a timing
+  spread above 10% of a median, make that measurement inconclusive, which fails the comparison only when you set
+  a limit for it.
+- Each side runs 3 to 25 times in its own copy, with the packages that the project has installed, in alternating
+  order. Reset fixtures inside the workload and avoid live services.
+- Each side runs its own code, also where the command, `PATH` or another variable leads into the project, or
+  `pip install -e` does. Only a package that lies deeper than the top folder and `src`, as `packages/a/src` does, is
+  the same on both sides where it is installed without `-e`, or, in a Git worktree, from the main checkout.
+- A run is refused when both sides would use the project's own code: where the command or a variable still leads there,
+  as `~/shop` does, or to a program that Git ignores, such as a build (let the command build it); where Python starts
+  there, is given a file from there or imports one; and with `python -I` or `-E`, which would hide that. Other ignored
+  files that a command or variable names are shared, and the report says so.
+- When a side was not seen to load any of its Python files that differ, the report says so: the command may not run
+  them, or may have run the project's own. One is enough, even if another ran from the project unseen.
 - Keep the JSON outside the project. A packet marks the report stale once the files differ from the candidate.
 
 ## Try a handoff locally

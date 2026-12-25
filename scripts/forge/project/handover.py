@@ -35,6 +35,7 @@ KEPT = 20_000  # Characters of older notes.
 MANY = 1000  # Uncommitted files. Past that, a new folder stands for its files, and size and time for the content, as past HASHED bytes.
 HASHED = 32 * 1024 * 1024
 STATE = re.compile(r"\n*<!-- nicodeen-handover (\{.*\}) -->\s*$")
+KEEPS = {"branch": str | None, "commit": str | None, "dirty": dict, "saved": str, "named": list}  # What that line must hold.
 QUICK = re.compile(r"\d+:\d+(?:\+x)?")
 TOP = re.compile(r"\A# Handover: [^\n]*\n\nSaved (\d{4}-\d\d-\d\d \d\d:\d\d)[^\n]*\n\n")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*$")
@@ -162,13 +163,59 @@ def _checkouts(root: Path) -> list[Path]:
     return list(dict.fromkeys([root, *(Path(line.removeprefix("worktree ")) for line in listed if line.startswith("worktree "))]))
 
 
+def _under(text: str, pattern: str) -> str:
+    """What stands under the first heading that matches, on one line."""
+    words, taken = [], False
+    for line in text.splitlines():
+        if heading := HEADING.match(line):
+            if taken:
+                break
+            taken = bool(re.search(pattern, heading[1], re.IGNORECASE))
+        elif taken:
+            words += line.split()
+    return " ".join(words)
+
+
+def _checked(place: Path, saved: dict[str, Any], here: bool = True) -> dict[str, Any]:
+    """The commands that had passed when a note was saved, and whether they did on the files as they are now."""
+    passed = (_finish_check.proof(place) or {}).get("commands", []) if here else []
+    return saved["checked"] | {"holds": set(saved["checked"]["commands"]) <= set(passed)}
+
+
+def passed_then(checked: dict[str, Any], here: bool = True) -> str:
+    return f"{' and '.join(checked['commands'])} passed then" + (f", on the files as they are {'' if here else 'there '}now." if checked["holds"] else
+                                                                 ". Run it again: nothing shows that it still does.")
+
+
+def told(root: Path, files: Collection[str], most: int, gaps: list[str]) -> tuple[list[dict[str, Any]], int]:
+    """What the notes of all the repository's checkouts say was decided, those that name one of these files first and then the newest,
+    and how many notes there are. A checkout whose notes are closed to this user is named in `gaps`."""
+    named = re.compile("|".join(rf"(?<![\w./-]){re.escape(name)}(?![\w/-])" for name in files))
+    found = []
+    for place in _checkouts(root):
+        try:
+            _storage.entries(place / _policy.STATE_DIRS[0] / FOLDER)  # Unlike Path.glob, it says why it cannot list a folder.
+            found += [(place, note, _parts(Path(note["path"]))) for note in notes(place)]
+        except PermissionError as exc:
+            gaps.append(f"These notes of earlier sessions cannot be read: {exc}")
+    found.sort(key=lambda item: (bool(named.search(item[2][0])), item[1]["saved"]), reverse=True)
+    rows = []
+    for place, note, (text, saved) in found[:most]:
+        row = {"path": note["path"], "here": place == root, "branch": note["branch"], "saved": note["saved"], "names": sorted(set(named.findall(text))),
+               "goal": _wording.brief(_under(text, NEEDED[0][1]), 200), "decided": _wording.brief(_under(text, r"decid|decision"), 400)}
+        rows.append(row | ({"checked": _checked(place, saved, _branch(place) == note["branch"])} if saved.get("checked") else {}))
+    return rows, len(found)
+
+
 def _parts(path: Path) -> tuple[str, dict[str, Any]]:
     """The note as it was written, and what was true then."""
     text = _storage.read_text(path)
     if not (match := STATE.search(text)):
         raise ValueError(f"{path} has lost its last line, which says when it was saved. Read it as it is, and save it again.")
     saved = json.loads(match[1])
-    if not isinstance(saved, dict) or not {"branch", "commit", "dirty", "saved", "named"} <= saved.keys():
+    checked = saved.get("checked") or {"commands": []}
+    if not (all(name in saved and isinstance(saved[name], kind) for name, kind in KEEPS.items())
+            and isinstance(checked, dict) and isinstance(checked.get("commands"), list) and all(isinstance(command, str) for command in checked["commands"])):
         raise ValueError(f"{path} has a last line that this version can't read. Read it as it is, and save it again.")
     return TOP.sub("", STATE.sub("", text)).strip() + "\n", saved
 
@@ -251,8 +298,7 @@ def show(target: Path, branch: str | None) -> dict[str, Any]:
     report["missing"] = [{"line": item["line"], "text": item["text"], **({"hint": item["hint"]} if "hint" in item else {})}
                          for item in stale if item["text"] not in saved["named"]]
     if saved.get("checked"):
-        passed = (_finish_check.proof(root) or {}).get("commands", [])
-        report["checked"] = saved["checked"] | {"holds": set(saved["checked"]["commands"]) <= set(passed)}
+        report["checked"] = _checked(root, saved)
     moved = any(report.get(name) for name in ("commits", "changed", "rewritten", "missing"))
     return report | {"next_action": ("Hold the note against what changed, then take its next step. " if moved else "Take the note's next step. ")
                      + "An earlier session wrote it: a push, a deletion or a message that the user has not asked for needs a yes."}
@@ -280,8 +326,7 @@ def _text(report: dict[str, Any]) -> list[str]:
             lines += [f"  {title} ({len(rows)})", *(f"    {row}" for row in rows[:SHOWN])]
             lines += [f"    and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []
     if checked := report.get("checked"):
-        lines.append(f"  {' and '.join(checked['commands'])} passed then" + (", on the files as they are now." if checked["holds"] else
-                                                                              ". Run it again: nothing shows that it still does."))
+        lines.append(f"  {passed_then(checked)}")
     if lines[-1].startswith("Since then"):
         lines.append("  Not compared: another branch is checked out." if "missing" not in report else
                      "  Git sees no change since." if "changed" in report else "  Without Git, only names were looked up, and all are here.")
