@@ -73,12 +73,20 @@ def asked_of(bench: _verdicts.Judge, ecosystem: str, wanted: Demands | None, nam
     return [text for called in bench.called(ecosystem, name) for text in (wanted or {}).get(called, ())]
 
 
-def beside_each_other(bench: _verdicts.Judge, ecosystem: str, name: str, other: str) -> bool:
-    """Whether code that gets one package gets the other too. npm's kind keeps the parts of a project apart, Python's tools give each of their lockfiles an environment of its own."""
+def versions_beside(bench: _verdicts.Judge, ecosystem: str, name: str, other: str) -> list[str]:
+    """The versions of a package that the project has where code gets the other one too, the newest first.
+
+    npm's kind keeps the parts of a project apart, and in Python each lockfile and each list may be an environment of its own.
+    """
+    mine, theirs = (bench.asked.get((ecosystem, each), ()) for each in (name, other))
     if ecosystem == "npm":
-        return any(bench.beside(row, called) for row in bench.asked.get((ecosystem, name), ()) for called in bench.called(ecosystem, other))
-    mine, theirs = (bench.homes.get(called, {""}) for called in (name, other))
-    return "" in mine | theirs or bool(mine & theirs)
+        rows = [row for row in mine if any(bench.beside(row, called) for called in bench.called(ecosystem, other))]
+    elif mine and theirs:
+        seen = [each for row in theirs for each in bench.around(row, name)]
+        rows = [row for row in mine if row in seen or bench.around(row, other)]
+    else:
+        return bench.has(ecosystem, name)  # Nobody says where one of them goes.
+    return bench.versions(ecosystem, rows)
 
 
 def settle(bench: _verdicts.Judge, facts: Mapping[Name, _facts.Facts], has: Mapping[Name, str], asks: Mapping[Name, Demands | None], near: Mapping[Name, str]) -> dict[Name, str]:
@@ -98,7 +106,7 @@ def settle(bench: _verdicts.Judge, facts: Mapping[Name, _facts.Facts], has: Mapp
                 other, old = (name[0], bench.real(name[0], wanted)), (asks.get(name) or {}).get(wanted)
                 if other not in facts or name not in moving and other not in moving or fits(other, ranges, moving.get(other, has[other])):
                     continue
-                if old and not fits(other, old, has[other]) or not beside_each_other(bench, *name, other[1]):
+                if old and not fits(other, old, has[other]) or not versions_beside(bench, *name, other[1]):
                     continue
                 shown = " or ".join(_verdicts.shown_range(name[0], text) for text in ranges)
                 if other in moving and (name not in moving or fits(other, ranges, has[other])):
@@ -152,13 +160,14 @@ class Beside(NamedTuple):
 
 
 class Neighbours:
-    """What stands beside one package: `has` holds the version that the project has of each other one, `wants` what that version asks of the rest, `unasked` those of which nobody can say it."""
+    """What stands beside one package: `has` holds the version that the project has of each other one, if it can where ours is, `wants` what that version asks of the rest,
+    `unasked` those of which nobody can say it."""
 
     def __init__(self, bench: _verdicts.Judge, ours: _facts.Facts, now: str) -> None:
         self.bench, self.now, self.ecosystem, self.name = bench, now, ours.ecosystem, ours.name
         ecosystem = self.ecosystem
         others = {row.name: row for row in bench.project.wanted if row.ecosystem == ecosystem and row.name != self.name and not row.local and row.kind not in _rows.PINS}
-        self.has = {other: versions[-1] for other in sorted(others) if (versions := bench.has(ecosystem, other))}
+        self.has = {other: versions[-1] for other in sorted(others) if (versions := versions_beside(bench, ecosystem, other, self.name) or bench.has(ecosystem, other))}
         self.wants: dict[str, Demands] = {}
         unasked = set()
         public = [other for other in self.has if bench.sources.judge(ecosystem, other).word == "public"]
@@ -227,7 +236,7 @@ class Neighbours:
         rows, moving, had = [], {self.name: version, **along}, {**self.has, self.name: self.now}
         for other, wanted in self.wants.items():
             refused = next((name for name, number in moving.items() if other not in moving and not self._takes(wanted, name, number)
-                            and beside_each_other(self.bench, self.ecosystem, other, name)), None)
+                            and self.has[other] in versions_beside(self.bench, self.ecosystem, other, name)), None)
             if refused is None:
                 continue
             ready, when, blocks = self._ready(other, moving, self.has[other]) if self._takes(wanted, refused, had[refused]) else ("", ALREADY, False)

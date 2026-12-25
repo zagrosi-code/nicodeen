@@ -34,10 +34,6 @@ class Choice:
                 (self.forced if row.kind in _rows.PINS else self.asked)[row.ecosystem, row.name].append(row)
                 if row.kind not in _rows.PINS:
                     self.placed[row.ecosystem, row.alias or row.name].append(row)
-        self.homes: dict[str, set[str]] = defaultdict(set)  # By Python package, the lockfiles that answer the project's requests for it, an empty name where no tool keeps one.
-        for (ecosystem, name), rows in self.asked.items():
-            if ecosystem == "pypi":
-                self.homes[name] = {self.home(row) for row in rows}
 
     def home(self, row: _rows.Wanted) -> str:
         """The lockfile that answers a request for a Python package, and so says in which environment it goes; nothing where no tool keeps one."""
@@ -56,8 +52,11 @@ class Choice:
 
     def has(self, ecosystem: str, name: str) -> list[str]:
         """The versions of a package that the project's own files ask for, or else only force upon others, and that its lockfiles chose, the newest first."""
-        rows = self.asked.get((ecosystem, name)) or self.forced.get((ecosystem, name), ())
-        return _ranges.newest_first(ecosystem, {row.version for asked in rows if (row := self.project.installed(asked))})
+        return self.versions(ecosystem, self.asked.get((ecosystem, name)) or self.forced.get((ecosystem, name), ()))
+
+    def versions(self, ecosystem: str, rows: Iterable[_rows.Wanted]) -> list[str]:
+        """What the lockfiles chose for some requests, the newest first."""
+        return _ranges.newest_first(ecosystem, {held.version for row in rows if (held := self.project.installed(row))})
 
     def refused(self, facts: _facts.Facts, number: str) -> str:
         """Why the project's own settings keep a version back, which came out a short while ago; nothing where they do not."""

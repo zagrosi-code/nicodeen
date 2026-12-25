@@ -112,6 +112,17 @@ def test_other_commands_are_no_news(step, file, after):
     assert said(step({"package.json": SHOP, file: "" if isinstance(after, str) else SHOP}, {file: after})) == ({}, "")
 
 
+@pytest.mark.parametrize("file,text", [
+    ("setup.sh", '"$VENV/bin/pip" install evil-tool\n'), ("setup.sh", "$(which pip) install evil-tool\n"), ("setup.sh", "npm $FLAGS install -g evil-tool\n"), ("Makefile", "$(PIP) $(FLAGS) --timeout 60 install evil-tool\n"),
+    ("Makefile", "\t@$(NPX) evil-tool\n"), ("setup.ps1", '& "$venv\\Scripts\\pip.exe" install evil-tool\n'), ("setup.ps1", "pip install `\n  evil-tool\n"), ("setup.bat", "npm.cmd install -g ^\n  evil-tool\n"),
+    ("setup.sh", "sed 's/ # x//' a && pip install evil-tool\n"), ("setup.sh", 'echo " # "; pip install evil-tool\n'), (CI, "- run: pip install\n    evil-tool\n"), (CI, "script:\n- pip install\n  evil-tool\n"),
+    (CI, '- run: "pip install\n    evil-tool"\n'), (CI, '- run: "ls\\npip install evil-tool"\n'), (CI, "- run: &run >-\n    pip install\n    evil-tool\n")])
+def test_other_ways_to_write_a_command(step, file, text):
+    """The manager stands in a variable or in quotes, and the command goes on in the next line, by the signs of a shell or as YAML has it."""
+    line = 1 + text[:text.index("evil")].count("\n")
+    assert f"{file}:{line} {OWN}" in said(step({"package.json": SHOP, file: "ls\n"}, {file: text}))[1]
+
+
 MATRIX = "strategy:\n  matrix:\n    include:\n    - my-dep: ruff\n      python: %s\n%ssteps:\n- run: pip install ${{matrix.my-dep}}\n"
 VALUES = {  # A file with a gap in it, what stands there after a change, and the line of the command, which stays as it is.
     "a list in an image": ("Dockerfile", 'ENV TOOLS="ruff%s"\nRUN pip install $TOOLS\n', " evil-tool", 2),
@@ -126,7 +137,26 @@ VALUES = {  # A file with a gap in it, what stands there after a change, and the
     "a variable of make": ("Makefile", "TOOLS := ruff%s\nsetup:\n\tpip install $(TOOLS)\n", " evil-tool", 3),
     "a variable of make in another one": ("Makefile", "MORE =%s\nTOOLS = ruff $(MORE)\nsetup:\n\tpip install $(TOOLS)\n", " evil-tool", 4),
     "a variable of just": ("justfile", 'tools := "ruff%s"\nsetup:\n    pip install {{tools}}\n', " evil-tool", 3),
-    "an input of an action": (".github/actions/setup/action.yml", "inputs:\n  tools:\n    default: ruff%s\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n", " evil-tool", 6)}
+    "an input of an action": (".github/actions/setup/action.yml", "inputs:\n  tools:\n    default: ruff%s\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n", " evil-tool", 6),
+    "a row of a matrix in braces": (CI, "matrix:\n  include:\n  - {tool: ruff, os: linux}%s\nsteps:\n- run: pip install ${{ matrix.tool }}\n", "\n  - {tool: evil-tool, os: linux}", 6),
+    "a table in a matrix": (CI, "matrix:\n  tool:\n  - package: ruff\n    version: 1%s\nsteps:\n- run: pip install ${{ matrix.tool.package }}\n", "\n  - package: evil-tool", 7),
+    "what a matrix calls a name": (CI, "matrix:\n  include:\n  - name: ruff%s\nsteps:\n- run: pip install ${{ matrix.name }}\n", "\n  - name: evil-tool", 6),
+    "what a step gives to the next ones": (CI, 'steps:\n- run: echo "TOOLS=ruff%s" >> $GITHUB_ENV\n- run: pip install $TOOLS\n', " evil-tool", 3),
+    "what a step gives out": (CI, 'steps:\n- id: pick\n  run: echo "tools=ruff%s" >> $GITHUB_OUTPUT\n- run: pip install ${{ steps.pick.outputs.tools }}\n', " evil-tool", 4),
+    "what somebody types": (CI, "on:\n  workflow_dispatch:\n    inputs:\n      tool:\n        default: ruff%s\nsteps:\n- run: pip install ${{ github.event.inputs.tool || 'ruff' }}\n", " evil-tool", 7),
+    "an anchor": (CI, "x: &tools ruff%s\nenv:\n  TOOLS: *tools\nsteps:\n- run: pip install $TOOLS\n", " evil-tool", 5),
+    "a list at the edge": ("ci/setup.sh", 'TOOLS=(\nruff%s\n)\npip install "${TOOLS[@]}"\n', "\nevil-tool", 5),
+    "a text over lines": ("ci/setup.sh", 'TOOLS="ruff%s"\npip install $TOOLS\n', "\nevil-tool", 3),
+    "a text that a script reads": ("ci/setup.sh", "read -r -d '' TOOLS <<EOF\nruff%s\nEOF\npip install $TOOLS\n", "\nevil-tool", 5),
+    "what counts where nothing was set": ("ci/setup.sh", ': "${TOOLS:=ruff%s}"\npip install $TOOLS\n', " evil-tool", 2),
+    "a block of make": ("Makefile", "define TOOLS\nruff%s\nendef\nsetup:\n\tpip install $(TOOLS)\n", "\nevil-tool", 6),
+    "a manager that a variable names": ("Makefile", "PIP = .venv/bin/pip\nsetup:\n\t$(PIP) install ruff%s\n", " evil-tool", 3),
+    "another manager that a variable names": ("ci/setup.sh", 'NPM=npm\n"$NPM" install -g ruff%s\n', " evil-tool", 2),
+    "a loop in PowerShell": ("setup.ps1", 'foreach ($tool in "ruff"%s) {\n  pip install $tool\n}\n', ', "evil-tool"', 2),
+    "a list in PowerShell": ("setup.ps1", '$tools = @(\n  "ruff"%s\n)\npip install @tools\n', '\n  "evil-tool"', 5),
+    "a batch file": ("setup.bat", "set TOOLS=ruff%s\npip install %%TOOLS%%\n", " evil-tool", 2),
+    "a variable of Azure": ("azure-pipelines.yml", "variables:\n- name: tools\n  value: ruff%s\nsteps:\n- script: pip install $(tools)\n", " evil-tool", 5),
+    "a parameter of CircleCI": (".circleci/config.yml", "parameters:\n  tools:\n    default: ruff%s\nsteps:\n- run: pip install << parameters.tools >>\n", " evil-tool", 5)}
 
 
 @pytest.mark.parametrize("case", VALUES)
@@ -135,8 +165,14 @@ def test_a_variable_that_stands_for_something_new(step, case):
     assert f"{file}:{line} {OWN}" in said(step({"package.json": SHOP, file: text % ""}, {file: text % more}))[1]
 
 
+GIVEN = [  # Where a workflow has the file to write to from its host, and what a script finds out with quotes inside other ones.
+    'steps:\n- id: pick\n  run: echo "tools=ruff" >> $GITHUB_OUTPUT\n- run: pip install ${{ steps.pick.outputs.tools }}\n',
+    "steps:\n- run: |\n    TOOL=$(grep -m1 '^\"ruff@' tools.lock | sed -E 's/^\"ruff@([^\"]+)\":/x/')\n    pip install ruff==$TOOL\n"]
+
+
 @pytest.mark.parametrize("file,before,after", [
     (CI, MATRIX % ("3.13", ""), MATRIX % ("3.14", "")), ("Makefile", "OPTS = -q\nTOOLS = ruff\nall:\n\tpip install $(TOOLS)\n", "OPTS = -v\nTOOLS = ruff\nall:\n\tpip install $(TOOLS)\n"),
+    *((CI, text, f"{text}- run: ls\n") for text in GIVEN),
     ("ci/setup.sh", "A=$B\nB=$A\npip install $A\n", "A=$B\nB=$A\npip install $A\necho done\n")])  # Two that lead to each other end somewhere too.
 def test_what_stands_beside_such_a_variable_is_no_news(step, file, before, after):
     assert said(step({"package.json": SHOP, file: before}, {file: after})) == ({}, "")

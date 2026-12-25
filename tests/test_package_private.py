@@ -88,33 +88,38 @@ def test_the_name_in_a_setup_script(forge, tmp_path, monkeypatch, capsys):
     assert any("libs/billing/setup.py calls its own package is known only once its code runs" in gap for gap in report["gaps"])
 
 
-SECRET = "${{ secrets.%s }}"
+SECRET, TORCH = "${{ secrets.%s }}", "https://download.pytorch.org/whl/cpu"
 LINES = {
     "pypi": {
         "docker/Dockerfile": [f"FROM python:3.12\nENV PIP_EXTRA_INDEX_URL={INDEX}\n", f"RUN pip install --extra-index-url {INDEX} -r requirements.txt\n", f"RUN pip install -i {INDEX} gadget\n",
                               f"RUN pip -q install \\\n    'gadget>=1' \\\n    # Our own.\n    -i {INDEX}\n",
-                              'RUN ["pip", "install", "--index-url", "' + INDEX + '", "gadget"]\n', "ARG PIP_INDEX_URL\nENV PIP_INDEX_URL=$PIP_INDEX_URL\n", "ARG PIP_EXTRA_INDEX_URL\nRUN pip install -r requirements.txt\n",
+                              'RUN ["pip", "install", "--index-url", "' + INDEX + '", "gadget"]\n', f'RUN ["pip", "install", "-i", "{INDEX}", "gadget"]\n', f"RUN pip --no-cache-dir --timeout 60 install -i {INDEX} gadget\n",
+                              f"RUN pip install gadget -i \\\n    {INDEX}\n", f'RUN "$VENV/bin/pip" install -i {INDEX} gadget\n', "ARG PIP_INDEX_URL\nENV PIP_INDEX_URL=$PIP_INDEX_URL\n", "ARG PIP_EXTRA_INDEX_URL\nRUN pip install -r requirements.txt\n",
                               "ENV UV_DEFAULT_INDEX=${NEXUS}/simple\n", "RUN --mount=type=secret,id=pip,env=PIP_EXTRA_INDEX_URL pip install -r requirements.txt\n"],
         "compose.yaml": [f"services:\n  api:\n    environment:\n      - PIP_INDEX_URL={INDEX}\n"], "deploy.yaml": [f"env:\n- name: PIP_INDEX_URL\n  value: {INDEX}\n"],
         ".github/dependabot.yml": [f"registries:\n  acme:\n    type: python-index\n    url: {INDEX}\n"], "azure-pipelines.yml": ["steps:\n- task: PipAuthenticate@1\n  inputs:\n    artifactFeeds: acme\n"],
         "bin/setup": [f"#!/bin/sh\npdm config pypi.url {INDEX}\n", f"pdm config pypi.acme.url {INDEX}\n", "jf pipc --repo-resolve=pypi\n", "jf poetry install\n", "gcloud artifacts print-settings python --repository=own\n",
-                      "aws codeartifact login --tool pip --domain acme --repository internal\n"], ".env": [f"PIP_EXTRA_INDEX_URL={INDEX}\n"],
+                      "aws codeartifact login --tool pip --domain acme --repository internal\n", f"OPTIONS=(\n  --default-index {INDEX}\n)\n",
+                      f"sed 's/ # x//' a && pip install --index-url {INDEX} gadget\n", "pip install -i $OWN_PIP gadget\n"],
+        ".env": [f"PIP_EXTRA_INDEX_URL={INDEX}\n", f'PIP_EXTRA_INDEX_URL="{TORCH} {INDEX}"\n', f'UV_INDEX="torch={TORCH} own={INDEX}"\n'], "setup.ps1": [f"pip install gadget `\n  -i {INDEX}\n"],
         "docker/pip.conf.template": [f"[global]\nindex-url = {INDEX}\n"], "noxfile.py": ['def tests(session):\n    session.install("--extra-index-url", os.environ["NEXUS"], "gadget")\n'],
         "tools/install.py": [f'run(["pip", "install", "--index-url", "{INDEX}", "gadget"])\n'],
-        ".github/workflows/ci.yml": [f"env:\n  PIP_INDEX_URL: {INDEX}\n", f'env:\n  UV_DEFAULT_INDEX: "acme={INDEX}"\n', f"env:\n  PIP_INDEX_URL: {SECRET % 'INDEX'}\n",
+        ".github/workflows/ci.yml": [f"env:\n  PIP_INDEX_URL: {INDEX}\n", f"- run: >-\n    pip install gadget\n    -i {INDEX}\n", f"- run: pip install gadget -i\n    {INDEX}\n", f'env:\n  UV_DEFAULT_INDEX: "acme={INDEX}"\n', f"env:\n  PIP_INDEX_URL: {SECRET % 'INDEX'}\n",
                                      f"env:\n  PIP_INDEX_URL: https://{SECRET % 'USER'}:{SECRET % 'PASS'}@pypi.acme.dev/simple\n", f"env:\n  PIP_INDEX_URL: https://{SECRET % 'HOST'}/simple\n"],
-        "Makefile": [f"PYPI = {INDEX}\ninstall:\n\tpip install --index-url $(PYPI) gadget\n", "install:\n\tpip install --index-url $(NEXUS)/simple gadget\n"], "tox.ini": [f"[testenv]\nsetenv =\n  PIP_INDEX_URL = {INDEX}\n"],
+        "Makefile": [f"PYPI = {INDEX}\ninstall:\n\tpip install --index-url $(PYPI) gadget\n", f"install:\n\t$(PIP) install -i {INDEX} gadget\n", "install:\n\tpip install --index-url $(NEXUS)/simple gadget\n"], "tox.ini": [f"[testenv]\nsetenv =\n  PIP_INDEX_URL = {INDEX}\n"],
         ".gitlab-ci.yml": ["build:\n  script: pip install --index-url ${CI_API_V4_URL}/groups/12/-/packages/pypi/simple gadget\n"],
-        ".pip-tools.toml": [f'[tool.pip-tools]\nextra-index-url = ["{INDEX}"]\n'], "pyproject.toml": [f'[tool.pip-tools]\nindex-url = "{INDEX}"\n', f'[tool.pixi.pypi-options]\nextra-index-urls = ["{INDEX}"]\n'],
+        ".pip-tools.toml": [f'[tool.pip-tools]\nextra-index-url = ["{INDEX}"]\n', f'[tool.pip-tools]\nextra-index-url = ["{TORCH}", "{INDEX}"]\n', f'[tool.pip-tools]\nextra-index-url = [\n  "{TORCH}",\n  "{INDEX}",\n]\n'], "pyproject.toml": [f'[tool.pip-tools]\nindex-url = "{INDEX}"\n', f'[tool.pixi.pypi-options]\nextra-index-urls = ["{INDEX}"]\n'],
         ".pre-commit-config.yaml": [f"repos:\n- repo: x\n  hooks:\n  - id: pip-compile\n    args: [--index-url={INDEX}, requirements.in]\n"], "deploy.sh": [f"poetry source add --priority=primary acme {INDEX}\n", f"poetry source add --priority supplemental acme {INDEX}\n"]},
     "npm": {
         ".github/workflows/ci.yml": [f"    with:\n      registry-url: '{PRIVATE}'\n", f"env:\n  NPM_CONFIG_REGISTRY: {PRIVATE}\n", f"env:\n  npm_config_registry: {SECRET % 'REGISTRY'}\n"],
         ".github/dependabot.yml": [f"registries:\n  acme:\n    type: npm-registry\n    url: {PRIVATE}\n"], "renovate.json": ['{"npmrc": "registry=' + PRIVATE + '"}'],
         "azure-pipelines.yml": ["steps:\n- task: Npm@1\n  inputs:\n    customRegistry: 'useFeed'\n    customFeed: own\n"], "docker/npmrc": [f"registry={PRIVATE}\n"], ".npmrc.docker": ["registry=${NEXUS}/npm/\n"], "ci/setup.sh": ["aws codeartifact login --tool npm --domain acme --repository internal\n", "jf npm-config --repo-resolve=npm\n", "jf npm ci\n", "gcloud artifacts print-settings npm\n",
                                                                                                    f"npm set registry {PRIVATE}\n", f"npm config set -g registry {PRIVATE}\n",
-                                                                                                   f"npm config --location global set registry={PRIVATE}\n"],
-        "Dockerfile": [f"RUN npm config set registry {PRIVATE}\n", f"RUN echo registry={PRIVATE} > .npmrc\n", f"RUN npm ci --registry={PRIVATE}\n", f'RUN yarn config set npmRegistryServer "{PRIVATE}"\n'],
-        "package.json": ['{"scripts": {"setup": "npm install --registry ' + PRIVATE + '"}}']}}
+                                                                                                   f"npm config --location global set registry={PRIVATE}\n", f"OPTIONS=(\n  --registry {PRIVATE}\n)\n",
+                                                                                                   "npm config set registry $OWN_NPM --global\n"],
+        "Dockerfile": [f"RUN npm config set registry {PRIVATE}\n", f"RUN npm config set registry \\\n    {PRIVATE}\n", f"RUN npm config set \\\n    registry {PRIVATE}\n",
+                       f'RUN ["npm", "config", "set", "registry", "{PRIVATE}"]\n', f"RUN echo registry={PRIVATE} > .npmrc\n", f"RUN npm ci --registry={PRIVATE}\n", f'RUN yarn config set npmRegistryServer "{PRIVATE}"\n'],
+        "package.json": ['{"scripts": {"setup": "npm install --registry ' + PRIVATE + '"}}', '{"scripts": {"setup": "npm config set registry \\"' + PRIVATE + '\\""}}']}}
 
 
 @pytest.mark.parametrize("ecosystem,file,text", [(ecosystem, file, text) for ecosystem, files in LINES.items() for file, texts in files.items() for text in texts])
@@ -141,6 +146,7 @@ def test_a_registry_that_only_a_command_an_image_or_a_workflow_names(judge, ecos
     ("npm", "Dockerfile", f"ENV REGISTRY={PRIVATE}\n"), ("npm", ".cargo/config.toml", '[source.acme]\nregistry = "https://cargo.acme.dev/index"\n'), ("npm", "deploy.yml", "with:\n  registry: https://ghcr.io\n"), ("npm", "release.yml", "with:\n  registry-url: https://registry.npmjs.org\n"),
     ("npm", "test.sh", 'LOCAL="http://localhost:4873"\npnpm_config_registry="$LOCAL" pnpm install\nnpm_config_registry=http://127.0.0.1:4873 npm ci\n'), ("npm", "docs.yml", "run: npm ci --registry https://npm.example.com\n"),
     ("npm", "package.json", '{"publishConfig": {"registry": "' + PRIVATE + '"}}'), ("npm", "Makefile", "registry = $(ACCOUNT).dkr.ecr.us-east-1.amazonaws.com\n"), ("npm", "src/run.ts", "const at = process.env.npm_config_registry;\n"),
+    ("pypi", ".env", f"PIP_INDEX_URL=https://pypi.org/simple\nAPI_URL={INDEX}\n"), ("npm", "ci.sh", f"npm_config_registry=https://registry.npmjs.org API_URL={PRIVATE} npm ci\n"),
     ("npm", "yarn.lock", f'# yarn lockfile v1\n"@acme:registry {PRIVATE}"\n'), ("pypi", "weather.yaml", "uv_index: 5\n"), ("pypi", "Dockerfile", "RUN poetry source add --priority=supplemental PyPI && poetry install\n"),
     ("pypi", "ci.sh", "aws codeartifact login --tool npm --domain acme --repository internal\n"), ("npm", "ci.sh", "aws codeartifact login --tool twine --domain acme --repository internal\n"),
     ("pypi", "tasks.py", "NAMES = ['PIP_INDEX_URL', 'UV_DEFAULT_INDEX']\n"), ("pypi", ".github/workflows/ci.yml", "env:\n  UV_INDEX_STRATEGY: unsafe-best-match\n  PIP_NO_INDEX: 1\n")])

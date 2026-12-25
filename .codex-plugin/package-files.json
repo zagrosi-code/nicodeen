@@ -346,6 +346,7 @@
   "scripts/forge/packages/__init__.py",
   "scripts/forge/packages/beside_manifests.py",
   "scripts/forge/packages/check_output.py",
+  "scripts/forge/packages/command_lines.py",
   "scripts/forge/packages/install_lists.py",
   "scripts/forge/packages/installed_copies.py",
   "scripts/forge/packages/known_npm_packages.py",

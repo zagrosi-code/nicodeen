@@ -191,12 +191,15 @@ class Project:
         """The requirements file that says which version a line gets: the one written from its own, itself, or one with constraints that it takes in."""
         pins = {lock.file: lock for lock in self.locks if lock.file in self.requirements}
         written = [file for file in pins if file != row.file and row.file in self.sources_of(file)]
-        waiting, seen = [*written, row.file], []
-        for file in waiting:
-            seen.append(file)
-            waiting += [other for other in self.takes.get(file, ()) if other not in waiting]
-        found = [pins[file] for file in seen if file in pins]
+        found = [pins[file] for file in self.with_taken(*written, row.file) if file in pins]
         return next((lock for lock in found if any(held.name == row.name for held in lock.held)), next(iter(found), None))
+
+    def with_taken(self, *files: str) -> list[str]:
+        """Requirements files, and after them all others that these take in."""
+        found = [*files]
+        for file in found:
+            found += [other for other in self.takes.get(file, ()) if other not in found]
+        return found
 
     def needed(self, row: _rows.Wanted) -> bool:
         """Whether any Python that the project supports takes a row in: `tomli; python_version < "3.11"` is no part of a project for 3.11 and newer.

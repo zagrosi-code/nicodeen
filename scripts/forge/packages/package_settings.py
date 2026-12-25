@@ -377,7 +377,7 @@ def of_the_project(project: _projects.Project, env: Mapping[str, str]) -> list[S
             return of_file(project, file, env) if file in names else []
         return read_file(project.root / file, file, kind, env, posixpath.dirname(file))
 
-    found, names = [], set(project.files.names)
+    found, names = [], {*project.files.names, *project.requirements}
     others = {posixpath.dirname(file) for file in project.files.names if posixpath.basename(file) in FILES and not _files.of_others(file)}  # Such as one beside a Dockerfile.
     for folder in sorted({above for inside in project.folders for above in _projects.above(inside)} | others):
         for name, kind in FILES.items():

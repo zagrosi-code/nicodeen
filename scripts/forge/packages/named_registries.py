@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from ..changes import provenance as _provenance
 from ..core import storage as _storage
+from . import command_lines as _lines
 from . import package_files as _files
 from . import package_locks as _locks
 from . import package_projects as _projects
@@ -31,25 +32,26 @@ _NPM = "|".join((rf"(?:p?npm|bun)_config_{_SCOPE.format(1)}registry", r"yarn_(?:
 _PYPI = "|".join((r"pip_(?:extra_)?index_url", r"uv_(?:(?:extra_)?index_url|default_index)", "pipenv_pypi_mirror", "poetry_pypi_mirror_url", "pdm_pypi_url", r"--(?:extra-)?index-url",
                   "--default-index", "extra-index-urls?", r"pipAuthenticate@\d*", r"type[\"']?:[ \t]*[\"']?python-index", r"pypi\.(?:[\w-]+\.)?url",
                   r"jf[ \t]+(?:rt[ \t]+)?(?:pip(?:-?c(?:onfig)?)?|pipec|pipenv(?:-config)?|poc|poetry(?:-config)?|uv)", r"artifacts[ \t]+print-settings[ \t]+python",
-                  r"poetry[ \t]+source[ \t]+add(?![^\n]*[ \t]pypi\b)(?:(?:[ \t]+-\S+(?:[ \t]+(?:default|primary|secondary|supplemental|explicit))?)*[ \t]+[\w.-]+(?=[ \t]+[\"']?\w+://))?"))
-ALONE = re.compile(rf"(?i)(?<![a-z0-9])(?:(?P<npm>{_NPM})|(?P<pypi>{_PYPI})|codeartifact[ \t]+(?:login|get-authorization-token)(?:[^\n]*?--tool[ =]+(?P<tool>npm|pip|twine))?)(?![a-z0-9])")
+                  r"poetry[ \t]+source[ \t]+add(?![^\n]{0,500}[ \t]pypi\b)(?:(?:[ \t]+-\S+(?:[ \t]+(?:default|primary|secondary|supplemental|explicit))?)*[ \t]+[\w.-]+(?=[ \t]+[\"']?\w+://))?"))
+ALONE = re.compile(rf"(?i)(?<![a-z0-9])(?:(?P<npm>{_NPM})|(?P<pypi>{_PYPI})|codeartifact[ \t]+(?:login|get-authorization-token)(?:[^\n]{0,500}?--tool[ =]+(?P<tool>npm|pip|twine))?)(?![a-z0-9])")
 WORDS = ("config_registry", "yarn_registry", "npm_registry", ":registry", "npmRegistryServer", "Authenticate@", "npm-registry", "index_url", "index-url", "default_index", "default-index",
          "pypi_mirror", "pypi_url", "pypi.url", "pdm config", "python-index", "source add", "codeartifact", "jf ", "print-settings", "useFeed")
 READ_BY_PEOPLE = ("*.md", "*.mdx", "*.rst", "*.adoc", "*.txt", "*.html", "*.htm", "*.svg", "*.lock")
 PROGRAM = re.compile(r"\.(?:[cm]?[jt]sx?|vue|svelte|pyi?|ipynb|rb|go|rs|java|kt|php|cs|c|cc|cpp|h|swift)$")  # Code may only speak of such words, so an address has to stand there.
 # Words of everyday use, the files in which they count, and what Git looks for there.
 _VALUE = r"(?P<value>(?:\$\{\{[^}]*\}\}|\$\(\w+\)|[^\s\"'`,\])])+)"
-_BEFORE = r"[\s\"'`,:=\[(]+(?:[\w.-]+=(?=\w+://))?"
-_FEW = r"[ \t]+(?:[^\s;&|]+[ \t]+){0,4}?"  # Options may stand between the words of a command.
-_NPM_TOO = "|".join(("registry-url", rf"--{_SCOPE.format(1)}registry", rf"(?:npm|yarn|bun|config){_FEW}set{_FEW}[\"']?registry", r"(?P<bare>(?-i:(?<![\w.:-])registry(?=[ \t]*=)))"))
+_BEFORE = r"[\s\"'`,:=\[(\\]+(?:[\w.-]+=(?=\w+://))?"  # Quotes inside JSON have a backslash before them.
+_NPM_TOO = "|".join(("registry-url", rf"--{_SCOPE.format(1)}registry", r"(?P<bare>(?-i:(?<![\w.:-])registry(?=[ \t]*=)))"))
 _PYPI_TOO = "|".join((r"index[-_]urls?", "uv_index", "--index", r"find[-_]links", r"pypi[-_](?:url|mirror(?:_url)?)"))
 VALUED = re.compile(rf"(?i)(?:(?P<npm>{_NPM_TOO})|(?:{_PYPI_TOO}))\b{_BEFORE}{_VALUE}")
-PIP = re.compile(r"""\bpip[\d.]*(?:[ \t]+-\S+)*[ \t]+(?:install|download|wheel)\b((?:[^\n;&|"']|"[^"\n]*"|'[^'\n]*')*)""")
-SHORT = re.compile(rf"""(?<=[ \t])-[if][ \t"'=]*{_VALUE}""")  # `-i URL` and `-f URL`, which mean something else to other programs.
+# A command of a package manager with all that it is told, and what names a registry there but means something else to other programs: `set registry URL`, `-i URL` and `-f URL`.
+COMMAND = re.compile(r"""(?i)(?<![\w.-])(?:(npm|pnpm|yarn|bun|config)|pip(?:env|x|-\w+|[\d.]+)?|uvx?|easy_install)\b((?:[^\n;&|"']|"[^"\n]*"|'[^'\n]*'|["'])*)""")
+SET, SHORT = re.compile(rf"(?i)(?<![\w.:@/-])registry{_BEFORE}{_VALUE}"), re.compile(rf"""(?<=[ \t])-[if][ \t"'=\\]*{_VALUE}""")
+MORE = re.compile(rf"(?:[\s\"'`,\\-]+|[ \t]+(?![A-Z\d_]+=)[\w.-]+=)(?=\w+://){_VALUE}")  # Another address right behind one, as in a list; uv puts a name before it.
 VALUE, NEXT = re.compile(_BEFORE + _VALUE), re.compile(rf"[\s\"'-]*(?:(?:value|url)[\"']?[ \t]*[:=][\s\"']*)?(?=\w+://){_VALUE}")
 FILES = ("*.yml", "*.yaml", "*.sh", "*.bash", "*.zsh", "*.ps1", "*.cmd", "*.bat", "*.mk", "*.toml", "*.cfg", "*.ini", "*.conf", "*npmrc*", "*pip.conf*", "*.env*", "*.husky/*", "*Dockerfile*",
          "*Containerfile*", "*Makefile*", "*ustfile", "*Procfile", "*Jenkinsfile", "*devcontainer.json", "*package.json", "*renovate*", "bin/*", "*/bin/*", "scripts/*", "*/scripts/*")
-SOUGHT = ("registry", "index-url", "index_url", "uv_index", "--index", "find-links", "find_links", "pypi-", "pypi_", "-i ", "-f ")
+SOUGHT = ("registry", "index-url", "index_url", "uv_index", "--index", "find-links", "find_links", "pypi-", "pypi_", "pip", "uv", "easy_install")
 HINTS = ("registry", "index", "links", "pip", "pypi", "source add", "codeartifact", "authenticate@", "jf ", "print-settings", "usefeed")  # One of these stands in every line that counts.
 WRITTEN = 5000  # The length of the longest line that somebody may have written.
 SEARCHED = re.compile("|".join(fnmatch.translate(name.lower()) for name in FILES))
@@ -89,26 +91,43 @@ def _may(file: str) -> bool:
 
 def _in_text(file: str, text: str) -> Iterator[Named]:
     """What the lines of one file name, public registries included."""
-    lines, program = text.splitlines(), PROGRAM.search(file) is not None and posixpath.basename(file) not in _files.BESIDE
-    everyday = not program and SEARCHED.match(file.lower())
-    if everyday and "pip" in text:
-        whole = re.sub(r"\\[ \t]*\n(?:[ \t]*\n)*", " ", re.sub(r"(?m)^[ \t]*(?:#|;|//).*$", "", text))  # Each command on one line.
-        yield from (Named("pypi", "", host, file) for words in PIP.findall(whole) for match in SHORT.finditer(words) if (host := _stands(match["value"], text)))
-    for number, line in enumerate(lines):
+    program = PROGRAM.search(file) is not None and posixpath.basename(file) not in _files.BESIDE
+    everyday = not program and SEARCHED.match(file.lower()) is not None
+    text = "\n".join(line for line in text.splitlines() if len(line) <= WRITTEN and not line.lstrip().startswith(("#", ";", "//")))
+    yield from _in_lines(file, text, program, everyday)
+    if everyday and (plain := _lines.plain(text, file.endswith((".yml", ".yaml"))).replace(_lines.JOINED, " ")) != text:
+        yield from _in_lines(file, plain, program, everyday)  # Once more with each command on one line.
+
+
+def _in_lines(file: str, text: str, program: bool, everyday: bool) -> Iterator[Named]:
+    for npm, words in COMMAND.findall(text) if everyday else ():
+        found = SHORT.finditer(words) if not npm else SET.finditer(words) if re.search(r"(?i)\bset\b", words) else ()
+        yield from (Named("npm" if npm else "pypi", "", host, file) for match in found if (host := _stands(match["value"], text)))
+    ends = 0
+    for line in text.split("\n"):
+        begins, ends = ends, ends + len(line) + 1
         lowered = line.lower()
-        if len(line) > WRITTEN or not any(hint in lowered for hint in HINTS) or line.lstrip().startswith(("#", ";", "//")):
+        if not any(hint in lowered for hint in HINTS):
             continue
         for match in ALONE.finditer(line):
             value, behind = VALUE.match(line, match.end()), line[match.end():].strip(" \t\"'`,:=[({|>\\-")
-            after = NEXT.match(lines[number + 1]) if not behind and number + 1 < len(lines) else None
+            after = NEXT.match(text, ends) if not behind else None
             host = _stands(value["value"], text) if value else _stands(after["value"], text) if after else ""
             if host not in ("", _settings.UNREAD) or not program and match["tool"] != "twine":
                 kinds = ["npm"] if match["npm"] or match["tool"] == "npm" else ["pypi"] if match["pypi"] or match["tool"] else ["npm", "pypi"]
-                yield from (Named(kind, match["scope1"] or match["scope2"] or "", host or _settings.UNREAD, file) for kind in kinds)
+                hosts = [host or _settings.UNREAD, *_behind(match, after.end() if after else begins + value.end() if value else ends, text)]
+                yield from (Named(kind, match["scope1"] or match["scope2"] or "", host, file) for kind in kinds for host in hosts)
         for match in VALUED.finditer(line) if everyday else ():
             host = _stands(match["value"], text)
             if host and not (match["bare"] and host == _settings.UNREAD and not OF_NPM.search(f"{file} {line}")):  # Docker has registries too.
-                yield Named("npm" if match["npm"] else "pypi", match["scope1"] or "", host, file)
+                yield from (Named("npm" if match["npm"] else "pypi", match["scope1"] or "", host, file) for host in (host, *_behind(match, begins + match.end(), text)))
+
+
+def _behind(match: re.Match[str], end: int, text: str) -> Iterator[str]:
+    """The hosts of the addresses that follow the first one in a list. An option takes a single one."""
+    while not match[0].startswith("--") and (more := MORE.match(text, end)):
+        end = more.end()
+        yield _stands(more["value"], text)
 
 
 def _with(top: Path, commit: str, words: Iterable[str], *paths: str) -> set[str] | None:

@@ -356,9 +356,11 @@ POETRY = {"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.9"\nhelper
 @pytest.mark.parametrize("files,lowest,fits", [
     (pipfile('python_version = "3.9"'), ">=3.9", True), (pipfile('python_version = "3"'), ">=3.9", True), (pipfile('python_full_version = "3.9.1"'), ">=3.9", False),
     ({"requirements.txt": "helper==1.0\n", ".python-version": "3.9\n"}, ">=3.9", True), (with_uv(">=3.9"), ">=3.8", True), (with_uv(">=3.9"), ">=3.9", False), (with_uv(">=3.9"), "<3.9,>=3.8", False),
-    (with_uv("==3.9.*"), ">=3.8", True), (with_uv("==3.9.*"), ">=3.9", False), (POETRY, ">=3.8", False)])
+    (with_uv("==3.9.*"), ">=3.8", True), (with_uv("==3.9.*"), ">=3.9", False), (POETRY, ">=3.8", False), (pipfile('python_full_version = "3.9.0"'), ">=3.8", False),
+    ({"requirements.txt": "helper==1.0\n", ".python-version": "3.9.1\n"}, ">=3.8", False), ({"requirements.txt": "helper==1.0\n", ".python-version": "3.9.2\n"}, ">=3.8", True),
+    ({**pipfile('python_version = "3.9"'), "tools/pyproject.toml": PYTHON % "", "tools/uv.lock": uv_lock()}, ">=3.9", True)])
 def test_a_package_that_passes_over_the_first_releases_of_a_python(desk, files, lowest, fits):
-    """cryptography does. Pipenv and pip take it on any later one, uv asks where its range begins, and Poetry wants it to run on each Python that the project names."""
+    """cryptography does. Pipenv and pip take it on any later one, uv asks where its range begins, and Poetry wants it to run on each Python that the project names. Who names `3.9.1` has that one."""
     answers = made_for_python("helper", {"1.0": "2024-01-01", "1.1": "2026-01-01"}, flaw("helper", mended="1.1", ecosystem="PyPI"))
     answers["pypi helper"]["releases"]["1.1"][0]["requires_python"] = f"{lowest}, !=3.9.0, !=3.9.1"
     desk.write(files)

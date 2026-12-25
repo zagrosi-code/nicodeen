@@ -363,14 +363,26 @@ class Judge(_choice.Choice):
                 verdict.notes.append(f"{asks} beside it, which this project does not have")
 
     def beside(self, asking: _rows.Wanted, name: str) -> str:
-        """The version of the package that a manifest, or else one above it, gets under a name by asking for it; nothing where none does.
-
-        A Python project with a lockfile of its own takes nothing from the one above it.
-        """
-        places, home = _projects.above(posixpath.dirname(asking.file)), self.home(asking) if asking.ecosystem == "pypi" else ""
-        rows = [row for row in self.placed.get((asking.ecosystem, name), ()) if posixpath.dirname(row.file) in places and (not home or self.home(row) in ("", home))]
-        found = (self.project.installed(row) for row in sorted(rows, key=lambda row: places.index(posixpath.dirname(row.file))))
+        """The version of the package that a manifest, or else one above it, gets under a name by asking for it; nothing where none does."""
+        found = (self.project.installed(row) for row in self.around(asking, name))
         return next((held.version for held in found if held), "")
+
+    def around(self, asking: _rows.Wanted, name: str) -> list[_rows.Wanted]:
+        """The requests for a package, by the name that code finds it under, that go where this one goes: those of its own manifest and of the ones above it, the nearest first.
+
+        In Python, all that one lockfile answers for goes together. A project with a lockfile or a compiled list of its own takes nothing from what stands
+        above that, and a list by hand nothing from a lockfile above it.
+        """
+        here, home, python = posixpath.dirname(asking.file), "", asking.ecosystem == "pypi"
+        places, taken, found = _projects.above(here), self.project.with_taken(asking.file), []
+        if python and (lock := self.project.lock_of(asking)) and lock.whole:
+            top, home = posixpath.dirname(lock.file), self.home(asking)
+            places = places[:places.index(top) + 1 if top in places else 1]  # A lockfile elsewhere answers for a package that its project takes from here.
+        for row in self.placed.get((asking.ecosystem, name), ()):
+            folder, locked = posixpath.dirname(row.file), self.home(row) if python else ""
+            if row.file in taken or home and locked == home or folder in places and (not locked or not home and folder == here):
+                found.append((-1 if row.file in taken else places.index(folder) if folder in places else len(places), row))
+        return [row for _, row in sorted(found, key=lambda pair: pair[0])]
 
     def unmet(self, ecosystem: str, name: str, demands: Mapping[str, Iterable[str]], soft: Collection[str] = ()) -> list[Unmet]:
         """Those of a package's demands on others that one of the manifests which ask for it breaks; for a package that none asks for yet, those that every manifest breaks.

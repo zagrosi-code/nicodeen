@@ -75,7 +75,9 @@ UI_NOW, BILLING_NOW = {"pnpm-lock.yaml": PNPM.replace("version: 1.0.0", "version
 LIBRARY = "libs/billing/pyproject.toml"
 
 
-@pytest.mark.parametrize("before,gone", [({LIBRARY: '[project]\nname = "acme-billing"\n'}, LIBRARY), ({"docker/pip.conf": f"[global]\nindex-url = {INDEX}\n"}, "docker/pip.conf")])
+@pytest.mark.parametrize("before,gone", [
+    ({LIBRARY: '[project]\nname = "acme-billing"\n'}, LIBRARY), ({"docker/pip.conf": f"[global]\nindex-url = {INDEX}\n"}, "docker/pip.conf"),
+    ({"shared/base.txt": f"--extra-index-url {INDEX}\n", "api/requirements.txt": f"-r ../shared/base.txt\n{BILLING['requirements.txt']}"}, "shared/base.txt")])
 def test_a_name_that_the_rest_of_the_repository_gave_away(forge, tmp_path, monkeypatch, capsys, before, gone):
     """The same for somebody who stands in a part of it."""
     desk = Desk(forge, tmp_path, monkeypatch, capsys)
@@ -91,6 +93,7 @@ def test_a_name_that_the_rest_of_the_repository_gave_away(forge, tmp_path, monke
      {"yarn.lock": BERRY % ("1.1.0", "1.1.0"), ".yarnrc.yml": "nodeLinker: node-modules\n"}, "", "npm:@acme/ui"),
     ({**BILLING, "pip.conf": f"[global]\nindex-url = {INDEX}\n"}, BILLING_NOW, "pip.conf", "pypi:acme-billing"),
     ({"requirements.txt": f"--extra-index-url {INDEX}\n{BILLING['requirements.txt']}"}, BILLING_NOW, "", "pypi:acme-billing"),
+    ({"requirements.txt": "-r deps.txt\n", "deps.txt": f"--extra-index-url {INDEX}\n{BILLING['requirements.txt']}"}, {"deps.txt": BILLING_NOW["requirements.txt"]}, "", "pypi:acme-billing"),
     ({"libs/billing/pyproject.toml": '[project]\nname = "acme-billing"\n', "api/requirements.txt": "-e ../libs/billing\n"}, {"api/requirements.txt": "acme-billing==1.5.0\n"}, "libs/billing/pyproject.toml", "pypi:acme-billing"),
     ({"package.json": {"workspaces": ["packages/*"], **SHOP}, "packages/ui/package.json": {"name": "@acme/ui", "version": "1.0.0"}}, {"package.json": SHOP, "pnpm-lock.yaml": PNPM}, "packages/ui/package.json", "npm:@acme/ui"),
     ({**BILLING, "Dockerfile": f"ENV PIP_EXTRA_INDEX_URL={INDEX}\n"}, BILLING_NOW, "Dockerfile", "pypi:acme-billing")])

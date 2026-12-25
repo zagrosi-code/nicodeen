@@ -225,7 +225,7 @@ def _held_by(bench: _verdicts.Judge, behind: dict[Name, Behind], asks: Iterable[
     return [other.name[1] for other, asked in zip(behind.values(), asks, strict=True)
             if asked and other.name[0] == ecosystem and not (other.home and (other.home, other.has) == (row.home, row.has))
             and (ranges := _neighbours.asked_of(bench, ecosystem, asked, name)) and not _ranges.suits(ecosystem, ranges, row.newest)
-            and _neighbours.beside_each_other(bench, ecosystem, other.name[1], name)]
+            and other.has in _neighbours.versions_beside(bench, ecosystem, other.name[1], name)]
 
 
 def _urgent(verdict: _verdicts.Verdict, behind: dict[Name, Behind], forced: Collection[Name], patched: Collection[Name], apart: Collection[Name] = ()) -> dict[str, Any]:
