@@ -83,15 +83,21 @@ class Beyond(NamedTuple):
 NOWHERE = Beyond(None, "nobody can tell from here which folder it runs in", "write that folder out in full, as in `cd web && npm test`")
 
 
-def runs(root: Path, command: list[str]) -> list[tuple[list[str], list[str]]]:
-    """A command and each that it runs, as a script for a shell does: its words, of which one that only the shell will know is empty,
-    and what it is handed to read, such as SQL."""
-    context = Context({"tool_name": "Bash", "tool_input": {"command": shlex.join(command)}, "cwd": str(root)}, root, "claude")
+def runs(root: Path, command: list[str], start: Path, others: Sequence[Path] | None = None) -> list[tuple[list[str], list[str], str | None]]:
+    """A command that starts in a folder and each that it runs, as a script for a shell does: its words, of which one that only the shell
+    will know is empty; what it is handed to read, such as SQL; and where it went to, if that is out of the checkout or in one of the
+    `others` that lie in it."""
+    context = Context({"tool_name": "Bash", "tool_input": {"command": shlex.join(command)}, "cwd": str(start)}, root, "claude")
+
+    def away(shell: Shell) -> str | None:
+        place = context.folder(shell)
+        return place if (place and context.key(place) != context.key(str(start)) and not _unattended.inside(root, place, others)
+                         and (context.inside(place, str(root)) or not context.in_temp(place, strict=False))) else None
     try:
-        return [([shell.text(index) or "" for index in range(len(shell.argv))], read_call(shell, context.command_text).reads)
+        return [([shell.text(index) or "" for index in range(len(shell.argv))], read_call(shell, context.command_text).reads, away(shell))
                 for shell in context.commands]
     except GuardError:  # No shell could run that either.
-        return [(command, [])]
+        return [(command, [], None)]
 
 
 def refused(context: Context) -> Iterator[tuple[str, str]]:
@@ -110,6 +116,7 @@ class Night:
         self.allowed = approved["commands"] or approved["outside"]
         self.free = approved["commands"] is None  # A sandbox holds the others.
         self.covered: list[Shell] = []  # The approved commands of this call, and those that they run.
+        self.agreed: list[Shell] = []  # Those of them to which the session added no word.
 
     def beyond(self) -> Iterator[Beyond]:
         if self.context.tool in EDITS:
@@ -121,6 +128,8 @@ class Night:
             for shell, words in calls:
                 yield from self._command(shell, words)
                 yield from self._files(shell)
+            # What a script does by itself, such as `. ./.env.test`, was approved with it.
+            calls = [call for call in calls if not _run_by(call[0], self.agreed)]
             if self._unmarks(calls):
                 yield Beyond(None, "a command here keeps the mark that ties it to this run", "leave the environment as it is")
             if name := self._astray(calls):
@@ -163,13 +172,17 @@ class Night:
 
     def _command(self, shell: Shell, words: list[str | None]) -> Iterator[Beyond]:
         # What `npx` runs is approved with it, and so is each command of an approved `sh -c '… && …'`.
-        part = any(shell.by is whole for whole in self.covered)
+        part = _run_by(shell, self.covered)
         if part or (approved := self._approved(shell, words)):
             self.covered.append(shell)
+            as_approved = _run_by(shell, self.agreed) if part else words == approved
+            if as_approved:
+                self.agreed.append(shell)
             place = self._place(self.context.folder(shell))
             if place is None and not part:
                 yield NOWHERE
-            elif place and (not self.context.inside(place, self.root) and not self.context.in_temp(place) or self._among(self.others, place)):
+            elif place and (not self.context.inside(place, self.root) and not self.context.in_temp(place, strict=False)
+                            or self._among(self.others, place)):
                 yield Beyond(shlex.join(filter(None, words)), f"that command was approved for {self.root}, not for {place}", "run it there")
             if shell.program == "git" and not part:
                 yield from self._git(shell, approved)
@@ -344,6 +357,11 @@ def _known(shell: Shell, given: str | None) -> bool:
     """Whether it is one of the plain commands, or one that runs what follows it, and not another program of that name."""
     folder = (given or shell.program or "").rpartition("/")[0]
     return (not folder or folder in SYSTEM) and (shell.program in PLAIN or shell.wrapper and shell.program in THROUGH)
+
+
+def _run_by(shell: Shell, wholes: list[Shell]) -> bool:
+    """Whether one of these other commands runs this one."""
+    return any(shell.by is whole for whole in wholes)
 
 
 def _given(shell: Shell, words: list[str | None], first: int) -> list[str | None]:

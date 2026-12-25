@@ -10,6 +10,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import pytest
@@ -363,26 +364,53 @@ def test_a_check_in_a_plan_that_reaches_others_waits_for_the_user_instead_of_sto
 
 def test_a_script_waits_for_the_user_where_one_of_its_commands_would(house):
     """They agree to a list, in which the middle of a script is easy to overlook."""
-    unit = plan_auth(house.root, house.project)
+    unit, shown = plan_auth(house.root, house.project), lambda script: f"`{house.runtime.wording.pretty_command(['sh', '-c', script])}`"
     section = unit / "sections" / f"{SECTION}.md"
-    fine = ["sh -c 'npx tsc && node --test | tee log'", "sh -c 'if npx jest; then node lint.js; fi'"]
+    beside, out = ".claude/worktrees/mine", f"{'../' * 40}elsewhere"
+    (house.root / ".gitignore").write_text("*.lock\n.claude/worktrees/\n", encoding="utf-8")
+    commit(house.root, "Ignore the worktrees")
+    git(house.root, "worktree", "add", "-q", "-b", "mine", str(house.root / beside))
+    fine = ["sh -c 'npx tsc && node --test | tee log'", "sh -c 'if npx jest; then node lint.js; fi'",
+            "sh -c 'cd web && npm test && cd .. && npm run lint'", "sh -c 'npm test && cd \"$X\" && npm run lint'",
+            f"sh -c 'npm test && cd {Path(tempfile.gettempdir()).resolve().as_posix()} && npm run lint'"]
     waits = ["sh -c 'npx tsc && terraform apply'", "sh -c 'dropdb shop_test; npm test'",
+             "sh -c 'npm run db:reset && npx jest tests/cart.test.ts'", "sh -c 'make deploy && pytest tests/test_smoke.py::test_a'",
+             "sh -c 'make test deploy && npx jest test/cart.test.ts'", "sh -c 'docker buildx build --push . && npx jest test/cart.test.ts'",
              "bash -lc 'if npm test; then npx prisma db push --force-reset; fi'", "sh -c 'npm test && psql -c \"DROP TABLE carts\"'",
              "sh -c 'X=$(helm list) npm test'", "timeout 60 sh -c 'cd web && kubectl get pods'",
-             "sh -c 'echo \"DROP SCHEMA public CASCADE\" | psql shop && npm test'", "dropdb shop_test", "cd ../api && npm run lint"]
+             "sh -c 'echo \"DROP SCHEMA public CASCADE\" | psql shop && npm test'", "dropdb shop_test", "cd ../api && npm run lint",
+             "sh -c 'bash -c \"npm run deploy\"; npm test'", "sh -c 'X=$(npm run db:reset) npm test'",
+             f"sh -c 'npm test && cd {out} && npm run lint'", f"sh -c 'npm test; (cd {beside} && npm run lint)'"]
     section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in fine + waits)]), encoding="utf-8")
     offered, others = house.runtime.overnight_session.commands(house.root, house.project, house.runtime.decision_policy.read(house.root))
     assert [line for line in fine + waits if shlex.split(line) in offered] == fine
     assert [line for line in fine + waits if house.runtime.overnight_words.words(line) in others] == waits
     commit(house.root, "Plan")
     said = house.start("--allow", "sh -c 'dropdb shop_test; npm test'")[1]  # Their own word for it is enough.
-    assert said["error_code"] == "approval-required" and "`sh -c 'dropdb shop_test; npm test'`" in said["may"][1]
+    assert said["error_code"] == "approval-required" and shown("dropdb shop_test; npm test") in said["may"][1], said
     note, = (note for note in said["notes"] if note.startswith("Sessions may not run "))
-    assert note.startswith("Sessions may not run `sh -c 'npx tsc && terraform apply'`, ") and "dropdb shop_test; npm test" not in note
+    assert note.startswith(f"Sessions may not run {shown('npx tsc && terraform apply')}, ") and "dropdb shop_test; npm test" not in note
     said = house.start("--allow", "sh -c 'npx tsc && terraform apply'")[1]["error"]
-    assert "`sh -c 'npx tsc && terraform apply'` lets sessions run `terraform`, which reaches others" in said
+    assert f"{shown('npx tsc && terraform apply')} lets sessions run `terraform`, which reaches others" in said
     assert "give the plain words a command starts with" in house.start("--allow", "sh -c 'dropdb shop; npm test'")[1]["error"]
     assert f"../api is not in {house.root}" in house.start("--allow", "cd ../api && npm run lint")[1]["error"]
+    for line, there in (waits[-2], "elsewhere"), (waits[-1], "mine"):
+        assert f"{there} is not in {house.root}, and a run works only there." in house.start("--allow", line)[1]["error"]
+
+
+def test_a_start_asks_git_no_more_often_however_many_checks_a_plan_names(house, monkeypatch):
+    """Each question starts a process: some 20 ms, and more on Windows."""
+    section, asked, git = plan_auth(house.root, house.project) / "sections" / f"{SECTION}.md", [], house.runtime.storage.git
+    monkeypatch.setattr(house.runtime.storage, "git", lambda argv, *args, **options: asked.append(argv) or git(argv, *args, **options))
+    said, checks = [], (f"Command: `cd p{name} && npm test`\nCommand: `sh -c 'cd web{name} && npx tsc && cd ../api && npx jest'`"
+                        for name in range(40))
+    for more in ("", "\n".join(checks)):
+        section.write_text(f"{section.read_text(encoding='utf-8')}\n{more}", encoding="utf-8")
+        commit(house.root, "Plan")
+        asked.clear()
+        assert house.start()[1]["error_code"] == "approval-required"
+        said.append(len(asked))
+    assert said[0] == said[1]
 
 
 def test_a_unit_that_was_set_up_for_another_folder_is_named_before_the_night(house, tmp_path):
@@ -575,10 +603,11 @@ def test_a_check_of_a_unit_in_a_folder_is_offered_for_the_folder_it_leads_to(hou
     assert code == 0, said
     leads = {"cd ../api && npm run lint": "api", "cd e2e && CI=1 npm run lint -- cart": "web/e2e", "cd new && npm run lint": "web/new",
              "cd .. && npm run typecheck": "", f"cd {root.as_posix()}/api && npm run build": "api", "cd ../.. && npm run lint": None}
-    section = unit / "sections" / f"{SECTION}.md"
-    section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in leads)]), encoding="utf-8")
+    section, script = unit / "sections" / f"{SECTION}.md", "sh -c 'npx tsc && cd ../api && npm run lint'"
+    section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in (*leads, script))]), encoding="utf-8")
     decisions = runtime.decision_policy.read(root)
     offered, others = runtime.overnight_session.commands(root, house.project, decisions)
+    assert shlex.split(script) in offered  # From the top of the checkout, it would lead out.
     assert {runtime.overnight_words.in_folder(argv)[0] for argv in offered} == {"", "api", "web/e2e", "web/new"}
     assert [argv for argv in others if "cd" in argv[-1]] == [["sh", "-c", "cd ../.. && npm run lint"]]
     (house.hosts / "approved.json").write_text(json.dumps({"decisions": decisions, "commands": offered, "root": str(root)}), encoding="utf-8")
@@ -598,7 +627,8 @@ def test_a_check_passes_at_every_door_as_the_plan_has_it(house, monkeypatch):
     (root / "web").mkdir()
     only_sh = ["go test -run 'TestCart|TestOrder' ./...", "go test -run ^TestCart$ ./...", "npx vitest run -t 'pays $5 & ships; <b>`now`</b>'",
                "cd web && npx mocha -g 'cart|orders' test/{cart,orders}.js", "sh -c 'npx tsc --noEmit && node --test test/*.test.js'"]
-    checks = [*only_sh, 'go test -run "^TestCart$" ./...', "npx jest src/{cart,orders}/*.test.ts --coverage", 'cd web && npx eslint "src/a & b.js"']
+    checks = [*only_sh, 'go test -run "^TestCart$" ./...', "npx jest src/{cart,orders}/*.test.ts --coverage", 'cd web && npx eslint "src/a & b.js"',
+              'find ./test -name "*.sh" -exec bash -n {} +', 'cd web && timeout 60 find . -name "*.py" -exec ruff check {} +']
     section = unit / "sections" / f"{SECTION}.md"
     section.write_text("\n".join([section.read_text(encoding="utf-8"), *(f"Command: `{line}`" for line in checks)]), encoding="utf-8")
     decisions = runtime.decision_policy.read(root)
@@ -620,6 +650,10 @@ def test_a_check_passes_at_every_door_as_the_plan_has_it(house, monkeypatch):
             assert "`node x.js` is not among the commands approved" in typed(f"{line} {more}"), (line, more)
             with pytest.raises(PermissionError, match=r"node x\.js\)?` is not among the commands approved"):
                 runtime.unattended.check_line(f"{line} {more}", root)
+        for more in ("-exec node x.js {} +", "-o -okdir node x.js {} +", "$MORE") if "find" in line else ():
+            assert "is not among the commands approved" in typed(f"{line} {more}"), (line, more)
+            with pytest.raises(PermissionError, match="is not among the commands approved"):
+                runtime.unattended.check_command(["sh", "-c", f"cd . && {line} {more}"], root)
 
 
 @pytest.mark.parametrize("line, stem", [

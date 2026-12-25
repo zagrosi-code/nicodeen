@@ -85,8 +85,9 @@ PLACES = ("target_dir", "planning_dir", "project_dir", "path", "file", "sections
 GATES = _policy.LOCAL_GATE_COMMANDS | {"gate-batch", "implementation-drift", "patch-scope", "report"}
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
-# A word that only a shell will know, at its worst: a task that waits for the user, an option that sends, what one takes, and SQL.
-AT_WORST = ("deploy", "reset", "--push", "type=registry", "DROP TABLE x")
+# A word that only a shell will know, at its worst: a task that waits for the user, an option that sends or starts something, what one
+# takes, and SQL.
+AT_WORST = ("deploy", "reset", "--push", "-exec", "type=registry", "DROP TABLE x")
 IN_FULL = "write each name in full: a pattern, a variable or `$(…)` can stand for more than what was approved"
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
@@ -257,18 +258,13 @@ def reaches_others(argv: Sequence[str], decisions: Mapping[str, str]) -> str | N
     return next((text for text in refused(decisions) if any(all(map(eq, words, text.split())) for words in meant)), None)
 
 
-def waits(argv: Sequence[str], reads: Sequence[str], decisions: Mapping[str, str]) -> bool:
-    """Whether a command of a plan publishes something or throws data away, so that the user has to name it."""
-    from ..guard.guard_data import emptied
-
-    return bool(reaches_others(argv, decisions) or decisions["data"] != "decide" and emptied(argv, reads))
-
-
 def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[str, str], reads: Sequence[str] = ()) -> bool:
     """Whether an approved command, which stands for itself and whatever arguments follow it, covers this one. A further task
-    that reaches others or throws data away does not come with it, nor does SQL that does so, which the command `reads`. A word that
-    only a shell will know counts as the worst it can be. It is None where nobody knows how it begins, or whether it is one word."""
+    that reaches others or throws data away does not come with it, nor does SQL that does so, which the command `reads`, nor another
+    program for `find` to run. A word that only a shell will know counts as the worst it can be. It is None where nobody knows how it
+    begins, or whether it is one word."""
     from ..guard.guard_data import emptied
+    from ..guard.guard_find import FIND_EXECS
 
     if [word and word.replace(_words.NEXT, "") for word in argv[:len(allowed)]] != allowed:
         return False
@@ -279,7 +275,8 @@ def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[st
     words, more = ([word for word in part if word] for part in ([*allowed, *behind], behind))
     sends = refused(decisions) and any(SENDS.match(f"{word} {after}") for word, after in pairwise([*more, ""]))
     lost = decisions["data"] != "decide" and emptied(words, reads)
-    return not (sends or reaches_others(words, decisions) or lost and lost != emptied(allowed)
+    starts = "find" in allowed and not FIND_EXECS.isdisjoint(more)
+    return not (sends or starts or reaches_others(words, decisions) or lost and lost != emptied(allowed)
                 or any(unsafe(task, decisions) for task in _tasks(words) - _tasks(allowed)))
 
 
@@ -372,10 +369,11 @@ def plain(words: Sequence[str]) -> list[str]:
     return kept
 
 
-def inside(root: Path, place: str | Path) -> bool:
-    """Whether a folder lies in the checkout, where alone a run works, and in no other one that lies in it."""
+def inside(root: Path, place: str | Path, others: Sequence[Path] | None = None) -> bool:
+    """Whether a folder lies in the checkout, where alone a run works, and in no other one that lies in it. To learn of those, Git has to
+    start, so who asks for many folders hands them in: `others`."""
     path = _storage.resolve_path(root / place)
-    return _storage.holds(root, path) and not any(_storage.holds(other, path) for other in nested(root))
+    return _storage.holds(root, path) and not any(_storage.holds(other, path) for other in (nested(root) if others is None else others))
 
 
 def listed(commands: Iterable[list[str]]) -> str:
@@ -402,11 +400,10 @@ def check(args: argparse.Namespace, target: Path | None = None) -> None:
         raise PermissionError(f"Nobody watches this session, so it cannot {what}: only the user can. Go on with the rest.")
     if (given := vars(args)).get("hooks_action") == "run":  # The host calls these, for the project that they were installed in.
         return
+    places = [path for place in (target, *map(given.get, PLACES)) for path in ([place] if isinstance(place, (str, Path)) else place or ())]
     if given.get("command") not in GATES or not _storage.same_file(".", _storage.current_plugin_root()):
-        _keep_in(approved["root"], "")  # What gets no other place works in the current folder.
-    for place in (target, *map(given.get, PLACES)):
-        for path in [place] if isinstance(place, (str, Path)) else place or ():
-            _keep_in(approved["root"], path)
+        places.insert(0, "")  # What gets no other place works in the current folder.
+    _keep_in(approved["root"], *places)
     argv = given.get("command_argv") or given.get("argv") or []
     _check(approved, argv[1:] if argv[:1] == ["--"] else argv, Path(given.get("target_dir") or target or ""))
 
@@ -417,14 +414,15 @@ def check_command(argv: list[str], where: Path) -> None:
         _check(approved, argv, where)
 
 
-def _keep_in(root: str, place: str | Path) -> None:
+def _keep_in(root: str, *places: str | Path) -> None:
     """Refuse work outside the checkout of a run, also in another one that lies in it, but for temporary folders, which keep nothing of
     anyone's."""
-    path, temps = _storage.resolve_path(place), () if os.name == "nt" else _shell_paths.TEMPS
-    if (not any(_storage.holds(Path(folder), path) for folder in (root, tempfile.gettempdir(), *temps))
-            or any(_storage.holds(other, path) for other in nested(Path(root)))):
-        raise PermissionError(f"This run works only in {root}, not in {path}. Do it there, or go on without it and say so in your last "
-                              "message.")
+    others, temps = nested(Path(root)), () if os.name == "nt" else _shell_paths.TEMPS
+    for path in map(_storage.resolve_path, places):
+        if (not any(_storage.holds(Path(folder), path) for folder in (root, tempfile.gettempdir(), *temps))
+                or any(_storage.holds(other, path) for other in others)):
+            raise PermissionError(f"This run works only in {root}, not in {path}. Do it there, or go on without it and say so in your last "
+                                  "message.")
 
 
 def check_line(line: str, where: Path) -> None:
@@ -448,8 +446,7 @@ def _check(approved: dict[str, Any], argv: list[str], where: Path, line: str | N
         what = f"In one of them, {IN_FULL}. Or" if fits([word.replace(_words.NEXT, "") for word in given]) else "Use one of them, or"
         raise PermissionError(f"`{line or _wording.pretty_command(argv)}` is not among the commands approved for this run: "
                               f"{listed(commands)}. {what} go on without it and say so in your last message.")
-    for here in (place, start / folder):  # Some shells go the other way where there is no such folder.
-        _keep_in(approved["root"], here)
+    _keep_in(approved["root"], place, start / folder)  # Some shells go the second way where there is no such folder.
 
 
 def _for(root: Path, folder: str, place: Path) -> bool:

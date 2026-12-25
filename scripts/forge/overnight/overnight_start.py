@@ -118,8 +118,9 @@ def _allowed(text: str, root: Path, named: list[list[str]]) -> list[str]:
                          '&& npm test". They end where a *, a variable, a pipe or another command would come.')
     if words[0].rpartition("/")[2] == "git" and (len(words) == 1 or words[1].startswith("-")):
         raise ValueError(f'--allow {text}: name the Git command you mean, such as --allow "git fetch".')
-    if not _unattended.inside(root, folder):
-        raise ValueError(f"--allow {text}: {folder} is not in {root}, and a run works only there.")
+    went = (away for *_, away in _overnight_guard.runs(root, given, root) if away)
+    if out := next((place for place in (folder, *went) if not _unattended.inside(root, place)), None):
+        raise ValueError(f"--allow {text}: {out} is not in {root}, and a run works only there.")
     return given
 
 
@@ -215,8 +216,9 @@ def _check(root: Path, project: Path, folder: Path, asked: Mapping[str, Any]) ->
                          "cut off: delete that file.")
     if refused := _tree.unable(root):
         raise ValueError(f"A run commits what it builds, and Git can commit nothing here: {refused}")
+    beside = _unattended.nested(root)
     for argv in asked["commands"] or asked["outside"]:
-        reached = (_unattended.reaches_others(words, asked["decisions"]) for words, _ in _overnight_guard.runs(root, argv))
+        reached = (_unattended.reaches_others(words, asked["decisions"]) for words, *_ in _overnight_guard.runs(root, argv, root, beside))
         if text := next(filter(None, reached), None):
             said, wide = _wording.pretty_command(argv), text != _wording.pretty_command(argv)
             raise ValueError(f"`{said}`{f' lets sessions run `{text}`, which' if wide else ''} reaches others, and what is published waits "
@@ -251,8 +253,9 @@ def _notes(root: Path, asked: Mapping[str, Any], paid: str | None, units: list[s
             notes.append('Sessions cannot install packages. If a unit needs new ones, add that, such as --allow "npm install".')
         notes.append("Tests run code that the agent wrote, and nothing here limits what that does. --sandbox would.")
         notes.append("Commands that your own Claude Code settings allow do not count here: name what a unit needs with --allow.")
+    beside = _unattended.nested(root)
     for unit in units:
-        if (target := _debugging.recorded_target(root / asked["project"] / unit)) and not _unattended.inside(root, target):
+        if (target := _debugging.recorded_target(root / asked["project"] / unit)) and not _unattended.inside(root, target, beside):
             notes.append(f"{unit} was set up for {target}, and sessions work only in {root}. Set it up here first: `implement-setup` with "
                          "its --sections-dir, and as --target-dir the folder that holds its code.")
     if asked["sandbox"] and (out := _session.let_out(root)):

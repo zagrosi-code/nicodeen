@@ -138,18 +138,19 @@ def commands(root: Path, project: Path, decisions: Mapping[str, str]) -> tuple[l
             planned += [(line, target) for line in _COMMAND.findall(page)]
     found: list[list[str]] = []
     others: list[list[str]] = []
+    beside = _unattended.nested(root)
     for text, target in (*((text, root) for text in named), *planned):
         with suppress(ValueError):  # A line for a shell: the user can allow what it runs.
             folder, words = _words.in_folder(_words.words(text))
             words = _verification.declared_command(shlex.join(words) if folder else text)[1]  # Without the variables it sets.
-            if folder and (known := _undo_pick.inside(root, folder, target)):  # As the checkout calls it, seen from its top.
-                folder = "" if known == "." else known
             stem = _stem(words)
             if words[0] in ("TODO", "TBD"):  # A plan that is being written.
                 continue
-            unsafe = (words[0].startswith("-") or not _unattended.inside(root, folder)  # The first is no command.
-                      or any(_unattended.unsafe(word, decisions) for word in _unattended.plain(stem))
-                      or any(_unattended.waits(*part, decisions) for part in _overnight_guard.runs(root, stem)))
+            parts = _overnight_guard.runs(root, stem, target / folder, beside)
+            if folder and (known := _undo_pick.inside(root, folder, target)):  # As the checkout calls it, seen from its top.
+                folder = "" if known == "." else known
+            unsafe = (words[0].startswith("-") or not _unattended.inside(root, folder, beside)  # The first is no command.
+                      or any(away or _waits(part, reads, decisions) for part, reads, away in parts))
             if unsafe or text in named and not any(map(_checks, stem)):
                 others.append(_words.placed(folder, words))
                 continue
@@ -165,14 +166,25 @@ def _shortest(commands: list[list[str]]) -> list[list[str]]:
             and not any(other != command and command[:len(other)] == other for other in commands)]
 
 
+def _waits(command: list[str], reads: list[str], decisions: Mapping[str, str]) -> bool:
+    """Whether a command of a plan publishes something or throws data away, so that the user has to name it: by what it does, by its name,
+    or by what stands behind the words that make it a check, as in `make test deploy`."""
+    from ..guard.guard_data import emptied
+
+    stem = _stem(command)
+    return bool(decisions["data"] != "decide" and emptied(command, reads) or not _unattended.covers(stem, command, decisions, reads)
+                or any(_unattended.unsafe(word, decisions) for word in _unattended.plain(stem)))
+
+
 def _checks(word: str) -> bool:
     return word in ("--test", "--check", "--lint") if word.startswith("-") else bool(_unattended.CHECKS.search(word))
 
 
 def _stem(argv: list[str]) -> list[str]:
     """A check up to the word that makes it one, such as `node --test` for `node --test test/cart.test.js`: files, filters and
-    options follow it. A line without such a word stands for itself, since a session may add any arguments to it."""
-    for index, word in enumerate(argv):
+    options follow it. A line without such a word stands for itself, since a session may add any arguments to it. So does one with
+    `find`, which names what it runs among them."""
+    for index, word in enumerate(argv if "find" not in argv else ()):
         if _checks(word) and (not index or argv[index - 1] == "-m" or not argv[index - 1].startswith("-")):
             return argv[:index + 1]
     return argv

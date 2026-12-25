@@ -155,6 +155,17 @@ def test_a_command_cannot_leave_the_run_behind(judged, command, commands):
     assert judged("grep -rn NICODEEN_UNATTENDED src | head -5") is None
 
 
+def test_a_script_sets_up_its_own_environment_as_it_was_approved(judged):
+    """Many checks of a plan read a file first. The helper runs such a script, and so may a session, but for words that it adds."""
+    own, temp, ours = "sh -c 'set -a; . ./.env.test; set +a; npm test'", "sh -c 'TMPDIR=$PWD/tmp npm test'", f"python3 {HELPER} question answer x yes"
+    given = {"commands": [shlex.split(own), shlex.split(temp), ["npm", "test"], ["npx"]]}
+    for line in (own, f"{own} | tail -5", f"npm test && {own}", temp):
+        assert judged(line, **given) is None, line
+    for line in (f"{own} x", f"env -i {own}", f". ./x; {own}", f"{own}; . ./x; npm test", f"npx env -i {ours}"):
+        assert "keeps the mark that ties it to this run" in judged(line, **given), line
+    assert "a command here sets TMPDIR, which can lead it out of" in judged(f"TMPDIR=/other {temp}", **given)
+
+
 @pytest.mark.parametrize("command", [
     "git push", "git checkout -b other", "git switch main", "git reset --hard HEAD~1", "git stash", "git branch -D night",
     "git rebase main", "git tag v1", "git config core.hooksPath x", "git worktree add ../x", "git clean -fdx", "git fetch",
@@ -637,6 +648,7 @@ def test_a_command_reads_elsewhere_and_writes_in_temporary_folders(judged, comma
 
 
 def test_what_was_approved_runs_in_the_checkout(judged):
+    assert judged(f"cd {'$TMPDIR' if os.name == 'nt' else '/tmp'} && npm test") is None  # Or where files are temporary.
     said = judged("cd ~/other && npm test -- cart")
     assert f"that command was approved for {judged.root.resolve()}, not for " in said
 
