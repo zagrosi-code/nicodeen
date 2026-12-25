@@ -218,9 +218,10 @@ def replaces(code: Code, at: int, called: bool) -> bool:
     head = HEAD.match(code.bare, at)
     if not called or not head or head.end() not in code.closing:
         return bool(head) and leaves_out(code, at, 0)
-    end = min(_meanings.python_block(code, code.bare.rfind("\n", 0, at) + 1, at), len(code.bare))
-    inner = re.compile(r"(?<![\w.])(?:def\s+\w+\s*\(|lambda\b)\s*(\w+)").search(code.bare, code.closing[head.end()], end)
-    return bool(inner) and sum(at <= one < end for one in code.words.get(inner[1], ())) < 2
+    begins, end = code.closing[head.end()], min(_meanings.python_block(code, code.bare.rfind("\n", 0, at) + 1, at), len(code.bare))
+    given = [re.compile(r"lambda\b\s*(?P<takes>\w+)|(?P<name>\w+)\s*$", re.MULTILINE).match(code.bare, *span) for span in gives_back(code, at)]
+    inner = given[0] and (given[0] if given[0]["takes"] else re.compile(rf"(?<![\w.])def\s+{given[0]['name']}\s*\(\s*(?P<takes>\w+)").search(code.bare, begins, end)) if len(given) == 1 else None
+    return bool(inner) and sum(at <= one < end for one in code.words.get(inner["takes"], ())) < 2
 
 
 def gives_back(code: Code, at: int) -> list[tuple[int, int]]:

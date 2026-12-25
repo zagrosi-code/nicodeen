@@ -33,7 +33,7 @@ _NAMES = (
     r"\bget(?:Session|Identity|Principal|Viewer)\(\s*(?:\)|\{|(?:Astro\.)?(?:req|request|ctx|c|event|context|cookies|headers)\b(?!\.(?:param|query|body)))",
     r"\bget_(?:current|auth|login|server|user)_(?:session|identity)\b|\bget_jwt(?:_identity)?\b|\bgetAuth\(\s*(?:req|request|c|ctx|context|event)\b",
     rf"\bget_?[A-Za-z_]*?(?i:user|account|auth)(?:_?(?i:id|info|claims|context|token|details|profile|from\w*)|_?[oO]r(?=_|[A-Z\d])\w*)?{_THE_CALL}",
-    r"\b\w*[cC]urrent_?[uU]ser\b|\b\w*(?:User|Auth|Claims|Session|Account|Identity|Principal)[a-z]*(?:[A-Z]+[a-z]*){0,2}From(?:Context|Request|Ctx)\b|\bClaims\b|\bIdentity\b(?!::|>)|\bclaims(?:\.(?:sub|get|role|user|email|scope)|\[)|\bvalidateRequest\(\s*\)|\b[aA]uth\s*\(|,\s*\[?\s*(?:\w+\.)*[aA]uth\s*[,\]]",
+    r"\b\w*[cC]urrent_?[uU]ser\b|\b\w*(?:User|Auth|Claims|Session|Account|Identity|Principal)[a-z]*(?:[A-Z]+[a-z]*){0,2}From(?:Context|Request|Ctx)\b|\bClaims\b|\bIdentity\b(?!::|>)|\bclaims(?:\.(?:sub|get|role|user|email|scope)|\[)|\bvalidateRequest\(\s*\)|\b[aA]uth\s*\(|,\s*+(?:\[\s*+)?(?:\w+\.)*[aA]uth\s*[,\]]",
     r"\b[aA]uth(?:enticat(?!ion|ors?(?![a-z])|\w*Response\b)\w*|ori[sz](?!ation[\"']?\s*:|(?:e|ation)_?(?i:ur[li]|code|endpoint|form|servers?|data|redirect|access_token)\b|ed_?(?i:keys?|string|menu)|\w*Enabled\b)\w*|ed\w*|_?(?:[uU]ser|[gG]uard|[mM]iddleware|[cC]ontext|[aA]ction|[iI]nfo)\w*)",
     r"\bauth\??\.(?!(?i:sign|create|delete|update|reset|send|exchange|set|refresh|resend|handler|invite|link|list|generate|log[io]|register|config|options|provider|source|find|cookie|d?ldap|(?:no)?type\b|plain\b|name|rename|seal|oauth2|must_?source|builtin|cors|routes?\b|is_?err)|on[A-Z]|admin\b|verifyOtp|api\.sign"
     r"|(?:[gG]et|[hH]as|[eE]xists)\w*(?<!User)(?<!Session)(?<!Account)(?<!Token)(?:By|For)[A-Z]|[A-Z]\w*+(?!\s*[(,)]))\w+",  # `auth.GetSourceByID` looks up a record that others can have.
@@ -55,10 +55,13 @@ _TURNS_AWAY = (
     # It refuses someone. A comparison with 401 is about another server's answer.
     r"(?<![=!<>]= )(?<![=!<>]=)\b401\b|\bHTTP_401_\w+|\b(?!reject|IsErr[A-Z]|(?i:check|verify|handle))\w*(?i:unauthori[sz]ed|unauthenticated|not_?authenticated)\w*")
 _REFUSES = r"(?<![=!<>]= )(?<![=!<>]=)\b403\b|\bHTTP_403_\w+|\b(?!reject|IsErr[A-Z])\w*(?i:forbidden|access_?denied|permission_?denied)\w*"  # For any reason.
-# What refuses where nobody has to be signed in: `!isAdmin(user)`, `if (!user) throw redirect("/")`, `if not request.user: raise PermissionDenied`.
+# What refuses where nobody has to be signed in: `!isAdmin(user)`, `if (!user) throw redirect("/")`, `if not request.user: raise PermissionDenied`. The statement behind
+# such a question sends whoever asks to another address or answers with 403.
+_SENDS_OFF = (r"\s*\{?\s*(?:(?:throw|raise)\s+(?:new\s+)?(?:\w+\.)*\w*(?:[aA]uth|[pP]ermission|[dD]enied|[fF]orbidden)|(?:(?:return|throw|raise|await|new)\s+)*(?:\w+\.)*"
+              r"(?:redirect\b|\w*[rR]edirect\(|\w*Forbidden\(|\w+\((?=(?:[^()]|\([^()]*\))*?\b(?:HTTP_403_|403\b))))")
 _DENIES = (r"(?:(?<!!)!\s*|\bnot\s+)(?:\(\s*)?(?:await\s+)?(?:\w+\??\.)*(?=\w*(?i:admin|staff|superuser|permission|role|owner|access|member)\w*\()" + _VERB.replace("VERBS", "[iI]s|[hH]as|[cC]an"),
-           rf"\bif\s*\(\s*!\s*(?:\w+\??\.)*(?=\w*{_WHO})\w+[^(){{}};]*\)(?=\s*\{{?\s*throw\s+(?:new\s+)?(?:redirect\b|\w*[aA]uth))",
-           rf"\bif\s+not\s+(?:\w+\.)*(?=\w*{_WHO})\w+[^\n:]*(?=:\s*raise\s+(?:\w+\.)*\w*(?:[aA]uth|[pP]ermission|[dD]enied|[fF]orbidden))")
+           rf"\bif\s*\(\s*!\s*(?:\w+\??\.)*(?=\w*{_WHO})\w+(?:\([^()]*\))?[^(){{}};]*\)(?={_SENDS_OFF})",
+           rf"\bif\s+(?:not\s+(?:\w+\.)*(?=\w*{_WHO})\w+[^\n:]*|(?:\w+\.)*(?=\w*{_WHO})\w+\s+is\s+None)(?=:{_SENDS_OFF})")
 CHECK, TURNS_AWAY = re.compile("|".join((*_NAMES, *_TURNS_AWAY, _REFUSES))), re.compile("|".join((*_TURNS_AWAY, *_DENIES)))
 # The same in the text of strings: a header, a session's entry or a secret setting that the request is compared with.
 CHECK_TEXT = re.compile("|".join((
@@ -70,14 +73,18 @@ CHECK_TEXT = re.compile("|".join((
 # What says that everyone may call: it is no check, whatever its words.
 PUBLIC = re.compile(r"\b(?:permission|authentication)_classes\s*[=(]\s*[\[(]*\s*(?:(?:\w+\.)*AllowAny\s*,?\s*)?[\])]+"
                     r"|@(?:\w+\.)*(?:Public|IsPublic|AllowAnonymous|SkipAuth\w*|NoAuth\w*|public_route|allow_anonymous|auth_exempt)\b(?:\(\s*\w*\s*\))?"
-                    r"|\b(?:allowUnauthenticated|skipAuth)\s*:\s*true\b|\bAllowAnonymous\(\)")
-# What lets everyone through as well, though it asks: `UseGuards(OptionalAuthGuard)`, `auth({ optional: true })`, `Authenticated({ public: true })`, `auth_required = False`.
+                    r"|\b(?:allowUnauthenticated|skipAuth)\s*:\s*true\b|\bAllowAnonymous\(\)|\breturn\s*\[\s*(?:\w+\.)*AllowAny\(\)\s*\]")
+# What lets everyone through as well, though it asks: `getOptionalUser(req)`, `auth.optional` or `Option<Claims>` anywhere, and `auth({ optional: true })`, `jwt({ passthrough: true })`,
+# `Authenticated({ public: true })` or `auth_required = False` in front of the function that answers. In that function `savePost({ public: true })` is about a post.
 _SOMEONE = r"(?i:auth|user|session|login|logged|jwt|token|api_?key|identity|admin)"
-OPTIONAL = re.compile(rf"\b(?=\w*{_SOMEONE})\w*[oO]ptional\w*|\b\w*{_SOMEONE}\w*\((?=[^()\n]*\b(?:optional|public)[\"']?\s*[=:]\s*[tT]rue\b)"
-                      r"|\b(?:\w*(?i:auth\w*|credentials|log_?in|permissions?|sign_?in)_?[rR]equired|[rR]equires?_?(?i:auth|log_?in|sign_?in)\w*)[\"']?\s*(?::?=|:)\s*[fF]alse\b")
+MAYBE = re.compile(rf"\b(?=\w*{_SOMEONE})\w*(?:[oO]ptional|[mM]aybe)\w*|\bauth\??\.\s*[oO]ptional\b|\bOption<\s*(?:\w+::)*(?=\w*(?:{_SOMEONE}|[cC]laims))\w+")
+OPTIONAL = re.compile(rf"{MAYBE.pattern}|\b(?=\w*{_SOMEONE})\w++\((?=[^()\n]*\b(?:(?:optional|public|passthrough)[\"']?\s*[=:]\s*[tT]rue|required[\"']?\s*[=:]\s*[fF]alse)\b)[^()\n]*"
+                      r"|\b(?:(?=\w*(?i:auth|credentials|log_?in|permission|sign_?in))\w++(?<=[rR]equired)|[rR]equires?_?(?i:auth|log_?in|sign_?in)\w*+)[\"']?\s*(?::?=|:)\s*[fF]alse\b")
 # NestJS's guide writes these guards so that they let everyone pass where no decorator, `@Roles("admin")`, says who may.
 TOLD = re.compile(r"\b(?!\w*(?:[aA]dmin|[oO]wner))\w*(Role|Permission|Scope(?!d)|Polic(?=y|ies)|Abilit(?=y|ies)|[PR]bac)\w*Guard\b")
-_INSIDE = r"(?:[^()\[\]{}]|[(\[{](?:[^()\[\]{}]|[(\[{](?:[^()\[\]{}]|[(\[{][^()\[\]{}]*[)\]}])*[)\]}])*[)\]}])*"
+_INSIDE = r"[^()\[\]{}]*+"
+for _ in range(12):  # Brackets in brackets, as deep as an example of an answer goes.
+    _INSIDE = rf"(?:[^()\[\]{{}}]|[(\[{{]{_INSIDE}[)\]}}])*+"
 # Words in the code that answers which ask nobody: what is switched off, `auth_required = False`, what another function refused, `errors.Is(err, ErrPermissionDenied)`, what an import
 # brings, what sends everyone else on, `next(req.user ? "route" : undefined)`, what only describes an answer, `@ApiForbiddenResponse()` and `responses={403: …}`, and what a method is called.
 ASKS_NOBODY = re.compile(r"\b\w+[\"']?(?:\s*:?=|:)\s*(?:[fF]alse|None|null|undefined)\b"
@@ -107,11 +114,13 @@ ID = re.compile(r"(?:^|[_-])(?i:id|uuid|guid|pk)s?$|[a-z\d](?:Id|ID|Uuid|UUID)s?
 NOT_THEIRS = re.compile(r"request|correlation|trace|span|vercel|session|svix|webhook|event|msg|message", re.IGNORECASE)  # Ids of a call, not of a record.
 NAMED_ID = re.compile(r"\b(?:id|\w+Id|\w+_id)\b")
 TAKES = re.compile(r"=>|\)\s*(?::[^{=]+)?\{|\.(?:query|mutation)\(")  # Where what a function takes ends and what it does begins.
+# Where the function begins that answers. What stands in front of it are decorators, what a class says about all its methods, and other arguments.
+FUNCTION = re.compile(r"\b(?:function|func|fn)\b|^[ \t]*(?:async[ \t]+)?def\b|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*(?::[^=;{}()]+)?(?:=>|\{)|\b[\w$]+\s*=>", re.MULTILINE)
 
 
 def _optional(text: str) -> bool:
     """Whether this can say that a sign-in is optional, which costs less to tell than what does."""
-    return any(word in text for word in ("ptional", "public", "equire"))
+    return any(word in text for word in ("ptional", "public", "equire", "aybe", "passthrough", "Option<"))
 
 
 def _blank(match: re.Match[str]) -> str:
@@ -154,14 +163,19 @@ class Door:
     owner: bool = field(init=False)
 
     def __post_init__(self) -> None:
-        suffix, optional = PurePosixPath(self.file).suffix.lower(), _optional(self.text) and OPTIONAL.search(self.text)
-        front = "" if optional else self.front  # What `auth({ optional: true })` lets pass, the code behind that name doesn't say.
-        whole, text = f"{self.text}\n{front}", f"{self._asking(suffix)}\n{front}"
-        text = PUBLIC.sub(_blank, OPTIONAL.sub(_blank, text) if _optional(text) else text)
+        suffix, whole = PurePosixPath(self.file).suffix.lower(), f"{self.text}\n{self.front}"
+        text, begins, ends, loose = f"{self._asking(suffix)}\n{self.front}", len(self.text), len(self.text), [*PUBLIC.finditer(whole)]
+        if loose or _optional(whole):
+            begins = found.start() if (found := FUNCTION.search(self.text)) else ends
+            loose += *OPTIONAL.finditer(whole, 0, begins), *MAYBE.finditer(whole, begins, ends)
+            for match in (*loose, *OPTIONAL.finditer(whole, ends)):
+                text = text[:match.start()] + _blank(match) + text[match.end():]
         if "UseGuards(" in text:
             text = TOLD.sub(lambda match: match[0] if re.search(rf"@(?:\w*|SetMetadata\(\s*[^()\s]*)(?i:{match[1]})\w*[\"']?\s*[(,]", text) else " " * len(match[0]), text)
-        words = TURNS_AWAY if optional or PUBLIC.search(whole) else CHECK  # `request.user` may be nobody there.
-        asks = [found for found in (words.search(_line_mutants.code(text, suffix)), CHECK_TEXT.search(text)) if found]
+        code = _line_mutants.code(text, suffix)
+        # Where not everyone has to be signed in, the function that answers has to turn someone away itself: `request.user` may be nobody there.
+        named = CHECK.search(code, 0, begins) or TURNS_AWAY.search(code, begins, ends) or CHECK.search(code, ends) if loose else CHECK.search(code)
+        asks = [found for found in (named, CHECK_TEXT.search(text)) if found]
         self.check = short_code(whole[slice(*min(found.span() for found in asks))]) if asks else None
         named = {name for match in PARAMETER.finditer(self.path) for name in match.groups() if name}
         takes, self.owner = _whose(self.text.replace(self.path, ""), named)

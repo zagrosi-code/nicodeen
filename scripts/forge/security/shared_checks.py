@@ -64,10 +64,10 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
                 under = (addresses(code, *spans[0], False) or [""])[0].rstrip("/*") if spans else ""
                 # A bare `auth` in a list of arguments is a check, unless it is the router for /auth.
                 call = f",{code.text[opening + 1:code.end(opening)]}" + ("" if under.endswith("auth") else ",")
-                if OPTIONAL.search(call):  # It lets everyone through.
-                    continue
+                call = OPTIONAL.sub(lambda match: " " * len(match[0]), call)  # It lets everyone through.
                 note = f", for {under}" if under else ""
                 own, first = sources.follow(name, code, spans)[:2]
+                own = "" if spans and OPTIONAL.match(code.text, spans[-1][0]) else own
                 whole = "\n".join([call, first, "" if ROUTE_CALL.search(own) else own])  # The routes it stands in front of are no part of a check.
                 row(name, match.start() + 1, call, note, under, whole) or row(name, match.start() + 1, f"{own}\n{first}", note, under, whole)
     return rows

@@ -41,7 +41,7 @@ NAMES_PY = re.compile(r"^[ \t]*(?:from[ \t]+(?P<module>[\w.]+)[ \t]+import[ \t]+
 REQUIRED = re.compile(r"(?<![\w$.])(?P<how>require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)")
 # What loads a file by a name that it puts together: `require("./routes/" + name)`, `import(`./${name}`)`, `require(path.join(__dirname, "routes", name))`, `require(file)`.
 LOADS = re.compile(r"(?<![\w$.])(?:require|import)\s*\(\s*(?:/\*[\s\S]*?\*/\s*)*(?:(?P<quote>[\"'`])(?P<path>\.{1,2}/[^\"'`$\n]*)(?=(?P=quote)\s*\+|\$\{)"
-                   r"|path\s*\.\s*(?:join|resolve)\(\s*__dirname(?P<beside>(?:\s*,\s*[\"'][^\"'\n]*[\"'])*)|`\$\{__dirname\}/(?P<under>[^`$\n]*)|__dirname\s*\+\s*[\"']/(?P<behind>[^\"'\n]*)|(?=[A-Za-z_$][\w$.]*\s*\)))")
+                   r"|path\s*\.\s*(?:join|resolve)\(\s*__dirname(?P<beside>(?:\s*,\s*[\"'][^\"'\n]*[\"'])*)|`\$\{__dirname\}/(?P<under>[^`$\n]*)|__dirname\s*\+\s*[\"']/(?P<behind>[^\"'\n]*)|(?![\"'][^\"'\n]*[\"']\s*[,)]|`[^`$]*`\s*[,)]))")
 LOADS_PY = re.compile(r"(?<!\w)(?:import_module|__import__)\(\s*[fF]?(?P<quote>[\"'])(?P<path>[\w.]+)(?:(?P<more>\{|(?P=quote)\s*\+)|(?P=quote))")
 HANGS = re.compile(r"\.\s*(?:use|route|register|mount)\s*\(")
 MEMBER = re.compile(r"\.\s*([A-Za-z_$][\w$]*)\s*=(?![=>])")
@@ -217,7 +217,7 @@ class ModuleFiles:
     @functools.cached_property
     def _loads(self) -> list[tuple[str, str, str]]:
         """The files that load others so, each with the module that it names, `itself`, or with the folder with which that name begins: it can be any `below`. A
-        file that hangs up routers can have the name in a variable: that may be any file around which no import names, `unnamed`."""
+        file that hangs up routers can take the name from elsewhere: that may be any file around which no import names, `unnamed`."""
         found: list[tuple[str, str, str]] = []
         for near, text in self.code.items():
             for match in LOADS_PY.finditer(text) if near.endswith(".py") else ():

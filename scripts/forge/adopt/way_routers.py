@@ -31,7 +31,9 @@ ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
 SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
 TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entry of Django's tables begins.
 SERVES = re.compile(r"\bNestFactory\s*\.\s*create\s*[(<]")
-ADAPTED = re.compile(r"\bnew\s+\w*Adapter\s*\(\s*(\w+)\s*[,)]")  # `NestFactory.create(AppModule, new ExpressAdapter(inner))`, and then `server.use("/nest", inner)`.
+# `NestFactory.create(AppModule, new ExpressAdapter(inner))` or `const inner = app.getHttpAdapter().getInstance()`, and then `server.use("/nest", inner)`, here or in another file.
+ADAPTED = re.compile(r"\bnew\s+\w*Adapter\s*\(\s*(?P<given>\w+)\s*[,)]|\b(?P<taken>\w+)\s*=[^;=]*\bgetInstance\s*\(")
+MOUNTS = r"\.\s*(?:use|route|register|mount)\s*\([^;]*(?<![\w$.])"
 NEST = re.compile(r"\b(?:create|use)(?:Express|Koa)Server\s*(?P<server>\()|\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
 
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
@@ -55,7 +57,8 @@ def nest(project: Project) -> Nest:
             continue
         code = project.sources.read(name)
         listed.update(word for match in LISTS.finditer(code.bare) for word in re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
-        sure = sure and not any(re.search(rf"\.\s*(?:use|route|register|mount)\s*\((?:[^;]*[(,])?\s*{match[1]}\s*[,)]", code.bare) for match in ADAPTED.finditer(code.bare))
+        inner = "|".join(dict.fromkeys(match["given"] or match["taken"] for match in ADAPTED.finditer(code.bare)))
+        sure = sure and not re.search(rf"{MOUNTS}(?:[\w.()\s]*\bgetInstance\s*\(" + (rf"|(?:{inner})\s*[,()])|\bexports?\b[^;\n]*\b(?:{inner})\b" if inner else ")"), code.bare)
         if SERVES.search(code.bare):
             folders["setGlobalPrefix" in text].add(PurePosixPath(name).parent)
         for match in NEST.finditer(code.bare):

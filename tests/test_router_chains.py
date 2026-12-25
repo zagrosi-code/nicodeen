@@ -213,7 +213,17 @@ UNREAD = {
     "a router that nothing hangs up": ({"package.json": EXPRESS, "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
     **{f"an application loaded by {how}": ({"package.json": EXPRESS, "src/app.js": f"{APP}for (const name of names) app.use('/' + name, {load});\napp.listen(3000);\n", "src/parts/orders.js": PART}, ["GET /list"], ["GET /list"], "src/parts/orders.js:3")
        for how, load in (("a folder and a name", "require('./parts/' + name)"), ("a template", "(await import(`./parts/${name}.js`)).default"), ("joined folders", "require(path.join(__dirname, 'parts', name))"),
-                         ("the folder of its file", "require(__dirname + '/parts/' + name)"), ("a variable", "require(name)"))},
+                         ("the folder of its file", "require(__dirname + '/parts/' + name)"), ("a variable", "require(name)"), ("a function of its own", "require(join(__dirname, 'parts', name))"),
+                         ("a folder in a constant", "require(path.join(PARTS, name))"), ("a template of constants", "require(`${PARTS}/${name}`)"), ("a path made whole", "require(path.resolve(name))"),
+                         ("an address of a file", "(await import(pathToFileURL(path.join(PARTS, name)))).default"))},
+    **{f"Nest inside another server that {how}": (
+        {"package.json": NEST, "src/nest.ts": f"import express from 'express';\n{nest}\n", "src/main.ts": f"import express from 'express';\nconst site = express();\n{main}\nsite.listen(3000);\n", "src/orders.controller.ts": ORDERS,
+         "src/app.module.ts": "@Module({ controllers: [OrdersController] })\nexport class AppModule {}\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4")
+       for how, nest, main in (
+           ("another file has", "export const inner = express();\nexport const made = () => NestFactory.create(AppModule, new ExpressAdapter(inner));", "site.use('/nest', inner);"),
+           ("it hands out itself", "export const made = () => NestFactory.create(AppModule);", "const app = await NestFactory.create(AppModule);\nsite.use('/nest', app.getHttpAdapter().getInstance());"),
+           ("holds it under a name", "", "const app = await NestFactory.create(AppModule);\nconst inner = app.getHttpAdapter().getInstance();\nsite.use('/nest', inner);"),
+           ("calls it", "", "const inner = express();\nawait NestFactory.create(AppModule, new ExpressAdapter(inner));\nsite.use('/nest', (req, res, next) => inner(req, res, next));"))},
     "an application of Python loaded by a name in its text": (
         {"shop/__init__.py": "", "shop/main.py": STATUS + "from importlib import import_module\nfor name in NAMES:\n    app.mount(f'/{name}', import_module(f'shop.parts.{name}').part)\n",
          "shop/parts/orders.py": "from fastapi import FastAPI\npart = FastAPI()\n@part.get('/list')\ndef all(): ...\n"}, ["GET /list"], ["GET /list"], "shop/parts/orders.py:3"),

@@ -304,6 +304,9 @@ def test_what_only_other_code_says_is_not_found(scan, files, missing):
 @pytest.mark.parametrize("line,check", [
     ("if (!user || !isAdmin(user)) { throw gone(); }", "!isAdmin"), ("if (!(await team.hasPermission(user, 'write'))) return null;", "!(await team.hasPermission)"),
     ("if (!user) throw redirect('/login');", "if (!user)"), ("if (!session?.user) {\n    throw new AuthError('no');\n  }", "if (!session?.user)"),
+    ("if (!user) redirect('/login');", "if (!user)"), ("if (!user) return NextResponse.redirect(new URL('/login', request.url));", "if (!user)"),
+    ("if (!user) {\n    return Response.json(\n      { error: 'no' },\n      { status: 403 },\n    );\n  }", "if (!user)"), ("if (!isSignedUser(request)) return res.redirect('/login');", "if (!isSignedUser(request))"),
+    ("if (!user) return Response.json({ shown: status(403) + 1 }); audit(403);", None), ("if (!user) return page(); audit(403);", None),
     ("if (user) return own(user);", None), ("const admin = !!user && isAdmin(user);", None), ("if (!user) return page();", None), ("if (!isLoggedIn) return page();", None), ("if (!user.isAdmin) notes.push('ask an admin');", None),
     ("if (!user) throw new NotFoundError('no such user');", None), ("if (!order) throw redirect('/orders');", None)])
 def test_a_refusal_counts_behind_an_optional_sign_in(scan, line, check):
@@ -313,11 +316,99 @@ def test_a_refusal_counts_behind_an_optional_sign_in(scan, line, check):
 
 @pytest.mark.parametrize("line,check", [
     ("if not self.is_allowed_member(request):\n            raise Gone()", "not self.is_allowed_member"), ("if not request.user.is_active:\n            raise PermissionDenied", "if not request.user.is_active"),
+    ("if not request.user.is_authenticated:\n            raise PermissionDenied()", "if not request.user.is_authenticated"), ("if not request.user:\n            return redirect('login')", "if not request.user"),
+    ("if request.user is None:\n            raise HTTPException(status_code=403)", "if request.user is None"), ("if request.user is None:\n            return page()", None),
     ("if not user_agent:\n            raise Gone()", None), ("if not access.has_global_access and full:\n            warn()", None), ("if request.user.is_staff:\n            note()", None)])
 def test_a_refusal_counts_in_a_view_for_everyone(scan, line, check):
     view = f"from rest_framework.views import APIView\n\n\nclass Join(APIView):\n    permission_classes = ()\n\n    def post(self, request):\n        {line}\n        return Response(shown(request.user))\n"
     [row] = scan({"urls.py": 'from views import Join\nurlpatterns = [path("join/", Join.as_view())]\n', "views.py": view})["doors"]
     assert row["check"] == check
+
+
+GUARDS = ("module.exports = { auth: (req, res, next) => { if (!req.session.uid) return res.status(401).end(); next(); },\n"
+          "  optionalAuth: (req, res, next) => { if (bad(req)) return res.status(401).end(); next(); } };\n")
+ONLY_ITSELF = {
+    "a word in the body": ("app.post('/x', auth, (req, res) => res.json(updateUserProfile({ public: true })));", "auth"),
+    "a package's guard before such a word": ("app.post('/x', isLoggedIn, (req, res) => res.json(listTokens({ public: true })));", "isLoggedIn"),
+    "a package's guard beside an optional one": ("app.get('/x', optionalAuth, isLoggedIn, (req, res) => res.json(shown(req.user)));", "isLoggedIn"),
+    "a guard beside an optional one": ("app.get('/x', optionalAuth, auth, (req, res) => res.json(shown(req.user)));", "auth"),
+    "the optional one alone": ("app.get('/x', optionalAuth, (req, res) => res.json(shown(req.user)));", None),
+    "an option of a guard": ("app.get('/x', requireUser({ optional: true }), (req, res) => res.json(shown(req.user)));", None),
+    "a guard that need not find anyone": ("app.get('/x', auth({ required: false }), (req, res) => res.json(shown(req.user)));", None),
+    "a token that may be missing": ("app.get('/x', jwt({ secret, passthrough: true }), (req, res) => res.json(shown(req.user)));", None),
+    "a member that is optional": ("app.get('/x', auth.optional, (req, res) => res.json(shown(req.user)));", None),
+    "a caller there may be": ("app.get('/x', maybeAuthenticated, (req, res) => res.json(shown(req.user)));", None),
+    "a guard for all beside an optional one": ("app.use('/x', optionalAuth, auth);\napp.get('/x', (req, res) => res.json(1));", "auth, for /x"),
+    "an optional one for all": ("app.use('/x', optionalAuth);\napp.get('/x', (req, res) => res.json(1));", None),
+}
+
+
+@pytest.mark.parametrize("line,check", ONLY_ITSELF.values(), ids=ONLY_ITSELF)
+def test_what_is_optional_cancels_only_itself(scan, line, check):
+    found = scan({"app.js": f"const {{ auth, optionalAuth }} = require('./guards');\nconst app = require('express')();\n{line}\n", "guards.js": GUARDS})
+    assert [*(row["check"] for row in found["doors"] if row["check"]), *(row["text"] for row in found["shared_checks"])] == ([check] if check else [])
+
+
+def test_an_optional_viewer_hides_nothing_that_a_router_of_fastapi_demands(scan):
+    found = scan({"app.py": """from fastapi import APIRouter, Depends, HTTPException, Request
+
+def get_optional_user(request: Request):
+    if request.headers.get("x") == "bad":
+        raise HTTPException(401)
+
+admin = APIRouter(dependencies=[Depends(require_admin)])
+site = APIRouter()
+
+@admin.get("/orders")
+def orders(viewer=Depends(get_optional_user)):
+    return []
+
+@site.get("/news")
+def news(viewer=Depends(get_optional_user)):
+    return shown(viewer)
+"""})
+    assert {row["path"]: row["check"] for row in found["doors"]} == {"/orders": "Depends(require_admin)", "/news": None}
+
+
+def test_a_hook_of_fastify_is_no_answer(scan):
+    found = scan({"app.js": """const app = require('fastify')();
+const slow = async (request, reply) => { if (busy()) return reply.status(503).send(); };
+const show = async (request, reply) => { if (!request.session.uid) return reply.status(401).send(); return find(request.params.id); };
+app.route({ method: 'GET', url: '/orders/:id', preHandler: slow, handler: show });
+"""})
+    assert [(row["check"], row["takes_id"]) for row in found["doors"]] == [("request.session", True)]
+
+
+DOCUMENTED = {
+    "FastAPI": ("app.py", 'from fastapi import FastAPI\napp = FastAPI()\n\n@app.get("/x", responses={401: {"description": "No", "content": {"application/json": {"example": {"detail": {"why": ["Not authenticated"]}}}}}})\ndef x():\n    return []\n'),
+    "NestJS": ("a.controller.ts", 'import { Controller, Get } from "@nestjs/common";\n@Controller("x")\nexport class A {\n  @Get()\n  @ApiResponse({ status: 401, schema: { properties: { error: { properties: { code: { type: "string" } } } } } })\n  all() { return []; }\n}\n'),
+    "Rust": ("main.rs", 'use axum::{routing::get, Router};\n#[utoipa::path(get, path = "/x", responses((status = 200, body = Order, example = json!({"id": [{"n": 1}]})), (status = 401, description = "Unauthorized")))]\nasync fn list() -> String { String::new() }\nfn app() -> Router { Router::new().route("/x", get(list)) }\n')}
+
+
+@pytest.mark.parametrize("name,text", DOCUMENTED.values(), ids=DOCUMENTED)
+def test_an_answer_that_is_only_documented_asks_nobody(scan, name, text):
+    assert [row["check"] for row in scan({name: text})["doors"]] == [None]
+
+
+VIEWS = {
+    "a mixin before a view": ("class B(Saves, DetailView):\n    def get(self, request):\n        return own(request.user)\n", None),
+    "a mixin behind a view": ("class B(DetailView, Saves):\n    def get(self, request):\n        return own(request.user)\n", None),
+    "a mixin nobody can follow": ("class B(Odd, DetailView):\n    def get(self, request):\n        return own(request.user)\n", None),
+    "no mixin": ("class B(DetailView):\n    def get(self, request):\n        return own(request.user)\n", "request.user"),
+    "a permission for each action": ("class B(ModelViewSet):\n    def get_permissions(self):\n        if self.action == 'create':\n            return [AllowAny()]\n        return [IsAuthenticated()]\n", None),
+    "nothing but an action": ("class B(ModelViewSet):\n    @action(detail=False)\n    def mine(self, request):\n        return own(request.user)\n", None),
+    "an action of a set": ("class B(ModelViewSet):\n    permission_classes = [AllowAny]\n\n    @action(detail=False, permission_classes=[IsAuthenticated])\n    def mine(self, request):\n        return own(1)\n\n    def list(self, request):\n        return rows()\n", None),
+    "a set that asks beside an action": ("class B(ModelViewSet):\n    permission_classes = [IsAuthenticated]\n\n    @action(detail=False)\n    def mine(self, request):\n        return own(1)\n\n    def list(self, request):\n        return rows()\n", "permission_classes = [IsAuthenticated]"),
+}
+
+
+@pytest.mark.parametrize("view,check", VIEWS.values(), ids=VIEWS)
+def test_a_view_asks_only_where_all_its_methods_do(scan, view, check):
+    views = ("from django.views.generic import DetailView\nfrom rest_framework.viewsets import ModelViewSet\n\n\nclass Saves:\n    def post(self, request):\n        return save(request.POST)\n\n\n"
+             f"class Odd:\n    post = made(1)\n    post = made(2)\n\n\n{view}")
+    urls = "from views import B\nfrom rest_framework.routers import DefaultRouter\nrouter = DefaultRouter()\nrouter.register('b', B)\nurlpatterns = router.urls\n" if "ModelViewSet" in view else "from django.urls import path\nfrom views import B\nurlpatterns = [path('b/', B.as_view())]\n"
+    [row] = scan({"urls.py": urls, "views.py": views})["doors"]
+    assert (row["check"], row.get("not_found")) == (check, None)
 
 
 CLOSED = "const closed = (req, res, next) => {\n  if (!req.user) return res.sendStatus(401);\n  next();\n};\n"
@@ -340,7 +431,9 @@ CHECKED = "def closed(request):\n    if not request.user:\n        raise HTTPExc
     *(({"a.py": f"def wrap(run):\n    {body}\n\n\n@app.get('/a')\n@wrap\ndef a(user=Depends(current_user)):\n    return []\n"}, said) for body, said in (
         ("return lambda: []", "not found: @wrap"), ("return lambda: run()", "asks"))),
     *(({"a.py": f"def told(what):\n    {body}\n\n\n@app.get('/a')\n@told('x')\ndef a(user=Depends(current_user)):\n    return []\n"}, said) for body, said in (
-        ("return lambda run: what", "not found: @told"), ("return lambda run: run", "asks"), ("def inner(run):\n        return run\n    return inner", "asks"))),
+        ("return lambda run: what", "not found: @told"), ("return lambda run: run", "asks"), ("def inner(run):\n        return run\n    return inner", "asks"),
+        ("def failed(error):\n        print('no')\n    def inner(run):\n        return run\n    return inner", "asks"), ("what = what or (lambda _: 'all')\n    def inner(run):\n        return run\n    return inner", "asks"),
+        ("def failed(error):\n        print(error)\n    def inner(run):\n        return what\n    return inner", "not found: @told"))),
     *(({"a.py": f"@app.get('/a')\ndef a(request):\n{inner}    return {given}\n"}, said) for inner, given, said in (
         ("    def shut():\n        if not request.user:\n            raise HTTPException(401)\n\n", "[]", "open"), ("    def shut():\n        if not request.user:\n            raise HTTPException(401)\n\n", "shut()", "asks"),
         ("    @events.on\n    def shut():\n        if not request.user:\n            raise HTTPException(401)\n\n", "[]", "asks"))),
@@ -353,6 +446,7 @@ CHECKED = "def closed(request):\n    if not request.user:\n        raise HTTPExc
       "go-orders/orders.go": 'package orders\n\nfunc List(c *gin.Context) {\n\tif c.GetString("user") == "" {\n\t\tc.AbortWithStatus(401)\n\t}\n}\n'}, "asks")],
     ids=["a condition in the handler", "a guard under a condition", "a handler that goes on", "one for errors in front", "Koa's next", "a wrapper without it", "a wrapper with it", "a function without it", "a function that hands on all", "a function that is only declared",
          "a wrapped one under a name", "Python's without it", "Python's with it", "Python's with a list", "a decorator without it", "a decorator with it", "a told decorator without it", "a told one with it", "a told one with a def",
+         "a told one with a helper", "a told one with a helper in its text", "a told one with a helper and without it",
          "a def nobody calls", "a def that is called", "a def that is handed on", "names from elsewhere", "names only read", "an attribute with the address", "a module that is always there", "a package beside its generator"])
 def test_only_what_runs_for_a_route_asks(scan, files, said):
     [row] = scan(files)["doors"]

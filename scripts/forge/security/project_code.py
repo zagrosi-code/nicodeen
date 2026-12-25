@@ -15,6 +15,7 @@ from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
 from .addresses import addresses
+from .caller_checks import OPTIONAL
 from .constants import value
 from . import held_members as _held_members
 from . import meanings as _meanings
@@ -249,21 +250,22 @@ class Sources:
 
     def in_front(self, text: str, near: str, at: int) -> str:
         """What the decorators and dependencies of a Python function do that stands at this place, which its own code only names."""
-        words = dict.fromkeys(match[1] for match in NEEDED.finditer(text)) if near.endswith(".py") else ()
+        words = dict.fromkeys(match[1] for match in NEEDED.finditer(text) if not OPTIONAL.match(text, match.start(1))) if near.endswith(".py") else ()
         return "\n".join(filter(None, (self.definition(word, near, at).text for word in words)))
 
     def follow(self, name: str, code: Code, spans: list[tuple[int, int]], further: int = 4) -> Answer:
         """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
         if len(spans) > 1 and code.bare[spans[-1][0]] == "{":  # `app.get("/orders", list, { beforeHandle: signedIn })`
             spans = [*spans[:-2], spans[-1], spans[-2]]
-        *before, last = [self.running(name, *span) for span in (self._reached(name, code, spans) if code.script and len(spans) > 1 else spans)] or [Running()]
+        called = code.script and len(spans) > 1 and code.bare[next(code.around(spans[0][0]), 0)] == "("  # The entries of Fastify's `{ preHandler, handler }` each run.
+        *before, last = [self.running(name, *span) for span in (self._reached(name, code, spans) if called else spans)] or [Running()]
         front = [*(one for each in before for one in each.names), *last.front]
         idle = (0, 0)
         if last.answer and last.front and self._left_out(name, code, last.front[-1], last.answer[1]):
             idle, last = (last.answer[1], last.answer[1] + len(last.answer[0])), last._replace(answer=None)  # `listOrders(findUser)` answers by itself.
         word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
         behind = self._function(word, name, at, further) if word and not last.given else Answer()
-        ahead = [self._function(word, name, at, further) for word, at in front]
+        ahead = [self._function(word, name, at, further) for word, at in front if not OPTIONAL.match(code.text, at)]  # `auth({ optional: true })` lets everyone through.
         first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start)]
         return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle)
 

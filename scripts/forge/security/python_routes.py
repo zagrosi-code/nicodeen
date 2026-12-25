@@ -25,6 +25,7 @@ HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_
 CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
 INSIDE = re.compile(r"^[ \t]+(?:async\s+)?def\s+(?P<name>\w+)", re.MULTILINE)
 CLASS = re.compile(r"(?<![\w.@])class\s+\w")
+ACTION = re.compile(r"^[ \t]*@(?:\w+\.)*(?:action|detail_route|list_route)\b", re.MULTILINE)  # It has an address of its own.
 CALLED_BY_DJANGO = re.compile(r"(?:dispatch|setup|initial|test_func|has_permission|check_\w+|get_(?:queryset|object|permissions|authenticators|permission_required))$")  # Whatever the method.
 DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
 DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
@@ -85,6 +86,7 @@ def _least(sources: Sources, answer: Answer, names: tuple[str, ...], asks: Calla
     says nothing about this one. With it stands the base that may answer as well where all of its own methods ask, if nobody here knows that one."""
     text, code = answer.text, Code(answer.text, ".py")
     held = {match["name"]: (first_mark(code, match.start()), match) for match in INSIDE.finditer(code.bare) if next(code.around(match.start()), None) is None}
+    apart = {name for name, (start, match) in held.items() if ACTION.search(code.bare, start, match.start())}
     spans = {name: (start, start + len(code.block(start))) for name, (start, _) in held.items()}
     made = CLASS.search(sources.read(answer.file).bare, answer.start) if answer.file else None
     bases = sources.scripts.ready_made(answer.file, made.start()) if made else ("",)
@@ -97,9 +99,9 @@ def _least(sources: Sources, answer: Answer, names: tuple[str, ...], asks: Calla
             verbs.append(name)
         elif name in gives or made and sources.scripts.inherits(answer.file, made.start(), name):
             inherits = True
-    for verb in [*dict.fromkeys(verbs), *([""] if inherits or unknown else [])] if verbs else ():
+    for verb in [*dict.fromkeys(verbs), *([""] if inherits or unknown or not verbs else [])] if verbs or apart else ():
         own, others = text[slice(*spans.get(verb, (0, 0)))], "\n".join(text[slice(*spans[other])] for other in verbs if other != verb)
-        aside = [name for name in spans if name != verb and (name in verbs or not CALLED_BY_DJANGO.match(name) and re.search(rf"\bself\.{name}\b", others) and not re.search(rf"\bself\.{name}\b", own))]
+        aside = [name for name in spans if name != verb and (name in verbs or name in apart or not CALLED_BY_DJANGO.match(name) and re.search(rf"\bself\.{name}\b", others) and not re.search(rf"\bself\.{name}\b", own))]
         less = text
         for start, end in sorted((spans[name] for name in aside), reverse=True):
             less = less[:start] + less[end:]

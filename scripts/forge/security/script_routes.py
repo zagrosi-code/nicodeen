@@ -8,7 +8,7 @@ from collections.abc import Iterator
 
 from . import meanings as _meanings
 from .addresses import addresses, beginning, join_address
-from .caller_checks import PUBLIC, Door
+from .caller_checks import OPTIONAL, PUBLIC, Door
 from .project_code import Sources
 from .route_files import FILE_ROUTES, MADE, METHODS, place_address
 from .scanned_code import BODY_CHARS, Answer, Code, Scope
@@ -249,8 +249,10 @@ def _classes(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 verb = METHODS.get(mark["verb"].lower()) or {"Sse": "GET", "Head": "HEAD", "QueryMethod": "QUERY", "SubscribeMessage": "message"}.get(mark["verb"], mark["verb"])
                 own = [path for span in spans[:1] for path in addresses(code, *span, True)]
                 paths = [join_address(prefix or "/", one).rstrip("/") or "/" for prefix in prefixes or [""] for one in own or [""]] if verb.isupper() else own[:1] or [member["name"]]
-                # What a method says about who may call it goes before what its class says.
-                text = ("" if PUBLIC.search(marks) else code.text[slice(*held.span("marks"))] + "\n") + marks + code.block(opening + 1 + member.end("marks"))
+                # What a method says about who may call it goes before what its class says with the same decorator, `@Authenticated({ public: true })`.
+                said = [re.escape(one[0].partition("(")[0]) for one in OPTIONAL.finditer(marks) if "(" in one[0]]
+                over = "" if PUBLIC.search(marks) else re.sub(rf"@(?:{'|'.join(said)})\b", "", code.text[slice(*held.span("marks"))]) if said else code.text[slice(*held.span("marks"))]
+                text = f"{over}\n{marks}{code.block(opening + 1 + member.end('marks'))}"
                 yield from (Door(verb, path if verb.isupper() else path or member["name"], name, sources.line(name, mark.start()), text) for path in paths)
 
 

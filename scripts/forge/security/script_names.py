@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import functools
 import re
 import sys
@@ -166,10 +166,9 @@ class ScriptNames:
             if len(given) > 1 or not kind or not rest:
                 raise Unsure(name)
             return self._typed(file, kind["kind"], at, rest, steps - 1)
-        bases = self._bases(own)
+        bases = [base for base in self._bases(own)
+                 if name not in (*VIEW, *SET) or name in GIVES.get(base.rpartition(".")[2], (name,)) or not self.outside(file, base.partition(".")[0], at)]
         for base in bases:
-            if name in (*VIEW, *SET) and name not in GIVES.get(base.rpartition(".")[2], (name,)) and self.outside(file, base.partition(".")[0], at):
-                continue
             above = self._sure(self._name(file, base.split("."), at, steps - 1), [base])
             if found := self._held(*above, words, steps - 1, True):
                 if len(bases) > 1 and any(self._holds(file, other, words, at, steps - 1) != found for other in bases if other != base):
@@ -286,24 +285,31 @@ class ScriptNames:
 
     @functools.cache
     def inherits(self, file: str, at: int, name: str) -> bool:
-        """Whether the class of Python that stands here certainly has a method from another one of the project."""
+        """Whether the class of Python that stands here has a method from another one of the project, also where nobody can tell from which."""
         try:
             found = self._held(file, at, [name], STEPS, True)
         except Unsure:
-            return False
+            return self._writes(file, at, name)
         return bool(found) and not (found[0] == file and at < found[1] < self._class(file, at, at)[0])
 
-    @functools.cache
-    def ready_made(self, file: str, at: int, steps: int = STEPS) -> tuple[str, ...]:
-        """The classes of packages that the class of Python here extends, also through others of the project, and those of which nobody can tell what they are."""
-        found: list[str] = []
+    def _writes(self, file: str, at: int, name: str, steps: int = STEPS) -> bool:
+        """Whether one of the project's classes that the class of Python here extends writes something under this name."""
+        return any(above and (_held_members.members(self.read(above[0]), above[1], self._class(*above, above[1])[0], name) or self._writes(*above, name, steps - 1))
+                   for _, above in self._above(file, at, steps))
+
+    def _above(self, file: str, at: int, steps: int) -> Iterator[tuple[str, Place | None]]:
+        """What the class of Python here extends, and where each class of the project among them stands."""
         for base in self._bases(CLASS.match(self.read(file).bare, at)):
             try:
                 above = None if self.outside(file, base.partition(".")[0], at) else self._sure(self._name(file, base.split("."), at, steps), [base])
             except Unsure:
                 above = None
-            known = above and steps and CLASS.match(self.read(above[0]).bare, above[1])
-            found += self.ready_made(*above, steps - 1) if known else [base.rpartition(".")[2]]
+            yield base, above if above and steps and CLASS.match(self.read(above[0]).bare, above[1]) else None
+
+    @functools.cache
+    def ready_made(self, file: str, at: int, steps: int = STEPS) -> tuple[str, ...]:
+        """The classes of packages that the class of Python here extends, also through others of the project, and those of which nobody can tell what they are."""
+        found = [one for base, above in self._above(file, at, steps) for one in (self.ready_made(*above, steps - 1) if above else [base.rpartition(".")[2]])]
         return tuple(dict.fromkeys(found))
 
     def outside(self, file: str, name: str, at: int | None) -> bool:
