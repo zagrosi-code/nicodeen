@@ -44,8 +44,10 @@ python3 "$helper" design compare --pretty
 python3 "$helper" pr ready --pretty
 # What would an undo change?
 python3 "$helper" undo show --pretty
-# Can I run mutation checks on this file?
-python3 "$helper" mutation-plan --file src/labels.py --pretty
+# Where do I look first?
+python3 "$helper" where invoice reminder --pretty
+# Do agents find the right code here?
+python3 "$helper" agent-ready --pretty
 # Which reviewers can I use?
 python3 "$helper" provider-status --pretty
 # Who else is editing files here?
@@ -54,7 +56,7 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 
 The guides on [plans](/resume), [parallel builds](/parallel), [reviews](/review), [leftovers](/cleanup),
 [test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages),
-[issues](/issues), [pull requests](/pull-request), [screens](/design), [undo](/undo), [mutation checks](/verification),
+[issues](/issues), [pull requests](/pull-request), [screens](/design), [undo](/undo), [searches](/agent-ready),
 [reviewers](/models) and [teams](/team) explain the results.
 
 ## List the commands
@@ -71,9 +73,8 @@ after a name shows its options.
 
 ## Read the output
 
-Commands print JSON. `--pretty` prints most results as text; `build-report` has only JSON,
-and `delivery status` takes `--format markdown`. Exit code 0 means the report was made, even when
-it lists problems. With any other code, read `error` or `findings` for the cause and
+Commands print JSON. `--pretty` prints most results as text. Exit code 0 means the report was made, even when
+it lists problems. With any other code, read `error`, `findings` or `broken` for the cause and
 `next_action` for the fix.
 
 | Word in a report | What it means |

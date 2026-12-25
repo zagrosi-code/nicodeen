@@ -10,6 +10,15 @@
 - Without WebGL 2, the design kit's camera no longer gives up on a picture because a phone said that it was online before the first request got through, as on a train.
 - `design check` asks again when a busy computer loses one of the pictures it judges, in place of giving up after a minute. It also no longer says that the focus is hidden inside a wrapper that has no box of its own (`display: contents`).
 
+## 0.16.0 — code that agents find their way in
+
+Say “use nicodeen to make this codebase easy for agents to work in”.
+
+- **[Agent-ready code](https://zagrosi-code-nicodeen.docs7.io/agent-ready)** measures your own history. `agent-ready` replays the last 300 changes as searches and says for how many the lines to change come up within 100 KB of reading, about 40,000 tokens. It lists the fixes that would have saved reading, such as hiding generated files or splitting one file, and how much each would have saved. No model takes part, and a second run says the same.
+- `agent-ready --split FILE` shows how a file too big for one read would split: the groups of definitions that use one another, in Python, JavaScript, TypeScript, Go, Java, Kotlin, C#, Ruby, PHP, Rust and Swift.
+- `where invoice reminder` names the places to open first, what each is for and the tests that are about it, as their name, an import or the file itself shows. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
+- `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file of code grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of ten or more files do, or searches find clearly fewer of the kept changes.
+
 ## 0.15.0 — know what a change touches before you make it
 
 Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, before you change it”.

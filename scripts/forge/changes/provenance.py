@@ -68,10 +68,11 @@ def git_bytes(root: Path, *args: str, data: bytes | None = None, check: bool = T
               timeout: float = GIT_TIMEOUT_SECONDS, unread: list[OSError] | None = None) -> bytes | None:
     """Raw stdout of git in root; None when check is False and git exits nonzero.
 
-    Inherited repository variables are dropped, and git never prompts or fetches missing objects. A listing of untracked
-    files raises why git could not open a folder it leaves out, or adds that to `unread`.
+    Inherited variables that name a repository or change how pathspecs match are dropped, and git never prompts or
+    fetches missing objects. A listing of untracked files raises why git could not open a folder it leaves out, or adds
+    that to `unread`.
     """
-    environment = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV}
+    environment = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV and not key.endswith("_PATHSPECS")}
     environment.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     if listing := "--others" in args:
         environment.update(_git_listing.C_LOCALE)

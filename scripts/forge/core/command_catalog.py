@@ -67,6 +67,16 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["doc-check AGENTS.md --target-dir . --pretty"],
     },
     {
+        "name": "agent-ready", "phase": "utility",
+        "summary": "See if agents find code",
+        "aliases": [], "examples": ["agent-ready --target-dir . --pretty"],
+    },
+    {
+        "name": "where", "phase": "utility",
+        "summary": "Find code to open",
+        "aliases": [], "examples": ["where --target-dir . --pretty invoice reminder"],
+    },
+    {
         "name": "security-scan", "phase": "utility",
         "summary": "List ways into an app",
         "aliases": [], "examples": ["security-scan --target-dir . --pretty"],

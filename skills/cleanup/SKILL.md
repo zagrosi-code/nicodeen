@@ -68,8 +68,8 @@ Prefer deletion, direct functions, and existing boundaries:
   rule. Preserve public entrypoints, conversion/error order, and single-use iterators.
 - **Split responsibilities.** For an import godfile that parses CSV, validates amounts, calculates totals, and
   writes reports, keep the public entrypoint as a short composition of parsing, calculation, and output, and
-  move cohesive behavior with its tests. Arbitrary fragments, forwarding wrappers, a new framework, or a renamed
-  300-line method do not simplify it.
+  move cohesive behavior with its tests. `agent-ready --split FILE` drafts groups of definitions that use one
+  another. Arbitrary fragments, forwarding wrappers, a new framework, or a renamed 300-line method do not simplify it.
 - **Keep dependencies direct.** Remove a calculation's reverse dependency on its workflow instead of hiding the
   cycle with delayed imports.
 
