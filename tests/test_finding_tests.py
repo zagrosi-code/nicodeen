@@ -349,6 +349,15 @@ def test_a_file_that_many_tests_bring_in_is_what_none_of_them_is_about(forge, tm
     assert forge.test_finder.Tests(tmp_path, files).of(text, 1) == {"shop/billing.py": ["tests/test_flow_1.py"]}
 
 
+def test_only_tests_of_its_own_package_are_read_for_what_they_bring_in(forge, tmp_path):
+    """Thousands in a big project may say `utils`."""
+    files = project(tmp_path, {f"{package}/{name}": text for package in ("desk", "till") for name, text in (
+        ("package.json", "{}"), ("src/utils.ts", "export function price() {}\n"), ("test/flow.test.ts", "import { price } from '../src/utils'\n" + A_TEST[".ts"]))})
+    tests = forge.test_finder.Tests(tmp_path, files)
+    assert tests.of({"desk/src/utils.ts": files["desk/src/utils.ts"]}) == {"desk/src/utils.ts": ["desk/test/flow.test.ts"]}
+    assert [*tests.imports.found] == ["desk/test/flow.test.ts"]
+
+
 def test_many_files_of_one_name_take_no_time(forge, tmp_path):
     files = {f"app/page{number}/{name}": text for number in range(1500) for name, text in (("page.tsx", ""), ("page.test.tsx", A_TEST[".ts"]), ("utils.py", ""), ("test_flow.py", "from utils import price\n" + A_TEST[".py"]))}
     files = project(tmp_path, {"app/last/page.tsx": "export function LonelyDesk() {}\n", "app/last/utils.py": ""} | files)

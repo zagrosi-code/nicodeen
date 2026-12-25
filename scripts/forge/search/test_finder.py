@@ -221,13 +221,13 @@ class Tests:
     def _by_import(self, path: str, lines: Mapping[str, list[tuple[str, str]]]) -> list[str]:
         """The tests that bring a file in, as long as they are few: those called after it first, then the nearest. One of another package may just use
         it, unless it has its name."""
-        if path.endswith(".rb"):
-            tests = {test for word in _called(path) for test, line in lines.get(word, ()) if _requires(line, test, path)}
-        else:  # A test beside `index.ts` may bring it in without a word of its folder.
-            within = [posixpath.normpath(posixpath.join(folder, inner)) for folder in filter(None, [stands_for(path)]) for inner in (".", *TESTS)]
-            saying = {test for word in _called(path) for test, _ in lines.get(word, ())}.union(*(self.folders.get(folder, ()) for folder in within))
-            tests = {test for test in saying if _akin(path, test) and self.imports.leads(test, path)}
-        titled = {test: 0 if key(test) == key(path) else _titled(path, test) for test in tests if key(test) == key(path) or not self._abroad(path, test)}
+        ruby = path.endswith(".rb")
+        # A test beside `index.ts` may bring it in without a word of its folder.
+        within = [posixpath.normpath(posixpath.join(folder, inner)) for folder in filter(None, [stands_for(path)]) for inner in (".", *TESTS)]
+        saying = {test for word in _called(path) for test, line in lines.get(word, ()) if not ruby or _requires(line, test, path)}
+        near = [test for test in saying.union(*(self.folders.get(folder, ()) for folder in within)) if key(test) == key(path) or not self._abroad(path, test)]
+        # Thousands may say `utils`. Only those that are left are read.
+        titled = {test: 0 if key(test) == key(path) else _titled(path, test) for test in near if ruby or _akin(path, test) and self.imports.leads(test, path)}
         some = titled if len(titled) <= MANY else [test for test, fit in titled.items() if fit > 1]
         return sorted(some, key=lambda test: (-titled[test], -self._near(path, test)[0], len(_folders(test) - _folders(path)), test))
 
