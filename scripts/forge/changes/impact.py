@@ -41,7 +41,8 @@ _JS = re.compile(
 )
 
 
-def _items(spec):
+def imported(spec):
+    """The names between `import` and `from`, each with what the file calls it: `a as b, * as c` gives (a, b) and (*, c)."""
     default, opening, names = spec.partition("{")
     if opening:
         if default.strip():
@@ -65,7 +66,7 @@ def exported_aliases(source):
     """Names exported through a local alias or a named re-export."""
     for match in _JS.finditer(source):
         if match["action"] == "export" and "{" in match["items"]:
-            yield from (alias for _, alias in _items(match["items"]))
+            yield from (alias for _, alias in imported(match["items"]))
 
 
 def _targets(entry):
@@ -255,7 +256,7 @@ class Index:
                 exporting = match["action"] == "export"
                 if not module and not (exporting and "{" in match["items"]):
                     continue
-                for name, local in _items(match["items"]):
+                for name, local in imported(match["items"]):
                     if not module:
                         aliases[name].append(local)
                     else:

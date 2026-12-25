@@ -49,6 +49,17 @@ SUMMARIES = {
                                + NODE.format(1, 0, 0, 1).replace("ℹ", "#"), (0, 0, 1)),
     "node workspaces": ("✔ adds (0.3ms)\n" + NODE.format(1, 1, 0, 0) + "\n✔ a.test.js (20ms)\n✔ none.test.js (21ms)\n"
                         + NODE.format(2, 2, 0, 0), (1, 0, 0)),
+    # Three runs in many packages at once, whose lines stand mixed, each behind a mark.
+    "pnpm in packages": ("Scope: 2 of 3 workspace projects\npackages/a test$ node --test\npackages/b test:unit$ jest\npackages/a test: ✔ adds (0.3ms)\npackages/a test: ℹ tests 2\n"
+                         "packages/b test:unit: Test Suites: 1 passed, 1 total\npackages/a test: ℹ suites 0\npackages/a test: ℹ pass 1\npackages/b test:unit: Tests:       1 failed, 3 passed, 4 total\n"
+                         "packages/a test: ℹ fail 0\npackages/a test: ℹ skipped 1\npackages/a test: Done", (4, 1, 1)),
+    "turborepo": ("   • Running test in 2 packages\n\n@acme/a:test: cache miss, executing e7dace83ed3cb947\nweb:test: cache hit, replaying logs 7d93dc1ac9b9974a\n@acme/a:test: \n@acme/a:test: > node --test\n"
+                  "web:test:  Test Files  1 passed (1)\n@acme/a:test: ℹ tests 2\n@acme/a:test: ℹ suites 0\nweb:test:       Tests  3 passed (3)\n@acme/a:test: ℹ pass 2\n@acme/a:test: ℹ fail 0\n\n"
+                  " Tasks:    2 successful, 2 total\nCached:    1 cached, 2 total\n  Time:    746ms ", (5, 0, 0)),
+    "yarn in packages": ("[@acme/a]: Process started\n[@acme/b]: Process started\n[@acme/b]: \n[@acme/a]: 2 passed in 0.12s\n[@acme/b]:   3 passing (5ms)\n[@acme/b]:   1 pending\n"
+                         "[@acme/a]: Process exited (exit code 0), completed in 0s 99ms\nDone in 0s 306ms", (5, 0, 1)),
+    "pnpm without tests": ("packages/a test$ jest --passWithNoTests\npackages/a test: No tests found, exiting with code 0\npackages/a test: Done", (0, 0, 0)),
+    "pnpm with a runner nobody knows": ("packages/a test$ jest --passWithNoTests\npackages/b test$ own\npackages/a test: No tests found, exiting with code 0\npackages/b test: 3 specs ok", None),
     "tape": ("# tests 3\n# pass  3\n\n# ok", (3, 0, 0)),
     "mocha": ("\n  3 passing (5ms)\n  1 pending\n  2 failing\n", (3, 2, 1)),
     "mocha none": ("\n\n  0 passing (1ms)\n", (0, 0, 0)),

@@ -38,9 +38,8 @@ Files nobody asked for (1)
 ```
 
 It also finds commented-out code, comments that repeat the next line, functions that exist
-elsewhere or that nothing calls, and new packages. Agents sometimes make up a package's name, and strangers
-register such names with harmful code, so nicodeen looks each one up before you install it. Every line is a lead
-to judge, and nothing here blocks a commit. To look yourself:
+elsewhere or that nothing calls, and new packages, which nicodeen [looks up](/packages) before you install them.
+Every line is a lead to judge, and nothing here blocks a commit. To look yourself:
 
 ```bash
 helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)

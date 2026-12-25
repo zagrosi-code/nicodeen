@@ -1,5 +1,16 @@
 # Releases
 
+## 0.14.0 — safe packages, and upgrades one tested step at a time
+
+Say “use nicodeen to check this package before we add it”, “use nicodeen to upgrade Next.js” or “use nicodeen to bring our dependencies up to date”. The [guide](https://zagrosi-code-nicodeen.docs7.io/packages) shows what you get.
+
+- **Before an install** you get one answer for each package: fine, look first, stop or not checked, and why. `packages check` asks npm or PyPI and the vulnerability database OSV whether the package exists, how old the version is that you would get, and whether it was given up or withdrawn, was published in another way than those before it, runs a script at install, has known vulnerabilities, fits your Node or Python, your other packages and your licence, or has nearly the name of a well-known one. Nothing of the package runs.
+- **What a branch brought in:** `packages check --changed` looks up every package that the lockfiles gained, those that came along with others included, and names the lines in Dockerfiles, workflows and scripts that may install others. Clean up and Review use it too.
+- **Upgrades go in steps,** one major version at a time. `packages upgrade next` says what each step mends, which of your packages hold it back, which line to edit, which command of your package manager to run, and where your code uses the package. A version that one of your packages refuses has to wait, and so does one that is younger than your own settings allow. `packages outdated` puts a whole project in order: fix first, came along, move together, one at a time.
+- **Your own checks run before and after each step.** `packages step` tells what the step broke from what failed before. It stops when the lockfile doesn't fit the manifest or other packages than those in the lockfile are installed, because the checks would then prove nothing.
+- It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
+- **Private names stay private.** A name that your settings, lockfiles or workflows tie to a private registry or scope is not looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
+
 ## 0.13.1 — scenes reach the lower edge of a phone
 
 - On a site made with the design kit, a scene ended above the lower edge of a phone once the browser's toolbar had shrunk, and a band in the page's colour lay across the screen: 98 of the 874 px of an iPhone 17 Pro, and as much as the address bar takes on Android. The kit's new [`stage.css`](../skills/design/kit/stage.css) lets the pictures run on to the edge. Words, buttons and the length of the page stay as they are.

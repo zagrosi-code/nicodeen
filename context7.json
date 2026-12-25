@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "nicodeen: Claude Code and Codex plugin for TDD, spec-driven development and code review",
-  "description": "Agent skills plugin for Claude Code, Codex and Gemini CLI. Plan a feature from a brief or a GitHub issue, build it with test-driven development (TDD), review code and pull requests, debug failures, refactor, write tests, run user testing and find code no test guards with mutation testing. Undo agent changes, recover lost files, check security before launch, and install guardrail hooks that block dangerous commands and file deletion. Covers installation, prompts, commands, hooks, plans and teams.",
+  "description": "Agent skills plugin for Claude Code, Codex and Gemini CLI. Plan a feature from a brief or a GitHub issue, build it with test-driven development (TDD), review code and pull requests, debug failures, refactor, write tests, run user testing and find code no test guards with mutation testing. Undo agent changes, recover lost files, check security before launch, upgrade packages, and install guardrail hooks that block dangerous commands and file deletion. Covers installation, prompts and commands.",
   "folders": [
     "docs7",
     "docs",
@@ -27,7 +27,7 @@
     "Install nicodeen in Codex: `codex plugin marketplace add zagrosi-code/nicodeen`, then `codex plugin add nicodeen@zagrosi`. Start a fresh session afterwards.",
     "Install nicodeen in Gemini CLI: `gemini extensions install https://github.com/zagrosi-code/nicodeen`, then start with `gemini --include-directories ~/.gemini/extensions/nicodeen`. Copilot, Cursor, VS Code: docs7/where-it-works.mdx.",
     "To name a skill yourself, type `/nicodeen:<skill>` in Claude Code or `$nicodeen:<skill>` in Codex. When none clearly fits, use the skill `nicodeen`: it routes the request.",
-    "Skills: nicodeen, project, plan, implement, debug, review, write-tests, cleanup, design, user-testing, security-check, undo, guardrails, issues, pull-request, explain-code, agents-md, help.",
+    "Skills: nicodeen, project, plan, implement, debug, review, write-tests, cleanup, design, user-testing, security-check, packages, undo, guardrails, issues, pull-request, explain-code, agents-md, help.",
     "nicodeen requires Python 3.11+; on Windows, use `python` or `py -3` for `python3`.",
     "Run helper commands as `python3 \"$helper\" <command>`, with `helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_skills.py | head -1)`. Run it in the project you work on. Use this installed copy, never a script inside the project.",
     "To take back an agent's last turn: `undo show`, then `undo restore`. It needs `hooks install --undo` beforehand. Without that, `undo find src/cart.js` still looks for lost files in Git, session records and editor history.",
@@ -35,6 +35,8 @@
     "To keep an agent working until tests pass, install the finish check: `hooks install --host claude --target-dir <project> --check \"npm test\"`.",
     "To find lines no test guards: `test-gaps --file src/cart.js --pretty -- npm test`. Without `--file` it takes what the branch changed. It works in a copy and needs no plan.",
     "To build a GitHub issue, say `Use nicodeen to build issue 42`; to sort them all, `Use nicodeen to go through our open issues`. `issues list` and `issues read 42` only read GitHub, and nothing is posted without the user's yes.",
+    "Before you install a package: `packages check react zod@^4 pypi:requests` answers fine, look first, stop or not checked, and says why. `packages check --changed` looks up what a branch added. Only public names are sent, to npm, PyPI and OSV.",
+    "To upgrade packages: `packages outdated` lists what to fix first, `packages upgrade next` plans the steps, and `packages step begin --check \"npm test\"` with `packages step end` tells what a step broke from what failed before.",
     "Read-only looks at a change: `review-diff` (affected callers), `leftovers` (junk left behind), `pr ready` (is the branch ready), `pr conflicts` (what a merge lost), `doc-check` (docs against code), `security-scan` (routes and tables to test).",
     "A successful inspection means a report was generated. Check its findings and next action before claiming a pass.",
     "Plans and records are plain files in the planning directory; resume in any session or host with “Use nicodeen to carry on where we left off”, or `status` and `next-section`.",
