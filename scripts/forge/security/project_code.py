@@ -16,14 +16,16 @@ from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
 from .addresses import addresses
 from .constants import value
+from . import held_members as _held_members
+from . import meanings as _meanings
 from .go_names import GoNames
-from .meanings import Unsure
+from .meanings import NoFunction, Unsure
 from .module_files import ModuleFiles
 from .route_files import OWN_TEST, is_addressed, makes_routes
-from .running_names import SAME, Running, running
+from .running_names import SAME, Running, running, weight
 from .rust_paths import CRATE, RustPaths
-from .scanned_code import Answer, Code, first_mark, written
-from .script_names import CLASS, EXPORTS, SELF, ScriptNames
+from .scanned_code import Answer, Code, first_mark, short_code, written
+from .script_names import CLASS, EXPORTS, SELF, ScriptNames, made_there
 
 READ = _integrity.CODE_SUFFIXES | {".vue", ".svelte", ".astro", ".html", ".rules", ".toml", ".yml", ".yaml"}
 TESTS = re.compile(r"\b(?:describe|it|test|expect|suite|beforeEach|supertest|pytest|unittest)\b\s*[.(]|\bassert\b|\btesting\.T\b|\bdef test_")
@@ -42,6 +44,8 @@ LISTED = re.compile(r"(?<![\w$])(?<![\w$)\]]\.)(?P<how>route|index|layout|prefix
 NO_NAME = frozenset("async await function func fn new null nil None undefined true false True False const let var return lambda self this".split())
 WRITTEN = re.compile(r"\s*(?:@|(?:async\s+)?def\b|class\b)")  # How a function or a class of Python begins.
 VIEWED = re.compile(r"[ \t]*\w+\s*(?::[^=\n]+)?=(?!=)\s*([\w.]+)\.as_view\(")
+VIEW = re.compile(r"\s*\.\s*as_view\b")
+LOADED = re.compile(r"\s*[\w.]+\(\s*[\"'](?P<module>\w+(?:\.\w+)+)[\"']\s*,\s*[\"'](?P<name>\w+)[\"']\s*,?\s*\)\s*\Z")  # `view = get_class("shop.views", "CartView")`
 
 
 def without_rust_tests(text: str) -> str:
@@ -127,18 +131,68 @@ class Sources:
 
     def place(self, word: str, near: str, at: int | None = None) -> tuple[str, int] | None:
         """Where the function or class is written that a file calls so, `orders.list`, at this place in it. None where the project's own files don't prove it."""
-        words = re.split(r"\s*(?:[?!]?\.|::)\s*", word)
         try:
-            if near.endswith(".rs"):
-                found = self.rust.places(words, near, at)
-            elif near.endswith(".go"):
-                found = self.go.function(near, at, at + len(word)) if at is not None and re.search(r"[)}]", word) else self.go.places(words, near, at)
-            else:
-                member = words[0] in SELF and len(words) > 1
-                return self.scripts.place(words[member:len(words) - (words[-1] in SAME and len(words) > 1 + member)], near, member, at)
+            return self._place(re.split(r"\s*(?:[?!]?\.|::)\s*", word), word, near, at)
         except Unsure:
             return None
+
+    def _place(self, words: list[str], word: str, near: str, at: int | None, steps: int = 4) -> tuple[str, int] | None:
+        if near.endswith(".rs"):
+            found = self.rust.places(words, near, at)
+        elif near.endswith(".go"):
+            found = self.go.function(near, at, at + len(word)) if at is not None and re.search(r"[)}]", word) else self.go.places(words, near, at)
+        else:
+            member = words[0] in SELF and len(words) > 1
+            names = words[member:len(words) - (words[-1] in SAME and len(words) > 1 + member)]
+            place = self.scripts.place(names, near, member, at)
+            if not near.endswith(".py") or self._is_class(place):
+                return place
+            there = self.read(place[0])
+            if held := (span := made_there(there, place[1])) and LOADED.match(there.text, *span):
+                module = self.modules.file(self.modules.python(held["module"], place[0]), place[0])
+                if not module or not steps:
+                    raise Unsure(word)
+                return self._place([held["name"]], held["name"], module, None, steps - 1)
+            viewed = at is not None and VIEW.match(self.read(near).bare, at + len(word))
+            return self.scripts.place([*names, "as_view"], near, member, at) if viewed else place  # `registry.as_view("index")`
         return found[0] if len(found) == 1 else None
+
+    def _is_class(self, place: tuple[str, int]) -> bool:
+        bare = self.read(place[0]).bare
+        return bool(CLASS.match(bare, _held_members.BLANK.match(bare, place[1]).end()))
+
+    def running(self, name: str, start: int, end: int) -> Running:
+        """What runs for certain where an argument of a file stands."""
+        return running(self.read(name), start, end, functools.partial(self._weigh, name))
+
+    def _weigh(self, near: str, word: str, at: int, steps: int = 4) -> int:
+        """Whether a name can stand for a function: 2 for one of this project, 1 for one of a package at most, 0 for none, such as a text or an object."""
+        code, words = self.read(near), re.split(r"\s*(?:[?!]?\.|::)\s*", word)
+        try:
+            place = self._place(words, word, near, at)
+            if not place and near.endswith((".go", ".rs")):
+                given = _meanings.meaning(code, words[0], at) if re.fullmatch(r"\w+", words[0]) else None
+                start = value(code, given.end) if given and given.how == "assigned" and len(words) == 1 else None
+                if start is not None:
+                    return weight(running(code, start, code.until(start), functools.partial(self._weigh, near, steps=steps - 1)), lambda *_: 2) if steps else 2
+                if near.endswith(".go") and (not given or given.how == "imported" or (given.first, given.last) == _meanings.WHOLE) and self.go.constant(words, near):
+                    return 0
+                if not given or given.how == "imported":
+                    outside = words[0] in self.go.imports(near) and self.go.package(words[0], near) is None if near.endswith(".go") else not self.rust.own(words, near)
+                    return 1 if outside and len(words) > 1 else 2
+        except NoFunction:
+            return 0
+        except Unsure:
+            return 1 if self.scripts.outside(near, words[0], at) else 2
+        if not place:
+            return 2
+        there = self.read(place[0])
+        if there.script and CLASS.match(there.bare, place[1]):
+            return 0
+        if not (span := made_there(there, place[1])) or not steps:
+            return 2
+        weigh = functools.partial(self._weigh, place[0], steps=steps - 1)
+        return weight(running(there, *span, weigh), weigh)
 
     @functools.cached_property
     def defined(self) -> dict[str, dict[str, list[int]]]:
@@ -154,16 +208,25 @@ class Sources:
         """What a function or class named here does, with the decorators above it, or nothing where it is not clear which one is meant."""
         return self._answer(self.place(word, near, at))
 
-    def _answer(self, place: tuple[str, int] | None, further: bool = True) -> Answer:
+    def _answer(self, place: tuple[str, int] | None, further: int = 4) -> Answer:
         if not place:
             return Answer()
         code = self.read(place[0])
         start = first_mark(code, place[1])
-        if not code.python or WRITTEN.match(code.bare, start):
-            return Answer(code.block(start), file=place[0], start=start)
-        if further and (made := VIEWED.match(code.bare, start)) and (viewed := self._answer(self.place(made[1], place[0], start), False)).text:
+        if code.python and further and (made := VIEWED.match(code.bare, start)) and (viewed := self._answer(self.place(made[1], place[0], made.start(1)), 0)).text:
             return viewed  # `orders = Orders.as_view("orders")`
-        return Answer(code.text[start:code.until(place[1])], file=place[0], start=start)
+        if code.python and (made := CLASS.match(code.bare, code.bare.find("class", place[1]))) and code.bare[place[1]:made.start()].strip() == "":
+            calls = [at for how, at in _held_members.members(code, made.start(), _meanings.python_block(code, code.bare.rfind("\n", 0, made.start()) + 1, made.start()), "__call__") if how == "method"]
+            if calls:  # `Orders()` answers with this one, and what its other methods ask says nothing.
+                return Answer(code.block(first_mark(code, calls[0])), file=place[0], start=start)
+        own = Answer(code.text[start:code.until(place[1])] if code.python and not WRITTEN.match(code.bare, start) else code.block(start), file=place[0], start=start)
+        if not (span := made_there(code, place[1])):
+            return own
+        if not further:
+            return own._replace(missing=short_code(code.text[slice(*span)]))
+        made, behind = self.running(place[0], *span), self.follow(place[0], code, [span], further - 1)  # `const list = asyncHandler(show)`
+        shown = not (made.answer or made.unread or made.given) and re.search(r"\{|\A(?:await\s+)?new\b", code.bare[slice(*span)])  # What `router({ list: … })` is given stands there.
+        return own._replace(text=f"{own.text}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
 
     def _exported(self, file: str, name: str) -> tuple[str, int] | None:
         """Where the function or class is written that a script gives others under a name, None where the project's own files don't prove it."""
@@ -177,21 +240,22 @@ class Sources:
         words = dict.fromkeys(match[1] for match in NEEDED.finditer(text)) if near.endswith(".py") else ()
         return "\n".join(filter(None, (self.definition(word, near, at).text for word in words)))
 
-    def follow(self, name: str, code: Code, spans: list[tuple[int, int]]) -> Answer:
+    def follow(self, name: str, code: Code, spans: list[tuple[int, int]], further: int = 4) -> Answer:
         """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
         if len(spans) > 1 and code.bare[spans[-1][0]] == "{":  # `app.get("/orders", list, { beforeHandle: signedIn })`
             spans = [*spans[:-2], spans[-1], spans[-2]]
-        *before, last = [running(code, *span) for span in spans] or [Running()]
+        *before, last = [self.running(name, *span) for span in spans] or [Running()]
         front = [*(one for each in before for one in each.names), *last.front]
         word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
-        behind = self._function(word, name, at) if word else Answer()
-        first = [*(self._function(*one).text for one in ((word, name, at) for word, at in front)), self.in_front(behind.text, behind.file, behind.start)]
-        return Answer(behind.text, "\n".join(filter(None, first)), None if behind.text else re.sub(r"\s+", "", word) or last.unread or None, behind.file)
+        behind = self._function(word, name, at, further) if word and not last.given else Answer()
+        ahead = [self._function(word, name, at, further) for word, at in front]
+        first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start)]
+        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start)
 
-    def _function(self, word: str, near: str, at: int) -> Answer:
+    def _function(self, word: str, near: str, at: int, further: int = 4) -> Answer:
         """What a function does that a route names. A class is none in a script, and what one of its methods checks says nothing about another."""
         place = self.place(word, near, at)
-        return Answer() if place and self.read(place[0]).script and CLASS.match(self.read(place[0]).bare, place[1]) else self._answer(place)
+        return Answer() if place and self.read(place[0]).script and self._is_class(place) else self._answer(place, further)
 
     def exports(self, name: str) -> Iterator[tuple[str, int, Answer]]:
         """What a script hands out: each name, where it stands and the code behind it."""
@@ -208,6 +272,8 @@ class Sources:
             answer = Answer(code.block(match.start()))
             start = value(code, match.end()) if match["name"] else match.end()
             if not match["function"] and not match["its"] and start is not None:  # A value, which may only name the function.
-                behind = self.follow(name, code, [(start, match.start() + len(answer.text))])
-                answer = behind._replace(text=f"{answer.text}\n{behind.text}")
+                span = start, code.until(start)
+                behind, named = self.follow(name, code, [span]), self.running(name, *span).answer
+                held = named and not behind.text and self._weigh(name, *named) == 0 and _meanings.meaning(code, *named)  # `const orders = { … }; module.exports = orders;`
+                answer = Answer(f"{answer.text}\n{code.block(held.start)}") if held else behind._replace(text=f"{answer.text}\n{behind.text}")
             yield match["named"] or match["name"] or match["common"] or "default", match.start(), answer

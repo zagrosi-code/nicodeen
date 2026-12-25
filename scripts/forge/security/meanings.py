@@ -49,7 +49,7 @@ TAKES_PY = re.compile(r"(?<!\w)def\s+\w+\s*(?:\[[^\]]*\]\s*)?\Z")
 OPERANDS_PY = frozenset("return await in not and or is if elif while else yield raise assert from".split())
 BINDS_PY = re.compile(r"(?<!\w)(?:for\b(?:(?!\bin\b)[\s\S])*|lambda\b[^:]*|case\b[^:]*|as\s*)\Z|(?:^|;)\s*(?:(?:del|global|nonlocal)\b|type\s)[^=]*\Z")
 TARGET_PY = re.compile(r"[^=:;#]*?(?:[-+*/%&|^@]|//|\*\*|<<|>>)?(?<![=!<>])=(?!=)")
-NOTED = re.compile(r"\s*(?!(?:else|try|finally)\b)[\w.]+\s*:\s*")  # `orders: Orders = Orders()`
+NOTED = re.compile(r"\s*(?!(?:else|try|except|finally)\b)[\w.]+\s*:\s*")  # `orders: Orders = Orders()`
 ONWARD = re.compile(r"(?:[^\n\\]|\\[\s\S])*")
 
 # Go
@@ -57,6 +57,7 @@ MAKES_GO = re.compile(r"[ \t]*(?:func|type)[ \t]+")
 SHORT = re.compile(r"(?:[ \t]*,[ \t]*\w+)*[ \t]*:=")
 SHORT_FRONT = re.compile(r"(?:^|[;{]|(?P<header>\b(?:if|for|switch|case)\b))[ \t]*(?:\w+[ \t]*,[ \t]*)*\Z")
 VARIABLE = re.compile(r"\b(?:var|const)[ \t]+(?:\w+[ \t]*,[ \t]*)*\Z")
+CLAUSE = re.compile(r"(?:^|[;{}])[ \t]*(?P<word>case\b|default[ \t]*:)", re.MULTILINE)
 TAKES_GO = re.compile(r"\bfunc\b[^{}\n]*\Z")
 TARGET_GO = re.compile(r"(?:[ \t]*,[^\n=;]*)?[ \t]*(?:[-+*/%&|^]|<<|>>|&\^)?(?<![!<>=])=(?!=)")  # `list, b.c = both()`
 OPERANDS_GO = frozenset("return case range if for switch go defer else".split())
@@ -75,6 +76,10 @@ class Unsure(Exception):
     """The code does not prove what a name stands for."""
 
 
+class NoFunction(Unsure):
+    """What a name stands for is certainly no function: a text, a number, an object."""
+
+
 class Given(NamedTuple):
     """A place that gives a name something, or that may do so."""
     how: str  # It is `imported`, `declared` as a function or a class, `assigned` a value, `taken` out of one, `bound` as a parameter, or `unclear`.
@@ -84,6 +89,7 @@ class Given(NamedTuple):
     last: int = sys.maxsize
     kept: bool = False  # Whether nothing can give the name another value there, as with an import or `const`.
     own: bool = True  # Whether a name begins here, and not only a new value of one that began elsewhere.
+    body: int = -1  # Where the class of Python begins in whose body alone that holds, and not in the functions there.
 
 
 def before(code: Code, at: int) -> int:
@@ -173,6 +179,9 @@ def literal(code: Code, start: int) -> tuple[list[int], int | None]:
     for opening in code.around(start):
         at = before(code, opening)
         sign, word = bare[at - 1:at], _word(code, at)
+        if bare[opening] == "[" and _constants.controlled(code, at):  # `if (demo) [list] = [open]`
+            found.append(opening)
+            continue
         if bare[opening] == "(" or bare[opening] == "{" and _function(code, opening) or word and word not in LITERAL and not (bare[opening] == "[" and word in OPERANDS):
             return found, opening
         if not word and (sign in tuple(")]\"'`") if bare[opening] == "[" else sign not in tuple("[({,:=?&|.") or bare[at - 2:at] == "=>"):
@@ -270,17 +279,18 @@ def _python(code: Code, start: int, end: int) -> Given | None:
     head, sign = bare[line:start], bare[at - 1:at]
     first, _, header = _constants.block_around(code, start if outer is None else outer)
     reach = (first, python_block(code, first, first)) if header else WHOLE
+    body = first if header.startswith("class") else -1
     if re.match(r"\s*(?:from|import)\b", head):
-        return None if re.fullmatch(r"\s*from\s+[\w.]*", head) or AS.match(bare, end) else Given("imported", start, end, *reach, kept=True)
+        return None if re.fullmatch(r"\s*from\s+[\w.]*", head) or AS.match(bare, end) else Given("imported", start, end, *reach, kept=True, body=body)
     if MAKES_PY.search(bare, line, at):
-        return Given("declared", start, end, *reach, kept=True)
+        return Given("declared", start, end, *reach, kept=True, body=body)
     if re.compile(r"[ \t]*[.(\[]").match(bare, end) or outer is None and NOTED.fullmatch(head):
         return None
     given = GIVES.match(bare, end)
     if (takes := next((one for one in brackets if bare[one] == "(" and TAKES_PY.search(bare, line, one)), None)) is not None:
         return None if inner == takes and sign in tuple(":=") else Given("bound", start, end, line, python_block(code, line, code.closing[takes] + 1), kept=True)
     if outer is None and not head.strip() and (given or KEY.match(bare, end)):
-        return Given("unclear" if sign == "\\" or _constants.value(code, end) is None else "assigned", start, end, *reach, kept=True)
+        return Given("unclear" if sign == "\\" or _constants.value(code, end) is None else "assigned", start, end, *reach, kept=True, body=body)
     if inner is not None and given and given[0].strip() == "=" and bare[inner] == "(" and sign in tuple("(,") and re.search(r"[\w)\]]\Z", bare[max(0, inner - 1):inner]):
         return None  # `add(list=orders)`
     held, binds = start, False
@@ -289,9 +299,9 @@ def _python(code: Code, start: int, end: int) -> Given | None:
     used = outer is not None and re.search(r"[\w)\]\"']\Z", bare[line:outer]) and _word(code, outer) not in OPERANDS_PY  # `add(list)`, `orders[list]`
     after = end if outer is None else code.closing[outer] + 1
     if given or binds or not used and TARGET_PY.match(code.flat(after, ONWARD.match(bare, after).end())):
-        return Given("unclear", start, end, *reach, kept=True)
+        return Given("unclear", start, end, *reach, kept=True, body=body)
     known = _word(code, at) in OPERANDS_PY or sign in ("", *"=!~+-*/%^&|:<>([{,;") or not head.strip() and sign != "\\"
-    return None if known else Given("unclear", start, end, *reach, kept=True)
+    return None if known else Given("unclear", start, end, *reach, kept=True, body=body)
 
 
 def _go(code: Code, start: int, end: int) -> Given | None:
@@ -308,10 +318,10 @@ def _go(code: Code, start: int, end: int) -> Given | None:
     if line.strip() in ("", "import") and re.compile(r"[ \t]+[\"`]").match(bare, end):
         return None
     if SHORT.match(bare, end) and (short := SHORT_FRONT.search(line)):
-        return Given("assigned", start, end, start if short["header"] else _go_until(code, end), block(code, start)[1])  # Until its statement ends, the name stands for what it did before.
+        return Given("assigned", start, end, start if short["header"] else _go_until(code, end), _go_last(code, start, short["header"] or ""))  # Until its statement ends, the name stands for what it did before.
     if VARIABLE.search(line) or re.search(r"\b(?:var|const)\s*\Z", front) and re.fullmatch(r"[ \t]*(?:\w+[ \t]*,[ \t]*)*", line):
         first, last = block(code, start)
-        return Given("assigned" if re.compile(r"[^=\n]*=(?!=)").match(bare, end) else "bound", start, end, first and _go_until(code, end), last)
+        return Given("assigned" if re.compile(r"[^=\n]*=(?!=)").match(bare, end) else "bound", start, end, first and _go_until(code, end), _go_last(code, start) if first else last)
     if (takes := next((one for one in code.around(start) if bare[one] == "(" and TAKES_GO.search(bare, bare.rfind("\n", 0, one) + 1, one)), None)) is not None:
         first = bare.rfind("\n", 0, takes) + 1
         return Given("bound", start, end, first if bare.startswith("func", first) else takes, _go_end(code, takes))
@@ -321,6 +331,21 @@ def _go(code: Code, start: int, end: int) -> Given | None:
                       or inner is not None and _alone(code, at, end, "([{,:")):
         return None
     return Given("assigned" if given and given[0].strip() == "=" and not line.strip() else "unclear", start, end, own=False)
+
+
+def _go_last(code: Code, start: int, header: str = "") -> int:
+    """Where a name of Go is gone that begins here: behind the braces around it, before the next `case` of a `switch`, or behind the `if`, `for` or `switch`
+    with its `else` in whose `header` it stands."""
+    around, last = block(code, start)
+    if not header or header == "case":
+        clauses = (one.start("word") for one in CLAUSE.finditer(code.bare, start, min(last, len(code.bare))) if next(code.around(one.start("word")), None) == around)
+        return next(clauses, last)
+    at = start
+    while step := re.compile(r"[({\[]").search(code.bare, at):
+        at = code.closing.get(step.start(), sys.maxsize - 1) + 1
+        if step[0] == "{" and not re.compile(r"[ \t]*(?:else\b|[^\s})])").match(code.bare, at):
+            return at  # What follows a function that is written in the header, `func() error {…}(); err != nil {`, stands on its line.
+    return last
 
 
 def _go_until(code: Code, at: int) -> int:
@@ -383,7 +408,7 @@ def mentions(code: Code, name: str) -> list[Given]:
             if not member and (one := read(code, start, start + len(name))):
                 found.append(one)
         if code.python and re.search(rf"(?<!\w)(?:global|nonlocal)\s[^\n]*(?<!\w){re.escape(name)}(?!\w)", code.bare):
-            found = [one._replace(first=0, last=sys.maxsize, kept=False) for one in found]
+            found = [one._replace(first=0, last=sys.maxsize, kept=False, body=-1) for one in found]
         code.meant[name] = found
     return code.meant[name]
 
@@ -392,7 +417,8 @@ def near(code: Code, name: str, at: int | None = None) -> list[Given]:
     """All that gives a name something at a place of a file, or at the file's top, or that may do so."""
     if code.suffix not in READERS:
         raise Unsure(name)
-    held = [one for one in mentions(code, name) if one.start != at and (one.first <= at < one.last if at is not None else (one.first, one.last) == WHOLE)]
+    held = [one for one in mentions(code, name) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
+                                                                        else (one.first, one.last) == WHOLE)]
     own = [one for one in held if one.own]
     if len(own) == 1 and own[0].kept:  # What another function does there with a name cannot change this one.
         held = [one for one in held if one.own or not _elsewhere(code, one.start, at)]

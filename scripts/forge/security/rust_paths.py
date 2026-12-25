@@ -19,6 +19,10 @@ Place = tuple[str, int]  # A file and where in it.
 USE = re.compile(r"\buse\s+(?=[\w:{])")
 CRATE = re.compile(r"^\s*\[package\][^\[]*?^\s*name\s*=\s*\"([^\"\n]+)\"", re.MULTILINE)
 TOPS = ("lib", "main", "mod")  # Files that are the module of their folder.
+MODULE = re.compile(r"^(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;", re.MULTILINE)
+APART = re.compile(r"(?:^|/)(?:src/bin|examples|benches|tests)/[^/]+\.rs$")  # Each of these is a program of its own.
+PLACED = re.compile(r"\bpath\s*=\s*\"(?P<path>[^\"\n]+)\"\s*(?P<more>\)?)\s*\]\s*(?:#\s*\[[^\]\n]*\]\s*)*(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;")  # `#[path = "../shared/orders.rs"] mod orders;`
+INLINE = re.compile(r"\bmod\s+\w+\s*\Z")
 PUBLIC = re.compile(r"\bpub\b(?:\s*\([^)\n]*\))?(?:\s+(?:async|const|unsafe))*\s*\Z")
 METHODS = re.compile(r"\b(?:trait\s+(?P<trait>\w+)|impl\b(?:\s*<[^{;]*?>)?\s*(?:[^{;]*?\sfor\s+)?&?(?:\w+::)*(?P<type>\w+))[^{;}]*$")  # What stands in front of a type's functions.
 
@@ -53,9 +57,6 @@ class RustPaths:
         self.modules: dict[str, list[str]] = defaultdict(list)  # The files of each module: `src/orders.rs` and `src/orders/mod.rs` are both `src/orders`.
         for file in sorted(files):
             self.modules[self._module(file)].append(file)
-        self.named: dict[str, list[str]] = defaultdict(list)  # The modules by their own names.
-        for module in self.modules:
-            self.named[module.rpartition("/")[2]].append(module)
         self._uses: dict[str, list[Used]] = {}
         self._found: dict[tuple[str, tuple[str, ...], int | None], list[Place]] = {}
 
@@ -86,13 +87,35 @@ class RustPaths:
                                 for name, words in _taken(code, use.end(), code.bare.find(";", use.end()) % (len(code.bare) + 1), [])]
         return self._uses[file]
 
+    @functools.cached_property
+    def _placed(self) -> dict[tuple[str, str], str]:
+        """The modules that stand elsewhere than under the one that holds them, by that one and their name: beside the file in which a program begins, or where
+        an attribute says. "" where that depends on something."""
+        found = {}
+        for module, files in self.modules.items():
+            for file in files:
+                for match in MODULE.finditer(self.read(file).bare):
+                    if f"{module}/{match['name']}".lstrip("/") not in self.modules and (beside := f"{posixpath.dirname(file)}/{match['name']}".lstrip("/")) in self.modules:
+                        found[module, match["name"]] = beside
+                for match in PLACED.finditer(self.read(file).text) if "path" in self.read(file).text else ():
+                    found[module, match["name"]] = "" if match["more"] else self._module(posixpath.normpath(f"{posixpath.dirname(file)}/{match['path']}".lstrip("/")))
+        return found
+
+    @staticmethod
+    def _inline(code: Code, at: int | None) -> list[int]:
+        """Where each `mod orders {` around a place opens, the innermost first. What stands outside of one has no name in it."""
+        return [] if at is None else [opening for opening in code.around(at) if code.bare[opening] == "{" and INLINE.search(code.bare, max(0, opening - 80), opening)]
+
     def _paths(self, file: str, name: str, at: int | None) -> list[list[str]]:
         """The paths for which a name, or "*", stands at a place of a file, or at its top."""
-        found = [one.path for one in self._used(file) if one.name == name and (one.first <= at < one.last if at is not None else (one.first, one.last) == _meanings.WHOLE)]
+        inside = next(iter(self._inline(self.read(file), at)), -1)
+        found = [one.path for one in self._used(file) if one.name == name and (inside <= one.first <= at < one.last if at is not None else (one.first, one.last) == _meanings.WHOLE)]
         return [path for number, path in enumerate(found) if path not in found[:number]]
 
     def _root(self, near: str) -> str:
         """The module at the top of the package to which a file belongs."""
+        if APART.search(near):
+            return self._module(near)
         folder = posixpath.dirname(near)
         while folder and not any(file.endswith(("/lib.rs", "/main.rs")) for file in self.modules.get(folder, ())):
             folder = posixpath.dirname(folder)
@@ -103,7 +126,7 @@ class RustPaths:
         module, rest, root = self._module(near), list(words), self._root(near)
 
         def child(of: str, name: str) -> str:
-            return f"{of}/{name}".lstrip("/")
+            return self._placed.get((of, name), f"{of}/{name}".lstrip("/"))
 
         if rest[:1] == ["crate"]:
             module = root
@@ -117,13 +140,8 @@ class RustPaths:
                 module = next((top for top in (child(folder, "src"), folder) if top in self.modules), folder)
             elif child(root, rest[0]) in self.modules:  # Before the edition of 2018 a path began at the top.
                 module = root
-        begins = list(rest)
         while rest and child(module, rest[0]) in self.modules:
             module = child(module, rest.pop(0))
-        if rest == begins:  # A module can also stand where only an attribute says: `#[path = "../shared/orders.rs"] mod orders;`.
-            for cut in range(len(rest), 0, -1):
-                if len(some := [one for one in self.named.get(rest[cut - 1], ()) if f"/{one}".endswith(f"/{'/'.join(rest[:cut])}")]) == 1:
-                    return some[0], rest[cut:]
         return module, rest
 
     @staticmethod
@@ -143,8 +161,8 @@ class RustPaths:
                     re.finditer(rf"(?:\b(?:mod|trait)|\bimpl\b(?:\s*<[^{{;]*?>)?(?:[^{{;]*?\sfor)?)\s+(?:\w+::)*{re.escape(holder)}\b[^{{;]*\{{", code.bare)]
             found = [at for at in found if any(start < at < end for start, end in held)]
         elif found:
-            around = set(code.around(at)) if at is not None else set()
-            found = [at for at in found if around.issuperset(code.around(at)) and not METHODS.search(code.bare[max(0, (opening := next(code.around(at), 0)) - 300):opening])]
+            around, inline = set(code.around(at)) if at is not None else set(), self._inline(code, at)
+            found = [at for at in found if around.issuperset(code.around(at)) and self._inline(code, at) == inline and not METHODS.search(code.bare[max(0, (opening := next(code.around(at), 0)) - 300):opening])]
         return [(file, at) for at in found]
 
     def _whole(self, words: list[str], near: str, at: int | None) -> list[str]:
@@ -163,8 +181,8 @@ class RustPaths:
 
     @functools.cached_property
     def _types(self) -> Counter[str]:
-        """How often the project writes a type of each name."""
-        return Counter(name for held in self.modules.values() for file in held for name in re.findall(r"\b(?:struct|enum|union|trait|type)\s+(\w+)", self.read(file).bare))
+        """How often the project writes a type of each name. One that is another name for a type, `type Orders = open::Orders;`, counts twice, as its functions stand elsewhere."""
+        return Counter(name for held in self.modules.values() for file in held for how, name in re.findall(r"\b(struct|enum|union|trait|type)\s+(\w+)", self.read(file).bare) for _ in range(2 if how == "type" else 1))
 
     def _stars(self, near: str, at: int | None) -> Iterator[list[str]]:
         """The modules of this project of which a file takes all."""
@@ -183,6 +201,10 @@ class RustPaths:
             return []  # A variable can hold any function.
         if not (path := self._whole(words, near, at)):
             return []
+        if (inline := self._inline(self.read(near), at)) and path[0] == "super":
+            return self.places(["self", *path[1:]], near) if len(inline) == 1 else []  # From `mod orders { … }` that is the file around it.
+        if len(path) == 2 and path[0] == "self":
+            path = path[1:]
         module, rest = self._leads(path[:-1], near) if len(path) > 1 else ("", [])
         files = self.modules.get(module, []) if len(path) > 1 else [near]
         if found := [place for file in files for place in self._within(file, rest[-1] if rest else "", path[-1], at if file == near else None)]:

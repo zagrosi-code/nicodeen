@@ -33,22 +33,27 @@ TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entr
 SERVES = re.compile(r"\bNestFactory\s*\.\s*create\s*[(<]")
 NEST = re.compile(r"\b(?:create|use)(?:Express|Koa)Server\s*(?P<server>\()|\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
 
+LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
+
 
 class Nest(NamedTuple):
-    """What NestJS puts in front of every controller, whether the code proves that, and the files and lines that leave some routes out of it."""
+    """What NestJS puts in front of every controller, whether the code proves that, the files and lines that leave some routes out of it, and the names in
+    the lists of controllers: a class that no module lists answers nothing."""
     prefix: str
     sure: bool
     apart: list[tuple[str, int]]
+    listed: set[str]
 
 
 def nest(project: Project) -> Nest:
     """The one text that all of `setGlobalPrefix`, or `routePrefix` of routing-controllers, prove. A second one, versions in the address, modules with an
     address of their own and an app that begins with none next to one that does are not read."""
-    prefixes, sure, apart, folders = set(), True, [], {True: set(), False: set()}
+    prefixes, sure, apart, listed, folders = set(), True, [], set(), {True: set(), False: set()}
     for name, text in project.sources.code.items():
-        if PurePosixPath(name).suffix.lower() not in _route_files.JS or not re.search(r"\b(?:setGlobalPrefix|RouterModule|enableVersioning|NestFactory|routePrefix)\b", text):
+        if PurePosixPath(name).suffix.lower() not in _route_files.JS or not re.search(r"\b(?:setGlobalPrefix|RouterModule|enableVersioning|NestFactory|routePrefix)\b|[cC]ontrollers\b", text):
             continue
         code = project.sources.read(name)
+        listed.update(word for match in LISTS.finditer(code.bare) for word in re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
         if SERVES.search(code.bare):
             folders["setGlobalPrefix" in text].add(PurePosixPath(name).parent)
         for match in NEST.finditer(code.bare):
@@ -64,7 +69,7 @@ def nest(project: Project) -> Nest:
                 apart.append((name, code.line(match.start())))
     alone = all(any(folder.is_relative_to(other) for other in folders[True]) for folder in folders[False] if folders[True])
     proven = alone and len(prefixes) == 1 and "${" not in "".join(prefixes)
-    return Nest(f"/{prefixes.pop()}" if proven else "", sure and (proven or not prefixes), apart)
+    return Nest(f"/{prefixes.pop()}" if proven else "", sure and (proven or not prefixes), apart, listed)
 
 
 def given(code: _scanned_code.Code, word: str, at: int | None = None) -> tuple[str, int, int]:

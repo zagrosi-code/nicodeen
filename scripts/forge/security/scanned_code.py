@@ -17,7 +17,6 @@ LARGEST = 1024 * 1024  # Bytes of a file that is read.
 BODY_CHARS = 20_000
 UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)\|")
-PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
 TAG = re.compile(r"<[\w.:-]+(?=\s)")
 ATTRIBUTE = re.compile(r"\s+(?:(?P<name>[\w.:@#$-]+)(?:\s*=\s*(?:([\"'])[^\"']*\2|\{))?|\{)")
 WORD = re.compile(r"(?<![\w$@#])[A-Za-z_$][\w$]*")
@@ -26,12 +25,16 @@ MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])", re.MULTILINE)
 _BRACKET = re.compile(r"[()\[\]{}]")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 _STEP = re.compile(r"[,(\[{]")
-_END = {False: re.compile(r"[;()\[\]{}]"), True: re.compile(r"[,;()\[\]{}]")}  # What may end a piece of code, a comma only where that parts it from the next.
+_END = {False: re.compile(r"[;()\[\]{}]"), True: re.compile(r"[,;()\[\]{}\n]")}  # What may end a piece of code, a comma or a line end only where that parts it from the next.
 _STOP = {False: re.compile(r"[;()\[\]{}\n]"), True: re.compile(r"[,;()\[\]{}\n]")}
 _TYPES = re.compile(r"(?<=[\w$=(,])\s?<(?=[\w$\[{(\"'])")  # `Map<string, Order>`
 _CLASS = re.compile(r"\s*(?:(?:export|default|abstract|declare)\s+)*(?:class|interface)\b")
-_OPEN = re.compile(r"(?:[-=.,?:&|+*/%<>!\\]|\b(?:await|new|and|or|not|in))[ \t]*$")  # What ends a line that goes on in the next,
-_ON = re.compile(r"\s*(?:[-=.,?:&|+*/%<>{]|(?:as|satisfies|instanceof|in|and|or)\b)")  # and what begins one that goes on with the line above.
+_OPEN = {False: re.compile(r"(?:[-=.,?:&|+*/%<>!\\]|\b(?:await|new|and|or|not|in))[ \t]*$"),  # What ends a line that goes on in the next,
+         True: re.compile(r"(?:[=.,?:&|*/%<\\]|(?<!-)-|(?<!\+)\+|(?<=[=\s])>|\b(?:await|new|in|of|as|satisfies|instanceof|typeof|extends|implements|async|else))[ \t]*$")}
+_ON = re.compile(r"\s*(?:[-=.,?:&|+*/%<>{]|(?:as|satisfies|instanceof|in|and|or|extends|implements)\b)")  # and what begins one that goes on with the line above.
+_BLANK = re.compile(r"\s*")
+_MARK = re.compile(r"\s*@[\w$.]+\s*(?:<[^(){};]*>\s*)?")
+_MARKS = re.compile(r"\s*(?:@[\w$.]+\s*(?:<[^(){};]*>\s*)?(?:\(\s*\)\s*)?)+")  # A line on which nothing but decorators stands.
 _LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
 _CALLED = re.compile(r"[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # A call that stands on something: `.get(`
 _KEY = re.compile(r"(?:async\s+)?[\"']?([\w$]+)[\"']?\s*(?::\s*)?")
@@ -246,7 +249,13 @@ class Code:
         if self.python:
             return self._indented(start, longest)
         at, limit = start, min(len(self.bare), start + longest)
+        while self.script and (mark := _MARK.match(self.bare, at)):
+            at = self.end(mark.end()) + 1 if mark.end() in self.closing else mark.end()
         while step := _END[self.script].search(self.bare, at, limit):
+            if step[0] == "\n":
+                if (at := self._behind(start, step.start())) < 0:
+                    return self.text[start:step.start()]
+                continue
             if step[0] == "," and self._goes_on(start, step.start()):
                 at = step.end()
                 continue
@@ -270,11 +279,17 @@ class Code:
                 at = self.end(step.start()) + 1
             elif step[0] == "," and self._goes_on(start, step.start()):
                 at = step.end()
-            elif step[0] == "\n" and (_OPEN.search(self.bare, max(start, step.start() - 40), step.start()) or not self.python and _ON.match(self.bare, step.end())):
-                at = step.end()
-            else:
+            elif step[0] != "\n" or (at := self._behind(start, step.start())) < 0:
                 return step.start()
         return len(self.bare)
+
+    def _behind(self, start: int, line: int) -> int:
+        """Where a statement that began at one place goes on behind the line end at another, whatever comments stand in between, -1 where it ends there."""
+        if (text := self.string_end(line)) is not None:
+            return text
+        last = self._blanks(line)
+        on = last <= start or _OPEN[self.script].search(self.bare, max(start, last - 40), last) or not self.python and _ON.match(self.bare, line)
+        return _BLANK.match(self.bare, line).end() if on else -1
 
     def _goes_on(self, start: int, comma: int) -> bool:
         """Whether a comma only parts the types of `Map<string, Order>`, or what a class implements, in the code of a script that begins here."""
@@ -369,7 +384,8 @@ def first_mark(code: Code, start: int) -> int:
         line = code.bare[above:at].rstrip()
         if line.endswith((")", "]")):  # What ends here may have begun further up.
             above = code.bare.rfind("\n", 0, code.opening.get(above + len(line) - 1, above)) + 1
-        if code.bare[above:at].lstrip().startswith(("@", "#[", "//go:", "[") if code.suffix == ".cs" else ("@", "#[", "//go:")) and not (code.suffix == ".rs" and not line.endswith("]")):
+        marks = ("@", "#[", "//go:", "[") if code.suffix == ".cs" else ("@", "#[", "//go:")
+        if code.bare[above:at].lstrip().startswith(marks) and not (code.suffix == ".rs" and not line.endswith("]") or code.script and not _MARKS.fullmatch(code.flat(above, at))):
             first = above
         elif line.strip():
             break

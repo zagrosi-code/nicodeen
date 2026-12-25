@@ -27,7 +27,7 @@ FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for 
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+server\.[jt]s$", "", {**VERBS, "fallback": "ALL"}, ""),
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page\.server\.[jt]s$", "", {"actions": "ACTIONS", "load": "LOAD"}, ""),
     (r"(?:^|/)app/routes/(?P<path>.+)\.[jt]sx?$", "", {"loader": "LOADER", "action": "ACTION"}, ""),
-    (r"(?:^|/)server/api/(?P<path>.+?)(?:\.(?P<verb>get|post|put|patch|delete))?\.[jt]s$", "/api", {"default": "ALL"}, ""),
+    (r"(?:^|/)server/api/(?P<path>.+?)(?:\.(?P<verb>get|post|put|patch|delete))?\.[jt]s$", "/api", {"default": "ALL"}, r"\bexport\s+default\s+(?:async\b|function\b|[\w.]+\s*[(<])|[eE]ventHandler\s*[(<]"),
     (r"(?:^|/)server/routes/(?P<path>.+?)(?:\.(?P<verb>get|post|put|patch|delete))?\.[jt]s$", "", {"default": "ALL"}, r"[eE]ventHandler\b"),
     (r"(?:^|/)src/pages/(?P<path>.+)\.[jt]s$", "", {**VERBS, "ALL": "ALL"}, ""),
     (r"(?:^|/)src/pages/(?P<path>.+)\.astro$", "", {"": "GET"}, r"\A(?![\s\S]*\bgetStaticPaths\b)[\s\S]*\bAstro\.(?:request|cookies|locals|session|params)\b"),

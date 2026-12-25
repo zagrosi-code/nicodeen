@@ -22,6 +22,7 @@ GO_ON = re.compile(rf"(?<![\w.)\]])(?P<on>[A-Za-z_]\w*(?:\.\w+)*?)(?=\s*\.\s*(?:
 GO_ROUTERS = re.compile(r"^(?:r|e|g|api|v\d|app|mux|http|router|\w*(?:[rR]outer|[gG]roup|[mM]ux))$")
 GO_METHOD = re.compile(r"^(?:\w+\.Method(\w+)|\"([A-Z]+)\")$")
 GO_NAMED = re.compile(r"\"([A-Za-z]+)\"|\bMethod([A-Z][a-z]+)\b")
+GO_ADDS = re.compile(r"labstack/echo|gofiber/fiber")  # Whose routers have an `Add(method, path, handler)`. A cache has one as well.
 GO_WRITTEN = re.compile(r"([A-Z]+)[ \t]+(?=\S)")  # Go's own server: "DELETE /orders/{id}".
 
 
@@ -76,7 +77,8 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     for match in GO_ON.finditer(bare):
         on = match["on"].rpartition(".")[2]
         scope = scope_at(scopes, on, match.start())
-        if not scope.end and not GO_ROUTERS.match(on) and on not in _held(sources, PurePosixPath(name).parent.as_posix()):
+        known = bool(scope.end) or any(one.name == on for one in scopes)  # Another function of the file makes it and can hand it on under this name.
+        if not known and not GO_ROUTERS.match(on) and on not in _held(sources, PurePosixPath(name).parent.as_posix()):
             continue
         links = [(link, at, opening, code.parts(opening)) for link, at, opening in code.links(match.end())]
         named = [verb or word for link, _, opening, _ in links if link == "Methods" for word, verb in GO_NAMED.findall(text, opening, code.end(opening))]
@@ -90,9 +92,11 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 continue
             verbs = re.findall(r"[A-Z]+", text[slice(*spans[0])]) if several else [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
                 [(word or verb).upper() for word, verb in GO_NAMED.findall(text, *spans[0])] if link == "Match" else [])
-            rest = spans[1:] if verbs else spans
-            found = [path] if path is not None else addresses(code, *rest[0], bool(scope.end)) if len(rest) > 1 else []
-            behind = sources.follow(name, code, (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
+            if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])):
+                continue
+            rest = spans[1:] if verbs or link in ("Handle", "Add", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
+            found = [path] if path is not None else addresses(code, *rest[0], known) if len(rest) > 1 else []
+            behind = sources.follow(name, code, rest if path is not None else (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
             for one in found:
                 said = GO_WRITTEN.match(one)
                 written, address = (said[1], one[said.end():]) if said else ("", one)

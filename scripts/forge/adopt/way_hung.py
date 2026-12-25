@@ -21,7 +21,6 @@ from .way import Project
 from .way_routers import PY_ROUTER, On, Routers, nest
 
 APP_ROUTER = re.compile(r"(?<![\w.])(?!(?:self|cls)\b)(?P<on>\w+)\s*\.\s*$")  # aiohttp's `app.router` has the application's own routes.
-PREFIXED = re.compile(r"(?:url_)?prefix\s*=(?!=)\s*")
 
 
 class Hung(NamedTuple):
@@ -68,6 +67,7 @@ class Hangers:
         self.handed: list[tuple[str, Part | None]] = []  # the files that hand a group of routes to a function,
         self.hangs: dict[str, set[int]] = defaultdict(set)  # where in each file something is hung up,
         self.followed: dict[str, dict[int, list[Part]]] = defaultdict(lambda: defaultdict(list))  # and what the calls that were read hang up, by the place where they name it.
+        self.idle: set[tuple[object, ...]] = set()  # Uses of a router in which nothing happens to it, `self.router.get(…)`, whichever one it is.
 
     def addresses(self, door: Door) -> list[str]:
         """Each address under which a route answers."""
@@ -82,20 +82,32 @@ class Hangers:
             own = f"/{own.removeprefix(begins).lstrip('/')}"
         if stood := next((one.stood for one in self._covering(door.file, at, on) if one.stood), ""):
             own = f"/{own.removeprefix(stood).lstrip('/')}"
-        return list(dict.fromkeys(under(front, own) if front else own for front in self.over(door.file, at, door.opening is not None))) or [own]
+        covering = self._covering(door.file, at, on)
+        here, others = tuple(one for one in covering if one.shown), tuple(one for one in covering if not one.shown)
+        ways = [(own, self.over(door.file, at, door.opening is not None, others if here else ()))]
+        if here and others:  # Hung up in its own file, which the door finder put in front, and by another one, which has nothing to do with that.
+            held = next((path for one in here if (path := one.path.rstrip("/")) and own.startswith(f"{path}/")), "")
+            ways.append((own.removeprefix(held), self.over(door.file, at, True, here)))
+        return list(dict.fromkeys(under(front, path) if front else path for path, fronts in ways for front in fronts or [""]))
 
     def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None) -> list[str]:
         """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already."""
-        on = self._on(file, at, on)
+        word, on = self.routers.written(file, at) if on is None else on, self._on(file, at, on)
         begins, shown = self._begins(file, on)
         begins = "" if door and shown else begins
         found = []
         for one in self._covering(file, at, on):
-            if one not in seen:
+            if one not in seen and not self._handed_on(file, at, word, one):
                 path = "" if door and one.shown else one.path
                 path = under(path, begins) if begins and not one.replaces else path
                 found += [under(front, path) if path else front for front in self.over(one.near, one.at, door and one.inline, (*seen, one), one.on) or [""]]
         return list(dict.fromkeys(found)) or ([begins] if begins else [])
+
+    def _handed_on(self, file: str, at: int, word: str, one: Hung) -> bool:
+        """Whether something not known stands between a route of Go and what hangs up the code around it: `add := func(m *web.Router) {…}` is handed its router there."""
+        made = self.routers.maker(file, word, at) if one.router is None and file.endswith(".go") else None
+        code = self.sources.read(file)
+        return bool(made) and made.taken and made.file == file and any(code.bare[opening] == "{" and opening > one.start for opening in code.around(made.start))
 
     def unfound(self, doors: list[Door]) -> list[tuple[str, int]]:
         """The files and lines of calls that hang up what was not found, or a router that an object holds and of which nothing was read: `exports.router.get(…)`."""
@@ -143,10 +155,8 @@ class Hangers:
         """The address with which each router of a file begins, by its name and by the place where it gets that."""
         code, found = self.sources.read(file), {}
         for match in PY_ROUTER.finditer(code.bare) if file.endswith(".py") else ():
-            if given := _scanned_code.PREFIX.search(code.text, match.end(), code.end(match.start("open"))):
-                found[match["name"]] = found[match.start("name")] = given[1], match["maker"] != "Api"  # Which the door finder does not know.
-            elif given := next((path for start, end in code.parts(match.start("open")) if (key := PREFIXED.match(code.bare, start, end)) for path in _addresses.addresses(code, key.end(), end, True)), ""):
-                found[match["name"]] = found[match.start("name")] = self.project.known(given, file, match.end()), False  # `APIRouter(prefix=f"{settings.API}/users")`
+            if given := _addresses.beginning(code, match.start("open")):
+                found[match["name"]] = found[match.start("name")] = self.project.known(f"/{given.lstrip('/')}", file, match.end()), match["maker"] != "Api"  # Which the door finder does not know.
             elif match["maker"].endswith("amespace") and (own := _addresses.addresses(code, *code.parts(match.start("open"))[0], True)):
                 found[match["name"]] = found[match.start("name")] = f"/{own[0].strip('/')}", False  # `Namespace("carts")`
         if PurePosixPath(file).suffix.lower() in _route_files.JS:

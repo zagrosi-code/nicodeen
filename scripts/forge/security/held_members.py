@@ -1,0 +1,186 @@
+"""Read what a class or an object has under a name, and whether its file can give it another value there.
+
+`orders.list` is certain only where all that the file does with `orders` stands on the short list of what leaves it alone: it is made, read, called, frozen or
+handed out. Any other use, such as `demo(orders)` or `const all = orders`, may change it, also in a way that nobody thought of."""
+
+from __future__ import annotations
+
+from bisect import bisect_right
+import re
+import sys
+
+from . import constants as _constants
+from . import meanings as _meanings
+from .meanings import before, behind
+from .scanned_code import Code, first_mark
+
+Words = tuple[str, ...]
+WORD = re.compile(r"[A-Za-z_$][\w$]*")
+ALONG = re.compile(r"(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*")
+BLANK = re.compile(r"\s*")
+KIND = re.compile(r"\s*[?!]?\s*:\s*(?P<kind>[A-Z][\w$]*)(?=\s*(?:[,;)=\n]|\Z))")
+KEPT = re.compile(r"(?<![\w$.])(?:(?:private|public|protected|readonly|override)\s+)+\Z")  # A parameter that is a member as well.
+FIELD = re.compile(r"(?:^|[;{}\n])\s*(?:@[\w$.]+\s*(?:\(\s*\))?\s*)*(?P<marks>(?:(?:private|public|protected|readonly|static|declare|override|async|abstract|accessor|get|set)\s+|\*\s*)*)\Z")
+VALUED = re.compile(r"[=:|&<?>(,.+*/%-]\Z")  # What stands in front of a name in a member's value or type.
+OWN = re.compile(r"(?<![\w$.])(?:this|self|cls)\s*[?!]?\.\s*\Z")
+LISTED = re.compile(r"[\[,(]\s*\Z")
+ANYTHING = re.compile(r"\bthis\s*\[[^\]\n]*\]\s*=(?!=)|\bassign\(\s*this\b|\bsetattr\(\s*self\b|\bself\s*\.\s*__dict__\b|\b__getattribute__\b")  # What can give a class a member of any name.
+PROPERTY = re.compile(r"@(?:\w+\.)*(?:property|cached_property|overload|\w+\.setter)\b")
+
+# What leaves an object alone: it hands it out, asks what it is, or makes another one of it.
+HANDED = re.compile(r"(?:(?<![\w$.])(?:module\s*\.\s*)?exports(?:\s*\.\s*[\w$]+)*\s*=|(?<![\w$.])(?:return|default|typeof|new|extends|implements|instanceof|satisfies|as|is)|\.\.\.)\Z")
+SAFE = re.compile(r"(?:(?<![\w$.])(?:Object\s*\.\s*(?:freeze|keys|values|entries)|typeof|isinstance|issubclass|super)|\.\s*bind)\s*\Z")
+TAKEN = re.compile(r"[ \t]*(?:from|import)\b")
+OUTWARD = re.compile(r"(?:(?<![\w$.])(?:module\s*\.\s*)?exports(?:\s*\.\s*[\w$]+)*\s*=|(?<![\w$.])(?:export|default|return))\s*\Z")  # What stands in front of `{ orders, users }`.
+COMPARED = re.compile(r"\s*(?:&&|[=!]==?|(?:instanceof|is)\b)")
+TYPED = re.compile(r"(?:[:|&<]|->)\Z")
+
+
+def body_of(code: Code, at: int) -> int | None:
+    """Where the body of a class of a script opens whose name and bases end here. The braces of a type stand behind a sign: `extends Base<{ id: string }> {`."""
+    while (opening := code.bare.find("{", at)) >= 0:
+        if opening not in code.closing or ";" in code.bare[at:opening]:
+            return None
+        if code.bare[(end := before(code, opening)) - 1:end] not in tuple("<,|&:=([") and code.bare[end - 2:end] != "=>":
+            return opening
+        at = code.closing[opening] + 1
+    return None
+
+
+def _leaves(code: Code, start: int, end: int, typed: bool) -> bool:
+    """Whether what stands here is an object of which its file only makes use, so that nothing can change what is in it. A class can be `typed`."""
+    bare, at, inner = code.bare, before(code, start), next(code.around(start), None)
+    front = bare[max(0, at - 80):at]
+    if _meanings.CALLED.match(bare, end) or COMPARED.match(bare, end) or HANDED.search(front):
+        return True
+    if inner is not None and bare[inner] == "(" and SAFE.search(bare, max(0, inner - 40), inner):
+        return True
+    if inner is not None and at == inner + 1 and code.script and re.compile(r"\s+as\b[^()]*\Z").match(bare, end, code.closing[inner]):  # `(orders as any).list`
+        return (along := ALONG.match(bare, code.closing[inner] + 1).end()) > code.closing[inner] + 1 and not _meanings.READERS[code.suffix](code, inner, along)
+    if inner is not None and bare[inner] == "{" and bare[at - 1:at] in tuple("{,:") and OUTWARD.search(bare, max(0, inner - 80), inner):
+        return True
+    if not typed:
+        return False
+    if code.python and inner is not None:
+        return bool(re.search(r"(?<!\w)class\s+\w+\s*(?:\[[^\]]*\]\s*)?\Z" if bare[inner] == "(" else r"\w\Z", bare[max(0, inner - 80):inner])) or bare[inner] == "(" and bool(TYPED.search(front))
+    return bool(TYPED.search(front)) and not (bare[at - 1:at] == ":" and _meanings.literal(code, start)[0])
+
+
+def changes(code: Code, name: str, given: int, typed: bool = False) -> tuple[set[Words], set[Words]]:
+    """What a file may give another value behind a name which it gets at a place: `list` with `orders.list = open`, all of it, (), with `orders[name] = open`.
+    And what is passed on there to code that may do so: () with `demo(orders)`."""
+    gives, passes = set(), set()
+    read, bare = _meanings.READERS[code.suffix], code.bare
+    ours = next((one for one in _meanings.mentions(code, name) if one.start == given), None)
+    hidden = [one for one in _meanings.mentions(code, name) if ours and one.own and one.start != given and one.first > ours.first]
+    for start in code.words.get(name, ()):
+        at, end = before(code, start), start + len(name)
+        if ours and not ours.first <= start < ours.last:
+            continue  # Another function has a name of its own.
+        if start == given or bare[at - 1:at] == "." and bare[at - 3:at] != "..." or any(one.first <= start < one.last for one in hidden):
+            continue
+        if names_entry(code, start, end) or code.python and TAKEN.match(bare, bare.rfind("\n", 0, start) + 1):
+            continue
+        along = ALONG.match(bare, end)
+        words, end = tuple(WORD.findall(along[0])), along.end()
+        if (index := behind(code, end)) in code.closing and bare[index] == "[" and "\n" not in bare[end:index]:
+            if read(code, start, code.closing[index] + 1):
+                gives.add(words)
+        elif read(code, start, end) or _meanings._word(code, at) in ("delete", "del"):
+            gives.add(words)
+        elif not _leaves(code, start, end, typed and not words):
+            passes.add(words)
+    return gives, passes
+
+
+def names_entry(code: Code, start: int, end: int) -> bool:
+    """Whether a word only says what is given: `{ orders: list }`, `add(orders=list)`."""
+    inner, at = next(code.around(start), None), before(code, start)
+    if inner is None or code.bare[at - 1:at] not in tuple("{,("):
+        return False
+    return bool(code.bare[inner] == "{" and _meanings.KEY.match(code.bare, end) or code.python and code.bare[inner] == "(" and re.compile(r"\s*=(?!=)").match(code.bare, end))
+
+
+def text_of(code: Code, name: str, at: int | None = None) -> str | None:
+    """The text of a name as `constants.text_of` reads it, None where the file may give the object that holds it another one."""
+    found, (head, *rest) = _constants.text_of(code, name, at), re.split(r"\.|::", name)
+    if found is None or not rest or head in _constants.OWN or not (code.script or code.python) or re.search(rf"\benum\s+{re.escape(head)}\b", code.bare):
+        return found
+    try:
+        given = _meanings.meaning(code, head, at)
+    except _meanings.Unsure:
+        return None
+    if not given:
+        return found
+    value = _constants.value(code, given.end) if given.how == "assigned" else None
+    if value is not None and (code.bare.startswith("Object.freeze", value) or code.bare[value] == "{" and re.compile(r"\s*as\s+const\b").match(code.bare, code.end(value) + 1)):
+        return found
+    gives, passes = changes(code, head, given.start, given.how == "declared")
+    return None if any(rest[:len(one)] == list(one) for one in (*gives, *passes)) else found
+
+
+def handed_out(code: Code, name: str) -> str | None:
+    """The text that a file gives others under a name, as `constants.handed_out` reads it, None where the file may give it another one."""
+    text = text_of(code, name)
+    return text if text is not None or _constants.text_of(code, name) is not None else _constants.handed_out(code, name)
+
+
+def members(code: Code, begins: int, end: int, name: str) -> list[tuple[str, int]]:
+    """What a class gives a name in it: a `method`, a `value`, a `kind` or a parameter that is a member, `given`, each with where that begins. "" stands for
+    whatever else the class does with the name than to use it."""
+    found = []
+    for start in (one for one in code.words.get(name, ()) if begins < one < end):
+        if own := OWN.search(code.bare, max(0, start - 20), start):
+            found.append(_own(code, own.start(), start, start + len(name)))
+        elif code.bare[before(code, start) - 1] != ".":
+            found.append((_python if code.python else _script)(code, begins, start, start + len(name)))
+    return [one for one in found if one]
+
+
+def _own(code: Code, front: int, start: int, after: int) -> tuple[str, int] | None:
+    """What a class does with `this.list`."""
+    value = _constants.value(code, after)
+    if value is not None and re.compile(rf"this\s*\.\s*{re.escape(code.bare[start:after])}\s*\.\s*bind\(\s*this\s*\)").match(code.bare, value):
+        return None
+    if value is not None and not LISTED.search(code.bare, max(0, front - 40), front):
+        return "value", value
+    return ("", start) if _meanings.READERS[code.suffix](code, front, after) or _meanings._word(code, before(code, front)) in ("delete", "del") else None
+
+
+def _python(code: Code, begins: int, start: int, after: int) -> tuple[str, int] | None:
+    """What the body of a class of Python does with a name."""
+    line, first = code.bare.rfind("\n", 0, start) + 1, code.bare.rfind("\n", 0, begins) + 1
+    if _constants.block_around(code, start)[0] != first or not (given := _meanings.READERS[".py"](code, start, after)):
+        return None
+    if _deeper(code, line, first) or given.how == "declared" and PROPERTY.search(code.bare, first_mark(code, line), line):
+        return "", start
+    if given.how == "declared" and re.fullmatch(r"\s*(?:async\s+)?def\s+", code.bare[line:start]):
+        return "method", line + len(BLANK.match(code.bare, line)[0])
+    if given.how == "assigned" and (value := _constants.value(code, after)) is not None:
+        return "value", value
+    return ("kind", after) if not code.bare[line:start].strip() and _meanings.KEY.match(code.bare, after) else ("", start)
+
+
+def _deeper(code: Code, line: int, first: int) -> bool:
+    """Whether a line of a class stands in an `if` or the like, and not in its body itself."""
+    below = code.margins[bisect_right(code.margins, (first, sys.maxsize)):]
+    return len(BLANK.match(code.bare, line)[0]) > next((indent for at, indent in below if next(code.around(at), -1) < first), 0)
+
+
+def _script(code: Code, begins: int, start: int, after: int) -> tuple[str, int] | None:
+    """What the body of a class of a script does with a name."""
+    bare, at = code.bare, before(code, start)
+    if next(code.around(start), None) != begins:
+        kept = KEPT.search(bare, max(0, start - 60), start)
+        return ("given", after) if kept and next((one for one in code.around(start) if bare[one] == "{"), None) == begins else None
+    front = start
+    while front > begins + 1 and start - front < 2000 and (sign := bare[front - 1]) not in ";{}":
+        front = code.opening.get(front - 1, front - 1) if sign in ")]" else front - 1
+    if not (marks := FIELD.search(f";{code.flat(front, start)}")):
+        return None if VALUED.search(bare, max(0, at - 1), at) or _meanings._word(code, at) in _meanings.OPERANDS else ("", start)
+    value = _constants.value(code, after)
+    if re.search(r"\b(?:get|set|abstract)\b", marks["marks"]):
+        return "", start
+    if re.compile(r"\s*\??\s*(?:<[^();]*>\s*)?\(").match(code.flat(after, min(len(bare), after + 600))):
+        return "method", start
+    return ("value", value) if value is not None else ("kind", after) if re.compile(r"\s*[?!]?\s*(?:[:;}]|\n)").match(bare, after) else ("", start)

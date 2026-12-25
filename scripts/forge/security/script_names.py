@@ -6,40 +6,41 @@ or the first of two values, is never taken for the one that is meant: what it ch
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 import functools
 import re
+import sys
 
 from . import constants as _constants
+from . import held_members as _held_members
 from . import meanings as _meanings
-from .meanings import Unsure
+from .held_members import BLANK, KIND, WORD
+from .meanings import NoFunction, Unsure
 from .module_files import IMPORTED, ModuleFiles
 from .scanned_code import Code
 
 Place = tuple[str, int]  # A file and where in it.
 STEPS = 16  # From file to file, and from a name to what it is given.
+ANSWERS = ("get", "post", "put", "patch", "delete", "list", "create", "retrieve", "update", "partial_update", "destroy")  # The methods that answer in a class of Python,
+VIEWS = frozenset(("View", "APIView", "GenericAPIView", "MethodView"))  # and the classes of packages that write none of them.
 SELF = frozenset({"this", "self", "cls"})
+PLAIN = re.compile(r"(?:[rRbBfFuU]{0,2}(?P<quote>\"\"\"|'''|[\"'`])[^\"'`]*(?P=quote)|/[^/\n]+/\w*|-?\d[\w.]*|(?:true|false|null|undefined|nil|None|True|False)\b)\s*;?\s*\Z")
 WHOLE = re.compile(r"\bexport\s+default\s+|\bmodule\.exports\s*=(?!=)\s*")
 EXPORTS = re.compile(r"(?<![\w$.])(?:export\s+(?:(?P<function>(?:async\s+)?function\b\s*\*?\s*(?P<named>[\w$]+))|(?:const|let|var|(?:abstract\s+)?class)\s+(?P<name>[\w$]+)|(?P<default>default)\b(?:\s+(?:async\s+)?(?:function|class)\s+(?P<its>[\w$]+))?"
                      r"|(?P<taken>const\s*)?(?P<list>\{))|(?:module\.)?exports\.(?P<common>[\w$]+)\s*=(?!=)|(?:exports\s*=\s*)?module\.exports\s*(?:=\s*exports\s*)?(?P<whole>=)(?!=))")
 HANDS = re.compile(r"(?<![\w$.])(?:module\s*\.\s*)?exports\b(?!\s*(?:\.\s*[\w$]+(?!\s*(?:[-+*/|&?]{1,2}=|\+\+))|=(?!=)))|[(,]\s*module\s*[,)]")  # Any other way in which a file hands something out: `Object.assign(module.exports, …)`.
 FROM = re.compile(r"\s*from\b")
+ALSO = re.compile(r"(?<![\w$.])([\w$]+)\s*=\s*(?:exports\s*=\s*)?module\s*\.\s*exports\s*=\s*(?:exports\s*=\s*)?\Z")
+FRONT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[\w$]+)*\s*[?!]?\Z")  # What stands in front of `.list = open`.
 FUNCTION = re.compile(r"(?:async\b\s*)?(?:function\b|\([^()]*(?:\([^()]*\)[^()]*)*\)\s*(?::[^={}]*)?(?:=>|\{)|[\w$]+\s*=>)|lambda\b")
 CLASS = re.compile(r"(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b\s*(?!extends\b)(?P<name>[\w$]*)\s*(?:<[^{]*?>\s*)?(?:\((?P<bases>[^)]*)\)|extends\s+(?P<base>[\w$.]+))?")
 NAMED = re.compile(r"(?:await\s+)?(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*)\s*(?:<[^()]*>\s*)?(?P<open>\()?")
 TYPE = re.compile(r"\s*(?:!|(?:as|satisfies)\b[^;,()]*)?\s*;?\s*\Z")  # What can follow a value of TypeScript and changes nothing: `as const`.
-WORD = re.compile(r"[A-Za-z_$][\w$]*")
-ALONG = re.compile(r"(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*")
-ASSIGNS = re.compile(r"\b(?:assign|extend|merge|defineProperty|setattr)\(\s*\Z")
-BLANK = re.compile(r"\s*")
 BEGINS = re.compile(r"(?:\basync\s+)?\b(?:class|def|function\s*\*?|const|let|var)\s*\Z")  # What stands in front of a name that is declared.
-KIND = re.compile(r"\s*[?!]?\s*:\s*(?P<kind>[A-Z][\w$]*)(?=\s*(?:[,;)=\n]|\Z))")
-KEPT = re.compile(r"(?<![\w$.])(?:private|public|protected|readonly)\s+\Z")
-FIELD = re.compile(r"(?:^|[;{}\n])\s*(?:@[\w$.]+(?:\([^()]*\))?\s*)*(?P<marks>(?:(?:private|public|protected|readonly|static|declare|override|async|abstract|accessor|get|set)\s+|\*\s*)*)\Z")
-ANYTHING = re.compile(r"\bthis\s*\[[^\]\n]*\]\s*=(?!=)|\bassign\(\s*this\b|\bsetattr\(\s*self\b|\bself\s*\.\s*__dict__\b")  # What can give a class a member of any name.
 ALL = re.compile(r"^__all__\s*(?::[^=\n]+)?=\s*[\[(](?P<names>[^\])]*)[\])][ \t]*$", re.MULTILINE)
-BASED = re.compile(r"\bextends\s+(?:[\w$]+\.)*([\w$]+)|^[ \t]*class\s+\w+\s*\(([^)]*)\)", re.MULTILINE)
+BASED = re.compile(r"\bextends\s+([\w$.]+(?:\s*\((?:[^()]|\([^()]*\))*\))?)|^[ \t]*class\s+\w+\s*(?:\[[^\]\n]*\]\s*)?\(((?:[^()]|\([^()]*\))*)\)", re.MULTILINE)  # What one extends, also `mixed(Orders)`.
 
 
 class ScriptNames:
@@ -69,13 +70,14 @@ class ScriptNames:
         if steps <= 0:
             raise Unsure(name)
         given = _meanings.meaning(code, name, at)
-        starred = self._starred(file, name, rest, given.start if given else 0, steps - 1) if code.python and (not given or (given.first, given.last) == _meanings.WHOLE) else None
+        behind = given.start if given and next(code.margins[at][1] for at in (bisect_right(code.margins, (given.start, sys.maxsize)) - 1,)) == 0 else 0  # Under an `if` it may give nothing.
+        starred = self._starred(file, name, rest, behind, steps - 1) if code.python and (not given or (given.first, given.last) == _meanings.WHOLE) else None
         if given and starred:
             raise Unsure(name)
         if not given:
             return starred
-        if rest and any(words[1:1 + len(changed)] == list(changed) for changed in self._changed(file, name)):
-            raise Unsure(".".join(words))
+        if rest:
+            self._steady(file, name, given.start, rest)
         if given.how == "imported":
             dotted = next((cut for cut in range(len(words), 1, -1) if ".".join(words[:cut]) in self.modules.imports(file)), 1)  # `import shop.admin.views`
             source = self.modules.imports(file)[".".join(words[:dotted])] if dotted > 1 else self.modules.imported(file, name, given.start)
@@ -95,17 +97,14 @@ class ScriptNames:
         raise Unsure(name)
 
     @functools.cache
-    def _changed(self, file: str, name: str) -> set[tuple[str, ...]]:
-        """What a file gives another value behind a name: `list` with `orders.list = open`, and all of it, (), with `orders[name] = …` or `Object.assign(orders, …)`."""
-        code, found = self.read(file), set()
-        for start in (one for one in code.words.get(name, ()) if code.bare[one - 1:one] != "."):
-            along = ALONG.match(code.bare, start + len(name))
-            words, index = tuple(WORD.findall(along[0])), code.closing.get(along.end()) if code.bare[along.end():along.end() + 1] == "[" else None
-            if _meanings.GIVES.match(code.bare, along.end() if index is None else index + 1) and (words or index is not None):
-                found.add(words)
-            elif ASSIGNS.search(code.bare, max(0, start - 40), start):
-                found.add(())
-        return found
+    def _changes(self, file: str, name: str, given: int, typed: bool) -> tuple[set[tuple[str, ...]], set[tuple[str, ...]]]:
+        return _held_members.changes(self.read(file), name, given, typed)
+
+    def _steady(self, file: str, name: str, given: int, rest: list[str], typed: bool = False) -> None:
+        """Raise `Unsure` where a file does something with an object, or with a class, that can give it another value under these names."""
+        gives, passes = self._changes(file, name, given, typed)
+        if any(rest[:len(one)] == list(one) for one in gives) or any(len(one) < len(rest) and rest[:len(one)] == list(one) for one in passes):
+            raise Unsure(".".join((name, *rest)))
 
     def _member(self, file: str, words: list[str], at: int | None, steps: int) -> Place | None:
         """What `this.list` or `self.orders.list` stands for at a place: what the class or the object around it has under these names."""
@@ -132,7 +131,8 @@ class ScriptNames:
         found: set[str] = set()
         for file in self.modules.code:
             for match in BASED.finditer(self.modules.code[file]) if file.endswith((".py", *_constants.SCRIPTS)) else ():
-                found.update([match[1]] if match[1] else re.findall(r"\w+(?=\s*(?:,|\[|\Z))", match[2] or ""))
+                for word in WORD.findall(match[1] or match[2] or ""):
+                    found.update((word, self.origin(file, word)[1]))  # `import { Orders as Base }`
         return found
 
     def _typed(self, file: str, kind: str, at: int, words: list[str], steps: int) -> Place | None:
@@ -147,16 +147,19 @@ class ScriptNames:
         own = CLASS.match(code.bare, at)
         if steps <= 0 or not own or not exact and (not own["name"] or own["name"] in self._extended):
             raise Unsure(name)
-        begins = at if code.python else code.bare.find("{", own.end())
-        if not code.python and begins not in code.closing:
+        begins = at if code.python else _held_members.body_of(code, own.end())
+        if begins is None:
             raise Unsure(name)
         end, odd = self._class(file, at, begins)
-        given = self._members(code, begins, end, name)
-        if odd or own["name"] and any(changed in ((), (name,), ("prototype",), ("prototype", name)) for changed in self._changed(file, own["name"])):
+        given = _held_members.members(code, begins, end, name)
+        if odd or code.script and re.compile(rf"([\"'`]){re.escape(name)}\1").search(code.text, begins, end):  # `"list"(req, res) {`, `defineProperty(this, "list", …)`
             raise Unsure(name)
-        if values := [one for one in given if one[0] != "kind"]:
+        if own["name"]:
+            for held in ([name], ["prototype", name]):
+                self._steady(file, own["name"], own.start("name"), held, True)
+        if values := [one for one in given if one[0] not in ("kind", "given")]:
             how, start = values[0]
-            if len(values) > 1 or how == "method" and rest or how == "":
+            if len(values) > 1 or how == "method" and rest or how == "" or any(one[0] == "given" for one in given):
                 raise Unsure(name)
             return (file, start) if how == "method" else self._value(file, start, code.until(start), rest, steps - 1)
         if given:
@@ -164,8 +167,10 @@ class ScriptNames:
             if len(given) > 1 or not kind or not rest:
                 raise Unsure(name)
             return self._typed(file, kind["kind"], at, rest, steps - 1)
-        bases = [own["base"]] if own["base"] else [base for part in (own["bases"] or "").split(",") if (base := re.sub(r"\[.*", "", part).strip()) and "=" not in base and base not in ("object", "ABC")]
+        bases = [own["base"]] if own["base"] else [base for part in (own["bases"] or "").split(",") if (base := re.sub(r"\[.*", "", part).strip()) and "=" not in base and base not in ("object", "ABC", "abc.ABC")]
         for base in bases:
+            if name in ANSWERS and base.rpartition(".")[2] in VIEWS and self.outside(file, base.partition(".")[0], at):
+                continue
             above = self._sure(self._name(file, base.split("."), at, steps - 1), [base])
             if found := self._held(*above, words, steps - 1, True):
                 if len(bases) > 1 and any(self._holds(file, other, words, at, steps - 1) != found for other in bases if other != base):
@@ -178,43 +183,12 @@ class ScriptNames:
         """Where a class ends, and whether something in it can give it a member of any name."""
         code = self.read(file)
         end = _meanings.python_block(code, code.bare.rfind("\n", 0, at) + 1, at) if code.python else code.closing[begins]
-        return end, bool(ANYTHING.search(code.bare, begins, min(end, len(code.bare))))
+        return end, bool(_held_members.ANYTHING.search(code.bare, begins, min(end, len(code.bare))))
 
     def _holds(self, file: str, base: str, words: list[str], at: int, steps: int) -> Place | None:
         """What another of several classes that one extends has under these names."""
         above = self._sure(self._name(file, base.split("."), at, steps - 1), [base])
         return self._held(*above, words, steps - 1, True)
-
-    @staticmethod
-    def _members(code: Code, begins: int, end: int, name: str) -> list[tuple[str, int]]:
-        """What a class gives a name in it: a `method`, a `value` or only a `kind`, each with where that begins, or "" for what is not read."""
-        found = []
-        for start in (one for one in code.words.get(name, ()) if begins < one < end):
-            after, line = start + len(name), code.bare.rfind("\n", 0, start) + 1
-            value = _constants.value(code, after)
-            if own := re.compile(r"(?<![\w$.])(?:this|self|cls)\s*\.\s*\Z").search(code.bare, max(0, start - 20), start):
-                if value is not None and not re.compile(rf"this\s*\.\s*{re.escape(name)}\s*\.\s*bind\(\s*this\s*\)").match(code.bare, value):
-                    found.append(("value", value))
-                elif value is None and (_meanings.GIVES.match(code.bare, after) or re.search(r"[\[,(]\s*\Z", code.bare[line:own.start()]) and re.compile(r"[^\n;(){}]*\]\s*=(?!=)").match(code.bare, after)):
-                    found.append(("", start))
-            elif code.python:
-                if _constants.block_around(code, start)[0] == code.bare.rfind("\n", 0, begins) + 1 and next(code.around(start), -1) < begins:
-                    made = re.fullmatch(r"\s*(?:async\s+)?def\s+", code.bare[line:start])
-                    if made and not re.search(r"@(?:\w+\.)*(?:property|cached_property|overload|\w+\.setter)\b", code.bare[_first(code, line):line]):
-                        found.append(("method", line + len(BLANK.match(code.bare, line)[0])))
-                    elif made or not code.bare[line:start].strip():
-                        found.append(("", start) if made or value is None and _meanings.GIVES.match(code.bare, after) else ("value", value) if value is not None else ("kind", after))
-            elif next((one for one in code.around(start) if code.bare[one] == "{"), None) == begins and next(code.around(start)) == begins:
-                if marks := FIELD.search(code.bare, max(begins, start - 300), start):
-                    opened = re.compile(r"\s*\??\s*(?:<[^(){};]*>\s*)?\(").match(code.bare, after)
-                    if opened or value is not None or KIND.match(code.bare, after):
-                        odd = re.search(r"\b(?:get|set|abstract)\b", marks["marks"])
-                        found.append(("", start) if odd else ("method", start) if opened else ("value", value) if value is not None else ("kind", after))
-                    elif re.compile(r"\s*[?!]?\s*:").match(code.bare, after):
-                        found.append(("", start))
-            elif KEPT.search(code.bare, max(0, start - 30), start):
-                found.append(("kind", after))
-        return found
 
     def _of(self, file: str, at: int, words: list[str], steps: int) -> Place | None:
         """What stands under these names in a class, `Orders.list`."""
@@ -243,6 +217,8 @@ class ScriptNames:
             if rest:
                 raise Unsure(name)
             return own
+        if not rest and (PLAIN.match(bare, start, end) or bare[start:start + 1] == "{" and TYPE.match(bare, code.end(start) + 1, end)):
+            raise NoFunction(name)
         if bare[start:start + 1] in ("{", "["):
             if not TYPE.match(bare, code.end(start) + 1, end) or rest and (code.python or bare[start] == "[") or not rest and bare[start] == "{":
                 raise Unsure(name)
@@ -303,6 +279,26 @@ class ScriptNames:
             return file, start
         return self._value(file, value, end, rest, steps - 1) if value != start else self._name(file, words, start, steps - 1)
 
+    @functools.cache
+    def inherits(self, file: str, at: int) -> bool:
+        """Whether the class of Python that stands here may answer with a method that it has from a base. One outside the project can have any."""
+        end = self._class(file, at, at)[0]
+        try:
+            found = [self._held(file, at, [name], STEPS, True) for name in ANSWERS]
+        except Unsure:
+            return True
+        return any(one and not (one[0] == file and at < one[1] < end) for one in found)
+
+    def outside(self, file: str, name: str, at: int | None) -> bool:
+        """Whether a name certainly comes from a package at a place of a file."""
+        code = self.read(file)
+        try:
+            given = _meanings.meaning(code, name, at) if code.script or code.python else None
+        except Unsure:
+            return False
+        source = self.modules.imported(file, name, given.start) if given and given.how == "imported" else None
+        return bool(source) and not source[0].startswith("/")
+
     def origin(self, file: str, name: str) -> tuple[str, str]:
         """The file in which a name that this one uses is given its value, and what it is called there."""
         for _ in range(STEPS):
@@ -356,7 +352,7 @@ class ScriptNames:
 
     def _out(self, file: str, name: str, rest: list[str], steps: int, further: bool = True) -> Place | None:
         """What a file gives others under a name, None where it certainly gives nothing of that name. `further` also what it hands on of others as a whole."""
-        if steps <= 0:
+        if steps <= 0 or any(self.set_elsewhere(file, word) for word in (name, *rest)):
             raise Unsure(name)
         code = self.read(file)
         if code.python:
@@ -371,13 +367,39 @@ class ScriptNames:
         if handed_on:
             return self._from(*handed_on, rest, file, steps - 1)
         if whole:
-            return self._value(file, *whole[0][:2], rest if name == "default" else [name, *rest], steps - 1)
+            words = rest if name == "default" else [name, *rest]
+            if words and (also := ALSO.search(code.bare, max(0, whole[0][0] - 200), whole[0][0])):  # `const orders = module.exports = { list };`
+                self._steady(file, also[1], also.start(1), words)
+            return self._value(file, *whole[0][:2], words, steps - 1)
         if name == "default":  # `import orders from "./orders"` can also give what the file hands out with `exports.list = …`.
             return self._out(file, rest[0], rest[1:], steps - 1) if rest and rest[0] in handed and "exports." in code.bare else None
         found = {place for other in self._handing(file)[1:] if (place := self._out(other, name, rest, steps - 1, False))} if further else set()
         if len(found) > 1:
             raise Unsure(name)
         return found.pop() if found else None
+
+    def set_elsewhere(self, file: str, name: str) -> bool:
+        """Whether a file of the project gives a member of this name another value in something that this file hands out: `orders.list = open`."""
+        return file in self._set(name)
+
+    @functools.cache
+    def _set(self, name: str) -> set[str]:
+        """The files that hand out something in which a member of this name is given another value."""
+        found: set[str] = set()
+        taken: dict[str, set[str]] = defaultdict(set)  # The files from which it is taken there, with those that do so.
+        for other, at in self.modules.given.get(name, ()):
+            bare = self.read(other).bare
+            front = WORD.findall((FRONT.search(bare, max(0, at - 200), at) or [""])[0]) if bare[at] == "." else []
+            if front[:1] in (["exports"], ["module"]) and front not in (["exports"], ["module", "exports"]):
+                found.add(other)
+            for cut in range(len(front), 0, -1):
+                module, _ = self.modules.imports(other).get(".".join(front[:cut]), ("", ""))
+                if there := self.modules.file(module, other) if module else None:
+                    taken[there].add(other)
+                    found.update({self.origin(other, front[0])[0]} - {other})
+        for there, others in taken.items():
+            found.update(one for one in self._handing(there) if others != {one})
+        return found
 
     @functools.cache
     def _hands(self, file: str) -> bool:
@@ -421,6 +443,21 @@ class ScriptNames:
         return found
 
 
+def made_there(code: Code, at: int) -> tuple[int, int] | None:
+    """From where to where the call or the list goes that makes what is written here, `const list = wrap(show)`. None where that is a function or a class."""
+    bare = code.bare
+    if not (code.script or code.python) or FUNCTION.match(bare, at) or CLASS.match(bare, at) or re.compile(r"\s*(?:@|(?:async\s+)?def\b)").match(bare, at):
+        return None
+    named = re.compile(r"\s*(?:export\s+)?(?:(?:const|let|var)\s+)?[\w$]+").match(bare, at)
+    given = _constants.value(code, named.end()) if named else None
+    if FUNCTION.match(bare, start := at if given is None else given) or CLASS.match(bare, start):
+        return None
+    call = NAMED.match(bare, start)
+    if given is None and call and call["open"] and bare[_meanings.behind(code, code.end(call.start("open")) + 1):][:1] in ("{", ":"):
+        return None  # A method, `list(req, res) {`.
+    return start, code.until(start)
+
+
 def gives_back(code: Code, at: int) -> list[tuple[int, int]]:
     """From where to where each expression goes that the function which begins here gives back, without those of the functions in it."""
     named = None if FUNCTION.match(code.bare, at) or code.bare.startswith("async def", at) else re.compile(r"(?:(?:const|let|var)\s+)?[\w$]+").match(code.bare, at)
@@ -439,13 +476,6 @@ def gives_back(code: Code, at: int) -> list[tuple[int, int]]:
     found = [BLANK.match(code.bare, match.end()).end() for match in re.compile(r"(?<![\w$.])(?:return|yield)\b").finditer(code.bare, body, min(end, len(code.bare)))
              if (_constants.block_around(code, match.start())[0] if code.python else _meanings.function_around(code, match.start())[0]) == body]
     return [(begins, code.until(begins)) for begins in found]
-
-
-def _first(code: Code, line: int) -> int:
-    """Where the decorators begin that stand right above a line."""
-    while line and code.bare[(above := code.bare.rfind("\n", 0, line - 1) + 1):line].lstrip().startswith("@"):
-        line = above
-    return line
 
 
 def _body(code: Code, start: int) -> int | None:

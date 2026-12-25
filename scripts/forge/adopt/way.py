@@ -14,12 +14,13 @@ from typing import Any, NamedTuple
 from ..core import wording as _wording
 from ..project import rule_globs as _rule_globs
 from ..security import constants as _constants
+from ..security import held_members as _held_members
 from ..security import project_code as _project_code
 from ..security import scanned_code as _scanned_code
 from ..security import security_doors as _doors
 from ..testing import line_mutants as _line_mutants
 
-ASIDE = re.compile(r"(?:^|/)(?:docs?|examples?|samples?|demos?|sandbox|fixtures?|benchmarks?|playgrounds?|(?:[\w-]+-)?snippets?|\.storybook)/", re.IGNORECASE)
+ASIDE = re.compile(r"(?:^|/)(?:docs?|examples?|samples?|demos?|sandbox|fixtures?|benchmarks?|playgrounds?|[\w-]+-snippets?|\.storybook)/|^snippets?/", re.IGNORECASE)
 MANIFESTS = re.compile(r"(?:^|/)(?:package\.json|pyproject\.toml|setup\.(?:py|cfg)|requirements[\w.-]*\.txt|Pipfile|go\.mod|Cargo\.toml|Gemfile|composer\.json|pom\.xml|build\.gradle(?:\.kts)?|[\w.-]+\.csproj|mix\.exs)$")
 
 
@@ -88,7 +89,7 @@ def called(code: _scanned_code.Code, start: int, end: int) -> str:
 
 def by_constant(code: _scanned_code.Code, held: str, at: int) -> str:
     """The text that a file proves this name to have at this place, or `${NAME}`."""
-    text = _constants.text_of(code, held, at)
+    text = _held_members.text_of(code, held, at)
     return f"${{{held}}}" if text is None else text
 
 
@@ -152,7 +153,7 @@ class Project:
     def _text(self, name: str, file: str, at: int) -> str | None:
         """The text of a name in this file, or in the one that it is taken from."""
         code, (head, *rest) = self.sources.read(file), re.split(r"\.|::", name)
-        text = _constants.text_of(code, name, at)
+        text = _held_members.text_of(code, name, at)
         if text is not None or _constants.bound(code, head) or rest and _constants.changed(code, re.escape(".".join((head, *rest[:-1]))), rest[-1]):
             return text
         module, own = self.sources.modules.imports(file).get(head, ("", "")) if not file.endswith(".go") else ("", "")
@@ -166,7 +167,8 @@ class Project:
             places = [(inside, rest), (other, rest if given in ("", "default") else [given, *rest])]
         else:
             places = [(other, [head, *rest]) for other in self._classes.get(head, ()) if rest]
-        found = {text for other, names in places if other and other != file and names and (text := _constants.handed_out(self.sources.read(other), ".".join(names))) is not None}
+        found = {text for other, names in places if other and other != file and names and (text := _held_members.handed_out(self.sources.read(other), ".".join(names))) is not None
+                 and not self.sources.scripts.set_elsewhere(other, names[-1])}
         return found.pop() if len(found) == 1 else None
 
     @functools.cached_property

@@ -88,6 +88,13 @@ def value(code: Code, end: int) -> int | None:
     return given.end() if given and not (given["how"] or "").strip(":") else None
 
 
+def controlled(code: Code, at: int) -> bool:
+    """Whether the brackets that close in front of a place belong to an `if (…)` or the like, behind which a statement begins."""
+    at = len(code.bare[max(0, at - 200):at].rstrip()) + max(0, at - 200)
+    opening = code.opening.get(at - 1) if code.script and code.bare[at - 1:at] == ")" else None
+    return opening is not None and bool(re.search(r"(?<![\w$.])(?:if|for|while|with)\s*\Z", code.bare[max(0, opening - 12):opening]))
+
+
 def _outward(code: Code, at: int) -> Iterator[tuple[int, str]]:
     """The brackets around a place up to the block in which they stand, each with what it does to the names in it: they are `imported`, `bound` as what a
     function takes, or `taken` out of a value, as in `const { path } = hook` and `[a, name] = pair`."""
@@ -97,7 +104,7 @@ def _outward(code: Code, at: int) -> Iterator[tuple[int, str]]:
             yield opening, "imported"
         elif kind == "(" and _takes(code, opening):
             yield opening, "bound"
-        elif APART.search(front) or re.match(r"\s*(?:=(?![=>])|(?:of|in)\b)", code.bare[close:close + 40]) and not re.search(r"[\w$)\]]\s*$", front):
+        elif APART.search(front) or re.match(r"\s*(?:=(?![=>])|(?:of|in)\b)", code.bare[close:close + 40]) and (not re.search(r"[\w$)\]]\s*$", front) or re.search(r"(?<![\w$.])(?:else|do)\s*$", front) or controlled(code, opening)):
             yield opening, "taken"
         elif kind == "{" and not VALUE.search(front):
             break
@@ -227,7 +234,8 @@ def changed(code: Code, holder: str, name: str) -> bool:
 def _member(code: Code, block: Block, name: str) -> str | None:
     """The one text that a class, an enumeration or an object gives a name in it."""
     if code.bare[block[0] - 1:block[0]] == "{" and (entry := code.entries(block[0] - 1).get(name)) and code.bare[:entry[0]].rstrip().endswith(":"):
-        return _literal(code, *entry)
+        after = [start for start, _ in code.parts(block[0] - 1) if start > entry[0] and code.bare.startswith("...", start)]  # What is spread behind it can give it another.
+        return None if after else _literal(code, *entry)
     texts = {_text(code, end) for start, end in _places(code, name) if block[0] <= start < block[1] and ASSIGNED.match(code.bare, end) and _directly(code, start, block[0])}
     return texts.pop() if len(texts) == 1 and not changed(code, "this|self|cls", name) else None
 

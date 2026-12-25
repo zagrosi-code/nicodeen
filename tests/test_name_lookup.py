@@ -1,7 +1,11 @@
 """Which function a name leads to: the one that the project's own imports, exports and types name, and never a neighbour that is only called the same."""
 
+import json
+import re
+from pathlib import Path
 
 import pytest
+
 from adopt_support import forge
 from test_undo import write
 
@@ -280,6 +284,33 @@ def test_a_name_with_a_second_meaning_leads_to_the_right_one_or_to_none(tmp_path
     files, expected = SECOND_MEANING[case]
     write(tmp_path, files)
     assert {door["path"]: door.get("not_found") or bool(door["check"]) for door in forge.security_scan.scan(tmp_path)[0]["doors"]} == expected
+
+
+# What the small projects of the fixture share: handlers that answer anyone and others that ask who is calling, and what a language's projects begin with.
+SHORT = {
+    "@@js": 'const express = require("express");\nconst app = express();\nfunction open(req, res) { res.json([]); }\nfunction closed(req, res) { if (!req.user) return res.status(401).end(); res.json([]); }',
+    "@@mjs": 'import express from "express";\nconst app = express();\nfunction open(req, res) { res.json([]); }\nfunction closed(req, res) { if (!req.user) return res.status(401).end(); res.json([]); }',
+    "@@end": "app.listen(3000);",
+    "@@py": "from fastapi import FastAPI, HTTPException, Request\napp = FastAPI()\ndef opened(request: Request):\n    return []\ndef closed(request: Request):\n    if not request.state.user:\n        raise HTTPException(status_code=401)\n    return []",
+    "@@goh": f"{GO_HANDLERS}",
+    "@@rsh": "async fn open() -> &'static str { \"[]\" }\nasync fn closed(headers: HeaderMap) -> Result<&'static str, StatusCode> {\n    if headers.get(\"authorization\").is_none() { return Err(StatusCode::UNAUTHORIZED); }\n    Ok(\"[]\")\n}"}
+BEGUN = {"py": {"requirements.txt": "fastapi\ndjango\n"}, "go": {"go.mod": "module shop\n"}, "rs": {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n'}}
+ANSWERS = (Path(__file__).parent / "fixtures" / "route_answers.txt").read_text(encoding="utf-8")
+ANSWERED = dict(one.split("\n", 1) for one in ANSWERS.removeprefix("=== ").split("\n=== "))
+
+
+@pytest.mark.parametrize("case", ANSWERED)
+def test_what_a_route_asks_and_where_it_answers(tmp_path, case):
+    """Each case says of every route whether it `asks` who is calling, is `open` or leads to a function that is `not found`; behind `at` stands the address
+    that the survey gives, with `...` where its beginning was not read."""
+    said, *parts = re.split(r"^--- ", ANSWERED[case], flags=re.MULTILINE)
+    files = {name: "\n".join(SHORT.get(line, line) for line in text.split("\n")) for name, text in (part.split("\n", 1) for part in parts)}
+    used = {name: "1" for name in ("express", "fastify", "hono", "koa", "@koa/router", "@nestjs/core", "elysia") if f'"{name}"' in "".join(files.values())}
+    write(tmp_path, {"package.json": json.dumps({"dependencies": used})} | {key: text for name in files for key, text in BEGUN.get(name.rpartition(".")[2], {}).items()} | files)
+    found = [f"{door['method']} {door['path']} " + (f"not found: {door['not_found']}" if door.get("not_found") else "asks" if door["check"] else "open") for door in forge.security_scan.scan(tmp_path)[0]["doors"]]
+    if "\nat " in said:
+        found += [f"at {way.name}" + " ..." * way.unsure for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"]
+    assert sorted(found) == sorted(said.split("\n")[:-1])
 
 
 TS, TSX, JS, PY, GO, RS = ".ts", ".tsx", ".js", ".py", ".go", ".rs"

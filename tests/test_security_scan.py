@@ -132,6 +132,8 @@ def listed(report):
     ({"api/a.ts": "export default function handler(req, res) { res.end(); }\n", "netlify/functions/b.mts": "export default async (req: Request) => new Response();\n"}, "ALL /.netlify/functions/b, ALL /api/a"),
     ({"api.py": 'router = APIRouter(\n    prefix="/orders",\n    dependencies=[Depends(get_current_user)],\n)\n\n\n@router.get(\n    "/{id}",\n    response_model=Order,\n)\nasync def one(id: int):\n    return 1\n\n\n'
       'app.add_api_route("/report", report, methods=["POST"])\n\n\n@app.websocket("/ws")\nasync def ws(socket: WebSocket):\n    pass\n'}, "GET /orders/{id} asks, POST /report, WEBSOCKET /ws"),
+    ({"api.py": '@app.patch("/dags/{id}", dependencies=[Depends(may_edit(method="PUT"))])\ndef change(id):\n    return 1\n\n\n@app.route("/any", methods=METHODS)\ndef any():\n    return 2\n\n\n'
+      '@app.api_route("/two", methods=[HTTPMethod.GET, "DELETE"])\ndef two():\n    return 3\n'}, "ALL /any, GET|DELETE /two, PATCH /dags/{id}"),
     ({"views.py": 'bp = Blueprint("x", __name__, url_prefix="/x")\n\n\n@bp.route(\n    "/a",\n    methods=["DELETE"],\n)\ndef a():\n    pass\n\n\n@bp.route("/b")\n@roles_required("admin")\ndef b():\n    pass\n\n\n'
       'class Item(MethodView):\n    def get(self, id):\n        pass\n\n    @jwt_required()\n    def delete(self, id):\n        pass\n\n\nbp.add_url_rule("/c", view_func=Item.as_view("c"))\napi.add_resource(Item, "/d", "/e")\n'},
      "DELETE /d asks, DELETE /e asks, DELETE /x/a, DELETE /x/c asks, GET /d, GET /e, GET /x/b asks, GET /x/c"),
@@ -181,8 +183,23 @@ def test_a_bracket_that_nothing_closes_stops_nothing(scan, name, text, found):
     assert listed(scan({name: text})) == found
 
 
+@pytest.mark.parametrize("files,check", [
+    ({"s.js": 'const app = express();\nconst user = (req, res) => res.json(req.user);\napp.get("/me", user);\n'}, "req.user"),
+    ({"main.go": 'func f() {\n\tr := gin.Default()\n\tr.GET("/me", user)\n}\nfunc user(c *gin.Context) {\n\tc.JSON(200, c.MustGet("user"))\n}\n'}, 'c.MustGet("user")'),
+    ({"api.py": '@app.get("/keys", dependencies=[ServiceToken, Bundle], responses={status.HTTP_401_UNAUTHORIZED: {}})\ndef keys():\n    return []\n'}, "dependencies=[ServiceToken, Bundle]"),
+    ({"a.ts": '@Controller("a")\n@UseGuards(RolesGuard)\nclass A {\n  @Roles(["admin"])\n  @Get()\n  a() {}\n}\n'}, "UseGuards(RolesGuard)"),
+    ({"a.ts": '@Controller("a")\n@UseGuards(PermissionsGuard)\n@SetMetadata("permissions", ["read"])\nclass A {\n  @Get()\n  a() {}\n}\n'}, "UseGuards(PermissionsGuard)"),
+    ({"a.ts": '@Controller("a")\n@UseGuards(PermissionsGuard)\nclass A {\n  @UseGuards(OwnerGuard)\n  @Get()\n  a() {}\n}\n'}, "UseGuards(OwnerGuard)")],
+    ids=["script", "go", "a list of dependencies", "a guard told by a decorator", "a guard told by metadata", "a guard beside one that nothing tells"])
+def test_what_asks_is_named_beside_words_that_do_not(scan, files, check):
+    assert [row["check"] for row in scan(files)["doors"]] == [check]
+
+
 def test_code_that_answers_nobody_is_no_door(scan):
     assert doors(scan({
+        "server/api/endpoints/tags.js": "const controller = { browse: { query() {} }, edit: { eventHandler: (event) => {} } };\nmodule.exports = controller;\n", "server/api/files/one.ts": "const route = make();\nexport default route;\n",
+        "cache.go": "package shop\nfunc keep() {\n\tcache := lru.New(100)\n\tcache.Add(key(), one)\n}\n", "src/accounts.ts": "class Accounts {\n  async remove(req, id) {\n    await this.accounts.delete(req.user, id, req.ctx ?? {});\n  }\n}\n",
+        "shop/config.py": 'class Shop:\n    def get_urls(self):\n        urlpatterns = [path("basket/", self.basket_app.urls)]\n        return urlpatterns\n',
         "src/client.ts": 'const users = await axios.get("/api/users", options);\nawait api.post("/api/users", body);\n// app.get("/old", old);\n',
         "src/tasks.py": '@mock.patch("shop.pay")\ndef run():\n    pass\n\n\n@cache.get("name")\ndef other():\n    pass\n',
         "tests/app.test.ts": 'const app = express();\napp.get("/x", (req, res) => res.end());\n', "dist/app.js": 'const app = express();\napp.get("/x", (req, res) => res.end());\n'})) == []
@@ -198,7 +215,11 @@ def test_code_that_answers_nobody_is_no_door(scan):
     ("return new Response(null, { status: 401 });", True), ("const session = await getSession();", True), ("const chat = await getSession(id);", False), ("if (answer.status === 401) retry();", False),
     ("// TODO: requireUser()\n  /* await auth(); */", False), ('log("requireUser");', False), ("const checkoutSession = await pay(items);", False), ("await withdrawUserBalance(body.amount);", False),
     ("const token = issueToken(body.id);", False), ("save(hashToken(body.token));", False), ("await verifyCaptchaToken(body.token);", False), ("await post(url, { withCredentials: true });", False),
-    ('await send({ headers: { Authorization: "x" } });', False), ("await supabase.auth.signUp(body);", False), ("session.cart.push(1);", False)])
+    ('await send({ headers: { Authorization: "x" } });', False), ("await supabase.auth.signUp(body);", False), ("session.cart.push(1);", False),
+    ("if (isWithinUsersLimit(count)) return;", False), ("if (!isLoginEnabled()) return;", False), ("redirect(authorizeUrl(client));", False), ("const authors = getAuthors();", False), ("const user = getUserOrThrow(request);", True),
+    ("const header = get_authorization_header(request);", True), ("const data = getAuthorizationData(request);", True), ("redirect(getAuthorizationUrl(request));", False), ("const all = getAllBlogAuthors();", False),
+    ("return Response.json(auth.providers);", False), ("if (hasUsers()) return;", False), ("if (!session.hasUser()) return;", True), ("use(isApiKeyAuthEnabledMiddleware);", False), ("if (auth.isErrNotFound(e)) return;", False), ("check_limit_login(ip);", False), ("if (!isSmsLoginSupported()) return;", False),
+    ("const source = auth.getSourceByName(name);", False), ("const user = auth.getUserByToken(token);", True), ("return Response.json({ authorization_servers: [] });", False), ("if (isErr(e) && IsErrFileForbidden(e)) return;", False)])
 def test_a_check_is_told_from_its_look_alikes(scan, body, asks):
     assert doors(scan({"app/api/x/route.ts": f"export async function POST(request: Request) {{\n  {body}\n}}\n"})) == [("POST /api/x", asks)]
 
@@ -208,7 +229,23 @@ def test_a_check_is_told_from_its_look_alikes(scan, body, asks):
     {"api.py": '@api_view(["GET"])\n@permission_classes([AllowAny])\ndef all(request):\n    pass\n', "urls.py": 'urlpatterns = [path("all/", all)]\n'},
     {"urls.py": 'urlpatterns = [path("wipe/", Wipe.as_view())]\n', "views.py": "class Wipe(APIView):\n    authentication_classes = []\n    permission_classes = [permissions.AllowAny]\n"},
     {"s.js": 'const app = express();\napp.delete("/authorizations/requireUser", (q, r) => drop(q));\n'}, {"a.ts": '@Controller("a")\nclass A {\n  @UseGuards(ThrottlerGuard)\n  @Get()\n  a() {}\n}\n'},
-    {"main.go": 'func f() {\n\tr := gin.Default()\n\tauthorized := r.Group("/")\n\tauthorized.POST("/pay", pay)\n}\n'}], ids=["comments", "allow any", "allow any class", "path", "throttle", "group's name"])
+    {"main.go": 'func f() {\n\tr := gin.Default()\n\tauthorized := r.Group("/")\n\tauthorized.POST("/pay", pay)\n}\n'},
+    {"a.ts": '@Controller("a")\nclass A {\n  @UseGuards(ApiLimiterGuard, ThrottlerGuard)\n  @Get()\n  a() {}\n}\n'},
+    {"a.ts": '@Controller("a")\n@Authenticated()\nclass A {\n  @Get("/", { allowUnauthenticated: true })\n  a() {}\n}\n'},
+    {"a.ts": '@Controller("a")\n@UseGuards(RolesGuard)\nclass A {\n  @Get()\n  a() {}\n}\n'},
+    {"a.ts": '@Controller("a")\nclass A {\n  @ApiForbiddenResponse({ description: "Forbidden" })\n  @Get()\n  a() {}\n}\n'},
+    {"api.py": '@app.get("/a", responses=errors([status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN]))\ndef a():\n    return 1\n'},
+    {"api.py": '@app.get("/me")\ndef read_current_user():\n    return {}\n'},
+    {"urls.py": 'from views import current_user\nurlpatterns = [path("me/", current_user)]\n', "views.py": "def current_user(request):\n    return page(request)\n"},
+    {"a.ts": '@Controller("a")\nclass A {\n  @Get()\n  async getCurrentUser(@Res() res: Response) {\n    res.json({});\n  }\n}\n'},
+    {"main.go": 'func f() {\n\tr := gin.Default()\n\tr.GET("/login", auth.WebAuthn)\n}\n'},
+    {"main.go": 'func f() {\n\tr := gin.Default()\n\tr.GET("/users", list)\n}\nfunc list(c *gin.Context) {\n\tif IsErrUserNotExist(find(c)) {\n\t\tc.Status(404)\n\t}\n}\n'},
+    {"urls.py": 'from views import Login\nurlpatterns = [path("login/", Login.as_view())]\n', "views.py": "class Login(BaseView):\n    auth_required = False\n\n    def get(self, request):\n        return page(request)\n"},
+    {"app.py": '@app.post("/login")\ndef login():\n    session["user_id"] = find(request.form["name"])["id"]\n    return "ok"\n'},
+    {"s.js": 'const app = express();\napp.delete("/session", (req, res, next) => next(req.headers.authorization ? "route" : undefined), (req, res) => res.end());\n'},
+    {"s.js": 'const app = express();\napp.param("user", find);\napp.get("/users/:user", (req, res) => res.json(req.user));\n'}],
+    ids=["comments", "allow any", "allow any class", "path", "throttle", "group's name", "limits", "for everyone", "told by no decorator", "described", "described in Python", "own name", "own name in a table", "a method's name",
+         "a package of handlers", "an error", "switched off", "signs in", "sends the others on", "whom the address names"])
 def test_words_about_a_check_are_none(scan, files):
     [row] = scan(files)["doors"]
     assert row["check"] is None

@@ -4,10 +4,12 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import functools
 from pathlib import PurePosixPath
 import re
 
+from ..security import held_members as _held_members
 from ..security import module_files as _module_files
 from ..security import route_files as _route_files
 from ..security import script_routes as _script_routes
@@ -18,6 +20,10 @@ from .way_routers import ROOT, Made
 from .way_rust import RustUses
 from .way_uses import Uses
 
+DECORATES = r"[\"'](?:@nestjs/|routing-controllers\b)"  # Whose addresses `nest` reads. A project's own `@RestController` can begin anywhere.
+CLASS = re.compile(r"(?<![\w$.])class\s+(\w+)")
+SPELLED = re.compile(r"[\"']((?:\w+\.)*\w+)[\"']")
+
 
 class Whole(Hangers):
     """What hangs up the routers of a project, and whether that is all."""
@@ -26,7 +32,12 @@ class Whole(Hangers):
         """Whether nothing stands in front of a route but what `addresses` says: its router was followed to one that the program starts."""
         code = self.sources.read(door.file)
         if door.opening is None and not door.file.endswith(".rs"):
-            return self.nest.sure or not PurePosixPath(door.file).suffix.lower() in _route_files.JS or not _script_routes.BASE.search(code.bare)
+            path = PurePosixPath(door.file)
+            if path.suffix.lower() not in _route_files.JS or not _script_routes.BASE.search(code.bare):
+                return not path.name.startswith("_")  # `pages/setup/_getServerSideProps.ts` belongs to a page that another file hands out.
+            around = set(code.around(code.start(door.line)))
+            held = next((match[1] for match in CLASS.finditer(code.bare) if _held_members.body_of(code, match.end()) in around), None)
+            return not door.path.startswith("/") or self.nest.sure and held in self.nest.listed and all(re.search(rf"\bimport\s*\{{[^}}]*\b{match['kind']}\b[^}}]*\}}\s*from\s*{DECORATES}", code.text) for match in _script_routes.BASE.finditer(code.bare))
         return self._certain(door.file, code.start(door.line) if door.opening is None else door.opening)
 
     def _certain(self, file: str, at: int, on: str | None = None, seen: tuple[Hung, ...] = ()) -> bool:
@@ -56,20 +67,26 @@ class Whole(Hangers):
     @functools.cache
     def _tabled(self, file: str) -> bool:
         """Whether all is known that a project does with a table of Django: calls that were read include it, and nothing else names it but the settings."""
-        module = "/" + _module_files.MODULE.sub("", file)
-        named = re.compile(rf"[\"']((?:\w+\.)*{re.escape(module.rpartition('/')[2])})(?:\.urlpatterns)?[\"']")
-
-        def leads(path: str, near: str) -> bool:
-            return self.modules.file(path, near) == file
-
-        for near, text in ((near, text) for near, text in self.sources.code.items() if near.endswith(".py")):
-            places = [match.start() for match in named.finditer(text) if ("." in match[1] or "urlconf" in text) and leads(self.modules.python(match[1], near), near)]
-            if near in self.modules.importers.get(module, ()):
-                code, every = self.sources.read(near), self.modules.statements(near)
-                names = [name.partition(".")[0] for one in every for name, (path, own) in one.names.items() if leads(path, near) or leads(f"{path}/{own}", near)]
-                places += [start for name in names for start in code.words.get(name, ()) if not any(one.start <= start < one.end for one in every)]
-            for place in places:
-                read = any(part.file == file and start <= place < self.sources.read(near).until(start) for start, parts in self.followed[near].items() for part in parts)
-                if not read and not ROOT.match(text, text.rfind("\n", 0, place) + 1):
-                    return False
+        places = list(self._spelled.get(file, ()))
+        for near in self.modules.importers.get("/" + _module_files.MODULE.sub("", file), ()):
+            code, every = self.sources.read(near), self.modules.statements(near)
+            names = {name.partition(".")[0] for _, name in self.modules.taken(near).get(file, ())}
+            places += [(near, start) for name in names for start in code.words.get(name, ()) if not any(one.start <= start < one.end for one in every)]
+        for near, place in places:
+            text = self.sources.code[near]
+            read = any(part.file == file and start <= place < self.sources.read(near).until(start) for start, parts in self.followed[near].items() for part in parts)
+            if not read and not ROOT.match(text, text.rfind("\n", 0, place) + 1):
+                return False
         return True
+
+    @functools.cached_property
+    def _spelled(self) -> dict[str, list[tuple[str, int]]]:
+        """Where a text names a table of Django, `include("shop.urls")`, by the file of the table."""
+        found, python = defaultdict(list), {near: text for near, text in self.sources.code.items() if near.endswith(".py")}
+        last = {_module_files.MODULE.sub("", near).rpartition("/")[2] for near, text in python.items() if "urlpatterns" in text}
+        for near, text in python.items():
+            for match in SPELLED.finditer(text):
+                path = match[1].removesuffix(".urlpatterns")
+                if path.rpartition(".")[2] in last and ("." in path or "urlconf" in text) and (file := self.modules.file(self.modules.python(path, near), near)):
+                    found[file].append((near, match.start()))
+        return found

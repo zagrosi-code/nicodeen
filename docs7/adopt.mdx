@@ -20,12 +20,12 @@ isn't worth it.
 1. **It finds the ways in:** pages, routes, commands, jobs, queues and tables. That only reads your
    code and takes seconds.
 2. **You agree on the areas.** It suggests some and says why each is risky: money, lost data, sign-in,
-   code that changes often, nothing that tests it. You rename, merge and choose.
+   code that changes often, no tests. You rename, merge and choose.
 3. **It writes down what the area does,** one sentence for each behavior, with the code that decides it.
 4. **You rule on what looks odd.** A coupon that works twice may be a bug or a promise. You say keep, fix
    or drop; until then it isn't on the list.
 5. **It proves the list.** In a copy, it breaks the code behind each sentence, one small mistake at a
-   time, and sees whether your tests notice. Then it writes the tests that are missing.
+   time, and sees whether your tests notice. Then it writes the missing tests.
 6. **It asks about structure,** such as “only `src/db` uses the database”. What you confirm becomes a
    rule.
 7. **It guards the list.** Plans and reviews that touch this code keep what it does, or ask you.
@@ -40,7 +40,7 @@ The sentences stand in `docs/product/requirements.md`:
 ```
 
 `01-cart/spec.md` beside it says where each one lives and which tests prove it. This shop had a passing
-test for adding a product. Here is what it was worth, with two of the five it missed:
+test for adding a product. Two of the five mistakes it missed:
 
 ```text
 REQ-CART-01 Put a product in the cart: partly-proven, its tests noticed 2 of 7 mistakes (8 possible)
@@ -60,8 +60,8 @@ Weeks later someone doubles the limit and adds a route. `adopt check` fails:
 ! New way in: GET /cart/export (src/app.js:11). Name it in a requirement, or under Left out with a reason.
 ```
 
-If the limit was meant to change, its sentence and its test change with it. If not, you caught it. Moved
-lines, new comments and another layout don't count as changes. [Let CI ask](/ci) on every pull request.
+If that was meant, its sentence and its test change with it. If not, you caught it. Moved lines, new
+comments and another layout don't count as changes. [Let CI ask](/ci) on every pull request.
 
 ## Ask for what you need
 
@@ -70,8 +70,8 @@ lines, new comments and another layout don't count as changes. [Let CI ask](/ci)
 - Use nicodeen to let a cart hold twenty of one product. You see the sentence that this changes first.
 - Use nicodeen to check whether our list of behavior is still true.
 
-A larger change becomes a unit in the [same project](/large-projects), with its own plan and evidence.
-To name the skill yourself, type `/nicodeen:adopt` in Claude Code or `$nicodeen:adopt` in Codex.
+A larger change becomes a unit of the [same project](/large-projects). To name the skill yourself, type
+`/nicodeen:adopt` in Claude Code or `$nicodeen:adopt` in Codex.
 
 Commit `docs/product` and `.nicodeen/rules`, so your team and CI are held to the same list. Several
 people or agents can take over areas at once.
@@ -99,7 +99,7 @@ seconds unless `--budget` gives it more; the next goes on from there.
 | Tables | SQL, Prisma, Drizzle, TypeORM, Sequelize, Mongoose, Django, SQLAlchemy, Rails, Laravel, JPA, Entity Framework, GORM, Diesel, Ecto |
 | Public functions | What a library exports |
 
-It says what it could not read, such as the windows of a desktop program. The agent lists those by hand.
+It says what it could not read, such as a desktop program's windows. The agent lists those by hand.
 
 ## Know the limits
 
@@ -107,7 +107,9 @@ It says what it could not read, such as the windows of a desktop program. The ag
   sentence, so read them.
 - **`verified` is not “can't break”.** Each behavior gets up to eight small mistakes, missing access
   checks and filters first; `--each 30` tries more.
-- **Slow tests take their time.** Eight runs of a five-minute suite are forty minutes, so name the
-  fastest command for the area.
+- **A named access check is a place to look,** and no proof that the door is locked: nicodeen reads it
+  from the code's text.
+- **Slow tests take their time.** Eight runs of a five-minute suite are forty minutes: name the fastest
+  command.
 - It runs your code and tests with your permissions, on the database they always use: point them at a
   test copy.

@@ -17,7 +17,6 @@ from ..core import wording as _wording
 from ..security import caller_checks as _caller_checks
 from ..security import constants as _constants
 from ..security import python_routes as _python_routes
-from ..security import running_names as _running_names
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security import unread_routes as _unread_routes
@@ -48,7 +47,6 @@ APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?P<app>\w+)\.urls\b")
 PLAIN_VIEW = re.compile(r"(?<![\w.])(?:\w+\.)*(?:(?:TemplateView|RedirectView)\b|site\.urls\b)")  # Django's own, which need no code and are no door to guard.
 ADDRESS = re.compile(r"[rRfFbB]{0,2}[\"'`]")
 WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # What a function that is written there is handed to: `wrap(async (req) => …)`.
-NAMED_CLASS = re.compile(r"[\"'](?P<module>\w+(?:\.\w+)+)[\"']\s*,\s*[\"'](?P<name>\w+)[\"']")
 ON_ERROR = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+(?:\s*:[^,()]+)?(?:\s*,\s*\w+(?:\s*:[^,()]+)?){3}\s*\)")  # Express calls a function of four only when something failed.
 SERVICE = re.compile(r"^[ \t]*service\s+(\w+)", re.MULTILINE)
 SINGLE = frozenset(("page", "screen", "export", "table"))  # Of any other kind, two of one name in a file are two ways in.
@@ -91,15 +89,11 @@ def _behind(project: Project, door: _caller_checks.Door) -> tuple[str, str, str]
 def _place_of(project: Project, file: str, start: int, end: int, further: bool = True) -> tuple[str, int] | None:
     """Where the function or class stands that this part of a file names, in Rust also through one name that the file gives it."""
     code = project.sources.read(file)
-    found = _running_names.running(code, start, end)
-    if found.unread or found.written or not found.names:
+    found = project.sources.running(file, start, end)
+    if found.unread or found.written or found.given or not found.names:
         return None
     word, at = found.names[-1]
     if place := project.sources.place(word, file, at):
-        there, modules = project.sources.read(place[0]), project.sources.modules
-        if there.python and (held := NAMED_CLASS.search(there.text, place[1], there.until(place[1]))):  # `view = get_class("shop.views", "CartView")`
-            module = modules.file(modules.python(held["module"], place[0]), place[0])
-            return project.sources.place(held["name"], module) if module else None
         return place
     how, _, stop = _routers.given(code, word, at) if further and file.endswith(".rs") else ("", 0, 0)
     value = _constants.value(code, stop) if how == "assigned" else None
@@ -136,7 +130,7 @@ def _routes(project: Project) -> Iterator[Way]:
         code = project.sources.read(door.file)
         text = f"{door.text}\n{door.front}\n{code.text[door.opening:code.end(door.opening)] if door.opening is not None else ''}"  # Django's tests ask by the name that stands there.
         if "rocedure" in door.method:
-            yield Way("procedure", f"procedure {door.path}", door.file, door.line, text)
+            yield Way("procedure", f"procedure {door.path}", door.file, door.line, text, unsure=True)  # The routers that hold it are not followed.
         elif door.method in ("Query", "Mutation", "Subscription"):  # A resolver of NestJS.
             yield Way(door.method.lower(), f"{door.method.lower()} {door.path}", door.file, door.line, text)
         elif not door.method.replace("|", "").isupper():
@@ -330,7 +324,7 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
         if held := [name for name, text in project.sources.code.items() if files.search(name) and content.search(text) and not ASIDE.search(name)]:
             gaps.append(f"{what} are not in this list: {how} in {some(held)}.")
     if unsure := [f"{way.file}:{way.line}" for way in ways if way.unsure]:
-        gaps.append(f"{len(unsure)} of {_wording.plural(sum(way.kind in ('route', 'webhook') for way in ways), 'route')} may lack the beginning of the address, as what hangs up the router was not followed "
+        gaps.append(f"{len(unsure)} of {_wording.plural(sum(way.kind in ('route', 'webhook', 'procedure') for way in ways), 'route')} may lack the beginning of the address, as what hangs up the router was not followed "
                     f"to where the program starts: {some(unsure)}.")
     if left := _tables.only_in_steps(project, ways):
         gaps.append(f"Tables that Alembic's steps make, and for which no model stands in the code, are not in this list: {some(left)}.")

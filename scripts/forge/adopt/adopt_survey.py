@@ -43,7 +43,8 @@ OFTEN = 5  # Commits in a year from which on a file can count as one that change
 DEFINED = re.compile(r"(?!(?:async|function)\b)\b(\w{5,})\s*[(=:]")  # The name of a function, on the line that defines it.
 NAMED = re.compile(r"\bname\s*=\s*[\"']([\w-]+)[\"']\s*,?\s*\)\s*\Z")  # How Django's table calls a route.
 COMMON = frozenset("index route routes page pages view views model models urls apps main app server handler handlers controller api admin forms utils init schema types user users test tests config settings".split())
-HOME = re.compile(r"(?:get|head|post|goto|visit|request|fetch)\w*\((?:\s*[\"'\w.]+\s*,)?\s*[\"'`]/[\"'`?]", re.IGNORECASE)  # How a test asks for the first page.
+HOME = re.compile(r"(?<![\w$])(?:(?:get|head|post|goto|visit|request|fetch)(?:Async|Request|Page)?|new_?request(?:WithContext)?)\((?:\s*[\"'\w.()]+\s*,){0,2}\s*[\"'`]/[\"'`?]", re.IGNORECASE)  # How a test asks for the first page.
+KEPT = re.compile(r"\bnock\(|\b(?:headers|cookies?|settings|config|cache|store|\w*storage|session|params|registry|map)\s*\.\s*\Z", re.IGNORECASE)  # And what stands in front where it asks something else.
 
 
 class Rated(NamedTuple):
@@ -163,8 +164,8 @@ class _Tests:
         parts = [part for part in own.split("/") if part]
         while parts and parts[0].startswith("${"):  # A test can leave out the language, or what a setting puts in front.
             parts = parts[1:]
-        if not parts:
-            return bool(HOME.search(self.text))
+        if not parts:  # An address of which nothing is known is not the first page.
+            return own.strip("/") in ("", "${language}") and any(not KEPT.search(self.text, max(self.text.rfind("\n", 0, one.start()), one.start() - 200), one.start()) for one in HOME.finditer(self.text))
         plain = [part for part in parts if re.fullmatch(r"[\w.-]+", part)]
         shape = re.compile("/".join(re.escape(part) if part in plain else r"[^/]+" for part in parts) + r"/?$", re.IGNORECASE)
         return bool(plain) and any(shape.search(path) for path in self.addresses.get(plain[-1].lower(), ()))

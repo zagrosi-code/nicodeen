@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 
-from .constants import text_of
+from .constants import value
+from .held_members import text_of
+from .meanings import Unsure, meaning
 from .scanned_code import INLINE, Code
 
 PATH_NAME = re.compile(r"^(?:[A-Z][A-Z\d_]+(?:\.\w+)*|[\w$.]*(?:[pP]ath|[rR]oute|[uU]rl|[eE]ndpoint|[pP]refix)s?(?:\.\w+)*)$")
@@ -12,9 +14,50 @@ ADDRESS = re.compile(r"(?:[A-Z]+ )?[/*]")  # Go's own server names the method in
 PIECE = re.compile(r"\s*(?:(?P<text>[rRfFbB]{0,2}[\"'`])|(?P<name>[A-Za-z_$][\w$]*(?:(?:\.|::)\w+)*))")
 FILLED = {"`": re.compile(r"\$\{\s*([\w$.]+)\s*\}"), "f": re.compile(r"\{\{|\}\}|\{\s*([\w.]+)\s*\}")}  # What a template puts in, and a text of Python that is marked with an `f`.
 
+PREFIXED = re.compile(r"\s*(?:(?:url_)?prefix|(?P<path>path))\s*=(?!=)\s*")
+SPREAD = re.compile(r"\s*(?:\*\*|\.\.\.)\s*(?P<name>[\w$.]*)")
+MAY_BEGIN = re.compile(r"[\"'](?:@koa/|koa|elysia)")  # Express's `Router(options)` takes no address.
+TAKES = re.compile(r"(?:\b(?:\w*(?:Router|Blueprint)|Elysia))\s*(?:<[^()]*>\s*)?\Z")  # What takes the address with which it begins; an application takes none.
+
+SETTING = re.compile(r"\b(?:(?:process|import\.meta|Deno|Bun)\.env|env)\b")
+
 
 def join_address(prefix: str, path: str) -> str:
     return "/" + "/".join(part.strip("/") for part in (prefix, path) if part.strip("/")) if prefix else path
+
+
+def beginning(code: Code, opening: int) -> str:
+    """The address with which a router begins, as the call says that makes it: `new Router({ prefix: "/orders" })`, `APIRouter(prefix="/orders")`. What may
+    say one that this file doesn't show, as in `new Router(options)`, stands in it by its name."""
+    maker, found = code.bare[max(0, opening - 60):opening], ""
+    for span in code.parts(opening):
+        if code.python:
+            if key := PREFIXED.match(code.bare, *span):
+                found = "".join(addresses(code, key.end(), span[1], True)[:1]) if not key["path"] or maker.rstrip().endswith("amespace") else found
+            elif (spread := SPREAD.match(code.bare, *span)) and TAKES.search(maker):
+                found = f"${{{spread['name'] or 'options'}}}"
+        elif code.bare[span[0]] == "{":
+            for start, end in code.parts(span[0]):
+                if key := re.compile(r"[\"']?prefix[\"']?\s*(?P<sign>:|\Z)").match(code.text, start, end):
+                    found = "".join(addresses(code, key.end() if key["sign"] else start, end, True)[:1])
+                elif (spread := SPREAD.match(code.bare, start, end)) and TAKES.search(maker):
+                    found = f"${{{spread['name'] or 'options'}}}"
+        elif TAKES.search(maker) and MAY_BEGIN.search(code.text) and re.fullmatch(r"[\w$.]+", name := code.bare[slice(*span)].strip()):
+            text = text_of(code, f"{name}.prefix", span[0])
+            found = f"${{{name}.prefix}}" if text is None else text
+    return found
+
+
+def _setting(code: Code, name: str, at: int) -> bool:
+    """Whether a name stands for a setting of the environment, as `process.env.BASE` and `const base = env("BASE")` do, and not for what a caller gives."""
+    if SETTING.match(name):
+        return True
+    try:
+        given = meaning(code, name, at)
+    except Unsure:
+        return False
+    start = value(code, given.end) if given and given.how == "assigned" else None
+    return start is not None and bool(SETTING.search(code.bare, start, code.until(start)))
 
 
 def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
@@ -45,8 +88,12 @@ def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
         rest = code.bare[at:end].lstrip()
         if not rest:
             return [path] if loose or named or ADDRESS.match(path) else []
-        if rest.startswith(("||", "??")):  # `BASE || "/api"`: what stands there unless someone sets another.
-            return addresses(code, end - len(rest[2:].lstrip()), end, loose) if path.startswith("${") else [path]
+        if rest.startswith(("||", "??")) and not path.startswith("${"):
+            return [path]
+        if rest.startswith(("||", "??")):
+            loose = loose or named
+            if piece["name"] and _setting(code, piece["name"], start):  # `process.env.BASE || "/api"`: what stands there unless someone sets another.
+                return addresses(code, end - len(rest[2:].lstrip()), end, loose)
         if beside := piece["text"] and re.match(r"[rRfFbB]{0,2}[\"']", rest):  # `r"^orders/" r"(?P<id>\d+)/$"`
             at = end - len(rest)
         elif rest.startswith("+"):

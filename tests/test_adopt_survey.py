@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cProfile
 import time
 
 import pytest
@@ -198,7 +199,7 @@ DECLARED = {
         "packages/auth/server/index.ts": 'import { orders } from "bills/orders";\nimport { twoFactor } from "./routes/two-factor";\nexport const auth = new Hono().route("/two-factor", twoFactor).route("/bills", orders);\n',
         "packages/auth/server/routes/two-factor.ts": 'export const twoFactor = new Hono().post("/setup", (c) => c.json({}));\n', "packages/bills/src/orders.ts": 'export const orders = new Hono().get("/open", (c) => c.json({}));\n',
         "apps/web/router.ts": 'import { auth } from "@shop/auth/server";\nconst app = new Hono();\napp.route("/api/auth", auth);\nexport default app;\n',
-        "apps/web/main.ts": 'import app from "./router";\nconst inner = new Hono().get("/state", (c) => c.json({}));\nconst server = new Hono();\nserver.route(basePath || "/", app);\nserver.route(process.env.INNER ?? "/inner", inner);\n'}, ["GET /inner/state", "POST /api/auth/two-factor/setup", "GET /api/auth/bills/open"]),
+        "apps/web/main.ts": 'import app from "./router";\nconst inner = new Hono().get("/state", (c) => c.json({}));\nconst basePath = process.env.BASE_PATH;\nconst server = new Hono();\nserver.route(basePath || "/", app);\nserver.route(process.env.INNER ?? "/inner", inner);\n'}, ["GET /inner/state", "POST /api/auth/two-factor/setup", "GET /api/auth/bills/open"]),
     "pages whose addresses are constants": ({"package.json": '{"dependencies": {"react-router-dom": "6"}}', "src/paths.ts": "export const RoutePaths = {\n  LAYERS: '/layers/list/',\n  TAGS: '/tags/',\n};\n", "src/api.ts": "export const Api = { TAGS: '/api/v1/tags/' };\n",
         "src/routes.tsx": "import { RoutePaths } from 'src/paths';\nexport const routes = [\n  { path: RoutePaths.LAYERS, Component: Layers },\n];\nexport const more = <Route path={RoutePaths.TAGS} element={<Tags />} />;\n"}, ["page /layers/list", "page /tags"]),
     "SQL that a page shows": ({"src/Sample.tsx": "export function Sample() {\n  return <Code text={'CREATE TABLE memories (id int)'} />;\n}\n"}, []),
@@ -324,7 +325,7 @@ HUNG = {
          "server.ts": "import { orders } from './orders'\nconst fastify = Fastify()\nfastify.register(orders, { prefix: '/v1/orders' })\nfastify.register(async (api) => {\n  api.get('/ping', async () => 1)\n}, { prefix: '/inner' })\n"},
         ["DELETE /v1/orders/:id", "GET /inner/ping"]),
     "nest, under one address for all": (
-        {"package.json": '{"dependencies": {"@nestjs/core": "11"}}', "main.ts": "app.setGlobalPrefix('api');\n", "orders.ts": "@Controller('orders')\nexport class Orders {\n  @Get(':id')\n  one() {}\n}\n"},
+        {"package.json": '{"dependencies": {"@nestjs/core": "11"}}', "main.ts": "app.setGlobalPrefix('api');\n", "app.module.ts": "@Module({ controllers: [Orders] })\nexport class AppModule {}\n", "orders.ts": "import { Controller, Get } from '@nestjs/common';\n@Controller('orders')\nexport class Orders {\n  @Get(':id')\n  one() {}\n}\n"},
         ["GET /api/orders/:id"]),
     "fastapi": (
         {"settings.py": 'class Settings:\n    API: str = "/api/v1"\n\n\nsettings = Settings()\n', "users.py": 'public = APIRouter()\nadmin = APIRouter(prefix="/admin")\n@public.get("/profile/{name}")\ndef profile(name): ...\n@admin.delete("/users/{id}")\ndef remove(id): ...\n',
@@ -479,9 +480,10 @@ def test_a_name_that_several_files_use_says_its_file(tmp_path):
 
 
 def test_what_only_shows_the_product_is_left_out_and_said(tmp_path):
-    write(tmp_path, {"server.js": 'const app = express();\napp.get("/orders", list);', "examples/demo/server.js": 'const app = express();\napp.get("/demo", list);', "tests/server.test.js": 'app.get("/fake", x)'})
+    write(tmp_path, {"server.js": 'const app = express();\napp.get("/orders", list);', "shop/snippets/api.js": 'const app = express();\napp.get("/snippets", list);',
+                     "examples/demo/server.js": 'const app = express();\napp.get("/demo", list);', "tests/server.test.js": 'app.get("/fake", x)'})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
-    assert [way.name for way in ways] == ["GET /orders"]
+    assert [way.name for way in ways] == ["GET /orders", "GET /snippets"]
     assert gaps == ["1 way in under examples left out: they show the product, they are not it."]
 
 
@@ -638,6 +640,28 @@ def test_many_functions_of_one_name_take_no_longer_than_their_number(tmp_path):
     assert {way.behind for way in ways} == {"shop/views.py:1"} and len(ways) == 300 and time.process_time() - started < 15  # Under a second here.
 
 
+# Projects of many parts, each with the code of one part and that of the program that hangs up all of them.
+MANY = {
+    "Django's apps": lambda parts: {"shop/__init__.py": "", "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n",
+        "shop/urls.py": "from django.urls import include, path\nurlpatterns = [" + ", ".join(f"path('part{one}/', include('part{one}.urls'))" for one in parts) + "]\n",
+        **{f"part{one}/{name}.py": text for one in parts for name, text in (("urls", "from django.urls import path\nfrom . import views\nurlpatterns = [path('', views.index)]\n"), ("views", "def index(request): ...\n"))}},
+    "Fastify's plugins": lambda parts: {"package.json": '{"dependencies": {"fastify": "5"}}',
+        "app.js": "const app = require('fastify')();\n" + "".join(f"app.register(require('./part{one}'), {{ prefix: '/part{one}' }});\n" for one in parts) + "app.listen({ port: 3000 });\n",
+        **{f"part{one}.js": "module.exports = async (app) => {\n  app.get('/', list);\n  app.get('/:id', show);\n};\n" for one in parts}}}
+
+
+@pytest.mark.parametrize("kind", MANY)
+def test_twice_as_many_parts_take_twice_the_work(tmp_path, kind):
+    """Counted in calls, which stay the same however busy the computer is."""
+    def calls(number):
+        write(tmp_path / str(number), MANY[kind](range(number)))
+        counted = cProfile.Profile()
+        assert len(counted.runcall(forge.adopt_ways.find, tmp_path / str(number))[1]) >= number
+        return sum(one.callcount for one in counted.getstats())
+
+    assert calls(120) < calls(60) * 2.6
+
+
 STAFF = {"urls.py": "\n".join(['urlpatterns = [', *(f'    path("{path}", view),' for path in (
     "accounts/login/", "accounts/register/", "accounts/orders/", "password-reset/", "dashboard/login/", "dashboard/orders/", "dashboard/orders/<int:pk>/", "api/current/user/password", *(f"dashboard/page{number}/" for number in range(30)))), "]"]),
          "models.py": "class Order(models.Model):\n    pass\nclass Benefit(models.Model):\n    pass\n"}
@@ -663,6 +687,12 @@ def test_sign_in_is_one_area_wherever_its_pages_stand(tmp_path):
     *(({"shop/urls.py": "from django.conf.urls.i18n import i18n_patterns\nfrom django.urls import path\nfrom . import views\nurlpatterns = i18n_patterns(path('', views.home), path('offers/<slug:slug>/', views.page))\n",
         "shop/views.py": "def home(request): ...\ndef page(request, slug): ...\n", "tests/test_shop.py": f"def test_it(client):\n    {asked}\n"}, f"ALL /${{language}}/{name}", tested)
       for asked, name, tested in (("client.get(f'/offers/{slug}/')", "offers/<slug:slug>/", True), ("client.get('/orders/')", "offers/<slug:slug>/", False), ("client.get('/')", "", True), ("'/'.join(words)", "", False))),
+    *(({"package.json": EXPRESS, "app.js": 'const app = require("express")();\napp.get("/", home);\napp.post(`/${config.hook}`, receive);\n', "tests/app.test.js": f"test('it', async () => {{\n  {asked};\n}});\n"}, name, tested)
+      for asked, name, tested in (
+          ('await request(app).get("/")', "GET /", True), ('await page.goto("/")', "GET /", True), ('await client.getAsync("/")', "GET /", True), ('await app.request("/")', "GET /", True), ('fetch("/")', "GET /", True),
+          ('budget("/", 3)', "GET /", False), ('new Widget("/")', "GET /", False), ('widgetPath("/")', "GET /", False), ('headers.get("/")', "GET /", False), ('cookies.get("/")', "GET /", False), ('nock("http://api.test").get("/")', "GET /", False),
+          ('await request(app).post("/")', "POST /${config.hook}", False))),
+    ({"go.mod": "module x\n", "app.go": 'package a\nfunc run() { g.GET("/", list) }', "app_test.go": 'package a\nfunc Test() { r := httptest.NewRequest(http.MethodGet, "/", nil) }'}, "GET /", True),
     ({"config.py": "from django.urls import path\nurlpatterns = [path('done/', pick())]\n", "tests/test_done.py": "config = {}\n"}, "ALL /done/", False)])
 def test_whether_a_test_names_a_way_in(tmp_path, files, name, tested):
     write(tmp_path, files)

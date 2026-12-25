@@ -12,6 +12,7 @@ CHI = {"go.mod": "module shop\nrequire github.com/go-chi/chi/v5 v5.2.0\n"}
 APP = "const express = require('express');\nconst app = express();\n"
 ROUTER = "const router = require('express').Router();\nrouter.get('/list', list);\nmodule.exports = router;\n"
 ORDERS = "import { Controller, Get } from '@nestjs/common';\n@Controller('orders')\nexport class OrdersController {\n  @Get(':id')\n  one() {}\n}\n"
+OPENED = {"package.json": NEST, "src/orders.controller.ts": ORDERS, "src/app.module.ts": "import { OrdersController } from './orders.controller';\n@Module({ controllers: [OrdersController] })\nexport class AppModule {}\n"}
 STATUS = "from fastapi import APIRouter, FastAPI\napp = FastAPI()\n"
 AXUM = {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n'}
 ROWS = "use axum::{routing::get, Router};\npub fn router() -> Router { Router::new().route(\"/{id}\", get(one)) }\nasync fn one() {}\n"
@@ -123,9 +124,12 @@ FOLLOWED = {
         {"main.py": STATUS + "class Config:\n    prefix: str = '/api'\n    def __init__(self, prefix=None): ...\none = Config(prefix=load())\ntwo = Config()\ntwo.prefix = load()\nrouter = APIRouter()\n@router.get('/orders')\ndef orders(): ...\napp.include_router(router, prefix=one.prefix)\napp.include_router(router, prefix=two.prefix)\n"},
         ["GET /${one.prefix}/orders", "GET /${two.prefix}/orders"]),
     "Nest's prefix from a constant": (
-        {"package.json": NEST, "src/main.ts": "import { API } from './constants';\napp.setGlobalPrefix(API);\n", "src/constants.ts": "export const API = 'api';\n", "src/orders.controller.ts": ORDERS}, ["GET /api/orders/:id"]),
+        {**OPENED, "src/main.ts": "import { API } from './constants';\napp.setGlobalPrefix(API);\n", "src/constants.ts": "export const API = 'api';\n"}, ["GET /api/orders/:id"]),
+    "Nest's controllers in a list with a type": (
+        {**OPENED, "src/app.module.ts": "import { controllers } from './controllers';\n@Module({ controllers: [...controllers] })\nexport class AppModule {}\n",
+         "src/controllers.ts": "import { OrdersController } from './orders.controller';\nexport const controllers: Type<unknown>[] = [OrdersController];\n"}, ["GET /orders/:id"]),
     "Nest's versions in a header": (
-        {"package.json": NEST, "src/main.ts": "app.enableVersioning({ type: VersioningType.HEADER, header: 'X-Version' });\n", "src/orders.controller.ts": ORDERS}, ["GET /orders/:id"]),
+        {**OPENED, "src/main.ts": "app.enableVersioning({ type: VersioningType.HEADER, header: 'X-Version' });\n"}, ["GET /orders/:id"]),
     "a second router of the same name": (
         {"package.json": EXPRESS, "app.js": APP + "const admin = express.Router();\nadmin.get('/stats', list);\nfunction addOpen(admin) {\n  admin.get('/open', list);\n}\naddOpen(app);\napp.use('/admin', admin);\n"},
         ["GET /admin/stats", "GET /open"]),
@@ -228,9 +232,24 @@ UNREAD = {
         {"shop/__init__.py": "", "shop/main.py": STATUS + "from shop.orders import router\noptions = load()\napp.include_router(router, **options)\n", "shop/orders.py": "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get('/{id}')\ndef one(id): ...\n"},
         ["GET /{id}"], ["GET /{id}"], "shop/orders.py:3"),
     "Nest's prefix from its settings": (
-        {"package.json": NEST, "src/main.ts": "app.setGlobalPrefix(config.get('PREFIX'));\n", "src/orders.controller.ts": ORDERS}, None, 1, "src/orders.controller.ts:4"),
+        {**OPENED, "src/main.ts": "app.setGlobalPrefix(config.get('PREFIX'));\n"}, None, 1, "src/orders.controller.ts:4"),
     "Nest's versions in the address": (
-        {"package.json": NEST, "src/main.ts": "app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });\n", "src/orders.controller.ts": ORDERS}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4"),
+        {**OPENED, "src/main.ts": "app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });\n"}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4"),
+    "an application that a package hangs below an address": (
+        {"package.json": '{"dependencies": {"koa": "3", "@koa/router": "14", "koa-mount": "4"}}', "server/web.ts": "import Koa from 'koa';\nimport mount from 'koa-mount';\nimport orders from './orders';\nconst app = new Koa();\napp.use(mount('/orders', orders));\napp.listen(3000);\n",
+         "server/orders/index.ts": "import Koa from 'koa';\nimport Router from '@koa/router';\nconst app = new Koa();\nconst router = new Router();\nrouter.get('/all', async (ctx) => {\n  ctx.body = [];\n});\napp.use(router.routes());\nexport default app;\n"},
+        ["GET /all"], ["GET /all"], "server/orders/index.ts:5"),
+    "decorators of the project's own": (
+        {**OPENED, "src/main.ts": "const app = await NestFactory.create(AppModule);\n", "src/orders.controller.ts": ORDERS.replace("@nestjs/common", "@shop/decorators")}, ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4"),
+    "a controller of Nest that no module lists": (
+        {**OPENED, "src/main.ts": "const app = await NestFactory.create(AppModule);\n", "src/old.controller.ts": ORDERS.replace("Orders", "Old").replace("orders", "old")}, ["GET /orders/:id", "GET /old/:id"], ["GET /old/:id"], "src/old.controller.ts:4"),
+    "a procedure of tRPC, whose routers are not followed": (
+        {"api/orders.ts": "export const getOrderRoute = publicProcedure.query(one);\n", "api/index.ts": "export const app = router({ orders: router({ get: getOrderRoute }) });\n"}, ["procedure getOrderRoute"], ["procedure getOrderRoute"], "api/orders.ts:1"),
+    "a part of a page, which others hand out": (
+        {"package.json": '{"dependencies": {"next": "16"}}', "packages/pay/pages/setup/_getServerSideProps.ts": "export const getServerSideProps = async (ctx) => ({ props: {} });\n"}, None, 1, "packages/pay/pages/setup/_getServerSideProps.ts:1"),
+    "a router that a function in a function is given": (
+        go('\tr.Mount("/api", health.Routes())\n\thttp.ListenAndServe(":3000", r)\n', health='package health\nimport "github.com/go-chi/chi/v5"\nfunc Routes() chi.Router {\n\tr := chi.NewRouter()\n\tadd := func(r chi.Router) {\n\t\tr.Get("/runs", list)\n\t}\n'
+           '\tr.Route("/repos", func(r chi.Router) {\n\t\tadd(r)\n\t})\n\treturn r\n}\n'), ["GET /runs", "command shop"], ["GET /runs"], "health/health.go:6"),
     "Nest's modules under addresses of their own": (
         {"package.json": NEST, "src/main.ts": "bootstrap();\n", "src/app.module.ts": "@Module({ imports: [RouterModule.register([{ path: 'admin', module: OrdersModule }])] })\nexport class AppModule {}\n", "src/orders.controller.ts": ORDERS},
         ["GET /orders/:id"], ["GET /orders/:id"], "src/orders.controller.ts:4"),

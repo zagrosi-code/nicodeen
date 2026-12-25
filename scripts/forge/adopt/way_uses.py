@@ -35,7 +35,6 @@ CAST = re.compile(r"!(?!=)|\s+(?:as|satisfies)\s+(?:typeof\s+)?[\w$.]+(?:<[^;()=
 GENERIC = re.compile(r"<[^<>(){};]*(?:<[^<>]*>[^<>(){};]*)*>\Z")
 COMPARED = re.compile(r"[=!]==?|&&|\?(?![.?:])|(?:instanceof|is|and)\b")
 RETURNED = re.compile(r"(?<![\w$.])(?:return|yield)\b")
-REQUIRED = re.compile(r"(?<![\w$.])(?P<how>require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)")
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 TEXT = re.compile(r"[rRbBfFuU]{0,2}[\"'`]")
 PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address beside a router.
@@ -128,7 +127,7 @@ class Uses:
 
     def _behind(self, file: str, code: _scanned_code.Code, start: int, end: int, path: Path) -> tuple[int, Path] | None:
         """Where an expression ends with the members and calls behind it that lead on to the router, None where they lead to something else."""
-        bare, kind = code.bare, "script" if code.script else code.suffix
+        bare, kind, asked = code.bare, "script" if code.script else code.suffix, (file, start, end, path)
         while True:
             opened, member, index = CALLED.match(bare, end), MEMBER.match(bare, end), INDEX.match(bare, end)
             if not code.python and (cast := CAST.match(bare, end)):
@@ -168,6 +167,8 @@ class Uses:
                     if self._beside(file, code, next(code.around(start), None), start):
                         self._stop(file, start)
                     return None  # What a package made of the router has more to it.
+                elif name == "basePath" and start != self.made.start and not MEMBER.match(bare, close):
+                    self._stop(file, end)  # `const api = app.basePath("/api")` has an address that the routes on it don't show.
                 elif spans and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name in ("basePath", "prefix") and code.script and self._text(code, spans):
                     end = close
                 elif name in _words.KEEPS or name == "ServeHTTP":
@@ -175,6 +176,7 @@ class Uses:
                         self._stop(file, end)
                     return None
                 elif (name in _words.OTHER[kind] | _words.SAME[kind] or code.script and name in self.hangers.routers.decorated or kind == ".go" and _meanings.GIVES.match(bare, close)) and not (start == self.made.start and file == self.made.file and spans and name not in ("listen", "Run")):
+                    self.hangers.idle.add(asked)
                     return None  # And `engine.RemoveExtraSlash = true` sets a field.
                 else:
                     self._stop(file, end)
@@ -297,7 +299,7 @@ class Uses:
         if code.suffix == ".go":
             places = self.sources.go.called(file, opening)
             return places[0] if len(places) == 1 else None
-        if required := REQUIRED.fullmatch(code.text, begins, before(code, opening)):
+        if required := _module_files.REQUIRED.fullmatch(code.text, begins, before(code, opening)):
             other = self.modules.file(self.modules.script(required["path"], file), file)
             whole = _script_names.WHOLE.search(self.sources.read(other).bare) if other else None
             return (other, whole.end()) if whole else None
@@ -308,7 +310,7 @@ class Uses:
         head = re.match(r"[\w$]*", called)[0]
         if code.suffix == ".go":
             return head not in self.sources.go.imports(file) or self.sources.go.package(head, file) is not None or bool(_meanings.near(code, head, begins))
-        if required := REQUIRED.match(code.text, begins):
+        if required := _module_files.REQUIRED.match(code.text, begins):
             return self.modules.script(required["path"], file).startswith("/")
         return not self.modules.imports(file).get(head, ("/", ""))[0] or self.modules.imports(file).get(head, ("/", ""))[0].startswith("/")
 
@@ -433,10 +435,11 @@ class Uses:
         for other in (one for one in near if one.endswith(suffixes) and name in self.sources.code.get(one, "")):
             code = self.sources.read(other)
             for start in code.words.get(name, ()):
-                front, end = before(code, start), start + len(name)
+                front, end, begins = before(code, start), start + len(name), code.begins(start + len(name))
+                if other != self.made.file and (other, begins, end, path) in self.hangers.idle:
+                    continue
                 if code.bare[front - 1:front] != "." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and re.compile(r"\(\s*\)").match(code.bare, end):
                     continue  # It gets a value here, or it is a method.
-                begins = code.begins(end)
                 holder = re.sub(r"\s", "", code.bare[begins:front - 1])
                 read = self.hangers.followed[other].get(begins, [])
                 if read and all(part.sure and not self._holds(part, code.bare[begins:end]) for part in read):
@@ -464,28 +467,26 @@ class Uses:
             return
         self.seen.add((file, name, path))
         for other in self.modules.importers.get("/" + _module_files.MODULE.sub("", file), ()):
-            code, statements = self.sources.read(other), self.modules.statements(other) if other != file else ()
-            for one in statements:
-                for local, (module, own) in one.names.items():
-                    if (way := self._way(file, name, path, module, own, other)) is None:
-                        continue
-                    if one.exported:
-                        self._out(other, local, way)
-                        continue
-                    head, *rest = local.split(".")
-                    place = next((given.start for given in _meanings.mentions(code, head) if one.start <= given.start < one.end), None)
-                    if place is None:
-                        self._stop(other, one.start)
-                    self._name(other, head, place, (*rest, *way))
+            code = self.sources.read(other)
+            for one, local in self.modules.taken(other).get(file, ()) if other != file else ():
+                if (way := self._way(file, name, path, *one.names[local], other)) is None:
+                    continue
+                if one.exported:
+                    self._out(other, local, way)
+                    continue
+                head, *rest = local.split(".")
+                place = next((given.start for given in _meanings.mentions(code, head) if one.start <= given.start < one.end), None)
+                if place is None:
+                    self._stop(other, one.start)
+                self._name(other, head, place, (*rest, *way))
             if name not in ("default", "=") and any(self.modules.file(star, other) == file for star in self.modules.stars(other)):
                 if code.python:
                     self._mentioned(other, code, name, None, path)
                 self._out(other, name, path)
-            for found in REQUIRED.finditer(code.text) if code.script else ():
-                if self.modules.file(self.modules.script(found["path"], other), other) == file and not any(one.start <= found.start() < one.end for one in statements):
-                    if found["how"] == "import" and word(code, before(code, found.start())) != "await":
-                        self._stop(other, found.start())
-                    self._follow(other, found.start(), found.end(), path if name in ("=", "default") else (name, *path))
+            for found in self.modules.required(other).get(file, ()) if code.script else ():
+                if found["how"] == "import" and word(code, before(code, found.start())) != "await":
+                    self._stop(other, found.start())
+                self._follow(other, found.start(), found.end(), path if name in ("=", "default") else (name, *path))
 
     def _way(self, file: str, name: str, path: Path, module: str, own: str, near: str) -> Path | None:
         """The path to the router from what a file takes from a module under a name, None where that is something else."""

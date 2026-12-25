@@ -235,6 +235,8 @@ class Mounts(Whole):
             else:
                 paths, sure = self._front(name, code, *spans[0])
                 paths, hung = (paths, hung) if paths else ([""], spans)
+            if base := _script_routes.based(code, opening):
+                paths = [_addresses.join_address(base, path) for path in paths]
             hung = [one for start, end in hung for one in (code.parts(start) if code.bare[start] == "[" else [(start, end)]) if not ALLOWED.match(code.bare, *one)]
             for start, end in hung[:-1]:  # `app.use("/shop", carts, orders)`, where what is no router runs in front of the last.
                 word = NAMED.fullmatch(code.bare, start, end)
@@ -256,7 +258,9 @@ class Mounts(Whole):
             given = own if "plugin" in own else code.entries(spans[1][0]) if len(spans) > 1 and code.bare[spans[1][0]] == "{" else {}
             routes = given.get("routes", (0, 0))
             prefix = given.get("prefix") or (code.entries(routes[0]).get("prefix") if code.bare[routes[0]:routes[1]].startswith("{") else None)
-            yield *(own.get("plugin") or (start, end)), _addresses.addresses(code, *prefix, True) if prefix else [""], bool(prefix) or len(spans) < 2 or code.bare[spans[1][0]] == "{"
+            held = start if "plugin" in own else spans[1][0] if len(spans) > 1 else 0
+            spread = any(code.bare.startswith("...", one) and (not prefix or one > prefix[0]) for one, _ in (code.parts(held) if code.bare[held] == "{" else ()))  # It can hold another.
+            yield *(own.get("plugin") or (start, end)), _addresses.addresses(code, *prefix, True) if prefix else [""], not spread and (bool(prefix) or len(spans) < 2 or code.bare[held] == "{")
 
     def _hang_script(self, name: str, code: _scanned_code.Code, match: re.Match[str], paths: list[str], sure: bool, start: int, end: int, shown: bool = False) -> None:
         """Hang what this part of a script names: a router, the function or class that makes one, or what is written there."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -17,41 +18,57 @@ CHANGES = re.compile(r"POST|PUT|PATCH|DELETE|ALL|action|mutation|command|form|me
 _WHO = r"(?i:auth|user|session|login|logged|admin|token|jwt|permission|role|owner|access|member|signature|webhook|api_?key|identity|credential)"
 _ENVIRONMENT = r"\b(?:process\.env|import\.meta\.env|env|ENV|os\.environ|os\.getenv|settings|config)(?:\.get)?[.\[(]+[\"']?\w*(?:SECRET|TOKEN|KEY|PASSWORD)\w*"
 CHECK = re.compile("|".join((
-    # requireUser, is_admin, withAuth. `checkoutSession` and `issueToken` only begin like one, and `checkUserInput` asks something else.
-    r"\b(?!withCredentials\b|\w*(?i:captcha|csrf|xsrf|turnstile))"
+    # requireUser, is_admin, withAuth. `checkoutSession` and `issueToken` only begin like one, and `checkUserInput`, `IsErrUserNotExist` or `isLoginEnabled` ask something else.
+    r"\b(?!withCredentials\b|IsErr[A-Z]|[hH]as_?(?:[uU]sers|[aA]ny_?[uU]sers?)\b|[iI]s_?(?:[nN]ew|[fF]irst)_?[uU]ser|\w*(?i:captcha|csrf|xsrf|turnstile|(?:check|rate)_?limit|(?:enabled|supported)\b|(?:auth|authentication|login|credential|key)_?(?:type|method|enabled)|authori[sz]ation_?code))"
     rf"(?:[rR]equire[ds]?|[eE]nsure|[aA]ssert|[cC]heck|[vV]erify|[vV]alidate|[pP]rotect|(?<!\.)[wW]ith|[iI]s|[hH]as|[mM]ust|[oO]nly|[rR]estrict|[cC]an|[aA]llow)(?:(?=_|[A-Z])\w*?)?{_WHO}"
-    r"(?!\w*(?i:input|data|body|schema|email|name|exists|form|payload|agent|count|stats|ible|balance))\w*",
+    r"(?!\w*(?i:input|data|body|schema|email|name|exists|form|payload|agent|count|stats|ible|balance|limit|quota|validator))\w*",
     # It looks up who is calling: getServerSession(, getUser(request), currentUser, auth().
     r"\bget(?:Server|Current|User|Auth|Api|Iron|My|Active|Valid|Admin|Request|Safe|Cached|Optional|Login|App|Page|Route|Edge)+(?:Session|Identity|Principal|Viewer)\(",
     r"\bget(?:Session|Identity|Principal|Viewer)\(\s*(?:\)|\{|(?:Astro\.)?(?:req|request|ctx|c|event|context|cookies|headers)\b(?!\.(?:param|query|body)))",
     r"\bget_(?:current|auth|login|server|user)_(?:session|identity)\b|\bget_jwt(?:_identity)?\b|\bgetAuth\(\s*(?:req|request|c|ctx|context|event)\b",
-    r"\bget_?[A-Za-z_]*?(?i:user|account|auth)(?:_?(?i:id|info|claims|context|token|details|profile|from\w*|or\w*))?\(\s*(?:\)|(?:Astro\.)?(?:req|request|ctx|c|event|headers|cookies|token|auth|r)\b(?!\.(?:param|query|body)))",
+    r"\bget_?[A-Za-z_]*?(?i:user|account|auth)(?:_?(?i:id|info|claims|context|token|details|profile|from\w*)|_?[oO]r(?=_|[A-Z\d])\w*|ori[sz]ation_?(?i:header|data))?\(\s*(?:\)|(?:Astro\.)?(?:req|request|ctx|c|event|headers|cookies|token|auth|r)\b(?!\.(?:param|query|body)))",
     r"\badmin_view\(|\b\w*[cC]urrent_?[uU]ser\b|\b\w*(?:User|Auth|Claims|Session|Account|Identity|Principal)\w*From(?:Context|Request|Ctx)\b|\b(?:Claims|Identity)\b|\bclaims(?:\.(?:sub|get|role|user|email|scope)|\[)|\bvalidateRequest\(\s*\)|\b[aA]uth\s*\(|,\s*\[?\s*(?:\w+\.)*[aA]uth\s*[,\]]",
-    r"\b[aA]uth(?:enticat(?!ion)\w*|ori[sz](?!ation[\"']?\s*:)\w*|ed\w*|_?(?:[uU]ser|[gG]uard|[mM]iddleware|[cC]ontext|[aA]ction|[iI]nfo)\w*)",
-    r"\bauth\??\.(?!sign|create|delete|update|reset|send|exchange|set|on[A-Z]|admin\b|refresh|resend|handler|invite|link|list|generate|log[io]|register|verifyOtp|config|options|api\.sign)\w+",
+    r"\b[aA]uth(?:enticat(?!ion|ors\b|or_)\w*|ori[sz](?!ation[\"']?\s*:|(?:e|ation)_?(?i:ur[li]|code|endpoint|form|servers?|data)\b|\w*Enabled\b)\w*|ed\w*|_?(?:[uU]ser|[gG]uard|[mM]iddleware|[cC]ontext|[aA]ction|[iI]nfo)\w*)",
+    r"\bauth\??\.(?!(?i:sign|create|delete|update|reset|send|exchange|set|refresh|resend|handler|invite|link|list|generate|log[io]|register|config|options|provider|source|find|cookie|d?ldap|(?:no)?type\b|plain\b|names?\b|rename|is_?err)|on[A-Z]|admin\b|verifyOtp|api\.sign"
+    r"|(?:[gG]et|[hH]as|[eE]xists)\w*(?<!User)(?<!Session)(?<!Account)(?<!Token)(?:By|For)[A-Z])\w+",  # `auth.GetSourceByID` looks up a record that others can have.
     r"\b(?:ctx|context|request|req|event|locals|g|state|var)\??\.(?:auth|user|currentUser|userId|user_id|jwt|identity|principal|viewer|"
     r"session(?!\??\.(?!\w*(?i:user|id|admin|auth|logged|account|role|passport))))\b",
     # The names of decorators, middlewares and libraries that ask.
     r"\b(?i:log_?in|jwt|token|auth|roles?|permissions?|admin|staff|staff_member|superuser|api_?key|scopes?|user|session|access|member|owner|verified|mfa|otp)(?:_required|Required)\b",
     r"\b(?i:admin|auth|user|member|owner|staff|login|logged_?in|signed_?in)s?(?:_only|Only)\b|\bprotect(?:Route)?\b|\brestrictTo\b|\buser_passes_test\b|\bpermission_(?!classes\b)\w+",
-    r"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:new\s+)?\w*(?:Throttl|RateLimit|Captcha)\w*\s*(?:\(\s*\))?\s*\))[^()\n]*|\b(?!\w*(?:Throttl|RateLimit|Captcha))[A-Z]\w*Guard\b",
+    r"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:(?:new\s+)?\w*(?:Throttl|Limit|Captcha)\w*(?:\s*\(\s*\))?\s*(?:,\s*|(?=\))))*\))[^()\n]*|\b(?!\w*(?:Throttl|Limit|Captcha))[A-Z]\w*Guard\b",
     r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\b(?:express|koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)Middleware\b|\bgetToken\(\s*\{[^}]*\breq\b",
     r"\bconstruct_?[eE]vent\w*|\b(?:wh|svix|receiver|[wW]ebhooks?)\.(?:verify|unwrap)\b|\btimingSafeEqual\b|\bcompare_digest\b|\bConstantTimeCompare\b|\bhmac\b",
     r"\b(?i:protected|admin|authed|authenticated|private|user|member|org\w*|owner|staff|secure|signed_?in|logged_?in)_?[pP]rocedure\b|@[\w.]+\([^\n]*\bauth\s*=\s*(?!None\b)\w",
     r"\bHTTP(?:Bearer|Basic|Digest|AuthorizationCredentials)\b|\bAPIKey(?:Header|Query|Cookie)\b|\b[oO][aA]uth2_?\w*[sS]cheme\b",
     r"\b(?:Depends|Security)\(\s*(?!\w*(?i:service|repo|store|manager|dao|crud|settings|use_?case|db\b))(?:\w+\.)*\w*(?i:user|auth|admin|token|permission|role|login|principal|identity|api_?key|owner|member)\w*",
+    r"\bdependencies\s*=\s*\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]",  # `dependencies=[ServiceToken]`
     # It refuses someone. A comparison with 401 is about another server's answer.
-    r"(?<![=!<>]= )(?<![=!<>]=)\b40[13]\b|\bHTTP_40[13]_\w+|\b(?!reject)\w*(?i:unauthori[sz]ed|unauthenticated|forbidden|not_?authenticated|access_?denied|permission_?denied)\w*")))
+    r"(?<![=!<>]= )(?<![=!<>]=)\b40[13]\b|\bHTTP_40[13]_\w+|\b(?!reject|IsErr[A-Z])\w*(?i:unauthori[sz]ed|unauthenticated|forbidden|not_?authenticated|access_?denied|permission_?denied)\w*")))
 # The same in the text of strings: a header, a session's entry or a secret setting that the request is compared with.
 CHECK_TEXT = re.compile("|".join((
     r"\b(?:[gG]et|[hH]eaders?|getHeader|META)\s*(?:\(\s*(?:\w+\s*,\s*)?|\[\s*)[\"'`](?i:(?:http_)?authorization|[\w-]*(?:signature|secret|api[-_]key|auth[-_]token))[\"'`]\s*[\])](?!\s*=[^=])",
-    r"\b(?:session|cookies?(?:\(\s*\))?\)?)(?:\??\.[gG]et\(|\[)\s*[\"'][\w.-]*(?i:user|id\b|admin|auth|logged|session|token|jwt|sid)\w*[\"']",
+    r"\b(?:session|cookies?(?:\(\s*\))?\)?)(?:\??\.[gG]et\(|\[)\s*[\"'][\w.-]*(?i:user|id\b|admin|auth|logged|session|token|jwt|sid)\w*[\"'](?!\s*\]\s*=(?!=))",
     r"\b(?:c|ctx|context)\.(?:[gG]et|MustGet)\(\s*[\"'](?i:user\w*|jwtPayload|session\w*|auth\w*|account\w*|claims)[\"']",
     rf"{_ENVIRONMENT}[\"'\])]*\s*[!=]==?|[!=]==?\s*(?:f?[\"'`]Bearer \$?\{{\s*)?{_ENVIRONMENT}|\bCRON_SECRET\b|\bwrap\s*=\s*\"[^\"]*[aA]uth",
     r"\b(?:throw|raise|reject|abort|HTTPException|Error|Response|json|send|status|text)\b[^;\n\"'`]{0,60}[\"'`][^\"'`\n]{0,30}\b(?i:unauthori[sz]ed|unauthenticated|forbidden|not (?:authenticated|authori[sz]ed|(?:logged|signed) in)|(?:access|permission) denied)")))
 # What says that everyone may call: it is no check, whatever its words.
 PUBLIC = re.compile(r"\b(?:permission|authentication)_classes\s*[=(]\s*[\[(]*\s*(?:(?:\w+\.)*AllowAny\s*,?\s*)?[\])]+"
-                    r"|@(?:\w+\.)*(?:Public|IsPublic|AllowAnonymous|SkipAuth\w*|NoAuth\w*|public_route|allow_anonymous|auth_exempt)\b(?:\(\s*\w*\s*\))?")
+                    r"|@(?:\w+\.)*(?:Public|IsPublic|AllowAnonymous|SkipAuth\w*|NoAuth\w*|public_route|allow_anonymous|auth_exempt)\b(?:\(\s*\w*\s*\))?"
+                    r"|\ballowUnauthenticated\s*:\s*true\b")
+# NestJS's guide writes these guards so that they let everyone pass where no decorator, `@Roles("admin")`, says who may.
+TOLD = re.compile(r"\b\w*(Role|Permission|Scope(?!d)|Polic(?=y|ies)|Abilit(?=y|ies)|[PR]bac)\w*Guard\b")
+_INSIDE = r"(?:[^()\[\]{}]|[(\[{](?:[^()\[\]{}]|[(\[{](?:[^()\[\]{}]|[(\[{][^()\[\]{}]*[)\]}])*[)\]}])*[)\]}])*"
+# Words in the code that answers which ask nobody: what is switched off, `auth_required = False`, what sends everyone else on, `next(req.user ? "route" : undefined)`, what only
+# describes an answer, `@ApiForbiddenResponse()` and `responses={403: …}`, and what a method is called.
+ASKS_NOBODY = re.compile(r"\b\w+[\"']?(?:\s*:?=|:)\s*(?:[fF]alse|None|null|undefined)\b"
+                         r"|\bnext\(\s*(?!!)[^()?!=]*\?\s*[\"']route[\"'][^()]*\)"
+                         rf"|@Api\w*Response\({_INSIDE}\)|\bresponses\s*=\s*[\w.]*[(\[{{]{_INSIDE}[)\]}}]"
+                         r"|^[ \t]*(?:(?:public|private|protected|async|static|override)\s+)*(?!(?:if|for|while|switch|catch|return|await)\b)\w+(?=\s*\((?:[^(){};]|\([^()]*\))*\)\s*(?::[^;{}=]*)?\{)", re.MULTILINE)
+# What the function or class that answers is called, where it is written: at the left margin, or below its decorators.
+CALLED = re.compile(r"^(?:(?:export|default|async|unsafe|pub(?:\([^)\n]*\))?)\s+)*(?:(?:function\b\s*\*?|def|class|fn|func(?:\s*\([^()\n]*\))?)\s+(\w+)"
+                    r"|(?:const|let|var)\s+(\w+)(?=\s*(?::[^=\n]+)?=\s*(?:\w[\w.]*\(\s*)?(?:async\b|function\b|\(|\w+\s*=>)))"
+                    r"|\A\s*@[\s\S]*?^[ \t]*(?:async[ \t]+)?def[ \t]+(\w+)", re.MULTILINE)
 # Words that show it compares a record with the one who asks, once what the caller sent is taken out.
 OWNER = re.compile(r"\b(?:user|owner|account|org|organi[sz]ation|tenant|team|workspace|author|creator|customer|member|company)_?id\b|\b(?:created|owned)_?by\b"
                    r"|\bauth\.uid\b|\b\w*owner(?:ship)?\b|=\s*(?:self\.)?request\.user\b|\b(?:session|user|claims|auth|current_?user)\??\.\w*(?:id|sub|email)\b", re.IGNORECASE)
@@ -98,9 +115,11 @@ class Door:
     owner: bool = field(init=False)
 
     def __post_init__(self) -> None:
-        whole = f"{self.text}\n{self.front}"
-        text = PUBLIC.sub(lambda match: " " * len(match[0]), whole)
-        asks = [found for found in (CHECK.search(_line_mutants.code(text, PurePosixPath(self.file).suffix.lower())), CHECK_TEXT.search(text)) if found]
+        whole, suffix = f"{self.text}\n{self.front}", PurePosixPath(self.file).suffix.lower()
+        text = PUBLIC.sub(lambda match: " " * len(match[0]), f"{self._asking(suffix)}\n{self.front}")
+        if "UseGuards(" in text:
+            text = TOLD.sub(lambda match: match[0] if re.search(rf"@(?:\w*|SetMetadata\(\s*[^()\s]*)(?i:{match[1]})\w*[\"']?\s*[(,]", text) else " " * len(match[0]), text)
+        asks = [found for found in (CHECK.search(_line_mutants.code(text, suffix)), CHECK_TEXT.search(text)) if found]
         self.check = short_code(whole[slice(*min(found.span() for found in asks))]) if asks else None
         named = {name for match in PARAMETER.finditer(self.path) for name in match.groups() if name}
         takes, self.owner = _whose(self.text.replace(self.path, ""), named)
@@ -110,6 +129,19 @@ class Door:
         self.takes_id = bool(named or takes or takes_first or ONE_ID.search(self.text) or any(ID.search(name) and not NOT_THEIRS.search(name) for name in self.sent)
                              or not self.path.startswith("/") and NAMED_ID.search(TAKES.split(self.text, maxsplit=1)[0]))
         self.path = _redaction.redact(self.path)
+
+    def _asking(self, suffix: str) -> str:
+        """The code that answers, with blanks for the words in it that sound like a check and ask nobody."""
+        blank = functools.partial(re.sub, r"[^\n]", " ")
+        text = ASKS_NOBODY.sub(lambda match: blank(match[0]), self.text)
+        own = [match.span(match.lastindex) for match in CALLED.finditer(text)]
+        called, at = "|".join(text[start:end] for start, end in own), own[0][0] if own and self.opening is not None else 0
+        for start, end in own:
+            text = text[:start] + blank(text[start:end]) + text[end:]
+        text = re.sub(rf"\b(?:{called})\b(?!\s*\()", lambda match: blank(match[0]), text[:at]) + text[at:]  # `app.get("/me", getUser)`
+        names = [rf"\b{re.escape(self.missing)}\b"] if self.missing and "." in self.missing else []  # `m.Get("/login", auth.SignIn)`
+        names += [rf"\breq\.{name}\b" for name in self.sent if suffix != ".py"]  # `app.param("user", find)` puts there whom the address names.
+        return re.sub("|".join(names), lambda match: blank(match[0]), text) if names else text
 
     @property
     def changes(self) -> bool:

@@ -28,6 +28,8 @@ EMBEDDED = re.compile(r"^\s*\*?(?P<type>(?:\w+\.)?\w+)\s*(?:_*`[^`\n]*`)?\s*$", 
 TYPED = r"[ \t]+(?:\.\.\.)?\*?(?P<type>[A-Za-z_][\w.]*)"
 KIND = re.compile(rf"(?:\s*,\s*\w+)*{TYPED}")  # What stands behind a name that is given a type: `list, get Handler`.
 GIVEN = re.compile(r"\w+(?P<more>(?:[ \t]*,[ \t]*[\w*.]+)*)[ \t]*:?=(?!=)[ \t]*")
+CONSTANT = re.compile(r"^const[ \t]+(?:(?P<open>\()|(?P<names>\w+(?:[ \t]*,[ \t]*\w+)*))", re.MULTILINE)
+CONSTANTS = re.compile(r"^[ \t]+(?P<names>\w+(?:[ \t]*,[ \t]*\w+)*)", re.MULTILINE)
 RETURN = re.compile(r"\breturn[ \t]+(?!nil\b)")
 STEPS = 8
 
@@ -80,6 +82,22 @@ class GoNames:
             code = self.read(file)
             found |= {match["name"]: (file, code.bare[match.end():code.end(match.start("open"))]) for match in STRUCT.finditer(code.bare)}
         return found
+
+    @functools.cache
+    def _constants(self, folder: str) -> frozenset[str]:
+        """The names that a package gives to texts and numbers for good."""
+        found = set()
+        for code in map(self.read, self.folders.get(folder, ())):
+            for match in CONSTANT.finditer(code.bare):
+                listed = CONSTANTS.finditer(code.bare, match.end(), code.end(match.start("open"))) if match["open"] else [match]
+                found.update(word for one in listed for word in re.findall(r"\w+", one["names"]))
+        return frozenset(found)
+
+    def constant(self, words: list[str], near: str) -> bool:
+        """Whether a file means a constant of the project by this, `unit.TypeIssues`, which is never a function."""
+        *front, name = words
+        folder = PurePosixPath(near).parent.as_posix() if not front else self.package(front[0], near) if len(front) == 1 and front[0] in self.imports(near) else None
+        return folder is not None and name in self._constants(folder)
 
     def places(self, words: list[str], near: str, at: int | None = None, steps: int = STEPS) -> list[Place]:
         """Where the function is written that a file calls so at this place, or at its top."""
@@ -135,9 +153,15 @@ class GoNames:
         given = _meanings.meaning(self.read(file), name, at)
         if not given or given.how == "declared":
             return None
-        if (given.first, given.last) == _meanings.WHOLE and any(_meanings.near(self.read(other), name) for other in self._others(file)):
+        if (given.first, given.last) == _meanings.WHOLE and (any(_meanings.near(self.read(other), name) for other in self._others(file)) or self._given_outside(PurePosixPath(file).parent.as_posix(), name)):
             raise Unsure(name)
         return given.start, given.end
+
+    @functools.cache
+    def _given_outside(self, folder: str, name: str) -> bool:
+        """Whether another package gives a variable of this one a value: `orders.List = open`."""
+        return name[:1].isupper() and any(self.package(match[1], other) == folder for held, files in self.folders.items() if held != folder for other in files
+                                          for match in re.finditer(rf"\b(\w+)\.{name}[ \t]*=(?!=)", self.read(other).bare))
 
     def _others(self, file: str) -> list[str]:
         """The other files of a package."""
