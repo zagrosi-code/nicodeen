@@ -104,6 +104,37 @@ def test_a_check_that_runs_no_changed_python_file_is_a_gap(project, tmp_path, mo
     assert not [gap for gap in review(project, "--", python, *command)["gaps"] if "was seen to load" in gap]
 
 
+@pytest.mark.parametrize("added", [True, False], ids=["added", "edited"])
+def test_a_test_may_replace_what_reads_files_while_it_imports_a_changed_module(project, added):
+    git_out(project, "checkout", "-q", "labels.py")
+    (project / "settings.py").write_text("def load(path):\n    with open(path) as text:\n        return text.read()\n")
+    (project / "sizes.py").write_text("import os\n\n\ndef size(path):\n    return os.stat(path).st_size\n")
+    (project / "tests/test_settings.py").write_text('''from unittest.mock import mock_open, patch
+
+
+@patch("builtins.open", new_callable=mock_open, read_data="blue")
+def test_load(opened):
+    from settings import load
+    assert load("shop.txt") == "blue"
+    opened.assert_called_once_with("shop.txt")
+
+
+@patch("os.stat")
+def test_size(stat):
+    from sizes import size
+    assert size("shop.txt") is stat.return_value.st_size
+    stat.assert_called_once_with("shop.txt")
+''')
+    if not added:
+        git_out(project, "add", ".")
+        git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "settings")
+        for name in ("settings.py", "sizes.py"):
+            (project / name).write_text((project / name).read_text() + "\n\nedited = True\n")
+    report = review(project, "--", sys.executable, "-m", "pytest", "-q", "-k", "not whitespace", "tests")
+    assert (report["reproduction"]["before"], report["reproduction"]["after"]) == (0, 0), report["reproduction"]
+    assert not [gap for gap in report["gaps"] if "was seen to load" in gap]
+
+
 def test_a_command_runs_on_copies_that_hold_a_link_to_a_source_and_one_that_is_no_utf_8(project):
     """Who uses the change can't be read from them, which is said, but both copies are whole."""
     symlink(project / "also.py", "labels.py", directory=False)

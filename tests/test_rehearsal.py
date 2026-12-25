@@ -180,6 +180,24 @@ def test_a_submodule_that_git_cannot_read_stops_no_rehearsal(stack):
     assert call("rehearse", *PAIR, "--", sys.executable, "-c", "pass")["success"]
 
 
+def test_a_merge_passes_whose_test_replaces_open_while_it_imports_a_changed_module(stack):
+    repo, call, base, *_ = stack
+    git(repo, "checkout", "-B", "parent", base)
+    save(repo, "settings.py", "def load(path):\n    with open(path) as text:\n        return text.read()\n")
+    save(repo, "test_settings.py", '''from unittest.mock import mock_open, patch
+
+
+@patch("builtins.open", new_callable=mock_open, read_data="blue")
+def test_load(opened):
+    from settings import load
+    assert load("shop.txt") == "blue"
+    opened.assert_called_once_with("shop.txt")
+''')
+    git(repo, "checkout", "main")
+    result = call("rehearse", *PAIR, "--", sys.executable, "-m", "pytest", "-q", "test_settings.py")
+    assert result["status"] == "passed" and "note" not in result, result
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs env")
 def test_a_check_that_shows_no_proof_of_the_merged_code_is_told(stack):
     """Where the project has other files of Python than the merge."""

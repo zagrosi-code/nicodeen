@@ -132,6 +132,17 @@ def _ended(argv, ran, timeout, folder):
     return row | ({"skipped": tests["skipped"]} if tests and tests["skipped"] else {})
 
 
+def _git_path(root, name):
+    """Where Git keeps a part of a repository, which for a worktree mostly is a folder that it shares."""
+    return os.fsdecode(provenance.git_bytes(root, "rev-parse", "--path-format=absolute", "--git-path", name))[:-1]
+
+
+def _shallow(root):
+    """The commits where the history of a shallow clone ends, as Git lists them. A whole one has no such list."""
+    listed = Path(_git_path(root, "shallow"))
+    return listed.read_text(encoding="utf-8") if listed.is_file() else ""
+
+
 def _lend_git(root, copy):
     """Let Git answer in a copy as in the project: with its commits, branches, index and settings for files, but in a repository without remotes and
     hooks that writes only here. A linter that asks Git for the files would find none otherwise, and pass. Returns a file that Git makes once it
@@ -141,15 +152,15 @@ def _lend_git(root, copy):
     settings = ["core.fsmonitor=false", *(setting.replace("\n", "=", 1) for setting in lent)]  # A monitor would outlive the copy.
     if provenance.git(root, "config", "--get", "core.hooksPath", check=False):  # Without one, a check may make hooks, as `pre-commit install` does.
         settings.append(f"core.hooksPath={own / 'hooks'}")
-    # Git shares no shallow project, but copies it: here just the commits.
-    whole = provenance.git(root, "rev-parse", "--is-shallow-repository").strip() == "false"
+    ends = _shallow(root)  # Git shares no shallow project, but copies it: here just the commits.
     provenance.git(root, "-c", "clone.defaultRemoteName=origin", "-c", "clone.rejectShallow=false", "-c", "protocol.file.allow=always", "clone",
-                   "--quiet", "--mirror", "--shared", "--template=", *([] if whole else ["--filter=tree:0"]),
+                   "--quiet", "--mirror", "--shared", "--template=", *(["--filter=tree:0"] if ends else []),
                    "--upload-pack=git -c 'safe.directory=*' -c uploadpack.allowFilter=true upload-pack",
                    *(f"--config={setting}" for setting in settings), "--", str(root), str(own))
-    objects = os.fsdecode(provenance.git_bytes(root, "rev-parse", "--path-format=absolute", "--git-path", "objects"))[:-1]
     # In quotes, a path there may hold a line break.
-    (own / "objects/info/alternates").write_bytes(os.fsencode(json.dumps(objects, ensure_ascii=False) + "\n"))
+    (own / "objects/info/alternates").write_bytes(os.fsencode(json.dumps(_git_path(root, "objects"), ensure_ascii=False) + "\n"))
+    if ends:  # From a worktree of a shallow project, Git makes a clone that takes itself for whole.
+        (own / "shallow").write_text(ends, encoding="utf-8", newline="\n")
     provenance.git(own, "config", "core.bare", "false")
     provenance.git(own, "config", "--remove-section", "remote.origin")
     if provenance.git(root, "symbolic-ref", "--quiet", "HEAD", check=False) is None:  # No branch is checked out, but a clone takes one that stands there.
@@ -183,8 +194,9 @@ def _run_checks(root, snapshot, checks, environment, args):
     inherited = sorted((name, value) for name, value in os.environ.items() if not name.startswith("GIT_")
                        and not project_copy.SECRET_NAME.search(name) and not project_copy.URL_CREDENTIALS.search(value))
     if environment and not _own_tools(root, snapshot, inherited):
-        # What Git can tell a check: every branch and tag, the commit and branch that are checked out, what is staged, and how it compares files.
-        git = [provenance.git(root, "for-each-ref"), provenance.git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=no"),
+        # What Git can tell a check: every branch and tag, where a shallow history ends, the commit and branch that are checked out, what is staged, and
+        # how it compares files.
+        git = [provenance.git(root, "for-each-ref"), _shallow(root), provenance.git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=no"),
                provenance.git(root, "config", "--get-regexp", LENT, check=False)]
         shared = [str(root), snapshot.digest(), git, environment, args.timeout, platform.system(), platform.machine(), inherited]
         keys = {argv: sha256(json.dumps([shared, argv, found]).encode()).hexdigest() for argv in checks if (found := inputs(root, argv))}

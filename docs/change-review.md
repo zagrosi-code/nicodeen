@@ -53,7 +53,8 @@ python3 "$helper" review-packet --planning-dir planning/page --performance-repor
 - Each side runs 3 to 25 times in its own copy, with the packages that the project has installed, in alternating
   order. Reset fixtures inside the workload and avoid live services.
 - Each side runs its own code, also where the command, `PATH` or another variable leads into the project, or
-  `pip install -e` does.
+  `pip install -e` does. A package of the project is the same on both sides where it is installed without `-e`, or, in
+  a Git worktree, from the main checkout.
 - A run is refused when both sides would use the project's own code: where the command or a variable still leads there,
   as `~/shop` does, or to a program that Git ignores, such as a build (let the command build it); where Python starts
   there, is given a file from there or imports one; and with `python -I` or `-E`, which would hide that. Other ignored

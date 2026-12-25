@@ -416,6 +416,37 @@ print(sitecustomize.name, [name for name in files if "sitecustomize" in name])""
     assert all(line.endswith("# pragma: no cover") for line in (place / "sitecustomize.py").read_text(encoding="utf-8").splitlines())
 
 
+@pytest.mark.parametrize("replaced", ["[(builtins, 'open')]", "[(os, 'stat')]", "[(os, 'lstat')]", "[(os.path, 'join')]", "everywhere"],
+                         ids=["open", "stat", "lstat", "join", "everywhere"])
+def test_what_a_test_replaces_while_it_imports_a_changed_module_is_only_its_own(tmp_path, replaced):
+    """As a mock of `open` is. For its `fs`, pyfakefs even goes through all modules, and replaces `os` and `open` wherever one has them."""
+    target, copy = tmp_path / "shop", tmp_path / "run/copy"
+    for folder in (target, copy):
+        folder.mkdir(parents=True)
+        (folder / "cart.py").touch()
+    place = load_zagrosi_module().python_in_copy.start(target, copy, ["cart.py"])
+    code = f"""import builtins, os, sys
+from unittest.mock import MagicMock, patch
+real, fake = [*map(id, (open, os, os.path, os.stat, os.path.realpath))], MagicMock()
+spared = os, os.path, sys.modules[os.name], sys.modules["_io"]  # An import needs them itself.
+everywhere = [(module, name) for module in [*sys.modules.values()] if module not in spared for name, value in [*vars(module).items()] if id(value) in real]
+for module, name in {replaced}:
+    patch.object(module, name, fake).start()
+import cart
+patch.stopall()
+assert not fake.mock_calls, fake.mock_calls"""
+    subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(place)}, cwd=copy, check=True)
+    assert (place / "proof").exists() and not (place / "used").exists()
+
+
+def test_a_file_that_many_programs_start_from_is_asked_about_once(tmp_path, monkeypatch):
+    guard, asked = load_zagrosi_module().python_in_copy, []
+    (tmp_path / "used").write_bytes(b"tool.py\0" * 300 + b"other.py\0")
+    monkeypatch.setattr(guard.project_copy, "_installed", lambda target, path: asked.append(path.name) or True)
+    guard.refuse_own_code(tmp_path, tmp_path, ())
+    assert asked == ["tool.py", "other.py"]
+
+
 COST = "import json\nprint(json.dumps(dict(workload='own', result=1, queries={})))\n"
 
 

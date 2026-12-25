@@ -15,7 +15,7 @@ import pytest
 from forge_test_helpers import SCRIPT, git_out, install_editable, load_zagrosi_module, run_raw, write_program
 from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, unreadable
 from test_verification_symlinks import symlink
-from test_workflow_brief import shop as shop, workflow, write
+from test_workflow_brief import commit, shop as shop, workflow, write
 
 PASS = [sys.executable, "-c", "pass"]
 ORDERS = [sys.executable, "-c", "import src.orders"]
@@ -30,11 +30,6 @@ def check(shop):
         path.write_text(json.dumps({"integration": PASS} | plan))
         return workflow(shop, "checks", "--plan", str(path), *argv, status=status)
     return run
-
-
-def commit(root):
-    git_out(root, "add", "-A")
-    git_out(root, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "change")
 
 
 def test_a_pass_counts_again_for_the_same_inputs_and_integration_always_runs(shop, check):
@@ -411,6 +406,23 @@ def test_a_check_may_make_hooks_and_a_commit_of_what_is_staged(shop, check, home
     git_out(shop, "add", "-A")
     commits, folder = check(checks=[["git", "write-tree"], ["git", "config", "core.hooksPath"]], status=1)["checks"]
     assert "why" not in commits and folder["exit"] == 1 and not folder["output"], (commits, folder)
+
+
+@pytest.mark.parametrize("worktree", [False, True], ids=["clone", "worktree"])
+def test_a_check_finds_the_commits_that_a_shallow_clone_has(shop, tmp_path_factory, worktree):
+    """Also in a worktree of it, whose own folder in Git does not tell where they end. Once there are more, an earlier pass no longer counts."""
+    write(shop, {"more.py": ""})
+    commit(shop)
+    root = tmp_path_factory.mktemp("clones") / "part"
+    git_out(shop, "clone", "-q", "--depth", "1", shop.as_uri(), str(root))
+    if worktree:
+        git_out(root, "worktree", "add", "-q", str(root := root.with_name("tree")))
+    one = "import subprocess, sys; sys.exit(len(subprocess.run(['git', 'log', '--format=%h'], capture_output=True, text=True).stdout.split()) != 1)"
+    plan = root.with_name("plan.json")
+    plan.write_text(json.dumps({"integration": PASS, "checks": [[sys.executable, "-c", one]], "environment": "locked"}))
+    assert workflow(root, "checks", "--plan", str(plan))["success"]
+    git_out(root, "fetch", "-q", "--unshallow")
+    assert workflow(root, "checks", "--plan", str(plan), status=1)["checks"][0]["exit"] == 1
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The stand-in for Git is a shell script")

@@ -14,9 +14,14 @@ from . import project_copy
 # finder that knows each package, as setuptools and editables write it: here both lead into the copy. What Python takes from the project all the same is
 # written down: the folder it starts in, the files it is given, and those it has imported or imports later, by whichever finder. Of the copy's files it
 # only tells that a changed one was among them, as a line for each would take as long as to load a small one. An audit hook would see more, but slow down
-# what is measured. This is a text that is run, and the file that runs it is marked, so that coverage counts none of it.
-START = """import os, site, sys
+# what is measured. A test may replace `open` or a part of `os` while it imports a module, and pyfakefs replaces them in every module, so this has its own
+# of both, in names that no module holds. It is a text that is run, and the file that runs it is marked, so that coverage counts none of it.
+START = """import os as shared, site, sys
 import _frozen_importlib as machinery
+os = type(shared)("os")
+vars(os).update(vars(shared), path=machinery.module_from_spec(shared.path.__spec__))
+shared.path.__spec__.loader.exec_module(os.path)
+os.path.os, open = os, open
 place, seen, roots, wanted = os.path.dirname(__file__), set(), {}, os.stat(target)
 
 def root(path):  # The project in a path, by whichever name: a disk may take it in other letters, and a mount shows it in a second place.
@@ -132,9 +137,9 @@ def start(target: Path, copy: Path, changed: Iterable[str] = ()) -> Path:
     too."""
     place = _place(copy)
     place.mkdir(exist_ok=True)
-    there = {os.path.realpath(copy / name) for name in changed if name.endswith(PYTHON) and (copy / name).is_file()}
-    lines = f"target, copy, changed = {os.path.realpath(target)!r}, {str(copy)!r}, {there!r}", f"exec({START!r})"
-    (place / "sitecustomize.py").write_text("".join(f"{line}  # pragma: no cover\n" for line in lines), encoding="utf-8")
+    names = {"target": os.path.realpath(target), "copy": str(copy),
+             "changed": {os.path.realpath(copy / name) for name in changed if name.endswith(PYTHON) and (copy / name).is_file()}}
+    (place / "sitecustomize.py").write_text(f"exec({START!r}, dict({names!r}, __file__=__file__))  # pragma: no cover\n", encoding="utf-8")
     for known in (*target.glob("*.egg-info"), *target.glob("*/*.egg-info")):
         led = copy / known.relative_to(target)
         if os.path.isdir(known) and led.parent.is_dir() and not led.exists():
@@ -150,7 +155,7 @@ def keep_first(argv: list[str], place: Path) -> list[str]:
 def refuse_own_code(target: Path, place: Path, shared: Iterable[str]) -> None:
     """Refuse a run in which Python used the target itself, other than what is installed there and the places that Git ignores and that are told."""
     used = place / "used"
-    for path in (target / name for name in os.fsdecode(used.read_bytes()).split("\0")[:-1]) if used.exists() else ():
+    for path in (target / name for name in dict.fromkeys(os.fsdecode(used.read_bytes()).split("\0")[:-1])) if used.exists() else ():
         if not project_copy._installed(target, path) and not any(path.is_relative_to(target / known) for known in shared):
             raise ValueError(f"Python used {path}, the project's own, in place of what the copy has. Either the command leads there, so name files from "
                              "the top folder, where it starts, or an editable install does and can't be led to the copy, such as one to a folder that "
