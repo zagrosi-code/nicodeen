@@ -1,6 +1,6 @@
 # Releases
 
-## 0.18.0 — see what a change did to every screen
+## 0.18.1 — see what a change did to every screen
 
 - Say “use nicodeen to show me what my change did to every screen”. [`design compare`](https://zagrosi-code-nicodeen.docs7.io/design#see-what-a-change-did-to-every-screen) opens each page as it was when your branch started and as it is now, at three widths and in the dark, and names what grew, moved, changed colour or words, came or went, and by how much. Screens that changed though nobody edited them come first, then what is wrong now and was not before.
 - What only follows is listed apart, once the browser has measured what it goes by: words that wrap beside a wider menu, cards that take the room that is left, stripes after a new row, or a chart that a script fits to a narrower card on a page whose words, data and scripts are as before. Anything else counts as a change, whether or not somebody can say why. A header that no longer stays in sight because somebody set `overflow: hidden` around it comes first.
