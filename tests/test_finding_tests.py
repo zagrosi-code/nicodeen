@@ -278,6 +278,7 @@ def test_a_test_called_after_a_file_where_its_language_puts_it(forge, tmp_path, 
     {"lib/shop/testing/tagged_logging.rb": "module TaggedLogging\n  def tagged_logger; end\nend\n", "lib/shop/tagged_logging.rb": "module TaggedLogging\n  def tagged_logger; end\nend\n",
      "test/tagged_logging_test.rb": f"{A_TEST['.rb']}TaggedLogging.new(tagged_logger)\n"},
     {"lib/desks/euro/price_quote.rb": "class PriceQuote\nend\n", "lib/desks/pound/price_quote.rb": "class PriceQuote\nend\n", "test/cases/letters/price_quote_test.rb": f"{A_TEST['.rb']}PriceQuote.new\n"},
+    {"lib/desks/euro/price_quote.rb": "class PriceQuote\nend\n", "lib/desks/pound/price_quote.rb": "class PriceQuote\nend\n", "test/cases/price_quote_test.rb": f"{A_TEST['.rb']}PriceQuote.new\n"},
     # What a runner never takes for a test, whatever it is called and says of tests.
     {"src/polyfill.ts": "", "src/setupTests.ts": "import './polyfill';\n// Run `CI=1 npm test` to see more.\n"},
     {"src/shop.ts": "", ".shop-test.js": "module.exports = defineConfig({ files: `out/${suite.name.toLowerCase()}/test/`, root: `out/test` });\n"},

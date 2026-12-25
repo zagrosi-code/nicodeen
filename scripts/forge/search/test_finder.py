@@ -208,7 +208,7 @@ class Tests:
         near = {test: fit for test in left if (fit := self._near(path, test))[0] >= max(0, others[test][0])}
         nearest = [test for test, fit in near.items() if fit >= others[test]]  # No other file called so lies nearer to it.
         fits = [test for test in nearest if _with(path, test)]
-        claims = {test: self._claim(test, path, names, test in nearest, near[test] > others[test] or test in fits) for test in near}
+        claims = {test: self._claim(test, path, names, test in nearest, near[test] > others[test]) for test in near}
         alike = [test for test in fits if near[test][0] > 0 and self._stands_out(path, test, near[test][0])]
         for tests in filter(None, [*([test for test, claim in claims.items() if claim == sure] for sure in (2, 1)), alike]):
             most_near = max(near[test][0] for test in tests)
@@ -289,7 +289,7 @@ class Tests:
             return 2
         if path.endswith(STRICT):
             return int(nearest and self.imports.takes(test, path, names))
-        return 2 if len({*NAME.findall(text)}.intersection(names)) > (not nearest) and self._sees(test, path, nearest and alone) else 0
+        return 2 if len({*NAME.findall(text)}.intersection(names)) > (not nearest) and self._sees(test, path, alone) else 0
 
     def _sees(self, test: str, path: str, unsaid: bool = True) -> bool:
         """Whether a test can use what a file defines, or what is `unsaid` where neither tells the package that it belongs to."""
