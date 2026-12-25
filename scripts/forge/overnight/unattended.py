@@ -87,8 +87,12 @@ PLACES = ("target_dir", "planning_dir", "project_dir", "path", "file", "sections
 GATES = _policy.LOCAL_GATE_COMMANDS | {"gate-batch", "implementation-drift", "patch-scope", "report"}
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
-NEXT = "\0"  # Stands for a word that no command has.
+NEXT = "\0"  # Stands for a word that no command has. In a word, it says that only a shell will know the rest, or all of it.
+# What such a word can be at its worst: a task that waits for the user, an option that sends, what one takes for its value, and SQL.
+AT_WORST = ("deploy", "reset", "--push", "type=registry", "DROP TABLE x")
+IN_FULL = "write each name in full: a pattern, a variable or `$(…)` can stand for more than what was approved"
 ONE = re.compile(rf"(?!.*[%^])(?:{INTO})?[^;&|<>$`\r\n]+")  # A line for a shell that runs one program.
+PATTERN = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|([*?\[{(])")  # In it: what stands as it is, and what a shell makes other words of.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
 
@@ -248,16 +252,31 @@ def reaches_others(argv: Sequence[str], decisions: Mapping[str, str]) -> str | N
 
 def covers(allowed: list[str], argv: Sequence[str | None], decisions: Mapping[str, str], reads: Sequence[str] = ()) -> bool:
     """Whether an approved command, which stands for itself and whatever arguments follow it, covers this one. A further task
-    that reaches others or throws data away does not come with it, nor does SQL that does so, which the command `reads`."""
+    that reaches others or throws data away does not come with it, nor does SQL that does so, which the command `reads`. A word that
+    only a shell will know counts as the worst it can be. It is None where nobody knows how it begins, or whether it is one word."""
     from ..guard.guard_data import emptied
 
-    if argv[:len(allowed)] != allowed:
+    if [word and word.replace(NEXT, "") for word in argv[:len(allowed)]] != allowed:
         return False
-    words, more = ([word for word in part if word] for part in (argv, argv[len(allowed):]))
+    behind = argv[len(allowed):]
+    if any(word is None or NEXT in word for word in behind):
+        return all(covers(allowed, [*allowed, *(part for word in behind for part in _at_worst(word, worst))], decisions, reads)
+                   for worst in AT_WORST)
+    words, more = ([word for word in part if word] for part in ([*allowed, *behind], behind))
     sends = refused(decisions) and any(SENDS.match(f"{word} {after}") for word, after in pairwise([*more, ""]))
     lost = decisions["data"] != "decide" and emptied(words, reads)
     return not (sends or reaches_others(words, decisions) or lost and lost != emptied(allowed)
                 or any(unsafe(task, decisions) for task in _tasks(words) - _tasks(allowed)))
+
+
+def _at_worst(word: str | None, worst: str) -> list[str]:
+    """What a word is, or what a shell can make of it. One that begins as an option or sets something still does. Any other can be
+    several, of which an option before them takes only the first, but the names of files are no options."""
+    if word is None or f"{{{NEXT}" in word:  # What braces hold is no name of a file.
+        return [worst, worst]
+    if NEXT in word and _named([word]):
+        return [worst.lstrip("-")] * 2
+    return [word.replace(NEXT, worst)]
 
 
 def unsafe(word: str, decisions: Mapping[str, str]) -> bool:
@@ -417,19 +436,28 @@ def _keep_in(root: str, place: str | Path) -> None:
 def check_line(line: str, where: Path) -> None:
     """The same for a line that a shell reads. It may hold one command, here or in a folder, and nothing that brings along another."""
     if (approved := approval()) is not None:
-        _check(approved, words(line) if ONE.fullmatch(line) else [line], where)
+        _check(approved, words(_marked(line)) if ONE.fullmatch(line) else [line], where, line)
 
 
-def _check(approved: dict[str, Any], argv: list[str], where: Path) -> None:
+def _marked(line: str) -> str:
+    """A line with a mark in each word that a shell makes others of."""
+    return PATTERN.sub(lambda found: found[0] + NEXT if found[1] else found[0], line)
+
+
+def _check(approved: dict[str, Any], argv: list[str], where: Path, line: str | None = None) -> None:
     if not argv:
         return
-    commands, root, (folder, given) = approved["commands"], Path(approved["root"]), in_folder(argv)
+    commands, root = approved["commands"], Path(approved["root"])
+    folder, given = in_folder([*argv[:2], *map(_marked, argv[2:])] if argv[:2] == ["sh", "-c"] else argv)
     place = _storage.resolve_path(where / folder)
-    if commands is not None and not any(
-            _for(root, meant, place) and any(covers(allowed, words, approved["decisions"]) for words in (given, _bare(given)))
-            for meant, allowed in map(in_folder, commands)):
-        raise PermissionError(f"`{_wording.pretty_command(argv)}` is not among the commands approved for this run: {listed(commands)}. "
-                              "Use one of them, or go on without it and say so in your last message.")
+
+    def fits(words: list[str]) -> bool:
+        return any(_for(root, meant, place) and any(covers(allowed, some, approved["decisions"]) for some in (words, _bare(words)))
+                   for meant, allowed in map(in_folder, commands))
+    if commands is not None and not fits(given):
+        what = f"In one of them, {IN_FULL}. Or" if fits([word.replace(NEXT, "") for word in given]) else "Use one of them, or"
+        raise PermissionError(f"`{line or _wording.pretty_command(argv)}` is not among the commands approved for this run: "
+                              f"{listed(commands)}. {what} go on without it and say so in your last message.")
     _keep_in(approved["root"], place)
 
 

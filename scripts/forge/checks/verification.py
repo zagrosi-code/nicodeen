@@ -255,7 +255,8 @@ def run_check(command: list[str] | str, target: Path, timeout: float, env: dict[
     else:
         unattended.check_command(judged, where)
     started = datetime.now(timezone.utc)
-    result = execute(shell(command) if isinstance(command, str) else command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
+    result = execute(shell(command) if isinstance(command, str) else command, target, timeout=timeout, env=env,
+                     output_limit=run_counts.LIMIT, inherit_env=inherit)
     outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"
     tests = run_counts.read(result["stdout"], result["stderr"], root=target)
     idle = run_counts.problem(tests)

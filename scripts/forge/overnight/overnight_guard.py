@@ -141,24 +141,30 @@ class Night:
         elif not (self._boxed(words) or not words or _known(shell, words[0]) or any(shell.argv[0] is word for word in self.covered)
                   or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
+            first = self._begins(words)
             shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _redaction.redact(
-                _wording.pretty_command([word or "…" for word in words[:3]]))
+                _wording.pretty_command([word or "…" for word in words[:first + 3]]))
+            unclear = first and any(word is None or _unattended.NEXT in word for word in _given(shell, words, first)[first:])
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
-                         "the user starts the next run with --allow for it. Nobody can now, so use an approved one, or go on without "
-                         "it and say so in your last message")
+                         (f"{_unattended.IN_FULL}. Or" if unclear else "the user starts the next run with --allow for it. Nobody can now, "
+                          "so use an approved one, or") + " go on without it and say so in your last message")
+
+    def _begins(self, words: list[str | None]) -> int:
+        """How many words of this command are an approved one."""
+        return max((len(inner) for _, inner in map(_unattended.in_folder, self.allowed) if words[:len(inner)] == inner), default=0)
 
     def _boxed(self, words: list[str | None]) -> bool:
         """Whether a sandbox holds this command. The host lets out all that begins like one that was approved for outside of it."""
-        return self.free and not any(words[:len(inner)] == inner for _, inner in map(_unattended.in_folder, self.allowed))
+        return self.free and not self._begins(words)
 
     def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
         """The words of the approved command that covers this one, or none."""
         decisions, reads = self.approved["decisions"], self._reads(shell)
         for command in self.allowed:
-            if _unattended.covers(command, words, decisions, reads):
+            if _unattended.covers(command, _given(shell, words, len(command)), decisions, reads):
                 return command
             folder, inner = _unattended.in_folder(command)
-            if folder and shell.cwd is not None and _unattended.covers(inner, words, decisions, reads) and (
+            if folder and shell.cwd is not None and _unattended.covers(inner, _given(shell, words, len(inner)), decisions, reads) and (
                     self.context.key(shell.cwd) == self.context.key(self.context.resolve(folder, self.root, follow=True) or "")):
                 return inner
         return []
@@ -270,7 +276,7 @@ class Night:
         elif not approved and call.command not in GIT:
             listing = LISTING.get(call.command, ())
             looks = bool(listing) and not any(word and _CHANGES.fullmatch(word) for word in words) and (
-                words[:1] and words[0] in listing or call.command == "config" and len(words) == 1 or
+                words[:1] and words[0] in listing or call.command == "config" and len(words) == 1 and words[0] or
                 call.command not in ("stash", "worktree") and all(word and word.startswith("-") for word in words))
             if not looks:
                 yield Beyond(f"git {call.command}",
@@ -282,6 +288,18 @@ def _known(shell: Shell, given: str | None) -> bool:
     """Whether it is one of the plain commands, or one that runs what follows it, and not another program of that name."""
     folder = (given or shell.program or "").rpartition("/")[0]
     return (not folder or folder in SYSTEM) and (shell.program in PLAIN or shell.wrapper and shell.program in THROUGH)
+
+
+def _given(shell: Shell, words: list[str | None], first: int) -> list[str | None]:
+    """The words of a command as `covers` takes them. Behind the first ones, each stands with all that it can be, as in a loop."""
+    given = words[:first]
+    for index, values in enumerate(shell.argv[first:], first):
+        if values is None:
+            head = shell.heads[index] if index < len(shell.heads) else None
+            given.append(head + _unattended.NEXT if head and head.strip("-") else None)
+        else:
+            given += [None if value.feed else value.text + _unattended.NEXT if value.pattern else value.text for value in values]
+    return given
 
 
 def _reaching(how: str) -> Beyond:

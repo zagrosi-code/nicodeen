@@ -157,7 +157,7 @@ def test_a_command_cannot_leave_the_run_behind(judged, command, commands):
 @pytest.mark.parametrize("command", [
     "git push", "git checkout -b other", "git switch main", "git reset --hard HEAD~1", "git stash", "git branch -D night",
     "git rebase main", "git tag v1", "git config core.hooksPath x", "git worktree add ../x", "git clean -fdx", "git fetch",
-    "git merge main", "git remote add x y", "git config --edit", "git config -e", "git branch --unset-upstream",
+    "git merge main", "git remote add x y", "git config --edit", "git config -e", "git config $SETTING", "git branch --unset-upstream",
     "git branch --edit-description"])
 @pytest.mark.parametrize("commands", [[["npm", "test"]], None])
 def test_git_stays_on_the_branch_of_the_run_in_a_sandbox_too(judged, command, commands):
@@ -209,12 +209,35 @@ def test_a_commit_neither_replaces_another_nor_skips_the_checks(judged, options)
     # Every tool writes the names of its tasks in a way of its own.
     ("npm run", "npm run testDropdown", "npm run dbReset"), ("npm run", "npm run build", "npm run Deploy"), ("make", "make test", "make DEPLOY"),
     ("deno task", "deno task test", "deno task reset-db"), ("sbt", "sbt clean test", "sbt +publish"),
-    ("sbt", "sbt web/test", "sbt ';clean ;publish'"),
+    ("sbt", "sbt web/test", "sbt ';clean ;publish'"), ("make test", "make test {unit,e2e}", "make test d{e,}ploy"),
+    ("make test", "for t in unit e2e; do make test $t; done", "for t in unit deploy; do make test $t; done"),
     ("./gradlew", "./gradlew assembleRelease", "./gradlew :web:dockerPush"), ("fastlane", "fastlane ios test", "fastlane ios release")])
 def test_an_approved_command_lifts_no_more_than_its_words_say(judged, approved, passes, refused):
     commands = [approved.split()]
     assert judged(passes, commands=commands) is None
     assert "unattended: " in (judged(refused, commands=commands) or "")
+
+
+@pytest.mark.parametrize("approved, passes, refused", [
+    ("make test", "make test 'dep*'", "make test dep*"), ("make test", 'make test --file="$FILE" X="$X" Y=src/*', 'make test "$TASK"'),
+    ("make test", "for t in unit e2e; do make test $t; done", "for t in $(ls); do make test $t; done"),
+    ("make test", "sh -c 'cd web && make test dep\\*'", "sh -c 'cd web && make test dep*'"),
+    ("make test", "make test", "make test $(cat tasks)"), ("make test", "cat tasks | xargs echo", "cat tasks | xargs make test"),
+    ("npx prisma migrate", "npx prisma migrate status", 'npx prisma migrate "$STEP"'), ("nx run-many -t", "nx run-many -t test", "nx run-many -t t*"),
+    # Of several names, an option before them takes only the first.
+    ("make test", "make test -C web", "make test -C *"), ("npx turbo test", "npx turbo test --filter='web*'", "npx turbo test --filter web*"),
+    # A program that takes files gets any of them, but no word that can be an option.
+    ("npx tsc", "npx tsc src/*.ts", "npx tsc $FLAGS"), ("npx tsc", 'npx tsc "src/$FILE"', 'npx tsc "$FILE"'),
+    ("npx tsc", "npx tsc src/{a,b}.ts", "npx tsc `cat flags`"), ("npx tsc", 'npx tsc --outDir="$OUT"', 'npx tsc --"$FLAG"'),
+    ("npx tsc", "for f in src/*; do npx tsc $f; done", "cat flags | xargs npx tsc"), ("npx tsc", "npx tsc *.ts", "find . -exec npx tsc {} +"),
+    ("node --test test/*.js", "node --test test/*.js web/*.js", "node --test test/*.js $FLAGS"),
+    ("docker buildx build", 'docker buildx build --tag="$TAG" .', 'docker buildx build --output="$OUT" .'),
+    ("psql shop", "psql shop -f src/look.sql", 'psql shop -c "$SQL"'), ("mysql shop", "mysql shop -e 'select 1'", 'mysql shop -e"$SQL"')])
+def test_a_word_that_only_a_shell_will_know_counts_as_the_worst_it_can_be(judged, approved, passes, refused):
+    (judged.root / "deploy").write_text("")
+    commands = [approved.split()]
+    assert judged(passes, commands=commands) is None
+    assert "write each name in full" in (judged(refused, commands=commands) or "")
 
 
 @pytest.mark.parametrize("approved, passes, refused", [

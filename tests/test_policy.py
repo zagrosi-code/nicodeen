@@ -116,6 +116,24 @@ def test_a_line_for_a_shell_holds_only_what_was_approved(tmp_path, approved, lin
     assert ran["outcome"] == "passed" and ran["stdout_tail"].strip() == "hi there"
 
 
+@pytest.mark.parametrize("line", ["make test dep*", "make test [d]eploy", "make test deplo?", "make test d{e,}ploy", "make test -C *",
+                                  "make test @(deploy)", "node --test {--push,x}", "node --test --{push,x}"])
+def test_a_shell_adds_no_task_that_nobody_approved(tmp_path, approved, line):
+    """It turns a pattern into the name of a file, and one named `deploy` is that task to `make`. Braces can hold an option, too."""
+    runtime = forge()
+    approved(tmp_path, [["make", "test"], ["node", "--test"], ["pytest", "test_*.py"]])
+    there = f"cd web && {line}"
+    for ask, shown in ((lambda: runtime.unattended.check_line(line, tmp_path), line), (lambda: runtime.unattended.check_line(there, tmp_path), there),
+                       (lambda: runtime.unattended.check_command(["sh", "-c", there], tmp_path), "sh -c ")):
+        with pytest.raises(PermissionError, match=f"`{re.escape(shown)}.*` is not among the commands approved .*, write each name in full"):
+            ask()
+    for fine in ("make test 'dep*'", 'make test "dep*" dep\\*', "node --test test/*.test.js", "node --test it[1]", "pytest test_*.py",
+                 "pytest test_*.py x/*.py"):
+        runtime.unattended.check_line(fine, tmp_path)
+        runtime.unattended.check_command(["sh", "-c", f"cd web && {fine}"], tmp_path)
+    runtime.unattended.check_command(["make", "test", "dep*"], tmp_path)  # No shell reads these words.
+
+
 def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper(tmp_path, approved):
     approved(tmp_path, [["npm", "test"], ["uv", "run", "pytest"]])
     check = ["implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--section", "section-01-x", "--"]
