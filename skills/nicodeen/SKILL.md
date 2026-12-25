@@ -16,7 +16,7 @@ allowed-tools:
 
 # Plan, build, test and review a change
 
-“Use nicodeen to …” means this skill: pick the route below.
+“Use nicodeen to …” means this skill: pick a route.
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](references/collaboration.md), reusing one task across phases
@@ -49,14 +49,15 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Design or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
 | Make a codebase easy for agents | [Agent-ready](../agent-ready/SKILL.md) |
-| Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
-| Test a running project as its users would | [User test](../user-testing/SKILL.md) |
-| Undo an agent's changes, find lost files | [Undo](../undo/SKILL.md) |
+| Write tests, find gaps | [Write tests](../write-tests/SKILL.md) |
+| Try a project as its users would | [User test](../user-testing/SKILL.md) |
+| Undo changes, find lost files | [Undo](../undo/SKILL.md) |
 | Leave or read a session note | [Handover](references/handover.md) |
 | Block risky commands, require passing tests, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
-| Check an app's security before launch | [Security check](../security-check/SKILL.md) |
+| Check an app's security | [Security check](../security-check/SKILL.md) |
+| Check or upgrade packages | [Packages](../packages/SKILL.md) |
 | Explain code or changes | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 

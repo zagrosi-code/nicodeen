@@ -88,7 +88,7 @@ SKILLS = {"entry": "nicodeen", "project": "project", "plan": "plan", "implement"
           "cleanup": "cleanup", "usertest": "user-testing", "debug": "debug", "help": "help", "review": "review",
           "design": "design", "undo": "undo", "guardrails": "guardrails",
           "pull_request": "pull-request", "explain": "explain-code", "agents_md": "agents-md", "security": "security-check",
-          "tests": "write-tests", "issues": "issues", "agent_ready": "agent-ready"}
+          "tests": "write-tests", "issues": "issues", "packages": "packages", "agent_ready": "agent-ready"}
 
 LOCAL_TOOL_NAMES = ["gh", "codex", "claude", "gemini", "grok", "opencode", "qwen", "kimi", "copilot", "vibe", "ollama", "agy"]
 

@@ -456,8 +456,7 @@ def _run(folder: Path, commands: tuple[str, ...]) -> tuple[dict[str, Any] | None
 
     left, tests = float(SECONDS), {}
     for command in commands:
-        argv: Any = ["/bin/sh", "-c", command] if os.name == "posix" else f'{os.environ.get("ComSpec", "cmd.exe")} /d /s /c "{command}"'
-        ran = _child_process.execute(argv, folder, timeout=left, output_limit=_run_counts.LIMIT)
+        ran = _child_process.execute(_child_process.shell(command), folder, timeout=left, output_limit=_run_counts.LIMIT)
         left = max(left - ran["seconds"], 1.0)
         if ran["timed_out"]:
             return {"over": True, "failing": True, "note": f"`{command}` did not finish within {SECONDS // 60} minutes, so nothing is "

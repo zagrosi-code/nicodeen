@@ -71,9 +71,9 @@ and compresses pictures; `design type --over` sets the headline in several faces
 
 ## 4. Build
 
-Read [craft](references/craft.md), [motion](references/motion.md) for anything that moves, [one take](references/take.md) for that camera and
-[living drawings](references/drawing.md) for what is built or measured. Copy `{plugin_root}/skills/design/kit/` into the project: `scene.js` runs
-the scenes, `still.js` brings a photograph to life, `take.js` flies through many, `gather.js` orders a heap and `draw.js` builds up a drawing. Look at each part before the next: first screen, scene, product, rest, phone. Build all states.
+Read [craft](references/craft.md), [motion](references/motion.md) for what moves, [one take](references/take.md) for that camera and
+[living drawings](references/drawing.md) for what is built or measured. Copy `{plugin_root}/skills/design/kit/` into the project: `stage.css` and `scene.js` run
+the scenes, `still.js` brings a photograph to life, `take.js` flies through many, `gather.js` orders a heap and `draw.js` builds a drawing. Look at each part before the next: first screen, scene, product, rest, phone. Build all states.
 
 ## 5. Look
 

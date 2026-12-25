@@ -38,7 +38,7 @@ KINDS = {
     "restates": "Comments that say what the next line says",
     "repeats": "Code that exists elsewhere: reuse it",
     "stray-file": "Files nobody asked for",
-    "dependency": "New dependencies: look each one up in its registry, since agents make names up, and name it in the summary",
+    "dependency": "New dependencies: agents make names up, so look them up with `packages check --changed`, and name each in the summary",
 }
 WINDOW = 6  # Lines that say something, in a row, before a copy counts; a project read whole has many short ones, so there it takes more.
 WHOLE_WINDOW = 10

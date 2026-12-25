@@ -27,16 +27,17 @@ agent try to break it. Free and open source, for Claude Code, Codex and
 | Use nicodeen to… | You get | Skill |
 |---|---|---|
 | add CSV export to reports | A plan, tests first, code, a fresh review | [`nicodeen`](https://zagrosi-code-nicodeen.docs7.io/build) |
-| find out why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
+| find why this test fails | The cause, reproduced, before any fix | [`debug`](https://zagrosi-code-nicodeen.docs7.io/debug) |
 | review this pull request | What breaks, and which caller | [`review`](https://zagrosi-code-nicodeen.docs7.io/review) |
 | write my cart's missing tests | The unguarded lines, then their tests | [`write-tests`](https://zagrosi-code-nicodeen.docs7.io/write-tests) |
 | undo your last turn | Your files back, once undo is on; lost ones found without it | [`undo`](https://zagrosi-code-nicodeen.docs7.io/undo) |
 | keep agents from losing my files | Risky commands refused, each turn saved | [`guardrails`](https://zagrosi-code-nicodeen.docs7.io/guardrails) |
 | try this app as a customer | Where people get stuck; bugs fixed | [`user-testing`](https://zagrosi-code-nicodeen.docs7.io/user-testing) |
 | check this app before launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
+| upgrade Next.js | Tested steps; new packages checked | [`packages`](https://zagrosi-code-nicodeen.docs7.io/packages) |
 | design our landing page | A page with a story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
 | clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
-| build issue 42 | A pull request that closes it, or all open ones sorted | [`issues`](https://zagrosi-code-nicodeen.docs7.io/issues) |
+| build issue 42 | Its pull request, or all open ones sorted | [`issues`](https://zagrosi-code-nicodeen.docs7.io/issues) |
 | make this codebase easy for agents | What hides code from searches, fixed | [`agent-ready`](https://zagrosi-code-nicodeen.docs7.io/agent-ready) |
 | get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
 | explain this change | Plain words, and the lines proving them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
@@ -55,7 +56,7 @@ Tell your agent:
 Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
 
-Or run the commands, then start a fresh session. Needs Python 3.11+.
+Or run the commands, then start a fresh session (Python 3.11+).
 
 ```bash
 # Claude Code 2.1.292 or newer
@@ -74,8 +75,8 @@ gemini extensions install https://github.com/zagrosi-code/nicodeen
 gemini --include-directories ~/.gemini/extensions/nicodeen
 ```
 
-For VS Code, Cursor, Copilot, Windows and others, see
-[where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works), or run
+VS Code, Cursor, Copilot, Windows and others, see
+[where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works), or
 `npx skills add zagrosi-code/nicodeen`. [Updates](https://zagrosi-code-nicodeen.docs7.io/update).
 [Coming from Forge?](docs/upgrading.md)
 
@@ -104,7 +105,7 @@ changed line. Mistakes planted in either fail a test.
 - [Sealed tests and a mutation gate](https://zagrosi-code-nicodeen.docs7.io/verification),
   [attestations](docs/attestations.md), or a [page for approvers](docs/review-packet.md).
 - `standard`, `deep` or [Direct](skills/implement/references/direct.md) depth (default: `lean`).
-- “Independent Codex and Claude reviews, one writer” ([setup](https://zagrosi-code-nicodeen.docs7.io/models)).
+- [Codex and Claude reviews](https://zagrosi-code-nicodeen.docs7.io/models), one writer.
 - Shared plans for a team, with [one committed file](https://zagrosi-code-nicodeen.docs7.io/team).
 
 ## For agents
@@ -118,15 +119,15 @@ what needs your user's yes. Add `.md` to any guide's address for plain text;
 nicodeen has no telemetry, accounts or servers; its helper is a
 Python script on your machine. [Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
 
-- **Local:** plans, records, notes and undo copies stay in your project and its `.git`.
+- **Local:** plans, records and undo copies stay in your project and its `.git`.
 - **Teams (opt-in):** commands fetch `refs/heads/nicodeen/team` from your
   remote, and updates push [what teammates see](docs/collaboration.md#what-teammates-see).
 - **Reviews (opt-in):** `provider-review` sends up to 256 KiB to the CLI or server you
   choose. Custom `--adapter` programs run with your permissions. Keep credentials out.
-- **Design:** checks open your page in a hidden browser without your profile;
-  `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
-- **Permissions:** skills pre-approve only `status`, `next-section` and `team status`,
-  which never push, run checks or call models.
+- **Packages:** public names go to npm, PyPI and OSV.
+- **Design:** `design type` loads Google Fonts; `design pictures` uses your Codex CLI.
+- **Permissions:** skills pre-approve only `status`, `next-section` and `team status`:
+  no pushes, checks or model calls.
 
 [Get help](https://github.com/zagrosi-code/nicodeen/issues) · [Contribute](AGENTS.md) · [Attribution](NOTICE.md)
 
