@@ -20,6 +20,7 @@ from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
+from . import way_holders as _holders
 from .way import Project
 
 PY_MAKER = re.compile(r"(?:\w+\.)*(?P<maker>\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Starlette|Application|RouteTableDef)|Api|[nN]amespace(?=\(\s*[\"']))(?P<open>\()")
@@ -36,7 +37,9 @@ STARTS = re.compile(r"(?:(?<![\w$])(?P<name>[\w$]+)\s*(?::[^=;(){}\n]{1,80})?=\s
 SERVER = re.compile(r"\b(?:(?:create|use)(?:Express|Koa)Server|createExecutor)\s*(?P<open>\()")  # Of routing-controllers.
 NEST = re.compile(r"\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
 CLOSED = r"(?:[;{{}}]|(?<!\belse)(?<=[\w$)\]\"'`])[^\S\n]*\n)\s*(?P<what>(?:(?:await|void|return)\s+)?{0}\s*\.\s*close\s*\()"  # A statement that closes a server.
-TRIED = re.compile(r"(?:^|/)(?:[\w.-]*e2e[\w.-]*|testing|cypress|playwright)/")  # Where a server starts for tests, beside the folders of `is_test_path`.
+TRIED = re.compile(r"(?:[^/]+/)*?(?:(?:[\w.-]*[-_.])?e2e(?:[-_.][\w.-]*)?|testing|cypress|playwright)/")  # Where servers start for tests, beside the folders of `is_test_path`.
+SET_UP = re.compile(r"\s*[?!]?\s*\.\s*(?:close|init|resolve|select|flushLogs|(?:use|set|enable)\w*|get(?!\s*[(<]\s*HttpAdapterHost\b))\s*[(<]")  # What lets no server answer.
+DESCRIBED = re.compile(r"SwaggerModule\s*\.\s*\w+")
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
 DEEP = 100  # Brackets around a call that are looked at.
 
@@ -106,20 +109,43 @@ def _always(code: _scanned_code.Code, at: int, function: int) -> bool:
     return not _constants.controlled(code, at) and all(re.search(r"\b(?:try|finally)\s*\Z", code.bare[max(0, one - 20):one]) for one in code.around(at) if one > function)
 
 
+def _unused(project: Project, file: str, name: str, at: int, steps: int = 4) -> bool:
+    """Whether a server of NestJS that gets its name here answers nobody: it is only set up, described and closed, also by the functions it is given to."""
+    code = project.sources.read(file)
+    if not steps or not (uses := (_holders.reached(code, name) or {}).get(at)):
+        return False
+    for start in uses:
+        end, opening = start + len(name), next(code.around(start), -1)
+        if start == at or SET_UP.match(code.bare, end):
+            continue
+        spans = code.parts(opening) if code.bare[opening:opening + 1] == "(" else []
+        if not (given := [number for number, span in enumerate(spans) if span[0] == start and _meanings.behind(code, end) >= span[1]]):
+            return False
+        begins = code.begins(opening)
+        called = code.bare[begins:opening].strip()
+        if DESCRIBED.fullmatch(called):
+            continue
+        place = project.sources.place(called, file, begins) if re.fullmatch(r"[\w$.]+", called) else None
+        taken = _holders.takers(project.sources.read(place[0]), place[1], given[0], "") if place else []
+        if len(taken) != 1 or taken[0].how != "name" or not _unused(project, place[0], taken[0].name, taken[0].start, steps - 1):
+            return False
+    return True
+
+
 def _begun(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tuple[str, int, bool, bool]]:
     """The file and line in which a script starts each server of NestJS, whether that gets a prefix there, or from what takes it in this file or in one from
-    which something is imported, and whether it listens. One for tests is left out, and one that is closed again: that only writes down what is there."""
-    if TRIED.search(name):
-        return
+    which something is imported, and whether it listens. One for tests of the others is left out, and one that is closed unused: it writes down what is there."""
     modules, code_of = project.sources.modules, project.sources.code
+    if (tried := TRIED.match(name)) and not any("@Controller" in text for file, text in code_of.items() if file.startswith(tried[0])):
+        return
     takers = {project.origin(name, word)[0] if own else modules.file(module, name) for word, (module, own) in modules.imports(name).items()} - {name}
-    listened = any(re.search(r"\blisten\b", text) for text in (code.bare, *(code_of.get(file or "", "") for file in takers)))
     helped, times = any("setGlobalPrefix" in code_of.get(file or "", "") for file in takers), code.bare.count("setGlobalPrefix")
     for match in STARTS.finditer(code.bare):
         start, end = _meanings.function_around(code, match.start())
         body, on, behind = code.bare[start:end], re.escape(match["name"] or ""), code.end(match.start("open")) + 1
         calls = set(re.findall(rf"(?<![\w$.]){on}\s*\.\s*(\w+)\s*\(", body) if on else re.findall(r"\A\s*\)*\s*\.\s*(\w+)\s*\(", code.bare[behind:behind + 80]))
-        if on and not listened and any(_always(code, start + one.start("what"), start) for one in re.finditer(CLOSED.format(on), body)):
+        closed = bool(on) and any(_always(code, start + one.start("what"), start) for one in re.finditer(CLOSED.format(on), body))
+        if closed and not _holders.exported(code, match.start("name")) and _unused(project, name, match["name"], match.start("name")):
             continue
         handed = times > body.count("setGlobalPrefix") and bool(on) and bool(re.search(rf"[(,]\s*{on}\s*[,)]", body))
         yield name, code.line(match.start("open")), helped or handed or "setGlobalPrefix" in calls or not on and "setGlobalPrefix" in body, "listen" in calls

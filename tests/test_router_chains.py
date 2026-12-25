@@ -20,6 +20,8 @@ PARTS = "import express from 'express';\nexport class Parts {\n  app = express()
 STATUS = "from fastapi import APIRouter, FastAPI\napp = FastAPI()\n"
 AXUM = {"Cargo.toml": '[package]\nname = "shop"\n[dependencies]\naxum = "0.8"\n'}
 ROWS = "use axum::{routing::get, Router};\npub fn router() -> Router { Router::new().route(\"/{id}\", get(one)) }\nasync fn one() {}\n"
+BESIDE = ("import { EventEmitter } from 'events';\nimport express from 'express';\nclass Shop extends EventEmitter {\n  app = express();\n  constructor() {\n    super();\n    this.app.get('/orders', list);\n  }\n"
+          "  start() {\n    const app = express();\n    app.get('/status', ok);\n    app.use('/api', this.app);\n    app.listen(3000);\n  }\n}\n")
 KEPT = "from fastapi import APIRouter\nclass Orders:\n    def __init__(self):\n        self.router = APIRouter(prefix='/orders')\n        self.router.add_api_route('/{id}', self.one, methods=['GET'])\n    async def one(self, id): ...\n"
 HANDLER = 'package health\nimport "github.com/go-chi/chi/v5"\ntype Handler struct{}\nfunc New(db string) *Handler { return &Handler{} }\nfunc (h *Handler) Routes() chi.Router {\n\tr := chi.NewRouter()\n\tr.Get("/one", h.list)\n\treturn r\n}\n'
 
@@ -223,6 +225,21 @@ FOLLOWED = {
          "orders.ts": "import { Router } from 'express';\nexport class Orders {\n  router = Router();\n  constructor() { this.router.get('/:id', one); }\n}\n", "bills.ts": "import { Router } from 'express';\nexport class Bills {\n  router: Router;\n  constructor() {\n    const router = Router();\n    router.get('/all', list);\n    this.router = router;\n  }\n}\n",
          "users.ts": "import { Router } from 'express';\nexport class Users {\n  private router = Router();\n  constructor() { this.router.get('/me', one); }\n  getRouter() { return this.router; }\n}\n"},
         ["GET /orders/:id", "GET /bills/all", "GET /users/me"]),
+    "applications of two classes that have one name": (
+        {"package.json": EXPRESS, **{f"{name}/server.ts": f"import express from 'express';\nexport class Server {{\n  app = express();\n  constructor() {{ this.app.get('/{name}', list); }}\n}}\n" for name in ("orders", "users")},
+         "main.ts": "import express from 'express';\nimport { Server } from './orders/server';\nimport { Server as Users } from './users/server';\nconst site = express();\nconst users = new Users();\nsite.use('/v1', new Server().app);\nsite.use('/v2', users.app);\nsite.listen(3000);\n"},
+        ["GET /v1/orders", "GET /v2/users"]),
+    "an application of a class beside a variable of its name, below a class of a package": ({"package.json": EXPRESS, "main.ts": f"{BESIDE}new Shop().start();\n"}, ["GET /api/orders", "GET /status"]),
+    "routers that classes themselves give by getters": (
+        {"package.json": EXPRESS, "src/app.ts": "import express from 'express';\nimport { UserRoutes } from './user.routes';\nimport { AppRoutes } from './routes';\nconst app = express();\napp.use(AppRoutes.routes);\napp.listen(3000);\n",
+         "src/routes.ts": "import { Router } from 'express';\nimport { UserRoutes } from './user.routes';\nexport class AppRoutes {\n  static get routes(): Router {\n    const router = Router();\n    router.use('/api/users', UserRoutes.routes);\n    return router;\n  }\n}\n",
+         "src/user.routes.ts": "import { Router } from 'express';\nexport class UserRoutes {\n  static get routes(): Router {\n    const router = Router();\n    router.get('/:id', one);\n    return router;\n  }\n}\n"}, ["GET /api/users/:id"]),
+    "a router of Django that one of two classes makes": (
+        {"requirements.txt": "djangorestframework==3.16.0\n", "shop/__init__.py": "", "shop/api.py": "from django.conf import settings\nfrom rest_framework.routers import DefaultRouter, SimpleRouter\nfrom shop.views import Orders\n"
+         "router = DefaultRouter() if settings.DEBUG else SimpleRouter()\nrouter.register('orders', Orders)\nurlpatterns = router.urls\n", "shop/views.py": "from rest_framework.viewsets import ModelViewSet\nclass Orders(ModelViewSet): ...\n",
+         "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/urls.py": "from django.urls import include, path\nurlpatterns = [path('api/', include('shop.api'))]\n"}, ["ALL /api/orders"]),
+    "a router that an object has": (
+        {"package.json": EXPRESS, "app.js": APP + "const orders = express.Router();\norders.get('/list', list);\nconst parts = { orders };\napp.use('/orders', parts.orders);\napp.listen(3000);\n"}, ["GET /orders/list"]),
     "a package of Go whose name a function gives its parameter": (
         go("\t_ = r\n\tserver(nil).Start()\n", health="package health\nimport \"github.com/go-chi/chi/v5\"\ntype Service struct{}\nfunc Routes(s *Service) chi.Router {\n\tr := chi.NewRouter()\n\tr.Get(\"/{id}\", s.one)\n\treturn r\n}\nfunc (s *Service) one(w http.ResponseWriter, r *http.Request) {}\n")
         | {"server.go": "package main\nimport (\n\t\"net/http\"\n\t\"shop/health\"\n\t\"github.com/go-chi/chi/v5\"\n)\ntype Server struct{ health *health.Service }\nfunc server(health *health.Service) *Server { return &Server{health: health} }\nfunc (s *Server) Start() error {\n\tr := chi.NewRouter()\n\tr.Mount(\"/health\", health.Routes(s.health))\n\treturn http.ListenAndServe(\":80\", r)\n}\n"},
@@ -449,6 +466,66 @@ def test_a_chain_that_only_the_running_program_knows_is_named(tmp_path, case):
     assert any(place in gap and ("may lack the beginning of the address" in gap or "was not found" in gap) for gap in gaps)
 
 
+SHOP = "import express from 'express';\nexport class Shop {\n  constructor() {\n    this.app = express();\n    this.app.get('/health', ok);\n  }\n}\nexport default Shop;\n"
+OTHER = "class Other {\n  constructor() {\n    this.app = express();\n    this.app.get('/status', ok);\n  }\n}\n"
+WRAPS = "  constructor() {\n    super();\n    const app = express();\n    app.use('/v1', this.app);\n    this.app = app;\n  }\n"
+PY_SHOP = "from fastapi import FastAPI\nclass Shop:\n    def __init__(self):\n        self.app = FastAPI()\n        self.app.add_api_route('/health', ok, methods=['GET'])\n"
+PY_OTHER = "class Other:\n    def __init__(self):\n        self.app = FastAPI()\n"
+
+
+@pytest.mark.parametrize("body,right", [("  constructor() {\n    super();\n    const app = this.app;\n    app.get('/items', list);\n  }\n", ["GET /api/health", "GET /api/items"]),
+                                        ("  add(app = this.app) { app.get('/items', list); }\n", ["GET /api/health", "GET /api/items"]), (WRAPS, ["GET /api/v1/health"])])
+@pytest.mark.parametrize("line,above", [("import { Shop } from './shop';", "Shop"), ("import { Shop as Base } from './shop';", "Base"), ("import Base from './shop';", "Base"), ("import * as lib from './shop';", "lib.Shop"),
+                                        ("const Base = require('./shop').Shop;", "Base"), ("import { Shop } from './shop';\nconst Base = Shop;", "Base"), ("import { Shop } from './shop';\nimport { logged } from 'log';", "logged(Shop)"),
+                                        ("import { Shop } from './shop';", "(Shop as any)"), ("import { Shop } from '@/shop';", "Shop")])
+def test_a_route_of_a_class_that_another_extends_keeps_its_prefix_or_a_mark(tmp_path, line, above, body, right):
+    write(tmp_path, {"package.json": EXPRESS, "src/shop.ts": SHOP, "src/orders.ts": f"import express from 'express';\n{line}\nexport class Orders extends {above} {{\n{body}}}\n",
+                     "src/main.ts": "import express from 'express';\nimport { Orders } from './orders';\nconst site = express();\nsite.use('/api', new Orders().app);\nsite.listen(3000);\n"})
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert len(ways) == len(right) and {way.name for way in ways if not way.unsure} <= set(right)
+
+
+@pytest.mark.parametrize("body", ["        app = self.app\n        app.add_api_route('/items', list, methods=['GET'])\n", "        root = FastAPI()\n        root.mount('/v1', self.app)\n        self.app = root\n"])
+@pytest.mark.parametrize("line,above", [("from core.shop import Shop", "Shop"), ("from core.shop import Shop as Base", "Base"), ("from core import shop", "shop.Shop"), ("from core.shop import Shop\nBase = Shop", "Base"),
+                                        ("from core.shop import Shop\nfrom log import logged", "logged(Shop)"), ("from typing import Generic, TypeVar\nfrom core.shop import Shop\nT = TypeVar('T')", "Generic[T], Shop")])
+def test_a_route_of_a_class_of_python_that_another_extends_keeps_its_prefix_or_a_mark(tmp_path, line, above, body):
+    write(tmp_path, {"core/__init__.py": "", "core/shop.py": PY_SHOP, "core/orders.py": f"from fastapi import FastAPI\n{line}\nclass Orders({above}):\n    def __init__(self):\n        super().__init__()\n{body}",
+                     "main.py": "from fastapi import FastAPI\nfrom core.orders import Orders\nsite = FastAPI()\nsite.mount('/api', Orders().app)\n"})
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert ways and {way.name for way in ways if not way.unsure} <= {"GET /api/items", "GET /api/v1/health" if "/v1" in body else "GET /api/health"}
+
+
+@pytest.mark.parametrize("text", [
+    "const make = () => new Shop();\nsite.use('/api', make().app);\n", "function make() {\n  return new Shop();\n}\nconst made = make();\nsite.use('/api', made.app);\n", "class Shops { static make() { return new Shop(); } }\nsite.use('/api', Shops.make().app);\n",
+    "function hang(one) { site.use('/api', one.app); }\nhang(new Shop());\n", "const shops = [new Shop()];\nsite.use('/api', shops[0].app);\n", f"{OTHER}const one = live ? new Shop() : new Other();\nsite.use('/api', one.app);\n",
+    f"{OTHER}const one = new Other();\none.app = new Shop().app;\nsite.use('/api', one.app);\n", f"{OTHER}const shop = Object.assign(new Other(), new Shop());\nsite.use('/api', shop.app);\n",
+    "class Wrap {\n  constructor(private app) {}\n  start() { site.use('/api', this.app); }\n}\nnew Wrap(new Shop().app).start();\n", "class Wrap {\n  app = null;\n  start() { site.use('/api', this.app); }\n}\nconst wrap = new Wrap();\nwrap.app = new Shop().app;\nwrap.start();\n",
+    "class Wrap {\n  app = express();\n  constructor(shop) { Object.assign(this, shop); }\n  start() { site.use('/api', this.app); }\n}\nnew Wrap(new Shop()).start();\n",
+    "class Wrap {\n  app = express();\n  start(shop) { shop.on('ready', function () { site.use('/api', this.app); }); }\n}\nnew Wrap().start(new Shop());\n",
+    "class Wrap {\n  app = express();\n  start() { return { app: new Shop().app, hang() { site.use('/api', this.app); } }; }\n}\nnew Wrap().start().hang();\n",
+    "import { made } from './made';\nsite.use('/api', made.app);\n"])
+def test_an_application_of_a_class_that_comes_by_a_way_not_read_is_marked(tmp_path, text):
+    write(tmp_path, {"package.json": EXPRESS, "src/shop.ts": SHOP, "src/made.ts": f"import express from 'express';\nimport {{ Shop }} from './shop';\n{OTHER}export const made = new Shop();\nexport const other = new Other();\n",
+                     "src/main.ts": f"import express from 'express';\nimport {{ Shop }} from './shop';\nconst site = express();\n{text}site.listen(3000);\n"})
+    assert "GET /health" not in {way.name for way in forge.adopt_ways.find(tmp_path)[1] if not way.unsure}
+
+
+@pytest.mark.parametrize("text", [
+    f"{BESIDE}class Admin {{\n  app = express();\n  start() {{\n    this.app.get('/users', list);\n    this.app.listen(3001);\n  }}\n}}\nnew Shop().start();\nnew Admin().start();\n",
+    "import express from 'express';\nimport { Shop } from './shop';\nclass Site {\n  constructor() {\n    this.app = express();\n    this.app.get('/status', ok);\n    const shop = { ...new Shop() };\n    this.app.use('/api', shop.app);\n    this.app.listen(3000);\n  }\n}\nnew Site();\n"])
+def test_an_application_by_the_name_of_that_on_which_it_hangs_moves_none_of_its_routes(tmp_path, text):
+    write(tmp_path, {"package.json": EXPRESS, "src/main.ts": text} | ({"src/shop.ts": SHOP} if "./shop" in text else {}))
+    assert not {way.name for way in forge.adopt_ways.find(tmp_path)[1] if not way.unsure} - {"GET /status", "GET /users", "GET /api/orders", "GET /api/health"}
+
+
+@pytest.mark.parametrize("text", [
+    "def make():\n    return Shop()\nsite.mount('/api', make().app)\n", "site.mount('/api', getattr(Shop(), 'app'))\n", "site.mount('/api', getattr(\n    Shop(),\n    'app',\n    None,\n))\n", f"{PY_OTHER}def hang(one: Other):\n    site.mount('/api', one.app)\nhang(Shop())\n",
+    f"{PY_OTHER}    def hang(self):\n        site.mount('/api', self.app)\nclass Both(Shop, Other): ...\nBoth().hang()\n"])
+def test_an_application_of_a_class_of_python_that_comes_by_a_way_not_read_is_marked(tmp_path, text):
+    write(tmp_path, {"core/__init__.py": "", "core/shop.py": PY_SHOP, "main.py": f"from fastapi import FastAPI\nfrom core.shop import Shop\nsite = FastAPI()\n{text}"})
+    assert "GET /health" not in {way.name for way in forge.adopt_ways.find(tmp_path)[1] if not way.unsure}
+
+
 def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):
     write(tmp_path, UNREAD["a router that nothing hangs up"][0])
     lines = shown(tmp_path, "survey", "--all")
@@ -470,21 +547,32 @@ CLOSES = "const app = await NestFactory.create(AppModule);\n%swriteFileSync('ope
 
 @pytest.mark.parametrize("file,text", [
     ("scripts/openapi.ts", CLOSES % ("", "", "")), ("scripts/openapi.ts", "async function write() {\n" + CLOSES % ("try {\n", "} finally {\n", "}\n") + "}\nwrite();\n"),
+    ("scripts/openapi.ts", "import { setUp } from '../src/describe';\n" + STARTED + "setUp(app, { write: true });\nawait app.close();\n"), ("scripts/seed.ts", STARTED + "const seeder = app.get(Seeder);\nawait seeder.run();\nawait app.close();\n"),
     *((file, f"export async function start() {{\n  {STARTED}  await app.listen(0);\n  return app;\n}}\n") for file in ("e2e/start.ts", "testing/server.ts", "cypress/support/server.ts", "playwright/server.ts", "apps/api-e2e/src/start.ts"))])
 def test_a_start_that_answers_nobody_leaves_the_prefix_as_it_is(tmp_path, file, text):
-    write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", file: text})
+    write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", file: text,
+                              "src/describe.ts": "const write = (site) => SwaggerModule.createDocument(site, config);\nexport const setUp = (app: INestApplication, options) => {\n  app.useGlobalPipes(new ValidationPipe());\n  SwaggerModule.setup('doc', app, write(app), options);\n};\n"})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [(way.name, way.unsure) for way in ways] == [("GET /api/orders/:id", False)] and not gaps
 
 
 @pytest.mark.parametrize("text", [
     "await app.listen(3001);\n", "process.on('SIGTERM', () => app.close());\nawait start(app);\n", "if (process.env.DOC) {\n  await app.close();\n  process.exit();\n}\nawait start(app);\n", "if (process.env.DOC)\n  await app.close();\nelse await start(app);\n",
-    "try {\n  await start(app);\n} catch (error) {\n  await app.close();\n}\n", "await start(app);\nawait stopped;\nawait app.close();\n", "await app.init();\napp.getHttpServer().listen(3001);\nawait stopped;\nawait app.close();\n"])
+    "try {\n  await start(app);\n} catch (error) {\n  await app.close();\n}\n", "await start(app);\nawait stopped;\nawait app.close();\n", "await app.init();\napp.getHttpServer().listen(3001);\nawait stopped;\nawait app.close();\n",
+    *(f"{line};\nawait stopped;\nawait app.close();\n" for line in ("await run(app)", "keep(app)", "await serve(app)", "await serve({ app })", "await app['listen'](3001)", "export { app }", "const site = app;\nawait site.listen(3001)",
+                                                                  "const { httpAdapter } = app.get(HttpAdapterHost);\nhttpAdapter.listen(3001)"))])
 def test_a_second_server_without_the_prefix_counts(tmp_path, text):
     write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", "apps/admin/src/start.ts": "export const start = (app) => app.listen(3001);\n",
-                              "apps/admin/src/main.ts": "import { start } from './start';\n" + STARTED.replace("AppModule", "AdminModule") + text})
+                              "apps/admin/src/run.ts": "import { start } from './start';\nexport let kept;\nexport const keep = (app) => { kept = app; };\nexport async function run(app) {\n  await start(app);\n}\n",
+                              "apps/admin/src/main.ts": ("import { start } from './start';" if "start(" in text else "import { keep, run } from './run'; import { serve } from '@acme/serve';") + "\n" + STARTED.replace("AppModule", "AdminModule") + text})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [way.unsure for way in ways] == [True] or any("the server at apps/admin/src/main.ts:2 answers" in gap for gap in gaps)
+
+
+@pytest.mark.parametrize("file,own", [("e2e/mock/main.ts", True), ("apps/testing/src/main.ts", True), ("apps/e2ee/src/main.ts", False)])
+def test_a_server_that_stands_in_for_another_or_only_sounds_like_tests_counts(tmp_path, file, own):
+    write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", file: f"{STARTED}await app.listen(3001);\n"} | ({file.replace("main", "keys.controller"): ORDERS.replace("orders", "keys")} if own else {}))
+    assert all(way.unsure for way in forge.adopt_ways.find(tmp_path)[1])
 
 
 @pytest.mark.parametrize("given,file,said", [

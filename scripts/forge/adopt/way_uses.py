@@ -168,7 +168,7 @@ class Uses:
                 if not spans and (name in _words.KEEPS or name in ("Handler", "ServeHTTP")):
                     end, path = close, (0,) if name == "BuildMux" else path
                 elif path:
-                    if self._beside(file, code, next(code.around(start), None), start):
+                    if self._beside(code, next(code.around(start), None), start):
                         self._stop(file, start)
                     return None  # What a package made of the router has more to it.
                 elif name == "basePath" and start != self.made.start and not MEMBER.match(bare, close):
@@ -206,7 +206,7 @@ class Uses:
         self._around(file, start, path)
         return True
 
-    def _beside(self, file: str, code: _scanned_code.Code, opening: int | None, at: int) -> bool:
+    def _beside(self, code: _scanned_code.Code, opening: int | None, at: int) -> bool:
         """Whether an address may stand beside this in the call that is given it."""
         return opening is not None and code.bare[opening] == "(" and any(PLACED.search(code.text, *one) for one in code.parts(opening) if not one[0] <= at < one[1])
 
@@ -281,7 +281,7 @@ class Uses:
             if code.python and _script_names.CLASS.match(there.bare, place[1]):  # What it makes can answer in place of the router.
                 self._follow(file, begins, code.closing[opening] + 1, (THING,))
             return
-        own, placed = self._own(file, code, begins, called), self._beside(file, code, opening, start) or bool(path) and path != (THING,) and bool(PLACED.search(code.text, start, end))
+        own, placed = self._own(file, code, begins, called), self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(PLACED.search(code.text, start, end))
         if own and last in self.sources.defined:
             self._stop(file, start)
         if last in _words.STARTS or last in _words.TOLD or last in _words.SERVES and not placed or code.suffix == ".go" and last in _words.HANDLES:
@@ -420,11 +420,14 @@ class Uses:
         for other in (one for one in near if one.endswith(suffixes) and name in self.sources.code.get(one, "")):
             code = self.sources.read(other)
             for opening, value in _meanings.picked(code, name) if code.script else ():
-                if self._meant(file, other, value, path):
+                if self.members.reach(file, other, value):
                     self._pattern(other, opening, (name, *path))
             for said in re.finditer(rf"\[\s*([\"'`]){re.escape(name)}\1\s*\]", code.text) if code.script else ():
-                if (begins := code.begins(said.end())) < said.start() and self._meant(file, other, begins, path):
+                if (begins := code.begins(said.end())) < said.start() and self.members.reach(file, other, begins):
                     self._follow(other, begins, said.end(), path)  # `made["app"]`
+            for said in re.finditer(rf",\s*([\"']){re.escape(name)}\1", code.text) if code.python else ():
+                if (opening := next(code.around(said.start()), None)) is not None and word(code, opening) == "getattr":
+                    self._stop(other, opening)  # `getattr(made, "app")`
             self.looked += len(places := code.words.get(name, ()))
             if self.looked > LOOKED:
                 self._stop(other, places[0])
@@ -436,16 +439,11 @@ class Uses:
                     begins = ahead - len("new")  # `new Shop().app`
                 if code.bare[front - 1:front] != "." or code.bare[front - 3:front] == "..." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and EMPTY.match(code.bare, end):
                     continue  # It is no member, it gets a value here, or it is a method.
-                on, read = re.sub(r"\s", "", code.bare[begins:front - 1]), self.hangers.followed[other].get(begins, [])
-                if owner and (read and all(part.sure and not self._holds(part, code.bare[begins:end]) and self.members.other(part.file, part.start, part.end, name, owner) for part in read)
-                              or on in ("this", "self") and self.members.own(other, begins, name, owner)):
-                    continue  # This is the member of another, which is hung up here or its own.
-                if on not in ("exports", "module.exports") and not (go and (on in self.sources.go.imports(other) or self.members.apart(kind, self.members.kind(other, begins, front - 1), name))) and self._meant(file, other, begins, path, end):
+                if owner and self.members.another(other, begins, front - 1, name, owner):
+                    continue
+                on = re.sub(r"\s", "", code.bare[begins:front - 1])
+                if on not in ("exports", "module.exports") and not (go and (on in self.sources.go.imports(other) or self.members.apart(kind, self.members.kind(other, begins, front - 1), name))):
                     self._follow(other, begins, end, path)
-
-    def _meant(self, file: str, near: str, at: int, path: Path, end: int = 0) -> bool:
-        """Whether what begins here may have the member that a file gives a value. Its name ends at `end`, if it isn't taken out by a pattern."""
-        return bool(end) or self.members.reach(file, near, at)
 
     def _packaged(self, file: str, name: str, path: Path) -> None:
         """All that the other files of a project do with a name of a package of Go."""

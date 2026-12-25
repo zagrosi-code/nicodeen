@@ -177,21 +177,22 @@ class Mounts(Whole):
         how, start, _ = _given(self.sources.read(near), names[0], at)
         module, own = (self.modules.imported(near, names[0], start) if how == "imported" else None if how else self.modules.imports(near).get(names[0])) or ("", "")
         if not module:
-            return self._within(near, names, steps, at)
+            return self._within(near, names, steps, at, bool(re.match(r"(?:this|self)\b", word)))
         file, inside = self.modules.file(f"{module}/{own}", near) if own not in ("", "default") else None, names[1:]
         if not file:
             file, inside = self.modules.file(module, near), [*names[1:], own]
         return (self._within(file, inside, steps) or Part(file, sure=not any(name not in ("", "default") for name in inside))) if file else None
 
-    def _within(self, file: str, names: list[str], steps: int, at: int | None = None) -> Part | None:
-        """What the first of these names that a file knows stands for at a place, or at its top: a router, a function, a list, or what it takes from another file."""
+    def _within(self, file: str, names: list[str], steps: int, at: int | None = None, own: bool = False) -> Part | None:
+        """What the first of these names that a file knows stands for at a place, or at its top: a router, a function, a list, or what it takes from another file.
+        The first can be the `own` of a class, `this.app`, beside a variable `app`."""
         code = self.sources.read(file)
         names = [name for name in names if name not in ("", "default", "urlpatterns")]
         if not names and (given := _project_code.DEFAULT.search(code.text)) and given["same"]:
             names = [given["same"]]
         for name in names:
             if name in self.routers.named(file):  # A variable, or else a member of a class.
-                place = _meanings.place(code, name if _meanings.near(code, name, at) else f"this.{name}", at)
+                place = _meanings.place(code, name if _meanings.near(code, name, at) and not (own and name == names[0]) else f"this.{name}", at)
                 return Part(file, name, sure=place >= 0, place=place)
             how, _, end = _given(code, name, at)
             if name in self.modules.imports(file) and how in ("", "imported"):

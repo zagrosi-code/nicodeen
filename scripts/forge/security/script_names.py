@@ -125,7 +125,7 @@ class ScriptNames:
         raise Unsure(words[0])
 
     @functools.cached_property
-    def _extended(self) -> set[str]:
+    def extended(self) -> set[str]:
         """The names of the classes that another one of the project extends, and which that can change."""
         found: set[str] = set()
         for file in self.modules.code:
@@ -144,7 +144,7 @@ class ScriptNames:
         in `new Orders()`, and not one that extends it."""
         code, (name, *rest) = self.read(file), words
         own = CLASS.match(code.bare, at)
-        if steps <= 0 or not own or not exact and (not own["name"] or own["name"] in self._extended):
+        if steps <= 0 or not own or not exact and (not own["name"] or own["name"] in self.extended):
             raise Unsure(name)
         begins = at if code.python else _held_members.body_of(code, own.end())
         if begins is None:

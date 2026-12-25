@@ -11,6 +11,8 @@ from collections.abc import Callable
 import re
 from typing import NamedTuple
 
+from ..security import scanned_code as _scanned_code
+
 
 class Row(NamedTuple):
     kind: str
@@ -138,14 +140,30 @@ DECORATED = {
 _BUILT = r"(?:import\.meta|process)\.env\.BASE_URL\b(?!\s*\+)"
 _SAYS = rf"(?![\s{{]*(?:{_BUILT}|(?:{_Q}(?:\.?/)?{_Q}|false\b|null\b|undefined\b)\s*(?![\s+.?|&\[])|[^,\n{{}}]{{0,200}}https?:))"
 _SHORT = r"[,}](?![^{}\n]{0,200}\}?\s*(?:from\b|=))"  # `{ basePath, … }`, and not `import { basename, join } from "path"`
-_ONE = r"(?:\bdefine\w*Config\s*\(|\bexport\s+default|=)"
 _OPTIONS = r"\s*,\s*\{(?:[^{}]{0,200}\{[^{}]{0,200}\}){0,3}[^{}]{0,200}"
-_IN = rf"\s*\{{(?:[^{{}}]|{_BRACES})*?"  # What stands in an object itself, and not in one that this holds: `app: { head: { … }, baseURL: "/shop" }`
 _TAKES = rf"\b(?:createWeb\w*History\s*\(|base(?:name|path)?\s*[=:])[\s{{]*{_BUILT}"
+
+
+def _sets(key: str, holder: str) -> Callable[[str], bool]:
+    """Whether settings give a key another value than the root in the object behind a name itself, and not in one that this holds: `app: { head: { … }, baseURL: "/shop" }`.
+    An object that can't be read, `app: live ? { … } : {}`, counts where the file has such a key."""
+    held, named, says = re.compile(rf"{holder}\s*"), re.compile(rf"\b{key}\b"), re.compile(_SAYS)
+
+    def found(text: str) -> bool:
+        if not named.search(text):
+            return False
+        code = _scanned_code.Code(text, ".ts")
+        read = [code.setting(match.end(), key) if code.bare.startswith("{", match.end()) else (None, False) for match in held.finditer(code.bare)]
+        return any(says.match(text, value[0]) if value else not sure for value, sure in read)
+    return found
+
+
 FRONTS = (
-    *((rf"(?:^|/)(?:{names})\.config\.[cm]?[jt]s$", rf"{''.join(around)}(?<!\$\{{)\b{key}\s*(?:{_SHORT}|:{_SAYS})", f"read {key}", needs) for names, key, needs, *around in (
-        ("next", "basePath", ""), ("nuxt", "baseURL", "", r"\bapp\s*:", _IN), ("nuxt", "base", "", r"\brouter\s*:", _IN), ("app", "baseURL", "", r"\bserver\s*:", _IN), ("nitro", "baseURL", "", _ONE, _IN),
-        ("astro|svelte", "base", ""), ("vite|react-router|remix", "basename", ""), ("vite", "base", _TAKES), ("vue", "publicPath", _TAKES))),
+    *((rf"(?:^|/)(?:{names})\.config\.[cm]?[jt]s$", rf"(?<!\$\{{)\b{key}\s*(?:{_SHORT}|:{_SAYS})", f"read {key}", needs) for names, key, needs in (
+        ("next", "basePath", ""), ("astro|svelte", "base", ""), ("vite|react-router|remix", "basename", ""), ("vite", "base", _TAKES), ("vue", "publicPath", _TAKES))),
+    *((rf"(?:^|/){name}\.config\.[cm]?[jt]s$", _sets(key, holder), f"read {key}", "") for name, key, holder in (
+        ("nuxt", "baseURL", r"(?<![\w$.])app\s*[:=](?![=>])"), ("nuxt", "base", r"(?<![\w$.])router\s*[:=](?![=>])"), ("app", "baseURL", r"(?<![\w$.])server\s*[:=](?![=>])"),
+        ("nitro", "baseURL", r"(?:\bdefine\w*Config\s*\(|\bexport\s+default|=)(?=\s*\{)"))),
     (JS, rf"<\w*Router\b[^<>]{{0,300}}\bbase(?:name|path)?\s*={_SAYS}|\bAPP_BASE_HREF\s*,\s*use(?:Value|Factory)\s*:(?![^;]{{0,200}}\bgetBaseHref){_SAYS}|\bcreateWeb\w*History\s*\((?!\s*\)){_SAYS}|(?:\bcreate\w*Router\s*\([^()\[\]{{}}]{{0,200}}|[\])]){_OPTIONS}\bbasename\s*(?:{_SHORT}|:{_SAYS})"
          rf"|\b(?:createRouter|new\s+(?:Vue)?Router)\s*\(\s*\{{[^{{}}]{{0,300}}\bbase(?:path)?\s*:{_SAYS}", "read what the router is given", "", "basename", "createWeb", "Router", "APP_BASE_HREF"))
 
@@ -157,7 +175,7 @@ def _fits(pattern: str, *words: str) -> Callable[[str], bool]:
 
 
 # Whose code can hold what no row above names, how to list it by hand, and what another file has to say for that.
-GAPS = tuple((what, re.compile(files), _fits(content, *words), how, needs and _fits(needs, "BASE_URL")) for what, files, content, how, needs, *words in (
+GAPS = tuple((what, re.compile(files), _fits(content, *words) if isinstance(content, str) else content, how, needs and _fits(needs, "BASE_URL")) for what, files, content, how, needs, *words in (
     *(("Addresses that all pages have in front", *front) for front in FRONTS), *((*row, "") for row in (
     ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),

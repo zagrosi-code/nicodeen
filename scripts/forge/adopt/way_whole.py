@@ -49,14 +49,15 @@ class Whole(Hangers):
             return False
         if self.routers.tabled(file, at):
             return any(one.near == file for one in held) or bool(held) != (file in self.routers.roots) and self._tabled(file)
-        if held and stands.name and all(self._on(one.near, one.at, one.on) == stands for one in held):
-            return True  # These are groups of the same router, and what becomes of that has been asked where they stand.
+        if held and stands.name and all(one.router != stands.name and self._on(one.near, one.at, one.on) == stands for one in held):
+            return True  # These are groups of the same router, and what becomes of that has been asked where they stand. None hangs on itself: `app.use("/shop", shop.app)`
         word = self.routers.written(file, at) if on is None else on
         if self.routers.default(file, word):
             return not held
         made = self.routers.maker(file, word, at)
         passed = self._known(made, bool(held)) if made and (held or not made.waits) else None
-        return passed is not None and passed <= {(one.near, one.given) for one in held}
+        return (passed is not None and passed <= {(one.near, one.given) for one in held}
+                and (made.taken or all((one.near, one.given) in passed for one in held if one.router and one.given >= 0)))  # And not `shop.app`, read as the `app` of another.
 
     @functools.cached_property
     def _on_top(self) -> bool:
