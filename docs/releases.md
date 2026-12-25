@@ -1,6 +1,6 @@
 # Releases
 
-## 0.16.0 — it keeps building while you sleep
+## 0.17.0 — it keeps building while you sleep
 
 Say “use nicodeen to keep building tonight and don't stop for questions”, and find real progress and a short list of questions in the morning.
 
@@ -10,6 +10,15 @@ Say “use nicodeen to keep building tonight and don't stop for questions”, an
 - **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
 - **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
 - A plan's `test_command` that sets a variable, such as `CI=1 npm test`, can now be checked as `env CI=1 npm test`.
+
+## 0.16.0 — code that agents find their way in
+
+Say “use nicodeen to make this codebase easy for agents to work in”.
+
+- **[Agent-ready code](https://zagrosi-code-nicodeen.docs7.io/agent-ready)** measures your own history. `agent-ready` replays the last 300 changes as searches and says for how many the lines to change come up within 100 KB of reading, about 40,000 tokens. It lists the fixes that would have saved reading, such as hiding generated files or splitting one file, and how much each would have saved. No model takes part, and a second run says the same.
+- `agent-ready --split FILE` shows how a file too big for one read would split: the groups of definitions that use one another, in Python, JavaScript, TypeScript, Go, Java, Kotlin, C#, Ruby, PHP, Rust and Swift.
+- `where invoice reminder` names the places to open first, what each is for and the tests that are about it, as their name, an import or the file itself shows. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
+- `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file of code grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of ten or more files do, or searches find clearly fewer of the kept changes.
 
 ## 0.15.0 — know what a change touches before you make it
 

@@ -99,6 +99,8 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
     ("Answer the review comments", "pull-request"), ("Which PRs need me first?", "pull-request"), ("Explain this codebase", "explain"),
     ("How does the login work?", "explain"), ("How do I check this change?", "verify"), ("Our CLAUDE.md is out of date", "agents-md"),
     ("Is my app safe to launch?", "security"), ("Did I leak any API keys?", "security"), ("Keep the agent away from my secrets", "guardrails"),
+    ("Is our repo AI-ready?", "agent-ready"), ("Make this codebase easy for agents to work in", "agent-ready"), ("Claude keeps opening the wrong files", "agent-ready"),
+    ("Get our repo ready for Codex", "agent-ready"), ("Prepare a handover for Codex", "resume"), ("Get this plan ready for Claude", "plan"),
     ("Can it build overnight?", "overnight"), ("Keep building tonight and don't stop for questions", "overnight"),
     ("Can you work while I'm asleep?", "overnight"), ("What may you decide without asking me?", "overnight"),
     ("Keep going while we're out tonight", "overnight"), ("Do not stop for questions", "overnight"), ("Who decides what?", "overnight"),

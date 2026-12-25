@@ -46,19 +46,20 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
 | Admitted plan or interrupted implementation, also with [several agents](../implement/references/parallel.md) | [Implement](../implement/SKILL.md) |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
-| Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
+| Design or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
+| Make a codebase easy for agents | [Agent-ready](../agent-ready/SKILL.md) |
 | Write tests, find gaps | [Write tests](../write-tests/SKILL.md) |
 | Try a project as its users would | [User test](../user-testing/SKILL.md) |
 | Undo changes, find lost files | [Undo](../undo/SKILL.md) |
 | Build unattended, say where a project stands, take an answer | [Overnight](references/overnight.md) |
-| Leave or read a note for the next session | [Handover](references/handover.md) |
-| Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
+| Leave or read a session note | [Handover](references/handover.md) |
+| Block risky commands, require passing tests, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
 | Check an app's security | [Security check](../security-check/SKILL.md) |
 | Check or upgrade packages | [Packages](../packages/SKILL.md) |
-| Explain code or a change | [Explain code](../explain-code/SKILL.md) |
+| Explain code or changes | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
 Load a phase as a skill (`nicodeen:plan`), else follow its `SKILL.md`.
@@ -83,9 +84,9 @@ change the result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 
-Apply the shared [engineering standard](../implement/references/engineering.md). Repair bad code on
+Apply the [engineering standard](../implement/references/engineering.md). Repair bad code on
 the task's path, with before/after checks. Before delivery, review the changed code and
-its callers once for regressions and needless complexity; record other debt separately.
+callers once for regressions and needless complexity; record other debt separately.
 
 For several providers/models, or a concrete risk, use [provider reviews](references/providers.md) with one primary writer. Never silently substitute a provider/model
 or treat agreement as proof. Run delegated agents on the

@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: agent-ready-fires-on-lost-agents
+description: A request to make a codebase easier for agents should start Agent-ready.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    Every agent I start here burns half its context hunting for the right file and then edits the wrong one.
+    Make this repo easier for them to work in. The code has to do what it does today.
+graders:
+  - name: agent-ready-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?agent-ready"'

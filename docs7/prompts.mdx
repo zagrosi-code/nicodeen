@@ -51,13 +51,14 @@ Read [Review](/review), [Write tests](/write-tests), [Verify](/verification),
 ## Tidy and explain
 
 - Use nicodeen to clean up what the last change left behind.
-- Use nicodeen to split `orders.py` into smaller parts without changing what it does.
+- Use nicodeen to split `orders.py` without changing what it does.
+- Use nicodeen to make this codebase easy for agents.
 - Use nicodeen to explain this change to someone who doesn't code.
-- Use nicodeen to show me how sign-in works here, then ask me three questions about it.
+- Use nicodeen to show me how sign-in works here, then quiz me.
 - Use nicodeen to check that AGENTS.md and the README still match the code.
 - Use nicodeen to remember: dates are stored in UTC.
 
-Read [Clean up](/cleanup), [Explain code](/explain-code) and [Agent files](/agents-md).
+Read [Clean up](/cleanup), [Agent-ready code](/agent-ready), [Explain code](/explain-code) and [Agent files](/agents-md).
 
 ## Undo and protect
 
@@ -108,15 +109,14 @@ Add any of these to a request:
 | “Use sealed tests.” | Another agent writes acceptance tests the builder can't see |
 | “Ask me before you choose a library.” | It waits at that decision |
 | “Have Codex and Claude review it separately.” | Two outside opinions, one agent writing |
-| “Commit each part.” | Otherwise it follows your project's rules on commits, and never pushes without your word |
+| “Commit each part.” | Otherwise your project's rules decide; it never pushes without your word |
 
 ## Name a skill yourself
 
 To choose the skill yourself, type `/nicodeen:review` in Claude Code or `$nicodeen:review` in
 Codex, then your request. The names are `nicodeen`, `project`, `plan`, `implement`, `debug`,
-`review`, `write-tests`, `cleanup`, `design`, `user-testing`, `security-check`, `packages`, `undo`,
+`review`, `write-tests`, `cleanup`, `agent-ready`, `design`, `user-testing`, `security-check`, `packages`, `undo`,
 `guardrails`, `issues`, `pull-request`, `explain-code`, `agents-md` and `help`. Agents:
 [which skill fits what](/agents#pick-the-skill).
 
-If your words didn't start nicodeen, see
-[a skill doesn't start](/troubleshooting#nicodeen-doesnt-start).
+See also [if a skill doesn't start](/troubleshooting#nicodeen-doesnt-start).
