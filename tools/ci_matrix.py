@@ -22,9 +22,9 @@ def matrix(event: str):
         return
 
     # Keep the browser jobs separate on Windows. On macOS each of the two that open the most pages nearly fills a runner.
-    yield from jobs("windows", "3.12", "shared-1 shared-3", "shared-2 portable-4", "shared-4 project", "shared-5",
+    yield from jobs("windows", "3.12", "shared-1 shared-3", "shared-2 portable-4", "shared-4 undo", "shared-5",
                     "shared-6 parallel-run", "shared-7 aliases", "portable-1 portable-3 junctions", "team platform", "branches",
-                    "checkouts runtime", "parallel", "portable-2", "parallel-steering finish", "undo")
+                    "checkouts runtime", "parallel", "portable-2", "parallel-steering finish", "project")
     yield from jobs("macos", "3.12", "shared-1 shared-6 team checkouts", "shared-2 shared-4 aliases branches",
                     "shared-3 shared-7 portable-1 portable-4 finish", "shared-5 project undo", "parallel runtime",
                     "portable-2 portable-3 native posix platform junctions parallel-run parallel-steering")
