@@ -205,6 +205,7 @@ def test_a_night_reruns_no_command_that_only_a_record_names(root, tmp_path_facto
     record.write_text(json.dumps(saved), encoding="utf-8")
     (run / "approved.json").write_text(json.dumps({"commands": [["npm", "test"]], "decisions": forge.decision_policy.read(root), "root": str(root)}), encoding="utf-8")
     monkeypatch.setenv("NICODEEN_UNATTENDED", str(run))
+    monkeypatch.chdir(root)  # Such a session works in the project alone.
     rerun = ("project-reverify", "--planning-dir", root / PRODUCT, "--unit", "01-cart", "--section", "REQ-CART-01")
     code, said = ask(*rerun, "--approve", ask(*rerun)[1]["checks_sha256"])
     assert code == 1 and "is not among the commands approved for this run: `npm test`" in said["error"]

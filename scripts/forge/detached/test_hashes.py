@@ -21,7 +21,7 @@ TEST_MANIFEST = {
     "test_activation_order.py": "c085635775089cca3fb006a6b1b4cb637bb5af76245108c133d4bbfe651345fb",
     "test_adapter_loading.py": "37f498de3c3edc8b34d52292e24c6c2f9b351747241df7a30105d9d2f693f03e",
     "test_additional_hosts.py": "61fec93432dab4f89b3019aaffc5953468e179735ce1ca006ea4754fa6f92851",
-    "test_adopt_ledger.py": "31444b6158d515ef402d908b61180849b94c740a94e03760957622f73f02dc65",
+    "test_adopt_ledger.py": "5bb7bd43f44339ba762abe695005886c884a30f059accbd5614e6d515d12025a",
     "test_adopt_proof.py": "6754690b49a2725911f21a3f59c72c1548d48c418e52f0dec2a4956fca276e9e",
     "test_adopt_records.py": "73900ee982e1261a6018f714958474c7b207f2ed4b47fa77d9a57fba050c159f",
     "test_adopt_structure.py": "4eb2cb331c9991d932e11ea48a0acb83540ee722e7eae59284642081cc0172f7",
