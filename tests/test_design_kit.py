@@ -92,6 +92,67 @@ def test_the_kit_plays_scenes_and_brings_photographs_to_life(browser, tmp_path):
         page.close()
 
 
+def test_the_scenery_runs_on_to_the_edge_of_a_phone_and_nothing_else_moves(browser, tmp_path):
+    for name in ("scene.js", "still.js"):
+        (tmp_path / name).write_bytes((ROOT / "skills/design/kit" / name).read_bytes())
+    for name, colour in (("red", "#c02010"), ("blue", "#1020c0")):
+        (tmp_path / f"{name}.png").write_bytes(painted(browser, f'<div style="height:200px;background:{colour}"></div>'))
+    (tmp_path / "index.html").write_text("""<!doctype html><html lang=en><meta name=viewport content="width=device-width"><title>t</title><link rel=stylesheet href=stage.css><style>body{margin:0}header{height:300px}#night{height:3000px;background:#fff}#next{height:2000px;background:#0a0}
+      #words{width:100px;height:60px;margin:0;background:#111}#foot{position:absolute;bottom:0}.still,img{width:100%;height:100%}img{display:block;object-fit:cover}</style><header></header>
+      <section id=night><div class=stage id=stage><div class=scenery id=scenery><div class=still><img src=red.png alt=""></div></div><p id=words>Words</p><a id=foot href=#next>Go on</a></div></section><section id=next></section>
+      <script type=module>import { scene } from './scene.js'; import { still } from './still.js'; scene(night, p => { window.read = p; }, { smooth: 1 });
+      await still(document.querySelector('.still'), { pictures: ['red.png', 'blue.png'], grain: 0, moving: false }); window.ready = 1;</script>""", encoding="utf-8")
+    # Chrome has no toolbar that shrinks. The screen is that of an iPhone below its clock, with the sizes Safari gives there, and only an iPhone passes the condition.
+    style = (ROOT / "skills/design/kit/stage.css").read_text(encoding="utf-8").replace("100svh", "714px").replace("100lvh", "754px").replace("10lvh", "var(--tenth, 75px)")
+    condition = "(-webkit-touch-callout: none)"
+    assert condition in style
+    seen = []
+    for finger, css, half in ((False, style, 0), (True, style, 40), (True, style.replace(condition, "(overflow: clip)"), 190)):
+        (tmp_path / "stage.css").write_text(css, encoding="utf-8")
+        with FORGE.design._site(tmp_path) as address, closing(browser.page()) as page:
+            page.viewport(402, 812, touch=finger)
+            page.open(f"{address}/index.html")
+            assert until(browser, lambda: page.evaluate("() => window.ready")), page.problems()
+
+            def colours(*places):
+                return ["red" if r > 150 > 60 > g else "green" if g > 150 > 60 > r else "dark" if r < 60 else "white" for r, g, _ in dots(browser, page.capture(), *places)]
+
+            def at(top, *places):
+                """Where everything stands with the page scrolled to `top`, how far the pictures hang over the stage, and the colours at some places of the screen."""
+                now, drawn = page.evaluate("""async top => { scrollTo(0, top); for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+                  const box = el => el.getBoundingClientRect(), picture = scenery.querySelector('canvas') ?? scenery.querySelector('img');  // Without WebGL 2 the photograph itself stays.
+                  return [[document.documentElement.scrollHeight, night.offsetHeight, read, ...[night, stage, words, foot, next].map(el => Math.round(box(el).top)), stage.offsetHeight], [scenery, picture].map(el => box(el).bottom - box(stage).bottom)]; }""", top)
+                return now, drawn, colours(*places)
+
+            foot = [[200, y] for y in (700, 730, 760, 811)]
+            # Before it is held, in the middle, and where the next section pushes it out; the words need no place of their own to stand in front.
+            seen.append([at(100, [200, 150], [200, 250]), at(1500, [50, 30], *foot), at(2900, [200, 390], [200, 410], [200, 811])])
+            # What only Safari does: it cuts the scenery off unless the section is a layer, and paints over it if it finds the stage 4px above the lower edge, with the toolbar large or small. It doesn't heed `pointer-events`; a finger does, and gets through.
+            seen[-1].append(page.evaluate("""() => { scrollTo(0, 1500); const touched = document.elementFromPoint(10, 710).id; document.head.insertAdjacentHTML('beforeend', '<style>#night::before { pointer-events: auto !important }</style>');
+              return [touched, getComputedStyle(night).isolation, ...[710, 750].map(y => document.elementFromPoint(200, y).id)]; }"""))
+            # A site's own rules win: a stage that is lower than the screen cuts off at its edge, and one that isn't pinned keeps its pictures in front of the section's ground.
+            page.evaluate("() => document.head.insertAdjacentHTML('beforeend', '<style>.stage { position: relative; --under: 0px; overflow: hidden }</style>')")
+            assert at(300, [200, 150])[1:] == ([0, 0], ["red"]) and page.evaluate("() => { const cut = getComputedStyle(stage).overflow; document.head.lastElementChild.remove(); return cut; }") == "hidden"
+
+            def under(width, height, device):
+                page.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "screenWidth": device, "screenHeight": 874, "deviceScaleFactor": 1, "mobile": finger})
+                return page.evaluate("() => scenery.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom")
+
+            # On its side a phone shows no more than the largest viewport, and nor does a tablet. At a zoom of 50% the page is twice as wide, and twice as much shows below.
+            assert [under(874, 402, 402), under(820, 1180, 820)] == [40 * finger] * 2
+            page.evaluate("() => document.documentElement.style.setProperty('--tenth', '150px')")
+            assert under(804, 1624, 402) == half
+            # Right in the body, `clip` would keep the page from scrolling; and a stage without scenery cuts off as it always did.
+            assert page.evaluate("() => { document.body.append(stage); const all = getComputedStyle(document.body).overflow; night.append(stage); scenery.className = ''; return [all, getComputedStyle(stage).overflow]; }") == ["visible", "hidden"]
+            assert page.problems() == []
+    laptop, android, iphone = seen
+    assert [stops.pop() for stops in seen] == [["foot", "auto", "", "night"], ["foot", "auto", "", ""], ["foot", "isolate", "night", "night"]]
+    assert [stop[0] for stop in laptop] == [stop[0] for stop in android] == [stop[0] for stop in iphone] and laptop[1][0][4:6] == [0, 0]
+    for stops, under, foot in ((laptop, 0, ["red", "white", "white", "white"]), (android, 40, ["red", "red", "white", "white"]), (iphone, 120, ["red"] * 4)):
+        assert [stop[1] for stop in stops] == [[under, under]] * 3 and stops[1][2] == ["dark", *foot]
+        assert stops[0][2] == ["white", "red"] and stops[2][2] == ["red", "green", "green"]
+
+
 def test_a_hidden_step_keeps_its_words_and_gives_up_the_keyboard(browser, tmp_path):
     (tmp_path / "scene.js").write_bytes((ROOT / "skills/design/kit/scene.js").read_bytes())
     held = """<a id=a{0} href=#x>A</a><button id=b{0}>B</button><button inert id=locked{0}>Locked</button><select id=c{0}><option>C</select><textarea id=d{0}></textarea><details><summary id=e{0}>E</summary>More</details><div id=f{0} tabindex=0>A table to scroll</div>

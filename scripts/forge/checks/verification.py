@@ -240,18 +240,22 @@ def integration_report(planning_dir: Path, target_dir: Path) -> dict:
                and receipt.get("source") == "captured" and "seconds" in receipt else {})}
 
 
-def run_check(command: list[str], target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True,
+def run_check(command: list[str] | str, target: Path, timeout: float, env: dict[str, str] | None = None, *, inherit=True, tail: int = TAIL,
               meant: tuple[list[str], Path] | None = None) -> dict:
-    """Run one explicit argv; env adds variables to the environment, unless that is not to `inherit`. In a copy of the checkout, it
-    is judged by the command that is `meant`, and by its folder here.
+    """Run one explicit argv, or a line that a shell reads; env adds variables to the environment, unless that is not to `inherit`.
+    `tail` bytes of each stream are kept. In a copy of the checkout, it is judged by the command that is `meant`, and by its folder here.
 
     A run whose own summary says that it ran no test has failed whatever its exit code, and `error` says so."""
-    from ..core.child_process import execute
-    from ..overnight.unattended import check_command
+    from ..core.child_process import execute, shell
+    from ..overnight import unattended
 
-    check_command(*(meant or (command, target)))  # It may come from a record or a plan, which a session can write.
+    judged, where = meant or (command, target)  # It may come from a record or a plan, which a session can write.
+    if isinstance(judged, str):
+        unattended.check_line(judged, where)
+    else:
+        unattended.check_command(judged, where)
     started = datetime.now(timezone.utc)
-    result = execute(command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
+    result = execute(shell(command) if isinstance(command, str) else command, target, timeout=timeout, env=env, output_limit=run_counts.LIMIT, inherit_env=inherit)
     outcome = "timed_out" if result["timed_out"] else "passed" if result["returncode"] == 0 else "failed"
     tests = run_counts.read(result["stdout"], result["stderr"], root=target)
     idle = run_counts.problem(tests)
@@ -259,8 +263,8 @@ def run_check(command: list[str], target: Path, timeout: float, env: dict[str, s
         tests = idle = None  # The part that is missing may name tests that ran.
     tails = {}
     for name in ("stdout", "stderr"):
-        cut = result.get(f"{name}_bytes", 0) > TAIL
-        text = result[name].encode("utf-8")[-TAIL:].decode("utf-8", errors="replace") if cut else result[name]
+        cut = result.get(f"{name}_bytes", 0) > tail
+        text = result[name].encode("utf-8")[-tail:].decode("utf-8", errors="replace") if cut else result[name]
         tails[f"{name}_tail"] = redaction.redact(text, cut=cut)
         if f"{name}_truncated" in result:
             tails[f"{name}_truncated"] = cut

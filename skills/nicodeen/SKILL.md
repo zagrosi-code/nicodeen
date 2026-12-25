@@ -16,7 +16,7 @@ allowed-tools:
 
 # Plan, build, test and review a change
 
-“Use nicodeen to …” means this skill: pick the route below.
+“Use nicodeen to …” means this skill: pick a route.
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before work or resume and, unless it
 reports `unconfigured`, follow [team coordination](references/collaboration.md), reusing one task across phases
@@ -48,15 +48,16 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
 | Design, redesign or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
 | Simplify code or remove leftovers, with no new feature, bug fix or intended behavior change | [Cleanup](../cleanup/SKILL.md) |
-| Write tests, or find what they miss | [Write tests](../write-tests/SKILL.md) |
-| Test a running project as its users would | [User test](../user-testing/SKILL.md) |
-| Undo an agent's changes, find lost files | [Undo](../undo/SKILL.md) |
+| Write tests, find gaps | [Write tests](../write-tests/SKILL.md) |
+| Try a project as its users would | [User test](../user-testing/SKILL.md) |
+| Undo changes, find lost files | [Undo](../undo/SKILL.md) |
 | Build unattended, say where a project stands, take an answer | [Overnight](references/overnight.md) |
 | Leave or read a note for the next session | [Handover](references/handover.md) |
 | Block risky commands, hold an agent until tests pass, keep plans through compaction | [Guardrails](../guardrails/SKILL.md) |
 | Build, fix, sort or file GitHub issues (`#42`, a link) | [Issues](../issues/SKILL.md) |
 | Ready or split a PR, settle conflicts, answer reviews, fix CI | [Pull request](../pull-request/SKILL.md) |
-| Check an app's security before launch | [Security check](../security-check/SKILL.md) |
+| Check an app's security | [Security check](../security-check/SKILL.md) |
+| Check or upgrade packages | [Packages](../packages/SKILL.md) |
 | Explain code or a change | [Explain code](../explain-code/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 

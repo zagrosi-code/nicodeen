@@ -106,6 +106,16 @@ def test_a_command_that_a_record_names_is_checked_too(tmp_path, approved):
         forge().verification.run_check(["git", "push"], tmp_path, 5)
 
 
+@pytest.mark.parametrize("line", ["mkdir ran", "echo hi; mkdir ran", "echo hi && mkdir ran", "echo hi\nmkdir ran", "echo $(mkdir ran)",
+                                  "cd web && echo hi | tee x", "cd web\nmkdir ran && echo hi", "echo `id`"])
+def test_a_line_for_a_shell_holds_only_what_was_approved(tmp_path, approved, line):
+    approved(tmp_path, [["echo", "hi"]])
+    with pytest.raises(PermissionError, match="is not among the commands approved for this run: `echo hi`"):
+        forge().verification.run_check(line, tmp_path, 5)
+    ran = forge().verification.run_check("echo hi there", tmp_path, 60)
+    assert ran["outcome"] == "passed" and ran["stdout_tail"].strip() == "hi there"
+
+
 def test_a_session_nobody_watches_runs_only_approved_commands_through_the_helper(tmp_path, approved):
     approved(tmp_path, [["npm", "test"], ["uv", "run", "pytest"]])
     check = ["implement-verify", "--planning-dir", str(tmp_path), "--target-dir", str(tmp_path), "--section", "section-01-x", "--"]
@@ -153,7 +163,8 @@ def test_an_approved_command_runs_in_no_folder_outside_the_checkout(tmp_path, ap
     "review-packet --planning-dir . --bundle {0}", "plan-setup --file {0}/spec.md", "project-setup --file {0}/spec.md",
     "extract-requirements --file {0}/spec.md --write", "lint-plan --planning-dir . --export {0}/found.json",
     "issues ready --brief {0}/brief.md", "sealed-tests seal --planning-dir . --from {0} --author a -- npm test",
-    "eval-suite --examples-dir {0} --update-snapshots", "route-model --role lookup --retry-of {0}/route.json"])
+    "eval-suite --examples-dir {0} --update-snapshots", "route-model --role lookup --retry-of {0}/route.json",
+    "packages outdated --catalog {0}/versions.json"])
 def test_the_helper_works_only_in_the_checkout_of_the_run(tmp_path, approved, monkeypatch, command):
     """It could take back the user's work in another project of theirs, or build in the copy that they work in meanwhile."""
     runtime = forge()
@@ -332,6 +343,7 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
     ("choose the program that opens a page", [f"design {act} --browser ./chrome" for act in (
         "look x.html --out o", "check x.html", "film x.html --out o", "type --text Hi --out o", "prepare x.png --out o")]),
     ("try out a release or what is installed", ["hooks self-test --host claude", "release-check --plugin-root . --run-tests"]),
+    ("say that a package is public", ["packages check left-pad --public"]),
     ("put a certificate beside the checkout", ["certificate build shop.intoto.json"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""

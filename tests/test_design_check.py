@@ -128,6 +128,17 @@ def test_a_page_that_scrolls_in_a_box_and_waits_for_its_turn_is_read_in_full(pro
     assert "broken-word" in probe(late)
 
 
+@pytest.mark.parametrize("size", [PHONE, LAPTOP], ids=["phone", "laptop"])
+def test_words_that_hang_over_a_stage_are_cut_off_on_every_screen(probe, size):
+    kit = f"<style>{(ROOT / 'skills/design/kit/stage.css').read_text(encoding='utf-8')}</style>"
+    stage = '<section style="height:300vh;%s"><div class=stage style="%s"><div class=scenery></div><div style="position:absolute;%s">Returns cost six pounds%s</div></div></section>'
+    assert "cut through" in " ".join(probe(stage % ("", "", "bottom:-12px", ""), size=size, head=kit).get("cut-off", []))
+    # Words in their place, a list that scrolls on in its box, and what hangs over a stage that leaves room on the screen or whose section lets it come into view at the end.
+    whole = "overflow:visible"
+    for page in (("", "", "bottom:12px", ""), ("", "", "bottom:0;height:105px;overflow:auto", "<br>Dogs ride free" * 9), ("", f"height:80vh;{whole}", "bottom:-12px", ""), (whole, whole, "bottom:-12px", "")):
+        assert "cut-off" not in probe(stage % page, size=size, head=kit), page
+
+
 @pytest.mark.parametrize(("rule", "body", "says"), [
     ("no-keyboard", '<div id=x style="cursor:pointer">Fares</div><script>x.addEventListener("click", () => {})</script>', "no keyboard focus"),
     ("dead-link", '<a href="#50%-off">Fares</a>', "not on the page"),
@@ -143,6 +154,20 @@ def test_a_page_that_scrolls_in_a_box_and_waits_for_its_turn_is_read_in_full(pro
 ])
 def test_structure_faults(probe, rule, body, says):
     assert says in " ".join(probe(body, "structure").get(rule, []))
+
+
+def test_a_preload_whose_address_outlives_its_contents_is_named(probe):
+    said = lambda head: " ".join(probe("<main><h1>Ferry</h1></main>", "structure", head=head).get("unmarked-preload", []))
+    assert "kit/scene.js: the address stays" in said('<link rel=modulepreload href="kit/scene.js">')
+    wide = 'imagesrcset="img/night-1920.webp 1920w, img/day-3840.webp 3840w" imagesizes=100vw>'
+    assert "img/boat.webp, img/night-1920.webp, img/day-3840.webp and 1 more" in said(f'<link rel=preload as=image href="img/boat.webp" {wide}<link rel="preload" as=script href="/main.js">')
+    for file in ("img/house-2x.webp", "img/night-1280x720.webp", "hero1920.webp", "js/MainPage.js", "IMG_1204.jpg", "3d.js",  # Counts, sizes and capitals are no hash,
+                 "img/hero-tall-800.webp", "img/house-night-2x.webp", "img/boat-1200-800.webp"):  # nor are eight letters with a dash among them.
+        assert file in said(f'<link rel=preload as=image href="{file}">')
+    for file in ("kit/scene.js?2a7fb251", "assets/index-DiwrgTda.js", "main.3c3a8f5d.js", "chunk-7QWERTY2.js", "/_next/static/chunks/main-app.js", "/_nuxt/DlAUqK2U.js", "/static/9f8e7d6c/app.js",
+                 "assets/B-9x_2aQ.css", "assets/index-Cdefghij.js", "assets/index.md.DBnLWPQz.lean.js", "img/KkPMmHd3hP-1200.webp", "vendor/jquery-3.7.1.min.js", "https://cdn.example.com/boat.webp"):
+        assert not said(f'<link rel=preload as=script href="{file}">'), file
+    assert not said('<link rel=preload as=font href="fonts/harbour.woff2" crossorigin><link rel=stylesheet href="style.css"><link rel=preload as=image imagesrcset="img/boat.webp?1f 1x">')
 
 
 def test_an_icon_may_carry_the_name_and_an_id_that_counts_is_no_place(probe):

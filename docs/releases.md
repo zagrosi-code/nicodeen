@@ -1,6 +1,6 @@
 # Releases
 
-## 0.14.0 — it keeps building while you sleep
+## 0.15.0 — it keeps building while you sleep
 
 Say “use nicodeen to keep building tonight and don't stop for questions”, and find real progress and a short list of questions in the morning.
 
@@ -10,6 +10,24 @@ Say “use nicodeen to keep building tonight and don't stop for questions”, an
 - **Stuck work is put aside with what was tried,** instead of burning the night: the same failure twice, a round that got nowhere, or a check that passes and fails on the same code. Its unfinished files are set aside, with the command that brings them back, and the next unit starts clean.
 - **One page answers “where are we?”.** `overnight report` says what is built and how each requirement is proven, what waits for you, what was decided for you and how to change it, what it cost and what comes next. It works at any time, also for a project that never ran overnight.
 - A plan's `test_command` that sets a variable, such as `CI=1 npm test`, can now be checked as `env CI=1 npm test`.
+
+## 0.14.0 — safe packages, and upgrades one tested step at a time
+
+Say “use nicodeen to check this package before we add it”, “use nicodeen to upgrade Next.js” or “use nicodeen to bring our dependencies up to date”. The [guide](https://zagrosi-code-nicodeen.docs7.io/packages) shows what you get.
+
+- **Before an install** you get one answer for each package: fine, look first, stop or not checked, and why. `packages check` asks npm or PyPI and the vulnerability database OSV whether the package exists, how old the version is that you would get, and whether it was given up or withdrawn, was published in another way than those before it, runs a script at install, has known vulnerabilities, fits your Node or Python, your other packages and your licence, or has nearly the name of a well-known one. Nothing of the package runs.
+- **What a branch brought in:** `packages check --changed` looks up every package that the lockfiles gained, those that came along with others included, and names the lines in Dockerfiles, workflows and scripts that may install others. Clean up and Review use it too.
+- **Upgrades go in steps,** one major version at a time. `packages upgrade next` says what each step mends, which of your packages hold it back, which line to edit, which command of your package manager to run, and where your code uses the package. A version that one of your packages refuses has to wait, and so does one that is younger than your own settings allow. `packages outdated` puts a whole project in order: fix first, came along, move together, one at a time.
+- **Your own checks run before and after each step.** `packages step` tells what the step broke from what failed before. It stops when the lockfile doesn't fit the manifest or other packages than those in the lockfile are installed, because the checks would then prove nothing.
+- It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
+- **Private names stay private.** A name that your settings, lockfiles or workflows tie to a private registry or scope is not looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
+
+## 0.13.1 — scenes reach the lower edge of a phone
+
+- On a site made with the design kit, a scene ended above the lower edge of a phone once the browser's toolbar had shrunk, and a band in the page's colour lay across the screen: 98 of the 874 px of an iPhone 17 Pro, and as much as the address bar takes on Android. The kit's new [`stage.css`](../skills/design/kit/stage.css) lets the pictures run on to the edge. Words, buttons and the length of the page stay as they are.
+- In Safari on an iPhone, a scene with a colour of its own also left a strip of it over the lower edge of everything that came after. That strip is gone.
+- A site keeps its own copy of the kit. To mend one, add `stage.css`, link it before your own styles, take `position`, `top`, `height` and `overflow` out of your own rule for `.stage`, and put everything drawn, and the stage's background, into a `<div class="scenery">`, [as here](../skills/design/references/motion.md#a-scene). Pictures fill that box, not `100svh`, and `draw()`, `gather()` and `take()` get it in place of the stage.
+- `design check` names files that a page preloads under an address that stays the same when they change. Safari doesn't ask for them again, so a returning visitor could get a new page with old scripts.
 
 ## 0.13.0 — build one plan with several agents at once
 

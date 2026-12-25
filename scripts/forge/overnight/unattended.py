@@ -82,12 +82,13 @@ INTO = r"cd +(?:[\w@%+=:,./-]|'[^'\r\n]*'|\"[^\"$`\\\r\n]*\")+ +&& +"
 STEERS = re.compile(rf"{MARKER}|PATH|CDPATH|TMPDIR|TE?MP|(?:LD|DYLD)_\w+", re.I)
 # The options that say where a command works, and what it writes, clears away or writes beside. What it only reads has other names.
 PLACES = ("target_dir", "planning_dir", "project_dir", "path", "file", "sections_dir", "examples_dir", "staging", "implementation_root",
-          "out", "output", "output_dir", "predicate_output", "export", "bundle", "retry_of")
+          "out", "output", "output_dir", "predicate_output", "export", "catalog", "bundle", "retry_of")
 # These only look, and write at most a report into the plan they name: the helper starts them itself, some in its own folder.
 GATES = _policy.LOCAL_GATE_COMMANDS | {"gate-batch", "implementation-drift", "patch-scope", "report"}
 STATE, ROUNDS = "run.json", "rounds"  # There too: how far the run is, and a folder for each of its sessions.
 VERSION = 1  # Of that state.
 NEXT = "\0"  # Stands for a word that no command has.
+ONE = re.compile(rf"(?!.*[%^])(?:{INTO})?[^;&|<>$`\r\n]+")  # A line for a shell that runs one program.
 ANSWERS = "answers"  # And what the user answered while a session ran, which the runner takes in after it.
 
 
@@ -225,6 +226,8 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "start or steer other agents"
     if given.get("accept"):
         return "settle what does not match in the work of another agent"
+    if given.get("public"):
+        return "say that a package is public"
     if given.get("overnight_action") in ("start", "stop"):
         return "start or stop a run"
     if handler == "delivery.certificate.build" and not given["output"]:
@@ -409,6 +412,12 @@ def _keep_in(root: str, place: str | Path) -> None:
     if not any(_storage.holds(Path(folder), path) for folder in (root, tempfile.gettempdir(), *temps)):
         raise PermissionError(f"This run works only in {root}, not in {path}. Do it there, or go on without it and say so in your last "
                               "message.")
+
+
+def check_line(line: str, where: Path) -> None:
+    """The same for a line that a shell reads. It may hold one command, here or in a folder, and nothing that brings along another."""
+    if (approved := approval()) is not None:
+        _check(approved, words(line) if ONE.fullmatch(line) else [line], where)
 
 
 def _check(approved: dict[str, Any], argv: list[str], where: Path) -> None:

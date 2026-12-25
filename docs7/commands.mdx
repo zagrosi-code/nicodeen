@@ -36,6 +36,8 @@ python3 "$helper" test-gaps --pretty -- npm test
 python3 "$helper" doc-check --pretty
 # Which ways into this app need a check?
 python3 "$helper" security-scan --pretty
+# Is this package safe to add?
+python3 "$helper" packages check react --pretty
 # What do our open issues ask for?
 python3 "$helper" issues list --pretty
 # Is this branch ready for review?
@@ -48,14 +50,12 @@ python3 "$helper" mutation-plan --file src/labels.py --pretty
 python3 "$helper" provider-status --pretty
 # Who else is editing files here?
 python3 "$helper" team status --target-dir "$PWD" --pretty
-# Did the daily update run?
-python3 "$helper" auto-update status --pretty
 ```
 
 The guides on [plans](/resume), [parallel builds](/parallel), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
-[test gaps](/write-tests), [docs](/agents-md), [security](/security-check),
+[test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages),
 [issues](/issues), [pull requests](/pull-request), [undo](/undo), [mutation checks](/verification),
-[reviewers](/models), [teams](/team) and [updates](/update) explain the results.
+[reviewers](/models) and [teams](/team) explain the results.
 
 ## List the commands
 
@@ -144,7 +144,7 @@ This reports the checks a plan ran, how long they took and which ones repeated. 
 
 ## Go further
 
-These jobs have a reference page instead of a guide:
+These have a reference page:
 
 | To | Read |
 | --- | --- |
