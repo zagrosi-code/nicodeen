@@ -327,7 +327,7 @@ def test_versions_that_lie_below_a_path_are_told_apart_by_it(compare, tmp_path):
     with server(answers) as address:
         both = ("--before", f"{address}v1", "--after", f"{address}v2/", *WIDE)
         code, data = compare(tmp_path, *both)
-        assert (code, data["changed"], data["absent"]) == (0, ["/", "/team"], []) and [text for _, text in says(data)] == ["h1 “Shop”: font-size 32px → 40px"], data
+        assert (code, data["changed"], data["absent"]) == (0, ["/", "/team"], []) and [text for _, text in says(data)] == ["h1 (such as “Shop” and “team”): font-size 32px → 40px"], data
         assert compare(tmp_path, f"{address}v2/team", *both)[1]["changed"] == ["/team"]
         code, data = compare(tmp_path, f"{address}v2/team", "--before", f"{address}v1", *WIDE)
         assert code == 2 and data["error"].endswith("v1 lies below a path of its server, so say with --after where the new version starts.")
