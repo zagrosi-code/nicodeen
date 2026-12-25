@@ -13,7 +13,7 @@ import sys
 from typing import Any, NamedTuple
 
 from ..changes import changed_file as _changed_file
-from ..changes import impact as _impact
+from ..changes import script_paths as _script_paths
 from ..review import doc_check as _doc_check
 from ..testing import mutation_plan as _mutation_plan
 
@@ -275,7 +275,7 @@ class Imports:
     def _found(self, here: str, way: str) -> tuple[str, str]:
         if way.startswith("."):
             return script_at(self.names, posixpath.normpath(posixpath.join(here, way))), ""
-        told = [(pattern, posixpath.join(base, target)) for base, pattern, targets in self._rules(here) for target in _impact._paths(pattern, targets, way)]
+        told = [(pattern, posixpath.join(base, target)) for base, pattern, targets in self._rules(here) for target in _script_paths._mapped({pattern: targets}, way)]
         if file := next(filter(None, (script_at(self.names, posixpath.normpath(path)) for _, path in told)), ""):
             return file, ""
         parts, at = way.split("/"), 2 if way.startswith("@") else 1
@@ -296,7 +296,7 @@ class Imports:
         own = _mutation_plan._manifest(self.root / folder)
         exports = own.get("exports")
         given = exports if isinstance(exports, dict) and any(key.startswith(".") for key in exports) else {".": [own.get(key) for key in ("exports", "source", "types", "module", "main")]}
-        for path in (*(target for pattern, targets in given.items() for target in _impact._paths(pattern, targets, posixpath.join(".", rest).removesuffix("/"))), rest):
+        for path in (*_script_paths._mapped(given, posixpath.join(".", rest).removesuffix("/")), rest):
             first, _, inner = posixpath.normpath(path).partition("/")
             for way in (path, f"src/{path}", *((f"src/{inner}", inner) if first in BUILT else ())):
                 if file := script_at(self.names, posixpath.normpath(posixpath.join(folder, way))):

@@ -56,6 +56,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["review-diff --base main"],
     },
     {
+        "name": "workflow", "phase": "utility",
+        "summary": "Plan and check edits",
+        "aliases": [], "examples": ["workflow brief --file src/orders.py --target-dir ."],
+    },
+    {
         "name": "doc-check", "phase": "utility",
         "summary": "Check docs against code",
         "aliases": [], "examples": ["doc-check AGENTS.md --target-dir . --pretty"],

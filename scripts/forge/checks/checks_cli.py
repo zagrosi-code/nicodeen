@@ -53,6 +53,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=60, help="Seconds per check.")
     p.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
     p.add_argument("--runs", type=int, default=3)
+    p.add_argument("--max-memory-bytes", type=int, help="Budget for workload-reported peak memory_bytes.")
     p.add_argument("--max-queries", type=int)
     p.add_argument("--max-network-calls", type=int)
     p.add_argument("--max-slowdown-pct", type=float)

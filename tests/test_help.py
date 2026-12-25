@@ -90,7 +90,7 @@ def test_damaged_plan_does_not_hide_help_or_leak_untrusted_content(tmp_path):
 
 
 @pytest.mark.parametrize("question,topic", [
-    ("Can nicodeen find callers?", "impact"), ("Where is my inbox?", "team"),
+    ("Can nicodeen find callers?", "impact"), ("What should I know before I change orders.py?", "impact"), ("Where is my inbox?", "team"),
     ("Can I rehearse a merge?", "delivery"), ("Which model is selected?", "routing"),
     ("How do I count database queries?", "performance"), ("Tell me about PR reviews", "review"),
     ("How do I investigate a failing test?", "debug"), ("What can nicodeen do?", "browse"),
@@ -119,6 +119,17 @@ def test_a_missing_gh_is_named_where_it_is_needed(tmp_path, capsys, monkeypatch)
     for question, words in (("Build issue 42", "Issues are read through it."), ("Get my PR ready", "A remote status refresh")):
         assert runtime.entrypoint.main(["help", "--target-dir", str(tmp_path), "--question", question]) == 0
         assert f"GitHub CLI is missing from PATH. {words}" in " ".join(json.loads(capsys.readouterr().out)["prerequisites"])
+
+
+def test_every_command_that_a_topic_names_can_be_run(capsys):
+    runtime = load_zagrosi_module()
+    named = {command for _, commands, _ in runtime.help_project.TOPICS.values() for command in commands}
+    assert {"workflow brief", "workflow checks"} <= named
+    for command in sorted(named):
+        with pytest.raises(SystemExit) as ended:
+            runtime.entrypoint.main([*command.split(), "--help"])
+        assert ended.value.code == 0, command
+    capsys.readouterr()
 
 
 def test_state_first_discovery_and_pretty_next_step(tmp_path):

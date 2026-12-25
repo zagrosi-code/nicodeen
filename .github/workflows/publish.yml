@@ -5,6 +5,7 @@ name: Publish to npm
 #   npm trust list nicodeen
 #   npm trust revoke nicodeen --id <id>
 #   npm trust github nicodeen --repo zagrosi-code/nicodeen --file publish.yml --allow-publish
+# To publish by hand, use a fresh clone of the tag: npm also packs files that Git does not track.
 # `released` leaves prereleases out.
 on:
   release:

@@ -54,7 +54,6 @@ class Copy(NamedTuple):
 
     def _launch(self, command: list[str]) -> tuple[list[str], dict[str, str]]:
         environment, *_ = project_copy.clean_environment(self.target, [name for name in os.environ if name not in project_copy.GIT_LOCATION])
-        environment.pop("UV_PROJECT_ENVIRONMENT", None)  # uv would install the copy there. It makes one in the copy instead.
         return (project_copy.program_for_copy([self._led(word) for word in command], self.target, self.here),
                 {name: os.pathsep.join(map(self._led, value.split(os.pathsep))) if str(self.root) in value else value
                  for name, value in environment.items()})
@@ -125,20 +124,9 @@ def capture(planning: Path, target: Path, section: str, command: list[str], *, s
             with verification.verification_lock(planning):
                 result = _check(change, command, commits, earlier, copy, timeout,
                                 verification_allowance.Allowance(planning, target, allowance_seconds))
-        if installed := _installed(folder):
-            result["warnings"] = [f"The check installed a copy, which is gone now, into {installed}: run it here once, or install the "
-                                  "project there again."]
+        if installed := project_copy.installed_from(folder, target):
+            result["warnings"] = [f"The check {installed}."]
         return result
-
-
-def _installed(folder: Path) -> str | None:
-    """The active Python environment, if a check installed one of the copies in this folder there."""
-    for active in filter(None, map(os.environ.get, ("VIRTUAL_ENV", "CONDA_PREFIX"))):
-        for packages in ("lib/python*/site-packages", "Lib/site-packages"):
-            for origin in Path(active).glob(f"{packages}/*.dist-info/direct_url.json"):
-                if folder.name in origin.read_text(encoding="utf-8", errors="replace"):
-                    return active
-    return None
 
 
 def _placed(folder: Path) -> tuple[Path, Path]:

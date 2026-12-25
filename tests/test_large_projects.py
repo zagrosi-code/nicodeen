@@ -54,7 +54,7 @@ def test_each_further_file_takes_few_calls(forge, tmp_path, name, limit):
     plan = make_plan(tmp_path / "plan")
     work = {"snapshot": lambda root: forge.mutable_inputs.verification_snapshot(plan, root),
             "tree": lambda root: forge.state_first.observe_tree(plan, root),
-            "callers": lambda root: forge.impact.Index(forge.change_snapshot.read(root, sources_only=True).sources(), [])}[name]
+            "callers": lambda root: forge.impact.Index(forge.change_snapshot.read(root, only=forge.change_snapshot.is_source).sources(), [])}[name]
     first, few, many = (project(tmp_path / f"of-{files}", files) for files in (1, 20, 120))
     work(first)  # The first use imports modules too.
     assert (calls(lambda: work(many)) - calls(lambda: work(few))) / 100 < limit  # Two to four times what it takes, as systems differ.

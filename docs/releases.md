@@ -1,6 +1,6 @@
 # Releases
 
-## 0.15.0 — code that agents find their way in
+## 0.16.0 — code that agents find their way in
 
 Say “use nicodeen to make this codebase easy for agents to work in”.
 
@@ -8,6 +8,18 @@ Say “use nicodeen to make this codebase easy for agents to work in”.
 - `agent-ready --split FILE` shows how a file too big for one read would split: the groups of definitions that use one another, in Python, JavaScript, TypeScript, Go, Java, Kotlin, C#, Ruby, PHP, Rust and Swift.
 - `where invoice reminder` names the places to open first, what each is for and the tests that are about it, as their name, an import or the file itself shows. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
 - `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file of code grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of ten or more files do, or searches find clearly fewer of the kept changes.
+
+## 0.15.0 — know what a change touches before you make it
+
+Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, before you change it”.
+
+- The answer, [`workflow brief`](workflow.md#look-ahead), names the files that import it, the tests that cover it, similar files already on your main branch, what to check before the change goes live, and what earlier sessions noted or learned about it. It says what it could not trace, and how deep to plan. It reads Python, JavaScript and TypeScript, and the plan skill starts with it.
+- [`workflow checks`](workflow.md#run-checks-side-by-side) runs several checks at the same time, each in a copy of the project that can use its installed packages, and then your whole suite once. A command that fails is shown with the end of its output. Benchmarks can be tied to files, so that they run only when one of those changed.
+- [`performance`](change-review.md#application-performance) also caps the peak memory that your benchmark reports, beside time, queries and network calls. Benchmarks can now use the packages your project has installed, and one that fails says why.
+- A benchmark and a test after `review-diff --` run each version's own code, also when the command finds it through `PATH` or a package installed with `pip install -e`. Before, both sides could run the new code. When a version was not seen to load any of its changed Python files, the report says so.
+- `impact` and `review-diff` find more of the files that use yours, such as `.mjs` and `.cjs` files and those that get a name through an index, a package or the aliases of a shared `tsconfig.json`.
+- `design check` also visits a page as somebody on a slow phone who scrolls before it has settled, flicks back and turns the phone. So it finds words that lie on top of each other for just a moment.
+- For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies on your own computer, and [two new trials](../examples/evals/README.md#follow-up-and-design-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
 
 ## 0.14.0 — safe packages, and upgrades one tested step at a time
 

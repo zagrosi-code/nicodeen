@@ -7,12 +7,13 @@ import os
 import signal
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 
 import test_sealed_tests as sealed_tests
-from forge_test_helpers import ROOT
+from forge_test_helpers import ROOT, installing
 from test_sealed_tests import final_gates, fix_source, git, invoke, reveal, seal
 
 forge = sealed_tests.forge
@@ -515,6 +516,12 @@ def test_failing_baseline_and_controls_are_refused(forge, capsys, project, suite
     assert not (project.planning / RECEIPT).exists()
 
 
+def test_tests_that_install_the_copy_are_refused(forge, capsys, project, tmp_path, monkeypatch):
+    build(forge, capsys, project, STRONG)
+    status, result = gate(forge, capsys, project, suite=installing(tmp_path / "env", monkeypatch))
+    assert status == 1 and f"installed a copy, which is gone now, into {tmp_path / 'env'}" in result["error"], result
+
+
 def test_few_mutants_record_an_unscored_pass_and_estimate_writes_nothing(forge, capsys, project):
     build(forge, capsys, project, LABELS, pricing=None)
     status, estimate = gate(forge, capsys, project, "--estimate")
@@ -718,6 +725,20 @@ def test_the_copy_holds_ignored_and_tracked_env_files_and_kept_variables(forge, 
     assert status == 1 and "GIT_DIR" in result["error"], result
 
 
+@pytest.mark.parametrize("name, stays", [
+    # Each run writes there, whatever folder it starts in, so one in a copy would leave a project that is gone, or its build.
+    ("UV_PROJECT_ENVIRONMENT", False), ("HATCH_ENV_TYPE_VIRTUAL_PATH", False), ("TOX_WORK_DIR", False), ("CARGO_TARGET_DIR", False), ("CARGO_BUILD_TARGET_DIR", False),
+    # They tell where the packages are that the command uses. An install that it asks for itself writes there, and is told after the run.
+    ("VIRTUAL_ENV", True), ("CONDA_PREFIX", True), ("NPM_CONFIG_PREFIX", True),
+    # A copy gets an environment of its own, as each has the hash of the project's folder in its name or lies in that folder.
+    ("POETRY_VIRTUALENVS_PATH", True), ("POETRY_VIRTUALENVS_IN_PROJECT", True), ("PIPENV_VENV_IN_PROJECT", True), ("PDM_VENV_IN_PROJECT", True)])
+def test_no_tool_writes_from_a_copy_into_what_the_project_uses(forge, tmp_path, monkeypatch, name, stays):
+    monkeypatch.setenv(name, str(tmp_path / "used"))
+    assert (name in forge.project_copy.clean_environment(tmp_path / "copy", [name])[0]) == stays
+    with nullcontext() if stays else pytest.raises(ValueError, match=f"cannot pass {name}: "):
+        forge.project_copy.check_kept_names([name])
+
+
 @pytest.mark.skipif(os.name != "posix", reason="POSIX interpreter path")
 def test_virtual_environments_stay_out_and_run_from_the_target(forge, capsys, project):
     build(forge, capsys, project, STRONG + (
@@ -765,6 +786,7 @@ def test_a_command_leads_into_the_copy_however_it_spells_the_project(forge, tmp_
         named = target
     inside, outside, new = f"{named}/src/(shop)/cart.py", f"{target}-old/cart.py", copy.as_posix()
     given = {str(named): new, inside: f"{new}/src/(shop)/cart.py", f"--root={named}/src/(shop)/": f"--root={new}/src/(shop)/", f"-I{named}": f"-I{new}",
+             f"cc -O2 -isystem{named}/src a.c": f"cc -O2 -isystem{new}/src a.c",
              f"cd '{named}' && run x={named}/new.xml,{outside}": f"cd '{new}' && run x={new}/new.xml,{outside}", f"file://{'/' * (os.name == 'nt')}{named}/a": f"file://{'/' * (os.name == 'nt')}{new}/a",
              f"{named}/.venv/bin/python": f"{named}/.venv/bin/python", outside: outside, "https://example.com/src": "https://example.com/src", "src/cart.py": "src/cart.py"}
     assert forge.project_copy.command_in_copy(["run", *given], copy, target)[1:] == list(given.values())

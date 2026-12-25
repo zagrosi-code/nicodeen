@@ -43,7 +43,8 @@ command: Vitest runs through Stryker by itself.
   `@stryker-mutator/vitest-runner` in a disposable folder, without lifecycle scripts or project changes. npm may
   keep them in its cache.
 - The copy holds no virtual environment, so run Python through the target's interpreter, such as
-  `.venv/bin/python -m pytest`. It drops variables named like secrets unless `--keep-env NAME` passes one.
+  `.venv/bin/python -m pytest`. It drops variables named like secrets unless `--keep-env NAME` passes one, and those
+  that tell uv, Hatch, tox or Cargo to install or build elsewhere.
 - Leave checks of source bytes, such as hash or manifest tests, out of the command.
 - Use only trusted code: tests, Vitest configuration and plugins run with your permissions.
 
