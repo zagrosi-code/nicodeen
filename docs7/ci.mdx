@@ -47,7 +47,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: npm install -g @anthropic-ai/claude-code
-      - run: git clone -q --depth 1 --branch v0.16.0 https://github.com/zagrosi-code/nicodeen "$RUNNER_TEMP/nicodeen"
+      - run: git clone -q --depth 1 --branch v0.19.0 https://github.com/zagrosi-code/nicodeen "$RUNNER_TEMP/nicodeen"
       - name: Review
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -109,7 +109,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: git clone -q --depth 1 --branch v0.16.0 https://github.com/zagrosi-code/nicodeen "$RUNNER_TEMP/nicodeen"
+      - run: git clone -q --depth 1 --branch v0.19.0 https://github.com/zagrosi-code/nicodeen "$RUNNER_TEMP/nicodeen"
       - run: python3 "$RUNNER_TEMP/nicodeen/scripts/zagrosi_skills.py" doc-check | jq -e '.findings == []'
 ```
 
@@ -117,6 +117,7 @@ jobs:
 | --- | --- |
 | `doc-check`, `.findings == []` | A README, `CLAUDE.md`, `AGENTS.md` or doc names a file or script that isn't there |
 | `security-scan`, `all(.findings[]; .kind != "secret")` | A file that Git keeps holds what looks like a live key |
+| `agent-ready --check --pretty` | Code got [harder for agents to find](/agent-ready#keep-it-so). It needs no `jq`, but the full history: give the checkout `fetch-depth: 0` |
 | `adopt check --planning-dir docs/product` | The code no longer fits the [list of its behavior](/adopt). It needs no `jq` |
 | `attest-verify --statement FILE` | The [record of how a change was built](https://github.com/zagrosi-code/nicodeen/blob/main/docs/attestations.md) doesn't fit the code. It needs no `jq` |
 

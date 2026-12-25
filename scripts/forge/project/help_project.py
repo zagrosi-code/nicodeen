@@ -32,6 +32,11 @@ TOPICS = {
                  r"upgrad\w*|(?:updat|mov|migrat)\w* (?:\S+ ){1,3}(?:to|from) v?\d[\d.]*|maintained|dependabot|renovate|npm (?:audit|outdated)|pip[- ]audit|typosquat\w*",
                  ["packages check", "packages outdated", "packages upgrade", "packages step"],
                  "Use nicodeen to bring our dependencies up to date, one tested step at a time, and to check each new package before it is installed."),
+    "agent-ready": (r"(?:agent|ai|llm)[- ]?(?:read(?:y|iness)|friendl\w*|navigab\w*)|(?:eas(?:y|ier)|hard(?:er)?) (?:\w+ ){0,4}for (?:\w+ ){0,2}(?:agents?|ai|claude|codex)\b|"
+                    r"(?:code\w*|repo\w*|project|app) (?:ready )?for (?:\w+ ){0,2}(?:agents|ai|claude|codex)\b|"
+                    r"(?:agents?|claude|codex) (?:\w+ ){0,3}(?:lost|wrong files?|find\w* (?:\w+ ){0,3}(?:code|files?|way))",
+                    ["agent-ready", "where"],
+                    "Use nicodeen to make this codebase easy for agents to work in. Measure it first, and show me what gets in their way."),
     "security": (r"secur\w*(?! hooks?)|vulnerab\w*|pen ?test\w*|hack\w*|(?:leak\w*|expos\w*) (?:\w+ ){0,4}(?:keys?|secrets?|data|passwords?|tokens?|databases?)|"
                  r"safe (?:\w+ ){0,2}(?:launch|ship|release|publish|customers|users)|ready (?:to|for) (?:\w+ ){0,2}(?:launch|production|customers|users)|before (?:\w+ ){0,2}launch\w*",
                  ["security-scan"],

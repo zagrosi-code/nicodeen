@@ -1,6 +1,6 @@
 # Releases
 
-## 0.16.0 — take over a codebase that nobody planned
+## 0.19.0 — take over a codebase that nobody planned
 
 Say “use nicodeen to take over this codebase”. You get a list of what the product does today, each line tied to its code and to a test that fails without it, and later changes are held to that list. The [guide](https://zagrosi-code-nicodeen.docs7.io/adopt) shows it on a small shop.
 
@@ -13,6 +13,15 @@ Say “use nicodeen to take over this codebase”. You get a list of what the pr
 - **[Write tests](https://zagrosi-code-nicodeen.docs7.io/write-tests):** `test-gaps` first tries the mistakes that cost most: a missing access check, row filter or password check, or a check that stops nothing. It now also breaks what arrow functions return, statements over several lines, and the buttons and shown values of a JSX page. So the same code can show other gaps than before.
 - `security-scan` also finds the routes that a Django app returns from `get_urls`, those in React Router's own list and those of nested Go groups, whatever type their router has: 1,528 instead of 511 in Gitea. It finds the code behind more routes and the checks in it: for the server Gotify it lists 17 as open to anyone instead of 24. Calls that add a route in a way it can't read are named, file by file. A bracket that nothing closes no longer stops it, and a project with a thousand functions of one name takes seconds.
 - Both now read strings and comments as each language does, such as a Go string that ends in a backslash or code inside a Kotlin string.
+
+## 0.16.0 — code that agents find their way in
+
+Say “use nicodeen to make this codebase easy for agents to work in”.
+
+- **[Agent-ready code](https://zagrosi-code-nicodeen.docs7.io/agent-ready)** measures your own history. `agent-ready` replays the last 300 changes as searches and says for how many the lines to change come up within 100 KB of reading, about 40,000 tokens. It lists the fixes that would have saved reading, such as hiding generated files or splitting one file, and how much each would have saved. No model takes part, and a second run says the same.
+- `agent-ready --split FILE` shows how a file too big for one read would split: the groups of definitions that use one another, in Python, JavaScript, TypeScript, Go, Java, Kotlin, C#, Ruby, PHP, Rust and Swift.
+- `where invoice reminder` names the places to open first, what each is for and the tests that are about it, as their name, an import or the file itself shows. Replayed on sixteen open-source projects, it brought up more of the past changes than a plain search on every one.
+- `agent-ready --keep` writes limits that only fall. `agent-ready --check` then fails [CI](https://zagrosi-code-nicodeen.docs7.io/ci#fail-a-build-without-a-model) or the finish check when a big file of code grows by more than 5%, a new one is too big for one read, new generated files turn up in searches, a new file doesn't say what it is for where at least 80% of ten or more files do, or searches find clearly fewer of the kept changes.
 
 ## 0.15.0 — know what a change touches before you make it
 

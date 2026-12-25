@@ -114,12 +114,16 @@ HOOKS = (("--check", re.compile(r"\b(?:run|pass\w*|ensure|make sure|green)\b.*\b
                                      r"\bdelete files?\b|\.env\b|\bsecrets?\b|\bcredentials?\b)", re.I)))
 
 
+def kept_local(root: Path) -> set[str]:
+    """Instructions where agents look for them. Many people keep their own out of Git, and agents read them all the same."""
+    return {path.relative_to(root).as_posix() for pattern in LOCAL for path in root.glob(pattern) if path.is_file()}
+
+
 class Project:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.files = {path.as_posix() for path in _evidence.evidence_files(root)}
-        # Many people keep their own instructions out of Git, and agents read them all the same.
-        self.files.update(path.relative_to(root).as_posix() for pattern in LOCAL for path in root.glob(pattern) if path.is_file())
+        self.files.update(kept_local(root))
         self.folders: set[str] = set()
         self.ends: dict[str, list[str]] = {}
         for name in sorted(self.files):

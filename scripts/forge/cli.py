@@ -40,6 +40,7 @@ from .plan import plan_cli, workflow_cli
 from .project import project_cli
 from .pull_requests import pull_requests_cli
 from .review import review_cli
+from .search import search_cli
 from .security import security_cli
 from .team import command_guard as _command_guard
 from .team import team_cli
@@ -49,8 +50,8 @@ from .undo import undo_marks as _undo_marks
 
 # In the order `--help` lists their commands.
 FOLDERS = (project_cli, adopt_cli, plan_cli, workflow_cli, implement_cli, parallel_cli, detached_cli, testing_cli, checks_cli,
-           changes_cli, review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, design_cli, security_cli, packages_cli,
-           undo_cli, hooks_cli, install_cli)
+           changes_cli, review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, search_cli, design_cli, security_cli,
+           packages_cli, undo_cli, hooks_cli, install_cli)
 
 
 def invoke_command(args: argparse.Namespace) -> int:
