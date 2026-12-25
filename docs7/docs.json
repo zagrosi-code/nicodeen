@@ -17,7 +17,7 @@
     "groups": [
       { "group": "Get started", "pages": ["index", "where-it-works", "prompts", "first-task", "agents"] },
       { "group": "Build", "pages": ["build", "issues", "large-projects", "parallel", "resume", "design"] },
-      { "group": "Check", "pages": ["review", "write-tests", "verification", "user-testing", "security-check"] },
+      { "group": "Check", "pages": ["review", "write-tests", "verification", "user-testing", "security-check", "packages"] },
       { "group": "Fix and tidy", "pages": ["debug", "cleanup", "undo"] },
       { "group": "Protect", "pages": ["guardrails", "finish-check", "hooks"] },
       { "group": "Share and understand", "pages": ["pull-request", "ci", "team", "delivery", "explain-code", "agents-md"] },

@@ -3,11 +3,13 @@ import json
 import os
 import shutil
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw
-from test_project_commands import BOUND_BY_PERMISSIONS, link_to_itself, unreadable
+from forge_test_helpers import ROOT, STARTS, git_out, install_editable, load_zagrosi_module, run_raw, unproven, write_program
+from test_project_commands import BOUND_BY_PERMISSIONS, closed_places, link_to_itself, unreadable
+from test_verification_symlinks import symlink
 
 
 def test_windows_snapshot_paths_on_every_python_version(monkeypatch):
@@ -57,6 +59,99 @@ def test_existing_diff_has_caller_evidence_and_a_verified_counterexample(project
     assert "test_non_string_methods_are_not_called" in checked["reproduction"]["diagnostic"]
     assert git_out(project, "status", "--porcelain") == original
     assert not (project / "__pycache__").exists()
+
+
+def test_each_side_of_a_check_runs_its_own_code(project, tmp_path, monkeypatch):
+    """An editable install and a folder on PATH lead to the project, which holds the changed version alone."""
+    (project / "libs/kit").mkdir(parents=True)
+    (project / "libs/kit/__init__.py").write_text("total = 1\n")
+    write_program(project / "bin", "count", "raise SystemExit(0)\n")
+    (project / ".gitignore").write_text(".venv\n")
+    git_out(project, "add", ".")
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "kit")
+    python, _ = install_editable(project, "libs/kit")
+    (project / "libs/kit/__init__.py").write_text("total = 2\n")
+    (project / "bin/count.py").write_text("raise SystemExit(1)\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(project / "bin"), os.environ["PATH"]]))
+    kit = ["-c", "import kit; assert kit.total == 1"]
+
+    def sides(*command):
+        found = review(project, "--", *command)["reproduction"]
+        return found["before"], found["after"]
+
+    assert sides(python, *kit) == sides(str(project / python), *kit) == sides("count") == (0, 1)
+    (project / ".venv").rename(tmp_path / ".venv")  # Out there, only its Python can tell what is installed.
+    assert sides(sys.executable, "-c", STARTS, str(tmp_path / python), *kit) == (0, 1)
+    unseen = f"import sys; sys.path.insert(0, {str(tmp_path)!r} + '/labels' '/libs'); import kit"  # No word leads there before it runs.
+    refused = json.loads(run_raw("review-diff", "--target-dir", str(project), "--", sys.executable, "-c", unseen).stdout)
+    assert f"Python used {project.resolve() / 'libs/kit/__init__.py'}, the project's own" in refused["error"]
+    kept = [sys.executable, "-c", "import sys; open(sys.argv[1]).close()", str(project / "orders.db")]
+    assert review(project, "--", *kept)["reproduction"]["before"]  # Neither side has it.
+    (project / ".gitignore").write_text(".venv\norders.db\n")
+    (project / "orders.db").touch()
+    assert f"Git ignores orders.db, so each copy used the project's own. {unproven('before', 'after')}" in review(project, "--", *kept)["gaps"]
+
+
+@pytest.mark.parametrize("command", [["-m", "pytest", "--import-mode=prepend"], ["-m", "pytest", "--import-mode=importlib"], ["-m", "unittest", "discover", "-s", "tests"]],
+                         ids=["prepend", "importlib", "unittest"])
+def test_a_check_that_runs_no_changed_python_file_is_a_gap(project, tmp_path, monkeypatch, command):
+    """Whichever way tests load the files that they find, it is seen, also where an editable install has loaded `importlib.util` by then."""
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qam", "labels")
+    (project / "tests/test_labels.py").write_text((project / "tests/test_labels.py").read_text() + "\n")
+    python, _ = install_editable(project, "kit", finder="kit", environment=tmp_path / "env")
+    monkeypatch.setenv("PYTHONPATH", str(Path(pytest.__file__).parents[1]))
+    assert unproven("before", "after") in review(project, "--", python, "-c", "import labels")["gaps"]
+    assert not [gap for gap in review(project, "--", python, *command)["gaps"] if "was seen to load" in gap]
+
+
+@pytest.mark.parametrize("added", [True, False], ids=["added", "edited"])
+def test_a_test_may_replace_what_reads_files_while_it_imports_a_changed_module(project, added):
+    git_out(project, "checkout", "-q", "labels.py")
+    (project / "settings.py").write_text("def load(path):\n    with open(path) as text:\n        return text.read()\n")
+    (project / "sizes.py").write_text("import os\n\n\ndef size(path):\n    return os.stat(path).st_size\n")
+    (project / "tests/test_settings.py").write_text('''from unittest.mock import mock_open, patch
+
+
+@patch("builtins.open", new_callable=mock_open, read_data="blue")
+def test_load(opened):
+    from settings import load
+    assert load("shop.txt") == "blue"
+    opened.assert_called_once_with("shop.txt")
+
+
+@patch("os.stat")
+def test_size(stat):
+    from sizes import size
+    assert size("shop.txt") is stat.return_value.st_size
+    stat.assert_called_once_with("shop.txt")
+''')
+    if not added:
+        git_out(project, "add", ".")
+        git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "settings")
+        for name in ("settings.py", "sizes.py"):
+            (project / name).write_text((project / name).read_text() + "\n\nedited = True\n")
+    report = review(project, "--", sys.executable, "-m", "pytest", "-q", "-k", "not whitespace", "tests")
+    assert (report["reproduction"]["before"], report["reproduction"]["after"]) == (0, 0), report["reproduction"]
+    assert not [gap for gap in report["gaps"] if "was seen to load" in gap]
+
+
+def test_a_command_runs_on_copies_that_hold_a_link_to_a_source_and_one_that_is_no_utf_8(project):
+    """Who uses the change can't be read from them, which is said, but both copies are whole."""
+    symlink(project / "also.py", "labels.py", directory=False)
+    (project / "old.py").write_bytes("# Prüft\n".encode("latin-1"))
+    git_out(project, "add", "also.py", "old.py")
+    git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "old")
+    report = review(project, "--", sys.executable, "-c", "open('old.py', 'rb').close(); assert 'except' not in open('also.py').read()")
+    assert (report["reproduction"]["before"], report["reproduction"]["after"]) == (0, 1), report["reproduction"]
+    impact = json.loads(run_raw("impact", "--target-dir", str(project), "--file", "labels.py", "--symbol", "normalize").stdout)
+    assert {"Skipped link also.py.", "old.py is not UTF-8."} <= {*report["gaps"]} and "old.py is not UTF-8." in impact["gaps"]
+
+
+@BOUND_BY_PERMISSIONS
+def test_a_place_that_is_closed_to_this_user_stops_no_review(project, monkeypatch, tmp_path_factory):
+    with closed_places(monkeypatch, project, tmp_path_factory.mktemp("closed")):
+        found = review(project, "--", sys.executable, "-c", "pass")["reproduction"]
+    assert (found["before"], found["after"]) == (0, 0), found
 
 
 def test_pr_review_uses_remote_head_without_creating_local_refs(project, tmp_path):

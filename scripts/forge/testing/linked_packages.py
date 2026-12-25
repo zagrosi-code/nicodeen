@@ -14,8 +14,8 @@ STORES = frozenset({".bin", ".bun", ".deno", ".pnpm", ".store", "node_modules"})
 
 def stage(source: Path, place: Path, target: Path, copy: Path, *, copying: bool = False) -> None:
     """Give the copy a node_modules of its own whose entries lead to the installed packages, so that an install there empties none
-    of the project's folders. A link to a package of the workspace leads to the copy's, and code that a run may generate again,
-    such as in `.prisma`, is copied."""
+    of the project's folders. A link to a package of the workspace leads to the copy's, as does a program that names the project's
+    packages in full, which pnpm's do, and code that a run may generate again, such as in `.prisma`, is copied."""
     place.mkdir()
     for entry in os.scandir(source):
         here, leads = place / entry.name, Path(entry.path)
@@ -28,6 +28,8 @@ def stage(source: Path, place: Path, target: Path, copy: Path, *, copying: bool 
             continue
         elif not entry.is_dir():
             shutil.copy2(leads, here)
+            if source.name == ".bin" and (full := os.fsencode(f"{target}{os.sep}")) in (program := leads.read_bytes()):
+                here.write_bytes(program.replace(full, os.fsencode(f"{copy}{os.sep}")))
             continue
         elif entry.name in STORES or entry.name.startswith("@") and source.name == "node_modules":
             stage(leads, here, target, copy, copying=copying)

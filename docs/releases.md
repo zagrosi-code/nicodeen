@@ -10,6 +10,36 @@
 - Without WebGL 2, the design kit's camera no longer gives up on a picture because a phone said that it was online before the first request got through, as on a train.
 - `design check` asks again when a busy computer loses one of the pictures it judges, in place of giving up after a minute. It also no longer says that the focus is hidden inside a wrapper that has no box of its own (`display: contents`).
 
+## 0.15.0 — know what a change touches before you make it
+
+Say “use nicodeen to tell me who uses `src/orders.py` and what to watch for, before you change it”.
+
+- The answer, [`workflow brief`](workflow.md#look-ahead), names the files that import it, the tests that cover it, similar files already on your main branch, what to check before the change goes live, and what earlier sessions noted or learned about it. It says what it could not trace, and how deep to plan. It reads Python, JavaScript and TypeScript, and the plan skill starts with it.
+- [`workflow checks`](workflow.md#run-checks-side-by-side) runs several checks at the same time, each in a copy of the project that can use its installed packages, and then your whole suite once. A command that fails is shown with the end of its output. Benchmarks can be tied to files, so that they run only when one of those changed.
+- [`performance`](change-review.md#application-performance) also caps the peak memory that your benchmark reports, beside time, queries and network calls. Benchmarks can now use the packages your project has installed, and one that fails says why.
+- A benchmark and a test after `review-diff --` run each version's own code, also when the command finds it through `PATH` or a package installed with `pip install -e`. Before, both sides could run the new code. When a version was not seen to load any of its changed Python files, the report says so.
+- `impact` and `review-diff` find more of the files that use yours, such as `.mjs` and `.cjs` files and those that get a name through an index, a package or the aliases of a shared `tsconfig.json`.
+- `design check` also visits a page as somebody on a slow phone who scrolls before it has settled, flicks back and turns the phone. So it finds words that lie on top of each other for just a moment.
+- For those who work on nicodeen, `python3 tools/release_status.py` says how far a release has come, from main to the copies on your own computer, and [two new trials](../examples/evals/README.md#follow-up-and-design-trials) compare how easily a change can be changed again, and whether one designer gives six clients the same page.
+
+## 0.14.0 — safe packages, and upgrades one tested step at a time
+
+Say “use nicodeen to check this package before we add it”, “use nicodeen to upgrade Next.js” or “use nicodeen to bring our dependencies up to date”. The [guide](https://zagrosi-code-nicodeen.docs7.io/packages) shows what you get.
+
+- **Before an install** you get one answer for each package: fine, look first, stop or not checked, and why. `packages check` asks npm or PyPI and the vulnerability database OSV whether the package exists, how old the version is that you would get, and whether it was given up or withdrawn, was published in another way than those before it, runs a script at install, has known vulnerabilities, fits your Node or Python, your other packages and your licence, or has nearly the name of a well-known one. Nothing of the package runs.
+- **What a branch brought in:** `packages check --changed` looks up every package that the lockfiles gained, those that came along with others included, and names the lines in Dockerfiles, workflows and scripts that may install others. Clean up and Review use it too.
+- **Upgrades go in steps,** one major version at a time. `packages upgrade next` says what each step mends, which of your packages hold it back, which line to edit, which command of your package manager to run, and where your code uses the package. A version that one of your packages refuses has to wait, and so does one that is younger than your own settings allow. `packages outdated` puts a whole project in order: fix first, came along, move together, one at a time.
+- **Your own checks run before and after each step.** `packages step` tells what the step broke from what failed before. It stops when the lockfile doesn't fit the manifest or other packages than those in the lockfile are installed, because the checks would then prove nothing.
+- It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and workspaces.
+- **Private names stay private.** A name that your settings, lockfiles or workflows tie to a private registry or scope is not looked up and counts as not checked. The registries learn the names of public packages, and nothing about you or the project.
+
+## 0.13.1 — scenes reach the lower edge of a phone
+
+- On a site made with the design kit, a scene ended above the lower edge of a phone once the browser's toolbar had shrunk, and a band in the page's colour lay across the screen: 98 of the 874 px of an iPhone 17 Pro, and as much as the address bar takes on Android. The kit's new [`stage.css`](../skills/design/kit/stage.css) lets the pictures run on to the edge. Words, buttons and the length of the page stay as they are.
+- In Safari on an iPhone, a scene with a colour of its own also left a strip of it over the lower edge of everything that came after. That strip is gone.
+- A site keeps its own copy of the kit. To mend one, add `stage.css`, link it before your own styles, take `position`, `top`, `height` and `overflow` out of your own rule for `.stage`, and put everything drawn, and the stage's background, into a `<div class="scenery">`, [as here](../skills/design/references/motion.md#a-scene). Pictures fill that box, not `100svh`, and `draw()`, `gather()` and `take()` get it in place of the stage.
+- `design check` names files that a page preloads under an address that stays the same when they change. Safari doesn't ask for them again, so a returning visitor could get a new page with old scripts.
+
 ## 0.13.0 — build one plan with several agents at once
 
 Say “use nicodeen to build this plan with four agents at once”. Each agent gets a part of the plan and a Git worktree of its own, nicodeen holds what it says against what it did, and only what passes its checks on the merged result lands on your branch. [How it works](https://zagrosi-code-nicodeen.docs7.io/parallel).

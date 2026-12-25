@@ -40,7 +40,9 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
    for an assertion that distinguishes the plausible wrong fix. Use
    [caller checks](../implement/references/compatibility.md). Inspect ambiguous paths, unsupported languages and
    omitted files yourself, and mark any part of the change you cannot see.
-   `leftovers --base BASE --head HEAD` adds leads on placeholders, swallowed errors and other remains. If screens may
+   `leftovers --base BASE --head HEAD` adds leads on placeholders, swallowed errors and other remains. If the
+   change adds or moves packages, look them up in a checkout of it with
+   [`packages check --changed --base BASE`](../packages/SKILL.md). If screens may
    have changed, `design compare --before BASE` in a checkout of the change names which did, also where nobody
    edited: see [compare](../design/references/compare.md).
 3. Follow the [reviewer](../../agents/reviewer.md) for evidence and severity. A helper candidate is a lead:

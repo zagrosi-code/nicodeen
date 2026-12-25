@@ -17,7 +17,7 @@ const rail = pipe([[0, 0, 0], [0, 1, 0], [2, 1, 0]], .03), courses = wire([[[0, 
 ## 2. Photograph the drawing
 
 A photograph cannot be traced, but a drawing can be photographed. One small page shows only the drawing, from the
-camera of your first screen: `draw(stage, { parts, lens: 32, path: () => [[0, first]] })`. Name it in `pictures.json`:
+camera of your first screen: `draw(scenery, { parts, lens: 32, path: () => [[0, first]] })`. Name it in `pictures.json`:
 
 ```json
 "plan": {"page": "site/drawing.html"},
@@ -33,15 +33,15 @@ camera of your first screen: `draw(stage, { parts, lens: 32, path: () => [[0, fi
 ```js
 import { draw } from './kit/draw.js';
 import { scene, span } from './kit/scene.js';
-const live = draw(stage, { photos: [street, dusk], frame: 1.5, anchor: .3, lens: 32, paper: '#f0ede8', tint: '#f5c32c', says: 'A crane builds a house in a gap',
+const live = draw(scenery, { photos: [street, dusk], frame: 1.5, anchor: .3, lens: 32, paper: '#f0ede8', tint: '#f5c32c', says: 'A crane builds a house in a gap',
   parts: { street: { shape: terrace }, wall: { shape: wall, at: [0, .2, -.2], comes: [.3, .36, [10, 7, 11]] }, pane: { shape: glass, comes: [.4, .45, [10, 7, 11], [0, 0, 0], [0, 0, 1.3]] } },
   path: shape => (shape > 1 ? wide : tall),                                       // [[0, { to, turn, tilt, far, shift }], …]
   each(now) { now.ink = span(p, .04, .1) + span(p, .8, .9); now.fill = span(p, .06, .13) + span(p, .78, .87); } });
 scene(section, value => { p = value; if (live) live.at = p; });
 ```
 
-`street` and `dusk` are `<img>` with `object-fit: cover` and `object-position: 50% 30%`, the `anchor`. From 0 to 1 `ink` runs the lines over the first photograph in the tint, or in the colour `over`, and `fill`
-follows and leaves paper; from 1 to 2 both withdraw and the second photograph comes. The camera's first and last stop are the one of the photographs.
+The [`scenery`](motion.md#a-scene) holds `street` and `dusk`, each an `<img>` with `object-fit: cover` and `object-position: 50% 30%`, the `anchor`. From 0 to 1 `ink` runs the lines over the first in the tint, or in the colour `over`, and `fill`
+follows and leaves paper; from 1 to 2 both withdraw and the second comes. The camera's first and last stop are the photographs'.
 What a photograph has and its drawing lacks, a hand or its shadow, leaves before the lines come.
 
 ## Choreography

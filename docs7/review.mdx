@@ -20,6 +20,7 @@ a file, posts a comment or approves.
 - Use nicodeen to review my uncommitted changes before I commit.
 - Use nicodeen to compare `topic` with `main` and tell me what could break.
 - Use nicodeen to find what calls `normalize`, and what breaks if it returns null.
+- Use nicodeen to say who uses `src/labels.py` and what to watch for, before I change it.
 - Use nicodeen to review only the database changes, and look hardest at lost data.
 - Use nicodeen to tell me whether this branch changed [the look of anything it shouldn't](/design#see-what-a-change-did-to-every-screen).
 - Use nicodeen to have [Codex and Claude review this separately](/models#ask-another-model-for-a-second-opinion).
@@ -57,6 +58,9 @@ Linked callers · tests/test_labels.py:3
 Open each linked caller and check that the change still suits it. A gap names something the report could
 not check. With nothing to compare, the command stops with `No changed files found`. Drop `--pretty` for
 JSON with the patches, and check excerpts for private data before you share a report.
+
+Before you edit a file, `workflow brief --file src/labels.py --pretty` names what imports it, its tests, examples to
+follow and [what else to mind](https://github.com/zagrosi-code/nicodeen/blob/main/docs/workflow.md#look-ahead).
 
 ## Compare branches or a pull request
 

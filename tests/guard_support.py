@@ -24,6 +24,7 @@ def forge():
     # Resolve the interpreter and the file replacement defaults on the real host, before the first case
     # on this worker can change os.name to simulate Windows.
     _ = runtime.command_args, runtime.storage
+    runtime.guard_git.GIT_TIMEOUT = 60.0  # A loaded Windows runner once needed more than ten seconds to list Git's commands.
     return runtime
 
 

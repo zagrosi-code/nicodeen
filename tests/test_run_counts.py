@@ -49,6 +49,17 @@ SUMMARIES = {
                                + NODE.format(1, 0, 0, 1).replace("ℹ", "#"), (0, 0, 1)),
     "node workspaces": ("✔ adds (0.3ms)\n" + NODE.format(1, 1, 0, 0) + "\n✔ a.test.js (20ms)\n✔ none.test.js (21ms)\n"
                         + NODE.format(2, 2, 0, 0), (1, 0, 0)),
+    # Three runs in many packages at once, whose lines stand mixed, each behind a mark.
+    "pnpm in packages": ("Scope: 2 of 3 workspace projects\npackages/a test$ node --test\npackages/b test:unit$ jest\npackages/a test: ✔ adds (0.3ms)\npackages/a test: ℹ tests 2\n"
+                         "packages/b test:unit: Test Suites: 1 passed, 1 total\npackages/a test: ℹ suites 0\npackages/a test: ℹ pass 1\npackages/b test:unit: Tests:       1 failed, 3 passed, 4 total\n"
+                         "packages/a test: ℹ fail 0\npackages/a test: ℹ skipped 1\npackages/a test: Done", (4, 1, 1)),
+    "turborepo": ("   • Running test in 2 packages\n\n@acme/a:test: cache miss, executing e7dace83ed3cb947\nweb:test: cache hit, replaying logs 7d93dc1ac9b9974a\n@acme/a:test: \n@acme/a:test: > node --test\n"
+                  "web:test:  Test Files  1 passed (1)\n@acme/a:test: ℹ tests 2\n@acme/a:test: ℹ suites 0\nweb:test:       Tests  3 passed (3)\n@acme/a:test: ℹ pass 2\n@acme/a:test: ℹ fail 0\n\n"
+                  " Tasks:    2 successful, 2 total\nCached:    1 cached, 2 total\n  Time:    746ms ", (5, 0, 0)),
+    "yarn in packages": ("[@acme/a]: Process started\n[@acme/b]: Process started\n[@acme/b]: \n[@acme/a]: 2 passed in 0.12s\n[@acme/b]:   3 passing (5ms)\n[@acme/b]:   1 pending\n"
+                         "[@acme/a]: Process exited (exit code 0), completed in 0s 99ms\nDone in 0s 306ms", (5, 0, 1)),
+    "pnpm without tests": ("packages/a test$ jest --passWithNoTests\npackages/a test: No tests found, exiting with code 0\npackages/a test: Done", (0, 0, 0)),
+    "pnpm with a runner nobody knows": ("packages/a test$ jest --passWithNoTests\npackages/b test$ own\npackages/a test: No tests found, exiting with code 0\npackages/b test: 3 specs ok", None),
     "tape": ("# tests 3\n# pass  3\n\n# ok", (3, 0, 0)),
     "mocha": ("\n  3 passing (5ms)\n  1 pending\n  2 failing\n", (3, 2, 1)),
     "mocha none": ("\n\n  0 passing (1ms)\n", (0, 0, 0)),
@@ -94,6 +105,37 @@ SUMMARIES = {
     "flutter": ("00:01 +3 ~1: All tests passed!", (3, 0, 1)),
     "flutter skipped": ("00:01 +0 ~3: All tests skipped.", (0, 0, 3)),
     "flutter failing": ("00:01 +3 ~1 -2: Some tests failed.", (3, 2, 1)),
+    "behave": ("1 feature passed, 1 failed, 1 skipped\n3 scenarios passed, 1 failed, 2 skipped\n9 steps passed, 1 failed, 4 skipped, 1 undefined\nTook 0m0.010s",
+               (3, 1, 2)),
+    "behave none": ("0 features passed, 0 failed, 0 skipped\n0 scenarios passed, 0 failed, 0 skipped\n0 steps passed, 0 failed, 0 skipped\nTook 0min 0.000s",
+                    (0, 0, 0)),
+    "behave dry run": ("0 features passed, 0 failed, 0 skipped, 2 untested\n0 scenarios passed, 0 failed, 1 skipped, 6 untested", (0, 0, 1)),
+    "cucumber": ("7 scenarios (1 failed, 1 ambiguous, 1 undefined, 1 pending, 1 skipped, 1 passed, 1 unknown)\n6 steps (1 failed, 5 passed)\n"
+                 "0m00.000s (executing steps: 0m00.000s)", (1, 1, 2)),
+    "cucumber-jvm": ("1 Scenarios (1 passed)\n3 Steps (3 passed)\n0m0.120s", (1, 0, 0)),
+    "cucumber-jvm none": ("0 Scenarios\n0 Steps\n0m0.012s", (0, 0, 0)),
+    "godog": ("3 scenarios (2 passed, 1 failed)\n9 steps (7 passed, 1 failed, 1 skipped)\n1.2ms", (2, 1, 0)),
+    "godog none": ("No scenarios\nNo steps\n0s", (0, 0, 0)),
+    "cucumber none": ("0 scenarios\n0 steps\n0m00.000s (executing steps: 0m00.000s)", (0, 0, 0)),
+    "cucumber skipped": ("1 scenario (1 skipped)\n2 steps (1 skipped, 1 passed)\n0m00.000s (executing steps: 0m00.000s)", (0, 0, 1)),
+    "karma none": ("Chrome Headless 140.0.0.0 (Linux x86_64): Executed 0 of 0 SUCCESS (0.002 secs / 0 secs)\nTOTAL: 0 SUCCESS", (0, 0, 0)),
+    "karma skipped": ("Firefox 140.0 (Linux x86_64): Executed 0 of 5 SUCCESS (0 secs / 0 secs)\n"
+                      "Firefox 140.0 (Linux x86_64): Executed 0 of 5 (skipped 5) SUCCESS (0.004 secs / 0 secs)\nTOTAL: 0 SUCCESS", (0, 0, 0)),
+    "cypress none": ("  (Run Starting)\n\n  ┌──────────────────────────────┐\n  │ Cypress:        15.0.0       │\n  │ Specs:          0 found ()   │\n"
+                     "  └──────────────────────────────┘", (0, 0, 0)),
+    "jest changed none": ('No tests found related to files changed since "main".\n', (0, 0, 0)),
+    "googletest none": ("[==========] 0 tests from 0 test suites ran. (0 ms total)\n[  PASSED  ] 0 tests.", (0, 0, 0)),
+    "ginkgo none": ("Ran 0 of 5 Specs in 0.000 seconds\nSUCCESS! -- 0 Passed | 0 Failed | 0 Pending | 5 Skipped\nPASS", (0, 0, 0)),
+    "prove none": ("Files=0, Tests=0,  0 wallclock secs ( 0.00 usr +  0.00 sys =  0.00 CPU)\nResult: NOTESTS", (0, 0, 0)),
+    "nx none": ("\n NX   No tasks were run\n", (0, 0, 0)),
+    "nx 20 none": ("\n NX   No projects with target test were run\n", (0, 0, 0)),
+    "pnpm none": ('No projects matched the filters in "/work/shop"', (0, 0, 0)),
+    "gradle none": ("> Task :compileTestJava NO-SOURCE\n> Task :processTestResources\n> Task :testClasses UP-TO-DATE\n> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL in 1s",
+                    (0, 0, 0)),
+    "gradle skipped": ("> Task :app:compileTestKotlin UP-TO-DATE\n> Task :app:integrationTest SKIPPED", (0, 0, 0)),
+    "sbt none": ("[info] Passed: Total 0, Failed 0, Errors 0, Passed 0\n[info] No tests to run for Test / test", (0, 0, 0)),
+    "scalatest none": ("[info] Tests: succeeded 0, failed 0, canceled 0, ignored 2, pending 0\n[info] No tests were executed.", (0, 0, 0)),
+    "turborepo none": ("\nNo tasks were executed as part of this run.\n\n Tasks:    0 successful, 0 total\nCached:    0 cached, 0 total\n  Time:    9ms ", (0, 0, 0)),
     "go none": ("ok  \texample.com/a\t0.055s [no tests to run]\n?   \texample.com/a/b\t[no test files]", (0, 0, 0)),
     "go verbose": ("--- SKIP: TestSkip (0.00s)\n--- PASS: TestOne (0.00s)\n    --- PASS: TestOne/sub (0.00s)\nPASS", (1, 0, 1)),
     "go json": ('{"Action":"pass","Package":"a","Test":"TestOne","Elapsed":0}\n'
@@ -121,7 +163,21 @@ SUMMARIES = {
     "go unread result": ('=== RUN   TestOne\n{"a": 1}--- PASS: TestOne (0.00s)\n=== RUN   TestSkip\n--- SKIP: TestSkip (0.00s)', None),
     "cargo with its own harness": ("     Running unittests src/lib.rs (target/debug/deps/a-6ee1)\n     Running tests/own.rs (target/debug/deps/own-3aa7)\n"
                                    "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out", None),
+    "gradle in part": ("> Task :web:test NO-SOURCE\n> Task :shop:testDebugUnitTest UP-TO-DATE", None),
+    "sbt in part": ("[info] No tests to run for web / Test / test\n[info] Passed: Total 4, Failed 0, Errors 0, Passed 4", None),
+    "karma in part": ("Firefox 140.0 (Linux x86_64): Executed 0 of 5 SUCCESS (0 secs / 0 secs)\n"
+                      "Firefox 140.0 (Linux x86_64): Executed 1 of 5 (skipped 4) SUCCESS (0.004 secs / 0.001 secs)", None),
+    "karma in one of two": ("Firefox 140.0 (Linux x86_64): Executed 0 of 0 SUCCESS (0 secs / 0 secs)\n"
+                            "Chrome Headless 140.0.0.0 (Linux x86_64): Executed 2 of 2 SUCCESS (0.004 secs / 0.001 secs)\nTOTAL: 2 SUCCESS", None),
+    "googletest in part": ("[  PASSED  ] 0 tests.\n[==========] 5 tests from 1 test suite ran. (0 ms total)\n[  PASSED  ] 5 tests.", None),
+    "ginkgo in part": ("Ran 0 of 5 Specs in 0.000 seconds\nPASS\nRan 4 of 9 Specs in 0.001 seconds\nSUCCESS! -- 4 Passed | 0 Failed | 0 Pending | 5 Skipped", None),
+    "prove in part": ("Files=0, Tests=0,  0 wallclock secs\nResult: NOTESTS\nt/a.t .. ok\nAll tests successful.\nFiles=1, Tests=5,  0 wallclock secs\nResult: PASS", None),
+    "pnpm in part": ('No projects matched the filters "web" in "/work/shop"', None),
     # Nothing to count: a runner that names packages only, other checks, and an application's own words.
+    "cypress": ("  │ Specs:          1 found (cart.cy.js)   │\n  ✔  All specs passed!  00:01   3   3   -   -   -", None),
+    "a planner": ("3 scenarios\n12 steps", None),
+    "gradle": ("> Task :testClasses UP-TO-DATE\n> Task :test\n\nBUILD SUCCESSFUL in 2s", None),
+    "turborepo": (" Tasks:    2 successful, 2 total\nCached:    1 cached, 2 total", None),
     "go": ("ok  \texample.com/a\t0.155s\n?   \texample.com/a/b\t[no test files]", None),
     "go cached": ("ok  \texample.com/a\t(cached)", None),
     "go json benchmark": ('{"Action":"output","Package":"a","Output":"?   \\ta\\t[no test files]\\n"}\n{"Action":"run","Package":"b","Test":"BenchmarkInc"}\n'
@@ -241,6 +297,28 @@ def test_a_name_with_spaces_is_a_files_where_there_is_one(forge, tmp_path, line)
 def test_one_runners_zero_is_not_the_whole_runs(forge, folder, says, ran):
     """`npm test` can run several runners: one that found nothing says nothing about one that isn't read here."""
     assert counted(forge, folder, says, "No tests found, exiting with code 0") == (None if ran else (0, 0, 0))
+
+
+@pytest.mark.parametrize("out, err, idle", [
+    ("ruff.......(no files to check)Skipped\nmypy.......\x1b[46;30m(no files to check)Skipped\x1b[m\n", "", True),  # pre-commit
+    ("ruff.......(no files to check)Skipped\nmypy.......\x1b[42mPassed\x1b[m\n", "", False),
+    ("All checks passed!\n", "warning: No Python files found under the given path(s)\n", True),  # ruff
+    ("All checks passed!\nAll checks passed!\n", "warning: No Python files found under the given path(s)\n", False),  # The other folder had some.
+    ("", "warning: No Python files found under the given path(s)\n", True),  # ruff format
+    ("3 files already formatted\n", "warning: No Python files found under the given path(s)\n", False),
+    ("All checks passed!\n", "WARN No python files found under the given path(s)\n", True),  # ty
+    ("", "No Python files are present to be formatted. Nothing to do 😴\n", True),  # Black
+    ("No source files found.\n0 errors, 0 warnings, 0 informations \n", "", True),  # Pyright
+    ("All checks passed!\nSuccess: no issues found in 12 source files\n", "warning: No Python files found under the given path(s)\n", False),  # mypy
+    ("All checks passed!\nChecked 0 files\n", "warning: No Python files found under the given path(s)\n", True),
+    ("5 passed in 0.01s\n", "warning: No Python files found under the given path(s)\n", False),
+    ("1..1\nok 1 adds\n", "warning: No Python files found under the given path(s)\n", False),
+    ("All checks passed!\n", "", False),
+], ids=["hooks", "hooks in part", "ruff", "ruff in part", "ruff format", "ruff format in part", "ty", "black", "pyright", "and mypy", "and a zero", "and tests", "and TAP", "clean"])
+def test_a_linter_that_had_no_files_is_no_pass(forge, folder, out, err, idle):
+    ran = {"returncode": 0, "timed_out": False, "stdout": out, "stderr": err}
+    assert ("no files to check" in (forge.run_counts.failure(ran, 5, folder) or "")) == idle
+    assert forge.run_counts.failure(ran | {"stdout_truncated": True}, 5, folder) is None  # What is cut off may name some.
 
 
 @pytest.mark.parametrize("line", [

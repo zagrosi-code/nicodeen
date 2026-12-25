@@ -10,8 +10,9 @@ ROOTS = {".agents", ".codex-plugin", ".claude-plugin", "agents", "assets", "docs
 # npm packs the same files: keep package.json's `files` in step with these rules.
 FILES = {"README.md", "NOTICE.md", "LICENSE", "package.json", "pyproject.toml", "gemini-extension.json",
          "tools/sync_release.py", "tools/update_runtime_manifest.py"}
-# Local reports and the coding-trial harness inputs stay in the repository.
-EXCLUDED = ("docs/development/", "examples/evals/coding/", "examples/evals/session-break-protocol.md")
+# Local reports, the coding-trial harness inputs and the trials that need tools/ stay in the repository.
+EXCLUDED = ("docs/development/", "examples/evals/coding/", "examples/evals/followup-trials.md", "examples/evals/session-break-protocol.md",
+            "examples/evals/six-briefs.md")
 MANIFEST = ".codex-plugin/package-files.json"
 
 

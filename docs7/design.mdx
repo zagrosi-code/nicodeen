@@ -67,7 +67,7 @@ python3 "$helper" design film index.html --out scroll.mp4 --pretty
 ```
 
 `look` scrolls the page and lays what it saw on sheets, like the frames of a film, where you see a story sag or a screen
-stay empty. One sheet shows visitors that pages forget: a phone on its side, text at 200%, scripts lost on the way. `film` records it.
+stay empty. One sheet shows visitors that pages forget: a phone on its side, text at 200%, scripts lost. `film` records it.
 
 ## Check it
 
@@ -76,9 +76,9 @@ helper=$(command ls -t ~/.c*/plugins/cache/zagrosi/nicodeen/*/scripts/zagrosi_sk
 python3 "$helper" design check index.html --facts brief.md --pretty
 ```
 
-It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll, turns scripts off and presses every button
-without letting it write to your server. For accessibility it walks the page with the keyboard, asks for reduced motion
-and measures contrast on the drawn pixels. It also looks for claims that `brief.md` does not hold. The answer names the
+It opens the page at 30 widths from 320 to 2,560 pixels, reads the scroll, races through it on a slow phone, turns scripts off
+and presses every button without letting it write to your server. For accessibility it walks the page with the keyboard, asks for reduced motion
+and measures contrast on the drawn pixels. It names claims that `brief.md` does not hold. The answer names the
 element, the widths and the fix:
 
 ```text
@@ -117,7 +117,7 @@ Hover, focus, print styles and motion are not compared.
 
 ## Keep a product together
 
-For several screens, `design.json` lists each with its states: empty, loading, failing, very long or offline. The check opens them all, answers the server's requests as each state says, and
+For several screens, `design.json` lists each with its states: empty, loading, failing, very long or offline. The check opens them all, answers requests as each state says, and
 reports a type size, face or button that only one screen has.
 
 ```bash

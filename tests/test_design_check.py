@@ -129,6 +129,17 @@ def test_a_page_that_scrolls_in_a_box_and_waits_for_its_turn_is_read_in_full(pro
     assert "broken-word" in probe(late)
 
 
+@pytest.mark.parametrize("size", [PHONE, LAPTOP], ids=["phone", "laptop"])
+def test_words_that_hang_over_a_stage_are_cut_off_on_every_screen(probe, size):
+    kit = f"<style>{(ROOT / 'skills/design/kit/stage.css').read_text(encoding='utf-8')}</style>"
+    stage = '<section style="height:300vh;%s"><div class=stage style="%s"><div class=scenery></div><div style="position:absolute;%s">Returns cost six pounds%s</div></div></section>'
+    assert "cut through" in " ".join(probe(stage % ("", "", "bottom:-12px", ""), size=size, head=kit).get("cut-off", []))
+    # Words in their place, a list that scrolls on in its box, and what hangs over a stage that leaves room on the screen or whose section lets it come into view at the end.
+    whole = "overflow:visible"
+    for page in (("", "", "bottom:12px", ""), ("", "", "bottom:0;height:105px;overflow:auto", "<br>Dogs ride free" * 9), ("", f"height:80vh;{whole}", "bottom:-12px", ""), (whole, whole, "bottom:-12px", "")):
+        assert "cut-off" not in probe(stage % page, size=size, head=kit), page
+
+
 @pytest.mark.parametrize(("rule", "body", "says"), [
     ("no-keyboard", '<div id=x style="cursor:pointer">Fares</div><script>x.addEventListener("click", () => {})</script>', "no keyboard focus"),
     ("dead-link", '<a href="#50%-off">Fares</a>', "not on the page"),
@@ -144,6 +155,20 @@ def test_a_page_that_scrolls_in_a_box_and_waits_for_its_turn_is_read_in_full(pro
 ])
 def test_structure_faults(probe, rule, body, says):
     assert says in " ".join(probe(body, "structure").get(rule, []))
+
+
+def test_a_preload_whose_address_outlives_its_contents_is_named(probe):
+    said = lambda head: " ".join(probe("<main><h1>Ferry</h1></main>", "structure", head=head).get("unmarked-preload", []))
+    assert "kit/scene.js: the address stays" in said('<link rel=modulepreload href="kit/scene.js">')
+    wide = 'imagesrcset="img/night-1920.webp 1920w, img/day-3840.webp 3840w" imagesizes=100vw>'
+    assert "img/boat.webp, img/night-1920.webp, img/day-3840.webp and 1 more" in said(f'<link rel=preload as=image href="img/boat.webp" {wide}<link rel="preload" as=script href="/main.js">')
+    for file in ("img/house-2x.webp", "img/night-1280x720.webp", "hero1920.webp", "js/MainPage.js", "IMG_1204.jpg", "3d.js",  # Counts, sizes and capitals are no hash,
+                 "img/hero-tall-800.webp", "img/house-night-2x.webp", "img/boat-1200-800.webp"):  # nor are eight letters with a dash among them.
+        assert file in said(f'<link rel=preload as=image href="{file}">')
+    for file in ("kit/scene.js?2a7fb251", "assets/index-DiwrgTda.js", "main.3c3a8f5d.js", "chunk-7QWERTY2.js", "/_next/static/chunks/main-app.js", "/_nuxt/DlAUqK2U.js", "/static/9f8e7d6c/app.js",
+                 "assets/B-9x_2aQ.css", "assets/index-Cdefghij.js", "assets/index.md.DBnLWPQz.lean.js", "img/KkPMmHd3hP-1200.webp", "vendor/jquery-3.7.1.min.js", "https://cdn.example.com/boat.webp"):
+        assert not said(f'<link rel=preload as=script href="{file}">'), file
+    assert not said('<link rel=preload as=font href="fonts/harbour.woff2" crossorigin><link rel=stylesheet href="style.css"><link rel=preload as=image imagesrcset="img/boat.webp?1f 1x">')
 
 
 def test_an_icon_may_carry_the_name_and_an_id_that_counts_is_no_place(probe):
@@ -747,6 +772,56 @@ def test_steps_that_share_a_moment_are_found(browser, tmp_path):
     found = FORGE.design_check.Findings()
     FORGE.design_check._motion(browser, path.as_uri(), {}, found)
     assert "text-overlap" in {row["rule"] for row in found.rows()}
+
+
+@pytest.mark.parametrize("scroller", ["window", "main"])
+def test_a_collision_that_vanishes_is_met_by_whoever_does_not_wait(browser, tmp_path, monkeypatch, scroller):
+    path, calls = tmp_path / "page.html", []
+    path.write_text(f"""<!doctype html><html lang=en><meta name=viewport content="width=device-width"><title>t</title><style>body{{margin:0}}h1,h2{{position:fixed;top:60px;left:0;margin:0}}
+      h2{{top:200px}}header{{position:sticky;top:0;padding:12px;background:#fff}}p{{padding:0 0 60px 50%}}{'body{height:100vh;overflow:hidden}main{height:100vh;overflow:auto}' if scroller == 'main' else ''}</style>
+      <main><header>Harbour ferry</header><h1>Fares</h1><h2>Times</h2>{'<p>Returns cost six pounds</p>' * 40}</main><script>let late; const reader = {'document.querySelector("main")' if scroller == 'main' else 'window'};
+      reader.addEventListener("scroll", () => {{ const two = document.querySelector("h2"); two.style.top = "60px"; clearTimeout(late); late = setTimeout(() => {{ two.style.top = ""; }}, 250); }})</script>""", encoding="utf-8")
+    call = FORGE.browser.Page.call
+    monkeypatch.setattr(FORGE.browser.Page, "call", lambda page, method, *rest: calls.append((method, *rest)) or call(page, method, *rest))
+    met = [(width, page.evaluate(FORGE.design_look.PLACE) > 0, {row["note"] for row in page.evaluate(FORGE.design_check.probe(), "clashes")["findings"]})
+           for page, width in FORGE.design_look.hurried(browser, path.as_uri(), {})]
+    assert [width for width, *_ in met] == [1440, *[390] * 4, 844, 844] and [down for _, down, _ in met[1:5]] == [True, True, True, False]
+    notes = set().union(*(found for *_, found in met[1:]))
+    assert len(notes) == 1 and "Fares" in str(notes) and "Times" in str(notes), met  # And no word that passes under the bar.
+    assert any(found for width, _, found in met if width == 390)
+    slow, opened = calls.index(("Emulation.setCPUThrottlingRate", {"rate": 4})), [i for i, (method, *_) in enumerate(calls) if method == "Page.navigate"]
+    assert opened[0] < slow < opened[1] and "Network.emulateNetworkConditions" in [method for method, *_ in calls[slow:opened[1]]]
+    assert ("text-overlap", "h2") not in read(browser, path)
+
+
+def test_nobody_hurries_over_a_page_that_shows_nothing_yet(browser, tmp_path, monkeypatch):
+    """Its second style sheet keeps the browser from drawing, and until then the script finds one line on the other."""
+    sheets = {"/one.css": b"h1,h2{position:absolute;top:0}", "/two.css": b"h2{top:200px}"}
+
+    class Late(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/two.css":
+                time.sleep(2)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/css" if self.path in sheets else "text/html")
+            self.end_headers()
+            self.wfile.write(sheets.get(self.path, b"<!doctype html><link rel=stylesheet href=/one.css><link rel=stylesheet href=/two.css><title>t</title><h1>Fares</h1><h2>Times</h2>"))
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Late) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        met = [(width, page.evaluate(FORGE.design_check.probe(), "clashes")["findings"])
+               for page, width in FORGE.design_look.hurried(browser, f"http://127.0.0.1:{server.server_port}/", {})]
+        server.shutdown()
+    assert {width for width, _ in met} == {1440, 390, 844} and not any(found for _, found in met), met
+    monkeypatch.setattr(FORGE.design_look, "LONG", 1)
+    for wide, said in (("", ("a laptop shows nothing for 1 s", [1440])), ("@media(min-width:600px){div::before{content:'Fares'}}", ("a slow phone shows nothing for 1 s", [390]))):
+        (tmp_path / "page.html").write_text(f"<!doctype html><meta name=viewport content='width=device-width'><title>t</title><style>{wide}</style><div></div>", encoding="utf-8")
+        found = FORGE.design_check.Findings()
+        FORGE.design_check._motion(browser, (tmp_path / "page.html").as_uri(), {}, found)
+        assert [(row["rule"], row["note"], row["widths"]) for row in found.rows()] == [("heavy-start", *said)]
 
 
 def test_a_scene_is_read_on_a_small_laptop_too(pair, tmp_path, monkeypatch):

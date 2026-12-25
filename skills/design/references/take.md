@@ -15,7 +15,7 @@ pictures.house.large = 'img/house-2x.webp';                    // from `--sharpe
 const wide = [[0, { in: 'bench', width: .98 }], [.02, { in: 'bench', width: .98 }], [.1, { in: 'house', at: [.4, .5], width: 1.1 }], [.15, { in: 'house', at: [.4, .5], width: 1.05 }], [.24, { in: 'bath' }], …];
 let p = 0;
 const live = await take(box, { pictures, at: p, path: shape => shape > 1 ? wide : tall, each(now) {
-  now.pin(label, 'bath', [.36, .77], [.46, .77], ease(span(p, .24, .26)));   // HTML on the picture, its upper edge between two points
+  now.pin(label, 'bath', [.36, .77], [.46, .77], ease(span(p, .24, .26)));   // HTML in `box`, with a `z-index`: its upper edge between two points
   now.show.night = now.show['house-night'] = ease(span(p, .5, .53));          // one hour comes up over the other,
   now.show.house = now.show.bath = +(p < .53);                                // and then the pictures of the earlier one go
   ruler.style.width = `${10 / now.metres() * box.clientWidth}px`;            // ten metres, at any height
@@ -23,7 +23,7 @@ const live = await take(box, { pictures, at: p, path: shape => shape > 1 ? wide 
 scene(section, value => { p = value; if (live) live.at = p; }, { smooth: .12 });
 ```
 
-`box` holds an `<img>` of the first picture, exactly where the flight begins: it shows until the camera is ready, and stays when it never is. Without WebGL the same stops
+`box`, the [`scenery`](motion.md#a-scene) of the stage, holds an `<img>` of the first picture, exactly where the flight begins: it shows until the camera is ready, and stays when it never is. Without WebGL the same stops
 are plain pictures. The camera never looks past the widest picture, unless you give the colour `beyond` it. `cut: [left, top, right, bottom]`
 uses only a part of a picture whose rim differs from the wider one. `beside: 'corner'` stands a stretch of street at the right edge of another.
 
@@ -41,7 +41,7 @@ Also `lamp`, `steam`, `leaves` (and cloth), `stream` (with `way: [x, y]`) and `b
 ## What to mind
 
 - **Travel, rest, travel.** Two nearly equal stops make a rest, and the words belong there. One screen of scroll for each picture passed, two for a rest; about 14 in all.
-- **Upright screens need their own path.** Put the words above and the camera's box in the lower 60 percent, with every subject in its middle. `shape` is that box, width by
+- **Upright screens need their own path.** Put the words above and the camera's box in the lower 60 percent, `top: 40%`, with every subject in its middle. `shape` is that box, width by
   height.
 - **Words stand still** on one small sheet, in one place, while the world moves behind them. The sheet grows before longer words come and
   shrinks once they are gone. White on a flight over changing ground is never readable.

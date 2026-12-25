@@ -8,8 +8,9 @@ state. Choose a data structure for the expected size, ordering and memory. Bound
 of its inputs, and consider cancellation, duplicate work and stale results.
 
 Compare the same representative input before and after: count operations for a claim of fewer reads, and measure
-elapsed time for latency or peak memory for memory. Keep the caller-level check beside it. If you can't run it,
-state the expected complexity and the measurement still needed.
+elapsed time for latency or peak memory for memory. Keep the caller-level check beside it:
+[`workflow checks`](../../../docs/workflow.md#run-checks-side-by-side) runs the check, the measurement and then the full
+suite. If you can't run it, state the expected complexity and the measurement still needed.
 
 ### Reusing catalog lookups within one order stream
 
@@ -72,13 +73,14 @@ memory, bound the cache or keep the original. From the nicodeen repository root,
 ## Dependency versions
 
 Start from the latest stable release of each direct dependency the change adds, updates or builds on,
-development tools included. Check the project's registry or the upstream release data, and record the source,
-version and date in the plan or review. Read the migration notes between the installed and proposed versions.
+development tools included. For npm and Python, `packages check NAME` looks at the version an install would take: its age,
+known vulnerabilities, runtime and peer ranges. For others, use the project's registry. Record the source, version and
+date in the plan or review. To move a package that is there, follow [Packages](../../packages/SKILL.md).
 Keep a documented minimum if the API still supports it, and test that floor when affected.
 
-Check runtime support, peer ranges and the APIs used. If a runtime, peer, reproducible bug or pin rules out a
-newer release, name the constraint, the chosen version and what would allow the upgrade. Use a prerelease only
-by explicit opt-in. Without upstream access, name the cached evidence and mark freshness unverified.
+If a runtime, peer, reproducible bug or pin rules out a newer release, name the constraint, the chosen version and
+what would allow the upgrade. Use a prerelease only by explicit opt-in. Without upstream access, name the cached
+evidence and mark freshness unverified.
 
 Use the repository's package manager and lockfile policy. Review the lockfile diff, keep unrelated updates out,
 and verify the installed version with the affected build or tests: a floating tag or a successful install

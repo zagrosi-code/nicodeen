@@ -57,6 +57,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["review-diff --base main"],
     },
     {
+        "name": "workflow", "phase": "utility",
+        "summary": "Plan and check edits",
+        "aliases": [], "examples": ["workflow brief --file src/orders.py --target-dir ."],
+    },
+    {
         "name": "doc-check", "phase": "utility",
         "summary": "Check docs against code",
         "aliases": [], "examples": ["doc-check AGENTS.md --target-dir . --pretty"],
@@ -70,6 +75,11 @@ COMMAND_CATALOG = [
         "name": "leftovers", "phase": "utility",
         "summary": "Find junk in a diff",
         "aliases": [], "examples": ["leftovers --target-dir . --pretty"],
+    },
+    {
+        "name": "packages", "phase": "utility",
+        "summary": "Check or upgrade packages",
+        "aliases": [], "examples": ["packages check react --target-dir ."],
     },
     {
         "name": "pr", "phase": "utility",
