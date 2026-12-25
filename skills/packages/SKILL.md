@@ -16,8 +16,8 @@ allowed-tools:
 
 # Safe packages and upgrades
 
-Agents make up package names, and strangers register such names with harmful code. An upgrade can change what a
-project relies on without an error.
+Agents make up package names, and strangers register them with harmful code. An upgrade can change behavior without
+an error.
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before changing files and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md).
@@ -54,11 +54,13 @@ Nothing of a package runs. `npm:` or `pypi:` before a name says which registry y
   only once the user says they are no secret. For Cargo, Go and other registries, look up age, source and
   advisories yourself.
 
+`--changed` follows no variable into another file: where `compose.yml` or `.env` says what to install, read it yourself.
+
 ## Bring everything up to date
 
 `packages outdated --pretty` sorts all that the lockfiles hold: fix first, came along, move together, one at a time.
 Tell the user the order, then go from the top. Renew a group with the edits and commands it prints, as one step below;
-if that breaks a check and the cause stays hidden, renew half of it. What the project's own overrides hold is the
+if that breaks a check and the cause stays hidden, renew half of it. What the project's overrides hold is the
 user's call.
 
 ## Upgrade one step at a time
@@ -66,8 +68,8 @@ user's call.
 Start on a branch, with a clean tree and the locked packages installed.
 
 1. **Run the checks first.** `packages step begin --check 'npm test' --check 'npm run build'`, with the project's own
-   tests, types, lint and build, in the background when they take long. What fails now is not the upgrade's doing. If
-   no test covers what uses the package, [write it](../write-tests/SKILL.md) before you move.
+   tests, types, lint and build, in the background if slow. If no test covers what uses the package,
+   [write it](../write-tests/SKILL.md) before you move.
 2. **Plan.** `packages upgrade NAME --pretty` gives the steps, what holds each back and what the project uses. Work
    over many files or sessions gets [a plan](../plan/SKILL.md) with a section for each step.
 3. **Read the notes** of every version you pass: the official migration guide, then the releases. Hold each breaking
@@ -91,4 +93,4 @@ In an app, compare the main screens before and after: tests rarely see a style t
 
 Say what moved from which version to which, what that mended, what changed in the code and what the checks showed.
 Then what stays behind and why (“React 19 waits for Next 15”), what was not checked and what to try. “Fine” means
-that nothing known speaks against a package: never write “secure”.
+nothing known speaks against it: never write “secure”.
