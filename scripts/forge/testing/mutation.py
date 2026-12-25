@@ -24,7 +24,7 @@ from .mutation_builtin import run_builtin, select_mutants
 from .mutation_gate import KIND, PASSING, mutation_receipt_path
 from .mutation_reports import run_external
 from .mutation_score import AUTOMATIC, DETECTED, UNDETECTED, gate_failure, score_mutants, score_packages, surviving
-from .project_copy import check_kept_names, clean_environment, command_in_copy, copy_project
+from .project_copy import check_kept_names, clean_environment, command_in_copy, copy_project, refuse_installed
 from .proof_inputs import HAND_WRITTEN
 from .sealed import SealError
 
@@ -108,6 +108,8 @@ def run(args) -> int:
             except SealError as exc:
                 exc.details.update({**({"copy_notes": notes} if notes else {}), **({"dropped_env": dropped} if dropped else {})})
                 raise
+            finally:  # More pressing than why the tests failed.
+                refuse_installed(copy.parent, target)
         listed = {key: value for key, value in (("generated", generated), ("copy_notes", notes), ("dropped_env", dropped))
                   if value}
         if args.estimate:

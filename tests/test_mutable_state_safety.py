@@ -249,6 +249,7 @@ LOCK_SITES = {
     **{site: set() for site in (("undo_restore.py", "restore"), ("undo_restore.py", "show"), ("undo_save.py", "current"),
                                 ("undo_save.py", "save"), ("undo_store.py", "open_store"))},  # Its store, outside any plan.
     ("verification.py", "verification_lock"): {".mutable-state.lock"},
+    ("workflow_checks.py", "_run_checks"): set(),  # In Git's own folder, beside undo's store.
 }
 
 

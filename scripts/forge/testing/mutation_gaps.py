@@ -206,6 +206,7 @@ class _Tests:
     def begin(self, budget: float, about: dict[str, Any], limits: str) -> None:
         """The first run, which has to pass, in time, having run a test."""
         first = self.first()
+        _project_copy.refuse_installed(self.place.folder, self.place.target)
         if first["timed_out"]:
             raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
                                     "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))

@@ -54,11 +54,12 @@ QUEUE = f"""query($owner: String!, $name: String!) {{ repository(owner: $owner, 
     closingIssuesReferences(first: 1) {{ totalCount }}
     reviewThreads(last: 50) {{ totalCount nodes {{ isResolved }} }}
     {CHECKS} }} }} }} }}"""
-# Paths where a mistake costs most, so a person reads them first.
+# Paths where a mistake costs most, so a person reads them first. A word counts only where it stands alone: the tokens of a theme are no sign-in.
 RISKS = {
-    "sign-in or permissions": r"(?:^|[/_.-])(?:auth\w*|login|session|permission|polic(?:y|ies)|rbac|acl|oauth|saml|token|password|security)",
-    "payments": r"(?:^|[/_.-])(?:payments?|billing|checkout|invoic\w+|stripe|subscriptions?|refunds?)",
-    "database schema": r"(?:^|/)migrations?/|(?:^|/)schema\.\w+$",
+    "sign-in or permissions": r"(?<![a-z0-9])(?:auth(?!or(?!i[sz]))[a-z]*|log[_-]?(?:in|out)|sign[_-]?(?:in|out|up)|sessions?|permissions?|polic(?:y|ies)|rbac|acls?|oauth|saml|sso"
+                              r"|jwt|token|(?:access|api|csrf|refresh)[_-]?tokens|password(?:s|less)?|credentials?|security)(?![a-z])",
+    "payments": r"(?<![a-z0-9])(?:payments?|billing|checkouts?|invoic(?:es?|ing)|stripe|subscriptions?|refunds?)(?![a-z])",
+    "database schema": r"(?:^|/)(?:migrations?|db/(?:migrate|changelog)|alembic/versions|drizzle)/|(?:^|/)(?:schema\.\w+|structure\.sql)$",
     "CI or deployment": r"^\.github/|^\.gitlab-ci|(?:^|/)(?:Dockerfile|docker-compose[^/]*|[^/]+\.tf|helm/|k8s/)",
     "dependencies": r"(?:^|/)(?:package\.json|requirements[\w.-]*\.txt|pyproject\.toml|Cargo\.toml|go\.mod|Gemfile)$",
 }
@@ -348,11 +349,18 @@ def _blocked(pull: dict[str, Any]) -> list[str]:
 
 # Sorting the open ones.
 
+def risks_of(path: str) -> list[str]:
+    """The kinds of care that a path asks for, by the words in it, which createPayment.ts and create_payment.py both hold."""
+    apart = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "-", path)
+    return [kind for kind, pattern in RISKS.items() if any(re.search(pattern, name, re.IGNORECASE) for name in (path, apart))]
+
+
 def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
     checks = _checks(pull)
     files = pull["files"]["nodes"]
     paths = [item["path"] for item in files if not _changed_file.GENERATED.search(item["path"])]
-    risks = [name for name, pattern in RISKS.items() if any(re.search(pattern, path, re.IGNORECASE) and not _recognize_tests.is_test_path(path) for path in paths)]
+    kinds = {path: risks_of(path) for path in paths}
+    risks = [name for name in RISKS if any(name in kinds[path] and not _recognize_tests.is_test_path(path) for path in paths)]
     if any(item["changeType"] == "DELETED" and _recognize_tests.is_test_path(item["path"]) for item in files):
         risks.append("deleted tests")
     code = sum(item["additions"] + item["deletions"] for item in files if item["path"] in paths and not _recognize_tests.is_test_path(item["path"])
@@ -374,7 +382,7 @@ def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
             "opened": pull["createdAt"][:10], "pile": pile, "why": author or risks + missing + ([f"{code} lines of code"] if code > 400 else []) + unread,
             "lines": pull["additions"] + pull["deletions"], "files": pull["changedFiles"], "issue": bool(pull["closingIssuesReferences"]["totalCount"]),
             "approved": pull["reviewDecision"] == "APPROVED", "same_files_as": [number for number, _ in others.most_common()],
-            "look_at": [path for path in paths if any(re.search(RISKS[risk], path, re.IGNORECASE) for risk in risks if risk in RISKS)]}
+            "look_at": [path for path in paths if any(risk in kinds[path] for risk in risks)]}
 
 
 PILES = ("read closely", "quick read", "ask the author first", "waiting for the author")

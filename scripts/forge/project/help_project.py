@@ -15,7 +15,7 @@ from . import handover
 
 # Match the more specific questions before a broad word like "test" or "change".
 TOPICS = {
-    "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|updat\w* nicodeen|nicodeen updates?|launchagent",
+    "updates": (r"auto(?:matic(?:ally)?)?[- ]?updat\w*|(?:updat|upgrad)\w* nicodeen|nicodeen updates?|launchagent",
                 ["auto-update status", "auto-update install", "auto-update check", "auto-update uninstall"],
                 "Set up nicodeen's daily updates for Codex and Claude Code on this Mac, and check that they run."),
     "undo": (r"undo\w*|undid|roll(?:ed|ing)?[- ]?back|revert\w*|recover\w*|restor\w*|lost (?:\w+ ){0,2}(?:files?|work|changes?|edits?)|"
@@ -26,6 +26,12 @@ TOPICS = {
                   r"(?:docs|documentation|readme) (?:\w+ ){0,3}(?:stale|outdated|wrong|match\w*|drift\w*)|remember|corrections?|same mistake|lessons?",
                   ["doc-check", "lessons add", "lessons select"],
                   "Use nicodeen to check that CLAUDE.md, AGENTS.md and the README still match the code."),
+    "packages": (r"(?:safe|new|fake|which|add\w*|install\w*|check|vet|trust\w*|updat\w*|outdated|old|bump\w*|vulnerable) "
+                 r"(?:(?:an?|the|this|these|our|my|any|all|some|new|old|npm|pypi|python|if|whether|of) ){0,4}(?:packages?|librar(?:y|ies))(?!/)|(?<!circular )(?<!cyclic )dependenc(?:y|ies)(?! (?:injection|inversion|cycles?|graphs?|arrays?))|"
+                 r"(?:packages?|librar(?:y|ies)) (?:\w+ ){0,3}(?:safe|real|exists?|maintained|malware|malicious)|safe to (?:add|install|upgrade|update)(?! (?:\w+ )?(?:nicodeen|hooks?))|"
+                 r"upgrad\w*|(?:updat|mov|migrat)\w* (?:\S+ ){1,3}(?:to|from) v?\d[\d.]*|maintained|dependabot|renovate|npm (?:audit|outdated)|pip[- ]audit|typosquat\w*",
+                 ["packages check", "packages outdated", "packages upgrade", "packages step"],
+                 "Use nicodeen to bring our dependencies up to date, one tested step at a time, and to check each new package before it is installed."),
     "security": (r"secur\w*(?! hooks?)|vulnerab\w*|pen ?test\w*|hack\w*|(?:leak\w*|expos\w*) (?:\w+ ){0,4}(?:keys?|secrets?|data|passwords?|tokens?|databases?)|"
                  r"safe (?:\w+ ){0,2}(?:launch|ship|release|publish|customers|users)|ready (?:to|for) (?:\w+ ){0,2}(?:launch|production|customers|users)|before (?:\w+ ){0,2}launch\w*",
                  ["security-scan"],
@@ -60,9 +66,9 @@ TOPICS = {
              "Use nicodeen to show my open requests and what each of us has reserved. Change nothing."),
     "delivery": (r"deliver\w*|merge\w*|rehears\w*|ci|deploy\w*|approvals?", ["delivery sync", "delivery rehearse"],
                  "Use nicodeen to check CI on the commit that landed, and to rehearse merging these two changes together."),
-    "performance": (r"query|queries|network|budget|performance|latency|benchmarks?", ["performance"],
+    "performance": (r"query|queries|network|budget|performance|latency|benchmarks?", ["performance", "workflow checks"],
                     "Use nicodeen to compare query and network counts for the same 100 rows before and after this change."),
-    "impact": (r"callers?|imports?|consumers?|impact|re-exports?", ["impact"],
+    "impact": (r"callers?|imports?|consumers?|impact|re-exports?|before (?:i|we|you) (?:edit|change|touch)", ["workflow brief", "impact"],
                "Use nicodeen to find what calls this function, and which tests cover it, before I change it."),
     "review": (r"reviews?|diff|pull request|pr", ["review-diff", "impact", "leftovers"],
                "Use nicodeen to review this change without editing it. Show me the caller each finding breaks."),
@@ -80,7 +86,7 @@ TOPICS = {
                     r"(?:tests?|suite) (?:\w+ ){0,4}(?:miss\w*|useless|catch\w*|prove)|(?:nothing|no) tests?\b|test[- ]gaps?",
                     ["test-gaps"],
                     "Use nicodeen to find what the tests for this file would miss, and write the tests that are missing."),
-    "verify": (r"checks?|verify|verification|tests?|testing|coverage|mutat\w*|vitest|stryker", ["test-gaps", "mutation-plan", "mutation-gate"],
+    "verify": (r"checks?|verify|verification|tests?|testing|coverage|mutat\w*|vitest|stryker", ["test-gaps", "mutation-plan", "mutation-gate", "workflow checks"],
                "Use nicodeen to check this change with the project's tests, and show which changed lines no test would catch."),
     "cleanup": (r"clean[ -]?up|refactor\w*|simplif\w*|dedup\w*|slop|junk|dead code", ["leftovers"],
                 "Use nicodeen to clean up what the last change left behind, without changing what the program does."),
@@ -233,6 +239,8 @@ def _guidance(topic: str, plans: list[dict], notes: list[dict], packages: list[d
     if topic == "updates":
         needs.append("See docs/automatic-updates.md. Setup requires macOS, Git, curl and an enabled official "
                      "installation. Only install the per-user 09:00 LaunchAgent on explicit request.")
+    if topic == "packages":
+        needs.append("Looking a package up sends its name to npm or PyPI and to the vulnerability database OSV. Names from a private registry are never sent.")
     if topic == "routing":
         needs.append("Use the host's available models. External packet review needs an approved provider and exact model.")
     if topic == "performance":

@@ -99,7 +99,12 @@ def _cancelled_result(start):
             "stdout_bytes": 0, "stderr_bytes": 0, "stdout_truncated": False, "stderr_truncated": False}
 
 
-def execute(argv: list[str], workspace: Path, *, prompt: str | None = None,
+def shell(command: str) -> list[str] | str:
+    """What runs a command line as a person types it. Windows takes it as one text, since `cmd` reads quotes its own way."""
+    return ["/bin/sh", "-c", command] if os.name == "posix" else f'{os.environ.get("ComSpec", "cmd.exe")} /d /s /c "{command}"'
+
+
+def execute(argv: list[str] | str, workspace: Path, *, prompt: str | None = None,
             timeout: float = 60, env: dict[str, str] | None = None,
             output_limit: int = OUTPUT_LIMIT, inherit_env: bool = True,
             cancel_event: threading.Event | None = None) -> dict:

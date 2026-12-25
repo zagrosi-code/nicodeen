@@ -1,10 +1,13 @@
 # Upgrades and ports
 
-**Upgrade a dependency, framework or runtime.** Take the installed version from the lockfile, then read the
-official notes for every major version in between. List each breaking change with the lines here that it touches,
-or "not used here". One major version or package family at a time, manifest and lockfile in the same change,
-written by the package manager. Name new transitive packages and install scripts. Say so when only `--force`,
-`--legacy-peer-deps` or an override makes it install.
+**Upgrade a package or framework.** For npm and Python, follow [Packages](../../packages/SKILL.md):
+`packages upgrade NAME` gives the steps, and each step that needs work in the code becomes a section with its own
+checks before and after. For Cargo, Go and others, take the same steps by hand: the installed version from the lockfile,
+the official notes of every major version in between, each breaking change with the lines here that it touches or "not
+used here", one major version at a time, the lockfile written by the package manager.
+
+**Upgrade a runtime.** Find every place that names its version: CI, images, manifests, version files. Raise them in one
+change, and look first for packages that don't support the new one.
 
 **Port to another language or framework.** Keep the old version runnable, record what it answers to real inputs,
 errors, rounding, order and encoding included, and move one slice at a time. Remove old code once nothing calls it.

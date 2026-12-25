@@ -10,7 +10,7 @@ from forge_test_helpers import ROOT
 from test_native_workflow_trials import native, trials
 
 MANIFEST = ".codex-plugin/package-files.json"
-SKILLS = ("adopt", "agents-md", "cleanup", "debug", "design", "explain-code", "guardrails", "help", "implement", "issues", "nicodeen", "plan", "project",
+SKILLS = ("adopt", "agents-md", "cleanup", "debug", "design", "explain-code", "guardrails", "help", "implement", "issues", "nicodeen", "packages", "plan", "project",
           "pull-request", "review", "security-check", "undo", "user-testing", "write-tests")
 FAKE_CLAUDE = r'''
 import json, os, shutil, sys

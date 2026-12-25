@@ -72,7 +72,7 @@ class Uses:
         self.folders = {parent.as_posix() for name in code for parent in PurePosixPath(name).parents}
         self.declared = self._declared()
         settings = {name: text for name, text in manifests.items() if name.endswith(("package.json", "tsconfig.json", "jsconfig.json"))}
-        self.scripts = _impact.Index({re.sub(r"jsconfig\.json$", "tsconfig.json", name): _plain(text) for name, text in settings.items()}, [])
+        self.scripts = _impact.Index({re.sub(r"jsconfig\.json$", "tsconfig.json", name): _plain(text) for name, text in settings.items()}, []).scripts
         self.go = sorted(((match[1], posixpath.dirname(name)) for name, text in manifests.items() if name.endswith("go.mod") and (match := re.search(r"^module\s+(\S+)", text, re.MULTILINE))), reverse=True)
         self.crates = {match[1].replace("-", "_"): posixpath.dirname(name) for name, text in manifests.items() if name.endswith("Cargo.toml") and (match := re.search(r"^name\s*=\s*\"([\w-]+)\"", text, re.MULTILINE))}
         self.spaces: dict[str, list[str]] = {}  # The files of each package or namespace.

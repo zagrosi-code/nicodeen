@@ -6,12 +6,13 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..changes import change_snapshot, git_listing
+from ..changes import change_snapshot, git_listing, provenance
 from ..checks import mutable_inputs
 from ..core import child_process, output
 from ..core.throwaway import ThrowawayFolder
 from ..delivery import delivery
 from . import pr_conflicts
+from ..testing import project_copy, python_in_copy
 
 
 def _basis(repo, prs, args):
@@ -72,6 +73,15 @@ def merge(checkout, setup, commit):
     return [*over]
 
 
+def _differing(project, checkout, commit):
+    """The files that the project has on disk otherwise than the rehearsal's commit."""
+    edited = provenance.git(project, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules")
+    names = [entry[3:] for entry in edited.split("\0")]
+    if head := provenance.commit_id(project, "HEAD"):  # Without a commit, each of its files is among the edited ones.
+        names += provenance.git(checkout, "diff", "--name-only", "-z", "--no-renames", head, commit, "--").split("\0")
+    return names
+
+
 def _rehearse(repo, basis, argv, timeout):
     source = repo.git("rev-parse", "--show-toplevel").stdout.removesuffix("\n")
     with scratch(source, repo.env) as (checkout, setup):
@@ -85,7 +95,11 @@ def _rehearse(repo, basis, argv, timeout):
         command = list(argv)
         if os.path.dirname(command[0]) and not os.path.isabs(command[0]):
             command[0] = str(checkout / command[0])
-        check = change_snapshot.probe(checkout, command, timeout)
+        project = Path(source).resolve()
+        shared, note = project_copy.keep_apart(project, command, checkout)
+        differing = _differing(project, checkout, commit)
+        check = change_snapshot.probe(checkout, command, timeout, project=project, shared=shared, changed=differing)
+        note = python_in_copy.doubt(note, [checkout], differing)
         outcome = "failed" if check["returncode"] else "passed"
         if check["timed_out"]:
             outcome = "timed_out"
@@ -93,7 +107,7 @@ def _rehearse(repo, basis, argv, timeout):
             check["snapshot_error"] = changed
             outcome = "failed"
         return {"outcome": outcome, "tree_sha": tree, "returncode": check["returncode"],
-                "seconds": check["seconds"]}, check
+                "seconds": check["seconds"], **({"note": note} if note else {})}, check
 
 
 def _status(record, current):
@@ -145,6 +159,8 @@ def _text(result):
         lines.append("Conflicts: " + ", ".join(result["conflicts"]))
     if "returncode" in result:
         lines.append(f"Check exited {result['returncode']} in {result['seconds']} s")
+    if "note" in result:
+        lines.append(result["note"])
     return lines
 
 

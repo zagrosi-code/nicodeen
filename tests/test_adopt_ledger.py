@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from adopt_support import BRIEF, ENTRIES, adopt, adopted_shop, commit, edit, forge, helper, shop
+from forge_test_helpers import installing
 from test_undo import write
 
 PRODUCT = "docs/product"
@@ -107,6 +108,12 @@ def test_an_area_that_waits_comes_after_the_units_to_build(root):
     write(root, {MANIFEST: (root / MANIFEST).read_text(encoding="utf-8").replace("02-gift", "03-gift")})
     (root / PRODUCT / "02-gift").rename(root / PRODUCT / "03-gift")
     assert ledger(root)["next_action"] == "plan unit 03-gift: /nicodeen:plan @docs/product/03-gift/spec.md"
+
+
+def test_tests_that_install_the_copy_prove_nothing(root, tmp_path_factory, monkeypatch):
+    env = tmp_path_factory.mktemp("env")
+    code, said = adopt(root, "prove", "--area", "01-cart", "--", *installing(env, monkeypatch))
+    assert code == 1 and f"installed a copy, which is gone now, into {env}" in said["error"]
 
 
 def test_changed_code_leads_to_reading_it_not_to_a_rerun(root):

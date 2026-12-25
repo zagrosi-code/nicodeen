@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import itertools
 from contextlib import contextmanager
 from contextvars import ContextVar
 import sys
-import time
 from pathlib import Path
 from types import ModuleType
 
 
 FORGE = Path(__file__).resolve().parents[1] / "scripts/forge"
+_LOADED = itertools.count()  # Two threads may load one within a tick of the clock.
 _SCOPED_ENTRYPOINTS: ContextVar[list[ModuleType] | None] = ContextVar("test_runtime_scope", default=None)
 
 
@@ -39,7 +40,7 @@ def runtime_scope():
 
 
 def load_entrypoint(script: Path) -> ModuleType:
-    name = f"forge_entrypoint_test_{time.time_ns()}"
+    name = f"forge_entrypoint_test_{next(_LOADED)}"
     spec = importlib.util.spec_from_file_location(name, script)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

@@ -1,7 +1,7 @@
 {
   "name": "nicodeen",
   "version": "0.16.0",
-  "description": "Claude Code and Codex plugin for test-driven development (TDD) and spec-driven development: plan, build test-first, code review, debugging, refactoring, unit tests, user testing, security check, undo agent changes, block dangerous commands.",
+  "description": "Claude Code and Codex plugin for test-driven development (TDD) and spec-driven development: plan, build test-first, code review, debugging, refactoring, unit tests, user testing, security check, dependency upgrades, undo agent changes, block dangerous commands.",
   "author": {
     "name": "Zagrosi",
     "url": "https://github.com/zagrosi-code"
@@ -37,6 +37,8 @@
     "agents-md",
     "frontend-design",
     "security",
+    "supply-chain-security",
+    "dependency-upgrades",
     "gemini-cli",
     "copilot-cli",
     "opencode",
@@ -60,7 +62,9 @@
     "tools/update_runtime_manifest.py",
     "!docs/development/",
     "!examples/evals/coding/",
+    "!examples/evals/followup-trials.md",
     "!examples/evals/session-break-protocol.md",
+    "!examples/evals/six-briefs.md",
     "!**/__pycache__/",
     "!*/**/.*"
   ]

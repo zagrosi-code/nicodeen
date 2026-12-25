@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from forge_test_helpers import ROOT, git_out, load_zagrosi_module, run_raw
+from forge_test_helpers import ROOT, git_out, installing, load_zagrosi_module, run_raw
 from test_project_commands import BOUND_BY_PERMISSIONS, unreadable
 
 
@@ -142,6 +142,11 @@ def test_no_execution_from_spec_or_receipt_and_invalid_bounds_fail_closed(app, t
         (app / "chart.json").write_text(json.dumps({**CHART, **changes}))
         assert run(app, *EXPLORE, "--", *argv)["status"] == "error"
     assert not sentry.exists()
+
+
+def test_a_driver_that_installs_the_copy_is_refused(app, tmp_path, monkeypatch):
+    result = run(app, *EXPLORE, "--", *installing(tmp_path / "env", monkeypatch))
+    assert f"installed a copy, which is gone now, into {tmp_path / 'env'}" in result["error"], result
 
 
 def test_report_directory_and_link_loop_are_errors(app, tmp_path):

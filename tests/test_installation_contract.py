@@ -10,7 +10,7 @@ from forge_test_helpers import ROOT, load_zagrosi_module
 
 
 SKILLS = [f"nicodeen:{name}" for name in ("nicodeen", "project", "plan", "implement", "cleanup", "user-testing", "debug", "help", "review", "design", "undo", "guardrails",
-                                             "pull-request", "explain-code", "agents-md", "security-check", "write-tests", "issues", "adopt")]
+                                             "pull-request", "explain-code", "agents-md", "security-check", "write-tests", "issues", "packages", "adopt")]
 
 
 @pytest.mark.parametrize("missing", [None, *SKILLS])
@@ -73,3 +73,14 @@ def test_advertised_skills_are_exactly_the_packaged_skills():
     # Doctor and Codex install verification read SKILL_NAMES, so a new skill directory must join it.
     packaged = {path.parent.name for path in (ROOT / "skills").glob("*/SKILL.md")}
     assert set(load_zagrosi_module().doctor.SKILL_NAMES) == packaged
+
+
+def test_every_list_names_the_skill():
+    """Where people and agents look for the skill that fits, none may be missing. The README leaves out the phases and the help."""
+    names = [skill.partition(":")[2] for skill in SKILLS]
+    entry = {"README.md": "[`{}`](https://", "docs7/agents.mdx": "| `{}` |\n", "docs7/prompts.mdx": "`{}`", "context7.json": "{}", "skills/nicodeen/SKILL.md": "(../{}/SKILL.md)"}
+    unlisted = {"README.md": {"plan", "help"}, "skills/nicodeen/SKILL.md": {"nicodeen"}}
+    for path, form in entry.items():
+        text = (ROOT / path).read_text(encoding="utf-8")
+        text = text[text.index("The names are"):] if path.endswith("prompts.mdx") else text[text.index("Skills: "):].partition('"')[0] if path == "context7.json" else text
+        assert [name for name in names if form.format(name) not in text] == [name for name in names if name in unlisted.get(path, ())], path

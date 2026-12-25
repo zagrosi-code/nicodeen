@@ -17,7 +17,7 @@ from . import design_look as _look
 from . import design_plan
 from . import design_words as _said
 
-PROBE, PROBE_SHA256 = "design_probe.js", "54ff100f66b7b20753022fd4db29936c55cf3727590d40255f3fec66497da2d4"
+PROBE, PROBE_SHA256 = "design_probe.js", "d7434fab80d1af344f9770e7ec246d7620833e6935b16d16186ca69d73332269"
 LOW = (_look.View(844, 390, True), _look.View(1280, 640, False))  # A phone on its side, or a laptop at 200%, and a small laptop: the bar meets the headline here, and a scene its own words.
 SWEEP = (*range(320, 1921, 64), 2560)  # Widths between the usual three are where generated pages break, and then a large screen.
 LAPTOP = _look.VIEWS[-1].width
@@ -55,6 +55,7 @@ RULES = {
     "waits-for-script": Rule("warn", "Text stays invisible if the script fails", "hide it only once the script says it runs, as with a `js` class "
                              "on the html element that `onerror` on the script tag takes away"),
     "heavy-start": Rule("warn", "The page fetches a lot before anybody scrolls", "load what lies further down when it comes near, and save pictures smaller"),
+    "unmarked-preload": Rule("warn", "Safari shows returning visitors old copies of what the page preloads", "put a hash of the contents into the address, for imported scripts through an import map"),
     "waits-for-picture": Rule("warn", "Words cannot be read until a picture arrives", "give the picture's box a colour from the picture"),
     "dead-control": Rule("fail", "A button does nothing", "make it work, or remove it"),
     "fallback-font": Rule("fail", "A typeface never loads", "load it, or name a face the page has"),
@@ -309,15 +310,6 @@ MOVING = """() => document.getAnimations().filter(a => a.playState === "running"
 })"""
 
 
-def _started(page: _browser.Page) -> bool:
-    """Whether there is a page yet: what its head asks for may hold it back for seconds."""
-    for _ in range(60):
-        if page.evaluate("() => !!document.body"):
-            return True
-        page.browser.listen(0.05)
-    return False
-
-
 def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
     """Load with scripts off, then with the script files lost on the way, then before any picture has arrived."""
     size, told = _look.VIEWS[-1], False
@@ -332,26 +324,24 @@ def _poor(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str
             page.call("Page.navigate", {"url": url})
             browser.listen(1.5)
             if missing == "pictures":
-                rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if _started(page) else []
+                rows = [row for row in page.evaluate(probe(), "texts") if row["color"]] if _look.started(page) else []
                 for row, ratio in zip(rows, _compare(page, lab, rows) if rows else []):
                     if ratio and ratio[1] < 1.8:
                         found.add("waits-for-picture", row["at"], f"“{row['text']}” has {ratio[1]:.1f} to 1 without it", size.width, row["lines"][0])
-            elif not told and _started(page) and (told := (unseen := page.evaluate(UNSEEN))["share"] > 0.12):
+            elif not told and _look.started(page) and (told := (unseen := page.evaluate(UNSEEN))["share"] > 0.12):
                 found.add("waits-for-script", "page", f"{unseen['share']:.0%} of the text, from “{unseen['first']}” on{', when a script file is lost' if missing else ''}", size.width)
 
 
 def _motion(browser: _browser.Browser, lab: _browser.Page, url: str, how: dict[str, Any], found: Findings) -> None:
-    """Load once for someone in a hurry, once at rest, and once for a reader who asked for less motion."""
+    """Load for people in a hurry, once at rest, and once for a reader who asked for less motion."""
     size = _look.VIEWS[-1]
-    with closing(browser.page()) as page:
-        page.viewport(size.width, size.height)
-        design_plan.ready(page, how)
-        page.call("Page.navigate", {"url": url})
-        browser.listen(0.8)
-        if _started(page):
-            page.evaluate(_look.MOVE, round(size.height * 1.6))  # The first screen is still arriving, and they are off already.
-            browser.listen(0.4)
-            found.take(page.evaluate(probe(), "clashes"), size.width)
+    widths = set()
+    for page, width in _look.hurried(browser, url, how):
+        found.take(page.evaluate(probe(), "clashes"), width)
+        widths.add(width)
+    visitors = {size.width: "a laptop", _look.VIEWS[0].width: "a slow phone"}
+    if blank := next((width for width in visitors if width not in widths), None):  # Where a laptop waits in vain, no slow phone is tried.
+        found.add("heavy-start", "page", f"{visitors[blank]} shows nothing for {_look.LONG} s", blank)
     with _look.shown(browser, url, size, how, settle=False) as page:
         browser.listen(1.2)
         for item in page.evaluate(MOVING):
