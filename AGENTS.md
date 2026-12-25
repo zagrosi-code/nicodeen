@@ -46,6 +46,7 @@ its `__init__.py`:
 - `team`: shared work on a board in Git
 - `design`: pages in a real browser
 - `security`: a web project's open doors
+- `search`: finding the code to change
 - `packages`: safe additions and upgrades
 - `detached`: builds from a frozen plan
 - `install`: hosts, updates, `doctor`; it schedules `stable_update`
@@ -112,8 +113,8 @@ the next patch. `tools/release_status.py` shows how far it has come; `--help` sa
   `scripts/forge/detached/test_hashes.py`. The helper loads only modules whose hashes match.
 - **Package:** `tools/update_package_manifest.py` writes
   `.codex-plugin/package-files.json`, the tracked files the helper's `install` copies.
-  npm ships the same files through the `files` list in `package.json`, and
-  `tests/test_npm_package.py` fails when the two differ.
+  npm ships the same files through `files` in `package.json`;
+  `tests/test_npm_package.py` fails when they differ.
 
 ## Tests and CI shards
 
@@ -123,7 +124,7 @@ runs the native process tests.
 
 Pushes to `main` run the full suite on all five combinations. To do that before
 merging, choose **Actions → Validate nicodeen → Run workflow** and select the
-branch. The required `validate` check waits for every scheduled job to pass.
+branch. The required `validate` check waits for every job.
 
 List a new test module in one pytest step of `.github/workflows/validate.yml`.
 `tools/ci_matrix.py` groups those steps into jobs. Balance them by the step times, and

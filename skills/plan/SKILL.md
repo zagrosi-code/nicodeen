@@ -60,7 +60,8 @@ lines starting `Decision:`, `User impact:`, `Exclusions:` and `Retirements:`, us
 exists, start with [`features lookup`](../../docs/features.md) and treat matches as leads.
 
 1. Inspect relevant callers/tests and current external contracts, following
-   [research guidance](references/research.md). For a Git target, run
+   [research guidance](references/research.md). In code you don't know,
+   `where --target-dir "{target_dir}" WORDS` names the places to open first. For a Git target, run
    `workflow brief --target-dir "{target_dir}" --file PATH --pretty`, repeating `--file` for what the change edits;
    `--all` names every user. Add the callers and tests to compatibility checks, read an example before following
    it, plan for each rollout note, and search by hand for what it did not cover. Its depth is advice: the user's
