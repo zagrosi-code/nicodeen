@@ -533,6 +533,16 @@ def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):
     assert "Not read: 1 of 1 route may lack the beginning of the address, as what hangs up the router was not followed to where the program starts: a.js:2." in lines
 
 
+@pytest.mark.parametrize("files,certain", [
+    ({"package.json": EXPRESS, "app.js": APP + "const { Router } = express;\nclass Shop { constructor() { this.app = Router(); this.app.get('/list', list); } }\napp.use('/api', .x.get(Shop).app);\napp.listen(3000);\n"}, []),
+    ({"package.json": EXPRESS, "app.js": APP + "const { Router } = express;\nclass Shop { constructor() { this.app = Router(); this.app.get('/list', list); } }\nconst parts = { .x.get(Shop).app };\napp.listen(3000);\n"}, []),
+    ({"requirements.txt": "starlette==0.46.0\n", "main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Route\napp, routes = make()\nsite = Starlette(routes=[Route('/list', list)])\n"}, ["ALL /list"])])
+def test_a_line_that_somebody_still_types_or_that_only_looks_like_a_call_ends_no_survey(tmp_path, files, certain):
+    write(tmp_path, files)
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert len(ways) == 1 and [way.name for way in ways if not way.unsure] == certain
+
+
 def test_a_call_whose_routes_are_not_found_is_named_and_no_other(tmp_path):
     """What only looks like a router's call, such as a browser test's `page.route`, hangs nothing up."""
     write(tmp_path, {"package.json": EXPRESS, "app.js": APP + "for (const report of reports) app.use(`/reports/${report.name}`, report.router);\napp.use(helmet());\napp.get('/status', status);\n",

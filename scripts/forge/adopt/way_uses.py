@@ -251,7 +251,7 @@ class Uses:
 
     def _entry(self, file: str, code: _scanned_code.Code, opening: int, start: int, path: Path) -> None:
         """What an object or a struct has under a name: `{ app, server }`, `&http.Server{Handler: r}`, and what a script exports so."""
-        bare, span = code.bare, next(one for one in code.parts(opening) if one[0] <= start < one[1])
+        bare, span = code.bare, next((one for one in code.parts(opening) if one[0] <= start < one[1]), None) or self._stop(file, start)  # `{ .x.app }`, half typed
         key = re.compile(r"[\"']?(?P<key>[\w$]+)[\"']?\s*:\s*(?P<value>)").match(code.text, *span)
         own = key["key"] if key else bare[slice(*span)]
         if start != (key.start("value") if key else span[0]) or not key and (code.suffix == ".go" or not re.fullmatch(r"[\w$]+(?:\s+as\s+[\w$]+)?", own)):
@@ -271,7 +271,8 @@ class Uses:
         if called in _words.CONTROLS:
             return
         spans, last = code.parts(opening), re.split(r"\W+", called)[-1]
-        number = next(at for at, one in enumerate(spans) if one[0] <= start < one[1])
+        if (number := next((at for at, one in enumerate(spans) if one[0] <= start < one[1]), None)) is None:
+            self._stop(file, start)
         key = KEYWORD.match(code.bare, *spans[number]) if code.python else None
         if not called or start != (key.end() if key else spans[number][0]) or behind(code, end) < spans[number][1]:
             self._stop(file, start)

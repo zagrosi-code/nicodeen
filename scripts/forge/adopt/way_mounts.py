@@ -309,8 +309,8 @@ class Mounts(Whole):
             if part := self._meant(match["name"], name, at=match.start("name")):
                 self._hang(part, name, match.start("open"), [""], on=match["on"])
         for match in ROUTES.finditer(code.bare):
-            opening = next(code.around(match.start("what")))
-            if self.routers.made_at(name, code.begins(opening)):
+            opening = next(code.around(match.start("what")), None)
+            if opening is not None and code.bare[opening] == "(" and self.routers.made_at(name, code.begins(opening)):  # And not `app, routes = make()`
                 on = next((one["name"] for one in PY_ROUTER.finditer(code.bare) if one.start("open") == opening), "")
                 part = Part(name, None, match.start("what"), code.closing[match.start("what")] + 1) if match["what"] == "[" else self._meant(match["what"], name, at=match.start("what"))
                 self._hang(part, name, opening, [""], given=match.start("what"), on=on)
