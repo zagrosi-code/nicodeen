@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from collections.abc import Iterator
 
+from . import constants as _constants
 from . import meanings as _meanings
 from .addresses import addresses, beginning, join_address
 from .caller_checks import OPTIONAL, PUBLIC, Door
@@ -31,6 +33,7 @@ INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app
 LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
 HANDLED = re.compile(r"\bhandler\b")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
+DEEP = 100  # Brackets around a call that are looked at.
 
 # What a browser calls by name.
 NAMED = tuple((re.compile(place), re.compile(pattern)) for place, pattern in (
@@ -53,6 +56,15 @@ BASE = re.compile(r"@(?P<kind>\w*Controller|Route|Resolver|WebSocketGateway)\s*(
 MARK = re.compile(r"@(?P<verb>Head|Get|Post|Put|Patch|Delete|All|Sse|QueryMethod|Query|Mutation|Subscription|SubscribeMessage)\b\s*(?P<open>\()?")
 
 
+def sometimes(code: Code, opening: int) -> bool:
+    """Whether a call runs only in some cases of its function: `if (live) app.setGlobalPrefix("api")`. One that stands too deep to tell counts as such."""
+    if len(around := list(itertools.islice(code.around(opening), DEEP + 1))) > DEEP:
+        return True
+    within = _meanings.function_around(code, opening)[0]
+    places = [code.begins(opening), *(one for one in around if one > within and code.bare[one] == "{")]
+    return any(_constants.controlled(code, at) or re.search(r"(?:\belse|&&|\|\||[?:])\s*\Z", code.bare[max(0, at - 40):at]) for at in places)
+
+
 @functools.cache
 def prefixed(code: Code) -> dict[int, int]:
     """Where the call opens that makes a router, by where the one of Koa's `router.prefix("/users")` does with which all of its routes begin. Left out is one that
@@ -64,7 +76,7 @@ def prefixed(code: Code) -> dict[int, int]:
     for match in MADE.finditer(code.text) if "prefix" in code.words else ():
         opening, end = match.end() - 1, code.end(match.end() - 1) + 1
         own = [at for link, _, at in code.links(end) if link == "prefix"] + (calls.get(match.start("name"), []) if match["name"] else [])
-        if (len(own) == 1 and len(code.parts(own[0])) == 1 and _meanings.function_around(code, own[0]) == _meanings.function_around(code, opening) and not _meanings.sometimes(code, own[0])
+        if (len(own) == 1 and len(code.parts(own[0])) == 1 and _meanings.function_around(code, own[0]) == _meanings.function_around(code, opening) and not sometimes(code, own[0])
                 and not (beginning(code, opening) and ROUTES.search(code.bare, end, own[0]))):
             found[own[0]] = opening
     return found

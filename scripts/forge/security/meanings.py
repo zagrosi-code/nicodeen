@@ -9,7 +9,6 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Callable
 import functools
-import itertools
 import re
 import sys
 from typing import NamedTuple
@@ -18,7 +17,6 @@ from . import constants as _constants
 from .scanned_code import Code, Reaches, Scope
 
 WHOLE = (0, sys.maxsize)
-DEEP = 100  # Brackets around a call that are looked at.
 WORD = re.compile(r"[\w$]+\Z")
 AS = re.compile(r"(?:\.\w+)*\s+as\b")
 STEP = re.compile(r"[;()\[\]{}]")
@@ -154,15 +152,6 @@ def function_around(code: Code, at: int) -> tuple[int, int]:
     """The function around a place whose braces are certain, or the whole file."""
     opening = next((one for one in code.around(at) if code.bare[one] == "{" and _function(code, one)), None)
     return WHOLE if opening is None else (opening, code.closing[opening])
-
-
-def sometimes(code: Code, opening: int) -> bool:
-    """Whether a call runs only in some cases of its function: `if (live) app.setGlobalPrefix("api")`. One that stands too deep to tell counts as such."""
-    if len(around := list(itertools.islice(code.around(opening), DEEP + 1))) > DEEP:
-        return True
-    within = function_around(code, opening)[0]
-    places = [code.begins(opening), *(one for one in around if one > within and code.bare[one] == "{")]
-    return any(_constants.controlled(code, at) or re.search(r"(?:\belse|&&|\|\||[?:])\s*\Z", code.bare[max(0, at - 40):at]) for at in places)
 
 
 def _elsewhere(code: Code, start: int, at: int | None) -> bool:

@@ -91,7 +91,7 @@ def nest(project: Project) -> Nest:
             begun += starts
         for match in NEST.finditer(code.bare):
             spans = code.parts(match.start("open")) if match["open"] else []
-            sure = sure and bool(spans) and not _meanings.sometimes(code, match.start("open"))
+            sure = sure and bool(spans) and not _script_routes.sometimes(code, match.start("open"))
             prefixes.update(project.known(path, name, match.start()).strip("/") for path in (_addresses.addresses(code, *spans[0], True) or ["${}"] if spans else ()))
             if len(spans) > 1 and (code.bare[spans[1][0]] != "{" or "exclude" in code.entries(spans[1][0])):
                 apart.append((name, code.line(match.start())))
