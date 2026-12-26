@@ -6,33 +6,25 @@ proves. Whatever else a program does with a router ends in `Unsure`, also in a w
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
 import re
 
 from ..security import constants as _constants
-from ..security import go_names as _go_names
 from ..security import meanings as _meanings
 from ..security import module_files as _module_files
-from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_names as _script_names
-from ..security.meanings import Unsure, before, behind
+from ..security.meanings import before, behind
 from . import way_holders as _holders
 from . import way_words as _words
 from .way_holders import Holder, word
 from .way_hung import Hangers, Part
-from .way_members import Owner, classed
+from .way_members import LITERAL, Owner, classed
+from .way_names import CALL, THING, Names, Path
 from .way_routers import Made
-
-CALL = "()"  # What a call gives,
-THING = "?"  # and what a package made of the router: `handler = serverless(app)`.
-Path = tuple[str | int, ...]  # How an expression leads to the router: () is the router, ("()",) what a call gives, ("app",) a member, (0,) the first of several.
-MOST, LOOKED = 5_000, 200_000  # Expressions that are followed for one router, and places with the name of a member that are looked at.
 
 CALLED = re.compile(r"[ \t]*(?:<[^(){};=]*>[ \t]*)?\(")
 MEMBER = re.compile(r"\s*(?:\?\.|!?\.(?!\.))\s*(?P<word>[A-Za-z_$][\w$]*)(?:[ \t]*(?:<[^(){};=]*>[ \t]*)?(?P<open>\())?")
 INDEX = re.compile(r"[ \t]*(?:\?\.)?(?P<open>\[)")
-NOTHING = re.compile(r"\s*(?::[^=;\n]*)?(?:[;,\n]|\Z)")  # `let server: Server;` says nothing of what that will be.
 CAST = re.compile(r"!(?!=)|\s+(?:as|satisfies)\s+(?:typeof\s+)?[\w$.]+(?:<[^;()=]*?>)?(?:\[\])?|\.\(\s*\*?[\w.]+\s*\)")
 GENERIC = re.compile(r"<[^<>(){};]*(?:<[^<>]*>[^<>(){};]*)*>\Z")
 COMPARED = re.compile(r"[=!]==?|&&|\?(?![.?:])|(?:instanceof|is|and)\b")
@@ -40,7 +32,6 @@ RETURNED = re.compile(r"(?<![\w$.])(?:return|yield)\b")
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 TEXT = re.compile(r"[rRbBfFuU]{0,2}[\"'`]")
 PLAIN = re.compile(r"([\"'`])[^\"'`$]*\1")
-EMPTY = re.compile(r"\(\s*\)")
 PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address beside a router.
 CHANGED = re.compile(r"\.\s*(?:url|baseUrl|originalUrl|pathname|URL|Path|RawPath|RequestURI)\s*=(?!=)|\[\s*[\"'](?:PATH_INFO|SCRIPT_NAME|(?:root_|raw_)?path)[\"']\s*\]\s*=(?!=)")
 UNLESS = re.compile(r"\bif\s+(?P<setting>\w+(?:\.\w+)+)\s*!=\s*\"\"\s*\{[^{}]*\Z")  # `if setting.SubURL != "" {`: without that setting the address is as the code says.
@@ -56,17 +47,14 @@ def callee(code: _scanned_code.Code, opening: int) -> tuple[int, str]:
     return (begins, text) if text in _words.CONTROLS or text and text not in _meanings.OPERANDS | _meanings.OPERANDS_PY | _meanings.OPERANDS_GO else (opening, "")
 
 
-class Uses:
+class Uses(Names):
     """The way of one router through a project. `hung` says whether a call that `Mounts` read hangs it up."""
 
     def __init__(self, hangers: Hangers, made: Made, hung: bool) -> None:
-        self.hangers, self.made, self.hung, self.looked = hangers, made, hung, 0
-        self.sources, self.modules, self.members = hangers.sources, hangers.modules, hangers.members
-        self.todo: list[tuple[str, int, int, Path]] = []
-        self.given: list[tuple[str, str, Path, tuple[str, ...]]] = []
-        self.seen: set[tuple[object, ...]] = set()
-        self.names, self.places = {None, made.name}, {-1, made.place}  # What its file calls the router, and where it gets these names.
+        super().__init__(hangers, made)
+        self.hung, self.keys = hung, {"app"}  # The names under which what a package makes may have the router.
         self.passed: set[tuple[str, int]] = set()
+        self.maybe: set[tuple[str, int]] = set()  # Where a call hangs up what may be another one.
 
     def know(self) -> set[tuple[str, int]]:
         """Go wherever the router goes, and say which calls that `Mounts` read name it, and where. `Unsure` names a place where the way is not known."""
@@ -76,29 +64,9 @@ class Uses:
         else:
             self._follow(self.made.file, self.made.start, self.made.end, ())
         self._walk()
+        if doubted := self.maybe - self.passed:  # `shop.app`, of which nobody knows whose `app` that is.
+            self._stop(*min(doubted))
         return self.passed
-
-    def _walk(self) -> None:
-        while self.todo or self.given:
-            if self.given:
-                self._taken(*self.given.pop())
-            else:
-                self._goes(*self.todo.pop())
-
-    def _follow(self, file: str, start: int, end: int, path: Path) -> None:
-        if self._new(one := (file, start, end, path), start):
-            self.todo.append(one)
-
-    def _new(self, one: tuple[str, *tuple[object, ...]], at: int) -> bool:
-        if one in self.seen:
-            return False
-        if len(self.seen) >= MOST:
-            self._stop(one[0], at)
-        self.seen.add(one)
-        return True
-
-    def _stop(self, file: str, at: int) -> None:
-        raise Unsure(f"{file}:{self.sources.line(file, at)}")
 
     def _hold(self, file: str, held: list[Holder], path: Path, at: int) -> None:
         """Go on with what has a value now."""
@@ -107,7 +75,7 @@ class Uses:
         for one in held:
             own = path[1:] if one.asked and path[:1] == (CALL,) else path
             if one.how == "written":
-                self._follow(file, one.start, one.end, (*one.within, *own))
+                (self._written if one.within else self._follow)(file, one.start, one.end, (*one.within, *own))
             elif one.how == "out":
                 self._out(file, one.name, own)
             elif one.how == "pattern":
@@ -118,6 +86,11 @@ class Uses:
                 self._stop(file, one.start)
             else:
                 self._member(file, one.name, own, self.sources.go.named(one.kind, file) if one.kind else None, self.members.owner(file, one.start))
+
+    def _written(self, file: str, start: int, end: int, path: Path) -> None:
+        """Go on with an object that is written here and has the value under a name, also as `this` in a function."""
+        self._follow(file, start, end, path)
+        self._member(file, path[0], path[1:], None, Owner(file, start, end, LITERAL))
 
     def _around(self, file: str, at: int, path: Path, arrow: int | None = None) -> None:
         """Go on with the function around a place, which gives the value back or stands for it."""
@@ -159,8 +132,11 @@ class Uses:
                     self._stop(file, end)
             elif index:
                 close = code.end(index.start("open")) + 1
-                if code.python and not path or path[:1] == (THING,):
+                if code.python and not path or path == (THING,) and (said := PLAIN.fullmatch(code.text, index.end(), close - 1)) and said[0][1:-1] not in self.keys:
                     return None  # `app["db"] = db`
+                if path == (THING,):
+                    end = close
+                    continue
                 if path or not CALLED.match(bare, close):
                     self._stop(file, end)
                 end = code.end(CALLED.match(bare, close).end() - 1) + 1  # `app[method]("/orders", list)`
@@ -176,7 +152,7 @@ class Uses:
                 name, opening = member["word"], member.start("open")
                 spans = code.parts(opening) if opening >= 0 else []
                 close = member.end("word") if opening < 0 else code.end(opening) + 1
-                if not spans and (name in _words.KEEPS or name in ("Handler", "ServeHTTP")):
+                if not spans and (name in _words.KEEPS or name in ("Handler", "ServeHTTP") or path and name in self.keys | self.names):
                     end, path = close, (0,) if name == "BuildMux" else path
                 elif path:
                     if self._beside(code, next(code.around(start), None), start):
@@ -228,10 +204,10 @@ class Uses:
         read = self.hangers.followed[file].get(start, [])
         held = any(self._holds(part, bare[start:end]) for part in read)
         if held and self.hung:
-            self.passed.add((file, start))
+            (self.passed if self.sure else self.maybe).add((file, start))
             return
         if read and not held:
-            if path and all(part.sure for part in read):
+            if path and path != (THING,) and all(part.sure for part in read):
                 return  # It hangs up something else that this leads to.
             self._stop(file, start)
         if sign == "!" or two in ("==", "!=") or front in _words.ASKS or COMPARED.match(bare, after):
@@ -272,7 +248,7 @@ class Uses:
         elif word(code, before(code, opening)) == "export":  # `export { app as api }`
             self._out(file, own.split()[-1], path)
         else:
-            self._follow(file, opening, code.closing[opening] + 1, (own, *path))
+            self._written(file, opening, code.closing[opening] + 1, (own, *path))
 
     # Into functions
 
@@ -293,6 +269,7 @@ class Uses:
             if code.python and _script_names.CLASS.match(there.bare, place[1]):  # What it makes can answer in place of the router.
                 self._follow(file, begins, code.closing[opening] + 1, (THING,))
             return
+        self.keys.update(one for one in (*path, key[1] if key else "") if isinstance(one, str))
         own, placed = self._own(file, code, begins, called), self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(PLACED.search(code.text, start, end))
         if own and last in self.sources.defined:
             self._stop(file, start)
@@ -376,137 +353,3 @@ class Uses:
             self._stop(file, start)
         return targets, number
 
-    def _pattern(self, file: str, opening: int, path: Path) -> None:
-        """What `{ app: api, server }` takes out of the value that has the router."""
-        code = self.sources.read(file)
-        if not path or path[0] == CALL or isinstance(path[0], int):
-            self._stop(file, opening)
-        for start, end in code.parts(opening):
-            named = re.compile(r"(?P<key>[\w$]+)(?:\s*:\s*(?P<name>[\w$]+))?(?=\s*(?:=(?!=)|\Z))").match(code.bare, start, end)
-            if not named:
-                self._stop(file, start)
-            if path[0] in (named["key"], THING):
-                self._name(file, named["name"] or named["key"], named.start("name" if named["name"] else "key"), path if path[0] == THING else path[1:])
-
-    def _name(self, file: str, name: str, at: int, path: Path, within: tuple[str, ...] = ()) -> None:
-        """All that a program does with a name that is given the value at a place of a file."""
-        code = self.sources.read(file)
-        if file == self.made.file and not path:
-            self.names.add(name)
-            self.places.add(at)
-        self._mentioned(file, code, name, at, path, within)
-        if _holders.exported(code, at) if code.script else any(one.start == at and (one.first, one.last) == _meanings.WHOLE for one in _meanings.mentions(code, name)):
-            self._packaged(file, name, path) if code.suffix == ".go" else self._out(file, name, path, within)
-
-    def _mentioned(self, file: str, code: _scanned_code.Code, name: str, at: int | None, path: Path, within: tuple[str, ...] = ()) -> None:
-        """All that a file does with a name that is given the value at a place of it, or that another file gives it."""
-        bare, given, reached = code.bare, {one.start: one for one in _meanings.mentions(code, name)}, _holders.reached(code, name)
-        if reached is None or at is not None and (at not in given or code.script and not any(one.own for one in given.values())):
-            self._stop(file, at or 0)  # `app = express()` with no `let app` gives every file that name.
-        imports = self.modules.statements(file) if code.suffix != ".go" else ()
-        for start in reached.get(-1 if at is None else at, ()):
-            end, front, inner = start + len(name), before(code, start), next(code.around(start), None)
-            if bare[front - 1:front] == "." and bare[front - 3:front] != "..." or any(one.start <= start < one.end for one in imports):
-                continue
-            if start in given:
-                if given[start].how == "unclear" and not (_meanings.declares(code, start) and NOTHING.match(bare, end)):
-                    self._stop(file, start)
-                if code.script and _holders.exported(code, start):  # `export let app: Express;`
-                    self._out(file, name, path, within)
-                continue
-            entry = inner is not None and (bare[inner] == "{" and re.compile(r"\s*\??:(?![:=])").match(bare, end) and (bare[front - 1:front] in tuple("{,;") or "\n" in bare[front:start])
-                                           or code.python and bare[inner] == "(" and re.compile(r"\s*=(?!=)").match(bare, end))
-            if not entry:
-                self._follow(file, start, end, path)
-
-    def _member(self, file: str, name: str, path: Path, kind: _go_names.Kind | None = None, owner: Owner | None = Owner()) -> None:
-        """Every use of a member of this name but for what is proven to be another. `owner` is the class that gives it the value, None where that can be any."""
-        go = file.endswith(".go")
-        if (file, name, kind, path, owner) in self.seen or kind and (kind.package, kind.name) == ("net/http", "Server"):
-            return
-        self.seen.add((file, name, kind, path, owner))
-        if file == self.made.file and not path:
-            self.names.add(name)
-        suffixes = (".go",) if go else (".py",) if file.endswith(".py") else (*_route_files.JS, *_module_files.FRAMES)
-        near = self.sources.go.folders[PurePosixPath(file).parent.as_posix()] if go and not name[0].isupper() else self.sources.code
-        for other in (one for one in near if one.endswith(suffixes) and name in self.sources.code.get(one, "")):
-            code = self.sources.read(other)
-            for opening, value in _meanings.picked(code, name) if code.script else ():
-                if self.members.reach(file, other, value):
-                    self._pattern(other, opening, (name, *path))
-            for said in re.finditer(rf"\[\s*([\"'`]){re.escape(name)}\1\s*\]", code.text) if code.script else ():
-                if (begins := code.begins(said.end())) < said.start() and self.members.reach(file, other, begins):
-                    self._follow(other, begins, said.end(), path)  # `made["app"]`
-            for said in re.finditer(rf",\s*([\"']){re.escape(name)}\1", code.text) if code.python else ():
-                if (opening := next(code.around(said.start()), None)) is not None and word(code, opening) == "getattr":
-                    self._stop(other, opening)  # `getattr(made, "app")`
-            self.looked += len(places := code.words.get(name, ()))
-            if self.looked > LOOKED:
-                self._stop(other, places[0])
-            for start in places:
-                front, end, begins = before(code, start), start + len(name), code.begins(start + len(name))
-                if other != self.made.file and (other, begins, end, path) in self.hangers.idle:
-                    continue
-                if word(code, ahead := before(code, begins)) == "new":
-                    begins = ahead - len("new")  # `new Shop().app`
-                if code.bare[front - 1:front] != "." or code.bare[front - 3:front] == "..." or _meanings.GIVES.match(code.bare, end) or path[:1] != (CALL,) and EMPTY.match(code.bare, end):
-                    continue  # It is no member, it gets a value here, or it is a method.
-                if owner and self.members.another(other, begins, front - 1, name, owner):
-                    continue
-                on = re.sub(r"\s", "", code.bare[begins:front - 1])
-                if on not in ("exports", "module.exports") and not (go and (on in self.sources.go.imports(other) or self.members.apart(kind, self.members.kind(other, begins, front - 1), name))):
-                    self._follow(other, begins, end, path)
-
-    def _packaged(self, file: str, name: str, path: Path) -> None:
-        """All that the other files of a project do with a name of a package of Go."""
-        folder = PurePosixPath(file).parent.as_posix()
-        for other in (one for one in self.sources.code if one.endswith(".go") and one != file and name in self.sources.code[one]):
-            code, near = self.sources.read(other), PurePosixPath(other).parent.as_posix() == folder
-            for start in code.words.get(name, ()):
-                front, end = before(code, start), start + len(name)
-                if code.bare[front - 1:front] == ".":
-                    begins = code.begins(end)
-                    if not near and self.sources.go.package(code.bare[begins:front - 1].strip(), other) == folder:
-                        self._follow(other, begins, end, path)
-                elif near and not _meanings.near(code, name, start) and not re.compile(r"[ \t]*:(?!=)").match(code.bare, end):
-                    self._follow(other, start, end, path)
-
-    def _out(self, file: str, name: str, path: Path, within: tuple[str, ...] = ()) -> None:
-        """Go on with what a file hands out under a name: "=" is what `module.exports =` gives. `within` are the modules that `path` leads through."""
-        if self._new((file, name, path), 0):
-            self.given.append((file, name, path, within))
-
-    def _taken(self, file: str, name: str, path: Path, within: tuple[str, ...]) -> None:
-        """All that other files do with what this one hands out."""
-        for other in self.modules.importers.get("/" + _module_files.MODULE.sub("", file), ()):
-            code = self.sources.read(other)
-            for one, local in self.modules.taken(other).get(file, ()) if other != file else ():
-                if (way := self._way(file, name, path, *one.names[local], other)) is None or (whole := len(way) > len(path)) and file in within:
-                    continue  # Two modules that import each other: nobody writes `app.blog.app.blog`.
-                through = (*within, file) if whole else within
-                if one.exported:
-                    self._out(other, local, way, through)
-                    continue
-                head, *rest = local.split(".")
-                place = next((given.start for given in _meanings.mentions(code, head) if one.start <= given.start < one.end), None)
-                if place is None:
-                    self._stop(other, one.start)
-                self._name(other, head, place, (*rest, *way), through)
-            if name not in ("default", "=") and any(self.modules.file(star, other) == file for star in self.modules.stars(other)):
-                if code.python:
-                    self._mentioned(other, code, name, None, path, within)
-                self._out(other, name, path, within)
-            for found in self.modules.required(other).get(file, ()) if code.script else ():
-                if found["how"] == "import" and word(code, before(code, found.start())) != "await":
-                    self._stop(other, found.start())
-                self._follow(other, found.start(), found.end(), path if name in ("=", "default") else (name, *path))
-
-    def _way(self, file: str, name: str, path: Path, module: str, own: str, near: str) -> Path | None:
-        """The path to the router from what a file takes from a module under a name, None where that is something else."""
-        if self.modules.file(module, near) != file:
-            return (name, *path) if near.endswith(".py") and own and self.modules.file(f"{module}/{own}", near) == file else None
-        if own == name or name == "=" and own in ("", "default"):
-            return path
-        if name == "=":
-            return path[1:] if path[:1] == (own,) else None
-        return (name, *path) if own in ("", "default") else None

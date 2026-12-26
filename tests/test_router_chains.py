@@ -432,7 +432,7 @@ UNREAD = {
         {"package.json": EXPRESS, "app.js": APP + "const [first] = [express.Router()];\nfirst.get('/first', (req, res) => res.json([]));\napp.use('/api', first);\nfor (const router of [app]) router.get('/second', list);\n"}, None, 2, "app.js:4"),
     "routers that objects hold": (
         {"package.json": EXPRESS, "app.js": APP + "const all = { orders: express.Router() };\nall.orders.get('/all', list);\napp.use('/orders', all.orders);\napp.use('/bills', require('./bills').router);\n",
-         "bills.js": "exports.router = require('express').Router();\nexports.router.get('/all', list);\n"}, [], [], "app.js:5, app.js:6"),
+         "bills.js": "exports.router = require('express').Router();\nexports.router.get('/all', list);\n"}, ["GET /orders/all"], ["GET /orders/all"], "app.js:6"),
     "one of two objects, as a setting says": (
         {"package.json": EXPRESS, "app.js": APP + "const { Orders, Users } = require('./parts');\nlet part = new Orders();\nif (process.env.USERS) part = new Users();\napp.use('/part', part.router);\napp.use('/users', new Users().router);\n",
          "parts.js": "const { Router } = require('express');\n" + "".join(f"exports.{name} = class {name} {{\n  constructor() {{\n    this.router = Router();\n    this.router.get('/{path}', list);\n  }}\n}};\n" for name, path in (("Orders", "all"), ("Users", "me")))},
@@ -440,6 +440,9 @@ UNREAD = {
     "an object that a function is given": (
         {"app/__init__.py": "", "app/orders.py": KEPT, "app/users.py": KEPT.replace('Orders', 'Users').replace('orders', 'users'),
          "app/main.py": STATUS + "from app.orders import Orders\nfrom app.users import Users\ndef hang(app, part):\n    app.include_router(part.router, prefix='/api')\nhang(app, Orders())\napp.include_router(Users().router, prefix='/api')\n"}, None, 2, "app/orders.py:5"),
+    "a router of Django that no table has": (
+        {"requirements.txt": "djangorestframework==3.16.0\n", "shop/__init__.py": "", "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/api.py": "from django.urls import path\nfrom rest_framework.routers import DefaultRouter\nrouter = DefaultRouter()\nrouter.register('orders', Orders)\nurlpatterns = [path('health', health)]\n",
+         "shop/urls.py": "from django.urls import include, path\nurlpatterns = [path('api/', include('shop.api'))]\n"}, None, 1, "shop/api.py:4"),
     **{f"a router that {how}": ({"package.json": EXPRESS, "app.js": f"{APP}{text}app.use('/api', {hung});\napp.listen(3000);\n"}, [name], [name], f"app.js:{line}") for how, text, hung, name, line in (
         ("a function gives", "const parts = make();\nparts.get('/list', list);\n", "parts", "GET /api/list", 4), ("a function called so gives at once", "const parts = partsRouter().get('/list', admin.list);\n", "parts", "GET /list", 3),
         ("stands in a list", "const parts = [express.Router()];\nparts[0].get('/list', list);\n", "parts[0]", "GET /list", 4), ("an object holds that a function gives", "const parts = make();\nparts.staff.get('/list', check, admin.list);\n", "parts.staff", "GET /list", 4),
@@ -521,7 +524,7 @@ def test_a_class_with_types_of_its_own_keeps_what_it_extends(tmp_path, types):
     "class Wrap {\n  constructor(private app) {}\n  start() { site.use('/api', this.app); }\n}\nnew Wrap(new Shop().app).start();\n", "class Wrap {\n  app = null;\n  start() { site.use('/api', this.app); }\n}\nconst wrap = new Wrap();\nwrap.app = new Shop().app;\nwrap.start();\n",
     "class Wrap {\n  app = express();\n  constructor(shop) { Object.assign(this, shop); }\n  start() { site.use('/api', this.app); }\n}\nnew Wrap(new Shop()).start();\n",
     "class Wrap {\n  app = express();\n  start(shop) { shop.on('ready', function () { site.use('/api', this.app); }); }\n}\nnew Wrap().start(new Shop());\n",
-    "class Wrap {\n  app = express();\n  start() { return { app: new Shop().app, hang() { site.use('/api', this.app); } }; }\n}\nnew Wrap().start().hang();\n",
+    *(f"class Wrap {{\n  app = express();\n  start() {{ return {{ app: new Shop().app, {hang} {{ site.use('/api', this.app); }} }}; }}\n}}\nnew Wrap().start().hang();\n" for hang in ("hang()", "'hang'()", "hang(): void | Error")),
     "import { made } from './made';\nsite.use('/api', made.app);\n"])
 def test_an_application_of_a_class_that_comes_by_a_way_not_read_is_marked(tmp_path, text):
     write(tmp_path, {"package.json": EXPRESS, "src/shop.ts": SHOP, "src/made.ts": f"import express from 'express';\nimport {{ Shop }} from './shop';\n{OTHER}export const made = new Shop();\nexport const other = new Other();\n",
@@ -539,10 +542,41 @@ def test_an_application_by_the_name_of_that_on_which_it_hangs_moves_none_of_its_
 
 @pytest.mark.parametrize("text", [
     "def make():\n    return Shop()\nsite.mount('/api', make().app)\n", "site.mount('/api', getattr(Shop(), 'app'))\n", "site.mount('/api', getattr(\n    Shop(),\n    'app',\n    None,\n))\n", f"{PY_OTHER}def hang(one: Other):\n    site.mount('/api', one.app)\nhang(Shop())\n",
-    f"{PY_OTHER}    def hang(self):\n        site.mount('/api', self.app)\nclass Both(Shop, Other): ...\nBoth().hang()\n"])
+    f"{PY_OTHER}    def hang(self):\n        site.mount('/api', self.app)\nclass Both(Shop, Other): ...\nBoth().hang()\n",
+    "from types import SimpleNamespace\nkept = SimpleNamespace(shop=Shop().app)\nfirst = kept.shop\nsite.mount('/api', first)\n"])
 def test_an_application_of_a_class_of_python_that_comes_by_a_way_not_read_is_marked(tmp_path, text):
     write(tmp_path, {"core/__init__.py": "", "core/shop.py": PY_SHOP, "main.py": f"from fastapi import FastAPI\nfrom core.shop import Shop\nsite = FastAPI()\n{text}"})
     assert "GET /health" not in {way.name for way in forge.adopt_ways.find(tmp_path)[1] if not way.unsure}
+
+
+TWO = "class Users {\n  router = express();\n  admin = express();\n  constructor() {\n    this.router.get('/me', one);\n    this.admin.get('/stats', list);\n  }\n}\n"
+MADE = "function make() {\n  const router = express();\n  const admin = express();\n  router.get('/me', one);\n  admin.get('/stats', list);\n  return { router, admin };\n}\n"
+APART = {f"src/{name.lower()}.ts": f"import express from 'express';\nexport class {name} {{\n  app = express();\n  constructor() {{ this.app.get('/{path}', one); }}\n}}\n" for name, path in (("Users", "me"), ("Admin", "stats"))}
+BOTH = "import { Users } from './users';\nimport { Admin } from './admin';\n"
+SITE = "class Site {\n  app = express();\n%s    this.app.use('/users', this.kept.app);\n    this.app.use('/admin', kept.app);\n    this.app.listen(3000);\n  }\n}\n"
+
+
+@pytest.mark.parametrize("text,certain", [
+    (f"{TWO}const users = new Users();\nsite.use('/users', users.router);\nsite.use('/admin', users.admin);\n", []), (f"{TWO}const users = new Users();\nsite.use('/users', users.router);\nusers.admin.listen(3001);\n", ["GET /users/me"]),
+    (f"{MADE}site.use('/users', make().router);\nsite.use('/admin', make().admin);\n", []),
+    (TWO.replace("    this.router.get('/me', one);\n", "") + "class Shop {\n  constructor() {\n    const users = new Users();\n    this.router = users.admin;\n  }\n}\nconst shop = new Shop();\nsite.use('/admin', shop.router);\n", []),
+    (BOTH + SITE % "  kept = new Users();\n  start() {\n    const kept = new Admin();\n" + "new Site().start();\n", ["GET /admin/stats", "GET /users/me"]),
+    (BOTH + SITE % "  constructor(private kept: Users) {}\n  start(kept: Admin) {\n" + "new Site(new Users()).start(new Admin());\n", ["GET /users/me"]),
+    (f"{BOTH}class Site {{\n  app = new Admin().app;\n  start() {{\n    const self = new Users();\n    site.use('/users', self.app);\n    site.use('/admin', this.app);\n  }}\n}}\nnew Site().start();\n", []),
+    (f"{MADE.replace('return', 'const users =')}  const staff = {{ router: admin, hang() {{ site.use('/admin', this.router); }} }};\n  staff.hang();\n  site.use('/users', users.router);\n}}\nmake();\n".replace("};\n}\n", "};\n", 1), []),
+    ("const users = express();\nusers.get('/me', one);\nconst kept = wrap(users);\nsite.use('/users', kept);\n", [])])
+def test_a_router_takes_no_address_of_another_that_a_member_of_its_name_has(tmp_path, text, certain):
+    write(tmp_path, {"package.json": EXPRESS, "src/main.ts": f"import express from 'express';\nimport {{ wrap }} from 'wrap';\nconst site = express();\n{text}site.listen(3000);\n"} | (APART if BOTH in text else {}))
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert ways and sorted(way.name for way in ways if not way.unsure) == certain
+
+
+@pytest.mark.parametrize("kind,hangs", [("APIRouter", "site.include_router(users.router, prefix='/users')\nsite.include_router(users.admin, prefix='/admin')\n"), ("FastAPI", "site.mount('/users', users.router)\nsite.mount('/admin', users.admin)\n")])
+def test_a_router_of_python_takes_no_address_of_another_of_its_class(tmp_path, kind, hangs):
+    write(tmp_path, {"requirements.txt": "fastapi==0.115.0\n", "main.py": f"from fastapi import APIRouter, FastAPI\nclass Users:\n    def __init__(self):\n        self.router = {kind}()\n        self.admin = {kind}()\n        self.router.add_api_route('/me', one, methods=['GET'])\n"
+                     f"        self.admin.add_api_route('/stats', list, methods=['GET'])\nsite = FastAPI()\nusers = Users()\n{hangs}"})
+    ways = forge.adopt_ways.find(tmp_path)[1]
+    assert ways and {way.name for way in ways if not way.unsure} <= {"GET /users/me", "GET /admin/stats"}
 
 
 def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):

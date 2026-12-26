@@ -37,7 +37,7 @@ SCRIPT_USED = (".use(", ".route(", ".register", ".group(", "xpress(", "Router(",
 REQUIRED = re.compile(r"(?:await\s+)?(?:require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)(?:\s*\.\s*(?P<name>[\w$]+))?")
 NAMED = re.compile(r"(?:await\s+)?(?:new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?![\w$])(?!\s*=>)")
 GIVEN = re.compile(r"(?P<what>[^\n;,]+)")
-TYPED = re.compile(r"\s*\??:\s*(?P<what>\w[\w.]*)(?=\s*[,)=])")  # `orders: OrdersRoutes`
+TYPED = re.compile(r"\s*[?!]?:\s*(?P<what>\w[\w.]*)(?=\s*(?:[,)=;}\n]|\Z))")  # `orders: OrdersRoutes`
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 WRITTEN = re.compile(r"(?:async\s+)?function\b|class\b")
 INCLUDE = re.compile(r"(?:\w+\.)*include\s*(\()")
@@ -172,10 +172,12 @@ class Mounts(Whole):
         names = [name for name in re.split(r"\s*\.\s*", word) if name not in ("this", "self")]
         if not names or not steps:
             return None
+        if re.match(r"(?:this|self)\b", word):
+            return self._within(near, names, steps, at, True)
         how, start, _ = _given(self.sources.read(near), names[0], at)
         module, own = (self.modules.imported(near, names[0], start) if how == "imported" else None if how else self.modules.imports(near).get(names[0])) or ("", "")
         if not module:
-            return self._within(near, names, steps, at, bool(re.match(r"(?:this|self)\b", word)))
+            return self._within(near, names, steps, at)
         file, inside = self.modules.file(f"{module}/{own}", near) if own not in ("", "default") else None, names[1:]
         if not file:
             file, inside = self.modules.file(module, near), [*names[1:], own]
@@ -190,13 +192,13 @@ class Mounts(Whole):
             names = [given["same"]]
         for name in names:
             if name in self.routers.named(file):  # A variable, or else a member of a class.
-                place = _meanings.place(code, name if _meanings.near(code, name, at) and not (own and name == names[0]) else f"this.{name}", at)
+                place = _meanings.place(code, name if not own and _meanings.near(code, name, at) else f"this.{name}", at)
                 return Part(file, name, sure=place >= 0, place=place)
-            how, _, end = _given(code, name, at)
-            if name in self.modules.imports(file) and how in ("", "imported"):
+            how, _, end = self.members.told(file, name, at) if own else _given(code, name, at)
+            if name in self.modules.imports(file) and how in ("", "imported") and not own:
                 return self._meant(name, file, steps - 1, at)
-            value = _constants.value(code, end) if how == "assigned" else None
-            held = [] if how else list(re.finditer(rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n,{{}}]{{1,80}})?[:=](?!=)\s*(?P<what>[^\n;,]+)", code.text))
+            value = end if how == "value" else _constants.value(code, end) if how == "assigned" else None
+            held = [] if how or own else list(re.finditer(rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n,{{}}]{{1,80}})?[:=](?!=)\s*(?P<what>[^\n;,]+)", code.text))
             given = GIVEN.match(code.text, value) if value is not None else TYPED.match(code.text, end) if how == "bound" else held[0] if len({one["what"] for one in held}) == 1 else None
             if given and (found := REQUIRED.match(given["what"])):
                 return self._required(found, file)
@@ -204,6 +206,8 @@ class Mounts(Whole):
                 return part
             if given and given["what"].startswith("[") and code.python:
                 return Part(file, None, given.start("what"), code.end(given.start("what")) + 1)
+            if own:
+                return None
             if place := self.sources.place(name, file, at):
                 return self._extent(*place)
         return None

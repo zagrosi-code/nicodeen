@@ -27,9 +27,13 @@ MARK = re.compile(r"@[\w.]+\s*(?P<open>\()?")
 CALLED = re.compile(r"\bclass\s+([\w$]+)")
 SAID = re.compile(r"(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*)\s*(?:<[^<>(){};]*>\s*)?(?P<open>\()?")
 FUNCTION = re.compile(r"\bfunction\b[^{};]*\Z")
-METHOD = re.compile(r"(?<![\w$.])(?!(?:if|for|while|switch|catch|with)\b)[\w$]+\s*\Z")
+OBJECT = re.compile(r"(?:(?<!=)[=(\[,?:&|]|(?<![\w$.])(?:return|default|yield|throw|in|of))\Z")  # What stands in front of an object that is written there,
+KEEPS = re.compile(rf"{OBJECT.pattern}|(?:=>|[;{{]|(?<![\w$.])(?:else|try|finally|do|catch))\Z")  # or of any brace behind which `this` is the same.
+CONTROL = re.compile(r"(?<![\w$.])(?:if|for|for\s+await|while|switch|catch)\Z")
 GETTER = re.compile(r"(?<![\w$.])get\s+\Z")  # What it gives back is followed out of it like that of a function.
 NOTHING = re.compile(r"(?:null|undefined|None|void)\b")
+SELF = re.compile(r"this\b(?!\s*[?!]?[.\[(])")
+LITERAL = "{"  # The name of no class: an object that is written there.
 
 
 class Owner(NamedTuple):
@@ -84,20 +88,44 @@ class Members:
         start, end, header = _constants.holder_around(code, at)
         return Owner(file, start, end, ["", *CALLED.findall(header)][-1]) if said in ("this", "self", "cls") else None
 
-    def another(self, near: str, start: int, end: int, name: str, owner: Owner) -> bool:
-        """Whether what stands here is proven to have this member from another class, which extends none of the project. Of `this` the owner has to extend none
-        either, for it can be more than the class around it."""
-        one = self._giver(near, start, end, name)
-        if not one or one[:2] == owner[:2]:
-            return False
+    def told(self, file: str, name: str, at: int) -> tuple[str, int, int]:
+        """How and where the class around a place says what a member of it is: with a "value", or with a type that is "bound" to the name. "" where it does neither,
+        or more than once."""
+        code, one = self.sources.read(file), self.owner(file, at)
+        if not one or not one.name:
+            return given(code, f"this.{name}", at)
+        held = self._held(one, name)
+        told = [one for one in held if one[0] != "kind"] or held
+        how, place = told[0] if len(told) == 1 else ("", 0)
+        return {"value": "value", "kind": "bound", "given": "bound"}.get(how, ""), place, place
+
+    def whose(self, near: str, start: int, end: int, name: str, owner: Owner | None) -> bool | None:
+        """Whether what stands here is proven to have this member from its `owner`, or from another class, which extends none of the project. None where it is
+        neither. Of `this` the owner has to extend none either, for it can be more than the class around it, and only that can be an object that is written there."""
+        one = self._giver(near, start, end, name) if owner else None
+        if owner and owner.name == LITERAL:
+            return None if not one and self._this(near, start, end) else False
+        if not one:
+            return None
+        code, extended = self.sources.read(near), self.sources.scripts.extended
+        itself = code.bare[start:end].strip() in ("this", "self")
+        if one[:2] == owner[:2]:
+            return self._gives(one, name) == 1 and not (itself and one.name in extended) or None
+        return None if itself and (not owner.name or self._extends(owner) or code.python and {one.name, owner.name} & extended) else False
+
+    def _this(self, near: str, start: int, end: int) -> bool:
+        """Whether `this` stands here, or a name for it: `const self = this;`."""
         code = self.sources.read(near)
-        return code.bare[start:end].strip() not in ("this", "self") or bool(owner.name) and not self._extends(owner) and not (code.python and {one.name, owner.name} & self.sources.scripts.extended)
+        named = re.compile(r"\s*(?P<name>[\w$]+)\s*\Z").match(code.bare, start, end)
+        how, _, after = given(code, named["name"], named.start("name")) if named else ("", 0, 0)
+        value = _constants.value(code, after) if how == "assigned" else start
+        return value is not None and bool(SELF.match(code.bare, value) if how == "assigned" else named and named["name"] == "this")
 
     @functools.cache
     def _giver(self, near: str, start: int, end: int, name: str) -> Owner | None:
         """The class that gives what stands here its member of a name: `new Shop(db)`, `this`, `this.shop`. None where that isn't certain."""
         code = self.sources.read(near)
-        if not (code.script or code.python):
+        if not (code.script or code.python) or code.bare[start - 1:start] == "#":  # `this.#shop.app` is no `shop.app`.
             return None
         end = before(code, end)
         while code.bare[end - 1] in "?!":
@@ -109,6 +137,8 @@ class Members:
             return None
         words = re.split(r"\s*[?!]?\.\s*", said["word"])
         member = words[0] in ("this", "self")
+        if code.script and words[0] == "self":  # A name like any other.
+            return None
         try:
             if said["open"]:
                 one = self._class(*self.sources.scripts.place(words, near, at=start)) if said["new"] or code.python and not member else None
@@ -117,30 +147,47 @@ class Members:
             else:
                 if code.python:  # Where a type only says what something should be.
                     self.sources.scripts.place(words[member:], near, member, start)
-                one = not member and self._itself(near, words, start) or self.owner(*self.sources.scripts.place([*words[member:], name], near, member, start))
+                one = self._itself(near, words, member, start) or self._has(name, *self.sources.scripts.place([*words[member:], name], near, member, start))
         except Unsure:
             return None
         return one if one and self._gives(one, name) and not self._extends(one) else None
 
-    def _itself(self, near: str, words: list[str], at: int) -> Owner | None:
-        """The class that a name stands for, whose own members are asked: `Shop.routes`."""
+    def _itself(self, near: str, words: list[str], member: bool, at: int) -> Owner | None:
+        """The class that a name stands for, whose own members are asked, `Shop.routes`, or of which it has an object: `const shop = new Shop(db)`."""
         try:
-            return self._class(*self.sources.scripts.place(words, near, at=at))
+            file, start = self.sources.scripts.place(words, near, member, at)
+            code = self.sources.read(file)
+            if one := self._class(file, start):
+                return one
+            named = _held_members.NAMED.match(code.bare, start)
+            value = _constants.value(code, named.end()) if named else None
+            made = SAID.match(code.bare, start if value is None else value)
+            return self._class(*self.sources.scripts.place(re.split(r"\s*\.\s*", made["word"]), file, at=made.start())) if made and made["open"] and (made["new"] or code.python) else None
         except Unsure:
             return None
+
+    def _has(self, name: str, file: str, at: int) -> Owner | None:
+        """The class that has under this name itself what stands at a place, and doesn't give it to another one alone: `this.app = inner.admin`."""
+        one = self.owner(file, at)
+        return one if one and one.name and self.sources.scripts.place([one.name, name], file, at=one.start) == (file, at) else None
 
     def _around(self, near: str, at: int) -> Owner | None:
         """The class of which `this` at a place is an object, None where it can be that of a function or of an object written there."""
         code, one = self.sources.read(near), self.owner(near, at)
         if not one or not one.name or code.python:
             return one if one and one.name else None
-        around = [opening for opening in code.around(at) if opening >= one.start and code.bare[opening] == "{"]
-        for number, opening in enumerate(around):
-            front = _meanings.RESULT.sub("", code.bare[max(0, opening - 300):opening].rstrip())
-            closed = code.opening.get(opening - (min(opening, 300) - len(front)) - 1) if front.endswith(")") else None
-            if FUNCTION.search(front) or number < len(around) - 1 and closed is not None and METHOD.search(code.bare, max(0, closed - 100), closed):
-                return None
-        return one
+        *inner, method = [opening for opening in code.around(at) if opening >= one.start and code.bare[opening] == "{"] or [one.start]
+        return None if FUNCTION.search(code.bare, max(0, method - 300), method) or not all(self._keeps(code, opening) for opening in inner) else one
+
+    @staticmethod
+    def _keeps(code: Code, opening: int) -> bool:
+        """Whether `this` certainly is behind a brace what it is in front of that: in `if (live) {`, in `() => {` and in an object, but not in what that has."""
+        at = before(code, opening)
+        if KEEPS.search(code.bare, max(0, at - 20), at):
+            return True
+        named = before(code, code.opening[at - 1]) if at - 1 in code.opening and code.bare[at - 1] == ")" else 0
+        around = before(code, next(code.around(opening), 0))
+        return bool(CONTROL.search(code.bare, max(0, named - 20), named)) and not OBJECT.search(code.bare, max(0, around - 20), around)
 
     def _class(self, file: str, at: int) -> Owner | None:
         """The class that begins here."""
@@ -153,13 +200,18 @@ class Members:
         opening = _held_members.body_of(code, own.end())
         return None if opening is None else Owner(file, opening + 1, code.closing[opening], own["name"])
 
-    def _gives(self, one: Owner, name: str) -> bool:
-        """Whether a class gives a member a value itself, and leaves that to nobody else, as `class Holder { server; }` and `constructor(private app: Hono)` do."""
+    def _held(self, one: Owner, name: str) -> list[tuple[str, int]]:
         code = self.sources.read(one.file)
-        end = min(one.end, len(code.bare))
-        held = [("method" if not how and GETTER.search(code.bare, max(0, at - 20), at) else how, at) for how, at in _held_members.members(code, one.start - (not code.python), end, name)]
-        return (all(how in ("value", "method", "kind") for how, _ in held) and any(how == "method" or how == "value" and not NOTHING.match(code.bare, at) for how, at in held)
-                and not _held_members.ANYTHING.search(code.bare, one.start, end))
+        return _held_members.members(code, one.start - (not code.python), min(one.end, len(code.bare)), name)
+
+    @functools.cache
+    def _gives(self, one: Owner, name: str) -> int:
+        """In how many places a class gives a member a value itself, 0 where it leaves that to others, as `class Holder { server; }` and `constructor(private app: Hono)` do."""
+        code = self.sources.read(one.file)
+        held = [("method" if not how and GETTER.search(code.bare, max(0, at - 20), at) else how, at) for how, at in self._held(one, name)]
+        if any(how not in ("value", "method", "kind") for how, _ in held) or _held_members.ANYTHING.search(code.bare, one.start, min(one.end, len(code.bare))):
+            return 0
+        return sum(how == "method" or how == "value" and not NOTHING.match(code.bare, at) for how, at in held)
 
     @functools.cache
     def _extends(self, one: Owner) -> bool:
