@@ -288,6 +288,10 @@ FOLLOWED = {
     "two modules of Python that import each other": (
         {"app.py": "from flask import Flask\nimport blog\nimport tell\napp = Flask(__name__)\napp.register_blueprint(blog.bp, url_prefix='/blog')\n", "blog.py": "from flask import Blueprint\nimport app\nimport tell\nbp = Blueprint('blog', __name__)\n@bp.get('/list')\ndef list(): ...\n",
          "tell.py": "import app\nimport blog\n"}, ["GET /blog/list"]),
+    **{f"routers that a file takes from a package without their names, {how}": (
+        {"main.py": "from fastapi import FastAPI\nfrom shop import *\napp = FastAPI()\napp.include_router(orders_router, prefix='/orders')\napp.include_router(users_router, prefix='/users')\n", "shop/__init__.py": taken,
+         **{f"shop/{name}.py": f"from fastapi import APIRouter\n{name}_router = APIRouter()\n@{name}_router.get('/list')\ndef list(): ...\n" for name in ("orders", "users")}}, ["GET /orders/list", "GET /users/list"])
+       for how, taken in (("which names them", "from .orders import orders_router\nfrom .users import users_router\n"), ("which names them neither", "from .orders import *\nfrom .users import *\n"))},
     "an application of a package that another file loads": (
         {"shop/__init__.py": "VERSION = 1\n", "shop/main.py": STATUS + "@app.get('/list')\ndef all(): ...\n", "tell.py": "from importlib import import_module\nprint(import_module('shop').VERSION)\n"}, ["GET /list"]),
 }
@@ -651,7 +655,12 @@ def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_n
     (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nuse health::health;\nuse a::b;\nuse b::a;\nasync fn main() { serve(Router::new().route(\"/list\", get(list)).merge(health()).merge(a()).merge(b())); }\n"}, ["GET /list"]),
     (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nasync fn main() {\n    let aers::list)).merge(admin))pp = Router::new().route(\"/list\", get(list));\n    serve(app);\n}\n"}, []),
     ({"package.json": EXPRESS, "app.js": f"{APP}class Orders {{\n  constructor() {{\n    this.me = this;\n    this.router = express.Router();\n    this.router.get('/list', this.me);\n  }}\n}}\napp.use('/orders', new Orders().router);\napp.listen(3000);\n"}, ["GET /orders/list"]),
-    ({"requirements.txt": "flask==3.0.0\n", "main.py": "from flask import Flask\nclass Shop:\n    def __init__(self):\n        self.me = self\n        self.app = Flask(__name__)\n        self.app.add_url_rule('/list', view_func=self.me)\n    def __call__(self): ...\nShop().app.run()\n"}, ["ALL /list"])])
+    ({"requirements.txt": "flask==3.0.0\n", "main.py": "from flask import Flask\nclass Shop:\n    def __init__(self):\n        self.me = self\n        self.app = Flask(__name__)\n        self.app.add_url_rule('/list', view_func=self.me)\n    def __call__(self): ...\nShop().app.run()\n"}, ["ALL /list"]),
+    (AXUM | {"src/shop.rs": "pub use crate::shop::app as shop;\npub use crate::shop::shop as app;\nfn app() -> Router {\n    Router::new().route(\"/list\", get(list))\n}\nfn all(r: Router) -> Router {\n    r.merge(crate::shop::shop())\n}\n"}, []),
+    ({"package.json": EXPRESS, "app.js": "const server = require('@hapi/hapi').server({ port: 3000 });\nserver.register(require('./b').plugin, { routes: { prefix: '/api' } });\n",
+      "a.js": "module.exports = { plugin: require('./b').plugin };\n", "b.js": "module.exports = { plugin: require('./a').plugin };\nserver.route({ method: 'GET', path: '/list', handler: list });\n"}, []),
+    ({"requirements.txt": "fastapi==0.115.0\n", "main.py": "from fastapi import APIRouter, FastAPI\nr1200 = FastAPI()\n" + "".join(f"r{at} = APIRouter()\nr{at + 1}.include_router(r{at}, prefix='/a')\n" for at in reversed(range(1200))) + "@r0.get('/list')\ndef all(): ...\n"}, []),
+])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)
     ways = [way for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"]

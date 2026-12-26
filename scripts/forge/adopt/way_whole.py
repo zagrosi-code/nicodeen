@@ -17,7 +17,7 @@ from ..security import script_routes as _script_routes
 from ..security.caller_checks import Door
 from ..security.meanings import Unsure
 from . import way_nest as _nest
-from .way_hung import Hung, On
+from .way_hung import DEEP, Hung, On
 from .way_lists import Lists
 from .way_routers import MAKES, Made
 from .way_rust import RustUses
@@ -26,7 +26,6 @@ from .way_uses import Uses
 DECORATES = r"[\"'](?:@nestjs/|routing-controllers\b)"  # Whose addresses `nest` reads. A project's own `@RestController` can begin anywhere.
 CLASS = re.compile(r"(?<![\w$.])class\s+(\w+)")
 COPIES = re.compile(r"\.\s*route\s*\Z")
-DEEP = 200  # Calls that hang each other up, one inside the next, that are followed.
 
 
 class Whole(Lists):

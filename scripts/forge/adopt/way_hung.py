@@ -26,6 +26,7 @@ PLAIN = re.compile(r"\bStaticFiles\b|\bpath\(|\b(?:APIRouter|Blueprint|FastAPI|F
 STRICT = tuple((suffix, *(None if said is None else re.compile(said) for said in rest)) for suffix, *rest in (
     (".py", "", r"\bredirect_slashes\s*=\s*False\b", None), (".py", r"\baiohttp\b", None, r"\bnormalize_path_middleware\b"),
     (".go", r"\blabstack/echo\b", None, r"TrailingSlash\w*\("), (".go", r"\bgorilla/mux\b", None, r"\bStrictSlash\(\s*true\b"), (".rs", r"\bactix_web\b", None, r"\bNormalizePath\b")))
+DEEP = 200  # Calls that hang each other up, one inside the next, that are followed.
 APP_ROUTER = re.compile(r"(?<![\w.])(?!(?:self|cls)\b)(?P<on>\w+)\s*\.\s*$")  # aiohttp's `app.router` has the application's own routes.
 
 
@@ -127,7 +128,7 @@ class Hangers:
         begins = "" if door and shown and not apart else begins
         found = []
         for one in self._covering(file, at, on):
-            if one not in seen and not self._handed_on(file, at, word, one):
+            if one not in seen and len(seen) <= DEEP and not self._handed_on(file, at, word, one):
                 path = "" if door and one.shown else one.path
                 path = under(path, begins) if begins and not one.replaces else path
                 fronts = () if one.alone else self.over(one.near, one.at, door and one.inline, (*seen, one), one.on)

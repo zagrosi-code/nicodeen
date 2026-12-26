@@ -169,7 +169,7 @@ class Mounts(Whole):
     def _meant(self, word: str, near: str, steps: int = 5, at: int | None = None) -> Part | None:
         """The routes that a name of a script or of Python code stands for at a place, or at a file's top; None where it is not the project's own."""
         names = [name for name in re.split(r"\s*\.\s*", word) if name not in ("this", "self")]
-        if not names or not steps:
+        if not names or steps <= 0:
             return None
         if re.match(r"(?:this|self)\b", word):
             return self._within(near, names, steps, at, True)
@@ -201,7 +201,7 @@ class Mounts(Whole):
             held = [] if how or own else list(re.finditer(rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n,{{}}]{{1,80}})?[:=](?!=)\s*(?P<what>[^\n;,]+)", code.text))
             given = GIVEN.match(code.text, value) if value is not None else TYPED.match(code.text, end) if how == "bound" else held[0] if len({one["what"] for one in held}) == 1 else None
             if given and (found := REQUIRED.match(given["what"])):
-                return self._required(found, file)
+                return self._required(found, file, steps - 1)
             if value is not None and CHOSEN.search(code.flat(value, code.until(value))):
                 return None
             if given and (found := NAMED.match(given["what"])) and found["word"] not in _project_code.NO_NAME and (part := self._meant(found["word"], file, steps - 1, given.start("what"))):
@@ -211,12 +211,13 @@ class Mounts(Whole):
             if own:
                 return None
             if place := self.sources.place(name, file, at):
-                return self._extent(*place)
+                part = self._within(place[0], [name], steps - 1) if steps > 0 and place[0] != file else None  # A router that `from shop.routers import *` brings.
+                return part or self._extent(*place)
         return None
 
-    def _required(self, found: re.Match[str], near: str) -> Part | None:
-        file = self.modules.file(self.modules.script(found["path"], near), near)
-        return (self._within(file, [found["name"] or ""], 4) or Part(file)) if file else None
+    def _required(self, found: re.Match[str], near: str, steps: int = 5) -> Part | None:
+        file = self.modules.file(self.modules.script(found["path"], near), near) if steps > 0 else None
+        return (self._within(file, [found["name"] or ""], steps - 1) or Part(file)) if file else None
 
     def _script(self, name: str, code: _scanned_code.Code) -> None:
         """`app.use("/shop", shop)`, `app.route("/shop", shop)`, `fastify.register(shop, { prefix: "/shop" })` and `app.group("/shop", (app) => …)`."""
