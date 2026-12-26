@@ -66,6 +66,38 @@ def named(sources: _project_code.Sources, name: str) -> dict[tuple[str, int] | s
     return found
 
 
+def _plain(sources: _project_code.Sources, file: str, start: int) -> int | None:
+    """Where the call ends that makes a router or a list here which begins with no address of its own, None where none does."""
+    code = sources.read(file)
+    if plain := PLAIN.match(code.bare, start):
+        return code.end(plain.start("open")) + 1
+    called = re.compile(r"(?:\w+\s*::\s*)*\w+(?=\s*(\())").match(code.bare, start)
+    place = sources.place(called[0], file, start) if called else None
+    return code.end(called.start(1)) + 1 if place and GIVES.match(sources.read(place[0]).bare, place[1]) else None
+
+
+def _typed(code: _scanned_code.Code, one: _meanings.Given) -> str:
+    """The type of what a function takes, as it stands behind the name."""
+    return code.flat(one.end, next((end for opening in code.around(one.start) for first, end in code.parts(opening) if first <= one.start < end), one.end))
+
+
+@functools.cache
+def _begun(sources: _project_code.Sources, file: str, name: str) -> dict[int, tuple[bool, bool]]:
+    """Of each place that gives a variable something: whether that is the router which the program serves, and whether it begins with no address of its own.
+    `let routes = routes.nest(…)` goes on with the router that it hides."""
+    code, again = sources.read(file), re.compile(rf"{name}\s*\.")
+    found: dict[int, tuple[bool, bool]] = {}
+    for one in sorted(_meanings.mentions(code, name), key=lambda one: (one.own and one.how == "assigned", one.start)):
+        kind = _typed(code, one) if one.how == "bound" else ""
+        value = _constants.value(code, one.end) if one.how == "assigned" else None
+        served = bool(re.search(r"\bRocket\b", kind) or value is not None and TOPS.match(code.bare, value))
+        on = value is not None and bool(again.match(code.bare, value))
+        hidden = [found.get(other.start, (False, False)) for other in _meanings.near(code, name, value) if other.how != "declared"] if on and one.own else []
+        known = served or on or bool(re.search(r"\bRouter\b", kind)) or value is not None and _plain(sources, file, value) is not None
+        found[one.start] = served or any(top for top, _ in hidden), known and all(plain for _, plain in hidden)
+    return found
+
+
 class RustUses(Uses):
     """The way of what answers at a place of Rust code: a call of a chain that adds a route or hangs up a router, or a function under an attribute."""
 
@@ -93,14 +125,6 @@ class RustUses(Uses):
     def _call(self, file: str, code: _scanned_code.Code, called: re.Match[str], opening: int) -> None:
         self._follow(file, _begins(code, called.end("name")), code.end(opening) + 1, ())
 
-    def _plain(self, file: str, code: _scanned_code.Code, start: int) -> int | None:
-        """Where the call ends that makes a router or a list here which begins with no address of its own, None where none does."""
-        if plain := PLAIN.match(code.bare, start):
-            return code.end(plain.start("open")) + 1
-        called = re.compile(r"(?:\w+\s*::\s*)*\w+(?=\s*(\())").match(code.bare, start)
-        place = self.sources.place(called[0], file, start) if called else None
-        return code.end(called.start(1)) + 1 if place and GIVES.match(self.sources.read(place[0]).bare, place[1]) else None
-
     def _chain(self, file: str, code: _scanned_code.Code, called: re.Match[str], opening: int) -> None:
         """Go on with the router on which a call stands."""
         start = _begins(code, called.end("name"))
@@ -108,7 +132,7 @@ class RustUses(Uses):
             self.served = True
         elif SCOPE.match(code.bare, start) and self.hangers.followed[file].get(start):
             self.passed.add((file, start))
-        elif plain := self._plain(file, code, start):
+        elif plain := _plain(self.sources, file, start):
             self._follow(file, start, plain, ())
         elif variable := re.compile(r"\w+(?=\s*\.)").match(code.bare, start):
             self._variable(file, code, variable[0], start)
@@ -117,26 +141,18 @@ class RustUses(Uses):
 
     def _variable(self, file: str, code: _scanned_code.Code, name: str, start: int) -> None:
         """Go on with a router that a variable holds, if that begins with no address of its own."""
-        held, kind = [one for one in _meanings.near(code, name, start) if one.how != "declared"], ""  # A variable hides the function of its name.
-        if len(held) == 1 and held[0].how == "bound":
-            kind = code.flat(held[0].end, next((end for opening in code.around(held[0].start) for first, end in code.parts(opening) if first <= held[0].start < end), held[0].end))
-            around = FUNCTION.search(code.bare, max(0, held[0].first - 300), held[0].first)
-            if re.search(r"\bServiceConfig\b", kind) and around:
+        held = [one for one in _meanings.near(code, name, start) if one.how != "declared"]  # A variable hides the function of its name.
+        if len(held) == 1 and held[0].how == "bound" and re.search(r"\bServiceConfig\b", _typed(code, held[0])):
+            if around := FUNCTION.search(code.bare, max(0, held[0].first - 300), held[0].first):
                 self._function(file, around["name"], around.start())
                 return
-        again = re.compile(rf"{name}\s*\.")
-        for one in held:  # `let routes = routes.nest(…)` goes on with the router that it hides.
-            if one.own and one.how == "assigned" and (value := _constants.value(code, one.end)) is not None and again.match(code.bare, value):
-                held += [other for other in _meanings.near(code, name, value) if other.how != "declared" and other not in held]
-        values = [_constants.value(code, one.end) if one.how == "assigned" else None for one in held]
-        served = [value is not None and bool(TOPS.match(code.bare, value)) for value in values]
-        known = [value is not None and bool(top or again.match(code.bare, value) or self._plain(file, code, value)) for value, top in zip(values, served)]
-        if re.search(r"\bRocket\b", kind) or any(served) and all(known):
-            self.served = True
-        elif re.search(r"\bRouter\b", kind) or known and all(known):
-            self._follow(file, start, start + len(name), ())
-        else:
+        begun = [_begun(self.sources, file, name)[one.start] for one in held]
+        if not begun or not all(plain for _, plain in begun):
             self._stop(file, start)
+        elif any(served for served, _ in begun):
+            self.served = True
+        else:
+            self._follow(file, start, start + len(name), ())
 
     def _goes(self, file: str, start: int, end: int, path: Path) -> None:
         """What is done with one expression that is the router."""
