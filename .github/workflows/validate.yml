@@ -15,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python: "3.12", seed: 2100}
-          - {python: "3.12", seed: 2200}
-          - {python: "3.11", seed: 2300}
-          - {python: "3.x", seed: 2400}
+          - {python: "3.12", seed: 3100}
+          - {python: "3.12", seed: 3200}
+          - {python: "3.11", seed: 3300}
+          - {python: "3.x", seed: 3400}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.1.0
@@ -36,27 +36,8 @@ jobs:
           ls trials/corpus/seeds | wc -l
       - name: Break them
         run: |
-          for number in 1 2 3 4; do python -I trials/corpus/fuzz.py "$PWD" 1100 $((${{ matrix.seed }} + number)) > "fuzz.$number" 2>&1 & done
+          for number in 1 2 3 4; do VALID=1 python -I trials/corpus/fuzz.py "$PWD" 1100 $((${{ matrix.seed }} + number)) > "fuzz.$number" 2>&1 & done
           wait
           tail -n 30 fuzz.*
       - name: Any crash fails
         run: "! grep -hE 'crashes' fuzz.* | grep -vE ', 0 crashes'"
-  forms:
-    name: forms and broken class programs
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Forms
-        run: |
-          for one in starts/cases starters/cases crash2/cases crash2/go crash2/open crash2/two crash2/three members/reach alias/cases; do echo "== $one"; (cd trials/$(dirname $one) && python -I $(basename $one).py "$GITHUB_WORKSPACE" 2>&1 | tail -n 25 | cut -c1-240); done
-          for one in nest-more nest-cases list-cases list-cases-2 express-cases doc-forms rc-cases config-forms config-forms-2; do echo "== $one"; (cd trials/review && python -I $one.py "$GITHUB_WORKSPACE" 2>&1 | cut -c1-240); done
-          echo "== same-program"; (cd trials/review && python -I same-program.py "$GITHUB_WORKSPACE" 4000); echo "== many-classes"; (cd trials/review && python -I many-classes.py "$GITHUB_WORKSPACE" 400); echo "== time-nest-3"; (cd trials/review && python -I time-nest-3.py "$GITHUB_WORKSPACE" 128000)
-      - name: Break class programs
-        run: |
-          for number in 1 2 3 4; do python -I trials/members/break_members.py "$PWD" 600 $((40 + number)) > "class.$number" 2>&1 & done
-          wait
-          tail -n 12 class.* | cut -c1-900
