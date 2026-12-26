@@ -86,8 +86,7 @@ class RustUses(Uses):
             self._function(file, marked["name"], marked.start("fn"))
         else:
             self._stop(file, at)
-        while self.todo:
-            self._goes(*self.todo.pop())
+        self._walk()
         if bool(self.passed) == self.served:
             self._stop(file, at)
         return self.passed
