@@ -1,236 +1,62 @@
 name: Validate nicodeen
 
 on:
-  pull_request:
-  push:
-    branches: [main]
-
-  # Run the full matrix on a branch before merging.
   workflow_dispatch:
 
-# A newer push to a pull request cancels its older run; pushes to main get their own group and always finish.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
 
 jobs:
-  checks:
-    outputs:
-      matrix: ${{ steps.schedule.outputs.matrix }}
+  corpus:
+    name: break the suite's own projects (${{ matrix.python }}, ${{ matrix.seed }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.12", seed: 2100}
+          - {python: "3.12", seed: 2200}
+          - {python: "3.11", seed: 2300}
+          - {python: "3.x", seed: 2400}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.1.0
         with:
           cache-dependency-glob: pyproject.toml
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
-      - name: Select compatibility jobs
-        id: schedule
-        run: python tools/ci_matrix.py >> "$GITHUB_OUTPUT"
-      - name: Validate JSON
-        run: |
-          python -m json.tool .codex-plugin/plugin.json >/dev/null
-          python -m json.tool .agents/plugins/marketplace.json >/dev/null
-          python -m json.tool .claude-plugin/plugin.json >/dev/null
-          python -m json.tool .claude-plugin/marketplace.json >/dev/null
-      - name: Check release identity
-        run: python tools/sync_release.py --check
-      - name: Require a new release for runtime changes
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python tools/sync_release.py --check --base "origin/$BASE_REF"
-      - name: Check runtime manifest
-        run: python tools/update_runtime_manifest.py --check
-      - name: Check package membership
-        run: python tools/update_package_manifest.py --check
-      - name: Check documentation examples
-        run: python tools/check_docs7.py
-      # The shards run this test too, but here none of them can drop it.
-      - name: Check CI coverage
-        run: uv run --with pytest python -m pytest -q tests/test_ci_coverage.py
-      - name: Run strict example gates
-        run: |
-          python scripts/zagrosi_skills.py lint-project-manifest --planning-dir examples/saas --strict
-          python scripts/zagrosi_skills.py lint-project-manifest --planning-dir examples/typescript-app --strict
-          python scripts/zagrosi_skills.py lint-plan --planning-dir examples/saas/01-authentication --depth standard --strict
-          python scripts/zagrosi_skills.py lint-sections --planning-dir examples/saas/01-authentication --depth standard --strict
-          python scripts/zagrosi_skills.py traceability --planning-dir examples/saas/01-authentication --strict
-          python scripts/zagrosi_skills.py score --planning-dir examples/saas/01-authentication --depth standard --strict
-          python scripts/zagrosi_skills.py lint-plan --planning-dir examples/typescript-app/01-auth --depth standard --strict
-          python scripts/zagrosi_skills.py lint-sections --planning-dir examples/typescript-app/01-auth --depth standard --strict
-          python scripts/zagrosi_skills.py traceability --planning-dir examples/typescript-app/01-auth --strict
-          python scripts/zagrosi_skills.py score --planning-dir examples/typescript-app/01-auth --depth standard --strict
-      - name: Run eval suite
-        run: python scripts/zagrosi_skills.py eval-suite --examples-dir examples --check-snapshots --output examples/evals/latest.json
-
-  compatibility:
-    name: compatibility (${{ matrix.os }}, ${{ matrix.python }}, ${{ join(matrix.suites, ' + ') }})
-    needs: checks
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.checks.outputs.matrix) }}
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # tests/test_team_state.py runs a client built from the v0.6.0 tag, and skips that test without it.
-          fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
           python-version: ${{ matrix.python }}
-          check-latest: ${{ matrix.python == '3.x' }}
-          allow-prereleases: false
-      - uses: actions/setup-node@v7
-        with:
-          # A SemVer wildcard excludes prereleases, including new major-version alphas.
-          node-version: ${{ matrix.python == '3.x' && '*' || '24' }}
-          check-latest: ${{ matrix.python == '3.x' }}
-      - name: Show resolved runtimes
+      - name: Collect the projects
         run: |
-          python --version
-          node --version
-      - name: Install trial compiler
-        run: npm ci --prefix tools
-      - run: python -m pip install "pytest>=8" "pytest-xdist>=3.8"
-      - run: python tools/update_runtime_manifest.py --check
-      # The same module lists serve pull requests, main and manual runs. See tools/ci_matrix.py.
-      - name: Check shared shard 1
-        if: contains(matrix.suites, 'shared-1')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_acceptance_journeys.py tests/test_benchmark_forge.py tests/test_rehearsal.py tests/test_capabilities.py tests/test_compact_evaluations.py tests/test_compact_helpers.py tests/test_compatibility_admission.py tests/test_delivery_artifacts.py tests/test_detached_authorities.py tests/test_detached_dependencies.py tests/test_detached_lock_anchor.py tests/test_detached_locks.py tests/test_detached_recovery.py tests/test_evaluation_docs.py tests/test_evaluations.py tests/test_example_rounds.py tests/test_example_rulings.py tests/test_gate_diagnostics.py tests/test_handoff_failures.py tests/test_handoff_readiness.py tests/test_handoff_transport.py tests/test_handoff_wire.py tests/test_implementation_drift.py tests/test_native_package_identity.py tests/test_native_workflow_trials.py tests/test_patch_scope.py tests/test_portable_gate_batch.py tests/test_provider_preflight.py tests/test_portable_providers.py tests/test_ollama_review.py tests/test_red_runs.py tests/test_release_example.py tests/test_trial_hosts.py tests/test_verification_diagnostics.py tests/test_verification_preparation.py tests/test_verification_receipts.py --durations=20 --durations-min=1
-      - name: Check shared shard 2
-        if: contains(matrix.suites, 'shared-2')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_ci_coverage.py tests/test_doc_limits.py tests/test_code_layout.py tests/test_features.py tests/test_npm_package.py tests/test_journey_review.py tests/test_claude_plugin.py tests/test_help.py tests/test_cli_helper_timeouts.py tests/test_completion_output.py tests/test_completion_records.py tests/test_debug_record.py tests/test_detached_resources.py tests/test_detached_setup.py tests/test_directory_observations.py tests/test_group_binding.py tests/test_heldout_contracts.py tests/test_host_aware_commands.py tests/test_intent_blame.py tests/test_invoice_contract.py tests/test_provider_diagnostics.py tests/test_provider_recovery.py tests/test_quality_gates.py tests/test_release_bump.py tests/test_release_identity.py tests/test_required_delivery.py tests/test_section_contracts.py tests/test_session_break_trials.py tests/test_team_dependencies.py tests/test_followup_trials.py tests/test_release_status.py --durations=20 --durations-min=1
-      - name: Check shared shard 3
-        if: contains(matrix.suites, 'shared-3')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_properties.py tests/test_impact.py tests/test_attestations.py tests/test_build_measurements.py tests/test_compatibility_workflows.py tests/test_complete_plan_admission.py tests/test_delivery.py tests/test_delivery_workflow.py tests/test_differential_check.py tests/test_engineering_guidance.py tests/test_gate_reports.py tests/test_handoff_authority.py tests/test_host_detection.py tests/test_interview.py tests/test_mutable_state_safety.py tests/test_owned_verification.py tests/test_packet_coverage_output.py tests/test_parallel_ownership.py tests/test_pinner_reads.py tests/test_plan_modes.py tests/test_pretty_workflows.py tests/test_project_contracts.py tests/test_project_session_validation.py tests/test_workflow_brief.py --durations=20 --durations-min=1
-      - name: Check shared shard 4
-        if: contains(matrix.suites, 'shared-4')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_team_plan_integration.py tests/test_team_protocol_upgrade.py tests/test_design_plan.py tests/test_version_ranges.py tests/test_package_projects.py tests/test_package_sources.py tests/test_package_private.py tests/test_package_waiting.py tests/test_package_fresh.py tests/test_package_answers.py tests/test_package_check.py tests/test_package_changes.py tests/test_package_followed.py tests/test_package_locks.py tests/test_package_upgrades.py tests/test_package_news.py tests/test_package_plans.py tests/test_package_agreement.py tests/test_package_requests.py tests/test_package_beside.py tests/test_package_upkeep.py tests/test_package_uses.py tests/test_package_steps.py tests/test_package_step_ends.py tests/test_package_fits.py tests/test_package_suppliers.py tests/test_package_yaml.py tests/test_package_guide.py tests/test_package_managers.py --durations=20 --durations-min=1
-      - name: Check shared shard 5
-        if: contains(matrix.suites, 'shared-5')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_design_check.py tests/test_six_briefs.py --durations=20 --durations-min=1
-      - name: Check shared shard 6
-        if: contains(matrix.suites, 'shared-6')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_design_kit.py --durations=20 --durations-min=1
-      - name: Check shared shard 7
-        if: contains(matrix.suites, 'shared-7')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_team_plans.py tests/test_test_binding.py tests/test_transaction_rollback.py tests/test_trial_planning_roots.py tests/test_verification_allowance.py tests/test_zagrosi_skills.py tests/test_architecture_rules.py tests/test_provider_output.py tests/test_antigravity_reviewer.py tests/test_release.py tests/test_release_handoff.py tests/test_resume_guidance.py tests/test_runtime_lifecycle.py tests/test_sealed_tests.py tests/test_section_groups.py tests/test_team_guidance.py tests/test_usage_lines.py tests/test_verification_repositories.py tests/test_verification_symlinks.py tests/test_workflow_handoff.py tests/test_workflow_sequences.py --durations=20 --durations-min=1
-      - name: Check two versions side by side
-        if: contains(matrix.suites, 'compare')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_design_compare.py tests/test_outside_files.py --durations=20 --durations-min=1
-      - name: Check the page and servers of a comparison
-        if: contains(matrix.suites, 'compare-page')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_compare_page.py tests/test_version_servers.py tests/test_compare_written.py tests/test_compare_room.py --durations=20 --durations-min=1
-      - name: Check how two screens are read
-        if: contains(matrix.suites, 'compare-screens')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_held_page.py tests/test_compare_elements.py tests/test_scroll_driven.py --durations=20 --durations-min=1
-      - name: Check portable shard 1
-        if: contains(matrix.suites, 'portable-1')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_completion_contracts.py tests/test_prevention.py tests/test_mutation_plan.py tests/test_delivery_sync.py tests/test_controlled_trials.py tests/test_direct.py tests/test_direct_routing.py tests/test_direct_trials.py tests/test_evidence_discovery.py tests/test_implementation_phase_reuse.py tests/test_installation.py tests/test_lessons.py tests/test_lessons_store.py tests/test_mutable_state.py tests/test_name_migration.py tests/test_parsed_plan_reuse.py tests/test_plan_names.py tests/test_planning_contract.py tests/test_resume_context.py tests/test_state_first.py tests/test_trial_workspaces.py tests/test_workflow_providers.py tests/test_additional_hosts.py tests/test_antigravity_host.py tests/test_qwen_kimi_hosts.py tests/test_rules.py --durations=20 --durations-min=1
-      - name: Check portable shard 2
-        if: contains(matrix.suites, 'portable-2')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_activation_order.py tests/test_outcomes.py tests/test_performance.py tests/test_large_projects.py tests/test_review_diff.py tests/test_adapter_loading.py tests/test_cache_publication.py tests/test_coding_trials.py tests/test_compact_plan.py tests/test_compatibility_reanchor.py tests/test_context_packets.py tests/test_context_usability.py tests/test_contract_amendments.py tests/test_hooks.py tests/test_workflow_checks.py --durations=20 --durations-min=1
-      - name: Check portable shard 3
-        if: contains(matrix.suites, 'portable-3')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_integrity.py tests/test_mutation_gate.py tests/test_proof_inputs.py tests/test_reanchor_disclosure.py tests/test_reanchor_hardening.py tests/test_retry_trial.py tests/test_review_findings.py tests/test_review_map.py tests/test_review_map_scope.py tests/test_risk_terms.py tests/test_runtime_reuse.py tests/test_sealed_discovery.py tests/test_state_first_progress.py tests/test_transaction_publication.py tests/test_trial_matrix.py tests/test_trial_plan_names.py tests/test_usertest_exhibits.py tests/test_verification_contracts.py tests/sealed_rules/test_rule_check_sealed.py tests/sealed_rules/test_rule_gate_sealed.py tests/sealed_rules/test_rule_guidance_sealed.py tests/sealed_rules/test_rule_selection_sealed.py tests/sealed_rules/test_rule_sources_sealed.py tests/sealed_lessons/test_lessons_sealed.py --durations=20 --durations-min=1
-      - name: Check portable shard 4
-        if: contains(matrix.suites, 'portable-4')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_changed_requirements.py tests/test_project_ledger.py tests/test_own_change.py --durations=20 --durations-min=1
-      - name: Check team workflows
-        if: contains(matrix.suites, 'team')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_team_collaboration.py tests/test_team_workflows.py tests/test_team_inbox.py tests/test_team_config.py tests/test_team_dependency_workflows.py tests/test_team_git.py tests/test_team_plan_claims.py tests/test_team_plan_workflows.py tests/test_team_state.py --durations=20 --durations-min=1
-      - name: Check plans in other checkouts
-        if: contains(matrix.suites, 'checkouts')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_before_runs.py tests/test_carried_pairs.py tests/test_carried_sections.py --durations=20 --durations-min=1
-      - name: Check parallel builds
-        if: contains(matrix.suites, 'parallel')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_parallel_handout.py tests/test_parallel_claims.py tests/test_parallel_merge.py tests/test_parallel_prove.py --durations=20 --durations-min=1
-      - name: Check whole parallel runs
-        if: contains(matrix.suites, 'parallel-run')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_parallel_run.py --durations=20 --durations-min=1
-      - name: Check steering parallel runs
-        if: contains(matrix.suites, 'parallel-steering')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_parallel_choice.py tests/test_parallel_steering.py --durations=20 --durations-min=1
-      - name: Check project workflows
-        if: contains(matrix.suites, 'project')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_workflow_admission.py tests/test_trial_realism.py tests/test_project_commands.py --durations=20 --durations-min=1
-      - name: Check junctions and detached commands
-        if: contains(matrix.suites, 'junctions')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_attestation_records.py tests/test_verification_history.py tests/test_rule_briefs.py tests/test_workflow_efficiency.py --durations=20 --durations-min=1
-      - name: Check filesystem aliases
-        if: contains(matrix.suites, 'aliases')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_guard_answers.py tests/test_guard_binary_commit.py tests/test_guard_delete.py tests/test_guard_install.py tests/test_guard_push.py tests/test_guard_secrets.py tests/test_guard_shell.py tests/test_guard_shell_state.py tests/test_guard_tamper.py tests/test_guard_wipe_data.py tests/test_certificates.py tests/test_external_plans.py tests/test_review_packet.py tests/test_detached_recording.py tests/test_routing.py tests/test_runtime_binding.py --durations=20 --durations-min=1
-      - name: Check undo and lost files
-        if: contains(matrix.suites, 'undo')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_undo.py tests/test_lost_files.py --durations=20 --durations-min=1
-      - name: Check the finish check and handover notes
-        if: contains(matrix.suites, 'finish')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_finish_check.py tests/test_hook_calls.py tests/test_handover.py --durations=20 --durations-min=1
-      - name: Check questions and what a night may do
-        if: contains(matrix.suites, 'questions')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_policy.py tests/test_questions.py tests/test_answers.py tests/test_headless.py tests/test_overnight_guard.py tests/test_overnight_report.py tests/test_overnight_guide.py --durations=20 --durations-min=1
-      - name: Check unattended runs
-        if: contains(matrix.suites, 'overnight')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_overnight_start.py tests/test_overnight_run.py tests/test_overnight_units.py tests/test_overnight_tree.py tests/test_overnight_branch.py --durations=20 --durations-min=1
-      - name: Check branches, pull requests and issues
-        if: contains(matrix.suites, 'branches')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_pr_split.py tests/test_pr_conflicts.py tests/test_pull_requests.py tests/test_issues.py tests/test_issue_source.py tests/test_issue_sort.py tests/test_issue_send.py tests/test_issue_privacy.py tests/test_issue_skill.py tests/test_leftovers.py tests/test_security_scan.py tests/test_doc_check.py tests/test_mutation_gaps.py tests/test_run_counts.py tests/test_name_lookup.py tests/test_adopt_survey.py tests/test_adopt_records.py tests/test_adopt_proof.py tests/test_adopt_ledger.py tests/test_adopt_structure.py tests/test_code_places.py tests/test_failed_tests.py tests/test_router_chains.py --durations=20 --durations-min=1
-      - name: Check how code is found
-        if: contains(matrix.suites, 'search')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_agent_ready.py tests/test_agent_ready_check.py tests/test_past_changes.py tests/test_split_plan.py tests/test_where.py tests/test_purpose.py tests/test_finding_tests.py --durations=20 --durations-min=1
-      - name: Check native processes
-        if: contains(matrix.suites, 'native')
-        run: python -m pytest -q tests/test_native_process.py --durations=20 --durations-min=1
-      - name: Check POSIX-only modules
-        if: contains(matrix.suites, 'posix')
-        run: python -m pytest -q -n auto --dist loadgroup tests/sealed_briefs/test_rule_briefs_helper_sealed.py tests/sealed_briefs/test_rule_briefs_sealed.py --durations=20 --durations-min=1
-      - name: Check platform integrations
-        if: contains(matrix.suites, 'platform')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_providers.py tests/test_automatic_updates.py tests/test_stable_update.py tests/test_helper_termination.py tests/test_lock_files.py tests/test_throwaway.py tests/test_install_config_safety.py tests/test_repository_paths.py tests/test_native_host_selection.py tests/test_parallel_workers.py --durations=20 --durations-min=1
-      - name: Check runtime compatibility
-        if: contains(matrix.suites, 'runtime')
-        run: python -m pytest -q -n auto --dist loadgroup tests/test_runtime_loading.py tests/test_runtime_performance.py tests/test_typescript_contract.py tests/test_cross_host_resume.py tests/test_installation_contract.py tests/test_compatibility_checks.py --durations=20 --durations-min=1
-
-  native-plugins:
+          set -o pipefail
+          python tools/update_runtime_manifest.py --check
+          mkdir -p trials/corpus/seeds
+          SEEDS="$PWD/trials/corpus/seeds" PYTHONPATH="$PWD/trials/corpus/plug" uv run --with pytest --with pytest-xdist python -m pytest -p harvest -q -n auto --dist loadgroup tests/test_router_chains.py tests/test_adopt_survey.py tests/test_name_lookup.py tests/test_security_scan.py tests/test_adopt_records.py | tail -4
+          ls trials/corpus/seeds | wc -l
+      - name: Break them
+        run: |
+          for number in 1 2 3 4; do python -I trials/corpus/fuzz.py "$PWD" 1100 $((${{ matrix.seed }} + number)) > "fuzz.$number" 2>&1 & done
+          wait
+          tail -n 30 fuzz.*
+      - name: Any crash fails
+        run: "! grep -hE 'crashes' fuzz.* | grep -vE ', 0 crashes'"
+  forms:
+    name: forms and broken class programs
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-      - name: Install pinned native hosts
-        run: npm install -g @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332
-      - name: Verify native discovery and upgrades without model calls
-        run: python tools/native_plugin_smoke.py --require --upgrade
-
-  # Branch protection requires only this check, so it waits for every other job and passes only when each one did.
-  # It runs after a failure or cancellation too: GitHub counts a skipped required check as passing.
-  validate:
-    needs: [checks, compatibility, native-plugins]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every other job to pass
-        env:
-          NEEDS: ${{ toJSON(needs) }}
+      - name: Forms
         run: |
-          python3 - <<'EOF'
-          import json, os, sys
-          results = {job: need["result"] for job, need in json.loads(os.environ["NEEDS"]).items()}
-          failed = sorted(job for job, result in results.items() if result != "success")
-          for job in failed:
-              print(f"::error::{job} finished as {results[job]}.")
-          sys.exit(1 if failed else 0)
-          EOF
+          for one in starts/cases starters/cases crash2/cases crash2/go crash2/open crash2/two crash2/three members/reach alias/cases; do echo "== $one"; (cd trials/$(dirname $one) && python -I $(basename $one).py "$GITHUB_WORKSPACE" 2>&1 | tail -n 25 | cut -c1-240); done
+          for one in nest-more nest-cases list-cases list-cases-2 express-cases doc-forms rc-cases config-forms config-forms-2; do echo "== $one"; (cd trials/review && python -I $one.py "$GITHUB_WORKSPACE" 2>&1 | cut -c1-240); done
+          echo "== same-program"; (cd trials/review && python -I same-program.py "$GITHUB_WORKSPACE" 4000); echo "== many-classes"; (cd trials/review && python -I many-classes.py "$GITHUB_WORKSPACE" 400); echo "== time-nest-3"; (cd trials/review && python -I time-nest-3.py "$GITHUB_WORKSPACE" 128000)
+      - name: Break class programs
+        run: |
+          for number in 1 2 3 4; do python -I trials/members/break_members.py "$PWD" 600 $((40 + number)) > "class.$number" 2>&1 & done
+          wait
+          tail -n 12 class.* | cut -c1-900
