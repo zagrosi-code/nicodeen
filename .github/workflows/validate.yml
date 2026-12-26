@@ -7,37 +7,59 @@ permissions:
   contents: read
 
 jobs:
-  real:
-    name: real projects (${{ matrix.name }})
+  corpus:
+    name: break the suite's own projects (${{ matrix.python }}, ${{ matrix.seed }}, ${{ matrix.only }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: "node 1", projects: "calcom/cal.com documenso/documenso immich-app/immich nocodb/nocodb directus/directus"}
-          - {name: "node 2", projects: "novuhq/novu twentyhq/twenty nestjs/nest amplication/amplication hoppscotch/hoppscotch langfuse/langfuse"}
-          - {name: "node 3", projects: "outline/outline TryGhost/Ghost strapi/strapi expressjs/express fastify/fastify honojs/examples medusajs/medusa"}
-          - {name: "node 4", projects: "n8n-io/n8n payloadcms/payload gothinkster/node-express-realworld-example-app lujakob/nestjs-realworld-example-app goldbergyoni/nodebestpractices parse-community/parse-server"}
-          - {name: "go", projects: "go-gitea/gitea pocketbase/pocketbase gotify/server photoprism/photoprism usememos/memos traefik/traefik go-chi/chi gin-gonic/examples"}
-          - {name: "python 1", projects: "apache/superset saleor/saleor zulip/zulip netbox-community/netbox paperless-ngx/paperless-ngx wagtail/wagtail django-oscar/django-oscar"}
-          - {name: "python 2", projects: "fastapi/full-stack-fastapi-template polarsource/polar langgenius/dify open-webui/open-webui getredash/redash pallets/flask mealie-recipes/mealie"}
-          - {name: "ruby", projects: "discourse/discourse mastodon/mastodon chatwoot/chatwoot forem/forem redmine/redmine"}
-          - {name: "php", projects: "appwrite/appwrite monicahq/monica BookStackApp/BookStack koel/koel firefly-iii/firefly-iii laravel/laravel"}
-          - {name: "rust", projects: "LemmyNet/lemmy dani-garcia/vaultwarden meilisearch/meilisearch tokio-rs/axum actix/examples atuinsh/atuin zoxide/zoxide svix/svix-webhooks"}
-          - {name: "java and pages", projects: "spring-projects/spring-petclinic halo-dev/halo sveltejs/realworld remix-run/examples withastro/astro nuxt/examples vercel/commerce"}
+          - {python: "3.12", seed: 4100, valid: "1", only: ""}
+          - {python: "3.12", seed: 4200, valid: "1", only: ".py"}
+          - {python: "3.11", seed: 4300, valid: "1", only: ".ts"}
+          - {python: "3.x", seed: 4400, valid: "1", only: ".js"}
+          - {python: "3.12", seed: 4500, valid: "1", only: ".rs"}
+          - {python: "3.12", seed: 4600, valid: "1", only: ".go"}
+          - {python: "3.12", seed: 4700, valid: "", only: ""}
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.1.0
         with:
-          fetch-depth: 0
+          cache-dependency-glob: pyproject.toml
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Collect the projects
+        run: |
+          set -o pipefail
+          python tools/update_runtime_manifest.py --check
+          mkdir -p trials/corpus/seeds
+          SEEDS="$PWD/trials/corpus/seeds" PYTHONPATH="$PWD/trials/corpus/plug" uv run --with pytest --with pytest-xdist python -m pytest -p harvest -q -n auto --dist loadgroup tests/test_router_chains.py tests/test_adopt_survey.py tests/test_name_lookup.py tests/test_security_scan.py tests/test_adopt_records.py | tail -4
+          ls trials/corpus/seeds | wc -l
+      - name: Break them
+        run: |
+          for number in 1 2 3 4; do VALID=${{ matrix.valid }} python -I trials/corpus/fuzz.py "$PWD" 1100 $((${{ matrix.seed }} + number)) "${{ matrix.only }}" > "fuzz.$number" 2>&1 & done
+          wait
+          tail -n 30 fuzz.*
+      - name: Any crash fails
+        run: "! grep -hE 'crashes' fuzz.* | grep -vE ', 0 crashes'"
+  forms:
+    name: forms and broken class programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Get the projects and the older state
+      - name: Forms
         run: |
-          git worktree add -q --detach "$RUNNER_TEMP/old" be801239a454
-          mkdir "$RUNNER_TEMP/projects" && cd "$RUNNER_TEMP/projects"
-          for one in ${{ matrix.projects }}; do GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "https://github.com/$one" "${one//\//--}" || echo "not there: $one" & done; wait
-          du -sh ./* | sort -h
-      - name: Compare
-        run: python -I trials/real/compare.py "$RUNNER_TEMP/old" "$PWD" "$RUNNER_TEMP/projects"
+          for one in starts/cases starters/cases crash2/cases crash2/go crash2/open crash2/two crash2/three members/reach alias/cases; do echo "== $one"; (cd trials/$(dirname $one) && python -I $(basename $one).py "$GITHUB_WORKSPACE" 2>&1 | tail -n 25 | cut -c1-240); done
+          for one in nest-more nest-cases list-cases list-cases-2 express-cases doc-forms rc-cases config-forms config-forms-2; do echo "== $one"; (cd trials/review && python -I $one.py "$GITHUB_WORKSPACE" 2>&1 | cut -c1-240); done
+          echo "== same-program"; (cd trials/review && python -I same-program.py "$GITHUB_WORKSPACE" 4000); echo "== many-classes"; (cd trials/review && python -I many-classes.py "$GITHUB_WORKSPACE" 400); echo "== time-nest-3"; (cd trials/review && python -I time-nest-3.py "$GITHUB_WORKSPACE" 128000)
+      - name: Break class programs
+        run: |
+          for number in 1 2 3 4; do python -I trials/members/break_members.py "$PWD" 600 $((40 + number)) > "class.$number" 2>&1 & done
+          wait
+          tail -n 12 class.* | cut -c1-900
