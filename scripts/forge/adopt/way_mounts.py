@@ -37,6 +37,7 @@ SCRIPT_USED = (".use(", ".route(", ".register", ".group(", "xpress(", "Router(",
 REQUIRED = re.compile(r"(?:await\s+)?(?:require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)(?:\s*\.\s*(?P<name>[\w$]+))?")
 NAMED = re.compile(r"(?:await\s+)?(?:new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?![\w$])(?!\s*=>)")
 GIVEN = re.compile(r"(?P<what>[^\n;,]+)")
+ADDRESSED = re.compile(r"(?:[pP]refix|[pP]ath|[eE]ndpoint|[rR]oute|[uU]rl)\Z")
 TYPED = re.compile(r"\s*[?!]?:\s*(?P<what>\w[\w.]*)(?=\s*(?:[,)=;}\n]|\Z))")  # `orders: OrdersRoutes`
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 WRITTEN = re.compile(r"(?:async\s+)?function\b|class\b")
@@ -276,6 +277,12 @@ class Mounts(Whole):
         inner, certain = code.setting(routes[0], "prefix") if code.bare[routes[0]] == "{" else (None, False)
         return inner, whole and certain
 
+    @staticmethod
+    def _addressed(code: _scanned_code.Code, settings: list[tuple[int, int]]) -> bool:
+        """Whether a plugin of a package is told at which address to answer: `{ prefix: "/files/" }`, `{ routePrefix: "/docs" }`."""
+        told = code.entries(settings[0][0]) if settings and code.bare[settings[0][0]] == "{" else {}
+        return any(ADDRESSED.search(key) and code.text.startswith(('"/', "'/", "`/"), start) for key, (start, _) in told.items())
+
     def _hang_script(self, name: str, code: _scanned_code.Code, match: re.Match[str], paths: list[str], sure: bool, start: int, end: int, **more: bool) -> None:
         """Hang what this part of a script names: a router, the function or class that makes one, or what is written there."""
         written, opening, on = code.text[start:end], match.start("open"), code.before(match.start("open"))[0]
@@ -295,6 +302,8 @@ class Mounts(Whole):
                 part = Part(name, None, start, end, sure=code.bare[start] not in "(<" or "=>" in code.bare[start:end])  # And not `(made as any).app`.
             if not part and routes and match["how"] == "route" and len(code.parts(opening)) == 2:
                 self._lose(name, opening)
+        if not part and routes and match["how"] == "register" and self._addressed(code, code.parts(opening)[1:]):
+            self._lose(name, opening)
         if part and not part.router and match["how"] == "register" and routes:  # `fastify.register(orders)`
             whole = _script_names.WHOLE.search(self.sources.read(part.file).bare) if not part.start else None
             self._expect(part, self._taken(part.file, whole.end() if whole else part.start, 0) or "fastify")
@@ -330,9 +339,12 @@ class Mounts(Whole):
                 else:
                     plain.append((start, end))
             by_name = match["how"] in ("include_router", "register_blueprint", "add_routes", "add_namespace")
-            prefix = given.get("path" if match["how"] == "add_namespace" else "prefix") or given.get("url_prefix") if by_name else plain.pop(0) if plain else None
+            named = ("path",) if match["how"] == "add_namespace" else ("prefix", "url_prefix") if by_name else ("route", "regex", "path", "prefix")
+            prefix = next((given[key] for key in named if key in given), None) or (plain.pop(0) if plain and not by_name else None)
+            if prefix and code.bare[slice(*prefix)] == "None":
+                prefix = None  # Flask takes the blueprint's own then.
             hung = plain[0] if plain else next((given[key] for key in ("router", "blueprint", "app", "routes", "view", "ns") if key in given), None)
-            if not hung or not by_name and not prefix:
+            if not hung or not by_name and not prefix or prefix and "://" in code.text[slice(*prefix)]:  # `session.mount("https://", adapter)`
                 continue
             table = match["table"] not in (None, "Mount")
             part = self._listed(name, code, *hung) if table else None if self._bound(code, *hung) else self._python_part(name, code, *hung)

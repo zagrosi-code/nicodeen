@@ -1,0 +1,186 @@
+"""What a framework's own rules, and what the project or a package makes of its routers, do to the address that a route is listed with."""
+
+from __future__ import annotations
+
+import pytest
+
+from adopt_support import forge
+from test_undo import write
+
+KOA, FASTIFY, EXPRESS, HONO, NEST = ('{"private": true, "dependencies": {"%s": "5"}}' % name for name in ("koa", "fastify", "express", "hono", "@nestjs/core"))
+FAST = "from fastapi import APIRouter, FastAPI\n"
+OPEN = "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get('/open')\ndef listed(): ...\n"
+FLASK = "from flask import Blueprint, Flask\nbp = Blueprint('orders', __name__%s)\n@bp.get('/open')\ndef listed(): ...\napp = Flask(__name__)\n"
+SETTINGS = "from fastapi import FastAPI\nfrom config import settings\nfrom orders import router\napp = FastAPI()\napp.include_router(router, prefix=settings.PREFIX)\n"
+OWN = "app = FastAPI()\nrouter = ShopRouter()\n@router.get('/open')\ndef listed(): ...\napp.include_router(router, prefix='/shop')\n"
+PLUGIN = "import Fastify from 'fastify';\nimport orders from './orders';\nconst app = Fastify();\napp.register(orders, { prefix: '/orders' });\napp.listen({ port: 3000 });\n"
+START = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nconst app = await NestFactory.create(AppModule);\n%sawait app.listen(3000);\n"
+CATS = "import { Controller, Get } from '@nestjs/common';\n%s@Controller('cats')\nexport class CatsController%s {\n  @Get('all')\n  every() {}\n%s}\n"
+
+
+def koa(body: str, **files: str) -> dict[str, str]:
+    """A Koa program that hangs up the `router` of these lines."""
+    return {"package.json": KOA, "app.js": f"const Koa = require('koa');\nconst Router = require('@koa/router');\n{body}const app = new Koa();\napp.use(router.routes());\napp.listen(3000);\n"} | {f"{name}.js": text for name, text in files.items()}
+
+
+def django(urls: str, **files: str) -> dict[str, str]:
+    """A Django project with this first table."""
+    return {"config/settings.py": "ROOT_URLCONF = 'config.urls'\n", "config/urls.py": f"from django.urls import include, path\nfrom shop import views\n{urls}", "shop/views.py": "def listed(request): ...\n"} | {f"shop/{name}.py": text for name, text in files.items()}
+
+
+def golang(body: str, frame: str = "github.com/go-chi/chi/v5", **files: str) -> dict[str, str]:
+    """A Go program with these functions, and the files of its other packages."""
+    return {"go.mod": f"module shop\nrequire {frame} v5.0.0\n", "main.go": f'package main\nimport (\n\t"net/http"\n\t"shop/web"\n\t"{frame}"\n)\n{body}'} | {f"{name}/{name}.go": f'package {name}\nimport "{frame}"\n{text}' for name, text in files.items()}
+
+
+def hono(lib: str) -> dict[str, str]:
+    """A Hono program whose routes hang on what a function of its own makes."""
+    return {"package.json": HONO, "src/index.ts": "import { Hono } from 'hono';\nimport { orders } from './orders';\nconst app = new Hono();\napp.route('/orders', orders);\nexport default app;\n",
+            "src/orders.ts": "import { createRouter } from './lib';\nexport const orders = createRouter();\norders.get('/open', list);\n", "src/lib.ts": f"import {{ Hono }} from 'hono';\n{lib}"}
+
+
+def controller(marks: str = "", extends: str = "", more: str = "", start: str = "") -> dict[str, str]:
+    """A program of NestJS with one controller."""
+    return {"package.json": NEST, "src/main.ts": START % start, "src/app.module.ts": "import { CatsController } from './cats.controller';\n@Module({ controllers: [CatsController] })\nexport class AppModule {}\n", "src/cats.controller.ts": CATS % (marks, extends, more)}
+
+
+def routes(tmp_path, files: dict[str, str]) -> tuple[list[str], list[str], str]:
+    """The addresses that are certain, those that are marked, and all that was said of what could not be read."""
+    write(tmp_path, files)
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    found = [way for way in ways if way.kind == "route"]
+    return sorted(way.name for way in found if not way.unsure), sorted(way.name for way in found if way.unsure), "\n".join(gaps)
+
+
+# Each with the addresses at which the running program answers.
+RIGHT = {
+    "a blueprint under its own address and another": ({"main.py": FLASK % ", url_prefix='/orders'" + "app.register_blueprint(bp)\napp.register_blueprint(bp, url_prefix='/v2', name='v2')\n"}, ["GET /orders/open", "GET /v2/open"]),
+    "a blueprint that is told no address": ({"main.py": FLASK % ", url_prefix='/orders'" + "app.register_blueprint(bp, url_prefix=None)\n"}, ["GET /orders/open"]),
+    "a blueprint made with none": ({"main.py": FLASK % ", url_prefix=None" + "app.register_blueprint(bp)\n"}, ["GET /open"]),
+    "Koa's prefix behind the routes": (koa("const router = new Router();\nrouter.get('/me', one);\nrouter.prefix('/users');\n"), ["GET /users/me"]),
+    "Koa's prefix by a name": (koa("const BASE = '/users';\nconst router = new Router();\nrouter.prefix(BASE);\nrouter.get('/me', one);\n"), ["GET /users/me"]),
+    "Koa's prefix in one chain with a route": (koa("const router = new Router();\nrouter.prefix('/users').get('/me', one);\n"), ["GET /users/me"]),
+    "Koa's prefixes of two functions": (
+        {"package.json": KOA, "app.js": "const Koa = require('koa');\nconst Router = require('@koa/router');\nfunction orders() {\n  const router = new Router();\n  router.prefix('/orders');\n  router.get('/open', list);\n  return router;\n}\n"
+         "function users() {\n  const router = new Router();\n  router.prefix('/users');\n  router.get('/me', one);\n  return router;\n}\nconst app = new Koa();\napp.use(orders().routes());\napp.use(users().routes());\napp.listen(3000);\n"},
+        ["GET /orders/open", "GET /users/me"]),
+    "two base paths of Hono": ({"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nconst app = new Hono().basePath('/a').basePath('/b');\napp.get('/open', list);\nexport default app;\n"}, ["GET /a/b/open"]),
+    "the base of an itty router": ({"package.json": '{"dependencies": {"itty-router": "5"}}', "index.js": "import { Router } from 'itty-router';\nconst router = Router({ base: '/api' });\nrouter.get('/orders', list);\nexport default { fetch: router.fetch };\n"}, ["GET /api/orders"]),
+    "settings that a class holds": ({"main.py": SETTINGS, "orders.py": OPEN, "config.py": "class Settings:\n    PREFIX = '/api'\nsettings = Settings()  # one for all\n"}, ["GET /api/open"]),
+    "settings chosen by a condition": ({"main.py": SETTINGS, "orders.py": OPEN, "config.py": "class Live:\n    PREFIX = '/v1'\nclass Test:\n    PREFIX = '/api'\nsettings = Live() if LIVE else Test()\n"}, ["GET /${settings.PREFIX}/open"]),
+    "settings changed as they are made": ({"main.py": SETTINGS, "orders.py": OPEN, "config.py": "class Settings:\n    PREFIX = '/api'\n    def but(self, prefix): ...\nsettings = Settings().but('/v1')\n"}, ["GET /${settings.PREFIX}/open"]),
+    "a router of an own class that says nothing of an address": ({"main.py": f"{FAST}class ShopRouter(APIRouter):\n    def __init__(self, **more):\n        super().__init__(tags=['shop'], **more)\n{OWN}"}, ["GET /shop/open"]),
+    "Django's entries by keywords": (django("urlpatterns = [path(route='health/', view=views.listed), path(view=views.listed, route='orders/')]\n"), ["ALL /health/", "ALL /orders/"]),
+    "a list of Django with a name of its own": (
+        django("from shop.routes import shop_routes\nurlpatterns = [path('shop/', include(shop_routes))]\n", routes="from django.urls import path\nfrom shop import views\nshop_routes = [path('orders/', views.listed)]\n"), ["ALL /shop/orders/"]),
+    "routers of Django's REST framework by names of their own": (
+        django("from rest_framework import routers\nfrom shop.api import api\nstaff = routers.SimpleRouter()\nstaff.register('lines', views.listed)\nurlpatterns = [path('api/', include(api.urls)), path('staff/', include(staff.urls))]\n",
+               api="from rest_framework.routers import DefaultRouter\nfrom shop import views\napi = DefaultRouter()\napi.register('orders', views.listed)\n"), ["ALL /api/orders", "ALL /staff/lines"]),
+    "what a Django app hands out": (
+        django("from django.apps import apps\nurlpatterns = [path('shop/', apps.get_app_config('shop').urls)]\n",
+               apps="from django.apps import AppConfig\nfrom django.urls import path\nclass Shop(AppConfig):\n    name = 'shop'\n    def get_urls(self):\n        from shop import views\n        return [path('cart/', views.listed)]\n    @property\n    def urls(self):\n        return self.get_urls(), 'shop', 'shop'\n"),
+        ["ALL /shop/cart/"]),
+    "a socket in a list of routes": ({"main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Mount, Route, WebSocketRoute\nasync def feed(socket): ...\napp = Starlette(routes=[Mount('/api', routes=[Route('/users', feed), WebSocketRoute('/feed', feed)])])\n"}, ["GET /api/users", "WEBSOCKET /api/feed"]),
+    "an example that hangs up the product's router": (
+        {"main.py": "from fastapi import FastAPI\nfrom orders import router\napp = FastAPI()\napp.include_router(router, prefix='/orders')\n", "orders.py": OPEN, "examples/shop.py": "from fastapi import FastAPI\nfrom orders import router\napp = FastAPI()\napp.include_router(router, prefix='/example')\n"},
+        ["GET /orders/open"]),
+    "a router that only an example hangs up": ({"orders.py": OPEN, "examples/shop.py": "from fastapi import FastAPI\nfrom orders import router\napp = FastAPI()\napp.include_router(router, prefix='/example')\n"}, ["GET /example/open"]),
+    "a program that asks other servers": ({"main.py": "import requests\nfrom flask import Flask\nsession = requests.Session()\nsession.mount('https://', adapter)\napp = Flask(__name__)\n@app.get('/orders')\ndef listed(): ...\n"}, ["GET /orders"]),
+    **{f"an own function that only makes a router, {kind}": (hono(text), ["GET /orders/open"]) for kind, text in (
+        ("an arrow", "export const createRouter = () => new Hono<Env>({ strict: false });\n"), ("an arrow with a block", "export const createRouter = () => {\n  return new Hono<Env>();\n};\n"),
+        ("with a hook", "export function createRouter() {\n  return new OpenAPIHono<Env>({\n    defaultHook: (result, c) => {\n      if (!result.success) {\n        return c.json(result.error, 422);\n      }\n    },\n  });\n}\n"),
+        ("by a name", "export function createRouter(): Hono<Env> {\n  const router = new Hono<Env>();\n  router.use(logger());\n  return router;\n}\n"))},
+    "two routers of an own type of Go": (
+        golang('func main() {\n\troot := web.NewRouter()\n\tapi := web.NewRouter()\n\tapi.Get("/orders", list)\n\troot.Get("/health", ok)\n\troot.Mount("/api", api)\n\thttp.ListenAndServe(":80", root)\n}\n',
+               web="type Router struct{ mux chi.Router }\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(pattern, h) }\nfunc NewRouter() *Router {\n\tr := chi.NewRouter()\n\treturn &Router{mux: r}\n}\n"),
+        ["GET /api/orders", "GET /health"]),
+    **{f"a plugin of Fastify that says what it gives back, {text.split('(')[0]}": ({"package.json": FASTIFY, "src/server.ts": PLUGIN, "src/orders.ts": f"import type {{ FastifyInstance }} from 'fastify';\n{text}  app.get('/open', list);\n}}{after}\n"}, ["GET /orders/open"]) for text, after in (
+        ("export default async function orders(app: FastifyInstance): Promise<void> {\n", ""), ("const orders = async (app: FastifyInstance): Promise<void> => {\n", ";\nexport default orders;"))},
+    "routes that a typed function adds": ({"package.json": EXPRESS, "app.ts": "import express, { Express } from 'express';\nconst app = express();\nadd(app);\napp.listen(3000);\nfunction add(app: Express): void {\n  app.get('/orders', list);\n}\n"}, ["GET /orders"]),
+    "a router that an own function of Go gives back": (golang("func main() {\n\tr := web.New()\n\tr.Get(\"/orders\", list)\n\thttp.ListenAndServe(\":80\", r)\n}\n", web="func New() chi.Router {\n\tr := chi.NewRouter()\n\tr.Get(\"/health\", ok)\n\treturn r\n}\n"), ["GET /health", "GET /orders"]),
+}
+
+
+@pytest.mark.parametrize("case", RIGHT)
+def test_a_route_is_listed_with_the_address_that_answers(tmp_path, case):
+    files, expected = RIGHT[case]
+    certain, marked, gaps = routes(tmp_path, files)
+    assert ([one for one in certain if "${pattern}" not in one], [one for one in marked if "${pattern}" not in one], "What is hung up" in gaps) == (expected, [], False)
+
+
+SERVED = 'func main() {\n\tr := web.NewRouter()\n\tr.Get("/%s", list)\n\thttp.ListenAndServe(":80", r)\n}\n'
+OWN_TYPE = "type Router struct {\n\tmux chi.Router\n\tprefix string\n}\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(%spattern, h) }\nfunc NewRouter() *Router {\n\treturn %s\n}\n"
+# What can put an address in front that is not read, each with what is marked for it.
+MARKED = {
+    "Koa's prefix of a router that another file has": (koa("const router = require('./orders');\nrouter.prefix('/api');\n", orders="const Router = require('@koa/router');\nconst router = new Router();\nrouter.get('/open', list);\nmodule.exports = router;\n"), "GET /open"),
+    "Koa's prefix under a condition": (koa("const router = new Router();\nif (process.env.PROXY) {\n  router.prefix('/api');\n}\nrouter.get('/users', list);\n"), "GET /users"),
+    "a second prefix behind the routes": (koa("const router = new Router({ prefix: '/users' });\nrouter.get('/me', one);\nrouter.prefix('/api');\n"), "GET /users/me"),
+    "an own class with an address": ({"main.py": f"{FAST}class ShopRouter(APIRouter):\n    def __init__(self):\n        super().__init__(prefix='/v1')\n{OWN}"}, "GET /shop/open"),
+    "an own class of one with an address": ({"main.py": f"{FAST}class Base(APIRouter):\n    def __init__(self):\n        super().__init__(prefix='/v1')\nclass ShopRouter(Base):\n    pass\n{OWN}"}, "GET /shop/open"),
+    "an own function that is called like the package's": (
+        {"package.json": EXPRESS, "server.js": "const express = require('./express');\nconst app = express();\napp.get('/orders', list);\napp.listen(3000);\n", "express.js": "const make = require('express');\nmodule.exports = function express() {\n  const app = make();\n  make().use('/api', app);\n  return app;\n};\n"}, "GET /orders"),
+    "an own function of Go that gives a group": (golang("func main() {\n\tr := web.New()\n\tr.GET(\"/orders\", list)\n\tweb.Run()\n}\n", "github.com/gin-gonic/gin", web="var e = gin.New()\nfunc New() *gin.RouterGroup {\n\treturn e.Group(\"/api\")\n}\nfunc Run() { e.Run() }\n"), "GET /orders"),
+    "an own function of Go that hangs up what it gives": (golang("func main() {\n\tr := web.NewRouter()\n\tr.Get(\"/orders\", list)\n\thttp.ListenAndServe(\":80\", web.Root)\n}\n", web="var Root = chi.NewRouter()\nfunc NewRouter() chi.Router {\n\tr := chi.NewRouter()\n\tRoot.Mount(\"/api\", r)\n\treturn r\n}\n"), "GET /orders"),
+    "a router below an entry of another": (
+        django("from rest_framework_nested import routers\nrouter = routers.SimpleRouter()\nlines = routers.NestedSimpleRouter(router, 'orders', lookup='order')\nlines.register('lines', views.listed)\nurlpatterns = [path('api/', include(lines.urls))]\n"), "ALL /api/lines"),
+    "an own function that hangs up what it makes": (hono("export const root = new Hono();\nexport function createRouter() {\n  const router = new Hono();\n  root.route(V1, router);\n  return router;\n}\n"), "GET /orders/open"),
+    "an own function that gives one of two": (hono("export function createRouter(live) {\n  if (live) return new Hono();\n  return other;\n}\n"), "GET /orders/open"),
+    "two own functions that call each other": (hono("export function createRouter() {\n  return Router();\n}\nfunction Router() {\n  return createRouter();\n}\n"), "GET /orders/open"),
+    "an own type of Go with an address": (golang(SERVED % "orders", web=OWN_TYPE % ("", '&Router{mux: chi.NewRouter(), prefix: "/api"}')), "GET /orders"),
+    "an own type of Go whose method has an address": (golang(SERVED % "orders", web=OWN_TYPE % ('"/api" + ', "&Router{mux: chi.NewRouter()}")), "GET /orders"),
+}
+
+
+@pytest.mark.parametrize("case", MARKED)
+def test_an_address_that_may_begin_elsewhere_is_marked(tmp_path, case):
+    files, expected = MARKED[case]
+    certain, marked, gaps = routes(tmp_path, files)
+    assert ([one for one in certain if "${pattern}" not in one], marked) == ([], [expected]) and "may lack the beginning" in gaps
+
+
+ECHO, MUX = "github.com/labstack/echo/v4", "github.com/gorilla/mux"
+GROUP = "func main() {\n\te := echo.New()\n%s\tg := e.Group(\"/users\")\n\tg.GET(\"/\", list)\n\tg.GET(\"/all\", list)\n\tg.POST(\"\", add)\n\te.Start(\":80\")\n}\n"
+SUB = "func main() {\n\tr := mux.NewRouter()%s\n\ts := r.PathPrefix(\"/users\").Subrouter()\n\ts.HandleFunc(\"/\", list).Methods(\"GET\")\n\thttp.ListenAndServe(\":80\", r)\n}\n"
+SCOPE = "use actix_web::{web, App, HttpServer};\nasync fn main() {\n    HttpServer::new(|| App::new()%s.service(web::scope(\"/users\").route(\"/\", web::get().to(list)).route(\"\", web::post().to(add)))).run().await;\n}\n"
+AIOHTTP = "from aiohttp import web\nsub = web.Application()\nsub.router.add_get('/', listed)\napp = web.Application(%s)\napp.add_subapp('/users', sub)\nweb.run_app(app)\n"
+SLASHED = f"{FAST}router = APIRouter()\n@router.get('/')\ndef listed(): ...\n@router.post('')\ndef add(): ...\napp = FastAPI(%s)\napp.include_router(router, prefix='/users')\n"
+
+
+@pytest.mark.parametrize("files,expected", [
+    (golang(GROUP % "", ECHO), ["GET /users/", "GET /users/all", "POST /users"]), (golang(GROUP % "\te.Pre(middleware.RemoveTrailingSlash())\n", ECHO), ["GET /users", "GET /users/all", "POST /users"]),
+    (golang(SUB % "", MUX), ["GET /users/"]), (golang(SUB % ".StrictSlash(true)", MUX), ["GET /users"]),
+    ({"Cargo.toml": '[package]\nname = "shop"\n', "src/main.rs": SCOPE % ""}, ["GET /users/", "POST /users"]), ({"Cargo.toml": '[package]\nname = "shop"\n', "src/main.rs": SCOPE % ".wrap(NormalizePath::trim())"}, ["GET /users", "POST /users"]),
+    ({"main.py": AIOHTTP % ""}, ["GET /users/"]), ({"main.py": AIOHTTP % "middlewares=[web.normalize_path_middleware()]"}, ["GET /users"]),
+    ({"main.py": SLASHED % "redirect_slashes=False"}, ["GET /users/", "POST /users"]), ({"main.py": SLASHED % ""}, ["GET /users", "POST /users"])],
+    ids=["Echo", "Echo without the slash", "gorilla", "gorilla with both", "actix", "actix without the slash", "aiohttp", "aiohttp with both", "FastAPI without redirects", "FastAPI"])
+def test_a_slash_at_the_end_shows_where_nothing_else_answers(tmp_path, files, expected):
+    assert routes(tmp_path, files)[0] == expected
+
+
+ONE = "@app.get('/orders')\ndef listed(): ...\n"
+HUNG = "What is hung up at %s was not found"
+SEEN = "Not every route could be read in %s"
+
+
+@pytest.mark.parametrize("files,expected,said", [
+    ({"main.py": f"from fastapi import FastAPI\nfrom prometheus_client import make_asgi_app\nmetrics = make_asgi_app()\napp = FastAPI()\napp.mount('/metrics', metrics)\n{ONE}"}, ["GET /orders"], HUNG % "main.py:5"),
+    ({"main.py": f"from flask import Flask\nfrom flask_dance.contrib.github import make_github_blueprint\nblueprint = make_github_blueprint()\napp = Flask(__name__)\napp.register_blueprint(blueprint, url_prefix='/login')\n{ONE}"}, ["GET /orders"], HUNG % "main.py:5"),
+    ({"main.py": f"from fastapi import FastAPI\nfrom fastapi_users import FastAPIUsers\nusers = FastAPIUsers(manager, [])\napp = FastAPI()\napp.include_router(users.get_auth_router(jwt), prefix='/auth')\n{ONE}"}, ["GET /orders"], HUNG % "main.py:5"),
+    (django("from django.contrib.admin import AdminSite\nsite = AdminSite(name='intranet')\nurlpatterns = [path('admin/', site.urls), path('orders/', views.listed)]\n"), ["ALL /orders/"], HUNG % "config/urls.py:5"),
+    ({"main.py": f"from fastapi import FastAPI\nfrom fastapi.staticfiles import StaticFiles\napp = FastAPI()\napp.mount('/static', StaticFiles(directory='static'))\n{ONE}"}, ["GET /orders", "GET /static/*"], ""),
+    ({"main.py": f"from flask import Flask\nfrom flask_sqlalchemy import SQLAlchemy\ndb = SQLAlchemy()\napp = Flask(__name__)\ndb.init_app(app)\n{ONE}"}, ["GET /orders"], ""),
+    ({"main.py": f"from fastapi import FastAPI\napp = FastAPI()\n{ONE}app.get('/users')(everyone)\n"}, ["GET /orders"], SEEN % "main.py (see get)"),
+    ({"main.py": f"from flask import Flask\napp = Flask(__name__)\n{ONE}app.route('/users', methods=['GET'])(everyone)\n"}, ["GET /orders"], SEEN % "main.py (see route)"),
+    ({"package.json": FASTIFY, "server.js": "const app = require('fastify')();\napp.register(require('@fastify/cors'), { origin: true });\napp.register(require('@fastify/static'), { root: '/www', prefix: '/public/' });\napp.get('/orders', list);\napp.listen({ port: 3000 });\n"}, ["GET /orders"], HUNG % "server.js:3"),
+    ({"package.json": FASTIFY, "server.js": "const app = require('fastify')();\napp.register(require('@fastify/cors'), { origin: true });\napp.register(require('@fastify/jwt'), { secret: key });\napp.get('/orders', list);\napp.listen({ port: 3000 });\n"}, ["GET /orders"], ""),
+    (koa("const router = new Router();\nrouter.get('/orders', list);\nrouter.redirect('/old', '/orders');\n"), ["GET /orders"], SEEN % "app.js (see redirect)"),
+    (koa("const router = new Router();\nrouter.get('/orders', list);\nrouter.register('/raw', ['GET'], list);\n"), ["GET /orders"], SEEN % "app.js (see register)"),
+    (controller(extends=" extends Base", marks="import { Base } from './base';\n") | {"src/base.ts": "import { Get } from '@nestjs/common';\nexport class Base {\n  @Get(':id')\n  one() {}\n}\n"}, ["GET /cats/all"], SEEN % "src/base.ts (see Get)"),
+    (controller(marks="import { Open } from './open';\n", more="  @Open('new')\n  latest() {}\n") | {"src/open.ts": "import { applyDecorators, Get, SetMetadata } from '@nestjs/common';\nexport const Open = (path: string) => applyDecorators(Get(path), SetMetadata('open', true));\n"}, ["GET /cats/all"], SEEN % "src/open.ts (see Get)"),
+    (controller(start="app.getHttpAdapter().get('/ping', pong);\n"), ["GET /cats/all"], SEEN % "src/main.ts (see get)"),
+    (controller(marks="import { Options } from '@nestjs/common';\n", more="  @Options()\n  asked() {}\n"), ["GET /cats/all"], ""),
+    (controller(), ["GET /cats/all"], "")],
+    ids=["an application of a package", "a blueprint of a package", "a router of a package", "Django's own pages", "files", "an extension", "a decorator called", "a route of Flask called", "a plugin with an address", "plugins without one", "Koa's redirect", "Koa's register", "a method of a base", "an own decorator", "the server below", "what a browser asks first", "nothing"])
+def test_a_route_that_is_not_read_is_said(tmp_path, files, expected, said):
+    certain, marked, gaps = routes(tmp_path, files)
+    assert (certain, marked) == (expected, []) and said in gaps and (bool(said) or not gaps)

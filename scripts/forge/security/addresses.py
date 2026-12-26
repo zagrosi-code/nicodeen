@@ -19,6 +19,9 @@ SPREAD = re.compile(r"\s*(?:\*\*|\.\.\.)\s*(?P<name>[\w$.]*)")
 MAY_BEGIN = re.compile(r"[\"'](?:@koa/|koa|elysia)")  # Express's `Router(options)` takes no address.
 TAKES = re.compile(r"(?:\b(?:\w*(?:Router|Blueprint)|Elysia))\s*(?:<[^()]*>\s*)?\Z")  # What takes the address with which it begins; an application takes none.
 
+NOTHING = re.compile(r"\s*(?:None|null|undefined)\s*\Z")
+PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address, or put one in front of a router.
+
 SETTING = re.compile(r"\b(?:(?:process|import\.meta|Deno|Bun)\.env|env)\b")
 
 
@@ -27,18 +30,18 @@ def join_address(prefix: str, path: str) -> str:
 
 
 def beginning(code: Code, opening: int) -> str:
-    """The address with which a router begins, as the call says that makes it: `new Router({ prefix: "/orders" })`, `APIRouter(prefix="/orders")`. What may
-    say one that this file doesn't show, as in `new Router(options)`, stands in it by its name."""
+    """The address with which a router begins, as the call says that makes it: `new Router({ prefix: "/orders" })`, `Router({ base: "/orders" })`,
+    `APIRouter(prefix="/orders")`. What may say one that this file doesn't show, as in `new Router(options)`, stands in it by its name."""
     maker, found = code.bare[max(0, opening - 60):opening], ""
     for span in code.parts(opening):
         if code.python:
-            if key := PREFIXED.match(code.bare, *span):
+            if (key := PREFIXED.match(code.bare, *span)) and not NOTHING.match(code.bare, key.end(), span[1]):
                 found = "".join(addresses(code, key.end(), span[1], True)[:1]) if not key["path"] or maker.rstrip().endswith("amespace") else found
             elif (spread := SPREAD.match(code.bare, *span)) and TAKES.search(maker):
                 found = f"${{{spread['name'] or 'options'}}}"
         elif code.bare[span[0]] == "{":
             for start, end in code.parts(span[0]):
-                if key := re.compile(r"[\"']?prefix[\"']?\s*(?P<sign>:|\Z)").match(code.text, start, end):
+                if (key := re.compile(r"[\"']?(?:prefix|base)[\"']?\s*(?P<sign>:|\Z)").match(code.text, start, end)) and not NOTHING.match(code.bare, key.end(), end):
                     found = "".join(addresses(code, key.end() if key["sign"] else start, end, True)[:1])
                 elif (spread := SPREAD.match(code.bare, start, end)) and TAKES.search(maker):
                     found = f"${{{spread['name'] or 'options'}}}"

@@ -34,6 +34,7 @@ _OPEN = {False: re.compile(r"(?:[-=.,?:&|+*/%<>!\\]|\b(?:await|new|and|or|not|in
          True: re.compile(r"(?:[=.,?:&|*/%<\\]|(?<!-)-|(?<!\+)\+|(?<=[=\s])>|\b(?:await|new|in|of|as|satisfies|instanceof|typeof|extends|implements|async|else))[ \t]*$")}
 _ON = re.compile(r"\s*(?:[-=.,?:&|+*/%<>{]|(?:as|satisfies|instanceof|in|and|or|extends|implements)\b)")  # and what begins one that goes on with the line above.
 _BLANK = re.compile(r"\s*")
+_STAYS = re.compile(r"\s*(?:[)\]]|(?:else|elif|except|finally)\b|_+(?:\s*$|[\"']))")  # What belongs to the block above, though it stands no deeper than its beginning.
 _MARK = re.compile(r"\s*@[\w$.]+\s*(?:<[^(){};]*>\s*)?")
 _MARKS = re.compile(r"\s*(?:@[\w$.]+\s*(?:<[^(){};]*>\s*)?(?:\(\s*\)\s*)?)+")  # A line on which nothing but decorators stands.
 _LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
@@ -329,6 +330,8 @@ class Code:
         if (text := self.string_end(line)) is not None:
             return text
         last = self._blanks(line)
+        if self.python and self.bare[last - 1:last] == ":" and next(self.around(line), None) is None:  # What `if ready:` has below it is a block of its own.
+            return -1
         on = last <= start or _OPEN[self.script].search(self.bare, max(start, last - 40), last) or not self.python and _ON.match(self.bare, line)
         return _BLANK.match(self.bare, line).end() if on else -1
 
@@ -338,17 +341,20 @@ class Code:
         return self.script and (bool(_CLASS.match(front)) or len(_TYPES.findall(front)) > front.count(">"))
 
     def _indented(self, start: int, longest: int) -> str:
-        first = self.text.rfind("\n", 0, start) + 1
-        at, depth, opened = first, None, False
-        for line in self.bare[first:first + longest].splitlines(keepends=True):
-            indent = len(line) - len(line.lstrip())
-            depth = indent if depth is None else depth
-            # A line inside a string that spans several is covered up to its end, and may stand anywhere.
-            if opened and line.strip() and indent <= depth and not line.lstrip().startswith((")", "]")) and not re.match(r"_+(?:\s*$|[\"'])", line):
-                break
-            opened = opened or bool(re.match(r"\s*(?:async\s+def|def|class)\b", line))
-            at += len(line)
-        return self.text[first:at]
+        """A statement of Python from the beginning of its line, with the function below its marks and with all that is indented below that."""
+        first = begin = self.text.rfind("\n", 0, start) + 1
+        end, limit = self.until(start), first + longest
+        while end < min(len(self.bare), limit) and self.bare[begin:end].lstrip()[:1] in ("", "@"):
+            begin, end = end + 1, self.until(end + 1)
+        head = self.bare[begin:end]
+        if head.rstrip().endswith(":"):
+            depth = len(head) - len(head.lstrip())
+            for line in self.bare[end:limit].splitlines(keepends=True):
+                # A line inside a string that spans several is covered up to its end, and may stand anywhere.
+                if line.strip() and len(line) - len(line.lstrip()) <= depth and not _STAYS.match(line):
+                    break
+                end += len(line)
+        return self.text[first:min(end, limit)]
 
 
 def decoded(raw: bytes, largest: int = LARGEST) -> str:

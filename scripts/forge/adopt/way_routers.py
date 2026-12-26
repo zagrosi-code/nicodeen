@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import functools
-import itertools
 from pathlib import PurePosixPath
 import re
 from typing import NamedTuple
@@ -19,6 +18,7 @@ from ..security import meanings as _meanings
 from ..security import python_routes as _python_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
+from ..security import script_names as _script_names
 from ..security import script_routes as _script_routes
 from . import way_holders as _holders
 from .way import Project
@@ -28,7 +28,16 @@ PY_ROUTER = re.compile(rf"^[ \t]*(?:self\.)?(?P<name>\w+)\s*(?::[^=\n]{{1,80}})?
 PY_WAITS = re.compile(r"Router|Blueprint|amespace|RouteTableDef|^Api$|Ninja")
 MAKES = re.compile(r"Router\b|\b(?:[eE]xpress|Application|Hono|OpenAPIHono|[fF]astify\w*|Elysia|Koa\w*|polka|restify)\b|\brequire\([^()\n]*\)\s*\(")  # Without one of these no script makes a router.
 EXPRESS = re.compile(r"\b(?:express|koa|koa-router|@koa/router)\b")
+GO_CALLS = re.compile(r"[\w.]+(?:\[[^\[\]\n]*\])?\(")
 GO_MAKES = re.compile(r"[\w.]+\.(?:NewRouter|NewServeMux|NewMux|Default|New)\(")
+GO_GIVES = re.compile(r"\breturn\b[ \t]*")
+GO_INSIDE = re.compile(r"\bfunc[ \t]*\([^{};\n]*\Z")  # What stands in front of a function that has no name.
+GO_OWN = re.compile(r"&?(?P<type>\w+)(?:\[[^\[\]\n]*\])?\{")  # `&Router{mux: chi.NewRouter()}`
+RETURNS = re.compile(r"(?<![\w$.])return\b")
+ARROW = re.compile(r"[^;{}]*?=>(?!\s*\{)")
+VERBS = "get|post|put|patch|delete|del|all|any|head|options|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Get|Post|Put|Patch|Delete|Head|Any|HandleFunc"
+ADDS = re.compile(rf"\.\s*(?:{VERBS})\s*\(\s*\Z")  # A route's own address stands behind it, and in front of nothing else.
+HANGS = re.compile(r"\.\s*(?:route|mount|register|group|Route|Mount|Group|Handle|With|Subrouter)\s*\(")
 IN_FRONT = re.compile(r"(?:[\w$]+\s*\??\.\s*)*$")
 ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
 SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
@@ -36,12 +45,10 @@ TABLED = re.compile(r"\b(?:(?:re_)?path|url|i18n_patterns)\s*\Z")  # How an entr
 STARTS = re.compile(r"(?:(?<![\w$])(?P<name>[\w$]+)\s*(?::[^=;(){}\n]{1,80})?=\s*)?(?:await\s+)?\bNestFactory\s*\.\s*create\s*(?:<[^(){};]{1,200}>\s*)?(?P<open>\()")
 SERVER = re.compile(r"\b(?:(?:create|use)(?:Express|Koa)Server|createExecutor)\s*(?P<open>\()")  # Of routing-controllers.
 NEST = re.compile(r"\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
-CLOSED = r"(?:[;{{}}]|(?<!\belse)(?<=[\w$)\]\"'`])[^\S\n]*\n)\s*(?P<what>(?:(?:await|void|return)\s+)?{0}\s*\.\s*close\s*\()"  # A statement that closes a server.
 TRIED = re.compile(r"(?:[^/]+/)*?(?:(?:(?:[\w.-]*[-_.])?e2e(?:[-_.][\w.-]*)?|cypress|playwright)/|testing/(?!(?:src/)?main\.))")  # Where servers start for tests, beside the folders of `is_test_path`, and not an application of that name.
 SET_UP = re.compile(r"\s*[?!]?\s*\.\s*(?:close|init|resolve|select|flushLogs|(?:use|set|enable)\w*|get(?!\s*[(<]\s*HttpAdapterHost\b))\s*[(<]")  # What lets no server answer.
 DESCRIBED = re.compile(r"SwaggerModule\s*\.\s*\w+")
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")
-DEEP = 100  # Brackets around a call that are looked at.
 
 
 class Nest(NamedTuple):
@@ -52,6 +59,12 @@ class Nest(NamedTuple):
     apart: list[tuple[str, int]]
     bare: list[tuple[str, int]]
     listed: set[str]
+
+
+def _silent(code: _scanned_code.Code, start: int, end: int) -> bool:
+    """Whether a function says no address, but those of its own routes, and hangs up nothing."""
+    said = (match.start() for match in _addresses.PLACED.finditer(code.text, start, end))
+    return not HANGS.search(code.bare, start, end) and all(ADDS.search(code.bare, max(0, at - 40), at) for at in said)
 
 
 def nest(project: Project) -> Nest:
@@ -68,7 +81,7 @@ def nest(project: Project) -> Nest:
             begun += starts
         for match in NEST.finditer(code.bare):
             spans = code.parts(match.start("open")) if match["open"] else []
-            sure = sure and bool(spans) and not _sometimes(code, match.start("open"))
+            sure = sure and bool(spans) and not _meanings.sometimes(code, match.start("open"))
             prefixes.update(project.known(path, name, match.start()).strip("/") for path in (_addresses.addresses(code, *spans[0], True) or ["${}"] if spans else ()))
             if len(spans) > 1 and (code.bare[spans[1][0]] != "{" or "exclude" in code.entries(spans[1][0])):
                 apart.append((name, code.line(match.start())))
@@ -93,15 +106,6 @@ def _served(project: Project) -> tuple[set[str], bool]:
                 sure, read = sure and certain, read + bool(prefix)
                 prefixes.update(project.known(path, name, match.start()).strip("/") for path in (_addresses.addresses(code, *prefix, True) or ["${}"] if prefix else [""]))
     return prefixes, sure or read == sum(project.sources.read(name).text.count("routePrefix") for name, text in project.sources.code.items() if "routePrefix" in text)
-
-
-def _sometimes(code: _scanned_code.Code, opening: int) -> bool:
-    """Whether a call runs only in some cases of its function: `if (live) app.setGlobalPrefix("api")`. One that stands too deep to tell counts as such."""
-    if len(around := list(itertools.islice(code.around(opening), DEEP + 1))) > DEEP:
-        return True
-    within = _meanings.function_around(code, opening)[0]
-    places = [code.begins(opening), *(one for one in around if one > within and code.bare[one] == "{")]
-    return any(_constants.controlled(code, at) or re.search(r"(?:\belse|&&|\|\||[?:])\s*\Z", code.bare[max(0, at - 40):at]) for at in places)
 
 
 def _always(code: _scanned_code.Code, at: int, function: int) -> bool:
@@ -144,7 +148,7 @@ def _begun(project: Project, name: str, code: _scanned_code.Code) -> Iterator[tu
         start, end = _meanings.function_around(code, match.start())
         body, on, behind = code.bare[start:end], re.escape(match["name"] or ""), code.end(match.start("open")) + 1
         calls = set(re.findall(rf"(?<![\w$.]){on}\s*\.\s*(\w+)\s*\(", body) if on else re.findall(r"\A\s*\)*\s*\.\s*(\w+)\s*\(", code.bare[behind:behind + 80]))
-        closed = bool(on) and any(_always(code, start + one.start("what"), start) for one in re.finditer(CLOSED.format(on), body))
+        closed = bool(on) and any(_always(code, start + one.start("what"), start) for one in re.finditer(rf"{_meanings.BEGINS}(?P<what>(?:(?:await|void|return)\s+)?{on}\s*\.\s*close\s*\()", body))
         if closed and not _holders.exported(code, match.start("name")) and _unused(project, name, match["name"], match.start("name")):
             continue
         handed = times > body.count("setGlobalPrefix") and bool(on) and bool(re.search(rf"[(,]\s*{on}\s*[,)]", body))
@@ -261,15 +265,44 @@ class Routers:
         return file.endswith(".go") and self.sources.go.imports(file).get(word) == "net/http" and not any(".DefaultServeMux" in text for text in self.sources.code.values())
 
     def made_at(self, file: str, start: int, name: str = "", place: int = -1) -> Made | None:
-        """The router that a call makes which begins here."""
+        """The router that a call makes which begins here, if that call says all of its address: `NestedSimpleRouter(users, "users")` stands below another's."""
         code = self.sources.read(file)
         start = re.compile(r"(?:await\s+)?").match(code.bare, start).end()
-        if file.endswith(".py"):
-            made = PY_MAKER.match(code.bare, start)
-            return Made(file, start, code.end(made.start("open")) + 1, bool(PY_WAITS.search(made["maker"])), name, place=place) if made else None
-        made = _route_files.MAKER.match(code.text, start)
-        waits = bool(made) and "Router(" in made[0] and bool(EXPRESS.search(code.text) or EXPRESS.search(self.project.above(file)))
-        return Made(file, start, code.end(made.end() - 1) + 1, waits, name, place=place) if made else None
+        made = PY_MAKER.match(code.bare, start) if code.python else _route_files.MAKER.match(code.text, start)
+        if not made or made[0].rpartition(".")[2].startswith("Nested") or not self._plain(file, made[0], start):
+            return None
+        waits = bool(PY_WAITS.search(made["maker"])) if code.python else "Router(" in made[0] and bool(EXPRESS.search(code.text) or EXPRESS.search(self.project.above(file)))
+        return Made(file, start, code.end(made.end() - 1) + 1, waits, name, place=place)
+
+    @functools.cache
+    def _plain(self, file: str, called: str, at: int, steps: int = 4) -> bool:
+        """Whether what a file calls so to make a router comes from a package, or is a class of the project that says nothing of an address, and extends none that
+        does: `class ShopRouter(APIRouter)` can put `/api` in front of all its routes. A function can do so as well."""
+        called = re.sub(r"\Anew\s+|\s*(?:<[^()]*>\s*)?\(\Z", "", called)
+        if not re.fullmatch(r"[\w$.]+", called):
+            return True  # `require("koa-router")()`
+        if not (place := self.sources.place(called, file, at)):
+            head, module = called.partition(".")[0], self.sources.modules.imports(file).get(called.partition(".")[0], ("", ""))[0]
+            return bool(module) and not module.startswith("/") and len(_meanings.near(self.sources.read(file), head, at)) < 2 or called.rpartition(".")[2] not in self.sources.defined
+        code = self.sources.read(place[0])
+        if not steps or not (kind := _script_names.CLASS.match(code.bare, place[1])):
+            return steps > 0 and code.script and self._gives(*place, steps)
+        return not _addresses.PLACED.search(code.block(place[1]), kind.end() - place[1]) and all(self._plain(place[0], base, place[1], steps - 1) for base in re.findall(r"[\w$.]+", kind["bases"] or kind["base"] or ""))
+
+    def _gives(self, file: str, at: int, steps: int) -> bool:
+        """Whether a function of a script makes the router that it gives back, and says nothing of an address: `const createRouter = () => new Hono<Env>()`."""
+        code, opening = self.sources.read(file), _holders.bare_open(self.sources.read(file), at)
+        close = _meanings.ends(code, opening) if opening is not None and opening < at + len(code.block(at)) else None
+        if close is None:
+            return False
+        arrow = ARROW.match(code.bare, code.closing[opening] + 1)
+        given = [arrow.end()] if arrow else [one.end() for one in RETURNS.finditer(code.bare, opening, close) if _meanings.function_around(code, one.start())[1] == close]
+        start = _meanings.behind(code, given[0]) if len(given) == 1 and _silent(code, code.closing[opening], close) else None
+        if start is not None and (word := re.compile(r"[\w$]+(?=\s*(?:[;}\n]|\Z))").match(code.bare, start)):
+            one = _meanings.giver(code, word[0], start)
+            start = _constants.value(code, one.end) if one and one.how == "assigned" else None
+        made = _route_files.MAKER.match(code.text, start) if start is not None else None
+        return bool(made) and self._plain(file, made[0], start, steps - 1)
 
     def _maker_go(self, file: str, word: str, at: int) -> Made | None:
         code, name = self.sources.read(file), word.rpartition(".")[2].strip()
@@ -286,8 +319,35 @@ class Routers:
             near = {other: self.sources.read(other) for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())}
             places = [(other, match.end() if match["key"] else _constants.value(there, match.end())) for other, there in near.items()
                       for match in re.finditer(rf"(?<!\w){re.escape(name)}(?:(?P<key>\s*:(?!=)\s*)|(?=[ \t]*(?:,[ \t]*[\w.*]+[ \t]*)*:?=(?!=)))", there.bare)]
-        made = GO_MAKES.match(self.sources.read(places[0][0]).bare, places[0][1]) if len(places) == 1 and places[0][1] is not None else None
-        return Made(*places[0], self.sources.read(places[0][0]).end(made.end() - 1) + 1, False, name) if made else None
+        return self._made_go(*places[0], name) if len(places) == 1 and places[0][1] is not None else None
+
+    @functools.cache
+    def _made_go(self, file: str, start: int, name: str, steps: int = 4) -> Made | None:
+        """The router that a call makes which begins here, or the function of the project that is called and has one place where it gives a router back."""
+        code = self.sources.read(file)
+        if not steps or not (call := GO_CALLS.match(code.bare, start)):
+            return None
+        if not (places := self.sources.go.called(file, call.end() - 1)):
+            head = call[0].partition(".")[0]
+            own = self.sources.go.package(head, file) is not None or _meanings.near(code, head, start)
+            return Made(file, start, code.end(call.end() - 1) + 1, False, name) if GO_MAKES.match(code.bare, start) and not own else None
+        own, there, (at, *others) = places[0][0], self.sources.read(places[0][0]), [place for _, place in places]
+        opened = there.bare.find("{", at)
+        given = [match.end() for match in GO_GIVES.finditer(there.bare, opened, there.end(opened)) if not any(GO_INSIDE.search(there.bare, opened, one) for one in there.around(match.start()) if one > opened)]
+        if others or len(given) != 1:
+            return None
+        here, silent = Made(file, start, code.end(call.end() - 1) + 1, False, name), _silent(there, opened, there.end(opened))
+        if literal := GO_OWN.match(there.bare, given[0]):
+            return here if silent and self._passes(own, literal["type"]) else None
+        word = re.compile(r"\w+(?=[ \t]*[\n}])").match(there.bare, given[0])
+        made = self._maker_go(own, word[0], given[0]) if word else self._made_go(own, given[0], "", steps - 1)
+        return here if made and silent and not made.taken and made.file == own and opened < made.start < there.end(opened) else made
+
+    def _passes(self, file: str, kind: str) -> bool:
+        """Whether no method by which a type of Go adds a route says an address, which it could put in front."""
+        method = re.compile(rf"\bfunc[ \t]*\([^(){{}}\n]*\b{kind}\b[^(){{}}\n]*\)[ \t]*(?:{VERBS}|Handle|Methods?|Route|Group)\([^\n]*\{{")
+        near = [self.sources.read(one) for one in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())]
+        return not any(re.search(r"[\"`](?:[A-Z]+ )?/\w", code.text[match.end():code.end(match.end() - 1)]) for code in near for match in method.finditer(code.bare))
 
     @functools.cache
     def go_scopes(self, file: str) -> list[_scanned_code.Scope]:

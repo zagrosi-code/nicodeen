@@ -56,7 +56,7 @@ class Whole(Hangers):
             return not held
         made = self.routers.maker(file, word, at)
         passed = self._known(made, bool(held)) if made and (held or not made.waits) else None
-        return (passed is not None and passed <= {(one.near, one.given) for one in held}
+        return (passed is not None and {one for one in passed if self._counts(one[0], file)} <= {(one.near, one.given) for one in held}
                 and (made.taken or all((one.near, one.given) in passed for one in held if one.given >= 0)))  # And not `shop.app`, read as the `app` of another.
 
     @functools.cached_property

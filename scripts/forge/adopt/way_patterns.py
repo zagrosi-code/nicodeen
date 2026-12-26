@@ -182,7 +182,7 @@ GAPS = tuple((what, re.compile(files), _fits(content, *words) if isinstance(cont
     *(("Addresses that all pages have in front", *front) for front in FRONTS), *((*row, "") for row in (
     ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
-    ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,(?:[^;()]|\((?:[^()]|\([^()]*\))*\))*?\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer)\b",
+    ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,(?:[^;()]|\((?:[^()]|\([^()]*\))*\))*?\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer|ExpressAuth|createYoga|apiReference|serve(?=\(\s*\{))\b|\w\.build(?:Authenticated)?Router\(",
      "read what it adds there"),
     ("Messages that another library may hand over", r"\.go$", r"\.(?:(?:P?Subscribe|Consume|ReceiveMessage)\(\s*(?:\w+\.)*(?:[cC]tx|[cC]ontext)\b|Consume\(\s*func\b)", "read what each Subscribe and Consume listens to"),
     ("Jobs that a timer repeats", r"\.go$", r"\btime\.(?:NewTicker|Tick)\(", "read what each one starts"),

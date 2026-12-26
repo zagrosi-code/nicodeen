@@ -27,8 +27,11 @@ INSIDE = re.compile(r"^[ \t]+(?:async\s+)?def\s+(?P<name>\w+)", re.MULTILINE)
 CLASS = re.compile(r"(?<![\w.@])class\s+\w")
 ACTION = re.compile(r"^[ \t]*@(?:\w+\.)*(?:action|detail_route|list_route)\b", re.MULTILINE)  # It has an address of its own.
 CALLED_BY_DJANGO = re.compile(r"(?:dispatch|setup|initial|test_func|has_permission|check_\w+|get_(?:queryset|object|permissions|authenticators|permission_required))$")  # Whatever the method.
-DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>\w*[rR]outer\.register))(?P<open>\()")
-DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\bdef get_urls\(")
+DJANGO = re.compile(r"\b(?:(?:re_)?path|url|(?P<set>(?P<on>\w+)\.register))(?P<open>\()")
+SETS = re.compile(r"\b(?P<name>\w+)[ \t]*(?::[^=\n]{1,80})?=[ \t]*(?:\w+\.)*\w*Router\w{0,40}\(")  # `api = DefaultRouter()`
+DJANGO_FILE = re.compile(r"\burlpatterns\b|\brouter\.register\(|\brest_framework\w*(?:\.routers\b|[ \t]+import\b[^\n]{0,200}\brouters\b)|\bdef get_urls\(|\bfrom[ \t]+django\.(?:conf\.)?urls[ \t]+import\b(?:[ \t]*\([^()]{0,800}|[^\n(]{0,400})\b(?:(?:re_)?path|url)\b")
+KEYWORD = re.compile(r"\w+\s*=(?!=)\s*")
+NAMED_PART = re.compile(r"(?:(?P<address>route|regex|prefix)|view|viewset)\s*=(?!=)\s*")
 PLAIN_VIEW = re.compile(r"^(?:(?:include|RedirectView|TemplateView|static|serve)(?!\w)|admin(?:\.site\b|$)|self\.(?:\w+\.)*urls$)")
 HANDED_OVER = re.compile(r"\.as_view\(\s*\{([^}]*)")  # `Orders.as_view({"get": "list"})`
 TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
@@ -38,6 +41,13 @@ TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
 def django(code: Code) -> bool:
     """Whether a file has a table of Django's addresses."""
     return code.python and bool(DJANGO_FILE.search(code.bare))
+
+
+def tables(code: Code) -> Iterator[re.Match[str]]:
+    """The calls that put an address into Django's tables, or into a router of its REST framework."""
+    if django(code):
+        made = {match["name"] for match in SETS.finditer(code.bare)}
+        yield from (match for match in DJANGO.finditer(code.bare) if not match["set"] or match["on"].lower().endswith("router") or match["on"] in made)
 
 
 def decorated(code: Code) -> Iterator[tuple[list[re.Match[str]], re.Match[str]]]:
@@ -50,6 +60,17 @@ def decorated(code: Code) -> Iterator[tuple[list[re.Match[str]], re.Match[str]]]
             yield group, written
         if written or not FURTHER.match(code.bare, after):
             group = []
+
+
+def django_parts(code: Code, opening: int) -> list[tuple[int, int]]:
+    """The address and the view that an entry of Django's tables names, `path("cart/", cart)` or `path(view=cart, route="cart/")`, in this order."""
+    plain, named = [], {}
+    for start, end in code.parts(opening):
+        if key := NAMED_PART.match(code.bare, start, end):
+            named[key["address"] is None] = key.end(), end
+        elif not KEYWORD.match(code.bare, start, end):
+            plain.append((start, end))
+    return [part for part in (named.get(False) or (plain.pop(0) if plain else None), named.get(True) or (plain.pop(0) if plain else None)) if part]
 
 
 def django_address(code: Code, start: int, end: int, sure: bool) -> str | None:
@@ -151,15 +172,15 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         asks = held(bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip().rstrip("."), match.start())
         rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)])]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
-        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)])) or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
+        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)])) or ("WEBSOCKET" if "websocket" in match[0].lower() else "") or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
         for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:
                 yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
                            f"{code.settled(match.start(), code.end(opening) + 1, opening, idle=behind.idle)}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
-    for match in DJANGO.finditer(bare) if django(code) else ():
-        spans = code.parts(match.start("open"))
+    for match in tables(code):
+        spans = django_parts(code, match.start("open"))
         if len(spans) < 2 or not WORD.search(bare, *spans[1]):
             continue
         behind = sources.follow(name, code, spans[1:2])

@@ -11,13 +11,13 @@ import re
 from .caller_checks import Door
 from .go_routes import go_doors
 from .project_code import Sources
-from .python_routes import python_doors
+from .python_routes import DJANGO_FILE, python_doors
 from .route_files import JS, METHODS, is_addressed
 from .rust_routes import rust_doors
 from .script_routes import script_doors
 
 READERS = {".py": python_doors, ".go": go_doors, ".rs": rust_doors, **dict.fromkeys(JS, script_doors)}
-HINTS = {".py": re.compile(r"@[\w.]*(?:route|get|post|put|patch|delete|websocket|on_request|on_call)\s*\(|\badd_\w+\(|\bRoute\(|\bweb\.|urlpatterns|\bget_urls\(|\.register\("), ".go": re.compile(r"\.\s*(?:(?:GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Handle\w*|Method\w*)\(|(?:All|Match)\(\s*[\"\[]|Add\(\s*(?:\w+\.Method|\"[A-Z]))"),
+HINTS = {".py": re.compile(r"@[\w.]*(?:route|get|post|put|patch|delete|websocket|on_request|on_call)\s*\(|\badd_\w+\(|\bRoute\(|\bweb\.|\.register\(|" + DJANGO_FILE.pattern), ".go": re.compile(r"\.\s*(?:(?:GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Handle\w*|Method\w*)\(|(?:All|Match)\(\s*[\"\[]|Add\(\s*(?:\w+\.Method|\"[A-Z]))"),
          ".rs": re.compile(r"\broute\b|\bresource\(|#\[(?:\w+::)?(?:get|post|put|patch|delete)\(|\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)[ \t]+\"/"),
          **dict.fromkeys(JS, re.compile(rf"\.\s*(?:{'|'.join(METHODS)}|route|on|openapi|use)\s*[(<]|\bmethod\s*:\s*[\[\"'](?=[\s\S]{{0,600}}?\b(?:path|url)\s*:)|\b(?:path|url)\s*:\s*[\"'](?=[\s\S]{{0,600}}?\bmethod\s*:)|use server|rocedure\b|\bon(?:Request|Call)\b|\bdefineAction\b|\bcreateServerFn\b|@(?:\w*Controller|Route|Resolver|WebSocketGateway)\b"))}
 

@@ -271,7 +271,8 @@ def _holder(code: Code, name: str, at: int | None) -> Block | None:
     if opened := OBJECT.match(code.bare, end):
         return opened.end() + 1, code.end(opened.end())
     made = MADE.match(code.bare, end)
-    return _holder(code, made["kind"], None) if made and made["kind"] != name else None
+    whole = made and WHOLE[code.suffix in PAIRED].match(code.bare, made.end())  # And not `Live() if LIVE else Test()`, or `Settings().with_prefix("/v1")`.
+    return _holder(code, made["kind"], None) if whole and made["kind"] != name else None
 
 
 def _entry(code: Code, block: Block | None, names: list[str]) -> str | None:

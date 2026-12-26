@@ -17,10 +17,15 @@ from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security.caller_checks import Door
-from .way import Project
+from .way import ASIDE, Project
 from .way_members import Members
 from .way_routers import PY_ROUTER, On, Routers, nest
 
+PLAIN = re.compile(r"\bStaticFiles\b|\bpath\(|\b(?:APIRouter|Blueprint|FastAPI|Flask|Starlette)\(")  # What adds no route, or none yet.
+# Where "/" below "/orders" answers at "/orders/" alone: the kind of file, what it names, what the project has to say for that, and what it may not say.
+STRICT = tuple((suffix, *(None if said is None else re.compile(said) for said in rest)) for suffix, *rest in (
+    (".py", "", r"\bredirect_slashes\s*=\s*False\b", None), (".py", r"\baiohttp\b", None, r"\bnormalize_path_middleware\b"),
+    (".go", r"\blabstack/echo\b", None, r"TrailingSlash\w*\("), (".go", r"\bgorilla/mux\b", None, r"\bStrictSlash\(\s*true\b"), (".rs", r"\bactix_web\b", None, r"\bNormalizePath\b")))
 APP_ROUTER = re.compile(r"(?<![\w.])(?!(?:self|cls)\b)(?P<on>\w+)\s*\.\s*$")  # aiohttp's `app.router` has the application's own routes.
 
 
@@ -72,7 +77,30 @@ class Hangers:
         self.idle: set[tuple[object, ...]] = set()  # Uses of a router in which nothing happens to it, `self.router.get(…)`, whichever one it is.
 
     def addresses(self, door: Door) -> list[str]:
-        """Each address under which a route answers."""
+        """Each address under which a route answers, with a slash at its end where it answers with that alone."""
+        found = self._addresses(door)
+        return [one if one.endswith("/") else f"{one}/" for one in found] if self._strict(door.file) and self._written(door).endswith("/") else found
+
+    def _written(self, door: Door) -> str:
+        """The address of a route as the code writes it there."""
+        code, at = self.sources.read(door.file), door.opening
+        if at is None or code.bare[at] != "(":
+            return door.path
+        if door.file.endswith(".rs"):  # Where this is the call that names what answers: `.route("/", web::get().to(list))`
+            return code.text[code.start(door.line):at].rpartition('"')[0]
+        return next((paths[0] for span in code.parts(at)[:2] if (paths := _addresses.addresses(code, *span, False)) and paths[0].startswith("/")), "")
+
+    @functools.cache
+    def _strict(self, file: str) -> bool:
+        """Whether a file's framework takes `/orders` and `/orders/` for two addresses."""
+        suffix, text = PurePosixPath(file).suffix.lower(), self.sources.code[file]
+        return any(suffix == kind and names.search(text) and (not needs or self._says(suffix, needs)) and not (lifted and self._says(suffix, lifted)) for kind, names, needs, lifted in STRICT)
+
+    @functools.cache
+    def _says(self, suffix: str, what: re.Pattern[str]) -> bool:
+        return any(name.endswith(suffix) and what.search(text) for name, text in self.sources.code.items())
+
+    def _addresses(self, door: Door) -> list[str]:
         code, suffix = self.sources.read(door.file), PurePosixPath(door.file).suffix.lower()
         own = self.project.known(door.path if re.match(r"[/$*^(]", door.path) else f"/{door.path}", door.file, code.start(door.line) if door.opening is None else door.opening)
         if door.opening is None and suffix != ".rs":
@@ -80,23 +108,23 @@ class Hangers:
         at = code.start(door.line) if door.opening is None else door.opening
         on = self._on(door.file, at)
         begins, shown = self._begins(door.file, on)
-        if shown and any(one.replaces for one in self._covering(door.file, at, on)):
-            own = f"/{own.removeprefix(begins).lstrip('/')}"
-        if stood := next((one.stood for one in self._covering(door.file, at, on) if one.stood), ""):
-            own = f"/{own.removeprefix(stood).lstrip('/')}"
         covering = self._covering(door.file, at, on)
+        if apart := shown and any(one.replaces for one in covering):  # The same blueprint may stand elsewhere under its own address as well.
+            own = f"/{own.removeprefix(begins).lstrip('/')}"
+        if stood := next((one.stood for one in covering if one.stood), ""):
+            own = f"/{own.removeprefix(stood).lstrip('/')}"
         here, others = tuple(one for one in covering if one.shown), tuple(one for one in covering if not one.shown)
-        ways = [(own, self.over(door.file, at, door.opening is not None, others if here else ()))]
+        ways = [(own, self.over(door.file, at, door.opening is not None, others if here else (), apart=apart))]
         if here and others:  # Hung up in its own file, which the door finder put in front, and by another one, which has nothing to do with that.
             held = next((path for one in here if (path := one.path.rstrip("/")) and own.startswith(f"{path}/")), "")
             ways.append((own.removeprefix(held), self.over(door.file, at, True, here)))
         return list(dict.fromkeys(under(front, path) if front else path for path, fronts in ways for front in fronts or [""]))
 
-    def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None) -> list[str]:
-        """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already."""
+    def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None, apart: bool = False) -> list[str]:
+        """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already, unless that was taken `apart` again."""
         word, on = self.routers.written(file, at) if on is None else on, self._on(file, at, on)
         begins, shown = self._begins(file, on)
-        begins = "" if door and shown else begins
+        begins = "" if door and shown and not apart else begins
         found = []
         for one in self._covering(file, at, on):
             if one not in seen and not self._handed_on(file, at, word, one):
@@ -117,8 +145,17 @@ class Hangers:
         or that a function gives: `const staff = make(); staff.get("/stats", stats)`."""
         used = {(on.file, on.name) for door in doors if door.opening is not None and (on := self._on(door.file, door.opening)).name}
         used |= {(on.file, on.name) for held in self.hung.values() for one in held if (on := self._on(one.near, one.at, one.on)).name}
+        read = defaultdict(list)
+        for door in doors:
+            read[door.file].append(self.sources.read(door.file).start(door.line) if door.opening is None else door.opening)
         return self.lost + [(one.near, self.sources.line(one.near, one.at)) for file, held in self.hung.items() for one in held
-                            if one.router and (file, one.router) not in used and (one.place < 0 <= one.given and not one.sure or self._adds(file, one.router))]
+                            if one.router and (file, one.router) not in used and (one.place < 0 <= one.given and not one.sure or self._adds(file, one.router))
+                            or not one.router and file.endswith(".py") and self._foreign_routes(file, one, [*read[file], *self.hangs[file]])]
+
+    def _foreign_routes(self, file: str, one: Hung, read: list[int]) -> bool:
+        """Whether what a call of Python hangs up is something that a package makes, `make_asgi_app()` or `users.get_auth_router(backend)`, of which nothing was read."""
+        what, told = self.sources.read(file).bare[one.start:one.end], self.sources.read(one.near).bare.endswith("init_app", 0, one.at)  # `db.init_app(app)` tells an extension.
+        return (one.start > 0 or not one.sure) and not told and not any(one.start <= at < one.end for at in read) and not PLAIN.search(what)
 
     def _adds(self, file: str, router: str) -> bool:
         code = self.sources.read(file)
@@ -145,8 +182,8 @@ class Hangers:
 
     def _covering(self, file: str, at: int, on: On) -> list[Hung]:
         """The calls that hang up what stands here: its router where they name that wherever it is used, else the smallest part around this place, else the file."""
-        there = [one for one in self.hung.get(file, ()) if one.start <= at < one.end]
-        meant = [one for one in (there if on.file == file else self.hung.get(on.file, ())) if on.name and one.router == on.name and (one.place == on.place or -1 in (one.place, on.place))]
+        there = self._counting(file, [one for one in self.hung.get(file, ()) if one.start <= at < one.end])
+        meant = [one for one in (there if on.file == file else self._counting(on.file, self.hung.get(on.file, []))) if on.name and one.router == on.name and (one.place == on.place or -1 in (one.place, on.place))]
         if named := [one for one in meant if one.end == sys.maxsize]:
             return named
         parts = [one for one in there if one.router is None or one in meant]
@@ -178,6 +215,15 @@ class Hangers:
             if given is not None:
                 self.followed[near][given].append(part)
             self.hung[part.file] += [Hung(near, at, self.project.known(path, near, at), *part[1:4], sure=sure and part.sure, place=part.place, given=-1 if given is None else given, **more) for path in paths]
+
+    @staticmethod
+    def _counts(near: str, file: str) -> bool:
+        """Whether a call in one file says where the routes of another answer though the product says that as well: an example can hang them elsewhere."""
+        return not ASIDE.search(near) or bool(ASIDE.search(file))
+
+    def _counting(self, file: str, calls: list[Hung]) -> list[Hung]:
+        """The calls that say where the routes of a file answer: those of an example only where there are no others."""
+        return [one for one in calls if self._counts(one.near, file)] or calls
 
     def _lose(self, near: str, at: int) -> None:
         self.hangs[near].add(at)

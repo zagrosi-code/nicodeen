@@ -36,4 +36,4 @@ STARTS = frozenset("createServer createSecureServer ListenAndServe ListenAndServ
 SERVES = frozenset("Server serve fire run run_app Run".split())  # also under an address, if it is given one.
 HANDLES = frozenset("Handle HandleFunc Handler HandlerFunc".split())  # In Go these leave the address of a request as it is.
 WRAPS = frozenset("Then ThenFunc".split())  # and these of a chain give a handler that has it: `standard.Then(router)`.
-TOLD = frozenset("print isinstance hasattr id repr str type len log info debug warn error init_app applyMiddleware add_middleware Api CORS SocketIO Admin Swagger Limiter ExpressAdapter FastifyAdapter useExpressServer useKoaServer".split())  # What is given a router and stands beside it, or on it.
+TOLD = frozenset("print isinstance hasattr id repr str type len log info debug warn error init_app applyMiddleware add_middleware Api CORS SocketIO Admin Swagger Limiter ExpressAdapter FastifyAdapter useExpressServer useKoaServer NestedSimpleRouter NestedDefaultRouter".split())  # What is given a router and stands beside it, or on it.
