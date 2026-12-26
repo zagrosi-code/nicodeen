@@ -346,9 +346,9 @@ class Code:
         end, limit = self.until(start), first + longest
         while end < min(len(self.bare), limit) and self.bare[begin:end].lstrip()[:1] in ("", "@"):
             begin, end = end + 1, self.until(end + 1)
-        head = self.bare[begin:end]
+        head = self.bare[begin:end].lstrip()  # A comment may stand between a mark and its function.
         if head.rstrip().endswith(":"):
-            depth = len(head) - len(head.lstrip())
+            depth = end - len(head) - self.bare.rfind("\n", 0, end - len(head)) - 1
             for line in self.bare[end:limit].splitlines(keepends=True):
                 # A line inside a string that spans several is covered up to its end, and may stand anywhere.
                 if line.strip() and len(line) - len(line.lstrip()) <= depth and not _STAYS.match(line):

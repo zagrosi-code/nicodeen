@@ -16,6 +16,7 @@ OWN = "app = FastAPI()\nrouter = ShopRouter()\n@router.get('/open')\ndef listed(
 PLUGIN = "import Fastify from 'fastify';\nimport orders from './orders';\nconst app = Fastify();\napp.register(orders, { prefix: '/orders' });\napp.listen({ port: 3000 });\n"
 START = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nconst app = await NestFactory.create(AppModule);\n%sawait app.listen(3000);\n"
 CATS = "import { Controller, Get } from '@nestjs/common';\n%s@Controller('cats')\nexport class CatsController%s {\n  @Get('all')\n  every() {}\n%s}\n"
+CHI = "package chi\ntype Mux struct {\n\ttree *node\n}\nfunc NewRouter() *Mux {\n\treturn NewMux()\n}\nfunc NewMux() *Mux {\n\tmux := &Mux{tree: &node{}}\n\treturn mux\n}\nfunc (mx *Mux) Get(pattern string, h http.HandlerFunc) {\n\tmx.handle(mGET, pattern, h)\n}\n"
 
 
 def koa(body: str, **files: str) -> dict[str, str]:
@@ -90,6 +91,10 @@ RIGHT = {
         ("an arrow", "export const createRouter = () => new Hono<Env>({ strict: false });\n"), ("an arrow with a block", "export const createRouter = () => {\n  return new Hono<Env>();\n};\n"),
         ("with a hook", "export function createRouter() {\n  return new OpenAPIHono<Env>({\n    defaultHook: (result, c) => {\n      if (!result.success) {\n        return c.json(result.error, 422);\n      }\n    },\n  });\n}\n"),
         ("by a name", "export function createRouter(): Hono<Env> {\n  const router = new Hono<Env>();\n  router.use(logger());\n  return router;\n}\n"))},
+    "the package that makes the router, copied into the project": (
+        {**golang('func main() {\n\tr := chi.NewRouter()\n\tr.Get("/orders", list)\n\thttp.ListenAndServe(":80", r)\n}\n'), "vendor/github.com/go-chi/chi/v5/go.mod": "module github.com/go-chi/chi/v5\n", "vendor/github.com/go-chi/chi/v5/chi.go": CHI}, ["GET /orders"]),
+    "an example in the package that makes the router": (
+        {"go.mod": "module github.com/go-chi/chi/v5\n", "chi.go": CHI, "_examples/shop/main.go": 'package main\nimport (\n\t"net/http"\n\t"github.com/go-chi/chi/v5"\n)\nfunc main() {\n\tr := chi.NewRouter()\n\tr.Get("/orders", list)\n\thttp.ListenAndServe(":80", r)\n}\n'}, ["GET /orders"]),
     "two routers of an own type of Go": (
         golang('func main() {\n\troot := web.NewRouter()\n\tapi := web.NewRouter()\n\tapi.Get("/orders", list)\n\troot.Get("/health", ok)\n\troot.Mount("/api", api)\n\thttp.ListenAndServe(":80", root)\n}\n',
                web="type Router struct{ mux chi.Router }\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(pattern, h) }\nfunc NewRouter() *Router {\n\tr := chi.NewRouter()\n\treturn &Router{mux: r}\n}\n"),

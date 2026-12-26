@@ -194,9 +194,12 @@ def test_a_bracket_that_nothing_closes_stops_nothing(scan, name, text, found):
     ({"a.ts": '@Controller("a")\n@UseGuards(AdminRoleGuard)\nclass A {\n  @Get()\n  a() {}\n}\n'}, "UseGuards(AdminRoleGuard)"),
     ({"a.ts": '@Controller("a")\n@UseGuards(OptionalAuthGuard)\nclass A {\n  @UseGuards(OwnerGuard)\n  @Get()\n  a() {}\n}\n'}, "UseGuards(OwnerGuard)"),
     ({"s.js": 'const app = express();\napp.get("/me", optionalAuth, (req, res) => {\n  if (!req.user) return res.sendStatus(401);\n  res.json(req.user);\n});\n'}, "401"),
-    ({"urls.py": 'from views import Hook\nurlpatterns = [path("hook/", Hook.as_view())]\n', "views.py": "from rest_framework.views import APIView\n\n\nclass Hook(APIView):\n    permission_classes = ()\n\n    def post(self, request):\n        log(request.user)\n        verify_signature(request)\n"}, "verify_signature")],
+    ({"urls.py": 'from views import Hook\nurlpatterns = [path("hook/", Hook.as_view())]\n', "views.py": "from rest_framework.views import APIView\n\n\nclass Hook(APIView):\n    permission_classes = ()\n\n    def post(self, request):\n        log(request.user)\n        verify_signature(request)\n"}, "verify_signature"),
+    ({"urls.py": 'import views\nurlpatterns = [path("orders/", views.Orders.as_view())]\n',
+      "views.py": '@method_decorator(\n    name="post",\n    decorator=extend_schema(tags=["Orders"]),\n)\n# Orders\nclass Orders(generics.CreateAPIView):\n    permission_required = "shop.add_order"\n\n\nclass Other(APIView):\n    pass\n'}, "permission_required"),
+    ({"urls.py": 'import views\nurlpatterns = [path("orders/", views.orders)]\n', "views.py": "@csrf_exempt\n\n    # Only the shop's own staff.\n@require_POST\n# Orders\ndef orders(request):\n    check_permission(request)\n\n\ndef other(request):\n    pass\n"}, "check_permission")],
     ids=["script", "go", "a list of dependencies", "a guard told by a decorator", "a guard told by metadata", "a guard beside one that nothing tells", "a guard that names who may",
-         "a guard beside an optional one", "a refusal behind an optional one", "a signature where everyone may call"])
+         "a guard beside an optional one", "a refusal behind an optional one", "a signature where everyone may call", "a class below a mark and a comment", "a function below marks and comments"])
 def test_what_asks_is_named_beside_words_that_do_not(scan, files, check):
     assert [row["check"] for row in scan(files)["doors"]] == [check]
 

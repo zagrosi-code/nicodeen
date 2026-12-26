@@ -325,23 +325,24 @@ class Routers:
     def _made_go(self, file: str, start: int, name: str, steps: int = 4) -> Made | None:
         """The router that a call makes which begins here, or the function of the project that is called and has one place where it gives a router back."""
         code = self.sources.read(file)
+        if literal := GO_OWN.match(code.bare, start):
+            return Made(file, start, code.end(literal.end() - 1) + 1, False, name) if self._passes(file, literal["type"]) and _silent(code, start, code.end(literal.end() - 1)) else None
         if not steps or not (call := GO_CALLS.match(code.bare, start)):
             return None
         if not (places := self.sources.go.called(file, call.end() - 1)):
             head = call[0].partition(".")[0]
-            own = self.sources.go.package(head, file) is not None or _meanings.near(code, head, start)
+            own = self.sources.go.folders.get(self.sources.go.package(head, file)) or _meanings.near(code, head, start)
             return Made(file, start, code.end(call.end() - 1) + 1, False, name) if GO_MAKES.match(code.bare, start) and not own else None
         own, there, (at, *others) = places[0][0], self.sources.read(places[0][0]), [place for _, place in places]
         opened = there.bare.find("{", at)
         given = [match.end() for match in GO_GIVES.finditer(there.bare, opened, there.end(opened)) if not any(GO_INSIDE.search(there.bare, opened, one) for one in there.around(match.start()) if one > opened)]
         if others or len(given) != 1:
             return None
-        here, silent = Made(file, start, code.end(call.end() - 1) + 1, False, name), _silent(there, opened, there.end(opened))
-        if literal := GO_OWN.match(there.bare, given[0]):
-            return here if silent and self._passes(own, literal["type"]) else None
         word = re.compile(r"\w+(?=[ \t]*[\n}])").match(there.bare, given[0])
         made = self._maker_go(own, word[0], given[0]) if word else self._made_go(own, given[0], "", steps - 1)
-        return here if made and silent and not made.taken and made.file == own and opened < made.start < there.end(opened) else made
+        if made and not made.taken and made.file == own and opened < made.start < there.end(opened) and _silent(there, opened, there.end(opened)):
+            return Made(file, start, code.end(call.end() - 1) + 1, False, name)  # Each call makes one of its own then.
+        return None if GO_OWN.match(there.bare, given[0]) else made
 
     def _passes(self, file: str, kind: str) -> bool:
         """Whether no method by which a type of Go adds a route says an address, which it could put in front."""
