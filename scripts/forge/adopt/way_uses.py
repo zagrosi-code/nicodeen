@@ -159,7 +159,7 @@ class Uses(Names):
             else:
                 name, opening = member["word"], member.start("open")
                 spans = code.parts(opening) if opening >= 0 else []
-                close = member.end("word") if opening < 0 else code.end(opening) + 1
+                close, self.used = member.end("word") if opening < 0 else code.end(opening) + 1, self.used or name in _words.BEGUN
                 if not spans and (name in _words.KEEPS or name in ("Handler", "ServeHTTP") or path and name in self.keys | self.names):
                     end, path = close, (0,) if name == "BuildMux" else path
                 elif path:
@@ -175,7 +175,6 @@ class Uses(Names):
                         self._stop(file, end)
                     return None
                 elif (name in _words.OTHER[kind] | _words.SAME[kind] or code.script and name in self.hangers.routers.decorated or kind == ".go" and _meanings.GIVES.match(bare, close)) and not (start == self.made.start and file == self.made.file and spans and name not in ("listen", "Run")):
-                    self.used = self.used or name in _words.BEGUN
                     self.hangers.idle.add(asked)
                     return None  # And `engine.RemoveExtraSlash = true` sets a field.
                 else:

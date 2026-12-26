@@ -168,11 +168,18 @@ FOLLOWED = {
            ("an object has", "", "Shop", "export const Shop = {\n  orders: async (fastify) => {\n    fastify.get('/orders', list);\n  },\n  stats: async (fastify) => {\n    fastify.get('/stats', all);\n  },\n};\n"))},
     "Fastify with types, beside another application": (
         {"package.json": FASTIFY, "server.ts": "import Fastify from 'fastify';\nconst app = Fastify().withTypeProvider<TypeBoxTypeProvider>();\napp.get('/list', list);\napp.listen({ port: 3000 });\nconst inner = Fastify();\ninner.listen({ port: 3001 });\n"}, ["GET /list"]),
+    "a server of Bun, beside another application": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/list', list);\nexport default app;\n",
+         "hello.ts": "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/hello', hello);\nconst port = 3000;\nexport default { port, fetch: app.fetch };\n"}, ["GET /hello", "GET /list"]),
     "Nest's prefix from a constant": (
         {**OPENED, "src/main.ts": "import { API } from './constants';\napp.setGlobalPrefix(API);\n", "src/constants.ts": "export const API = 'api';\n"}, ["GET /api/orders/:id"]),
     "Nest's controllers in a list with a type": (
         {**OPENED, "src/app.module.ts": "import { controllers } from './controllers';\n@Module({ controllers: [...controllers] })\nexport class AppModule {}\n",
          "src/controllers.ts": "import { OrdersController } from './orders.controller';\nexport const controllers: Type<unknown>[] = [OrdersController];\n"}, ["GET /orders/:id"]),
+    **{f"Nest's module {how}": (
+        {**OPENED, "src/main.ts": f"{STARTED}await app.listen(3000);\n", "src/app.module.ts": f"import {taken} from './shop';\n@Module({{ imports: [Shop] }})\nexport class AppModule {{}}\n",
+         "src/shop.ts": f"import {{ OrdersController }} from './orders.controller';\n@Module({{ controllers: [OrdersController] }})\nexport {given}class ShopModule {{}}\n"}, ["GET /orders/:id"])
+       for how, taken, given in (("under another name", "{ ShopModule as Shop }", ""), ("that a file hands out", "Shop", "default "))},
     "Nest's versions in a header": (
         {**OPENED, "src/main.ts": "app.enableVersioning({ type: VersioningType.HEADER, header: 'X-Version' });\n"}, ["GET /orders/:id"]),
     **{f"Nest inside another server without an address, {how}": (
