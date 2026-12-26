@@ -5,6 +5,7 @@ from call to call and puts their addresses together."""
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 import functools
 from pathlib import PurePosixPath
@@ -147,17 +148,21 @@ class Hangers:
         or that a function gives: `const staff = make(); staff.get("/stats", stats)`."""
         used = {(on.file, on.name) for door in doors if door.opening is not None and (on := self._on(door.file, door.opening)).name}
         used |= {(on.file, on.name) for held in self.hung.values() for one in held if (on := self._on(one.near, one.at, one.on)).name}
-        read = defaultdict(list)
+        read = defaultdict(list, {file: [*places] for file, places in self.hangs.items()})
         for door in doors:
             read[door.file].append(self.sources.read(door.file).start(door.line) if door.opening is None else door.opening)
+        for places in read.values():
+            places.sort()
         return self.lost + [(one.near, self.sources.line(one.near, one.at)) for file, held in self.hung.items() for one in held
                             if one.router and (file, one.router) not in used and (one.place < 0 <= one.given and not one.sure or self._adds(file, one.router))
-                            or not one.router and file.endswith(".py") and self._foreign_routes(file, one, [*read[file], *self.hangs[file]])]
+                            or not one.router and file.endswith(".py") and self._foreign_routes(file, one, read[file])]
 
     def _foreign_routes(self, file: str, one: Hung, read: list[int]) -> bool:
-        """Whether what a call of Python hangs up is something that a package makes, `make_asgi_app()` or `users.get_auth_router(backend)`, of which nothing was read."""
+        """Whether what a call of Python hangs up is something that a package makes, `make_asgi_app()` or `users.get_auth_router(backend)`, with none of the places in
+        it at which something was read."""
         what, told = self.sources.read(file).bare[one.start:one.end], self.sources.read(one.near).bare.endswith("init_app", 0, one.at)  # `db.init_app(app)` tells an extension.
-        return ADMIN.match(what) is not None or (one.start > 0 or not one.sure) and not told and not any(one.start <= at < one.end for at in read) and not PLAIN.search(what)
+        return (ADMIN.match(what) is not None
+                or (one.start > 0 or not one.sure) and not told and bisect_left(read, one.start) == bisect_left(read, one.end) and not PLAIN.search(what))
 
     def _adds(self, file: str, router: str) -> bool:
         code = self.sources.read(file)

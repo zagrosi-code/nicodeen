@@ -80,10 +80,10 @@ def _python(code: Code, read: Read) -> Iterator[Call]:
     for call in APPLIED.finditer(code.bare):
         if ADDRESS.match(code.text, call.end("open")):
             yield call.start(), call["verb"]
-    for call in tables(code):
-        spans = django_parts(code, call.start("open"))
+    for opening, call in tables(code).items():
+        spans = django_parts(code, opening)
         named = re.search(r"(?:\.|\bdef\s+)$", code.bare[max(0, call.start() - 40):call.start()])  # `def url(self, name)`, `storage.url(name, None)`
-        if len(spans) > 1 and not named and not django_answers(code, *spans[1]) and not read(call.start("open"), call.end()):
+        if len(spans) > 1 and not named and not django_answers(code, *spans[1]) and not read(opening, call.end()):
             yield call.start(), call[0].rstrip("(")
 
 

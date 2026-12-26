@@ -63,7 +63,7 @@ def _given(code: _scanned_code.Code, door: _caller_checks.Door) -> list[tuple[in
     if len(spans) == 1 and code.bare[spans[0][0]] == "{":  # `fastify.route({ method, url, preHandler, handler })`
         entries = code.entries(spans[0][0])
         return [entries[name] for name in (*_script_routes.FASTIFY_FIRST, "handler") if name in entries]
-    if code.python and any(match.start("open") == door.opening for match in _python_routes.tables(code)):
+    if door.opening in _python_routes.tables(code):
         return _python_routes.django_parts(code, door.opening)[1:]
     spans = [(start, end) for start, end in spans if not ADDRESS.match(code.text, start, end) and not (code.python and _python_routes.HANDLER_NAME.match(code.bare[start:end]))]
     if door.file.endswith(".go") and "labstack/echo" in code.text:
@@ -106,12 +106,12 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
     for name, text in project.sources.code.items():
         if name.endswith(".py") and PLAIN_VIEW.search(text) and _python_routes.DJANGO_FILE.search(text):
             code = project.sources.read(name)
-            for match in _python_routes.tables(code):
-                spans = _python_routes.django_parts(code, match.start("open"))
+            for opening, match in _python_routes.tables(code).items():
+                spans = _python_routes.django_parts(code, opening)
                 line = code.line(match.start())
                 if len(spans) > 1 and (name, line) not in doors and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := _python_routes.django_address(code, *spans[0], True)):
-                    for front in mounts.over(name, match.start("open")) or [""]:
-                        yield Way("route", f"GET {_hung.under(front, path)}", name, line, code.text[match.start():code.end(match.start("open")) + 1])
+                    for front in mounts.over(name, opening) or [""]:
+                        yield Way("route", f"GET {_hung.under(front, path)}", name, line, code.text[match.start():code.end(opening) + 1])
 
 
 def _routes(project: Project) -> Iterator[Way]:

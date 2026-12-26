@@ -66,6 +66,7 @@ class Code:
     """A file without its comments. `bare` covers the inside of strings as well; both keep every character in its place."""
 
     def __init__(self, raw: str, suffix: str) -> None:
+        raw = raw if raw.endswith("\n") else f"{raw}\n"  # So that something stands behind a statement with which a file breaks off.
         self.text = _line_mutants.code(raw, suffix, strings=True)
         self.bare = _line_mutants.code(raw, suffix)
         self.suffix, self.python, self.script = suffix, suffix == ".py", suffix in _line_mutants.SCRIPTS

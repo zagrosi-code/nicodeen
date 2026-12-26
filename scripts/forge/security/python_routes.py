@@ -43,11 +43,13 @@ def django(code: Code) -> bool:
     return code.python and bool(DJANGO_FILE.search(code.bare))
 
 
-def tables(code: Code) -> Iterator[re.Match[str]]:
-    """The calls that put an address into Django's tables, or into a router of its REST framework."""
-    if django(code):
-        made = {match["name"] for match in SETS.finditer(code.bare)}
-        yield from (match for match in DJANGO.finditer(code.bare) if not match["set"] or match["on"].lower().endswith("router") or match["on"] in made)
+@functools.cache
+def tables(code: Code) -> dict[int, re.Match[str]]:
+    """The calls that put an address into Django's tables, or into a router of its REST framework, by where they open."""
+    if not django(code):
+        return {}
+    made = {match["name"] for match in SETS.finditer(code.bare)}
+    return {match.start("open"): match for match in DJANGO.finditer(code.bare) if not match["set"] or match["on"].lower().endswith("router") or match["on"] in made}
 
 
 def decorated(code: Code) -> Iterator[tuple[list[re.Match[str]], re.Match[str]]]:
@@ -179,8 +181,8 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             else:
                 yield Door((match["verb"] or listed or ("ALL" if behind.missing else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
                            f"{code.settled(match.start(), code.end(opening) + 1, opening, idle=behind.idle)}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
-    for match in tables(code):
-        spans = django_parts(code, match.start("open"))
+    for opening, match in tables(code).items():
+        spans = django_parts(code, opening)
         if len(spans) < 2 or not WORD.search(bare, *spans[1]):
             continue
         behind = sources.follow(name, code, spans[1:2])
@@ -192,4 +194,4 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 view, unknown = _least(sources, behind, names, lambda less: bool(Door("ALL", path, name, 0, f"{given}\n{less}", behind.front).check))
                 lost = lost or unknown
             yield Door("ALL", path, name, sources.line(name, match.start()), f"{given}\n{view}", behind.front, lost if not CHECK.search(bare, *spans[1]) else None,
-                       ("id",) if match["set"] else (), opening=match.start("open"))  # A set answers for one record as well.
+                       ("id",) if match["set"] else (), opening=opening)  # A set answers for one record as well.

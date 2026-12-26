@@ -6,6 +6,7 @@ the route then says that the code behind it was not found."""
 from __future__ import annotations
 
 from collections.abc import Callable
+import functools
 import re
 from typing import NamedTuple
 
@@ -20,6 +21,7 @@ BEHIND = re.compile(r"\s*(?:(?:!|\b(?:as|satisfies)\b[^,;()]*)\s*)?;?\s*\Z")  # 
 GIVEN = re.compile(r"\w+\s*=(?!=)")  # `login_required(view, login_url="/in")`
 INLINE = re.compile(r"func\b|(?:async\s+)?(?:move\s+)?\||async\b")
 MADE = re.compile(r"[)}]\s*\.\s*\w+\s*\Z")  # Go's `orders.New(db).List`, whose type says which method that is.
+DEEP = 50  # Calls and lists in one another, a few more than anyone writes around a handler.
 SAME = frozenset({"bind", "call", "apply", "as_view"})  # What gives the function on which it is called, `orders.list.bind(orders)`.
 LAYERED = re.compile(r"\s*\.\s*(?:layer|with_state)\Z")  # And what axum does with one in Rust, `list.layer(cors).with_state(state)`.
 RUNS = ("onRequest", "preParsing", "preValidation", "preHandler", "beforeHandle", "handler")  # The entries of an object whose functions a framework calls for every request, in their order.
@@ -40,7 +42,7 @@ class Running(NamedTuple):
         return (*self.front, self.answer) if self.answer else self.front
 
 
-def running(code: Code, start: int, end: int, weigh: Weigh = lambda word, at: 2) -> Running:
+def running(code: Code, start: int, end: int, weigh: Weigh = lambda word, at: 2, steps: int = DEEP) -> Running:
     """What runs for certain where this argument stands, nothing where it is a text, a number or the like."""
     bare = code.bare
     start = FRONT.match(bare, start, end).end()
@@ -51,8 +53,11 @@ def running(code: Code, start: int, end: int, weigh: Weigh = lambda word, at: 2)
     unread = Running(unread=short_code(re.sub(r"_{2,}(?=[\"'`])", "…", bare[start:end])))
     if code.suffix == ".go" and MADE.search(bare, start, end):
         return Running((bare[start:end].rstrip(), start))
+    if not steps:
+        return unread
+    inside = functools.partial(running, code, weigh=weigh, steps=steps - 1)
     if bare[start] in "([{":
-        return unread if not BEHIND.match(bare, code.end(start) + 1, end) else _listed(code, start, unread, weigh) if bare[start] != "{" else _entered(code, start, weigh)
+        return unread if not BEHIND.match(bare, code.end(start) + 1, end) else _listed(code, start, unread, inside) if bare[start] != "{" else _entered(code, start, inside)
     if not (named := NAME.match(bare, start, end)):
         return unread
     word, last, opening = named["word"], re.split(r"\W+", named["word"])[-1], named.start("open")
@@ -66,7 +71,7 @@ def running(code: Code, start: int, end: int, weigh: Weigh = lambda word, at: 2)
         opening = more.start("open")
     if not BEHIND.match(bare, code.end(opening) + 1, end):
         return unread
-    held = [running(code, *span, weigh) for span in code.parts(opening) if not (code.python and GIVEN.match(bare, *span))]
+    held = [inside(*span) for span in code.parts(opening) if not (code.python and GIVEN.match(bare, *span))]
     weights = {number: weight(one, weigh) for number, one in enumerate(held)}
     may = [one for number, one in enumerate(held) if weights[number] == max(weights.values())] if any(weights.values()) else []
     if len(may) > 1 and max(weights.values()) == 2:
@@ -85,16 +90,16 @@ def weight(one: Running, weigh: Weigh) -> int:
     return 0 if one == Running() else 2
 
 
-def _listed(code: Code, opening: int, unread: Running, weigh: Weigh) -> Running:
+def _listed(code: Code, opening: int, unread: Running, inside: Callable[[int, int], Running]) -> Running:
     """What runs where `[signedIn, list]` stands, or `(list)`."""
-    held = [running(code, *span, weigh) for span in code.parts(opening)]
+    held = [inside(*span) for span in code.parts(opening)]
     if held and held[-1] == Running() and any(one != Running() for one in held):
         return unread  # `[OrdersController, "list"]`
     return held[-1]._replace(front=(*(name for one in held[:-1] for name in one.names), *held[-1].front)) if held else Running()
 
 
-def _entered(code: Code, opening: int, weigh: Weigh) -> Running:
+def _entered(code: Code, opening: int, inside: Callable[[int, int], Running]) -> Running:
     """What runs of an object such as `{ preHandler: signedIn, handler: list }`. Of one with none of these entries nothing is known to."""
     entries = code.entries(opening)
-    held = [running(code, *(span if span[0] < span[1] else (span[1] - len(key), span[1])), weigh) for key in RUNS if (span := entries.get(key))]
+    held = [inside(*(span if span[0] < span[1] else (span[1] - len(key), span[1]))) for key in RUNS if (span := entries.get(key))]
     return held[-1]._replace(front=(*(name for one in held[:-1] for name in one.names), *held[-1].front)) if held else Running()

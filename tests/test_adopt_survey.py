@@ -643,6 +643,41 @@ def test_what_a_glob_covers(tmp_path, glob, covered):
     assert {one["name"] for one in survey(tmp_path, "--covers", glob)[1].get("list", [])} == covered
 
 
+def nest(main, **files):
+    """An application of NestJS that starts as told, beside other files."""
+    return {"src/orders.controller.ts": "import { Controller, Get } from '@nestjs/common';\n@Controller('orders')\nexport class OrdersController {\n  @Get()\n  list() {}\n}\n",
+            "src/app.module.ts": "import { OrdersController } from './orders.controller';\n@Module({ controllers: [OrdersController] })\nexport class AppModule {}\n",
+            "src/main.ts": main + "await app.listen(3000);\n", **{f"src/{name}.ts": text for name, text in files.items()}}
+
+
+# What an editor or an agent has written so far.
+BROKEN_OFF = {
+    "a table of Django": {"config/urls.py": "from django.urls import include, path\nfrom shop import views\nurlpatterns = [path('orders/', views.index), path('shop/', include('shop.urls",
+                          "shop/urls.py": "from django.urls import path\nfrom shop import views\nurlpatterns = [path('open/', views.index)]\n", "shop/views.py": "def index(request): ...\n"},
+    "a router of FastAPI": {"main.py": "from fastapi import FastAPI\nfrom shop import router\napp = FastAPI()\n@app.get('/orders')\ndef listed(): ...\napp.include_router(router="},
+    "a mount of Starlette": {"main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Mount, Route\nshop = Starlette(routes=[Route('/orders', listed)])\nroutes = [Mount('/api', app="},
+    "a command": {"cli.py": "import argparse\nsub = argparse.ArgumentParser().add_subparsers()\nsub.add_parser('orders')\nsub.add_parser(help='Lists them', name="},
+    "a route of Fastify": {"app.js": "const app = require('fastify')();\napp.get('/orders', list);\napp.route({ method: 'GET', url: '/users', preHandler: slow, handler:"},
+    "a pattern": {"shop.js": "const express = require('express');\nclass Shop {\n  constructor() {\n    this.app = express();\n    this.app.get('/orders', list);\n    const { app } ="},
+    "an entry": nest("import { config } from './config';\nconst app = await NestFactory.create(AppModule);\napp.setGlobalPrefix(config.api.prefix);\n", config="export const config = { port: 3000, api:"),
+    "a value": nest("import { options } from './options';\nconst app = await NestFactory.create(AppModule, new FastifyAdapter(options));\n", options="export const options ="),
+}
+
+
+@pytest.mark.parametrize("where", BROKEN_OFF)
+def test_a_file_that_breaks_off_ends_neither_the_survey_nor_the_scan(tmp_path, where):
+    write(tmp_path, BROKEN_OFF[where])
+    ways, doors = forge.adopt_ways.find(tmp_path)[1], forge.security_scan.scan(tmp_path)[0]["doors"]
+    assert "orders" in {way.name.strip("/").rpartition(" ")[2].strip("/") for way in ways} and (where == "a command" or doors)
+
+
+def test_calls_in_one_another_end_no_survey(tmp_path):
+    """Three hundred of them in one expression: more than a function of Python can call itself for, and than are followed."""
+    write(tmp_path, {"config/urls.py": "from django.urls import include, path\nurlpatterns = [" + "path('a/', include([" * 300 + "path('last/', views.index)" + "]))" * 300 + "]\n"})
+    [way] = forge.adopt_ways.find(tmp_path)[1]
+    assert way.name.endswith("/a/a/last/") and way.unsure
+
+
 def test_a_command_covers_those_below_it(tmp_path):
     write(tmp_path, {"cli.py": 'import argparse\nsub = argparse.ArgumentParser().add_subparsers()\ndb = sub.add_parser("db").add_subparsers()\ndb.add_parser("reset")\nsub.add_parser("dbt")'})
     assert {one["name"] for one in survey(tmp_path, "--covers", "command db")[1]["list"]} == {"command db", "command db reset"}
@@ -691,7 +726,9 @@ MANY = {
         **{f"part{one}/{name}.py": text for one in parts for name, text in (("urls", "from django.urls import path\nfrom . import views\nurlpatterns = [path('', views.index)]\n"), ("views", "def index(request): ...\n"))}},
     "Fastify's plugins": lambda parts: {"package.json": '{"dependencies": {"fastify": "5"}}',
         "app.js": "const app = require('fastify')();\n" + "".join(f"app.register(require('./part{one}'), {{ prefix: '/part{one}' }});\n" for one in parts) + "app.listen({ port: 3000 });\n",
-        **{f"part{one}.js": "module.exports = async (app) => {\n  app.get('/', list);\n  app.get('/:id', show);\n};\n" for one in parts}}}
+        **{f"part{one}.js": "module.exports = async (app) => {\n  app.get('/', list);\n  app.get('/:id', show);\n};\n" for one in parts}},
+    "entries of one table": lambda parts: {"shop/__init__.py": "", "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/views.py": "def index(request): ...\n",
+        "shop/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = []\n" + "".join(f"urlpatterns += [path('page{one}/', views.index)]\n" for one in range(8 * len(parts)))}}
 
 
 @pytest.mark.parametrize("kind", MANY)

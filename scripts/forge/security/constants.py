@@ -92,7 +92,7 @@ def value(code: Code, end: int) -> int | None:
             values = code.pieces(several.end(), code.until(several.end()))
             return values[at][0] if len(values) == names > 1 else None
     given = ASSIGNED.match(code.bare, end) or TYPED.match(code.bare, end)
-    return given.end() if given and not (given["how"] or "").strip(":") else None
+    return given.end() if given and given.end() < len(code.bare) and not (given["how"] or "").strip(":") else None
 
 
 def controlled(code: Code, at: int) -> bool:
