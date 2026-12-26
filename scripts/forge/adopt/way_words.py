@@ -8,6 +8,7 @@ from ..security import route_files as _route_files
 
 VERBS = "get post put patch delete head options trace"
 KEEPS = frozenset("fetch handle handler callback routes middleware router wsgi_app asgi_app urls BuildMux".split())  # The router as a function, or what it gives another one to hang up.
+BEGUN = frozenset("listen start ready inject request server compile".split())  # How a script starts one, or asks it something.
 LATER = frozenset("then catch finally bind call apply".split())  # What a script does with it at another time, or in another way.
 
 SAME = {  # The methods that give the router itself back,

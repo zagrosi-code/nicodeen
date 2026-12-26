@@ -5,14 +5,20 @@ follows a router, and `Whole` asks of the second what it asks of any. Where that
 
 from __future__ import annotations
 
+from bisect import bisect_right
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 import functools
+from pathlib import PurePosixPath
 import re
 
+from ..security import held_members as _held_members
+from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security.meanings import before
+from ..security.project_code import Sources
 from .way_hung import Hangers
-from .way_routers import Made
+from .way_routers import LISTS, Made
 from .way_uses import THING, Path, Uses, callee
 
 MOST = 20  # A file with more servers than that is not read.
@@ -30,6 +36,36 @@ HANGS = re.compile(r"\.\s*(?P<how>use|route|register|mount)\s*(?:<[^<>()]{0,100}
 # `server.emit("request", req, res)` hands on requests to a server of any name, and `server.listeners("request")[0]` gives what answers them.
 ASKED = re.compile(r"\bemit\s*\(\s*[\"'`]request[\"'`]\s*,[^,()]{1,80},[^,()]{1,80}\)|\b(?:l|rawL)isteners\s*\(\s*[\"'`]request[\"'`]\s*\)")
 OTHER = re.compile(r"\bgetHttpServer\b")  # What NestJS has besides, which answers like the server.
+MODULE = re.compile(r"@Module\s*(?P<open>\()")
+NAMED = re.compile(r"\bclass\s+(\w+)")
+
+
+def forgotten(sources: Sources) -> set[str]:
+    """The controllers that only such modules list as nothing names on the way from where the program starts. Those answer nobody."""
+    scripts = {file: text for file, text in sources.code.items() if PurePosixPath(file).suffix.lower() in _route_files.JS}
+    modules: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    for file in (file for file, text in scripts.items() if "@Module" in text):
+        code = sources.read(file)
+        for match in MODULE.finditer(code.bare):
+            if (named := NAMED.search(code.bare, code.end(match.start("open")))) and (body := _held_members.body_of(code, named.end())):
+                modules[file].append((match.start(), code.end(body), named[1]))
+    names, told, listed = {name for held in modules.values() for *_, name in held}, defaultdict(set), defaultdict(set)
+    for file, text in scripts.items() if names else ():
+        if (lists := "ontrollers" in text) or not names.isdisjoint(re.findall(r"\w+", text)):
+            code, held, imports = sources.read(file), modules[file], sources.modules.statements(file)
+
+            def around(at: int) -> str:
+                number = bisect_right(held, at, key=lambda one: one[0]) - 1
+                return held[number][2] if number >= 0 and at < held[number][1] else ""
+            for name in names.intersection(code.words):
+                told[name].update(around(at) for at in code.words[name] if not any(one.start <= at < one.end for one in imports))
+            for match in LISTS.finditer(code.bare) if lists else ():
+                listed[around(match.start())].update(re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
+    reached, more = {""}, True
+    while more:
+        reached |= (more := {name for name, by in told.items() if name not in reached and not by.isdisjoint(reached)})
+    left = {word for name, words in listed.items() if name not in reached for word in words}
+    return left.difference(*(listed[name] for name in reached)) if len(reached) > 1 else set()  # Where none is named, the code doesn't show with which the program starts.
 
 
 @functools.cache

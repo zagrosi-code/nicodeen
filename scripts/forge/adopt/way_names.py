@@ -16,7 +16,7 @@ from ..security import scanned_code as _scanned_code
 from ..security.meanings import Unsure, before
 from . import way_holders as _holders
 from .way_holders import word
-from .way_hung import Hangers, Part
+from .way_hung import Hangers
 from .way_members import LITERAL, Owner
 from .way_routers import Made
 
@@ -203,9 +203,6 @@ class Names:
                 if found["how"] == "import" and word(code, before(code, found.start())) != "await":
                     self._stop(other, found.start())
                 self._follow(other, found.start(), found.end(), path if name in ("=", "default") else (name, *path))
-        for other, read in self.hangers.followed.items() if name == "urlpatterns" else ():  # Which Django finds by a text: `include("shop.urls")`.
-            for start in (start for start, parts in read.items() if Part(file) in parts):
-                self._follow(other, start, self.sources.read(other).until(start), path)
 
     def _way(self, file: str, name: str, path: Path, module: str, own: str, near: str) -> Path | None:
         """The path to the router from what a file takes from a module under a name, None where that is something else."""

@@ -8,6 +8,7 @@ from adopt_support import forge, shown
 from test_undo import write
 
 EXPRESS, HONO, FASTIFY, NEST = ('{"private": true, "dependencies": {"%s": "5"}}' % name for name in ("express", "hono", "fastify", "@nestjs/core"))
+BOOKS = "import { Hono } from 'hono';\nexport const orders = new Hono();\norders.get('/open', list);\n"
 CHI = {"go.mod": "module shop\nrequire github.com/go-chi/chi/v5 v5.2.0\n"}
 APP = "const express = require('express');\nconst app = express();\n"
 ROUTER = "const router = require('express').Router();\nrouter.get('/list', list);\nmodule.exports = router;\n"
@@ -146,6 +147,27 @@ FOLLOWED = {
     "a prefix that a settings object is given, and one that changes": (
         {"main.py": STATUS + "class Config:\n    prefix: str = '/api'\n    def __init__(self, prefix=None): ...\none = Config(prefix=load())\ntwo = Config()\ntwo.prefix = load()\nrouter = APIRouter()\n@router.get('/orders')\ndef orders(): ...\napp.include_router(router, prefix=one.prefix)\napp.include_router(router, prefix=two.prefix)\n"},
         ["GET /${one.prefix}/orders", "GET /${two.prefix}/orders"]),
+    "Hono's address that a function gives": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nimport { orders } from './orders';\nimport { v1 } from './paths';\nconst app = new Hono();\napp.route(v1('/orders'), orders);\nexport default app;\n", "paths.ts": "export const v1 = (path: string) => `/api/v1${path}`;\n", "orders.ts": BOOKS},
+        ["GET /${v1('/orders')}/open"]),
+    "Hono's address without a slash": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nimport { orders } from './orders';\nconst app = new Hono();\nconst segment = 'orders';\napp.route(segment, orders);\nexport default app;\n", "orders.ts": BOOKS}, ["GET /orders/open"]),
+    **{f"Fastify's plugin that takes no address, {how}": (
+        {"package.json": FASTIFY, "server.js": f"import Fastify from 'fastify';\n{taken}\nconst app = Fastify();\napp.register({plugin}, {{ prefix: '/ops' }});\napp.listen({{ port: 3000 }});\n", "health.js": text}, ["GET /health"])
+       for how, taken, plugin, text in (
+           ("its file's own", "import health from './health.js';", "health", "import fp from 'fastify-plugin';\nexport default fp(async (fastify) => {\n  fastify.get('/health', ok);\n});\n"),
+           ("under a name", "import { health } from './health.js';", "health", "import plugin from 'fastify-plugin';\nasync function routes(fastify) {\n  fastify.get('/health', ok);\n}\nexport const health = plugin(routes, { name: 'health' });\n"),
+           ("required", "", "require('./health')", "const fp = require('fastify-plugin');\nmodule.exports = fp(async (fastify) => {\n  fastify.get('/health', ok);\n});\n"),
+           ("made by the call", "import fp from 'fastify-plugin';\nimport health from './health.js';", "fp(health)", "export default async function (fastify) {\n  fastify.get('/health', ok);\n}\n"))},
+    **{f"Fastify's plugins that {how}": (
+        {"package.json": FASTIFY, "server.ts": f"import Fastify from 'fastify';\nimport {{ Shop }} from './shop';\nconst app = Fastify();\n{made}app.register({on}.orders, {{ prefix: '/shop' }});\napp.register({on}.stats, {{ prefix: '/admin' }});\napp.listen({{ port: 3000 }});\n", "shop.ts": text},
+        ["GET /shop/orders", "GET /admin/stats"])
+       for how, made, on, text in (
+           ("a class has", "const shop = new Shop();\n", "shop", "export class Shop {\n  orders = async (fastify) => {\n    fastify.get('/orders', list);\n  };\n  stats = async (fastify) => {\n    fastify.get('/stats', all);\n  };\n}\n"),
+           ("a class has itself", "", "Shop", "export class Shop {\n  static async orders(fastify) {\n    fastify.get('/orders', list);\n  }\n  static async stats(fastify) {\n    fastify.get('/stats', all);\n  }\n}\n"),
+           ("an object has", "", "Shop", "export const Shop = {\n  orders: async (fastify) => {\n    fastify.get('/orders', list);\n  },\n  stats: async (fastify) => {\n    fastify.get('/stats', all);\n  },\n};\n"))},
+    "Fastify with types, beside another application": (
+        {"package.json": FASTIFY, "server.ts": "import Fastify from 'fastify';\nconst app = Fastify().withTypeProvider<TypeBoxTypeProvider>();\napp.get('/list', list);\napp.listen({ port: 3000 });\nconst inner = Fastify();\ninner.listen({ port: 3001 });\n"}, ["GET /list"]),
     "Nest's prefix from a constant": (
         {**OPENED, "src/main.ts": "import { API } from './constants';\napp.setGlobalPrefix(API);\n", "src/constants.ts": "export const API = 'api';\n"}, ["GET /api/orders/:id"]),
     "Nest's controllers in a list with a type": (
@@ -426,6 +448,22 @@ UNREAD = {
         ["GET /"], ["GET /"], "routes/example/index.js:2"),
     "a router that a field holds": (
         CHI | {"main.go": 'package main\nfunc main() {\n\tserve(events)\n}\nfunc serve(e *Event) {\n\te.Router.Get("/files", list)\n}\n'}, ["GET /files", "command shop"], ["GET /files"], "main.go:6"),
+    "an application of Hono that nobody takes": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/health', ok);\nexport default app;\n", "orders.ts": BOOKS}, ["GET /health", "GET /open"], ["GET /open"], "orders.ts:3"),
+    "a router of Hono beside the one that is served": (
+        {"package.json": HONO, "index.ts": "import { serve } from '@hono/node-server';\nimport { Hono } from 'hono';\nconst app = new Hono();\nconst v2 = new Hono().basePath('/v2');\nv2.get('/orders', list);\napp.get('/orders', list);\nserve(app);\n"},
+        ["GET /v2/orders", "GET /orders"], ["GET /v2/orders"], "index.ts:5"),
+    "a route that Hono gets after its router was hung up": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nconst app = new Hono();\nconst api = new Hono();\napi.get('/list', list);\napp.route('/api', api);\napi.get('/late', list);\nexport default app;\n"}, ["GET /api/list", "GET /api/late"], ["GET /api/late"], "index.ts:6"),
+    "a module of Nest that no other imports": (
+        {**OPENED, "src/main.ts": f"{STARTED}await app.listen(3000);\n", "src/old.controller.ts": ORDERS.replace("orders", "old").replace("Orders", "Old"),
+         "src/old.module.ts": "import { OldController } from './old.controller';\n@Module({ controllers: [OldController] })\nexport class OldModule {}\n"}, ["GET /orders/:id", "GET /old/:id"], ["GET /old/:id"], "src/old.controller.ts:4"),
+    "a plugin of Fastify that says itself whether an address counts": (
+        {"package.json": FASTIFY, "server.js": "import Fastify from 'fastify';\nimport health from './health.js';\nconst app = Fastify();\napp.register(health, { prefix: '/ops' });\napp.listen({ port: 3000 });\n",
+         "health.js": "import fp from 'fastify-plugin';\nexport default fp(async (fastify) => {\n  fastify.get('/health', ok);\n}, { encapsulate: true });\n"}, None, 1, "health.js:3"),
+    **{f"one of two routers of Python, {how}": (
+        {"main.py": f"from fastapi import FastAPI\nfrom new import router as new\nfrom old import router as old\n{chosen}app = FastAPI()\napp.include_router({given}, prefix='/shop')\n", **{f"{name}.py": f"from fastapi import APIRouter\nrouter = APIRouter()\n@router.get('/{name}')\ndef all(): ...\n" for name in ("new", "old")}},
+        ["GET /new", "GET /old"], ["GET /new", "GET /old"], f"main.py:{line}") for how, chosen, given, line in (("chosen by a setting", "chosen = old if LEGACY else new\n", "chosen", 6), ("chosen in the call", "", "old if LEGACY else new", 5))},
     "a router that takes the place of another": (
         {"package.json": HONO, "app.ts": "import { Hono } from 'hono';\nconst app = new Hono();\nlet admin = new Hono();\nif (process.env.LOCKED) admin = new Hono().use(requireUser);\nadmin.get('/stats', list);\napp.route('/admin', admin);\nexport default app;\n"}, None, 1, "app.ts:5"),
     "a router that a list or a loop holds": (

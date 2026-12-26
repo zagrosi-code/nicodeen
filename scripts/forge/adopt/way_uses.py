@@ -7,6 +7,7 @@ proves. Whatever else a program does with a router ends in `Unsure`, also in a w
 from __future__ import annotations
 
 import re
+import sys
 
 from ..security import constants as _constants
 from ..security import meanings as _meanings
@@ -34,6 +35,7 @@ TEXT = re.compile(r"[rRbBfFuU]{0,2}[\"'`]")
 PLAIN = re.compile(r"([\"'`])[^\"'`$]*\1")
 PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address beside a router.
 CHANGED = re.compile(r"\.\s*(?:url|baseUrl|originalUrl|pathname|URL|Path|RawPath|RequestURI)\s*=(?!=)|\[\s*[\"'](?:PATH_INFO|SCRIPT_NAME|(?:root_|raw_)?path)[\"']\s*\]\s*=(?!=)")
+BEGINS = re.compile(r"(?:^|/)(?:(?:index|main|server|app|worker|handler|entry|mod|start|route|\+server)\.\w+|(?:api|functions)/.+)\Z")  # Files with which a host begins that takes what they hand out: `export default app`.
 UNLESS = re.compile(r"\bif\s+(?P<setting>\w+(?:\.\w+)+)\s*!=\s*\"\"\s*\{[^{}]*\Z")  # `if setting.SubURL != "" {`: without that setting the address is as the code says.
 
 
@@ -55,6 +57,7 @@ class Uses(Names):
         self.hung, self.keys = hung, {"app"}  # The names under which what a package makes may have the router.
         self.passed: set[tuple[str, int]] = set()
         self.maybe: set[tuple[str, int]] = set()  # Where a call hangs up what may be another one.
+        self.used = False  # Whether anything is done with it but giving it routes and hanging it up.
 
     def know(self) -> set[tuple[str, int]]:
         """Go wherever the router goes, and say which calls that `Mounts` read name it, and where. `Unsure` names a place where the way is not known."""
@@ -67,6 +70,10 @@ class Uses(Names):
         if doubted := self.maybe - self.passed:  # `shop.app`, of which nobody knows whose `app` that is.
             self._stop(*min(doubted))
         return self.passed
+
+    def _out(self, file: str, name: str, path: Path, within: tuple[str, ...] = ()) -> None:
+        self.used = self.used or bool(BEGINS.search(file))
+        super()._out(file, name, path, within)
 
     def _hold(self, file: str, held: list[Holder], path: Path, at: int) -> None:
         """Go on with what has a value now."""
@@ -160,13 +167,14 @@ class Uses(Names):
                     return None  # What a package made of the router has more to it.
                 elif name == "basePath" and start != self.made.start and not MEMBER.match(bare, close):
                     self._stop(file, end)  # `const api = app.basePath("/api")` has an address that the routes on it don't show.
-                elif spans and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name in ("basePath", "prefix") and code.script and len(spans) == 1 and PLAIN.fullmatch(code.text, *spans[0]):
+                elif (spans or name == "withTypeProvider") and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name in ("basePath", "prefix") and code.script and len(spans) == 1 and PLAIN.fullmatch(code.text, *spans[0]):
                     end = close
                 elif name in _words.KEEPS or name == "ServeHTTP":
                     if not self._asked(file, code, start, opening, path):
                         self._stop(file, end)
                     return None
                 elif (name in _words.OTHER[kind] | _words.SAME[kind] or code.script and name in self.hangers.routers.decorated or kind == ".go" and _meanings.GIVES.match(bare, close)) and not (start == self.made.start and file == self.made.file and spans and name not in ("listen", "Run")):
+                    self.used = self.used or name in _words.BEGUN
                     self.hangers.idle.add(asked)
                     return None  # And `engine.RemoveExtraSlash = true` sets a field.
                 else:
@@ -186,6 +194,7 @@ class Uses(Names):
             held = _meanings.near(code, head[0], span[0]) if head else []
             if len(held) != 1 or held[0].how != "bound":
                 return False
+        self.used = True
         for changed in CHANGED.finditer(code.text):
             setting = UNLESS.search(code.text, max(0, changed.start() - 300), changed.start())
             if not setting or not self.hangers.project.known(f"${{{setting['setting']}}}", file, changed.start()).startswith("$"):
@@ -202,7 +211,7 @@ class Uses(Names):
         bare, at, after = code.bare, before(code, start), behind(code, end)
         sign, two, front, inner = bare[at - 1:at], bare[at - 2:at], word(code, at), next(code.around(start), None)
         read = self.hangers.followed[file].get(start, [])
-        held = any(self._holds(part, bare[start:end]) for part in read)
+        held = any(self._holds(part, bare[start:end], path) for part in read)
         if held and self.hung:
             (self.passed if self.sure else self.maybe).add((file, start))
             return
@@ -229,8 +238,10 @@ class Uses(Names):
         elif not _holders.alone(code, start):
             self._stop(file, start)
 
-    def _holds(self, part: Part, said: str) -> bool:
+    def _holds(self, part: Part, said: str, path: Path) -> bool:
         """Whether what a call hangs up is this router, by its name or as the part of a file in which it is made. Of a class it is the member that is said."""
+        if path and (part.router, part.start, part.end) == (None, 0, sys.maxsize) and part.file.endswith(".py"):
+            return False  # `include(shop)` takes in the table of a module of Django, and nothing else that this has.
         if part.file != self.made.file or not part.start <= self.made.start < part.end or part.router not in self.names or part.place not in self.places:
             return False
         code, member = self.sources.read(part.file), re.search(r"\.\s*([\w$]+)\Z", said)
@@ -257,6 +268,7 @@ class Uses(Names):
         begins, called = callee(code, opening)
         if called in _words.CONTROLS:
             return
+        self.used = True
         spans, last = code.parts(opening), re.split(r"\W+", called)[-1]
         if (number := next((at for at, one in enumerate(spans) if one[0] <= start < one[1]), None)) is None:
             self._stop(file, start)

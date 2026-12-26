@@ -120,8 +120,11 @@ def _go(code: _scanned_code.Code, at: int) -> list[Holder]:
 
 
 def _script(code: _scanned_code.Code, at: int, arrow: int | None) -> list[Holder]:
-    bare, tail, last = code.bare, arrow, code.until(at)
-    if arrow is None:
+    bare, tail = code.bare, arrow
+    if arrow is not None:
+        body = behind(code, arrow + 2)
+        last = code.closing[body] + 1 if bare[body:body + 1] == "{" and body in code.closing else code.until(body)
+    else:
         opening, close = _meanings.function_around(code, at)
         if (opening, close) == _meanings.WHOLE:
             return []
