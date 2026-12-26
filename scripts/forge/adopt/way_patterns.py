@@ -35,12 +35,6 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
     ("screen", JS, r"", rf"<\w+\.Screen\b(?:[^>{{]|{_BRACES})*?\bname=(?:\{{\s*)?<a name>"),
     ("screen", r"\.dart$", r"", r"\bGoRoute\([^()]*?\bpath:\s*<a name>"),
 
-    # Folders of files that anyone can fetch. The name is the address they hang under.
-    ("route", JS, r"", r"\.use\(\s*(?:<a name>\s*,\s*)?(?:\w+\.static|serveStatic)\("),
-    ("route", PY, r"", r"\.mount\(\s*<a name>\s*,\s*(?:app\s*=\s*)?StaticFiles\("),
-    ("route", GO, r"", rf"\.Static(?:FS)?\(\s*{_Q}(?P<name>[^\"'`\n]*){_Q}\s*,"), ("route", GO, r"", rf"\.Static(?:FS)?\(\s*<a name>\s*,\s*{_Q}"),
-    ("route", r"\.rs$", r"", r"(?:\.nest_service\(\s*(?=[^()]*,\s*(?:\w+::)*ServeDir::)|\bFiles::new\(\s*)<a name>\s*,"),
-
     ("command", JS, r"\bcitty\b", r"\bdefineCommand\(\s*\{\s*meta\s*:\s*\{[^}]*?\bname\s*:\s*<a name>"),
     ("command", r"(?:^|/)src/commands/(?P<name>.+)\.[jt]s$", r"", r"\bextends\s+(?:\w*Command)\b"),
     ("command", r"(?:^|/)management/commands/(?P<name>[a-z]\w*)\.py$", r"", r"^class Command\b"),

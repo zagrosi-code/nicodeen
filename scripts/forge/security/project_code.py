@@ -22,7 +22,7 @@ from . import meanings as _meanings
 from .go_names import GoNames
 from .meanings import NoFunction, Unsure
 from .module_files import ModuleFiles
-from .route_files import OWN_TEST, is_addressed, makes_routes
+from .route_files import OWN_TEST, is_addressed, makes_routes, settings_of
 from .running_names import SAME, Running, running, weight
 from .rust_paths import CRATE, RustPaths
 from .scanned_code import Answer, Code, first_mark, short_code, written
@@ -70,8 +70,9 @@ class Sources:
             listed = _provenance.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".", check=False) or ""
         except ValueError:  # Git is missing.
             listed = ""
+        self.settings = settings_of(self.names, self.text)
         # An address can hold a word such as `build`, which elsewhere names what a tool made.
-        self.names += sorted({name for name in listed.split("\0") if name and is_addressed(name) and os.path.isfile(root / name)}.difference(self.names))
+        self.names += sorted({name for name in listed.split("\0") if name and is_addressed(name, self.settings) and os.path.isfile(root / name)}.difference(self.names))
         self.code: dict[str, str] = {}
         self.tests: dict[str, str] = {}
         self.large: list[str] = []
@@ -82,7 +83,7 @@ class Sources:
                     self.large.append(name)
                 if "#[cfg(test)]" in text and name.endswith(".rs"):
                     text = without_rust_tests(text)
-                if is_addressed(name):
+                if is_addressed(name, self.settings):
                     self.code[name] = text
                 elif _recognize_tests.is_test_path(name) and (_recognize_tests.is_test_path(f"{PurePosixPath(name).parent}/x") or OWN_TEST.search(name) or TESTS.search(text) or not makes_routes(name, text)):
                     self.tests[name] = text
@@ -116,14 +117,16 @@ class Sources:
         for name, text in self.code.items():
             if not (lists := LISTS.search(name)) or "@react-router/dev/routes" not in text:
                 continue
-            code, above = self.read(name), []  # Where each call around this one ends, and the address of what stands in it.
+            code, above = self.read(name), []  # Where each call around this one ends, the address of what stands in it, and whether a route or a prefix gave that.
             for call in LISTED.finditer(code.bare):
                 while above and above[-1][0] < call.start():
                     above.pop()
                 given = ["".join(addresses(code, *span, True)[:1]) for span in code.parts(call.start("open"))[:2] if code.bare[span[0]] in "\"'`"]
-                path = given.pop(0).strip("/") if given and call["how"] in ("route", "prefix") else ""
-                path = f"{above[-1][1] if above else ''}{path and f'/{path}'}"
-                above.append((code.end(call.start("open")), path))
+                own = given.pop(0) if given and call["how"] in ("route", "prefix") else ""
+                front, by = above[-1][1:] if above else ("", "")
+                whole = by == "route" and f"{own}/".startswith(f"{front}/")  # `route("/orders", …, [route("/orders/new", …)])`
+                path = f"{'' if whole else front}/{own.strip('/')}".rstrip("/")
+                above.append((code.end(call.start("open")), path, call["how"] if own else by))
                 if given:
                     found.setdefault(posixpath.normpath(f"{lists['app']}/{given[0]}"), []).append((call["how"], path or "/"))
         return found

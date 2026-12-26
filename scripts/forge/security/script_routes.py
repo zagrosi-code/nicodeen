@@ -12,7 +12,7 @@ from . import meanings as _meanings
 from .addresses import addresses, beginning, join_address
 from .caller_checks import OPTIONAL, PUBLIC, Door
 from .project_code import Sources
-from .route_files import FILE_ROUTES, MADE, METHODS, place_address
+from .route_files import HOSTED, MADE, METHODS, VERCEL, is_beside, place_address, placed, told_of
 from .scanned_code import BODY_CHARS, Answer, Code, Scope
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
@@ -33,6 +33,8 @@ INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app
 LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
 HANDLED = re.compile(r"\bhandler\b")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
+BASED = re.compile(r"\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?P<on>[\w$]+)\s*\.\s*basePath\s*(?P<open>\()")  # `const api = app.basePath("/api")` of Hono
+OWN_PATH = re.compile(r"\bexport\s+const\s+config\b[^={]*=\s*(?P<open>\{)")
 DEEP = 100  # Brackets around a call that are looked at.
 
 # What a browser calls by name.
@@ -84,7 +86,7 @@ def prefixed(code: Code) -> dict[int, int]:
 
 def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
     """The routers that a script makes, each with the address it begins with and what its making asks, and where the call that makes it opens and ends."""
-    later = {opening: at for at, opening in prefixed(code).items()}
+    later, made = {opening: at for at, opening in prefixed(code).items()}, []
     for match in MADE.finditer(code.text):
         opening = match.end() - 1
         if (end := code.closing.get(opening)) is None:
@@ -96,7 +98,14 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
                 prefix = join_address(prefix, "".join(addresses(code, *spans[0], True)[:1]))
             elif (link == "use" or link == "guard" and len(spans) == 1) and spans and code.bare[spans[0][0]] not in "\"'`":
                 asks += code.settled(at, code.end(opened) + 1, opened)
-        yield Scope(0, 0, match["name"] or "", prefix, asks, given=match.start("name")), opening, end + 1
+        made.append(Scope(0, 0, match["name"] or "", prefix, asks, given=match.start("name")))
+        yield made[-1], opening, end + 1
+    for match in BASED.finditer(code.bare) if "basePath" in code.words else ():
+        opening = match.start("open")
+        held = (_meanings.scopes_of(made, match["on"], _meanings.place(code, match["on"], match.start("on"))) or [Scope(0, 0, match["on"])])[-1]
+        prefix = join_address(held.prefix, "".join(addresses(code, *spans[0], True)[:1])) if (spans := code.parts(opening)) else held.prefix
+        last = max((opened for _, _, opened in code.links(code.end(opening) + 1)), default=opening)  # What stands further along the chain is read on that router.
+        yield held._replace(name=match["name"], prefix=prefix, given=match.start("name")), opening, code.end(last) + 1
 
 
 def based(code: Code, opening: int) -> str:
@@ -227,17 +236,32 @@ def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             if exported in ("loader", "action"):
                 yield from (Door(exported.upper(), path, name, sources.line(name, at), *answer[:3]) for _, path in sources.listed[name])
         return
-    for place, prefix, answers, needs in FILE_ROUTES:
-        if not (found := place.search(name)) or not (shown := needs.search(code.text)):
+    for place, found, path in placed(name, sources.settings):
+        if not (shown := place.needs.search(code.text)) or place.aside is None and is_beside(name, found, sources.code, told_of(name, sources.settings)):
             continue
-        given = found.groupdict()
-        path = join_address(prefix, place_address(given["path"] or "", "loader" in answers))
-        doors = [Door(answers[""], path, name, sources.line(name, shown.end()), code.text[:BODY_CHARS])] if "" in answers else [
-            Door((given.get("verb") or answers[exported]).upper(), path, name, sources.line(name, at), *answer[:3])
-            for exported, at, answer in sources.exports(name) if exported in answers]
+        if place is HOSTED and not is_hosted(sources, name) and (sources.modules.takers(name) or re.search(r"\bnext\b", code.bare)):
+            continue  # Other code of the project calls it.
+        answers, given = place.answers, found.groupdict()
+        paths = _own_paths(code) if "netlify" in place.files.pattern else []
+        paths = paths or [join_address(place.prefix, place_address(path, place.aside))]
+        doors = [Door(answers[""], one, name, sources.line(name, shown.end()), code.text[:BODY_CHARS]) for one in paths] if "" in answers else [
+            Door((given.get("verb") or answers[exported]).upper(), one, name, sources.line(name, at), *answer[:3])
+            for exported, at, answer in sources.exports(name) if exported in answers for one in paths]
         if doors:
             yield from doors
             return
+
+
+def is_hosted(sources: Sources, name: str) -> bool:
+    """Whether a file in the folder `api` or the settings of its app name Vercel, which calls what stands there, or the project has no settings at all."""
+    return not (told := told_of(name, sources.settings)) or bool(re.search(VERCEL, f"{told}{sources.code[name]}"))
+
+
+def _own_paths(code: Code) -> list[str]:
+    """The addresses that a function of Netlify gives itself: `export const config = { path: "/orders" }`."""
+    config = OWN_PATH.search(code.bare)
+    path = code.entries(config.start("open")).get("path") if config else None
+    return addresses(code, *path, True) if path else []
 
 
 def _by_name(sources: Sources, name: str, code: Code) -> Iterator[Door]:

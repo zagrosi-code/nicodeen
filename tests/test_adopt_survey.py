@@ -385,7 +385,7 @@ def test_a_router_of_any_type_is_followed_and_what_only_looks_like_one_is_left_o
                      "main.go": "package main\nfunc main() {}\n", "apis/orders.go": 'package apis\nfunc bindOrders(app core.App, rg *router.RouterGroup[*core.RequestEvent]) {\n\tsub := rg.Group("/orders").Bind(RequireAuth())\n\tsub.GET("/{id}", show)\n}\n',
                      "jsvm/binds.go": 'package jsvm\nfunc bind(v any) {\n\tapis.Static(v, true)\n\tapis.Static(os.DirFS(v), true)\n\te.Static(assets, "public")\n}\n',
                      "tools/src/main.rs": "fn main() {\n    let r = self;\n    total.merge(r);\n}\n"})
-    assert names(tmp_path) == ["GET /api/orders/{id}", "GET /${assets}/*", "command base"]
+    assert names(tmp_path) == ["GET /api/orders/{id}", "GET ${assets}/*", "command base"]
 
 
 def test_a_long_schema_is_read(tmp_path):
@@ -556,7 +556,7 @@ def test_commands_that_only_the_running_program_adds_are_told(tmp_path):
 def test_commands_that_their_own_file_adds_are_under_their_group(tmp_path):
     write(tmp_path, {"cli.py": "import click\n@click.group()\ndef cli(): ...\n@cli.group()\ndef db(): ...\n@click.command()\ndef initdb(): ...\n@click.command()\ndef purge(): ...\ncli.add_command(initdb)\ndb.add_command(purge)\n"})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
-    assert sorted(way.name for way in ways) == ["command db purge", "command initdb"] and gaps == []
+    assert sorted(way.name for way in ways) == ["command db purge", "command initdb"] and gaps == ["No route was found in 1 code file."]
 
 
 def test_tables_that_only_alembics_steps_make_are_told(tmp_path):

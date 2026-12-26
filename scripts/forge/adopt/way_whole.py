@@ -37,10 +37,10 @@ class Whole(Lists):
         if door.opening is None and not door.file.endswith(".rs"):
             path = PurePosixPath(door.file)
             if path.suffix.lower() not in _route_files.JS or not _script_routes.BASE.search(code.bare):
-                return not path.name.startswith("_")  # `pages/setup/_getServerSideProps.ts` belongs to a page that another file hands out.
+                return not path.name.startswith("_") or "." in path.stem  # `pages/setup/_getServerSideProps.ts` belongs to a page that another file hands out. Not so Remix' `_auth.api.me.ts`.
             around = set(code.around(code.start(door.line)))
             held = next((match[1] for match in CLASS.finditer(code.bare) if _held_members.body_of(code, match.end()) in around), None)
-            return not door.path.startswith("/") or self.nest.sure and held in self.nest.listed and held not in self._forgotten and self._on_top and all(re.search(rf"\bimport\s*\{{[^}}]*\b{match['kind']}\b[^}}]*\}}\s*from\s*{DECORATES}", code.text) for match in _script_routes.BASE.finditer(code.bare))
+            return not door.path.startswith("/") or self.nest.sure and held in self.nest.listed and held not in self._forgotten and self.on_top and all(re.search(rf"\bimport\s*\{{[^}}]*\b{match['kind']}\b[^}}]*\}}\s*from\s*{DECORATES}", code.text) for match in _script_routes.BASE.finditer(code.bare))
         return self._certain(door.file, code.start(door.line) if door.opening is None else door.opening)
 
     def _certain(self, file: str, at: int, on: str | None = None, seen: tuple[Hung, ...] = ()) -> bool:
@@ -71,7 +71,7 @@ class Whole(Lists):
         return _nest.forgotten(self.sources)
 
     @functools.cached_property
-    def _on_top(self) -> bool:
+    def on_top(self) -> bool:
         """Whether each server on which controllers answer starts the program, and nothing puts an address in front of one."""
         scripts = {file: text for file, text in self.sources.code.items() if PurePosixPath(file).suffix.lower() in _route_files.JS}
         own, made, told = _nest.own_adapters(scripts.values()), [], []

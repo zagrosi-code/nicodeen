@@ -29,9 +29,9 @@ from .way_routers import PY_ROUTER
 from .way_routers import given as _given
 
 SCRIPT = re.compile(r"\.\s*(?P<how>use|route|register|group)\s*(?P<open>\()")
-PYTHON = re.compile(r"\.\s*(?P<how>include_router|register_blueprint|add_namespace|add_router|add_routes|add_subapp|mount)\s*(?P<open>\()|\b(?P<table>(?:re_)?path|url|Mount)\s*(?P<opened>\()")
+PYTHON = re.compile(r"\.\s*(?P<how>include_router|(?:register_)?blueprint|add_namespace|add_router|add_routes|add_subapp|mount)\s*(?P<open>\()|\b(?P<table>(?:re_)?path|url|Mount)\s*(?P<opened>\()")
 RUST = re.compile(r"\.\s*(?P<how>nest(?:_service)?|merge|configure|service|mount)\s*(?P<open>\()|\bweb::scope\s*(?P<scope>\()")
-USED = {".py": re.compile(r"\binclude|\bregister_blueprint\b|\badd_route(?:r|s)\b|\badd_subapp\b|\bmount\(|\bMount\(|\broutes\s*=|\bRouter\(\s*\[|\.urls\b|=\s*(?:\w+\.)*\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Application|Api)\(|\badd_namespace\b|\.namespace\(|\.init_app\("), ".rs": re.compile(r"\bweb::scope\b|\.\s*(?:nest(?:_service)?|merge|configure|service|mount)\s*\(")}
+USED = {".py": re.compile(r"\binclude|\b(?:register_|\.)blueprint\b|\badd_route(?:r|s)\b|\badd_subapp\b|\bmount\(|\bMount\(|\broutes\s*=|\bRouter\(\s*\[|\.urls\b|=\s*(?:\w+\.)*\w*(?:Router|Blueprint|API|Flask|Quart|Sanic|Application|Api)\(|\badd_namespace\b|\.namespace\(|\.init_app\("), ".rs": re.compile(r"\bweb::scope\b|\.\s*(?:nest(?:_service)?|merge|configure|service|mount)\s*\(")}
 SCRIPT_USED = (".use(", ".route(", ".register", ".group(", "xpress(", "Router(", "astify(", "Hono(", "Koa(", "(app)", "(app,", "(router)", "(router,", "(server)", "(server,")  # Far faster than a pattern, for the many files that have none.
 REQUIRED = re.compile(r"(?:await\s+)?(?:require|import)\(\s*[\"'`](?P<path>[^\"'`$\n]+)[\"'`]\s*\)(?:\s*\.\s*(?P<name>[\w$]+))?")
 NAMED = re.compile(r"(?:await\s+)?(?:new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)(?![\w$])(?!\s*=>)")
@@ -75,7 +75,7 @@ class Mounts(GoMounts):
         word = NAMED.match(code.bare, start, end)
         return bool(word) and _given(code, re.split(r"\W", word["word"])[0], start)[0] in ("bound", "taken", "unclear")
 
-    def _front(self, name: str, code: _scanned_code.Code, start: int, end: int, always: bool) -> tuple[list[str], bool]:
+    def front(self, name: str, code: _scanned_code.Code, start: int, end: int, always: bool) -> tuple[list[str], bool]:
         """The address with which a script's hanging call begins, none where a function stands there that runs in front of the routes, and whether that is certain.
         In Hono's `app.route(segment, orders)` it is `always` an address, also without a slash."""
         if paths := _addresses.addresses(code, start, end, code.bare[start] in "\"'`"):
@@ -194,7 +194,9 @@ class Mounts(GoMounts):
             if place := self.sources.place(name, file, at):
                 part = self._within(place[0], [name], steps - 1) if steps > 0 and place[0] != file else None  # A router that `from shop.routers import *` brings.
                 return part or self._extent(*place)
-        return None
+        others = [other for star in self.modules.stars(file) if (other := self.modules.file(star, file))] if names and steps > 0 and not own and not code.python else []
+        brought = [part for other in others if (part := self._within(other, names, steps - 1))]
+        return brought[0] if len(brought) == 1 else None  # `export * from "./orders"`
 
     def _required(self, found: re.Match[str], near: str, steps: int = 5) -> Part | None:
         file = self.modules.file(self.modules.script(found["path"], near), near) if steps > 0 else None
@@ -222,7 +224,7 @@ class Mounts(GoMounts):
             if match["how"] == "use" and not hung:
                 paths, hung = [""], spans
             else:
-                paths, sure = self._front(name, code, *spans[0], match["how"] == "route" and len(spans) == 2)
+                paths, sure = self.front(name, code, *spans[0], match["how"] == "route" and len(spans) == 2)
                 paths, hung = (paths, hung) if paths else ([""], spans)
             if base := _script_routes.based(code, opening):
                 paths = [_addresses.join_address(base, path) for path in paths]
@@ -298,7 +300,7 @@ class Mounts(GoMounts):
                     given[key[1]] = (key.end(), end)
                 else:
                     plain.append((start, end))
-            by_name = match["how"] in ("include_router", "register_blueprint", "add_routes", "add_namespace")
+            by_name = match["how"] in ("include_router", "register_blueprint", "blueprint", "add_routes", "add_namespace")
             named = ("path",) if match["how"] == "add_namespace" else ("prefix", "url_prefix") if by_name else ("route", "regex", "path", "prefix")
             prefix = next((given[key] for key in named if key in given), None) or (plain.pop(0) if plain and not by_name else None)
             if prefix and code.bare[slice(*prefix)] == "None":
@@ -315,7 +317,7 @@ class Mounts(GoMounts):
             paths = _addresses.addresses(code, *prefix, True)[:1] if prefix else [""]
             if table:  # `^shop/$` is a pattern.
                 paths = [path if "${" in path else path.lstrip("^").partition("$")[0] for path in paths]
-            self._hang(part, name, opening, paths, sure, hung[0], replaces=match["how"] in ("register_blueprint", "add_namespace") and bool(prefix))
+            self._hang(part, name, opening, paths, sure, hung[0], replaces=match["how"] in ("register_blueprint", "blueprint", "add_namespace") and bool(prefix))
 
     def _python_part(self, name: str, code: _scanned_code.Code, start: int, end: int) -> Part | None:
         if code.bare.startswith(("[", "("), start):

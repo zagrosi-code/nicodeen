@@ -18,11 +18,12 @@ from .route_files import JS, METHODS
 from .rust_routes import RUST_ROUTE
 from .scanned_code import Code
 
-ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z, ]+[\"'`]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
+ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z, ]+[\"'`]|\[[^\[\]\n]*\]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
 # These hang up routes or files, stand in front of them, answer a browser that asks about another origin, or use an address for something else.
 NO_ROUTE = re.compile(r"(?i:use|with|group|route|mount|register|party|pathprefix|basepath|host|param|set|options|on|guard|static\w*|stripprefix|newrequest\w*|request|inject|render"
                       r"|emit|log|redirect|publish|trigger|send\w*|navigate|push|replace|fetch|join|resolve)$")
 BARE = re.compile(r"(?i:\w*route|get|post|put|patch|delete|head|websocket\w*|expose|endpoint)$")  # What adds a route where no router stands in front: `@route("/orders")`.
+OWN = re.compile(r"\.\s*(?:api_)?route\b|\.\s*add_(?:api_route|url_rule|route|resource)\b|\.\s*(?:get|post|put|patch|delete)\s*\(\s*[rRfF]?[\"']/|\bpartial\(\s*[\w.]+\.(?:get|post|put|patch|delete)\b")  # What a function calls that adds one: `def api(rule): return app.route(f"/api{rule}")`.
 APPLIED = re.compile(r"(?<=\.)(?P<verb>get|post|put|patch|delete|head|route|api_route|websocket)(?P<open>\()(?=\s*[rRfF]?[\"'])[^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\(")  # `app.get("/orders")(list_orders)`
 ADDS = re.compile(r"(?<!def )(?:add_(?:url_rule|api_route|(?:api_)?websocket_route)\b|(?<=\bapi\.)add_resource\b|(?<=\brouter\.)add_)")  # These add one whatever stands for its address: `app.add_url_rule(path, view_func=view)`.
 HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app)\s*\.\s*route\s*(?P<open>\()(?=\s*[A-Za-z_$][\w$.]*\s*\))")  # `server.route(orders)`, whatever that holds
@@ -30,7 +31,7 @@ GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
 GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
 GO_HIDDEN = re.compile(r"\b_\s+\"(net/http/pprof)\"|\.Use\(\s*\w+\.(Heartbeat)\(|\.Use\(\s*(healthcheck)\.New\(")  # What an import adds to Go's own router, and what answers in front of all routes.
-NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse)(?P<open>\()|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
+NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse|(?<=@)Search)(?P<open>\()|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
 RUST_LISTED = re.compile(r"\.\s*routes\s*\(\s*(?:\w+::)*(?P<what>routes!)")
 HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\bRoute\(|\bweb\.|\)\(|" + DJANGO_FILE.pattern), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
          ".go": re.compile(rf"{GO_FRAMES}|\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc)\(\s*\"/|{GO_NEW.pattern}\s*\"/|{GO_HIDDEN.pattern}"), **dict.fromkeys(JS, re.compile(rf"\.route\((?=\s*[A-Za-z_$][\w$.]*\s*\))|{NEST.pattern}"))}
@@ -63,7 +64,7 @@ def _chained(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
                 yield at, link
 
 
-def _python(code: Code, read: Read) -> Iterator[Call]:
+def _python(code: Code, read: Read, adds: Callable[[str, int], bool]) -> Iterator[Call]:
     group: list[re.Match[str]] = []
     for mark in DECORATOR.finditer(code.bare):
         group += [mark] if mark["open"] and ADDRESS.match(code.text, mark.end()) else []
@@ -72,7 +73,7 @@ def _python(code: Code, read: Read) -> Iterator[Call]:
             continue
         known = {one["on"] for one in group if read(one.start("open"), one.end())}
         for one in group:  # `@limits("/orders")` below `@app.get("/orders")` adds nothing, and `@app.head("/orders")` does.
-            if (not known or one["on"] in known) and (one["on"] or BARE.match(one["verb"])) and not NO_ROUTE.match(one["verb"]) and not read(one.start("open"), one.end()):
+            if (not known or one["on"] in known) and (one["on"] or BARE.match(one["verb"]) or adds(one["verb"], one.start("verb"))) and not NO_ROUTE.match(one["verb"]) and not read(one.start("open"), one.end()):
                 yield one.start("verb"), one["verb"]
         group = []
     for call in ADDED.finditer(code.bare):
@@ -155,7 +156,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
         if suffix == ".go" or suffix in JS:
             calls = [*_chained(code, openings, read), *(_go(code, read, served) if suffix == ".go" else _nest(code, read)), *(() if listed and suffix in JS else _handed(code, read))]
         else:
-            calls = _python(code, read) if suffix == ".py" else _rust(code, openings, read)
+            calls = _python(code, read, lambda word, at: bool(OWN.search(sources.definition(word, name, at).text))) if suffix == ".py" else _rust(code, openings, read)
         if some := list(dict.fromkeys(called for _, called in sorted(set(calls)))):
             found[name] = some
     return found

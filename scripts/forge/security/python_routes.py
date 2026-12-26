@@ -160,7 +160,8 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             scope = held(one["on"].rstrip("."), one.start())
             named = next((start + key.end() for start, end in spans if (key := re.match(r"(?:path|rule|route)\s*=\s*", bare[start:end]))), None)
             first = spans[0] if named is None else (named, next(end for start, end in spans if start < named <= end))
-            paths = [path for path in addresses(code, *first, bool(scope.end)) if path.startswith(("/", "$", "{")) or not path and one["on"]]
+            several = [first, *(span for span in spans[1:] if written["kind"] == "class" and re.match(r"[rRfF]?[\"']/", text[slice(*span)]))]  # `@api.route("/cats", "/kittens")`
+            paths = [path for span in several for path in addresses(code, *span, bool(scope.end)) if path.startswith(("/", "$", "{")) or not path and one["on"]]
             for path in paths if "=" not in bare[slice(*first)] else ():
                 address = join_address(scope.prefix, path or "/")
                 if written["kind"] == "class":
