@@ -6,7 +6,7 @@ root = Path(sys.argv[1]).resolve(); sys.path[:0] = [str(root / "scripts")]
 import forge; forge.CLI_PATH = root / "scripts/zagrosi_skills.py"
 from forge.adopt import adopt_ways
 from forge.security import security_scan
-here = Path(__file__).resolve().parent; end, rng = time.time() + float(sys.argv[2]), random.Random(int(sys.argv[3])); only = sys.argv[4] if len(sys.argv) > 4 else ""; named = set(sys.argv[5].split(",")) if len(sys.argv) > 5 else set()
+here = Path(__file__).resolve().parent; end, rng = time.monotonic() + float(sys.argv[2]), random.Random(int(sys.argv[3])); only = sys.argv[4] if len(sys.argv) > 4 else ""; chosen = set(sys.argv[5].split(",")) if len(sys.argv) > 5 else set()
 seeds = []
 for seed in sorted((here / "seeds").iterdir()):
     files = {}
@@ -14,7 +14,7 @@ for seed in sorted((here / "seeds").iterdir()):
         if path.is_file():
             try: files[path.relative_to(seed).as_posix()] = path.read_text(encoding="utf-8")
             except UnicodeDecodeError: pass
-    if files and (not named or seed.name in named) and (not only or any(name.endswith(only) for name in files)): seeds.append((seed.name, files))
+    if files and (not chosen or seed.name in chosen) and (not only or any(name.endswith(only) for name in files)): seeds.append((seed.name, files))
 print(len(seeds), "seeds", flush=True)
 # Whole lines and words that valid programs hold too, of each language.
 LINES = {".py": ["app, routes = make()", "x, routes = [], []", "a, b = b, a", "app = Router([])", "lambda app: app", "@app.get", "with app as x: pass", "urls, = make(),", "del app", "global app", "app: int", "*rest, app = make()", "print(app, end='')", "class A(B, metaclass=C): app = 1", "match app:\n    case {'a': b}: pass", "async def f(*, app): ...", "x = [app for app in apps]", "if (app := make()): pass"],
@@ -24,9 +24,19 @@ LINES = {".py": ["app, routes = make()", "x, routes = [], []", "a, b = b, a", "a
          ".rb": ["scope '/a' do", "end", "get 'a', to: 'b#c'", "resources :a, only: %i[b]", "x = <<~A\n a\nA"], ".php": ["Route::get('/a', [A::class, 'b']);", "});", "Route::prefix('a')->group(function () {", "$x = <<<A\n a\nA;"], ".java": ["@GetMapping", "@RequestMapping(\"/a\") class B {}", "})"]}
 LINES |= {one: LINES[".js"] for one in (".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".vue", ".svelte")}
 TOKENS = ["(", ")", "{", "}", "[", "]", "'", '"', "`", "/*", "*/", "//", "#", ",", ".", ":", ";", "=", "=>", "?.", "!", "...", "|", "||", "&", "*", "<", ">", "->", "::", "@", "\\", "\0", "\r\n", "\t", "é", "routes=", ", routes = ", "return ", "async ", "await ", "new ", "class ", "def ", "func ", "fn ", "lambda ", "import ", "from ", "export ", "default "]
+import os
+VALID = bool(os.environ.get("VALID"))  # Only lines that valid programs hold, and one name for another.
+if VALID:
+    exec((here / "valid_lines.py").read_text(encoding="utf-8")); LINES = {one: [*LINES.get(one, []), *MORE.get(one, [])] for one in {*LINES, *MORE}}
+def named(text):  # A valid line that speaks of what this file speaks of.
+    words = re.findall(r"[A-Za-z_]\w*", text)
+    return lambda line: re.sub(r"(?<![\w'\"/])(?:app|api|r|h|x)(?![\w'\"/])", lambda match: rng.choice(words) if words and rng.random() < .5 else match[0], line)
 def broken(name, text):
-    for _ in range(rng.randint(1, 3)):
-        kind, at = rng.randrange(10), rng.randrange(len(text) + 1)
+    for _ in range(rng.randint(1, 4) if VALID else rng.randint(1, 3)):
+        kind, at = rng.choice((8, 8, 8, 8, 9)) if VALID else rng.randrange(10), rng.randrange(len(text) + 1)
+        if VALID and kind == 8 and (own := LINES.get(Path(name).suffix)):
+            rows, line = text.split("\n"), named(text)(rng.choice(own)); near = rng.randrange(len(rows) + 1); margin = re.match(r"[ \t]*", rows[min(near, len(rows) - 1)])[0]
+            rows[near:near] = [margin + one for one in line.split("\n")]; text = "\n".join(rows); continue
         if kind == 0: text = text[:at]
         elif kind == 1: text = text[at:]
         elif kind in (2, 3):
@@ -39,7 +49,7 @@ def broken(name, text):
     return text
 faults, shown, count, slow = collections.Counter(), {}, 0, []
 place = Path(tempfile.mkdtemp(dir=here))
-while time.time() < end:
+while time.monotonic() < end:
     name, files = rng.choice(seeds); base = place / "shop"; shutil.rmtree(base, ignore_errors=True); hit = rng.choice(sorted(files))
     if rng.random() < .15: extra = rng.choice(rng.choice(seeds)[1].copy().popitem()[1].split("\n") or [""])
     else: extra = ""
