@@ -62,6 +62,10 @@ def joined(name, files):
     if suffix == ".rs": return rng.choice([f"mod {last};", f"pub mod {last};", f"use crate::{last};", f"use crate::{last}::{word};", f"pub use crate::{last}::*;", f"pub use crate::{last}::{word} as {more};", f"use super::{last};", f"pub use super::{last}::{word};", f"pub use self::{last}::{word};", f"let r = r.nest(\"/x\", {last}::{word}());", f"let r = r.merge(crate::{last}::{word}());", f"pub fn {word}() -> Router {{ {last}::{more}() }}"])
     if suffix == ".go": return rng.choice([f"var {word} = {more}", f"func {word}() chi.Router {{ return {more}() }}", f"type {word} = {more}", f"type {word} struct {{ {more} }}", f"r.Mount(\"/x\", {word}())", f"{word}, {more} := {more}, {word}", f"{word}, {more} := {more}(), {word}()"])
     return ""
+import base64, json, signal, zlib
+def late(*_): raise TimeoutError("no answer within 25 s")
+signal.signal(signal.SIGALRM, late)
+def changed(): return "".join(f"--- {file}\n{now}\n" for file, text in files.items() if (now := (base / file).read_text(encoding="utf-8", errors="replace")) != text)
 faults, shown, count, slow = collections.Counter(), {}, 0, []
 place = Path(tempfile.mkdtemp(dir=here))
 while time.monotonic() < end:
@@ -74,12 +78,14 @@ while time.monotonic() < end:
             if file and (line := joined(file, files)): rows = (base / file).read_text(encoding="utf-8").split("\n"); at = rng.choice((0, 0, len(rows), rng.randrange(len(rows) + 1))); rows.insert(at, line); (base / file).write_text("\n".join(rows), encoding="utf-8", newline="")
     for what, call in (("survey", adopt_ways.find), ("scan", security_scan.scan)):
         began = time.process_time(); count += 1
+        signal.alarm(25)
         try: call(base)
         except Exception as problem:
             first = problem.__cause__ or problem; last = traceback.extract_tb(first.__traceback__)[-1]; key = (what, type(first).__name__, Path(last.filename).name, last.lineno, last.line[:110])
             faults[key] += 1
             if key not in shown:
-                shown[key] = (name, hit); keep = here / "found" / f"{Path(last.filename).stem}-{last.lineno}-{type(first).__name__}"; shutil.rmtree(keep, ignore_errors=True); shutil.copytree(base, keep); print(key, name, hit, "\n<<<\n" + (base / hit).read_text(encoding="utf-8", errors="replace")[:1500] + "\n>>>", flush=True)
+                shown[key] = (name, hit); keep = here / "found" / f"{Path(last.filename).stem}-{last.lineno}-{type(first).__name__}"; shutil.rmtree(keep, ignore_errors=True); shutil.copytree(base, keep); print(key, name, hit, "\n<<<\n" + changed()[:3000] + "\n>>>\nPACKED", base64.b64encode(zlib.compress(json.dumps({one.relative_to(base).as_posix(): one.read_text(encoding="utf-8", errors="replace") for one in base.rglob("*") if one.is_file()}).encode(), 9)).decode(), flush=True)
+        finally: signal.alarm(0)
         if time.process_time() - began > 4: slow.append((what, name, hit, round(time.process_time() - began, 1))); keep = here / "slow" / f"{name}-{len(slow)}"; shutil.rmtree(keep, ignore_errors=True); shutil.copytree(base, keep)
 shutil.rmtree(place, ignore_errors=True)
 print(count, "calls,", sum(faults.values()), "crashes in", len(faults), "places,", len(slow), "over 4 s", slow[:5]); [print(number, key) for key, number in faults.most_common()]

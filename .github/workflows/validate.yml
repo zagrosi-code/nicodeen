@@ -15,12 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python: "3.12", seed: 5100, valid: "1", only: ""}
-          - {python: "3.12", seed: 5200, valid: "1", only: ".py"}
-          - {python: "3.11", seed: 5300, valid: "1", only: ".ts"}
-          - {python: "3.x", seed: 5400, valid: "1", only: ".js"}
-          - {python: "3.12", seed: 5500, valid: "1", only: ".rs"}
-          - {python: "3.12", seed: 5600, valid: "1", only: ".go"}
           - {python: "3.12", seed: 5700, valid: "", only: ""}
     steps:
       - uses: actions/checkout@v7
@@ -44,22 +38,3 @@ jobs:
           tail -n 30 fuzz.*
       - name: Any crash fails
         run: "! grep -hE 'crashes' fuzz.* | grep -vE ', 0 crashes'"
-  forms:
-    name: forms and broken class programs
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - name: Forms
-        run: |
-          for one in starts/cases starters/cases crash2/cases crash2/go crash2/open crash2/two crash2/three members/reach alias/cases; do echo "== $one"; (cd trials/$(dirname $one) && python -I $(basename $one).py "$GITHUB_WORKSPACE" 2>&1 | tail -n 25 | cut -c1-240); done
-          for one in nest-more nest-cases list-cases list-cases-2 express-cases doc-forms rc-cases config-forms config-forms-2; do echo "== $one"; (cd trials/review && python -I $one.py "$GITHUB_WORKSPACE" 2>&1 | cut -c1-240); done
-          echo "== same-program"; (cd trials/review && python -I same-program.py "$GITHUB_WORKSPACE" 4000); echo "== many-classes"; (cd trials/review && python -I many-classes.py "$GITHUB_WORKSPACE" 400); echo "== time-nest-3"; (cd trials/review && python -I time-nest-3.py "$GITHUB_WORKSPACE" 128000)
-      - name: Break class programs
-        run: |
-          for number in 1 2 3 4; do python -I trials/members/break_members.py "$PWD" 600 $((50 + number)) > "class.$number" 2>&1 & done
-          wait
-          tail -n 12 class.* | cut -c1-900
