@@ -9,11 +9,13 @@ from __future__ import annotations
 import re
 import sys
 
+from ..security import addresses as _addresses
 from ..security import constants as _constants
 from ..security import meanings as _meanings
 from ..security import module_files as _module_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_names as _script_names
+from ..security import script_routes as _script_routes
 from ..security.meanings import before, behind
 from . import way_holders as _holders
 from . import way_words as _words
@@ -33,7 +35,6 @@ RETURNED = re.compile(r"(?<![\w$.])(?:return|yield)\b")
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 TEXT = re.compile(r"[rRbBfFuU]{0,2}[\"'`]")
 PLAIN = re.compile(r"([\"'`])[^\"'`$]*\1")
-PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address beside a router.
 CHANGED = re.compile(r"\.\s*(?:url|baseUrl|originalUrl|pathname|URL|Path|RawPath|RequestURI)\s*=(?!=)|\[\s*[\"'](?:PATH_INFO|SCRIPT_NAME|(?:root_|raw_)?path)[\"']\s*\]\s*=(?!=)")
 BEGINS = re.compile(r"(?:^|/)(?:(?:index|main|server|app|worker|handler|entry|mod|start|route|\+server)\.\w+|(?:api|functions)/.+)\Z")  # Files with which a host begins that takes what they hand out: `export default app`.
 UNLESS = re.compile(r"\bif\s+(?P<setting>\w+(?:\.\w+)+)\s*!=\s*\"\"\s*\{[^{}]*\Z")  # `if setting.SubURL != "" {`: without that setting the address is as the code says.
@@ -167,7 +168,7 @@ class Uses(Names):
                     return None  # What a package made of the router has more to it.
                 elif name == "basePath" and start != self.made.start and not MEMBER.match(bare, close):
                     self._stop(file, end)  # `const api = app.basePath("/api")` has an address that the routes on it don't show.
-                elif (spans or name == "withTypeProvider") and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name in ("basePath", "prefix") and code.script and len(spans) == 1 and PLAIN.fullmatch(code.text, *spans[0]):
+                elif (spans or name == "withTypeProvider") and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name == "basePath" and code.script and len(spans) == 1 and PLAIN.fullmatch(code.text, *spans[0]) or name == "prefix" and code.script and opening in _script_routes.prefixed(code):
                     end = close
                 elif name in _words.KEEPS or name == "ServeHTTP":
                     if not self._asked(file, code, start, opening, path):
@@ -204,7 +205,7 @@ class Uses(Names):
 
     def _beside(self, code: _scanned_code.Code, opening: int | None, at: int) -> bool:
         """Whether an address may stand beside this in the call that is given it."""
-        return opening is not None and code.bare[opening] == "(" and any(PLACED.search(code.text, *one) for one in code.parts(opening) if not one[0] <= at < one[1])
+        return opening is not None and code.bare[opening] == "(" and any(_addresses.PLACED.search(code.text, *one) for one in code.parts(opening) if not one[0] <= at < one[1])
 
     def _used(self, file: str, code: _scanned_code.Code, start: int, end: int, path: Path) -> None:
         """What is done with a whole expression."""
@@ -282,7 +283,7 @@ class Uses(Names):
                 self._follow(file, begins, code.closing[opening] + 1, (THING,))
             return
         self.keys.update(one for one in (*path, key[1] if key else "") if isinstance(one, str))
-        own, placed = self._own(file, code, begins, called), self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(PLACED.search(code.text, start, end))
+        own, placed = self._own(file, code, begins, called), self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(_addresses.PLACED.search(code.text, start, end))
         if own and last in self.sources.defined:
             self._stop(file, start)
         if last in _words.STARTS or last in _words.TOLD or last in _words.SERVES and not placed or code.suffix == ".go" and last in _words.HANDLES:

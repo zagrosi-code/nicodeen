@@ -1086,6 +1086,7 @@
   "tests/test_review_map_scope.py",
   "tests/test_review_packet.py",
   "tests/test_risk_terms.py",
+  "tests/test_route_addresses.py",
   "tests/test_router_chains.py",
   "tests/test_routing.py",
   "tests/test_rule_briefs.py",

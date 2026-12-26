@@ -9,6 +9,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Callable
 import functools
+import itertools
 import re
 import sys
 from typing import NamedTuple
@@ -17,6 +18,7 @@ from . import constants as _constants
 from .scanned_code import Code, Reaches, Scope
 
 WHOLE = (0, sys.maxsize)
+DEEP = 100  # Brackets around a call that are looked at.
 WORD = re.compile(r"[\w$]+\Z")
 AS = re.compile(r"(?:\.\w+)*\s+as\b")
 STEP = re.compile(r"[;()\[\]{}]")
@@ -24,6 +26,7 @@ CALLED = re.compile(r"\s*(?:<[^(){};=]*>\s*)?\(")
 GIVES = re.compile(r"\s*(?:(?:[-+*/%&|^:@]|\*\*|//|&&|\|\||\?\?|<<|>>>?|&\^)?=(?![=>])|\+\+|--)")  # What gives a name another value: `=`, `:=`, `+=`, `++`.
 
 # Scripts
+BEGINS = r"(?:\A|[;{}]|(?<!\belse)(?<=[\w$)\]\"'`])[^\S\n]*\n)\s*"  # What stands in front of a statement.
 MEMBER = re.compile(r"\s*(?:\?\.|!?\.(?!\.))")
 MAKES = re.compile(r"(?<![\w$.])(?:function\s*\*?|class)\Z")
 IMPORTS = re.compile(r"(?<![\w$.])import\b(?!\s*[.(])[^;\"'`()=]*\Z")
@@ -36,6 +39,7 @@ KEY = re.compile(r"\s*\??:(?!:)")
 KEYED = re.compile(r"[{,]\s*(?:[\"']?[\w$]+[\"']?\s*:\s*)?\Z")  # What stands in front of what a pattern takes: `{ list`, `{ all: list`.
 TARGET = re.compile(r"\s*(?:=(?![=>])|(?:of|in)\b)")
 LOOPS = re.compile(r"\s+(?:of|in)\b")
+BODY = re.compile(RESULT.pattern.removesuffix(r"\Z") + r"\s*(?:=>\s*)?\{")  # `): Promise<void> {`, `): void => {`
 OPERANDS = frozenset("return default await typeof throw new yield void case instanceof else do in of as extends satisfies export".split())  # What only uses the name behind it.
 LITERAL = OPERANDS - {"else", "do"} | {"const", "let", "var"}  # What an object, a list or a pattern can follow, and no block does.
 
@@ -152,6 +156,15 @@ def function_around(code: Code, at: int) -> tuple[int, int]:
     return WHOLE if opening is None else (opening, code.closing[opening])
 
 
+def sometimes(code: Code, opening: int) -> bool:
+    """Whether a call runs only in some cases of its function: `if (live) app.setGlobalPrefix("api")`. One that stands too deep to tell counts as such."""
+    if len(around := list(itertools.islice(code.around(opening), DEEP + 1))) > DEEP:
+        return True
+    within = function_around(code, opening)[0]
+    places = [code.begins(opening), *(one for one in around if one > within and code.bare[one] == "{")]
+    return any(_constants.controlled(code, at) or re.search(r"(?:\belse|&&|\|\||[?:])\s*\Z", code.bare[max(0, at - 40):at]) for at in places)
+
+
 def _elsewhere(code: Code, start: int, at: int | None) -> bool:
     """Whether a place stands in a function that does not hold another place, or the file's top."""
     return any(code.bare[one] == "{" and not (at is not None and one < at <= code.closing[one]) and _function(code, one) for one in code.around(start))
@@ -212,6 +225,8 @@ def ends(code: Code, opening: int) -> int | None:
     if bare.startswith("=>", at):
         at = behind(code, at + 2)
         return code.closing.get(at, sys.maxsize) if bare[at:at + 1] == "{" else _stop(code, at)
+    if typed := BODY.match(bare, code.closing[opening] + 1):
+        return code.closing.get(typed.end() - 1, sys.maxsize)
     if bare[at:at + 1] == ":":  # What it gives back can have braces of its own.
         while (step := STEP.search(bare, at)) and step[0] in "([{":
             at = behind(code, code.closing.get(step.start(), sys.maxsize - 1) + 1)

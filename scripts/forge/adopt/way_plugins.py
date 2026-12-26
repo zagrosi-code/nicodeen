@@ -18,6 +18,7 @@ from ..security.project_code import Sources
 
 MADE = re.compile(r"(?P<word>[\w$]+)\s*(?:<[^(){};]*>\s*)?(?P<open>\()")
 NAMED = re.compile(r"[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*")
+ADDRESSED = re.compile(r"(?:[pP]refix|[pP]ath|[eE]ndpoint|[rR]oute|[uU]rl)\Z")
 OPEN = re.compile(r"fastify-plugin|\bskip-override\b")  # What makes a plugin one without an address of its own.
 
 
@@ -99,3 +100,9 @@ def _prefix(code: _scanned_code.Code, start: int) -> tuple[tuple[int, int] | Non
         return prefix, sure
     inner, certain = code.setting(routes[0], "prefix") if code.bare[routes[0]] == "{" else (None, False)
     return inner, whole and certain
+
+
+def addressed(code: _scanned_code.Code, settings: list[tuple[int, int]]) -> bool:
+    """Whether a plugin of a package is told at which address to answer: `{ prefix: "/files/" }`, `{ routePrefix: "/docs" }`."""
+    told = code.entries(settings[0][0]) if settings and code.bare[settings[0][0]] == "{" else {}
+    return any(ADDRESSED.search(key) and code.text.startswith(('"/', "'/", "`/"), start) for key, (start, _) in told.items())

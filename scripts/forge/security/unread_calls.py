@@ -12,7 +12,7 @@ import re
 
 from .caller_checks import Door
 from .project_code import Sources
-from .python_routes import ADDED, DECORATOR, DJANGO, django, django_answers
+from .python_routes import ADDED, DECORATOR, DJANGO_FILE, django_answers, django_parts, tables
 from .route_files import JS, METHODS
 from .rust_routes import RUST_ROUTE
 from .scanned_code import Code
@@ -22,14 +22,16 @@ ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z, ]+[\"'`]|(?:\w+\.)?Method\w+)\s*,\s*
 NO_ROUTE = re.compile(r"(?i:use|with|group|route|mount|register|party|pathprefix|basepath|host|param|set|options|on|guard|static\w*|stripprefix|newrequest\w*|request|inject|render"
                       r"|emit|log|redirect|publish|trigger|send\w*|navigate|push|replace|fetch|join|resolve)$")
 BARE = re.compile(r"(?i:\w*route|get|post|put|patch|delete|head|websocket\w*|expose|endpoint)$")  # What adds a route where no router stands in front: `@route("/orders")`.
+APPLIED = re.compile(r"(?<=\.)(?P<verb>get|post|put|patch|delete|head|route|api_route|websocket)(?P<open>\()(?=\s*[rRfF]?[\"'])[^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\(")  # `app.get("/orders")(list_orders)`
 ADDS = re.compile(r"(?<!def )(?:add_(?:url_rule|api_route|(?:api_)?websocket_route)\b|(?<=\bapi\.)add_resource\b|(?<=\brouter\.)add_)")  # These add one whatever stands for its address: `app.add_url_rule(path, view_func=view)`.
 HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app)\s*\.\s*route\s*(?P<open>\()(?=\s*[A-Za-z_$][\w$.]*\s*\))")  # `server.route(orders)`, whatever that holds
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
 GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
+NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse)(?P<open>\()|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
 RUST_LISTED = re.compile(r"\.\s*routes\s*\(\s*(?:\w+::)*(?P<what>routes!)")
-HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\burlpatterns\b|\bRoute\(|\bweb\."), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
-         ".go": re.compile(rf"{GO_FRAMES}|\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc)\(\s*\"/|{GO_NEW.pattern}\s*\"/"), **dict.fromkeys(JS, re.compile(r"\.route\((?=\s*[A-Za-z_$][\w$.]*\s*\))"))}
+HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\bRoute\(|\bweb\.|\)\(|" + DJANGO_FILE.pattern), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
+         ".go": re.compile(rf"{GO_FRAMES}|\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc)\(\s*\"/|{GO_NEW.pattern}\s*\"/"), **dict.fromkeys(JS, re.compile(rf"\.route\((?=\s*[A-Za-z_$][\w$.]*\s*\))|{NEST.pattern}"))}
 RUST_MARK = re.compile(r"^[ \t]*#\[(?:\w+::)*(?P<verb>\w+)(?P<open>\()\s*\"", re.MULTILINE)
 Read = Callable[[int, int], bool]  # Whether a route was read between these two places.
 Call = tuple[int, str]
@@ -53,7 +55,8 @@ def _chained(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
             if after and not ADDRESS.match(code.text, after[2] + 1) and read(after[2], after[2]):
                 continue  # `r.Combo("/orders", mayRead).Get(list)` names the address of what follows it.
             table = link == "openapi" or link == "route" and spans and code.bare[spans[0][0]] in "{["
-            called = len(spans) > 1 and (link in METHODS or not NO_ROUTE.match(link) and ADDRESS.match(code.text, opening + 1))
+            adds = link == "redirect" or link == "register" and len(spans) > 2  # `router.register("/orders", ["GET"], list)` of Koa
+            called = len(spans) > 1 and (link in METHODS or (adds or not NO_ROUTE.match(link)) and ADDRESS.match(code.text, opening + 1))
             if (table or called) and not read(opening, code.end(opening)):
                 yield at, link
 
@@ -74,8 +77,11 @@ def _python(code: Code, read: Read) -> Iterator[Call]:
         spans = code.parts(call.start("open"))
         if len(spans) > 1 and ("/" in code.text[slice(*spans[0])] or ADDS.match(code.bare, call.start())) and not read(call.start("open"), call.end()):
             yield call.start(), re.split(r"\W", call[0].rstrip("("))[-1]
-    for call in DJANGO.finditer(code.bare) if django(code) else ():
-        spans = code.parts(call.start("open"))
+    for call in APPLIED.finditer(code.bare):
+        if ADDRESS.match(code.text, call.end("open")):
+            yield call.start(), call["verb"]
+    for call in tables(code):
+        spans = django_parts(code, call.start("open"))
         named = re.search(r"(?:\.|\bdef\s+)$", code.bare[max(0, call.start() - 40):call.start()])  # `def url(self, name)`, `storage.url(name, None)`
         if len(spans) > 1 and not named and not django_answers(code, *spans[1]) and not read(call.start("open"), call.end()):
             yield call.start(), call[0].rstrip("(")
@@ -100,6 +106,14 @@ def _handed(code: Code, read: Read) -> Iterator[Call]:
         opening = call.start("open")
         if (code.suffix != ".go" or ADDRESS.match(code.text, opening + 1)) and not next(code.links(code.end(opening) + 1), None) and not read(opening, code.end(opening)):
             yield call.start(), re.split(r"\W", call[0].rstrip("( \n\t"))[-1]
+
+
+def _nest(code: Code, read: Read) -> Iterator[Call]:
+    """The routes of NestJS in a class that only others extend, or that a function makes, in a decorator of the project's own, `applyDecorators(Get(path), …)`,
+    and on the server below: `app.getHttpAdapter().get("/ping", answer)`."""
+    for call in NEST.finditer(code.bare) if "@nestjs/" in code.text else ():
+        if not read(call.start(), call.end()):
+            yield call.start(), call["verb"] or call["own"]
 
 
 def _go(code: Code, read: Read) -> Iterator[Call]:
@@ -132,7 +146,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
             return at < len(openings) and openings[at] <= end or bool(lines) and not lines.isdisjoint(range(code.line(start), code.line(end) + 1))
 
         if suffix == ".go" or suffix in JS:
-            calls = [*_chained(code, openings, read), *(_go(code, read) if suffix == ".go" else ()), *(() if listed and suffix in JS else _handed(code, read))]
+            calls = [*_chained(code, openings, read), *(_go if suffix == ".go" else _nest)(code, read), *(() if listed and suffix in JS else _handed(code, read))]
         else:
             calls = _python(code, read) if suffix == ".py" else _rust(code, openings, read)
         if some := list(dict.fromkeys(called for _, called in sorted(set(calls)))):

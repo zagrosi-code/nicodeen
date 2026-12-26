@@ -43,7 +43,7 @@ SCHEMA = 8 << 20  # A schema that a tool wrote can be long.
 STAR = re.compile(r"\bexport\s*\*\s*as\s+(?P<name>\w+)\s+from\b")
 PUBLIC = {".go": re.compile(r"^(?:func|type)\s+(?P<name>[A-Z]\w*)", re.MULTILINE),
           ".rs": re.compile(r"^pub\s+(?:(?:async|unsafe|const)\s+)*(?:fn|struct|enum|trait|type|mod|use)\s+(?P<name>[\w:]+)", re.MULTILINE)}
-APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?P<app>\w+)\.urls\b")  # What a Django app configuration hands out.
+APP_URLS = re.compile(r"(?:include\(\s*\(?\s*)?(?:self\.)?(?:\w+\.)*\w+(?:\([^()]*\))?\.(?:get_)?urls\b")  # What a Django app configuration hands out.
 PLAIN_VIEW = re.compile(r"(?<![\w.])(?:\w+\.)*(?:(?:TemplateView|RedirectView)\b|site\.urls\b)")  # Django's own, which need no code and are no door to guard.
 ADDRESS = re.compile(r"[rRfFbB]{0,2}[\"'`]")
 WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # What a function that is written there is handed to: `wrap(async (req) => …)`.
@@ -63,8 +63,8 @@ def _given(code: _scanned_code.Code, door: _caller_checks.Door) -> list[tuple[in
     if len(spans) == 1 and code.bare[spans[0][0]] == "{":  # `fastify.route({ method, url, preHandler, handler })`
         entries = code.entries(spans[0][0])
         return [entries[name] for name in (*_script_routes.FASTIFY_FIRST, "handler") if name in entries]
-    if _python_routes.django(code) and _python_routes.DJANGO.search(code.bare, code.start(door.line), door.opening + 1):
-        return spans[1:2]  # What follows the view is its name.
+    if code.python and any(match.start("open") == door.opening for match in _python_routes.tables(code)):
+        return _python_routes.django_parts(code, door.opening)[1:]
     spans = [(start, end) for start, end in spans if not ADDRESS.match(code.text, start, end) and not (code.python and _python_routes.HANDLER_NAME.match(code.bare[start:end]))]
     if door.file.endswith(".go") and "labstack/echo" in code.text:
         return spans[1:] + spans[:1]  # Echo names what comes first last.
@@ -106,8 +106,8 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
     for name, text in project.sources.code.items():
         if name.endswith(".py") and PLAIN_VIEW.search(text) and _python_routes.DJANGO_FILE.search(text):
             code = project.sources.read(name)
-            for match in _python_routes.DJANGO.finditer(code.bare):
-                spans = code.parts(match.start("open"))
+            for match in _python_routes.tables(code):
+                spans = _python_routes.django_parts(code, match.start("open"))
                 line = code.line(match.start())
                 if len(spans) > 1 and (name, line) not in doors and PLAIN_VIEW.match(code.bare, spans[1][0]) and (path := _python_routes.django_address(code, *spans[0], True)):
                     for front in mounts.over(name, match.start("open")) or [""]:

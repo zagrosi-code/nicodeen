@@ -19,9 +19,11 @@ HANDED = re.compile(r"\.\s*(?:register|group)\s*\(\s*(?:[\"'`][^\"'`\n]*[\"'`]\s
 GIVEN = re.compile(r"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?:await\s+)?)?(?<![\w$.])(?:new\s+)?(?:[\w$]+\s*\??\.\s*){0,9}(?=[\w$]*[rR]outer)[\w$]++\s*(?:<[^()]{0,300}>\s*)?(?P<open>\()")  # `const staff = staffRouter(db)`
 ROUTERS = re.compile(r"^(?:app|router|server|fastify|hono|\w*(?:Router|Routes|App))$")
 CLIENTS = re.compile(r"^(?:\$|jQuery|http|rest|msw|axios|superagent|request|mock\w*|\w*[cC]lient)$")  # These ask a server.
-ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$]*)(?=\s*\??\.\s*(?:{'|'.join(METHODS)}|route|on|use|openapi|guard|basePath|withTypeProvider)\s*[(<])")
+ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$]*)(?=\s*\??\.\s*(?:{'|'.join(METHODS)}|route|on|use|openapi|guard|basePath|prefix|withTypeProvider)\s*[(<])")
 MOUNT = re.compile(r"\.\s*(?:use|route)\s*(?P<open>\()")
 PICKED = re.compile(r"[\w$]+(?:\s*\.\s*[\w$]+|\[[^\[\]\n]*\]|\([^()\n]*\))+")  # `parts.staff`, `all[0]`, `parts.get("staff")`
+PREFIX = re.compile(rf"{_meanings.BEGINS}(?P<on>(?:this\s*\.\s*)?[A-Za-z_$][\w$]*)\s*\.\s*prefix\s*(?P<open>\()")
+ROUTES = re.compile(rf"\.\s*(?:{'|'.join(METHODS)}|use|register|redirect)\s*(?:<[^()]*>\s*)?\(")
 ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b(?!\s*\??\.)[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
 PARAM = re.compile(r"\.\s*param\(\s*[\"'`](\w+)[\"'`]\s*,")  # `app.param("user", find)` puts there what the address names, and not who is calling.
@@ -51,22 +53,38 @@ BASE = re.compile(r"@(?P<kind>\w*Controller|Route|Resolver|WebSocketGateway)\s*(
 MARK = re.compile(r"@(?P<verb>Head|Get|Post|Put|Patch|Delete|All|Sse|QueryMethod|Query|Mutation|Subscription|SubscribeMessage)\b\s*(?P<open>\()?")
 
 
+@functools.cache
+def prefixed(code: Code) -> dict[int, int]:
+    """Where the call opens that makes a router, by where the one of Koa's `router.prefix("/users")` does with which all of its routes begin. Left out is one that
+    runs in another function or only in some cases, one of several, and one that is called when a route already has the address that the router was made with."""
+    calls: dict[int, list[int]] = {}
+    for call in PREFIX.finditer(code.bare):
+        calls.setdefault(_meanings.place(code, call["on"], call.start("on")), []).append(call.start("open"))
+    found = {}
+    for match in MADE.finditer(code.text) if "prefix" in code.words else ():
+        opening, end = match.end() - 1, code.end(match.end() - 1) + 1
+        own = [at for link, _, at in code.links(end) if link == "prefix"] + (calls.get(match.start("name"), []) if match["name"] else [])
+        if (len(own) == 1 and len(code.parts(own[0])) == 1 and _meanings.function_around(code, own[0]) == _meanings.function_around(code, opening) and not _meanings.sometimes(code, own[0])
+                and not (beginning(code, opening) and ROUTES.search(code.bare, end, own[0]))):
+            found[own[0]] = opening
+    return found
+
+
 def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
     """The routers that a script makes, each with the address it begins with and what its making asks, and where the call that makes it opens and ends."""
+    later = {opening: at for at, opening in prefixed(code).items()}
     for match in MADE.finditer(code.text):
-        end = code.closing.get(match.end() - 1)
-        if end is None:
+        opening = match.end() - 1
+        if (end := code.closing.get(opening)) is None:
             continue
-        prefix, asks = beginning(code, match.end() - 1), ""
-        for link, at, opening in code.links(end + 1):
-            spans = code.parts(opening)
-            if link in ("basePath", "prefix") and spans:
-                prefix = "".join(addresses(code, *spans[0], True)[:1])
+        prefix, asks = "".join(addresses(code, *code.parts(later[opening])[0], True)[:1]) if opening in later else beginning(code, opening), ""
+        for link, at, opened in code.links(end + 1):
+            spans = code.parts(opened)
+            if link == "basePath" and spans:
+                prefix = join_address(prefix, "".join(addresses(code, *spans[0], True)[:1]))
             elif (link == "use" or link == "guard" and len(spans) == 1) and spans and code.bare[spans[0][0]] not in "\"'`":
-                asks += code.settled(at, code.end(opening) + 1, opening)
-        if (name := match["name"]) and (later := re.search(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*prefix\s*(\()", code.bare)) and (spans := code.parts(later.start(1))):
-            prefix = "".join(addresses(code, *spans[0], True)[:1])  # Koa's `router.prefix("/users")` holds for all routes of the router.
-        yield Scope(0, 0, name or "", prefix, asks, given=match.start("name")), match.end() - 1, end + 1
+                asks += code.settled(at, code.end(opened) + 1, opened)
+        yield Scope(0, 0, match["name"] or "", prefix, asks, given=match.start("name")), opening, end + 1
 
 
 def based(code: Code, opening: int) -> str:
