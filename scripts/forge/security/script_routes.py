@@ -16,7 +16,7 @@ from .scanned_code import BODY_CHARS, Answer, Code, Scope
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
 HANDED = re.compile(r"\.\s*(?:register|group)\s*\(\s*(?:[\"'`][^\"'`\n]*[\"'`]\s*,\s*)?(?:async\b\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?P<name>[\w$]+)\s*(?:[,):]|=>)")  # `fastify.register(async (api) => …)`
-GIVEN = re.compile(r"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?:await\s+)?)?(?<![\w$.])(?:new\s+)?(?:[\w$]+\s*\??\.\s*)*[\w$]*[rR]outer[\w$]*\s*(?:<[^()]*>\s*)?(?P<open>\()")  # `const staff = staffRouter(db)`
+GIVEN = re.compile(r"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?:await\s+)?)?(?<![\w$.])(?:new\s+)?(?:[\w$]+\s*\??\.\s*){0,9}(?=[\w$]*[rR]outer)[\w$]++\s*(?:<[^()]{0,300}>\s*)?(?P<open>\()")  # `const staff = staffRouter(db)`
 ROUTERS = re.compile(r"^(?:app|router|server|fastify|hono|\w*(?:Router|Routes|App))$")
 CLIENTS = re.compile(r"^(?:\$|jQuery|http|rest|msw|axios|superagent|request|mock\w*|\w*[cC]lient)$")  # These ask a server.
 ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$]*)(?=\s*\??\.\s*(?:{'|'.join(METHODS)}|route|on|use|openapi|guard|basePath|withTypeProvider)\s*[(<])")
