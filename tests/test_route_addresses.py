@@ -55,11 +55,11 @@ def controller(marks: str = "", extends: str = "", more: str = "", start: str = 
     return {"package.json": NEST, "src/main.ts": START % start, "src/app.module.ts": "import { CatsController } from './cats.controller';\n@Module({ controllers: [CatsController] })\nexport class AppModule {}\n", "src/cats.controller.ts": CATS % (marks, extends, more)}
 
 
-def routes(tmp_path, files: dict[str, str]) -> tuple[list[str], list[str], str]:
-    """The addresses that are certain, those that are marked, and all that was said of what could not be read."""
+def routes(tmp_path, files: dict[str, str], *more: str) -> tuple[list[str], list[str], str]:
+    """The addresses that are certain, those that are marked, and all that was said of what could not be read: of routes and of these further kinds."""
     write(tmp_path, files)
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
-    found = [way for way in ways if way.kind == "route"]
+    found = [way for way in ways if way.kind in ("route", *more)]
     return sorted(way.name for way in found if not way.unsure), sorted(way.name for way in found if way.unsure), "\n".join(gaps)
 
 
@@ -201,7 +201,7 @@ SEEN = "Not every route could be read in %s"
     (controller(extends=" extends Base", marks="import { Base } from './base';\n") | {"src/base.ts": "import { Get } from '@nestjs/common';\nexport class Base {\n  @Get(':id')\n  one() {}\n}\n"}, ["GET /cats/all"], SEEN % "src/base.ts (see Get)"),
     (controller(marks="import { Open } from './open';\n", more="  @Open('new')\n  latest() {}\n") | {"src/open.ts": "import { applyDecorators, Get, SetMetadata } from '@nestjs/common';\nexport const Open = (path: string) => applyDecorators(Get(path), SetMetadata('open', true));\n"}, ["GET /cats/all"], SEEN % "src/open.ts (see Get)"),
     (controller(start="app.getHttpAdapter().get('/ping', pong);\n"), ["GET /cats/all"], SEEN % "src/main.ts (see get)"),
-    (controller(marks="import { Options } from '@nestjs/common';\n", more="  @Options()\n  asked() {}\n"), ["GET /cats/all"], ""),
+    (controller(marks="import { Options } from '@nestjs/common';\n", more="  @Options()\n  asked() {}\n"), ["GET /cats/all"], "Answers to HEAD and OPTIONS are not in this list: read each one."),
     (controller(), ["GET /cats/all"], "")],
     ids=["an application of a package", "a blueprint of a package", "a router of a package", "Django's own pages", "an own site for Django's pages", "files", "an extension", "a decorator called", "a route of Flask called", "a plugin with an address", "plugins without one", "Koa's redirect", "Koa's register", "a method of a base", "an own decorator", "the server below", "what a browser asks first", "nothing"])
 def test_a_route_that_is_not_read_is_said(tmp_path, files, expected, said):

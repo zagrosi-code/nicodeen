@@ -327,7 +327,7 @@ class Lists(Hangers):
 
     def _takers(self, file: str) -> list[str]:
         """The files that import something from this one, without helpers for tests."""
-        return [near for near in self.modules.importers.get("/" + _module_files.MODULE.sub("", file), ()) if not TRIED.search(self.sources.code[near])]
+        return [near for near in self.modules.takers(file) if not TRIED.search(self.sources.code[near])]
 
     @functools.cached_property
     def _spelled(self) -> dict[str, list[tuple[str, int]]]:

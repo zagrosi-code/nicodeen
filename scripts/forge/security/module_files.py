@@ -215,6 +215,10 @@ class ModuleFiles:
                         found[known[folder, path]][near] = None
         return {module: list(names) for module, names in found.items()}
 
+    def takers(self, file: str) -> list[str]:
+        """The files that name this one in an import."""
+        return self.importers.get("/" + MODULE.sub("", file), [])
+
     def loaded(self, file: str) -> bool:
         """Whether the project may load a file with no import that names it."""
         return any(near != file for place in self._places(file) for near in self._loads[place])

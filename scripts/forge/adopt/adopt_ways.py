@@ -17,6 +17,7 @@ from ..core import wording as _wording
 from ..security import caller_checks as _caller_checks
 from ..security import constants as _constants
 from ..security import python_routes as _python_routes
+from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_routes as _script_routes
 from ..security import unread_routes as _unread_routes
@@ -28,6 +29,7 @@ from . import way_mounts as _mounts
 from . import way_pages as _pages
 from . import way_patterns as _patterns
 from . import way_routers as _routers
+from . import way_served as _served
 from . import way_tables as _tables
 from .way import ASIDE, Project, Way, by_constant, called, kebab, some
 
@@ -50,6 +52,9 @@ WRAPS = re.compile(r"(?:(?!(?:async|function|func|lambda)\b)[\w$.]+\()*")  # Wha
 ON_ERROR = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+(?:\s*:[^,()]+)?(?:\s*,\s*\w+(?:\s*:[^,()]+)?){3}\s*\)")  # Express calls a function of four only when something failed.
 SERVICE = re.compile(r"^[ \t]*service\s+(\w+)", re.MULTILINE)
 SINGLE = frozenset(("page", "screen", "export", "table"))  # Of any other kind, two of one name in a file are two ways in.
+PLACED = re.compile(r"(?:^|/)app/routes/")
+VERSIONED = re.compile(r"[(,]\s*version(?:_prefix)?\s*=(?!=)")  # `Blueprint("shop", version=1)` of Sanic begins at `/v1`.
+NO_SANIC = re.compile(r"\b(?:fastapi|flask|starlette|aiohttp|django|setuptools)\b")
 COVERED = {"GraphQL fields": ("query", "mutation"), "gRPC services": ("rpc",), "Messages over a socket": ("message",)}
 
 
@@ -114,9 +119,20 @@ def _plain(project: Project, mounts: _mounts.Mounts) -> Iterator[Way]:
                         yield Way("route", f"GET {_hung.under(front, path)}", name, line, code.text[match.start():code.end(opening) + 1])
 
 
+def _further(project: Project) -> set[tuple[str, bool]]:
+    """The files of whose routes a framework says more than their code does: Sanic can put a version in front of them, and HonoX hangs a router in `app/routes`
+    below its place. With True stand those whose place is their address, but only if the project runs on Vercel, which nothing says."""
+    sources = project.sources
+    sanic = [name for name, text in sources.code.items() if name.endswith(".py") and not NO_SANIC.search(text)]
+    versioned = any("sanic" in sources.code[name].lower() for name in sanic) and any(VERSIONED.search(sources.read(name).bare) for name in sanic)
+    return ({(name, False) for name in sanic if versioned} | {(name, False) for name in sources.code if PLACED.search(name) and '"honox"' in _route_files.told_of(name, sources.settings)}
+            | {(name, True) for name in sources.code if _route_files.HOSTED.files.search(name) and not _script_routes.is_hosted(sources, name)})
+
+
 def _routes(project: Project) -> Iterator[Way]:
-    mounts = _mounts.Mounts(project)
+    mounts, further = _mounts.Mounts(project), _further(project)
     yield from _plain(project, mounts)
+    yield from _served.served(project, mounts)
     if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.unfound(project.doors)) if not ASIDE.search(file)]:
         project.gaps.append(f"What is hung up at {some(lost)} was not found: its routes are not in this list, or without the address in front of them.")
     if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart if not ASIDE.search(file)]):
@@ -143,7 +159,7 @@ def _routes(project: Project) -> Iterator[Way]:
             kind = "webhook" if WEBHOOK.search(door.path) else "route"
             method = {"LOADER": "GET", "LOAD": "GET", "ACTION": "POST", "ACTIONS": "POST"}.get(door.method, door.method)
             behind, held, leads = _behind(project, door)
-            unsure = not mounts.whole(door)
+            unsure = (door.file, door.opening is None) in further or not mounts.whole(door)
             for path in mounts.addresses(door):
                 same = door.file, f"{method} {path}", door.text
                 if door.text and "${" not in path and same in shown:
@@ -182,12 +198,10 @@ def _declared(project: Project) -> Iterator[Way]:
                 own = " ".join((given.get("other") or given.get("name") or "").split()).strip("/ ")
                 if held := match.groupdict().get("held"):
                     own = by_constant(code, held, match.start("held")) if code else f"${{{held}}}"
-                if not own and row.kind != "route":
+                if not own:
                     continue
                 shown = f"{row.kind} {own}"
-                if row.kind == "route":  # Everything in a folder.
-                    shown = f"GET /{own.removesuffix('*').strip('/')}/*".replace("//", "/")
-                elif row.kind == "rpc" and (services := SERVICE.findall(text, 0, match.start())):
+                if row.kind == "rpc" and (services := SERVICE.findall(text, 0, match.start())):
                     shown = f"rpc {services[-1]}.{own}"
                 elif row.kind == "command" and code:
                     while around and around[-1][0] < match.start():
@@ -321,9 +335,12 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     ways.sort(key=lambda way: (KINDS.index(way.kind), way.file, way.line))
     kinds = {way.kind for way in ways}
     gaps = [gap for gap in _unread_routes.unread(project.sources, project.doors, ASIDE)
-            if not (gap.startswith("No route was found") and "listens" not in gap) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
+            if not (gap.startswith("No route was found") and "listens" not in gap and (not ways or "route" in kinds)) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
     for what, files, content, how, needs in _patterns.GAPS:
-        held = [name for name, text in project.sources.code.items() if files.search(name) and content(text) and not ASIDE.search(name)]
+        held = [name for name in project.sources.code if files.search(name) and not ASIDE.search(name)]
+        if "config" in files.pattern:  # Settings can take theirs from another file.
+            held = list(dict.fromkeys(one for name in held for one in (name, *project.sources.modules.taken(name), *project.sources.modules.required(name))))
+        held = [name for name in held if content(project.sources.code[name])]
         if held and (not needs or any(needs(text) for text in project.sources.code.values())):
             gaps.append(f"{what} are not in this list: {how} in {some(held)}.")
     if unsure := [f"{way.file}:{way.line}" for way in ways if way.unsure]:

@@ -181,7 +181,7 @@ class Names:
 
     def _taken(self, file: str, name: str, path: Path, within: tuple[str, ...]) -> None:
         """All that other files do with what this one hands out."""
-        for other in self.modules.importers.get("/" + _module_files.MODULE.sub("", file), ()):
+        for other in self.modules.takers(file):
             code = self.sources.read(other)
             for one, local in self.modules.taken(other).get(file, ()) if other != file else ():
                 if (way := self._way(file, name, path, *one.names[local], other)) is None or (whole := len(way) > len(path)) and file in within:

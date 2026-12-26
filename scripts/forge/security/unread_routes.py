@@ -9,7 +9,7 @@ from ..changes import integrity as _integrity
 from ..core import wording as _wording
 from .caller_checks import Door
 from .project_code import Sources
-from .route_files import JS, ROUTE_CALL
+from .route_files import JS, ROUTE_CALL, is_addressed
 from .security_doors import READERS
 from .unread_calls import unread_calls
 
@@ -31,7 +31,13 @@ UNREAD = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how)
     ("Addresses that a Worker tells apart", _SCRIPT, r"^[ \t]*(?:async\s+)?fetch\s*\(\s*\w+\s*(?::\s*Request\b|,\s*env\b)|(?<!self\.)\baddEventListener\(\s*[\"']fetch[\"']", "read what its fetch function does with each"),
     ("Lambda handlers", r"^(?!.*netlify/).*\.(?:[cm]?[jt]s|py)$", r"\bexports\.handler\s*=|\bexport\s+const\s+handler\b[^=\n]*=\s*(?:\w+\()?\s*(?:async\s*)?\(?\s*_?event\b|\bdef\s+\w*handler\(\s*_?event\b",
      "read serverless.yml, template.yaml or the code that deploys them for what calls each"),
-    ("Azure's and Google's functions", _SCRIPT, r"\b(?:app|functions)\.http\(\s*[\"']", "read each http call"),
+    ("Azure's and Google's functions", r"\.(?:[cm]?[jt]sx?|py)$", r"\b(?:app|functions)\.http\(\s*[\"']|\bfunc\.(?:FunctionApp|Blueprint)\(", "read each call of http or route"),
+    ("Answers to HEAD and OPTIONS", r"\.(?:[cm]?[jt]sx?|py|go)$", r"^export\s+(?:(?:async\s+)?function|const)\s+(?:HEAD|OPTIONS)\b|^export\s*(?:const\s*)?\{[^{}]*\b(?:HEAD|OPTIONS)\b|@Options\(|\.\s*[oO]ptions\(\s*[\"'`][/*][^\"'`\n]*[\"'`]\s*(?!,\s*cors\b)[,)]",
+     "read each one"),
+    ("Files that Next writes, such as /sitemap.xml,", r"(?:^|/)app/(?:.*/)?(?:sitemap|robots|manifest|(?:opengraph|twitter)-image|(?:apple-)?icon)\.[jt]sx?$", r"\bexport\s+default\b", "read sitemap, robots and their like in app"),
+    ("Routes in folders of Nitro", r"^(?!(?:.*/)?server/)(?:.*/)?(?:api|routes)/.+\.[cm]?[jt]s$", r"\b(?:define\w*|lazy)?[eE]ventHandler\s*[(<]", "read each file there"),
+    ("Routes that Expo answers", r"(?:^|/)app/.*\+api\.[jt]sx?$", "", "read each file whose name ends in +api"),
+    ("TanStack Start's server routes", _SCRIPT, r"\bserver\s*:\s*\{\s*(?:middleware\s*:\s*\[[^\]]*\]\s*,\s*)?handlers\s*:|\bcreate(?:API|Server)FileRoute\(", "read the handlers of each route"),
     ("React Router's routes", r"(?:^|/)app/routes\.[jt]s$", r"\A(?![\s\S]*@react-router/dev/routes)[\s\S]*\b(?:route|index|layout)\(|\.\.\.\s*(?!\(?\s*(?:await\s+)?(?:prefix|flatRoutes)\b)", "run npx react-router routes"), ("Qwik's loaders and actions", _SCRIPT, r"\b(?:routeLoader|routeAction|globalAction|server)\$\(", "read each one"),
     ("Flask-AppBuilder's routes", r"\.py$", r"\bflask_appbuilder\b", "run flask routes"), ("Tornado routes", r"\.py$", r"\btornado\.web\b", "read the list its Application is given"), ("Streamlit, Gradio and Dash pages", r"\.py$", r"^[ \t]*(?:import|from)\s+(?:streamlit|gradio|dash)\b", "whoever reaches the page can use all of it"),
     ("GraphQL fields", r"(?:" + _MANIFEST + r")|\.py$", r"\"graphql\"\s*:|\"[\w@/-]*(?:apollo-server|apollo/server|graphql-yoga|type-graphql|lighthouse)[\w-]*\"|\bgraphql-ruby\b|\bgqlgen\b|\b(?:async-graphql|juniper)\b|^[ \t]*(?:import|from)\s+(?:strawberry|graphene|ariadne)\b|(?:^|[\"'])(?i:strawberry-graphql|graphene|ariadne)\b",
@@ -40,9 +46,17 @@ UNREAD = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how)
     ("Messages over a socket", _SCRIPT, r"\bio\.on\(\s*[\"']connection[\"']|\bnew\s+(?:WebSocketServer|WebSocket\.Server)\(", "read what each message may do"),
     ("Meteor methods", _SCRIPT, r"\bMeteor\.(?:methods|publish)\(", "read each method and publication"), ("Vapor routes", r"\.swift$", r"\bimport\s+Vapor\b", "run swift run App routes"),
     ("Play routes", r"(?:^|/)conf/routes$", "", "read conf/routes"), ("Routes in a C++ server", r"\.(?:cc|cpp|cxx|h|hpp)$", r"\bCROW_ROUTE\(|\bhttplib::(?:SSL)?Server\b|\bdrogon::app\(", "read each route"),
-    ("Routes in {}", _MANIFEST, r"[\"'](@strapi/strapi|payload|@keystone-6/core|@feathersjs/feathers|@loopback/rest|sails|@adonisjs/core|@redwoodjs/api|blitz|@midwayjs/core|egg|cakephp/cakephp|codeigniter4/framework|yiisoft/yii2|laminas/laminas-mvc|drupal/core)[\"']\s*:"
+    ("Routes in {}", _MANIFEST, r"[\"'](@strapi/strapi|payload|@keystone-6/core|@feathersjs/feathers|@loopback/rest|sails|@adonisjs/core|@redwoodjs/api|blitz|@midwayjs/core|@foal/core|@tsed/[\w-]+|@medusajs/[\w-]+|@solidjs/start|@(?:nestjsx|dataui)/crud|@ts-rest/nest|inversify-express-utils|encore\.dev|moleculer-web|egg|cakephp/cakephp|codeigniter4/framework|yiisoft/yii2|laminas/laminas-mvc|drupal/core)[\"']\s*:"
      r"|\bgem\s+[\"'](hanami|roda|padrino|cuba)[\"']|\b(gobuffalo/buffalo|beego/beego|revel/revel|zeromicro/go-zero|gogf/gf|danielgtaylor/huma|connectrpc\.com/connect|kataras/iris)\b"
      r"|^(warp|poem|salvo|tide|gotham|ntex|loco-rs)\s*=|(?:^|[\"'])(?i:(cherrypy|web2py|masonite|robyn|litestar|falcon|pyramid))(?=[\"'\[<>=~!;\s]|$)|\b(compojure|metosin/reitit|pedestal)\b|^[ \t]+(shelf_router|dart_frog|serverpod)\s*:", "read its route files or run its own listing")))
+# Settings that add addresses, change them or say where the files are whose place is one: the files, and what stands in them.
+SETS = tuple((re.compile(files), re.compile(content, re.MULTILINE)) for files, content in (
+    (r"(?:^|/)next\.config\.[cm]?[jt]s$", r"\b(?:rewrites|redirects|i18n)\b"), (r"(?:^|/)astro\.config\.[cm]?[jt]s$", r"\b(?:redirects|i18n|srcDir)\s*:"),
+    (r"(?:^|/)(?:nuxt|nitro)\.config\.[cm]?[jt]s$", r"\b(?:\w*[hH]andlers|serverDir|scanDirs|apiDir|routesDir|i18n|proxy|redirect)\s*:"), (r"(?:^|/)svelte\.config\.[cm]?[jt]s$", r"\broutes\s*:"),
+    (r"(?:^|/)(?:react-router|remix|vite)\.config\.[cm]?[jt]s$", r"\bappDirectory\b|\bdefineRoutes\b"), (r"(?:^|/)app/routes\.[jt]s$", r"\brootDirectory\b"), (_SCRIPT, r"injectRoute\("),
+    (r"(?:^|/)(?:vercel|firebase)\.json$", r"\"(?:rewrites|redirects|routes)\""), (r"(?:^|/)netlify\.toml$", r"^\s*\[\[(?:redirects|edge_functions)\]\]|^\s*(?:functions|directory)\s*="),
+    (r"(?:^|/)serverless\.ya?ml$", r"\bhttp(?:Api)?\s*:"), (r"(?:^|/)template\.ya?ml$", r"\bAWS::Serverless::")))
+STARS = re.compile(r"\bexport\s*\*\s*from\b")
 LISTENS = re.compile(r"\.listen\(\s*(?:\d|\{|\w*(?:port|PORT)\b|process\.env|Number\()|\bListenAndServe(?:TLS)?\(|\buvicorn\.run\(|\bserve_forever\(|\bapp\.run\(|\bmake_server\(")
 ROUTE_FILE = re.compile(r"(?:^|/)routes?/(?!\+)[^/]+\.[cm]?[jt]s$|(?:^|/)routes?/[^/]+\.(?:py|go)$|\.(?:routes?|router)\.[cm]?[jt]s$")
 ANY_ROUTE = re.compile(r"\b(?:app|router|server|fastify)\s*\[\s*[\w.]+(?:\(\))?\s*\]\s*\(")  # `router[method](path, handler)`
@@ -71,8 +85,10 @@ def unread(sources: Sources, found: list[Door], aside: re.Pattern[str] | None = 
         calls = {name: left for name, some in calls.items() if (left := [call for call in some if call != "expose"])}
     if silent := [f"{name} (see {', '.join(calls[name][:3])})" if name in calls else name for name in sources.code if not (aside and aside.search(name))
                   and (name in calls or name not in files and ROUTE_FILE.search(name) and _holds(sources, name, ROUTE_CALL)
-                       or PurePosixPath(name).suffix.lower() in JS and _holds(sources, name, ANY_ROUTE))]:
+                       or PurePosixPath(name).suffix.lower() in JS and (_holds(sources, name, ANY_ROUTE) or name not in files and STARS.search(sources.code[name]) and is_addressed(name, sources.settings)))]:
         rows.append(f"Not every route could be read in {_wording.some(silent)}: list them by hand.")
+    if told := [name for name in sources.names if not (aside and aside.search(name)) and name not in sources.tests and any(files.search(name) and _holds(sources, name, content) for files, content in SETS)]:
+        rows.append(f"Addresses that {_wording.some(told)} adds or changes are not in this list: read its rewrites, redirects, handlers and folders.")
     if sources.large:
         rows.append(f"Files larger than 1 MiB: {_wording.some(sources.large)}.")
     code = [name for name in sources.code if PurePosixPath(name).suffix.lower() in _integrity.CODE_SUFFIXES]

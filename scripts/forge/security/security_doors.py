@@ -27,7 +27,7 @@ def doors(sources: Sources) -> list[Door]:
     found: dict[tuple[str, int, str, str], Door] = {}
     for name, text in sources.code.items():
         suffix = PurePosixPath(name).suffix.lower()
-        by_place = is_addressed(name) or name in sources.listed or re.search(r"(?:^|/)convex/|\.remote\.", name)
+        by_place = is_addressed(name, sources.settings) or name in sources.listed or re.search(r"(?:^|/)convex/|\.remote\.", name)
         if (reader := READERS.get(suffix) or by_place and script_doors) and (by_place or HINTS[suffix].search(text)):
             for door in reader(sources, name, sources.read(name)):
                 found.setdefault((name, door.line, door.name, door.fingerprint), door)
