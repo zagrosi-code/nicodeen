@@ -31,7 +31,7 @@ use `~/nicodeen`; without that too, stop and ask the user to install nicodeen
 `python3 "{plugin_root}/scripts/zagrosi_skills.py"` (Python 3.11+, `python` or `py -3` on Windows), the form host
 pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
-Choose the shortest route that completes the request. Read the repository's instructions, working tree,
+Choose the shortest complete route. Read the repository's instructions, working tree,
 callers/tests and nicodeen artifacts first. Preserve unrelated work.
 
 ## Route once
@@ -39,11 +39,11 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Starting point | Load |
 |---|---|
 | What nicodeen can do | [Help](../help/SKILL.md) |
-| Review an existing PR or diff without changes | [Review](../review/SKILL.md) |
+| Review a PR or diff without changes | [Review](../review/SKILL.md) |
 | Several products or planning units | [Project](../project/SKILL.md), then each ready unit; resume from its ledger |
 | Bug, failing test or crash of unknown cause, or an unresolved `debug` case in `status` | [Debug](../debug/SKILL.md); it fixes through Plan and Implement, tied to a `REQ-*` |
 | Feature, bug with a known cause, or coherent change without an admitted plan | At `lean`, the [lean route](references/lean-route.md) first; [Plan](../plan/SKILL.md), then Implement |
-| Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its existing contract |
+| Unfinished or unadmitted plan | [Plan](../plan/SKILL.md); finish its contract |
 | Admitted plan or interrupted implementation, also with [several agents](../implement/references/parallel.md) | [Implement](../implement/SKILL.md) |
 | Small change the user routes to Direct, or a Direct `status.json` | [Direct](../implement/references/direct.md); convert in place when outgrown |
 | Design or critique a page, screen or design system | [Design](../design/SKILL.md); several screens go through Plan |
@@ -60,6 +60,7 @@ callers/tests and nicodeen artifacts first. Preserve unrelated work.
 | Check an app's security | [Security check](../security-check/SKILL.md) |
 | Check or upgrade packages | [Packages](../packages/SKILL.md) |
 | Explain code or changes | [Explain code](../explain-code/SKILL.md) |
+| Take over existing code | [Adopt](../adopt/SKILL.md) |
 | Fix `AGENTS.md`, `CLAUDE.md` or docs, or keep a rule | [Agent instructions](../agents-md/SKILL.md) |
 
 Load a phase as a skill (`nicodeen:plan`), else follow its `SKILL.md`.
@@ -79,16 +80,16 @@ such as a public contract, schema, migration, auth or payments; one owner), say 
 keep the default route unless the user opts in.
 
 A request to build covers planning and implementation; don't ask again at each phase. A
-plan, audit, or review-only request stops there. Ask only about decisions that
-change the result. The user's authorization governs commits and publishing.
+plan, audit, or review-only request stops there. Ask only what changes the
+result. The user's authorization governs commits and publishing.
 
 ## Quality and review
 
 Apply the [engineering standard](../implement/references/engineering.md). Repair bad code on
 the task's path, with before/after checks. Before delivery, review the changed code and
-callers once for regressions and needless complexity; record other debt separately.
+callers once for regressions and needless complexity; record other debt.
 
-For several providers/models, or a concrete risk, use [provider reviews](references/providers.md) with one primary writer. Never silently substitute a provider/model
+For several providers/models, or a concrete risk, use [provider reviews](references/providers.md) with one writer. Never silently substitute a provider/model
 or treat agreement as proof. Run delegated agents on the
 [model tier](references/providers.md) their role sets. Use `route-model` before delegating when preferences,
 risk or availability matter ([examples](../../docs/routing.md)); report selected and observed models.

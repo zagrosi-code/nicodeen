@@ -37,10 +37,11 @@ agent try to break it. Free and open source, for Claude Code, Codex and
 | check this app before launch | Every way in, tried as a stranger | [`security-check`](https://zagrosi-code-nicodeen.docs7.io/security-check) |
 | upgrade Next.js | Tested steps; new packages checked | [`packages`](https://zagrosi-code-nicodeen.docs7.io/packages) |
 | design our landing page | A page with a story, checked in a browser | [`design`](https://zagrosi-code-nicodeen.docs7.io/design) |
-| clean up after the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
+| clean up the last change | Less code, same behavior | [`cleanup`](https://zagrosi-code-nicodeen.docs7.io/cleanup) |
 | build issue 42 | Its pull request, or all open ones sorted | [`issues`](https://zagrosi-code-nicodeen.docs7.io/issues) |
 | make this codebase easy for agents | What hides code from searches, fixed | [`agent-ready`](https://zagrosi-code-nicodeen.docs7.io/agent-ready) |
-| get this branch ready for review | An honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
+| get this branch ready for review | Honest description, conflicts settled, comments answered | [`pull-request`](https://zagrosi-code-nicodeen.docs7.io/pull-request) |
+| take over this codebase | What it does, tied to tests | [`adopt`](https://zagrosi-code-nicodeen.docs7.io/adopt) |
 | explain this change | Plain words, and the lines proving them | [`explain-code`](https://zagrosi-code-nicodeen.docs7.io/explain-code) |
 | check CLAUDE.md matches the code | False commands, paths and rules, corrected | [`agents-md`](https://zagrosi-code-nicodeen.docs7.io/agents-md) |
 | build this plan with four agents | Parts in parallel, checked, merged | [`implement`](https://zagrosi-code-nicodeen.docs7.io/parallel) |
@@ -57,7 +58,7 @@ Tell your agent:
 Read https://zagrosi-code-nicodeen.docs7.io/agents.md and install nicodeen for me.
 ```
 
-Or run the commands, then start a fresh session (Python 3.11+).
+Or run these, then start a fresh session (Python 3.11+).
 
 ```bash
 # Claude Code 2.1.292 or newer
@@ -76,7 +77,7 @@ gemini extensions install https://github.com/zagrosi-code/nicodeen
 gemini --include-directories ~/.gemini/extensions/nicodeen
 ```
 
-VS Code, Cursor, Copilot, Windows and others, see
+VS Code, Cursor, Copilot, Windows and more:
 [where it works](https://zagrosi-code-nicodeen.docs7.io/where-it-works), or
 `npx skills add zagrosi-code/nicodeen`. [Updates](https://zagrosi-code-nicodeen.docs7.io/update).
 [Coming from Forge?](docs/upgrading.md)
@@ -112,13 +113,12 @@ changed line. Mistakes planted in either fail a test.
 ## For agents
 
 Read [agents.md](https://zagrosi-code-nicodeen.docs7.io/agents.md): install steps, which skill fits,
-what needs your user's yes. Add `.md` to any guide's address for plain text;
-[llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists them.
+what needs your user's yes. [llms.txt](https://zagrosi-code-nicodeen.docs7.io/llms.txt) lists the guides.
 
 ## Privacy and data
 
-nicodeen has no telemetry, accounts or servers; its helper is a
-Python script on your machine. [Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
+No telemetry, accounts or servers: the helper is a Python script on your machine.
+[Every file and network call](https://zagrosi-code-nicodeen.docs7.io/files-and-privacy).
 
 - **Local:** plans, records and undo copies stay in your project and its `.git`.
 - **Teams (opt-in):** commands fetch `refs/heads/nicodeen/team` from your

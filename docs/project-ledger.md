@@ -1,6 +1,6 @@
 # Track a project's requirements
 
-A project splits a brief into units, and one unit owns each `REQ-*`. In a long build the brief changes and later units edit files earlier ones were checked against. The project ledger says what still holds in the checkout of the project folder.
+A project splits a brief into units; one unit owns each `REQ-*`. As the brief changes and later units edit files earlier ones were checked against, the ledger says what still holds in this checkout.
 
 ## Read the ledger
 
@@ -16,7 +16,7 @@ Follow `next_action`, with its `next_command` if any. Without `--pretty`, the JS
 - `units`: state, requirements, dependencies, helper `commands` and, if unplanned, its `plan_command`.
 - `summary`: requirements by state. `findings`: problems in the manifest.
 
-Status writes nothing. A folder with a plan of its own keeps its usual status.
+Status writes nothing. A folder with its own plan keeps its usual status.
 
 ## States
 
@@ -35,6 +35,10 @@ A requirement takes the first state that applies. Before its unit is building, t
 | `stale` | Files its evidence hashed changed; `stale_files` names them. If they are `gone`, record it again. |
 | `unchecked` | Its record hashed no files. Record it again with `--file` for each file it rests on. |
 | `verified` | Every section's evidence still matches. |
+
+## Adopted areas
+
+An [adopted](https://zagrosi-code-nicodeen.docs7.io/adopt) area is a unit with `adopted: true` whose sections are its requirements, with [their own states](../skills/adopt/references/prove.md#what-the-states-mean). It is `waiting` until its list begins and `done` once that is recorded, proven or not; `next_action` says what is left. `project-reverify --section` takes a requirement; changed code needs a reader instead.
 
 ## Changed requirements
 
@@ -61,7 +65,7 @@ A section's evidence is the files its record hashed: its owned paths and any `--
 - for a section with a captured check and no journeys, a later record in the unit that hashed the same path, once the unit's captured integration run tested it;
 - its latest passing re-verification.
 
-So a later section or Finish fix that edits a file without hashing it leaves an earlier section `stale`. Recording the later one with `--file` avoids that, unless the earlier one owns the whole folder. An unreadable path, or a folder or link in place of a re-verification record, also reads `stale`, with an error: repair it.
+So an edit that a later section or Finish fix doesn't hash leaves the earlier section `stale`. `--file` on the later one avoids that, unless the earlier one owns the whole folder. An unreadable path or re-verification record also reads `stale`, with an error: repair it.
 
 ## Next action
 
@@ -74,8 +78,8 @@ So a later section or Finish fix that edits a file without hashing it leaves an 
 5. Re-verify a `done` unit whose evidence changed; repair or record again what no rerun can settle.
 6. Build again a section whose spec changed; record again one whose record no longer validates.
 7. Ask the user to rule on blocked or disputed sections.
-8. Run project postflight for requirements that joined, left or changed units since the last.
-9. Write, plan or continue the first unit not done.
+8. Run project postflight for requirements that joined, left or changed units since.
+9. Write, plan or continue the first unit not done, then take over the next area that waits.
 10. Cover a requirement no section names, then give one without a unit an owner.
 
 When none applies, the project is complete. Direct and state-first units count once their final suite passed (`finished`), though their records prove the tree, not each requirement. An open debug case in the project folder leads.
@@ -88,7 +92,7 @@ When none applies, the project is complete. Direct and state-first units count o
 python3 scripts/zagrosi_skills.py project-reverify --planning-dir planning/shop --unit 01-auth
 ```
 
-Records are editable files, so the first call runs nothing. It lists the checks as they will run here, full paths included, why each section reruns, and a `next_command` that approves exactly these by digest (`reverify-approval-needed`, exit 1). Run it once each check is a test command the unit's plan or journeys name and this checkout has its dependencies. Give it a host timeout above `--timeout` (540 seconds by default) times its checks, or run it in the background.
+Records are editable files, so the first call runs nothing: it lists the checks with full paths, why each section reruns, and a `next_command` that approves exactly these by digest (`reverify-approval-needed`, exit 1). Run that once each check is a test command the unit's plan or journeys name and this checkout has its dependencies, with a host timeout above `--timeout` (540 seconds by default) times its checks, or in the background.
 
 | Outcome | What happens |
 |---|---|
@@ -104,10 +108,8 @@ Each result goes to `implementation/verification/ledger/<section>.json` in the u
 
 - Compatibility pairs and red runs are not rerun.
 - Files Git converts or leaves out read `stale` in another checkout: re-verify there.
-- A target outside the project folder's checkout is read there while it exists.
-- Where only the files show where a target went, as in a copy without Git, a changed one counts as `gone`.
+- A target outside the project folder's checkout is read there while it exists. In a copy without Git, a changed one counts as `gone`.
 - A unit's own status never reads re-verification. It goes on in [another checkout](../skills/implement/references/verification.md#another-checkout).
 - A section whose check the unit's integration suite lacks can stay `verified` once a later one edits its files: rerun it with `--section`.
 - A unit built detached (`--implementation-root`) reads `planning`: use its detached status.
-- Evidence given by hand saves whole seconds: only a run a second later proves it.
-- Outside Git, re-verification records change other units' snapshots of a shared tree: capture those units' receipts again.
+- Outside Git, re-verifying changes other units' snapshots of a shared tree: capture their receipts again.

@@ -240,6 +240,8 @@ def _beyond(args: argparse.Namespace) -> str | None:
         return "settle what does not match in the work of another agent"
     if given.get("public"):
         return "say that a package is public"
+    if given.get("confirm"):
+        return "confirm what the code keeps to"
     if given.get("overnight_action") in ("start", "stop"):
         return "start or stop a run"
     if handler == "delivery.certificate.build" and not given["output"]:

@@ -27,6 +27,8 @@ class Unit(NamedTuple):
     covers: dict[str, set[str]]  # The requirement IDs each section's visible text names.
     error: str | None = None
     finished: bool = False  # A Direct or state-first unit whose own record holds a passing final suite.
+    adopted: Path | None = None  # Where an adopted area's code is. Its sections are its requirements.
+    odd: int = 0  # Rows of odd behavior in it that wait for the user.
 
 
 def _receipt(result: Any) -> dict[str, Any] | None:
@@ -349,12 +351,21 @@ def _final_passed(unit_dir: Path, mode: str) -> bool:
     return not marks or (len(done) == len(marks) and started is not None and max(done) + SECOND <= started)
 
 
-def read_unit(unit_dir: Path) -> Unit:
-    """A unit's state and its sections' entries; it reads records and hashes only the paths they recorded."""
+def read_unit(unit_dir: Path, adopted: bool = False) -> Unit:
+    """A unit's state and its sections' entries; it reads records and hashes only the paths they recorded. The spec of
+    an adopted area says what code does already; without one, it waits to be taken over."""
     try:
         if not storage.looked_up(unit_dir / "spec.md").is_file():
             return Unit("missing", {}, {})
-        storage.read_text(unit_dir / "spec.md")  # As the unit's own status does, through its plan.
+        spec = storage.read_text(unit_dir / "spec.md")  # As the unit's own status does, through its plan.
+        from ..adopt import observed
+
+        if adopted or observed.is_observed(spec):
+            from ..adopt import adopt_ledger, adopted as areas
+
+            if not adopted:
+                return Unit("unreadable", {}, {}, error=areas.astray(unit_dir.name))
+            return Unit(**adopt_ledger.unit(unit_dir, areas.sentences(unit_dir.parent))) if observed.is_observed(spec) else Unit("missing", {}, {})
         if mode := state_first.record_mode(unit_dir):  # Its evidence covers the tree, not each requirement.
             return Unit("untracked", {}, {}, finished=_final_passed(unit_dir, mode))
         return planned_unit(unit_dir)

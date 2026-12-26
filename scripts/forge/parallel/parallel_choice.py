@@ -112,7 +112,7 @@ def units(project: Path, target: Path | None) -> tuple[list[Plan], dict[str, str
     manifest = _projects.read_manifest(project, findings)
     if broken := next((item for item in findings if item.severity in {"critical", "high"}), None):
         raise ValueError(f"repair the project manifest: {broken.message}")
-    read_units = {split: _unit_evidence.read_unit(project / split) for split in manifest.splits}
+    read_units = {split: _unit_evidence.read_unit(project / split, split in manifest.ownership.adopted) for split in manifest.splits}
     done = {split for split, unit in read_units.items() if unit.state == "done" or unit.finished}
     plans, others = [], {}
     for split, unit in read_units.items():
@@ -120,12 +120,16 @@ def units(project: Path, target: Path | None) -> tuple[list[Plan], dict[str, str
             continue
         if waiting := [name for name in manifest.ownership.dependencies.get(split, []) if name not in done]:
             others[split] = f"waits for {listed(waiting)}"
+        elif unit.error:
+            others[split] = unit.error
+        elif split in manifest.ownership.adopted:
+            others[split] = "is code that is not taken over yet" if unit.state == "missing" else f"waits until adopt check --area {split} finds nothing left to settle"
         elif unit.state in {"missing", "unplanned"}:
             others[split] = "has no plan yet"
         elif unit.state == "finishing":
             others[split] = FINISH
         elif unit.state not in {"planning", "building"}:
-            others[split] = unit.error or f"is {unit.state}"
+            others[split] = f"is {unit.state}"
         else:
             try:
                 plans.append(read(project / split, target, split))

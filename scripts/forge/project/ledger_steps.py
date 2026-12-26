@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..core import wording
 from ..core.command_args import command
 from ..implement import state, state_first
 from . import brief, questions
@@ -16,7 +17,10 @@ EVIDENCE_ORDER = ("failing", "stale", "invalid", "blocked")
 
 def is_rerunnable(entry: dict[str, Any]) -> bool:
     """Whether rerunning a section's checks can settle it: they failed, its files changed, or its re-verification
-    record cannot be read. Evidence that cannot be read is restored first, and evidence that is gone recorded again."""
+    record cannot be read. Evidence that cannot be read is restored first, and evidence that is gone recorded again.
+    An adopted requirement says so itself."""
+    if "rerun" in entry:
+        return entry["rerun"]
     return entry["state"] == "failing" or (entry["state"] == "stale" and "gone" not in entry and bool(
         entry.get("stale_files") or entry.get("reverification", {}).get("error")))
 
@@ -35,6 +39,10 @@ def restore_step(split: str, names: list[str], error: str) -> str:
 
 def lapsed_step(split: str, unit: Unit, names: list[str]) -> str:
     """The step for stale sections no rerun can settle."""
+    if unit.adopted:
+        from ..adopt import adopt_ledger
+
+        return adopt_ledger.changed_action(split, unit.sections, names)
     if gone := [name for name in names if "gone" in unit.sections[name]]:
         return f"record {split}'s {', '.join(gone)} again: the files hashed as evidence are gone, or may be others"
     return restore_step(split, names, unit.sections[names[0]]["error"])
@@ -133,11 +141,12 @@ def workable(units: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
-                unchecked: list[str]) -> tuple[str, list[str] | None]:
+                unchecked: list[str], recheck: list[str] | None = None) -> tuple[str, list[str] | None]:
     """The first unit not done in manifest order. Once every unit is, a requirement no section covers, then one no
     unit owns. A Direct or state-first unit counts as done once its own final suite passed, though its records do not
-    prove each requirement; `unchecked` names done units' sections whose records hashed no files."""
-    waiting = next(iter(workable(units)), None)
+    prove each requirement; `unchecked` names done units' sections whose records hashed no files. An area that waits to
+    be taken over comes after every unit to build, and `recheck` compares those that were with the code."""
+    waiting = min(workable(units), key=lambda unit: unit["state"] == "waiting", default=None)
     if waiting is None and (asked := sorted({name for unit in units for name in unit.get("waits_for", ())})):
         return f"ask the user: every unit left waits for the answer to {', '.join(asked)}", None
     if waiting is None:
@@ -161,8 +170,16 @@ def unit_action(units: list[dict[str, Any]], requirements: list[dict[str, Any]],
             it, rests = ("it", "it rests") if len(unchecked) == 1 else ("them", "they rest")
             notes.append(f"{', '.join(unchecked)} hashed no files, so the ledger cannot see that evidence change: "
                          f"record {it} again with --file for each file {rests} on")
-        return ("; ".join([head, *notes]) if notes else f"{head} and no recorded evidence changed"), None
+        if unproven := sum(row["state"] in {"unproven", "partly-proven"} for row in requirements):
+            notes.append(f"{wording.plural(unproven, 'requirement')} of adopted areas {'is' if unproven == 1 else 'are'} not fully proven")
+        if recheck:
+            notes.append(f"adopt check names {'what no test notices and ' if unproven else ''}any way in that is new, gone or leads elsewhere")
+        return ("; ".join([head, *notes]) if notes else f"{head} and no recorded evidence changed"), recheck
     split, unit_state = waiting["unit"], waiting["state"]
+    if unit_state == "waiting":
+        weak = list(dict.fromkeys(row["unit"] for row in requirements if row["state"] in {"unproven", "partly-proven"}))
+        first = f"write or name tests for what adopt check calls unproven in {', '.join(weak)}, then " if weak else ""
+        return f"{first}take over the next area, {split}: {waiting['adopt_command']}", recheck if weak else None
     if unit_state == "missing":
         return f"write {split}/spec.md: the project's unit specs are unfinished", None
     if unit_state == "unplanned":

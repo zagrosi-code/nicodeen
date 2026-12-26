@@ -2,22 +2,30 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Iterator
 
-from .caller_checks import PUBLIC, Door
+from . import meanings as _meanings
+from .addresses import addresses, beginning, join_address
+from .caller_checks import OPTIONAL, PUBLIC, Door
 from .project_code import Sources
-from .route_files import FILE_ROUTES, MADE, METHODS
-from .scanned_code import BODY_CHARS, PREFIX, Code, Scope, addresses, join_address
+from .route_files import FILE_ROUTES, MADE, METHODS, place_address
+from .scanned_code import BODY_CHARS, Answer, Code, Scope
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
+HANDED = re.compile(r"\.\s*(?:register|group)\s*\(\s*(?:[\"'`][^\"'`\n]*[\"'`]\s*,\s*)?(?:async\b\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?P<name>[\w$]+)\s*(?:[,):]|=>)")  # `fastify.register(async (api) => …)`
 ROUTERS = re.compile(r"^(?:app|router|server|fastify|hono|\w*(?:Router|Routes|App))$")
 CLIENTS = re.compile(r"^(?:\$|jQuery|http|rest|msw|axios|superagent|request|mock\w*|\w*[cC]lient)$")  # These ask a server.
 ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$]*)(?=\s*\??\.\s*(?:{'|'.join(METHODS)}|route|on|use|openapi|guard|basePath|withTypeProvider)\s*[(<])")
 MOUNT = re.compile(r"\.\s*(?:use|route)\s*(?P<open>\()")
-ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
+ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b(?!\s*\??\.)[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
+PARAM = re.compile(r"\.\s*param\(\s*[\"'`](\w+)[\"'`]\s*,")  # `app.param("user", find)` puts there what the address names, and not who is calling.
+INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app.get(…)`
+LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
+HANDLED = re.compile(r"\bhandler\b")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
 
 # What a browser calls by name.
@@ -35,52 +43,99 @@ SERVER_INSIDE = re.compile(r"(?:function\s+(\w+)\s*\([^)]*\)|(?:const\s+(\w+)\s*
 LITERAL = re.compile(r"[^=]*=\s*(?:[\"'`\d\[{]|true\b|false\b)")
 
 # Classes whose decorators name the address, as in NestJS.
-CLASS = re.compile(r"(?P<marks>(?:@[\w.]+\s*(?:\(\s*\))?\s*)*)(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+\w+[^{;]*(?P<body>\{)")
+CLASS = re.compile(r"(?P<marks>(?:@[\w.]+\s*(?:\(\s*\))?\s*)*)(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+\w+(?:(?:=>|[<,|&:])\s*\{\s*\}|[^{;])*(?P<body>\{)")
 MEMBER = re.compile(r"(?P<marks>(?:@[\w.]+\s*(?:\(\s*\))?\s*)+)(?:(?:public|private|protected|async|static|override)\s+)*(?P<name>[\w$]+)\s*[(=]")
 BASE = re.compile(r"@(?P<kind>\w*Controller|Route|Resolver|WebSocketGateway)\s*(?P<open>\()?")
-MARK = re.compile(r"@(?P<verb>Get|Post|Put|Patch|Delete|All|Sse|Query|Mutation|Subscription|SubscribeMessage)\s*(?P<open>\()?")
+MARK = re.compile(r"@(?P<verb>Head|Get|Post|Put|Patch|Delete|All|Sse|QueryMethod|Query|Mutation|Subscription|SubscribeMessage)\b\s*(?P<open>\()?")
 
 
-def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
-    """`app.get("/users", …)`, `router.route("/users").get(…)`, `fastify.route({ method, url, handler })` and their like."""
-    made = {match["name"]: Scope(0, 0, match["name"]) for match in TYPED.finditer(code.text)}
-    chains: list[tuple[int, Scope, int]] = []  # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither.
+def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
+    """The routers that a script makes, each with the address it begins with and what its making asks, and where the call that makes it opens and ends."""
     for match in MADE.finditer(code.text):
         end = code.closing.get(match.end() - 1)
         if end is None:
             continue
-        given, asks = PREFIX.search(code.text, match.end(), end), ""
-        prefix = given[1] if given else ""
+        prefix, asks = beginning(code, match.end() - 1), ""
         for link, at, opening in code.links(end + 1):
             spans = code.parts(opening)
-            if link == "basePath" and spans:
+            if link in ("basePath", "prefix") and spans:
                 prefix = "".join(addresses(code, *spans[0], True)[:1])
-            elif link in ("use", "guard") and spans and code.bare[spans[0][0]] not in "\"'`":
-                asks += code.text[at:code.end(opening) + 1]
-        scope = Scope(0, 0, match["name"] or "", prefix, asks)
-        chains.append((2, scope._replace(asks=""), end + 1))
-        if match["name"]:
-            made[match["name"]] = scope
-    mounted: dict[str, list[Scope]] = {}
+            elif (link == "use" or link == "guard" and len(spans) == 1) and spans and code.bare[spans[0][0]] not in "\"'`":
+                asks += code.settled(at, code.end(opening) + 1, opening)
+        if (name := match["name"]) and (later := re.search(rf"(?<![\w$.]){re.escape(name)}\s*\.\s*prefix\s*(\()", code.bare)) and (spans := code.parts(later.start(1))):
+            prefix = "".join(addresses(code, *spans[0], True)[:1])  # Koa's `router.prefix("/users")` holds for all routes of the router.
+        yield Scope(0, 0, name or "", prefix, asks, given=match.start("name")), match.end() - 1, end + 1
+
+
+def based(code: Code, opening: int) -> str:
+    """The address that a chain puts in front of a call in it, `app.basePath("/api").route("/orders", orders)`. What stands where the router is made is the
+    router's own."""
+    name, _, between = code.before(opening)
+    openings = [at for at in reversed(between) if re.search(r"\.\s*basePath\s*\Z", code.bare[max(0, at - 30):at])] if name else []
+    return functools.reduce(join_address, (path for at in openings if (spans := code.parts(at)) for path in addresses(code, *spans[0], True)[:1]), "")
+
+
+def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], list[tuple[int, int]]]:
+    """What `{ method: "GET", path: "/orders", handler }` adds, as Fastify and hapi take it, and what answers there."""
+    entries = code.entries(span[0])
+    verbs = re.findall(r"[\"'`](\w+|\*)[\"'`]", code.text[slice(*entries.get("method", (0, 0)))])
+    address = entries.get("url") or entries.get("path")
+    within = next((entries[key] for key in ("options", "config") if key in entries and code.bare[entries[key][0]] == "{"), None)
+    handler = entries.get("handler") or within and code.entries(within[0]).get("handler")
+    return ([(verb.upper().replace("*", "ALL"), one) for verb in verbs or ["ALL"] for one in addresses(code, *address, True)] if address else [],
+            [*(entries[key] for key in FASTIFY_FIRST if key in entries), handler or span])
+
+
+def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+    """The entries of a list such as `[{ method: "GET", path: "/orders", handler }, …]`, wherever the list is handed to the server."""
+    for match in LISTED.finditer(code.bare):
+        span = match.start("open"), code.end(match.start("open")) + 1
+        entries = code.entries(span[0])
+        within = code.text[slice(*(entries.get("options") or entries.get("config") or (0, 0)))]  # A site that shows what an API takes lists methods and paths as well, and nothing that answers.
+        if "method" in entries and entries.keys() & {"path", "url"} and ("handler" in entries or HANDLED.search(within if within[:1] in ("", "{") else sources.definition(within, name, span[0]).text)):
+            places, rest = _entry(code, span)
+            behind = sources.follow(name, code, rest) if rest[-1] != span else Answer()
+            yield from (Door(verb, one, name, sources.line(name, span[0]), f"{code.text[slice(*span)]}\n{behind.text}", behind.front, behind.missing, opening=span[0]) for verb, one in places)
+
+
+def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
+    """`app.get("/users", …)`, `router.route("/users").get(…)`, `fastify.route({ method, url, handler })` and their like."""
+    own = [(scope, end) for scope, _, end in script_scopes(code)]
+    made = [scope for scope, _ in own if scope.name]
+    names = {match["name"] for match in TYPED.finditer(code.text)} | {scope.name for scope in made}
+    handed = {match["name"] for match in HANDED.finditer(code.text)}
+    filled = dict.fromkeys(PARAM.findall(code.text))
+    mounted: list[Scope] = []
     for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`, and there can be several.
         spans = code.parts(match.start("open"))
-        if len(spans) > 1 and (held := made.get(code.text[slice(*spans[-1])])):
-            asks = code.text[match.start():match.end()] + code.text[spans[0][1]:spans[-1][0]] + held.asks
-            mounted.setdefault(held.name, []).extend(held._replace(prefix=join_address(path, held.prefix), asks=asks) for path in addresses(code, *spans[0], False))
+        if spans and (named := code.text[slice(*spans[-1])]) in names:
+            held = (_meanings.scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
+            paths = addresses(code, *spans[0], False) if len(spans) > 1 else []
+            call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
+            asks = call[:front] + call[spans[0][1] - match.start() if paths else front:] + held.asks
+            mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given) for path in paths or [""]]
+    # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
+    chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in _meanings.scopes_of(mounted, scope.name, scope.given) or [scope]]
     for match in ON.finditer(code.bare):
         on = match["on"]
-        if not CLIENTS.match(on) or on in made:
-            sure = 2 if on in made else 1 if ROUTERS.match(on) else 0
-            chains.extend((sure, scope, match.end()) for scope in mounted.get(on) or [made.get(on, Scope(0, 0, on))])
+        if not CLIENTS.match(on) or on in names:
+            sure = 2 if on in names else 1 if ROUTERS.match(on) or on in handed else 0
+            given = _meanings.place(code, match[0], match.start("on")) if on in names else -1
+            chains.extend((sure, scope, match.end()) for scope in _meanings.scopes_of(mounted, on, given) or _meanings.scopes_of(made, on, given)[-1:] or [Scope(0, 0, on)])
+    hono, scope_ends = "hono" in code.text.lower(), {scope.given: end for scope, end in own}  # Where a router is made, its own chain has said how it begins.
+    inside: dict[int, tuple[str, str, str]] = {}  # Elysia's `.guard({ beforeHandle: signedIn }, (app) => app.get(…))`: how it calls the application there, and what holds for that.
     for sure, scope, start in chains:
-        path: list[str] | None = None
+        begins, path = scope.prefix, None
+        last: list[str] = []  # Where a method names no address, Hono takes the one before: `.get("/orders", list).post(add)`.
         asks = scope.asks
+        if guarded := next((inside[at] for at in code.around(start) if at in inside), None) if inside else None:
+            begins, asks = (join_address(guarded[1], begins), guarded[2] + asks) if guarded[0] == scope.name else (begins, asks)
         links = list(code.links(start))
         for link, at, opening in links:
             spans = code.parts(opening)
             if not spans:
                 continue
-            first, rest, call = spans[0], spans[1:], code.text[at:code.end(opening) + 1]
+            first, rest, call = spans[0], spans[1:], code.settled(at, code.end(opening) + 1, opening)
             shape = code.bare[first[0]]
             places: list[tuple[str, str]] = []
             where = first[0]
@@ -89,47 +144,56 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                     asks += call
                     continue
                 places, rest, where = [(METHODS[link], one) for one in path], spans, at
+            elif link in METHODS and last and not addresses(code, *first, False):
+                places, rest, where = [(METHODS[link], one) for one in last], spans, at
             elif link in METHODS and rest:
+                if len(rest) > 1 and shape in "\"'`" and code.text[first[0] + 1] != "/" and re.match(r"[\"'`]/", code.text[rest[0][0]:rest[0][1]]):  # Koa's `router.get("order", "/orders/:id", show)`
+                    first, rest, where = rest[0], rest[1:], rest[0][0]
                 places = [(METHODS[link], one) for one in addresses(code, *first, sure == 2 or bool(ASKED.match(code.bare, rest[-1][0])))]
+                last = [one for _, one in places] if hono else []
             elif link == "on" and len(spans) > 2:
                 verbs = re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*first)])
                 places, rest = [(verb, one) for verb in verbs if verb.isupper() for one in addresses(code, *spans[1], True)], spans[2:]
             elif link == "route" and shape == "{":
-                entries = code.entries(first[0])
-                verbs = re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*entries.get("method", (0, 0)))])
-                address = entries.get("url") or entries.get("path")
-                places = [(verb.upper().replace("*", "ALL"), one) for verb in verbs or ["ALL"] for one in addresses(code, *address, True)] if address else []
-                rest = [*(entries[key] for key in FASTIFY_FIRST if key in entries), entries.get("handler", first)]
+                places, rest = _entry(code, first)
             elif link == "openapi" and rest:
-                about = code.text[slice(*first)] + sources.definition(code.bare[slice(*first)], name).text
+                about = code.text[slice(*first)] + sources.definition(code.bare[slice(*first)], name, first[0]).text
                 found = re.search(r"\bmethod\s*:\s*[\"'`](\w+)", about), re.search(r"\bpath\s*:\s*[\"'`]([^\"'`]+)", about)
                 places = [(found[0][1].upper(), found[1][1])] if found[0] and found[1] else []
             elif link == "route" and not rest:
                 path = addresses(code, *first, True)
+                continue
+            elif link == "basePath" and scope.name and start != scope_ends.get(scope.given):
+                begins = join_address(begins, "".join(addresses(code, *first, True)[:1]))
                 continue
             elif link == "use" and rest and ANSWERS.match(code.bare, *rest[-1]):
                 places = [("ALL", one) for one in addresses(code, *first, True)]
             if not sure and not (places and ASKED.match(code.bare, rest[-1][0])):
                 break
             if not places:
-                if link in ("use", "guard", "onBeforeHandle", "derive") and shape not in "\"'`":
+                if link == "guard" and rest:
+                    if own_name := INNER.match(code.bare, *rest[-1]):
+                        inside[opening] = own_name[1], begins, asks + code.text[slice(*first)]
+                elif link in ("use", "guard", "onBeforeHandle", "derive") and shape not in "\"'`":
                     asks += call  # It stands in front of the rest of the chain.
                 continue
             behind = sources.follow(name, code, rest)
-            text = "\n".join(filter(None, (asks, call, behind.text)))
-            yield from (Door(verb, join_address(scope.prefix, one), name, sources.line(name, where), text, behind.front, behind.missing) for verb, one in places)
+            text = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, opening, idle=behind.idle) if any(behind.idle) else call, behind.text)))
+            yield from (Door(verb, join_address(begins, one), name, sources.line(name, where), text, behind.front, behind.missing, tuple(own for own in filled if re.search(rf":{own}\b", one)), opening=opening) for verb, one in places)
 
 
 def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
-    """Files whose place is their address."""
+    """Files whose place is their address, or to which the project's own list gives one."""
+    if name in sources.listed:
+        for exported, at, answer in sources.exports(name):
+            if exported in ("loader", "action"):
+                yield from (Door(exported.upper(), path, name, sources.line(name, at), *answer[:3]) for _, path in sources.listed[name])
+        return
     for place, prefix, answers, needs in FILE_ROUTES:
         if not (found := place.search(name)) or not (shown := needs.search(code.text)):
             continue
         given = found.groupdict()
-        parts = (given["path"] or "").split("/")
-        if "loader" in answers:  # Remix parts folders with dots as well, and keeps a folder's own page in `route`.
-            parts = [part.removesuffix("_") for part in re.split(r"[/.](?![^\[]*\])", (given["path"] or "").removesuffix("/route"))]
-        path = join_address(prefix, "/" + "/".join(part for part in parts if part and not re.fullmatch(r"\(.*\)|@\w+|index|_\w*", part)))
+        path = join_address(prefix, place_address(given["path"] or "", "loader" in answers))
         doors = [Door(answers[""], path, name, sources.line(name, shown.end()), code.text[:BODY_CHARS])] if "" in answers else [
             Door((given.get("verb") or answers[exported]).upper(), path, name, sources.line(name, at), *answer[:3])
             for exported, at, answer in sources.exports(name) if exported in answers]
@@ -182,16 +246,19 @@ def _classes(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             marks = code.text[start:opening + 1 + member.end("marks")]
             for mark in MARK.finditer(code.bare, start, opening + 1 + member.end("marks")):
                 spans = code.parts(mark.start("open")) if mark["open"] else []
-                verb = METHODS.get(mark["verb"].lower()) or {"Sse": "GET", "SubscribeMessage": "message"}.get(mark["verb"], mark["verb"])
+                verb = METHODS.get(mark["verb"].lower()) or {"Sse": "GET", "Head": "HEAD", "QueryMethod": "QUERY", "SubscribeMessage": "message"}.get(mark["verb"], mark["verb"])
                 own = [path for span in spans[:1] for path in addresses(code, *span, True)]
                 paths = [join_address(prefix or "/", one).rstrip("/") or "/" for prefix in prefixes or [""] for one in own or [""]] if verb.isupper() else own[:1] or [member["name"]]
-                # What a method says about who may call it goes before what its class says.
-                text = ("" if PUBLIC.search(marks) else code.text[slice(*held.span("marks"))] + "\n") + marks + code.block(opening + 1 + member.end("marks"))
+                # What a method says about who may call it goes before what its class says with the same decorator, `@Authenticated({ public: true })`.
+                said = [re.escape(one[0].partition("(")[0]) for one in OPTIONAL.finditer(marks) if "(" in one[0]]
+                over = "" if PUBLIC.search(marks) else re.sub(rf"@(?:{'|'.join(said)})\b", "", code.text[slice(*held.span("marks"))]) if said else code.text[slice(*held.span("marks"))]
+                text = f"{over}\n{marks}{code.block(opening + 1 + member.end('marks'))}"
                 yield from (Door(verb, path if verb.isupper() else path or member["name"], name, sources.line(name, mark.start()), text) for path in paths)
 
 
 def script_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     yield from _called(sources, name, code)
+    yield from _listed(sources, name, code)
     yield from _by_place(sources, name, code)
     yield from _by_name(sources, name, code)
     if BASE.search(code.bare):

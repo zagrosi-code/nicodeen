@@ -11,6 +11,10 @@ python3 "$helper" features check
 
 Both only read. Add `--target-dir DIR` for another project.
 
+In an [adopted codebase](https://zagrosi-code-nicodeen.docs7.io/adopt), `lookup` also finds each area, way in and
+requirement of its list, with or without a map: try `"empty the cart"`, `"POST /cart"` or `REQ-CART-01`. The match has
+the `requirements` it means, each with its sentence, state, code and proof.
+
 ## Try a real capture
 
 From a nicodeen checkout, with Git and Python 3.11+ including SQLite:
@@ -66,6 +70,8 @@ Only `name` and an existing `entry` file are required:
 
 The file is UTF-8 JSON up to 256 KiB. Fields are single lines up to 1,024 characters, and aliases 256. Paths are
 project-relative, with forward slashes, and never links. Keep commands, credentials and verdicts out.
+
+When a feature is an adopted area under another name, add `"area": "docs/product/01-cart"`.
 
 Once a check exists, add `plan`, `section` and `journey` together, such as `"plan": "plan"`,
 `"section": "section-01-orders"` and `"journey": "open-orders"`; `"."` is a root plan. The journey itself lives

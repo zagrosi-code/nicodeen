@@ -46,7 +46,7 @@ over. The project itself is never changed.
 
 | It says | So |
 |---|---|
-| `No test notices when` | A gap: that line can break and every test still passes |
+| `No test notices when` | A gap: that line can break and every test still passes. `without “requireAdmin”` means that nobody notices when that is left out |
 | `No test loads` | Nothing tests this file yet, or the tests load an installed copy of it |
 | The tests fail before anything is changed | Get them to pass in a copy first; the message names what a copy leaves out |
 | `Not tried to the end` | Each file has its reason. Where it can't make mistakes, break a line by hand, watch, and put it back |

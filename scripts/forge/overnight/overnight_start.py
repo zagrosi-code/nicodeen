@@ -305,7 +305,7 @@ def _preview(root: Path, project: Path, folder: Path, asked: dict[str, Any], pai
     rows, step = _ledger.project_ledger(project)["ledger"]["units"], _units.choose(project)
     if step.done:
         raise ValueError(f"There is nothing to build now: {step.action}.")
-    left = [row["unit"] for row in rows if row["state"] != "done" and not row.get("finished")]
+    left = [row["unit"] for row in rows if row["state"] not in ("done", "waiting") and not row.get("finished")]
     here = _tree.tip(root)[0]
     may = [f"change files in {root}, and commit on {asked['branch']}" + ("" if here == asked["branch"] else f", a new branch from {here}")]
     if asked["commands"]:

@@ -1,32 +1,64 @@
-"""A code file as the security scan reads it: its strings and brackets, the arguments of a call, the block of a function, and the addresses an argument names."""
+"""A code file as the security scan reads it: its strings and brackets, the arguments of a call and the block of a function."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
-from typing import NamedTuple
+from pathlib import Path
+from typing import Any, NamedTuple
 
+from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
 
+LARGEST = 1024 * 1024  # Bytes of a file that is read.
 BODY_CHARS = 20_000
 UNCLOSED_CHARS = 400  # Of a call or a list whose end is missing.
 INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)\|")
-PREFIX = re.compile(r"\b(?:url_)?(?:prefix|path)\s*[:=]\s*[rf]?[\"'`](/[^\"'`]*)")
-CONSTANT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?:?=\s*[\"'`]([^\"'`\n]*)[\"'`]")
-PATH_NAME = re.compile(r"^(?:[A-Z][A-Z\d_]+(?:\.\w+)*|[\w$.]*(?:[pP]ath|[rR]oute|[uU]rl|[eE]ndpoint|[pP]refix)s?(?:\.\w+)*)$")
-ADDRESS = re.compile(r"(?:[A-Z]+ )?[/*]")  # Go's own server names the method in front of the path.
-PIECE = re.compile(r"\s*(?:(?P<text>[rRfFbB]{0,2}[\"'`])|(?P<name>[A-Za-z_$][\w$]*(?:\.\w+)*))")
+TAG = re.compile(r"<[\w.:-]+(?=\s)")
+ATTRIBUTE = re.compile(r"\s+(?:(?P<name>[\w.:@#$-]+)(?:\s*=\s*(?:([\"'])[^\"']*\2|\{))?|\{)")
+WORD = re.compile(r"(?<![\w$@#])[A-Za-z_$][\w$]*")
+HEAP = 64
+MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])|\A\s*(?=[)\]}])", re.MULTILINE)
 
 _BRACKET = re.compile(r"[()\[\]{}]")
-_PAIRS = {"(": ")", "[": "]", "{": "}"}
+PAIRS = {"(": ")", "[": "]", "{": "}"}
 _STEP = re.compile(r"[,(\[{]")
-_END = re.compile(r"[;()\[\]{}]")
+_END = {False: re.compile(r"[;()\[\]{}]"), True: re.compile(r"[,;()\[\]{}\n]")}  # What may end a piece of code, a comma or a line end only where that parts it from the next.
+_STOP = {False: re.compile(r"[;()\[\]{}\n]"), True: re.compile(r"[,;()\[\]{}\n]")}
+_TYPES = re.compile(r"(?<=[\w$=(,])\s?<(?=[\w$\[{(\"'])")  # `Map<string, Order>`
+_CLASS = re.compile(r"\s*(?:(?:export|default|abstract|declare)\s+)*(?:class|interface)\b")
+_OPEN = {False: re.compile(r"(?:[-=.,?:&|+*/%<>!\\]|\b(?:await|new|and|or|not|in))[ \t]*$"),  # What ends a line that goes on in the next,
+         True: re.compile(r"(?:[=.,?:&|*/%<\\]|(?<!-)-|(?<!\+)\+|(?<=[=\s])>|\b(?:await|new|in|of|as|satisfies|instanceof|typeof|extends|implements|async|else))[ \t]*$")}
+_ON = re.compile(r"\s*(?:[-=.,?:&|+*/%<>{]|(?:as|satisfies|instanceof|in|and|or|extends|implements)\b)")  # and what begins one that goes on with the line above.
+_BLANK = re.compile(r"\s*")
+_MARK = re.compile(r"\s*@[\w$.]+\s*(?:<[^(){};]*>\s*)?")
+_MARKS = re.compile(r"\s*(?:@[\w$.]+\s*(?:<[^(){};]*>\s*)?(?:\(\s*\)\s*)?)+")  # A line on which nothing but decorators stands.
 _LINK = re.compile(r"\s*\??\.\s*(\w+)\s*(?:<[^()]*>)?\s*\(")
+_CALLED = re.compile(r"[?!]?\s*\.\s*[\w$]+\s*(?:<[^()]*>\s*)?$")  # A call that stands on something: `.get(`
 _KEY = re.compile(r"(?:async\s+)?[\"']?([\w$]+)[\"']?\s*(?::\s*)?")
+_LAST = re.compile(r"[\w$]+\Z")
 # A list of parameters and a written-out return type also close at the top, but the body follows them.
 _GOES_ON = {"}": re.compile(r"\s*(?:[>{|&]|\[\])"), ")": re.compile(r"(?![ \t]*(?:;|\n(?!\s*[{.])|\Z))"), "]": re.compile("")}
+
+
+class Reaches(list[Any]):
+    """What reaches in a file from its `first` to its `last` place, in order. Few of many have to be asked for one place, since `over` passes heaps of them by."""
+
+    @functools.cached_property
+    def _heaps(self) -> list[tuple[int, int, list[Any]]]:
+        return [(min(one.first for one in heap), max(one.last for one in heap), heap) for at in range(0, len(self), HEAP) if (heap := self[at:at + HEAP])]
+
+    @functools.cached_property
+    def own(self) -> list[tuple[int, int]]:
+        """From where to where those reach that give a name a meaning of its own, in order."""
+        return sorted((one.first, one.last) for one in self if one.own)
+
+    def over(self, at: int) -> list[Any]:
+        """All that reach a place, and some beside them."""
+        return [one for first, last, heap in self._heaps if first <= at < last for one in heap]
 
 
 class Code:
@@ -35,32 +67,103 @@ class Code:
     def __init__(self, raw: str, suffix: str) -> None:
         self.text = _line_mutants.code(raw, suffix, strings=True)
         self.bare = _line_mutants.code(raw, suffix)
-        self.python = suffix == ".py"
+        self.suffix, self.python, self.script = suffix, suffix == ".py", suffix in _line_mutants.SCRIPTS
         self.closing: dict[int, int] = {}
         opened: list[re.Match[str]] = []
         for bracket in _BRACKET.finditer(self.bare):
-            if bracket[0] in _PAIRS:
+            if bracket[0] in PAIRS:
                 opened.append(bracket)
-            elif any(_PAIRS[one[0]] == bracket[0] for one in opened[-4:]):  # One without its partner costs only itself.
-                while _PAIRS[(last := opened.pop())[0]] != bracket[0]:
+            elif any(PAIRS[one[0]] == bracket[0] for one in opened[-4:]):  # One without its partner costs only itself.
+                while PAIRS[(last := opened.pop())[0]] != bracket[0]:
                     pass
                 self.closing[last.start()] = bracket.start()
         self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
-        self._constants: dict[str, str] | None = None
+        self._begun: dict[int, int] = {}  # What `begins` found.
+        self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it,
+        self.meant: dict[str, Reaches] = {}  # and what `meanings` did,
+        self.listed: dict[int, str] = {}  # also of what stands in front of a comma.
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)
 
+    def start(self, line: int) -> int:
+        """Where a line, counted from 1, begins."""
+        return self._starts[line - 1]
+
+    @functools.cached_property
+    def opening(self) -> dict[int, int]:
+        """Where the bracket opens that closes at each place."""
+        return {close: opening for opening, close in self.closing.items()}
+
+    @functools.cached_property
+    def _long(self) -> list[tuple[int, int]]:
+        return _line_mutants.long_strings(self.text, self.suffix)
+
+    @functools.cached_property
+    def whole(self) -> str:
+        """`bare` with the line ends inside strings covered as well, so that each string is one piece."""
+        pieces, at = [], 0
+        for start, end in self._long:
+            pieces += self.bare[at:start], self.bare[start:end].replace("\n", "_")
+            at = end
+        return "".join([*pieces, self.bare[at:]])
+
+    def string_end(self, at: int) -> int | None:
+        """Where the string ends that holds this place and goes over several lines."""
+        number = bisect_right(self._long, (at, 0)) - 1
+        return self._long[number][1] if number >= 0 and at < self._long[number][1] else None
+
     def end(self, opening: int) -> int:
         return self.closing.get(opening, min(len(self.bare), opening + UNCLOSED_CHARS))
 
-    def constant(self, name: str, other: str) -> str:
-        """The text that this file gives a name, or `other`."""
-        if self._constants is None:
-            self._constants = {}
-            for match in CONSTANT.finditer(self.text):
-                self._constants.setdefault(match[1], match[2])
-        return self._constants.get(name, other)
+    @functools.cached_property
+    def words(self) -> dict[str, list[int]]:
+        """Where each word stands, apart from a decorator's and a private member's: `list`, but neither `@list` nor `#list`."""
+        found: dict[str, list[int]] = {}
+        for word in WORD.finditer(self.bare):
+            found.setdefault(word[0], []).append(word.start())
+        return found
+
+    @functools.cached_property
+    def attributes(self) -> set[int]:
+        """Where the names of a tag's attributes begin, as in `<Route element={<A />} path="/a">`."""
+        names = set()
+        for tag in TAG.finditer(self.bare) if self.suffix in _line_mutants.SCRIPTS | _line_mutants.MARKUP else ():
+            at = tag.end()
+            while part := ATTRIBUTE.match(self.bare, at):
+                names.add(part.start("name"))
+                at = self.end(part.end() - 1) + 1 if part[0].endswith("{") else part.end()
+        return names
+
+    @functools.cached_property
+    def outer(self) -> dict[int, int | None]:
+        """The bracket around each bracket, in their order."""
+        outer: dict[int, int | None] = {}
+        above: list[int] = []
+        for opening in sorted(self.closing):
+            while above and self.closing[above[-1]] < opening:
+                above.pop()
+            outer[opening] = above[-1] if above else None
+            above.append(opening)
+        return outer
+
+    @functools.cached_property
+    def _openings(self) -> list[int]:
+        return list(self.outer)
+
+    def around(self, at: int) -> Iterator[int]:
+        """Where each bracket opens that holds this place, the innermost first."""
+        number = bisect_left(self._openings, at) - 1
+        opening = self._openings[number] if number >= 0 else None
+        while opening is not None:
+            if self.closing[opening] >= at:
+                yield opening
+            opening = self.outer[opening]
+
+    @functools.cached_property
+    def margins(self) -> list[tuple[int, int]]:
+        """Where each line begins that starts something, and how far in it does. One within a text or in front of a closing bracket goes on with what stands above, if anything does."""
+        return [(match.start(), len(match[1] or "")) for match in MARGIN.finditer(self.whole)]
 
     def parts(self, opening: int) -> list[tuple[int, int]]:
         """Where each argument of a call, or entry of a list or an object, begins and ends."""
@@ -78,11 +181,88 @@ class Code:
         """The values of an object by their names."""
         return {key[1]: (key.end(), end) for start, end in self.parts(opening) if (key := _KEY.match(self.text, start, end))}
 
+    def setting(self, opening: int, name: str) -> tuple[tuple[int, int] | None, bool]:
+        """Where the value stands that an object has under a name, the name itself in `{ prefix }`, and whether no other one can be there: what is spread
+        behind it, or has a name in brackets, can give it another."""
+        found, sure = None, True
+        for start, end in self.parts(opening):
+            if (key := _KEY.match(self.text, start, end)) and key[1] == name:
+                found, sure = (key.end() if key.end() < end else start, end), True
+            elif self.text.startswith(("...", "["), start):
+                sure = False
+        return found, sure
+
     def links(self, at: int) -> Iterator[tuple[str, int, int]]:
         """Each call of a chain such as `.route("/a").get(b)`: its name, where that stands and where its arguments open."""
         while link := _LINK.match(self.bare, at):
             yield link[1], link.start(1), link.end() - 1
             at = self.end(link.end() - 1) + 1
+
+    def before(self, opening: int) -> tuple[str, int, list[int]]:
+        """On what a call stands, also further along a chain: the name in front, where that begins, and where the arguments open of the calls between."""
+        at, between = opening, []
+        while front := self._front(at):
+            if front[0] != ")":
+                return *front, between
+            if front[1] < 0:
+                break
+            at = front[1]
+            between.append(at)
+        return "", at, between
+
+    @functools.cache
+    def _front(self, opening: int) -> tuple[str, int] | None:
+        """The name in front of a call and where that begins, or a bracket and where the arguments of the call before it open, -1 where they don't."""
+        if not (found := _CALLED.search(self.bare, max(0, opening - 200), opening)):
+            return None
+        at = self._blanks(found.start())
+        named = _LAST.search(self.bare, max(0, at - 80), at)
+        return (")", self.opening.get(at - 1, -1)) if self.bare[at - 1:at] == ")" else (named[0], named.start()) if named else ("", at)
+
+    def _blanks(self, at: int) -> int:
+        """Where the blanks begin that stand in front of a place, or the comment."""
+        while at and self.bare[at - 1].isspace():
+            at -= 1
+        return at
+
+    def begins(self, at: int) -> int:
+        """Where the expression begins that ends here: `orders` in `orders.New(db).Routes`."""
+        bare, passed = self.bare, []
+        while at not in self._begun:
+            passed.append(at)
+            if named := _LAST.search(bare, max(0, at - 80), at):
+                at = named.start()
+            elif self.script and bare[at - 1:at] == ">" and (typed := self._typed(at - 1)):
+                at = typed
+                continue
+            elif at - 1 in self.opening:
+                at = self.opening[at - 1]
+                continue
+            front = self._blanks(at)
+            if bare[front - 1:front] != "." or bare[front - 2:front - 1] == ".":
+                break
+            at = self._blanks(front - (2 if bare[front - 2:front - 1] in tuple("?!") else 1))
+        else:
+            at = self._begun[at]
+        self._begun.update(dict.fromkeys(passed, at))
+        return at
+
+    def _typed(self, at: int) -> int:
+        """Where the `<` stands that this `>` closes behind the name of a function or a class, 0 where there is none."""
+        depth = 0
+        while at > 0:
+            if at in self.opening:
+                at = self.opening[at]
+            elif self.bare[at] == ">" and self.bare[at - 1] != "=":
+                depth += 1
+            elif self.bare[at] == "<":
+                depth -= 1
+            elif self.bare[at] in ";({[":
+                return 0
+            if not depth:
+                return at if _LAST.search(self.bare, max(0, at - 80), at) else 0
+            at -= 1
+        return 0
 
     def flat(self, start: int, end: int) -> str:
         """This part with the inside of its brackets blanked."""
@@ -94,25 +274,70 @@ class Code:
             at = close
         return "".join([*pieces, self.bare[at:end]])
 
-    def block(self, start: int) -> str:
+    def settled(self, start: int, end: int, *openings: int, idle: tuple[int, int] = (0, 0)) -> str:
+        """The text of this part, with blanks for what is `idle` and for each argument of these calls that only a condition puts there: `DEMO ? pass : signedIn`."""
+        text = self.text[start:end]
+        parts = (span for opening in openings for span in self.parts(opening) if (_IF_PYTHON if self.python else _IF).search(self.flat(*span)))
+        for first, last in (*parts, *([idle] if start <= idle[0] < idle[1] <= end else [])):
+            text = text[:first - start] + re.sub(r"[^\n]", " ", text[first - start:last - start]) + text[last - start:]
+        return text
+
+    def block(self, start: int, longest: int = BODY_CHARS) -> str:
         """From `start` to the end of the function, class or statement that begins there."""
         if self.python:
-            return self._indented(start)
-        at, limit = start, min(len(self.bare), start + BODY_CHARS)
-        while step := _END.search(self.bare, at, limit):
-            if step[0] in ")]}":
+            return self._indented(start, longest)
+        at, limit = start, min(len(self.bare), start + longest)
+        while self.script and (mark := _MARK.match(self.bare, at)):
+            at = self.end(mark.end()) + 1 if mark.end() in self.closing else mark.end()
+        while step := _END[self.script].search(self.bare, at, limit):
+            if step[0] == "\n":
+                if (at := self._behind(start, step.start())) < 0:
+                    return self.text[start:step.start()]
+                continue
+            if step[0] == "," and self._goes_on(start, step.start()):
+                at = step.end()
+                continue
+            if step[0] in ")]},":
                 return self.text[start:step.start()]
             if step[0] == ";":
                 return self.text[start:step.end()]
+            if step.start() not in self.closing:
+                at = step.end()
+                continue
             at = self.end(step.start()) + 1
             if at < limit and not _GOES_ON[self.bare[at - 1]].match(self.bare, at):
                 break
         return self.text[start:min(at, limit) if step else limit]
 
-    def _indented(self, start: int) -> str:
+    def until(self, start: int) -> int:
+        """Where the value or the statement ends that goes on here."""
+        at, parted = start, self.script or self.python and next(self.around(start), None) is not None
+        while step := _STOP[parted].search(self.bare, at):
+            if step[0] in "([{":
+                at = self.end(step.start()) + 1
+            elif step[0] == "," and self._goes_on(start, step.start()):
+                at = step.end()
+            elif step[0] != "\n" or (at := self._behind(start, step.start())) < 0:
+                return step.start()
+        return len(self.bare)
+
+    def _behind(self, start: int, line: int) -> int:
+        """Where a statement that began at one place goes on behind the line end at another, whatever comments stand in between, -1 where it ends there."""
+        if (text := self.string_end(line)) is not None:
+            return text
+        last = self._blanks(line)
+        on = last <= start or _OPEN[self.script].search(self.bare, max(start, last - 40), last) or not self.python and _ON.match(self.bare, line)
+        return _BLANK.match(self.bare, line).end() if on else -1
+
+    def _goes_on(self, start: int, comma: int) -> bool:
+        """Whether a comma only parts the types of `Map<string, Order>`, or what a class implements, in the code of a script that begins here."""
+        front = re.sub(r"=>|[<>]=", "", self.flat(start, comma))
+        return self.script and (bool(_CLASS.match(front)) or len(_TYPES.findall(front)) > front.count(">"))
+
+    def _indented(self, start: int, longest: int) -> str:
         first = self.text.rfind("\n", 0, start) + 1
         at, depth, opened = first, None, False
-        for line in self.bare[first:first + BODY_CHARS].splitlines(keepends=True):
+        for line in self.bare[first:first + longest].splitlines(keepends=True):
             indent = len(line) - len(line.lstrip())
             depth = indent if depth is None else depth
             # A line inside a string that spans several is covered up to its end, and may stand anywhere.
@@ -123,12 +348,34 @@ class Code:
         return self.text[first:at]
 
 
+def decoded(raw: bytes, largest: int = LARGEST) -> str:
+    """The text in a file's bytes, "" when they are more than 1 MiB, or than this, or no text."""
+    wide = raw.startswith((b"\xff\xfe", b"\xfe\xff"))  # What PowerShell writes.
+    if len(raw) > largest or not wide and b"\0" in raw[:8000]:
+        return ""
+    try:
+        text = raw.decode("utf-16" if wide else "utf-8-sig")
+    except UnicodeError:
+        text = raw.decode("utf-16" if wide else "latin-1", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def written(path: Path, largest: int = LARGEST) -> str:
+    """The text of a file, "" when it is larger than 1 MiB, or than this, or no text."""
+    if text := _evidence.optional_text(path):
+        return text.removeprefix("\ufeff") if "\0" not in text[:8000] else ""
+    try:
+        return decoded(path.read_bytes() if path.stat().st_size <= largest else b"", largest)
+    except OSError:
+        return ""
+
+
 def short_code(text: str) -> str:
     """A piece of code for a person to read, on one line and with the brackets closed that it leaves open."""
     text, opened = " ".join(text.split())[:50].strip(" ,"), []
     for letter in text:
-        if letter in _PAIRS:
-            opened.append(_PAIRS[letter])
+        if letter in PAIRS:
+            opened.append(PAIRS[letter])
         elif opened and letter == opened[-1]:
             opened.pop()
     return text + "".join(reversed(opened))
@@ -141,6 +388,9 @@ class Scope(NamedTuple):
     name: str
     prefix: str = ""
     asks: str = ""
+    on: str = ""  # In Go: what the router is called on which it stands,
+    made: bool = True  # and whether the file makes that one itself.
+    given: int = -1  # Where the router gets its name.
 
 
 class Answer(NamedTuple):
@@ -149,6 +399,8 @@ class Answer(NamedTuple):
     front: str = ""
     missing: str | None = None  # The name of the function that answers, when its code was not found.
     file: str = ""
+    start: int = 0  # Where in that file its code begins.
+    idle: tuple[int, int] = (0, 0)  # Where the route names a function that never runs, as what it is given to makes nothing of it.
 
 
 def hashed(*texts: str) -> str:
@@ -156,46 +408,30 @@ def hashed(*texts: str) -> str:
     return hashlib.sha256(" ".join("\n".join(texts).split()).encode()).hexdigest()[:12]
 
 
+_IF = re.compile(r"\A(?![\s\S]*(?:=>|\bfunction\b))[\s\S]*?(?:(?<!\?)\?(?![.?:])|&&)")  # An argument that a condition decides on, `DEMO ? pass : signedIn`,
+_IF_PYTHON = re.compile(r"\bif\b[\s\S]*\belse\b")  # `[] if DEMO else [Depends(signed_in)]`.
+_BEFORE = re.compile(r"(?:.*[,;}])?", re.DOTALL)  # What stands on a line in front of a definition and is no part of it.
+
+
 def first_mark(code: Code, start: int) -> int:
-    """Where the decorators or attributes above a definition begin."""
-    first = code.text.rfind("\n", 0, start) + 1
-    while first:
-        above = code.bare.rfind("\n", 0, first - 1) + 1
-        line = code.bare[above:first].strip()
-        opening = next((opening for opening, close in code.closing.items() if above <= close < first and opening < above), None) if line[:1] in (")", "]") else None
-        above = code.bare.rfind("\n", 0, opening) + 1 if opening is not None else above
-        if not code.bare[above:first].lstrip().startswith(("@", "#[")):
+    """Where the decorators or attributes above a definition begin, whatever comments stand between them. Behind another definition on its line it has none
+    above it: `const list = …, remove = …`."""
+    first = at = code.text.rfind("\n", 0, start) + 1
+    inner = max(first, next(code.around(start), -1) + 1)
+    if (own := inner + _BEFORE.match(code.flat(inner, start)).end()) > first:
+        return own + len(re.match(r"\s*", code.bare[own:start])[0])
+    while at:
+        above = code.bare.rfind("\n", 0, at - 1) + 1
+        line = code.bare[above:at].rstrip()
+        if line.endswith((")", "]")):  # What ends here may have begun further up.
+            above = code.bare.rfind("\n", 0, code.opening.get(above + len(line) - 1, above)) + 1
+        marks = ("@", "#[", "//go:", "[") if code.suffix == ".cs" else ("@", "#[", "//go:")
+        if code.bare[above:at].lstrip().startswith(marks) and not (code.suffix == ".rs" and not line.endswith("]") or code.script and not _MARKS.fullmatch(code.flat(above, at))):
+            first = above
+        elif line.strip():
             break
-        first = above
+        at = above
     return min(first, start) if code.bare[first:start].strip() else start
-
-
-def join_address(prefix: str, path: str) -> str:
-    return "/" + "/".join(part.strip("/") for part in (prefix, path) if part.strip("/")) if prefix else path
-
-
-def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
-    """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
-    if code.bare[start] == "[":
-        return [path for one in code.parts(start) for path in addresses(code, *one, loose)]
-    if code.bare[start] == "/":
-        return [code.text[start:end][:60]]
-    at, path, named = start, "", False
-    while piece := PIECE.match(code.bare, at, end):
-        if piece["text"]:
-            at = code.bare.find(piece["text"][-1], piece.end(), end) + 1
-            path += re.sub(r"(?<!\{)\$?\{([\w$]+)\}(?!\})", lambda match: code.constant(match[1], match[0]) if "`" in piece["text"] or "f" in piece["text"].lower() else match[0], code.text[piece.end():at - 1])
-        else:
-            at = piece.end()
-            path += code.constant(piece["name"], f"${{{piece['name']}}}")
-            named = named or bool(PATH_NAME.match(piece["name"]))
-        rest = code.bare[at:end].lstrip()
-        if not rest:
-            return [path] if loose or named or ADDRESS.match(path) else []
-        if not rest.startswith("+"):
-            break
-        at = end - len(rest) + 1
-    return ["${" + " ".join(code.text[start:end].split())[:60] + "}"] if loose and not INLINE.search(code.bare[start:end]) else []
 
 
 def scope_at(scopes: list[Scope], name: str, at: int) -> Scope:

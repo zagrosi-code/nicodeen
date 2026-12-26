@@ -44,7 +44,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
                         "stale ones that a rerun can settle.")
     p.add_argument("--timeout", type=float, default=540, help="Seconds before each check stops, from 1 to 86400 (default 540).")
     p.add_argument("--approve", metavar="SHA256", help="The checks_sha256 of the listing these reruns match.")
-    p.set_defaults(handler=("project.project_reverify", "reverify"))
+    p.set_defaults(handler=("adopt.adopt_rerun", "run"))
 
     p = sub.add_parser("project-settle", help=command_help("project-settle"))
     p.add_argument("--planning-dir", required=True, help="The project directory, which holds project-manifest.md.")
@@ -86,7 +86,8 @@ def _add_features(sub: argparse._SubParsersAction) -> None:
         parser.set_defaults(handler=("project.features", "run"))
         parser.add_argument("--target-dir", default=".", help=f"Project root holding {_policy.FEATURE_MAP}.")
         if action == "lookup":
-            parser.add_argument("query", help="Full feature name, alias or route.")
+            parser.set_defaults(handler=("adopt.adopt_lookup", "run"))
+            parser.add_argument("query", help="Full feature name, alias or route, or an adopted area, way in or requirement.")
 
 
 def _add_handover(sub: argparse._SubParsersAction) -> None:

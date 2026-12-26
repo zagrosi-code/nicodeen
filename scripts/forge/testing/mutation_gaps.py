@@ -7,6 +7,8 @@ from __future__ import annotations
 import argparse
 import codecs
 from collections import Counter, deque
+from collections.abc import Callable, Iterator
+import contextlib
 import io
 from pathlib import Path, PurePosixPath
 import platform
@@ -28,16 +30,18 @@ from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.throwaway import ThrowawayFolder
 from . import changed_sources as _changed_sources
+from . import code_marks as _code_marks
 from . import line_mutants as _line_mutants
 from . import mutants as _mutants
 from . import mutation_workspace as _mutation_workspace
 from . import project_copy as _project_copy
+from . import risky_mutants as _risky_mutants
 from . import sealed as _sealed
 
 SHOWN = 40
 SPARE = 1  # Seconds to stop a run and clear up. It can take one more while a program holds on to the copy.
 ROOM = 1.25  # Of the longest run so far, for the next one.
-TAIL = 64 * 1024  # Of the test run's output; its last lines hold the count.
+TAIL = 512 * 1024  # Of the test run's output: it names the tests that failed, and its last lines hold the count.
 PLACE = re.compile(r"(?P<name>.+?)(?::(?P<first>\d+)(?:-(?P<last>\d+))?)?")
 # The Python mistakes in the order they are tried on a line, and what is then the case.
 PYTHON = {"call": "this line is gone", "statement": "this line is gone", "loop": "the loop never runs", "condition": "the condition is turned around",
@@ -101,22 +105,30 @@ def _asked(target: Path, places: list[str]) -> dict[str, set[int]]:
 
 def _python(text: str, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
     """The mistakes for lines of Python, as `line_mutants.mistakes` gives them for other languages. A few may not compile."""
-    order = list(PYTHON)
+    order, rows = list(PYTHON), _line_mutants.running(text, ".py").split("\n")
     found: dict[int, list[_line_mutants.Mistake]] = {}
     for mutant in sorted(_mutants.mutants(text, lines), key=lambda item: order.index(item["operator"])):
         start, end, new = mutant["edit"]
         number = mutant["operator"] == "constant" and new.lstrip("-").isdigit()
         if not number or _line_mutants.NUMBER.match(text, start):
             found.setdefault(mutant["line"], []).append((PYTHON[mutant["operator"]] or f"“{text[start:end]}” is “{new}”", (start, end, new)))
+        if mutant["operator"] == "condition" and mutant["line"] <= len(rows) and (stopped := _line_mutants.stops(rows, mutant["line"] - 1, ".py")):
+            found[mutant["line"]].append((_line_mutants.NEVER, (start, end, stopped[2])))
     return found
 
 
-def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[_line_mutants.Mistake]]:
-    """The mistakes for these lines of a file. An error says in words why there are none."""
+def _same(text: str, one: tuple[int, int, str], other: tuple[int, int, str]) -> bool:
+    """Whether two edits make the same of a text, but for spaces."""
+    first, last = min(one[0], other[0]), max(one[1], other[1])
+    return len({"".join(f"{text[first:start]}{new}{text[end:last]}".split()) for start, end, new in (one, other)}) == 1
+
+
+def _broken(name: str, source: Source, lines: set[int]) -> tuple[dict[int, list[_line_mutants.Mistake]], set[int]]:
+    """The mistakes for these lines of a file, and the lines where one costs most. An error says in words why there are none."""
     suffix = PurePosixPath(name).suffix.lower()
     if DECLARES.search(name):
         raise ValueError("it only declares types")
-    if suffix != ".py" and suffix not in _line_mutants.SUFFIXES:
+    if suffix != ".py" and suffix not in _code_marks.SUFFIXES:
         raise ValueError(f"{_policy.PRODUCT} can't make mistakes in this kind of file")
     try:
         found = _python(source.text, lines) if suffix == ".py" else _line_mutants.mistakes(source.text, suffix, lines)
@@ -124,15 +136,23 @@ def _broken(name: str, source: Source, lines: set[int]) -> dict[int, list[_line_
         raise ValueError(f"Python {platform.python_version()} can't read line {exc.lineno}: {exc.msg}") from exc
     except RecursionError as exc:
         raise ValueError("its code is nested too deeply") from exc
+    risky = _risky_mutants.mistakes(source.text, suffix, lines)
+    for line, made in risky.items():
+        found[line] = [*made, *(plain for plain in found.get(line, []) if not any(_same(source.text, plain[1], edit) for _, edit in made))]
     if not found:
-        raise ValueError("nothing in these lines can be broken")
-    return found
+        raise ValueError("no ready-made mistake fits these lines")
+    return found, set(risky)
+
+
+def ordered(rows: list[Any], risky: Callable[[Any], bool]) -> list[Any]:
+    """The rows where a mistake costs most, then the others, each spread so that a short run still sees every part."""
+    return [row for _, row in sorted(enumerate(rows), key=lambda item: (not risky(item[1]), item[0] * 0.6180339887 % 1))]
 
 
 def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]], until: float) -> tuple[list[Row], dict[str, Source], dict[str, str], int]:
-    """The mistakes to try, line by line, spread so that a short run still sees every part; their files; why others have none; and
-    how many lines there was no time to read."""
+    """The mistakes to try, line by line; their files; why others have none; and how many lines there was no time to read."""
     rows: list[Row] = []
+    risky: set[tuple[str, int]] = set()
     sources, why, late = {}, {}, 0
     for name, lines in changed.items():
         if time.monotonic() > until:
@@ -142,10 +162,24 @@ def _mistakes(place: _mutation_workspace.Workspace, changed: dict[str, set[int]]
             if (raw := place.read(name)) is None:
                 raise ValueError("it is left out of the copy, like ignored folders and .env files")
             sources[name] = _source(raw, name.lower().endswith(".py"))
-            rows += [(name, line, made) for line, made in sorted(_broken(name, sources[name], lines).items())]
+            found, costly = _broken(name, sources[name], lines)
+            rows += [(name, line, made) for line, made in sorted(found.items())]
+            risky |= {(name, line) for line in costly}
         except ValueError as exc:
             why[name] = str(exc)
-    return [row for _, row in sorted(enumerate(rows), key=lambda item: item[0] * 0.6180339887 % 1)], sources, why, late
+    return ordered(rows, lambda row: row[:2] in risky), sources, why, late
+
+
+@contextlib.contextmanager
+def _copied(target: Path, argv: list[str], keep: list[str], git: bool = True) -> Iterator[tuple[_mutation_workspace.Workspace, list[str], dict[str, str], dict[str, Any]]]:
+    """A copy of the project, the test command and its variables as they are there, and what to tell about them."""
+    with ThrowawayFolder(prefix=f"{_policy.PRODUCT}-gaps-") as temporary:
+        copy = Path(temporary).resolve() / "target"
+        notes = _project_copy.copy_project(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
+        _mutation_workspace.link_packages(target, copy)
+        env, dropped, _ = _project_copy.clean_environment(copy, keep, target)
+        yield (_mutation_workspace.Workspace(copy, target), _project_copy.command_in_copy(argv, copy, target), env,
+               {**({"copy_notes": notes[:10]} if notes else {}), **({"dropped_env": dropped} if dropped else {})})
 
 
 class _Tests:
@@ -154,7 +188,7 @@ class _Tests:
     def __init__(self, place: _mutation_workspace.Workspace, command: list[str], env: dict[str, str], ends: float, spare: float) -> None:
         self.place, self.command, self.env, self.ends, self.spare = place, command, env, ends, spare
         self.longest = self.usual = 0.0  # Seconds that the first run took, and those of the longest one that passed since.
-        self.last: dict[str, Any] = {}  # How the latest run after the first one ended.
+        self.last: dict[str, Any] = {}  # How the latest run ended.
 
     @property
     def limit(self) -> float:
@@ -165,9 +199,27 @@ class _Tests:
         return self.ends - self.spare - time.monotonic()
 
     def first(self) -> dict[str, Any]:
-        result = _child_process.execute(self.command, self.place.copy, timeout=self.left(), env=self.env, inherit_env=False, output_limit=TAIL)
+        self.last = result = _child_process.execute(self.command, self.place.copy, timeout=self.left(), env=self.env, inherit_env=False, output_limit=TAIL)
         self.longest = self.usual = result["seconds"]
         return result
+
+    def begin(self, budget: float, about: dict[str, Any], limits: str) -> None:
+        """The first run, which has to pass, in time, having run a test."""
+        first = self.first()
+        _project_copy.refuse_installed(self.place.folder, self.place.target)
+        if first["timed_out"]:
+            raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
+                                    "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))
+        if not _project_copy.passed(first):
+            raise _sealed.SealError("tests-fail-already", f"The tests fail in the copy before anything is changed. {limits}", **about, **_ended(first))
+        about["tests"] = _run_counts.read(first["stdout"], first["stderr"], root=self.place.copy)
+        if nothing := _run_counts.problem(about["tests"]):
+            raise _sealed.SealError("no-tests-ran", f"It passed, but {nothing}. Name a command that runs the tests.", **about, **_ended(first))
+
+    def settle(self, name: str, source: Source, about: dict[str, Any]) -> None:
+        """Before the first mistake: learn how long a run takes, where a compiler has kept its work."""
+        if self.place.restore() and self.rehearse(name, source.encoded(source.text + "\n")) is False and self.passes() is False:
+            raise self.unstable(about)
 
     def rehearse(self, name: str, data: bytes) -> bool | None:
         """Learn from a change that changes nothing how long a run takes when a compiler has kept its work. The first run had to build everything."""
@@ -187,7 +239,7 @@ class _Tests:
         allowed = min(self.limit, self.left() - after)
         if allowed <= 0:
             return None
-        self.last = result = _project_copy.run_tests(self.command, self.place.copy, self.env, allowed)
+        self.last = result = _child_process.execute(self.command, self.place.copy, timeout=allowed, env=self.env, inherit_env=False, output_limit=TAIL)
         if result["timed_out"] and allowed < self.limit:
             return None
         if passed := _project_copy.passed(result):
@@ -254,36 +306,17 @@ def _judge(tests: _Tests, rows: list[Row], sources: dict[str, Source]) -> _Found
 
 def find(target: Path, argv: list[str], changed: dict[str, set[int]], *, budget: float, keep: list[str], git: bool = True) -> dict[str, Any]:
     started = time.monotonic()
-    with ThrowawayFolder(prefix=f"{_policy.PRODUCT}-gaps-") as temporary:
-        copy = Path(temporary).resolve() / "target"
-        notes = _project_copy.copy_project(target, None, copy) if git else _mutation_workspace.copy_folder(target, copy)
-        _mutation_workspace.link_packages(target, copy)
-        env, dropped, _ = _project_copy.clean_environment(copy, keep, target)
-        command = _project_copy.command_in_copy(argv, copy, target)
-        place = _mutation_workspace.Workspace(copy, target)
+    with _copied(target, argv, keep, git) as (place, command, env, about):
         took = time.monotonic() - started  # Clearing the copy away takes no longer.
         rows, sources, why, late = _mistakes(place, changed, (time.monotonic() + started + budget) / 2)
-        about: dict[str, Any] = {**({"copy_notes": notes[:10]} if notes else {}), **({"dropped_env": dropped} if dropped else {})}
         found = _Found(Counter(), Counter(), [], {}, deque())
         if rows or late:
             tests = _Tests(place, command, env, started + budget, took + SPARE)
             if not rows or tests.left() <= 0:
                 raise _sealed.SealError("copy-too-slow", f"Copying the project and reading the change took {time.monotonic() - started:.0f} of the {budget:g} seconds "
                                         "there were, which leaves too few for the tests. Give more time with --budget.", **about)
-            first = tests.first()
-            _project_copy.refuse_installed(copy.parent, target)
-            if first["timed_out"]:
-                raise _sealed.SealError("tests-too-slow", f"One run of the tests took more than the {budget:g} seconds there were. Name the tests that "
-                                        "belong to this code instead of all of them, or give more time with --budget.", **about, **_ended(first))
-            if not _project_copy.passed(first):
-                raise _sealed.SealError("tests-fail-already", "The tests fail in the copy before anything is changed. "
-                                        f"{_project_copy.COPY_LIMITS if git else _mutation_workspace.LIMITS}", **about, **_ended(first))
-            about["tests"] = _run_counts.read(first["stdout"], first["stderr"], root=copy)
-            if nothing := _run_counts.problem(about["tests"]):
-                raise _sealed.SealError("no-tests-ran", f"It passed, but {nothing}. Name a command that runs the tests.", **about, **_ended(first))
-            name = rows[0][0]
-            if place.restore() and tests.rehearse(name, sources[name].encoded(sources[name].text + "\n")) is False and tests.passes() is False:
-                raise tests.unstable(about)
+            tests.begin(budget, about, _project_copy.COPY_LIMITS if git else _mutation_workspace.LIMITS)
+            tests.settle(rows[0][0], sources[rows[0][0]], about)
             found = _judge(tests, rows, sources)
             last = tests.passes() if found.tried else True
             if last is None:
@@ -318,8 +351,8 @@ def _text(report: dict[str, Any]) -> list[str]:
             lines.extend(["", title, *(f"  {row}" for row in rows[:SHOWN]), *([f"  and {len(rows) - SHOWN} more"] if len(rows) > SHOWN else []), *end])
 
     group("No test loads", report["not_loaded"], "  With the whole file broken, the tests still pass. They may load another copy, such as an installed one.")
-    # Where not every gap is shown, one that breaks a whole line goes before a slip in a sign or a number.
-    missed = sorted(report["unnoticed"], key=lambda item: item["when"].startswith("“"))
+    # Where not every gap is shown, what costs most comes first and a slip in a sign or a number last.
+    missed = sorted(report["unnoticed"], key=lambda item: (item["when"].startswith("“"), not item["when"].startswith("without")))
     missed = sorted(missed[:SHOWN], key=lambda item: (item["path"], item["line"])) + missed[SHOWN:]
     group("No test notices when", [f"{item['path']}:{item['line']}  {item['when']}: {item['code']}" for item in missed])
     group("Not tried to the end", [*([f"{_wording.plural(report['lines_left'], 'line')}: the time was up. Give it more with --budget."] if report["lines_left"] else []),
