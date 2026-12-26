@@ -35,7 +35,7 @@ jobs:
           python-version: "3.12"
       - name: Get the projects and the older state
         run: |
-          git worktree add -q --detach "$RUNNER_TEMP/old" f8a77588cc4a
+          git worktree add -q --detach "$RUNNER_TEMP/old" be801239a454
           mkdir "$RUNNER_TEMP/projects" && cd "$RUNNER_TEMP/projects"
           for one in ${{ matrix.projects }}; do GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "https://github.com/$one" "${one//\//--}" || echo "not there: $one" & done; wait
           du -sh ./* | sort -h

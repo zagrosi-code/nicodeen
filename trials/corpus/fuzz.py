@@ -47,6 +47,21 @@ def broken(name, text):
         elif kind == 8 and (own := LINES.get(Path(name).suffix)): rows = text.split("\n"); rows.insert(rng.randrange(len(rows) + 1), rng.choice(["", "", "  ", "    "]) + rng.choice(own)); text = "\n".join(rows)
         elif words := list(re.finditer(r"[A-Za-z_]\w*", text)): one, two = rng.choice(words), rng.choice(words); text = text[:one.start()] + two[0] + text[one.end():]
     return text
+SCRIPTS = (".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs")
+def joined(name, files):
+    """A valid line with which a file names another module of the project, or itself: circles of modules are allowed in Python, JavaScript and Rust."""
+    suffix = Path(name).suffix; group = SCRIPTS if suffix in SCRIPTS else (suffix,)
+    one = rng.choice([other for other in files if Path(other).suffix in group]); stem = Path(one).stem if Path(one).stem not in ("__init__", "index", "mod") else Path(one).parent.name or "main"; last = re.sub(r"\W", "_", stem) or "app"
+    words = [a or b or c or d for a, b, c, d in re.findall(r"(?m)^(?:export\s+|pub\s+|async\s+)*(?:def|class|function|const|let|fn|struct)\s+(\w+)|^(\w+)\s*(?::[^=\n]+)?=(?!=)|^exports\.(\w+)|^\s+(?:def|fn)\s+(\w+)", files[one])] or ["app"]; word, more = rng.choice(words), rng.choice(words)
+    if suffix == ".py":
+        module = one[:-3].replace("/", ".").removesuffix(".__init__"); front = module.rpartition(".")[0]; up = "." * rng.randint(1, 3)
+        return rng.choice([f"import {module}", f"import {module}", f"import {module} as {last}", f"from {front or '.'} import {last}", f"from {module} import {word}", f"from {module} import {word} as {more}", f"from {module} import *", f"from {up} import {last}", f"from {up}{last} import {word}", f"{word} = {module}.{word}", f"{last} = {last}.{word}", f"{word} = {last}.{more}()", f"app.include_router({last}.{word})", f"app.mount('/x', {module}.{word})", f"app.include_router({last}, prefix='/x')", f"def {word}({more}={last}.{word}): return {last}.{more}"])
+    if suffix in SCRIPTS:
+        way = os.path.relpath(one, Path(name).parent).rpartition(".")[0]; way = way if way.startswith(".") else f"./{way}"
+        return rng.choice([f"import * as {last} from '{way}';", f"import {last} from '{way}';", f"import {{ {word} }} from '{way}';", f"import {{ {word} as {more} }} from '{way}';", f"import {last}, {{ {word} }} from '{way}';", f"export * from '{way}';", f"export * as {last} from '{way}';", f"export {{ {word} }} from '{way}';", f"export {{ {word} as {more} }} from '{way}';", f"export {{ default }} from '{way}';", f"export {{ default as {word} }} from '{way}';", f"const {last} = require('{way}');", f"const {{ {word} }} = require('{way}');", f"module.exports = require('{way}');", f"module.exports.{word} = require('{way}');", f"exports.{word} = require('{way}').{more};", f"module.exports = {{ ...require('{way}'), {word}: require('{way}').{more} }};", f"app.use('/x', {last}.{word});", f"app.use('/x', require('{way}').{word}());", f"{last}.{word} = {last};", f"const {word} = {last}.{more};", f"export const {word} = {last}.{more}();"])
+    if suffix == ".rs": return rng.choice([f"mod {last};", f"pub mod {last};", f"use crate::{last};", f"use crate::{last}::{word};", f"pub use crate::{last}::*;", f"pub use crate::{last}::{word} as {more};", f"use super::{last};", f"pub use super::{last}::{word};", f"pub use self::{last}::{word};", f"let r = r.nest(\"/x\", {last}::{word}());", f"let r = r.merge(crate::{last}::{word}());", f"pub fn {word}() -> Router {{ {last}::{more}() }}"])
+    if suffix == ".go": return rng.choice([f"var {word} = {more}", f"func {word}() chi.Router {{ return {more}() }}", f"type {word} = {more}", f"type {word} struct {{ {more} }}", f"r.Mount(\"/x\", {word}())", f"{word}, {more} := {more}, {word}", f"{word}, {more} := {more}(), {word}()"])
+    return ""
 faults, shown, count, slow = collections.Counter(), {}, 0, []
 place = Path(tempfile.mkdtemp(dir=here))
 while time.monotonic() < end:
@@ -54,6 +69,9 @@ while time.monotonic() < end:
     if rng.random() < .15: extra = rng.choice(rng.choice(seeds)[1].copy().popitem()[1].split("\n") or [""])
     else: extra = ""
     for file, text in files.items(): (base / file).parent.mkdir(parents=True, exist_ok=True); (base / file).write_text((broken(file, text) + ("\n" + extra if extra else "")) if file == hit else text, encoding="utf-8", newline="")
+    if VALID and rng.random() < .6:
+        for file in rng.choices(sorted(one for one in files if Path(one).suffix in (".py", ".rs", ".go", *SCRIPTS)) or [""], k=rng.randint(1, 6)):
+            if file and (line := joined(file, files)): rows = (base / file).read_text(encoding="utf-8").split("\n"); at = rng.choice((0, 0, len(rows), rng.randrange(len(rows) + 1))); rows.insert(at, line); (base / file).write_text("\n".join(rows), encoding="utf-8", newline="")
     for what, call in (("survey", adopt_ways.find), ("scan", security_scan.scan)):
         began = time.process_time(); count += 1
         try: call(base)
