@@ -55,7 +55,7 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
             if match["before"]:
                 row(name, match.start(), code.block(match.start()), under="")
             elif opening is None:
-                row(name, match.start(), match["set"] or match["classes"] or match["django"])
+                row(name, match.start(), match["set"] or match["classes"] or match["django"] or "")
             elif match["given"] or match["made"]:
                 if asks := re.search(r"\b(?:dependencies|auth)\s*=[\s\S]*", code.text[opening:code.end(opening)]):
                     row(name, match.start(), asks[0], whole=f"{asks[0]}\n{sources.in_front(asks[0], name, opening)}")

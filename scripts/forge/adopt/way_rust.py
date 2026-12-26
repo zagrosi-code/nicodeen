@@ -167,6 +167,8 @@ class RustUses(Uses):
     def _local(self, file: str, code: _scanned_code.Code, name: str, at: int) -> None:
         """All that a function does with a variable."""
         given = {one.start: one for one in _meanings.mentions(code, name)}
+        if at not in given:  # A line that somebody still types.
+            self._stop(file, at)
         first, last = given[at][3:5] if given[at].own else _meanings.function_around(code, at)
         for start in code.words.get(name, ()):
             front, end = before(code, start), start + len(name)

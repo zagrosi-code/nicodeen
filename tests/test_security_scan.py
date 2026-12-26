@@ -575,6 +575,12 @@ def test_what_stands_in_front_and_asks_nobody_is_no_check(scan, line):
     assert scan({"src/app.js": f"{line}\n"})["shared_checks"] == []
 
 
+@pytest.mark.parametrize("file,text", [("src/app.module.ts", 'import { APP_GUARD} from "@nestjs/core";\nexport class AppModule {}\n'), ("src/app.module.ts", "@Module({ providers: [{ APP_GUARD}] })\nexport class AppModule {}\n"),
+                                       ("settings.py", "KEPT = [DEFAULT_PERMISSION_CLASSES]\n")])
+def test_a_name_that_is_given_no_check_is_no_check(scan, file, text):
+    assert scan({file: text})["shared_checks"] == []
+
+
 def test_a_door_behind_a_shared_check_says_so_and_stays_on_the_list(scan):
     report = scan({"src/app.js": 'const app = express();\napp.get("/admin/early", (q, r) => r.end());\napp.use("/admin", requireAdmin);\napp.get("/admin/late", (q, r) => r.end());\napp.get("/open", (q, r) => r.end());\n'})
     assert {row["path"]: row.get("maybe") for row in report["doors"]} == {"/admin/early": None, "/admin/late": "requireAdmin in line 3", "/open": None}

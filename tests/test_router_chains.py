@@ -542,7 +542,10 @@ def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):
     (go('\tr.Mount("/health", health.New())\n', health='package health\nfunc New\n) chi.Router {\n\tr := chi.NewRouter()\n\tr.Get("/list", list)\n\treturn r\n}\n'), []),
     (go('\tr.Mount("/health", health.New().Routes())\n', health='package health\ntype Handler struct{ router chi.Router }\nfunc New() *Handler {\n\tr := chi.NewRouter()\n\th := &Handler{router: r}\n\tr.Get("/list", h.list)\n\treturn h\n}\nfunc (h *Handler) Routes( chi.Router { return h.router }\n'), []),
     ({"requirements.txt": "fastapi==0.115.0\n", "shop.py": "]app = FastAPI()", "main.py": "from fastapi import FastAPI\nfrom shop import app\n@app.get('/list')\ndef list(): ...\n"}, []),
-    (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nuse health::health;\nuse a::b;\nuse b::a;\nasync fn main() { serve(Router::new().route(\"/list\", get(list)).merge(health()).merge(a()).merge(b())); }\n"}, ["GET /list"])])
+    (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nuse health::health;\nuse a::b;\nuse b::a;\nasync fn main() { serve(Router::new().route(\"/list\", get(list)).merge(health()).merge(a()).merge(b())); }\n"}, ["GET /list"]),
+    (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nasync fn main() {\n    let aers::list)).merge(admin))pp = Router::new().route(\"/list\", get(list));\n    serve(app);\n}\n"}, []),
+    ({"package.json": EXPRESS, "app.js": f"{APP}class Orders {{\n  constructor() {{\n    this.me = this;\n    this.router = express.Router();\n    this.router.get('/list', this.me);\n  }}\n}}\napp.use('/orders', new Orders().router);\napp.listen(3000);\n"}, ["GET /orders/list"]),
+    ({"requirements.txt": "flask==3.0.0\n", "main.py": "from flask import Flask\nclass Shop:\n    def __init__(self):\n        self.me = self\n        self.app = Flask(__name__)\n        self.app.add_url_rule('/list', view_func=self.me)\n    def __call__(self): ...\nShop().app.run()\n"}, ["ALL /list"])])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)
     ways = [way for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"]

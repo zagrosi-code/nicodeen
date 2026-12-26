@@ -110,6 +110,8 @@ class ScriptNames:
         code = self.read(file)
         if at is None:
             return None
+        if not words:  # `this.me = this`: which object that is, nobody says here.
+            raise Unsure("this")
         if code.python:
             start, _, header = _constants.holder_around(code, at)
             return self._held(file, start + len(BLANK.match(code.bare, start)[0]), words, steps) if header else None
