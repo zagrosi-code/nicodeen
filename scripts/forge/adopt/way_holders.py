@@ -110,7 +110,7 @@ def _python(code: _scanned_code.Code, start: int) -> list[Holder]:
 def _go(code: _scanned_code.Code, at: int) -> list[Holder]:
     for opening in (one for one in code.around(at) if code.bare[one] == "{"):
         line = code.bare.rfind("\n", 0, opening) + 1
-        while code.bare[close := behind(code, line)] == ")":  # What it takes stands on lines of its own.
+        while (close := behind(code, line)) in code.opening and code.bare[close] == ")":  # What it takes stands on lines of its own.
             line = code.bare.rfind("\n", 0, code.opening[close]) + 1
         for made in GO.finditer(code.bare, line, opening):
             if _meanings.ends(code, made.start("open" if made["name"] else "inline")) == code.closing[opening] + 1:

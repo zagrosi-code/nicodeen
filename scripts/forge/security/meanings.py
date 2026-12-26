@@ -201,7 +201,9 @@ def _literal(code: Code, inner: int) -> tuple[list[int], int | None]:
 
 
 def ends(code: Code, opening: int) -> int | None:
-    """Where the function of a script or of Go ends at the latest whose parameters stand in these brackets, None where they are no parameters."""
+    """Where the function of a script or of Go ends at the latest whose parameters stand in these brackets, None where they are no parameters, or have no end."""
+    if opening not in code.closing:
+        return None
     if code.suffix == ".go":
         return _go_end(code, opening)
     bare, at, named = code.bare, behind(code, code.closing[opening] + 1), before(code, opening)

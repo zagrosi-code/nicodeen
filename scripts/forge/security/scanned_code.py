@@ -21,7 +21,7 @@ TAG = re.compile(r"<[\w.:-]+(?=\s)")
 ATTRIBUTE = re.compile(r"\s+(?:(?P<name>[\w.:@#$-]+)(?:\s*=\s*(?:([\"'])[^\"']*\2|\{))?|\{)")
 WORD = re.compile(r"(?<![\w$@#])[A-Za-z_$][\w$]*")
 HEAP = 64
-MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])", re.MULTILINE)
+MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])|\A\s*(?=[)\]}])", re.MULTILINE)
 
 _BRACKET = re.compile(r"[()\[\]{}]")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
@@ -162,8 +162,8 @@ class Code:
 
     @functools.cached_property
     def margins(self) -> list[tuple[int, int]]:
-        """Where each line begins that starts something, and how far in it does. One within a text or in front of a closing bracket goes on with what stands above."""
-        return [(match.start(), len(match[1])) for match in MARGIN.finditer(self.whole)]
+        """Where each line begins that starts something, and how far in it does. One within a text or in front of a closing bracket goes on with what stands above, if anything does."""
+        return [(match.start(), len(match[1] or "")) for match in MARGIN.finditer(self.whole)]
 
     def parts(self, opening: int) -> list[tuple[int, int]]:
         """Where each argument of a call, or entry of a list or an object, begins and ends."""

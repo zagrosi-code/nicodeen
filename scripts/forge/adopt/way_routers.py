@@ -254,7 +254,7 @@ class Routers:
         """The list around a route, or the route itself, `{ method, path, handler }`, which a call hangs up."""
         code = self.sources.read(file)
         opening = next((one for one in code.around(at) if code.bare[one] == "["), at if code.bare[at] == "{" else None)
-        return None if opening is None else Made(file, opening, code.closing[opening] + 1, True)
+        return None if opening is None else Made(file, opening, code.end(opening) + 1, True)
 
     def default(self, file: str, word: str) -> bool:
         """Whether a router is the one that Go's `net/http` has itself, and that the project hands to nothing."""

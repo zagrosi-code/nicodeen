@@ -312,7 +312,7 @@ class Mounts(Whole):
             opening = next(code.around(match.start("what")), None)
             if opening is not None and code.bare[opening] == "(" and self.routers.made_at(name, code.begins(opening)):  # And not `app, routes = make()`
                 on = next((one["name"] for one in PY_ROUTER.finditer(code.bare) if one.start("open") == opening), "")
-                part = Part(name, None, match.start("what"), code.closing[match.start("what")] + 1) if match["what"] == "[" else self._meant(match["what"], name, at=match.start("what"))
+                part = Part(name, None, match.start("what"), code.end(match.start("what")) + 1) if match["what"] == "[" else self._meant(match["what"], name, at=match.start("what"))
                 self._hang(part, name, opening, [""], given=match.start("what"), on=on)
         for match in LANGUAGES.finditer(code.bare):
             if "prefix_default_language" not in code.bare[match.start("open"):code.end(match.start("open"))]:

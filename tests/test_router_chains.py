@@ -536,11 +536,18 @@ def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):
 @pytest.mark.parametrize("files,certain", [
     ({"package.json": EXPRESS, "app.js": APP + "const { Router } = express;\nclass Shop { constructor() { this.app = Router(); this.app.get('/list', list); } }\napp.use('/api', .x.get(Shop).app);\napp.listen(3000);\n"}, []),
     ({"package.json": EXPRESS, "app.js": APP + "const { Router } = express;\nclass Shop { constructor() { this.app = Router(); this.app.get('/list', list); } }\nconst parts = { .x.get(Shop).app };\napp.listen(3000);\n"}, []),
-    ({"requirements.txt": "starlette==0.46.0\n", "main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Route\napp, routes = make()\nsite = Starlette(routes=[Route('/list', list)])\n"}, ["ALL /list"])])
-def test_a_line_that_somebody_still_types_or_that_only_looks_like_a_call_ends_no_survey(tmp_path, files, certain):
+    ({"requirements.txt": "starlette==0.46.0\n", "main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Route\napp, routes = make()\nsite = Starlette(routes=[Route('/list', list)])\n"}, ["ALL /list"]),
+    ({"requirements.txt": "starlette==0.46.0\n", "main.py": "from starlette.applications import Starlette\nfrom starlette.routing import Route\nsite = Starlette(routes=[Route('/list', list))\n"}, []),
+    ({"package.json": EXPRESS, "server.js": "const server = require('@hapi/hapi').server();\nserver.route([\n  { method: 'GET', path: '/list', handler: list\n);\n"}, []),
+    (go('\tr.Mount("/health", health.New())\n', health='package health\nfunc New\n) chi.Router {\n\tr := chi.NewRouter()\n\tr.Get("/list", list)\n\treturn r\n}\n'), []),
+    (go('\tr.Mount("/health", health.New().Routes())\n', health='package health\ntype Handler struct{ router chi.Router }\nfunc New() *Handler {\n\tr := chi.NewRouter()\n\th := &Handler{router: r}\n\tr.Get("/list", h.list)\n\treturn h\n}\nfunc (h *Handler) Routes( chi.Router { return h.router }\n'), []),
+    ({"requirements.txt": "fastapi==0.115.0\n", "shop.py": "]app = FastAPI()", "main.py": "from fastapi import FastAPI\nfrom shop import app\n@app.get('/list')\ndef list(): ...\n"}, []),
+    (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nuse health::health;\nuse a::b;\nuse b::a;\nasync fn main() { serve(Router::new().route(\"/list\", get(list)).merge(health()).merge(a()).merge(b())); }\n"}, ["GET /list"])])
+def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)
-    ways = forge.adopt_ways.find(tmp_path)[1]
+    ways = [way for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"]
     assert len(ways) == 1 and [way.name for way in ways if not way.unsure] == certain
+    forge.security_scan.scan(tmp_path)
 
 
 def test_a_call_whose_routes_are_not_found_is_named_and_no_other(tmp_path):

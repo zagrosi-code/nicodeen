@@ -19,6 +19,7 @@ Place = tuple[str, int]  # A file and where in it.
 USE = re.compile(r"\buse\s+(?=[\w:{])")
 CRATE = re.compile(r"^\s*\[package\][^\[]*?^\s*name\s*=\s*\"([^\"\n]+)\"", re.MULTILINE)
 TOPS = ("lib", "main", "mod")  # Files that are the module of their folder.
+STEPS = 20  # How often a name may stand for another one.
 MODULE = re.compile(r"^(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;", re.MULTILINE)
 CONDITION = re.compile(r"^[ \t]*#\s*\[\s*cfg\b[^\n]*\]\s*(?:#\s*\[[^\]\n]*\]\s*)*(?:pub\b(?:\s*\([^)\n]*\))?\s*)?mod\s+(?P<name>\w+)\s*;", re.MULTILINE)
 APART = re.compile(r"(?:^|/)(?:src/bin|examples|benches|tests)/[^/]+\.rs$")  # Each of these is a program of its own.
@@ -60,6 +61,7 @@ class RustPaths:
             self.modules[self._module(file)].append(file)
         self._uses: dict[str, list[Used]] = {}
         self._found: dict[tuple[str, tuple[str, ...], int | None], list[Place]] = {}
+        self._asked: list[tuple[str, str]] = []  # The names, each with its file, that led to the one which is looked for now.
 
     def places(self, words: list[str], near: str, at: int | None = None) -> list[Place]:
         """Where the function is written that a file calls so at a place, or at its top: several where that is not clear, none where it is no function of this
@@ -197,6 +199,17 @@ class RustPaths:
             if (path := self._whole(way, near, at)) and not self._leads(path, near)[1]:
                 yield way
 
+    def _given(self, words: list[str], file: str, at: int | None) -> list[Place]:
+        """Where a function is written whose path begins with a name that a `use` of this file gives. A name that leads back to itself, as in `use health::health;`,
+        is one of another crate."""
+        if (file, words[0]) in self._asked or len(self._asked) > STEPS:
+            return []
+        self._asked.append((file, words[0]))
+        try:
+            return [place for way in self._paths(file, words[0], at) for place in self.places([*way, *words[1:]], file)]
+        finally:
+            self._asked.pop()
+
     def _places(self, words: list[str], near: str, at: int | None) -> list[Place]:
         if words[0] in ("self", "Self"):
             words = [self._type(self.read(near), at) if at is not None else "", *words[1:]]
@@ -219,7 +232,7 @@ class RustPaths:
         found, inner = [], [*rest, path[-1]]
         for file in files:  # What a module takes from another it can hand on: `pub use routes::router;`.
             here = at if file == near else None
-            found += [place for way in self._paths(file, inner[0], here) for place in self.places([*way, *inner[1:]], file)] if len(path) > 1 else []
+            found += self._given(inner, file, here) if len(path) > 1 else []
             found += [place for way in self._stars(file, here) for place in self.places([*way, *inner], file)
                       if way[:1] == ["super"] or PUBLIC.search(self.read(place[0]).bare, max(0, place[1] - 60), place[1])]
         if not found and rest and self._types[rest[-1]] < 2:
