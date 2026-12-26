@@ -144,6 +144,9 @@ _OPTIONS = r"\s*,\s*\{(?:[^{}]{0,200}\{[^{}]{0,200}\}){0,3}[^{}]{0,200}"
 _TAKES = rf"\b(?:createWeb\w*History\s*\(|base(?:name|path)?\s*[=:])[\s{{]*{_BUILT}"
 
 
+_KEY = re.compile(r"([\"'])([\w$]+)\1(?=\s*:)")  # `"app": {`
+
+
 def _sets(key: str, holder: str) -> Callable[[str], bool]:
     """Whether settings give a key another value than the root in the object behind a name itself, and not in one that this holds: `app: { head: { … }, baseURL: "/shop" }`.
     An object that can't be read, `app: live ? { … } : {}`, counts where the file has such a key."""
@@ -152,20 +155,20 @@ def _sets(key: str, holder: str) -> Callable[[str], bool]:
     def found(text: str) -> bool:
         if not named.search(text):
             return False
-        code = _scanned_code.Code(text, ".ts")
+        code = _scanned_code.Code(_KEY.sub(r" \2 ", text), ".ts")
         read = [code.setting(match.end(), key) if code.bare.startswith("{", match.end()) else (None, False) for match in held.finditer(code.bare)]
         return any(says.match(text, value[0]) if value else not sure for value, sure in read)
     return found
 
 
 FRONTS = (
-    *((rf"(?:^|/)(?:{names})\.config\.[cm]?[jt]s$", rf"(?<!\$\{{)\b{key}\s*(?:{_SHORT}|:{_SAYS})", f"read {key}", needs) for names, key, needs in (
+    *((rf"(?:^|/)(?:{names})\.config\.[cm]?[jt]s$", rf"(?<!\$\{{)\b{key}(?:{_Q}(?=\s*:))?\s*(?:{_SHORT}|:{_SAYS})", f"read {key}", needs) for names, key, needs in (
         ("next", "basePath", ""), ("astro|svelte", "base", ""), ("vite|react-router|remix", "basename", ""), ("vite", "base", _TAKES), ("vue", "publicPath", _TAKES))),
     *((rf"(?:^|/){name}\.config\.[cm]?[jt]s$", _sets(key, holder), f"read {key}", "") for name, key, holder in (
         ("nuxt", "baseURL", r"(?<![\w$.])app\s*[:=](?![=>])"), ("nuxt", "base", r"(?<![\w$.])router\s*[:=](?![=>])"), ("app", "baseURL", r"(?<![\w$.])server\s*[:=](?![=>])"),
-        ("nitro", "baseURL", r"(?:\bdefine\w*Config\s*\(|\bexport\s+default|=)(?=\s*\{)"))),
-    (JS, rf"<\w*Router\b[^<>]{{0,300}}\bbase(?:name|path)?\s*={_SAYS}|\bAPP_BASE_HREF\s*,\s*use(?:Value|Factory)\s*:(?![^;]{{0,200}}\bgetBaseHref){_SAYS}|\bcreateWeb\w*History\s*\((?!\s*\)){_SAYS}|(?:\bcreate\w*Router\s*\([^()\[\]{{}}]{{0,200}}|[\])]){_OPTIONS}\bbasename\s*(?:{_SHORT}|:{_SAYS})"
-         rf"|\b(?:createRouter|new\s+(?:Vue)?Router)\s*\(\s*\{{[^{{}}]{{0,300}}\bbase(?:path)?\s*:{_SAYS}", "read what the router is given", "", "basename", "createWeb", "Router", "APP_BASE_HREF"))
+        ("nitro", "baseURL", r"(?:\bdefine\w*Config\s*\(|\bexport\s+default|=|(?<![\w$.])\$\w+\s*:)(?=\s*\{)"))),
+    (JS, rf"<\w*Router\b[^<>]{{0,300}}\bbase(?:name|path)?\s*={_SAYS}|\bAPP_BASE_HREF\s*,\s*use(?:Value|Factory)\s*:(?![^;]{{0,200}}\bgetBaseHref){_SAYS}|\bcreateWeb\w*History\s*\((?!\s*\)){_SAYS}|(?:\bcreate\w*Router\s*\([^()\[\]{{}}]{{0,200}}|[\])]){_OPTIONS}\bbasename{_Q}?\s*(?:{_SHORT}|:{_SAYS})"
+         rf"|\b(?:createRouter|new\s+(?:Vue)?Router)\s*\(\s*\{{[^{{}}]{{0,300}}\bbase(?:path)?{_Q}?\s*:{_SAYS}", "read what the router is given", "", "basename", "createWeb", "Router", "APP_BASE_HREF"))
 
 
 def _fits(pattern: str, *words: str) -> Callable[[str], bool]:

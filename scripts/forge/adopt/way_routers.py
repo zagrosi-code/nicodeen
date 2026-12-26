@@ -37,7 +37,7 @@ STARTS = re.compile(r"(?:(?<![\w$])(?P<name>[\w$]+)\s*(?::[^=;(){}\n]{1,80})?=\s
 SERVER = re.compile(r"\b(?:(?:create|use)(?:Express|Koa)Server|createExecutor)\s*(?P<open>\()")  # Of routing-controllers.
 NEST = re.compile(r"\.\s*setGlobalPrefix\s*(?P<open>\()|\bRouterModule\s*\.\s*(?:register|forRoutes)\s*\(|\.\s*enableVersioning\s*\((?![^)]*\bVersioningType\s*\.\s*(?:HEADER|MEDIA_TYPE|CUSTOM)\b)")
 CLOSED = r"(?:[;{{}}]|(?<!\belse)(?<=[\w$)\]\"'`])[^\S\n]*\n)\s*(?P<what>(?:(?:await|void|return)\s+)?{0}\s*\.\s*close\s*\()"  # A statement that closes a server.
-TRIED = re.compile(r"(?:[^/]+/)*?(?:(?:[\w.-]*[-_.])?e2e(?:[-_.][\w.-]*)?|testing|cypress|playwright)/")  # Where servers start for tests, beside the folders of `is_test_path`.
+TRIED = re.compile(r"(?:[^/]+/)*?(?:(?:(?:[\w.-]*[-_.])?e2e(?:[-_.][\w.-]*)?|cypress|playwright)/|testing/(?!(?:src/)?main\.))")  # Where servers start for tests, beside the folders of `is_test_path`, and not an application of that name.
 SET_UP = re.compile(r"\s*[?!]?\s*\.\s*(?:close|init|resolve|select|flushLogs|(?:use|set|enable)\w*|get(?!\s*[(<]\s*HttpAdapterHost\b))\s*[(<]")  # What lets no server answer.
 DESCRIBED = re.compile(r"SwaggerModule\s*\.\s*\w+")
 LISTS = re.compile(r"(?<![\w$.])\w*[cC]ontrollers\s*(?=[:=](?!=))")

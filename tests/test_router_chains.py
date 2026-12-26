@@ -477,7 +477,7 @@ PY_OTHER = "class Other:\n    def __init__(self):\n        self.app = FastAPI()\
                                         ("  add(app = this.app) { app.get('/items', list); }\n", ["GET /api/health", "GET /api/items"]), (WRAPS, ["GET /api/v1/health"])])
 @pytest.mark.parametrize("line,above", [("import { Shop } from './shop';", "Shop"), ("import { Shop as Base } from './shop';", "Base"), ("import Base from './shop';", "Base"), ("import * as lib from './shop';", "lib.Shop"),
                                         ("const Base = require('./shop').Shop;", "Base"), ("import { Shop } from './shop';\nconst Base = Shop;", "Base"), ("import { Shop } from './shop';\nimport { logged } from 'log';", "logged(Shop)"),
-                                        ("import { Shop } from './shop';", "(Shop as any)"), ("import { Shop } from '@/shop';", "Shop")])
+                                        ("import { Shop } from './shop';", "(Shop as any)"), ("import { Shop } from '@/shop';", "Shop"), ("import { Shop } from './shop';\nglobalThis.Shop = Shop;", "globalThis.Shop")])
 def test_a_route_of_a_class_that_another_extends_keeps_its_prefix_or_a_mark(tmp_path, line, above, body, right):
     write(tmp_path, {"package.json": EXPRESS, "src/shop.ts": SHOP, "src/orders.ts": f"import express from 'express';\n{line}\nexport class Orders extends {above} {{\n{body}}}\n",
                      "src/main.ts": "import express from 'express';\nimport { Orders } from './orders';\nconst site = express();\nsite.use('/api', new Orders().app);\nsite.listen(3000);\n"})
@@ -493,6 +493,17 @@ def test_a_route_of_a_class_of_python_that_another_extends_keeps_its_prefix_or_a
                      "main.py": "from fastapi import FastAPI\nfrom core.orders import Orders\nsite = FastAPI()\nsite.mount('/api', Orders().app)\n"})
     ways = forge.adopt_ways.find(tmp_path)[1]
     assert ways and {way.name for way in ways if not way.unsure} <= {"GET /api/items", "GET /api/v1/health" if "/v1" in body else "GET /api/health"}
+
+
+@pytest.mark.parametrize("types", ["<T extends Record<string, unknown>>", "<T = Map<string, Set<string>>>", "<T extends () => void>", "<T extends { id: string }>", "[T]", "[T: dict[str, list[int]], *Ts]"])
+def test_a_class_with_types_of_its_own_keeps_what_it_extends(tmp_path, types):
+    if types.startswith("["):
+        write(tmp_path, {"shop.py": PY_SHOP, "main.py": f"from fastapi import FastAPI\nfrom shop import Shop\nclass Orders{types}(Shop):\n    def __init__(self, own=False):\n        super().__init__()\n        if own:\n            self.app = FastAPI()\nsite = FastAPI()\nsite.mount('/api', Orders().app)\n"})
+    else:
+        write(tmp_path, {"package.json": EXPRESS, "src/shop.ts": SHOP, "src/orders.ts": f"import express from 'express';\nimport {{ Shop }} from './shop';\nexport class Orders{types} extends Shop {{\n{WRAPS}}}\n",
+                         "src/main.ts": "import express from 'express';\nimport { Orders } from './orders';\nconst site = express();\nsite.use('/api', new Orders().app);\nsite.listen(3000);\n"})
+    [way] = forge.adopt_ways.find(tmp_path)[1]
+    assert way.unsure or way.name == ("GET /api/health" if types.startswith("[") else "GET /api/v1/health")
 
 
 @pytest.mark.parametrize("text", [
@@ -589,7 +600,7 @@ def test_a_second_server_without_the_prefix_counts(tmp_path, text):
     assert [way.unsure for way in ways] == [True] or any("the server at apps/admin/src/main.ts:2 answers" in gap for gap in gaps)
 
 
-@pytest.mark.parametrize("file,own", [("e2e/mock/main.ts", True), ("apps/testing/src/main.ts", True), ("apps/e2ee/src/main.ts", False)])
+@pytest.mark.parametrize("file,own", [("e2e/mock/main.ts", True), ("apps/testing/src/main.ts", True), ("apps/testing/src/main.ts", False), ("apps/e2ee/src/main.ts", False)])
 def test_a_server_that_stands_in_for_another_or_only_sounds_like_tests_counts(tmp_path, file, own):
     write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", file: f"{STARTED}await app.listen(3001);\n"} | ({file.replace("main", "keys.controller"): ORDERS.replace("orders", "keys")} if own else {}))
     assert all(way.unsure for way in forge.adopt_ways.find(tmp_path)[1])

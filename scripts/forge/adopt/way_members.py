@@ -26,7 +26,6 @@ OPEN = frozenset("this self super arguments function async class yield typeof im
 MARK = re.compile(r"@[\w.]+\s*(?P<open>\()?")
 CALLED = re.compile(r"\bclass\s+([\w$]+)")
 SAID = re.compile(r"(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*)\s*(?:<[^<>(){};]*>\s*)?(?P<open>\()?")
-MIXED = re.compile(r"\s*(?:<[^{}()]*>\s*)?(?:\(|extends\b)")  # `extends logged(Shop)`, `extends (Shop as any)`
 FUNCTION = re.compile(r"\bfunction\b[^{};]*\Z")
 METHOD = re.compile(r"(?<![\w$.])(?!(?:if|for|while|switch|catch|with)\b)[\w$]+\s*\Z")
 GETTER = re.compile(r"(?<![\w$.])get\s+\Z")  # What it gives back is followed out of it like that of a function.
@@ -169,7 +168,7 @@ class Members:
         begins = one.start + len(_held_members.BLANK.match(code.bare, one.start)[0]) if code.python else max(0, one.start - 400)
         own = next((found for found in _script_names.CLASS.finditer(code.bare, begins, one.end if code.python else one.start)
                     if (found.start() == begins if code.python else _held_members.body_of(code, found.end()) == one.start - 1)), None)
-        if not own or MIXED.match(code.bare, own.end()):
+        if not own or not _script_names.HEAD.match(code.bare, own.end()):
             return True
         bases = [own["base"]] if own["base"] else [base for part in re.sub(r"\[[^\[\]]*\]", "", own["bases"] or "").split(",") if (base := part.strip()) and "=" not in base]
         return not all(re.fullmatch(r"[\w$.]+", base) and self._foreign(one.file, base.partition(".")[0], own.start()) for base in bases)
@@ -178,7 +177,7 @@ class Members:
         """Whether a name certainly stands for something of a package or of the language."""
         how, start, _ = given(self.sources.read(file), name, at)
         if not how:
-            return name not in self.sources.defined
+            return name not in self.sources.defined and name not in ("globalThis", "global", "window")  # Which hold what the project puts there.
         module, _ = (self.modules.imported(file, name, start) or self.modules.imports(file).get(name) if how == "imported" else None) or ("/", "")
         return not module.startswith("/") and not self._module(module, file)
 

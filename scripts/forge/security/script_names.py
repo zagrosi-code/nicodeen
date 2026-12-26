@@ -33,7 +33,11 @@ HANDS = re.compile(r"(?<![\w$.])(?:module\s*\.\s*)?exports\b(?!\s*(?:\.\s*[\w$]+
 FROM = re.compile(r"\s*from\b")
 ALSO = re.compile(r"(?<![\w$.])([\w$]+)\s*=\s*(?:exports\s*=\s*)?module\s*\.\s*exports\s*=\s*(?:exports\s*=\s*)?\Z")
 FRONT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[\w$]+)*\s*[?!]?\Z")  # What stands in front of `.list = open`.
-CLASS = re.compile(r"(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b\s*(?!extends\b)(?P<name>[\w$]*)\s*(?:<[^{]*?>\s*)?(?:\((?P<bases>[^)]*)\)|extends\s+(?P<base>[\w$.]+))?")
+_TYPED = r"[^<>=]++|=>|=(?!>)"
+TYPES = rf"<(?:{_TYPED}|<(?:{_TYPED}|<(?:{_TYPED}|<(?:{_TYPED})*+>)*+>)*+>)*+>"  # `<T extends Record<string, unknown>>`
+CLASS = re.compile(rf"(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\b\s*(?!extends\b)(?P<name>[\w$]*)\s*(?:(?:{TYPES}|\[(?:[^\[\]]++|\[(?:[^\[\]]++|\[[^\[\]]*+\])*+\])*+\])\s*)?"
+                   r"(?:\((?P<bases>[^)]*)\)|extends\s+(?P<base>[\w$.]+))?")
+HEAD = re.compile(rf"\s*(?:{TYPES}\s*)?(?:implements\b|[{{:])")  # What follows `CLASS` where that has read all that a class extends, and not in `extends mixed(Shop)`.
 NAMED = re.compile(r"(?:await\s+)?(?P<new>new\s+)?(?P<word>[A-Za-z_$][\w$]*(?:\s*[?!]?\.\s*[A-Za-z_$][\w$]*)*)\s*(?:<[^()]*>\s*)?(?P<open>\()?")
 TYPE = re.compile(r"\s*(?:!|(?:as|satisfies)\b[^;,()]*)?\s*;?\s*\Z")  # What can follow a value of TypeScript and changes nothing: `as const`.
 BEGINS = re.compile(r"(?:\basync\s+)?\b(?:class|def|function\s*\*?|const|let|var)\s*\Z")  # What stands in front of a name that is declared.
