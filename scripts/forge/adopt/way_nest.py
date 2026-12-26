@@ -51,14 +51,20 @@ def forgotten(sources: Sources) -> set[str]:
                 modules[file].append((match.start(), code.end(body), named[1]))
     names, told, listed = {name for held in modules.values() for *_, name in held}, defaultdict(set), defaultdict(set)
     for file, text in scripts.items() if names else ():
-        if (lists := "ontrollers" in text) or not names.isdisjoint(re.findall(r"\w+", text)):
+        called = {name: {name} for name in names.intersection(re.findall(r"\w+", text))}
+        for word, (module, own) in sources.modules.imports(file).items():  # `import { CatsModule as Cats } from "./cats.module"`, or `import Cats`
+            if meant := names & {own} or {name for *_, name in modules.get(sources.modules.file(module, file) or "", ()) if own == "default"}:
+                called[word] = called.get(word, set()) | meant
+        if (lists := "ontrollers" in text) or called:
             code, held, imports = sources.read(file), modules[file], sources.modules.statements(file)
 
             def around(at: int) -> str:
                 number = bisect_right(held, at, key=lambda one: one[0]) - 1
                 return held[number][2] if number >= 0 and at < held[number][1] else ""
-            for name in names.intersection(code.words):
-                told[name].update(around(at) for at in code.words[name] if not any(one.start <= at < one.end for one in imports))
+            for word, meant in called.items():
+                places = {around(at) for at in code.words.get(word, ()) if not any(one.start <= at < one.end for one in imports)}
+                for name in meant:
+                    told[name] |= places
             for match in LISTS.finditer(code.bare) if lists else ():
                 listed[around(match.start())].update(re.findall(r"\w+", code.bare[match.end():code.until(match.end())]))
     reached, more = {""}, True
