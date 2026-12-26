@@ -665,6 +665,14 @@ def test_a_packed_file_beside_a_server_takes_seconds(tmp_path, line):
     assert {way.name for way in forge.adopt_ways.find(tmp_path)[1]} == {"GET /items", "GET /orders"} and time.process_time() - started < 15  # Under two seconds here.
 
 
+def test_a_name_that_a_file_takes_from_a_server_again_and_again_takes_seconds(tmp_path):
+    """A few more, and `reached` gives them up."""
+    write(tmp_path, {"package.json": EXPRESS, "parts.ts": "import express from 'express';\nexport class Parts {\n  app = express();\n  constructor() { this.app.get('/orders', list); }\n}\n",
+                     "app.ts": "import { Parts } from './parts';\nconst made = new Parts();\n" + "var { app } = made;\n" * 700})
+    started = time.process_time()
+    assert [way.name for way in forge.adopt_ways.find(tmp_path)[1]] == ["GET /orders"] and time.process_time() - started < 15  # Under two seconds here.
+
+
 def test_many_functions_of_one_name_take_no_longer_than_their_number(tmp_path):
     """As the views of a thousand Django apps have: each route looks for its own."""
     write(tmp_path, {"shop/urls.py": "from . import views\nurlpatterns = [\n" + "".join(f'    path("a{number}/", views.index),\n' for number in range(300)) + "]\n",

@@ -60,6 +60,7 @@ def reached(code: _scanned_code.Code, name: str) -> dict[int, list[int]] | None:
     return found
 
 
+@functools.cache
 def exported(code: _scanned_code.Code, start: int) -> bool:
     """Whether a script may hand out the name that it declares here: `export let app;`, `export const { app } = make()`."""
     *_, last = 0, *(one.end() for one in EXPORTED.finditer(code.bare, max(0, start - 4000), start))

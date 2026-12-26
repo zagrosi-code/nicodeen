@@ -8,7 +8,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..plan import evidence as _evidence
 from ..testing import line_mutants as _line_mutants
@@ -20,6 +20,7 @@ INLINE = re.compile(r"=>|\bfunc(?:tion)?\b|\blambda\b|(?:^|\bmove\s*|\basync\s*)
 TAG = re.compile(r"<[\w.:-]+(?=\s)")
 ATTRIBUTE = re.compile(r"\s+(?:(?P<name>[\w.:@#$-]+)(?:\s*=\s*(?:([\"'])[^\"']*\2|\{))?|\{)")
 WORD = re.compile(r"(?<![\w$@#])[A-Za-z_$][\w$]*")
+HEAP = 64
 MARGIN = re.compile(r"^([ \t]*)(?=[^\s)\]}])", re.MULTILINE)
 
 _BRACKET = re.compile(r"[()\[\]{}]")
@@ -43,6 +44,23 @@ _LAST = re.compile(r"[\w$]+\Z")
 _GOES_ON = {"}": re.compile(r"\s*(?:[>{|&]|\[\])"), ")": re.compile(r"(?![ \t]*(?:;|\n(?!\s*[{.])|\Z))"), "]": re.compile("")}
 
 
+class Reaches(list[Any]):
+    """What reaches in a file from its `first` to its `last` place, in order. Few of many have to be asked for one place, since `over` passes heaps of them by."""
+
+    @functools.cached_property
+    def _heaps(self) -> list[tuple[int, int, list[Any]]]:
+        return [(min(one.first for one in heap), max(one.last for one in heap), heap) for at in range(0, len(self), HEAP) if (heap := self[at:at + HEAP])]
+
+    @functools.cached_property
+    def own(self) -> list[tuple[int, int]]:
+        """From where to where those reach that give a name a meaning of its own, in order."""
+        return sorted((one.first, one.last) for one in self if one.own)
+
+    def over(self, at: int) -> list[Any]:
+        """All that reach a place, and some beside them."""
+        return [one for first, last, heap in self._heaps if first <= at < last for one in heap]
+
+
 class Code:
     """A file without its comments. `bare` covers the inside of strings as well; both keep every character in its place."""
 
@@ -62,7 +80,7 @@ class Code:
         self._starts = [0, *(match.end() for match in re.finditer("\n", raw))]
         self._begun: dict[int, int] = {}  # What `begins` found.
         self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it,
-        self.meant: dict[str, list[tuple]] = {}  # and what `meanings` did,
+        self.meant: dict[str, Reaches] = {}  # and what `meanings` did,
         self.listed: dict[int, str] = {}  # also of what stands in front of a comma.
 
     def line(self, at: int) -> int:

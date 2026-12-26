@@ -5,7 +5,7 @@ handed out. Any other use, such as `demo(orders)` or `const all = orders`, may c
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 import re
 import sys
 
@@ -77,14 +77,18 @@ def changes(code: Code, name: str, given: int, typed: bool = False) -> tuple[set
     """What a file may give another value behind a name which it gets at a place: `list` with `orders.list = open`, all of it, (), with `orders[name] = open`.
     And what is passed on there to code that may do so: () with `demo(orders)`."""
     gives, passes = set(), set()
-    read, bare = _meanings.READERS[code.suffix], code.bare
-    ours = next((one for one in _meanings.mentions(code, name) if one.start == given), None)
-    hidden = [one for one in _meanings.mentions(code, name) if ours and one.own and one.start != given and one.first > ours.first]
-    for start in code.words.get(name, ()):
+    read, bare, places = _meanings.READERS[code.suffix], code.bare, code.words.get(name, ())
+    said = _meanings.mentions(code, name)
+    number = bisect_left(said, given, key=lambda one: one.start)
+    ours = next((one for one in said[number:number + 1] if one.start == given), None)
+    first, last = (ours.first, ours.last) if ours else (0, sys.maxsize)  # Other functions have names of their own,
+    inner = iter(said.own[bisect_right(said.own, (first, sys.maxsize)):bisect_left(said.own, (last, 0))] if ours else ())  # also those within this one.
+    hidden, until = next(inner, None), 0
+    for start in places[bisect_left(places, first):bisect_left(places, last)]:
+        while hidden and hidden[0] <= start:
+            hidden, until = next(inner, None), max(until, hidden[1])
         at, end = before(code, start), start + len(name)
-        if ours and not ours.first <= start < ours.last:
-            continue  # Another function has a name of its own.
-        if start == given or bare[at - 1:at] == "." and bare[at - 3:at] != "..." or any(one.first <= start < one.last for one in hidden):
+        if start == given or start < until or bare[at - 1:at] == "." and bare[at - 3:at] != "...":
             continue
         if names_entry(code, start, end) or code.python and TAKEN.match(bare, bare.rfind("\n", 0, start) + 1):
             continue

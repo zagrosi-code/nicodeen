@@ -14,7 +14,7 @@ import sys
 from typing import NamedTuple
 
 from . import constants as _constants
-from .scanned_code import Code, Scope
+from .scanned_code import Code, Reaches, Scope
 
 WHOLE = (0, sys.maxsize)
 WORD = re.compile(r"[\w$]+\Z")
@@ -424,7 +424,7 @@ GLOBALS = re.compile(r"(?<![\w.])globals\(\)\s*(?:\[[^\]\n]*\]\s*=(?!=)|\.\s*(?:
 READERS: dict[str, Callable[[Code, int, int], Given | None]] = {**dict.fromkeys(_constants.SCRIPTS, _script), ".py": _python, ".go": _go, ".rs": _rust}
 
 
-def mentions(code: Code, name: str) -> list[Given]:
+def mentions(code: Code, name: str) -> Reaches:
     """Each place of a file that gives a name something, and each that is not known to only use it."""
     if name not in code.meant:
         read, found = READERS[code.suffix], []
@@ -437,7 +437,7 @@ def mentions(code: Code, name: str) -> list[Given]:
             found = [one._replace(first=0, last=sys.maxsize, kept=False, body=-1) for one in found]
         if code.python and "globals()" in code.bare and GLOBALS.search(code.bare):
             found = [one._replace(how="unclear") if (one.first, one.last) == WHOLE else one for one in found]
-        code.meant[name] = found
+        code.meant[name] = Reaches(found)
     return code.meant[name]
 
 
@@ -445,7 +445,7 @@ def near(code: Code, name: str, at: int | None = None, among: list[Given] | None
     """All that gives a name something at a place of a file, or at the file's top, or that may do so, or those of these."""
     if code.suffix not in READERS:
         raise Unsure(name)
-    held = [one for one in (mentions(code, name) if among is None else among) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
+    held = [one for one in (among if among is not None else mentions(code, name) if at is None else mentions(code, name).over(at)) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
                                                                         else (one.first, one.last) == WHOLE)]
     own = [one for one in held if one.own]
     if len(own) == 1 and own[0].kept:  # What another function does there with a name cannot change this one.
