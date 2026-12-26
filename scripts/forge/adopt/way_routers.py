@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from ..security import addresses as _addresses
 from ..security import constants as _constants
+from ..security import go_names as _go_names
 from ..security import go_routes as _go_routes
 from ..security import meanings as _meanings
 from ..security import python_routes as _python_routes
@@ -37,6 +38,10 @@ RETURNS = re.compile(r"(?<![\w$.])return\b")
 ARROW = re.compile(r"[^;{}]*?=>(?!\s*\{)")
 VERBS = "get|post|put|patch|delete|del|all|any|head|options|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|Get|Post|Put|Patch|Delete|Head|Any|HandleFunc"
 ADDS = re.compile(rf"\.\s*(?:{VERBS})\s*\(\s*\Z")  # A route's own address stands behind it, and in front of nothing else.
+JOINS = re.compile(r"(?<![\w.])(?P<name>[A-Za-z_]\w*(?:\.\w+)*)\s*\+(?![+=])|\b(?:Join|JoinPath|Sprintf|Sprint)(?P<open>\()")  # `base + pattern`, `path.Join(base, pattern)`
+SPREADS = re.compile(r"(?:(?<=[(,])\s*\*\*|\.\.\.)\s*([A-Za-z_$][\w$]*)")
+CALL = re.compile(r"\w\(")
+NAME = re.compile(r"[A-Za-z_]\w*(?:\.\w+)*\s*\Z")
 HANGS = re.compile(r"\.\s*(?:route|mount|register|group|Route|Mount|Group|Handle|With|Subrouter)\s*\(")
 IN_FRONT = re.compile(r"(?:[\w$]+\s*\??\.\s*)*$")
 ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
@@ -59,6 +64,11 @@ class Nest(NamedTuple):
     apart: list[tuple[str, int]]
     bare: list[tuple[str, int]]
     listed: set[str]
+
+
+def _inside(code: _scanned_code.Code, word: str, at: int) -> bool:
+    """Whether a function gives a name itself what that stands for at a place."""
+    return any((one.first, one.last) != _meanings.WHOLE for one in _meanings.near(code, word, at))
 
 
 def _silent(code: _scanned_code.Code, start: int, end: int) -> bool:
@@ -287,7 +297,9 @@ class Routers:
         code = self.sources.read(place[0])
         if not steps or not (kind := _script_names.CLASS.match(code.bare, place[1])):
             return steps > 0 and code.script and self._gives(*place, steps)
-        return not _addresses.PLACED.search(code.block(place[1]), kind.end() - place[1]) and all(self._plain(place[0], base, place[1], steps - 1) for base in re.findall(r"[\w$.]+", kind["bases"] or kind["base"] or ""))
+        block = code.block(place[1])
+        told = (match for match in SPREADS.finditer(code.bare, kind.end(), place[1] + len(block)) if not _inside(code, match[1], match.start()))  # `super().__init__(**OPTIONS)`
+        return not _addresses.PLACED.search(block, kind.end() - place[1]) and next(told, None) is None and all(self._plain(place[0], base, place[1], steps - 1) for base in re.findall(r"[\w$.]+", kind["bases"] or kind["base"] or ""))
 
     def _gives(self, file: str, at: int, steps: int) -> bool:
         """Whether a function of a script makes the router that it gives back, and says nothing of an address: `const createRouter = () => new Hono<Env>()`."""
@@ -302,7 +314,8 @@ class Routers:
             one = _meanings.giver(code, word[0], start)
             start = _constants.value(code, one.end) if one and one.how == "assigned" else None
         made = _route_files.MAKER.match(code.text, start) if start is not None else None
-        return bool(made) and self._plain(file, made[0], start, steps - 1)
+        begins = re.match(r"\$\{(\w+)", _addresses.beginning(code, made.end() - 1)) if made else None  # `(more) => new Router(more)` hands on what it is called with.
+        return bool(made) and (not begins or _inside(code, begins[1], start)) and self._plain(file, made[0], start, steps - 1)
 
     def _maker_go(self, file: str, word: str, at: int) -> Made | None:
         code, name = self.sources.read(file), word.rpartition(".")[2].strip()
@@ -344,11 +357,47 @@ class Routers:
             return Made(file, start, code.end(call.end() - 1) + 1, False, name)  # Each call makes one of its own then.
         return None if GO_OWN.match(there.bare, given[0]) else made
 
+    @functools.cache
     def _passes(self, file: str, kind: str) -> bool:
-        """Whether no method by which a type of Go adds a route says an address, which it could put in front."""
-        method = re.compile(rf"\bfunc[ \t]*\([^(){{}}\n]*\b{kind}\b[^(){{}}\n]*\)[ \t]*(?:{VERBS}|Handle|Methods?|Route|Group)\([^\n]*\{{")
-        near = [self.sources.read(one) for one in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())]
-        return not any(re.search(r"[\"`](?:[A-Z]+ )?/\w", code.text[match.end():code.end(match.end() - 1)]) for code in near for match in method.finditer(code.bare))
+        """Whether no method by which a type of Go adds a route puts an address in front, but that of a group which the type itself makes."""
+        method, folder = re.compile(rf"\bfunc[ \t]*\([^(){{}}\n]*\b{kind}\b[^(){{}}\n]*\)[ \t]*(?:{VERBS}|Handle|Methods?|Route|Group)\("), PurePosixPath(file).parent.as_posix()
+        put = [self._puts(one, match.start()) for one in self.sources.go.folders.get(folder, ()) for match in method.finditer(self.sources.read(one).bare)]
+        return None not in put and all(self._grouped(folder, kind, member) for member in set().union(*put))
+
+    def _puts(self, file: str, start: int, steps: int = 4) -> set[str] | None:
+        """The members of its own type that a function of Go puts in front of a text, None where it says an address or puts there what it has from outside."""
+        code = self.sources.read(file)
+        head = _go_names.FUNCTION.match(code.bare, start)
+        opening = code.bare.find("{", code.end(head.start("open"))) if head else -1
+        if opening < 0 or not steps or re.search(r"[\"`](?:[A-Z]+ )?/\w", code.text[opening:code.end(opening)]):
+            return None
+        end, members = code.end(opening), set()
+        on = re.match(r"func\s*\(\s*(\w+)\s", code.bare[start:opening])
+        for match in JOINS.finditer(code.bare, opening, end):
+            names = [match["name"]] if match["name"] else [code.bare[slice(*part)].strip() for part in code.parts(match.start("open")) if NAME.match(code.bare, *part)]
+            for first, _, member in (name.partition(".") for name in names):
+                if on and first == on[1] and member:
+                    members.add(member.partition(".")[0])
+                elif not _inside(code, first, match.start()):
+                    return None
+        told = set(re.findall(r"\w+", " ".join(re.findall(r"((?:\w+\s*,\s*)*\w+)\s+string\b", code.bare[head.start("open"):opening]))))
+        for call in CALL.finditer(code.bare, opening, end):
+            if any(code.bare[slice(*part)].strip() in told for part in code.parts(call.end() - 1)):
+                for place in self.sources.go.called(file, call.end() - 1):
+                    if (put := self._puts(*place, steps - 1)) is None:
+                        return None
+                    members |= put
+        return members
+
+    def _grouped(self, folder: str, kind: str, member: str) -> bool:
+        """Whether a type of Go gives a member of it something only where it makes a group: in a method that takes what the group does, or in a new one."""
+        for name in (name for name, text in self.sources.code.items() if name.endswith(".go") and member in text):
+            code = self.sources.read(name)
+            for match in re.finditer(rf"(?<!\w){member}\s*(?:(?P<key>:(?!=))|\+?=(?!=))", code.bare):
+                head = _go_names.FUNCTION.match(code.bare, code.bare.rfind("\nfunc", 0, match.start()) + 1)
+                if not head or head["type"] != kind or PurePosixPath(name).parent.as_posix() != folder or not match["key"] and "func(" not in code.bare[head.start("open"):code.end(head.start("open"))]:
+                    return False
+        return True
 
     @functools.cache
     def go_scopes(self, file: str) -> list[_scanned_code.Scope]:

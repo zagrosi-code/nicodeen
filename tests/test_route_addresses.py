@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from adopt_support import forge
@@ -16,7 +18,15 @@ OWN = "app = FastAPI()\nrouter = ShopRouter()\n@router.get('/open')\ndef listed(
 PLUGIN = "import Fastify from 'fastify';\nimport orders from './orders';\nconst app = Fastify();\napp.register(orders, { prefix: '/orders' });\napp.listen({ port: 3000 });\n"
 START = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nconst app = await NestFactory.create(AppModule);\n%sawait app.listen(3000);\n"
 CATS = "import { Controller, Get } from '@nestjs/common';\n%s@Controller('cats')\nexport class CatsController%s {\n  @Get('all')\n  every() {}\n%s}\n"
+NEW = "&Router{mux: chi.NewRouter()}"
 CHI = "package chi\ntype Mux struct {\n\ttree *node\n}\nfunc NewRouter() *Mux {\n\treturn NewMux()\n}\nfunc NewMux() *Mux {\n\tmux := &Mux{tree: &node{}}\n\treturn mux\n}\nfunc (mx *Mux) Get(pattern string, h http.HandlerFunc) {\n\tmx.handle(mGET, pattern, h)\n}\n"
+SERVED = 'func main() {\n\tr := web.NewRouter()\n\tr.Get("/%s", list)\n\thttp.ListenAndServe(":80", r)\n}\n'
+OWN_TYPE = "type Router struct {\n\tmux chi.Router\n\tcurrent string\n}\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(%s, h) }\nfunc NewRouter() *Router {\n\treturn %s\n}\n%s"
+
+
+def told(found: list[str]) -> list[str]:
+    """These routes but for what an own type of Go hands on, `r.mux.Get(pattern, h)`."""
+    return [one for one in found if not re.search(r"\$\{.*\bpattern\b", one)]
 
 
 def koa(body: str, **files: str) -> dict[str, str]:
@@ -95,6 +105,9 @@ RIGHT = {
         {**golang('func main() {\n\tr := chi.NewRouter()\n\tr.Get("/orders", list)\n\thttp.ListenAndServe(":80", r)\n}\n'), "vendor/github.com/go-chi/chi/v5/go.mod": "module github.com/go-chi/chi/v5\n", "vendor/github.com/go-chi/chi/v5/chi.go": CHI}, ["GET /orders"]),
     "an example in the package that makes the router": (
         {"go.mod": "module github.com/go-chi/chi/v5\n", "chi.go": CHI, "_examples/shop/main.go": 'package main\nimport (\n\t"net/http"\n\t"github.com/go-chi/chi/v5"\n)\nfunc main() {\n\tr := chi.NewRouter()\n\tr.Get("/orders", list)\n\thttp.ListenAndServe(":80", r)\n}\n'}, ["GET /orders"]),
+    **{f"an own type of Go, {what}": (golang(SERVED % "orders", web=OWN_TYPE % (puts, NEW, more)), ["GET /orders"]) for what, puts, more in (
+        ("the address of its groups", "r.current + pattern", "func (r *Router) Group(pattern string, fn func()) {\n\tbefore := r.current\n\tr.current += pattern\n\tfn()\n\tr.current = before\n}\n"),
+        ("a slash in front", "r.clean(pattern)", 'func (r *Router) clean(pattern string) string {\n\treturn "/" + strings.Trim(pattern, "/")\n}\n'))},
     "two routers of an own type of Go": (
         golang('func main() {\n\troot := web.NewRouter()\n\tapi := web.NewRouter()\n\tapi.Get("/orders", list)\n\troot.Get("/health", ok)\n\troot.Mount("/api", api)\n\thttp.ListenAndServe(":80", root)\n}\n',
                web="type Router struct{ mux chi.Router }\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(pattern, h) }\nfunc NewRouter() *Router {\n\tr := chi.NewRouter()\n\treturn &Router{mux: r}\n}\n"),
@@ -110,11 +123,9 @@ RIGHT = {
 def test_a_route_is_listed_with_the_address_that_answers(tmp_path, case):
     files, expected = RIGHT[case]
     certain, marked, gaps = routes(tmp_path, files)
-    assert ([one for one in certain if "${pattern}" not in one], [one for one in marked if "${pattern}" not in one], "What is hung up" in gaps) == (expected, [], False)
+    assert (told(certain), told(marked), "What is hung up" in gaps) == (expected, [], False)
 
 
-SERVED = 'func main() {\n\tr := web.NewRouter()\n\tr.Get("/%s", list)\n\thttp.ListenAndServe(":80", r)\n}\n'
-OWN_TYPE = "type Router struct {\n\tmux chi.Router\n\tprefix string\n}\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(%spattern, h) }\nfunc NewRouter() *Router {\n\treturn %s\n}\n"
 # What can put an address in front that is not read, each with what is marked for it.
 MARKED = {
     "Koa's prefix of a router that another file has": (koa("const router = require('./orders');\nrouter.prefix('/api');\n", orders="const Router = require('@koa/router');\nconst router = new Router();\nrouter.get('/open', list);\nmodule.exports = router;\n"), "GET /open"),
@@ -131,8 +142,14 @@ MARKED = {
     "an own function that hangs up what it makes": (hono("export const root = new Hono();\nexport function createRouter() {\n  const router = new Hono();\n  root.route(V1, router);\n  return router;\n}\n"), "GET /orders/open"),
     "an own function that gives one of two": (hono("export function createRouter(live) {\n  if (live) return new Hono();\n  return other;\n}\n"), "GET /orders/open"),
     "two own functions that call each other": (hono("export function createRouter() {\n  return Router();\n}\nfunction Router() {\n  return createRouter();\n}\n"), "GET /orders/open"),
-    "an own type of Go with an address": (golang(SERVED % "orders", web=OWN_TYPE % ("", '&Router{mux: chi.NewRouter(), prefix: "/api"}')), "GET /orders"),
-    "an own type of Go whose method has an address": (golang(SERVED % "orders", web=OWN_TYPE % ('"/api" + ', "&Router{mux: chi.NewRouter()}")), "GET /orders"),
+    **{f"an own type of Go, {what}": (golang(SERVED % "orders", web=OWN_TYPE % (puts, made, more)), "GET /orders") for what, puts, made, more in (
+        ("an address in its maker", "pattern", '&Router{mux: chi.NewRouter(), current: "/api"}', ""), ("a constant in its maker", "r.current + pattern", "&Router{mux: chi.NewRouter(), current: base}", ""),
+        ("an address in its method", '"/api" + pattern', NEW, ""), ("a constant in its method", "base + pattern", NEW, ""), ("a setting joined in its method", "path.Join(config.Base, pattern)", NEW, ""),
+        ("what another method puts in front", "r.full(pattern)", NEW, "func (r *Router) full(pattern string) string {\n\treturn base + pattern\n}\n"),
+        ("what a method sets for all", "r.current + pattern", NEW, "func (r *Router) At(place string) { r.current = place }\n"))},
+    **{f"an own function that hands a router its options, {how}": (koa("const { createRouter } = require('./lib');\nconst router = createRouter();\nrouter.get('/open', list);\n", lib=f"const Router = require('@koa/router');\nconst options = {{ prefix: '/api' }};\n{text}exports.createRouter = createRouter;\n"), "GET /open") for how, text in (
+        ("by name", "const createRouter = () => new Router(options);\n"), ("spread", "function createRouter() {\n  const router = new Router({ ...options, strict: true });\n  return router;\n}\n"))},
+    "an own class of FastAPI that hands on options": ({"main.py": FAST + "OPTIONS = {'prefix': '/api'}\nclass ShopRouter(APIRouter):\n    def __init__(self):\n        super().__init__(**OPTIONS)\n" + OWN}, "GET /shop/open"),
 }
 
 
@@ -140,7 +157,7 @@ MARKED = {
 def test_an_address_that_may_begin_elsewhere_is_marked(tmp_path, case):
     files, expected = MARKED[case]
     certain, marked, gaps = routes(tmp_path, files)
-    assert ([one for one in certain if "${pattern}" not in one], marked) == ([], [expected]) and "may lack the beginning" in gaps
+    assert (told(certain), marked) == ([], [expected]) and "may lack the beginning" in gaps
 
 
 ECHO, MUX = "github.com/labstack/echo/v4", "github.com/gorilla/mux"

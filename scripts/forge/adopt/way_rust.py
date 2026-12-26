@@ -46,8 +46,8 @@ def _begins(code: _scanned_code.Code, at: int) -> int:
 def named(sources: _project_code.Sources, name: str) -> dict[tuple[str, int] | str, list[tuple[str, int]]]:
     """Where a project names each function of Rust that is called so, by the place where that is written, under "." as a method of something, and under "?" where
     it is not known which is meant."""
-    found = defaultdict(list)
-    for file in (file for file, text in sources.code.items() if file.endswith(".rs") and name in text):
+    found, names = defaultdict(list), [name]
+    for name, file in ((name, file) for name in names for file, text in sources.code.items() if file.endswith(".rs") and name in text):
         code = sources.read(file)
         for start in code.words.get(name, ()):
             begins, end = FRONT.search(code.bare, max(0, start - 200), start).start(), start + len(name)
@@ -58,8 +58,7 @@ def named(sources: _project_code.Sources, name: str) -> dict[tuple[str, int] | s
             if code.bare[front - 1:front] == ".":
                 found["."].append((file, start))
             elif used and (renamed := re.compile(r"\s+as\s+(\w+)").match(code.bare, end)):
-                for place, places in named(sources, renamed[1]).items() if renamed[1] != name else ():
-                    found[place] += places
+                names += [renamed[1]] if renamed[1] not in names else []  # Two files may give each other's names back.
             elif not used and not any(one.how not in ("imported", "declared") for one in held) and not PATTERN.search(code.bare, max(0, front - 200), front):
                 places = sources.rust.places(words, file, start)
                 if places or sources.rust.own(words, file) or len(words) > 1 and re.search(rf"\b(?:fn\s+\w+|impl|trait\s+\w+)\s*<[^(){{}};]*\b{words[0]}\b", code.bare):  # `T::routes()`
