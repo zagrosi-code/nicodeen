@@ -70,7 +70,7 @@ def prefixed(code: Code) -> dict[int, int]:
     """Where the call opens that makes a router, by where the one of Koa's `router.prefix("/users")` does with which all of its routes begin. Left out is one that
     runs in another function or only in some cases, one of several, and one that is called when a route already has the address that the router was made with."""
     calls: dict[int, list[int]] = {}
-    for call in PREFIX.finditer(code.bare):
+    for call in PREFIX.finditer(code.bare) if "prefix" in code.words else ():
         calls.setdefault(_meanings.place(code, call["on"], call.start("on")), []).append(call.start("open"))
     found = {}
     for match in MADE.finditer(code.text) if "prefix" in code.words else ():

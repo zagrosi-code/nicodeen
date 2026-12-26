@@ -50,9 +50,10 @@ def forgotten(sources: Sources) -> set[str]:
             if (named := NAMED.search(code.bare, code.end(match.start("open")))) and (body := _held_members.body_of(code, named.end())):
                 modules[file].append((match.start(), code.end(body), named[1]))
     names, told, listed = {name for held in modules.values() for *_, name in held}, defaultdict(set), defaultdict(set)
+    unnamed = any("default" in scripts[file] for file in modules)  # `import Cats from "./cats.module"` doesn't say what the module is called.
     for file, text in scripts.items() if names else ():
         called = {name: {name} for name in names.intersection(re.findall(r"\w+", text))}
-        for word, (module, own) in sources.modules.imports(file).items():  # `import { CatsModule as Cats } from "./cats.module"`, or `import Cats`
+        for word, (module, own) in sources.modules.imports(file).items() if called or unnamed else ():  # `import { CatsModule as Cats } from "./cats.module"`
             if meant := names & {own} or {name for *_, name in modules.get(sources.modules.file(module, file) or "", ()) if own == "default"}:
                 called[word] = called.get(word, set()) | meant
         if (lists := "ontrollers" in text) or called:
