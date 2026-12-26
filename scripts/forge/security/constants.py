@@ -27,6 +27,7 @@ _ENDS = (r"(?:\.(?:freeze\b|(?:to_string|to_owned|into)\(\)))?(?:\s+as\s+(?:cons
 ASSIGNED = re.compile(r"[?!]?\s*(?::(?![:=])[^=\n,;(){}]*(?:[<\[(][^=\n;{}]*[>\])][^=\n,;(){}]*)?|(?P<typed>[ \t]+[\w.*\[\]]+(?=[ \t]*=)))?(?P<how>:|[-+*/%.|&^?]{1,2})?=(?![=>~])\s*")
 TYPED = re.compile(r"[?!]?\s*:[^=\n;(){}]*(?:(?:\{[^{}\n]*\}|\([^()\n]*\)(?:\s*=>)?)[^=\n;(){}]*){1,6}(?P<how>)=(?![=>~])\s*")  # `const list: Handler<{ id: string }> = …`
 PAIR = re.compile(r"[ \t]*(?:,[ \t]*[\w$*.]+[ \t]*)+:?=(?![=>])")
+SEVERAL = re.compile(r"[ \t]*(?:,[ \t]*[\w.*]+[ \t]*)*:?=(?![=>])[ \t]*")  # What stands behind `a` or behind `b` in `a, b := c, d`.
 SECOND = re.compile(r"(?:^|[;{:])[ \t]*(?:(?:if|for|switch|var|const)[ \t]+)?(?:[\w*.]+[ \t]*,[ \t]*)+\*?$")  # What stands in front of `b` in `a, b = c`.
 WHOLE = {True: re.compile(_ENDS % ""), False: re.compile(_ENDS % ",")}  # What ends a text's statement, a comma only where that adds nothing to it.
 IMPORTED = re.compile(r"(?:^|[\n;])\s*(?:import|from|use|using)(?=[\s{*])[^;\"'\n]*$")
@@ -83,7 +84,13 @@ def _takes(code: Code, opening: int) -> bool:
 
 
 def value(code: Code, end: int) -> int | None:
-    """Where the value begins that a name is given which ends here."""
+    """Where the value begins that a name is given which ends here, its own where Go gives several at once: `public, admin := a(), b()`."""
+    if code.suffix == ".go" and (several := SEVERAL.match(code.bare, end)):
+        begins = code.bare.rfind("\n", 0, end) + 1
+        at = re.split(r"[;{(]", code.bare[begins:end])[-1].count(",")
+        if (names := at + several[0].count(",") + 1) > 1 or code.bare[max(0, begins - 80):begins].rstrip().endswith(","):
+            values = code.pieces(several.end(), code.until(several.end()))
+            return values[at][0] if len(values) == names > 1 else None
     given = ASSIGNED.match(code.bare, end) or TYPED.match(code.bare, end)
     return given.end() if given and not (given["how"] or "").strip(":") else None
 

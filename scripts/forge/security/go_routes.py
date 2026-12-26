@@ -11,8 +11,8 @@ from . import meanings as _meanings
 from .addresses import addresses, join_address
 from .caller_checks import Door
 from .project_code import Sources
-from .route_files import GO_MADE, VERBS
-from .constants import block_around
+from .route_files import GO_MADE, GO_MAKER, VERBS
+from .constants import block_around, value
 from .scanned_code import Code, Scope, scope_at
 
 # A method or `Handle` on a router, or on a group of one.
@@ -24,12 +24,23 @@ GO_METHOD = re.compile(r"^(?:\w+\.Method(\w+)|\"([A-Z]+)\")$")
 GO_NAMED = re.compile(r"\"([A-Za-z]+)\"|\bMethod([A-Z][a-z]+)\b")
 GO_ADDS = re.compile(r"labstack/echo|gofiber/fiber")  # Whose routers have an `Add(method, path, handler)`. A cache has one as well.
 GO_WRITTEN = re.compile(r"([A-Z]+)[ \t]+(?=\S)")  # Go's own server: "DELETE /orders/{id}".
+_WORD = re.compile(r"[\w.]+")
+_BESIDE = re.compile(r"(?:(?<![\w.*\])}])(?<!\w[ \t])\w+\s*,\s*)+\Z")  # `public, ` in front of `admin chi.Router`, and not the type in `db Store, admin chi.Router`.
+
+
+def typed(bare: str, match: re.Match[str]) -> list[re.Match[str]]:
+    """The names that get the type of a router where `GO_MADE` has found one: `public, admin chi.Router` are two."""
+    if not match["typed"]:
+        return []
+    front = _BESIDE.search(bare, max(0, match.start("typed") - 200), match.start("typed"))
+    return [*_WORD.finditer(bare, front.start() if front else match.start("typed"), match.end("typed"))]
 
 
 @functools.cache
 def _held(sources: Sources, folder: str) -> frozenset[str]:
     """What the files of a package call their routers: `engine *gin.Engine` in a struct stands in one file, `s.engine.GET(…)` in another."""
-    return frozenset(match["typed"] for file in sources.go.folders.get(folder, ()) if file in sources.code for match in GO_MADE.finditer(sources.code[file]) if match["typed"])
+    texts = [sources.code[file] for file in sources.go.folders.get(folder, ()) if file in sources.code]
+    return frozenset(name[0] for text in texts for match in GO_MADE.finditer(text) for name in typed(text, match))
 
 
 def _until(code: Code, at: int, end: int) -> int:
@@ -49,26 +60,39 @@ def certain(code: Code, scope: Scope, word: str, at: int) -> bool:
     return code.bare[begins:end] == word and len(given) == 1 and [*code.around(at)][-1:] == [*code.around(begins)][-1:]
 
 
+def _named(code: Code, match: re.Match[str]) -> list[tuple[int, int, str, re.Match[str]]]:
+    """The names that a statement gives to routers and groups: where each stands and how far it reaches, with the call that makes its router."""
+    if match["name"]:
+        return [(match.start("name"), _until(code, *match.span("name")), match["name"], match)]
+    found = []
+    for name in _WORD.finditer(code.bare, *match.span("names")):  # `public, admin := r.Group("/v1"), r.Group("/admin")`
+        if (at := value(code, name.end())) is not None and (made := GO_MAKER.match(code.bare, at)):
+            own = name[0].rpartition(".")[2]
+            found.append((name.end() - len(own), _until(code, *match.span("names")), own, made))
+    return found
+
+
 def go_scopes(code: Code) -> list[Scope]:
     """The routers and groups that a file makes or is given, each with the address it begins with there."""
     text, bare = code.text, code.bare
     scopes: list[Scope] = []
     for match in GO_MADE.finditer(bare):
         if match["typed"]:
-            scopes.append(Scope(match.start(), _until(code, *match.span("typed")), match["typed"], on=match["typed"], made=False, given=match.start("typed")))
+            scopes += [Scope(name.start(), _until(code, *name.span()), name[0], on=name[0], made=False, given=name.start()) for name in typed(bare, match)]
             continue
-        opening, own = match.start("open") if match["open"] else match.start("inside"), match["name"] or match["inner"] or match["outer"]
-        group, front = match["group"] or match["inside"], match["on"] or match["outer"]
-        on = front.rpartition(".")[2]
-        parent = scope_at(scopes, on, match.start())
-        held = parent.asks if parent.asks and certain(code, parent, front, match.start()) else ""
-        spans = code.parts(opening) if group else []
-        path = "".join(addresses(code, *spans[0], bool(parent.end or GO_ROUTERS.match(on)))[:1]) if spans else ""
-        # A group of routes: what its making asks holds for all of them, also behind the function that adds them, as in `m.Group("/orders", func() {…}, signedIn)`.
-        asks = held + (text[match.start("on"):code.end(opening) + 1] if match["group"] else " ".join(text[slice(*span)] for span in spans if span[0] > match.end()))
-        scopes.append(Scope(match.start(), _until(code, *match.span("name")) if match["open"] else code.end(opening), own, join_address(parent.prefix, path) if path else parent.prefix, asks,
-                            (parent.on or on) if group else own, bool(parent.end and parent.made) if group else True,
-                            match.start("name") if match["name"] else match.start("inner") if match["inner"] else _meanings.place(code, own, match.start())))
+        inside, own = match["inside"], match["inner"] or match["outer"]
+        start = match.start("names" if match["names"] else 0)
+        for given, end, own, made in [(match.start("inner") if match["inner"] else _meanings.place(code, own, start), code.end(match.start("inside")), own, match)] if inside else _named(code, match):
+            opening, front, group = made.start("inside" if inside else "open"), made["outer" if inside else "on"], inside or made["group"]
+            on = front.rpartition(".")[2]
+            parent = scope_at(scopes, on, start)
+            held = parent.asks if parent.asks and certain(code, parent, front, start) else ""
+            spans = code.parts(opening) if group else []
+            path = "".join(addresses(code, *spans[0], bool(parent.end or GO_ROUTERS.match(on)))[:1]) if spans else ""
+            # A group of routes: what its making asks holds for all of them, also behind the function that adds them, as in `m.Group("/orders", func() {…}, signedIn)`.
+            asks = held + (" ".join(text[slice(*span)] for span in spans if span[0] > match.end()) if inside else text[made.start("on"):code.end(opening) + 1] if group else "")
+            scopes.append(Scope(start, end, own, join_address(parent.prefix, path) if path else parent.prefix, asks, (parent.on or on) if group else own,
+                                bool(parent.end and parent.made) if group else True, given, front if group else ""))
     return scopes
 
 

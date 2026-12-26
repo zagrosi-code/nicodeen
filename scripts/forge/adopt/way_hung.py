@@ -113,11 +113,16 @@ class Hangers:
         return bool(made) and made.taken and made.file == file and any(code.bare[opening] == "{" and opening > one.start for opening in code.around(made.start))
 
     def unfound(self, doors: list[Door]) -> list[tuple[str, int]]:
-        """The files and lines of calls that hang up what was not found, or a router that an object holds and of which nothing was read: `exports.router.get(…)`."""
+        """The files and lines of calls that hang up what was not found, or a router of which nothing was read: one that an object holds, `exports.router.get(…)`,
+        or that a function gives: `const staff = make(); staff.get("/stats", stats)`."""
         used = {(on.file, on.name) for door in doors if door.opening is not None and (on := self._on(door.file, door.opening)).name}
         used |= {(on.file, on.name) for held in self.hung.values() for one in held if (on := self._on(one.near, one.at, one.on)).name}
         return self.lost + [(one.near, self.sources.line(one.near, one.at)) for file, held in self.hung.items() for one in held
-                            if one.router and one.place < 0 <= one.given and not one.sure and (file, one.router) not in used]
+                            if one.router and (file, one.router) not in used and (one.place < 0 <= one.given and not one.sure or self._adds(file, one.router))]
+
+    def _adds(self, file: str, router: str) -> bool:
+        code = self.sources.read(file)
+        return any(_route_files.ROUTE_CALL.match(code.text, start + len(router)) for start in code.words.get(router, ()))
 
     def elsewhere(self, doors: list[Door]) -> list[str]:
         """The files that hand a group to a function in which no route was found."""

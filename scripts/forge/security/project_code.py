@@ -207,9 +207,9 @@ class Sources:
                     found.setdefault(match["name"] or match["member"], {}).setdefault(file, []).append(match.start())
         return found
 
-    def definition(self, word: str, near: str, at: int | None = None) -> Answer:
+    def definition(self, word: str, near: str, at: int | None = None, further: int = 4) -> Answer:
         """What a function or class named here does, with the decorators above it, or nothing where it is not clear which one is meant."""
-        return self._answer(self.place(word, near, at))
+        return self._answer(self.place(word, near, at), further)
 
     def _answer(self, place: tuple[str, int] | None, further: int = 4) -> Answer:
         if not place:
@@ -248,10 +248,10 @@ class Sources:
                 return f"@{match['name']}"
         return None
 
-    def in_front(self, text: str, near: str, at: int) -> str:
+    def in_front(self, text: str, near: str, at: int, further: int = 4) -> str:
         """What the decorators and dependencies of a Python function do that stands at this place, which its own code only names."""
         words = dict.fromkeys(match[1] for match in NEEDED.finditer(text) if not OPTIONAL.match(text, match.start(1))) if near.endswith(".py") else ()
-        return "\n".join(filter(None, (self.definition(word, near, at).text for word in words)))
+        return "\n".join(filter(None, (self.definition(word, near, at, further).text for word in words)))
 
     def follow(self, name: str, code: Code, spans: list[tuple[int, int]], further: int = 4) -> Answer:
         """What the functions do that these arguments only name. The last argument answers; the others, and what wraps it, come first."""
@@ -266,7 +266,7 @@ class Sources:
         word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
         behind = self._function(word, name, at, further) if word and not last.given else Answer()
         ahead = [self._function(word, name, at, further) for word, at in front if not OPTIONAL.match(code.text, at)]  # `auth({ optional: true })` lets everyone through.
-        first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start)]
+        first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start, further)]
         return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle)
 
     def _reached(self, name: str, code: Code, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:

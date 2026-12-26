@@ -89,8 +89,7 @@ class Served(Uses):
             self._follow(*one, ())
 
     def know(self) -> set[tuple[str, int]]:
-        while self.todo:
-            self._goes(*self.todo.pop())
+        self._walk()
         return self.passed
 
     def _used(self, file: str, code: _scanned_code.Code, start: int, end: int, path: Path) -> None:

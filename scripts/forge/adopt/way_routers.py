@@ -274,19 +274,19 @@ class Routers:
     def _maker_go(self, file: str, word: str, at: int) -> Made | None:
         code, name = self.sources.read(file), word.rpartition(".")[2].strip()
         scope = _scanned_code.scope_at(self.go_scopes(file), name, at)
-        made = _route_files.GO_MADE.match(code.bare, scope.start) if scope.end else None
-        if made and (outer := made["on"] if made["group"] else made["outer"]):  # A group is a part of the router on which it stands: `r.Route("/orders", func(r chi.Router) {`
-            return self._maker_go(file, outer, scope.start - 1) if _go_routes.certain(code, scope, word, at) else None
+        if scope.front:  # A group is a part of the router on which it stands: `r.Route("/orders", func(r chi.Router) {`
+            return self._maker_go(file, scope.front, scope.start - 1) if _go_routes.certain(code, scope, word, at) else None
         if "." not in word and _meanings.near(code, name, at):
             if not (one := _meanings.giver(code, name, at)):
                 return None
             if one.how == "bound":
                 return Made(file, one.start, one.end, True, name, True, one.start)
-            places = [(file, value)] if one.how == "assigned" and (value := _constants.value(code, one.end)) is not None else []
+            places = [(file, _constants.value(code, one.end))] if one.how == "assigned" else []
         else:  # A member of a type, or a name that the whole package has.
-            near = {other: self.sources.read(other).bare for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())}
-            places = [(other, match.end()) for other, bare in near.items() for match in re.finditer(rf"(?<!\w){re.escape(name)}\s*(?::?=(?!=)|:(?!=))\s*", bare)]
-        made = GO_MAKES.match(self.sources.read(places[0][0]).bare, places[0][1]) if len(places) == 1 else None
+            near = {other: self.sources.read(other) for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())}
+            places = [(other, match.end() if match["key"] else _constants.value(there, match.end())) for other, there in near.items()
+                      for match in re.finditer(rf"(?<!\w){re.escape(name)}(?:(?P<key>\s*:(?!=)\s*)|(?=[ \t]*(?:,[ \t]*[\w.*]+[ \t]*)*:?=(?!=)))", there.bare)]
+        made = GO_MAKES.match(self.sources.read(places[0][0]).bare, places[0][1]) if len(places) == 1 and places[0][1] is not None else None
         return Made(*places[0], self.sources.read(places[0][0]).end(made.end() - 1) + 1, False, name) if made else None
 
     @functools.cache

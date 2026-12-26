@@ -167,15 +167,18 @@ class Code:
 
     def parts(self, opening: int) -> list[tuple[int, int]]:
         """Where each argument of a call, or entry of a list or an object, begins and ends."""
-        found, start, at, end = [], opening + 1, opening + 1, self.end(opening)
+        return self.pieces(opening + 1, self.end(opening))
+
+    def pieces(self, start: int, end: int) -> list[tuple[int, int]]:
+        """Where each piece begins and ends that a comma parts from the next."""
+        found, at = [], start
         while step := _STEP.search(self.bare, at, end):
             if step[0] == ",":
                 found.append((start, step.start()))
                 start = at = step.end()
             else:
                 at = self.end(step.start()) + 1
-        spans = [(first + len(part) - len(part.lstrip()), first + len(part.rstrip())) for first, last in [*found, (start, end)] if (part := self.bare[first:last]).strip()]
-        return spans
+        return [(first + len(part) - len(part.lstrip()), first + len(part.rstrip())) for first, last in [*found, (start, end)] if (part := self.bare[first:last]).strip()]
 
     def entries(self, opening: int) -> dict[str, tuple[int, int]]:
         """The values of an object by their names."""
@@ -391,6 +394,7 @@ class Scope(NamedTuple):
     on: str = ""  # In Go: what the router is called on which it stands,
     made: bool = True  # and whether the file makes that one itself.
     given: int = -1  # Where the router gets its name.
+    front: str = ""  # In Go: what stands in front of the `.Group(` that makes it.
 
 
 class Answer(NamedTuple):

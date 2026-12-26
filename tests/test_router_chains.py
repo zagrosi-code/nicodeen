@@ -263,6 +263,9 @@ FOLLOWED = {
         ["GET /v1/orders/list", "command shop"]),
     "an application beside another that loads files": (
         {"package.json": EXPRESS, "mvc/lib/boot.js": "module.exports = (parent, file) => parent.use(require(file));\n", "shop/index.js": PART}, ["GET /list"]),
+    "two modules of Python that import each other": (
+        {"app.py": "from flask import Flask\nimport blog\nimport tell\napp = Flask(__name__)\napp.register_blueprint(blog.bp, url_prefix='/blog')\n", "blog.py": "from flask import Blueprint\nimport app\nimport tell\nbp = Blueprint('blog', __name__)\n@bp.get('/list')\ndef list(): ...\n",
+         "tell.py": "import app\nimport blog\n"}, ["GET /blog/list"]),
     "an application of a package that another file loads": (
         {"shop/__init__.py": "VERSION = 1\n", "shop/main.py": STATUS + "@app.get('/list')\ndef all(): ...\n", "tell.py": "from importlib import import_module\nprint(import_module('shop').VERSION)\n"}, ["GET /list"]),
 }
@@ -437,6 +440,11 @@ UNREAD = {
     "an object that a function is given": (
         {"app/__init__.py": "", "app/orders.py": KEPT, "app/users.py": KEPT.replace('Orders', 'Users').replace('orders', 'users'),
          "app/main.py": STATUS + "from app.orders import Orders\nfrom app.users import Users\ndef hang(app, part):\n    app.include_router(part.router, prefix='/api')\nhang(app, Orders())\napp.include_router(Users().router, prefix='/api')\n"}, None, 2, "app/orders.py:5"),
+    **{f"a router that {how}": ({"package.json": EXPRESS, "app.js": f"{APP}{text}app.use('/api', {hung});\napp.listen(3000);\n"}, [name], [name], f"app.js:{line}") for how, text, hung, name, line in (
+        ("a function gives", "const parts = make();\nparts.get('/list', list);\n", "parts", "GET /api/list", 4), ("a function called so gives at once", "const parts = partsRouter().get('/list', admin.list);\n", "parts", "GET /list", 3),
+        ("stands in a list", "const parts = [express.Router()];\nparts[0].get('/list', list);\n", "parts[0]", "GET /list", 4), ("an object holds that a function gives", "const parts = make();\nparts.staff.get('/list', check, admin.list);\n", "parts.staff", "GET /list", 4),
+        ("a method gives", "const parts = new Parts();\nparts.part('a').get('/list', list.bind(admin));\n", "parts.part('a')", "GET /list", 4))},
+    "a router of another file that a function gives": ({"package.json": EXPRESS, "app.js": f"{APP}app.use('/api', require('./parts'));\napp.listen(3000);\n", "parts.js": "const make = require('./make');\nconst parts = make();\nparts.get('/list', list);\nmodule.exports = parts;\n"}, [], [], "app.js:3"),
     "a router that a function of the project may hang up": (
         {"package.json": EXPRESS, "app.js": APP + "const { mount } = require('hang-up');\nconst router = require('./a');\nmount(app, '/api', router);\n", "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
     "an application that another program changes the address for": (
@@ -544,6 +552,20 @@ def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):
     assert "Not read: 1 of 1 route may lack the beginning of the address, as what hangs up the router was not followed to where the program starts: a.js:2." in lines
 
 
+@pytest.mark.parametrize("text,certain", [
+    ('func main() {\n\tr := gin.New()\n\tpublic, admin := r.Group("/v1"), r.Group("/admin")\n\tpublic.GET("/list", list)\n\tadmin.GET("/stats", stats)\n\tr.Run()\n}\n', ["GET /admin/stats", "GET /v1/list"]),
+    ('func main() {\n\tr := gin.New()\n\tpublic, admin := r.Group("/v1"), gin.New()\n\tpublic.GET("/list", list)\n\tadmin.GET("/stats", stats)\n\tr.Run()\n}\n', ["GET /v1/list"]),
+    ('func routes(public, admin *gin.RouterGroup) {\n\tpublic.GET("/list", list)\n\tadmin.GET("/stats", stats)\n}\nfunc main() {\n\tr := gin.New()\n\troutes(r.Group("/v1"), r.Group("/admin"))\n\tr.Run()\n}\n', ["GET /admin/stats", "GET /v1/list"]),
+    ('type Shop struct{ public, admin *gin.RouterGroup }\nfunc main() {\n\tr, s := gin.New(), &Shop{}\n\ts.public, s.admin = r.Group("/v1"), r.Group("/admin")\n\ts.public.GET("/list", list)\n\ts.admin.GET("/stats", stats)\n\tr.Run()\n}\n', ["GET /admin/stats", "GET /v1/list"]),
+    ('func groups(r *gin.Engine) (*gin.RouterGroup, *gin.RouterGroup) { return r.Group("/v1"), r.Group("/admin") }\nfunc main() {\n\tr := gin.New()\n\tpublic, admin := groups(r)\n\tpublic.GET("/list", list)\n\tadmin.GET("/stats", stats)\n\tr.Run()\n}\n', [])])
+def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_named(tmp_path, text, certain):
+    write(tmp_path, {"go.mod": "module shop\nrequire github.com/gin-gonic/gin v1.10.0\n", "main.go": f'package main\nimport "github.com/gin-gonic/gin"\n{text}'})
+    _, ways, gaps = forge.adopt_ways.find(tmp_path)
+    ways = [way for way in ways if way.kind == "route"]
+    assert sorted(way.name for way in ways if not way.unsure) == certain
+    assert len(ways) == 2 or any("Not every route could be read in main.go (see GET)" in gap for gap in gaps)
+
+
 @pytest.mark.parametrize("files,certain", [
     ({"package.json": EXPRESS, "app.js": APP + "const { Router } = express;\nclass Shop { constructor() { this.app = Router(); this.app.get('/list', list); } }\napp.use('/api', .x.get(Shop).app);\napp.listen(3000);\n"}, []),
     ({"package.json": EXPRESS, "app.js": APP + "const { Router } = express;\nclass Shop { constructor() { this.app = Router(); this.app.get('/list', list); } }\nconst parts = { .x.get(Shop).app };\napp.listen(3000);\n"}, []),
@@ -552,6 +574,7 @@ def test_the_list_counts_and_marks_addresses_that_may_begin_earlier(tmp_path):
     ({"package.json": EXPRESS, "server.js": "const server = require('@hapi/hapi').server();\nserver.route([\n  { method: 'GET', path: '/list', handler: list\n);\n"}, []),
     (go('\tr.Mount("/health", health.New())\n', health='package health\nfunc New\n) chi.Router {\n\tr := chi.NewRouter()\n\tr.Get("/list", list)\n\treturn r\n}\n'), []),
     (go('\tr.Mount("/health", health.New().Routes())\n', health='package health\ntype Handler struct{ router chi.Router }\nfunc New() *Handler {\n\tr := chi.NewRouter()\n\th := &Handler{router: r}\n\tr.Get("/list", h.list)\n\treturn h\n}\nfunc (h *Handler) Routes( chi.Router { return h.router }\n'), []),
+    ({"requirements.txt": "fastapi==0.115.0\n", "main.py": "from fastapi import Depends, FastAPI\nsite = FastAPI()\nuser = signed()\n@site.get('/list', dependencies=[Depends(user)])\ndef signed(now=Depends(user)): ...\n"}, ["GET /list"]),
     ({"requirements.txt": "fastapi==0.115.0\n", "shop.py": "]app = FastAPI()", "main.py": "from fastapi import FastAPI\nfrom shop import app\n@app.get('/list')\ndef list(): ...\n"}, []),
     (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nuse health::health;\nuse a::b;\nuse b::a;\nasync fn main() { serve(Router::new().route(\"/list\", get(list)).merge(health()).merge(a()).merge(b())); }\n"}, ["GET /list"]),
     (AXUM | {"src/main.rs": "use axum::{routing::get, Router};\nasync fn main() {\n    let aers::list)).merge(admin))pp = Router::new().route(\"/list\", get(list));\n    serve(app);\n}\n"}, []),

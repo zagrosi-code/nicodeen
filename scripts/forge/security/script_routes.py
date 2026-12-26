@@ -16,10 +16,12 @@ from .scanned_code import BODY_CHARS, Answer, Code, Scope
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
 HANDED = re.compile(r"\.\s*(?:register|group)\s*\(\s*(?:[\"'`][^\"'`\n]*[\"'`]\s*,\s*)?(?:async\b\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?P<name>[\w$]+)\s*(?:[,):]|=>)")  # `fastify.register(async (api) => …)`
+GIVEN = re.compile(r"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?:await\s+)?)?(?<![\w$.])(?:new\s+)?(?:[\w$]+\s*\??\.\s*)*[\w$]*[rR]outer[\w$]*\s*(?:<[^()]*>\s*)?(?P<open>\()")  # `const staff = staffRouter(db)`
 ROUTERS = re.compile(r"^(?:app|router|server|fastify|hono|\w*(?:Router|Routes|App))$")
 CLIENTS = re.compile(r"^(?:\$|jQuery|http|rest|msw|axios|superagent|request|mock\w*|\w*[cC]lient)$")  # These ask a server.
 ON = re.compile(rf"(?<![\w$.\])])(?:(?:this|self)\s*\.\s*)?(?P<on>[A-Za-z_$][\w$]*)(?=\s*\??\.\s*(?:{'|'.join(METHODS)}|route|on|use|openapi|guard|basePath|withTypeProvider)\s*[(<])")
 MOUNT = re.compile(r"\.\s*(?:use|route)\s*(?P<open>\()")
+PICKED = re.compile(r"[\w$]+(?:\s*\.\s*[\w$]+|\[[^\[\]\n]*\]|\([^()\n]*\))+")  # `parts.staff`, `all[0]`, `parts.get("staff")`
 ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b(?!\s*\??\.)[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
 PARAM = re.compile(r"\.\s*param\(\s*[\"'`](\w+)[\"'`]\s*,")  # `app.param("user", find)` puts there what the address names, and not who is calling.
@@ -103,12 +105,14 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     own = [(scope, end) for scope, _, end in script_scopes(code)]
     made = [scope for scope, _ in own if scope.name]
     names = {match["name"] for match in TYPED.finditer(code.text)} | {scope.name for scope in made}
-    handed = {match["name"] for match in HANDED.finditer(code.text)}
+    given_by = {code.end(match.start("open")) + 1: match["name"] or "" for match in GIVEN.finditer(code.bare)}
+    handed = {match["name"] for match in HANDED.finditer(code.text)} | {*given_by.values()}
     filled = dict.fromkeys(PARAM.findall(code.text))
     mounted: list[Scope] = []
     for match in MOUNT.finditer(code.bare):  # `app.use("/admin", requireAdmin, admin)` holds for every route of `admin`, and there can be several.
         spans = code.parts(match.start("open"))
-        if spans and (named := code.text[slice(*spans[-1])]) in names:
+        handed.add(named := code.text[slice(*spans[-1])] if spans else "")
+        if named in names:
             held = (_meanings.scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
             paths = addresses(code, *spans[0], False) if len(spans) > 1 else []
             call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
@@ -119,9 +123,13 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     for match in ON.finditer(code.bare):
         on = match["on"]
         if not CLIENTS.match(on) or on in names:
-            sure = 2 if on in names else 1 if ROUTERS.match(on) or on in handed else 0
+            sure = 2 if on in names else 1 if ROUTERS.match(on) or not handed.isdisjoint((on, match[0])) else 0
             given = _meanings.place(code, match[0], match.start("on")) if on in names else -1
             chains.extend((sure, scope, match.end()) for scope in _meanings.scopes_of(mounted, on, given) or _meanings.scopes_of(made, on, given)[-1:] or [Scope(0, 0, on)])
+    starts = {start for _, _, start in chains}
+    chains += [(1, Scope(0, 0, one), start) for start, one in given_by.items() if start not in starts]
+    for picked in filter(PICKED.fullmatch, handed):
+        chains += [(1, Scope(0, 0, ""), match.end()) for match in re.finditer(rf"(?<![\w$.]){re.escape(picked)}(?=\s*\??\.)", code.text) if code.bare[match.start()] == picked[0] and match.end() not in starts]
     hono, scope_ends = "hono" in code.text.lower(), {scope.given: end for scope, end in own}  # Where a router is made, its own chain has said how it begins.
     inside: dict[int, tuple[str, str, str]] = {}  # Elysia's `.guard({ beforeHandle: signedIn }, (app) => app.get(…))`: how it calls the application there, and what holds for that.
     for sure, scope, start in chains:

@@ -63,6 +63,7 @@ class Uses:
         self.hangers, self.made, self.hung, self.looked = hangers, made, hung, 0
         self.sources, self.modules, self.members = hangers.sources, hangers.modules, hangers.members
         self.todo: list[tuple[str, int, int, Path]] = []
+        self.given: list[tuple[str, str, Path, tuple[str, ...]]] = []
         self.seen: set[tuple[object, ...]] = set()
         self.names, self.places = {None, made.name}, {-1, made.place}  # What its file calls the router, and where it gets these names.
         self.passed: set[tuple[str, int]] = set()
@@ -74,17 +75,27 @@ class Uses:
             self._name(self.made.file, self.made.name, self.made.start, ())
         else:
             self._follow(self.made.file, self.made.start, self.made.end, ())
-        while self.todo:
-            self._goes(*self.todo.pop())
+        self._walk()
         return self.passed
 
+    def _walk(self) -> None:
+        while self.todo or self.given:
+            if self.given:
+                self._taken(*self.given.pop())
+            else:
+                self._goes(*self.todo.pop())
+
     def _follow(self, file: str, start: int, end: int, path: Path) -> None:
-        one = file, start, end, path
-        if one not in self.seen:
-            if len(self.seen) >= MOST:
-                self._stop(file, start)
-            self.seen.add(one)
+        if self._new(one := (file, start, end, path), start):
             self.todo.append(one)
+
+    def _new(self, one: tuple[str, *tuple[object, ...]], at: int) -> bool:
+        if one in self.seen:
+            return False
+        if len(self.seen) >= MOST:
+            self._stop(one[0], at)
+        self.seen.add(one)
+        return True
 
     def _stop(self, file: str, at: int) -> None:
         raise Unsure(f"{file}:{self.sources.line(file, at)}")
@@ -377,17 +388,17 @@ class Uses:
             if path[0] in (named["key"], THING):
                 self._name(file, named["name"] or named["key"], named.start("name" if named["name"] else "key"), path if path[0] == THING else path[1:])
 
-    def _name(self, file: str, name: str, at: int, path: Path) -> None:
+    def _name(self, file: str, name: str, at: int, path: Path, within: tuple[str, ...] = ()) -> None:
         """All that a program does with a name that is given the value at a place of a file."""
         code = self.sources.read(file)
         if file == self.made.file and not path:
             self.names.add(name)
             self.places.add(at)
-        self._mentioned(file, code, name, at, path)
+        self._mentioned(file, code, name, at, path, within)
         if _holders.exported(code, at) if code.script else any(one.start == at and (one.first, one.last) == _meanings.WHOLE for one in _meanings.mentions(code, name)):
-            (self._packaged if code.suffix == ".go" else self._out)(file, name, path)
+            self._packaged(file, name, path) if code.suffix == ".go" else self._out(file, name, path, within)
 
-    def _mentioned(self, file: str, code: _scanned_code.Code, name: str, at: int | None, path: Path) -> None:
+    def _mentioned(self, file: str, code: _scanned_code.Code, name: str, at: int | None, path: Path, within: tuple[str, ...] = ()) -> None:
         """All that a file does with a name that is given the value at a place of it, or that another file gives it."""
         bare, given, reached = code.bare, {one.start: one for one in _meanings.mentions(code, name)}, _holders.reached(code, name)
         if reached is None or at is not None and (at not in given or code.script and not any(one.own for one in given.values())):
@@ -401,7 +412,7 @@ class Uses:
                 if given[start].how == "unclear" and not (_meanings.declares(code, start) and NOTHING.match(bare, end)):
                     self._stop(file, start)
                 if code.script and _holders.exported(code, start):  # `export let app: Express;`
-                    self._out(file, name, path)
+                    self._out(file, name, path, within)
                 continue
             entry = inner is not None and (bare[inner] == "{" and re.compile(r"\s*\??:(?![:=])").match(bare, end) and (bare[front - 1:front] in tuple("{,;") or "\n" in bare[front:start])
                                            or code.python and bare[inner] == "(" and re.compile(r"\s*=(?!=)").match(bare, end))
@@ -460,28 +471,31 @@ class Uses:
                 elif near and not _meanings.near(code, name, start) and not re.compile(r"[ \t]*:(?!=)").match(code.bare, end):
                     self._follow(other, start, end, path)
 
-    def _out(self, file: str, name: str, path: Path) -> None:
-        """All that other files do with what this one hands out under a name: "=" is what `module.exports =` gives."""
-        if (file, name, path) in self.seen:
-            return
-        self.seen.add((file, name, path))
+    def _out(self, file: str, name: str, path: Path, within: tuple[str, ...] = ()) -> None:
+        """Go on with what a file hands out under a name: "=" is what `module.exports =` gives. `within` are the modules that `path` leads through."""
+        if self._new((file, name, path), 0):
+            self.given.append((file, name, path, within))
+
+    def _taken(self, file: str, name: str, path: Path, within: tuple[str, ...]) -> None:
+        """All that other files do with what this one hands out."""
         for other in self.modules.importers.get("/" + _module_files.MODULE.sub("", file), ()):
             code = self.sources.read(other)
             for one, local in self.modules.taken(other).get(file, ()) if other != file else ():
-                if (way := self._way(file, name, path, *one.names[local], other)) is None:
-                    continue
+                if (way := self._way(file, name, path, *one.names[local], other)) is None or (whole := len(way) > len(path)) and file in within:
+                    continue  # Two modules that import each other: nobody writes `app.blog.app.blog`.
+                through = (*within, file) if whole else within
                 if one.exported:
-                    self._out(other, local, way)
+                    self._out(other, local, way, through)
                     continue
                 head, *rest = local.split(".")
                 place = next((given.start for given in _meanings.mentions(code, head) if one.start <= given.start < one.end), None)
                 if place is None:
                     self._stop(other, one.start)
-                self._name(other, head, place, (*rest, *way))
+                self._name(other, head, place, (*rest, *way), through)
             if name not in ("default", "=") and any(self.modules.file(star, other) == file for star in self.modules.stars(other)):
                 if code.python:
-                    self._mentioned(other, code, name, None, path)
-                self._out(other, name, path)
+                    self._mentioned(other, code, name, None, path, within)
+                self._out(other, name, path, within)
             for found in self.modules.required(other).get(file, ()) if code.script else ():
                 if found["how"] == "import" and word(code, before(code, found.start())) != "await":
                     self._stop(other, found.start())

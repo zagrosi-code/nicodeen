@@ -79,10 +79,8 @@ class Mounts(Whole):
         for name in groups:
             code = self.sources.read(name)
             for match in GO_FUNCTION.finditer(code.bare):
-                routers = {one["typed"] for one in _route_files.GO_MADE.finditer(match["takes"]) if one["typed"]}
+                routers = {name[0] for one in _route_files.GO_MADE.finditer(match["takes"]) for name in _go_routes.typed(match["takes"], one)}
                 takes = [part.split() for part in match["takes"].split(",") if part.strip()]
-                for own, after in reversed(list(zip(takes, takes[1:]))):  # `public, admin chi.Router` are two.
-                    routers.update(own if len(own) == 1 and after[0] in routers else ())
                 if routers:
                     self.takers[match["name"]].append((Part(name, None, match.start(), code.end(match.end() - 1) + 1), [own[0] if own[0] in routers else "" for own in takes]))
         for name in groups:
