@@ -46,13 +46,13 @@ class Whole(Lists):
     def _certain(self, file: str, at: int, on: str | None = None, seen: tuple[Hung, ...] = ()) -> bool:
         stands = self._on(file, at, on)
         held = [one for one in self._covering(file, at, stands) if one not in seen]
-        if len(seen) > DEEP or not all(one.sure and not self._late(file, at, one) and self._certain(one.near, one.at, one.on, (*seen, one)) for one in held):
+        word = self.routers.written(file, at) if on is None else on
+        if len(seen) > DEEP or any(self._handed_on(file, at, word, one) for one in held) or not all(one.sure and not self._late(file, at, one) and self._certain(one.near, one.at, one.on, (*seen, one)) for one in held):
             return False
         if self.routers.tabled(file, at) or at in self.joins.get(file, ()):
             return self._answers(file, at, held)
         if held and stands.name and all(one.router != stands.name and self._on(one.near, one.at, one.on) == stands for one in held):
             return True  # These are groups of the same router, and what becomes of that has been asked where they stand. None hangs on itself: `app.use("/shop", shop.app)`
-        word = self.routers.written(file, at) if on is None else on
         if self.routers.default(file, word):
             return not held
         made = self.routers.maker(file, word, at)

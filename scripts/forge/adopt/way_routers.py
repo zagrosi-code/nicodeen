@@ -21,6 +21,7 @@ from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_names as _script_names
 from ..security import script_routes as _script_routes
+from . import way_handlers as _handlers
 from . import way_holders as _holders
 from .way import Project
 
@@ -31,8 +32,6 @@ MAKES = re.compile(r"Router\b|\b(?:[eE]xpress|Application|Hono|OpenAPIHono|[fF]a
 EXPRESS = re.compile(r"\b(?:express|koa|koa-router|@koa/router)\b")
 GO_CALLS = re.compile(r"[\w.]+(?:\[[^\[\]\n]*\])?\(")
 GO_MAKES = re.compile(r"[\w.]+\.(?:NewRouter|NewServeMux|NewMux|Default|New)\(")
-GO_GIVES = re.compile(r"\breturn\b[ \t]*")
-GO_INSIDE = re.compile(r"\bfunc[ \t]*\([^{};\n]*\Z")  # What stands in front of a function that has no name.
 GO_OWN = re.compile(r"&?(?P<type>\w+)(?:\[[^\[\]\n]*\])?\{")  # `&Router{mux: chi.NewRouter()}`
 RETURNS = re.compile(r"(?<![\w$.])return\b")
 ARROW = re.compile(r"[^;{}]*?=>(?!\s*\{)")
@@ -42,6 +41,7 @@ JOINS = re.compile(r"(?<![\w.])(?P<name>[A-Za-z_]\w*(?:\.\w+)*)\s*\+(?![+=])|\b(
 SPREADS = re.compile(r"(?:(?<=[(,])\s*\*\*|\.\.\.)\s*([A-Za-z_$][\w$]*)")
 CALL = re.compile(r"\w\(")
 NAME = re.compile(r"[A-Za-z_]\w*(?:\.\w+)*\s*\Z")
+KEYED = re.compile(r"\s*\w+\s*:")
 HANGS = re.compile(r"\.\s*(?:route|mount|register|group|Route|Mount|Group|Handle|With|Subrouter)\s*\(")
 IN_FRONT = re.compile(r"(?:[\w$]+\s*\??\.\s*)*$")
 ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
@@ -272,7 +272,13 @@ class Routers:
 
     def default(self, file: str, word: str) -> bool:
         """Whether a router is the one that Go's `net/http` has itself, and that the project hands to nothing."""
-        return file.endswith(".go") and self.sources.go.imports(file).get(word) == "net/http" and not any(".DefaultServeMux" in text for text in self.sources.code.values())
+        return file.endswith(".go") and self.sources.go.imports(file).get(word) == "net/http" and self._served_itself
+
+    @functools.cached_property
+    def _served_itself(self) -> bool:
+        """Whether a program of Go serves the router that `net/http` has: `http.ListenAndServe(":8080", nil)`. A project that starts no server is for others to serve."""
+        texts = [text for name, text in self.sources.code.items() if name.endswith(".go") and "http" in text]
+        return not any(".DefaultServeMux" in text for text in texts) and (any(_go_routes.GO_SERVED.search(text) for text in texts) or not any("ListenAndServe" in text for text in texts))
 
     def made_at(self, file: str, start: int, name: str = "", place: int = -1) -> Made | None:
         """The router that a call makes which begins here, if that call says all of its address: `NestedSimpleRouter(users, "users")` stands below another's."""
@@ -320,8 +326,12 @@ class Routers:
     def _maker_go(self, file: str, word: str, at: int) -> Made | None:
         code, name = self.sources.read(file), word.rpartition(".")[2].strip()
         scope = _scanned_code.scope_at(self.go_scopes(file), name, at)
-        if scope.front:  # A group is a part of the router on which it stands: `r.Route("/orders", func(r chi.Router) {`
-            return self._maker_go(file, scope.front, scope.start - 1) if _go_routes.certain(code, scope, word, at) else None
+        if scope.front and _go_routes.certain(code, scope, word, at):  # A group is a part of the router on which it stands: `r.Route("/orders", func(r chi.Router) {`
+            return self._maker_go(file, scope.front, scope.start - 1)
+        if kept := self.kept(file, word, at):
+            return self._maker_go(kept[0], kept[1].front, kept[1].start - 1)
+        if scope.front:
+            return None
         if "." not in word and _meanings.near(code, name, at):
             if not (one := _meanings.giver(code, name, at)):
                 return None
@@ -333,6 +343,18 @@ class Routers:
             places = [(other, match.end() if match["key"] else _constants.value(there, match.end())) for other, there in near.items()
                       for match in re.finditer(rf"(?<!\w){re.escape(name)}(?:(?P<key>\s*:(?!=)\s*)|(?=[ \t]*(?:,[ \t]*[\w.*]+[ \t]*)*:?=(?!=)))", there.bare)]
         return self._made_go(*places[0], name) if len(places) == 1 and places[0][1] is not None else None
+
+    @functools.cache
+    def kept(self, file: str, word: str, at: int) -> tuple[str, _scanned_code.Scope] | None:
+        """The group that a type has under a name, with the file that gives it that, where the package does so once: `s.api = s.engine.Group("/api")`."""
+        *front, name = re.split(r"\s*\.\s*", word)
+        if not front or not (kind := self.sources.go.kind(front, file, at)) or not kind.own:
+            return None
+        given = [(other, match.end("name")) for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ()) if name in (there := self.sources.read(other)).words
+                 for match in re.finditer(rf"(?:\.\s*(?P<name>{name})[ \t]*(?:,[^=\n]*)?=(?!=)|(?<![\w.]){name}[ \t]*:(?![=:]))", there.bare)]
+        scope = next((one for one in self.go_scopes(given[0][0]) if one.front and one.given + len(name) == given[0][1]), None) if len(given) == 1 else None
+        there = self.sources.read(given[0][0]) if scope else None
+        return (given[0][0], scope) if scope and self.sources.go.kind(there.bare[there.begins(given[0][1]):scope.given].strip(" .\t").split("."), given[0][0], scope.given) == kind else None
 
     @functools.cache
     def _made_go(self, file: str, start: int, name: str, steps: int = 4) -> Made | None:
@@ -348,7 +370,7 @@ class Routers:
             return Made(file, start, code.end(call.end() - 1) + 1, False, name) if GO_MAKES.match(code.bare, start) and not own else None
         own, there, (at, *others) = places[0][0], self.sources.read(places[0][0]), [place for _, place in places]
         opened = there.bare.find("{", at)
-        given = [match.end() for match in GO_GIVES.finditer(there.bare, opened, there.end(opened)) if not any(GO_INSIDE.search(there.bare, opened, one) for one in there.around(match.start()) if one > opened)]
+        given = [one.start("what") for one in _handlers.returned(there, opened)]
         if others or len(given) != 1:
             return None
         word = re.compile(r"\w+(?=[ \t]*[\n}])").match(there.bare, given[0])
@@ -393,6 +415,8 @@ class Routers:
         """Whether a type of Go gives a member of it something only where it makes a group: in a method that takes what the group does, or in a new one."""
         for name in (name for name, text in self.sources.code.items() if name.endswith(".go") and member in text):
             code = self.sources.read(name)
+            if any(parts and not KEYED.match(code.bare, *parts[0]) for made in re.finditer(rf"(?<![\w.]){kind}(?:\[[^\[\]\n]*\])?\{{", code.bare) if (parts := code.parts(made.end() - 1))):
+                return False  # `Mux{http.NewServeMux(), "/v1"}`
             for match in re.finditer(rf"(?<!\w){member}\s*(?:(?P<key>:(?!=))|\+?=(?!=))", code.bare):
                 head = _go_names.FUNCTION.match(code.bare, code.bare.rfind("\nfunc", 0, match.start()) + 1)
                 if not head or head["type"] != kind or PurePosixPath(name).parent.as_posix() != folder or not match["key"] and "func(" not in code.bare[head.start("open"):code.end(head.start("open"))]:

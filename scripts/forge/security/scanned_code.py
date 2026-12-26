@@ -6,7 +6,7 @@ import functools
 import hashlib
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -84,6 +84,7 @@ class Code:
         self.known: dict[str, list[tuple[str, int, int]]] = {}  # What `constants` found of the names in it,
         self.meant: dict[str, Reaches] = {}  # and what `meanings` did,
         self.listed: dict[int, str] = {}  # also of what stands in front of a comma.
+        self.elsewhere: Callable[[str], bool] = lambda name: False  # Whether another file may give a name of this one another value, as in a package of Go.
 
     def line(self, at: int) -> int:
         return bisect_right(self._starts, at)

@@ -13,10 +13,12 @@ from ..security import addresses as _addresses
 from ..security import constants as _constants
 from ..security import meanings as _meanings
 from ..security import module_files as _module_files
+from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security import script_names as _script_names
 from ..security import script_routes as _script_routes
 from ..security.meanings import before, behind
+from . import way_handlers as _handlers
 from . import way_holders as _holders
 from . import way_words as _words
 from .way_holders import Holder, word
@@ -91,7 +93,8 @@ class Uses(Names):
             elif one.how == "name":
                 self._name(file, one.name, one.start, own)
             elif one.name in ("ServeHTTP", "__call__"):  # Whatever has this method can be hung up in place of the router.
-                self._stop(file, one.start)
+                if one.name == "__call__" or self.hangers.may_hang(self.sources.go.named(one.kind, file)):
+                    self._stop(file, one.start)
             else:
                 self._member(file, one.name, own, self.sources.go.named(one.kind, file) if one.kind else None, self.members.owner(file, one.start))
 
@@ -170,6 +173,8 @@ class Uses(Names):
                     self._stop(file, end)  # `const api = app.basePath("/api")` has an address that the routes on it don't show.
                 elif (spans or name == "withTypeProvider") and name in _words.SAME[kind] and not (name == "get" and len(spans) == 1 and TEXT.match(bare, spans[0][0])) or name == "basePath" and code.script and len(spans) == 1 and PLAIN.fullmatch(code.text, *spans[0]) or name == "prefix" and code.script and opening in _script_routes.prefixed(code):
                     end = close
+                elif kind == ".go" and opening >= 0 and start == self.made.start and file == self.made.file and name in (*_route_files.GO_GROUPS, "Subrouter"):
+                    end = close  # `mux.NewRouter().PathPrefix("/api").Subrouter()`: the group is all that anybody has of it.
                 elif name in _words.KEEPS or name == "ServeHTTP":
                     if not self._asked(file, code, start, opening, path):
                         self._stop(file, end)
@@ -275,14 +280,20 @@ class Uses(Names):
         key = KEYWORD.match(code.bare, *spans[number]) if code.python else None
         if not called or start != (key.end() if key else spans[number][0]) or behind(code, end) < spans[number][1]:
             self._stop(file, start)
+        if code.suffix == ".go" and called in ("http.HandlerFunc", "HandlerFunc"):  # The same function, as a type that others take.
+            self._follow(file, begins, code.closing[opening] + 1, path)
+            return
         if place := self._place(file, code, begins, opening, called):
             there = self.sources.read(place[0])
+            if not path and code.suffix == ".go" and _handlers.wraps(there, place[1], number):
+                self._follow(file, begins, code.closing[opening] + 1, path)
+                return
             self._hold(place[0], _holders.takers(there, place[1], number, key[1] if key else ""), path, place[1])
             if code.python and _script_names.CLASS.match(there.bare, place[1]):  # What it makes can answer in place of the router.
                 self._follow(file, begins, code.closing[opening] + 1, (THING,))
             return
         self.keys.update(one for one in (*path, key[1] if key else "") if isinstance(one, str))
-        own, placed = self._own(file, code, begins, called), self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(_addresses.PLACED.search(code.text, start, end))
+        own, placed = self._own(file, code, begins, called), last == "StripPrefix" or self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(_addresses.PLACED.search(code.text, start, end))
         if own and last in self.sources.defined:
             self._stop(file, start)
         if last in _words.STARTS or last in _words.TOLD or last in _words.SERVES and not placed or code.suffix == ".go" and last in _words.HANDLES:

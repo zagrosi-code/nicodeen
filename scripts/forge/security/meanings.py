@@ -454,6 +454,8 @@ def near(code: Code, name: str, at: int | None = None, among: list[Given] | None
     held = [one for one in (among if among is not None else mentions(code, name) if at is None else mentions(code, name).over(at)) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
                                                                         else (one.first, one.last) == WHOLE)]
     own = [one for one in held if one.own]
+    if code.suffix == ".rs" and (hides := max((one for one in own if not one.kept), key=lambda one: one.first, default=None)):
+        return [one for one in held if one.start >= hides.start]  # A new `let`, or what a function takes, hides all that had its name before.
     if len(own) == 1 and own[0].kept:  # What another function does there with a name cannot change this one.
         held = [one for one in held if one.own or not _elsewhere(code, one.start, at)]
     return held
@@ -489,8 +491,7 @@ def giver(code: Code, word: str, at: int | None = None) -> Given | None:
 
 def place(code: Code, word: str, at: int | None = None) -> int:
     """Where that one place is, -1 where it is not certain."""
-    found = giver(code, word, at)
-    return found.start if found else -1
+    return found.start if (found := giver(code, word, at)) else -1
 
 
 def scopes_of(scopes: list[Scope], name: str, given: int) -> list[Scope]:

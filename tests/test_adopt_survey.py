@@ -543,7 +543,7 @@ def test_what_cannot_be_read_is_said(tmp_path):
     assert [gap.partition(" are ")[0] for gap in gaps] == ["Rails routes", "Screens of a native app", "Commands and jobs of a shell script", "No way in was found: start from what the README tells people to run or call."]
     assert gaps[2].endswith("read what each argument does in run.sh.")
     write(tmp_path, {"r.go": 'package r\nfunc run() {\n\tg.GET("/health", health)\n\tplugins.Start(db, g.Group("/plugin/:id"), log)\n}\n'})
-    assert "Routes that are added to a group elsewhere are not in this list: read what is hung below it in r.go." in forge.adopt_ways.find(tmp_path)[2]
+    assert "Routes that a function or a package adds elsewhere are not in this list: read what is handed a router in r.go." in forge.adopt_ways.find(tmp_path)[2]
 
 
 def test_commands_that_only_the_running_program_adds_are_told(tmp_path):
@@ -572,7 +572,7 @@ def test_a_plugin_whose_routes_are_not_read_is_named(tmp_path):
     write(tmp_path, {"package.json": '{"private": true, "dependencies": {"fastify": "5"}}', "app.js": "const fastify = require('fastify')();\nfastify.register(require('./orders'), { prefix: '/orders' });\nfastify.get('/status', status);\n",
                      "orders.js": "module.exports = async (f) => {\n  f.get('/', list);\n};\n"})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
-    assert [way.name for way in ways] == ["GET /status"] and "Routes that are added to a group elsewhere are not in this list: read what is hung below it in orders.js." in gaps
+    assert [way.name for way in ways] == ["GET /status"] and "Routes that a function or a package adds elsewhere are not in this list: read what is handed a router in orders.js." in gaps
 
 
 SHOP = {

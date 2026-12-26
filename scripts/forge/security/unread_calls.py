@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 import re
 
 from .caller_checks import Door
+from .go_routes import GO_SERVED
 from .project_code import Sources
 from .python_routes import ADDED, DECORATOR, DJANGO_FILE, django_answers, django_parts, tables
 from .route_files import JS, METHODS
@@ -28,10 +29,11 @@ HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app)\s*\.\s*route\s*(?P<open>
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
 GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
+GO_HIDDEN = re.compile(r"\b_\s+\"(net/http/pprof)\"|\.Use\(\s*\w+\.(Heartbeat)\(|\.Use\(\s*(healthcheck)\.New\(")  # What an import adds to Go's own router, and what answers in front of all routes.
 NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse)(?P<open>\()|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
 RUST_LISTED = re.compile(r"\.\s*routes\s*\(\s*(?:\w+::)*(?P<what>routes!)")
 HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\bRoute\(|\bweb\.|\)\(|" + DJANGO_FILE.pattern), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
-         ".go": re.compile(rf"{GO_FRAMES}|\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc)\(\s*\"/|{GO_NEW.pattern}\s*\"/"), **dict.fromkeys(JS, re.compile(rf"\.route\((?=\s*[A-Za-z_$][\w$.]*\s*\))|{NEST.pattern}"))}
+         ".go": re.compile(rf"{GO_FRAMES}|\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc)\(\s*\"/|{GO_NEW.pattern}\s*\"/|{GO_HIDDEN.pattern}"), **dict.fromkeys(JS, re.compile(rf"\.route\((?=\s*[A-Za-z_$][\w$.]*\s*\))|{NEST.pattern}"))}
 RUST_MARK = re.compile(r"^[ \t]*#\[(?:\w+::)*(?P<verb>\w+)(?P<open>\()\s*\"", re.MULTILINE)
 Read = Callable[[int, int], bool]  # Whether a route was read between these two places.
 Call = tuple[int, str]
@@ -116,8 +118,12 @@ def _nest(code: Code, read: Read) -> Iterator[Call]:
             yield call.start(), call["verb"] or call["own"]
 
 
-def _go(code: Code, read: Read) -> Iterator[Call]:
-    """The routes of Go on a router that a function gives: `staff := admins(r)` and then `staff.GET("/orders", list)`, or `s.admins().GET("/orders", list)`."""
+def _go(code: Code, read: Read, served: bool) -> Iterator[Call]:
+    """The routes of Go on a router that a function gives: `staff := admins(r)` and then `staff.GET("/orders", list)`, or `s.admins().GET("/orders", list)`.
+    And those that a package adds, of which the code only names the package."""
+    for hidden in GO_HIDDEN.finditer(code.text):
+        if served or not hidden[1]:
+            yield hidden.start(), hidden[1] or hidden[2] or hidden[3]
     framed = re.search(GO_FRAMES, code.text)
     for call in GO_ROUTE.finditer(code.bare):
         opening = call.start("open")
@@ -132,6 +138,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
     for door in doors:
         by_file.setdefault(door.file, []).append(door)
     listed = any(door.opening is not None and sources.read(door.file).bare[door.opening] == "{" for door in doors)  # `[{ method, path, handler }, …]`
+    served = any(name.endswith(".go") and GO_SERVED.search(text) for name, text in sources.code.items())
     for name in sources.code:
         suffix = PurePosixPath(name).suffix.lower()
         own = by_file.get(name, [])
@@ -146,7 +153,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
             return at < len(openings) and openings[at] <= end or bool(lines) and not lines.isdisjoint(range(code.line(start), code.line(end) + 1))
 
         if suffix == ".go" or suffix in JS:
-            calls = [*_chained(code, openings, read), *(_go if suffix == ".go" else _nest)(code, read), *(() if listed and suffix in JS else _handed(code, read))]
+            calls = [*_chained(code, openings, read), *(_go(code, read, served) if suffix == ".go" else _nest(code, read)), *(() if listed and suffix in JS else _handed(code, read))]
         else:
             calls = _python(code, read) if suffix == ".py" else _rust(code, openings, read)
         if some := list(dict.fromkeys(called for _, called in sorted(set(calls)))):

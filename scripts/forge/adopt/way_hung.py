@@ -80,9 +80,9 @@ class Hangers:
         self.idle: set[tuple[object, ...]] = set()  # Uses of a router in which nothing happens to it, `self.router.get(…)`, whichever one it is.
 
     def addresses(self, door: Door) -> list[str]:
-        """Each address under which a route answers, with a slash at its end where it answers with that alone."""
-        found = self._addresses(door)
-        return [one if one.endswith("/") else f"{one}/" for one in found] if self._strict(door.file) and self._written(door).endswith("/") else found
+        """Each address under which a route answers, with a slash at its end where the project writes `/orders/`, or `/` in a framework that answers with that alone."""
+        found, written = self._addresses(door), self._written(door)
+        return [one if one.endswith("/") else f"{one}/" for one in found] if written.endswith("/") and (len(written) > 1 or self._strict(door.file)) else found
 
     def _written(self, door: Door) -> str:
         """The address of a route as the code writes it there."""
@@ -90,7 +90,7 @@ class Hangers:
         if at is None or code.bare[at] != "(":
             return door.path
         if door.file.endswith(".rs"):  # Where this is the call that names what answers: `.route("/", web::get().to(list))`
-            return code.text[code.start(door.line):at].rpartition('"')[0]
+            return code.text[code.start(door.line):at].rpartition('"')[0].rpartition('"')[2]
         return next((paths[0] for span in code.parts(at)[:2] if (paths := _addresses.addresses(code, *span, False)) and paths[0].startswith("/")), "")
 
     @functools.cache
@@ -180,7 +180,11 @@ class Hangers:
         word, start = (on, 0) if on is not None else (self.routers.written(file, at), code.before(at)[1])
         name = re.split(r"\W+", word)[-1]
         if file.endswith(".go"):  # A group is a part of the router on which it stands.
-            return On(file, _scanned_code.scope_at(self.routers.go_scopes(file), name, at).on or name)
+            root = scope = _scanned_code.scope_at(scopes := self.routers.go_scopes(file), name, at)
+            while root.front:
+                root = _scanned_code.scope_at(scopes, root.front.rpartition(".")[2], root.start - 1)
+            kept = self.routers.kept(file, word, at) if not scope.front else None
+            return On(kept[0], name, kept[1].given) if kept else On(file, scope.on or name, root.given)
         if file.endswith(".py") and name == "router" and (front := APP_ROUTER.search(code.bare, max(0, start - 100), start)):
             word = front["on"]
         if word or file.endswith(".py"):
@@ -211,6 +215,10 @@ class Hangers:
                 found[match["name"]] = found[match.start("name")] = self.project.known(f"/{given.lstrip('/')}", file, match.end()), match["maker"] != "Api"  # Which the door finder does not know.
             elif match["maker"].endswith("amespace") and (own := _addresses.addresses(code, *code.parts(match.start("open"))[0], True)):
                 found[match["name"]] = found[match.start("name")] = f"/{own[0].strip('/')}", False  # `Namespace("carts")`
+        if file.endswith(".go"):
+            for scope in self.routers.go_scopes(file):  # Only for a group that a type keeps: in its reach the door finder has put this in front.
+                found.setdefault(scope.given, (self.project.known(scope.prefix, file, scope.given) if scope.front else "", False))
+            return found
         if PurePosixPath(file).suffix.lower() in _route_files.JS:
             found = {key: (self.project.known(scope.prefix, file, opening), True) for scope, opening, _ in _script_routes.script_scopes(code) if scope.prefix
                      for key in ((scope.name, scope.given) if scope.name else (str(opening),))}

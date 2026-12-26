@@ -38,12 +38,13 @@ FILE_ROUTES = tuple((re.compile(place), prefix, answers, re.compile(needs)) for 
      r"\A(?![\s\S]*\bmodule\.exports\s*=\s*(?:async\s+)?(?:function\b\s*\w*\s*)?\(?\s*(?:app|router|server|fastify)\b)[\s\S]*\b(?:_?req|request|VercelRequest)\b")))
 OWN_TEST = re.compile(r"[._](?:test|spec)s?\.\w+$|(?:^|/)__(?:tests|mocks)__/")
 PYTHON_ROUTERS = re.compile(r"^[ \t]*(?:self\.)?(?P<name>\w+)\s*(?::[^=\n]+)?=\s*(?:\w+\.)*(?:\w*(?:Router|Blueprint)|FastAPI|Flask|Quart|Sanic|NinjaAPI|Namespace|namespace|RouteTableDef)(?P<open>\()", re.MULTILINE)
-_GO_GROUPS, _GO_NEW = "Group|Party|PathPrefix", "NewRouter|NewServeMux|NewMux|Default|New"
-GO_MAKER = re.compile(rf"(?P<on>[\w.]+)\.(?:(?P<group>{_GO_GROUPS})|{_GO_NEW})(?P<open>\()")
-GO_MADE = re.compile(rf"(?:^|[;{{])[ \t]*(?:(?:var|if)[ \t]+)?(?P<names>[\w.]++(?:[ \t]*,[ \t]*[\w.]++)++)[ \t]*:?=(?=[^\n;]*?\.(?:{_GO_GROUPS}|{_GO_NEW})\()"
+GO_GROUPS = ("Group", "Party", "PathPrefix")
+_GO_GROUPED, _GO_NEW = "|".join(GO_GROUPS), "NewRouter|NewServeMux|NewMux|Default|New"
+GO_MAKER = re.compile(rf"(?P<on>[\w.]+)\.(?:(?P<group>{_GO_GROUPED})|{_GO_NEW})(?P<open>\()")
+GO_MADE = re.compile(rf"(?:^|[;{{])[ \t]*(?:(?:var|if)[ \t]+)?(?P<names>[\w.]++(?:[ \t]*,[ \t]*[\w.]++)++)[ \t]*:?=(?=[^\n;]*?\.(?:{_GO_GROUPED}|{_GO_NEW})\()"
                      rf"|\b(?P<name>\w+)\s*:?=\s*{GO_MAKER.pattern}"
                      r"|\b(?P<typed>\w+)\s+\*?(?:\w+\.(?:Router|RouterGroup)|chi\.Mux|gin\.\w*(?:Engine|Group|Router|Routes)|echo\.(?:Echo|Group)|http\.ServeMux|fiber\.App)\b"
-                     r"|\b(?P<outer>\w+)\.(?:Route|Group)(?P<inside>\()(?:[^{}()]|\([^{}()]*\))*?\bfunc\(\s*(?:(?P<inner>\w+)\s|\)\s*\{)", re.MULTILINE)
+                     r"|\b(?P<outer>\w+)(?:\.With\((?:[^{}()]|\([^{}()]*\))*\))*\.(?:Route|Group)(?P<inside>\()(?:[^{}()]|\([^{}()]*\))*?\bfunc\(\s*(?:(?P<inner>\w+)\s|\)\s*\{)", re.MULTILINE)
 ROUTE_CALL = re.compile(r"\.\s*(?:get|post|put|patch|delete|GET|POST|PUT|PATCH|DELETE)\(\s*[\"'`]/")
 
 

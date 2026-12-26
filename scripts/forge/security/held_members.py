@@ -115,6 +115,8 @@ def names_entry(code: Code, start: int, end: int) -> bool:
 def text_of(code: Code, name: str, at: int | None = None) -> str | None:
     """The text of a name as `constants.text_of` reads it, None where the file may give the object that holds it another one."""
     found, (head, *rest) = _constants.text_of(code, name, at), re.split(r"\.|::", name)
+    if found is not None and code.suffix == ".go" and all((one.first, one.last) == _meanings.WHOLE for one in _meanings.near(code, head, at)) and code.elsewhere(head):
+        return None  # `flag.StringVar(&prefix, …)` in another file of the package.
     if found is None or not rest or head in _constants.OWN or not (code.script or code.python) or re.search(rf"\benum\s+{re.escape(head)}\b", code.bare):
         return found
     try:

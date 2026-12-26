@@ -11,7 +11,7 @@ from . import meanings as _meanings
 from .addresses import addresses, join_address
 from .caller_checks import Door
 from .project_code import Sources
-from .route_files import GO_MADE, GO_MAKER, VERBS
+from .route_files import GO_GROUPS, GO_MADE, GO_MAKER, VERBS
 from .constants import block_around, value
 from .scanned_code import Code, Scope, scope_at
 
@@ -24,6 +24,8 @@ GO_METHOD = re.compile(r"^(?:\w+\.Method(\w+)|\"([A-Z]+)\")$")
 GO_NAMED = re.compile(r"\"([A-Za-z]+)\"|\bMethod([A-Z][a-z]+)\b")
 GO_ADDS = re.compile(r"labstack/echo|gofiber/fiber")  # Whose routers have an `Add(method, path, handler)`. A cache has one as well.
 GO_WRITTEN = re.compile(r"([A-Z]+)[ \t]+(?=\S)")  # Go's own server: "DELETE /orders/{id}".
+GO_HOST = re.compile(r"\A(?:(?:[\w-]+\.)+[\w-]+|localhost)(?::\d+)?(?=/)")  # and "api.example.com/orders".
+GO_SERVED = re.compile(r"\b(?:ListenAndServe(?:TLS)?|Serve(?:TLS)?)\(.*,\s*nil\s*\)|\bhttp\.Server\{")  # Go's own router, to which `http.HandleFunc` adds.
 _WORD = re.compile(r"[\w.]+")
 _BESIDE = re.compile(r"(?:(?<![\w.*\])}])(?<!\w[ \t])\w+\s*,\s*)+\Z")  # `public, ` in front of `admin chi.Router`, and not the type in `db Store, admin chi.Router`.
 
@@ -72,6 +74,16 @@ def _named(code: Code, match: re.Match[str]) -> list[tuple[int, int, str, re.Mat
     return found
 
 
+def grouped(code: Code, opening: int, loose: bool = True, alone: bool = False) -> tuple[str, int]:
+    """The address of the group that a call makes, together with those that are made of it at once unless it stands `alone`, and where the last such call ends:
+    `r.Group("/api").Group("/v1")`, `r.PathPrefix("/api").Subrouter()`."""
+    path, close = "", code.end(opening) + 1
+    for link, opened in ((GO_GROUPS[0], opening), *((link, opened) for link, _, opened in (() if alone else code.links(close)))):
+        if link in GO_GROUPS and (spans := code.parts(opened)):
+            path, close = join_address(path, "".join(addresses(code, *spans[0], loose)[:1])), code.end(opened) + 1
+    return path, close
+
+
 def go_scopes(code: Code) -> list[Scope]:
     """The routers and groups that a file makes or is given, each with the address it begins with there."""
     text, bare = code.text, code.bare
@@ -87,10 +99,10 @@ def go_scopes(code: Code) -> list[Scope]:
             on = front.rpartition(".")[2]
             parent = scope_at(scopes, on, start)
             held = parent.asks if parent.asks and certain(code, parent, front, start) else ""
-            spans = code.parts(opening) if group else []
-            path = "".join(addresses(code, *spans[0], bool(parent.end or GO_ROUTERS.match(on)))[:1]) if spans else ""
+            first = opening if group else next((opened for link, _, opened in code.links(code.end(opening) + 1) if link in GO_GROUPS), None)  # `mux.NewRouter().PathPrefix("/api")`
+            path, close = ("", opening) if first is None else grouped(code, first, not group or bool(parent.end or GO_ROUTERS.match(on)), bool(inside))
             # A group of routes: what its making asks holds for all of them, also behind the function that adds them, as in `m.Group("/orders", func() {…}, signedIn)`.
-            asks = held + (" ".join(text[slice(*span)] for span in spans if span[0] > match.end()) if inside else text[made.start("on"):code.end(opening) + 1] if group else "")
+            asks = held + (" ".join((text[match.end("outer"):opening], *(text[slice(*span)] for span in code.parts(opening) if span[0] > match.end()))) if inside else text[made.start("on"):close] if group else "")
             scopes.append(Scope(start, end, own, join_address(parent.prefix, path) if path else parent.prefix, asks, (parent.on or on) if group else own,
                                 bool(parent.end and parent.made) if group else True, given, front if group else ""))
     return scopes
@@ -106,12 +118,14 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             continue
         links = [(link, at, opening, code.parts(opening)) for link, at, opening in code.links(match.end())]
         named = [verb or word for link, _, opening, _ in links if link == "Methods" for word, verb in GO_NAMED.findall(text, opening, code.end(opening))]
-        path = next((one for link, _, _, spans in links if link in ("Path", "PathPrefix", "Combo") and spans for one in addresses(code, *spans[0], True)), None)
-        asks, under = scope.asks if scope.asks and certain(code, scope, match["on"], match.start()) else "", scope.prefix
+        made = max((number for number, (link, *_) in enumerate(links, 1) if link == "Subrouter"), default=0)  # `r.PathPrefix("/api").Subrouter().HandleFunc("/orders", list)`
+        hung, *own = [[one for link, _, _, spans in part if link in ("Path", "PathPrefix", "Combo") and spans for one in addresses(code, *spans[0], True)] for part in (links[:made], links[made:])]
+        path = next(iter(*own), None)
+        asks, under = scope.asks if scope.asks and certain(code, scope, match["on"], match.start()) else "", functools.reduce(join_address, hung, scope.prefix)
         for link, at, opening, spans in links:
             several = link == "Methods" and len(spans) > 1 and re.match(r"[\"`][/\"`]", text[spans[1][0]:])  # `m.Methods("GET, HEAD", "/orders", list)`
             if link not in GO_DOORS and not several or not spans:  # `g.Group("/user").Use(requireAdmin).POST("", create)` makes its group on the way.
-                under = join_address(under, "".join(addresses(code, *spans[0], True)[:1])) if link == "Group" and spans else under
+                under = join_address(under, "".join(addresses(code, *spans[0], True)[:1])) if link in ("Group", "Party") and spans else under
                 asks += text[at:code.end(opening) + 1] if link in ("With", "Group", "Use", "Combo") else ""
                 continue
             verbs = re.findall(r"[A-Z]+", text[slice(*spans[0])]) if several else [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
@@ -119,11 +133,12 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])):
                 continue
             rest = spans[1:] if verbs or link in ("Handle", "Add", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
-            found = [path] if path is not None else addresses(code, *rest[0], known) if len(rest) > 1 else []
+            found = [path] if path is not None else addresses(code, *rest[0], known or link in ("Handle", "HandleFunc") and bare[rest[0][0]] in "\"`") if len(rest) > 1 else []
             behind = sources.follow(name, code, rest if path is not None else (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
             for one in found:
                 said = GO_WRITTEN.match(one)
                 written, address = (said[1], one[said.end():]) if said else ("", one)
+                address = GO_HOST.sub("", address) if link in ("Handle", "HandleFunc") else address
                 call = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, idle=behind.idle), behind.text)))
                 for verb in [written] if written in VERBS else verbs or [verb.upper() for verb in named] or [GO_DOORS[link]]:
                     yield Door(verb, join_address(under, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing, opening=opening)

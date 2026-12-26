@@ -124,9 +124,13 @@ class RustUses(Uses):
             if re.search(r"\bServiceConfig\b", kind) and around:
                 self._function(file, around["name"], around.start())
                 return
+        again = re.compile(rf"{name}\s*\.")
+        for one in held:  # `let routes = routes.nest(…)` goes on with the router that it hides.
+            if one.own and one.how == "assigned" and (value := _constants.value(code, one.end)) is not None and again.match(code.bare, value):
+                held += [other for other in _meanings.near(code, name, value) if other.how != "declared" and other not in held]
         values = [_constants.value(code, one.end) if one.how == "assigned" else None for one in held]
         served = [value is not None and bool(TOPS.match(code.bare, value)) for value in values]
-        known = [value is not None and bool(top or re.compile(rf"{name}\s*\.").match(code.bare, value) or self._plain(file, code, value)) for value, top in zip(values, served)]
+        known = [value is not None and bool(top or again.match(code.bare, value) or self._plain(file, code, value)) for value, top in zip(values, served)]
         if re.search(r"\bRocket\b", kind) or any(served) and all(known):
             self.served = True
         elif re.search(r"\bRouter\b", kind) or known and all(known):
@@ -173,7 +177,7 @@ class RustUses(Uses):
             if first <= start < last and start != at and code.bare[front - 1:front] != "." and code.bare[front - 2:front] != "::" and not re.compile(r"\s*::?").match(code.bare, end):
                 if start in given and given[start].how == "unclear":
                     self._stop(file, start)
-                if start not in given:
+                if start not in given and any(one.start == at for one in _meanings.near(code, name, start)):  # And no new `let` hides it there.
                     self._follow(file, start, end, ())
 
     def _argument(self, file: str, code: _scanned_code.Code, opening: int, start: int, end: int, path: Path) -> None:

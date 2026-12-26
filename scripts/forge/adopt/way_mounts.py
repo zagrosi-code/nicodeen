@@ -6,13 +6,11 @@ is not certain, `whole` says so of the route, and `lost` names the calls that ha
 
 from __future__ import annotations
 
-from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 
 from ..security import addresses as _addresses
 from ..security import constants as _constants
-from ..security import go_routes as _go_routes
 from ..security import held_members as _held_members
 from ..security import meanings as _meanings
 from ..security import project_code as _project_code
@@ -24,11 +22,11 @@ from ..security import script_names as _script_names
 from ..security import script_routes as _script_routes
 from . import way_plugins as _way_plugins
 from .way import Project
+from .way_go import GoMounts
 from .way_hung import Part
 from .way_lists import FILE, TAKES
 from .way_routers import PY_ROUTER
 from .way_routers import given as _given
-from .way_whole import Whole
 
 SCRIPT = re.compile(r"\.\s*(?P<how>use|route|register|group)\s*(?P<open>\()")
 PYTHON = re.compile(r"\.\s*(?P<how>include_router|register_blueprint|add_namespace|add_router|add_routes|add_subapp|mount)\s*(?P<open>\()|\b(?P<table>(?:re_)?path|url|Mount)\s*(?P<opened>\()")
@@ -49,44 +47,27 @@ JOINED = re.compile(r"(?P<name>\w+)\.init_app\s*(?P<open>\()\s*(?:app\s*=\s*)?(?
 LANGUAGES = re.compile(r"(?<![\w.])i18n_patterns\s*(?P<open>\()")
 URLS = re.compile(r"(?:self\.)?(?P<word>\w+(?:\.\w+)*?)\.(?:get_)?urls\b")
 CONFIGURED = r"[\w.]*\bget_app_config\(\s*[\"'](?P<label>\w+)[\"']\s*\)"
-GO_FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\((?P<takes>[^{}]*?)\)[^{}\n]*\{", re.MULTILINE)
-GO_CALL = re.compile(r"(?:(?<![\w.])(?P<word>[A-Za-z_]\w*(?:\.\w+)*)|(?<=[)}])\s*\.\s*(?P<last>\w+))\s*(?P<open>\()")  # `users.Register(`, and the last of `users.New(db).Register(`
-GO_STRIPPED = re.compile(r"http\.StripPrefix\s*(?P<open>\()")
-GO_GROUP = re.compile(r"(?P<on>\w+(?:\.\w+)*?)(?:\.(?:Group|PathPrefix|Party)\s*(?P<open>\()|\s*$)")
-GO_KEPT = re.compile(r"\b(?P<name>\w+)\s*:?=\s*func\(\s*\)\s*(?P<open>\{)")  # `addLines := func() {`
-GO_HANDED = re.compile(r"[(,]\s*\w+\.Group(?P<open>\()\s*\"[^\"\n]*\"\s*\)\s*[,)]")
 ALLOWED = re.compile(r"[\w$.]+\.allowedMethods\s*\(")  # Of Koa, which answers for the methods that no route has.
 KOA = re.compile(r"(?P<on>[\w$.]+)\.(?:routes|middleware)")  # What a router of Koa gives for the app to use.
 CALLED = re.compile(r"(?:(?<![\w$.])(?P<word>[A-Za-z_$][\w$]*(?:\.[\w$]+)*)|\brequire\(\s*[\"'`](?P<path>[^\"'`\n]+)[\"'`]\s*\)(?:\.default)?)\s*$")
 TEXT = re.compile(r"get(?:OrThrow|String)?|join|resolve|concat|String|toString|format|replace\w*|trim|str|string|env|\w*(?:[pP]refix|[pP]ath|[uU]rl|URL|[bB]ase|[rR]oot)|[A-Z][A-Z\d]*_[A-Z\d_]+")  # Names of what gives a text, and no function.
 RUST_WEB = re.compile(r"\b(?:axum|actix_web|rocket)\b")
 RUST_NAME = re.compile(r"(?:self\.)?(?:\w+::)*\w+(?![\w!:])")
-LET = re.compile(r"\blet\s+(?:mut\s+)?$")
 RUST_MADE = re.compile(r"(?P<type>(?:\w+::)*[A-Z]\w*)::\w+\s*(?P<open>\()")  # `orders::Api::new().router()`
 RUST_LISTED = re.compile(r"(?:\w+::)*routes!\s*(?P<open>[\[(])")
 
 
-class Mounts(Whole):
+class Mounts(GoMounts):
     """Where every router of a project hangs, as the code of each language says it."""
 
     def __init__(self, project: Project) -> None:
         super().__init__(project)
-        self.takers: dict[str, list[tuple[Part, list[str]]]] = defaultdict(list)  # Go's functions that are given a router, with the names of what they take.
         readers = {".py": self._python, ".rs": self._rust, **dict.fromkeys(_route_files.JS, self._script)}
         for name, text in self.sources.code.items():
             suffix = PurePosixPath(name).suffix.lower()
             if suffix in readers and (USED[suffix].search(text) if suffix in USED else any(word in text for word in SCRIPT_USED)):
                 readers[suffix](name, self.sources.read(name))
-        groups = [name for name, text in self.sources.code.items() if name.endswith(".go") and (_route_files.GO_MADE.search(text) or GO_HANDED.search(text))]
-        for name in groups:
-            code = self.sources.read(name)
-            for match in GO_FUNCTION.finditer(code.bare):
-                routers = {name[0] for one in _route_files.GO_MADE.finditer(match["takes"]) for name in _go_routes.typed(match["takes"], one)}
-                takes = [part.split() for part in match["takes"].split(",") if part.strip()]
-                if routers:
-                    self.takers[match["name"]].append((Part(name, None, match.start(), code.end(match.end() - 1) + 1), [own[0] if own[0] in routers else "" for own in takes]))
-        for name in groups:
-            self._go(name, self.sources.read(name))
+        self.read_go()
         self._gather()
 
     def _bound(self, code: _scanned_code.Code, start: int, end: int) -> bool:
@@ -373,70 +354,6 @@ class Mounts(Whole):
         files = [name for name, text in self.sources.code.items() if name.endswith(".py") and "Config" in text and (said.search(text) or last.search(text) and not re.search(r"^\s+label\s*=", text, re.MULTILINE))]
         return Part(files[0]) if len(files) == 1 else None
 
-    def _go(self, name: str, code: _scanned_code.Code) -> None:
-        """`users.Register(api.Group("/users"))`, `r.Mount("/users", users.Routes())`, `r.Route("/users", users.Routes)` and `m.Group("/users", addUsers)`."""
-        scopes = self.routers.go_scopes(name)
-
-        def within(on: str, at: int) -> _scanned_code.Scope:
-            return _scanned_code.scope_at(scopes, on.rpartition(".")[2], at)
-
-        kept = {}  # The functions that one keeps for itself, each with the router to which it adds.
-        for made in GO_KEPT.finditer(code.bare) if ".Group(" in code.bare else ():
-            if used := _go_routes.GO_ON.search(code.bare, made.end(), end := code.end(made.start("open"))):
-                kept[made["name"]] = Part(name, None, made.start(), end + 1), used["on"]
-        followed = set()
-        for call in GO_CALL.finditer(code.bare):
-            on, _, own = (call["word"] or call["last"]).rpartition(".")
-            if own not in self.takers and own not in ("Mount", "Route", "Group", "Handle") and call["word"] not in kept or re.search(r"\bfunc\s+(?:\([^)\n]*\)\s*)?$", code.bare[max(0, call.start() - 200):call.start()]):
-                continue
-            spans, front = code.parts(call.start("open")), within(on, call.start())
-            if own in ("Mount", "Route", "Handle") and len(spans) == 2 and (front.end or _go_routes.GO_ROUTERS.match(front.name)):
-                stripped = GO_STRIPPED.match(code.bare, *spans[1])  # `mux.Handle("/api/", http.StripPrefix("/api", api))`
-                path, hung = (code.parts(stripped.start("open")) + spans)[:2] if stripped else spans[:2]
-                if own == "Handle" and not stripped or _scanned_code.INLINE.match(code.bare, *hung):
-                    continue
-                part = self._go_routes(name, code, scopes, *hung)
-                if not part and own != "Handle":
-                    self._lose(name, call.start())
-                self._hang(part, name, call.start(), [_addresses.join_address(front.prefix, one) for one in _addresses.addresses(code, *path, True)[:1]], given=hung[0], on=on)
-            elif call["word"] in kept and not spans or own == "Group" and len(spans) > 1 and (word := NAMED.match(code.bare, *spans[1])) and word["word"] in kept:
-                part, router = kept[word["word"] if spans else call["word"]]
-                prefix = front.prefix if spans else within(router, call.start()).prefix
-                self._hang(part, name, call.start(), [_addresses.join_address(prefix, "".join(_addresses.addresses(code, *spans[0], True)[:1])) if spans else prefix],
-                           stood=within(router, part.start).prefix, on=on if spans else router)
-            elif own in self.takers:
-                places = self.sources.go.called(name, call.start("open"))
-                meant = [one for one in self.takers[own] if any(one[0].file == file and one[0].start <= at < one[0].end for file, at in places)]
-                part, takes = (meant or self.takers[own])[0]
-                if len(meant or self.takers[own]) > 1:
-                    if any(GO_GROUP.match(code.bare, *span) and within(GO_GROUP.match(code.bare, *span)["on"], call.start()).end for span in spans):
-                        self._lose(name, call.start())
-                    continue
-                for (start, end), taken in zip(spans, takes):
-                    given = GO_GROUP.match(code.bare, start, end) if taken else None
-                    if not given:
-                        self._lose(name, call.start()) if taken else None
-                        continue
-                    prefix = within(given["on"], call.start()).prefix
-                    if given["open"]:
-                        path = code.parts(given.start("open"))[:1]
-                        prefix = _addresses.join_address(prefix, "".join(_addresses.addresses(code, *path[0], True)[:1])) if path else prefix
-                        self.handed.append((name, part))
-                        followed.add(given.start("open"))
-                    self._hang(part._replace(router=taken), name, call.start(), [prefix], bool(meant), on=given["on"])
-        self.handed += [(name, None) for given in GO_HANDED.finditer(code.text) if given.start("open") not in followed]
-
-    def _go_routes(self, name: str, code: _scanned_code.Code, scopes: list[_scanned_code.Scope], start: int, end: int) -> Part | None:
-        """The routes that `Mount` is given: `api`, `users.Routes()`, `users.New(db).Routes()` or, by its name alone, `users.Routes`."""
-        end = start + len(code.bare[start:end].rstrip())
-        local = _scanned_code.scope_at(scopes, code.bare[start:end], start)
-        if local.end:
-            root = _scanned_code.scope_at(scopes, local.on, start)
-            return Part(name, root.name, root.start, root.end)
-        opened = code.opening.get(end - 1)
-        places = self.sources.go.function(name, start, end) if opened is None else self.sources.go.called(name, opened)
-        return self._extent(*places[0]) if len(places) == 1 else None
-
     def _rust(self, name: str, code: _scanned_code.Code) -> None:
         """`.nest("/users", users::router())` of Axum, `web::scope("/users").configure(users::routes)` of Actix and `.mount("/users", routes![users::list])` of Rocket."""
         shown = {start for start, _ in _rust_routes.rust_scopes(code)}
@@ -468,6 +385,8 @@ class Mounts(Whole):
             for listed in RUST_LISTED.finditer(there.bare, part.start, part.end) if ".mount" not in there.bare[part.start:part.end] else ():  # Rocket's `fn routes() -> Vec<Route>`
                 self._hang_rust(call, path, None, file, listed.start(), code.end(listed.start("open")) + 1, steps - 1) if steps else None
 
+        if shown is not None and ".merge(" in code.bare[word.end():end]:  # `.nest("/api", orders::router().merge(users::router()))`
+            self._hang(Part(name, None, start, end), *call[:2], path, given=call[2], shown=True, inline=True)
         held = [one for one in _meanings.near(code, word[0], start) if one.how != "declared"]  # A variable hides the module of its name.
         how = "" if not held else "assigned" if all(one.how == "assigned" for one in held) else held[0].how if len(held) == 1 else "unclear"
         value = _constants.value(code, held[0].end) if how == "assigned" else None
@@ -478,8 +397,8 @@ class Mounts(Whole):
         if place:
             hang(*place)
         elif value is not None:  # `let mut users = Router::new(); users = users.route(…);`
-            for one in held:
-                hang(name, let.start() if (let := LET.search(code.bare, max(0, one.start - 20), one.start)) else one.start)
+            for begins in _rust_routes.made_at(code, word[0], start):
+                hang(name, begins)
         elif how in ("bound", "unclear") or path != [""] and "::" in word[0] and self.sources.rust.own(word[0].split("::"), name):
             self._lose(*call[:2]) if RUST_WEB.search(code.bare) else None  # Many a type has a `merge` or a `service` of its own.
         elif path != [""] and shown is None and "Router::new" in word[0] or shown is not None:  # `.nest("/users", Router::new().route(…))`

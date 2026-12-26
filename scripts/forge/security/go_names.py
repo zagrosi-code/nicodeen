@@ -170,15 +170,17 @@ class GoNames:
         given = _meanings.meaning(self.read(file), name, at)
         if not given or given.how == "declared":
             return None
-        if (given.first, given.last) == _meanings.WHOLE and (any(_meanings.near(self.read(other), name) for other in self._others(file)) or self._given_outside(PurePosixPath(file).parent.as_posix(), name)):
+        if (given.first, given.last) == _meanings.WHOLE and self.elsewhere(file, name):
             raise Unsure(name)
         return given.start, given.end
 
     @functools.cache
-    def _given_outside(self, folder: str, name: str) -> bool:
-        """Whether another package gives a variable of this one a value: `orders.List = open`."""
-        return name[:1].isupper() and any(self.package(match[1], other) == folder for held, files in self.folders.items() if held != folder for other in files
-                                          for match in re.finditer(rf"\b(\w+)\.{name}[ \t]*=(?!=)", self.read(other).bare))
+    def elsewhere(self, file: str, name: str) -> bool:
+        """Whether another file may give a variable that this one declares for its package another value: `orders.List = open`, `flag.StringVar(&prefix, …)`."""
+        folder = PurePosixPath(file).parent.as_posix()
+        return any(_meanings.near(self.read(other), name) for other in self._others(file)) or name[:1].isupper() and any(
+            self.package(match["package"], other) == folder for held, files in self.folders.items() if held != folder for other in files if name in self.read(other).words
+            for match in re.finditer(rf"(?P<by>&)?\b(?P<package>\w+)\.{name}\b(?(by)|[ \t]*=(?!=))", self.read(other).bare))
 
     def _others(self, file: str) -> list[str]:
         """The other files of a package."""

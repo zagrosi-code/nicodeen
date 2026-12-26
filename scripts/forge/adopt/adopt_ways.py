@@ -124,7 +124,7 @@ def _routes(project: Project) -> Iterator[Way]:
     if mounts.nest.prefix and (bare := [f"{file}:{line}" for file, line in mounts.nest.bare if not ASIDE.search(file)]):
         project.gaps.append(f"What only the server at {some(bare)} answers has no prefix {mounts.nest.prefix}, but shows with it in this list.")
     if files := [file for file in mounts.elsewhere(project.doors) if not ASIDE.search(file)]:
-        project.gaps.append(f"Routes that are added to a group elsewhere are not in this list: read what is hung below it in {some(files)}.")
+        project.gaps.append(f"Routes that a function or a package adds elsewhere are not in this list: read what is handed a router in {some(files)}.")
     shown: set[tuple[str, str, str]] = set()
     for door in project.doors:
         if APP_URLS.match(door.text):
