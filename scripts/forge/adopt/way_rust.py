@@ -119,7 +119,7 @@ class RustUses(Uses):
         """Go on with a router that a variable holds, if that begins with no address of its own."""
         held, kind = [one for one in _meanings.near(code, name, start) if one.how != "declared"], ""  # A variable hides the function of its name.
         if len(held) == 1 and held[0].how == "bound":
-            kind = code.flat(held[0].end, next(end for first, end in code.parts(next(code.around(held[0].start))) if first <= held[0].start < end))
+            kind = code.flat(held[0].end, next((end for opening in code.around(held[0].start) for first, end in code.parts(opening) if first <= held[0].start < end), held[0].end))
             around = FUNCTION.search(code.bare, max(0, held[0].first - 300), held[0].first)
             if re.search(r"\bServiceConfig\b", kind) and around:
                 self._function(file, around["name"], around.start())

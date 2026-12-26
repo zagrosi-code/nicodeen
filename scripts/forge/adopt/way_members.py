@@ -130,7 +130,7 @@ class Members:
         end = before(code, end)
         while code.bare[end - 1] in "?!":
             end -= 1
-        while code.bare[start] == "(" and code.end(start) + 1 == end:
+        while code.bare.startswith("(", start) and code.end(start) + 1 == end:
             start, end = start + 1, end - 1
         said = SAID.match(code.bare, start, end)
         if not said or (code.end(said.start("open")) + 1 if said["open"] else said.end()) != end:

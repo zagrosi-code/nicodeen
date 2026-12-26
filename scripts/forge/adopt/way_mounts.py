@@ -337,7 +337,7 @@ class Mounts(Whole):
             self._hang(part, name, opening, paths, sure, hung[0], replaces=match["how"] in ("register_blueprint", "add_namespace") and bool(prefix))
 
     def _python_part(self, name: str, code: _scanned_code.Code, start: int, end: int) -> Part | None:
-        if code.bare[start] in "[(":
+        if code.bare.startswith(("[", "("), start):
             return Part(name, None, start, end)
         if (written := re.match(r"[\"']([\w.]+)\.(\w+)[\"']", code.text[start:end])) and (file := self.modules.file(self.modules.python(written[1], name), name)):
             return self._within(file, [written[2]], 4) or Part(file)  # `api.add_router("/events/", "events.api.router")`

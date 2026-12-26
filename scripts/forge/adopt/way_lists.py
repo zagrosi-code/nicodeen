@@ -247,7 +247,8 @@ class Lists(Hangers):
     def _parted(self, file: str, at: int, part: Part) -> bool:
         """Whether a slash stands between the address of the entry around a place and those that it takes in. Django puts none there: `path("v2", include(…))`."""
         code = self.sources.read(file)
-        front = self.project.known(_python_routes.django_address(code, *code.parts(next(code.around(at)))[0], True) or "/", file, at)
+        entry = next(code.around(at), None)  # None where the file ends within it.
+        front = "/" if entry is None else self.project.known(_python_routes.django_address(code, *code.parts(entry)[0], True) or "/", file, at)
         return front.endswith(("/", "}")) or self._led(part)
 
     def _led(self, part: Part, steps: int = DEEP) -> bool:
