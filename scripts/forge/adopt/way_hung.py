@@ -22,6 +22,7 @@ from .way_members import Members
 from .way_routers import PY_ROUTER, On, Routers, nest
 
 PLAIN = re.compile(r"\bStaticFiles\b|\bpath\(|\b(?:APIRouter|Blueprint|FastAPI|Flask|Starlette)\(")  # What adds no route, or none yet.
+ADMIN = re.compile(r"\s*class\s+\w+\s*\([^()]*AdminSite\b")  # An own site of Django's admin has the pages of the package besides those that it adds.
 # Where "/" below "/orders" answers at "/orders/" alone: the kind of file, what it names, what the project has to say for that, and what it may not say.
 STRICT = tuple((suffix, *(None if said is None else re.compile(said) for said in rest)) for suffix, *rest in (
     (".py", "", r"\bredirect_slashes\s*=\s*False\b", None), (".py", r"\baiohttp\b", None, r"\bnormalize_path_middleware\b"),
@@ -156,7 +157,7 @@ class Hangers:
     def _foreign_routes(self, file: str, one: Hung, read: list[int]) -> bool:
         """Whether what a call of Python hangs up is something that a package makes, `make_asgi_app()` or `users.get_auth_router(backend)`, of which nothing was read."""
         what, told = self.sources.read(file).bare[one.start:one.end], self.sources.read(one.near).bare.endswith("init_app", 0, one.at)  # `db.init_app(app)` tells an extension.
-        return (one.start > 0 or not one.sure) and not told and not any(one.start <= at < one.end for at in read) and not PLAIN.search(what)
+        return ADMIN.match(what) is not None or (one.start > 0 or not one.sure) and not told and not any(one.start <= at < one.end for at in read) and not PLAIN.search(what)
 
     def _adds(self, file: str, router: str) -> bool:
         code = self.sources.read(file)

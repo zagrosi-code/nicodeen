@@ -189,6 +189,7 @@ SEEN = "Not every route could be read in %s"
     ({"main.py": f"from flask import Flask\nfrom flask_dance.contrib.github import make_github_blueprint\nblueprint = make_github_blueprint()\napp = Flask(__name__)\napp.register_blueprint(blueprint, url_prefix='/login')\n{ONE}"}, ["GET /orders"], HUNG % "main.py:5"),
     ({"main.py": f"from fastapi import FastAPI\nfrom fastapi_users import FastAPIUsers\nusers = FastAPIUsers(manager, [])\napp = FastAPI()\napp.include_router(users.get_auth_router(jwt), prefix='/auth')\n{ONE}"}, ["GET /orders"], HUNG % "main.py:5"),
     (django("from django.contrib.admin import AdminSite\nsite = AdminSite(name='intranet')\nurlpatterns = [path('admin/', site.urls), path('orders/', views.listed)]\n"), ["ALL /orders/"], HUNG % "config/urls.py:5"),
+    (django("from shop.admin import site\nurlpatterns = [path('admin/', site.urls)]\n", admin="from django.contrib import admin\nfrom django.urls import path\nclass ShopSite(admin.AdminSite):\n    def get_urls(self):\n        return [path('stats/', self.stats)] + super().get_urls()\nsite = ShopSite()\n"), ["ALL /admin/stats/"], HUNG % "config/urls.py:4"),
     ({"main.py": f"from fastapi import FastAPI\nfrom fastapi.staticfiles import StaticFiles\napp = FastAPI()\napp.mount('/static', StaticFiles(directory='static'))\n{ONE}"}, ["GET /orders", "GET /static/*"], ""),
     ({"main.py": f"from flask import Flask\nfrom flask_sqlalchemy import SQLAlchemy\ndb = SQLAlchemy()\napp = Flask(__name__)\ndb.init_app(app)\n{ONE}"}, ["GET /orders"], ""),
     ({"main.py": f"from fastapi import FastAPI\napp = FastAPI()\n{ONE}app.get('/users')(everyone)\n"}, ["GET /orders"], SEEN % "main.py (see get)"),
@@ -202,7 +203,7 @@ SEEN = "Not every route could be read in %s"
     (controller(start="app.getHttpAdapter().get('/ping', pong);\n"), ["GET /cats/all"], SEEN % "src/main.ts (see get)"),
     (controller(marks="import { Options } from '@nestjs/common';\n", more="  @Options()\n  asked() {}\n"), ["GET /cats/all"], ""),
     (controller(), ["GET /cats/all"], "")],
-    ids=["an application of a package", "a blueprint of a package", "a router of a package", "Django's own pages", "files", "an extension", "a decorator called", "a route of Flask called", "a plugin with an address", "plugins without one", "Koa's redirect", "Koa's register", "a method of a base", "an own decorator", "the server below", "what a browser asks first", "nothing"])
+    ids=["an application of a package", "a blueprint of a package", "a router of a package", "Django's own pages", "an own site for Django's pages", "files", "an extension", "a decorator called", "a route of Flask called", "a plugin with an address", "plugins without one", "Koa's redirect", "Koa's register", "a method of a base", "an own decorator", "the server below", "what a browser asks first", "nothing"])
 def test_a_route_that_is_not_read_is_said(tmp_path, files, expected, said):
     certain, marked, gaps = routes(tmp_path, files)
     assert (certain, marked) == (expected, []) and said in gaps and (bool(said) or not gaps)
