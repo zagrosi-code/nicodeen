@@ -37,6 +37,7 @@ INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app
 LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
 HANDLED = re.compile(r"\bhandler\b")
 OBJECT = re.compile(r"\(\s*(?=\{)")  # `createRoute({`
+FURTHER = re.compile(r"(?<![\w$.])[\w$.]+\s*\(\s*\{[^{}]*\.\.\.")  # `v1({ method: "get", ...options })`, which may change the path.
 VERB = re.compile(r"(?:\s*:)?\s*[\"'`](\w+)")
 OWN_PATH = re.compile(r"\bpath\b(?!\s*:\s*(?:string|[A-Z](?:\w*[a-z]\w*)?)\s*[;,}])")  # `{ ...options, path: `/v1${options.path}` }`, and not the type `{ path: P }`.
 HELD = re.compile(r"\$\{\s*(?!(?:process|import\.meta)\.env\b)([\w$]+)")
@@ -140,19 +141,23 @@ def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], li
 
 def _described(sources: Sources, name: str, code: Code, span: tuple[int, int]) -> list[tuple[str, str]]:
     """The method and the address of what `openapi` of Hono is given: `createRoute({ method: "get", path: "/orders", … })`, or a name for it. A function of the
-    project can put the method in, `getRoute({ path: "/orders" })`. One that also speaks of the path or of other methods, and a name that means something else here
-    than in the file where the route is written, say nothing."""
+    project can put the method in, `getRoute({ path: "/orders" })`. One that also speaks of the path or of other methods, `v1(createRoute({ … }))`, and a name that may
+    mean something else here than in the file where the route is written, say nothing."""
     made = sources.definition(code.bare[slice(*span)], name, span[0])
     there, start = (sources.read(made.file), made.start) if made.file else (code, span[0])
     end = start + len(there.block(start)) if made.file else span[1]
-    helper = Code(made.text[end - start:] if made.file else sources.follow(name, code, [span]).text, there.suffix)
-    given = OBJECT.search(there.bare, start, end)
-    path = there.setting(given.end(), "path")[0] if given else None
-    if not path or OWN_PATH.search(helper.bare):
+    behind = made if made.file else sources.follow(name, code, [span])
+    helper = Code(f"{behind.text[end - start if made.file else 0:]}\n{behind.front}", there.suffix)
+    call = OBJECT.search(there.bare, start, end)
+    given = start if there.bare.startswith("{", start) else call.end() if call else None  # `openapi({ method: "get", … }, list)`
+    path = there.setting(given, "path")[0] if given is not None else None
+    if not path or OWN_PATH.search(helper.bare) or "createRoute" not in helper.bare and FURTHER.search(helper.bare):
         return []
-    method, others = there.entries(given.end()).get("method"), [match.end() for match in re.finditer(r"\bmethod\b", helper.bare)]
+    method, others = there.entries(given).get("method"), [match.end() for match in re.finditer(r"\bmethod\b", helper.bare)]
     verb = VERB.match(there.text, *method) if method else VERB.match(helper.text, others[0]) if len(others) == 1 else None
-    return [(verb[1].upper(), one) for one in addresses(there, *path, True) if there is code or code.words.keys().isdisjoint(HELD.findall(one))] if verb else []
+    names = sources.scripts
+    return [(verb[1].upper(), one) for one in addresses(there, *path, True)
+            if there is code or all(names.origin(name, word) == names.origin(made.file, word) for word in HELD.findall(one) if word in code.words)] if verb else []
 
 
 def visits(code: Code) -> set[str]:
