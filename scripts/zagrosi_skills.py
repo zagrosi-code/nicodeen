@@ -680,7 +680,7 @@ RUNTIME_MANIFEST = {
     "forge/security/rust_routes.py": "d9e5587c75857b8a21d4aaebc15aadd54da5b0cc4e2f94a7e0c9a04ad125f85b",
     "forge/security/scanned_code.py": "96cc9381dc8340f38f2a45a45b6ef048ef030be53ab2442e6cd418422e64c47c",
     "forge/security/script_names.py": "812fe4907034574edf8638929a3f0e73cf8264d1e36f6435176935bc74dfad3e",
-    "forge/security/script_requests.py": "96bf4bc128c874228c377b5437d8acf7bf82280a21253457ca387bc8f54184eb",
+    "forge/security/script_requests.py": "a449d71aeee68077399699715039f2f28b1410d9a781564b897f49988ee2c91f",
     "forge/security/script_routes.py": "806f83d68451011f3ba7574920c918a844616729d4c404f6bba8fae41543e4ef",
     "forge/security/script_strangers.py": "635548428138dcd2c9d08981b8a99e3ab1dcfe5021265a49a3238dd5bad868c4",
     "forge/security/security_cli.py": "56103703d71453def79d44ba4bbcc8fd7130a69d3072e7c5a3401f274d427fc2",

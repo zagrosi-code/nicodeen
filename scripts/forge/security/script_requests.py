@@ -453,6 +453,7 @@ class Body:
     def gives(self, goes: re.Pattern[str]) -> dict[str, str | None]:
         """What it leaves on the request for the next function, by names with a dot in front: nobody where such a request never gets to what sets it, and not known behind a place where it `goes` on."""
         bare, on = self.code.bare, found.start() if (found := goes.search(self.text, self.begins)) else len(self.text)
-        sets = [(match["name"], match.start(), bare[match.start():self.code.until(match.end())].rstrip()) for match in STEP.finditer(bare, self.begins) if match["name"] and re.match(rf"(?:{self.req})\.", match["name"])]
+        steps = (match for match in itertools.islice(STEP.finditer(bare, self.begins), MOST) if match["name"] and re.match(rf"(?:{self.req})\.", match["name"]))
+        sets = [(match["name"], match.start(), bare[match.start():self.code.until(match.end())].rstrip()) for match in steps]
         kept = {name: at > on for name, at, whole in sets if not self._gone(at + len(whole) - 1)}  # `req.user = jwt.verify(token)` sets nothing where it fails.
         return {name[name.index("."):]: NOBODY if name not in kept or self.names.get(name) == NOBODY else None if kept[name] else self.names.get(name) for name, *_ in sets}
