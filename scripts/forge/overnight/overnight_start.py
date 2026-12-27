@@ -365,7 +365,7 @@ def start(args: argparse.Namespace) -> dict[str, Any]:
     ends = datetime.fromisoformat(asked["until"]).timestamp() if asked["until"] else time.time() + args.hours * 3600
     if args.foreground:
         end = _overnight_run.go(root, project, asked, digest, ends, paid, [*again, "--approve", digest])
-        return {"success": end.how != "error", "ended": end.how, "said": end.said, "next_command": _report(project)}
+        return _over(project, end.how, end.said)
     return _detach(root, project, folder, digest, ["--pretty", *again[2:], "--approve", digest, "--foreground"])
 
 
@@ -373,19 +373,29 @@ def _report(project: Path) -> str:
     return _wording.shell_command(command("--pretty", "overnight", "report", "--path", str(project)))
 
 
+def _over(project: Path, how: str, said: str) -> dict[str, Any]:
+    return {"success": how != "error", "ended": how, "said": said, "next_command": _report(project)}
+
+
 def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str]) -> dict[str, Any]:
     """Start the run as a process of its own, which outlives this command, its terminal and the agent that ran it."""
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / _overnight_run.LOG
+    path, last = folder / _overnight_run.LOG, _unattended.load(folder)
     with path.open("wb") as log:
         process = _headless.spawn([sys.executable, str(CLI_PATH), *argv], root, _headless.environment(os.environ),
                                   subprocess.DEVNULL, log, log)
     until = time.monotonic() + STARTING
-    while not ((state := _unattended.load(folder)) and state["approved"] == digest and not state["ended"] and _unattended.running(root)):
-        if process.poll() is not None or time.monotonic() > until:
-            said, slow = path.read_text(encoding="utf-8", errors="replace").strip()[-1000:] or "it said nothing", process.poll() is None
+    while True:
+        gone, state = process.poll() is not None, _unattended.load(folder)  # In this order, or its last words could be missed.
+        if state and state["approved"] == digest:
+            if state["ended"] and state != last:  # One with little to do can be over before the first look at it.
+                return {**_over(project, state["ended"]["how"], state["ended"]["said"]), "started": True}
+            if not state["ended"] and _unattended.running(root):
+                break
+        if gone or time.monotonic() > until:
+            said = path.read_text(encoding="utf-8", errors="replace").strip()[-1000:] or "it said nothing"
             process.terminate()  # A run that begins once this has failed would work without anyone knowing.
-            raise ValueError(f"The run {f'did not start within {STARTING} seconds' if slow else 'is over already'}: {said}")
+            raise ValueError(f"The run did not begin{'' if gone else f' within {STARTING} seconds'}: {said}")
         time.sleep(.1)
     return {"success": True, "started": True, "log": str(path), "ends": _wording.when(datetime.fromtimestamp(state["ends"]).astimezone()),
             "next_action": "leave it to work: it goes on when this session or terminal closes",
