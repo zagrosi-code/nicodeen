@@ -110,7 +110,7 @@ def test_a_value_that_comes_from_another_file(step, case):
 LISTS = {  # The file with the command, and its line.
     "a list on the command line": ("pip install $(cat ci/tools.txt)\n", 1), "a list in backticks": ("npm install -g `cat ci/tools.txt`\n", 1), "a list behind a pipe": ("set -e\ngrep -v '^#' ci/tools.txt | xargs pip install\n", 2),
     "a list for xargs": ("xargs -a ci/tools.txt npm install -g\n", 1), "a list at the end": ("xargs -n1 pip install < ci/tools.txt\n", 1), "a loop over a list": ('while read -r tool; do\n  pip install "$tool"\ndone < ci/tools.txt\n', 2),
-    "a list in a variable": ('TOOLS=$(tr "\\n" " " < ci/tools.txt)\npip install $TOOLS\n', 2), "a list in an array": ('mapfile -t tools < ci/tools.txt\npip install "${tools[@]}"\n', 2)}
+    "a list that a variable names": ('LIST="ci/tools.txt"\npip install $(cat "$LIST")\n', 2), "a list in a variable": ('TOOLS=$(tr "\\n" " " < ci/tools.txt)\npip install $TOOLS\n', 2), "a list in an array": ('mapfile -t tools < ci/tools.txt\npip install "${tools[@]}"\n', 2)}
 
 
 @pytest.mark.parametrize("case", LISTS)
@@ -143,6 +143,11 @@ def test_a_file_whose_name_is_a_word_like_others(step):
     lines = said(step(files, {"VERSION": "1.1\n"}))[1]
     assert "setup.sh:1 installs what it reads from VERSION, which changed" in lines and f"{CI}:2 reads TOOLS from VERSION, which changed, by which Dockerfile:3 installs" in lines
     assert f"{CI}:3 calls ci/setup.sh with what it reads from VERSION, which changed, by which ci/setup.sh:2 installs" in lines and lines.count("VERSION, which") == 3, lines
+
+
+def test_a_key_with_a_dash(step):
+    files = {"package.json": SHOP, "setup.sh": "pip install ruff==$(jq -r '.\"ruff-version\"' ci/versions.json)\n", "ci/versions.json": '{\n  "version": "1",\n  "ruff-version": "2"\n}\n'}
+    assert "setup.sh:1 installs what it reads from ci/versions.json, which changed" in said(step(files, {"ci/versions.json": files["ci/versions.json"].replace("2", "3")}))[1]
 
 
 def test_a_program_that_picks_the_packages(step):
@@ -179,6 +184,8 @@ QUIET = {  # The files before, and what changes in them.
     "a list that is read already": ({"ci/setup.sh": "pip install $(grep -v '^#' requirements.txt)\n", "requirements.txt": "helper==1.0.3\n"}, {"requirements.txt": "# Sorted.\nhelper==1.0.3\n"}),
     "a key of a manifest with the same name": ({"ci/setup.sh": "grep '^requires' pyproject.toml\npip install ruff==$version\n", "pyproject.toml": '[project]\nname = "shop"\nversion = "1"\n'}, {"pyproject.toml": '[project]\nname = "shop"\nversion = "2"\n'}),
     "paths that a workflow only lists": ({"ci/setup.sh": SCRIPTED, CI: "on:\n  push:\n    paths:\n    - ci/setup.sh\nenv:\n  TOOLS: a\n"}, {CI: "on:\n  push:\n    paths:\n    - ci/setup.sh\nenv:\n  TOOLS: b\n"}),
+    "a job with the name of a value": ({"ci/setup.sh": 'pip install "$1"\n', CI: "jobs:\n  tool:\n    strategy:\n      matrix:\n        tool: [ruff]\n    steps:\n    - uses: actions/checkout@v5\n    - run: ./ci/setup.sh ${{ matrix.tool }}\n"},
+                                       {CI: "jobs:\n  tool:\n    strategy:\n      matrix:\n        tool: [ruff]\n    steps:\n    - uses: actions/checkout@v6\n    - run: ./ci/setup.sh ${{ matrix.tool }}\n"}),
     "a workflow that another one only names": ({SHARED: CALLED, CI: f"env:\n  tools: a\nsteps:\n- run: cat {SHARED}\n"}, {CI: f"env:\n  tools: b\nsteps:\n- run: cat {SHARED}\n"}),
     "the interpreter for a package": ({"ci/setup.sh": 'pipx install ${PYTHON:+--python "$PYTHON"} ruff\n', CI: "env:\n  PYTHON: a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  PYTHON: b\nsteps:\n- run: ./ci/setup.sh\n"}),
     "the environment of a container for its image": ({"Dockerfile": "ARG TOOLS=ruff\nRUN pip install $TOOLS\n", "compose.yml": "services:\n  app:\n    build: .\n    environment:\n      TOOLS: a\n"},
@@ -186,6 +193,8 @@ QUIET = {  # The files before, and what changes in them.
     "a value that an action keeps": ({CI: "steps:\n- uses: ./.github/actions/setup\n- run: pip install $TOOLS\n", ACTION: "runs:\n  steps:\n  - run: echo $TOOLS\n    env:\n      TOOLS: a\n"}, {ACTION: "runs:\n  steps:\n  - run: echo $TOOLS\n    env:\n      TOOLS: b\n"}),
     "a variable that no image is given": ({"Dockerfile": "RUN pip install $TOOLS\n", CI: "env:\n  TOOLS: a\nsteps:\n- run: docker build .\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: docker build .\n"}),
     "another key of the same file": ({"ci/setup.sh": "pip install ruff==$(jq -r .ruff ci/versions.json)\n", "ci/versions.json": '{\n  "black": "1",\n  "ruff": "2"\n}\n'}, {"ci/versions.json": '{\n  "black": "3",\n  "ruff": "2"\n}\n'}),
+    "another key with a part of the name": ({"ci/setup.sh": "pip install ruff==$(jq -r '.\"ruff-version\"' ci/versions.json)\n", "ci/versions.json": '{\n  "version": "1",\n  "ruff-version": "2"\n}\n'},
+                                             {"ci/versions.json": '{\n  "version": "3",\n  "ruff-version": "2"\n}\n'}),
     "a file with the name of a key": ({CI: "steps:\n- run: pip install $(cat ci/tools.txt)\n", "ci/tools.txt": "ruff\n", "run": "a\n"}, {"run": "b\n"}),
     "a list of who looks after a script": ({"ci/setup.sh": 'pip install "$1"\n', "CODEOWNERS": "/ci/setup.sh @one\n", CI: "steps:\n- run: cat CODEOWNERS\n"}, {"CODEOWNERS": "/ci/setup.sh @two\n"}),
     "another word of the same call": ({"ci/setup.sh": 'echo "$1"\npip install "$2"\n', "ci/all.sh": "ci/setup.sh linux ruff\n"}, {"ci/all.sh": "ci/setup.sh mac ruff\n"}),

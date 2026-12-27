@@ -185,11 +185,12 @@ class _Flow:
 
     def _new(self, text: str, name: str) -> list[str]:
         """The files that changed and from which some words of a file read something new. Where they name keys of a data file, only the values of those count."""
-        found = []
-        for other in self._find(text, posixpath.dirname(name), read=True):
+        found, variables = [], self.file(name).variables
+        names = "\n".join((text, *(self.file(name).said(at) for used in variables.used(text) for at in variables.setting.get(used, ()))))  # A variable can stand for the file.
+        for other in self._find(names, posixpath.dirname(name), read=True):
             if other in self.touched and other != name and not (_files.manifest(other) or _files.lockfile(other)):
                 now, old = self.file(other), self.old(other)
-                keys = set(re.findall(r"\w+", text)) & (now.variables.setting.keys() | old.variables.setting.keys()) if DATA.search(other) or not _program(other) else ()
+                keys = {word.replace("-", "_") for word in re.findall(r"[\w-]+", text)} & (now.variables.setting.keys() | old.variables.setting.keys()) if DATA.search(other) or not _program(other) else ()
                 if now.text != old.text and (not keys or any(now.values(key).keys() != old.values(key).keys() for key in keys)):
                     found.append(other)
         return found

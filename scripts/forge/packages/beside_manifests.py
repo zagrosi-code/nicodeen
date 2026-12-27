@@ -73,6 +73,8 @@ SETS = re.compile("|".join((
     r"""\b(?:exportVariable|setOutput|SetEnvironmentVariable|(?:put|set)env)\([ \t]*["']?(\w+)["']?[ \t,]|\[["'](\w+)["']\][ \t]*=(?!=)""",  # What code calls for that, and `os.environ["TOOLS"] = "ruff"`.
     r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)")))  # Other shells, and what a script prints for Azure or GitHub to read.
 ITEM, VALUE = re.compile(r"""(?i)[ \t]*(?:- +)?(?:name|key):[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"(?i)[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
+# In YAML, blocks whose keys name jobs, services and the like, which are no variables, and such a key.
+THINGS, NAME = re.compile(r"""[ \t]*["']?(?:commands|executors|jobs|services|tasks|workflows)["']?:[ \t]*"""), re.compile(r"""[ \t]*["']?[\w.-]+["']?:[ \t]*(?:&[\w-]+[ \t]*)?""")
 QUOTED = re.compile(r"""(?<!\\)"(?:[^"\\]|\\.)*"|(?<![A-Za-z])'[^']*'""")  # An apostrophe inside a word is no quote.
 LONGEST = 200  # Lines of the longest value that is taken apart.
 # What stands for a value in workflows and justfiles, for CircleCI, in batch files, and for make and Azure.
@@ -250,7 +252,17 @@ class Variables:
             number += 1 + line.count(JOINED)
         self.all, self.known = _rows.mark("\n".join(self.lines)), dict[str, str]()
         self.setting: dict[str, list[int]] = defaultdict(list)  # By variable, the lines that set it.
+        blocks: list[list[int]] = []  # For each such block around a line, how deep it stands, and how deep its keys.
         for at, line in enumerate(self.lines):
+            deep = len(line) - len(line.lstrip())
+            while blocks and deep <= blocks[-1][0]:
+                blocks.pop()
+            if blocks and not blocks[-1][1]:
+                blocks[-1][1] = deep
+            if blocks and deep == blocks[-1][1] and NAME.fullmatch(line):
+                continue
+            if THINGS.fullmatch(line):
+                blocks.append([deep, 0])
             for name in {re.sub(r"\W", "_", "".join(groups)) for groups in SETS.findall(line)}:
                 self.setting[name].append(at)
             if at and VALUE.match(line) and (item := ITEM.match(self.lines[at - 1])):
