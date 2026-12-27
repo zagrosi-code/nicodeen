@@ -9,7 +9,7 @@ import re
 from ..security import python_routes as _python_routes
 from ..security import scanned_code as _scanned_code
 from . import way_patterns as _patterns
-from .way import ASIDE, Project, Way, called, first_name, kebab, name_part, some
+from .way import Project, Way, called, first_name, kebab, name_part, some
 from .way_groups import CLICK, Clicked
 
 SCRIPT = re.compile(r"\bArgumentParser\(")
@@ -48,7 +48,7 @@ def _blueprint(project: Project, file: str, on: str) -> str:
 def decorated(project: Project) -> Iterator[Way]:
     """Python functions that a decorator turns into a command or a job."""
     names, clicked = "|".join(_patterns.DECORATED), Clicked(project)
-    if lost := [place for place in clicked.lost if not ASIDE.search(place)]:
+    if lost := [place for place in clicked.lost if not project.aside(place)]:
         project.gaps.append(f"Which commands {some(lost)} adds is only known when it runs: they show here without the group in front of them.")
     for name, text in project.sources.code.items():
         if not name.endswith(".py") or not re.search(rf"^[ \t]*@(?:\w+\.)*(?:{names})\b", text, re.MULTILINE) and not (CLICK.search(text) and MADE.search(text)):

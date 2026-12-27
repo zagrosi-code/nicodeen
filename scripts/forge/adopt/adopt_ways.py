@@ -23,6 +23,7 @@ from ..security import script_routes as _script_routes
 from ..security import unread_routes as _unread_routes
 from . import code_places as _places
 from . import way_commands as _commands
+from . import way_fronts as _fronts
 from . import way_groups as _groups
 from . import way_hung as _hung
 from . import way_mounts as _mounts
@@ -131,15 +132,17 @@ def _further(project: Project) -> set[tuple[str, bool]]:
 
 def _routes(project: Project) -> Iterator[Way]:
     mounts, further = _mounts.Mounts(project), _further(project)
+    held = {file for file, places in mounts.hung.items() if any(not ASIDE.search(place.near) for place in places)}
+    project.own |= {name[:folder.end()] for name in project.sources.code if (folder := ASIDE.search(name)) and (name in held or _pages.is_within(project, name, folder.start()))}
     yield from _plain(project, mounts)
     yield from _served.served(project, mounts)
-    if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.unfound(project.doors)) if not ASIDE.search(file)]:
+    if lost := [f"{file}:{line}" for file, line in dict.fromkeys(mounts.unfound(project.doors)) if not project.aside(file)]:
         project.gaps.append(f"What is hung up at {some(lost)} was not found: its routes are not in this list, or without the address in front of them.")
-    if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart if not ASIDE.search(file)]):
+    if mounts.nest.prefix and (apart := [f"{file}:{line}" for file, line in mounts.nest.apart if not project.aside(file)]):
         project.gaps.append(f"What {some(apart)} takes out of the prefix {mounts.nest.prefix} shows with it in this list.")
-    if mounts.nest.prefix and (bare := [f"{file}:{line}" for file, line in mounts.nest.bare if not ASIDE.search(file)]):
+    if mounts.nest.prefix and (bare := [f"{file}:{line}" for file, line in mounts.nest.bare if not project.aside(file)]):
         project.gaps.append(f"What only the server at {some(bare)} answers has no prefix {mounts.nest.prefix}, but shows with it in this list.")
-    if files := [file for file in mounts.elsewhere(project.doors) if not ASIDE.search(file)]:
+    if files := [file for file in mounts.elsewhere(project.doors) if not project.aside(file)]:
         project.gaps.append(f"Routes that a function or a package adds elsewhere are not in this list: read what is handed a router in {some(files)}.")
     shown: set[tuple[str, str, str]] = set()
     for door in project.doors:
@@ -213,7 +216,7 @@ def _declared(project: Project) -> Iterator[Way]:
                         around.append((code.end(opened.start()), own))
                 for one in _listed(code, match) if row.kind == "queue" and code else [shown]:
                     yield Way(row.kind, one or shown, name, text.count("\n", 0, match.start()) + 1, code.block(match.start()) if code else match[0])
-    if unsure := [file for file in unsure if not ASIDE.search(file)]:
+    if unsure := [file for file in unsure if not project.aside(file)]:
         project.gaps.append(f"What may wait for messages in {some(unsure)} is not in this list: those files don't name the library whose call that is.")
 
 
@@ -287,7 +290,7 @@ def _exports(project: Project) -> Iterator[Way]:
                     place = project.sources.definition(own, name)
                     at = re.search(rf"\b{own}\b", text)
                     yield Way("export", f"export {own}", place.file or name, project.sources.line(name, at.start()) if at and not place.file else _line_of(project, place.file, own), place.text)
-    starts = {suffix: any(re.search(r"^(?:package main\b|(?:pub\s+)?(?:async\s+)?fn main\()", text, re.MULTILINE) for name, text in code.items() if name.endswith(suffix) and not ASIDE.search(name)) for suffix in PUBLIC}
+    starts = {suffix: any(re.search(r"^(?:package main\b|(?:pub\s+)?(?:async\s+)?fn main\()", text, re.MULTILINE) for name, text in code.items() if name.endswith(suffix) and not project.aside(name)) for suffix in PUBLIC}
     for name, text in code.items():
         suffix = PurePosixPath(name).suffix
         if suffix not in PUBLIC or starts[suffix] or suffix == ".rs" and not name.endswith("src/lib.rs") or "internal/" in name:
@@ -330,28 +333,26 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     found = [project.named(way) for finder in FINDERS for way in finder(project)]
     named = {(way.name, way.file) for way in found}
     found += [way for way in _commands.programs(project, [way.file for way in found if way.kind == "command"]) if (way.name, way.file) not in named]
-    aside = [way for way in found if ASIDE.search(way.file)]
-    ways = _once([way for way in found if not ASIDE.search(way.file)] or found)
+    aside = [way for way in found if project.aside(way.file)]
+    ways = _once([way for way in found if not project.aside(way.file)] or found)
     ways.sort(key=lambda way: (KINDS.index(way.kind), way.file, way.line))
     kinds = {way.kind for way in ways}
-    gaps = [gap for gap in _unread_routes.unread(project.sources, project.doors, ASIDE)
+    gaps = [gap for gap in _unread_routes.unread(project.sources, project.doors, project.aside)
             if not (gap.startswith("No route was found") and "listens" not in gap and (not ways or "route" in kinds)) and not any(gap.startswith(what) and kinds.intersection(covers) for what, covers in COVERED.items())]
-    for what, files, content, how, needs in _patterns.GAPS:
-        held = [name for name in project.sources.code if files.search(name) and not ASIDE.search(name)]
-        if "config" in files.pattern:  # Settings can take theirs from another file.
-            modules = project.sources.modules
-            held = [one for name in held for one in ([name] if content(project.sources.code[name]) else dict.fromkeys([*modules.taken(name), *modules.required(name)]))]
-        held = [name for name in dict.fromkeys(held) if content(project.sources.code[name])]
-        if held and (not needs or any(needs(text) for text in project.sources.code.values())):
+    unsure = [f"{way.file}:{way.line}" for way in ways if way.unsure]
+    ways, ahead = _fronts.fronts(project, ways)
+    gaps += ahead
+    for what, files, content, how in _patterns.GAPS:
+        if held := [name for name, text in project.sources.code.items() if files.search(name) and not project.aside(name) and content.search(text)]:
             gaps.append(f"{what} are not in this list: {how} in {some(held)}.")
-    if unsure := [f"{way.file}:{way.line}" for way in ways if way.unsure]:
+    if unsure:
         gaps.append(f"{len(unsure)} of {_wording.plural(sum(way.kind in ('route', 'webhook', 'procedure') for way in ways), 'route')} may lack the beginning of the address, as what hangs up the router was not followed "
                     f"to where the program starts: {some(unsure)}.")
     if left := _tables.only_in_steps(project, ways):
         gaps.append(f"Tables that Alembic's steps make, and for which no model stands in the code, are not in this list: {some(left)}.")
     gaps += project.gaps
     if aside and len(aside) < len(found):
-        folders = sorted({ASIDE.search(way.file)[0].strip("/") for way in aside})
+        folders = sorted({project.aside(way.file)[0].strip("/") for way in aside})
         gaps.append(f"{_wording.plural(len(aside), 'way')} in under {', '.join(folders)} left out: they show the product, they are not it.")
     if not ways and any(PurePosixPath(name).suffix.lower() in _integrity.CODE_SUFFIXES for name in project.sources.code):
         gaps.append("No way in was found: start from what the README tells people to run or call.")

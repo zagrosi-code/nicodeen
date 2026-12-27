@@ -698,7 +698,7 @@ def test_a_start_that_answers_nobody_leaves_the_prefix_as_it_is(tmp_path, file, 
     write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api');\nawait app.listen(3000);\n", file: text,
                               "src/describe.ts": "const write = (site) => SwaggerModule.createDocument(site, config);\nexport const setUp = (app: INestApplication, options) => {\n  app.useGlobalPipes(new ValidationPipe());\n  SwaggerModule.setup('doc', app, write(app), options);\n};\n"})
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
-    assert [(way.name, way.unsure) for way in ways] == [("GET /api/orders/:id", False)] and not gaps
+    assert [(way.name, way.unsure) for way in ways] == [("GET /api/orders/:id", False)] and [gap.partition(" are not")[0] for gap in gaps] == ["Addresses below which a library answers"]
 
 
 @pytest.mark.parametrize("text", [
@@ -727,3 +727,49 @@ def test_what_answers_without_the_prefix_is_named(tmp_path, given, file, said):
     write(tmp_path, OPENED | {"src/main.ts": f"{STARTED}app.setGlobalPrefix('api', {given});\nawait app.listen(3000);\n"} | ({file: STARTED.replace("AppModule", "WorkerModule") + "await app.listen(3001);\n"} if file else {}))
     _, ways, gaps = forge.adopt_ways.find(tmp_path)
     assert [way.name for way in ways if not way.unsure] == ["GET /api/orders/:id"] and said in gaps
+
+
+SOMETIMES = {"package.json": EXPRESS, "orders.js": ROUTER}
+
+
+@pytest.mark.parametrize("line", [
+    "if (process.env.NODE_ENV === 'development') app.use(log);", "if (dev)\n  app.use(log);", "if (dev) {\n  tell();\n} else app.use(log);", "if (dev) if (loud) app.use(log);", "if (dev) app.set('trust proxy', 1)\nelse app.use(log)", "dev && app.use(log);", "quiet || app.use(log);",
+    "(dev || test) &&\n  app.use(log);", "dev ? app.use(log) : app.use(tell);", "for (const one of all) app.use(one);", "while (more()) app.use(next());", "switch (kind) {\n  case 'dev': app.use(log); break;\n  default: app.use(tell);\n}", "void app.use(log);"])
+def test_a_line_that_only_sometimes_runs_hands_no_application_on(tmp_path, line):
+    write(tmp_path, SOMETIMES | {"app.js": f"{APP}{line}\napp.use('/orders', require('./orders'));\napp.listen(3000);\n"})
+    assert [(way.name, way.unsure) for way in forge.adopt_ways.find(tmp_path)[1]] == [("GET /orders/list", False)]
+
+
+@pytest.mark.parametrize("line", [
+    "const other = dev && app.use(log);\nsite.use('/api', other);", "const other = dev ? app.use(log) : app.use(tell);\nsite.use('/api', other);", "let other;\nother = dev && app.use(log);\nsite.use('/api', other);", "const other =\n  dev && app.use(log);\nsite.use('/api', other);",
+    "function make() { return dev && app.use(log); }\nsite.use('/api', make());", "hang(dev && app.use(log));", "const all = [dev && app.use(log)];\nsite.use('/api', all);",
+    f"{'kind === 1 || ' * 40}dev, app.use(log);"])  # Which a pattern that can read `===` in two ways never ends.
+def test_what_a_condition_gives_on_may_be_the_application(tmp_path, line):
+    write(tmp_path, SOMETIMES | {"app.js": f"{APP}{line}\napp.use('/orders', require('./orders'));\napp.listen(3000);\n"})
+    assert [way.unsure for way in forge.adopt_ways.find(tmp_path)[1]] == [True]
+
+
+TYPED = {"package.json": FASTIFY, "app.ts": "import Fastify from 'fastify';\nimport { orders } from './orders';\nconst app = Fastify();\napp.register(orders, { prefix: '/orders' });\napp.listen({ port: 3000 });\n"}
+SECOND = {
+    **{f"Fastify, {how}": (TYPED | {"orders.ts": f"export async function orders(fastify: FastifyInstance) {{\n{body}}}\n"}, ["GET /orders/list"]) for how, body in (
+        ("with its types under another name", "  const typed = fastify.withTypeProvider<ZodTypeProvider>();\n  typed.get('/list', list);\n"), ("with its types in lines of their own", "  const server = fastify\n    .withTypeProvider<ZodTypeProvider>();\n  server.get('/list', list);\n"),
+        ("under another name", "  const server = fastify;\n  server.get('/list', list);\n"), ("with a guard on what has its types", "  const server = fastify.withTypeProvider<ZodTypeProvider>();\n  server.addHook('onRequest', check);\n  server.get('/list', list);\n"))},
+    "Express": ({"package.json": EXPRESS, "app.js": f"{APP}const server = app;\nserver.get('/list', list);\napp.listen(3000);\n"}, ["GET /list"]),
+    "FastAPI": ({"main.py": "from fastapi import FastAPI\napi = FastAPI()\napp = api\n@app.get('/list')\ndef listed(): ...\n"}, ["GET /list"]),
+    "Flask": ({"wsgi.py": "from flask import Flask\napp = Flask(__name__)\napplication = app\n@application.route('/list')\ndef listed(): ...\n"}, ["GET /list"]),
+}
+
+
+@pytest.mark.parametrize("case", SECOND)
+def test_a_router_under_another_name_is_the_same_router(tmp_path, case):
+    files, expected = SECOND[case]
+    write(tmp_path, files)
+    assert [(way.name, way.unsure) for way in forge.adopt_ways.find(tmp_path)[1]] == [(name, False) for name in expected]
+
+
+@pytest.mark.parametrize("body", [
+    "const a = b;\nconst b = a;\na.get('/list', list);\n", "let app = app;\napp.get('/list', list);\n",
+    *(f"const app = express();\nconst other = express();\nconst server = {value};\nserver.get('/list', list);\nother.use('/api', app);\nother.listen(3000);\n" for value in ("app\n  && other", "app\n  .route('/v1')", "live ? app : other"))])
+def test_a_name_that_stands_for_more_than_a_router_is_not_that_router(tmp_path, body):
+    write(tmp_path, {"package.json": EXPRESS, "app.js": f"const express = require('express');\n{body}"})
+    assert not [way.name for way in forge.adopt_ways.find(tmp_path)[1] if not way.unsure]

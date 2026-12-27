@@ -12,11 +12,11 @@ from . import meanings as _meanings
 from .addresses import addresses, beginning, join_address
 from .caller_checks import OPTIONAL, PUBLIC, Door
 from .project_code import Sources
-from .route_files import HOSTED, MADE, METHODS, VERCEL, is_beside, place_address, placed, told_of
+from .route_files import HOSTED, MADE, METHODS, VERCEL, Place, is_beside, place_address, placed, told_of
 from .scanned_code import BODY_CHARS, Answer, Code, Scope, scopes_of
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
-TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
+TYPED = re.compile(r"\b(?P<name>[\w$]+)(?:\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)|\s*=\s*[\w$]+\s*\.\s*withTypeProvider)\b")
 HANDED = re.compile(r"\.\s*(?:register|group)\s*\(\s*(?:[\"'`][^\"'`\n]*[\"'`]\s*,\s*)?(?:async\b\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?P<name>[\w$]+)\s*(?:[,):]|=>)")  # `fastify.register(async (api) => …)`
 GIVEN = re.compile(r"(?:\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?:await\s+)?)?(?<![\w$.])(?:new\s+)?(?:[\w$]+\s*\??\.\s*){0,9}(?=[\w$]*[rR]outer)[\w$]++\s*(?:<[^()]{0,300}>\s*)?(?P<open>\()")  # `const staff = staffRouter(db)`
 ROUTERS = re.compile(r"^(?:app|router|server|fastify|hono|\w*(?:Router|Routes|App))$")
@@ -34,7 +34,9 @@ LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry o
 HANDLED = re.compile(r"\bhandler\b")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
 BASED = re.compile(r"\b(?P<name>[\w$]+)\s*(?::[^=\n;]{1,300})?=\s*(?P<on>[\w$]+)\s*\.\s*basePath\s*(?P<open>\()")  # `const api = app.basePath("/api")` of Hono
-OWN_PATH = re.compile(r"\bexport\s+const\s+config\b[^={]*=\s*(?P<open>\{)")
+OWN_CONFIG = re.compile(r"\bexport\s+const\s+config\b[^={]*=\s*(?P<open>\{)")
+SCHEDULED = re.compile(r"\bhandler\b[^=\n]*=\s*schedule\s*\(")
+GIVES = re.compile(r"\bexport\s+(?:default\s+(?:async\s+)?(?:function\b|handler\b|\()|(?:(?:async\s+)?function|const)\s+(?:GET|POST|PUT|PATCH|DELETE)\b)")
 DEEP = 100  # Brackets around a call that are looked at.
 
 # What a browser calls by name.
@@ -156,7 +158,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             paths = addresses(code, *spans[0], False) if len(spans) > 1 else []
             call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
             asks = call[:front] + call[spans[0][1] - match.start() if paths else front:] + held.asks
-            mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given) for path in paths or [""]]
+            mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given, hung=match.start("open")) for path in paths or [""]]
     # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
     chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in scopes_of(mounted, scope.name, scope.given) or [scope]]
     for match in ON.finditer(code.bare):
@@ -226,7 +228,8 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 continue
             behind = sources.follow(name, code, rest)
             text = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, opening, idle=behind.idle) if any(behind.idle) else call, behind.text)))
-            yield from (Door(verb, join_address(begins, one), name, sources.line(name, where), text, behind.front, behind.missing, tuple(own for own in filled if re.search(rf":{own}\b", one)), opening=opening) for verb, one in places)
+            yield from (Door(verb, join_address(begins, one), name, sources.line(name, where), text, behind.front, behind.missing, tuple(own for own in filled if re.search(rf":{own}\b", one)), opening=opening,
+                             hung=(scope.hung,) if scope.hung >= 0 else ()) for verb, one in places)
 
 
 def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -237,31 +240,47 @@ def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 yield from (Door(exported.upper(), path, name, sources.line(name, at), *answer[:3]) for _, path in sources.listed[name])
         return
     for place, found, path in placed(name, sources.settings):
-        if not (shown := place.needs.search(code.text)) or place.aside is None and is_beside(name, found, sources.code, told_of(name, sources.settings)):
+        if not (shown := _shown(sources, name, place, code)) or place.aside is None and is_beside(name, found, sources.code, told_of(name, sources.settings)):
             continue
         if place is HOSTED and not is_hosted(sources, name) and (sources.modules.takers(name) or re.search(r"\bnext\b", code.bare)):
             continue  # Other code of the project calls it.
         answers, given = place.answers, found.groupdict()
-        paths = _own_paths(code) if "netlify" in place.files.pattern else []
-        paths = paths or [join_address(place.prefix, place_address(path, place.aside))]
+        own = _configured(sources, found["path"], code) if "netlify" in place.files.pattern else ([], "")
+        if own is None:
+            return
+        paths = own[0] or [join_address(place.prefix, place_address(path, place.aside))]
         doors = [Door(answers[""], one, name, sources.line(name, shown.end()), code.text[:BODY_CHARS]) for one in paths] if "" in answers else [
-            Door((given.get("verb") or answers[exported]).upper(), one, name, sources.line(name, at), *answer[:3])
+            Door((own[1] or given.get("verb") or answers[exported]).upper(), one, name, sources.line(name, at), *answer[:3])
             for exported, at, answer in sources.exports(name) if exported in answers for one in paths]
         if doors:
             yield from doors
             return
 
 
+def _shown(sources: Sources, name: str, place: Place, code: Code) -> re.Match[str] | None:
+    """Where a file shows that it answers at its place. On Vercel each one in the folder `api` does, also without a word of the request, unless other code takes from it."""
+    found = place.needs.search(code.text)
+    return found if found or place is not HOSTED or not _names_vercel(sources, name) or sources.modules.takers(name) else GIVES.search(code.text)
+
+
 def is_hosted(sources: Sources, name: str) -> bool:
     """Whether a file in the folder `api` or the settings of its app name Vercel, which calls what stands there, or the project has no settings at all."""
-    return not (told := told_of(name, sources.settings)) or bool(re.search(VERCEL, f"{told}{sources.code[name]}"))
+    return not told_of(name, sources.settings) or _names_vercel(sources, name)
 
 
-def _own_paths(code: Code) -> list[str]:
-    """The addresses that a function of Netlify gives itself: `export const config = { path: "/orders" }`."""
-    config = OWN_PATH.search(code.bare)
-    path = code.entries(config.start("open")).get("path") if config else None
-    return addresses(code, *path, True) if path else []
+def _names_vercel(sources: Sources, name: str) -> bool:
+    return bool(re.search(VERCEL, f"{told_of(name, sources.settings)}{sources.code[name]}"))
+
+
+def _configured(sources: Sources, path: str, code: Code) -> tuple[list[str], str] | None:
+    """The addresses that a function of Netlify gives itself, and the methods that reach it: `export const config = { path: "/orders", method: ["GET", "POST"] }`.
+    None for one that a clock starts, which has no address."""
+    config = OWN_CONFIG.search(code.bare)
+    entries = code.entries(config.start("open")) if config else {}
+    timed = re.compile(rf"^[ \t]*\[functions\.\"?{re.escape(path)}\"?\][^\[]*?^[ \t]*schedule\s*=", re.MULTILINE)
+    if "schedule" in entries or SCHEDULED.search(code.bare) or any(timed.search(sources.text(name)) for name in sources.names if name.endswith("netlify.toml")):
+        return None
+    return addresses(code, *entries["path"], True) if "path" in entries else [], "|".join(re.findall(r"[\"'`]([A-Z]+)[\"'`]", code.text[slice(*entries.get("method", (0, 0)))]))
 
 
 def _by_name(sources: Sources, name: str, code: Code) -> Iterator[Door]:

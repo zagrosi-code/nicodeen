@@ -163,6 +163,10 @@ CASES = {
         ["GET /admin/stats", "GET /public/orders"], [], ""),
     "one name twice in a function": (
         axum('    let app = Router::new();\n    let part = Router::new().route("/orders", get(list));\n    let app = app.nest("/a", part);\n    let part = Router::new().route("/users", get(show));\n    let app = app.nest("/b", part);\n'), ["GET /a/orders", "GET /b/users"], [], ""),
+    "a function whose router hangs in two places": (
+        axum('    let app = Router::new().nest("/api", api()).nest("/people", users());\n', 'fn users() -> Router { Router::new().route("/list", get(list)) }\nfn api() -> Router { Router::new().nest("/users", users()) }\n'), ["GET /api/users/list", "GET /people/list"], [], ""),
+    "a function whose nested router hangs in two places": (
+        axum('    let app = Router::new().nest("/v1", api()).nest("/v2", Router::new().nest("/in", api()));\n', 'fn api() -> Router { Router::new().nest("/users", Router::new().route("/list", get(list))) }\n'), ["GET /v1/users/list", "GET /v2/in/users/list"], [], ""),
     "a router that takes the one of its name in": (
         axum('    let routes = Router::new().route("/orders", get(list));\n    let routes = routes.route("/users", get(show));\n    let routes = Router::new().nest("/v1", routes);\n    let app = Router::new().nest("/api", routes);\n'), ["GET /api/v1/orders", "GET /api/v1/users"], [], ""),
     "a function of the name of a variable": (

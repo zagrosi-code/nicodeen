@@ -12,7 +12,7 @@ from ..security import go_routes as _go_routes
 from ..security import route_files as _route_files
 from ..security import scanned_code as _scanned_code
 from ..security.caller_checks import Door
-from .way import ASIDE, Project, Way, some
+from .way import Project, Way, some
 from .way_hung import under
 from .way_mounts import Mounts
 
@@ -36,8 +36,8 @@ class Served(NamedTuple):
 KINDS = {suffix: Kind(*map(re.compile, patterns)) for suffixes, patterns in (
     (_route_files.JS, (r"(?<![\w$.])(?:[\w$]+\s*\.\s*static|serveStatic)\s*(?P<open>\()", r"\.\s*use\s*\Z", r"\bexpress\s*\.\s*static\s*\(|\bserveStatic\s*\(|\.\s*useStaticAssets\s*\("
                        r"|\bServeStaticModule\s*\.\s*forRoot|(?:\bfrom\s*|\brequire\(\s*)[\"'](?:koa-static|@fastify/static|fastify-static|@elysiajs/static|sirv)[\"']")),
-    ((".py",), (r"(?<![\w.])(?:\w+\.)*\w*StaticFiles\s*(?P<open>\()", r"(?:\.\s*m|(?<![\w.])M)ount\s*\Z",
-                r"\bStaticFiles\s*\(|\.\s*add_static\s*\(|\bweb\s*\.\s*static\s*\(|\.\s*static\s*\(\s*[\"']/|[(,]\s*static_(?:folder\s*=(?!\s*None)|url_path\s*=)")),
+    ((".py",), (r"(?:(?<![\w.])(?:\w+\.)*\w*StaticFiles|\.\s*frontend(?=\s*\([^()]*\bdirectory\s*=))\s*(?P<open>\()", r"(?:\.\s*m|(?<![\w.])M)ount\s*\Z",
+                r"\bStaticFiles\s*\(|\.\s*frontend\s*\([^()]*\bdirectory\s*=|\.\s*add_static\s*\(|\bweb\s*\.\s*static\s*\(|\.\s*static\s*\(\s*[\"']/|(?<![\w.])static\s*\([^()]*\bdocument_root\s*=|\bstaticfiles_urlpatterns\s*\(\s*\)|[(,]\s*static_(?:folder\s*=(?!\s*None)|url_path\s*=)")),
     ((".go",), (r"\.\s*(?:Static(?:FS|File|FileFS)?|File)\s*(?P<open>\()", r"", r"(?!)")),
     ((".rs",), (r"(?<!\w)(?:ServeDir|Files)\s*::\s*new\s*(?P<open>\()", r"\.\s*(?:nest_)?service\s*\Z",
                 r"(?<!\w)(?:(?:ServeDir|Files)\s*::\s*new|FileServer\s*::\s*(?:from|new))\s*\(|\.\s*fallback_service\s*\(\s*(?:\w+\s*::\s*)*ServeFile\b"))) for suffix in suffixes}
@@ -70,14 +70,14 @@ def served(project: Project, mounts: Mounts) -> Iterator[Way]:
         if flask and any(other.startswith(f"{PurePosixPath(name).parent}/static/".removeprefix("./")) for other in project.names):
             places += [match.start() for match in FLASK.finditer(code.bare)]
         left += [f"{name}:{code.line(at)}" for at in places if not any(start <= at < end for start, end in read)]
-    if left := [place for place in dict.fromkeys(left) if not ASIDE.search(place)]:
+    if left := [place for place in dict.fromkeys(left) if not project.aside(place)]:
         project.gaps.append(f"Files served at {some(left)} are not in this list: read there which ones, or what else answers, and below which address.")
 
 
 def _hung(mounts: Mounts, kind: Kind, name: str, code: _scanned_code.Code, made: re.Match[str]) -> Served | None:
     """The call that says where such files are served."""
     start, opening, given = made.start(), made.start("open"), code.parts(made.start("open"))
-    if not name.endswith(".go"):
+    if not name.endswith(".go") and "frontend" not in made[0]:
         around = code.outer.get(opening)
         if around is None or not (call := kind.hung.search(code.bare, max(0, around - 40), around)):
             return None
@@ -87,7 +87,8 @@ def _hung(mounts: Mounts, kind: Kind, name: str, code: _scanned_code.Code, made:
         paths, sure = mounts.front(name, code, *spans[0], False) if len(spans) > 1 else ([], True)
         alone = bool(given) and code.bare[given[0][0]] == "{" and paths and not paths[0].endswith("*")  # Hono's `app.use("/favicon.ico", serveStatic({ path: "./favicon.ico" }))`
         return Served(start, opening, paths or [""], sure, not alone)
-    paths = [mounts.project.known(path, name, spans[0][0]) for path in _addresses.addresses(code, *spans[0], True)[:1]] if len(spans) > 1 else []
+    first = next(((key.end(), end) for start, end in spans if code.python and (key := _addresses.PREFIXED.match(code.bare, start, end))), spans[0] if spans else None)
+    paths = [mounts.project.known(path, name, first[0]) for path in _addresses.addresses(code, *first, True)[:1]] if len(spans) > 1 else []
     if not paths or not name.endswith(".go"):
         return Served(start, opening, paths) if paths else None
     on = code.before(opening)[0].rpartition(".")[2]

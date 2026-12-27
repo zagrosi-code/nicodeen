@@ -43,6 +43,7 @@ CALL = re.compile(r"\w\(")
 NAME = re.compile(r"[A-Za-z_]\w*(?:\.\w+)*\s*\Z")
 KEYED = re.compile(r"\s*\w+\s*:")
 HANGS = re.compile(r"\.\s*(?:route|mount|register|group|Route|Mount|Group|Handle|With|Subrouter)\s*\(")
+SAME = re.compile(r"(?P<name>[A-Za-z_$][\w$]*)(?:\s*\.\s*withTypeProvider\s*(?:<[^(){};]*>\s*)?\(\s*\))?(?=[ \t]*(?:[;}]|\n(?!\s*[.(\[`?&|=<+*/,-])|\Z))")  # A router under another name.
 IN_FRONT = re.compile(r"(?:[\w$]+\s*\??\.\s*)*$")
 ROOT = re.compile(r"^\s*ROOT_URLCONF\s*=\s*[\"']([\w.]+)[\"']", re.MULTILINE)
 SCRIPT_NAME = re.compile(r"^\s*FORCE_SCRIPT_NAME\s*=(?!\s*None\b)", re.MULTILINE)
@@ -245,7 +246,7 @@ class Routers:
         code = self.sources.read(file)
         return _python_routes.django(code) and bool(TABLED.search(code.bare, max(0, at - 20), at))
 
-    def maker(self, file: str, word: str, at: int) -> Made | None:
+    def maker(self, file: str, word: str, at: int, steps: int = 4) -> Made | None:
         """What certainly gives a file the router which it calls so at a place, or on which the call without a name stands whose arguments open here."""
         code, (head, *rest) = self.sources.read(file), re.split(r"\s*\??\.\s*", word)
         if file.endswith(".rs"):
@@ -262,8 +263,12 @@ class Routers:
             return self._listed(file, at)
         if not one or head not in _meanings.SELF and rest or one.how not in ("assigned", "bound"):
             return None
-        value = _constants.value(self.sources.read(on.file), one.end) if one.how == "assigned" else None
-        return Made(on.file, one.start, one.end, True, on.name, True, one.start) if one.how == "bound" else self.made_at(on.file, value, on.name, one.start) if value is not None else None
+        if one.how == "bound":
+            return Made(on.file, one.start, one.end, True, on.name, True, one.start)
+        if (value := _constants.value(self.sources.read(on.file), one.end)) is None:
+            return None
+        other = SAME.match(self.sources.read(on.file).bare, value)
+        return self.maker(on.file, other["name"], value, steps - 1) if other and steps else self.made_at(on.file, value, on.name, one.start)
 
     def _listed(self, file: str, at: int) -> Made | None:
         """The list around a route, or the route itself, `{ method, path, handler }`, which a call hangs up."""

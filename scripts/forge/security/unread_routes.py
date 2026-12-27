@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 from pathlib import PurePosixPath
 
@@ -53,7 +54,7 @@ UNREAD = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how)
 # Settings that add addresses, change them or say where the files are whose place is one: the files, and what stands in them.
 SETS = tuple((re.compile(files), re.compile(content, re.MULTILINE)) for files, content in (
     (r"(?:^|/)next\.config\.[cm]?[jt]s$", r"\b(?:rewrites|redirects|i18n)\b"), (r"(?:^|/)astro\.config\.[cm]?[jt]s$", r"\b(?:redirects|i18n|srcDir)\s*:"),
-    (r"(?:^|/)(?:nuxt|nitro)\.config\.[cm]?[jt]s$", r"\b(?:\w*[hH]andlers|serverDir|scanDirs|apiDir|routesDir|i18n|proxy|redirect)\s*:"), (r"(?:^|/)svelte\.config\.[cm]?[jt]s$", r"\broutes\s*:"),
+    (r"(?:^|/)(?:nuxt|nitro)\.config\.[cm]?[jt]s$", r"\b(?:\w*[hH]andlers|serverDir|scanDirs|apiDir|routesDir|i18n|proxy|redirect)\s*:|\bignore\s*:[^\]]*\bpages/"), (r"(?:^|/)svelte\.config\.[cm]?[jt]s$", r"\broutes\s*:"),
     (r"(?:^|/)(?:react-router|remix|vite)\.config\.[cm]?[jt]s$", r"\bappDirectory\b|\bdefineRoutes\b"), (r"(?:^|/)app/routes\.[jt]s$", r"\brootDirectory\b"), (_SCRIPT, r"injectRoute\("),
     (r"(?:^|/)(?:vercel|firebase)\.json$", r"\"(?:rewrites|redirects|routes)\""), (r"(?:^|/)netlify\.toml$", r"^\s*\[\[(?:redirects|edge_functions)\]\]|^\s*(?:functions|directory)\s*="),
     (r"(?:^|/)serverless\.ya?ml$", r"\bhttp(?:Api)?\s*:"), (r"(?:^|/)template\.ya?ml$", r"\bAWS::Serverless::")))
@@ -76,10 +77,10 @@ def _hands_on(sources: Sources, name: str) -> bool:
             and any(is_hosted(sources, name) if place is HOSTED else not place.needs.pattern for place, _, _ in placed(name, sources.settings)))
 
 
-def unread(sources: Sources, found: list[Door], aside: re.Pattern[str] | None = None) -> list[str]:
-    """What this list leaves out, and how to list it. Files that match `aside` say nothing about the program."""
+def unread(sources: Sources, found: list[Door], aside: Callable[[str], object] = lambda name: None) -> list[str]:
+    """What this list leaves out, and how to list it. Files that stand `aside` say nothing about the program."""
     gaps: dict[str, str] = {}
-    for name in sources.names if aside is None else [name for name in sources.names if not aside.search(name)]:
+    for name in [name for name in sources.names if not aside(name)]:
         for what, files, content, how in UNREAD if name not in sources.tests else ():
             if what not in gaps and files.search(name) and (shown := _holds(sources, name, content)):
                 kind = next(filter(None, shown.groups()), "") if shown.re.groups else ""
@@ -90,11 +91,11 @@ def unread(sources: Sources, found: list[Door], aside: re.Pattern[str] | None = 
     calls = unread_calls(sources, found)
     if any(row.startswith("Flask-AppBuilder") for row in rows):  # Its views name every route in this way, and one row says so.
         calls = {name: left for name, some in calls.items() if (left := [call for call in some if call != "expose"])}
-    if silent := [f"{name} (see {', '.join(calls[name][:3])})" if name in calls else name for name in sources.code if not (aside and aside.search(name))
+    if silent := [f"{name} (see {', '.join(calls[name][:3])})" if name in calls else name for name in sources.code if not aside(name)
                   and (name in calls or name not in files and ROUTE_FILE.search(name) and _holds(sources, name, ROUTE_CALL)
                        or PurePosixPath(name).suffix.lower() in JS and (_holds(sources, name, ANY_ROUTE) or name not in files and _hands_on(sources, name)))]:
         rows.append(f"Not every route could be read in {_wording.some(silent)}: list them by hand.")
-    if told := [name for name in sources.names if not (aside and aside.search(name)) and name not in sources.tests and any(files.search(name) and _holds(sources, name, content) for files, content in SETS)]:
+    if told := [name for name in sources.names if not aside(name) and name not in sources.tests and any(files.search(name) and _holds(sources, name, content) for files, content in SETS)]:
         rows.append(f"Addresses added or changed in {_wording.some(told)} are not in this list: read the rewrites, redirects, handlers and folders there.")
     if sources.large:
         rows.append(f"Files larger than 1 MiB: {_wording.some(sources.large)}.")

@@ -29,7 +29,7 @@ OTHER = {  # and those that give something else, or only tell of the router.
                       "add_static add_task before_request after_request before_first_request before_app_request after_app_request teardown_appcontext teardown_request context_processor app_context_processor errorhandler "
                       "app_errorhandler register_error_handler template_filter template_global app_template_filter dependency_overrides openapi openapi_schema on_startup on_shutdown on_cleanup cleanup_ctx static "
                       "secret_key testing debug name title version description json json_encoder lifespan record record_once url_path_for init_app model schema_model parser expect doc root_path instance_path "
-                      "static_folder create_response register_listener register_middleware listener ctx").split())}
+                      "static_folder create_response register_listener register_middleware listener ctx frontend payload abort").split())}
 
 ASKS = frozenset("typeof not if elif while assert".split())  # What stands in front of a value and only asks about it,
 CONTROLS = frozenset("if while switch for".split())  # or in front of brackets around it.

@@ -7,11 +7,8 @@ libraries have a call of the same name, a last `True` says that the file itself 
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import re
 from typing import NamedTuple
-
-from ..security import scanned_code as _scanned_code
 
 
 class Row(NamedTuple):
@@ -51,6 +48,8 @@ ROWS = tuple(Row(kind, re.compile(files), re.compile(needs), re.compile(content.
     ("schedule", r"(?:^|/)(?:crontab(?:\.txt)?|[\w.-]+\.cron|cron\.d/[\w.-]+)$", r"", r"^(?P<name>(?:@\w+|(?:[\d*/,-]+[ \t]+){4}[\w*/,-]+)[ \t]+\S[^\n]*)$"),
     ("schedule", r"\.ya?ml$", r"", r"^kind:\s*CronJob\b[\s\S]{0,400}?^\s+name:\s*[\"']?" + _PLACED),
     ("schedule", r"(?:^|/)wrangler\.(?:toml|jsonc?)$", r"", r"\bcrons\"?\s*[=:]\s*\[\s*\"(?P<name>[^\"]+)\""),
+    ("schedule", r"(?:^|/)netlify\.toml$", r"", r"^[ \t]*\[functions\.[^\]\n]+\][^\[]*?^[ \t]*schedule\s*=\s*\"(?P<name>[^\"\n]+)\""),
+    ("schedule", r"(?:^|/)netlify/functions/.+\.[cm]?[jt]s$", r"", r"(?:\bconst\s+config\b[^;]*?\bschedule\s*:|\bhandler\b[^=\n]*=\s*schedule\()\s*<a name>"),
     ("schedule", PY, r"\bbeat_schedule|BEAT_SCHEDULE\b", rf"{_Q}{_NAME}{_Q}\s*:\s*\{{[^{{}}]*?{_Q}task{_Q}\s*:"),
     ("schedule", PY, r"\bapscheduler\b", r"\.add_job\(\s*(?:func\s*=\s*)?(?P<name>[\w.]+)"),
     ("schedule", PY, r"^\s*import schedule\b", r"\bschedule\.every\([^)]*\)[\w.()\"':]*\.do\(\s*(?P<name>[\w.]+)"),
@@ -129,55 +128,14 @@ DECORATED = {
     **dict.fromkeys(("periodic_task", "db_periodic_task", "scheduled_job", "dag"), ("schedule", re.compile(r""))),
     "agent": ("queue", re.compile(r"\bfaust\b")), "subscriber": ("queue", re.compile(r"\bfaststream\b"))}
 
-# What stands in front of all pages: the settings that say so, by the file, and what a router is given. An address of "/" or "./" and one of another server say nothing,
-# and `import.meta.env.BASE_URL` what Vite's own settings say, `process.env.BASE_URL` what those of Vue's tools do.
-_BUILT = r"(?:import\.meta|process)\.env\.BASE_URL\b(?!\s*\+)"
-_SAYS = rf"(?![\s{{]*(?:{_BUILT}|(?:{_Q}(?:\.?/)?{_Q}|false\b|null\b|undefined\b)\s*(?![\s+.?|&\[])|[^,\n{{}}]{{0,200}}https?:))"
-_SHORT = r"[,}](?![^{}\n]{0,200}\}?\s*(?:from\b|=))"  # `{ basePath, … }`, and not `import { basename, join } from "path"`
-_OPTIONS = r"\s*,\s*\{(?:[^{}]{0,200}\{[^{}]{0,200}\}){0,3}[^{}]{0,200}"
-_TAKES = rf"\b(?:createWeb\w*History\s*\(|base(?:name|path)?\s*[=:])[\s{{]*{_BUILT}"
-
-
-_KEY = re.compile(r"([\"'])([\w$]+)\1(?=\s*:)")  # `"app": {`
-
-
-def _sets(key: str, holder: str) -> Callable[[str], bool]:
-    """Whether settings give a key another value than the root in the object behind a name itself, and not in one that this holds: `app: { head: { … }, baseURL: "/shop" }`.
-    An object that can't be read, `app: live ? { … } : {}`, counts where the file has such a key."""
-    held, named, says = re.compile(rf"{holder}\s*"), re.compile(rf"\b{key}\b"), re.compile(_SAYS)
-
-    def found(text: str) -> bool:
-        if not named.search(text):
-            return False
-        code = _scanned_code.Code(_KEY.sub(r" \2 ", text), ".ts")
-        read = [code.setting(match.end(), key) if code.bare.startswith("{", match.end()) else (None, False) for match in held.finditer(code.bare)]
-        return any(says.match(text, value[0]) if value else not sure for value, sure in read)
-    return found
-
-
-FRONTS = (
-    *((rf"(?:^|/)(?:{names})\.config\.[cm]?[jt]s$", rf"(?<!\$\{{)\b{key}(?:{_Q}(?=\s*:))?\s*(?:{_SHORT}|:{_SAYS})", f"read {key}", needs) for names, key, needs in (
-        ("next", "basePath", ""), ("astro|svelte", "base", ""), ("vite|react-router|remix", "basename", ""), ("vite", "base", _TAKES), ("vue", "publicPath", _TAKES))),
-    *((rf"(?:^|/){name}\.config\.[cm]?[jt]s$", _sets(key, holder), f"read {key}", "") for name, key, holder in (
-        ("nuxt", "baseURL", r"(?<![\w$.])app\s*[:=](?![=>])"), ("nuxt", "base", r"(?<![\w$.])router\s*[:=](?![=>])"), ("app", "baseURL", r"(?<![\w$.])server\s*[:=](?![=>])"),
-        ("nitro", "baseURL", r"(?:\bdefine\w*Config\s*\(|\bexport\s+default|=|(?<![\w$.])\$\w+\s*:)(?=\s*\{)"))),
-    (JS, rf"<\w*Router\b[^<>]{{0,300}}\bbase(?:name|path)?\s*={_SAYS}|\bAPP_BASE_HREF\s*,\s*use(?:Value|Factory)\s*:(?![^;]{{0,200}}\bgetBaseHref){_SAYS}|\bcreateWeb\w*History\s*\((?!\s*\)){_SAYS}|(?:\bcreate\w*Router\s*\([^()\[\]{{}}]{{0,200}}|[\])]){_OPTIONS}\bbasename{_Q}?\s*(?:{_SHORT}|:{_SAYS})"
-         rf"|\b(?:createRouter|new\s+(?:Vue)?Router)\s*\(\s*\{{[^{{}}]{{0,300}}\bbase(?:path)?{_Q}?\s*:{_SAYS}", "read what the router is given", "", "basename", "createWeb", "Router", "APP_BASE_HREF"))
-
-
-def _fits(pattern: str, *words: str) -> Callable[[str], bool]:
-    """Whether a text holds what a pattern says. Where one of some words has to stand in it for that, most files are passed over without the pattern."""
-    search = re.compile(pattern, re.MULTILINE).search
-    return lambda text: (not words or any(word in text for word in words)) and bool(search(text))
-
-
-# Whose code can hold what no row above names, how to list it by hand, and what another file has to say for that.
-GAPS = tuple((what, re.compile(files), _fits(content, *words) if isinstance(content, str) else content, how, needs and _fits(needs, "BASE_URL")) for what, files, content, how, needs, *words in (
-    *(("Addresses that all pages have in front", *front) for front in FRONTS), *((*row, "") for row in (
+# Whose code can hold what no row above names, and how to list it by hand.
+GAPS = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how) for what, files, content, how in (
     ("Screens of a native app", r"\.(?:swift|kt)$", r"\bimport SwiftUI\b|\bUIViewController\b|@Composable\b|\bAppCompatActivity\b", "read the views and their navigation"),
     ("Windows of a desktop program", r"\.(?:cs|vb|cpp|py|java)$", r"\bSystem\.Windows\b|\bWinForms\b|\bQMainWindow\b|\bimport tkinter\b|\bjavafx\b", "read each window and its buttons"),
-    ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,(?:[^;()]|\((?:[^()]|\([^()]*\))*\))*?\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer|ExpressAuth|createYoga|apiReference|serve(?=\(\s*\{))\b|\w\.build(?:Authenticated)?Router\(",
-     "read what it adds there"),
+    ("Addresses below which a library answers", r"\.[cm]?[jt]s$", r"\.\s*(?:use|route|register|mount)\(\s*[\"'`]/[^\"'`\n]*[\"'`]\s*,(?:[^;()]|\((?:[^()]|\([^()]*\))*\))*?\b(?:getRouter|registerPlugin|build(?:Authenticated)?Router|graphqlHTTP|expressMiddleware|createExpressMiddleware|createHandler|createProxyMiddleware|swaggerUi|trpcServer|ExpressAuth|createYoga|apiReference|serve(?=\(\s*\{))\b|\w\.build(?:Authenticated)?Router\("
+     r"|(?:\bfrom\s*|\brequire\(\s*)[\"'](?:express-http-proxy|http-proxy-middleware|swagger-ui-express)[\"']|\b(?:SwaggerModule\.setup|svelteKitHandler|SvelteKitAuth)\(|\bexposeStatusRoute\s*:", "read what it adds there"),
+    ("Forms that a page of Astro answers itself", r"\.astro$", r"\bAstro\.request\.method\b", "read what each page does with a POST"),
+    ("Addresses that REST framework adds to each viewset, such as /{pk}/ and those of @action,", r"\.py$", r"\b\w*(?:Default|Simple)Router\(", "read each viewset that a router takes"),
     ("Messages that another library may hand over", r"\.go$", r"\.(?:(?:P?Subscribe|Consume|ReceiveMessage)\(\s*(?:\w+\.)*(?:[cC]tx|[cC]ontext)\b|Consume\(\s*func\b)", "read what each Subscribe and Consume listens to"),
     ("Jobs that a timer repeats", r"\.go$", r"\btime\.(?:NewTicker|Tick)\(", "read what each one starts"),
     ("Commands that yargs takes from a folder", r"\.[cm]?[jt]s$", r"\.\s*commandDir\(", "read each file that commandDir names"),
@@ -187,4 +145,4 @@ GAPS = tuple((what, re.compile(files), _fits(content, *words) if isinstance(cont
     ("Addresses in front of pages that loadChildren brings in", r"\.ts$", r"\bloadChildren\s*:", "read each loadChildren"),
     ("Screens that a Flutter app names in code of its own", r"\.dart$", r"\b(?:AutoRoute|MaterialPageRoute|CupertinoPageRoute)\(|\bonGenerateRoute\b", "read each route"),
     ("Handlers of a bot", r"\.(?:py|[cm]?[jt]s)$", r"^[ \t]*(?:import|from)\s+(?:discord|telegram|telebot|aiogram|slack_bolt)\b|(?:\bfrom\s*|\brequire\(\s*|\bimport\s*)[\"'](?:discord\.js|@slack/bolt|grammy|telegraf|node-telegram-bot-api)[\"'/]",
-     "read each command and event it answers")))))
+     "read each command and event it answers")))

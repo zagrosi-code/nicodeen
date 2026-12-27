@@ -118,27 +118,36 @@ class Hangers:
         if stood := next((one.stood for one in covering if one.stood), ""):
             own = f"/{own.removeprefix(stood).lstrip('/')}"
         here, others = tuple(one for one in covering if one.shown), tuple(one for one in covering if not one.shown)
-        ways = [(own, self.over(door.file, at, door.opening is not None, others if here else (), apart=apart))]
+        meant = [one for one in here if self._fronts(one, door)]
+        ways = [(own, self.over(door.file, at, None if door.opening is None else door, others if here else (), apart=apart))] if meant or not here else []
         if here and others:  # Hung up in its own file, which the door finder put in front, and by another one, which has nothing to do with that.
-            held = next((path for one in here if (path := one.path.rstrip("/")) and own.startswith(f"{path}/")), "")
-            ways.append((own.removeprefix(held), self.over(door.file, at, True, here)))
+            held = next((path for one in meant if (path := one.path.rstrip("/")) and own.startswith(f"{path}/")), "")
+            ways.append((own.removeprefix(held), self.over(door.file, at, door, here)))
         return list(dict.fromkeys(under(front, path) if front else path for path, fronts in ways for front in fronts or [""]))
 
-    def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None, apart: bool = False, bare: bool = False) -> list[str]:
-        """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already, unless that was taken `apart` again.
-        With `bare` it is what was taken off the address of the request itself."""
+    def over(self, file: str, at: int, door: Door | None = None, seen: tuple[Hung, ...] = (), on: str | None = None, apart: bool = False, bare: bool = False) -> list[str]:
+        """What stands in front of an address that a file gives at this place, without what the door finder put in front of this `door` already, unless that was taken
+        `apart` again. With `bare` it is what was taken off the address of the request itself."""
         word, on = self.routers.written(file, at) if on is None else on, self._on(file, at, on)
         begins, shown = self._begins(file, on)
         begins = "" if door and shown and not apart or bare else begins
         found = []
         for one in self._covering(file, at, on):
+            if door and one.shown and not self._fronts(one, door):
+                continue
             if one not in seen and len(seen) <= DEEP and not self._handed_on(file, at, word, one):
                 rest = not bare and (one.rests is None or one.rests and self.routers.rests(file, word, at) is not False)
                 path = "" if door and one.shown or not rest and one.rests is not False else one.path
                 path = under(path, begins) if begins and not one.replaces else path
-                fronts = () if one.alone else self.over(one.near, one.at, door and one.inline, (*seen, one), one.on, bare=not rest)
+                fronts = () if one.alone else self.over(one.near, one.at, door if one.inline else None, (*seen, one), one.on, bare=not rest)
                 found += [under(front, path) if path else front for front in fronts or [""]]
         return list(dict.fromkeys(found)) or ([begins] if begins else [])
+
+    @staticmethod
+    def _fronts(one: Hung, door: Door) -> bool:
+        """Whether the address of a call that hangs up a router of its own file stands in front of this door's: with `api.use("/users", users)` and
+        `app.use("/people", users)` each route of `users` has a door for each."""
+        return one.inline or not door.hung or one.at in door.hung
 
     def _handed_on(self, file: str, at: int, word: str, one: Hung) -> bool:
         """Whether something not known stands between a route of Go and what hangs up the code around it: `add := func(m *web.Router) {…}` is handed its router there."""

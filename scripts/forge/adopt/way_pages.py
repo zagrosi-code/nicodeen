@@ -15,7 +15,7 @@ from .way import Project, Way
 PAGES = tuple((re.compile(files), re.compile(needs), aside) for files, needs, aside in (
     (r"(?:^|/)app/(?:(?P<path>(?!(?:.*/)?(?:_|\(\.)).*)/)?page\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", _route_files.SLOT),
     (r"(?:^|/)pages/(?P<path>(?!api/|_\w+\.).+?)\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", _route_files.LAST),
-    (r"(?:^|/)pages/(?P<path>.+?)\.vue$", r"\"nuxt3?\"", rf"{_route_files.GROUP}|(?:^|/)index(?=/|$)"),  # Nuxt leaves out a folder that is called index too.
+    (r"(?:^|/)pages/(?P<path>(?!(?:.*/)?-[^/]*$).+?)\.vue$", r"\"nuxt3?\"", rf"{_route_files.GROUP}|(?:^|/)index(?=/|$)"),  # Nuxt leaves out a folder that is called index too, and passes over `-row.vue`.
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page(?:@[^/]*)?\.(?:svelte|md)$", r"", _route_files.GROUP),
     (r"(?:^|/)src/pages/(?P<path>(?!_|.*/_).+?)\.(?:astro|mdx?)$", r"\"astro\"", _route_files.LAST),
     (r"(?:^|/)app/routes/(?P<path>.+)\.[jt]sx$", r"@remix-run/|@react-router/", None),
@@ -67,6 +67,13 @@ def _placed(project: Project) -> Iterator[Way]:
                 continue
             yield Way("page", f"page {_route_files.place_address(path, aside)}", name, 1, text[:_scanned_code.BODY_CHARS])
             break
+
+
+def is_within(project: Project, name: str, at: int) -> bool:
+    """Whether the folder that begins here in a file's place is a part of its address, as `docs` is in `app/docs/page.tsx`."""
+    settings = project.sources.settings
+    pages = [found for files, needs, _ in PAGES if (found := _route_files.fits(files, name, settings)) and needs.search(project.above(name))]
+    return any(found["path"] and found.start("path") <= at + 1 for found in (*pages, *(found for _, found, _ in _route_files.placed(name, settings))))
 
 
 def _beside(project: Project, name: str, found: re.Match[str]) -> bool:

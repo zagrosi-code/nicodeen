@@ -403,6 +403,7 @@ class Scope(NamedTuple):
     made: bool = True  # and whether the file makes that one itself.
     given: int = -1  # Where the router gets its name.
     front: str = ""  # In Go: what stands in front of the `.Group(` that makes it.
+    hung: int = -1  # In a script: where the call hangs it up whose address is in front of this one.
 
 
 class Answer(NamedTuple):

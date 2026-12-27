@@ -128,10 +128,17 @@ class Project:
     def __init__(self, root: Path) -> None:
         self.sources = _project_code.Sources(root)
         self.names = [name for name in self.sources.names if not VENDORED.search(name)]
-        self.manifests = {name: self.sources.text(name) for name in self.names if MANIFESTS.search(name) and not ASIDE.search(name)}
+        self.told = {name: self.sources.text(name) for name in self.names if MANIFESTS.search(name)}
+        self.manifests = {name: text for name, text in self.told.items() if not ASIDE.search(name)}
         self.packages = "\n".join(self.manifests.values())
         self.doors = _doors.doors(self.sources)
         self.gaps: list[str] = []  # What a finder could not read.
+        self.own: set[str] = set()  # The folders called `docs`, `samples` and so on which the program has for itself.
+
+    def aside(self, place: str) -> re.Match[str] | None:
+        """The folder of a file that only shows the product, as those in `docs` and `examples` do."""
+        found = ASIDE.search(place)
+        return None if found and any(place.startswith(folder) for folder in self.own) else found
 
     def text(self, name: str) -> str:
         if name in self.sources.code:
@@ -184,7 +191,7 @@ class Project:
     def above(self, name: str) -> str:
         """What the package.json files in a file's folder and above it hold, or all manifests where none stands there."""
         folders = {parent.as_posix() for parent in PurePosixPath(name).parents}
-        held = [text for manifest, text in self.manifests.items() if manifest.endswith("package.json") and PurePosixPath(manifest).parent.as_posix() in folders]
+        held = [text for manifest, text in self.told.items() if manifest.endswith("package.json") and PurePosixPath(manifest).parent.as_posix() in folders]
         return "\n".join(held) or self.packages
 
     def origin(self, file: str, name: str) -> tuple[str, str]:

@@ -40,6 +40,7 @@ PLACED = {
     "a page of Next that shows above another": ({"package.json": NEXT, "app/photo/[id]/page.tsx": PAGE, "app/feed/(..)photo/[id]/page.tsx": PAGE}, ["page /photo/[id]"], [], ""),
     "what Nitro reads from the end of a name": (
         {"package.json": NUXT, "server/api/orders.head.ts": EVENT, "server/routes/debug.dev.ts": EVENT, "server/routes/feed.get.prod.ts": EVENT}, ["ALL /debug", "GET /feed", "HEAD /api/orders"], [], ""),
+    "a file that Nuxt passes over": ({"package.json": NUXT, "pages/orders/index.vue": "<template/>", "pages/orders/-row.vue": "<template/>", "pages/-parts/list.vue": "<template/>"}, ["page /-parts/list", "page /orders"], [], ""),
     "a folder of Nuxt that is called index": ({"package.json": NUXT, "pages/index.vue": "<template/>", "pages/index/[shop].vue": "<template/>", "server/api/index/orders.get.ts": EVENT}, ["GET /api/index/orders", "page /", "page /[shop]"], [], ""),
     "a sign of SvelteKit in its code": ({"package.json": KIT, "src/routes/[x+2e]well-known/security.txt/+server.ts": GET}, ["GET /.well-known/security.txt"], [], ""),
     "files of Remix beside a route": (
@@ -119,10 +120,75 @@ READ = {
 }
 
 
-@pytest.mark.parametrize("case", [*PLACED, *SERVED, *READ])
+FAST = "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get('')\ndef listed(): ...\n"
+FASTAPI = "from fastapi import FastAPI\nfrom fastapi.staticfiles import StaticFiles\nfrom orders import router\napp = FastAPI()\napp.include_router(router, prefix='/orders')\n%s"
+FRONT = "Addresses that all pages have in front are not in this list: read %s."
+LEFT = "%s left out: they show the product, they are not it."
+
+
+def pages(settings: str, text: str, needs: str = NEXT) -> dict[str, str]:
+    """An app of Next whose settings say this, with an Express server beside it."""
+    return {"package.json": needs, settings: text, "app/orders/page.tsx": PAGE, "app/api/orders/route.ts": GET, "server.js": APP % "app.get('/health', ok);\n"}
+
+
+BEHIND = (["GET /health"], ["GET /api/orders", "page /orders"])
+USUAL = {
+    "Next with an address in front": (pages("next.config.js", "module.exports = { basePath: '/shop' };\n"), *BEHIND, FRONT % "basePath in next.config.js"),
+    "Next with a name in front": (pages("next.config.mjs", "const basePath = live ? '/shop' : '';\nexport default { basePath, reactStrictMode: true };\n"), *BEHIND, FRONT % "basePath in next.config.mjs"),
+    "Next that takes its settings from another file": (pages("next.config.js", "const shared = require('./shared');\nmodule.exports = { ...shared };\n") | {"shared.js": "module.exports = { basePath: '/shop' };\n"}, *BEHIND, FRONT % "basePath in shared.js"),
+    "Next with what the environment puts in front": (pages("next.config.js", "module.exports = { basePath: process.env.BASE_PATH || '' };\n"), ["GET /api/orders", "GET /health", "page /orders"], [], FRONT % "basePath in next.config.js"),
+    "SvelteKit with an address in front": (
+        {"package.json": KIT, "svelte.config.js": "const config = { kit: { paths: { base: dev ? '' : '/shop' } } };\nexport default config;\n", "src/routes/orders/+server.ts": GET}, [], ["GET /orders"], FRONT % "base in svelte.config.js"),
+    "Next that once had an address in front": (pages("next.config.js", "module.exports = {\n  // basePath: '/shop',\n};\n"), ["GET /api/orders", "GET /health", "page /orders"], [], ""),
+    "two apps of Next, one with an address in front": (
+        {"package.json": package(), "apps/web/package.json": NEXT, "apps/web/next.config.js": "module.exports = { basePath: '/shop' };\n", "apps/web/app/orders/page.tsx": PAGE,
+         "apps/admin/package.json": NEXT, "apps/admin/next.config.js": "module.exports = {};\n", "apps/admin/app/staff/page.tsx": PAGE}, ["page /staff"], ["page /orders"], FRONT % "basePath in apps/web/next.config.js"),
+    "Nuxt with an address in front": (
+        {"package.json": NUXT, "nuxt.config.ts": "export default defineNuxtConfig({ app: { baseURL: '/portal/' } });\n", "pages/orders.vue": "<template/>", "server/api/orders.get.ts": EVENT}, [], ["GET /api/orders", "page /orders"], FRONT % "baseURL in nuxt.config.ts"),
+    "Astro with an address in front, beside a function of Netlify": (
+        {"package.json": package("astro"), "astro.config.mjs": "export default defineConfig({ base: '/docs' });\n", "src/pages/orders.json.ts": GET, "netlify/functions/hello.js": "exports.handler = async () => ({ statusCode: 200 });\n"},
+        ["ALL /.netlify/functions/hello"], ["GET /orders.json"], FRONT % "base in astro.config.mjs"),
+    "React Router with an address in front": (
+        {"package.json": package("react-router-dom", "express"), "src/main.tsx": "render(<BrowserRouter basename=\"/app\"><App /></BrowserRouter>);\n", "src/App.tsx": "export const App = () => <Routes><Route path=\"/orders\" element={<Orders />} /></Routes>;\n",
+         "server.js": APP % "app.get('/api/orders', list);\n"}, ["GET /api/orders"], ["page /orders"], FRONT % "what the router is given in src/main.tsx"),
+    "Vue's router with the address of Vite": (
+        {"package.json": package("vue-router"), "web/vite.config.ts": "export default defineConfig({ base: '/admin/' });\n", "src/router.ts": "export default createRouter({ history: createWebHistory(import.meta.env.BASE_URL), routes: [{ path: '/orders', component: Orders }] });\n"},
+        [], ["page /orders"], FRONT % "base in web/vite.config.ts"),
+    "functions of Vercel that ask for nothing": (
+        {"package.json": package("@vercel/node", "vite"), "api/og.tsx": "export default async function handler() {\n  return new ImageResponse(<p>Shop</p>);\n}\n", "api/config.ts": GET, "api/time.js": "import { now } from './clock.js';\nexport default () => new Response(now());\n",
+         "api/now.ts": "const handler = async () => new Response('now');\nexport default handler;\n", "api/clock.js": "export default function now() {\n  return Date.now();\n}\n"}, ["ALL /api/now", "ALL /api/og", "ALL /api/time", "GET /api/config"], [], ""),
+    "functions of Netlify that a clock starts": (
+        {"netlify.toml": "[functions.\"nightly\"]\n  schedule = \"@daily\"\n[functions.\"hello\"]\n  node_bundler = \"esbuild\"\n", "netlify/functions/nightly.ts": "export default async () => clean();\n", "netlify/functions/hourly.ts": "export const handler = schedule('@hourly', clean);\n",
+         "netlify/functions/weekly.mts": "export default async (request: Request) => clean();\nexport const config: Config = { schedule: '@weekly' };\n", "netlify/functions/hello.ts": "export default async () => new Response();\n"},
+        ["ALL /.netlify/functions/hello", "schedule @daily", "schedule @hourly", "schedule @weekly"], [], ""),
+    "a function of Netlify with its methods": (
+        {"netlify/functions/items.mts": "export default async (request: Request) => new Response();\nexport const config = {\n  method: ['GET', 'POST'],\n  path: '/items',\n};\n"}, ["GET|POST /items"], [], ""),
+    "FastAPI's front end": ({"main.py": FASTAPI % "app.frontend('/', directory='dist', fallback='index.html')\n", "orders.py": FAST}, ["GET /*", "GET /orders"], [], ""),
+    "FastAPI's front end on a router": ({"main.py": FASTAPI % "", "orders.py": f"{FAST}router.frontend('/ui', directory=DIST)\n"}, ["GET /orders", "GET /orders/ui/*"], [], ""),
+    "FastAPI with an address by its name": ({"main.py": FASTAPI % "app.mount(app=StaticFiles(directory='files'), path='/files')\n", "orders.py": FAST}, ["GET /files/*", "GET /orders"], [], ""),
+    "Flask-RESTX that ends a request": (
+        {"app.py": "from flask import Flask\nfrom flask_restx import Api\nfrom cats import api as cats\napp = Flask(__name__)\napi = Api(app)\napi.add_namespace(cats, path='/cats')\n",
+         "cats.py": "from flask_restx import Namespace, Resource\napi = Namespace('cats')\n@api.route('/<id>')\nclass Cat(Resource):\n    def put(self, id):\n        return save(api.payload) or api.abort(404)\n"}, ["PUT /cats/<id>"], [], ""),
+    **{f"Django with files, {how}": (
+        {"config/settings.py": "ROOT_URLCONF = 'config.urls'\n", "config/urls.py": "from django.conf import settings\nfrom django.conf.urls.static import static\nfrom django.urls import path\nfrom shop import views\nurlpatterns = [path('orders/', views.listed)]\n"
+         f"if settings.DEBUG:\n    urlpatterns += {files}\n", "shop/views.py": "def listed(request): ...\n"}, ["ALL /orders/"], [], SERVES % "config/urls.py:7") for how, files in (
+        ("as the settings say", "static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)"), ("by their address", "static('/media/', document_root='media')"), ("of its apps", "staticfiles_urlpatterns()"))},
+    "a page of Next below docs": (
+        {"package.json": package(), "apps/web/package.json": NEXT, "apps/web/app/docs/page.tsx": PAGE, "apps/web/app/api/samples/route.ts": GET, "apps/docs/package.json": NEXT, "apps/docs/app/guide/page.tsx": PAGE},
+        ["GET /api/samples", "page /docs"], [], LEFT % "1 way in under docs"),
+    "a router in a folder called samples": (
+        {"package.json": EXPRESS, "app.js": APP % "app.use('/samples', require('./routes/samples'));\n", "routes/samples/index.js": "const router = require('express').Router();\nrouter.get('/list', list);\nmodule.exports = router;\n",
+         "examples/server.js": APP % "app.get('/demo', demo);\n"}, ["GET /samples/list"], [], LEFT % "1 way in under examples"),
+    "an app of Django called snippets": (
+        {"config/settings.py": "ROOT_URLCONF = 'config.urls'\n", "config/urls.py": "from django.urls import include, path\nfrom config import views\nurlpatterns = [path('health/', views.ok), path('code/', include('snippets.urls'))]\n", "config/views.py": "def ok(request): ...\n", "snippets/urls.py": "from django.urls import path\nfrom snippets import views\nurlpatterns = [path('new/', views.new)]\n",
+         "snippets/views.py": "def new(request): ...\n", "snippets/models.py": "from django.db import models\nclass Snippet(models.Model):\n    code = models.TextField()\n"}, ["ALL /code/new/", "ALL /health/", "table Snippet"], [], ""),
+}
+
+
+@pytest.mark.parametrize("case", [*PLACED, *SERVED, *READ, *USUAL])
 def test_an_address_is_right_marked_or_named_as_left_out(tmp_path, case):
-    files, certain, marked, said = (PLACED | SERVED | READ)[case]
-    found = routes(tmp_path, files, "page")
+    files, certain, marked, said = (PLACED | SERVED | READ | USUAL)[case]
+    found = routes(tmp_path, files, "page", "schedule", "table")
     assert found[:2] == (certain, marked) and said in found[2]
 
 
@@ -146,8 +212,9 @@ def test_what_settings_add_is_said(tmp_path, name):
     ({"package.json": package("expo-router"), "app/orders+api.ts": GET}, "Routes that Expo answers are not in this list: read each file whose name ends in +api."),
     ({"package.json": package("@tsed/common"), "src/orders.ts": "export class Orders {}\n"}, "Routes in @tsed/common are not in this list: read its route files or run its own listing."),
     ({"package.json": EXPRESS, "app.js": APP % "app.options('/orders', allow);\n"}, "Answers to HEAD and OPTIONS are not in this list: read each one."),
+    ({"package.json": NUXT, "nuxt.config.ts": "export default defineNuxtConfig({ ignore: live ? ['pages/demo/**'] : [] });\n", "pages/demo/index.vue": "<template/>"}, SETS % "nuxt.config.ts"),
     ({"schema.sql": "CREATE TABLE orders (id int);\n", "shop.py": "TOTAL = 1\n"}, NONE % "1 code file")],
-    ids=["settings of another file", "a star", "files that Next writes", "Nitro alone", "Expo", "a package", "OPTIONS", "tables alone"])
+    ids=["settings of another file", "a star", "files that Next writes", "Nitro alone", "Expo", "a package", "OPTIONS", "pages that Nuxt leaves out", "tables alone"])
 def test_what_is_not_read_has_a_line(tmp_path, files, said):
     assert said in routes(tmp_path, files)[2]
 
@@ -156,7 +223,10 @@ def test_what_is_not_read_has_a_line(tmp_path, files, said):
     ({"package.json": EXPRESS, "api/index.ts": "export * from './orders';\n", "api/orders.ts": "export const open = 1;\n"}, "api/index.ts"),
     ({"package.json": EXPRESS, "src/functions/index.ts": "export * from './orders';\n", "src/functions/orders.ts": "export const open = 1;\n"}, "functions/index.ts"),
     ({"package.json": package("express", "@medusajs/admin-sdk"), "app.js": APP % ""}, "@medusajs"),
-    ({"package.json": NEXT, "next.config.js": "const base = require('./base');\nmodule.exports = { ...base, basePath: '/shop' };\n", "base.js": "module.exports = { basePath: '/a' };\n"}, "base.js")],
-    ids=["a star in a folder that no host reads", "a star among functions", "a package without routes", "settings that say it themselves"])
+    ({"package.json": NEXT, "next.config.js": "const base = require('./base');\nmodule.exports = { ...base, basePath: '/shop' };\n", "base.js": "module.exports = { basePath: '/a' };\n"}, "base.js"),
+    (pages("next.config.mjs", "import { wrapped } from './wrapped.mjs';\nexport default wrapped({});\n") | {"wrapped.mjs": "export function wrapped(config) {\n  if (config.basePath) {\n    process.env.BASE = config.basePath\n  }\n  return config;\n}\n"}, "in front"),
+    ({"package.json": package("astro"), "astro.config.mjs": "export default defineConfig({ markdown: { plugins: [[links, { base: DOCS }]] } });\n", "src/pages/orders.json.ts": GET}, "in front"),
+    ({"shop/views.py": "from django.templatetags.static import static\ndef logo(request):\n    return static(settings.LOGO)\n"}, "Files served")],
+    ids=["a star in a folder that no host reads", "a star among functions", "a package without routes", "settings that say it themselves", "a helper that asks for the base path", "a plugin with a base of its own", "the address of one file"])
 def test_no_line_names_what_it_is_not_about(tmp_path, files, word):
     assert word not in routes(tmp_path, files)[2]

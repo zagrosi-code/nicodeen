@@ -61,9 +61,10 @@ FILE_ROUTES = tuple(Place(re.compile(files), re.compile(uses), prefix, aside, an
     (rf"(?:^|/)netlify/edge-functions/{_NAMED}", "", "", "", {"default": "ALL"}, r"\bexport\s+const\s+config\b[^;]*?\bpath\s*:"),
     (rf"(?:^|/)functions/(?P<path>{_SHOWN}.+?)\.[jt]s$", "", "", LAST, {"onRequest": "ALL", **{f"onRequest{verb.title()}": verb for verb in VERBS}}, r"\bcontext\b"),
     # Vercel calls these. Where nothing names it, they may be functions of another host, or only a folder of that name.
-    (rf"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/{_SHOWN}(?!\.|.*/\.).+?)\.[cm]?[jt]s$", "", "", LAST, {"default": "ALL", **VERBS},
+    (rf"^(?:(?:apps|packages)/[^/]+/)?(?P<path>api/{_SHOWN}(?!\.|.*/\.).+?)\.(?:[cm]?[jt]s|tsx)$", "", "", LAST, {"default": "ALL", **VERBS},
      r"\A(?![\s\S]*(?:\bmodule\.exports\s*=|\bexport\s+default\b)\s*(?:async\s+)?(?:function\b\s*\w*\s*)?\(?\s*(?:app|router|server|fastify)\b)[\s\S]*(?:\(\s*(?:_?req|request)\b|\b(?:_?req|request)\s*=>|\bVercelRequest\b)")))
 HOSTED = FILE_ROUTES[-1]
+HOSTS = FILE_ROUTES[-5:]  # The functions that a host calls, beside an app and not in it.
 # In Remix a folder in `app/routes` holds one page, `route.tsx` or `index.tsx`; a list can take its pages from their folder, as `flatRoutes` and `autoRoutes` do.
 FLAT = re.compile(r"@react-router/fs-routes|\"@remix-run/(?:react|dev|node|serve)\"\s*:\s*\"[~^]?2(?![\s\S]*(?:v1-route-convention|remix-flat-routes))")
 FOLDERS = re.compile(r"\bfrom\s*[\"'](?:@[\w.-]+/)?[\w.-]*routes[\w.-]*[\"']")

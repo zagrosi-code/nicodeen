@@ -22,6 +22,8 @@ GO = re.compile(r"(?<!\w)func(?:\s+(?P<type>\([^()]*\)\s*)?(?P<name>\w+)\s*(?:\[
 MADE = {".py": re.compile(r"\bdef\s+__init__\s*(?P<open>\()"), "": re.compile(r"(?<![\w$.])constructor\s*(?P<open>\()")}
 ALONE = re.compile(r"(?:(?:const|let|var)\s+[\w$]+\s*=\s*)?(?:async\s+)?(?P<name>[\w$]+)\s*=>")  # `app => …`
 EXPORTED = re.compile(r"(?<![\w$.])export\s+(?:declare\s+)?(?:const|let|var)\b")
+ASKED = re.compile(r"(?<![\w$.])(?:if|while|for(?:\s+await)?)\s*\Z")
+WHEN = re.compile(r"(?:case\b[^:]*|default\s*):|(?!(?:return|throw|yield|await|case)\b)(?:[^=,]|(?>(?<=[=!])=|=(?==)))+(?:&&|\|\||\?\??|:)")  # What may stand in front of a value that nobody takes.
 MOST = 500_000  # Pairs of a name and what it may have been given that are looked at in one file.
 TAKEN = re.compile(r"(?P<marks>(?:(?:public|private|protected|readonly|override)\s+)*)(?P<name>[A-Za-z_$][\w$]*)(?![\w$]|\s*\.)")
 
@@ -67,7 +69,7 @@ def exported(code: _scanned_code.Code, start: int) -> bool:
     return last > 0 and ";" not in code.bare[last:start]
 
 
-def alone(code: _scanned_code.Code, start: int) -> bool:
+def _begins(code: _scanned_code.Code, start: int) -> bool:
     """Whether a statement begins here."""
     bare, at, inner = code.bare, before(code, start), next(code.around(start), None)
     sign, front, parted = bare[at - 1:at], word(code, at), "\n" in bare[at:start]
@@ -76,6 +78,19 @@ def alone(code: _scanned_code.Code, start: int) -> bool:
     if inner is not None and bare[inner] != "{":
         return False
     return sign in ("", *";{}") or front in ("else", "do") or parted and sign not in tuple("=([,:?&|+-*/<>%^!~.") and front not in _meanings.OPERANDS
+
+
+def alone(code: _scanned_code.Code, start: int) -> bool:
+    """Whether nothing takes the value of what begins here. A script can say on the same line when it wants it: `if (dev) app.use(log);`, `dev && app.use(log);`."""
+    bare, at, inner = code.bare, before(code, start), next(code.around(start), None)
+    if _begins(code, start) or not code.script or inner is not None and bare[inner] != "{":
+        return _begins(code, start)
+    if bare[at - 1] == ")":
+        return bool(ASKED.search(bare, max(0, (opening := code.opening.get(at - 1, 0)) - 20), opening))
+    first = max(bare.rfind("\n", 0, at), -1 if inner is None else inner) + 1
+    ahead = code.flat(first, at)
+    begins = behind(code, first + max(ahead.rfind(sign) for sign in ";}") + 1)
+    return word(code, at) == "void" or bool(WHEN.fullmatch(ahead, begins - first)) and _begins(code, begins)
 
 
 def givers(code: _scanned_code.Code, at: int, arrow: int | None = None) -> list[Holder]:
@@ -162,7 +177,7 @@ def _written(code: _scanned_code.Code, begins: int, named: re.Match[str] | None,
     """What has a function or a class of a script that begins here, with the name that it may have."""
     lead = word(code, before(code, begins))
     found = [Holder("out", "default", begins)] if lead == "default" else []
-    if named and (lead in ("export", "default") or alone(code, begins)):
+    if named and (lead in ("export", "default") or _begins(code, begins)):
         return [*found, Holder("name", named["name"], *named.span("name")), *([Holder("out", named["name"], begins)] if lead == "export" else [])]
     return found or [Holder("written", "", begins, last)]
 

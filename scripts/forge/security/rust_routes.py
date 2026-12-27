@@ -44,18 +44,18 @@ def made_at(code: Code, name: str, at: int) -> list[int]:
     return found
 
 
-def rust_scopes(code: Code) -> dict[tuple[int, int], list[str]]:
-    """The parts of a file whose routes hang under an address there, each with those addresses, the outermost part first."""
+def rust_scopes(code: Code) -> dict[tuple[int, int], list[tuple[str, int]]]:
+    """The parts of a file whose routes hang under an address there, each with those addresses and the calls that give it them, the outermost part first."""
     bare, found = code.bare, defaultdict(list)
     for match in RUST_PREFIX.finditer(bare):  # `.nest("/api", …)` holds its routes, and those of `web::scope("/api")` follow it.
         opening = match.start("nest" if match["nest"] else "scope")
         links = [(match.start(), opening), *((at, opened) for _, at, opened in (() if match["nest"] else code.links(code.end(opening) + 1)))]
         if spans := code.parts(opening):
             prefix = "".join(addresses(code, *spans[0], True)[:1])
-            found[match.start(), code.end(links[-1][1])].append(prefix)
+            found[match.start(), code.end(links[-1][1])].append((prefix, opening))
             if (held := RUST_HUNG.match(bare, *spans[-1])) and "::" not in held[0]:
                 for start in made_at(code, held[0], spans[-1][0]):
-                    found[start, start + len(code.block(start))].append(prefix)
+                    found[start, start + len(code.block(start))].append((prefix, opening))
     return dict(sorted(found.items(), key=lambda part: part[0][0] - part[0][1]))
 
 
@@ -71,10 +71,10 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         owns = addresses(code, *spans[0], True) or [""] if spans else []
         if not spans or text[spans[0][0]] != '"' and not (RUST_FIRST.match(bare, *spans[1]) if len(spans) > 1 else all(own.startswith("/") for own in owns)):
             continue
-        paths = [""]
+        paths = [("", ())]
         for some in (some for (start, end), some in scopes.items() if start < match.start() < end):
-            paths = [join_address(path, prefix) + "/" * (path != "" and prefix.endswith("/")) for path in paths for prefix in dict.fromkeys(some)]
-        paths = [path if own == "/" and path.endswith("/") else join_address(path, own) for path in paths for own in owns]  # "/" below `.nest("/api/", …)` answers at "/api/" alone.
+            paths = [(join_address(path, prefix) + "/" * (path != "" and prefix.endswith("/")), (*hung, call)) for path, hung in paths for prefix, call in some]
+        paths = [(path if own == "/" and path.endswith("/") else join_address(path, own), hung) for path, hung in paths for own in owns]  # "/" below `.nest("/api/", …)` answers at "/api/" alone.
         # `web::resource("/x")` names its handlers in the calls that follow it.
         links = [(link, at, code.end(opening) + 1) for link, at, opening in code.links(code.end(match.start("open")) + 1)] if resource else []
         guarded = _guarded(" ".join(bare[at:end] for link, at, end in links if link == "guard"))
@@ -87,7 +87,7 @@ def rust_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if not given:
                     continue  # `web::delete().to(handler)`
                 behind = sources.follow(name, code, given)
-                yield from (Door(verb, path, name, sources.line(name, spans[0][0]), f"{code.settled(found.start(), close, idle=behind.idle)}\n{behind.text}", behind.front, behind.missing, opening=found.start("open")) for path in paths)
+                yield from (Door(verb, path, name, sources.line(name, spans[0][0]), f"{code.settled(found.start(), close, idle=behind.idle)}\n{behind.text}", behind.front, behind.missing, opening=found.start("open"), hung=hung) for path, hung in paths)
     own = [match for match in RUST_OWN.finditer(bare) if text.startswith("/", match.end("open"))]
     for match, after in zip(own, [*own[1:], None]):  # A macro that the project made itself, `route!(POST "/orders", serve: create)`, names last what answers.
         opening = next(code.around(match.start("verb")), len(bare))

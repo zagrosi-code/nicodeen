@@ -30,5 +30,6 @@ def doors(sources: Sources) -> list[Door]:
         by_place = is_addressed(name, sources.settings) or name in sources.listed or re.search(r"(?:^|/)convex/|\.remote\.", name)
         if (reader := READERS.get(suffix) or by_place and script_doors) and (by_place or HINTS[suffix].search(text)):
             for door in reader(sources, name, sources.read(name)):
-                found.setdefault((name, door.line, door.name, door.fingerprint), door)
+                if (first := found.setdefault((name, door.line, door.name, door.fingerprint), door)) is not door:
+                    first.hung += door.hung  # Its router hangs under the same address in two places.
     return sorted(found.values(), key=lambda door: (door.check is not None, door.owner, not door.changes, not door.takes_id, door.file, door.line))

@@ -235,7 +235,8 @@ class Lists(Hangers):
                     if not parts and not SERVED.match(code.bare, first, last):
                         self._lose(file, first)
             if (value := self._around(file, start)) and (value.start, value.end) == (start, end) and not value.adds:
-                found += [(start, None, Part(file, None, more.start, more.end)) for more in self._added(file, value.name).get(start, ())]
+                found += [(start, None, Part(file, None, more.start, more.end)) for more in self._added(file, value.name).get(start, ())
+                          if not (served := SERVED.match(code.bare, more.start)) or code.bare[code.end(served.end() - 1) + 1:more.end].strip()]
             for at, given, part in found:
                 self._hang(part, file, at, [""], given=given)
                 self.joins[file].add(at)

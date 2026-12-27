@@ -141,6 +141,7 @@
   "scripts/forge/adopt/observed.py",
   "scripts/forge/adopt/way.py",
   "scripts/forge/adopt/way_commands.py",
+  "scripts/forge/adopt/way_fronts.py",
   "scripts/forge/adopt/way_go.py",
   "scripts/forge/adopt/way_groups.py",
   "scripts/forge/adopt/way_handlers.py",

@@ -19,6 +19,7 @@ PLUGIN = "import Fastify from 'fastify';\nimport orders from './orders';\nconst 
 START = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\nconst app = await NestFactory.create(AppModule);\n%sawait app.listen(3000);\n"
 CATS = "import { Controller, Get } from '@nestjs/common';\n%s@Controller('cats')\nexport class CatsController%s {\n  @Get('all')\n  every() {}\n%s}\n"
 NEW = "&Router{mux: chi.NewRouter()}"
+TWICE = "const express = require('express');\nconst app = express();\nconst api = express.Router();\nconst users = express.Router();\nusers.get('/list', list);\napp.use('/api', api);\n%smodule.exports = { app, users };\n"
 CHI = "package chi\ntype Mux struct {\n\ttree *node\n}\nfunc NewRouter() *Mux {\n\treturn NewMux()\n}\nfunc NewMux() *Mux {\n\tmux := &Mux{tree: &node{}}\n\treturn mux\n}\nfunc (mx *Mux) Get(pattern string, h http.HandlerFunc) {\n\tmx.handle(mGET, pattern, h)\n}\n"
 SERVED = 'func main() {\n\tr := web.NewRouter()\n\tr.Get("/%s", list)\n\thttp.ListenAndServe(":80", r)\n}\n'
 OWN_TYPE = "type Router struct {\n\tmux chi.Router\n\tcurrent string\n}\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(%s, h) }\nfunc NewRouter() *Router {\n\treturn %s\n}\n%s"
@@ -75,6 +76,15 @@ RIGHT = {
         {"package.json": KOA, "app.js": "const Koa = require('koa');\nconst Router = require('@koa/router');\nfunction orders() {\n  const router = new Router();\n  router.prefix('/orders');\n  router.get('/open', list);\n  return router;\n}\n"
          "function users() {\n  const router = new Router();\n  router.prefix('/users');\n  router.get('/me', one);\n  return router;\n}\nconst app = new Koa();\napp.use(orders().routes());\napp.use(users().routes());\napp.listen(3000);\n"},
         ["GET /orders/open", "GET /users/me"]),
+    **{f"a router that its file hangs up twice, {how}": ({"package.json": EXPRESS, "app.js": TWICE % calls, "server.js": f"const {{ app, users }} = require('./app');\n{more}app.listen(3000);\n"}, expected) for how, calls, more, expected in (
+        ("once below another one", "api.use('/users', users);\napp.use('/people', users);\n", "", ["GET /api/users/list", "GET /people/list"]),
+        ("under one address", "api.use('/users', users);\napp.use('/users', users);\n", "", ["GET /api/users/list", "GET /users/list"]),
+        ("once without an address", "api.use(users);\napp.use('/users', users);\n", "", ["GET /api/list", "GET /users/list"]),
+        ("with one address in front of the other", "users.get('/users/new', add);\napi.use('/users', users);\napp.use('/', users);\n", "", ["GET /api/users/list", "GET /api/users/users/new", "GET /list", "GET /users/new"]),
+        ("and another file once more", "app.use('/a', users);\napi.use('/a/b', users);\n", "app.use('/old', users);\n", ["GET /a/list", "GET /api/a/b/list", "GET /old/list"]))},
+    "a router of Hono that its file hangs up twice": (
+        {"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nconst app = new Hono();\nconst api = new Hono();\nconst users = new Hono();\nusers.get('/list', list);\napi.route('/users', users);\napp.route('/api', api);\napp.route('/people', users);\nexport default app;\n"},
+        ["GET /api/users/list", "GET /people/list"]),
     "two base paths of Hono": ({"package.json": HONO, "index.ts": "import { Hono } from 'hono';\nconst app = new Hono().basePath('/a').basePath('/b');\napp.get('/open', list);\nexport default app;\n"}, ["GET /a/b/open"]),
     "the base of an itty router": ({"package.json": '{"dependencies": {"itty-router": "5"}}', "index.js": "import { Router } from 'itty-router';\nconst router = Router({ base: '/api' });\nrouter.get('/orders', list);\nexport default { fetch: router.fetch };\n"}, ["GET /api/orders"]),
     "settings that a class holds": ({"main.py": SETTINGS, "orders.py": OPEN, "config.py": "class Settings:\n    PREFIX = '/api'\nsettings = Settings()  # one for all\n"}, ["GET /api/open"]),

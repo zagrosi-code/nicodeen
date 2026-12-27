@@ -157,7 +157,8 @@ class Door:
     missing: str | None = None
     sent: tuple[str, ...] = ()  # Names of what the caller sends that its text does not show.
     above: str = ""  # The checks further up its file that stand in front of it.
-    opening: int | None = None  # Where the arguments begin of the call or the decorator that gives it its address.
+    opening: int | None = None  # Where the arguments begin of the call or the decorator that gives it its address,
+    hung: tuple[int, ...] = ()  # and those of the calls in its file that hang up its router and whose address is in front of its own.
     check: str | None = field(init=False)
     takes_id: bool = field(init=False)
     owner: bool = field(init=False)

@@ -358,7 +358,7 @@ class Mounts(GoMounts):
 
     def _rust(self, name: str, code: _scanned_code.Code) -> None:
         """`.nest("/users", users::router())` of Axum, `web::scope("/users").configure(users::routes)` of Actix and `.mount("/users", routes![users::list])` of Rocket."""
-        shown = {start for start, _ in _rust_routes.rust_scopes(code)}
+        shown = {(start, call) for (start, _), some in _rust_routes.rust_scopes(code).items() for _, call in some}
         for match in RUST.finditer(code.bare):
             opening = match.start("scope") if match["scope"] else match.start("open")
             spans = code.parts(opening)
@@ -370,9 +370,9 @@ class Mounts(GoMounts):
             for start, end in spans[1:2] if match["how"] in ("nest", "nest_service", "mount") else spans[:1]:
                 self._hang_rust((name, opening, start), path, shown if match["how"] == "nest" else None, name, start, end)
 
-    def _hang_rust(self, call: tuple[str, int, int], path: list[str], shown: set[int] | None, name: str, start: int, end: int, steps: int = 3) -> None:
+    def _hang_rust(self, call: tuple[str, int, int], path: list[str], shown: set[tuple[int, int]] | None, name: str, start: int, end: int, steps: int = 3) -> None:
         """Hang what this part of a file names. `call` says where the call stands and where it is given that, `shown` where the parts begin in front of which the
-        door finder has put such an address already."""
+        door finder has put such an address already, each with the call that gives it that."""
         code = self.sources.read(name)
         if listed := RUST_LISTED.match(code.bare, start, end):
             for first, last in code.parts(listed.start("open")) if steps else ():
@@ -382,7 +382,7 @@ class Mounts(GoMounts):
             return
 
         def hang(file: str, at: int) -> None:
-            self._hang(part := self._extent(file, at), *call[:2], path, given=call[2], shown=file == call[0] and at in (shown or ()))
+            self._hang(part := self._extent(file, at), *call[:2], path, given=call[2], shown=file == call[0] and (at, call[1]) in (shown or ()))
             there = self.sources.read(file)
             for listed in RUST_LISTED.finditer(there.bare, part.start, part.end) if ".mount" not in there.bare[part.start:part.end] else ():  # Rocket's `fn routes() -> Vec<Route>`
                 self._hang_rust(call, path, None, file, listed.start(), code.end(listed.start("open")) + 1, steps - 1) if steps else None
