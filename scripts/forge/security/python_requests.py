@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple, Protocol
 
+from .caller_checks import CHECK
 from .python_syntax import DEPENDS, FUNCTIONS, LEAVES, holds, keyword, last, leaves, needed, parameters, written
 
 # What a value is in such a request: the sign-in that is not there, perhaps that one, a user made up in its place, nothing, false or true where one asks, the request, what it brings along, its cookies, or not known.
@@ -16,15 +17,17 @@ NOBODY, PERHAPS, GUEST, NOTHING, EMPTY, SOME, REQUEST, SENT, COOKIES, ANY = "nob
 FALSE, TOLD = (NOBODY, NOTHING, EMPTY), (NOBODY, PERHAPS, GUEST, REQUEST, SENT, COOKIES)
 APART = "(apart)"  # Beside the values, whether only such a request gets to a place, `if not user:`, which is SOME, or others may as well, PERHAPS.
 WHO = re.compile(r"(?i)auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature|\bsid|log_?in\b")
-NOBODYS = re.compile(r"(?i)author(?!i)|key(?:words?|board)|(?:idempotency|cache|sort|object|storage)[-_]?key|(?:page|next|continuation|max)[-_]?tokens?|user[-_]?agent")  # They only sound so.
+NOBODYS = re.compile(r"(?i)author(?!i)|key(?:words?|board)|(?:idempotency|cache|sort|object|storage)[-_]?key|(?:page|next|continuation|max)[-_]?tokens?|user[-_]?agent"
+                     r"|(?:session|cookies)(?:\.\w+\(|\[)\s*['\"][^'\"]*(?:cart|basket|csrf|xsrf|lang|locale|theme|flash|messages|currency|consent)[^'\"]*")  # They only sound so.
 SECRETS = {"Query": re.compile(r"(?i)auth|token|api[-_]?key|jwt|credential|bearer|secret|signature"), "Header": re.compile(r"(?i)auth|token|key|jwt|credential|bearer|secret|signature|session")}
 ASKS = re.compile(r"(?i)auth|token|user|credential|permission|login|signature")
 # What a route answers whom it does not know: an error, or the way to its sign-in, unless that is what it is there for.
-REFUSES, SIGNS_IN = re.compile(r"(?i)\b4[0-2]\d\b|HTTP_4|redirect|unauth|forbid|denied|deny|not.?allowed|\berror\w*\(|\berrors?'?\s*[:=]\s*(?:f?['\"](?!['\"])|True\b|\d|\{[^}]|\[[^\]])|'(?:success|ok)': False"), re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b")
-UNKNOWN = re.compile(r"(?i)\b401\b|HTTP_401|unauthori[sz]ed|unauthenticated|not.?authenticated|credentials?_?exc")
+REFUSES, SIGNS_IN = re.compile(r"(?i)\b4[0-2]\d\b|HTTP_4|(?P<sends>redirect)|unauth|forbid|denied|deny|not.?allowed|\berror\w*\(|\berrors?'?\s*[:=]\s*(?:f?['\"](?!['\"])|True\b|\d|\{[^}]|\[[^\]])|'(?:success|ok)': False"), re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b")
+UNKNOWN = re.compile(r"(?i)\b40[13]\b|HTTP_40[13]|unauthori[sz]ed|unauthenticated|not.?authenticated|forbidden|credentials?_?exc")
 TURNS = re.compile(r"(?i)abort|deny|denied|reject|refus|forbid|unauth|raise|fail|requir|redirect|\b4[0-2]\d\b")  # What a function is called that does so.
-# Calls that turn nobody away, wherever they are written. A name with a capital makes something, `Order(user=user)`.
-HARMLESS = re.compile(r"(?:self\.)?_*(?i:log|logg(?:er|ing)|structlog|warnings|time|datetime|metrics?)\b|(?:len|int|str|bool|set|dict|list|tuple|sorted|any|all|min|max|repr|print|isinstance|hasattr|getattr)\Z|(?:\w+\.)*[A-Z]\w*\Z")
+# Calls that turn nobody away, wherever they are written. The others may fail over a sign-in that is not there. A name with a capital makes something, `Order(user=user)`.
+SAFE = re.compile(r"(?:self\.)?_*(?i:log|logg(?:er|ing)|structlog|warnings|time|datetime|metrics?)\b|(?:str|bool|repr|print|isinstance|hasattr|getattr)\Z")
+HARMLESS = re.compile(rf"{SAFE.pattern}|(?:len|int|set|dict|list|tuple|sorted|any|all|min|max)\Z|(?:\w+\.)*[A-Z]\w*\Z")
 REFUSAL = frozenset({"HTTPException"})
 MOST = 1_000_000  # Values copied for the ways through one function, more than any has that is written by hand.
 
@@ -113,7 +116,8 @@ class Run:
                 return Found("stops", setting=self.setting, error=error.error, who=error.who)
             self.stops(error)
         value = _one_of({NOBODY if one == NOTHING and given is None else one for one in self.gives} or {NOTHING})
-        return Found("asks" if self.turns and not self.answers else "unsure" if self.unsure else "passes", value, self.setting, who=True in self.turns)
+        ends = "unsure" if self.unsure else "asks" if self.turns and not self.answers else "passes"  # `asks` for a reason of its own, `raise HTTPException(429)`, unless it is because of who does.
+        return Found("asks" if True in self.turns and not self.answers else ends, value, self.setting, who=True in self.turns)
 
     def parameter(self, one: ast.arg, default: ast.expr | None) -> str:
         """What FastAPI gives for a parameter."""
@@ -133,6 +137,7 @@ class Run:
         if name in ("Header", "Cookie", "Query") and (name == "Cookie" or WHO.search(said)):
             fallback = default if default is not call else call.args[0] if call.args else keyword(call, "default")
             if not (fallback is None or isinstance(fallback, ast.Constant) and fallback.value is Ellipsis):
+                self.made.add(one.arg)
                 return NOBODY if constant(fallback) == NOTHING else constant(fallback)
             if name == "Cookie" or SECRETS[name].search(said):
                 raise Stopped(call)
@@ -209,9 +214,11 @@ class Run:
         if self.answers and apart != ANY:
             what = self.project.find(self.file, node.func)[0] if isinstance(node, ast.Call) else None
             text, told = written(node) if node else "", [written(one.value) for one in ast.walk(what) if isinstance(one, ast.Return) and one.value] if isinstance(what, FUNCTIONS) else []
-            if REFUSES.search(text) or SIGNS_IN.search(text) and not SIGNS_IN.search(self.answers) or told and all(map(REFUSES.search, told)):  # `return denied()`
+            says = SIGNS_IN.search(text) if not SIGNS_IN.search(self.answers) else None
+            says = says or next((one for one in REFUSES.finditer(text) if apart == SOME or not one["sends"]), None)  # Everyone may be sent on, `return RedirectResponse("/orders")`.
+            if says or told and all(map(REFUSES.search, told)):  # `return denied()`
                 raise Stopped(ast.Return(node))
-            self.unsure |= apart == SOME or any(map(REFUSES.search, told))
+            self.unsure |= apart == SOME or any(map(REFUSES.search, (text, *told)))
         self.gives.add(value)
         return False
 
@@ -258,15 +265,20 @@ class Run:
         before, self.turns, self.unsure = (self.turns, self.unsure), set(), False
         own, stopped, goes_on = dict(values), None, False
         try:
-            goes_on = self.block(node.body, own) and self.block(node.orelse, own)
+            goes_on = self.block(node.body, own)
         except Stopped as error:
             stopped = error
         shaky, all_caught = self.turns or self.unsure, any(_catches(one, REFUSAL) for one in node.handlers)
         who = stopped.who if stopped else self.unsure or True in self.turns
         self.turns, self.unsure = before[0] | (set() if all_caught else self.turns), before[1] or self.unsure and not all_caught
         handlers = [one for one in node.handlers if _catches(one, stopped.error)][:1] if stopped else node.handlers if shaky else []
-        after = [own] if goes_on else []
         caught = {name: value if values.get(name) == value else ANY for name, value in own.items()}
+        try:
+            goes_on = goes_on and self.block(node.orelse, own)
+        except Stopped as error:  # No handler beside it catches what its `else` raises.
+            goes_on, stopped = False, None if handlers else error
+            self.stops(error) if handlers else None
+        after = [own] if goes_on else []
         try:
             if stopped and not handlers:
                 raise stopped
@@ -423,8 +435,9 @@ class Run:
             self.unsure |= whole == REQUEST and node.attr in ("user", "auth", "state", "scope")  # A middleware put it there, and may have turned everybody else away.
             return {"cookies": COOKIES, "session": COOKIES, "headers": SENT, "query_params": SENT}.get(node.attr, ANY) if whole == REQUEST else ANY
         self.value(node.slice, values)
-        if not given and (whole == COOKIES or whole == SENT and isinstance(node.slice, ast.Constant) and signs(str(node.slice.value))):
+        if not given and (whole == COOKIES and signs(written(node)) or whole == SENT and isinstance(node.slice, ast.Constant) and signs(str(node.slice.value))):
             raise Stopped(node, frozenset({"KeyError"}))
+        self.unsure |= not given and not self.answers and self.asks(node, values, False)  # `USERS[token]`
         return ANY
 
     def call(self, node: ast.Call, values: dict[str, str]) -> str:
@@ -437,19 +450,21 @@ class Run:
         if on in (REQUEST, SENT, COOKIES):
             if name == "close" and apart != ANY:  # `await websocket.close(code=1008)`
                 raise Stopped(node)
-            asked = on == COOKIES or on == SENT and node.args and signs(written(node.args[0]))
+            asked = on == COOKIES and signs(written(node)) or on == SENT and node.args and signs(written(node.args[0]))
             return next(iter([*given[1:], *named.values()]), NOBODY) if asked and name == "get" else ANY
+        if on == EMPTY and name == "get":  # `claims.get("sub")`, where these are `{}`
+            return next(iter([*given[1:], *named.values()]), NOBODY)
         if on == EMPTY or name == "getattr" and given[:1] == [NOBODY] and len(given) > 2:
             return EMPTY if on else given[2]
         if name in ("bool", "isinstance") and given and given[0] in FALSE:
             return EMPTY
-        handed = any(value in TOLD for value in (*given, *named.values()))
+        handed = any(value in TOLD for value in (*given, *named.values())) or not self.answers and any(self.asks(one, values, False) for one in (*node.args, *(key.value for key in node.keywords)))
         what, file = self.project.find(self.file, node.func)
-        if HARMLESS.match(text):
-            self.unsure |= handed and isinstance(what, ast.ClassDef) and any(isinstance(one, FUNCTIONS) for one in what.body)  # `ChatService(token)` may ask later.
+        if HARMLESS.match(text):  # `ChatService(token)` may ask later, and `int(token)` fails without one.
+            self.unsure |= handed and (not self.answers and not SAFE.match(text) or isinstance(what, ast.ClassDef) and any(isinstance(one, FUNCTIONS) for one in what.body))
             return SOME if name[:1].isupper() else ANY
         told = (name != "get" or not node.args) and (handed or bool(ASKS.search(text)))  # `USERS.get(token)` finds somebody or nobody, `current_user.get()` whom a middleware put there.
-        told |= apart != ANY and bool(TURNS.search(written(node)))  # `if not user: abort(401)`
+        told |= apart != ANY and bool(TURNS.search(written(node))) or bool((CHECK if self.answers else TURNS).search(f"{text}("))  # `if not user: abort(401)`, `require_role("admin")`
         if isinstance(what, FUNCTIONS) and "**" not in named and not any(isinstance(one, ast.Starred) for one in node.args):
             takes = [one.arg for one, _ in parameters(what)]
             takes = takes[1:] if isinstance(node.func, ast.Attribute) and takes[:1] in (["self"], ["cls"]) else takes

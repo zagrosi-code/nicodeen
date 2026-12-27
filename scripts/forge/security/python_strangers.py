@@ -151,7 +151,7 @@ class Strangers:
                 return Found("passes", NOBODY, f"{name}(optional=True)")
             what, given = _given_back(what, node)
             found = self._followed(near, what, steps, given)
-            return found._replace(setting=f"{name}(auto_error=False)") if found.ends == "unsure" and constant(error) == EMPTY else found  # The project's own scheme.
+            return found._replace(ends="unsure", setting=f"{name}(auto_error=False)") if found.ends in ("asks", "unsure") and constant(error) == EMPTY else found  # The project's own scheme.
         if isinstance(what, (ast.Assign, ast.AnnAssign)) and steps:
             return self.dependency(near, what.value, steps - 1)
         if isinstance(what, ast.ClassDef):  # FastAPI makes one, `Depends(Paging)`.
@@ -225,7 +225,7 @@ class Strangers:
         turns, unread = "", False  # What turns such a request away, whatever it is called, and whether another one may do so that is not in this project.
         for file, calls, spans, pieces in rows:
             found = self.strictest(file, calls)
-            if found.ends in ("stops", "asks") or found.ends == "unsure" and not found.setting:
+            if found.ends == "stops" or found.ends == "asks" and found.who or found.ends == "unsure" and not found.setting:
                 word = written(needed(calls[0]) or calls[0])
                 turns, unread = turns or (word if found.who else ""), unread or found.ends == "unsure" and not HELPS.search(word)
                 continue
