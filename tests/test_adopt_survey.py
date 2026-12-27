@@ -344,7 +344,7 @@ HUNG = {
          "routes/routes.go": 'package routes\nfunc Users(rg *gin.RouterGroup) {\n\trg.GET("/users", list)\n}\nfunc Orders(g *gin.RouterGroup, db *DB) {\n\tg.POST("/:id/pay", pay)\n}\n'},
         ["command x", "GET /api/users", "POST /api/orders/:id/pay"]),
     "go, where a function makes a router": (
-        {"go.mod": "module x\nrequire github.com/go-chi/chi/v5 v5.2.0\n", "a/a.go": 'package a\nfunc Routes() http.Handler {\n\tr := chi.NewRouter()\n\tr.Mount("/debug", debug())\n\treturn r\n}\nfunc debug() http.Handler {\n\tr := chi.NewRouter()\n\tr.Get("/vars", vars)\n\treturn r\n}\n', "main.go": "package main\nfunc main() {}\n"},
+        {"go.mod": "module x\nrequire github.com/go-chi/chi/v5 v5.2.0\n", "a/a.go": 'package a\nimport "github.com/go-chi/chi/v5"\nfunc Routes() http.Handler {\n\tr := chi.NewRouter()\n\tr.Mount("/debug", debug())\n\treturn r\n}\nfunc debug() http.Handler {\n\tr := chi.NewRouter()\n\tr.Get("/vars", vars)\n\treturn r\n}\n', "main.go": "package main\nfunc main() {}\n"},
         ["command x", "GET /debug/vars"]),
     "axum": (
         {"Cargo.toml": '[dependencies]\naxum = "0.8"\n', "src/users.rs": 'pub fn router() -> Router {\n    Router::new().route("/{id}", get(one).delete(remove))\n}\n',

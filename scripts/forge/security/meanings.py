@@ -14,7 +14,7 @@ import sys
 from typing import NamedTuple
 
 from . import constants as _constants
-from .scanned_code import Code, Reaches, Scope
+from .scanned_code import Code, Reaches, in_interface, types_only
 
 WHOLE = (0, sys.maxsize)
 WORD = re.compile(r"[\w$]+\Z")
@@ -342,7 +342,7 @@ def _go(code: Code, start: int, end: int) -> Given | None:
     line, front = bare[begins:start], bare[max(0, inner - 20):inner] if inner is not None else ""
     if MAKES_GO.fullmatch(line):
         return Given("declared", start, end, *block(code, start), kept=True)
-    if any(bare[one] == "{" and re.search(r"\binterface\s*\Z", bare[max(0, one - 20):one]) for one in code.around(start)):
+    if in_interface(code, start):
         return None  # What the methods of an interface take has names for the reader alone.
     if re.compile(r"\s*\.(?!\.)|[({]").match(bare, end) or re.search(r"\bpackage\s+\Z", line) or re.search(r"\bstruct\s*\Z", front):
         return None
@@ -355,7 +355,7 @@ def _go(code: Code, start: int, end: int) -> Given | None:
         return Given("assigned" if re.compile(r"[^=\n]*=(?!=)").match(bare, end) else "bound", start, end, first and _go_until(code, end), _go_last(code, start) if first else last)
     if (takes := next((one for one in code.around(start) if bare[one] == "(" and TAKES_GO.search(bare, bare.rfind("\n", 0, one) + 1, one)), None)) is not None:
         first = bare.rfind("\n", 0, takes) + 1
-        return Given("bound", start, end, first if bare.startswith("func", first) else takes, _go_end(code, takes))
+        return Given("bound", start, end, first if bare.startswith("func", first) else takes, _go_end(code, takes)) if not types_only(code, takes) else Given("bound", start, end, takes, code.end(takes))
     listed = inner is not None and bare[inner] in "(["
     given = GIVES.match(bare, end) or not listed and TARGET_GO.match(bare, end)
     if not given and (bare[at - 1:at] in tuple("=!<>+-/%|^") or bare[at - 2:at] == "&&" or _word(code, at) in OPERANDS_GO or re.compile(r"[ \t]*:(?!=)|\.\.\.\s*\)").match(bare, end)
@@ -421,7 +421,8 @@ def _rust(code: Code, start: int, end: int) -> Given | None:
         return None  # What `route!(GET "/orders", action: list, list: list)` may call so is this one.
     given = GIVES.match(bare, end)
     named = inner is not None and bare[inner] in "([" and CALLS_RS.search(bare, max(0, inner - 60), before(code, inner)) and "|" not in code.flat(inner + 1, start)
-    if not given and (bare[at - 1:at] == "=" or named and _alone(code, at, end, "([,")):
+    ends = bare[at - 1:at] in (";", "}") and bare.startswith("}", behind(code, end))  # What a block gives back, `let app = Router::new(); app }`
+    if not given and (bare[at - 1:at] == "=" or ends or _word(code, at) == "return" or named and _alone(code, at, end, "([,")):
         return None
     return Given("assigned" if given and given[0].strip() == "=" and bare[at - 1:at] in tuple(";{}") else "unclear", start, end, own=False)
 
@@ -443,6 +444,10 @@ def mentions(code: Code, name: str) -> Reaches:
             found = [one._replace(first=0, last=sys.maxsize, kept=False, body=-1) for one in found]
         if code.python and "globals()" in code.bare and GLOBALS.search(code.bare):
             found = [one._replace(how="unclear") if (one.first, one.last) == WHOLE else one for one in found]
+        if code.suffix in (".go", ".rs"):  # A new value reaches as far as the name that gets it: `r = r.WithContext(ctx)` in a handler leaves the router `r` as it is.
+            own = Reaches(one for one in found if one.own)
+            nearest = [one if one.own else max((its for its in own.over(one.start) if its.first <= one.start < its.last), key=lambda its: its.first, default=one) for one in found]
+            found = [one._replace(first=its.first, last=its.last) for one, its in zip(found, nearest)]
         code.meant[name] = Reaches(found)
     return code.meant[name]
 
@@ -454,8 +459,8 @@ def near(code: Code, name: str, at: int | None = None, among: list[Given] | None
     held = [one for one in (among if among is not None else mentions(code, name) if at is None else mentions(code, name).over(at)) if one.start != at and (one.first <= at < one.last and (one.body < 0 or _constants.block_around(code, at)[0] == one.body) if at is not None
                                                                         else (one.first, one.last) == WHOLE)]
     own = [one for one in held if one.own]
-    if code.suffix == ".rs" and (hides := max((one for one in own if not one.kept), key=lambda one: one.first, default=None)):
-        return [one for one in held if one.start >= hides.start]  # A new `let`, or what a function takes, hides all that had its name before.
+    if code.suffix in (".go", ".rs") and (hides := max((one for one in own if not one.kept), key=lambda one: one.first, default=None)):
+        return [one for one in held if one.first >= hides.first]  # A new `let` or `:=`, or what a function takes, hides all that had its name before.
     if len(own) == 1 and own[0].kept:  # What another function does there with a name cannot change this one.
         held = [one for one in held if one.own or not _elsewhere(code, one.start, at)]
     return held
@@ -492,9 +497,3 @@ def giver(code: Code, word: str, at: int | None = None) -> Given | None:
 def place(code: Code, word: str, at: int | None = None) -> int:
     """Where that one place is, -1 where it is not certain."""
     return found.start if (found := giver(code, word, at)) else -1
-
-
-def scopes_of(scopes: list[Scope], name: str, given: int) -> list[Scope]:
-    """What holds for the router that gets this name at a place. Where it is not certain which one that is, nothing is said of what the making of those with its
-    name asks."""
-    return [scope if scope.given == given >= 0 else scope._replace(asks="") for scope in scopes if scope.name == name and (scope.given == given or -1 in (scope.given, given))]

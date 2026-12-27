@@ -13,7 +13,7 @@ from .addresses import addresses, beginning, join_address
 from .caller_checks import OPTIONAL, PUBLIC, Door
 from .project_code import Sources
 from .route_files import HOSTED, MADE, METHODS, VERCEL, is_beside, place_address, placed, told_of
-from .scanned_code import BODY_CHARS, Answer, Code, Scope
+from .scanned_code import BODY_CHARS, Answer, Code, Scope, scopes_of
 
 # `app.get("/users", …)` and its like, on a router that is made in the file, typed as one or named like one.
 TYPED = re.compile(r"\b(?P<name>[\w$]+)\??\s*:\s*(?:\w+\.)?(?:Express|Application|I?Router|FastifyInstance|Hono|OpenAPIHono|Elysia)\b")
@@ -102,7 +102,7 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
         yield made[-1], opening, end + 1
     for match in BASED.finditer(code.bare) if "basePath" in code.words else ():
         opening = match.start("open")
-        held = (_meanings.scopes_of(made, match["on"], _meanings.place(code, match["on"], match.start("on"))) or [Scope(0, 0, match["on"])])[-1]
+        held = (scopes_of(made, match["on"], _meanings.place(code, match["on"], match.start("on"))) or [Scope(0, 0, match["on"])])[-1]
         prefix = join_address(held.prefix, "".join(addresses(code, *spans[0], True)[:1])) if (spans := code.parts(opening)) else held.prefix
         last = max((opened for _, _, opened in code.links(code.end(opening) + 1)), default=opening)  # What stands further along the chain is read on that router.
         yield held._replace(name=match["name"], prefix=prefix, given=match.start("name")), opening, code.end(last) + 1
@@ -152,19 +152,19 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         spans = code.parts(match.start("open"))
         handed.add(named := code.text[slice(*spans[-1])] if spans else "")
         if named in names:
-            held = (_meanings.scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
+            held = (scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
             paths = addresses(code, *spans[0], False) if len(spans) > 1 else []
             call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
             asks = call[:front] + call[spans[0][1] - match.start() if paths else front:] + held.asks
             mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given) for path in paths or [""]]
     # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
-    chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in _meanings.scopes_of(mounted, scope.name, scope.given) or [scope]]
+    chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in scopes_of(mounted, scope.name, scope.given) or [scope]]
     for match in ON.finditer(code.bare):
         on = match["on"]
         if not CLIENTS.match(on) or on in names:
             sure = 2 if on in names else 1 if ROUTERS.match(on) or not handed.isdisjoint((on, match[0])) else 0
             given = _meanings.place(code, match[0], match.start("on")) if on in names else -1
-            chains.extend((sure, scope, match.end()) for scope in _meanings.scopes_of(mounted, on, given) or _meanings.scopes_of(made, on, given)[-1:] or [Scope(0, 0, on)])
+            chains.extend((sure, scope, match.end()) for scope in scopes_of(mounted, on, given) or scopes_of(made, on, given)[-1:] or [Scope(0, 0, on)])
     starts = {start for _, _, start in chains}
     chains += [(1, Scope(0, 0, one), start) for start, one in given_by.items() if start not in starts]
     for picked in filter(PICKED.fullmatch, handed):

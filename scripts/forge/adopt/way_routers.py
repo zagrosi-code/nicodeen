@@ -183,6 +183,7 @@ class Made(NamedTuple):
     name: str = ""
     taken: bool = False
     place: int = -1  # Where it gets its name.
+    kind: _go_names.Kind | None = None  # In Go: its type, or for one that a package makes that function.
 
 
 class On(NamedTuple):
@@ -336,13 +337,25 @@ class Routers:
             if not (one := _meanings.giver(code, name, at)):
                 return None
             if one.how == "bound":
-                return Made(file, one.start, one.end, True, name, True, one.start)
+                typed = _go_names.KIND.match(code.bare, one.end)
+                return Made(file, one.start, one.end, True, name, True, one.start, self.sources.go.named(typed["type"], file) if typed else None)
             places = [(file, _constants.value(code, one.end))] if one.how == "assigned" else []
         else:  # A member of a type, or a name that the whole package has.
             near = {other: self.sources.read(other) for other in self.sources.go.folders.get(PurePosixPath(file).parent.as_posix(), ())}
             places = [(other, match.end() if match["key"] else _constants.value(there, match.end())) for other, there in near.items()
                       for match in re.finditer(rf"(?<!\w){re.escape(name)}(?:(?P<key>\s*:(?!=)\s*)|(?=[ \t]*(?:,[ \t]*[\w.*]+[ \t]*)*:?=(?!=)))", there.bare)]
         return self._made_go(*places[0], name) if len(places) == 1 and places[0][1] is not None else None
+
+    @functools.cache
+    def rests(self, file: str, word: str, at: int) -> bool | None:
+        """Whether a router of Go looks at what the last `Mount` left of an address, None where that is not known."""
+        made = self._maker_go(file, word, at)
+        return _handlers.rests(self.sources, made.kind) if made else None
+
+    def mounts(self, file: str, word: str, at: int) -> str:
+        """What the `Mount` of a router of Go calls to take the address off, "" where that is not known."""
+        made = self._maker_go(file, word, at)
+        return _handlers.mounts(self.sources, made.kind) if made else ""
 
     @functools.cache
     def kept(self, file: str, word: str, at: int) -> tuple[str, _scanned_code.Scope] | None:
@@ -361,13 +374,13 @@ class Routers:
         """The router that a call makes which begins here, or the function of the project that is called and has one place where it gives a router back."""
         code = self.sources.read(file)
         if literal := GO_OWN.match(code.bare, start):
-            return Made(file, start, code.end(literal.end() - 1) + 1, False, name) if self._passes(file, literal["type"]) and _silent(code, start, code.end(literal.end() - 1)) else None
+            return Made(file, start, code.end(literal.end() - 1) + 1, False, name, kind=self.sources.go.named(literal["type"], file)) if self._passes(file, literal["type"]) and _silent(code, start, code.end(literal.end() - 1)) else None
         if not steps or not (call := GO_CALLS.match(code.bare, start)):
             return None
         if not (places := self.sources.go.called(file, call.end() - 1)):
             head = call[0].partition(".")[0]
             own = self.sources.go.folders.get(self.sources.go.package(head, file)) or _meanings.near(code, head, start)
-            return Made(file, start, code.end(call.end() - 1) + 1, False, name) if GO_MAKES.match(code.bare, start) and not own else None
+            return Made(file, start, code.end(call.end() - 1) + 1, False, name, kind=self.sources.go.named(call[0][:-1], file)) if GO_MAKES.match(code.bare, start) and not own else None
         own, there, (at, *others) = places[0][0], self.sources.read(places[0][0]), [place for _, place in places]
         opened = there.bare.find("{", at)
         given = [one.start("what") for one in _handlers.returned(there, opened)]
@@ -376,13 +389,13 @@ class Routers:
         word = re.compile(r"\w+(?=[ \t]*[\n}])").match(there.bare, given[0])
         made = self._maker_go(own, word[0], given[0]) if word else self._made_go(own, given[0], "", steps - 1)
         if made and not made.taken and made.file == own and opened < made.start < there.end(opened) and _silent(there, opened, there.end(opened)):
-            return Made(file, start, code.end(call.end() - 1) + 1, False, name)  # Each call makes one of its own then.
+            return Made(file, start, code.end(call.end() - 1) + 1, False, name, kind=made.kind)  # Each call makes one of its own then.
         return None if GO_OWN.match(there.bare, given[0]) else made
 
     @functools.cache
     def _passes(self, file: str, kind: str) -> bool:
         """Whether no method by which a type of Go adds a route puts an address in front, but that of a group which the type itself makes."""
-        method, folder = re.compile(rf"\bfunc[ \t]*\([^(){{}}\n]*\b{kind}\b[^(){{}}\n]*\)[ \t]*(?:{VERBS}|Handle|Methods?|Route|Group)\("), PurePosixPath(file).parent.as_posix()
+        method, folder = re.compile(rf"\bfunc[ \t]*\([^(){{}}\n]*\b{kind}\b[^(){{}}\n]*\)[ \t]*(?:{VERBS}|Handle|Methods?|Route|Group|Mount)\("), PurePosixPath(file).parent.as_posix()
         put = [self._puts(one, match.start()) for one in self.sources.go.folders.get(folder, ()) for match in method.finditer(self.sources.read(one).bare)]
         return None not in put and all(self._grouped(folder, kind, member) for member in set().union(*put))
 

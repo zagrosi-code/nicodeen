@@ -23,11 +23,12 @@ NAMED = re.compile(r"(?P<word>[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)(?!\w)")
 FUNCTION = re.compile(r"^func\s+(?:\([^)\n]*\)\s*)?(?P<name>\w+)\s*\((?P<takes>[^{}]*?)\)[^{}\n]*\{", re.MULTILINE)
 CALL = re.compile(r"(?:(?<![\w.])(?P<word>[A-Za-z_]\w*(?:\.\w+)*)|(?<=[)}])\s*\.\s*(?P<last>\w+))\s*(?P<open>\()")  # `users.Register(`, and the last of `users.New(db).Register(`
 STRIPPED = re.compile(r"http\.StripPrefix\s*(?P<open>\()")
-UNCHANGED = re.compile(r"\bgo-chi/chi\b|\bgorilla/mux\b")  # Whose routers leave the address of a request as it is.
-GROUP = re.compile(r"(?P<on>\w+(?:\.\w+)*?)(?:\.(?:Group|PathPrefix|Party)\s*(?P<open>\()|\s*$)")
+GROUP = re.compile(r"&?(?P<on>\w+(?:\.\w+)*?)(?:\.RouterGroup)?(?:\.(?:Group|PathPrefix|Party)\s*(?P<open>\()|\s*$)")  # `&router.RouterGroup` of gin is the router itself.
 KEPT = re.compile(r"\b(?P<name>\w+)\s*:?=\s*func\(\s*\)\s*(?P<open>\{)")  # `addLines := func() {`
 FRAMES = re.compile(rf"{_unread_calls.GO_FRAMES}|\bNewServeMux\(")
 ADDING = re.compile(r"(?!\w*(?:Run|Serve|Listen|Print|Walk|Start|Dump|Log))[A-Z]\w*\Z")  # What may add routes to a router that it is given.
+HANGS = {"Mount": re.compile(r"\.With\Z"), "Route": re.compile(r"\.With\Z"), "Handle": re.compile(r"\.With\Z"),  # What hangs up a handler, and what may stand between that and its router.
+         "Handler": re.compile(r"\.(?:PathPrefix|Path|Methods|Host|Headers|Schemes|Queries|Name|NewRoute)\Z")}
 HUNG = re.compile(r"\bStripPrefix\s*\(|\.\s*Mount\s*\(")
 HANDED = re.compile(r"[(,]\s*\w+\.Group(?P<open>\()\s*\"[^\"\n]*\"\s*\)\s*[,)]")
 
@@ -66,40 +67,41 @@ class GoMounts(Whole):
         followed = set()
         for call in CALL.finditer(code.bare):
             on, _, own = (call["word"] or call["last"]).rpartition(".")
-            if own in ("Mount", "Route", "Handle") and not on and all(code.bare.endswith(".With", 0, one) for one in code.before(call.start("open"))[2]):
-                on = self.routers.written(name, call.start("open"))  # `r.With(signedIn).Mount("/admin", admin())`
+            if own in HANGS and not on and all(HANGS[own].search(code.bare, max(0, one - 40), one) for one in code.before(call.start("open"))[2]):
+                on = self.routers.written(name, call.start("open"))  # `r.With(signedIn).Mount("/admin", admin())` and `r.PathPrefix("/admin").Handler(admin())`
             if call["word"] and "." in call["word"] and own not in self.takers and self._adds_elsewhere(name, code, scopes, call):
                 self.handed.append((name, None))
-            if own not in self.takers and own not in ("Mount", "Route", "Group", "Handle") and call["word"] not in kept or re.search(r"\bfunc\s+(?:\([^)\n]*\)\s*)?$", code.bare[max(0, call.start() - 200):call.start()]):
+            if own not in self.takers and own != "Group" and own not in HANGS and call["word"] not in kept or re.search(r"\bfunc\s+(?:\([^)\n]*\)\s*)?$", code.bare[max(0, call.start() - 200):call.start()]):
                 continue
             spans, front = code.parts(call.start("open")), within(on, call.start())
-            if own in ("Mount", "Route", "Handle") and len(spans) == 2 and (front.end or _go_routes.GO_ROUTERS.match(front.name)):
-                stripped = STRIPPED.match(code.bare, *spans[1])  # `mux.Handle("/api/", http.StripPrefix("/api", api))`
-                path, hung = (code.parts(stripped.start("open")) + spans)[:2] if stripped else spans[:2]
-                if own == "Handle" and not stripped or _scanned_code.INLINE.match(code.bare, *hung):
+            if own in HANGS and len(spans) == (1 if own == "Handler" else 2) and (front.end or _go_routes.GO_ROUTERS.match(front.name)):
+                stripped = STRIPPED.match(code.bare, *spans[-1])  # `mux.Handle("/api/", http.StripPrefix("/api", api))`
+                path, hung = (code.parts(stripped.start("open")) + spans)[:2] if stripped else (spans[0], spans[-1])
+                if _scanned_code.INLINE.match(code.bare, *hung):
                     continue
                 parts = self._go_routes(name, code, scopes, *hung)
-                if not parts and own != "Handle" and not re.compile(rf"\bfunc\s+\([^()\n]*\)\s*{own}\b[^{{}}\n]*\Z").search(code.bare, 0, _meanings.function_around(code, call.start())[0]):
+                if not parts and own in ("Mount", "Route") and not re.compile(rf"\bfunc\s+\([^()\n]*\)\s*{own}\b[^{{}}\n]*\Z").search(code.bare, 0, _meanings.function_around(code, call.start())[0]):
                     self._lose(name, call.start())  # And not in the `Mount` of a router of the project's own.
-                whole = bool(stripped) and (own == "Mount" or UNCHANGED.search(code.text) is not None)  # What chi takes off is still in the address that `StripPrefix` sees.
+                does = "StripPrefix" if stripped else self.routers.mounts(name, on, call.start()) if own == "Mount" else own
+                rests = None if does in ("", "Route") else does == "Mount" or does == "Handle" and code.text[spans[0][0]:spans[0][1]].rstrip().endswith(('*"', "*`"))  # `r.Handle("/users/*", users)` of chi
+                ahead = _addresses.addresses(code, *path, True)[:1] if does not in ("Handle", "Handler") else [""]
                 for part in parts:
-                    if stripped or own != "Mount" or "NewServeMux(" not in self.sources.read(part.file).bare[part.start:part.end]:  # And Go's own server sees it, too.
-                        self._hang(part, name, call.start(), [_addresses.join_address("" if whole else front.prefix, one) for one in _addresses.addresses(code, *path, True)[:1]],
-                                   not (stripped and _go_routes.GO_WRITTEN.match(code.text, spans[0][0] + 1)), given=hung[0], on=on, alone=whole)  # `"GET /api/"` lets no other method pass.
+                    self._hang(part, name, call.start(), [one if rests is False else _addresses.join_address(front.prefix, one) for one in ahead],
+                               bool(does) and not _go_routes.GO_WRITTEN.match(code.text, spans[0][0] + 1), given=hung[0], on=on, rests=rests)  # `"GET /api/"` lets no other method pass.
             elif call["word"] in kept and not spans or own == "Group" and len(spans) > 1 and (word := NAMED.match(code.bare, *spans[1])) and word["word"] in kept:
                 part, router = kept[word["word"] if spans else call["word"]]
                 prefix = front.prefix if spans else within(router, call.start()).prefix
                 self._hang(part, name, call.start(), [_addresses.join_address(prefix, "".join(_addresses.addresses(code, *spans[0], True)[:1])) if spans else prefix],
                            stood=within(router, part.start).prefix, on=on if spans else router)
-            elif own in self.takers:
+            elif own in self.takers and not _scanned_code.in_interface(code, call.start()):
                 places = self.sources.go.called(name, call.start("open"))
                 meant = [one for one in self.takers[own] if any(one[0].file == file and one[0].start <= at < one[0].end for file, at in places)]
-                part, takes = (meant or self.takers[own])[0]
-                if len(meant or self.takers[own]) > 1:
+                may = meant or self.takers[own]
+                if len(may) > 1 and not (may := [] if meant or not on or on in self.sources.go.imports(name) or not self._once(own) else self.methods(own)):
                     if any(GROUP.match(code.bare, *span) and within(GROUP.match(code.bare, *span)["on"], call.start()).end for span in spans):
                         self._lose(name, call.start())
                     continue
-                for (start, end), taken in zip(spans, takes):
+                for part, (start, end), taken in ((part, *one) for part, takes in may for one in zip(spans, takes)):
                     given = GROUP.match(code.bare, start, end) if taken else None
                     if not given:
                         self._lose(name, call.start()) if taken else None
@@ -111,6 +113,20 @@ class GoMounts(Whole):
                         followed.add(given.start("open"))
                     self._hang(part._replace(router=taken), name, call.start(), [prefix], bool(meant), on=given["on"])
         self.handed += [(name, None) for given in HANDED.finditer(code.text) if given.start("open") not in followed]
+
+    @functools.cache
+    def methods(self, name: str) -> list[tuple[Part, list[str]]]:
+        """Each method of this name, where all of them take a router: `one.Register(r)` is one of these, whatever `one` is. Otherwise none."""
+        made = re.compile(rf"^func\s*\([^)\n]*\)\s*{name}\s*\(", re.MULTILINE)
+        found = {(file, match.start()) for file, text in self.sources.code.items() if file.endswith(".go") and name in text for match in made.finditer(self.sources.read(file).bare)}
+        known = [one for one in self.takers.get(name, ()) if (one[0].file, one[0].start) in found]
+        return known if len(known) == len(found) else []
+
+    def _once(self, name: str) -> bool:
+        """Whether the program calls a method of this name in one place only."""
+        call = re.compile(rf"(?:(?<![\w.])(?P<on>\w+))?\.\s*{name}\s*\(")
+        return sum(one["on"] not in self.sources.go.imports(file) for file, text in self.sources.code.items() if file.endswith(".go") and name in text and file not in self.sources.tests
+                   for one in call.finditer(self.sources.read(file).bare)) == 1
 
     def _adds_elsewhere(self, name: str, code: _scanned_code.Code, scopes: list[_scanned_code.Scope], call: re.Match[str]) -> bool:
         """Whether a function of a package that is not read here gets a router and gives nothing back: `pprof.Register(r)`."""

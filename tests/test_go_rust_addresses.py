@@ -24,6 +24,15 @@ def server(body: str, *packages: str, **files: str) -> dict[str, str]:
     return {"go.mod": "module shop\n", "main.go": f"package main\nimport (\n{imports})\n{body}"} | {f"{name.replace('_', '/')}.go": text for name, text in files.items()}
 
 
+def mounting(how: str, kind: str = "*http.ServeMux", made: str = "http.NewServeMux()", *packages: str) -> dict[str, str]:
+    """A program of Go whose routers are of its own type, that has another one in it, and hangs one of them up below another as this line says."""
+    field, routed = kind.rpartition(".")[2], '.HandleFunc("GET /orders"' if "Mux" in kind else '.Get("/orders"'
+    own = f"func (r *Router) Mount(path string, sub http.Handler) {{ {how} }}\n" if how else ""
+    imports = "".join(f'\t"{one}"\n' for one in ("net/http", *packages))
+    return server(f'func main() {{\n\troot := web.New()\n\tapi := web.New()\n\tapi{routed}, list)\n\troot.Mount("/api", api)\n\thttp.ListenAndServe(":80", root)\n}}\n', "shop/web",
+                  web_web=f"package web\nimport (\n{imports})\ntype Router struct{{ {kind} }}\nfunc New() *Router {{ return &Router{{{field}: {made}}} }}\n{own}")
+
+
 def chi(body: str, above: str = "", *packages: str, **files: str) -> dict[str, str]:
     return server(f'{above}func main() {{\n\tr := chi.NewRouter()\n{body}\thttp.ListenAndServe(":80", r)\n}}\n', CHI, *packages, **files)
 
@@ -58,7 +67,50 @@ CASES = {
     "an address taken off that has the name of something else": (
         server('const version = "/v1"\nfunc main() {\n\tmux := http.NewServeMux()\n\tmux.HandleFunc("GET /orders", list)\n\thttp.ListenAndServe(":80", http.StripPrefix(version, mux))\n}\n'), [], ["GET /orders"], ""),
     "one method that an address lets pass": (server(STRIPPED.replace('"/api/"', '"GET /api/"').replace('"GET /orders"', '"/orders"') % "api"), ["GET /api/"], ["ALL /api/orders"], ""),
-    "a router of Go's own below one that takes nothing off": (chi('\tapi := http.NewServeMux()\n\tapi.HandleFunc("GET /api/orders", list)\n\tr.Mount("/api", api)\n'), [], ["GET /api/orders"], ""),
+    "a router of Go's own below one that takes nothing off": (chi('\tapi := http.NewServeMux()\n\tapi.HandleFunc("GET /api/orders", list)\n\tr.Mount("/api", api)\n'), ["GET /api/orders"], [], ""),
+    # Go: a router hung up as it is
+    "a router for each check, all behind one address": (server(
+        LOGGING + 'func main() {\n\trouter := http.NewServeMux()\n\trouter.HandleFunc("GET /orders", list)\n\tadmin := http.NewServeMux()\n\tadmin.HandleFunc("DELETE /orders/{id}", remove)\n\trouter.Handle("/", logging(admin))\n'
+        '\tv1 := http.NewServeMux()\n\tv1.Handle("/v1/", http.StripPrefix("/v1", router))\n\thttp.ListenAndServe(":80", v1)\n}\n'), ["ALL /v1", "ALL /v1/", "DELETE /v1/orders/{id}", "GET /v1/orders"], [], ""),
+    "a router that a function makes, below one behind an address": (server(
+        'func users() http.Handler {\n\tm := http.NewServeMux()\n\tm.HandleFunc("GET /users/open", list)\n\treturn m\n}\nfunc main() {\n\tapi := http.NewServeMux()\n\tapi.Handle("/users/", users())\n'
+        '\troot := http.NewServeMux()\n\troot.Handle("/api/", http.StripPrefix("/api", api))\n\thttp.ListenAndServe(":80", root)\n}\n'), ["ALL /api/", "ALL /api/users/", "GET /api/users/open"], [], ""),
+    "an address of which the router in front hands on nothing": (server(
+        'func main() {\n\tapi := http.NewServeMux()\n\tapi.HandleFunc("GET /orders", list)\n\tapi.HandleFunc("GET /api/open", open)\n\troot := http.NewServeMux()\n\troot.Handle("/api/", api)\n\thttp.ListenAndServe(":80", root)\n}\n'),
+        ["ALL /api/", "GET /api/open"], ["GET /orders"], ""),
+    "two addresses taken off, with chi between them": (server(
+        'func main() {\n\tfiles := http.NewServeMux()\n\tfiles.HandleFunc("GET /list", list)\n\tr := chi.NewRouter()\n\tr.Get("/orders", list)\n\tr.Handle("/files/*", http.StripPrefix("/files", files))\n'
+        '\troot := http.NewServeMux()\n\troot.Handle("/api/", http.StripPrefix("/api", r))\n\thttp.ListenAndServe(":80", root)\n}\n', CHI), ["ALL /api/", "ALL /api/files/*", "GET /api/files/list", "GET /api/orders"], [], ""),
+    "Go's own router in a group of chi, which takes nothing off": (chi(
+        '\tm := http.NewServeMux()\n\tm.HandleFunc("GET /api/files/list", list)\n\tr.Route("/api", func(r chi.Router) {\n\t\tr.Handle("/files/*", m)\n\t})\n'), ["ALL /api/files/*", "GET /api/files/list"], [], ""),
+    "chi's router hung up by chi as it is, in a group": (chi(
+        '\to := chi.NewRouter()\n\to.Get("/orders/open", list)\n\tr.Route("/api", func(r chi.Router) {\n\t\tr.Handle(`/orders/*`, o)\n\t})\n'), ["ALL /api/orders/*", "GET /api/orders/open"], [], ""),
+    "chi's router behind Go's own, below chi": (chi(  # It still looks at what the first `Mount` left.
+        '\to := chi.NewRouter()\n\to.Get("/open", list)\n\tm := http.NewServeMux()\n\tm.Handle("/api/orders/", http.StripPrefix("/api/orders", o))\n\tr.Mount("/api", m)\n'), ["ALL /api/orders/"], ["GET /api/orders/open"], ""),
+    "a handler of gorilla behind an address": (server(
+        'func main() {\n\tapi := http.NewServeMux()\n\tapi.HandleFunc("GET /orders", list)\n\tr := mux.NewRouter()\n\tr.PathPrefix("/api").Handler(http.StripPrefix("/api", api))\n\thttp.ListenAndServe(":80", r)\n}\n', MUX), ["ALL /api", "GET /api/orders"], [], ""),
+    "a handler of gorilla below one behind an address": (server(
+        'func main() {\n\tapi := mux.NewRouter()\n\tapi.HandleFunc("/admin/orders", list).Methods("GET")\n\tr := mux.NewRouter()\n\tr.PathPrefix("/admin").Handler(api)\n'
+        '\troot := http.NewServeMux()\n\troot.Handle("/v1/", http.StripPrefix("/v1", r))\n\thttp.ListenAndServe(":80", root)\n}\n', MUX), ["ALL /v1/", "ALL /v1/admin", "GET /v1/admin/orders"], [], ""),
+    "an own type whose Mount takes the address off": (mounting('r.Handle(path+"/", http.StripPrefix(path, sub))'), ["GET /api/orders"], ["ALL ${path}/"], ""),
+    "an own type whose Mount takes nothing off": (mounting('r.Handle(path+"/", sub)'), [], ["ALL ${path}/", "GET /api/orders"], ""),
+    "an own type whose Mount puts something in front": (mounting('r.Handle("/v1"+path+"/", http.StripPrefix("/v1"+path, sub))'), [], ["ALL /v1${path}/", "GET /api/orders"], ""),
+    "an own type with chi's router in it": (mounting("", "chi.Router", "chi.NewRouter()", CHI), ["GET /api/orders"], [], ""),
+    "an own type whose Mount takes nothing off, in its own package": (
+        server('type Router struct{ *http.ServeMux }\nfunc New() *Router { return &Router{ServeMux: http.NewServeMux()} }\nfunc (r *Router) Mount(path string, sub http.Handler) { r.Handle(path+"/", sub) }\n'
+               'func main() {\n\troot := New()\n\tapi := New()\n\tapi.HandleFunc("GET /orders", list)\n\troot.Mount("/api", api)\n\thttp.ListenAndServe(":80", root)\n}\n'), [], ["ALL ${path}/", "GET /orders"], ""),
+    # Go: a name that something else has as well
+    "a request that a middleware changes, called like the router": (chi(
+        '\tr.Use(versioned)\n\tr.Get("/orders", list)\n\tr.Get("/open", func(w http.ResponseWriter, r *http.Request) {\n\t\trender.JSON(w, r, open(r))\n\t})\n',
+        "func versioned(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tr = r.WithContext(context.WithValue(r.Context(), key, 1))\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\n"),
+        ["GET /open", "GET /orders"], [], ""),
+    "a router that a handler in place hides": (chi(
+        '\tfiles := http.FileServer(http.Dir("files"))\n\tr.Get("/orders", list)\n\tr.Get("/files/*", func(w http.ResponseWriter, r *http.Request) {\n\t\tfiles.ServeHTTP(w, r)\n\t})\n'), ["GET /files/*", "GET /orders"], [], ""),
+    "the group with which gin begins": (gin('\tr.GET("/open", list)\n\torders(&r.RouterGroup)\n', 'func orders(g *gin.RouterGroup) { g.GET("/orders", list) }\n'), ["GET /open", "GET /orders"], [], ""),
+    "what each of several types adds": (gin(
+        '\tr.GET("/open", list)\n\tapi := r.Group("/api")\n\tfor _, one := range parts {\n\t\tone.Register(api)\n\t}\n',
+        'type part interface {\n\tRegister(g *gin.RouterGroup)\n}\nfunc (Orders) Register(g *gin.RouterGroup) { g.GET("/orders", list) }\nfunc (*Users) Register(g *gin.RouterGroup) { g.GET("/users", list) }\n'),
+        ["GET /open"], ["GET /api/orders", "GET /api/users"], ""),
     "a type that answers with its router": (server(SERVER % "" + SERVED + 'func main() { http.ListenAndServe(":80", NewServer()) }\n'), ["GET /orders"], [], ""),
     "a type that answers with its router, beside files": (server(
         SERVER % "" + SERVED + 'func main() {\n\ts := NewServer()\n\ts.router.Handle("/files/", http.StripPrefix("/files/", http.FileServer(http.Dir("files"))))\n\thttp.ListenAndServe(":80", s)\n}\n'), ["ALL /files/", "GET /orders"], [], ""),
@@ -98,6 +150,14 @@ CASES = {
     "a package that an import adds": (server(MAINLY.replace('"+prefix+"', ""), '_ "net/http/pprof"'), ["GET /orders"], [], "main.go (see net/http/pprof)"),
     "what answers in front of the routes": (chi('\tr.Use(middleware.Heartbeat("/ping"))\n\tr.Get("/orders", list)\n', "", f"{CHI}/middleware"), ["GET /orders"], [], "main.go (see Heartbeat)"),
     # Rust: names
+    "a router that a function gives back by its name": (
+        axum("    let app = orders().merge(users(true));\n",
+             'fn orders() -> Router {\n    let routes = Router::new().route("/orders", get(list));\n    let routes = routes.route("/open", get(list));\n    routes\n}\n'
+             'fn users(all: bool) -> Router {\n    let mut app = Router::new().route("/users", get(show));\n    if all {\n        app = app.route("/stats", get(show));\n    }\n    return app;\n}\n'),
+        ["GET /open", "GET /orders", "GET /stats", "GET /users"], [], ""),
+    "one name for the router of the program and that of a test server": (
+        axum('    let mut app = Router::new().route("/orders", get(list));\n    app = app.route("/users", get(show));\n',
+             'pub async fn admin() {\n    let mut app = Router::new().route("/stats", get(show));\n    app = app.layer(trace());\n    axum::serve(other, app).await.unwrap();\n}\n'), ["GET /orders", "GET /stats", "GET /users"], [], ""),
     "one name in two functions": (
         axum("    let app = public().merge(admin());\n", 'fn public() -> Router {\n    let api = Router::new().route("/orders", get(list));\n    Router::new().nest("/public", api)\n}\nfn admin() -> Router {\n    let api = Router::new().route("/stats", get(show));\n    Router::new().nest("/admin", api)\n}\n'),
         ["GET /admin/stats", "GET /public/orders"], [], ""),
@@ -113,6 +173,9 @@ CASES = {
     "a slash at the end below an address": (axum('    let app = Router::new().nest("/api", orders::router()).nest("/v1/", users::router());\n', orders="/orders/", users="/"), ["GET /api/orders/", "GET /v1/"], [], ""),
     "a slash at the end of an address": (axum('    let app = Router::new().nest("/v1", Router::new().nest("/api/", Router::new().route("/", get(list)).route("/orders", get(list))));\n'), ["GET /v1/api/", "GET /v1/api/orders"], [], ""),
     "Actix's guards": (actix('web::scope("/v1").route("/orders", web::route().guard(guard::Get()).to(list)).service(web::resource("/users").guard(guard::Post()).to(add)).route("/all", web::route().guard(guard::Not(guard::Get())).to(list))'), ["ALL /v1/all", "GET /v1/orders", "POST /v1/users"], [], ""),
+    "Rocket's functions called like what makes something": (
+        {"Cargo.toml": '[package]\nname = "shop"\n', "src/main.rs": '#[macro_use] extern crate rocket;\nmod orders;\n#[launch]\nfn rocket() -> _ { rocket::build().mount("/orders", routes![orders::new, orders::delete]) }\n',
+         "src/orders.rs": '#[post("/")]\npub fn new() -> String { String::new() }\n#[delete("/<id>")]\npub fn delete(id: i32) -> String { String::new() }\n'}, ["DELETE /orders/<id>", "POST /orders"], [], ""),
     "Actix's list of addresses": (actix('web::resource(["/a", "/b"]).route(web::get().to(list))'), ["GET /a", "GET /b"], [], ""),
 }
 

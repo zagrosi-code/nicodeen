@@ -12,7 +12,7 @@ from .caller_checks import CHECK, Door
 from .project_code import NO_NAME, WORD, Sources
 from .python_views import GIVES, SET, VIEW
 from .route_files import METHODS, PYTHON_ROUTERS
-from .scanned_code import Answer, Code, Scope, first_mark
+from .scanned_code import Answer, Code, Scope, first_mark, scopes_of
 
 DECORATOR = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)(?P<verb>\w+)[ \t]*(?P<open>\()?", re.MULTILINE)
 DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P<open>\()?")
@@ -140,7 +140,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
 
     def held(on: str, at: int) -> Scope:
         """What holds for a router at a place."""
-        return (_meanings.scopes_of(scopes, on.rpartition(".")[2], _meanings.place(code, on, at)) or [Scope(0, 0, on)])[-1]
+        return (scopes_of(scopes, on.rpartition(".")[2], _meanings.place(code, on, at)) or [Scope(0, 0, on)])[-1]
 
     for group, written in decorated(code):
         if ROUTED.keys().isdisjoint(one["verb"] for one in group):

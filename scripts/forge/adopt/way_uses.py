@@ -292,11 +292,19 @@ class Uses(Names):
             if code.python and _script_names.CLASS.match(there.bare, place[1]):  # What it makes can answer in place of the router.
                 self._follow(file, begins, code.closing[opening] + 1, (THING,))
             return
+        if code.suffix == ".go" and not path and called.rpartition(".")[0] not in ("", *self.sources.go.imports(file)) and (some := self.hangers.methods(last)):
+            for part, _ in some:  # `one.Register(r)`, whatever `one` is.
+                self._hold(part.file, _holders.takers(self.sources.read(part.file), part.start, number, ""), path, part.start)
+            return
         self.keys.update(one for one in (*path, key[1] if key else "") if isinstance(one, str))
         own, placed = self._own(file, code, begins, called), last == "StripPrefix" or self._beside(code, opening, start) or bool(path) and path != (THING,) and bool(_addresses.PLACED.search(code.text, start, end))
         if own and last in self.sources.defined:
             self._stop(file, start)
-        if last in _words.STARTS or last in _words.TOLD or last in _words.SERVES and not placed or code.suffix == ".go" and last in _words.HANDLES:
+        if last in _words.STARTS or last in _words.TOLD or last in _words.SERVES and not placed:
+            return
+        if code.suffix == ".go" and last in _words.HANDLES:
+            if len(spans) > 1 and start not in self.hangers.followed[file]:
+                self._stop(file, start)  # Of the router on which that is called nothing is known, nor what the pattern lets pass: `r.Handle(pattern, sub)`.
             return
         if placed or own and not (code.suffix == ".go" and last in _words.WRAPS):
             self._stop(file, start)

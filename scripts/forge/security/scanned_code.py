@@ -449,3 +449,27 @@ def first_mark(code: Code, start: int) -> int:
 def scope_at(scopes: list[Scope], name: str, at: int) -> Scope:
     """What holds for a router at this place: the innermost, or latest, of its name."""
     return next((scope for scope in reversed(scopes) if scope.name == name and scope.start <= at <= scope.end), Scope(0, 0, name))
+
+
+def scopes_of(scopes: list[Scope], name: str, given: int) -> list[Scope]:
+    """What holds for the router that gets this name at a place. Where it is not certain which one that is, nothing is said of what the making of those with its
+    name asks."""
+    return [scope if scope.given == given >= 0 else scope._replace(asks="") for scope in scopes if scope.name == name and (scope.given == given or -1 in (scope.given, given))]
+
+
+def in_interface(code: Code, at: int) -> bool:
+    """Whether an interface of Go holds this place, where methods are only named."""
+    return any(code.bare[one] == "{" and re.search(r"\binterface\s*\Z", code.bare[max(0, one - 20):one]) for one in code.around(at))
+
+
+def types_only(code: Code, opening: int) -> bool:
+    """Whether what these brackets of Go take belongs to the type of a function, `do func(r chi.Router)` or `func logged() func(next http.Handler) http.Handler {`,
+    whose names nothing uses, and not to a function that is written here."""
+    line, around = code.bare.rfind("\n", 0, opening) + 1, next(code.around(opening), None)
+    made = [match.start() for match in re.finditer(r"\bfunc\b", code.bare[line:opening]) if next(code.around(line + match.start()), None) == around]
+    if made and re.search(r"[)\]*]\Z|\b(?!(?:return|go|defer)\b)\w+\Z", code.bare[line:line + made[-1]].rstrip()):
+        return True
+    at = code.end(opening) + 1
+    while (step := re.compile(r"\b(?:interface|struct)\s*\{\s*\}|[(\[{)\],;}\n]").search(code.bare, at)) and step[0][0] in "([is":
+        at = code.end(step.start()) + 1 if step[0] in "([" else step.end()
+    return step is None or step[0] != "{"

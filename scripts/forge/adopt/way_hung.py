@@ -49,6 +49,7 @@ class Hung(NamedTuple):
     place: int = -1  # Where the router gets its name,
     given: int = -1  # and where the call names what it hangs up.
     alone: bool = False  # hapi puts nothing in front of an address that stands beside the plugin.
+    rests: bool | None = None  # In Go: whether a router of the same kind sees only what this one leaves of an address, as chi's do. All others see the request's own, less what `StripPrefix` took off.
 
 
 class Part(NamedTuple):
@@ -123,17 +124,19 @@ class Hangers:
             ways.append((own.removeprefix(held), self.over(door.file, at, True, here)))
         return list(dict.fromkeys(under(front, path) if front else path for path, fronts in ways for front in fronts or [""]))
 
-    def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None, apart: bool = False) -> list[str]:
-        """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already, unless that was taken `apart` again."""
+    def over(self, file: str, at: int, door: bool = False, seen: tuple[Hung, ...] = (), on: str | None = None, apart: bool = False, bare: bool = False) -> list[str]:
+        """What stands in front of an address that a file gives at this place, without what the door finder put in front of it already, unless that was taken `apart` again.
+        With `bare` it is what was taken off the address of the request itself."""
         word, on = self.routers.written(file, at) if on is None else on, self._on(file, at, on)
         begins, shown = self._begins(file, on)
-        begins = "" if door and shown and not apart else begins
+        begins = "" if door and shown and not apart or bare else begins
         found = []
         for one in self._covering(file, at, on):
             if one not in seen and len(seen) <= DEEP and not self._handed_on(file, at, word, one):
-                path = "" if door and one.shown else one.path
+                rest = not bare and (one.rests is None or one.rests and self.routers.rests(file, word, at) is not False)
+                path = "" if door and one.shown or not rest and one.rests is not False else one.path
                 path = under(path, begins) if begins and not one.replaces else path
-                fronts = () if one.alone else self.over(one.near, one.at, door and one.inline, (*seen, one), one.on)
+                fronts = () if one.alone else self.over(one.near, one.at, door and one.inline, (*seen, one), one.on, bare=not rest)
                 found += [under(front, path) if path else front for front in fronts or [""]]
         return list(dict.fromkeys(found)) or ([begins] if begins else [])
 

@@ -110,7 +110,8 @@ RIGHT = {
         ("a slash in front", "r.clean(pattern)", 'func (r *Router) clean(pattern string) string {\n\treturn "/" + strings.Trim(pattern, "/")\n}\n'))},
     "two routers of an own type of Go": (
         golang('func main() {\n\troot := web.NewRouter()\n\tapi := web.NewRouter()\n\tapi.Get("/orders", list)\n\troot.Get("/health", ok)\n\troot.Mount("/api", api)\n\thttp.ListenAndServe(":80", root)\n}\n',
-               web="type Router struct{ mux chi.Router }\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(pattern, h) }\nfunc NewRouter() *Router {\n\tr := chi.NewRouter()\n\treturn &Router{mux: r}\n}\n"),
+               web="type Router struct{ mux chi.Router }\nfunc (r *Router) Get(pattern string, h http.HandlerFunc) { r.mux.Get(pattern, h) }\nfunc (r *Router) Mount(pattern string, sub *Router) { r.mux.Mount(pattern, sub.mux) }\n"
+                   "func NewRouter() *Router {\n\tr := chi.NewRouter()\n\treturn &Router{mux: r}\n}\n"),
         ["GET /api/orders", "GET /health"]),
     **{f"a plugin of Fastify that says what it gives back, {text.split('(')[0]}": ({"package.json": FASTIFY, "src/server.ts": PLUGIN, "src/orders.ts": f"import type {{ FastifyInstance }} from 'fastify';\n{text}  app.get('/open', list);\n}}{after}\n"}, ["GET /orders/open"]) for text, after in (
         ("export default async function orders(app: FastifyInstance): Promise<void> {\n", ""), ("const orders = async (app: FastifyInstance): Promise<void> => {\n", ";\nexport default orders;"))},

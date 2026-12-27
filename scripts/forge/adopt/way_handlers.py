@@ -6,11 +6,14 @@ import re
 
 from ..security import go_names as _go_names
 from ..security import meanings as _meanings
+from ..security import project_code as _project_code
 from ..security import scanned_code as _scanned_code
 
 CHANGED = re.compile(r"\.\s*(?:URL|Path|RawPath|RequestURI)\s*=(?!=)")
 PLACES = re.compile(r"\bStripPrefix\s*(?P<strips>\()|\.\s*(?:Mount|Handle|HandleFunc|Route|Group|PathPrefix)\s*\(")  # What hangs up a handler.
 INSIDE = re.compile(r"\bfunc[ \t]*\([^{};\n]*\Z")  # What stands in front of a function that has no name.
+LEAVES = re.compile(r"\bgo-chi/chi\b|\bgofiber/fiber\b")  # Whose `Mount` leaves the address of a request as it is, and tells their own routers what is left to look at.
+HELD = re.compile(r"^\s*(?:\w+\s+)?\*?(?P<type>(?:\w+\.)?\w*(?:Router|Mux|Engine|Echo|App))\s*(?:_*`[^`\n]*`)?\s*$", re.MULTILINE)  # The router that a type has in it.
 RETURNED = re.compile(r"\breturn\b[ \t]*(?P<what>func\b|[\w.]*)")
 
 
@@ -34,3 +37,25 @@ def wraps(code: _scanned_code.Code, at: int, number: int) -> bool:
     asked = [one for one in uses if code.bare.startswith(".ServeHTTP(", one + len(own[1]))]
     given = returned(code, opening)
     return bool(uses) and {one["what"] for one in given} <= {own[1], "http.HandlerFunc"} and len(uses) == len(asked) + sum(one["what"] == own[1] for one in given) and len(_meanings.near(code, own[1], uses[0])) == 1
+
+
+def rests(sources: _project_code.Sources, kind: _go_names.Kind | None, steps: int = 4) -> bool | None:
+    """Whether a router of this type looks at what the last `Mount` left of an address, as those of chi and Fiber do. None where that is not known."""
+    if not kind or not steps or not kind.own:
+        return LEAVES.search(kind.package) is not None if kind and steps and "/" in kind.package else None
+    file, held = sources.go.structs(kind.package).get(kind.name, ("", ""))
+    within = [rests(sources, sources.go.named(one["type"], file), steps - 1) for one in HELD.finditer(held)]
+    return within[0] if len(set(within)) == 1 else None
+
+
+def mounts(sources: _project_code.Sources, kind: _go_names.Kind | None, steps: int = 4) -> str:
+    """What the `Mount` of a router of this type calls to take the address off: that of chi or `StripPrefix`, "" where that is not known."""
+    if not kind or not steps or not kind.own:
+        return "Mount" if rests(sources, kind, steps) else ""
+    if places := sources.go.method(kind, "Mount"):
+        code = sources.read(places[0][0])
+        body = code.bare[(opening := code.bare.find("{", places[0][1])):code.end(opening)]
+        return next((one for one in ("StripPrefix", "Mount") if re.search(rf"\.\s*{one}\s*\(", body)), "") if len(places) == 1 else ""
+    file, held = sources.go.structs(kind.package).get(kind.name, ("", ""))
+    within = {found for one in _go_names.EMBEDDED.finditer(held) if (found := mounts(sources, sources.go.named(one["type"], file), steps - 1))}
+    return within.pop() if len(within) == 1 else ""

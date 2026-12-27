@@ -395,7 +395,7 @@ class Mounts(GoMounts):
         given = RUST_NAME.match(code.bare, value) if value is not None else word
         made = RUST_MADE.match(code.bare, value if value is not None else start)
         own = next((place for link, _, _ in code.links(code.end(made.start("open")) + 1) if (place := self.sources.place(f"{made['type']}::{link}", name, start))), None) if made else None
-        place = own or (self.sources.place(given[0], name, given.start()) if given and not given[0].endswith("::new") else None)
+        place = own or (self.sources.place(given[0], name, given.start()) if given and not re.search(r"\b[A-Z]\w*::new\Z", given[0]) else None)  # A module's own `todo::new` can be a handler.
         if place:
             hang(*place)
         elif value is not None:  # `let mut users = Router::new(); users = users.route(…);`

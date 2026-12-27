@@ -5,9 +5,11 @@ one that takes it. Whatever else is done with it, or with the name of such a fun
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 import functools
 import re
+import sys
 
 from ..security import constants as _constants
 from ..security import meanings as _meanings
@@ -52,8 +54,8 @@ def named(sources: _project_code.Sources, name: str) -> dict[tuple[str, int] | s
         for start in code.words.get(name, ()):
             begins, end = FRONT.search(code.bare, max(0, start - 200), start).start(), start + len(name)
             front, words = before(code, begins), re.findall(r"\w+", code.bare[begins:end])
-            if re.compile(r"\s*(?:::?|!(?!=))").match(code.bare, end) or word(code, front) == "fn":
-                continue  # A module, a field, a macro, or where it is written.
+            if re.compile(r"\s*(?:::?|!(?!=))").match(code.bare, end) or word(code, front) == "fn" or code.bare[front - 2:front] == "#[":
+                continue  # A module, a field, a macro, where it is written, or `#[delete("/<id>")]` above a function of that name.
             used, held = _meanings.USES.search(code.bare, max(0, start - 2000), start), _meanings.near(code, name, start) if len(words) == 1 else []
             if code.bare[front - 1:front] == ".":
                 found["."].append((file, start))
@@ -79,6 +81,13 @@ def _plain(sources: _project_code.Sources, file: str, start: int) -> int | None:
 def _typed(code: _scanned_code.Code, one: _meanings.Given) -> str:
     """The type of what a function takes, as it stands behind the name."""
     return code.flat(one.end, next((end for opening in code.around(one.start) for first, end in code.parts(opening) if first <= one.start < end), one.end))
+
+
+@functools.cache
+def _given(sources: _project_code.Sources, file: str, name: str) -> tuple[dict[int, _meanings.Given], list[tuple[int, int]]]:
+    """What gives a name something in a file, by its place, and from where to where each new `let` hides what had the name before."""
+    found = _meanings.mentions(sources.read(file), name)
+    return {one.start: one for one in found}, sorted((one.first, one.last) for one in found if one.own and not one.kept)
 
 
 @functools.cache
@@ -108,6 +117,7 @@ class RustUses(Uses):
         file, at = self.made.file, self.made.start
         code, self.ways = self.sources.read(file), {(file, at)}
         self.within = [(file, *_meanings.function_around(code, at))]  # The functions whose routes the calls that were read hang up as they stand in them.
+        self.read: set[tuple[str, str, int]] = set()  # The variables of which all uses were followed.
         if scope := SCOPE.match(code.bare, at + 1):
             self._follow(file, at + 1, code.end(scope.start("open")) + 1, ())
         elif code.bare[at] == "(" and (called := CALLS.search(code.bare, max(0, at - 80), at)):
@@ -184,16 +194,27 @@ class RustUses(Uses):
 
     def _local(self, file: str, code: _scanned_code.Code, name: str, at: int) -> None:
         """All that a function does with a variable."""
-        given = {one.start: one for one in _meanings.mentions(code, name)}
+        given, lets = _given(self.sources, file, name)
         if at not in given:  # A line that somebody still types.
             self._stop(file, at)
-        first, last = given[at][3:5] if given[at].own else _meanings.function_around(code, at)
-        for start in code.words.get(name, ()):
+        first, last = max(given[at][3:5], _meanings.function_around(code, at))
+        if (file, name, first) in self.read:  # `app = app.route(…)` goes on with the variable that it had been.
+            return
+        self.read.add((file, name, first))
+        hidden = []  # Where a new `let` of this name hides it.
+        for begins, ends in lets[bisect_right(lets, (given[at].first, sys.maxsize)):]:
+            if begins < last <= ends:
+                last = begins
+            if begins >= last:
+                break
+            hidden.append((begins, ends))
+        words = code.words.get(name, [])
+        for start in words[bisect_left(words, first):bisect_left(words, last)]:
             front, end = before(code, start), start + len(name)
-            if first <= start < last and start != at and code.bare[front - 1:front] != "." and code.bare[front - 2:front] != "::" and not re.compile(r"\s*::?").match(code.bare, end):
+            if start != at and code.bare[front - 1:front] != "." and code.bare[front - 2:front] != "::" and not re.compile(r"\s*::?").match(code.bare, end):
                 if start in given and given[start].how == "unclear":
                     self._stop(file, start)
-                if start not in given and any(one.start == at for one in _meanings.near(code, name, start)):  # And no new `let` hides it there.
+                if start not in given and not any(begins <= start < ends for begins, ends in hidden):
                     self._follow(file, start, end, ())
 
     def _argument(self, file: str, code: _scanned_code.Code, opening: int, start: int, end: int, path: Path) -> None:
