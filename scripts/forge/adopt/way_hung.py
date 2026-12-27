@@ -198,8 +198,8 @@ class Hangers:
         if named := [one for one in meant if one.end == sys.maxsize]:
             return named
         parts = [one for one in there if one.router is None or one in meant]
-        smallest = min((one.end - one.start for one in parts), default=0)
-        return [one for one in parts if one.end - one.start == smallest]
+        inner = min(((one.end - one.start, -one.start) for one in parts), default=None)  # Of several without an end, which all count as long, the last.
+        return [one for one in parts if (one.end - one.start, -one.start) == inner]
 
     def _begins(self, file: str, on: On) -> tuple[str, bool]:
         """The address with which a router begins, and whether the door finder put it in front of what this file adds to the router."""

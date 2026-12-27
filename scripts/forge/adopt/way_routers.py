@@ -323,13 +323,13 @@ class Routers:
         begins = re.match(r"\$\{(\w+)", _addresses.beginning(code, made.end() - 1)) if made else None  # `(more) => new Router(more)` hands on what it is called with.
         return bool(made) and (not begins or _inside(code, begins[1], start)) and self._plain(file, made[0], start, steps - 1)
 
-    def _maker_go(self, file: str, word: str, at: int) -> Made | None:
+    def _maker_go(self, file: str, word: str, at: int, met: tuple[object, ...] = ()) -> Made | None:
         code, name = self.sources.read(file), word.rpartition(".")[2].strip()
         scope = _scanned_code.scope_at(self.go_scopes(file), name, at)
         if scope.front and _go_routes.certain(code, scope, word, at):  # A group is a part of the router on which it stands: `r.Route("/orders", func(r chi.Router) {`
-            return self._maker_go(file, scope.front, scope.start - 1)
+            return self._maker_go(file, scope.front, scope.start - 1, met)
         if kept := self.kept(file, word, at):
-            return self._maker_go(kept[0], kept[1].front, kept[1].start - 1)
+            return self._maker_go(kept[0], kept[1].front, kept[1].start - 1, (*met, kept)) if kept not in met else None  # `s.api = s.api.Group("/api")`
         if scope.front:
             return None
         if "." not in word and _meanings.near(code, name, at):

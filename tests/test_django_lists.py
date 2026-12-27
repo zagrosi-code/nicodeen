@@ -73,3 +73,9 @@ def test_a_list_of_django_is_followed_to_where_it_is_taken_in(tmp_path, urls, fi
 def test_a_list_that_only_a_package_has_is_named(tmp_path, urls):
     write(tmp_path, django(urls, {}))
     assert any("What is hung up at shop/urls.py:4 was not found" in gap for gap in forge.adopt_ways.find(tmp_path)[2])
+
+
+def test_a_table_whose_brackets_do_not_close_lists_each_address_once(tmp_path):
+    """While somebody types, each list in which the address stands goes on to the end of the file: it stands in the innermost one."""
+    write(tmp_path, django("urlpatterns = [" + "path('a/', include([" * 40 + "path('list/', views.index)" + "]))" * 30 + "]\n", {}))
+    assert [way.name.rpartition("/a/")[2] for way in forge.adopt_ways.find(tmp_path)[1] if way.kind == "route"] == ["list/"]

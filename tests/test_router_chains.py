@@ -667,6 +667,7 @@ def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_n
     ({"package.json": EXPRESS, "app.js": "const server = require('@hapi/hapi').server({ port: 3000 });\nserver.register(require('./b').plugin, { routes: { prefix: '/api' } });\n",
       "a.js": "module.exports = { plugin: require('./b').plugin };\n", "b.js": "module.exports = { plugin: require('./a').plugin };\nserver.route({ method: 'GET', path: '/list', handler: list });\n"}, []),
     ({"requirements.txt": "fastapi==0.115.0\n", "main.py": "from fastapi import APIRouter, FastAPI\nr1200 = FastAPI()\n" + "".join(f"r{at} = APIRouter()\nr{at + 1}.include_router(r{at}, prefix='/a')\n" for at in reversed(range(1200))) + "@r0.get('/list')\ndef all(): ...\n"}, []),
+    (go("\ts := &server{}\n\ts.api = s.api.Group(\"/api\")\n\ts.api.Get(\"/list\", list)\n}\ntype server struct{ api *web.Group }\nfunc run() {\n"), []),
 ])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)
