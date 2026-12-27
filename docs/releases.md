@@ -1,5 +1,11 @@
 # Releases
 
+## 0.19.4 — long commands are judged in time
+
+- With [guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) on, a command is refused when the guard hasn't judged it within 20 seconds. For some long ones its time grew with the square of their length, so it refused harmless commands: a `curl` that carries a picture of 200 KB took 41 seconds. It now takes a fraction of one, and so do a pipeline of thousands of commands, a query with many blank lines and a path thousands of folders deep.
+- An [overnight run](https://zagrosi-code-nicodeen.docs7.io/overnight) that is over within half a second says how it ended. `overnight start` used to answer that it had not begun.
+- In such a run, a refusal no longer repeats a long script to the session, or to you in the morning.
+
 ## 0.19.3 — a session can't delete what another has not saved
 
 - With [guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) on, `rm -rf .claude/worktrees/login`, `git worktree remove --force` and `git clean -ffdx` no longer take a worktree that holds changed files or commits on no branch. The agent reads which one, what is in it, such as `1 changed file and 1 new ("README.md", "notes.md")`, and how to save it first. A clone inside the project counts too, with its unpushed commits and stashes, and so does a submodule.
