@@ -12,7 +12,7 @@ import posixpath
 import re
 import string
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from ..changes import provenance as _provenance
 from . import beside_manifests as _beside
@@ -24,6 +24,7 @@ from . import package_locks as _locks
 
 PATH = re.compile(r"(?:\$\w+(?=/))?(/?[\w.-]+(?:/[\w.-]+)*)")  # Without the variable that it may begin with.
 MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*)[\w./${}*-]*")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`.
+BELOW = re.compile(r"(?<![\w./${}*-])/?[\w.-][\w./-]*\*[\w./${}*-]*")  # One that begins with the name of a folder, where nothing behind the `*` is a path of its own.
 PRINTS = re.compile(r"\.(?:sh|bash|zsh|ps1|cmd|bat|[cm]?[jt]s|py|rb)$|(?:^|/)(?:bin|ci|scripts?|tools)/[^/.]+$")  # Scripts whose output others may read,
 SHOWS = re.compile(r"(?:\b(?:cat|cut|grep|head|sed|sort|tail|tr)\b|<)[^\n;|&)]*")  # and where one reads a file whatever that is called.
 UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
@@ -73,7 +74,23 @@ def _picks(text: str, start: int, end: int) -> bool:
     before = line.rstrip(SIGNS)
     if "**" not in line[len(before):] + text[start:end] or _file.TAKES.search(before) or _file.SHARES.search(before) or ITEM.fullmatch(before) and "include:" in text:
         return False
-    return before[-1:] not in ("", " ", "\t", "<") or MERE.search(before) is not None
+    return before[-1:].strip() not in ("", "<") or MERE.search(before) is not None
+
+
+def _shape(part: str) -> str:
+    """The pattern for a name with a `*` in it. It looks for what stands between two of them only once, since a name can have many."""
+    first, *rest = map(re.escape, re.split(r"\*+", part))
+    return first + "".join(f"(?>.*?{one})" for one in rest[:-1]) + "".join(f".*{one}" for one in rest[-1:])
+
+
+def _fits(tests: Sequence[Callable[[str], object] | None], names: list[str]) -> bool:
+    """Whether a path ends like a pattern, both from the last name on. For `**`, which has no test, there can be any number of folders."""
+    places = {0}
+    for test in tests:
+        places = {at + 1 for at in places if at < len(names) and test(names[at])} if test else {*range(min(places), len(names) + 1)}
+        if not places:
+            return False
+    return True
 
 
 class Files:
@@ -156,7 +173,7 @@ class Files:
     def find(self, text: str, here: str, read: bool = False) -> dict[str, list[tuple[int, int]]]:
         """The files that a text names, each with the places where it does. `here` is the folder of the file that the text is from, and `read` says that it is all about files."""
         words, found = defaultdict(set), defaultdict[str, list[tuple[int, int]]](list)
-        tokens = sorted(set(PATH.findall(text)))
+        tokens = sorted(set(PATH.findall(BELOW.sub("", text) if "*" in text else text)))
         for token in tokens:
             if (word := token.rpartition("/")[2]) in self.known:
                 words[word].update(self._meant(token, here, read))
@@ -188,14 +205,15 @@ class Files:
 
     def _like(self, token: str) -> list[str]:
         """The files that a path with variables in it can mean, each of which stands as a `*` there. One that says nothing but the kind of file means none."""
-        parts = [part for part in re.sub(r"^.*\.\./", "", token).split("/") if part not in ("", ".")]
+        parts = [part for part in re.sub(r"\*{2,}(?!/)", "**/*", re.sub(r"^.*\.\./", "", token)).split("/") if part not in ("", ".")]
         while parts and not parts[0].strip("*"):
             parts.pop(0)
         if "*" not in "".join(parts) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
             return []
-        shapes = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)]
-        return ["/".join(own) for word in (re.findall(rf"(?m)^{shapes[0].pattern}$", self.words) if "*" in parts[-1] else parts[-1:])
-                for own in self.known.get(word, ()) if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
+        *folders, last = parts
+        tests = [None if part == "**" else re.compile(_shape(part)).fullmatch if "*" in part else part.__eq__ for part in reversed(folders)]
+        words = re.findall(f"(?m)^{_shape(last)}$", self.words) if "*" in last else [last]
+        return ["/".join(own) for word in words for own in self.known.get(word, ()) if _fits(tests, own[-2::-1])]
 
     def _named(self, name: str) -> dict[str, list[tuple[int, int]]]:
         """The files that one names, each with the places in its text where it does, and those that a program finds by itself where this one runs it."""

@@ -53,6 +53,7 @@ npm:next: 14.2.30 -> 16.5.3 in 3 steps
   in use: 14.2.30 has 31 known vulnerabilities, the worst critical (GHSA-2464-fhr4-w9xw), mended in 15.5.29
 1. 14.2.35, published 2025-12-11, known vulnerabilities mended: 5, the worst high
   edit package.json, dependencies: next 14.2.30 -> 14.2.35
+  run  npm install --package-lock-only --ignore-scripts
 2. 15.5.29, published 2026-11-03, known vulnerabilities mended: 26, the worst critical
 3. 16.5.3, published 2026-12-17
 Used in 2 files:
@@ -101,8 +102,8 @@ which ones are public. [Files and privacy](/files-and-privacy#what-it-sends-and-
 Locking a Python package that has only its source runs its setup code, so nicodeen checks such packages
 first.
 
-“Fine” is no promise. Nobody knows of new malware until someone finds it, so a version less than a
-day old always says “look first”.
+“Fine” is no promise. Nobody knows of new malware until someone finds it, so a version under a day old
+always says “look first”.
 
 ## Look yourself
 
@@ -127,5 +128,5 @@ It can't see your CI service's settings, `mise.toml`, `.envrc`, Helm values, you
 name, or what code hands to pip or npm.
 
 Exit code 0 means every package it saw is fine. In CI, let `actions/checkout` fetch the whole history
-(`fetch-depth: 0`), and for a push to `main`, add `--base HEAD^`. Answers are kept six hours, with their
-date shown; `--fresh` asks again.
+(`fetch-depth: 0`), and for a push to `main`, add `--base HEAD^`. Answers are kept six hours;
+`--fresh` asks again.

@@ -39,6 +39,7 @@ SHARED = re.compile(r"""(?i)[\s"'-]*(?:[\w.-]*(?:env|var|arg|param|subst)[\w.-]*
 KEY, KEYS = re.compile(r"""(?<![\w$:.-])([\w.-]+)["']?(?::(?=\s|$)|\s+=)"""), re.compile(r"""(?i)[\s"']*(?!value|default|description|type|options|expand)[^\s-][^:]*:(?:\s|$)""")
 TEMPLATE = re.compile(r"\.(?:jinja2?|j2|tpl|tmpl)$")
 TAKES = re.compile(r"""(?:(?:^|[;&|({"'`\x1f]|\b(?:then|do|else|if|RUN)[ \t]|[\w"]:[ \t]|-[ \t])[ \t]*\.|(?:^|[\s;&|({"'`-])(?:source|call|import|s?include))[ \t]+[^;|&\n\x1f]*$""")
+DATA = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$")  # Files whose keys are no variables, but where one shares them.
 SHARES = re.compile(r"""\b(?:include|local|template|extends|env[_-]?file)["']?:[ \t]*["']?/?$""")  # Where a file with values shares them.
 TRIPLE = re.compile(r"""(?m)(^[ \t]*[rRuU]?)?(\"{3}|'{3})(?s:.*?)\2""")  # A text in a Python program that goes over several lines.
 BEGINS = re.compile(r"^\s*(?:(?:async\s+)?def\b|class\b|\)).*:$|#|<<")  # The last line before the text for people of a function, a class or a script.
@@ -269,7 +270,6 @@ class File:
         for one in self.commands.installs:
             text, start, (ahead, behind) = self.text, one.said.start(), self.around(one)
             found = [*READS.finditer(behind)]
-            yield from ((one, line, said) for said, line in one.lists)
             line = one.words[0][1] if one.words else self.line(start)
             if one.said["own"] or one.said["one"] or one.said["adds"]:  # Behind the package stand words for the program that it brings.
                 ends = [(place, place + len(text[place:place + NEAR].split(maxsplit=1)[0])) for _, _, place in one.words]

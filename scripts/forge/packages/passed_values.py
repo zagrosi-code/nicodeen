@@ -29,7 +29,6 @@ COMPOSE = re.compile(r"(?:^|/)(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$")
 SERVICES = re.compile(r"(?m)^services:[ \t]*\n(?:[ \t]*\n)*[ \t]+[\w-]+:")  # The same under another name.
 # Where a script takes in another file, up to the name of that. A dot does so only where a command begins: `jq . a.json` and `docker build . -f a` say something else.
 INSIDE = re.compile(r"""(\b(?:export|eval|env)[ \t]+["']?)?(?:\$\(|`)[^()`]*$""")  # A file that a command reads whose output is a value. Behind these words, it is a list of variables.
-DATA = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$")  # Files whose keys are no variables, but where one shares them.
 ASKED = re.compile(r"(?i)dependenc|packagemanager|\brequires\b(?!-)")  # What a manifest asks for by these names is looked up anyway.
 JUST, COMMON = re.compile(r"\bjust\b"), {"", "dir", "file", "id", "key", "name", "path", "tag", "type", "url", "value", "version"}  # Parts of names that say nothing about what they are for.
 PROGRAM = re.compile(r"(?:^|[|;&(`])[ \t]*[\w./-]+(?=[ \t])")  # What a command runs, whose name is no key.
@@ -89,7 +88,7 @@ class _Flow(_names.Files):
     def _differing(self, name: str) -> tuple[list[_Line], ...]:
         """The lines of a changed file that are new, and those that are gone."""
         known = dict[tuple[int, str], int]()  # A number for each line with those that it stands below. Its neighbours and the space before it say nothing.
-        code = _names.program(name) and not DATA.search(name)  # Nobody asks for the keys in it.
+        code = _names.program(name) and not _file.DATA.search(name)  # Nobody asks for the keys in it.
 
         def lines(file: _file.File) -> Iterator[tuple[int, _Line]]:
             above = [(-1, frozenset[str](), 0)]
@@ -121,7 +120,7 @@ class _Flow(_names.Files):
     def _new(self, text: str, name: str) -> list[str]:
         """The files that changed and from which some words of a file read something new, also by a script that they run."""
         file, here = self.file(name), posixpath.dirname(name)
-        said = [text, *(row for used in set(file.variables.used(text)) for _, row in file.rows(used))]  # A variable can stand for the file,
+        said = self.meant(text, name)  # A variable can stand for the file,
         said += (body for word in set(re.findall(r"[\w-]+", text)) if (body := file.variables.functions.get(word)))  # and so can a function,
         written = "\n".join({line for token in _names.PATH.findall(text) if (line := self.paths(name).get(token))})  # or the line that writes what is read.
         named = self.shown(written, here).union(*(self.reads(part, here) for part in said))
@@ -130,6 +129,18 @@ class _Flow(_names.Files):
             code = self.file(script).text
             found |= {other for other in self.shown(code, posixpath.dirname(script)) & self.touched if self._differs(other, code)}
         return sorted(other for other in found - {name} if not _files.lockfile(other))
+
+    def meant(self, text: str, name: str) -> list[str]:
+        """Some words of a file, and what its variables in them stand for."""
+        file = self.file(name)
+        return [text, *(row for used in set(file.variables.used(text)) for _, row in file.rows(used))]
+
+    def lists(self, name: str) -> Iterator[tuple[str, _beside.Install, int]]:
+        """The lists that changed and that a command of a file installs, each with that. Those that are read with the manifests say themselves what is new."""
+        for one in self.file(name).commands.installs:
+            for text, line in one.lists:
+                named = frozenset[str]().union(*(self.reads(part, posixpath.dirname(name)) for part in self.meant(text, name)))
+                yield from ((other, one, line) for other in sorted(named & self.touched - {name}) if not _files.lockfile(other) and self._differs(other, text))
 
     def _differs(self, name: str, text: str) -> bool:
         """Whether a file says something new to some words that read it. Where they name keys of a data file, as in `jq .tools.ruff`, only what stands below those counts."""
@@ -144,7 +155,7 @@ class _Flow(_names.Files):
 
     def _told_by(self, name: str) -> set[str]:
         """The keys of a file with values, as it is and as it was."""
-        return {key for file in self.data(name) for key in file.variables.setting} if DATA.search(name) or not _names.program(name) else set()
+        return {key for file in self.data(name) for key in file.variables.setting} if _file.DATA.search(name) or not _names.program(name) else set()
 
     def _stands(self, name: str) -> dict[str, list[frozenset[str]]]:
         """By key, the new lines of a changed file that have it in them or above them, each as all of those keys."""
@@ -169,7 +180,7 @@ class _Flow(_names.Files):
                 elif _names.program(other):
                     if handed := self.file(other).handed:
                         found.setdefault(other, _Taken(line, handed))
-                elif not inside and (_file.SHARES.search(before) or file.line(begins) in file.below("include", "includes", "env_file") if DATA.search(other) else not _file.COPIES.match(file.text, begins)):
+                elif not inside and (_file.SHARES.search(before) or file.line(begins) in file.below("include", "includes", "env_file") if _file.DATA.search(other) else not _file.COPIES.match(file.text, begins)):
                     found.setdefault(other, _Taken(line))
         near = posixpath.join(posixpath.dirname(name), ".env")
         if near in self.touched and (COMPOSE.search(name) or "dotenv" in file.text or SERVICES.search(file.text)):
@@ -332,7 +343,7 @@ class _Flow(_names.Files):
             for other in self.beside.get(name, ()):
                 printed = self.takes(name).get(other, _Taken(0)).printed
                 yield from ((name, variable, True, self.origin(other)) for variable in sorted(self.unknown) if printed or self.alike(other, variable))
-                if printed and DATA.search(other) and "output" not in printed.lower():  # In the environment, a program may also give another value to one that has some already.
+                if printed and _file.DATA.search(other) and "output" not in printed.lower():  # In the environment, a program may also give another value to one that has some already.
                     yield from ((name, variable, True, self.origin(other)) for variable in sorted(self.needed - self.unknown) if self.keeps(name, other, variable))
             for other, places in self.named(name).items() if touched else ():  # What it takes in or runs only now goes on with all values.
                 if other not in self.past.named(name):
@@ -366,6 +377,7 @@ class _Flow(_names.Files):
         for name in self.near:
             for one, line, text in self.file(name).reads():
                 yield from ((self.origin(other), name, one, line) for other in self.new(text, name))
+            yield from ((self.origin(other), name, one, line) for other, one, line in self.lists(name))
         waiting, seen = deque(self.news()), set()
         while waiting:
             if (node := waiting.popleft()) in seen:

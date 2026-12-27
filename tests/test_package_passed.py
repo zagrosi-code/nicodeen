@@ -136,6 +136,7 @@ MORE = {  # The same for ways on which a program, a function or a caller has the
     "files that make takes in by a pattern": ({"Makefile": "include mk/*.mk\nsetup:\n\tpip install $(TOOLS)\n"}, "mk/versions.mk", "TOOLS := ruff%s\n", "mk/versions.mk:1 changes TOOLS", "Makefile:3"),
     "a list in any folder": ({"setup.sh": "pip install $(cat ci/**/tools.txt)\n"}, "ci/lint/tools.txt", "ruff%s\n", "ci/lint/tools.txt:1", "setup.sh:1"),
     "files in any folder that a pipeline takes in": ({".gitlab-ci.yml": "include:\n- local: ci/**/vars.yml\ntest:\n  script:\n  - pip install $TOOLS\n"}, "ci/lint/vars.yml", "variables:\n  TOOLS: ruff%s\n", "ci/lint/vars.yml:2", ".gitlab-ci.yml:5"),
+    "files at any depth that a pipeline takes in": ({".gitlab-ci.yml": "include: ci/**.yml\ntest:\n  script: pip install $TOOLS\n"}, "ci/a/b/vars.yml", "variables:\n  TOOLS: ruff%s\n", "ci/a/b/vars.yml:2", ".gitlab-ci.yml:3"),
     "a value with any folder in it": ({"setup.sh": ". ./versions.env\npip install $WHEELS\n"}, "versions.env", "WHEELS=dist/**/shop-1%s*.whl\n", "versions.env:1 changes WHEELS", "setup.sh:2"),
     "a value that files in any folder may set too": ({"setup.sh": '. ./versions.env\nfor file in ci/**/more.env; do . "$file"; done\npip install ruff==$RUFF\n', "ci/x/more.env": "RUFF=0.3\n"}, "versions.env", "RUFF=0.4%s\n", "versions.env:1", "setup.sh:3"),
     "a file that a workflow takes in below any folder": ({CI: "steps:\n- uses: some/release@v2\n  with:\n    files: ${{ github.workspace }}/**/*.xml\n- run: cat tools.env >> $GITHUB_ENV\n- run: pip install $TOOLS\n"}, "tools.env", "TOOLS=ruff%s\n", "tools.env:1", f"{CI}:6"),
@@ -204,7 +205,8 @@ LISTS = {  # The place of the command, and its file.
     "a list in a copy": ("setup.sh:2", "grep -v '^#' ci/tools.txt > /tmp/all\npip install $(cat /tmp/all)\n"), "a program that runs once": ("setup.sh:1", "uvx ruff@$(cat ci/tools.txt) check\n"), "a package beside another": ("setup.sh:1", "uv run --with $(cat ci/tools.txt) pytest\n"),
     "a list in an image": ("Dockerfile:3", "FROM python:3.13\nCOPY ci/tools.txt /tmp/\nRUN xargs pip install < /tmp/tools.txt\n"), "a list in a batch file": ("setup.bat:2", "@echo off\nfor /f %%t in (ci\\tools.txt) do pip install %%t\n"),
     "a list in a virtual machine": ("Vagrantfile:2", "config.vm.provision 'shell', inline: <<~SHELL\n  pip install $(cat ci/tools.txt)\nSHELL\n"), "a list for Vercel": ("vercel.json:2", '{\n  "installCommand": "npm i -g $(cat ci/tools.txt) && npm ci"\n}\n'),
-    "a list for pip": ("setup.sh:1", "pip install --quiet -r ci/tools.txt\n"), "a list for pip that a variable names": ("setup.sh:2", "LIST=ci/tools.txt\npip install --requirement=$LIST\n"),
+    "a list for pip": ("setup.sh:1", "pip install --quiet -r ci/tools.txt\n"), "a list for pip beside the script": ("ci/setup.sh:1", 'pip install -r "$(dirname "$0")/tools.txt"\n'),
+    "a list for pip that a variable names": ("setup.sh:2", "LIST=ci/tools.txt\npip install --requirement=$LIST\n"),
     "a list for a program": ("setup.sh:1", "uvx --with-requirements ci/tools.txt ruff check -c ruff.toml\n"),
     "a list for the steps behind": (f"{CI}:8", "steps:\n- run: |\n    {\n      echo 'TOOLS<<EOF'\n      cat ci/tools.txt\n      echo EOF\n    } >> $GITHUB_ENV\n- run: pip install $TOOLS\n")}
 
@@ -220,7 +222,7 @@ def test_a_list_that_is_read_with_the_others(step):
     """What it asks for now is looked up, so there is nothing left to look at."""
     files = {"requirements.txt": "-r ci/tools.txt\n", "ci/tools.txt": "helper==1.0.3\n", "setup.sh": "pip install -r ci/tools.txt\n"}
     packages, text = said(step(files, {"ci/tools.txt": "helper==1.0.4\n", "other.sh": "pip install -r ci/tools.txt\n"}, offline=True))
-    assert [*packages] == ["pypi:helper"] and " installs by " not in text and "may install" not in text
+    assert [*packages] == ["pypi:helper"] and "by what may come" not in text and "may install" not in text
 
 
 @pytest.mark.parametrize("call", ["./add.sh ci/tools.txt", "./add.sh $(cat ci/tools.txt)", "cat ci/tools.txt | xargs -n1 ./add.sh", "while read -r tool; do\n  ./add.sh $tool\ndone < ci/tools.txt"])
@@ -328,6 +330,7 @@ QUIET = {  # The files before, and what changes in them.
     "a folder of the computer": ({"ci/setup.sh": "npm install $TMPDIR\n", CI: "env:\n  TMPDIR: /tmp/a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  TMPDIR: /tmp/b\nsteps:\n- run: ./ci/setup.sh\n"}),
     "a value from outside beside another file": ({"ci/setup.sh": ". ci/tools.env\nmypy --config-file ci/mypy.ini\npip install $EXTRA ruff==$RUFF_VERSION\n", "ci/tools.env": "PORT=80\n", "ci/mypy.ini": "version = 3.12\n"},
                                                   {"ci/tools.env": "PORT=81\n", "ci/mypy.ini": "version = 3.13\n"}),
+    "a file beside a list that is installed": ({CI: "steps:\n- uses: some/cache@v1\n  with:\n    key: ${{ hashFiles('ci/tools.txt', 'ci/lint.cfg') }}\n- run: pip install -r ci/tools.txt\n", "ci/tools.txt": "ruff\n", "ci/lint.cfg": "a=1\n"}, {"ci/lint.cfg": "a=2\n"}),
     "a list that lost a line": ({"ci/setup.sh": "pip install $(cat ci/tools.txt)\n", "ci/tools.txt": "ruff\nblack\n"}, {"ci/tools.txt": "ruff\n"}),
     "a list with the same words": ({"ci/setup.sh": "pip install $(cat ci/tools.txt)\n", "ci/tools.txt": "ruff\nblack\n"}, {"ci/tools.txt": "# Ours.\nblack\n\nruff # Fast."}),
     "a list that a command only names": ({"ci/setup.sh": "TOOLS='{\"from\": \"ci/tools.txt\"}'\npip install $TOOLS\n", "ci/tools.txt": "a\n"}, {"ci/tools.txt": "b\n"}),
@@ -353,17 +356,21 @@ QUIET = {  # The files before, and what changes in them.
     "a file that only the words for people in a program name": (
         {"ci/pick.py": '#!/usr/bin/env python3\n"""Pick what to install.\n\nSomebody writes that list from `tools.yaml`.\n"""\nprint(1)\n', "setup.sh": "pip install $(python ci/pick.py)\n", "tools.yaml": "a: 1\n"}, {"tools.yaml": "a: 2\n"}),
     "the same in a program that stands in an image": (
-        {"Dockerfile": 'COPY <<"EOF" /pick.py\n"""From `tools.yaml`."""\ndef pick():\n    r"""As in\n    `tools.yaml`.\n    """\nEOF\nRUN pip install $(python /pick.py)\n', "tools.yaml": "a: 1\n"}, {"tools.yaml": "a: 2\n"}),
+        {"Dockerfile": 'ARG TOOLS\nCOPY <<"EOF" /pick.py\n"""From `tools.yaml`."""\ndef pick():\n    r"""As in\n    `tools.yaml`.\n    """\nEOF\nRUN pip install $TOOLS\n', "tools.yaml": "tools: 1\n"}, {"tools.yaml": "tools: 2\n"}),
     "the next command of a list": ({"ci/setup.sh": 'pip install "$1"\n', ".gitlab-ci.yml": "a:\n  script:\n  - ci/setup.sh ruff\n  - echo a\n"}, {".gitlab-ci.yml": "a:\n  script:\n  - ci/setup.sh ruff\n  - echo b\n"}),
     "the words of another container": ({"ci/setup.sh": 'pip install "$1"\n', "job.yaml": "containers:\n- command: [ci/setup.sh]\n  args: [ruff]\n- command: [ls]\n  args: [a]\n"},
                                        {"job.yaml": "containers:\n- command: [ci/setup.sh]\n  args: [ruff]\n- command: [ls]\n  args: [b]\n"}),
     "the next command of a text for a container": ({"ci/setup.sh": 'pip install "$1"\n', "job.yaml": 'containers:\n- command: ["/bin/sh", "-c"]\n  args:\n  - |\n    ci/setup.sh ruff\n    echo a\n'},
                                                    {"job.yaml": 'containers:\n- command: ["/bin/sh", "-c"]\n  args:\n  - |\n    ci/setup.sh ruff\n    echo b\n'}),
-    "the arguments of an image beside a call": ({"ci/setup.sh": 'pip install "$1"\n', "compose.yml": "services:\n  app:\n    command: ./ci/setup.sh ruff\n    build:\n      context: .\n      args:\n        PORT: 80\n"},
-                                                {"compose.yml": "services:\n  app:\n    command: ./ci/setup.sh ruff\n    build:\n      context: .\n      args:\n        PORT: 81\n"}),
+    "the arguments of an image beside a call": ({"ci/setup.sh": 'pip install "$1"\n', "compose.yml": "services:\n  app:\n    command: ./ci/setup.sh ruff\n    build:\n      context: .\n      args:\n      - PORT=80\n"},
+                                                {"compose.yml": "services:\n  app:\n    command: ./ci/setup.sh ruff\n    build:\n      context: .\n      args:\n      - PORT=81\n"}),
+    "a word before a call": ({"ci/setup.sh": 'pip install "$1"\n', "job.yaml": "command:\n- sh\n- ./ci/setup.sh\n- ruff\n"}, {"job.yaml": "command:\n- bash\n- ./ci/setup.sh\n- ruff\n"}),
+    "the folder of a list that is read": ({"ci/setup.sh": 'folder=$1\npip install -r "$folder/requirements.txt"\n', CI: "steps:\n- run: ./ci/setup.sh a\n"}, {CI: "steps:\n- run: ./ci/setup.sh b\n"}),
+    "a file in another folder": ({"setup.sh": f"for file in ci/**/tools.env; do . $file; done\n{SCRIPTED}", "web/a/tools.env": "TOOLS=a\n"}, {"web/a/tools.env": "TOOLS=b\n"}),
+    "another key of a package file": ({"setup.sh": "npm install -g shop@$(jq -r .version package.json)\n", "package.json": '{\n  "version": "1.0.0",\n  "description": "a"\n}\n'}, {"package.json": '{\n  "version": "1.0.0",\n  "description": "b"\n}\n'}),
     "a value with any folder in it and an expression": ({"ci/setup.sh": "pip install $WHEELS\n", CI: "env:\n  WHEELS: ${{ github.workspace }}/dist/**/*.whl\nsteps:\n- run: ./ci/setup.sh\n- run: echo a\n"},
                                                         {CI: "env:\n  WHEELS: ${{ github.workspace }}/dist/**/*.whl\nsteps:\n- run: ./ci/setup.sh\n- run: echo b\n"}),
-    "paths for an action": ({"ci/setup.sh": SCRIPTED, "api/tools.env": "TOOLS=a\n", CI: "steps:\n- uses: some/check@v1\n  with:\n    files: api/**/tools.env\n    more: [api/**/tools.env, b]\n- run: ./ci/setup.sh\n"}, {"api/tools.env": "TOOLS=b\n"}),
+    "paths for an action": ({"ci/setup.sh": SCRIPTED, "api/a/tools.env": "TOOLS=a\n", CI: "steps:\n- uses: some/check@v1\n  with:\n    pattern: api/**/tools.env\n    more: [b, api/**/tools.env]\n- run: ./ci/setup.sh\n"}, {"api/a/tools.env": "TOOLS=b\n"}),
     "paths that only filter": ({"ci/setup.sh": SCRIPTED, "api/tools.env": "TOOLS=a\n", CI: "steps:\n- run: some-check '**/tools.env'\n- run: ./ci/setup.sh\n"}, {"api/tools.env": "TOOLS=b\n"})}
 
 
@@ -384,6 +391,13 @@ def test_a_value_that_only_moved(step):
     assert said(step(files, {"ci/tools.env": "TOOLS: ruff\n", CI: "steps:\n- run: ./ci/setup.sh\n"})) == ({}, "")
     files = {"a.env": "TOOLS=ruff\n", "ci/setup.sh": SCRIPTED, CI: "steps:\n- run: cat a.env >> $GITHUB_ENV\n- run: ./ci/setup.sh\n"}
     assert said(step(files, {"b.env": files["a.env"], CI: files[CI].replace("a.env", "b.env")}, gone=["a.env"])) == ({}, "")
+
+
+def test_a_value_that_a_file_for_tests_gets_too(step):
+    """It had another one before, so that it does not say what was installed."""
+    files = {"tests/fixtures/tools.env": "TOOLS=ruff\n", "tools.env": "TOOLS=ruff\n"}
+    before = {"package.json": SHOP, **files, "setup.sh": f". tests/fixtures/tools.env\n. ./tools.env\n{SCRIPTED}"}
+    assert look("tools.env:1", "setup.sh:4") in said(step(before, dict.fromkeys(files, "TOOLS=evil-tool\n")))[1]
 
 
 @pytest.mark.parametrize("both", ["echo $TOOLS\n", "pip install wheel\n"])

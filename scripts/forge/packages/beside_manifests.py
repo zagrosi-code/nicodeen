@@ -63,8 +63,9 @@ VALUED = {
         --retries --rev --root --root-user-action --script --skip --source --src --suffix --tag --target --timeout --torch-backend --trusted-host --upgrade-group --upgrade-package
         --upgrade-strategy --uploaded-prior-to --use-deprecated --use-feature --with-editable --with-requirements""".split()}}
 OWN_VALUED = {"npm": {"-w"}, "npx": {"-w"}, "pip": {"-d", "-w"}}  # Others mean something else by these.
-LISTED = re.compile(rf"""[ \t{JOINED}](-[rc]|--requirements?|--constraints?|--with-requirements)[= \t{JOINED}]*["']?([^\s"']+)""")  # A file with packages to install.
-WORD = re.compile(r"(?=.*[A-Za-z])@?[A-Za-z0-9].*|\$+[\w{(@*].*")  # What can be a package, or a variable that stands for one.
+LISTED = re.compile(rf"""[ \t{JOINED}](-[rc]|--requirements?|--constraints?|--with-requirements)[= \t{JOINED}]*(?=\S)""")  # What stands before a file with packages to install,
+PLACED = re.compile(r"(?:\$\([^()\n]*\)|[^\s()])*")  # and how that can look: `"$(dirname "$0")/tools.txt"`.
+WORD = re.compile(r"(?=.*[A-Za-z])@?[A-Za-z0-9].*|\$+(?!\{?0\b)[\w{(@*].*")  # What can be a package, or a variable that stands for one, which the name of the script never does.
 FILE = re.compile(r"\.(?:txt|in|toml|lock|cfg|json|whl|tgz|gz|zip)$")
 # Or an alias in YAML, whose anchor stands elsewhere, a list in PowerShell, or what a justfile asks the environment for. `$1` and `$@` are the words of a call.
 VARIABLE = re.compile(r"""(?:(?<!\$)\$+\{?(?:env:)?|(?<=[ \[])\*(?=\w)|\A@(?!.*/)|\benv\w*\([ \t]*["']?)(\w+|[@*])""")
@@ -204,12 +205,12 @@ def _commands(text: str, ours: Callable[[str], bool], yaml: bool = False) -> Ite
             if not (one.said["own"] and ours(word)):
                 yield one.ecosystem, " ".join((word, *(commands.variables.signs(word) if VARIABLE.search(word) else ()))), line
         for file, line in one.lists:
-            if not ("://" in file or _files.manifest(file) or ours(file)):
+            if not ("://" in file or ours(file)):
                 yield one.ecosystem, " ".join(("-r", file, *commands.variables.signs(file))), line
 
 
 class Install(NamedTuple):
-    """A command that fetches packages, the words in it that name some, each with its line and its place in the text, and the files in which it finds others, each with its line."""
+    """A command that fetches packages, the words in it that name some, each with its line and its place in the text, and the files in which it finds others, each with its line, without those that are read as manifests."""
 
     ecosystem: str
     said: re.Match[str]
@@ -274,7 +275,8 @@ class Commands:
             words = [(word, 1 + bisect.bisect_left(ends, place), place) for word, place in _named(match, tool, VALUED[ecosystem] | OWN_VALUED.get(tool, set()))
                      if "://" in word or WORD.fullmatch(word) and not FILE.search(word) and (ecosystem == "npm" or "/" not in word)]
             whole = ecosystem == "pypi" and not (match["own"] or match["one"] or match["adds"])  # Behind the name of a program, `-c` is an option of that one.
-            lists = [(said[2], 1 + bisect.bisect_left(ends, match.start("words") + said.start(2))) for said in LISTED.finditer(match["words"]) if whole or said[1] == "--with-requirements"]
+            places = [match.start("words") + said.end() for said in LISTED.finditer(match["words"]) if whole or said[1] == "--with-requirements"]
+            lists = [(file, 1 + bisect.bisect_left(ends, place)) for place in places if not _files.manifest(file := re.sub("[\"']", "", next(PLACED.finditer(text, place))[0]))]
             found.append(Install(ecosystem, match, words, lists))
         return found
 

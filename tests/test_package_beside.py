@@ -103,7 +103,7 @@ def test_a_place_that_installs_something_new(step, case):
     ("Dockerfile", "RUN pip install --root-user-action=ignore . && pip install --timeout 100 --progress-bar off -r requirements.txt > install.log\nRUN npm install --include=dev && npm i --include dev\n"),
     ("Dockerfile", "RUN yarn install --network-timeout 100000\nRUN pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt\n"),
     ("scripts/setup.sh", "uv sync --locked\npoetry install\nyarn install --immutable\npnpm install --frozen-lockfile\nnpm run install-hooks\necho 'install evil'\necho \"First: npm install -g evil\"\n"),
-    ("scripts/setup.sh", "npx helper -c deps/helper.json\nuv run pytest -c deps/pytest.cfg\nuv run --with-requirements requirements/dev.txt pytest\nuv pip install --requirement=requirements/$ENV.txt\n"),
+    ("scripts/setup.sh", "npx helper -c deps/helper.json\nuv run pytest -c deps/pytest.cfg\nuv run --with-requirements requirements/dev.txt pytest\nuv pip install --requirement=requirements/$ENV.txt\npip install -r \"$(dirname \"$0\")/../requirements.txt\"\npip install -e \"${0%/*}/..\"\n"),
     (".husky/commit-msg", "npx --no -- commitlint --edit $1\npnpm exec evil\nyarn exec evil\nuv run pytest --with x\n"),
     ("Makefile", "all:\n\t@npm ci\n\t-pip install --no-deps \\\n\t  --no-cache-dir -r requirements.txt\n"),
     (CI, "description: Try `npm create evil`.\nsteps:\n- name: npm install evil\n  run: >-\n    npm\n    ci\n  env:\n    A: evil\n- run: npx helper --fix\n- run: npm exec -- helper\n"),
