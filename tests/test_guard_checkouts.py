@@ -47,7 +47,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
 @pytest.mark.parametrize("command", [
     f"rm -rf {WORK}/login", f"rm -r -- {WORK}/login/", f"rm -rf {WORK}", f"rm -rf {WORK}/*", f"rm -rf {WORK}/l*", f"rm -rf build {WORK}",
     f"cd {WORK} && rm -rf login", f"bash -c 'rm -rf {WORK}/login'", f"W={WORK}; rm -rf \"$W\"/login",
-    f"for w in done login; do rm -rf {WORK}/$w; done", f"rm -rf {WORK}/login/*", f"rm -rf {WORK}/login/{{*,.git}}",
+    f"for w in done login; do rm -rf {WORK}/$w; done", f"rm -rf {WORK}/login/*", f"rm -rf {WORK}/login/{{*,.git}}", f"rm -rf {WORK}/login/{{*,.*}}",
     f"find {WORK} -delete", f"find {WORK} -type f -delete", f"find {WORK} -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +",
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
     "find . -name login -prune -exec rm -rf {} +", f"find {WORK}/login -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {{}} +",
@@ -89,7 +89,8 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
 
 
 @pytest.mark.parametrize("command", [
-    f"rm -rf {WORK}/done", "rm -rf build dist node_modules", f"rm -rf {WORK}/login/build", "rm -rf sub/*", f"rm -f {WORK}/*.log",
+    f"rm -rf {WORK}/done", f"rm -rf {WORK}/done/* {WORK}/done/.*", "rm -rf build dist node_modules", f"rm -rf {WORK}/login/build",
+    "rm -rf sub/*", f"rm -f {WORK}/*.log",
     f"git worktree remove --force {WORK}/done", f"git worktree remove {WORK}/login", "git worktree remove --force elsewhere",
     "git worktree prune", "git worktree list", f"git worktree add -f {WORK}/third && rm -rf {WORK}/third",
     "git clean -fdx", "git clean -ffd", "git clean -ffdxn", "git clean -ffdx sub", "git clean -ffdx -e .claude", "git clean -ffdx -e login",

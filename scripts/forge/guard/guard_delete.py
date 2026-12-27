@@ -99,7 +99,10 @@ def deleted_targets(context: Context, shell: Shell) -> list[Target]:
         return []
     if not (flags or fed):
         operands = [values for values in operands if values is not None]  # An unknown word may be the flag.
-    return [replace(target, flat="r" not in flags) for values in operands for target in context.targets(values, shell.cwd)]
+    # For `.*` bash before 5.2 finds `.` and `..` too, which rm declines, and PowerShell finds neither.
+    declines = name not in (None, "rimraf")
+    return [replace(target, flat="r" not in flags) for values in operands for target in context.targets(values, shell.cwd)
+            if not (declines and values and any(value.pattern for value in values) and re.search(r"[/\\]\.\.?$", target.shown))]
 
 
 @once
