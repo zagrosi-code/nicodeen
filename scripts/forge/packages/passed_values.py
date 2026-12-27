@@ -237,6 +237,10 @@ class _Flow:
             found.setdefault(near, (0, None))
         return found
 
+    def below(self, name: str) -> Iterator[str]:
+        """The files with commands that go by the values of another one: those that it runs, and those that it takes in."""
+        return (other for other in self.named(name) if _runs(other) or _holds(other) and other in self.takes(name))
+
     def naming(self, files: Iterable[str]) -> list[str]:
         """The files with commands that have the name of one of these in them; an action is called by its folder."""
         words = {posixpath.basename(posixpath.dirname(name) if posixpath.basename(name) in ("action.yml", "action.yaml") else name) for name in files} - {""}
@@ -279,7 +283,7 @@ class _Flow:
         names, waiting = set(self.sources), list(self.sources)
         while waiting:
             name = waiting.pop()
-            new = {*self.readers.get(name, ()), *filter(_runs, self.named(name))} - names
+            new = {*self.readers.get(name, ()), *self.below(name)} - names
             names |= new
             waiting += new
         files = [self.file(name) for name in names]
@@ -290,7 +294,7 @@ class _Flow:
     def sources(self) -> list[str]:
         """The files with something new for others."""
         return sorted({*self.reading, *(name for name in self.near if any(self.asks(name, end) for _, _, end in self.calls(name))),
-                       *(name for name in self.touched if name in self.readers or any(map(_runs, self.named(name))))})
+                       *(name for name in self.touched if name in self.readers or any(self.below(name)))})
 
     def news(self) -> Iterator[tuple[str, dict[str, _Origin], dict[str, dict[str, _Origin]]]]:
         """For each such file, the needed variables that have another value there, and for each script that it calls with other words what that calls them."""
@@ -369,7 +373,7 @@ class _Flow:
                 for word, line in one.words:
                     if origin := next((held[used] for used in self.file(name).variables.used(word) if used in held), None):
                         yield origin, name, one, line
-            for other, on in [*((other, True) for other in (self.readers.get(name, ()) if up else ())), *((other, False) for other in filter(_runs, self.named(name)))] if held else ():
+            for other, on in [*((other, True) for other in (self.readers.get(name, ()) if up else ())), *((other, False) for other in self.below(name))] if held else ():
                 handed = self._taken(name, other, held) if on else self._handed(name, other, held)
                 if new := {variable: origin for variable, origin in handed.items() if variable not in seen[other, on]}:
                     if (other, on) not in given:
