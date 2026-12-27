@@ -25,9 +25,10 @@ VERBS = re.compile(r"(?:[\"']|\.(?=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b)
 OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
 NAMED_ROUTER = re.compile(r"(?i:app|api|bp|blueprint|router)\.\Z")
 # Which argument is the address, by the framework that a file names: Starlette's `Route(where, view)`, aiohttp's `add_route("GET", where, view)`, Sanic's `add_route(view, where)`.
-_AIOHTTP = r"aiohttp\.web\w*|from\s+aiohttp\s+import\b(?:\s*\([^()]{0,800}|[^\n(]{0,400})\bweb"  # Many a program only asks others with it.
+_TAKES = r"\s+import\b(?:\s*\([^()]{0,800}|[^\n(]{0,400})\b"
+_AIOHTTP = rf"aiohttp\.web\w*|from\s+aiohttp{_TAKES}web"  # Many a program only asks others with it.
 PLACES = tuple((re.compile(rf"\b(?:{framework})\b"), re.compile(call), at) for framework, call, at in (
-    (r"(?:starlette|fastapi)\.routing", "(?:WebSocket|API)?Route", 0), ("starlette|fastapi", "add_route", 0),
+    (r"(?:starlette|fastapi)\.routing", "(?:WebSocket|API)Route", 0), (rf"(?:starlette|fastapi)\.routing(?:\.|{_TAKES})Route", "Route", 0), ("starlette|fastapi", "add_route", 0),
     (_AIOHTTP, r"(?:web\.|add_)route", 1), (_AIOHTTP, r"(?:web\.|add_)(?:view|get|post|put|patch|delete|head|options)", 0), ("sanic", "add_route", 1)))
 HANDLER_NAME = re.compile(r"\s*(?:(?P<endpoint>endpoint)|name|methods?|response_model|strict_slashes)\s*=")
 ANSWERS_AS = re.compile(r"(?:Route|\badd_(?:api_|websocket_|api_websocket_)?route)\Z")  # Starlette and FastAPI give with `endpoint` what answers, Flask a name.
@@ -215,7 +216,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
             else:
-                yield Door((match["verb"] or listed or ("ALL" if behind.missing or len(spans) < 2 else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
+                yield Door((match["verb"] or listed or ("ALL" if behind.missing or len(spans) < 2 or match[0] == "add_resource(" and not rest else "GET")).upper(), join_address(asks.prefix, path), name, sources.line(name, paths[0][0]),
                            f"{code.settled(match.start(), code.end(opening) + 1, opening, idle=behind.idle)}\n{behind.text}", f"{asks.asks}\n{behind.front}", behind.missing, opening=opening)
     for opening, match in tables(code).items():
         spans = django_parts(code, opening)

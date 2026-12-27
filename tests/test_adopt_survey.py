@@ -747,6 +747,10 @@ MANY = {
     "Fastify's plugins": lambda parts: {"package.json": '{"dependencies": {"fastify": "5"}}',
         "app.js": "const app = require('fastify')();\n" + "".join(f"app.register(require('./part{one}'), {{ prefix: '/part{one}' }});\n" for one in parts) + "app.listen({ port: 3000 });\n",
         **{f"part{one}.js": "module.exports = async (app) => {\n  app.get('/', list);\n  app.get('/:id', show);\n};\n" for one in parts}},
+    "guards in lists of lists": lambda parts: {"package.json": EXPRESS, "guards.ts": "const last = (req, res, next) => next();\n" + "".join(
+            f"export const {name} = [{', '.join([inner] * (len(parts) // 5))}];\n" for name, inner in (("inner", "last"), ("middle", "inner"), ("outer", "middle"))),
+        "orders.ts": "import { Router } from 'express';\nexport const orders = Router();\n" + "".join(f"orders.get('/part{one}', list);\n" for one in parts),
+        "app.ts": f"import express from 'express';\nimport {{ orders }} from './orders';\nimport {{ outer }} from './guards';\nconst app = express();\napp.use([{', '.join(['outer'] * (len(parts) // 5))}], orders);\napp.listen(3000);\n"},
     "entries of one table": lambda parts: {"shop/__init__.py": "", "shop/settings.py": "ROOT_URLCONF = 'shop.urls'\n", "shop/views.py": "def index(request): ...\n",
         "shop/urls.py": "from django.urls import path\nfrom . import views\nurlpatterns = []\n" + "".join(f"urlpatterns += [path('page{one}/', views.index)]\n" for one in range(8 * len(parts)))}}
 

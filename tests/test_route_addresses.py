@@ -130,11 +130,18 @@ RIGHT = {
           "orders.ts": "import { Router } from 'express';\nexport const orders = Router();\norders.get('/open', list);\n", "lib.ts": "export const basePath = '/shop';\nexport const protectRoute = async (req, res, next) => {\n  if (!req.user) return res.sendStatus(401);\n  next();\n};\nexport const adminRoute = asyncHandler(async (req, res, next) => {\n  next();\n});\n"}, [f"GET {right}"]) for how, call, right in (
         ("alone", "app.use(protectRoute, orders);", "/open"), ("with a type", "app.use(protectRoute as RequestHandler, orders);", "/open"), ("in a list", "app.use([protectRoute], orders);", "/open"),
         ("in brackets", "app.use((protectRoute as RequestHandler), orders);", "/open"), ("made by a call", "app.use(adminRoute, orders);", "/open"), ("behind one", "app.use(basePath as string, protectRoute, orders);", "/shop/open"))},
+    **{f"two routers in one call, {how}": ({"package.json": EXPRESS, "app.js": f"const express = require('express');\n{taken}const app = express();\n{call}\napp.listen(3000);\n", "users.js": "const router = require('express').Router();\nrouter.get('/users', list);\nmodule.exports = router;\n",
+          "orders.js": "const router = require('express').Router();\nrouter.get('/orders', list);\nmodule.exports = router;\n"}, right) for how, taken, call, right in (
+        ("both of a file", "const userRoute = require('./users');\nconst orderRoute = require('./orders');\n", "app.use(userRoute, orderRoute);", ["GET /orders", "GET /users"]),
+        ("behind an address", "const userRoute = require('./users');\nconst orderRoute = require('./orders');\n", "app.use('/v1', userRoute, orderRoute);", ["GET /v1/orders", "GET /v1/users"]),
+        ("both made here", "const userRoute = express.Router();\nconst orderRoute = express.Router();\nuserRoute.get('/me', show);\norderRoute.get('/mine', list);\n", "app.use('/x', require('./users'));\napp.use('/x', require('./orders'));\napp.use(userRoute, orderRoute);", ["GET /me", "GET /mine", "GET /x/orders", "GET /x/users"]))},
     "routers of Koa in files of their own": (koa("const router = new Router();\nconst orders = require('./orders');\nconst lines = require('./lines');\nrouter.use(orders.routes(), orders.allowedMethods());\nrouter.use(lines.routes());\n", **{
         one: f"const Router = require('@koa/router');\nconst router = new Router({{ prefix: '/{one}' }});\nrouter.get('/open', list);\nmodule.exports = router;\n" for one in ("orders", "lines")}), ["GET /lines/open", "GET /orders/open"]),
     **{f"an address that no file explains, {how}": ({"package.json": EXPRESS, "app.js": f"const express = require('express');\nconst orders = require('./orders');\n{given}\nconst app = express();\napp.use({name}, orders);\napp.listen(3000);\n",
           "orders.js": "const router = require('express').Router();\nrouter.get('/open', list);\nmodule.exports = router;\n"}, [f"GET /${{{name}}}/open"]) for how, given, name in (
         ("one of several", "const { ROUTES } = require('@shop/shared');", "ROUTES.orders"), ("in capitals", "const { API } = require('@shop/shared');", "API"), ("behind an alias", "const { PATHS } = require('@/paths');", "PATHS.orders"), ("out of settings", "const settings = require('./settings.json');\nconst basePath = settings.api;", "basePath"))},
+    "a list of addresses that a package has": ({"package.json": EXPRESS, "app.js": "const express = require('express');\nconst orders = require('./orders');\nconst { ROUTES } = require('@shop/shared');\nconst app = express();\napp.use([ROUTES.orders, ROUTES.old], orders);\napp.listen(3000);\n",
+          "orders.js": "const router = require('express').Router();\nrouter.get('/open', list);\nmodule.exports = router;\n"}, ["GET /${ROUTES.old}/open", "GET /${ROUTES.orders}/open"]),
     "a router that an own function of Go gives back": (golang("func main() {\n\tr := web.New()\n\tr.Get(\"/orders\", list)\n\thttp.ListenAndServe(\":80\", r)\n}\n", web="func New() chi.Router {\n\tr := chi.NewRouter()\n\tr.Get(\"/health\", ok)\n\treturn r\n}\n"), ["GET /health", "GET /orders"]),
 }
 
@@ -174,6 +181,8 @@ MARKED = {
         ("in brackets", "(process.env.BASE || '').replace(/\\/$/, '')"), ("out of an object", "{ a: '/a', b: '/b' }[version]"))},
     **{f"what a package gives in front of a router, {how}": ({"package.json": EXPRESS, "app.js": f"const express = require('express');\nconst orders = require('./orders');\nconst {{ {name} }} = require('@shop/shared');\nconst app = express();\napp.use({name}, orders);\napp.listen(3000);\n",
           "orders.js": "const router = require('express').Router();\nrouter.get('/open', list);\nmodule.exports = router;\n"}, "GET /open") for how, name in (("perhaps an address", "ordersRoute"), ("perhaps a guard", "protectRoute"))},
+    "what a file of settings holds, in front of a router": ({"package.json": EXPRESS, "config.json": '{"API": "/api"}', "app.js": "const express = require('express');\nconst orders = require('./orders');\nconst config = require('./config.json');\nconst app = express();\napp.use(config.API, orders);\napp.listen(3000);\n",
+          "orders.js": "const router = require('express').Router();\nrouter.get('/open', list);\nmodule.exports = router;\n"}, "GET /open"),
     "an own class of FastAPI that hands on options": ({"main.py": FAST + "OPTIONS = {'prefix': '/api'}\nclass ShopRouter(APIRouter):\n    def __init__(self):\n        super().__init__(**OPTIONS)\n" + OWN}, "GET /shop/open"),
 }
 

@@ -69,9 +69,9 @@ class Lists(Hangers):
         raise NotImplementedError
 
     def _foreign(self, name: str, word: str) -> bool:
-        """Whether a file takes a name from a package, whose code is not the project's."""
+        """Whether a file takes a name from a package, whose code is not the project's. A file of settings is none, `require("./config.json")`."""
         module, own = self.modules.imports(name).get(re.split(r"\W", word)[0], ("", ""))
-        return bool(module) and not self.modules.file(module, name) and not (own and self.modules.file(f"{module}/{own}", name))
+        return bool(module) and not module.endswith(".json") and not self.modules.file(module, name) and not (own and self.modules.file(f"{module}/{own}", name))
 
     # What a file gives its lists
 

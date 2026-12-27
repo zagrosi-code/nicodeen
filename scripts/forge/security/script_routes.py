@@ -11,6 +11,7 @@ from . import constants as _constants
 from . import meanings as _meanings
 from .addresses import addresses, beginning, is_setting, join_address, unwrapped
 from .caller_checks import OPTIONAL, PUBLIC, Door
+from .held_members import takes
 from .project_code import Sources
 from .route_files import HOSTED, MADE, METHODS, VERCEL, Place, is_beside, place_address, placed, told_of
 from .scanned_code import BODY_CHARS, Answer, Code, Scope, scopes_of
@@ -37,10 +38,11 @@ INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app
 LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry of a list, with its method.
 HANDLED = re.compile(r"\bhandler\b")
 OBJECT = re.compile(r"\(\s*(?=\{)")  # `createRoute({`
-FURTHER = re.compile(r"(?<![\w$.])[\w$.]+\s*\(\s*\{[^{}]*\.\.\.")  # `v1({ method: "get", ...options })`, which may change the path.
-WRAPPED = re.compile(r"\bcreateRoute\s*\(\s*[\w$.]+\s*\(|\.\.\.\s*[\w$.]+\s*\(\s*[A-Za-z_$][\w$]*\s*\)")  # `createRoute(v1({ … }))`, and `createRoute({ ...v1(options) })`
+PASSED = re.compile(r"(?:\.\.\.|(?<![\w$.]))([A-Za-z_$][\w$]*(?:\.[\w$]+)*)\s*(?P<open>\()")  # `v1(createRoute({ … }))`, `createRoute({ ...v1(options) })`
+PART = re.compile(r"\s*\??\.(?!\s*path\b)")  # `route.tags`, and not `route.path`.
+BODY, OWN = re.compile(r"=>|\{"), re.compile(r"(?<!\bas )\b(?:const|let|var)\s")  # Where a function gives names of its own to what it is given: `const next = { ...route };`
 VERB = re.compile(r"(?:\s*:)?\s*[\"'`](\w+)")
-OWN_PATH = re.compile(r"\bpath\b(?!\s*:\s*(?:string|[A-Z](?:\w*[a-z]\w*)?)\s*[;,}])")  # `{ ...options, path: `/v1${options.path}` }`, and not the type `{ path: P }`.
+OWN_PATH = re.compile(r"\bpath\s*(?::(?!\s*(?:z\.|(?:string|[A-Z](?:[^\Wa-z]*+[a-z]\w*+)?|(?:[\w$]+\.)*path)\s*[;,})]))|\+?=(?![=>]))")  # `{ ...options, path: `/v1${options.path}` }`, and neither a type, `{ path: P }`, `{ path: z.string() }`, nor `path: options.path`.
 HELD = re.compile(r"\$\{\s*(?!(?:process|import\.meta)\.env\b)([\w$]+)")
 VISITS = re.compile(r"\{(?P<names>[^{}]*)\}\s*(?:from|=\s*require\s*\()\s*[\"']@inertiajs/")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
@@ -140,19 +142,38 @@ def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], li
             [*(entries[key] for key in FASTIFY_FIRST if key in entries), handler or span])
 
 
+def _passed(sources: Sources, name: str, start: int, end: int) -> str:
+    """What the project's functions do that a route's options go through here, `v1(createRoute({ … }))`, and those that these hand them on to."""
+    texts, places = {}, [(sources.read(name), name, start, end, [])]
+    for code, file, first, last, given in places:
+        said = [at + len(one) for one in given for at in code.words.get(one, ()) if first <= at < last]
+        for call in PASSED.finditer(code.bare, first, last):
+            if given and not any(call.end() < behind <= code.end(call.start("open")) and not PART.match(code.bare, behind) for behind in said):
+                continue  # `(route) => ({ ...route, middleware: [guard(route.tags)] })`
+            made = sources.definition(call[1], file, call.start(1))
+            found = [(made.file, made.start)] if made.file else [] if sources.scripts.outside(file, call[1].partition(".")[0], call.start(1)) else [
+                (one, at) for one, starts in sources.defined.get(call[1], {}).items() for at in starts]  # `const v1 = <R>(route: R) => …`
+            for one, at in found:
+                if (one, at) not in texts and len(texts) < 20:
+                    own = (there := sources.read(one)).block(at)
+                    texts[one, at] = f"{made.text or own}\n{made.front}"
+                    body = BODY.search(there.bare, at, at + len(own))
+                    places.append((there, one, at, at + len(own), [] if body and OWN.search(there.bare, body.end(), at + len(own)) else takes(there, at)))
+    return "\n".join(texts.values())
+
+
 def _described(sources: Sources, name: str, code: Code, span: tuple[int, int]) -> list[tuple[str, str]]:
     """The method and the address of what `openapi` of Hono is given: `createRoute({ method: "get", path: "/orders", … })`, or a name for it. A function of the
-    project can put the method in, `getRoute({ path: "/orders" })`. One that also speaks of the path or of other methods, `v1(createRoute({ … }))`, or hands
-    that on, and a name that may mean something else here than in the file where the route is written, say nothing."""
+    project can put the method in, `getRoute({ path: "/orders" })`. One that also changes the path or speaks of other methods, `v1(createRoute({ … }))`, and a
+    name that may mean something else here than in the file where the route is written, say nothing."""
     made = sources.definition(code.bare[slice(*span)], name, span[0])
     there, start = (sources.read(made.file), made.start) if made.file else (code, span[0])
     end = start + len(there.block(start)) if made.file else span[1]
-    behind = made if made.file else sources.follow(name, code, [span])
-    helper = Code(f"{behind.text[end - start if made.file else 0:]}\n{behind.front}", there.suffix)
     call = OBJECT.search(there.bare, start, end)
     given = start if there.bare.startswith("{", start) else call.end() if call else None  # `openapi({ method: "get", … }, list)`
     path = there.setting(given, "path")[0] if given is not None else None
-    if not path or OWN_PATH.search(helper.bare) or (WRAPPED if "createRoute" in (said := there.bare[start:given] + helper.bare) else FURTHER).search(said):
+    helper = Code(_passed(sources, made.file or name, start, given) if path else "", there.suffix)
+    if not path or OWN_PATH.search(helper.bare):
         return []
     method, others = there.entries(given).get("method"), [match.end() for match in re.finditer(r"\bmethod\b", helper.bare)]
     verb = VERB.match(there.text, *method) if method else VERB.match(helper.text, others[0]) if len(others) == 1 else None
@@ -167,12 +188,13 @@ def visits(code: Code) -> set[str]:
 
 
 def _acts(sources: Sources, name: str, code: Code, span: tuple[int, int]) -> bool:
-    """Whether a function of the project stands here, `protectRoute`, and no address, whatever its name sounds like."""
+    """Whether a function or a router of the project stands here, `protectRoute`, and no address, whatever its name sounds like."""
     if code.bare[span[0]] == "[":  # One of a list says what all of it is, `app.use([log, protectRoute], orders)`.
         return any(_acts(sources, name, code, one) for one in code.parts(span[0]))
     word = PLAIN.match(code.bare, *(span := unwrapped(code, *span)))
     place = sources.place(word[0], name, span[0]) if word and not _meanings.CALLED.match(code.bare, word.end()) else None  # What a call gives can be an address.
-    return bool(place) and made_there(sources.read(place[0]), place[1]) is None
+    made = made_there(there := sources.read(place[0]), place[1]) if place else None
+    return bool(place) and (made is None or bool(MADE.match(there.text, made[0])))
 
 
 def _behind_name(sources: Sources, name: str, code: Code, span: tuple[int, int], koa: bool) -> bool:
@@ -214,7 +236,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         handed.add(named := code.text[slice(*spans[-1])] if spans else "")
         if named in names:
             held = (scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
-            paths = addresses(code, *spans[0], False) if len(spans) > 1 and not _acts(sources, name, code, spans[0]) else []
+            paths = addresses(code, *spans[0], False) if len(spans) > 1 and code.text[slice(*spans[0])] not in names and not _acts(sources, name, code, spans[0]) else []
             call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
             asks = call[:front] + call[spans[0][1] - match.start() if paths else front:] + held.asks
             mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given, hung=match.start("open")) for path in paths or [""]]

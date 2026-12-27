@@ -28,9 +28,9 @@ OWN = re.compile(r"\.\s*(?:api_)?route\b|\.\s*add_(?:api_route|url_rule|route|re
 APPLIED = re.compile(r"(?<=\.)(?P<verb>get|post|put|patch|delete|head|route|api_route|websocket)(?P<open>\()(?=\s*[rRfF]?[\"'])[^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\(")  # `app.get("/orders")(list_orders)`
 ADDS = re.compile(r"(?<!def )(?:add_(?:url_rule|api_route|(?:api_)?websocket_route)\b|(?<=\bapi\.)add_resource\b|(?<=\brouter\.)add_)")  # These add one whatever stands for its address: `app.add_url_rule(path, view_func=view)`.
 KEYED = re.compile(r"(?:path|rule|uri)\s*=(?!=)")  # `Route(endpoint=show, path="/orders")`
-# `server.route(orders)`, `app.get(where, list)`, `app.get(`${base}/orders`, list)`, `app.get(base + "/orders", list)` and `app.openapi(createRoute(orders), list)`, whatever that holds
-HANDED = re.compile(r"(?<![\w$.])(?P<on>fastify|server|app|router)\s*\.\s*(?P<link>openapi(?=\s*\(\s*[\w$.]+\s*[(,])|(?:route|get|post|put|patch|delete)"
-                    r"(?=\s*\(\s*(?:[A-Za-z_$][\w$.]*\s*(?:[,)]|\+\s*[\"'`]/)|`\$\{[^{}`]*\}/)))\s*(?P<open>\()")
+# `server.route(orders)`, `app.get(where, list)`, `app.get(`${base}/orders`, list)`, `app.get(path.join(base, "orders"), list)`, whatever that holds, and `routerOf(shop).openapi(LIST, list)`, wherever it stands
+HANDED = re.compile(r"(?:(?<![\w$.])(?P<on>fastify|server|app|router)\s*\.\s*(?P<link>route|get|post|put|patch|delete)(?=\s*+\(\s*+(?![\"'/{)]|`[^`$]*+`\s*+,))"
+                    r"|\.\s*openapi(?=\s*+\(\s*+[^\"'`\s]))\s*(?P<open>\()")
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
 GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<several>Match)|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
@@ -118,9 +118,9 @@ def _handed(code: Code, read: Read) -> Iterator[Call]:
         if code.suffix == ".go":
             adds = ADDRESS.match(code.text, opening + 1)
         else:  # NestJS's `app.get(Orders, { strict: false })` finds an object.
-            spans = code.parts(opening) if call["on"] not in asking and code.bare.startswith(call["on"], call.start()) else []
+            spans = code.parts(opening) if call["on"] not in asking and code.bare.startswith(call["on"] or ".", call.start()) else []
             adds = len(spans) == 1 if call["link"] == "route" else len(spans) > 1 and code.bare[spans[-1][0]] not in "{[\"'`"
-        if adds and not next(code.links(code.end(opening) + 1), None) and not read(opening, code.end(opening)):
+        if adds and (call[0][0] == "." or not next(code.links(code.end(opening) + 1), None)) and not read(opening, code.end(opening)):
             yield call.start(), re.split(r"\W", call[0].rstrip("( \n\t"))[-1]
 
 
@@ -142,7 +142,7 @@ def _go(code: Code, read: Read, served: bool) -> Iterator[Call]:
     for call in GO_ROUTE.finditer(code.bare):
         opening = call.start("open")
         # `r.Match(allowed, where, list)` of gin and Echo; chi asks with it whether a route is there.
-        adds = framed and "go-chi/chi" not in code.text if call["several"] else (framed or not call["plain"]) and ADDRESS.match(code.text, opening + 1)
+        adds = re.search(r"\"github\.com/(?:gin-gonic/gin|labstack/echo)\b", code.text) if call["several"] else (framed or not call["plain"]) and ADDRESS.match(code.text, opening + 1)
         if adds and len(code.parts(opening)) > (2 if call["several"] else 1) and not read(opening, opening):
             yield call.start(), re.split(r"\W", call[0].rstrip("( \n\t"))[-1]
 

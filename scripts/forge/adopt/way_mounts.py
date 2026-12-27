@@ -6,6 +6,7 @@ is not certain, `whole` says so of the route, and `lost` names the calls that ha
 
 from __future__ import annotations
 
+import functools
 from pathlib import PurePosixPath
 import re
 
@@ -87,6 +88,7 @@ class Mounts(GoMounts):
         told = [path for path in (self.project.known(path, name, start) for path in _addresses.addresses(code, start, end, True)) if always or path.startswith("/")]
         return told, bool(told) or bool(runs)
 
+    @functools.cache
     def _runs(self, file: str, start: int, end: int, says: bool | None = True, steps: int = 4) -> bool | None:
         """Whether what stands here is for certain what runs in front of the routes, and no text. What no file of the project explains is what its name `says`:
         a function, `requireUser`, an address, `ROUTES.orders`, or either, `ordersRoute`, for which there is None."""
@@ -100,6 +102,8 @@ class Mounts(GoMounts):
             return bool(steps and function)
         flat = code.flat(start, end)
         called, dotted = re.sub(r"^\s*(?:as|satisfies)\b.*|\s+", "", flat[word.end() - start:], flags=re.DOTALL), "." in word["word"]  # `protectRoute as RequestHandler<User>`
+        if not called and (made := self.routers.maker(file, word["word"], start)) and made.name and not made.taken:  # `app.use(userRoute, orderRoute)`, where each is a router.
+            return True
         last = word["word"].rpartition(".")[2] if called else word["word"]
         if says and (self._text(word["word"]) or _addresses.PATH_NAME.match(last) and not (called and last.endswith("s"))):  # Koa's `app.use(shop.routes(), …)`
             says = False if self._text(word["word"]) or not called and COLLECTED.fullmatch(last) else None
