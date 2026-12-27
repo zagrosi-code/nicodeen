@@ -33,7 +33,7 @@ HANDED = re.compile(r"(?<![\w$.])(?P<on>fastify|server|app|router)\s*\.\s*(?P<li
                     r"(?=\s*\(\s*(?:[A-Za-z_$][\w$.]*\s*(?:[,)]|\+\s*[\"'`]/)|`\$\{[^{}`]*\}/)))\s*(?P<open>\()")
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
-GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
+GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<several>Match)|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
 GO_HIDDEN = re.compile(r"\b_\s+\"(net/http/pprof)\"|\.Use\(\s*\w+\.(Heartbeat)\(|\.Use\(\s*(healthcheck)\.New\(")  # What an import adds to Go's own router, and what answers in front of all routes.
 NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse|(?<=@)(?:Search|RequestMapping))\(|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
 RUST_LISTED = re.compile(r"\.\s*routes\s*\(\s*(?:\w+::)*(?P<what>routes!)")
@@ -141,7 +141,9 @@ def _go(code: Code, read: Read, served: bool) -> Iterator[Call]:
     framed = re.search(GO_FRAMES, code.text)
     for call in GO_ROUTE.finditer(code.bare):
         opening = call.start("open")
-        if (framed or not call["plain"]) and ADDRESS.match(code.text, opening + 1) and len(code.parts(opening)) > 1 and not read(opening, opening):
+        # `r.Match(allowed, where, list)` of gin and Echo; chi asks with it whether a route is there.
+        adds = framed and "go-chi/chi" not in code.text if call["several"] else (framed or not call["plain"]) and ADDRESS.match(code.text, opening + 1)
+        if adds and len(code.parts(opening)) > (2 if call["several"] else 1) and not read(opening, opening):
             yield call.start(), re.split(r"\W", call[0].rstrip("( \n\t"))[-1]
 
 
