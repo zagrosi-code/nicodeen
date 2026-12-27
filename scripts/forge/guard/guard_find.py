@@ -43,11 +43,12 @@ _LIST_SURE = {*PWSH_PATHS, "filter", "include", "file", "directory", "recurse", 
 
 @dataclass(frozen=True)
 class _Visit:
-    """A file `find` may visit: its name and the paths find may print for it, where the guard knows them, and its
-    type letter."""
+    """A file `find` may visit: its name and the paths find may print for it, where the guard knows them, its type
+    letter, and whether its case counts, as for find itself."""
     name: str | None
     printed: tuple[str, ...] | None
     kind: str | None
+    exact: bool
 
 
 def _names_below(context: Context, start: Target, path: str) -> list[str] | None:
@@ -220,7 +221,7 @@ def _find_outcomes(node: tuple, visit: _Visit, acts: frozenset[str], sure: bool 
         return {True}, kind in acts
     if kind == "-false":
         return {False}, False
-    exact = sure and not kind.startswith("-i")
+    exact = visit.exact and not kind.startswith("-i")
     if kind in ("-name", "-iname"):
         return _wild(node[1], None if visit.name is None else (visit.name,), exact), False
     if kind in ("-path", "-ipath", "-wholename", "-iwholename"):
@@ -264,7 +265,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                         # GNU drops a doubled `/` after a start that ends in one; BSD keeps it.
                         None if prefix is None else tuple(dict.fromkeys((
                             prefix.rstrip("/") + "/" + below, prefix + "/" + below))) if depth else (prefix,),
-                        _kind(context.path.join(start.path, *parts[:depth]), follow, _stand_in(sure, depth < len(parts))))
+                        _kind(context.path.join(start.path, *parts[:depth]), follow, _stand_in(sure, depth < len(parts))), sure)
                     if (subtree or depth == len(parts)) and low <= depth <= high and (
                             tree is None or _find_outcomes(tree, visit, acts, sure)[1]):
                         yield path, start.path

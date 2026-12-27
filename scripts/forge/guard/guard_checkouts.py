@@ -17,7 +17,6 @@ from functools import cached_property
 
 from .guard_config import RULES, runtime
 from .guard_context import Context, Finding, names_same_file, quoted
-from .guard_copies import rsync_spares
 from .guard_delete import deletes
 from .guard_find import traversed_guard_files
 from .guard_git import GitCall, git_lines, git_paths
@@ -143,7 +142,7 @@ class _Looks:
         if above:  # Its .git is broken, so Git answers for the checkout around it.
             return said, []
         join, linked = self.context.path.join, folder != shared
-        store = "index" in parts and self.takes(join(path, folder, _ANY))
+        store = "index" in parts and (marks := _marks(self.context, join(path, folder))) <= self.taken(marks)
         if not store and _FILES.isdisjoint(parts):  # Only a .git goes that names the repository, as a linked worktree's does.
             return said, []
         # The repository around a submodule keeps its commits, also those on no branch, unless it goes too, or the linked worktree.
@@ -159,7 +158,8 @@ class _Looks:
             return said, ["give its commits a branch there, with git switch -c NAME"]
         if goes:
             return said, ["move the folder elsewhere"] * (_own(self.context, path) and _FILES <= parts) + ["commit and push it there"]
-        return said, ["commit it there, on a branch"] + ["use git worktree remove without --force, which keeps changed files"] * linked
+        return said, ["commit it there, on a branch"] + [
+            "use git worktree remove without --force, which keeps changed files"] * (linked and _FILES <= parts)
 
     def _files(self, path: str, index: bool, store: bool) -> dict[str, str]:
         """The files that go in a version that neither Git nor the project has: the one there or, with the `index`, the one
@@ -265,6 +265,11 @@ def _own(context: Context, path: str) -> bool:
     return os.path.isdir(context.path.join(path, ".git"))
 
 
+def _marks(context: Context, repository: str) -> set[str]:
+    """Stand-ins for what a repository holds: such a file as its index, and such a one as an object or a branch."""
+    return {context.path.join(repository, _ANY), context.path.join(repository, _ANY, _ANY, _ANY)}
+
+
 def _is_checkout(context: Context, path: str) -> bool:
     return os.path.lexists(context.path.join(path, ".git")) and not os.path.islink(path)
 
@@ -276,11 +281,10 @@ def _folders_in(folder: str) -> list[str]:
 
 
 def _spared(context: Context, shell: Shell) -> bool:
-    """Whether options of a delete may leave a checkout alone, by a filter or as a dry run."""
-    if shell.program == "rsync":
-        return rsync_spares(shell)
-    return (shell.dialect == "pwsh" or shell.program in ("remove-item", "ri")) and not {
-        "filter", "include", "exclude", "whatif"}.isdisjoint(pwsh_arguments(context, shell, REMOVE_ITEM, ITEM_VALUES)[0])
+    """Whether a delete may leave a checkout alone: a program only the shell knows, an rsync, which keeps what its source has, or
+    one with a filter or as a dry run."""
+    return shell.program in (None, "rsync") or (shell.dialect == "pwsh" or shell.program in ("remove-item", "ri")) and not {
+        "filter", "include", "exclude", "stream", "whatif"}.isdisjoint(pwsh_arguments(context, shell, REMOVE_ITEM, ITEM_VALUES)[0])
 
 
 def _deleted(looks: _Looks, shell: Shell, targets: list[Target]) -> Iterator[tuple[str, frozenset[str]]]:
@@ -292,11 +296,11 @@ def _deleted(looks: _Looks, shell: Shell, targets: list[Target]) -> Iterator[tup
         return
     found = looks.within(paths, shell)
     bare = {folder for folder, name in map(context.path.split, paths) if name == ".git" and _is_checkout(context, folder)}
-    heads = {path: join(path, ".git", _ANY) if _own(context, path) else join(path, ".git") for path in found | bare}
+    stores = {path: _marks(context, join(path, ".git")) if _own(context, path) else {join(path, ".git")} for path in found | bare}
     files = {path: {join(path, _ANY), join(path, _ANY, _ANY)} for path in found}  # At the top alone it takes a part.
-    reached = looks.reached(shell, [*heads.values(), *(mark for marks in files.values() for mark in marks)])
-    for path, head in heads.items():
-        parts = [_FILES] * (path in files and files[path] <= reached) + [_STORE] * (head in reached)  # `rm -rf NAME/*` leaves .git.
+    reached = looks.reached(shell, [mark for marks in (*stores.values(), *files.values()) for mark in marks])
+    for path, store in stores.items():
+        parts = [_FILES] * (path in files and files[path] <= reached) + [_STORE] * (store <= reached)  # `rm -rf NAME/*` leaves .git.
         if parts and looks.left():
             yield path, frozenset().union(*parts)
 
@@ -375,6 +379,10 @@ def _taken(looks: _Looks) -> dict[str, frozenset[str]]:
         with suppress(GuardError, OSError):
             for path, parts in take:
                 taken[path] = parts | taken.get(path, frozenset())
+    for path in [path for path, parts in taken.items() if _STORE <= parts and os.path.isdir(context.path.join(path, ".git", "worktrees"))]:
+        with suppress(GuardError):  # The repository holds the indexes of its linked worktrees, wherever those lie.
+            for tree in looks.worktrees(path)[1:]:
+                taken.setdefault(tree, frozenset({"index"}))
     return taken
 
 
@@ -390,7 +398,8 @@ def checkout_rule(context: Context) -> Iterator[Finding]:
                     lost[path] = found
     if not lost:
         return
-    named = [("the .git of " * (taken[path] == _STORE) + quoted(path), " and ".join(said.values())) for path, (said, _) in lost.items()][:NAMED]
+    named = [("the .git of " * _FILES.isdisjoint(taken[path]) + quoted(path), " and ".join(said.values()))
+             for path, (said, _) in lost.items()][:NAMED]
     listed = [f"{path} with {what}" for path, what in named]
     many = len(lost) > NAMED  # It stopped to look there.
     reason = (f"it removes {named[0][0]}, a checkout with unsaved work: {named[0][1]}." if len(lost) == 1 else

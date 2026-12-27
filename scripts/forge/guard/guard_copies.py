@@ -34,9 +34,6 @@ COPIERS = {  # Short and long options that take a value.
     "cp": ("tS", frozenset({"--target-directory", "--suffix", "--sparse", "--no-preserve"})),
     "scp": ("cFiJlPoSDX", frozenset()), "rsync": ("efBTM@", _RSYNC_VALUES)}
 COPIERS["mv"] = COPIERS["cp"]
-_RSYNC_SPARES = frozenset((
-    "-n --dry-run -C --cvs-exclude -f -F --filter --exclude --exclude-from --include --include-from --files-from "
-    "-R --relative").split())
 _RSYNC_OUTPUTS = frozenset({"--log-file", "--backup-dir", "--partial-dir", "--temp-dir", "-T", "--write-batch",
                             "--only-write-batch"})
 
@@ -60,18 +57,6 @@ def rsync_deleted(context: Context, shell: Shell) -> list[Target]:
             re.match(r"[^/\\]+:", text) and not (context.nt and re.match(r"[A-Za-z]:", text)))):
         return []  # A remote destination: the rule guards this machine's files.
     return [replace(target, contents=True) for target in context.targets(destination, shell.cwd, follow=True)]
-
-
-def rsync_spares(shell: Shell) -> bool:
-    """Whether an rsync may leave alone something in its destination: by an option, by a word only the shell knows, or
-    because no source stands for what is in it, as `src/` and a server's `host::module` do, so that only a folder of its
-    name is compared."""
-    short, long = COPIERS["rsync"]
-    pairs = list(option_pairs(shell.argv, short=short, long=long, start=1))
-    sources = [values for option, values in pairs if option is None][:-1]
-    return (None in shell.argv or any(option in _RSYNC_SPARES for option, _ in pairs)
-            or not any(re.search(r"(?:^|[/\\:])\.{0,2}$|^(?:rsync://[^/]*/|[^/]*::)[^/]*$", value.text)
-                       for values in sources for value in values or []))
 
 
 def copied_arguments(context: Context, shell: Shell) -> tuple[list[list[Value] | None], list[list[Value] | None]]:

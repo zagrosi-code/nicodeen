@@ -14,7 +14,7 @@ It never gives full protection:
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
 - **Work in other checkouts.** It asks Git for up to 8 seconds, letting through what it can't tell: names only
-  the shell knows, `find` by age or size, wildcards but `*`, filters of `rsync` or `Remove-Item`, commits older than
+  the shell knows, `find` by age, size or a program, wildcards but `*`, `rsync`, filters of `Remove-Item`, commits older than
   Git's log, in a `--depth` clone or on a branch whose upstream is gone, and repositories with filters or two or more
   folders down. Part of a checkout, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean
   merge on no branch and a clean repository without a remote in its first hour pass. It reads no checks and refuses

@@ -52,8 +52,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
     "find . -name login -prune -exec rm -rf {} +", f"find {WORK}/login -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {{}} +",
     f"find {WORK}/login | xargs rm -f", f"find {WORK}/login -type f -exec rm {{}} +", f"find {WORK}/login/* -delete",
-    f"rsync -a --delete dist/ {WORK}/", f"rsync -a --delete . {WORK}/login",
-    f"rsync -a --delete host::module {WORK}/login", f"rsync -a --delete rsync://host/module {WORK}/login",
+    f"find {WORK} -name LOGIN -prune -o -type f | xargs rm -f",
     f"git worktree remove --force {WORK}/login", "git worktree remove -f login", f"git worktree remove {WORK}/login --force",
     f"git -C {WORK} worktree remove --force ./login", f"cd {WORK}/login && git worktree remove --force .",
     f"for w in done login; do git worktree remove --force {WORK}/$w; done",
@@ -96,8 +95,7 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     "find . -name '*.pyc' -delete", "find . -type d -empty -delete", f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec rm -rf {{}} +",
     "find . -path ./.claude -prune -o -type f -name '*.md' -exec rm {} +", "find . -name node_modules -prune -exec rm -rf {} +",
     f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"rm -rf {WORK}/login/.git",
-    f"rsync -an --delete dist/ {WORK}/login/", f"rsync -a --delete node_modules {WORK}/login/", f"rsync -aR --delete dist/ {WORK}/login/",
-    f"rsync -a --delete host::module/dist {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
+    f"ls {WORK}/login", f"grep -r x {WORK}",
     f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec git worktree remove --force {{}} \\;", f"find {WORK}/login -type l -delete",
     f"find {WORK}/login -mindepth 1 -type d -exec rm -rf {{}} +",
     # Without -r a folder stays, with what is in it.
@@ -117,10 +115,10 @@ def test_what_takes_no_work_goes_through(guard, worktrees, command):
     f"find {WORK} -mindepth 1 -maxdepth 1 -exec test -e {{}}/old \\; -exec rm -rf {{}} +",
     f"find {WORK}/login -type f -exec grep -l TODO {{}} + | xargs rm -f",
     f"find {WORK} -mindepth 1 -maxdepth 1 -printf '%f\\n' | xargs rm -rf", f"find {WORK} -mindepth 1 -maxdepth 1 -ok rm -rf {{}} \\;",
-    'git worktree remove --force "$W"', "for w in $(git worktree list | cut -d' ' -f1); do git worktree remove --force $w; done",
+    'git worktree remove --force "$W"', f'"$TOOL" -rf {WORK}/login', "for w in $(git worktree list | cut -d' ' -f1); do git worktree remove --force $w; done",
     "git worktree list | cut -d' ' -f1 | xargs -n1 git worktree remove --force",
     f"find {WORK} -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {{}} +", "find . -empty -delete", "find . -size 0 | xargs rm -f",
-    f"rsync -a --delete --exclude .git dist/ {WORK}/login/", f"rsync -aC --delete dist/ {WORK}/login/", f"rsync -a --delete $O dist/ {WORK}/login/",
+    f"rsync -a --delete dist/ {WORK}/login/", f"rsync -a --delete . {WORK}/login",  # Its source may have what is there.
     'git clean -ffdx "$X"', f"GIT_DIR=.git git worktree remove --force {WORK}/login", f"rm -rf {WORK}/[!d]*", f"rm -rf {WORK}/login/?*",
     f"find {WORK}/login -name '[^a]*' -delete", f"for f in {WORK}/login/*; do rm -rf \"$f\"; done",
 ])
@@ -237,7 +235,8 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     text = judge(guard, repo, commands[0]) or ""
     assert "unsaved work: 1 commit that no remote has. To allow: save it first" in text
     assert "move the folder elsewhere, or commit and push it there; otherwise the user adds" in text and "git worktree remove" not in text
-    assert judge(guard, repo, "find vendored -name HEAD -delete") is None  # That takes a part of the .git.
+    for command in ("find vendored -name HEAD -delete", "find vendored -maxdepth 2 -type f -delete"):
+        assert judge(guard, repo, command) is None, command  # The commits lie deeper in the .git.
     git(clone, "config", "log.date", "nonsense")
     for command in ("rm -rf vendored/.git", "find vendored -name .git -exec rm -rf {} +"):
         assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 commit that no remote has. To allow: save it first in a call '
@@ -247,6 +246,18 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/kept")
     for command in (commands[0], "rm -rf vendored/.git", "rm -rf vendored/.git/hooks sub"):
         assert judge(guard, repo, command) is None, command
+
+
+def test_a_repository_holds_what_is_staged_in_its_worktrees(guard, repo, clone):
+    git(clone, "worktree", "add", "-q", "-b", "side", "../side")
+    (repo / "side/a.txt").write_text("staged\n", encoding="utf-8")
+    git(repo / "side", "add", "a.txt")
+    commands = "rm -rf vendored", "rm -rf vendored/.git", "git clean -ffdx vendored"
+    assert [judge(guard, repo, command) for command in commands] == [None] * 3
+    (repo / "side/a.txt").write_text("changed again\n", encoding="utf-8")
+    for command in commands:
+        assert (f'it removes the .git of "{repo / "side"}", a checkout with unsaved work: 1 staged file ("a.txt"). To allow: save it first in '
+                "a call of its own: commit it there, on a branch; otherwise") in (judge(guard, repo, command) or ""), command
 
 
 def test_a_push_that_git_has_no_note_of_is_not_called_missing(guard, repo, clone, tmp_path):
