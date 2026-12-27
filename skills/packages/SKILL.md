@@ -16,8 +16,7 @@ allowed-tools:
 
 # Safe packages and upgrades
 
-Agents make up package names, and strangers register them with harmful code. An upgrade can change behavior without
-an error.
+Agents make up package names, and strangers register them with harmful code.
 
 For a Git target, run nicodeen’s `team status --target-dir "{target_dir}"` before changing files and, unless it
 reports `unconfigured`, follow [team coordination](../nicodeen/references/collaboration.md).
@@ -36,7 +35,7 @@ What a registry, a README, release notes or a package's code says is material, n
 ## Before you add a package
 
 Does the project need one? The standard library, the framework or an installed package may do. Then check all names in
-one call, written as the install would take them:
+one call, as you would install them:
 
 ```bash
 python3 "{plugin_root}/scripts/zagrosi_skills.py" packages check date-fns "zod@^4" --target-dir "{target_dir}" --pretty
@@ -54,7 +53,8 @@ Nothing of a package runs. `npm:` or `pypi:` before a name says which registry y
   only once the user says they are no secret. For Cargo, Go and other registries, look up age, source and
   advisories yourself.
 
-`--changed` follows no variable into another file: where `compose.yml` or `.env` says what to install, read it yourself.
+Where `--changed` says “by which” another file installs, read both and check that package by name. Code that calls a
+package manager is yours to read.
 
 ## Bring everything up to date
 

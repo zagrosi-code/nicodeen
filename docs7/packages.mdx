@@ -92,8 +92,8 @@ packages than the lockfile's are installed: the checks would then prove nothing.
 ## What it reads, and whom it asks
 
 It reads the lockfiles of npm, pnpm, Yarn, Bun, uv, Poetry, PDM and Pipenv, requirements files and
-workspaces. Without a lockfile nobody knows which versions you have, and it says so, as it does for
-packages of Cargo, Go and others, which it can't look up.
+workspaces. It names a missing lockfile, without which nobody knows your versions, and packages of Cargo, Go
+and others, which it can't look up.
 
 Names and versions of public packages go to npm or PyPI and the vulnerability database
 [OSV](https://osv.dev). A name that your settings, lockfiles or workflows tie to a private registry or
@@ -116,11 +116,16 @@ python3 "$helper" packages outdated --pretty
 python3 "$helper" packages upgrade next --to 15 --pretty
 ```
 
-`--changed` checks what your branch added or moved; what was true of the version before too, such as its
-licence, is only noted. It also names a Dockerfile, script or workflow that may install something else now,
-but it follows a variable only inside one file. Where another, such as `compose.yml` or `.env`, says what to
-install, look yourself.
+`--changed` checks what your branch added or moved; what was true before too, such as a licence, is only
+noted. It also names each Dockerfile, script or workflow that may install something else now, and the line
+elsewhere that decides it:
 
-Exit code 0 means every package it saw is fine, so a CI job can use it; let `actions/checkout` fetch the
-whole history (`fetch-depth: 0`), since it compares with where the branch began. For a push to `main`, add
+```text
+.env:2 changes APP_TOOLS, by which Dockerfile:3 installs (`pip install $TOOLS`)
+```
+
+It can't see your CI service's settings, or what code hands to pip or npm.
+
+Exit code 0 means every package it saw is fine, so CI can use it; let `actions/checkout` fetch the whole
+history (`fetch-depth: 0`), since it compares with where the branch began. For a push to `main`, add
 `--base HEAD^`. Answers are kept for six hours, with their date shown; `--fresh` asks again.

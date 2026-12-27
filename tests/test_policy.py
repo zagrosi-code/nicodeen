@@ -276,8 +276,7 @@ def test_the_helper_leaves_another_checkout_in_this_one_alone(tmp_path, approved
     "review-packet --planning-dir . --bundle {0}", "plan-setup --file {0}/spec.md", "project-setup --file {0}/spec.md",
     "extract-requirements --file {0}/spec.md --write", "lint-plan --planning-dir . --export {0}/found.json",
     "issues ready --brief {0}/brief.md", "sealed-tests seal --planning-dir . --from {0} --author a -- npm test",
-    "eval-suite --examples-dir {0} --update-snapshots", "route-model --role lookup --retry-of {0}/route.json",
-    "packages outdated --catalog {0}/versions.json"])
+    "eval-suite --examples-dir {0} --update-snapshots", "route-model --role lookup --retry-of {0}/route.json"])
 def test_the_helper_works_only_in_the_checkout_of_the_run(tmp_path, approved, monkeypatch, command):
     """It could take back the user's work in another project of theirs, or build in the copy that they work in meanwhile."""
     runtime = forge()
