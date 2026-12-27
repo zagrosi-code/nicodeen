@@ -13,12 +13,12 @@ It never gives full protection:
   `--body-file`. A `git commit` message counts as text and may name them. Readers such as `grep` get the same
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
-- **Work in other checkouts.** It asks Git for up to 8 seconds, and lets through what it can't tell: names only
-  the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, loose commits over 30 days old,
-  repositories whose settings name filters, as git-crypt does, or deeper than one folder below what goes. Part of a
-  checkout, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean merge on no branch,
-  tagged commits and a clean repository without a remote in its first hour pass. It reads no check in the command, so it
-  refuses `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
+- **Work in other checkouts.** It asks Git for up to 8 seconds, letting through what it can't tell: names only
+  the shell knows, `find` by age or size, wildcards other than `*`, filters of `rsync` or `Remove-Item`, loose commits over
+  30 days old, repositories with filters, as of git-crypt, or two or more folders down. Part of a checkout, even all in turn,
+  `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean merge on no branch, tagged commits
+  and a clean repository without a remote in its first hour pass. It reads no checks, so it refuses
+  `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so

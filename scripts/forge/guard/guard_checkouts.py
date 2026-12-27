@@ -32,13 +32,15 @@ LOOKS = 8.0  # Seconds for all the looks of one call, well under the guard's own
 TRIAL = 3600.0  # Seconds: a clean repository without a remote that is younger was made to try something.
 NAMED, NAME = 3, 80  # Files, and checkouts, that a reason names, and the characters of a file's name.
 COMPARED = 1 << 26  # Bytes: a larger file isn't read to see whether the project has it too.
-_FILES, _COMMITS = frozenset({"files"}), frozenset({"commits"})  # What of a checkout goes.
-_WHOLE = _FILES | _COMMITS
+MANY = 1000  # Files looked at in one go. Once so many would be lost, the rest needs no look.
+_FILES, _STORE = frozenset({"files"}), frozenset({"index", "commits"})  # What of a checkout goes: its files, and what .git holds.
+_WHOLE = _FILES | _STORE
 _ANY = "\x7f" * 9  # Stands for a file or folder of any name. Only a pattern that means every name matches it.
 _CLUTTER = frozenset({".DS_Store", "Thumbs.db"})
 # How a reflog tells of a commit that was there before, and of a clean merge. One that came in any other way was made there.
 _MOVED = re.compile(r"(?:clone|checkout|reset|[Bb]ranch|fetch)\b|(?:merge|pull)\b.*: Fast-forward")
 _TRIED = re.compile(rf"{_MOVED.pattern}|(?:merge|pull)\b.*: (?:Merge made by|In-index merge)|$")  # A new worktree's first entry is empty.
+_STAGED = re.compile("[MAT][MTD]")  # What `git status` says of a file staged in another version than the one beside it.
 _IN_WORKTREE = re.compile(r"[/\\]worktrees[/\\][^/\\]+[/\\]modules[/\\]")  # Where the submodules of a linked worktree have their repositories.
 
 
@@ -67,10 +69,19 @@ class _Looks:
         """Which of these paths a delete surely takes."""
         return {path for path, _ in traversed_guard_files(self.context, shell, paths, sure=True)}
 
+    def taken(self, paths: Iterable[str]) -> set[str]:
+        """Which of these paths the call takes, by themselves or with a folder above them."""
+        found, asked = set[str](), dict[int, tuple[Shell, dict[str, None]]]()
+        for path in paths:
+            for shell in (shell for folder in self.context.lineage(path) for shell in self.gone.get(self.context.key(folder), ())):
+                if shell is None:
+                    found.add(path)
+                else:
+                    asked.setdefault(id(shell), (shell, {}))[1][path] = None
+        return found.union(*(self.reached(shell, list(rest)) for shell, rest in asked.values()))
+
     def takes(self, path: str) -> bool:
-        """Whether the call takes a path, by itself or with a folder above it."""
-        return any(shell is None or self.reached(shell, [path]) for folder in self.context.lineage(path)
-                   for shell in self.gone.get(self.context.key(folder), ()))
+        return bool(self.taken([path]))
 
     def worktrees(self, place: str | GitCall) -> list[str]:
         """The checkouts of the repository that a folder or a call belongs to, the main one first."""
@@ -132,45 +143,50 @@ class _Looks:
             return said, []
         join, linked = self.context.path.join, folder != shared
         # The repository around a submodule keeps its commits, also those on no branch, unless it goes too, or the linked worktree.
-        goes = not linked and (self.takes(join(path, folder, "HEAD")) or _IN_WORKTREE.search(folder) is not None and any(
-            _is_checkout(self.context, tree) and self.takes(join(tree, ".git"))
-            for tree in self.context.lineage(self.context.path.dirname(path))))
-        whole = _FILES <= parts
-        files = self._files if whole else self._staged if goes else None
-        commits = None if _COMMITS.isdisjoint(parts) else self._loose_commits if linked else self._commits if goes else None
-        for part, look in ("files" if whole else "staged", files), ("commits", commits):
-            with suppress(GuardError, OSError):  # One question without an answer leaves the other.
-                if look and (text := look(path)):
-                    said[part] = text
-        if linked and "files" not in said:
+        goes = "commits" in parts and not linked and (
+            self.takes(join(path, folder, "HEAD")) or _IN_WORKTREE.search(folder) is not None and any(
+                _is_checkout(self.context, tree) and self.takes(join(tree, ".git"))
+                for tree in self.context.lineage(self.context.path.dirname(path))))
+        with suppress(GuardError, OSError):  # One question without an answer leaves the other.
+            said |= self._files(path, "index" in parts)
+        with suppress(GuardError, OSError):
+            if text := self._commits(path) if goes else self._loose_commits(path) if linked and "commits" in parts else "":
+                said["commits"] = text
+        if linked and said.keys() <= {"commits"}:
             return said, ["give its commits a branch there, with git switch -c NAME"]
         if goes:
-            return said, ["move the folder elsewhere"] * (_own(self.context, path) and whole) + ["commit and push it there"]
+            return said, ["move the folder elsewhere"] * (_own(self.context, path) and _FILES <= parts) + ["commit and push it there"]
         return said, ["commit it there, on a branch"] + ["use git worktree remove without --force, which keeps changed files"] * linked
 
-    def _staged(self, path: str) -> str:
-        """The files staged in another version than the one beside it, which only .git has."""
-        return self._files(path, beside=False)
+    def _files(self, path: str, index: bool) -> dict[str, str]:
+        """The files that go in a version that neither Git nor the project has: the one there or, with the `index`, the one
+        staged."""
+        plural, join = runtime("core.wording").plural, self.context.path.join
+        codes = {entry[3:]: entry[:2] for entry in git_paths(
+            self.status(path, "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"))}
+        rest, gone, lost = list(codes), set[str](), list[str]()
+        while rest and len(lost) < MANY and time.monotonic() < self.until:
+            names, rest = rest[:MANY], rest[MANY:]
+            there = {join(path, name): name for name in names if self._holds(path, name, codes[name], index)}
+            gone.update(there[file] for file in self.taken(there))
+            lost += [name for name in names if index and _STAGED.fullmatch(codes[name]) or name in gone and not self._copied(path, name)]
+        if not lost:
+            return {}
+        changed, new = ([name for name in lost if (codes[name] == "??") is untracked] for untracked in (False, True))
+        part, kind = ("files", "changed file") if gone.intersection(lost) else ("staged", "staged file")
+        counts = [plural(len(changed), kind)] * bool(changed) + [
+            f"{len(new)} new" if changed else plural(len(new), "new file")] * bool(new)
+        more = f" and {len(lost) - NAMED} more" if len(lost) > NAMED else ""
+        shown = ", ".join(quoted(name if len(name) <= NAME else f"{name[:NAME]}…") for name in [*changed, *new][:NAMED])
+        return {part: f"{'at least ' * bool(rest)}{' and '.join(counts)} ({shown}{more})"}
 
-    def _files(self, path: str, beside: bool = True) -> str:
-        """The files that neither Git nor the project has as they are. Tools make theirs again."""
-        wording, made = runtime("core.wording"), runtime("core.tool_files").is_tool_file
-        changed, new = [], []
-        for entry in git_paths(self.status(path, "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")):
-            code, name = entry[:2], entry[3:]
-            if code in (" D", "D ") or code == "??" and (made(name) or name.rpartition("/")[2] in ("", *_CLUTTER)
-                                                         or os.path.islink(self.context.path.join(path, name))):
-                continue  # Git has the first, a final / is a checkout's, and a link holds nothing itself.
-            staged = code != "??" and " " not in code  # Staged in another version than the file beside it.
-            if staged or beside and not self._copied(path, name):
-                (new if code == "??" else changed).append(name)
-        if not (names := [*changed, *new]):
-            return ""
-        counts = [wording.plural(len(changed), "changed file" if beside else "staged file")] * bool(changed) + [
-            f"{len(new)} new" if changed else wording.plural(len(new), "new file")] * bool(new)
-        more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
-        shown = ", ".join(quoted(name if len(name) <= NAME else f"{name[:NAME]}…") for name in names[:NAMED])
-        return f"{' and '.join(counts)} ({shown}{more})"
+    def _holds(self, path: str, name: str, code: str, index: bool) -> bool:
+        """Whether a file is there in a version that Git won't keep. Tools make theirs again, a link holds nothing itself, and a
+        name that ends in / is a checkout's."""
+        file = self.context.path.join(path, name)
+        if code == "??":
+            return not (runtime("core.tool_files").is_tool_file(name) or name.rpartition("/")[2] in ("", *_CLUTTER) or os.path.islink(file))
+        return code != "D " and (index or code[1] != " ") and os.path.lexists(file)
 
     def _copied(self, path: str, name: str) -> bool:
         """Whether the project has the same file and keeps it, as when a session tries its new test on an older state."""
@@ -254,7 +270,7 @@ def _deleted(looks: _Looks, shell: Shell, targets: list[Target]) -> Iterator[tup
     files = {path: {join(path, _ANY), join(path, _ANY, _ANY)} for path in found}  # At the top alone it takes a part.
     reached = looks.reached(shell, [*heads.values(), *(mark for marks in files.values() for mark in marks)])
     for path, head in heads.items():
-        parts = [_FILES] * (path in files and files[path] <= reached) + [_COMMITS] * (head in reached)  # `rm -rf NAME/*` leaves .git.
+        parts = [_FILES] * (path in files and files[path] <= reached) + [_STORE] * (head in reached)  # `rm -rf NAME/*` leaves .git.
         if parts and looks.left():
             yield path, frozenset().union(*parts)
 
@@ -281,8 +297,8 @@ def _removed(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, 
 
 
 def _emptied(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
-    """The submodules that `git rm` and `git submodule deinit` empty, which take --force for one that isn't clean. Git tells
-    which ones the words mean."""
+    """The submodules that `git rm` and `git submodule deinit` empty, which take --force for one that isn't clean, with the
+    checkouts in them. Git tells which ones the words mean, and moves a .git out of a submodule first."""
     context = looks.context
     pairs = list(option_pairs(call.args, names=GIT_RM_NAMES))
     options, words = settled_options(pairs, GIT_RM_ALIASES), [values for option, values in pairs if option is None]
@@ -293,7 +309,7 @@ def _emptied(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, 
     listed = git_paths(looks.ask(call, "ls-files", "--stage", "-z", "--", *named)) if named else []
     place = context.resolve(".", call.cwd) or ""
     paths = [context.path.normpath(context.path.join(place, entry.partition("\t")[2])) for entry in listed if entry.startswith("160000 ")]
-    yield from ((path, _FILES) for path in looks.within(paths) if not _own(context, path))
+    yield from ((path, _WHOLE - {"commits"} if path in paths else _WHOLE) for path in looks.within(paths))
 
 
 def _cleaned(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
@@ -348,7 +364,7 @@ def checkout_rule(context: Context) -> Iterator[Finding]:
                     lost[path] = found
     if not lost:
         return
-    named = [("the .git of " * (taken[path] == _COMMITS) + quoted(path), " and ".join(said.values())) for path, (said, _) in lost.items()][:NAMED]
+    named = [("the .git of " * (taken[path] == _STORE) + quoted(path), " and ".join(said.values())) for path, (said, _) in lost.items()][:NAMED]
     listed = [f"{path} with {what}" for path, what in named]
     many = len(lost) > NAMED  # It stopped to look there.
     reason = (f"it removes {named[0][0]}, a checkout with unsaved work: {named[0][1]}." if len(lost) == 1 else

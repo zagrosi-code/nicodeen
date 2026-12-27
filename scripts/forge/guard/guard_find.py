@@ -16,7 +16,7 @@ from .guard_powershell import (GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES, PWSH_PATHS
                                pwsh_arguments)
 from .shell_options import find_parts, option_pairs
 from .shell_state import Shell, Value, single
-from .shell_targets import PASSERS, Target
+from .shell_targets import PASSERS, WILDCARDS, Target
 from .shell_words import GuardError
 
 FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -43,12 +43,11 @@ _LIST_SURE = {*PWSH_PATHS, "filter", "include", "file", "directory", "recurse", 
 
 @dataclass(frozen=True)
 class _Visit:
-    """A file `find` may visit: its name and the paths find may print for it, where the guard knows them, its
-    type letter and its depth below the start."""
+    """A file `find` may visit: its name and the paths find may print for it, where the guard knows them, and its
+    type letter."""
     name: str | None
     printed: tuple[str, ...] | None
     kind: str | None
-    depth: int
 
 
 def _names_below(context: Context, start: Target, path: str) -> list[str] | None:
@@ -64,20 +63,21 @@ def _names_below(context: Context, start: Target, path: str) -> list[str] | None
     return None
 
 
-def _skips_hidden(shell: Shell, start: Target) -> bool:
-    """Whether a start stands for what a POSIX shell's `X/*` matches, which leaves out names with a leading dot."""
-    return shell.dialect == "posix" and re.search(r"(?:^|/)(?:\*|\?|\[[^\]]*\])+/?$", start.shown) is not None
+def _wildcards(start: Target) -> str:
+    """The last name of a start such as `X/*` or `X/[!a]*`, which stands for names in the folder X."""
+    last = re.split(r"[\\/]", start.shown)[-1]
+    return last if WILDCARDS.fullmatch(last) else ""
 
 
 def _reached(context: Context, shell: Shell, start: Target, path: str, sure: bool) -> list[str] | None:
-    """`_names_below`; while only what is `sure` counts, None too for a start that is unknown or skips the first name, and
-    no name for the start itself."""
-    names = _names_below(context, start, path)
+    """`_names_below`; while only what is `sure` counts, no name for the start itself, and None too for what lies below a
+    start that is unknown or `flat`, or has other wildcards than `*`, for which a POSIX shell leaves out hidden names."""
+    names, wild = _names_below(context, start, path), _wildcards(start)
     if not sure:
         return names
-    if start.path is None or names and names[0].startswith(".") and _skips_hidden(shell, start):
-        return None
-    return [] if names is None and context.key(path) == context.key(start.path) else names
+    if start.path is None or names is None:
+        return [] if start.path and not wild and context.key(path) == context.key(start.path) else None
+    return None if start.flat or wild.strip("*") or wild and shell.dialect == "posix" and names[0].startswith(".") else names
 
 
 def _kind(path: str, follow: bool, missing: str | None = None) -> str | None:
@@ -200,16 +200,18 @@ def _find_primaries(node: tuple) -> Iterator[tuple]:
         yield node
 
 
-def _find_outcomes(node: tuple, visit: _Visit, acts: frozenset[str]) -> tuple[set[bool], bool]:
-    """The values a `find` expression may take for a visited file, and whether it may run one of `acts` on it."""
+def _find_outcomes(node: tuple, visit: _Visit, acts: frozenset[str], sure: bool = False) -> tuple[set[bool], bool]:
+    """The values a `find` expression may take for a visited file, and whether it may run one of `acts` on it; with `sure`,
+    whether it does for certain."""
     kind = node[0]
     if kind == "not":
-        values, acted = _find_outcomes(node[1], visit, acts)
+        values, acted = _find_outcomes(node[1], visit, acts, sure)
         return {not value for value in values}, acted
     if kind in ("and", "or", ","):
-        left, acted = _find_outcomes(node[1], visit, acts)
+        left, acted = _find_outcomes(node[1], visit, acts, sure)
         go = kind == "," or (kind == "and") in left  # `-o` goes on where the left fails, `-a` where it holds.
-        right, later = _find_outcomes(node[2], visit, acts) if go else (set(), False)
+        right, later = _find_outcomes(node[2], visit, acts, sure) if go else (set(), False)
+        later &= not sure or kind == "," or len(left) == 1  # The guard can't tell what a test such as -mtime says.
         return (set() if kind == "," else left & {kind == "or"}) | right, acted or later
     if kind in _FIND_TRUE:
         return {True}, kind in acts
@@ -242,6 +244,8 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
         prefix = single(values) if values and len(values) == 1 and values[0].pattern is None else None
         stripped = prefix and (prefix.rstrip("/") or prefix)
         for start in context.targets(values, find.cwd, follow=follow):
+            if sure and _wildcards(start) and named != {"-delete"}:
+                continue  # It starts at each thing in X, where tests and depths count from.
             for path in files:
                 if (parts := _reached(context, find, start, path, sure)) is None:
                     continue
@@ -255,8 +259,8 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                         # GNU drops a doubled `/` after a start that ends in one; BSD keeps it.
                         None if prefix is None else tuple(dict.fromkeys((
                             prefix.rstrip("/") + "/" + below, prefix + "/" + below))) if depth else (prefix,),
-                        _kind(context.path.join(start.path, *parts[:depth]), follow, _stand_in(sure, depth < len(parts))), depth)
-                    if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts)[1]):
+                        _kind(context.path.join(start.path, *parts[:depth]), follow, _stand_in(sure, depth < len(parts))))
+                    if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts, sure)[1]):
                         yield path, start.path
                         break
                     if prunes and tree and low <= depth and _find_outcomes(tree, visit, frozenset({"-prune"}))[1]:
@@ -266,7 +270,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
 def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iterator[tuple[str, str]]:
     """The guard files Get-ChildItem may hand down a pipe, each with the folder it lists: the file, or a folder
     holding it, as -Recurse, -Depth, -Filter, -Include, -File and -Directory allow. A wildcard path recursed
-    filters names as -Filter does."""
+    filters names as -Filter does. Without -Force it isn't `sure` to list a name with a leading dot."""
     named, positional = pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)
     paths = [values for key in PWSH_PATHS for values in named.get(key, [])]
     bound = dict(zip(([] if paths else ["path"]) + ([] if "filter" in named else ["filter"]), positional,
@@ -289,9 +293,11 @@ def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iter
             names += [[Value(parts[-1])]] if cut == len(parts) - 1 else [None]
         for start in context.targets(values, feed.cwd):
             for path in files:
-                if (parts := _names_below(context, start, path)) is None:
+                if (parts := _reached(context, feed, start, path, sure)) is None:
                     continue
                 for depth in range(min(len(parts), deepest or len(parts)) if start.path else len(parts), 0, -1):
+                    if sure and "force" not in named and any(name.startswith(".") for name in parts[:depth]):
+                        continue
                     name = parts[depth - 1]
                     kind = start.path and _kind(context.path.join(start.path, *parts[:depth]), False, _stand_in(sure, depth < len(parts)))
                     if ((kind not in ("f", "d") or not kinds or kind in kinds)
@@ -362,8 +368,11 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
                           ) -> Iterator[tuple[str, str]]:
     """Guard files a command may change below a folder it names, each with that folder: what its own find -delete,
     a find feeding it or Get-ChildItem piping to it may pick, and what a recursive delete, rsync --delete, del /s
-    or git rm reaches. `sure` leaves out what the guard cannot tell, such as what a find picks by -mtime."""
-    if not files:
+    or git rm reaches. `sure` leaves out what the guard cannot tell, such as what a find picks by -mtime, and what a
+    delete without -r leaves in folders."""
+    targets = deleted_targets(context, shell) if files else []
+    subtree = not (sure and any(target.flat for target in targets))
+    if not (files := files if subtree else [path for path in files if not os.path.isdir(path)]):
         return
     if shell.program == "find":
         if any(shell.text(index) == "-delete" for index in range(1, len(shell.argv))):
@@ -376,9 +385,9 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
         feeds[id(piped)] = piped
     for feed in feeds.values():
         if feed.program == "find" and context.lister(feed):
-            yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=True, sure=sure)
+            yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=subtree, sure=sure)
         elif context.lists_children(feed):
-            if not sure or _LIST_SURE.issuperset(pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)[0]) and not any(
+            if not sure or subtree and _LIST_SURE.issuperset(pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)[0]) and not any(
                     other.feed is feed and other.program in PASSERS for other in context.commands):  # As Where-Object.
                 yield from _listed(context, feed, files, sure)
         else:
@@ -386,7 +395,7 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
         judged.update(target.path for target in piped_items(context, feed) if target.path)
     yield from _deleted_by_pattern(context, shell, files)
     yield from _git_removed(context, shell, files)
-    if targets := [target for target in deleted_targets(context, shell) if target.path not in judged]:
+    if targets := [target for target in targets if target.path not in judged]:
         below = _by_folder(context, files)
         for target in targets:
             yield from ((path, target.path or target.shown) for path in (below.get(context.key(target.path), ()) if target.path else files)

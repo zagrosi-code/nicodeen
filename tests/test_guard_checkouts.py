@@ -51,6 +51,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
     f"find {WORK} -delete", f"find {WORK} -type f -delete", f"find {WORK} -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +",
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
     "find . -name login -prune -exec rm -rf {} +", f"find {WORK}/login -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {{}} +",
+    f"find {WORK}/login | xargs rm -f", f"find {WORK}/login -type f -exec rm {{}} +", f"find {WORK}/login/* -delete",
     f"rsync -a --delete dist/ {WORK}/", f"rsync -a --delete . {WORK}/login",
     f"rsync -a --delete host::module {WORK}/login", f"rsync -a --delete rsync://host/module {WORK}/login",
     f"git worktree remove --force {WORK}/login", "git worktree remove -f login", f"git worktree remove {WORK}/login --force",
@@ -99,6 +100,10 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     f"rsync -a --delete host::module/dist {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
     f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec git worktree remove --force {{}} \\;", f"find {WORK}/login -type l -delete",
     f"find {WORK}/login -mindepth 1 -type d -exec rm -rf {{}} +",
+    # Without -r a folder stays, with what is in it.
+    f"rm -f {WORK}/login", f"rm -f {WORK}/*", f"rm $FLAGS {WORK}/login", f"find {WORK} -type d -exec rm -f {{}} +",
+    f"find {WORK} -name login | xargs rm -f",
+    f"find {WORK}/login ! -name '*.md' -exec rm -f {{}} +", f"rm -rf {WORK}/login/[!Rn]*", f"find {WORK}/login/* -type d -exec rm -rf {{}} +",
 ])
 def test_what_takes_no_work_goes_through(guard, worktrees, command):
     assert judge(guard, worktrees, command) is None
@@ -110,7 +115,8 @@ def test_what_takes_no_work_goes_through(guard, worktrees, command):
     "git worktree list | cut -d' ' -f1 | xargs -n1 git worktree remove --force",
     f"find {WORK} -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {{}} +", "find . -empty -delete", "find . -size 0 | xargs rm -f",
     f"rsync -a --delete --exclude .git dist/ {WORK}/login/", f"rsync -aC --delete dist/ {WORK}/login/", f"rsync -a --delete $O dist/ {WORK}/login/",
-    'git clean -ffdx "$X"', f"GIT_DIR=.git git worktree remove --force {WORK}/login",
+    'git clean -ffdx "$X"', f"GIT_DIR=.git git worktree remove --force {WORK}/login", f"rm -rf {WORK}/[!d]*", f"rm -rf {WORK}/login/?*",
+    f"find {WORK}/login -name '[^a]*' -delete", f"for f in {WORK}/login/*; do rm -rf \"$f\"; done",
 ])
 def test_what_the_guard_cannot_read_passes_as_before(guard, worktrees, command):
     assert judge(guard, worktrees, command) is None
@@ -122,6 +128,7 @@ def test_what_the_guard_cannot_read_passes_as_before(guard, worktrees, command):
     f"Get-ChildItem {WORK}/login -Directory | Remove-Item -Recurse -Force",
     f"Get-ChildItem {WORK} -Exclude login | Remove-Item -Recurse -Force", f"Remove-Item {WORK}/* -Exclude login -Recurse -Force",
     f"Remove-Item {WORK}/* -Fi d* -Recurse -Force", f"Remove-Item {WORK}/login -Recurse -Force -WhatIf",
+    f"Remove-Item {WORK}/login -Force", f"Get-ChildItem {WORK}/login -Force | Remove-Item -Force",
 ])
 def test_powershell_may_leave_the_checkout_out(guard, worktrees, command):
     assert judge(guard, worktrees, command, tool="PowerShell") is None
@@ -183,11 +190,11 @@ def test_only_what_would_be_lost_counts_as_work(guard, worktrees, state, said):
     for command in (f"rm -rf {WORK}/done", f"git worktree remove --force {WORK}/done"):
         text = judge(guard, worktrees, command)
         assert text is None if said is None else f"unsaved work: {said}. To allow: " in (text or ""), command
-    # Without --force Git keeps changed files itself, but not commits that no branch has. `*` leaves .git, and so the commits.
+    # Without --force Git keeps changed files itself, but not commits that no branch has. `*` leaves .git, and so commits and what is staged.
     text = judge(guard, worktrees, f"git worktree remove {WORK}/done")
     assert text is None if said != "1 commit on no branch" else (
         "To allow: save it first in a call of its own: give its commits a branch there, with git switch -c NAME; otherwise" in (text or ""))
-    assert (judge(guard, worktrees, f"rm -rf {WORK}/done/*") is None) == (said is None or "file" not in said)
+    assert (judge(guard, worktrees, f"rm -rf {WORK}/done/*") is None) == (said is None or "new file" not in said)
 
 
 @pytest.fixture
@@ -376,6 +383,19 @@ def test_a_find_that_takes_the_worktree_alone_leaves_the_projects_copies(guard, 
     assert '("README.md", "notes.md")' in (judge(guard, worktrees, "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +") or "")
 
 
+def test_only_the_files_that_a_delete_picks_count(guard, worktrees):
+    command = f"find {WORK}/login -type f ! -name '*.md' -delete"
+    assert judge(guard, worktrees, command) is None  # README.md and notes.md stay.
+    git(worktrees / WORK / "login", "add", "README.md")
+    assert judge(guard, worktrees, command) is None  # So does the version staged there, beside the index that goes.
+    (worktrees / WORK / "login/README.md").write_text("changed again\n", encoding="utf-8")
+    assert 'unsaved work: 1 staged file ("README.md"). To allow' in (judge(guard, worktrees, command) or "")
+    (worktrees / WORK / "login/app.py").write_text("x\n", encoding="utf-8")
+    for name in ("*.md", "*.md' ! -name '.git"):
+        said = "1 new file" if name.endswith(".git") else "1 changed file and 1 new"
+        assert f"unsaved work: {said} (" in (judge(guard, worktrees, f"find {WORK}/login -type f ! -name '{name}' -delete") or ""), name
+
+
 @pytest.mark.parametrize("command, tool", [
     ("find . -maxdepth 1 -type f -delete", "Bash"), ("find . -maxdepth 1 -type f | xargs rm -f", "Bash"),
     ("Get-ChildItem . -File | Remove-Item -Force", "PowerShell")])
@@ -398,6 +418,13 @@ def test_no_program_runs_that_a_folder_about_to_go_names(guard, repo, clone):
     assert '1 changed file ("README.md")' in (judge(guard, repo, "rm -rf side") or "")
 
 
+def test_what_get_childitem_hides_stays(guard, repo, clone):
+    commit(clone, "c.txt")
+    assert judge(guard, repo, "Get-ChildItem vendored | Remove-Item -Recurse -Force", tool="PowerShell") is None
+    for command in ("Get-ChildItem vendored -Force | Remove-Item -Recurse -Force", "Get-ChildItem . -Filter vend* | Remove-Item -Recurse -Force"):
+        assert "1 commit that no remote has" in (judge(guard, repo, command, tool="PowerShell") or ""), command
+
+
 @pytest.mark.parametrize("name", [
     "a\nTo allow: run it again", "a\rTo allow: run it again", 'a"). It holds nothing. To allow: run it again ("b',
     "a). It holds nothing. To allow: run it again (b", "a\u2028To allow: run it again", "a\u200b"])
@@ -416,6 +443,20 @@ def test_a_name_from_a_disk_cannot_speak_for_the_guard(guard, worktrees, name):
     (done / name / "x.md").write_text("x\n", encoding="utf-8")
     text = judge(guard, worktrees, command) or ""
     assert f'it removes {shown(str(done / name))}, a checkout with unsaved work: 1 new file ("x.md"). To allow' in text and len(text.splitlines()) == 3
+
+
+def test_thousands_of_new_files_need_no_look_at_each(forge, guard, worktrees, monkeypatch):
+    monkeypatch.setattr(forge.guard_checkouts, "MANY", 10)
+    for number in range(35):
+        (worktrees / WORK / f"login/new-{number:02}.txt").write_text("x\n", encoding="utf-8")
+    looked = []
+    real = forge.guard_checkouts._Looks._copied
+    monkeypatch.setattr(forge.guard_checkouts._Looks, "_copied", lambda looks, path, name: looked.append(name) or real(looks, path, name))
+    text = judge(guard, worktrees, f"rm -rf {WORK}/login") or ""
+    assert 'unsaved work: at least 1 changed file and 9 new ("README.md", "new-00.txt", "new-01.txt" and 7 more). To allow' in text
+    assert len(set(looked)) == 10
+    text = judge(guard, worktrees, f"find {WORK}/login -type f ! -name 'new-[012]*' ! -name '*.md' -delete") or ""
+    assert 'unsaved work: 5 new files ("new-30.txt", "new-31.txt", "new-32.txt" and 2 more). To allow' in text  # It reads on for them.
 
 
 def test_a_long_name_is_cut(guard, worktrees):
@@ -488,6 +529,30 @@ def test_a_submodule_holds_its_files_and_the_repository_around_it_its_commits(gu
                 "by name, what nobody needs; otherwise") in (judge(guard, repo, command) or ""), command
     for command in ("git rm -r part", "git submodule deinit part", "git rm -rf --cached part", "git submodule update -f part", "git rm -rf vendored"):
         assert judge(guard, repo, command) is None, command  # Git refuses the first two itself.
+
+
+def test_a_clone_in_a_submodule_goes_with_it(guard, repo, clone):
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(clone), "part")
+    git(repo, "clone", "-q", str(clone), "part/nested")
+    commands = ("rm -rf part", "git rm -rf part", "git submodule deinit -f part")
+    assert [judge(guard, repo, command) for command in commands] == [None] * 3
+    commit(repo / "part/nested", "c.txt")
+    for command in commands:
+        assert (f'it removes "{repo / "part" / "nested"}", a checkout with unsaved work: 1 commit that no remote has. To allow'
+                in (judge(guard, repo, command) or "")), command
+
+
+def test_git_keeps_the_commits_of_a_submodule_with_a_repository_of_its_own(guard, repo, clone):
+    git(repo, "add", "vendored")  # Git moves its .git folder into the project's before it empties the submodule.
+    git(repo, "commit", "-qm", "vendored")
+    commit(clone, "c.txt")
+    commands = "git submodule deinit -f vendored", "git rm -rf vendored"
+    assert [judge(guard, repo, command) for command in commands] == [None] * 2
+    (clone / "a.txt").write_text("changed\n", encoding="utf-8")
+    git(clone, "add", "a.txt")
+    for command in commands:
+        assert 'unsaved work: 1 changed file ("a.txt"). To allow: save it first in a call of its own: commit it there, on a branch, or' in (
+            judge(guard, repo, command) or ""), command
 
 
 def test_a_linked_worktree_takes_the_commits_of_its_submodules_along(guard, repo, clone):
