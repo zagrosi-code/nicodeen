@@ -230,6 +230,7 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     text = judge(guard, repo, commands[0]) or ""
     assert "unsaved work: 1 commit that no remote has. To allow: save it first" in text
     assert "move the folder elsewhere, or commit and push it there; otherwise the user adds" in text and "git worktree remove" not in text
+    assert judge(guard, repo, "find vendored -name HEAD -delete") is None  # That takes a part of the .git.
     git(clone, "config", "log.date", "nonsense")
     for command in ("rm -rf vendored/.git", "find vendored -name .git -exec rm -rf {} +"):
         assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 commit that no remote has. To allow: save it first in a call '
@@ -239,6 +240,22 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/kept")
     for command in (commands[0], "rm -rf vendored/.git", "rm -rf vendored/.git/hooks sub"):
         assert judge(guard, repo, command) is None, command
+
+
+def test_a_push_that_git_has_no_note_of_is_not_called_missing(guard, repo, clone, tmp_path):
+    """A clone of one branch notes no push to another, and a branch merged on the remote is gone there, then here."""
+    git(repo, "clone", "-q", "--single-branch", str(tmp_path / "source"), "one")
+    for name in ("vendored", "one"):
+        git(repo / name, "checkout", "-q", "-b", f"from-{name}")
+        commit(repo / name, "mine.txt")
+        git(repo / name, "push", "-q", "-u", "origin", f"from-{name}")
+        assert judge(guard, repo, f"rm -rf {name}") is None, name
+    git(tmp_path / "source", "branch", "-qD", "from-vendored")
+    git(clone, "fetch", "-q", "--prune")
+    assert judge(guard, repo, "rm -rf vendored") is None
+    (repo / "one/a.txt").write_text("changed\n", encoding="utf-8")
+    git(repo / "one", "-c", "user.email=t@example.com", "-c", "user.name=T", "stash", "-q")
+    assert "unsaved work: 1 stash that no remote has. To allow" in (judge(guard, repo, "rm -rf one") or "")
 
 
 def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_path):
@@ -398,16 +415,20 @@ def test_a_find_that_takes_the_worktree_alone_leaves_the_projects_copies(guard, 
 
 
 def test_only_the_files_that_a_delete_picks_count(guard, worktrees):
-    command = f"find {WORK}/login -type f ! -name '*.md' -delete"
+    login, command = worktrees / WORK / "login", f"find {WORK}/login -type f ! -name '*.md' -delete"
     assert judge(guard, worktrees, command) is None  # README.md and notes.md stay.
-    git(worktrees / WORK / "login", "add", "README.md")
-    assert judge(guard, worktrees, command) is None  # So does the version staged there, beside the index that goes.
-    (worktrees / WORK / "login/README.md").write_text("changed again\n", encoding="utf-8")
-    assert 'unsaved work: 1 staged file ("README.md"). To allow' in (judge(guard, worktrees, command) or "")
-    (worktrees / WORK / "login/app.py").write_text("x\n", encoding="utf-8")
-    for name in ("*.md", "*.md' ! -name '.git"):
-        said = "1 new file" if name.endswith(".git") else "1 changed file and 1 new"
-        assert f"unsaved work: {said} (" in (judge(guard, worktrees, f"find {WORK}/login -type f ! -name '{name}' -delete") or ""), name
+    git(login, "checkout", "-q", "--detach")
+    git(login, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "on no branch")
+    git(login, "add", "README.md")
+    (login / "README.md").write_text("changed again\n", encoding="utf-8")
+    assert judge(guard, worktrees, f"rm -rf {WORK}/login/.git") is None  # The project's repository has its index and commits.
+    git(login, "checkout", "-q", "login")
+    assert judge(guard, worktrees, command) is None  # So it has the version staged there.
+    (login / "app.py").write_text("x\n", encoding="utf-8")
+    assert 'unsaved work: 1 new file ("app.py"). To allow' in (judge(guard, worktrees, command) or "")
+    for name in ("app.py", "notes.md", "README.md"):
+        (login / name).unlink()
+    assert 'unsaved work: 1 staged file ("README.md"). To allow' in (judge(guard, worktrees, f"rm -rf {WORK}/login") or "")
 
 
 @pytest.mark.parametrize("command, tool", [
@@ -574,6 +595,8 @@ def test_a_linked_worktree_takes_the_commits_of_its_submodules_along(guard, repo
     git(repo, "commit", "-qm", "part")
     git(repo, "worktree", "add", "-q", "-b", "side", "side")
     git(repo / "side", "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init")
+    (repo / "side/part/__pycache__").mkdir()
+    (repo / "side/part/__pycache__/a.pyc").write_text("x\n", encoding="utf-8")  # A tool's, for which Git calls `part` changed.
     assert judge(guard, repo, "git worktree remove --force side") is None
     commit(repo / "side/part", "c.txt")
     git(repo / "side", "commit", "-qam", "newer part")  # Its branch stays, and names a commit that is nowhere then.

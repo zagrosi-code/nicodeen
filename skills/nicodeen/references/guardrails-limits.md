@@ -14,10 +14,10 @@ It never gives full protection:
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
 - **Work in other checkouts.** It asks Git for up to 8 seconds, letting through what it can't tell: names only
-  the shell knows, `find` by age or size, wildcards but `*`, filters of `rsync` or `Remove-Item`, loose commits over
-  30 days old, tagged ones over 90, repositories with filters like git-crypt's, or two or more folders down. Part of a
-  checkout, even all in turn, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean merge
-  on no branch and a clean repository without a remote in its first hour pass. It reads no checks and refuses
+  the shell knows, `find` by age or size, wildcards but `*`, filters of `rsync` or `Remove-Item`, commits older than
+  Git's log, in a `--depth` clone or on a branch whose upstream is gone, and repositories with filters or two or more
+  folders down. Part of a checkout, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean
+  merge on no branch and a clean repository without a remote in its first hour pass. It reads no checks and refuses
   `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
@@ -28,7 +28,7 @@ It never gives full protection:
   Where several may win, one elsewhere counts. Prisma, artisan and `manage.py` never read `.env.local`. It reads
   neither SQL files, scripts, a tool's own config such as `database.yml`, secrets managers, requests to a cloud API nor
   a server that SQL switches to, as psql's `\connect` does. It knows common database clients, migration
-  and cloud tools, not all. An address on this computer counts as local even when a tunnel leads
+  and cloud tools. An address on this computer counts as local even when a tunnel leads
   elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and
   a cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a

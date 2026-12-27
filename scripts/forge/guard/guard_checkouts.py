@@ -41,6 +41,7 @@ _CLUTTER = frozenset({".DS_Store", "Thumbs.db"})
 _MOVED = re.compile(r"(?:clone|checkout|reset|[Bb]ranch|fetch)\b|(?:merge|pull)\b.*: Fast-forward")
 _TRIED = re.compile(rf"{_MOVED.pattern}|(?:merge|pull)\b.*: (?:Merge made by|In-index merge)|$")  # A new worktree's first entry is empty.
 _STAGED = re.compile("[MAT][MTD]")  # What `git status` says of a file staged in another version than the one beside it.
+_EVERY_BRANCH = re.compile(r" \+?refs/(?:heads/)?\*:")  # What a remote is to fetch.
 _IN_WORKTREE = re.compile(r"[/\\]worktrees[/\\][^/\\]+[/\\]modules[/\\]")  # Where the submodules of a linked worktree have their repositories.
 
 
@@ -142,13 +143,15 @@ class _Looks:
         if above:  # Its .git is broken, so Git answers for the checkout around it.
             return said, []
         join, linked = self.context.path.join, folder != shared
+        store = "index" in parts and self.takes(join(path, folder, _ANY))
+        if not store and _FILES.isdisjoint(parts):  # Only a .git goes that names the repository, as a linked worktree's does.
+            return said, []
         # The repository around a submodule keeps its commits, also those on no branch, unless it goes too, or the linked worktree.
-        goes = "commits" in parts and not linked and (
-            self.takes(join(path, folder, "HEAD")) or _IN_WORKTREE.search(folder) is not None and any(
-                _is_checkout(self.context, tree) and self.takes(join(tree, ".git"))
-                for tree in self.context.lineage(self.context.path.dirname(path))))
+        goes = "commits" in parts and not linked and (store or _IN_WORKTREE.search(folder) is not None and any(
+            _is_checkout(self.context, tree) and self.takes(join(tree, ".git"))
+            for tree in self.context.lineage(self.context.path.dirname(path))))
         with suppress(GuardError, OSError):  # One question without an answer leaves the other.
-            said |= self._files(path, "index" in parts)
+            said |= self._files(path, "index" in parts, store)
         with suppress(GuardError, OSError):
             if text := self._commits(path) if goes else self._loose_commits(path) if linked and "commits" in parts else "":
                 said["commits"] = text
@@ -158,22 +161,24 @@ class _Looks:
             return said, ["move the folder elsewhere"] * (_own(self.context, path) and _FILES <= parts) + ["commit and push it there"]
         return said, ["commit it there, on a branch"] + ["use git worktree remove without --force, which keeps changed files"] * linked
 
-    def _files(self, path: str, index: bool) -> dict[str, str]:
+    def _files(self, path: str, index: bool, store: bool) -> dict[str, str]:
         """The files that go in a version that neither Git nor the project has: the one there or, with the `index`, the one
-        staged."""
+        staged, which stays with a file that stays unless the `store` goes. A submodule is looked at by itself."""
         plural, join = runtime("core.wording").plural, self.context.path.join
-        codes = {entry[3:]: entry[:2] for entry in git_paths(
-            self.status(path, "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"))}
+        codes = {entry[3:]: entry[:2] for entry in git_paths(self.status(
+            path, "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=untracked"))}
         rest, gone, lost = list(codes), set[str](), list[str]()
         while rest and len(lost) < MANY and time.monotonic() < self.until:
             names, rest = rest[:MANY], rest[MANY:]
             there = {join(path, name): name for name in names if self._holds(path, name, codes[name], index)}
             gone.update(there[file] for file in self.taken(there))
-            lost += [name for name in names if index and _STAGED.fullmatch(codes[name]) or name in gone and not self._copied(path, name)]
+            lost += [name for name in names if (store or index and name in gone) and _STAGED.fullmatch(codes[name])
+                     or name in gone and not self._copied(path, name)]
         if not lost:
             return {}
         changed, new = ([name for name in lost if (codes[name] == "??") is untracked] for untracked in (False, True))
-        part, kind = ("files", "changed file") if gone.intersection(lost) else ("staged", "staged file")
+        there = any(name in gone and os.path.lexists(join(path, name)) for name in lost)
+        part, kind = ("files", "changed file") if there else ("staged", "staged file")
         counts = [plural(len(changed), kind)] * bool(changed) + [
             f"{len(new)} new" if changed else plural(len(new), "new file")] * bool(new)
         more = f" and {len(lost) - NAMED} more" if len(lost) > NAMED else ""
@@ -181,12 +186,12 @@ class _Looks:
         return {part: f"{'at least ' * bool(rest)}{' and '.join(counts)} ({shown}{more})"}
 
     def _holds(self, path: str, name: str, code: str, index: bool) -> bool:
-        """Whether a file is there in a version that Git won't keep. Tools make theirs again, a link holds nothing itself, and a
-        name that ends in / is a checkout's."""
+        """Whether a file is there, or with the `index` staged, in a version that Git won't keep. Tools make theirs again, a link
+        holds nothing itself, and a name that ends in / is a checkout's."""
         file = self.context.path.join(path, name)
         if code == "??":
             return not (runtime("core.tool_files").is_tool_file(name) or name.rpartition("/")[2] in ("", *_CLUTTER) or os.path.islink(file))
-        return code != "D " and (index or code[1] != " ") and os.path.lexists(file)
+        return code != "D " and (index and code[0] in "MAT" or code[1] != " " and os.path.lexists(file))
 
     def _copied(self, path: str, name: str) -> bool:
         """Whether the project has the same file and keeps it, as when a session tries its new test on an older state."""
@@ -218,22 +223,36 @@ class _Looks:
         return f"{runtime('core.wording').plural(lost, 'commit')} on no branch" if new else ""
 
     def _commits(self, path: str) -> str:
-        """The commits and stashes that only a repository of its own has. What it fetched, a tag or a single commit too, the
-        remote has, but not what a tag names that was made here."""
-        if not (remote := bool(self.ask(path, "remote").strip())):
+        """The commits and stashes that only a repository of its own has."""
+        if not (remotes := git_lines(self.ask(path, "remote"))):
             with os.scandir(self.context.path.join(path, ".git")) as entries:
                 if time.time() - min(entry.stat().st_mtime for entry in entries) < TRIAL:
                     return ""
         log = self._log(path, "--exclude=refs/remotes/*", "--all")
-        made, kept = _made(log, _MOVED), ("--remotes", "FETCH_HEAD") if remote else ()
-        named = git_lines(self.ask(path, "for-each-ref", "--format=%(objectname) %(*objectname)", "refs/tags")) if remote else []
-        tags = "".join(f"^{commit}\n" for commit in {line.split()[-1] for line in named} - made)
-        lost = self._count(path, "--stdin", "--exclude=refs/stash", "--all", "--not", *kept, data=tags.encode())
-        if any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log) and not self._new(path, made, *kept, data=tags):
-            lost = 0  # The log goes back to the clone, so they came from elsewhere, such as a pull request's.
-        stashes = sum(ref.startswith("refs/stash@") for ref, _, _ in log)
+        lost, stashes = self._unpushed(path, log, remotes), sum(ref.startswith("refs/stash@") for ref, _, _ in log)
         what = [runtime("core.wording").plural(lost, "commit")] * bool(lost) + [f"{stashes} stash{'' if stashes == 1 else 'es'}"] * bool(stashes)
-        return f"{' and '.join(what)} {'that no remote has' if remote else 'in a repository without a remote'}" if what else ""
+        return f"{' and '.join(what)} {'that no remote has' if remotes else 'in a repository without a remote'}" if what else ""
+
+    def _unpushed(self, path: str, log: list[list[str]], remotes: list[str]) -> int:
+        """How many commits no remote has. What was fetched, a tag or a single commit too, one has, but not what a tag names that
+        was made here. A branch whose upstream is gone was pushed once. Git notes a push only for branches that it fetches, so in
+        a clone of one branch, as --depth makes it, the guard can't tell."""
+        made, kept, data = _made(log, _MOVED), ("--remotes", "FETCH_HEAD") if remotes else (), ""
+        if remotes:
+            fetched: list[str] = []
+            with suppress(GuardError):  # Git fails when nothing is set.
+                fetched = git_lines(self.ask(path, "config", "--get-regexp", r"^remote\..+\.fetch$"))
+            if not {f"remote.{name}.fetch" for name in remotes} <= {line.split(" ")[0] for line in fetched if _EVERY_BRANCH.search(line)}:
+                return 0
+            for line in git_lines(self.ask(path, "for-each-ref", "refs/heads", "refs/tags",
+                                           "--format=%(refname)%09%(upstream:track)%09%(objectname)%09%(*objectname)")):
+                ref, track, commit, target = line.split("\t")
+                if track == "[gone]" or ref.startswith("refs/tags/") and (target or commit) not in made:
+                    data += f"^{commit}\n"
+        lost = self._count(path, "--stdin", "--exclude=refs/stash", "--all", "--not", *kept, data=data.encode())
+        cloned = any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log)
+        # When the log goes back to the clone and tells of none made here, they came from elsewhere, such as a pull request's.
+        return 0 if cloned and not self._new(path, made, *kept, data=data) else lost
 
 
 def _made(log: list[list[str]], known: re.Pattern[str]) -> set[str]:
@@ -273,7 +292,7 @@ def _deleted(looks: _Looks, shell: Shell, targets: list[Target]) -> Iterator[tup
         return
     found = looks.within(paths, shell)
     bare = {folder for folder, name in map(context.path.split, paths) if name == ".git" and _is_checkout(context, folder)}
-    heads = {path: join(path, ".git", "HEAD") if _own(context, path) else join(path, ".git") for path in found | bare}
+    heads = {path: join(path, ".git", _ANY) if _own(context, path) else join(path, ".git") for path in found | bare}
     files = {path: {join(path, _ANY), join(path, _ANY, _ANY)} for path in found}  # At the top alone it takes a part.
     reached = looks.reached(shell, [*heads.values(), *(mark for marks in files.values() for mark in marks)])
     for path, head in heads.items():
