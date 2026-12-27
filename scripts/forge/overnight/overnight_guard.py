@@ -15,7 +15,6 @@ import re
 import shlex
 from typing import Any, NamedTuple
 
-from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..guard import guard_data as _guard_data
 from ..guard import guard_secrets as _guard_secrets
@@ -194,8 +193,8 @@ class Night:
         elif not (self._boxed(words) or not words or _known(shell, words[0]) or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
             first = self._begins(words)
-            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _redaction.redact(
-                _wording.pretty_command([word or "…" for word in words[:first + 3]]))
+            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _wording.brief(
+                _wording.pretty_command([word or "…" for word in words[:first + 3]]), 200)
             unclear = first and any(word is None or _words.NEXT in word for word in _given(shell, words, first)[first:])
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
                          (f"{_unattended.IN_FULL}. Or" if unclear else "the user starts the next run with --allow for it. Nobody can now, "

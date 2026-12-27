@@ -79,6 +79,12 @@ def test_whatever_else_the_users_settings_allow_is_refused(judged, command, show
     assert "is not among the commands approved for this run: `npm test`, `npx tsc`, `npm run lint` in web" in said
 
 
+def test_a_refusal_repeats_no_long_script(judged):
+    """The session would read all of it again, and the user in the morning."""
+    said = judged("node -e '" + "show(1); " * 9_000 + "'")
+    assert "unattended: `node -e 'show(1); show(1); " in said and "...` is not among the commands approved" in said and len(said) < 1_000
+
+
 @pytest.mark.parametrize("command", [
     "npm test\n{0}", "npm test # it's fine\n{0}", "cd web && npm run lint\n{0}", "sh -c 'npm test\n{0}'", "sh -c 'npm test # fine\n{0}'",
     'bash -lc "cd web && npm run lint\n{0}"', "sh -c $'npm test\\n{0}'", "bash -c $'npm test\n{0}'", "eval 'npm test\n{0}'",

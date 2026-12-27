@@ -388,7 +388,7 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
     while True:
         gone, state = process.poll() is not None, _unattended.load(folder)  # In this order, or its last words could be missed.
         if state and state["approved"] == digest:
-            # One with little to do can be over before the first look at it. A run that this one ends first keeps its own number.
+            # One with little to do can be over before the first look at it. The last run, which it may have to end first, had another pid.
             if state["ended"] and state.get("pid") != before:
                 return {**_over(project, state["ended"]["how"], state["ended"]["said"]), "started": True}
             if not state["ended"] and _unattended.running(root):
