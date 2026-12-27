@@ -62,7 +62,8 @@ def test_a_delete_that_takes_a_checkout_with_work_is_refused(guard, worktrees, c
     login = os.path.join(worktrees, ".claude", "worktrees", "login")
     assert (f'- delete-outside-project: it removes "{login}", a checkout with work that is saved nowhere else: '
             "1 changed file and 1 new (README.md, notes.md). To allow: ") in text
-    assert "commit it there, on a branch" in text and "git worktree remove without --force" in text
+    assert ("To allow: save it first in a call of its own: commit it there, on a branch, or use git worktree remove without --force, "
+            "which keeps changed files, or delete there, by name, what nobody needs; otherwise the user adds") in text
     assert f'otherwise the user adds "{login}" to rules.delete-outside-project.allow in {config_hint(worktrees)}.'.replace(
         "\\", "\\\\").replace("\\\\.nicodeen\\\\guardrails.json", "\\.nicodeen\\guardrails.json") in text or os.name == "nt"
     git(worktrees / WORK / "login", "add", ".")
@@ -181,7 +182,8 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     assert [judge(guard, repo, command) for command in commands] == [None] * 4  # The tag's commit came from the remote too.
     (clone / "a.txt").write_text("changed\n", encoding="utf-8")
     for command in commands:
-        assert "1 changed file (a.txt). To allow: save it first" in (judge(guard, repo, command) or ""), command
+        assert ("1 changed file (a.txt). To allow: save it first in a call of its own: commit and push it there, or move the folder elsewhere, "
+                "or delete there, by name, what nobody needs; otherwise") in (judge(guard, repo, command) or ""), command
     git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "stash", "-q")
     assert "commits or stashes that no remote has" in (judge(guard, repo, commands[0]) or "")
     git(clone, "stash", "drop", "-q")
@@ -213,7 +215,7 @@ def test_a_checkout_fetched_by_hand_holds_nothing_new(guard, repo, clone):
     assert judge(guard, repo, "rm -rf pinned") is None
 
 
-def test_several_checkouts_are_named_together_with_the_safe_way(guard, worktrees):
+def test_several_checkouts_are_named_together_with_the_safe_way(guard, worktrees, clone):
     commit(worktrees / WORK / "done", "x.md")
     for number in range(3):
         (worktrees / WORK / "done" / f"{number}.md").write_text("x\n", encoding="utf-8")
@@ -222,7 +224,11 @@ def test_several_checkouts_are_named_together_with_the_safe_way(guard, worktrees
     place = os.path.join(worktrees, ".claude", "worktrees")
     assert (f'it removes 2 checkouts with work that is saved nowhere else: "{os.path.join(place, "done")}" with 1 changed file and 3 new '
             f'(x.md, 0.md, 1.md and 1 more) and "{os.path.join(place, "login")}" with 1 changed file and 1 new (README.md, notes.md).') in text
-    assert "commit it there, on a branch" in text
+    (clone / "a.txt").write_text("changed\n", encoding="utf-8")
+    assert "commit it there, on a branch, and push it from a repository of its own, or delete there" in (
+        judge(guard, worktrees, f"rm -rf {WORK}/login vendored") or "")
+    # What was read by name may go by name.
+    assert judge(guard, worktrees, f"rm -rf {WORK}/login/notes.md") is None
 
 
 def test_a_long_list_of_checkouts_stays_short(guard, worktrees):

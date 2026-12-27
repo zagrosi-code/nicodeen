@@ -268,15 +268,16 @@ def _taken(looks: _Looks) -> dict[str, frozenset[str]]:
 
 
 def _keeping(context: Context, lost: dict[str, dict[str, str]]) -> str:
-    """The safe way to keep what would be lost."""
-    own = sum(_own(context, path) for path in lost)
-    if own == len(lost):
-        return "commit and push it there, or move the folder elsewhere"
+    """The safe ways to go on, which keep what would be lost or pick what of it may go."""
+    own, files = sum(_own(context, path) for path in lost), any("files" in said for said in lost.values())
     if own:
-        return "commit it there, on a branch, and push it from a repository of its own"
-    if not any("files" in said for said in lost.values()):
-        return "give its commits a branch there, with git switch -c NAME"
-    return "commit it there, on a branch, or use git worktree remove without --force, which keeps changed files"
+        ways = ["commit and push it there", "move the folder elsewhere"] if own == len(lost) else [
+            "commit it there, on a branch, and push it from a repository of its own"]
+    elif files:
+        ways = ["commit it there, on a branch", "use git worktree remove without --force, which keeps changed files"]
+    else:
+        ways = ["give its commits a branch there, with git switch -c NAME"]
+    return ", or ".join([*ways, *["delete there, by name, what nobody needs"] * files])
 
 
 def checkout_rule(context: Context) -> Iterator[Finding]:
