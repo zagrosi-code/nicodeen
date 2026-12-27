@@ -76,7 +76,7 @@ class GoMounts(Whole):
             spans, front = code.parts(call.start("open")), within(on, call.start())
             if own in HANGS and len(spans) == (1 if own == "Handler" else 2) and (front.end or _go_routes.GO_ROUTERS.match(front.name)):
                 stripped = STRIPPED.match(code.bare, *spans[-1])  # `mux.Handle("/api/", http.StripPrefix("/api", api))`
-                path, hung = (code.parts(stripped.start("open")) + spans)[:2] if stripped else (spans[0], spans[-1])
+                path, hung = ((code.parts(stripped.start("open")) if stripped else []) + [spans[0], spans[-1]])[:2]
                 if _scanned_code.INLINE.match(code.bare, *hung):
                     continue
                 parts = self._go_routes(name, code, scopes, *hung)

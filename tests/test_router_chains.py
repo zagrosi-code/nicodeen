@@ -670,6 +670,8 @@ def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_n
     (go("\ts := &server{}\n\ts.api = s.api.Group(\"/api\")\n\ts.api.Get(\"/list\", list)\n}\ntype server struct{ api *web.Group }\nfunc run() {\n"), []),
     ({"package.json": EXPRESS, "app.js": f"{APP}app.get('/list', list);\napp.listen(3000);\napp.use('/files', [guard, express.static("}, ["GET /list"]),
     ({"Cargo.toml": "[dependencies]\nactix-web = \"4\"\n", "src/main.rs": "async fn main() {\n    let app = App::new().route(\"/list\", web::get().to(list));\n    serve(app);\n}\nfn files() {\n    App::new().service(web::scope(\"/shop\").service(Files::new(\"/"}, ["GET /list"]),
+    ({"go.mod": "module shop\n\nrequire github.com/gorilla/mux v1.8.1\n", "main.go": "package main\n\nimport \"github.com/gorilla/mux\"\n\nfunc main() {\n\tr := mux.NewRouter()\n\tr.HandleFunc(\"/list\", list).Methods(\"GET\")\n"
+      "\thttp.ListenAndServe(\":80\", r)\n\tr.Host(\"files.shop\").Handler(http.StripPrefix("}, ["GET /list"]),
 ])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)

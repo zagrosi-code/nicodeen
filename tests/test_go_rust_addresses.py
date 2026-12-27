@@ -104,6 +104,9 @@ CASES = {
         '\tr.Use(versioned)\n\tr.Get("/orders", list)\n\tr.Get("/open", func(w http.ResponseWriter, r *http.Request) {\n\t\trender.JSON(w, r, open(r))\n\t})\n',
         "func versioned(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tr = r.WithContext(context.WithValue(r.Context(), key, 1))\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\n"),
         ["GET /open", "GET /orders"], [], ""),
+    "an address that another file of the package begins": (server(
+        'func main() {\n\tmux := http.NewServeMux()\n\tmux.HandleFunc(orders, list)\n\tmux.HandleFunc(orders+"/open", list)\n\thttp.ListenAndServe(":80", mux)\n}\nfunc rest(path string) (bool, string) { return orders != path, path[len(orders):] }\n',
+        paths='package main\n\nconst (\n\tshop   = "/shop"\n\torders = "/orders"\n)\n'), ["ALL /orders", "ALL /orders/open"], [], ""),
     "a router that a handler in place hides": (chi(
         '\tfiles := http.FileServer(http.Dir("files"))\n\tr.Get("/orders", list)\n\tr.Get("/files/*", func(w http.ResponseWriter, r *http.Request) {\n\t\tfiles.ServeHTTP(w, r)\n\t})\n'), ["GET /files/*", "GET /orders"], [], ""),
     "the group with which gin begins": (gin('\tr.GET("/open", list)\n\torders(&r.RouterGroup)\n', 'func orders(g *gin.RouterGroup) { g.GET("/orders", list) }\n'), ["GET /open", "GET /orders"], [], ""),

@@ -64,6 +64,7 @@ CLAUSE = re.compile(r"(?:^|[;{}])[ \t]*(?P<word>case\b|default[ \t]*:)", re.MULT
 TAKES_GO = re.compile(r"\bfunc\b[^{}\n]*\Z")
 TARGET_GO = re.compile(r"(?:[ \t]*,[^\n=;]*)?[ \t]*(?:[-+*/%&|^]|<<|>>|&\^)?(?<![!<>=])=(?!=)")  # `list, b.c = both()`
 OPERANDS_GO = frozenset("return case range if for switch go defer else".split())
+USED_GO = re.compile(rf"[ \t]*(?:[-+/%^<>|;\n]|&&|[=!]=|:(?!=)|\Z|\[[^\[\]\n]*\](?!{GIVES.pattern}))|\.\.\.\s*\)")  # What follows a name that a line only uses, where nothing gives it a value: `PREFIX + "/list"`.
 ONWARD_GO = re.compile(r"[-+*/%&|^<>=!,.:]\s*\Z")
 
 # Rust
@@ -358,7 +359,7 @@ def _go(code: Code, start: int, end: int) -> Given | None:
         return Given("bound", start, end, first if bare.startswith("func", first) else takes, _go_end(code, takes)) if not types_only(code, takes) else Given("bound", start, end, takes, code.end(takes))
     listed = inner is not None and bare[inner] in "(["
     given = GIVES.match(bare, end) or not listed and TARGET_GO.match(bare, end)
-    if not given and (bare[at - 1:at] in tuple("=!<>+-/%|^") or bare[at - 2:at] == "&&" or _word(code, at) in OPERANDS_GO or re.compile(r"[ \t]*:(?!=)|\.\.\.\s*\)").match(bare, end)
+    if not given and (bare[at - 1:at] in tuple("=!<>+-/%|^") or bare[at - 2:at] == "&&" or _word(code, at) in OPERANDS_GO or bare[at - 1:at] != "&" and USED_GO.match(bare, end)
                       or inner is not None and _alone(code, at, end, "([{,:")):
         return None
     return Given("assigned" if given and given[0].strip() == "=" and not line.strip() else "unclear", start, end, own=False)
