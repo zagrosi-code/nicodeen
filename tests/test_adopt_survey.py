@@ -437,7 +437,9 @@ LEADS = {
         {"GET /a": ("api/api.go:2", "orders.List"), "GET /b": ("api/api.go:3", "orders.List")}),
     "fastapi, where the function stands right below": (
         {"models.py": "class Item(BaseModel):\n    title: str\n", "items.py": 'from models import Item\nrouter = FastAPI()\n@router.get("/a", response_model=Item)\ndef read(): ...\n'}, {"GET /a": ("", "")}),
-    "flask": ({"views.py": "def add():\n    return 1\n", "app.py": 'from views import add\napp = Flask(__name__)\napp.add_url_rule("/a", view_func=add, methods=["POST"])\n'}, {"POST /a": ("views.py:1", "view_func=add")}),
+    "flask": ({"views.py": "def add():\n    return 1\n", "app.py": 'from views import add\napp = Flask(__name__)\napp.add_url_rule("/a", view_func=add, methods=["POST"])\napp.add_url_rule("/b", view_func=add, endpoint="b")\n'},
+              {"POST /a": ("views.py:1", "view_func=add"), "GET /b": ("views.py:1", "view_func=add")}),
+    "starlette, whose endpoint is the function": ({"views.py": "async def add(request):\n    return 1\n", "app.py": 'from starlette.applications import Starlette\nfrom starlette.routing import Route\nfrom views import add\napp = Starlette(routes=[Route("/a", methods=["POST"], endpoint=add)])\n'}, {"POST /a": ("views.py:1", "endpoint=add")}),
     "next": ({"package.json": NEXT, "lib/cart.ts": "export async function add(req) {\n  return 1;\n}\nexport function withUser(f) { return f; }\n", "app/api/cart/route.ts": 'import { add, withUser } from "@/lib/cart";\nexport const POST = withUser(add);\n'}, {"POST /api/cart": ("lib/cart.ts:1", "")}),
     "axum": ({"src/cart.rs": "pub async fn add_item() {}\n", "src/web.rs": 'mod cart;\nfn app() {\n    let app = Router::new().route("/a", post(cart::add_item));\n}\n'}, {"POST /a": ("src/cart.rs:1", "cart::add_item")}),
 }

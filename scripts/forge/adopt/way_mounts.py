@@ -28,6 +28,7 @@ from .way_lists import FILE, TAKES
 from .way_routers import PY_ROUTER
 from .way_routers import given as _given
 
+NAME_ALONE = re.compile(r"\$\{[^{}]*\}")
 SCRIPT = re.compile(r"\.\s*(?P<how>use|route|register|group)\s*(?P<open>\()")
 PYTHON = re.compile(r"\.\s*(?P<how>include_router|(?:register_)?blueprint|add_namespace|add_router|add_routes|add_subapp|mount)\s*(?P<open>\()|\b(?P<table>(?:re_)?path|url|Mount)\s*(?P<opened>\()")
 RUST = re.compile(r"\.\s*(?P<how>nest(?:_service)?|merge|configure|service|mount)\s*(?P<open>\()|\bweb::scope\s*(?P<scope>\()")
@@ -77,8 +78,9 @@ class Mounts(GoMounts):
 
     def front(self, name: str, code: _scanned_code.Code, start: int, end: int, always: bool) -> tuple[list[str], bool]:
         """The address with which a script's hanging call begins, none where a function stands there that runs in front of the routes, and whether that is certain.
-        In Hono's `app.route(segment, orders)` it is `always` an address, also without a slash."""
-        if paths := _addresses.addresses(code, start, end, code.bare[start] in "\"'`"):
+        In Hono's `app.route(segment, orders)` it is `always` an address, also without a slash. A function can have a name that sounds like one, `protectRoute`."""
+        paths = _addresses.addresses(code, start, end, code.bare[start] in "\"'`")
+        if paths and (always or not all(NAME_ALONE.fullmatch(self.project.known(path, name, start)) for path in paths) or not self._runs(name, start, end)):
             return paths, True
         told = [path for path in (self.project.known(path, name, start) for path in _addresses.addresses(code, start, end, True)) if always or path.startswith("/")]
         return told, bool(told) or self._runs(name, start, end)
@@ -90,7 +92,7 @@ class Mounts(GoMounts):
             return all(self._runs(file, *one, steps) for one in code.parts(start))
         word = None if _held_members.FUNCTION.match(code.bare, start, end) else NAMED.match(code.bare, start, end)
         if not word or not steps:
-            return bool(steps)
+            return bool(steps) and code.bare[start] not in "\"'`/"
         flat = code.flat(start, end)
         called, dotted = flat[word.end() - start:].strip(), "." in word["word"]
         if place := self.sources.place(word["word"], file, start):

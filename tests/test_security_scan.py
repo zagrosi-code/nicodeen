@@ -92,6 +92,9 @@ def listed(report):
       'app.put(`${API}/d`, (req, res) => res.end());\napp.post(ROUTES.pay, (req, res) => res.end());\napp.use("/raw", (req, res) => res.json(1));\napp.use("/log", (req, res, next) => next());\n'},
      "ALL /raw, GET /a, GET /b, GET /fly$/, POST ${ROUTES.pay}, POST /api/c, PUT /api/d"),
     ({"app.js": 'const app = express();\nconst admin = express.Router();\nadmin.get("/users", (req, res) => res.end());\napp.use("/admin", requireAdmin, admin);\n'}, "GET /admin/users asks"),
+    ({"app.ts": 'const app = express();\nconst protectRoute = (req, res, next) => (req.user ? next() : res.sendStatus(401));\nconst basePath = process.env.BASE;\n' + "".join(
+        f'const {name} = express.Router();\n{name}.get("/{name}", (req, res) => res.end());\napp.use({front}, {name});\n' for name, front in (("one", "protectRoute"), ("two", "protectRoute as RequestHandler"), ("three", "[protectRoute, log]"), ("four", "basePath as string")))},
+     "GET /${basePath}/four, GET /one asks, GET /three asks, GET /two asks"),
     ({"app.js": 'const app = express(), api = new Router({ prefix: "/api" });\napi.get("/me", (req, res) => res.end());\napp.use("/v1", api);\napp.use(["/v2", "/v3"], requireUser, api);\n'},
      "GET /v1/api/me, GET /v2/api/me asks, GET /v3/api/me asks"),
     ({"src/orders.ts": 'export default async function orders(app: FastifyInstance) {\n  app.route({\n    method: ["POST", "PUT"],\n    url: "/pay",\n    async handler(req) { return 1; },\n  });\n'
@@ -106,20 +109,36 @@ def listed(report):
       "server.js": 'const Router = require("@koa/router");\nconst { signedIn } = require("./guards");\nconst router = new Router();\nconst ORDER = "/orders/:id", late = process.env.LATE;\nrouter.get("news", given, news);\nrouter.get("order", ORDER, show);\nrouter.get("late", late, show);\nrouter.get("orders", ORDERS_PATH, requireUser, list);\nrouter.get("slack", signedIn, passport.authenticate("slack"));\n'},
      "GET ${ORDERS_PATH} asks, GET ${given}, GET ${late}, GET /orders/:id, GET slack asks"),
     ({"src/app.ts": 'import { list, listed } from "./routes";\nconst app = new OpenAPIHono();\nconst one = createRoute({ method: "get", path: where.one });\napp.openapi(one, (c) => c.json(1));\napp.openapi(list, (c) => c.json(1));\napp.openapi(listed, (c) => c.json(1));\n',
-      "src/routes.ts": 'import { other } from "./other";\nconst ORDERS = "/orders";\nexport const list = createRoute({ method: "get", path: ORDERS });\nexport const listed = createRoute({ method: "get", path: other });\n'}, "GET ${where.one}, GET /orders"),
-    ({"resources/js/pages/orders.tsx": 'import { router } from "@inertiajs/react";\nexport default function Orders({ url }) {\n  const save = (order) => router.post("/orders", order);\n  return <form onSubmit={save} onReset={() => router.get(url, {})} />;\n}\n'}, ""),
+      "src/routes.ts": 'import { other } from "./other";\nconst ORDERS = "/orders";\nexport const list = createRoute({ method: "get", path: ORDERS });\nexport const listed = createRoute({ method: "get", path: other });\n'}, "GET ${other}, GET ${where.one}, GET /orders"),
+    ({"src/app.ts": 'import { list, add, drop, news, late, kept, move } from "./routes";\nconst API = "/v2";\nconst app = new OpenAPIHono();\n' + "".join(f"app.openapi({one}, (c) => c.json(1));\n" for one in ("list", "add", "drop", "news", "late", "kept", "move", 'tell({ path: "/told" })')),
+      "src/routes.ts": 'import { get } from "./lib";\nimport { API, BASE } from "./paths";\nexport const list = get({ path: "/orders", request: { query: z.object({ method: z.string(), path: z.string() }) } });\nexport const add = createRoute({ method: "post", path: "/orders" });\n'
+                       'const v1 = (options) => createRoute({ ...options, path: `/v1${options.path}` });\nexport const drop = v1({ method: "delete", path: "/orders" });\n'
+                       'export const news = createRoute({ method: "get", path: `${API}/news` });\nexport const late = createRoute({ method: "put", path: `${BASE}/late` });\n'
+                       'function under(options) {\n  options.path = "/v1" + options.path;\n  return createRoute(options);\n}\nexport const kept = under({ method: "get", path: "/kept" });\n'
+                       'const either = (live, options) => live ? createRoute({ method: "get", ...options }) : createRoute({ method: "post", ...options });\nexport const move = either(false, { path: "/move" });\n',
+      "src/lib.ts": 'export function get<P extends string, R extends Omit<RouteConfig, "path" | "method"> & { path: P }>(options: R) {\n  return createRoute({ method: "get", ...options });\n}\n'}, "GET /orders, POST /orders, PUT ${BASE}/late"),
+    ({"src/app.ts": 'const tell = (options) => createRoute({ method: "patch", ...options });\nconst app = new OpenAPIHono();\napp.openapi(tell({ path: "/told" }), (c) => c.json(1));\n'}, "PATCH /told"),
+    ({"resources/js/pages/orders.tsx": 'import { router } from "@inertiajs/react";\nexport default function Orders({ url }) {\n  const save = (order) => router.post("/orders", order);\n  return <form onSubmit={save} onReset={() => router.get(url, {})} />;\n}\n', "resources/js/add.ts": 'import { useForm, router as app } from "@inertiajs/vue3";\nexport const add = (order) => app.post("/orders", order, () => 1);\n',
+      "src/index.tsx": 'import { createInertiaApp } from "@inertiajs/react";\nconst app = new Hono();\napp.get("/health", (c) => c.json(1));\n'}, "GET /health"),
     ({"src/health.js": 'module.exports = async function (fastify, options) {\n  fastify.get(options.where, async () => "ok");\n};\n'}, "GET ${options.where}"),
     ({"src/app.ts": 'const app = new OpenAPIHono();\nconst BASE = "/api";\nconst path = "/lines";\nconst add = createRoute({ request: { params: z.object({ path: z.string() }) }, method: "post", path: BASE + "/orders" });\napp.openapi(add, (c) => c.json(1));\n'
       'app.openapi(createRoute({ method: "get", path }), (c) => c.json(1));\napp.openapi(createRoute({ method: "put", path: "/late" as const }), (c) => c.json(1));\n'}, "GET /lines, POST /api/orders, PUT /late"),
     ({"server.js": 'const Router = require("@koa/router");\nconst router = new Router();\nconst ORDERS = "/orders";\nrouter.get("order", ORDERS + "/:id", show);\nrouter.get("late", BASE + LATE, late);\nrouter.get("old", /^\\/old/, old);\nrouter.get("all", paths.ALL, list);\nrouter.post("add", `${ORDERS}/new`, add);\n'},
      "GET ${BASE}${LATE}, GET ${paths.ALL}, GET /^\\/old/, GET /orders/:id, POST /orders/new"),
     ({"web.py": 'from aiohttp import web\n\nlines = app.router.add_resource("/lines")\nlines.add_route("POST", add)\n'}, "ALL /lines"),
+    ({"web.py": 'from aiohttp import (\n    hdrs,\n    web,\n)\n\nfor method in METHODS:\n    app.router.add_route(method, BASE + "/all", forward)\napp.router.add_route(hdrs.METH_POST, ORDERS, add)\napp.router.add_route(hdrs.METH_ANY, "/any", any)\napp.router.add_route("get", "/low", low)\n',
+      "shop.py": 'app = Flask(__name__)\napp.add_url_rule("/some", view_func=some, methods=SOME)\n'}, "ALL ${BASE}/all, ALL /any, ALL /some, GET /low, POST ${ORDERS}"),
+    ({"app.py": 'bp = Blueprint("bp", __name__, url_prefix="/v1")\nif DEBUG: bp.add_url_rule("/orders", view_func=orders)\nrule = bp.add_url_rule("/lines", view_func=lines)\n(bp\n .add_url_rule("/late", view_func=late))\n'}, "ALL /v1/late, ALL /v1/lines, ALL /v1/orders"),
+    ({"main.py": 'import aiohttp\nimport falcon.asgi\n\nHEALTH = "/health"\napp = falcon.asgi.App()\napp.add_route(HEALTH, Health())\n'}, "ALL /health"),
+    ({"web.py": 'web = Blueprint("web", __name__)\n\n\n@web.route("/orders")\n@login_required\ndef orders():\n    pass\n', "mock.py": 'mock = Flask(__name__)\n\n\n@mock.route("/charges", methods=["POST"])\ndef charge():\n    pass\n\n\n@mock.patch("/charges/<id>")\ndef change(id):\n    pass\n'},
+     "GET /orders asks, PATCH /charges/<id>, POST /charges"),
     ({"web.py": 'from aiohttp import web\n\napp.router.add_head("/a", a)\napp.add_routes([web.options("/b", b)])\n'}, "HEAD /a, OPTIONS /b"),
     ({"main.py": 'from starlette.routing import Route\n\n\nclass Orders(HTTPEndpoint):\n    async def get(self, request):\n        return 1\n\n    async def post(self, request):\n        return 2\n\n\nroutes = [Route("/orders", endpoint=Orders), Route("/token", endpoint=cors(give, ["POST", "OPTIONS"]), methods=["POST", "OPTIONS"])]\n'},
      "GET /orders, POST /orders, POST|OPTIONS /token"),
     ({"main.py": 'def orders(user=Depends(current_user)):\n    return []\n\n\napp = FastAPI(routes=[APIRoute("/orders", endpoint=orders, methods=["PUT"])])\n', "late.py": 'app = FastAPI()\n\n\ndef late(user=Depends(current_user)):\n    return []\n\n\napp.add_api_route("/late", endpoint=late)\n',
       "shop.py": 'app = Flask(__name__)\napi = Api(app)\n\n\nclass Lines(Resource):\n    def get(self):\n        return []\n\n    def post(self):\n        return []\n\n\napi.add_resource(Lines, "/lines", endpoint=LINES)\n'}, "GET /late asks, GET /lines, POST /lines, PUT /orders asks"),
     ({"main.go": 'package main\n\nfunc main() {\n\tmux := http.NewServeMux()\n\tmux.HandleFunc(http.MethodPost+" /orders", add)\n\tmux.HandleFunc(http.MethodPut+" shop.example/orders", change)\n\tmux.HandleFunc(verb+" /lines", list)\n}\n'}, "ALL /lines, POST /orders, PUT /orders"),
+    ({"main.go": 'package main\n\nfunc main() {\n\thttp.HandleFunc(http.MethodPost+" /orders", add)\n\thttp.Handle(where, list)\n}\n'}, "ALL ${where}, POST /orders"),
     ({"app/routes.ts": 'import { index, prefix, route } from "@react-router/dev/routes";\nconst LOGIN = "/login";\nexport default [\n  route(LOGIN, "login.tsx"),\n  route(paths.shop, "shop.tsx", [route("orders", "orders.tsx")]),\n  ...prefix(paths.api, [route("lines", "lines.ts")]),\n'
                        '  route(null, "frame.tsx", [route("about", "about.tsx")]),\n];\n', **{f"app/{name}": "export const loader = async () => 1;\n" for name in ("login.tsx", "shop.tsx", "orders.tsx", "lines.ts", "about.tsx")}},
      "LOADER /${paths.api}/lines, LOADER /${paths.shop}, LOADER /${paths.shop}/orders, LOADER /about, LOADER /login"),
@@ -178,6 +197,7 @@ def listed(report):
     ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n\tg.Match(verbs, "/any", any)\n}\n',
       "some.go": 'package a\n\nfunc some() {\n\tr := gin.New()\n\tr.Match(verbs, "/some", some)\n}\n',
       "asked.go": 'package a\n\nimport "github.com/go-chi/chi/v5"\n\nfunc known(r chi.Router, req *http.Request) bool {\n\treturn r.Match(chi.NewRouteContext(), req.Method, req.URL.Path)\n}\n',
+      "rules/rules.go": 'package rules\n\nfunc allowed(rules []Rule, method, path, role string) bool {\n\tfor _, r := range rules {\n\t\tif r.Match(method, path, role) {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n',
       "asked/mux.go": 'package asked\n\nfunc known(r *mux.Router, req *http.Request) bool {\n\tvar found mux.RouteMatch\n\treturn r.Match(req, &found)\n}\n'},
      "ALL /any, ALL /some, GET /health, GET /open/a, HEAD /health, POST /user asks"),
     ({"web.go": 'func routes(m *web.Router) {\n\tm.Group("/orders", func() {\n\t\tm.Get("/{id}", show)\n\t\tm.Combo("/{id}/lines").Get(lines).Post(add)\n\t}, requireUser)\n\tm.Group("/open", func() {\n\t\tm.Combo("/b", requireAdmin).Delete(drop)\n\t\tm.Get("/a", list)\n\t})\n'
@@ -904,6 +924,8 @@ def test_a_server_in_a_comment_is_none(scan, file, text):
     ("main.rs", 'fn app() -> OpenApiRouter {\n    OpenApiRouter::new().routes(routes!(list, add)).route("/a", get(list))\n}\n', "routes!"),
     ("app.js", 'const fastify = require("fastify")();\nfastify.get("/a", (req, reply) => reply.send(1));\nfastify.route(orders);\n', "route"),
     ("orders.js", 'module.exports = (app) => {\n  app.get(where, list);\n  app.post(where, signedIn, add);\n};\n', "get, post"),
+    ("orders.js", 'module.exports = (app, base) => {\n  app.get(`${base}/orders`, list);\n  app.post(base + "/orders", signedIn, add);\n};\n', "get, post"),
+    ("app.ts", 'const v1 = (options) => createRoute({ ...options, path: `/v1${options.path}` });\nconst app = new OpenAPIHono();\napp.get("/a", list);\napp.openapi(v1({ method: "get", path: "/b" }), list);\n', "openapi"),
     ("web.py", 'from aiohttp import web\n\napp.router.add_get("/a", a)\napp.router.add_resource(where).add_route("GET", b)\n', "add_resource"),
     ("web.py", 'from aiohttp import web\n\n\n@routes.get("/a")\nasync def a(request):\n    return 1\n\n\n@routes.route("*", "/b")\nasync def b(request):\n    return 2\n', "route"),
     ("a.controller.ts", 'import { Controller, Get, RequestMapping } from "@nestjs/common";\n@Controller("a")\nexport class A {\n  @Get("x")\n  x() {}\n  @RequestMapping({ path: "b", method: RequestMethod.POST })\n  b() {}\n}\n', "RequestMapping"),
@@ -917,7 +939,7 @@ def test_calls_that_add_a_route_in_an_unknown_way_are_named(scan, file, text, ca
 @pytest.mark.parametrize("file,text", [
     ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.options("/a", cors());\napp.use("/api", limit, log);\napp.use("/files", express.static("public"));\napp.set("/x", 1);\nconst found = path.join("/a", name);\nfetchAll("/a", 1);\nrouter.push("/a", undefined);\nres.redirect("/a", 302);\napp.emit("/a", 1);\n'),
     ("main.ts", 'import { NestFactory } from "@nestjs/core";\nconst log = app.get(Log, { strict: false });\nconst port = app.get(PORT);\nconst found = await server.get(url, { headers });\n'), ("a.ts", 'const route = subject.route("all");\nrouter.resolve(route);\n'), ("trips.py", 'from fastapi import FastAPI\n\ntrip = Route(path=start, end=end)\n'),
-    ("orders.tsx", 'import { router } from "@inertiajs/react";\nexport const save = (url, order) => router.post(url, order);\n'),
+    ("orders.tsx", 'import { router } from "@inertiajs/react";\nexport const save = (url, order) => router.post(url, order);\n'), ("late.ts", 'import { router } from "@inertiajs/react";\nexport const late = (id, order) => router.put(`${id}/late`, order);\n'),
     ("routing.py", 'from fastapi.routing import APIRoute\n\n\nclass Route(APIRoute, Timed):\n    def add_route(self, path=None, view=None):\n        pass\n'),
     ("web.go", 'func routes(m *web.Router) {\n\tm.Combo("/a", mayRead).Get(list).Post(add)\n}\n'), ("views.py", 'from flask_appbuilder import expose\n\n\nclass Orders(BaseView):\n    @expose("/a")\n    def a(self):\n        pass\n'),
     ("main.go", 'func routes() {\n\thttp.HandleFunc("/a", list)\n\thttp.Handle("/files/", http.StripPrefix("/files/", files))\n\tr, err := http.NewRequest("GET", "/a", nil)\n\tr.Group("/b", func() {\n\t\tr.Get("/c", list)\n\t})\n\tfmt.Sprintf("/a/%d", 1)\n}\n'),

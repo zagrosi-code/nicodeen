@@ -126,6 +126,10 @@ RIGHT = {
     **{f"a plugin of Fastify that says what it gives back, {text.split('(')[0]}": ({"package.json": FASTIFY, "src/server.ts": PLUGIN, "src/orders.ts": f"import type {{ FastifyInstance }} from 'fastify';\n{text}  app.get('/open', list);\n}}{after}\n"}, ["GET /orders/open"]) for text, after in (
         ("export default async function orders(app: FastifyInstance): Promise<void> {\n", ""), ("const orders = async (app: FastifyInstance): Promise<void> => {\n", ";\nexport default orders;"))},
     "routes that a typed function adds": ({"package.json": EXPRESS, "app.ts": "import express, { Express } from 'express';\nconst app = express();\nadd(app);\napp.listen(3000);\nfunction add(app: Express): void {\n  app.get('/orders', list);\n}\n"}, ["GET /orders"]),
+    **{f"a guard whose name sounds like an address, {how}": ({"package.json": EXPRESS, "app.ts": f"import express, {{ RequestHandler }} from 'express';\nimport {{ orders }} from './orders';\nimport {{ protectRoute, basePath }} from './lib';\nconst app = express();\n{call}\napp.listen(3000);\n",
+          "orders.ts": "import { Router } from 'express';\nexport const orders = Router();\norders.get('/open', list);\n", "lib.ts": "export const basePath = '/shop';\nexport const protectRoute = async (req, res, next) => {\n  if (!req.user) return res.sendStatus(401);\n  next();\n};\n"}, [f"GET {right}"]) for how, call, right in (
+        ("alone", "app.use(protectRoute, orders);", "/open"), ("with a type", "app.use(protectRoute as RequestHandler, orders);", "/open"), ("in a list", "app.use([protectRoute], orders);", "/open"),
+        ("behind one", "app.use(basePath as string, protectRoute, orders);", "/shop/open"))},
     "a router that an own function of Go gives back": (golang("func main() {\n\tr := web.New()\n\tr.Get(\"/orders\", list)\n\thttp.ListenAndServe(\":80\", r)\n}\n", web="func New() chi.Router {\n\tr := chi.NewRouter()\n\tr.Get(\"/health\", ok)\n\treturn r\n}\n"), ["GET /health", "GET /orders"]),
 }
 
@@ -160,6 +164,8 @@ MARKED = {
         ("what a method sets for all", "r.current + pattern", NEW, "func (r *Router) At(place string) { r.current = place }\n"))},
     **{f"an own function that hands a router its options, {how}": (koa("const { createRouter } = require('./lib');\nconst router = createRouter();\nrouter.get('/open', list);\n", lib=f"const Router = require('@koa/router');\nconst options = {{ prefix: '/api' }};\n{text}exports.createRouter = createRouter;\n"), "GET /open") for how, text in (
         ("by name", "const createRouter = () => new Router(options);\n"), ("spread", "function createRouter() {\n  const router = new Router({ ...options, strict: true });\n  return router;\n}\n"))},
+    **{f"an address that is put together, {how}": ({"package.json": EXPRESS, "app.js": f"const express = require('express');\nconst {{ version }} = require('./version');\nconst app = express();\nconst orders = express.Router();\norders.get('/open', list);\nconst base = {value};\napp.use(base, orders);\napp.listen(3000);\n"}, "GET /open") for how, value in (
+        ("of a text and a name", "'/api' + version"), ("as a pattern", "/^\\/(shop|store)/"), ("out of a list", "['/a', '/b'][version]"))},
     "an own class of FastAPI that hands on options": ({"main.py": FAST + "OPTIONS = {'prefix': '/api'}\nclass ShopRouter(APIRouter):\n    def __init__(self):\n        super().__init__(**OPTIONS)\n" + OWN}, "GET /shop/open"),
 }
 

@@ -13,10 +13,11 @@ import re
 from .caller_checks import Door
 from .go_routes import GO_SERVED
 from .project_code import Sources
-from .python_routes import ADDED, DECORATOR, DJANGO_FILE, django_answers, django_parts, framed, tables
+from .python_routes import DECORATOR, DJANGO_FILE, added, django_answers, django_parts, framed, tables
 from .route_files import JS, METHODS
 from .rust_routes import RUST_ROUTE
 from .scanned_code import Code
+from .script_routes import visits
 
 ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z*, ]+[\"'`]|\[[^\[\]\n]*\]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
 # These hang up routes or files, stand in front of them, answer a browser that asks about another origin, or use an address for something else.
@@ -27,7 +28,9 @@ OWN = re.compile(r"\.\s*(?:api_)?route\b|\.\s*add_(?:api_route|url_rule|route|re
 APPLIED = re.compile(r"(?<=\.)(?P<verb>get|post|put|patch|delete|head|route|api_route|websocket)(?P<open>\()(?=\s*[rRfF]?[\"'])[^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\(")  # `app.get("/orders")(list_orders)`
 ADDS = re.compile(r"(?<!def )(?:add_(?:url_rule|api_route|(?:api_)?websocket_route)\b|(?<=\bapi\.)add_resource\b|(?<=\brouter\.)add_)")  # These add one whatever stands for its address: `app.add_url_rule(path, view_func=view)`.
 KEYED = re.compile(r"(?:path|rule|uri)\s*=(?!=)")  # `Route(endpoint=show, path="/orders")`
-HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app|router)\s*\.\s*(?P<link>route|get|post|put|patch|delete|openapi)\s*(?P<open>\()(?=\s*(?:createRoute\(|[A-Za-z_$][\w$.]*\s*[,)]))")  # `server.route(orders)`, `app.get(where, list)` and `app.openapi(createRoute(orders), list)`, whatever that holds
+# `server.route(orders)`, `app.get(where, list)`, `app.get(`${base}/orders`, list)`, `app.get(base + "/orders", list)` and `app.openapi(createRoute(orders), list)`, whatever that holds
+HANDED = re.compile(r"(?<![\w$.])(?P<on>fastify|server|app|router)\s*\.\s*(?P<link>openapi(?=\s*\(\s*[\w$.]+\s*[(,])|(?:route|get|post|put|patch|delete)"
+                    r"(?=\s*\(\s*(?:[A-Za-z_$][\w$.]*\s*(?:[,)]|\+\s*[\"'`]/)|`\$\{[^{}`]*\}/)))\s*(?P<open>\()")
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
 GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
@@ -77,7 +80,7 @@ def _python(code: Code, read: Read, adds: Callable[[str, int], bool]) -> Iterato
             if (not known or one["on"] in known) and (one["on"] or BARE.match(one["verb"]) or adds(one["verb"], one.start("verb"))) and (one["verb"] == "route" or not NO_ROUTE.match(one["verb"])) and not read(one.start("open"), one.end()):
                 yield one.start("verb"), one["verb"]
         group = []
-    for call in ADDED.finditer(code.bare):
+    for call in added(code):
         spans = code.parts(call.start("open"))
         adds = ADDS.match(code.bare, call.start())
         if len(spans) < (1 if adds else 2) or read(call.start("open"), call.end()):
@@ -109,12 +112,13 @@ def _rust(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
 
 def _handed(code: Code, read: Read) -> Iterator[Call]:
     """The routes that a call takes from elsewhere, and those of Go that a function makes."""
-    for call in (GO_NEW if code.suffix == ".go" else HANDED).finditer(code.bare):
+    asking = visits(code) if code.script else ()
+    for call in GO_NEW.finditer(code.bare) if code.suffix == ".go" else HANDED.finditer(code.text):
         opening = call.start("open")
         if code.suffix == ".go":
             adds = ADDRESS.match(code.text, opening + 1)
         else:  # NestJS's `app.get(Orders, { strict: false })` finds an object.
-            spans = code.parts(opening)
+            spans = code.parts(opening) if call["on"] not in asking and code.bare.startswith(call["on"], call.start()) else []
             adds = len(spans) == 1 if call["link"] == "route" else len(spans) > 1 and code.bare[spans[-1][0]] not in "{[\"'`"
         if adds and not next(code.links(code.end(opening) + 1), None) and not read(opening, code.end(opening)):
             yield call.start(), re.split(r"\W", call[0].rstrip("( \n\t"))[-1]
@@ -152,7 +156,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
     for name in sources.code:
         suffix = PurePosixPath(name).suffix.lower()
         own = by_file.get(name, [])
-        if not own and ("@inertiajs/" in sources.code[name] or not (suffix in HINTS and HINTS[suffix].search(sources.code[name]))):
+        if not own and not (suffix in HINTS and HINTS[suffix].search(sources.code[name])):
             continue
         code = sources.read(name)
         openings = sorted({door.opening for door in own if door.opening is not None})

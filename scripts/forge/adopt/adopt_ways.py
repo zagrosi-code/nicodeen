@@ -71,7 +71,7 @@ def _given(code: _scanned_code.Code, door: _caller_checks.Door) -> list[tuple[in
         return [entries[name] for name in (*_script_routes.FASTIFY_FIRST, "handler") if name in entries]
     if door.opening in _python_routes.tables(code):
         return _python_routes.django_parts(code, door.opening)[1:]
-    spans = [(start, end) for start, end in spans if not ADDRESS.match(code.text, start, end) and not (code.python and _python_routes.HANDLER_NAME.match(code.bare[start:end]))]
+    spans = [(start, end) for start, end in spans if not ADDRESS.match(code.text, start, end) and not (code.python and _python_routes.names_only(code, door.opening, (start, end)))]
     if door.file.endswith(".go") and "labstack/echo" in code.text:
         return spans[1:] + spans[:1]  # Echo names what comes first last.
     return spans[:-1] if len(spans) > 1 and ON_ERROR.match(code.bare, *spans[-1]) else spans

@@ -19,15 +19,18 @@ DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P
 FURTHER = re.compile(r"\s*@")
 ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
 ADDED = re.compile(r"(?<!\bdef )(?<!\bclass )\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|web\.(?:route|view)|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete|head|options))(?P<open>\()")
+ON = re.compile(r"(?P<marks>@)?(?P<on>(?:\w+\s*\.\s*)*)\Z")  # What a call stands on, `return router.add_api_route(…)`, and whether that marks a function.
 HTTP_METHODS = re.compile(r"methods?\s*=(?!=)")
+VERBS = re.compile(r"(?:[\"']|\.(?=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b)|\bMETH_(?!ANY\b))([A-Z]{3,}|get|head|post|put|patch|delete|options)\b")
 OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
 NAMED_ROUTER = re.compile(r"(?i:app|api|bp|blueprint|router)\.\Z")
 # Which argument is the address, by the framework that a file names: Starlette's `Route(where, view)`, aiohttp's `add_route("GET", where, view)`, Sanic's `add_route(view, where)`.
+_AIOHTTP = r"aiohttp\.web\w*|from\s+aiohttp\s+import\b(?:\s*\([^()]*|[^\n(]*)\bweb"  # Many a program only asks others with it.
 PLACES = tuple((re.compile(rf"\b(?:{framework})\b"), re.compile(call), at) for framework, call, at in (
     (r"(?:starlette|fastapi)\.routing", "(?:WebSocket|API)?Route", 0), ("starlette|fastapi", "add_route", 0),
-    ("aiohttp", r"(?:web\.|add_)route", 1), ("aiohttp", r"(?:web\.|add_)(?:view|get|post|put|patch|delete|head|options)", 0), ("sanic", "add_route", 1)))
-HANDLER_NAME = re.compile(r"^\s*(?:name|methods?|response_model|strict_slashes)\s*=")
-FLASK_NAME = re.compile(r"^\s*endpoint\s*=")  # Starlette and FastAPI give there what answers.
+    (_AIOHTTP, r"(?:web\.|add_)route", 1), (_AIOHTTP, r"(?:web\.|add_)(?:view|get|post|put|patch|delete|head|options)", 0), ("sanic", "add_route", 1)))
+HANDLER_NAME = re.compile(r"\s*(?:(?P<endpoint>endpoint)|name|methods?|response_model|strict_slashes)\s*=")
+ANSWERS_AS = re.compile(r"(?:Route|\badd_(?:api_|websocket_|api_websocket_)?route)\Z")  # Starlette and FastAPI give with `endpoint` what answers, Flask a name.
 CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
 INSIDE = re.compile(r"^[ \t]+(?:async\s+)?def\s+(?P<name>\w+)", re.MULTILINE)
 CLASS = re.compile(r"(?<![\w.@])class\s+\w")
@@ -62,6 +65,21 @@ def tables(code: Code) -> dict[int, re.Match[str]]:
         return {}
     made = {match["name"] for match in SETS.finditer(code.bare)}
     return {match.start("open"): match for match in DJANGO.finditer(code.bare) if not match["set"] or match["on"].lower().endswith("router") or match["on"] in made}
+
+
+def added(code: Code) -> Iterator[re.Match[str]]:
+    """The calls that add a route. `@web.route("/orders")`, of a blueprint that is called so, stands above its function and is none."""
+    return (call for call in ADDED.finditer(code.bare) if not _front(code, call)["marks"])
+
+
+def _front(code: Code, call: re.Match[str]) -> re.Match[str]:
+    return ON.search(code.bare, max(0, call.start() - 80), call.start())
+
+
+def names_only(code: Code, opening: int, span: tuple[int, int]) -> bool:
+    """Whether an argument of a call that adds a route says what the route is called, its methods and the like, and nothing that answers."""
+    name = HANDLER_NAME.match(code.bare, *span)
+    return bool(name) and not (name["endpoint"] and ANSWERS_AS.search(code.bare, max(0, opening - 40), opening))
 
 
 def decorated(code: Code) -> Iterator[tuple[list[re.Match[str]], re.Match[str]]]:
@@ -100,10 +118,10 @@ def django_answers(code: Code, start: int, end: int) -> bool:
     return any(PLAIN_VIEW.match(word) for word in WORD.findall(code.bare[start:end]) if word not in NO_NAME)
 
 
-def _verbs(code: Code, spans: list[tuple[int, int]], verb: str) -> str:
-    """The method that a decorator is called by, or those that `methods=[…]` names for `@app.route`: any, where they stand elsewhere."""
-    given = next((code.text[slice(*span)] for span in spans if HTTP_METHODS.match(code.bare, *span)), "") if verb in ("route", "api_route") else ""
-    return "|".join(re.findall(r"(?:[\"']|\.(?=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b))([A-Z]{3,})\b", given.upper())) or "ALL" if given else ROUTED[verb]
+def _verbs(code: Code, spans: list[tuple[int, int]], others: list[tuple[int, int]] | None = None) -> str:
+    """The methods that a call gives with `methods=["GET", "POST"]`, or among `others`: any, where they stand elsewhere. "" where it gives none."""
+    given = next((code.text[slice(*span)].upper() for span in spans if HTTP_METHODS.match(code.bare, *span)), "") or " ".join(code.text[slice(*span)] for span in others or ())
+    return "|".join(dict.fromkeys(verb.upper() for verb in VERBS.findall(given))) or "ALL" if given else ""
 
 
 def _per_method(sources: Sources, name: str, at: int, path: str, answer: Answer, asks: str, opening: int) -> Iterator[Door]:
@@ -167,7 +185,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             spans = code.parts(one.start("open")) if one["open"] else []
             if one["verb"] in ("on_request", "on_call"):
                 yield Door(ROUTED[one["verb"]], written["name"], name, sources.line(name, one.start()), whole, front, other)
-            if one["verb"] not in ROUTED or not spans or one["on"].endswith("mock."):  # `@mock.patch(NAME)`
+            if one["verb"] not in ROUTED or not spans or one["verb"] == "patch" and one["on"].endswith("mock.") and not re.match(r"[rRfF]?[\"']/", text[spans[0][0]:]):  # `@mock.patch(NAME)`
                 continue
             scope = held(one["on"].rstrip("."), one.start())
             named = next((start + key.end() for start, end in spans if (key := re.match(r"(?:path|rule|route)\s*=\s*", bare[start:end]))), None)
@@ -179,19 +197,19 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if written["kind"] == "class":
                     yield from _per_method(sources, name, first[0], address, Answer(whole, file=name, start=begins), scope.asks, one.start("open"))
                 else:
-                    yield Door(_verbs(code, spans, one["verb"]), address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", other, sent, opening=one.start("open"))
-    for match in ADDED.finditer(bare):
+                    yield Door(_verbs(code, spans if one["verb"] in ("route", "api_route") else []) or ROUTED[one["verb"]], address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", other, sent, opening=one.start("open"))
+    for match in added(code):
         opening = match.start("open")
         spans = code.parts(opening)
-        on = bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip()
+        on = "".join(_front(code, match)["on"].split())
         place = next((at for call, at in framed(code) if call.fullmatch(match[0][:-1])), None) if not match[0].startswith("add_") or NAMED_ROUTER.search(on[-20:]) else None
         paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])] or [
             span for span in spans[place or 0:][:1] if len(spans) > 1 and (OTHER_PATH.match(text[slice(*span)]) if place is None else not KEYWORD.match(bare, *span))]
         asks = held(on.rstrip("."), match.start())
-        flask = match[0].startswith(("add_url_rule", "add_resource"))
-        rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)]) and not (flask and FLASK_NAME.match(bare[slice(*span)]))]
+        rest = [span for span in spans if span not in paths and not names_only(code, opening, span)]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
-        listed = "|".join(dict.fromkeys(re.findall(r"[\"']([A-Z]{3,7})[\"']", " ".join(text[slice(*span)] for span in spans if span not in paths)))) or ("WEBSOCKET" if "websocket" in match[0].lower() else "") or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
+        plain = [span for span in spans if not KEYWORD.match(bare, *span)]  # aiohttp's `add_route("GET", "/orders", list)`, Starlette's `add_route("/orders", list, ["GET"])`
+        listed = "WEBSOCKET" if "websocket" in match[0].lower() else _verbs(code, spans, [span for span in plain if span not in paths] if match[0].endswith("route(") and len(plain) > 2 else None)
         for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
