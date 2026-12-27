@@ -52,15 +52,16 @@ class GitReader(ShellReader):
         super().__init__(event, target_dir, host)
         self._git: dict[tuple, subprocess.CompletedProcess[bytes]] = {}
 
-    def git(self, call: GitCall, *args: str, data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-        """One read-only Git call, as `_git_command` gives it; it stops after GIT_TIMEOUT seconds. A result is reused
-        within the event."""
+    def git(self, call: GitCall, *args: str, data: bytes | None = None, timeout: float | None = None
+            ) -> subprocess.CompletedProcess[bytes]:
+        """One read-only Git call, as `_git_command` gives it; it stops after `timeout` or else GIT_TIMEOUT seconds. A
+        result is reused within the event."""
         argv, environment = self._git_command(call, args)
         key = (tuple(argv), data)
         if key not in self._git:
             try:
-                self._git[key] = subprocess.run(argv, input=data, capture_output=True, timeout=GIT_TIMEOUT,
-                                                env=environment, check=False)
+                self._git[key] = subprocess.run(argv, input=data, capture_output=True, check=False, env=environment,
+                                                timeout=GIT_TIMEOUT if timeout is None else timeout)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise GuardError(f"git {args[0]} did not finish: {exc}") from exc
         return self._git[key]
@@ -113,8 +114,8 @@ class GitReader(ShellReader):
             return None
         return self.resolve(top, None, follow=True) if top else None
 
-    def git_text(self, call: GitCall, *args: str, data: bytes | None = None) -> str:
-        result = self.git(call, *args, data=data)
+    def git_text(self, call: GitCall, *args: str, data: bytes | None = None, timeout: float | None = None) -> str:
+        result = self.git(call, *args, data=data, timeout=timeout)
         if result.returncode:
             detail = result.stderr.decode("utf-8", "replace").strip() or f"exit {result.returncode}"
             raise GuardError(f"git {args[0]} failed: {detail}")

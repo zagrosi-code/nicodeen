@@ -35,6 +35,10 @@ _FIND_TRUE = frozenset((  # Primaries that hold for every file.
     "-true -print -print0 -printf -ls -fprint -fprint0 -fprintf -fls -prune -quit -maxdepth -mindepth -depth -d "
     "-xdev -mount -x -noleaf -follow -daystart -regextype -warn -nowarn -ignore_readdir_race "
     "-noignore_readdir_race").split())
+# Primaries whose answer the guard can tell. With any other, such as -mtime, it can only say what find may reach.
+_FIND_SURE = _FIND_TRUE - {"-prune", "-quit"} | FIND_EXECS | {
+    "-delete", "-false", "-type", "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
+_LIST_SURE = {*PWSH_PATHS, "filter", "include", "file", "directory", "recurse", "depth", "force"}  # Get-ChildItem's.
 
 
 @dataclass(frozen=True)
@@ -200,12 +204,14 @@ def _find_outcomes(node: tuple, visit: _Visit, acts: frozenset[str]) -> tuple[se
 
 
 def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozenset[str],
-                  subtree: bool) -> Iterator[tuple[str, str]]:
+                  subtree: bool, sure: bool) -> Iterator[tuple[str, str]]:
     """The guard files a `find` may run one of `acts` on, each with the start it lies below: the file, or with
     `subtree` a folder holding it, as find's tests, the paths it prints and the least -mindepth and greatest
-    -maxdepth allow; any when the guard cannot read its expression."""
+    -maxdepth allow; any when the guard cannot read its expression, or none when only `sure` ones count."""
     follow, starts, index = find_parts(find)
     tree = _find_tree(find, index)
+    if sure and not (tree and all(node[0] in _FIND_SURE for node in _find_primaries(tree))):
+        return
     limits = {name: [int(node[1]) for node in (_find_primaries(tree) if tree else ()) if node[0] == name
                      and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
     low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
@@ -317,15 +323,16 @@ def _git_removed(context: Context, shell: Shell, files: list[str]) -> Iterator[t
                     yield path, start.path or start.shown
 
 
-def traversed_guard_files(context: Context, shell: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
+def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, sure: bool = False
+                          ) -> Iterator[tuple[str, str]]:
     """Guard files a command may change below a folder it names, each with that folder: what its own find -delete,
     a find feeding it or Get-ChildItem piping to it may pick, and what a recursive delete, rsync --delete, del /s
-    or git rm reaches."""
+    or git rm reaches. `sure` leaves out what a find or Get-ChildItem picks by a test that the guard cannot tell."""
     if not files:
         return
     if shell.program == "find":
         if any(shell.text(index) == "-delete" for index in range(1, len(shell.argv))):
-            yield from _find_reaches(context, shell, files, frozenset({"-delete"}), subtree=False)
+            yield from _find_reaches(context, shell, files, frozenset({"-delete"}), subtree=False, sure=sure)
         return
     judged: set[str] = set()  # Folders whose traversal the code below reads by its tests.
     feeds = {id(value.feed): value.feed for values in shell.argv[1:] if values for value in values
@@ -334,9 +341,11 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str]) -> I
         feeds[id(piped)] = piped
     for feed in feeds.values():
         if feed.program == "find" and context.lister(feed):
-            yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=True)
+            yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=True, sure=sure)
         elif context.lists_children(feed):
-            yield from _listed(context, feed, files)
+            if not sure or feed is shell.feed and _LIST_SURE.issuperset(
+                    pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)[0]):
+                yield from _listed(context, feed, files)
         else:
             continue
         judged.update(target.path for target in piped_items(context, feed) if target.path)
