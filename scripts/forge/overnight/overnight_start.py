@@ -380,7 +380,7 @@ def _over(project: Path, how: str, said: str) -> dict[str, Any]:
 def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str]) -> dict[str, Any]:
     """Start the run as a process of its own, which outlives this command, its terminal and the agent that ran it."""
     folder.mkdir(parents=True, exist_ok=True)
-    path, last = folder / _overnight_run.LOG, _unattended.load(folder)
+    path, before = folder / _overnight_run.LOG, (_unattended.load(folder) or {}).get("pid")
     with path.open("wb") as log:
         process = _headless.spawn([sys.executable, str(CLI_PATH), *argv], root, _headless.environment(os.environ),
                                   subprocess.DEVNULL, log, log)
@@ -388,7 +388,8 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
     while True:
         gone, state = process.poll() is not None, _unattended.load(folder)  # In this order, or its last words could be missed.
         if state and state["approved"] == digest:
-            if state["ended"] and state != last:  # One with little to do can be over before the first look at it.
+            # One with little to do can be over before the first look at it. A run that this one ends first keeps its own number.
+            if state["ended"] and state.get("pid") != before:
                 return {**_over(project, state["ended"]["how"], state["ended"]["said"]), "started": True}
             if not state["ended"] and _unattended.running(root):
                 break

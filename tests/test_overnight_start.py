@@ -476,6 +476,15 @@ def test_a_run_that_is_over_before_anyone_looks_has_begun(house, monkeypatch):
     code, said = house.start(*agreed)
     assert code == 0 and said["started"] and said["ended"] == house.state["ended"]["how"] == "complete", said
     assert "overnight report" in said["next_command"]
+    (house.project / BILLING / "status.json").unlink()
+    commit(house.root, "Again")
+    spawn, storage = house.runtime.headless.spawn, house.runtime.storage
+
+    def ends_the_last(*args):  # As a run first does whose time was up right after the command had looked: the last one was cut off.
+        storage.write_json(house.root / ".git/nicodeen/overnight/run.json", {**house.state, "ended": {**house.state["ended"], "how": "stopped"}})
+        return spawn(*args)
+    monkeypatch.setattr(house.runtime.headless, "spawn", ends_the_last)
+    assert house.start(*agreed)[1]["ended"] == "complete"
 
 
 def test_a_run_that_never_began_tells_what_it_said(house, monkeypatch):

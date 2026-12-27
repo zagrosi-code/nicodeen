@@ -12,7 +12,7 @@ from typing import Any
 
 from .shell_words import GuardError
 
-LONGEST_PATH = 32_767 if os.name == "nt" else 4096  # Characters: no system opens a longer path as it stands.
+LONGEST_PATH = 32_767 if os.name == "nt" else 8192  # Characters: no system opens a folder and a word that are longer together.
 TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 # Where temporary files go without them; on a Mac, `mktemp` takes a folder of its own.
 TEMPS = ("/tmp", "/private/tmp", *filter(None, [os.confstr(65537) if sys.platform == "darwin" else None]))

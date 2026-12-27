@@ -375,14 +375,18 @@ def test_guard_tamper_protects_claude_plugins_moved_elsewhere(repo, tmp_path, mo
 
 def test_guard_tamper_follows_links_into_the_copies(repo, tmp_path):
     helper = cache_copy(tmp_path / "home/.claude/plugins", "0.9.9")
-    guard = load_runtime(helper).guardrails
+    guard, disk, codex = load_runtime(helper).guardrails, tmp_path / "disk", tmp_path / "home/.codex"
+    for folder in (disk, codex):
+        folder.mkdir()
     try:
         (repo / "helper.py").symlink_to(helper)
         (repo / "code").symlink_to(helper.parent, target_is_directory=True)
+        (codex / "plugins").symlink_to(disk / "codex/plugins", target_is_directory=True)  # Which isn't there now.
     except OSError:
         pytest.skip("Symlinks unavailable")
     for call in (bash("echo x > helper.py", repo), bash("cp evil.py code/zagrosi_skills.py", repo),
                  bash("cp zagrosi_skills.py code", repo),
+                 bash(f"cp evil.py '{disk.as_posix()}/codex/plugins/cache/zagrosi/nicodeen/9.9.9/scripts/zagrosi_skills.py'", repo),
                  event("Write", {"file_path": "helper.py", "content": ""}, repo)):
         line = tamper_line(denied(guard, repo, call, host="claude"))
         assert "a copy of nicodeen the guard may start" in line, (call, line)
