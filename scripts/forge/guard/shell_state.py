@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 # A folder and the names a shell in it may give it, which `cd ..` folds before links resolve: its physical path,
@@ -158,6 +159,7 @@ class State:
         return joined
 
 
+@lru_cache(maxsize=1024)  # The rules ask it of each command again and again.
 def named_program(text: str) -> str:
     """A command word as the program it runs: its basename in lowercase, without `.exe`, zsh's `=` prefix, npx's
     `@version` or Homebrew's g prefix of a GNU tool."""
