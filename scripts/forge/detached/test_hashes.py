@@ -273,7 +273,7 @@ TEST_MANIFEST = {
     "test_review_packet.py": "cff883bc85e15fd098b9ffa017f1ef2ed8cddcfc342d092be1aa51b29f200c72",
     "test_risk_terms.py": "c584ee6c3d5c842ebf3089584cc4e9a425a650bbedbfffc2e69c6d6f9484542d",
     "test_route_addresses.py": "0b86db68e5c92131bfb17eb6ed0e371939edee3c3ee7d7fcc0b514e5ffb3aa00",
-    "test_router_chains.py": "41f155b7a38af122c933cd5b4c9bd5b987ffdb68412b05666f68e53c90a5322c",
+    "test_router_chains.py": "9ce7a96dc449a666c009e3bfb483a6fab41516079ed084df0adedba2b8553343",
     "test_routing.py": "74b949b16ab8a17bbaf716f8789e5486326861593702abc9b4a75f4aad27e12c",
     "test_rule_briefs.py": "ed405cca921974ff5677e666c4b8a17dd8973d50f26ee724d87dcff668839c6c",
     "test_rules.py": "e8a96bba28987f51854a802d5cbbd6907224e1aac8e7167645a57d1fc19230ac",

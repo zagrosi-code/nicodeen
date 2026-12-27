@@ -672,6 +672,8 @@ def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_n
     ({"Cargo.toml": "[dependencies]\nactix-web = \"4\"\n", "src/main.rs": "async fn main() {\n    let app = App::new().route(\"/list\", web::get().to(list));\n    serve(app);\n}\nfn files() {\n    App::new().service(web::scope(\"/shop\").service(Files::new(\"/"}, ["GET /list"]),
     ({"go.mod": "module shop\n\nrequire github.com/gorilla/mux v1.8.1\n", "main.go": "package main\n\nimport \"github.com/gorilla/mux\"\n\nfunc main() {\n\tr := mux.NewRouter()\n\tr.HandleFunc(\"/list\", list).Methods(\"GET\")\n"
       "\thttp.ListenAndServe(\":80\", r)\n\tr.Host(\"files.shop\").Handler(http.StripPrefix("}, ["GET /list"]),
+    (AXUM | {"src/orders.rs": "use axum::{routing::get, Router};\nuse ::*;\npub fn router() -> Router { Router::new().route(\"/list\", get(list)) }\n",
+             "src/main.rs": "mod orders;\nasync fn main() { serve(Router::new().nest(\"/orders\", orders::router())); }\n"}, ["GET /orders/list"]),
 ])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)

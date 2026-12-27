@@ -196,7 +196,7 @@ class RustPaths:
     def _stars(self, near: str, at: int | None) -> Iterator[list[str]]:
         """The modules of this project of which a file takes all."""
         for way in self._paths(near, "*", at):
-            if (path := self._whole(way, near, at)) and not self._leads(path, near)[1]:
+            if way and (path := self._whole(way, near, at)) and not self._leads(path, near)[1]:  # `use ::*;` names none.
                 yield way
 
     def _given(self, words: list[str], file: str, at: int | None) -> list[Place]:
