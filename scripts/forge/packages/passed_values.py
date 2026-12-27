@@ -34,7 +34,6 @@ DATA, SHARES = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$"
 ASKED = re.compile(r"(?i)dependenc|packagemanager|\brequires\b(?!-)")  # What a manifest asks for by these names is looked up anyway.
 JUST = re.compile(r"\bjust\b")
 PROGRAM = re.compile(r"(?:^|[|;&(`])[ \t]*[\w./-]+(?=[ \t])")  # What a command runs, whose name is no key.
-UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
 
 
 class _Origin(NamedTuple):
@@ -70,8 +69,8 @@ class _Flow(_names.Files):
 
     def __init__(self, now: _one.Project, before: _one.Project, touched: Iterable[str]) -> None:
         super().__init__(now, before, touched)
-        self.takes, self.upstream, self.below, self.calls, self.passes, self.setters, self.reached, self.data, self.fresh, self.new = map(functools.cache, (
-            self._takes, self._upstream, self._below, self._calls, self._passes, self._setters, self._reached, self._data, self._fresh, self._new))
+        self.takes, self.upstream, self.below, self.calls, self.passes, self.setters, self.reached, self.data, self.fresh, self.stands, self.reads, self.new = map(functools.cache, (
+            self._takes, self._upstream, self._below, self._calls, self._passes, self._setters, self._reached, self._data, self._fresh, self._stands, self._reads, self._new))
 
     @functools.cached_property
     def past(self) -> _Flow:
@@ -108,14 +107,19 @@ class _Flow(_names.Files):
         """A changed file, with the first line that is new in it."""
         return _Origin(name, f"{name}:{fresh[0][0]}" if (fresh := self.fresh(name)) else name)
 
+    def _reads(self, text: str, here: str) -> frozenset[str]:
+        """The changed files that some words name where all is about files, and the scripts that name one."""
+        return frozenset(self.find(text, here, read=True).keys() & {*self.touched, *self.scripts})
+
     def _new(self, text: str, name: str) -> list[str]:
         """The files that changed and from which some words of a file read something new, also by a script that they run."""
         file, here = self.file(name), posixpath.dirname(name)
-        said = [text, *(row for used in set(file.variables.used(text)) for _, row in file.rows(used)), *(file.variables.functions.get(word, "") for word in set(re.findall(r"[\w-]+", text)))]  # A variable or a function can stand for the file,
-        written = "\n".join(line for token in set(_names.PATH.findall(text)) if (line := self.paths(name).get(token)))  # and so can the line that writes what is read.
-        named = self.find("\n".join(said), here, read=True).keys() | self.shown(written, here)
+        said = [text, *(row for used in set(file.variables.used(text)) for _, row in file.rows(used))]  # A variable can stand for the file,
+        said += (body for word in set(re.findall(r"[\w-]+", text)) if (body := file.variables.functions.get(word)))  # and so can a function,
+        written = "\n".join({line for token in _names.PATH.findall(text) if (line := self.paths(name).get(token))})  # or the line that writes what is read.
+        named = self.shown(written, here).union(*(self.reads(part, here) for part in said))
         found = {other for other in named & self.touched if self._differs(other, text)}
-        for script in filter(_names.PRINTS.search, named - self.touched):
+        for script in named.intersection(self.scripts):
             code = self.file(script).text
             found |= {other for other in self.shown(code, posixpath.dirname(script)) & self.touched if self._differs(other, code)}
         return sorted(other for other in found - {name} if not _files.lockfile(other))
@@ -127,8 +131,16 @@ class _Flow(_names.Files):
             return False
         known = {key for file in self.data(name) for key in file.variables.setting} if DATA.search(name) or not _names.program(name) else set()
         said = PROGRAM.sub(" ", re.sub(rf"[\w./-]*{re.escape(posixpath.basename(name))}", " ", text))
-        paths = [keys for path in re.findall(r"[\w-]+(?:\.[\w-]+)*", re.sub(r"""[]["']+""", ".", said)) if (keys := [key for key in path.replace("-", "_").split(".") if key in known])]
-        return any(above.union(own).issuperset(keys) for keys in paths for _, above, own in fresh) if paths else not asks
+        paths = {keys for path in re.findall(r"[\w-]+(?:\.[\w-]+)*", re.sub(r"""[]["']+""", ".", said)) if (keys := frozenset(path.replace("-", "_").split(".")) & known)}
+        return any(keys <= row for keys in paths for row in min((self.stands(name)[key] for key in keys), key=len)) if paths else not asks
+
+    def _stands(self, name: str) -> dict[str, list[frozenset[str]]]:
+        """By key, the new lines of a changed file that have it in them or above them, each as all of those keys."""
+        found = defaultdict(list)
+        for _, above, own in self.fresh(name):
+            for key in above | own:
+                found[key].append(above | own)
+        return found
 
     def _takes(self, name: str) -> dict[str, _Taken]:
         """The files with whose values another one goes on."""
@@ -214,14 +226,18 @@ class _Flow(_names.Files):
                 places = [match.span() for match in JUST.finditer(file.text)]
             elif _file.IMAGE.search(other) or _file.MADE.search(other):
                 continue
-            if file.commands.yaml and (given := self.file(other).commands.given):
+            if file.commands.yaml and other.endswith((".yml", ".yaml")) and (given := self.file(other).commands.given):
                 lines = {at for start, _ in places for at in file.step(file.at(start))}
                 found += (_Call(other, key, text, number) for key in given for at in file.variables.setting.get(key, ()) if at in lines for number, text in file.row(key, at))
             elif _names.runs(other) and not _names.ACTION.search(other):
                 named = {key for start, _ in places for key in file.keys.get(file.at(start), ())}  # A variable can stand for the script.
                 places = places + [match.span() for key in named for match in re.finditer(rf"\$\{{?{re.escape(key)}\b", file.text)]
-                ends = {file.stop(start): start for _, start in sorted(places) if not _file.COPIES.match(file.text, file.begin(start))}  # The last place in a command, as in `docker run -v ./setup.sh:/setup.sh image /setup.sh ruff`.
-                found += (_Call(other, WORDS, " ".join(file.text[file.begin(start) if "xargs" in file.text[file.begin(start):start] else start:end].replace(JOINED, " ").split()).strip("\"' "), file.line(start)) for end, start in ends.items())
+                said = dict[int, slice]()  # By its end, what stands behind the last place in a command, as in `docker run -v ./setup.sh:/setup.sh image /setup.sh ruff`, or once a whole line in which `xargs` stands before it.
+                for _, start in sorted(places):
+                    begins, stop = file.begin(start), file.stop(start)
+                    if not _file.COPIES.match(file.text, begins):
+                        said |= {-begins: slice(begins, stop)} if "xargs" in file.text[begins:start] else {stop: slice(start, stop)}
+                found += (_Call(other, WORDS, " ".join(file.text[part].replace(JOINED, " ").split()).strip("\"' "), file.line(part.start)) for part in said.values())
         if theirs := {function: other for other in self.upstream(name, code=True)[1:] for function in self.file(other).commands.functions}:
             for number, line in zip(file.variables.numbers, file.variables.lines):
                 found += (_Call(theirs[word], f"{WORDS}{word}", " ".join(line.split()), number) for word in theirs.keys() & set(re.findall(r"[\w-]+", line)))
@@ -316,17 +332,17 @@ class _Flow(_names.Files):
         parts = {part for part in variable.lower().split("_") if part not in ("", "version")} | {variable.lower()}
         return any(key.lower() in parts for _, above, own in self.fresh(name) for key in (own if own != {"version"} else above))
 
-    def keeps(self, name: str, taken: _Taken, variable: str) -> bool:
+    def keeps(self, name: str, other: str, variable: str) -> bool:
         """Whether the value of a variable that a file takes in from another one may count there: not if the first that it says behind that is one of its own."""
-        file = self.file(name)
-        return (taken.names is None or variable in taken.names) and not (file.own(variable) and taken.line < file.variables.numbers[file.words[variable]])
+        file, taken = self.file(name), self.takes(name)[other]
+        return (self.file(other).shares(variable) if taken.names is None else variable in taken.names) and not (file.own(variable) and taken.line < file.variables.numbers[file.words[variable]])
 
     def gets(self, name: str, other: str, variable: str) -> bool:
         """Whether the value of a variable in one file may be the one in another that it runs or takes in."""
         file = self.file(other)
         if _file.IMAGE.search(other) and "{{" not in file.commands.wrote.get(variable, ""):  # Whoever fills in a template gives that.
             return variable in file.arguments and any(flow.file(name).builds_with(variable) for flow in (self, self.past))
-        return variable not in file.commands.given and (not file.own(variable) or _file.MADE.search(other) is not None and variable in self.file(name).making)
+        return self.file(name).shares(variable) and variable not in file.commands.given and (not file.own(variable) or _file.MADE.search(other) is not None and variable in self.file(name).making)
 
     def told(self) -> Iterator[tuple[_Origin, str, _beside.Install, int]]:
         """The commands that may go by something new in another file, each with that."""
@@ -344,7 +360,7 @@ class _Flow(_names.Files):
             waiting += ((name, other, up, origin) for other in sorted(self.setters(name).get(variable, ())))
             waiting += ((other, key, False, origin) for other, key in sorted(self.passes(name).get(variable, ())))
             if not variable.startswith(WORDS):
-                waiting += ((other, variable, True, origin) for other in (self.readers.get(name, ()) if up else ()) if self.keeps(other, self.takes(other)[name], variable))
+                waiting += ((other, variable, True, origin) for other in (self.readers.get(name, ()) if up else ()) if self.keeps(other, name, variable))
                 waiting += ((other, variable, False, origin) for other in self.below(name) if self.gets(name, other, variable))
 
     def moved(self, origin: _Origin, name: str) -> bool:
@@ -377,17 +393,17 @@ def news(now: _one.Project, before: _one.Project, files: Iterable[str], only: st
     top, root = now.rest[0].root, now.root.resolve()
     here = root.relative_to(top).as_posix()
     flow = _Flow(now.rest[0], before.rest[0], ((root / file).relative_to(top).as_posix() for file in files
-                               if not UNREAD.search(file) and not _files.lockfile(file) and not {*_files.FIXTURES, "node_modules"} & set(file.split("/"))))
-    sure, maybe = defaultdict(dict), defaultdict[str, tuple[set[str], dict[str, str]]](lambda: (set(), {}))
+                               if not _names.UNREAD.search(file) and not _files.lockfile(file) and not {*_files.FIXTURES, "node_modules"} & set(file.split("/"))))
+    said = defaultdict[tuple[str, str], tuple[set[str], dict[str, None]]](lambda: (set(), {}))  # By variable, or by file where none is sure, the changed places and those of the commands.
+    commands = dict[str, tuple[_file.File, _beside.Install]]()
     for origin, name, one, line in flow.told():
         if only in ("", one.ecosystem):
-            place, shown = posixpath.relpath(flow.file(name).place(line), here), _shown(flow.file(name), one)
-            if flow.sure(origin, name, line, one):
-                sure[posixpath.relpath(origin.place, here), origin.name].setdefault(place, shown)
-            else:
-                maybe[origin.file][0].add(posixpath.relpath(origin.place, here))
-                maybe[origin.file][1].setdefault(place, shown)
-    said = [(f"{place} changes {name}, by which", "", places) for (place, name), places in sure.items()]
-    said += ((f"{min(origins, key=lambda place: (len(place), place))} changed, and", " by what may come from there", places) for origins, places in maybe.values())
-    for begins, ends, places in said:
-        yield f"{begins} {_wording.some(list(places), 3)} {'installs' if len(places) == 1 else 'install'}{ends} (`{next(iter(places.values()))}`)"
+            begins, place = (posixpath.relpath(place, here) for place in (origin.place, flow.file(name).place(line)))
+            commands.setdefault(place, (flow.file(name), one))
+            origins, places = said[(begins, origin.name) if flow.sure(origin, name, line, one) else (origin.file, "")]
+            origins.add(begins)
+            places[place] = None
+    shown = functools.cache(lambda place: _shown(*commands[place]))
+    for (_, name), (origins, places) in sorted(said.items(), key=lambda item: not item[0][1]):
+        begins, ends = (f"changes {name}, by which", "") if name else ("changed, and", " by what may come from there")
+        yield f"{min(origins, key=lambda place: (len(place), place))} {begins} {_wording.some(list(places), 3)} {'installs' if len(places) == 1 else 'install'}{ends} (`{shown(next(iter(places)))}`)"

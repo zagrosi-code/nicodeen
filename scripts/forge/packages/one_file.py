@@ -34,13 +34,14 @@ READS = re.compile(rf"(?:(?<!\$)\$+|<)\(({_DEEP})|`([^`\n]*)`|(?<!<)<[ \t]*([^\s
 KEEPS = re.compile(r"(?i)\bget-content\b|\bfor[ \t]+/f\b|^\s*(?:function\s+)?[\w-]+\s*\(\)")  # Where all is about the value: in PowerShell, in a batch file and in a function.
 WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvariable|exportVariable|setOutput")  # By this, a workflow goes on with a value.
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
+SHARED, KEY = re.compile(r"(?i)env|var|arg|param|subst|&"), re.compile(r"""([\w.-]+)["']?:(?=\s|$)""")  # Keys in YAML below which others are variables, or an anchor, by which a block can stand in such a place.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 MAKING = re.compile(r"\b(?:g?make|MAKE|just|task)\b([^\n;&|]*)")  # What make is told, whose variables count for more than those in its file.
 SEVERAL = re.compile(r"""\w<<["']?(\w+)""")  # Where a value for GitHub begins that goes on up to this word.
 LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
-NEAR, BODY = 1000, 4000  # How many signs around a command may belong to it, and how many lie between the two ends of a loop.
+NEAR, BODY = 1000, 4000  # How many signs around a command may belong to it, and how many lie between the two ends of a loop, or on a line that is taken apart.
 
 
 class File:
@@ -58,7 +59,7 @@ class File:
             text = BARE.sub(r"\1${\2}", text)
         self.commands = _beside.Commands(text.replace("%~dp0", ""), name.endswith((".yml", ".yaml")))  # The folder of a batch file, as others say `./`.
         self.text = self.commands.text
-        self.value, self.rows, self.uses, self.sources, self.own = map(functools.cache, (self._value, self._rows, self._uses, self._sources, self._own))
+        self.value, self.rows, self.uses, self.read, self.sources, self.own = map(functools.cache, (self._value, self._rows, self._uses, self._read, self._sources, self._own))
 
     @property
     def variables(self) -> _beside.Variables:
@@ -126,8 +127,11 @@ class File:
         return [row for at in self.variables.setting.get(name, ()) for row in self.row(name, at)]
 
     def row(self, name: str, at: int) -> Iterator[tuple[int, str]]:
-        """The same for one of its places, without the name and without what the line sets behind it. `ARG TOOLS` gives no value."""
+        """The same for one of its places, without the name and without what the line sets behind it, unless that is very long. `ARG TOOLS` gives no value."""
         (number, line), *below = self.value(at)
+        if len(line) > BODY:
+            yield from self.value(at)
+            return
         word = r"(?<![\w.-])" + re.escape(name).replace("_", r"[\W_]") + r"(?![\w-])"
         places = [match.end() for match in re.finditer(word + r"""["']?[ \t]*(?:[:?+]?=(?!=)|:|in[ \t])""", line)] or [match.end() for match in [re.search(word, line)] if match] or [0]
         rows = [(number + line.count(JOINED, 0, place), line[place:match.start() if (match := NEXT.search(line, place)) and place else len(line)]) for place in places]
@@ -157,6 +161,25 @@ class File:
                 found |= not _registries.PROGRAM.search(self.name) and self.keys.get(at) or self.variables.setting.keys()
         return found
 
+    def shares(self, name: str) -> bool:
+        """Whether another file may have a variable from this one, which may have it from others itself."""
+        return name in self.shared or name not in self.variables.setting
+
+    @functools.cached_property
+    def shared(self) -> set[str]:
+        """The names that this file sets for others too. In YAML, a key such as `version` is none, but for one below `env` and the like."""
+        if not self.commands.yaml:
+            return {*self.variables.setting}
+        found, above = set[str](), [(-1, False)]
+        for at, line in enumerate(self.variables.lines):
+            while above[-1][0] >= _key(line):
+                above.pop()
+            shared = above[-1][1]
+            mere = set() if shared else {re.sub(r"\W", "_", key) for key in KEY.findall(line)}.difference(re.findall(r"(\w+)=", line))
+            found |= self.keys.get(at, set()) - mere
+            above.append((_key(line), shared or SHARED.search(line) is not None))
+        return found
+
     def _own(self, name: str) -> bool:
         """Whether the first that this file says about a variable is a plain value for it, above all branches, loops and functions, so that one from around never counts."""
         at = self.words.get(name, len(self.variables.lines))
@@ -183,7 +206,7 @@ class File:
         above = next((line for line in reversed(lines[:places[0]]) if _deep(line) < _deep(lines[places[0]])), "") if self.commands.yaml else "env:"
         return self.variables.numbers[places[0]] if re.fullmatch(r"(?:env|variables):[ \t]*", above) else 0
 
-    def read(self, at: int) -> str:
+    def _read(self, at: int) -> str:
         """The words of the commands by whose output a line sets a variable."""
         line = self.variables.lines[at]
         if KEEPS.search(line) or SEVERAL.search(line):

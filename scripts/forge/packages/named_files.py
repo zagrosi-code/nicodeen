@@ -25,6 +25,7 @@ PATH = re.compile(r"(?:\$\w+(?=/))?(/?[\w.-]+(?:/[\w.-]+)*)")  # Without the var
 MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*)[\w./${}*-]*")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`.
 PRINTS = re.compile(r"\.(?:sh|bash|zsh|ps1|cmd|bat|[cm]?[jt]s|py|rb)$|(?:^|/)(?:bin|ci|scripts?|tools)/[^/.]+$")  # Scripts whose output others may read,
 SHOWS = re.compile(r"(?:\b(?:cat|cut|grep|head|sed|sort|tail|tr)\b|<)[^\n;|&)]*")  # and where one reads a file whatever that is called.
+UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
 LONGEST = 300  # How many signs a path may have.
 # Files that a program finds by itself in the folder where it runs, each with words that say so.
 FOUND = [(re.compile(file), set(words.split())) for file, words in (
@@ -86,11 +87,11 @@ class Files:
 
     @functools.cached_property
     def known(self) -> dict[str, list[list[str]]]:
-        """The files that may hold commands, those that changed, the scripts that name one of those, and what all these name, by their names without the folders."""
+        """The files that may hold commands, those that changed, the scripts that name one of those, and the files with values that all these name, by their names without the folders."""
         commit, found = self.now.commit, defaultdict(list)
         listed = _provenance.git_bytes(self.now.root, *(("ls-tree", "-r", "-z", "--name-only", commit) if commit else ("ls-files", "-z")))
         said = {token.rpartition("/")[2] for name in self.touched.union(self.near) if holds(name) for token in PATH.findall(self.file(name).text)}
-        names = {name for part in (listed or b"").split(b"\0") if holds(name := os.fsdecode(part)) or posixpath.basename(name) in said}
+        names = {name for part in (listed or b"").split(b"\0") if holds(name := os.fsdecode(part)) or posixpath.basename(name) in said and not (program(name) or UNREAD.search(name))}
         for name in sorted(names.union(self.touched, self.scripts)):
             found[posixpath.basename(name)].append(name.split("/"))
         return found
@@ -174,8 +175,8 @@ class Files:
             parts.pop(0)
         if "*" not in "".join(parts) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
             return []
-        shapes = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)]
-        return ["/".join(own) for word, places in self.known.items() if shapes[0].fullmatch(word)
+        shapes, ends = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)], parts[-1].rpartition("*")[2]
+        return ["/".join(own) for word, places in self.known.items() if word.endswith(ends) and shapes[0].fullmatch(word)
                 for own in places if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
 
     def _named(self, name: str) -> dict[str, list[tuple[int, int]]]:
