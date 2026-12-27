@@ -476,15 +476,28 @@ def test_a_run_that_is_over_before_anyone_looks_has_begun(house, monkeypatch):
     code, said = house.start(*agreed)
     assert code == 0 and said["started"] and said["ended"] == house.state["ended"]["how"] == "complete", said
     assert "overnight report" in said["next_command"]
-    (house.project / BILLING / "status.json").unlink()
-    commit(house.root, "Again")
-    spawn, storage = house.runtime.headless.spawn, house.runtime.storage
+
+
+def test_a_start_tells_its_own_run_from_the_last_one(house, monkeypatch):
+    agreed = house.approved()
+    house.begin(*agreed)
+    assert house.over()
+    spawn, storage, path = house.runtime.headless.spawn, house.runtime.storage, house.root / ".git/nicodeen/overnight/run.json"
 
     def ends_the_last(*args):  # As a run first does whose time was up right after the command had looked: the last one was cut off.
-        storage.write_json(house.root / ".git/nicodeen/overnight/run.json", {**house.state, "ended": {**house.state["ended"], "how": "stopped"}})
+        storage.write_json(path, {**house.state, "ended": {**house.state["ended"], "how": "stopped"}})
         return spawn(*args)
-    monkeypatch.setattr(house.runtime.headless, "spawn", ends_the_last)
-    assert house.start(*agreed)[1]["ended"] == "complete"
+
+    def over_at_once(*_):  # In a container, where every run gets the same pid.
+        storage.write_json(path, {**house.state, "started_at": storage.now_iso()})
+        return subprocess.Popen([sys.executable, "-c", ""])
+    for begins in (ends_the_last, over_at_once):
+        (house.project / BILLING / "status.json").unlink()
+        commit(house.root, "More to do")
+        monkeypatch.setattr(house.runtime.headless, "spawn", begins)
+        said = house.start(*agreed)[1]
+        assert said.get("started") and said.get("ended") in (None, "complete"), said
+        assert house.over() and house.state["ended"]["how"] == "complete"
 
 
 def test_a_run_that_never_began_tells_what_it_said(house, monkeypatch):

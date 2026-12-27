@@ -96,7 +96,9 @@ def test_whatever_else_the_users_settings_allow_is_refused(judged, command, show
 def test_a_refusal_repeats_no_long_script(judged):
     """The session would read all of it again, and the user in the morning."""
     said = judged("node -e '" + "show(1); " * 9_000 + "'")
-    assert "unattended: `node -e 'show(1); show(1); " in said and "...` is not among the commands approved" in said and len(said) < 1_000
+    assert "unattended: `node -e " in said and "show(1); show(1); " in said and len(said) < 1_000
+    assert "...` is not among the commands approved" in said
+    assert "import app\napp.seed()" in judged("python3 -c 'import app\napp.seed()'")  # A short one stays as the user could allow it.
 
 
 @pytest.mark.parametrize("command", [

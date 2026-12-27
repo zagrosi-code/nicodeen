@@ -79,6 +79,10 @@ def bash_brackets(pattern: str) -> str:
     """A bash glob's bracket expressions as fnmatch reads them: one negated with `^` as with `!`, and a POSIX
     class, equivalence class or collating symbol as the characters it may match, ASCII ones exactly and, outside a
     negated bracket, any past ASCII a locale may add, so the guard matches at least what bash matches."""
+    return "\0".join(map(_bash_brackets, pattern.split("\0")))  # None goes on past a NUL.
+
+
+def _bash_brackets(pattern: str) -> str:
     out, index, last = [], 0, pattern.rfind("]")
     while index < len(pattern):
         if index > last or not (found := _BRACKET.match(pattern, index)):  # Else each `[` that stays open is read to the end.

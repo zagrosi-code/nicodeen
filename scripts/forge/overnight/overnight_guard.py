@@ -15,6 +15,7 @@ import re
 import shlex
 from typing import Any, NamedTuple
 
+from ..core import redaction as _redaction
 from ..core import wording as _wording
 from ..guard import guard_data as _guard_data
 from ..guard import guard_secrets as _guard_secrets
@@ -97,6 +98,11 @@ def runs(root: Path, command: list[str], start: Path, others: Sequence[Path] | N
                 for shell in context.commands]
     except GuardError:  # No shell could run that either.
         return [(command, [], None)]
+
+
+def _shown(command: str) -> str:
+    """A command as the session and the morning's report name it: word for word, as `--allow` takes it, but for a long one."""
+    return _redaction.redact(command) if len(command) <= 200 else _wording.brief(command, 200)
 
 
 def refused(context: Context) -> Iterator[tuple[str, str]]:
@@ -183,7 +189,7 @@ class Night:
                 yield NOWHERE
             elif place and (not self.context.inside(place, self.root) and not self.context.in_temp(place, strict=False)
                             or self._among(self.others, place)):
-                yield Beyond(shlex.join(filter(None, words)), f"that command was approved for {self.root}, not for {place}", "run it there")
+                yield Beyond(_shown(shlex.join(filter(None, words))), f"that command was approved for {self.root}, not for {place}", "run it there")
             if shell.program == "git" and not part:
                 yield from self._git(shell, approved)
         elif shell.program == "git":
@@ -193,8 +199,8 @@ class Night:
         elif not (self._boxed(words) or not words or _known(shell, words[0]) or self._is_helper(shell, words) or words in OWN_VERSION
                   or len(words) == 2 and words[1] in VERSION and shell.program == words[0]):
             first = self._begins(words)
-            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _wording.brief(
-                _wording.pretty_command([word or "…" for word in words[:first + 3]]), 200)
+            shown = _guard_data.emptied([*filter(None, words)], self._reads(shell)) or _shown(
+                _wording.pretty_command([word or "…" for word in words[:first + 3]]))
             unclear = first and any(word is None or _words.NEXT in word for word in _given(shell, words, first)[first:])
             yield Beyond(shown, f"`{shown}` is not among the commands approved for this run: {_unattended.listed(self.allowed)}",
                          (f"{_unattended.IN_FULL}. Or" if unclear else "the user starts the next run with --allow for it. Nobody can now, "

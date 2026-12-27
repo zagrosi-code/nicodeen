@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
-from .guard_context import Context
+from .guard_context import Context, once
 from .guard_git import GitCall, git_lines
 from .guard_git_options import (BRANCH_ALIASES, BRANCH_MODES, PUSH_ALIASES, REBASE_NAMES, REBASE_VALUES, branch_pairs,
                                 negatable, push_pairs, rewriter_pairs, rewriter_parts, settled_options)
@@ -54,6 +54,7 @@ def _derived(start: str | None) -> str | None:
     return name if slash else ""
 
 
+@once
 def _moved(context: Context, call: GitCall) -> tuple[Head, bool] | None:
     """Where a Git command may move HEAD: to a branch it names, creates or renames to, to the branch a stopped rebase
     returns to, or to one the guard cannot name, and whether it surely does once it succeeds. A checkout of one name
@@ -122,6 +123,7 @@ def _rebased(context: Context, call: GitCall) -> Head | None:
     return None
 
 
+@once
 def _repository(context: Context, call: GitCall) -> str | None:
     """The repository whose branches a Git command reads and moves, which its work trees share; None where the guard
     cannot tell or outside Git."""
@@ -348,6 +350,7 @@ def _mapped(spec: str, ref: str, *, back: bool = False) -> str | None:
     return into.replace("*", ref[len(head):len(ref) - len(tail)], 1)
 
 
+@once
 def git_settings(context: Context, call: GitCall) -> dict[str, list[str]]:
     """The Git settings a command reads, each with its values in order."""
     config: dict[str, list[str]] = {}

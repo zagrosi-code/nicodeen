@@ -107,12 +107,19 @@ class ShellPaths:
         return self.path.join(self._follow(head), tail)
 
     def _follow(self, path: str) -> str:
-        """An absolute path with its links resolved, looked up once for a call. One that is too long to open, as a picture's
-        base64 looks with a folder at every slash, is read as a program that folds it first would."""
+        """An absolute path with its links resolved, looked up once for a call."""
         if path not in self._followed:
-            short = path if len(path) <= LONGEST_PATH else self.path.normpath(path)
-            self._followed[path] = self.path.realpath(short) if len(short) <= LONGEST_PATH else short
+            self._followed[path] = self._real(path)
         return self._followed[path]
+
+    def _real(self, path: str) -> str:
+        """As the system resolves it. None opens what lies past LONGEST_PATH characters, so nothing is looked up there, as for
+        each slash in a picture's base64, unless a `..` may lead back."""
+        if (len(path) > LONGEST_PATH and not re.search(r"[\\/]\.\.(?:[\\/]|$)", path)
+                and len(folded := self.path.normpath(path)) > LONGEST_PATH):
+            cut = folded.rfind(self.path.sep, 0, LONGEST_PATH) + 1
+            return self.path.join(self._follow(folded[:cut]), folded[cut:])
+        return self.path.realpath(path)
 
     def remote(self, path: str) -> bool:
         """A Windows UNC path, compared as written: resolving or globbing it would wait on the network."""
@@ -190,8 +197,11 @@ class ShellPaths:
         if self.remote(name):
             return name
         logical, real = name, (physical := self._follow(name))
-        while physical != name and self.key(self._follow(logical)) == self.key(real):
-            parent, real_parent = self.path.dirname(logical), self.path.dirname(real)
+        while physical != name:
+            (parent, last), (real_parent, real_last) = self.path.split(logical), self.path.split(real)
+            # Where both end with the same name, they lead to one folder if those above do.
+            if not (last and self.key(last) == self.key(real_last)) and self.key(self._follow(logical)) != self.key(real):
+                break
             if parent == logical or real_parent == real:  # A root.
                 return physical if parent == logical and real_parent == real else name
             logical, real = parent, real_parent

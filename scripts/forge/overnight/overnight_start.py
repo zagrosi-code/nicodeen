@@ -377,10 +377,15 @@ def _over(project: Path, how: str, said: str) -> dict[str, Any]:
     return {"success": how != "error", "ended": how, "said": said, "next_command": _report(project)}
 
 
+def _mark(state: dict[str, Any] | None) -> tuple[Any, ...]:
+    """What tells one run from another, also in a container, which gives every run the same pid."""
+    return (state.get("pid"), state["started_at"]) if state else ()
+
+
 def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str]) -> dict[str, Any]:
     """Start the run as a process of its own, which outlives this command, its terminal and the agent that ran it."""
     folder.mkdir(parents=True, exist_ok=True)
-    path, before = folder / _overnight_run.LOG, (_unattended.load(folder) or {}).get("pid")
+    path, last = folder / _overnight_run.LOG, _mark(_unattended.load(folder))
     with path.open("wb") as log:
         process = _headless.spawn([sys.executable, str(CLI_PATH), *argv], root, _headless.environment(os.environ),
                                   subprocess.DEVNULL, log, log)
@@ -388,8 +393,7 @@ def _detach(root: Path, project: Path, folder: Path, digest: str, argv: list[str
     while True:
         gone, state = process.poll() is not None, _unattended.load(folder)  # In this order, or its last words could be missed.
         if state and state["approved"] == digest:
-            # One with little to do can be over before the first look at it. The last run, which it may have to end first, had another pid.
-            if state["ended"] and state.get("pid") != before:
+            if state["ended"] and _mark(state) != last:  # One with little to do can be over at once, or have to end the last one first.
                 return {**_over(project, state["ended"]["how"], state["ended"]["said"]), "started": True}
             if not state["ended"] and _unattended.running(root):
                 break

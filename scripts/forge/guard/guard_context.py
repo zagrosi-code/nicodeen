@@ -10,7 +10,7 @@ from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cached_property, wraps
-from typing import Any, TypeVar
+from typing import Any, TypeVar, TypeVarTuple
 
 from ..core import policy as _policy
 from .guard_config import load_config
@@ -24,6 +24,7 @@ from .shell_targets import Target
 PLAINLY = "run it again with the values, paths and folders written out and Git in a call of its own; otherwise "
 
 T = TypeVar("T")
+About = TypeVarTuple("About")
 
 
 def sentence(text: object) -> str:
@@ -41,13 +42,14 @@ class Finding:
     allow: tuple[str, ...] = ()
 
 
-def once(find: Callable[[Context], T]) -> Callable[[Context], T]:
-    """For what several rules ask of a call: found the first time, then kept with the context."""
+def once(find: Callable[[Context, *About], T]) -> Callable[[Context, *About], T]:
+    """For what several rules ask of a call, or of one Git command in it: found the first time, then kept with the context."""
     @wraps(find)
-    def kept(context: Context) -> T:
-        if find not in context.found:
-            context.found[find] = find(context)
-        return context.found[find]
+    def kept(context: Context, *about: *About) -> T:
+        key = (find, *map(id, about))
+        if key not in context.found:
+            context.found[key] = find(context, *about), about  # Both, for an object that is gone leaves its id to others.
+        return context.found[key][0]
 
     return kept
 
@@ -58,7 +60,7 @@ class Context(GitReader):
     def __init__(self, event: dict[str, Any], target_dir: str | os.PathLike[str], host: str | None = None):
         self.config = load_config(target_dir)
         super().__init__(event, target_dir, host)
-        self.found: dict[Callable[..., Any], Any] = {}  # What `once` keeps.
+        self.found: dict[tuple[Any, ...], tuple[Any, tuple[Any, ...]]] = {}  # What `once` keeps.
         self.inodes: dict[str, set[tuple[int, int]]] = {}
         self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
         self.anchors: dict[str, tuple[tuple[int, int] | None, tuple[str, ...]]] = {}
