@@ -58,6 +58,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
     f"for w in done login; do git worktree remove --force {WORK}/$w; done",
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d -exec git worktree remove --force {{}} \\;",
     f"find {WORK} -mindepth 1 -maxdepth 1 -print0 | xargs -0 -n1 git worktree remove --force",
+    f"find {WORK} -mindepth 1 -maxdepth 1 -exec rm -rf {{}}/build {{}} \\;", f"find {WORK} -mindepth 1 -maxdepth 1 | xargs -I% rm -rf %",
     "git clean -ffdx", "git clean -f -d -x --force", "git clean -ffdX", "git -C .claude clean -qffdx", f"git clean -ffx {WORK}",
     "git clean -ffdx -e build", "git clean -ffdx {.claude,build}",
 ])
@@ -98,6 +99,9 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     f"ls {WORK}/login", f"grep -r x {WORK}",
     f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec git worktree remove --force {{}} \\;", f"find {WORK}/login -type l -delete",
     f"find {WORK}/login -mindepth 1 -type d -exec rm -rf {{}} +",
+    # What a find hands on is only the start of these names.
+    f"find {WORK} -mindepth 1 -maxdepth 1 -type d -exec rm -rf {{}}/node_modules \\;", f"find {WORK} -maxdepth 1 | xargs -I{{}} rm -rf {{}}/build",
+    f"find {WORK} -mindepth 1 -maxdepth 1 | xargs -I% rm -rf %/build %/dist", f"find {WORK} -maxdepth 1 -exec git worktree remove --force {{}}/x \\;",
     # Without -r a folder stays, with what is in it.
     f"rm -f {WORK}/login", f"rm -f {WORK}/*", f"rm $FLAGS {WORK}/login", f"find {WORK} -type d -exec rm -f {{}} +",
     f"find {WORK} -name login | xargs rm -f",

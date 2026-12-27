@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .guard_context import Context, path_below
 from .guard_delete import deleted_targets
@@ -385,6 +385,9 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
     a find feeding it or Get-ChildItem piping to it may pick, and what a recursive delete, rsync --delete, del /s
     or git rm reaches. `sure` leaves out what the guard cannot tell, such as what a find picks by -mtime, and what a
     delete without -r leaves in folders."""
+    if sure:  # Of `{}/build` only the start is known, the folder that a find hands on.
+        shell = replace(shell, argv=[None if values and any(value.feed is not None and value.text != "{}" for value in values) else values
+                                     for values in shell.argv])
     targets = deleted_targets(context, shell) if files else []
     subtree = not (sure and any(target.flat for target in targets))
     if not (files := files if subtree else [path for path in files if not os.path.isdir(path)]):
