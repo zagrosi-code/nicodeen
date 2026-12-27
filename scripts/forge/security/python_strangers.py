@@ -25,6 +25,14 @@ def _depending(node: ast.AST | None) -> Iterator[ast.Call]:
     return (one for one in ast.walk(node) if isinstance(one, ast.Call) and last(one.func) in DEPENDS) if node else iter(())
 
 
+def _statements(tree: ast.Module) -> Iterator[ast.AST]:
+    """Everything in a file but its expressions, which are most of it."""
+    left: list[ast.AST] = [tree]
+    for node in left:
+        yield node
+        left += (one for field in ("body", "handlers", "orelse", "finalbody", "cases") if isinstance(held := getattr(node, field, None), list) for one in held)
+
+
 class Strangers:
     """The functions of a project, as somebody who is not signed in meets them."""
 
@@ -45,7 +53,7 @@ class Strangers:
                     tree = ast.parse(self.sources.read(file).text)
             except (SyntaxError, ValueError, RecursionError, MemoryError):
                 return found
-            for node in ast.walk(tree):
+            for node in _statements(tree):
                 if isinstance(node, (*FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign, ast.Expr)):
                     found.setdefault(node.lineno, node)
             types.update((last(node.targets[0]), node.value) for node in tree.body if isinstance(node, ast.Assign))
@@ -60,6 +68,7 @@ class Strangers:
     def span(self, file: str, node: ast.expr | ast.arg) -> tuple[int, int]:
         return self.at(file, node.lineno, node.col_offset), self.at(file, node.end_lineno, node.end_col_offset)
 
+    @functools.cache
     def find(self, file: str, node: ast.AST) -> tuple[ast.stmt | None, str]:
         """What a name, `auth.get_user`, stands for in this project, with its file."""
         word = ast.unparse(node) if isinstance(node, (ast.Name, ast.Attribute)) else ""
