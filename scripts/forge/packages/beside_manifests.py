@@ -72,14 +72,21 @@ SETS = re.compile("|".join((
     r'\bENV[ \t]+(\w+)[ \t]|\b(?:ARG|variable)[ \t]+"?(\w+)',  # Lines of an image, of which `ARG TOOLS` says that whoever builds it gives the value, and of a bake file.
     r"""\b(?:exportVariable|setOutput|SetEnvironmentVariable|(?:put|set)env)\([ \t]*["']?(\w+)["']?[ \t,]|\[["'](\w+)["']\][ \t]*=(?!=)""",  # What code calls for that, and `os.environ["TOOLS"] = "ruff"`.
     r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)",  # Other shells, and what a script prints for Azure or GitHub to read.
-    r"""\bfor[ \t]+(?:/\w+[ \t]+)*(?:"[^"\n]*"[ \t]+)?\$\{(\w+)\}[ \t]+in\b|(?<![\w$-])([A-Za-z_][\w-]*)<<\w""")))  # A loop of a batch file, and a value of several lines for GitHub: `TOOLS<<EOF`.
+    r"""\bfor[ \t]+(?:/\w+[ \t]+)*(?:"[^"\n]*"[ \t]+)?\$\{(\w+)\}[ \t]+in\b|(?<![\w$-])([A-Za-z_][\w-]*)<<\w""",  # A loop of a batch file, a value of several lines for GitHub, `TOOLS<<EOF`,
+    r"(?:^|[;&\x1f])[ \t]*(?:function[ \t]+)?([\w-]+)[ \t]*\(\)")))  # and a function, whose output `$(tools)` stands for.
 ITEM, VALUE = re.compile(r"""(?i)[ \t]*(?:- +)?(?:name|key):[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"(?i)[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
 # In YAML, blocks whose keys name jobs, services and the like, which are no variables, and such a key.
 THINGS, NAME = re.compile(r"""[ \t]*["']?(?:commands|executors|jobs|services|tasks|workflows)["']?:[ \t]*"""), re.compile(r"""[ \t]*["']?[\w.-]+["']?:[ \t]*(?:&[\w-]+[ \t]*)?""")
 QUOTED = re.compile(r"""(?<!\\)"(?:[^"\\]|\\.)*"|(?<![A-Za-z])'[^']*'""")  # An apostrophe inside a word is no quote.
 LONGEST = 200  # Lines of the longest value that is taken apart.
-# What stands for a value in workflows and justfiles, for CircleCI, in batch files, and for make and Azure.
-EXPRESSION = re.compile(r"\$?\{\{((?:[^{}\n]|\{\w*\})*)\}\}|<<[ \t]*([A-Za-z]\w*\.[\w.-]+)[ \t]*>>|%([A-Za-z_]\w+)%|%%([A-Za-z])\b|%(\d)(?![\w%])|\$\(([\w.-]+)\)")
+# What stands for a value in workflows and justfiles, for CircleCI, for GitLab, in batch files, for tox, and for make and Azure.
+EXPRESSION = re.compile(r"\$?\{\{((?:[^{}\n]|\{\w*\})*)\}\}|<<[ \t]*([A-Za-z]\w*\.[\w.-]+)[ \t]*>>|\$\[\[[ \t]*([\w.-]+)[^\]\n]*\]\]"
+                        r"|%([A-Za-z_]\w+)%|!([A-Za-z_]\w+)!|%%([A-Za-z])\b|%~?([1-9])(?![\w%])|(?<=[ \t\"])%(\*)|(?<!\$)\{env:(\w+)[^{}\n]*\}|\$\(([\w.-]+)\)")
+# The words of a call, as one variable: `@` for a script, and `@install` for a function of that name. What stands for one of them or for all, and where PowerShell names them.
+WORDS, CALLED = "@", re.compile(r"[1-9@*]|OPTARG|args")
+SPOKEN = re.compile(rf"\$(\{{?)((?:{CALLED.pattern})(?!\w))|(?i:\b(?:param|function[ \t]+[\w-]+)[ \t]*\(((?:[^()]|\([^()]{{0,200}}\)){{0,999}})\))")
+# Where a function begins, also one of make or a label of a batch file, and how many signs one may have.
+FUNCTION, BODY = re.compile(r"(?m)(?:^([ \t]*)|[;&\x1f][ \t]*|\bRUN[ \t]+)(?:(?:function|define)[ \t]+([\w-]+)|([\w-]+)[ \t]*\(\)|:([\w-]+)[ \t]*$)"), 4000
 REFERENCE = re.compile(r"(?<![\w.'-])([A-Za-z_][\w-]*)((?:\.[\w-]+)+)")  # `matrix.tool` in such an expression.
 GIVES = {"inputs", "outputs", "parameters"}  # What another file may give there: whoever uses an action or a workflow, or the one that is used.
 ELSEWHERE = {"github", "job", "runner", "secrets", "strategy", "vars"}  # What no line of a workflow sets, but for the inputs in `github.event`.
@@ -192,17 +199,17 @@ def _commands(text: str, ours: Callable[[str], bool], yaml: bool = False) -> Ite
     """What commands fetch: packages, addresses, and variables that may stand for one, each with its ecosystem and its line."""
     commands = Commands(text, yaml)
     for one in commands.installs:
-        for word, line in one.words:
+        for word, line, _ in one.words:
             if not (one.said["own"] and ours(word)):
                 yield one.ecosystem, " ".join((word, *(commands.variables.signs(word) if VARIABLE.search(word) else ()))), line
 
 
 class Install(NamedTuple):
-    """A command that fetches packages, and the words in it that name some, each with its line."""
+    """A command that fetches packages, and the words in it that name some, each with its line and its place in the text."""
 
     ecosystem: str
     said: re.Match[str]
-    words: list[tuple[str, int]]
+    words: list[tuple[str, int, int]]
 
 
 class Commands:
@@ -212,20 +219,43 @@ class Commands:
         self.names: dict[str, list[str]] = {}  # For each expression, as a variable, the names that lines of the file may set for it,
         self.wrote: dict[str, str] = {}  # and how it stands in the file.
         self.given: set[str] = set()  # The names that another file may give a value to, whatever a line here says.
-        self.yaml, self.text = yaml, EXPRESSION.sub(self._short, _lines.plain(text, yaml))
+        self.functions: dict[str, str] = {}  # What stands in each function,
+        self.parameters: dict[str, set[str]] = defaultdict(set)  # and the names that a script or a function has for the words of a call.
+        self.yaml, self.text = yaml, self._apart(EXPRESSION.sub(self._short, _lines.plain(text, yaml)))
 
     def _short(self, match: re.Match[str]) -> str:
         """An expression as a variable, with the names that lines of its file may set: `tool` for `${{ matrix.tool.name }}` as well as for `${{ steps.pick.outputs.tool }}`."""
         said = next(filter(None, match.groups()), "").strip(" \t.-") or "_"  # In a task file, `{{.TOOL}}` is one.
-        word, parts = re.sub(r"\W", "_", said), [(context, path.split(".")[1:]) for context, path in REFERENCE.findall(said) if match.lastindex in (1, 2)]
+        word, parts = said if said == "*" else re.sub(r"\W", "_", said), [(context, path.split(".")[1:]) for context, path in REFERENCE.findall(said) if match.lastindex in (1, 2, 3)]
         names = [(re.sub(r"\W", "_", path[0 if context == "matrix" else -1]), {context, *path[:-1]}) for context, path in parts if context not in ELSEWHERE or "inputs" in path]
         self.names[word], self.wrote[word] = [name for name, _ in names] if parts else [word], match[0]
         self.given.update(name for name, places in names if GIVES & places)
         return f"${{{word}}}"
 
+    def _apart(self, text: str) -> str:
+        """The text with a variable for the words of each function: `${1_install}` for `$1` in `install`."""
+        waiting, around = [*_functions(text)][::-1], []
+        self.functions = {name: text[begin:end] for name, begin, end in waiting}
+
+        def apart(match: re.Match[str]) -> str:
+            while waiting and waiting[-1][1] <= match.start():
+                around.append(waiting.pop())
+            while around and around[-1][2] <= match.start():
+                around.pop()
+            name = around[-1][0] if around else ""
+            if match[2] is None:
+                self.parameters[f"{WORDS}{name}"].update(re.findall(r"\$(\w+)", match[3]))
+            if match[2] is None or not name:
+                return match[0]
+            word = re.sub(r"\W", "_", f"{match[2]}_{name}")
+            self.names[word], self.wrote[word] = [f"{WORDS}{name}"], f"${match[2]}"
+            return f"${{{word}{'' if match[1] else '}'}"
+
+        return SPOKEN.sub(apart, text)
+
     @functools.cached_property
     def variables(self) -> Variables:
-        return Variables(self.text, self.names)
+        return Variables(self.text, self.names, self.functions, self.parameters)
 
     @functools.cached_property
     def installs(self) -> list[Install]:
@@ -236,7 +266,7 @@ class Commands:
         for match in COMMAND.finditer(text):
             tool = re.split("[^a-z]", match[0], maxsplit=1)[0]
             ecosystem = "npm" if tool in OF_NPM else "pypi"
-            words = [(word, 1 + bisect.bisect_left(ends, place)) for word, place in _named(match, tool, VALUED[ecosystem] | OWN_VALUED.get(tool, set()))
+            words = [(word, 1 + bisect.bisect_left(ends, place), place) for word, place in _named(match, tool, VALUED[ecosystem] | OWN_VALUED.get(tool, set()))
                      if "://" in word or WORD.fullmatch(word) and not FILE.search(word) and (ecosystem == "npm" or "/" not in word)]
             found.append(Install(ecosystem, match, words))
         return found
@@ -245,8 +275,8 @@ class Commands:
 class Variables:
     """What the variables in the commands of a file stand for, as far as this file says so."""
 
-    def __init__(self, text: str, names: Mapping[str, list[str]]) -> None:
-        self.lines, self.numbers, self.names, number = [], [], names, 1  # Lines with something in them, and which of the file they are.
+    def __init__(self, text: str, names: Mapping[str, list[str]], functions: Mapping[str, str], parameters: Mapping[str, set[str]]) -> None:
+        self.lines, self.numbers, self.names, self.functions, number = [], [], names, functions, 1  # Lines with something in them, and which of the file they are.
         for line in text.split("\n"):
             if line.strip():
                 self.lines.append(line)
@@ -256,6 +286,9 @@ class Variables:
         self.setting: dict[str, list[int]] = defaultdict(list)  # By variable, the lines that set it.
         blocks: list[list[int]] = []  # For each such block around a line, how deep it stands, and how deep its keys.
         for at, line in enumerate(self.lines):
+            for call in (*([WORDS] if " -- " in line and "set -- " in line else ()), *(f"{WORDS}{function}" for function in self.calls(line))):
+                for name in (call, *parameters.get(call, ())):
+                    self.setting[name].append(at)
             deep = len(line) - len(line.lstrip())
             while blocks and deep <= blocks[-1][0]:
                 blocks.pop()
@@ -270,19 +303,24 @@ class Variables:
             if at and VALUE.match(line) and (item := ITEM.match(self.lines[at - 1])):
                 self.setting[item[1]].append(at)
 
+    def calls(self, line: str) -> set[str]:
+        """The functions of this file that a line names, but for the one that begins there."""
+        named = self.functions.keys() & set(re.findall(r"[\w-]+", line)) if self.functions else set()
+        return named - {"".join(names) for _, *names in FUNCTION.findall(line)} if named else named
+
     def used(self, words: str) -> Iterator[str]:
         """The names that the variables in some words have where they are set. Of a matrix that a workflow works out first, no line sets the single ones."""
         for word in VARIABLE.findall(words):
-            yield from self.names.get(word, [word])
+            yield from (WORDS if CALLED.fullmatch(name) and name not in self.setting else name for name in self.names.get(word, [word]))
             yield from (name for name in ("matrix", "include") if "matrix_" in word and any("$" in self.lines[at] for at in self.setting.get(name, ())))
 
     def signs(self, words: str) -> Iterator[str]:
-        """For each variable in some words, a sign of the lines that set it and of the variables in those. Where none does in a way that is known here, the whole file counts."""
+        """For each variable in some words, a sign of the lines that set it and of the variables in those. Where none does in a way that is known here, the whole file counts, but for the words of a call."""
         for name in self.used(words):
             if name not in self.known:
                 self.known[name] = ""  # For one that leads back to itself.
                 said = "\n".join(line for at in self.setting.get(name, ()) for _, line in self.value(at))
-                self.known[name] = _rows.mark("\n".join((said, *self.signs(said)))) if said else "" if GIVEN.fullmatch(name) else self.all
+                self.known[name] = _rows.mark("\n".join((said, *self.signs(said)))) if said else "" if name.startswith(WORDS) or GIVEN.fullmatch(name) else self.all
             yield self.known[name]
 
     def value(self, at: int) -> Iterator[tuple[int, str]]:
@@ -297,6 +335,14 @@ class Variables:
                 return
             yield end, rest
             left = _left(left + rest)
+
+
+def _functions(text: str) -> Iterator[tuple[str, int, int]]:
+    """The functions of a script and where each begins and ends: at the bracket that closes it, or as far as one may go."""
+    for match in FUNCTION.finditer(text):
+        line = text[match.start():match.start() + BODY].partition("\n")[0]
+        ends = match.start() + len(line) if line.rstrip().endswith("}") else text.find(f"\n{match[1] or ''}}}", match.end(), match.end() + BODY)
+        yield match[2] or match[3] or match[4], match.start(), ends if ends > 0 else match.end() + BODY
 
 
 def _left(text: str) -> str:

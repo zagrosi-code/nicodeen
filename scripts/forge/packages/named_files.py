@@ -5,12 +5,13 @@ A name can mean several files. The one in its place counts, or else all whose pa
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import posixpath
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from ..changes import provenance as _provenance
 from . import beside_manifests as _beside
@@ -21,15 +22,17 @@ from . import package_files as _files
 from . import package_locks as _locks
 
 PATH = re.compile(r"(?:\$\w+(?=/))?(/?[\w.-]+(?:/[\w.-]+)*)")  # Without the variable that it may begin with.
-MIXED = re.compile(r"(?<![\w./${}-])[\w./-]*\$\{?\w+\}?[\w./${}-]*")  # One with a variable somewhere, such as `docker/$NAME/Dockerfile`.
+MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*)[\w./${}*-]*")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`.
+PRINTS = re.compile(r"\.(?:sh|bash|zsh|ps1|cmd|bat|[cm]?[jt]s|py|rb)$|(?:^|/)(?:bin|ci|scripts?|tools)/[^/.]+$")  # Scripts whose output others may read,
+SHOWS = re.compile(r"(?:\b(?:cat|cut|grep|head|sed|sort|tail|tr)\b|<)[^\n;|&)]*")  # and where one reads a file whatever that is called.
 LONGEST = 300  # How many signs a path may have.
 # Files that a program finds by itself in the folder where it runs, each with words that say so.
 FOUND = [(re.compile(file), set(words.split())) for file, words in (
-    (r"(?:[dD]ocker|[cC]ontainer)file", "docker podman buildah buildx build kaniko context target"), (r"(?:GNU)?[mM]akefile", "make gmake MAKE"), (r"[jJ]ustfile", "just"), (r"tox\.ini", "tox"),
+    (r"(?:[dD]ocker|[cC]ontainer)file", "docker podman buildah buildx build kaniko context target"), (r"(?:GNU)?[mM]akefile", "make gmake MAKE"), (r"[jJ]ustfile", "just"), (r"[tT]askfile(?:\.dist)?\.ya?ml", "task"), (r"tox\.ini", "tox"),
     (r"(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml", "compose"), (r"docker-bake(?:\.override)?\.(?:hcl|json)", "bake"), (r"package\.json", "npm pnpm yarn bun"))]
-ACTION, USES = re.compile(r"(?:^|/)action\.ya?ml$|(?:^|/)\.github/workflows/"), re.compile(r"""\buses:[ \t]*["']?[.$]/([^\s"'@#]+)""")  # Neither an action nor a workflow is run in another way.
+ACTION, USES = re.compile(r"(?:^|/)action\.ya?ml$|(?:^|/)\.github/workflows/"), re.compile(r"""\buses:[ \t]*["']?[.$]/([^\s"'@#]*)""")  # Neither an action nor a workflow is run in another way.
 STARTS, CONTAINED = re.compile(r"[ \t]*(?:ENTRYPOINT|CMD)\b"), re.compile(r"\benvironment\b|\benv_file\b|[ \t](?:-e|--env(?:-file)?)[ \t=]")  # What an image runs in the end, and words that give a container variables for that.
-PLACES = (*_registries.FILES, "ci/*", "*/ci/*", "tools/*", "*/tools/*", "*.githooks/*", "*.hcl", "*Vagrantfile")
+PLACES = (*_registries.FILES, "ci/*", "*/ci/*", "tools/*", "*/tools/*", "*.githooks/*", "*.hcl", "*Vagrantfile", "*vercel.json")
 
 
 def _places(word: str, text: str) -> Iterator[tuple[int, int]]:
@@ -45,8 +48,8 @@ def _places(word: str, text: str) -> Iterator[tuple[int, int]]:
 
 
 def holds(name: str) -> bool:
-    """Whether a file may hold commands that are read here. The code of a notebook gets nothing from other files."""
-    return _files.commands(name) and _beside.may(name) and not name.endswith(".ipynb")
+    """Whether a file may hold commands that are read here, or hands values on, as a bake file does. The code of a notebook gets nothing from other files."""
+    return name.endswith(".hcl") or _files.commands(name) and _beside.may(name) and not name.endswith(".ipynb")
 
 
 @functools.cache
@@ -66,24 +69,29 @@ class Files:
     def __init__(self, now: _one.Project, before: _one.Project, touched: Iterable[str]) -> None:
         self.now, self.before, self.touched = now, before, set(touched)
         self.file, self.old = functools.cache(self.read), functools.cache(functools.partial(self.read, old=True))
-        self.named, self.like = map(functools.cache, (self._named, self._like))
+        self.named, self.like, self.paths = map(functools.cache, (self._named, self._like, self._paths))
 
     def read(self, name: str, old: bool = False, data: bool = False) -> _file.File:
         """A file with its commands, or as data, since those of a `package.json` are only its scripts."""
         if old and name not in self.touched:
             return self.file(name)
-        try:
-            return _file.File(f"{name}5" if data else name, _locks.decoded((self.before if old else self.now).data(name, _locks.LARGEST)))
-        except (OSError, ValueError):
-            return _file.File(name, "")  # It is not there, or it is no text.
+        text = ""
+        with contextlib.suppress(OSError, ValueError):  # It is not there, or it is too large.
+            found = (self.before if old else self.now).data(name, _locks.LARGEST)
+            try:
+                text = _locks.decoded(found)
+            except ValueError:
+                text = "" if b"\0" in found else found.decode("latin-1")
+        return _file.File(f"{name}5" if data else name, text)
 
     @functools.cached_property
     def known(self) -> dict[str, list[list[str]]]:
-        """The files that may hold commands and those that changed, by their names without the folders."""
+        """The files that may hold commands, those that changed, the scripts that name one of those, and what all these name, by their names without the folders."""
         commit, found = self.now.commit, defaultdict(list)
         listed = _provenance.git_bytes(self.now.root, *(("ls-tree", "-r", "-z", "--name-only", commit) if commit else ("ls-files", "-z")))
-        names = {name for part in (listed or b"").split(b"\0") if holds(name := os.fsdecode(part))}
-        for name in sorted(names | self.touched):
+        said = {token.rpartition("/")[2] for name in self.touched.union(self.near) if holds(name) for token in PATH.findall(self.file(name).text)}
+        names = {name for part in (listed or b"").split(b"\0") if holds(name := os.fsdecode(part)) or posixpath.basename(name) in said}
+        for name in sorted(names.union(self.touched, self.scripts)):
             found[posixpath.basename(name)].append(name.split("/"))
         return found
 
@@ -99,20 +107,43 @@ class Files:
 
     @functools.cached_property
     def near(self) -> list[str]:
-        """The files that name one that changed."""
-        return self.naming(self.touched)
+        """The files with commands that name one that changed, or a script that does."""
+        return sorted({*self.naming(self.touched), *self.naming(self.scripts)})
 
-    def naming(self, files: Iterable[str]) -> list[str]:
-        """The files with commands that have the name of one of these in them; an action is called by its folder."""
+    @functools.cached_property
+    def scripts(self) -> list[str]:
+        """The scripts that name a file that changed, and that may print something from it."""
+        return [name for name in self.naming(self.touched, PRINTS.search) if name not in self.touched]
+
+    def naming(self, files: Iterable[str], kind: Callable[[str], object] = holds) -> list[str]:
+        """The files of a kind that have the name of one of these in them, or `*.env` for one of those. An action is called by its folder."""
         words = {posixpath.basename(posixpath.dirname(name) if posixpath.basename(name) in ("action.yml", "action.yaml") else name) for name in files} - {""}
-        return sorted(filter(holds, _registries.holding(self.now.root, self.now.commit, sorted(words), *(f":(icase){name}" for name in PLACES)) or ())) if words else []
+        words |= {f"*{ends}" for name in files if (ends := posixpath.splitext(f"a{posixpath.basename(name)}")[1]) and not _registries.PROGRAM.search(name)}
+        return sorted(filter(kind, _registries.holding(self.now.root, self.now.commit, sorted(words), *(f":(icase){name}" for name in PLACES)) or ())) if words else []
+
+    def shown(self, code: str, here: str) -> set[str]:
+        """The files that some code names, and those that it reads whatever they are called."""
+        return self.find(code, here).keys() | self.find("\n".join(SHOWS.findall(code)), here, read=True).keys()
+
+    def _paths(self, name: str) -> dict[str, str]:
+        """The paths in a file, each with the first line in which it stands, which may be the one that writes it."""
+        found = dict[str, str]()
+        for line in self.file(name).text.split("\n"):
+            for token in PATH.findall(line):
+                if re.search("[./]", token) and not token.startswith("/dev/"):
+                    found.setdefault(token, line)
+        return found
 
     def find(self, text: str, here: str, read: bool = False) -> dict[str, list[tuple[int, int]]]:
         """The files that a text names, each with the places where it does. `here` is the folder of the file that the text is from, and `read` says that it is all about files."""
         words, found = defaultdict(set), defaultdict[str, list[tuple[int, int]]](list)
-        for token in sorted(set(PATH.findall(text))):
+        tokens = sorted(set(PATH.findall(text)))
+        for token in tokens:
             if (word := token.rpartition("/")[2]) in self.known:
                 words[word].update(self._meant(token, here, read))
+        for token in tokens:  # `/tmp/tools.txt`, where an image has a copy that no other path leads to.
+            if token.startswith("/") and (word := token.rpartition("/")[2]) in words and not words[word] and not any(file.fullmatch(word) for file, _ in FOUND):
+                words[word].update(map("/".join, self.known[word]))
         for word, files in words.items():
             # Where one path leads to a file, the others of the same name count for it too: an image runs a script from where it was copied to.
             if files and (places := list(_places(word, text))):
@@ -132,36 +163,37 @@ class Files:
         if bare or any(file in exact for file in files):
             return [file for file in files if file in exact]
         parts = [part for part in re.sub(r"^.*\.\./", "", token).split("/") if part not in ("", ".")]
-        if len(parts) == 1 and any(file.fullmatch(word) for file, _ in FOUND):
+        if len(parts) == 1 and any(file.fullmatch(word) for file, _ in FOUND) and not _file.IMAGE.search(word):
             return []
         return [file for file, own in zip(files, self.known[word]) if all(a == b for a, b in zip(reversed(own), reversed(parts)))]
 
     def _like(self, token: str) -> list[str]:
-        """The scripts and images that a path with variables in it can mean, each of which stands as a `*` there. One that says nothing but the kind of file means none."""
+        """The files that a path with variables in it can mean, each of which stands as a `*` there. One that says nothing but the kind of file means none."""
         parts = [part for part in re.sub(r"^.*\.\./", "", token).split("/") if part not in ("", ".")]
         while parts and not parts[0].strip("*"):
             parts.pop(0)
-        if "*" not in "".join(parts) or not runs("/".join(parts).replace("*", "x")) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
+        if "*" not in "".join(parts) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
             return []
         shapes = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)]
         return ["/".join(own) for word, places in self.known.items() if shapes[0].fullmatch(word)
                 for own in places if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
 
-    def _named(self, name: str, old: bool = False) -> dict[str, list[tuple[int, int]]]:
+    def _named(self, name: str) -> dict[str, list[tuple[int, int]]]:
         """The files that one names, each with the places in its text where it does, and those that a program finds by itself where this one runs it."""
         if not (holds(name) or runs(name)):
             return {}  # A list of who looks after which script runs none of them.
-        file, here = (self.old if old else self.file)(name), posixpath.dirname(name)
+        file, here = self.file(name), posixpath.dirname(name)
         found = {other: places for other, places in self.find(file.text, here).items() if not ACTION.search(other)}
         if file.aside:
             found = {other: kept for other, places in found.items() if (kept := [place for place in places if file.line(file.begin(place[0])) not in file.aside])}
-        for path in USES.findall(file.text):
-            found |= dict.fromkeys(self._action(path.strip("/").split("/")), [])
+        for match in USES.finditer(file.text):
+            for other in self._action([part for part in posixpath.normpath(match[1]).split("/") if part not in ("", ".")]):
+                found.setdefault(other, []).append(match.span(1))
         ends, homes = self.homes
         folders = {posixpath.normpath(posixpath.join(place, token.lstrip("/"))) for token in set(PATH.findall(file.text)) if token.rpartition("/")[2] in ends for place in (here, "")}
-        for folder in ({"" if place == "." else place for place in folders} | {here, ""}) & homes.keys():
+        for folder in sorted(({"" if place == "." else place for place in folders} | {here, ""}) & homes.keys()):
             for other, words in homes[folder]:
-                if other not in found and words & file.words:
+                if other not in found and words & file.words.keys():
                     found[other] = []
         for image in [other for other in found if _file.IMAGE.search(other)] if CONTAINED.search(file.text) and not _file.IMAGE.search(name) else ():
             starts = self.file(image)
@@ -171,5 +203,5 @@ class Files:
 
     def _action(self, parts: list[str]) -> list[str]:
         """The action or the workflow of this repository that a workflow uses, also where that has it in a folder of its own."""
-        found = [own for end in ([], ["action.yml"], ["action.yaml"]) for own in self.known.get((parts + end)[-1], ()) if own == (parts + end)[-len(own):]]
+        found = [own for end in ([], ["action.yml"], ["action.yaml"]) if parts + end for own in self.known.get((parts + end)[-1], ()) if own == (parts + end)[-len(own):]]
         return ["/".join(max(found, key=len))] if found else []
