@@ -41,9 +41,8 @@ Left behind
 Use nicodeen to split this branch into pull requests people can review. Show me the steps first.
 ```
 
-You approve the list before anything is built, in a folder beside yours: your
-branch stays as it is. Then nicodeen proves that they end in exactly what your branch holds, and that
-each one passes your tests without the later ones.
+You approve the list before anything is built, in a folder beside yours: your branch stays as it is.
+nicodeen proves that the steps end in exactly what it holds, each passing your tests without the later ones.
 
 ```text
 big (9d800109f9df) in 2 steps, from main at 92a207148e8f
@@ -59,9 +58,10 @@ Nothing is lost: the steps end in exactly what big holds.
 Use nicodeen to merge main into my branch and resolve the conflicts.
 ```
 
-It reads what each side wanted, with the commits that say why, and writes the version that does both.
-If both can't hold, it asks you. Before it commits, it counts the lines both sides wrote. A lost
-line shows up here, though Git sees nothing wrong:
+It first names all that Git will stop over, even a new file in a folder that the other branch split in two,
+which Git marks nowhere. It reads what each side wanted and why, and writes the version that does both,
+or asks you where both can't hold. Before it commits, it counts the lines both sides wrote. A lost line
+shows up here, though Git sees nothing wrong:
 
 ```text
 discounts and main
@@ -72,9 +72,8 @@ src/cart.js:6
     |     sum += item.price * item.quantity;
 ```
 
-It also names lines that came back or stand twice, a missing brace, and what merges without a conflict and
-still breaks, such as a call to a function that the other side renamed. After a rebase, or when something
-that worked is gone, ask “Did the last merge lose anything?”
+It also names lines that came back or stand twice, a missing brace, and calls to a function that the other
+side renamed. When something that worked is gone, ask “Did the last merge lose anything?”
 
 ## Answer a review
 
@@ -123,8 +122,8 @@ Then [review the first one](/review).
 
 ## What it asks you before doing
 
-Opening or editing a pull request, pushing, posting a reply and resolving a thread happen when you asked
-or said yes. It never merges a pull request, ticks a box for you, or force-pushes a branch under review.
+It opens and edits pull requests, pushes, replies and resolves threads only when you asked or said yes. It
+never merges one, ticks a box for you, or force-pushes a branch under review.
 
 Claude Code can also watch a pull request: type `/steward` yourself. For branches that depend on each
 other, see [stacked pull requests](/delivery).

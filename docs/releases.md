@@ -1,6 +1,6 @@
 # Releases
 
-## 0.19.1 — a sign-in that nobody has to bring is no check
+## 0.19.4 — a sign-in that nobody has to bring is no check
 
 `security-scan` counted a route as checked when a word in its code sounded like a sign-in. Some of those let a stranger in all the same, and nobody looks again at a route with a check. The scan now follows a request without a sign-in through the project's own code, and says beside the route what lets it through:
 
@@ -16,6 +16,13 @@ A check that may let everyone through: ask as a stranger
 - **Where the project's own code can't tell,** the route keeps its check, under the second heading above, and the first line of the report counts such routes.
 - A check in front of several routes that asks nobody no longer covers the routes behind it.
 - Fewer false alarms: Starlette's `@requires("authenticated")`, a default sign-in for all of hapi's routes, dependencies named in a constant and checks behind `@Injectable()` now count.
+
+## 0.19.1 — every place where Git will stop a merge
+
+- `pr conflicts --base main` says “It merges without a clash” only where Git can join both branches by itself. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place. If your `mergeOptions` for the branch name another strategy, it says that it did not try that.
+- `pr ready`, `delivery rehearse` and [parallel builds](https://zagrosi-code-nicodeen.docs7.io/parallel) take their answer from the same code. Before, `pr ready` passed over these merges, rehearsals ignored your settings and attributes that decide where Git stops, such as `merge.directoryRenames`, and a parallel build took in a section whose agent had left such a clash as it was. Merge drivers of your own still stay out of a rehearsal.
+- At a few merges Git itself fails: it breaks off with half of the files written, or merges over a clash and then lacks one side’s work or commits its own conflict markers. nicodeen sees that coming, names the command that gets through and uses it for its own merges. Where there is none, it leaves the merge to you.
+- It also names clashes in files that a tool writes, in a file that got another name on each side, and between an added program and an added plain file. It no longer says that lines are lost in a file which nobody has settled yet, or that an empty file such as `__init__.py` came back when the other side only added one elsewhere.
 
 ## 0.19.0 — take over a codebase that nobody planned
 
