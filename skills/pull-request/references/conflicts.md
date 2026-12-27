@@ -17,7 +17,8 @@ nowhere: no conflict, no diff that anyone reads, often no failing test.
    merges by itself and still breaks, such as a call to a function that the other side renamed.
 3. **Read why.** Open those commits and their pull requests. Say for each clash, in a line, what either side wanted.
 4. **Merge the way the project does,** but stop before the commit: `git merge --no-commit origin/main`, unless its rules
-   or the user say rebase. Where `Next:` puts a `-c` into that command, keep it: Git breaks off halfway without it.
+   or the user say rebase. Where `Next:` puts a `-c` into that command, keep it: without it Git breaks off halfway or
+   loses one side's work.
 
 ## Settle each clash
 
@@ -49,6 +50,7 @@ would take, and names the files that you edited after adding them:
 | `1 } missing`, `can't be read any more` | Read where both blocks end: Git shows a last line they share, such as `}` or `break;`, only once |
 | `is out`, `another version`, `its old name` | One side's change to a whole file: take it over, or ask |
 | `Still at the old place` | Move the file, or tell the user why it stays |
+| `Still as Git left it` | Git merged over a clash: hold the file against both sides and join them |
 | `written in the merge, on neither side` | Fine if you wrote it to join both; tell the user |
 | `Changed in the merge`, `Put together by hand` | Read it once more |
 | `uses`, `calls` or `imports` | Change that line to what is there now |

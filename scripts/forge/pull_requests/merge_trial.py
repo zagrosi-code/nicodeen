@@ -18,25 +18,29 @@ from . import merge_case as _merge_case
 from .merge_case import Case, Git
 
 LINELESS = "Both sides changed it, and it has no lines to merge, so only one version can stay."
-FAILS = "Git itself fails at that: its merge breaks off halfway, unless each file stays where it is when its folder moves."
-STAY = ("-c", "merge.directoryRenames=false")
+FAILS = "Git itself fails at that: its merge breaks off halfway."
+PASSES = "Git calls it settled all the same, though the result can lack one side's work or hold conflict markers."
+STAY, HELPS = ("-c", "merge.directoryRenames=false"), ", unless each file stays where it is when its folder moves."
 PLAIN, EXECUTABLE, LINK, NESTED, NOTHING = "100644", "100755", "120000", "160000", "000000"  # The modes of a file, a nested repository and no file at all.
 LINES, BINARY = "CONFLICT (contents)", "CONFLICT (binary)"
 # What Git stops over without an unmerged file, each time with files that it leaves at the old place of a folder that moved: the folder went two ways, a
 # file stands where another one would go, or two would get one name.
 SPLIT = "CONFLICT(directory rename unclear split)"
 MOVED = {SPLIT, "CONFLICT (file in way of directory rename)", "CONFLICT(directory rename collision)"}
+# What it can tell of and then go on as if nothing were left to settle.
+PASSED = {BINARY, "CONFLICT (rename involved in collision)", "CONFLICT (directory rename suggested)"}
 IN_THE_WAY = "CONFLICT (file/directory)"
 DECIDING = r"^(diff|merge)\.(algorithm|conflictstyle|directoryrenames|renamelimit|renames|renormalize)$"
 
 
 @dataclass(frozen=True)
 class Stop:
-    """One thing that a merge stops over: the names that Git gives it, and Git's words, if nothing else tells of them."""
+    """One thing that a merge stops over, or should: the names that Git gives it, and Git's words, if nothing else tells of them."""
     names: tuple[str, ...]
     text: str
     lines: bool = False  # Two versions of a text, which conflict markers show.
-    stays: tuple[str, ...] | None = None  # Where no unmerged file shows it: the files that Git left at their old place.
+    stays: tuple[str, ...] | None = None  # Where no unmerged file shows it: the files that Git left at their old place, or that it calls settled.
+    passed: bool = False  # Git calls it settled.
 
 
 @dataclass(frozen=True)
@@ -48,12 +52,8 @@ class Trial:
     tree: str | None = None
     unmerged: Mapping[str, str] = field(default_factory=dict)
     stops: tuple[Stop, ...] = ()
-    fails: Stop | None = None  # What Git's own merge breaks off at. The rest is then what it makes with what it `needs`.
-
-    @property
-    def needs(self) -> tuple[str, ...]:
-        """What Git has to be told so that it gets to the end of this merge."""
-        return STAY if self.fails else ()
+    fails: Stop | None = None  # What Git's own merge breaks off at or passes over. If something helps, the rest is what it makes with what it `needs`.
+    needs: tuple[str, ...] = ()  # What Git has to be told so that this merge comes out right.
 
     def over(self, unmerged: Collection[str] | None = None) -> list[str]:
         """The names of all that it stops over: files, or a folder whose files went two ways. `unmerged` is what still is in an open merge, which
@@ -73,34 +73,51 @@ class Trial:
         return {named[path]: lines for path, lines in self.git.read(self._whole, named).items()} if named else {}
 
 
-def run(git: Git, case: Case, there: Collection[str] = (), needs: tuple[str, ...] = ()) -> Trial:
+def run(git: Git, case: Case, there: Collection[str] = ()) -> Trial:
     """Merge both sides without touching a file. `there` is what an open merge left unmerged, by the names that Git gave it."""
+    trial = _tried(git, case, there)
+    if fails := trial.fails:
+        other = _tried(git, case, there, STAY)
+        if other.tree and not other.fails:
+            return replace(other, fails=replace(fails, text=fails.text.removesuffix(".") + HELPS))
+        if case.planned and not trial.tree:
+            raise ValueError(f"Git could not try the merge: {fails.text}")
+    return trial
+
+
+def _tried(git: Git, case: Case, there: Collection[str], needs: tuple[str, ...] = ()) -> Trial:
+    """What comes of one try, and what is wrong with it."""
     # Asked to say more, Git would add what it met while it joined the points where the sides part.
     command = (*needs, "-c", "merge.verbosity=2", "merge-tree", "--write-tree", "--messages", "-z", *_algorithm(git),
                *([f"--merge-base={case.start}"] if case.picked else []), *(commit for _, commit in case.sides))
     ran, again = git.run(*command, fetch=True), f"Run `git merge --no-commit --no-ff {case.sides[1][0]}`, then this again."
     if ran.returncode not in (0, 1):
+        error = _integrity._stderr(ran)[:300]
+        if ran.returncode not in (128, 129):  # Neither an error that it knows nor a wrong use of it: it broke off, as its merge will.
+            return Trial(git, fails=Stop((".",), f"{error} {FAILS}".strip(), stays=()))
         if case.planned:
-            said = _integrity._stderr(ran)
-            raise ValueError("Git could not try the merge" + (f", which needs Git 2.38. {again}" if "usage:" in said else f": {said[:300]}"))
+            raise ValueError("Git could not try the merge" + (f", which needs Git 2.38. {again}" if "usage:" in error else f": {error}"))
         return Trial(git)  # The finished files can be checked all the same.
     tree, *rest = ran.stdout.decode("utf-8", "replace").split("\0")
-    if not ran.returncode:
-        return Trial(git, command, tree)
     end, modes = rest.index(""), {}
     for entry in rest[:end]:
         what, _, path = entry.partition("\t")
         modes.setdefault(path, {})[what[-1]] = what[:6]  # 1 is where the sides part, 2 is ours, 3 is theirs.
+    said = [*_records(rest[end + 1:])]
+    if not (ran.returncode or said):
+        return Trial(git, command, tree, needs=needs)
     held = git.names("ls-tree", "-r", "--full-tree", "--name-only", "-z", tree)
-    stops, standing = _stops(case, held, modes, there, rest[end + 1:]), {*held}
-    if not stops and case.planned:
+    stops, standing, fails = _stops(case, held, modes, there, said), {*held}, None
+    if ran.returncode and not stops and case.planned:
         raise ValueError(f"Git would stop this merge, and doesn't say over what. {again}")
-    # A trial goes on where the merge itself fails: at a file that it moves after a folder, and then has no version of, or no place for.
-    lost = [path for path, sides in modes.items() if NOTHING in sides.values() or path not in standing and sides.keys() != {"1"}]
-    if lost and not needs:
+    # A trial goes on where the merge itself breaks off: at a file that it moves after a folder, and then has no version of, or no place for.
+    lost = [_called(case, there, path) for path, sides in modes.items() if NOTHING in sides.values() or path not in standing and sides.keys() != {"1"}]
+    if lost:
         why = next((stop for stop in stops if not {*stop.names}.isdisjoint(lost)), Stop((), ""))
-        return replace(run(git, case, there, STAY), fails=Stop((*dict.fromkeys([*lost, *why.names]),), f"{why.text} {FAILS}".strip(), stays=()))
-    return Trial(git, command, tree, {_called(case, there, path): path for path in modes}, tuple(stops))
+        fails = Stop((*dict.fromkeys([*lost, *why.names]),), f"{why.text} {FAILS}".strip(), stays=())
+    elif stops and not ran.returncode:
+        fails = stops[0]
+    return Trial(git, command, tree, {_called(case, there, path): path for path in modes}, tuple(stops), fails, needs)
 
 
 def _algorithm(git: Git) -> list[str]:
@@ -128,22 +145,22 @@ def _called(case: Case, there: Collection[str], name: str) -> str:
 def _records(parts: list[str]) -> Iterator[tuple[list[str], str, str]]:
     """Each clash that Git tells of: the files it is about, its kind and its words."""
     rest = iter(parts)
-    while count := next(rest, ""):
+    while (count := next(rest, "")).isdigit():  # An older Git ends with advice about nested repositories.
         paths, kind, text = [next(rest) for _ in range(int(count))], next(rest), " ".join(next(rest).split())
         if kind.startswith("CONFLICT"):
             yield paths, kind, text
 
 
-def _stops(case: Case, held: list[str], modes: dict[str, dict[str, str]], there: Collection[str], parts: list[str]) -> list[Stop]:
+def _stops(case: Case, held: list[str], modes: dict[str, dict[str, str]], there: Collection[str], said: list[tuple[list[str], str, str]]) -> list[Stop]:
     """Everything that Git stops over, whole files first, with each file as the merge calls it and each side by its name. `held` are the files of the
-    tree that it makes, `modes` those that it leaves unmerged with the mode of each version, and `parts` what it says."""
+    tree that it makes, `modes` those that it leaves unmerged with the mode of each version, and `said` what it tells of."""
     stops: list[Stop] = []
     versions: dict[str, Stop] = {}  # Two versions of one file, of which Git may say more in another sentence.
     away = {moved[0]: path for path in modes if (moved := _apart(case, path))}
-    for paths, kind, text in _records(parts):
+    for paths, kind, text in said:
         names, stays = [_called(case, there, path) for path in paths], None
-        for said, name in [*zip(paths, names), *((commit, name) for name, commit in case.sides)]:
-            text = text.replace(said, name)
+        for was, name in [*zip(paths, names), *((commit, name) for name, commit in case.sides)]:
+            text = text.replace(was, name)
         paths = [path if path in modes else away.get(path, path) for path in paths]  # Git may move a file out of the way after it spoke of it.
         sides = modes.get(paths[0], {})
         if kind == IN_THE_WAY and not sides:
@@ -159,7 +176,10 @@ def _stops(case: Case, held: list[str], modes: dict[str, dict[str, str]], there:
             stays = tuple(name for name in held if name.startswith(f"{paths[0]}/")) if kind == SPLIT else names[1:]
         if unsaid := [name for name in names[1:] if name not in text]:
             text += f" See also {' and '.join(unsaid)}."
-        stops.append(Stop(names, LINELESS if kind == BINARY else text, stays=stays))
+        text = LINELESS if kind == BINARY else text
+        if passed := kind in PASSED and stays is not None:
+            text, stays = f"{text} {PASSES}", names
+        stops.append(Stop(names, text, stays=stays, passed=passed))
     # Git says nothing of the lines that clash in a file which each side gave another name.
     rest = {name: Stop((name,), "Git leaves it unmerged.", lines=True) for path in modes if (name := _called(case, there, path)) not in versions}
     told = {name for stop in stops for name in stop.names}
@@ -176,9 +196,12 @@ def ahead(root: Path, commit: str, name: str) -> list[str]:
 
 
 def needs(root: Path, commit: str, env: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """What `git merge` has to be told so that it gets to the end when a commit comes into the one checked out here."""
+    """What `git merge` has to be told so that it comes out right when a commit comes into the one checked out here. ValueError where nothing helps."""
     with _merge_case.opened(root, env) as git:
-        return run(git, Case("", (("HEAD", "HEAD"), (commit, commit)))).needs
+        trial = run(git, Case("", (("HEAD", "HEAD"), (commit, commit))))
+    if trial.fails and not trial.needs:
+        raise ValueError(f"Git can't be trusted with that merge: {trial.fails.text} Merge it by hand.")
+    return trial.needs
 
 
 def stopped(root: Path, commit: str, env: Mapping[str, str] | None = None) -> list[str]:
