@@ -489,7 +489,7 @@ def test_a_start_tells_its_own_run_from_the_last_one(house, monkeypatch):
         return spawn(*args)
 
     def over_at_once(*_):  # In a container, where every run gets the same pid.
-        storage.write_json(path, {**house.state, "started_at": storage.now_iso()})
+        storage.write_json(path, {**house.state, "started_at": "2026-12-26T00:00:00+00:00"})
         return subprocess.Popen([sys.executable, "-c", ""])
     for begins in (ends_the_last, over_at_once):
         (house.project / BILLING / "status.json").unlink()

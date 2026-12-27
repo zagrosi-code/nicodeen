@@ -182,7 +182,7 @@ TEST_MANIFEST = {
     "test_overnight_guide.py": "74f20036c14e7277a103e0152c7d3e3afd7c79b59fca4a9979c2d1f5bbb54d80",
     "test_overnight_report.py": "1727f76bb3d0f2e20e27625d8c592bb5cf98e1d6fcd0a6864aca149c2769968d",
     "test_overnight_run.py": "63ac58f31b3652826d8740ac7a6e2d0f0da3fff94f9d49f7d1f0af451881d3fb",
-    "test_overnight_start.py": "ca83e9b52fdc4477424e16163ef24979462e79dd4dc445614bd44d2ee668ce2a",
+    "test_overnight_start.py": "7d0bfd8be23d56164ec8f8f0541b53522160ad885a252829e54a9325d0b2b584",
     "test_overnight_tree.py": "a002b32e05cb7a09fdda2a85e4dcdf34b9f984afe3f26674fe11e7e95eb62a9f",
     "test_overnight_units.py": "0ba60ceaad73f87f56048fe7d490899bbe45967b2814eeec7557a0e3dbaac148",
     "test_own_change.py": "67781cede8ea33b8779422f613b665218a1c2f36103017fa9e91df60dd163fd7",
