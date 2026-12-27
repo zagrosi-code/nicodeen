@@ -18,9 +18,14 @@ DECORATOR = re.compile(r"^[ \t]*@(?P<on>(?:\w+\.)*)(?P<verb>\w+)[ \t]*(?P<open>\
 DEFINES = re.compile(r"\s*(?:async\s+)?(?P<kind>def|class)\s+(?P<name>\w+)\s*(?P<open>\()?")
 FURTHER = re.compile(r"\s*@")
 ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
-ADDED = re.compile(r"\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|web\.(?:route|view)|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
+ADDED = re.compile(r"(?<!\bdef )(?<!\bclass )\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|web\.(?:route|view)|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete))(?P<open>\()")
 HTTP_METHODS = re.compile(r"methods?\s*=(?!=)")
 OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
+NAMED_ROUTER = re.compile(r"(?i:app|api|bp|blueprint|router)\.\Z")
+# Which argument is the address, by the framework that a file names: Starlette's `Route(where, view)`, aiohttp's `add_route("GET", where, view)`, Sanic's `add_route(view, where)`.
+PLACES = tuple((re.compile(rf"\b(?:{framework})\b"), re.compile(call), at) for framework, call, at in (
+    (r"(?:starlette|fastapi)\.routing", "(?:WebSocket|API)?Route", 0), ("starlette|fastapi", "add_route", 0),
+    ("aiohttp", r"(?:web\.|add_)route", 1), ("aiohttp", r"(?:web\.|add_)(?:view|get|post|put|patch|delete)", 0), ("sanic", "add_route", 1)))
 HANDLER_NAME = re.compile(r"^\s*(?:endpoint|name|methods?|response_model|strict_slashes)\s*=")
 CLASS_VERB = re.compile(r"^[ \t]+(?:async\s+)?def\s+(get|post|put|patch|delete)\b", re.MULTILINE)
 INSIDE = re.compile(r"^[ \t]+(?:async\s+)?def\s+(?P<name>\w+)", re.MULTILINE)
@@ -35,6 +40,12 @@ NAMED_PART = re.compile(r"(?:(?P<address>route|regex|prefix)|view|viewset)\s*=(?
 PLAIN_VIEW = re.compile(r"^(?:(?:include|RedirectView|TemplateView|static|serve)(?!\w)|admin(?:\.site\b|$)|self\.(?:\w+\.)*urls$)")
 HANDED_OVER = re.compile(r"\.as_view\(\s*\{([^}]*)")  # `Orders.as_view({"get": "list"})`
 TRANSLATED = re.compile(r"(?:\w+\.)*(?:_|\w*gettext\w*)\s*(\()")
+
+
+@functools.cache
+def framed(code: Code) -> list[tuple[re.Pattern[str], int]]:
+    """The calls that add a route in the frameworks that a file names, each with the argument that is the address."""
+    return [(call, at) for framework, call, at in PLACES if framework.search(code.text)]
 
 
 @functools.cache
@@ -161,7 +172,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             named = next((start + key.end() for start, end in spans if (key := re.match(r"(?:path|rule|route)\s*=\s*", bare[start:end]))), None)
             first = spans[0] if named is None else (named, next(end for start, end in spans if start < named <= end))
             several = [first, *(span for span in spans[1:] if written["kind"] == "class" and re.match(r"[rRfF]?[\"']/", text[slice(*span)]))]  # `@api.route("/cats", "/kittens")`
-            paths = [path for span in several for path in addresses(code, *span, bool(scope.end)) if path.startswith(("/", "$", "{")) or not path and one["on"]]
+            paths = [path for span in several for path in addresses(code, *span, bool(scope.end or NAMED_ROUTER.search(one["on"]))) if path.startswith(("/", "$", "{")) or not path and one["on"]]
             for path in paths if "=" not in bare[slice(*first)] else ():
                 address = join_address(scope.prefix, path or "/")
                 if written["kind"] == "class":
@@ -171,11 +182,14 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     for match in ADDED.finditer(bare):
         opening = match.start("open")
         spans = code.parts(opening)
-        paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])] or [span for span in spans[:1] if OTHER_PATH.match(text[slice(*span)]) and len(spans) > 1]
-        asks = held(bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip().rstrip("."), match.start())
+        on = bare[bare.rfind("\n", 0, match.start()) + 1:match.start()].strip()
+        place = next((at for call, at in framed(code) if call.fullmatch(match[0][:-1])), None) if not match[0].startswith("add_") or NAMED_ROUTER.search(on[-20:]) else None
+        paths = [span for span in spans if re.match(r"[rRfF]?[\"']/", text[slice(*span)])] or [
+            span for span in spans[place or 0:][:1] if len(spans) > 1 and (OTHER_PATH.match(text[slice(*span)]) if place is None else not KEYWORD.match(bare, *span))]
+        asks = held(on.rstrip("."), match.start())
         rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)])]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
-        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", text[opening:code.end(opening)])) or ("WEBSOCKET" if "websocket" in match[0].lower() else "") or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
+        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", " ".join(text[slice(*span)] for span in spans if span not in paths))) or ("WEBSOCKET" if "websocket" in match[0].lower() else "") or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
         for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)

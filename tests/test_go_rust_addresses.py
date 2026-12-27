@@ -69,6 +69,10 @@ CASES = {
     "one method that an address lets pass": (server(STRIPPED.replace('"/api/"', '"GET /api/"').replace('"GET /orders"', '"/orders"') % "api"), ["GET /api/"], ["ALL /api/orders"], ""),
     "a router of Go's own below one that takes nothing off": (chi('\tapi := http.NewServeMux()\n\tapi.HandleFunc("GET /api/orders", list)\n\tr.Mount("/api", api)\n'), ["GET /api/orders"], [], ""),
     # Go: a router hung up as it is
+    "a router that a map has under a word": (
+        chi('\tr.Get("/orders", list)\n\tusers := chi.NewRouter()\n\tusers.Get("/users", list)\n\tfor name, one := range map[string]http.Handler{"shop": users} {\n\t\tr.Mount("/"+name, one)\n\t}\n'), ["GET /orders"], ["GET /users"], "What is hung up at main.go:"),
+    "a router that a list has first": (
+        chi('\tr.Get("/orders", list)\n\tusers := chi.NewRouter()\n\tusers.Get("/users", list)\n\tfor _, one := range []mount{\n\t\t{users, "/shop"},\n\t} {\n\t\tr.Mount(one.path, one.router)\n\t}\n'), ["GET /orders"], ["GET /users"], "What is hung up at main.go:"),
     "a request that a client puts together": (chi('\tr.Get("/orders", list)\n\tapi := client.New()\n\tapi.Path("/users").Method("GET")\n'), ["GET /orders"], [], ""),
     "a router for each check, all behind one address": (server(
         LOGGING + 'func main() {\n\trouter := http.NewServeMux()\n\trouter.HandleFunc("GET /orders", list)\n\tadmin := http.NewServeMux()\n\tadmin.HandleFunc("DELETE /orders/{id}", remove)\n\trouter.Handle("/", logging(admin))\n'

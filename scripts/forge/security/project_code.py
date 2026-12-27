@@ -14,7 +14,7 @@ from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
-from .addresses import addresses
+from .addresses import NOTHING, addresses
 from .caller_checks import OPTIONAL
 from .constants import value
 from . import held_members as _held_members
@@ -121,8 +121,9 @@ class Sources:
             for call in LISTED.finditer(code.bare):
                 while above and above[-1][0] < call.start():
                     above.pop()
-                given = ["".join(addresses(code, *span, True)[:1]) for span in code.parts(call.start("open"))[:2] if code.bare[span[0]] in "\"'`"]
-                own = given.pop(0) if given and call["how"] in ("route", "prefix") else ""
+                spans, placed = code.parts(call.start("open")), call["how"] in ("route", "prefix")
+                own = "".join(addresses(code, *spans[0], True)[:1]) if placed and spans and not NOTHING.match(code.bare, *spans[0]) else ""  # `route(paths.login, "login.tsx")`
+                given = ["".join(addresses(code, *span, True)[:1]) for span in spans[placed:placed + 1] if code.bare[span[0]] in "\"'`"]
                 front, by = above[-1][1:] if above else ("", "")
                 whole = by == "route" and f"{own}/".startswith(f"{front}/")  # `route("/orders", …, [route("/orders/new", …)])`
                 path = f"{'' if whole else front}/{own.strip('/')}".rstrip("/")

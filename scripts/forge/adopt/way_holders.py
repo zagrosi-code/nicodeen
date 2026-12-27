@@ -69,13 +69,21 @@ def exported(code: _scanned_code.Code, start: int) -> bool:
     return last > 0 and ";" not in code.bare[last:start]
 
 
+def _listed(code: _scanned_code.Code, opening: int) -> bool:
+    """Whether this brace of Go holds an entry of a list or a map, whose type stands in front of the whole: `[]mount{{users, "/users"}}`."""
+    outer = opening
+    while code.outer[outer] is not None and code.bare[before(code, outer) - 1] in "{,:":
+        outer = code.outer[outer]
+    return outer != opening and bool(re.match(r"[\w\]}]", code.bare[outer - 1:outer]))
+
+
 def _begins(code: _scanned_code.Code, start: int) -> bool:
     """Whether a statement begins here."""
     bare, at, inner = code.bare, before(code, start), next(code.around(start), None)
     sign, front, parted = bare[at - 1:at], word(code, at), "\n" in bare[at:start]
     if code.python:
         return inner is None and not bare[bare.rfind("\n", 0, start) + 1:start].strip() and sign != "\\"
-    if inner is not None and bare[inner] != "{":
+    if inner is not None and (bare[inner] != "{" or code.suffix == ".go" and _listed(code, inner)):
         return False
     return sign in ("", *";{}") or front in ("else", "do") or parted and sign not in tuple("=([,:?&|+-*/<>%^!~.") and front not in _meanings.OPERANDS
 

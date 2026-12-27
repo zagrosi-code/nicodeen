@@ -260,7 +260,10 @@ class Uses(Names):
         if start != (key.start("value") if key else span[0]) or not key and (code.suffix == ".go" or not re.fullmatch(r"[\w$]+(?:\s+as\s+[\w$]+)?", own)):
             self._stop(file, start)
         if code.suffix == ".go":
-            self._member(file, own, path, self.sources.go.named(re.compile(r"[\w.\[\]*&]+\Z").search(bare, max(0, opening - 100), opening)[0].lstrip("&*[]"), file))
+            kind = re.compile(r"[\w.\[\]*&]+\Z").search(bare, max(0, opening - 100), opening)[0].lstrip("&*")
+            if kind.startswith(("[", "map[")) or not bare[span[0]].isidentifier():
+                self._stop(file, start)  # `map[string]http.Handler{"users": users}`: what goes through it can make an address of the word.
+            self._member(file, own, path, self.sources.go.named(kind, file))
         elif word(code, before(code, opening)) == "export":  # `export { app as api }`
             self._out(file, own.split()[-1], path)
         else:
