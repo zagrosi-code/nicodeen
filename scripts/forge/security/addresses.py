@@ -22,6 +22,7 @@ TAKES = re.compile(r"(?:\b(?:\w*(?:Router|Blueprint)|Elysia))\s*(?:<[^()]*>\s*)?
 NOTHING = re.compile(r"\s*(?:None|null|undefined)\s*\Z")
 PLACED = re.compile(r"[\"'`]/|\b(?:\w*_)?(?:prefix|path|base|root|script_name|url|mount)\b|(?:Prefix|Path|Base|Root|U[rR][lL]|Mount)\b|(?:PREFIX|PATH|BASE|ROOT|URL)\b")  # What may be an address, or put one in front of a router.
 
+ASSERTED = re.compile(r"(?<=[\w$\"'`)\]])\s*+(?:!|as\s++[\w$.]++)\s*+\Z")  # `PATH as string`, `PATH!`
 SETTING = re.compile(r"\b(?:(?:process|import\.meta|Deno|Bun)\.env|env)\b")
 
 
@@ -65,6 +66,8 @@ def is_setting(code: Code, name: str, at: int) -> bool:
 
 def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
     """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
+    if asserted := ASSERTED.search(code.bare, start, end) if code.script else None:
+        end = asserted.start()
     if code.bare[start:end][:1] == "[" and code.bare[code.end(start) + 1:end].strip() in ("", ".concat()"):
         parts = code.parts(start)
         loose = loose or code.end(start) != end - 1 or any(code.text.startswith("/", one + 1) and code.bare[one] in "\"'`" for one, _ in parts)  # Beside an address, a name stands for one as well.

@@ -18,7 +18,7 @@ from .route_files import JS, METHODS
 from .rust_routes import RUST_ROUTE
 from .scanned_code import Code
 
-ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z, ]+[\"'`]|\[[^\[\]\n]*\]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
+ADDRESS = re.compile(r"\s*(?:(?:[\"'`][A-Z*, ]+[\"'`]|\[[^\[\]\n]*\]|(?:\w+\.)?Method\w+)\s*,\s*)?[rRfF]?[\"'`]/")
 # These hang up routes or files, stand in front of them, answer a browser that asks about another origin, or use an address for something else.
 NO_ROUTE = re.compile(r"(?i:use|with|group|route|mount|register|party|pathprefix|basepath|host|param|set|options|on|guard|static\w*|stripprefix|newrequest\w*|request|inject|render"
                       r"|emit|log|redirect|publish|trigger|send\w*|navigate|push|replace|fetch|join|resolve)$")
@@ -27,14 +27,14 @@ OWN = re.compile(r"\.\s*(?:api_)?route\b|\.\s*add_(?:api_route|url_rule|route|re
 APPLIED = re.compile(r"(?<=\.)(?P<verb>get|post|put|patch|delete|head|route|api_route|websocket)(?P<open>\()(?=\s*[rRfF]?[\"'])[^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\(")  # `app.get("/orders")(list_orders)`
 ADDS = re.compile(r"(?<!def )(?:add_(?:url_rule|api_route|(?:api_)?websocket_route)\b|(?<=\bapi\.)add_resource\b|(?<=\brouter\.)add_)")  # These add one whatever stands for its address: `app.add_url_rule(path, view_func=view)`.
 KEYED = re.compile(r"(?:path|rule|uri)\s*=(?!=)")  # `Route(endpoint=show, path="/orders")`
-HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app|router)\s*\.\s*(?P<link>route|get|post|put|patch|delete|openapi)\s*(?P<open>\()(?=\s*[A-Za-z_$][\w$.]*\s*[,)])")  # `server.route(orders)` and `app.get(where, list)`, whatever that holds
+HANDED = re.compile(r"(?<![\w$.])(?:fastify|server|app|router)\s*\.\s*(?P<link>route|get|post|put|patch|delete|openapi)\s*(?P<open>\()(?=\s*(?:createRoute\(|[A-Za-z_$][\w$.]*\s*[,)]))")  # `server.route(orders)`, `app.get(where, list)` and `app.openapi(createRoute(orders), list)`, whatever that holds
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"
 GO_ROUTE = re.compile(r"\.\s*(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc|(?P<plain>Any|Get|Post|Put|Patch|Delete|Head))\s*(?P<open>\()")  # A client has the plain ones as well.
 GO_HIDDEN = re.compile(r"\b_\s+\"(net/http/pprof)\"|\.Use\(\s*\w+\.(Heartbeat)\(|\.Use\(\s*(healthcheck)\.New\(")  # What an import adds to Go's own router, and what answers in front of all routes.
-NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse|(?<=@)Search)\(|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
+NEST = re.compile(r"(?<![\w$.])(?<!\bnew )@?(?P<verb>Get|Post|Put|Patch|Delete|Head|All|Sse|(?<=@)(?:Search|RequestMapping))\(|\bgetHttpAdapter\(\)(?:\s*\.\s*getInstance\(\))?\s*\.\s*(?P<own>get|post|put|patch|delete|all)\(")
 RUST_LISTED = re.compile(r"\.\s*routes\s*\(\s*(?:\w+::)*(?P<what>routes!)")
-HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\bRoute\(|\bweb\.|\)\(|" + DJANGO_FILE.pattern), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
+HINTS = {".py": re.compile(r"@[\w.]+\(\s*[rRfF]?[\"']/|\badd_\w+\(|\b(?:WebSocket|API)?Route\(|\bweb\.|\)\(|" + DJANGO_FILE.pattern), ".rs": re.compile(rf"\.route\(|\bweb::resource\(|#\[(?:\w+::)*\w+\(\s*\"/|{RUST_LISTED.pattern}"),
          ".go": re.compile(rf"{GO_FRAMES}|\.(?:GET|POST|PUT|PATCH|DELETE|HEAD|HandleFunc)\(\s*\"/|{GO_NEW.pattern}\s*\"/|{GO_HIDDEN.pattern}"), **dict.fromkeys(JS, re.compile(rf"{HANDED.pattern}|{NEST.pattern}"))}
 RUST_MARK = re.compile(r"^[ \t]*#\[(?:\w+::)*(?P<verb>\w+)(?P<open>\()\s*\"", re.MULTILINE)
 Read = Callable[[int, int], bool]  # Whether a route was read between these two places.
@@ -74,14 +74,15 @@ def _python(code: Code, read: Read, adds: Callable[[str, int], bool]) -> Iterato
             continue
         known = {one["on"] for one in group if read(one.start("open"), one.end())}
         for one in group:  # `@limits("/orders")` below `@app.get("/orders")` adds nothing, and `@app.head("/orders")` does.
-            if (not known or one["on"] in known) and (one["on"] or BARE.match(one["verb"]) or adds(one["verb"], one.start("verb"))) and not NO_ROUTE.match(one["verb"]) and not read(one.start("open"), one.end()):
+            if (not known or one["on"] in known) and (one["on"] or BARE.match(one["verb"]) or adds(one["verb"], one.start("verb"))) and (one["verb"] == "route" or not NO_ROUTE.match(one["verb"])) and not read(one.start("open"), one.end()):
                 yield one.start("verb"), one["verb"]
         group = []
     for call in ADDED.finditer(code.bare):
         spans = code.parts(call.start("open"))
-        if len(spans) < 2 or read(call.start("open"), call.end()):
+        adds = ADDS.match(code.bare, call.start())
+        if len(spans) < (1 if adds else 2) or read(call.start("open"), call.end()):
             continue
-        if "/" in code.text[slice(*spans[0])] or ADDS.match(code.bare, call.start()) or any(KEYED.match(code.bare, *span) for span in spans) and any(one.fullmatch(call[0][:-1]) for one, _ in framed(code)):
+        if "/" in code.text[slice(*spans[0])] or adds or any(KEYED.match(code.bare, *span) for span in spans) and any(one.fullmatch(call[0][:-1]) for one, _ in framed(code)):
             yield call.start(), re.split(r"\W", call[0].rstrip("("))[-1]
     for call in APPLIED.finditer(code.bare):
         if ADDRESS.match(code.text, call.end("open")):
@@ -151,7 +152,7 @@ def unread_calls(sources: Sources, doors: list[Door]) -> dict[str, list[str]]:
     for name in sources.code:
         suffix = PurePosixPath(name).suffix.lower()
         own = by_file.get(name, [])
-        if not own and not (suffix in HINTS and HINTS[suffix].search(sources.code[name])):
+        if not own and ("@inertiajs/" in sources.code[name] or not (suffix in HINTS and HINTS[suffix].search(sources.code[name]))):
             continue
         code = sources.read(name)
         openings = sorted({door.opening for door in own if door.opening is not None})

@@ -106,7 +106,18 @@ def listed(report):
      "GET ${ORDERS_PATH} asks, GET ${late}, GET /orders/:id, GET slack asks"),
     ({"src/app.ts": 'import { list, listed } from "./routes";\nconst app = new OpenAPIHono();\nconst one = createRoute({ method: "get", path: where.one });\napp.openapi(one, (c) => c.json(1));\napp.openapi(list, (c) => c.json(1));\napp.openapi(listed, (c) => c.json(1));\n',
       "src/routes.ts": 'import { other } from "./other";\nconst ORDERS = "/orders";\nexport const list = createRoute({ method: "get", path: ORDERS });\nexport const listed = createRoute({ method: "get", path: other });\n'}, "GET ${where.one}, GET /orders"),
+    ({"resources/js/pages/orders.tsx": 'import { router } from "@inertiajs/react";\nexport default function Orders({ url }) {\n  const save = (order) => router.post("/orders", order);\n  return <form onSubmit={save} onReset={() => router.get(url, {})} />;\n}\n'}, ""),
     ({"src/health.js": 'module.exports = async function (fastify, options) {\n  fastify.get(options.where, async () => "ok");\n};\n'}, "GET ${options.where}"),
+    ({"src/app.ts": 'const app = new OpenAPIHono();\nconst BASE = "/api";\nconst path = "/lines";\nconst add = createRoute({ request: { params: z.object({ path: z.string() }) }, method: "post", path: BASE + "/orders" });\napp.openapi(add, (c) => c.json(1));\n'
+      'app.openapi(createRoute({ method: "get", path }), (c) => c.json(1));\napp.openapi(createRoute({ method: "put", path: "/late" as const }), (c) => c.json(1));\n'}, "GET /lines, POST /api/orders, PUT /late"),
+    ({"server.js": 'const Router = require("@koa/router");\nconst router = new Router();\nconst ORDERS = "/orders";\nrouter.get("order", ORDERS + "/:id", show);\nrouter.get("late", BASE + LATE, late);\nrouter.get("old", /^\\/old/, old);\nrouter.get("all", paths.ALL, list);\nrouter.post("add", `${ORDERS}/new`, add);\n'},
+     "GET ${BASE}${LATE}, GET ${paths.ALL}, GET /^\\/old/, GET /orders/:id, POST /orders/new"),
+    ({"web.py": 'from aiohttp import web\n\nlines = app.router.add_resource("/lines")\nlines.add_route("POST", add)\n'}, "ALL /lines"),
+    ({"web.py": 'from aiohttp import web\n\napp.router.add_head("/a", a)\napp.add_routes([web.options("/b", b)])\n'}, "HEAD /a, OPTIONS /b"),
+    ({"main.py": 'from starlette.routing import Route\n\n\nclass Orders(HTTPEndpoint):\n    async def get(self, request):\n        return 1\n\n    async def post(self, request):\n        return 2\n\n\nroutes = [Route("/orders", endpoint=Orders)]\n'}, "GET /orders, POST /orders"),
+    ({"main.py": 'def orders(user=Depends(current_user)):\n    return []\n\n\napp = FastAPI(routes=[APIRoute("/orders", endpoint=orders, methods=["PUT"])])\n', "late.py": 'app = FastAPI()\n\n\ndef late(user=Depends(current_user)):\n    return []\n\n\napp.add_api_route("/late", endpoint=late)\n',
+      "shop.py": 'app = Flask(__name__)\napi = Api(app)\n\n\nclass Lines(Resource):\n    def get(self):\n        return []\n\n    def post(self):\n        return []\n\n\napi.add_resource(Lines, "/lines", endpoint=LINES)\n'}, "GET /late asks, GET /lines, POST /lines, PUT /orders asks"),
+    ({"main.go": 'package main\n\nfunc main() {\n\tmux := http.NewServeMux()\n\tmux.HandleFunc(http.MethodPost+" /orders", add)\n\tmux.HandleFunc(http.MethodPut+" shop.example/orders", change)\n\tmux.HandleFunc(verb+" /lines", list)\n}\n'}, "ALL /lines, POST /orders, PUT /orders"),
     ({"app/routes.ts": 'import { index, prefix, route } from "@react-router/dev/routes";\nconst LOGIN = "/login";\nexport default [\n  route(LOGIN, "login.tsx"),\n  route(paths.shop, "shop.tsx", [route("orders", "orders.tsx")]),\n  ...prefix(paths.api, [route("lines", "lines.ts")]),\n'
                        '  route(null, "frame.tsx", [route("about", "about.tsx")]),\n];\n', **{f"app/{name}": "export const loader = async () => 1;\n" for name in ("login.tsx", "shop.tsx", "orders.tsx", "lines.ts", "about.tsx")}},
      "LOADER /${paths.api}/lines, LOADER /${paths.shop}, LOADER /${paths.shop}/orders, LOADER /about, LOADER /login"),
@@ -877,6 +888,7 @@ def test_a_server_in_a_comment_is_none(scan, file, text):
 @pytest.mark.parametrize("file,text,calls", [
     ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.head("/a", has);\napp.sse("/news", tell);\napp.sse("/more", tell);\n', "head, sse"),
     ("app.ts", 'const app = new Hono().get("/a", list).sse("/news", tell);\n', "sse"),
+    ("app.ts", 'const app = new OpenAPIHono();\napp.openapi(createRoute(orders), list);\n', "openapi"),
     ("app.ts", 'const app = new OpenAPIHono().openapi(routes.list, list).openapi(createRoute({ method: "get", path: "/a" }), show);\n', "openapi"),
     ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.openapi(made, answer);\napp.route(more());\nserver.route(table);\n', "openapi, route"),
     ("main.go", 'func routes() {\n\tr := chi.NewRouter()\n\tr.Get("/a", list)\n\tr.PathGroup("/npm/*", func(g *web.Group) {\n\t\tg.MatchPath("GET", "/<name>", show)\n\t})\n\tr.Announce("SUBSCRIBE", "/a", tell)\n}\n', "PathGroup, Announce"),
@@ -890,6 +902,10 @@ def test_a_server_in_a_comment_is_none(scan, file, text):
     ("main.rs", 'fn app() -> OpenApiRouter {\n    OpenApiRouter::new().routes(routes!(list, add)).route("/a", get(list))\n}\n', "routes!"),
     ("app.js", 'const fastify = require("fastify")();\nfastify.get("/a", (req, reply) => reply.send(1));\nfastify.route(orders);\n', "route"),
     ("orders.js", 'module.exports = (app) => {\n  app.get(where, list);\n  app.post(where, signedIn, add);\n};\n', "get, post"),
+    ("web.py", 'from aiohttp import web\n\napp.router.add_get("/a", a)\napp.router.add_resource(where).add_route("GET", b)\n', "add_resource"),
+    ("web.py", 'from aiohttp import web\n\n\n@routes.get("/a")\nasync def a(request):\n    return 1\n\n\n@routes.route("*", "/b")\nasync def b(request):\n    return 2\n', "route"),
+    ("a.controller.ts", 'import { Controller, Get, RequestMapping } from "@nestjs/common";\n@Controller("a")\nexport class A {\n  @Get("x")\n  x() {}\n  @RequestMapping({ path: "b", method: RequestMethod.POST })\n  b() {}\n}\n', "RequestMapping"),
+    ("main.py", 'app = FastAPI()\napp.add_api_route("/a", a)\nfor route in ROUTES:\n    app.add_api_route(**route)\n', "add_api_route"),
     ("main.py", 'from starlette.routing import Route\n\nroutes = [Route(endpoint=a, path="/a"), Route("/b", b)]\n', "Route"), ("main.py", 'from sanic import Sanic\n\napp.add_route(handler=a, uri="/a")\n', "add_route"),
     ("main.rs", 'fn app() -> Router {\n    Router::new().route("/a", get(list)).route("/made", made()).route(PATH, get(list))\n}\n\n#[head("/b")]\nasync fn b() {}\n', "route, head")])
 def test_calls_that_add_a_route_in_an_unknown_way_are_named(scan, file, text, calls):
@@ -899,6 +915,7 @@ def test_calls_that_add_a_route_in_an_unknown_way_are_named(scan, file, text, ca
 @pytest.mark.parametrize("file,text", [
     ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.options("/a", cors());\napp.use("/api", limit, log);\napp.use("/files", express.static("public"));\napp.set("/x", 1);\nconst found = path.join("/a", name);\nfetchAll("/a", 1);\nrouter.push("/a", undefined);\nres.redirect("/a", 302);\napp.emit("/a", 1);\n'),
     ("main.ts", 'import { NestFactory } from "@nestjs/core";\nconst log = app.get(Log, { strict: false });\nconst port = app.get(PORT);\nconst found = await server.get(url, { headers });\n'), ("a.ts", 'const route = subject.route("all");\nrouter.resolve(route);\n'), ("trips.py", 'from fastapi import FastAPI\n\ntrip = Route(path=start, end=end)\n'),
+    ("orders.tsx", 'import { router } from "@inertiajs/react";\nexport const save = (url, order) => router.post(url, order);\n'),
     ("routing.py", 'from fastapi.routing import APIRoute\n\n\nclass Route(APIRoute, Timed):\n    def add_route(self, path=None, view=None):\n        pass\n'),
     ("web.go", 'func routes(m *web.Router) {\n\tm.Combo("/a", mayRead).Get(list).Post(add)\n}\n'), ("views.py", 'from flask_appbuilder import expose\n\n\nclass Orders(BaseView):\n    @expose("/a")\n    def a(self):\n        pass\n'),
     ("main.go", 'func routes() {\n\thttp.HandleFunc("/a", list)\n\thttp.Handle("/files/", http.StripPrefix("/files/", files))\n\tr, err := http.NewRequest("GET", "/a", nil)\n\tr.Group("/b", func() {\n\t\tr.Get("/c", list)\n\t})\n\tfmt.Sprintf("/a/%d", 1)\n}\n'),
