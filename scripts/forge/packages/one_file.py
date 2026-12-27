@@ -39,6 +39,7 @@ SHARED = re.compile(r"""(?i)[\s"'-]*(?:[\w.-]*(?:env|var|arg|param|subst)[\w.-]*
 KEY, KEYS = re.compile(r"""(?<![\w$:.-])([\w.-]+)["']?(?::(?=\s|$)|\s+=)"""), re.compile(r"""(?i)[\s"']*(?!value|default|description|type|options|expand)[^\s-][^:]*:(?:\s|$)""")
 TEMPLATE = re.compile(r"\.(?:jinja2?|j2|tpl|tmpl)$")
 FILTER = re.compile(r"(?<![\w./${}*-])[\w./${}*-]*\*\*[\w./${}*-]*")  # A path such as `**/tools.env`, by which a program only picks files.
+TRIPLE = re.compile(r"""(?m)(^[ \t]*[rRuU]?)?(\"{3}|'{3})(?s:.*?)\2""")  # A text in a Python program that goes over several lines.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 MAKING = re.compile(r"\b(?:g?make|MAKE|just|task)\b([^\n;&|]*)")  # What make is told, whose variables count for more than those in its file.
@@ -46,6 +47,12 @@ SEVERAL = re.compile(r"""\w<<["']?(\w+)""")  # Where a value for GitHub begins t
 LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
 NEAR, BODY = 1000, 4000  # How many signs around a command may belong to it, and how many lie between the two ends of a loop, or on a line that is taken apart.
+
+
+def _untold(match: re.Match[str]) -> str:
+    """Such a text, but only its lines where it tells people what a file, a script in it, a class or a function is for: there it stands alone, behind a colon or a comment."""
+    before = match.string[max(0, match.start() - NEAR):match.start()].rstrip().rpartition("\n")[2]
+    return "\n" * match[0].count("\n") if match[1] is not None and (not before or before[-1] == ":" or "#" in before or "<<" in before) else match[0]
 
 
 class File:
@@ -61,7 +68,7 @@ class File:
                 text = ""
         elif name.endswith(".hcl"):
             text = BARE.sub(r"\1${\2}", text)
-        text = FILTER.sub(lambda match: " " * len(match[0]), text.replace("%~dp0", ""))  # The folder of a batch file, as others say `./`.
+        text = FILTER.sub(lambda match: " " * len(match[0]), TRIPLE.sub(_untold, text).replace("%~dp0", ""))  # The folder of a batch file, as others say `./`.
         self.commands = _beside.Commands(text, name.endswith((".yml", ".yaml")))
         self.text = self.commands.text
         self.value, self.rows, self.uses, self.read, self.sources, self.own = map(functools.cache, (self._value, self._rows, self._uses, self._read, self._sources, self._own))

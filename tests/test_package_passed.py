@@ -97,6 +97,9 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
 MORE = {  # The same for ways on which a program, a function or a caller has the last word.
     "a program that prints the variables": ({"setup.sh": 'eval "$(python ci/load.py tools.toml)"\npip install $TOOLS\n', "ci/load.py": "import sys, tomllib\nprint('TOOLS=' + tomllib.load(open(sys.argv[1], 'rb'))['lint'])\n"}, "tools.toml", 'lint = "ruff%s"\n', "tools.toml:1", "setup.sh:2"),
     "a program that hands them on": ({CI: "steps:\n- run: ci/load tools.toml >> $GITHUB_ENV\n- run: ./setup.sh\n", "setup.sh": SCRIPTED}, "tools.toml", 'lint = "ruff%s"\n', "tools.toml:1", "setup.sh:2"),
+    "a program that gives another value to a variable": ({"setup.sh": 'TOOLS=ruff\neval "$(python ci/load.py tools.toml)"\npip install $TOOLS\n'}, "tools.toml", 'lint = "ruff%s"\n', "tools.toml:1", "setup.sh:3"),
+    "a program that does so for a workflow": ({CI: "env:\n  TOOLS: ruff\nsteps:\n- run: ci/load tools.toml >> $GITHUB_ENV\n- run: pip install $TOOLS\n"}, "tools.toml", 'lint = "ruff%s"\n', "tools.toml:1", f"{CI}:5"),
+    "a program with commands in a long text": ({"setup.sh": 'python - <<EOF\nimport os\nos.system(\n  """\n  pip install $(cat tools.txt)\n  """)\nEOF\n'}, "tools.txt", "ruff%s\n", "tools.txt:1", "setup.sh:5"),
     "a program that writes them somewhere": ({"setup.sh": "python ci/load.py tools.toml\n. build/tools.env\npip install ruff==$RUFF_VERSION\n"}, "tools.toml", 'ruff = "0.5%s"\n', "tools.toml:1", "setup.sh:3"),
     "an action of somebody else": ({CI: "steps:\n- id: tools\n  uses: some/dotenv-action@v1\n  with:\n    path: ci/tools.json\n- run: pip install ruff==${{ steps.tools.outputs.ruff }}\n"}, "ci/tools.json", '{\n  "RUFF": "0.5%s"\n}\n', "ci/tools.json:2", f"{CI}:6"),
     "build arguments in a file": ({"Dockerfile": IMAGE, "ci/build.sh": "podman build --build-arg-file ci/tools.conf .\n"}, "ci/tools.conf", "TOOLS=ruff%s\n", "ci/tools.conf:1", "Dockerfile:3"),
@@ -324,6 +327,13 @@ QUIET = {  # The files before, and what changes in them.
     "a file named like the end of a text": ({"setup.sh": "pip install -r /dev/stdin <<tools\nruff\ntools\n", "tools": "a\n"}, {"tools": "b\n"}),
     "a file that is only found in the same folder": ({"setup.sh": "find . -name a.conf -delete\npip install $(ci/list .)\n", "a.conf": "port = 80\n"}, {"a.conf": "port = 81\n"}),
     "a file for tests": ({"ci/setup.sh": "pip install $(cat /opt/tools.txt)\n", "tests/fixtures/tools.txt": "a\n"}, {"tests/fixtures/tools.txt": "b\n"}),
+    "a value that stands behind such a program": ({"setup.sh": 'eval "$(python ci/load.py tools.toml)"\nTOOLS=ruff\npip install $TOOLS\n', "tools.toml": 'lint = "a"\n'}, {"tools.toml": 'lint = "b"\n'}),
+    "what a program gives out of a step": ({CI: "env:\n  TOOLS: ruff\nsteps:\n- run: ci/load tools.toml >> $GITHUB_OUTPUT\n- run: pip install $TOOLS\n", "tools.toml": 'lint = "a"\n'}, {"tools.toml": 'lint = "b"\n'}),
+    "another variable of a file that a workflow takes in": ({CI: "env:\n  TOOLS: ruff\nsteps:\n- run: cat a.env >> $GITHUB_ENV\n- run: pip install $TOOLS\n", "a.env": "PORT=80\n"}, {"a.env": "PORT=81\n"}),
+    "a file that only the words for people in a program name": (
+        {"ci/pick.py": '#!/usr/bin/env python3\n"""Pick what to install.\n\nSomebody writes that list from `tools.yaml`.\n"""\nprint(1)\n', "setup.sh": "pip install $(python ci/pick.py)\n", "tools.yaml": "a: 1\n"}, {"tools.yaml": "a: 2\n"}),
+    "the same in a program that stands in an image": (
+        {"Dockerfile": 'COPY <<"EOF" /pick.py\n"""From `tools.yaml`."""\ndef pick():\n    r"""As in\n    `tools.yaml`.\n    """\nEOF\nRUN pip install $(python /pick.py)\n', "tools.yaml": "a: 1\n"}, {"tools.yaml": "a: 2\n"}),
     "the next command of a list": ({"ci/setup.sh": 'pip install "$1"\n', ".gitlab-ci.yml": "a:\n  script:\n  - ci/setup.sh ruff\n  - echo a\n"}, {".gitlab-ci.yml": "a:\n  script:\n  - ci/setup.sh ruff\n  - echo b\n"}),
     "the words of another container": ({"ci/setup.sh": 'pip install "$1"\n', "job.yaml": "containers:\n- command: [ci/setup.sh]\n  args: [ruff]\n- command: [ls]\n  args: [a]\n"},
                                        {"job.yaml": "containers:\n- command: [ci/setup.sh]\n  args: [ruff]\n- command: [ls]\n  args: [b]\n"}),

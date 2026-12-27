@@ -47,12 +47,12 @@ class _Origin(NamedTuple):
 
 
 class _Taken(NamedTuple):
-    """How a file goes on with the values of another one: from which line on, with which of them if not with all, and whether it surely has them, or a program puts them out, maybe under other names."""
+    """How a file goes on with the values of another one: from which line on, with which of them if not with all, whether it surely has them, and by which word a program puts them out, maybe under other names."""
 
     line: int
     names: set[str] | None = None
     sure: bool = False
-    printed: bool = False
+    printed: str = ""
 
 
 class _Call(NamedTuple):
@@ -150,8 +150,10 @@ class _Flow(_names.Files):
                 begins = file.begin(start)
                 before = file.text[max(begins, start - _file.NEAR):start]
                 inside, line = INSIDE.search(before), file.line(start)
-                if (sure := TAKES.search(before) is not None) or (inside[1] if inside else _file.WRITES.search(before + file.text[start:start + _file.NEAR].partition("\n")[0])):
-                    found[other] = _Taken(line, None, sure, not sure)
+                writes = inside or _file.WRITES.search(before + file.text[start:start + _file.NEAR].partition("\n")[0])
+                printed = (writes[1] if inside else writes[0]) or "" if writes else ""
+                if (sure := TAKES.search(before) is not None) or printed:
+                    found[other] = _Taken(line, None, sure, "" if sure else printed)
                 elif _names.program(other):
                     if handed := self.file(other).handed:
                         found.setdefault(other, _Taken(line, handed))
@@ -318,6 +320,8 @@ class _Flow(_names.Files):
             for other in self.beside.get(name, ()):
                 printed = self.takes(name).get(other, _Taken(0)).printed
                 yield from ((name, variable, True, self.origin(other)) for variable in sorted(self.unknown) if printed or self.alike(other, variable))
+                if printed and DATA.search(other) and "output" not in printed.lower():  # In the environment, a program may also give another value to one that has some already.
+                    yield from ((name, variable, True, self.origin(other)) for variable in sorted(self.needed - self.unknown) if self.keeps(name, other, variable))
             for other, places in self.named(name).items() if touched else ():  # What it takes in or runs only now goes on with all values.
                 if other not in self.past.named(name):
                     place, taken = file.place(file.line(places[0][0])) if places else name, other in self.takes(name)
