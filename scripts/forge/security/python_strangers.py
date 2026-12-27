@@ -168,7 +168,7 @@ class Strangers:
             return Found()
         text = self._text(file, node)
         about = CHECK.search(text)
-        if not NEEDS.search(text) and not about:
+        if not NEEDS.search(text) and not about and not any(self.way(file, one, default)[2] for one, default in parameters(node)):
             return Found("passes")  # `get_db`
         found = self.function(file, node, None, steps, around)
         return found if found.value not in (SOME, ANY) else found._replace(value=ANY if not about else GUEST if found.value == SOME else PERHAPS)
@@ -203,29 +203,32 @@ class Strangers:
                 text = text.replace(ast.get_source_segment(self.sources.read(file).text, shown) or "", "")
         return text
 
-    def asked(self, door: Door, begins: int, at: int, made: int) -> Door:
+    def _places(self, file: str, begins: int, *parts: ast.expr | ast.arg | ast.keyword) -> list[tuple[int, int]]:
+        """Where these stand in a text that begins at this place in a file."""
+        return [(start - begins, end - begins) for start, end in (self.span(file, part) for part in parts)]
+
+    def asked(self, door: Door, own: str, begins: int, at: int, made: int, hung: int) -> Door:
         """The same door with what became of such a request that was followed through it."""
-        nodes = self.written(door.file)
-        node, router = nodes.get(self.sources.line(door.file, at)), nodes.get(self.sources.line(door.file, made)) if made >= 0 else None
+        node = self.written(own).get(self.sources.line(own, at))
         if not isinstance(node, FUNCTIONS):
             return door
         whole, behind = f"{door.text}\n{door.front}", len(door.text) + 1
-        ways = [(one, default, *self.way(door.file, one, default)) for one, default in parameters(node)]
-        rows = [(file, [call], [one, *([default] if default else [])], []) for one, default, file, _, call in ways if call and last(call.func) in DEPENDS]
-        rows += [(file, calls, [shown], []) for mark in node.decorator_list for file, calls, shown in self.listed(door.file, mark)]
-        rows += [(file, calls, [], [shown]) for file, calls, shown in self.listed(door.file, router)]
+        router, call = (self.written(door.file).get(self.sources.line(door.file, place)) if place >= 0 else None for place in (made, hung))
+        rows = [(file, [call], self._places(own, begins, one, *([default] if default else [])), []) for one, default in parameters(node)
+                for file, _, call in [self.way(own, one, default)] if call and last(call.func) in DEPENDS]
+        rows += [(file, calls, self._places(own, begins, shown), []) for mark in node.decorator_list for file, calls, shown in self.listed(own, mark)]
+        rows += [(file, calls, self._places(door.file, hung, shown), []) for file, calls, shown in self.listed(door.file, call)]
+        rows += [(file, calls, [], [ast.get_source_segment(self.sources.read(door.file).text, shown) or ""]) for file, calls, shown in self.listed(door.file, router)]
         opened: list[tuple[int, int]] = []
         doubtful: list[tuple[int, int]] = []
         names: list[str] = []
         turns, unread = "", False  # What turns such a request away, whatever it is called, and whether another one may do so that is not in this project.
-        for file, calls, parts, further in rows:
+        for file, calls, spans, pieces in rows:
             found = self.strictest(file, calls)
             if found.ends in ("stops", "asks") or found.ends == "unsure" and not found.setting:
                 word = written(needed(calls[0]) or calls[0])
                 turns, unread = turns or (word if found.who else ""), unread or found.ends == "unsure" and not HELPS.search(word)
                 continue
-            spans = [(start - begins, end - begins) for start, end in (self.span(door.file, part) for part in parts)]
-            pieces = [ast.get_source_segment(self.sources.read(door.file).text, shown) or "" for shown in further]
             named = [target.func if isinstance(target, ast.Call) else target for target in map(needed, calls)]
             pieces += [self.sources.definition(written(target), file, self.span(file, target)[0]).text for target in named if isinstance(target, (ast.Name, ast.Attribute))]
             spans += [(start, start + len(piece)) for piece in pieces if piece and (start := whole.find(piece, behind)) >= 0]
@@ -240,20 +243,21 @@ class Strangers:
         less = replace(door, followed=told)
         if not opened:
             return less
-        run = Run(self, door.file, 5, door.name)
+        run = Run(self, own, 5, door.name)
         found = run.through(node, None)
         silent = less.optional or not less.check  # Its words say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
         if silent and (found.ends == "stops" or turns):
             return replace(door, followed=told._replace(optional="", asks=short_code(turns or run.at)))
         if found.ends == "passes" and not (silent and unread):  # What it says itself stops nobody either, `if not user:` behind a dependency that makes up a guest.
-            return replace(door, followed=told._replace(open=(*opened, (self.at(door.file, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)))))
+            return replace(door, followed=told._replace(open=(*opened, (self.at(own, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)))))
         return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful))) if silent else less
 
 
 strangers_of = functools.lru_cache(maxsize=2)(Strangers)
 
 
-def asked(sources: Sources, door: Door, begins: int, at: int, made: int) -> Door:
-    """A door whose check may be a sign-in that is optional, once that was followed. In its file its text begins at one place, its function at another, and its router is made at a third, if at all."""
+def asked(sources: Sources, door: Door, own: str, begins: int, at: int, made: int, hung: int = -1) -> Door:
+    """A door whose check may be a sign-in that is optional, once that was followed. The file of its `own` function says where that begins and from where on the text of the door
+    is its text, and the file of the door where its router is `made` and where a call has `hung` it there, if one did."""
     strangers = strangers_of(sources)
-    return strangers.asked(door, begins, at, made) if door.check and strangers.needed else door
+    return strangers.asked(door, own, begins, at, made, hung) if door.check and strangers.needed else door

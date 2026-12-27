@@ -206,10 +206,11 @@ class Run:
             return self.choose(ast.If(node.test, [ast.Return(node.body)], [ast.Return(node.orelse)]), values)
         value, apart = self.value(node, values), values[APART]
         if self.answers and apart != ANY:
-            text = written(node) if node else ""
-            if REFUSES.search(text) or SIGNS_IN.search(text) and not SIGNS_IN.search(self.answers):
+            what = self.project.find(self.file, node.func)[0] if isinstance(node, ast.Call) else None
+            text, told = written(node) if node else "", [written(one.value) for one in ast.walk(what) if isinstance(one, ast.Return) and one.value] if isinstance(what, FUNCTIONS) else []
+            if REFUSES.search(text) or SIGNS_IN.search(text) and not SIGNS_IN.search(self.answers) or told and all(map(REFUSES.search, told)):  # `return denied()`
                 raise Stopped(ast.Return(node))
-            self.unsure |= apart == SOME
+            self.unsure |= apart == SOME or any(map(REFUSES.search, told))
         self.gives.add(value)
         return False
 
@@ -217,7 +218,9 @@ class Run:
         asked, before = self.truth(node.test, values), values[APART]
         who = self.asks(node.test, values, asked is None)
         if asked is None:
-            return self.either([node.body, node.orelse], values, PERHAPS if who else "")
+            goes_on = self.either([node.body, node.orelse], values, PERHAPS if who else "")
+            values[APART] = PERHAPS if who and before == ANY == values[APART] and holds(LEAVES, [*node.body, *node.orelse]) else values[APART]
+            return goes_on
         runs, idle = (node.body, node.orelse) if asked else (node.orelse, node.body)
         values[APART] = SOME if who else before
         goes_on = self.block(runs, values)

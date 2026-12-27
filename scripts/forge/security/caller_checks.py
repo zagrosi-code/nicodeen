@@ -53,7 +53,7 @@ _TURNS_AWAY = (
     r"\b(?i:protected|admin|authed|authenticated|private|user|member|org\w*|owner|staff|secure|signed_?in|logged_?in)_?[pP]rocedure\b|@[\w.]+\([^\n]*\bauth\s*=\s*(?!None\b)\w",
     r"\bHTTP(?:Bearer|Basic|Digest|AuthorizationCredentials)\b|\bAPIKey(?:Header|Query|Cookie)\b|\b[oO][aA]uth2_?\w*[sS]cheme\b",
     r"\b(?:Depends|Security)\(\s*(?!\w*(?i:service|repo|store|manager|dao|crud|settings|use_?case|db\b))(?:\w+\.)*\w*(?i:user|auth|admin|token|permission|role|login|principal|identity|api_?key|owner|member)\w*",
-    r"\bdependencies\s*=\s*(?:\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]|(?!(?i:\w*(?:limit|optional|public|unauth|author(?!i))|_*no_))(?:\w+\.)*\w*(?i:auth|permission|principal|signed_?in|log_?in)\w*\b(?![\w.(]))",  # `dependencies=[ServiceToken]`, `dependencies=AUTH_DEPENDENCIES`
+    r"\bdependencies\s*=\s*(?:\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]|(?!(?i:\w*(?:limit|optional|public|unauth|author(?!i))|_*no_))(?:\w+\.)*\w*(?i:auth|permission|principal|signed_?in)\w*\b(?![\w.(]))",  # `dependencies=[ServiceToken]`, `dependencies=AUTH_DEPENDENCIES`
     # It refuses someone. A comparison with 401 is about another server's answer.
     r"(?<![=!<>]= )(?<![=!<>]=)\b401\b|\bHTTP_401_\w+|\b(?!reject|IsErr[A-Z]|(?i:check|verify|handle))\w*(?i:unauthori[sz]ed|unauthenticated|not_?authenticated)\w*")
 _REFUSES = r"(?<![=!<>]= )(?<![=!<>]=)\b403\b|\bHTTP_403_\w+|\b(?!reject|IsErr[A-Z])\w*(?i:forbidden|access_?denied|permission_?denied)\w*"  # For any reason.
@@ -68,7 +68,7 @@ _DENIES = (r"(?:(?<!!)!\s*|\bnot\s+)(?:\(\s*)?(?:await\s+)?(?:\w+\??\.)*(?=\w*(?
 CHECK, TURNS_AWAY = re.compile("|".join((*_NAMES, *_TURNS_AWAY, _REFUSES))), re.compile("|".join((*_TURNS_AWAY, *_DENIES)))
 # The same in the text of strings: a header, a session's entry or a secret setting that the request is compared with.
 CHECK_TEXT = re.compile("|".join((
-    r"@(?:\w+\.)*requires\((?=[^()\n]*(?i:auth(?!or(?!i))|user|admin|staff|owner|member|role|permission|log_?in|signed_?in))[^()\n]*",
+    r"@(?:\w+\.)*requires\((?!\s*[\w.]*(?i:feature|flag)|\s*[\"'](?i:json|html|text|form|files?)\b)[^()\n]*",  # Starlette's scopes: `@requires("edit")`
     r"\b(?:[gG]et|[hH]eaders?|getHeader|META)\s*(?:\(\s*(?:\w+\s*,\s*)?|\[\s*)[\"'`](?i:(?:http_)?authorization|[\w-]*(?:signature|secret|api[-_]key|auth[-_]token))[\"'`]\s*[\])](?!\s*=[^=])",
     r"\b(?:session|cookies?(?:\(\s*\))?\)?)(?:\??\.[gG]et\(|\[)\s*[\"'][\w.-]*(?i:user|id\b|admin|auth|logged|session|token|jwt|sid)\w*[\"'](?!\s*\]\s*=(?!=))",
     r"\b(?:c|ctx|context)\.(?:[gG]et|MustGet)\(\s*[\"'](?i:user\w*|jwtPayload|session\w*|auth\w*|account\w*|claims)[\"']",
