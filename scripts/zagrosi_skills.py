@@ -619,7 +619,7 @@ RUNTIME_MANIFEST = {
     "forge/pull_requests/merge_case.py": "346d5d2b3374da880f317491f85cf1f13fa638528f6bc042696e21f5a63b882e",
     "forge/pull_requests/merge_leads.py": "213cf3dc27a895cff29f791c6fc3ed2099271cfa4cd506a6b146208af8a27fe1",
     "forge/pull_requests/merge_loss.py": "d88c3d84e4e4bf99c829a5fb033e365695a6ada4fb3289ae95db84ebaf0b9372",
-    "forge/pull_requests/merge_trial.py": "21ca25a2fdc2b665609894ff910c0ae8c234e642857851586af3a04f7966d517",
+    "forge/pull_requests/merge_trial.py": "a1818b416b30e10de3747d85e31e6e79c1a445467f1c5d3497906867f980607d",
     "forge/pull_requests/pr_conflicts.py": "3d9bf017acaeee1df67793668b0a709da5ab71537d3bc3b7aa65037ce6109bcf",
     "forge/pull_requests/pr_ready.py": "528fe8a32397aeecc881260f2b00030f8df9f0274d633facdf092130c66e819d",
     "forge/pull_requests/pr_split.py": "e8bb8ea1c211ce9fa848c6bb25193d586bd4005ddc2c38539614baef7dc1a9c7",

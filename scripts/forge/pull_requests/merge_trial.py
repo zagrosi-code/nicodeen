@@ -261,7 +261,7 @@ def settings(root: Path) -> dict[str, str]:
     """What people set for a repository that decides where its merges stop, as the environment for a copy that knows none of it."""
     found = [entry.partition("\n") for entry in (_provenance.git(root, "config", "--null", "--get-regexp", DECIDING, check=False) or "").split("\0") if entry]
     # A file's path may start at the repository, which isn't where the copy is.
-    entries = [(name, (root / value).as_posix() if name == "core.attributesfile" and value[:1] not in ("~", "%") else value if equals else "true")
+    entries = [(name, (root / value).as_posix() if name == "core.attributesfile" and value[:1] not in ("", "~", "%") else value if equals else "true")
                for name, equals, value in found]
     return {"GIT_CONFIG_COUNT": str(len(entries)), **{
         f"GIT_CONFIG_{what}_{at}": word for at, entry in enumerate(entries) for what, word in zip(("KEY", "VALUE"), entry)}}
