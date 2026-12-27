@@ -52,7 +52,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
     "find . -name login -prune -exec rm -rf {} +", f"find {WORK}/login -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {{}} +",
     f"find {WORK}/login | xargs rm -f", f"find {WORK}/login -type f -exec rm {{}} +", f"find {WORK}/login/* -delete",
-    f"find {WORK} -name LOGIN -prune -o -type f | xargs rm -f",
+    f"find {WORK} -name LOGIN -prune -o -type f | xargs rm -f", f"find {WORK}/login -name '*.pyc' | xargs rm -rf {WORK}/login",
     f"git worktree remove --force {WORK}/login", "git worktree remove -f login", f"git worktree remove {WORK}/login --force",
     f"git -C {WORK} worktree remove --force ./login", f"cd {WORK}/login && git worktree remove --force .",
     f"for w in done login; do git worktree remove --force {WORK}/$w; done",

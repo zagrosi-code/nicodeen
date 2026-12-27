@@ -411,7 +411,7 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
     if not sure:  # Their patterns say what may go.
         yield from _deleted_by_pattern(context, shell, files)
         yield from _git_removed(context, shell, files)
-    if targets := [target for target in targets if target.path not in judged]:
+    if targets := [target for target in targets if not (target.fed and target.path in judged)]:  # A folder it names itself goes.
         below = _by_folder(context, files)
         for target in targets:
             yield from ((path, target.path or target.shown) for path in (below.get(context.key(target.path), ()) if target.path else files)

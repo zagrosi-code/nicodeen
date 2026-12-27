@@ -88,7 +88,7 @@ def deleted_targets(context: Context, shell: Shell) -> list[Target]:
     if name in _DELETERS and not (name == "rmdir" and native):
         flags, maybe, operands = _delete_operands(context, shell, name, pwsh)
         if pwsh and flags and not operands and (source := context.items_source(shell.feed)) is not None:
-            return [replace(target, flat="r" not in flags) for target in piped_items(context, source)]  # What its pipeline hands it.
+            return [replace(target, flat="r" not in flags, fed=True) for target in piped_items(context, source)]
     elif name is None and shell.argv and _may_delete(shell, pwsh):
         flags, _, operands = _delete_operands(context, shell, None, pwsh)  # An unknown command with delete flags.
         maybe = False

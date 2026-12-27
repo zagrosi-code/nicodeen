@@ -22,12 +22,14 @@ PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets ha
 @dataclass(frozen=True)
 class Target:
     """A path a command acts on, or None when no value is known; `contents` means only what lies inside it, `flat` that a
-    folder stays, as with `rm -f`, and `unplaced` a path written relative to a folder the guard cannot resolve."""
+    folder stays, as with `rm -f`, `fed` that a lister such as find hands it on, and `unplaced` a path written relative to a
+    folder the guard cannot resolve."""
     path: str | None
     shown: str
     contents: bool = False
     unplaced: bool = False
     flat: bool = False
+    fed: bool = False
 
 
 class ShellTargets(ShellPaths):
@@ -41,7 +43,7 @@ class ShellTargets(ShellPaths):
         found: list[Target] = []
         for value in values:
             if value.feed is not None:
-                found.extend(self.items(value.feed))
+                found.extend(replace(target, fed=True) for target in self.items(value.feed))
             elif value.pattern is None:
                 found.append(self._target(value.text, cwd, follow))
             else:
