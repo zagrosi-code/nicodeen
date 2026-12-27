@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..changes import provenance as _provenance
+from ..pull_requests import merge_trial as _merge_trial
 from ..pull_requests import rehearsal as _rehearsal
 from . import parallel_collisions as _collisions
 from . import parallel_ledger as _ledger
@@ -38,7 +39,11 @@ def ahead(run: _ledger.Run, workers: Iterable[_ledger.Worker]) -> list[Clash]:
                 continue  # Its worker is settling a clash right now.
             commit = _worktree.snapshot(folder, worker.leave_out)
             names = changed(worker, commit)
-            if paths := names and _rehearsal.merge(checkout, setup, commit):
+            try:
+                paths = names and _rehearsal.merge(checkout, setup, commit)
+            except _merge_trial.Untrusted as exc:  # Whoever merges it has to settle that.
+                paths = {*exc.names} - {"."} or names
+            if paths:
                 clashes.append(Clash(worker.section, [name for name, theirs in came.items() if any(_collisions._owns(paths, path) for path in theirs)], sorted(paths)))
                 _rehearsal._git(checkout, setup, "reset", "--quiet", "--hard")
             else:

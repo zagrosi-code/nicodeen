@@ -13,8 +13,8 @@ nowhere: no conflict, no diff that anyone reads, often no failing test.
    python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty pr conflicts --target-dir "{target_dir}" --base origin/main
    ```
 
-   It names all that Git will stop over, with both versions and the commits behind them. *No clash for Git* lists what
-   merges by itself and still breaks, such as a call to a function that the other side renamed.
+   It names all that Git will stop over in what is committed, with both versions and the commits behind them. *No clash
+   for Git* lists what merges by itself and still breaks, such as a call to a function that the other side renamed.
 3. **Read why.** Open those commits and their pull requests. Say for each clash, in a line, what either side wanted.
 4. **Merge the way the project does,** but stop before the commit: `git merge --no-commit origin/main`, unless its rules
    or the user say rebase. Where `Next:` puts a `-c` into that command, keep it: without it Git breaks off halfway or

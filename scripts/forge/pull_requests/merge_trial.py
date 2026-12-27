@@ -22,6 +22,7 @@ FAILS = "Git itself fails at that: its merge breaks off halfway."
 PASSES = "Git calls it settled all the same, though the result can lack one side's work or hold conflict markers."
 STAY, HELPS = ("-c", "merge.directoryRenames=false"), ", unless each file stays where it is when its folder moves."
 PLAIN, EXECUTABLE, LINK, NESTED, NOTHING = "100644", "100755", "120000", "160000", "000000"  # The modes of a file, a nested repository and no file at all.
+UNMERGED = "Git leaves it unmerged."
 LINES, BINARY = "CONFLICT (contents)", "CONFLICT (binary)"
 # What Git stops over without an unmerged file, each time with files that it leaves at the old place of a folder that moved: the folder went two ways, a
 # file stands where another one would go, or two would get one name.
@@ -138,7 +139,7 @@ def _tried(git: Git, case: Case, there: Collection[str], needs: tuple[str, ...] 
 
 def _algorithm(git: Git) -> list[str]:
     """How `git merge` compares files since 2.47, which a trial does only when it is told to."""
-    named = git.ask("config", "--get", "diff.algorithm")
+    named = git.config.get("diff.algorithm")
     version = re.search(r"(\d+)\.(\d+)", git.ask("version")) if named else None
     return [f"--strategy-option=diff-algorithm={named}"] if version and (int(version[1]), int(version[2])) >= (2, 47) else []
 
@@ -210,12 +211,20 @@ def _stops(case: Case, held: Iterable[str], modes: dict[str, dict[str, str]], th
         stays = None if not aside else names if passed else left[-1].stays if kind in MOVED else names[1:]
         stops.append(Stop(names, LINELESS if kind == BINARY else text, stays=stays, passed=passed, why=PASSES if passed else ""))
     # Git says nothing of the lines that clash in a file which each side gave another name.
-    rest = {name: Stop((name,), "Git leaves it unmerged.", lines=True) for path in modes if (name := _called(case, there, path)) not in versions}
+    rest = {name: Stop((name,), UNMERGED, lines=True) for path in modes if (name := _called(case, there, path)) not in versions}
     told = {name for stop in stops for name in stop.names}
     return [*stops, *(replace(stop, text="") if name in told else stop for name, stop in (versions | rest).items() if stop.lines or name not in told)], left
 
 
 # Merging one commit into a checkout
+
+class Untrusted(ValueError):
+    """Git can't be trusted with a merge, and nothing helps. It is about these files."""
+
+    def __init__(self, said: str, names: list[str]) -> None:
+        super().__init__(f"Git can't be trusted with that merge: {said} Merge it by hand.")
+        self.names = names
+
 
 def ahead(root: Path, commit: str, name: str) -> list[str]:
     """What Git would stop over if it merged a commit into the one checked out here: files, or a folder whose files went two ways. ValueError where this
@@ -230,7 +239,7 @@ def needs(root: Path, commit: str, env: Mapping[str, str] | None = None) -> tupl
     with _merge_case.opened(root, env) as git:
         trial = run(git, Case("", (("HEAD", "HEAD"), (commit, commit))))
     if trial.fails and (not trial.needs or "." in trial.fails.names):  # Without a word from Git, nobody knows which files it would leave behind.
-        raise ValueError(f"Git can't be trusted with that merge: {trial.fails.said} Merge it by hand.")
+        raise Untrusted(trial.fails.said, trial.over())
     return trial.needs, trial.over(trial.unmerged) if trial.needs and trial.over(()) else []
 
 
@@ -250,6 +259,17 @@ def by_hand(root: Path, merge: str) -> bool:
 
 def settings(root: Path) -> dict[str, str]:
     """What people set for a repository that decides where its merges stop, as the environment for a copy that knows none of it."""
-    entries = [entry.partition("\n") for entry in (_provenance.git(root, "config", "--null", "--get-regexp", DECIDING, check=False) or "").split("\0") if entry]
+    found = [entry.partition("\n") for entry in (_provenance.git(root, "config", "--null", "--get-regexp", DECIDING, check=False) or "").split("\0") if entry]
+    # A file's path may start at the repository, which isn't where the copy is.
+    entries = [(name, (root / value).as_posix() if name == "core.attributesfile" and value[:1] not in ("~", "%") else value if equals else "true")
+               for name, equals, value in found]
     return {"GIT_CONFIG_COUNT": str(len(entries)), **{
-        f"GIT_CONFIG_{what}_{at}": word for at, (name, equals, value) in enumerate(entries) for what, word in (("KEY", name), ("VALUE", value if equals else "true"))}}
+        f"GIT_CONFIG_{what}_{at}": word for at, entry in enumerate(entries) for what, word in zip(("KEY", "VALUE"), entry)}}
+
+
+def untried(git: Git) -> str:
+    """The setting that has `git merge` go about it here in a way that a trial doesn't follow: with another strategy, or with options for one."""
+    options = {name: value for name, value in git.config.items() if name.endswith(".mergeoptions") and re.search(r"(?:^|\s)(?:-[sX]|--strategy)", value)}
+    here = f"branch.{git.ask('symbolic-ref', '--short', '-q', 'HEAD')}.mergeoptions" if options else ""
+    usual = git.config.get("pull.twohead", "ort")
+    return f"{here} = {options[here]}" if here in options else f"pull.twohead = {usual}" if usual not in ("ort", "recursive") else ""

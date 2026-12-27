@@ -314,9 +314,11 @@ CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
     "a merge at which Git itself fails": (
         {"old/x": LONG}, {"old/x": None, "x": LONG}, {"old/x": None, "old/x/y/two.md": "two\n", "old/two.md": "too\n"},
         {"x": f"{LONG}two, too\n", "old/x/y/two.md": None, "old/two.md": None}),
-    "a merge that gets through once Git leaves a file behind": (
-        {"old/a.md": LONG, "old/x/b.md": OTHER}, {"old/a.md": None, "old/x/b.md": None, "new/a.md": LONG}, {"old/x/b.md": None, "old/x": "two\n"},
-        {"old/x": None, "new/x": "two\n"}),
+    "a merge that Git gets through once it leaves files behind": (
+        {"old/a.md": LONG}, {"old/a.md": None, "new/a.md": LONG, "new/x": "one\n"}, {"old/two.md": "two\n", "old/x/more.md": "more\n"},
+        {"old/two.md": None, "old/x/more.md": None, "new/two.md": "two\n", "new/more.md": "more\n"}),
+    "a picture where a folder is now": (
+        {"x.png": "\0"}, {"x.png": None, "x.png/a.md": "one\n"}, {"x.png": "\0two"}, {"x.png~HEAD": None, "x.png/a.md": "one\n", "x.png/two.png": "\0two"}),
     "no lines": ({"a.bin": "\0"}, {"a.bin": "\0one"}, {"a.bin": "\0two"}, {"a.bin": "\0one, two"}),
     "a file that the project joins in its own way": (
         {".gitattributes": "a.md -merge\n", "a.md": "alpha\n"}, {"a.md": "alpha\none\n"}, {"a.md": "alpha\ntwo\n"}, {"a.md": "alpha\none\ntwo\n"}),
@@ -344,9 +346,8 @@ def settled(runtime, two: Desk, *settles: Callable[[], None]) -> None:
     assert merge(runtime, two.repo)["came_in"] == [TWO]
 
 
-@pytest.mark.parametrize("kind", CLASHES)
-def test_whatever_git_does_not_settle_goes_to_the_agent_that_comes_second(runtime, desks, kind):
-    first, *sides, both = CLASHES[kind]
+def both_done(runtime, desks, first: Mapping[str, str | None], *sides: Mapping[str, str | None]) -> tuple[Desk, Desk]:
+    """Two sections that are done with the files of one folder, where neither is in yet."""
     one, two = desks(options=("--share", "shared/"), files={f"shared/{name}": text for name, text in first.items()})
     for worker, files in zip((one, two), sides, strict=True):
         worker.build()
@@ -354,6 +355,21 @@ def test_whatever_git_does_not_settle_goes_to_the_agent_that_comes_second(runtim
         worker.verify()
         if found := worker.report():
             settle(runtime, worker, *found)
+    return one, two
+
+
+def test_a_merge_that_is_left_to_a_person_is_seen_ahead(runtime, desks):
+    """Git would call it settled and lose one side's work, and nothing helps."""
+    ours, theirs = ("".join(f"{word if number == 3 else 'line'} {number}\n" for number in range(20)) for word in ("ours", "theirs"))
+    one, _ = both_done(runtime, desks, {"old": LONG}, {"old": None, "new": ours}, {"old": theirs, "new": ""})
+    assert [(clash["section"], clash["paths"]) for clash in parallel(runtime, one.repo, "status", "--ahead")["ahead"]] == [(TWO, ["shared/new", "shared/old"])]
+    assert "Git can't be trusted with that merge" in merge(runtime, one.repo, code=1)["not_in"][TWO]
+
+
+@pytest.mark.parametrize("kind", CLASHES)
+def test_whatever_git_does_not_settle_goes_to_the_agent_that_comes_second(runtime, desks, kind):
+    *files, both = CLASHES[kind]
+    one, two = both_done(runtime, desks, *files)
     clash_, = parallel(runtime, one.repo, "status", "--ahead")["ahead"]
     says = merge(runtime, one.repo, code=1)["not_in"][TWO]
     assert clash_["section"] == TWO and "it clashes with what came in since it started" in says and all(name in says for name in clash_["paths"]), says

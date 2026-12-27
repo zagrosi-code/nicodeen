@@ -50,6 +50,11 @@ class Git:
         """The files that Git lists with `-z`."""
         return [name for name in self.text(*args).split("\0") if name]
 
+    @functools.cached_property
+    def config(self) -> dict[str, str]:
+        """What people set for Git here, by names in lower case."""
+        return dict(entry.partition("\n")[::2] for entry in self.names("config", "--null", "--list"))
+
     def each(self, names: list[str], *args: str) -> list[str]:
         """The line that Git prints for each name it reads."""
         return self.run(*args, stdin="".join(f"{name}\n" for name in names).encode()).stdout.decode("utf-8", "replace").splitlines() if names else []

@@ -12,6 +12,7 @@ from collections.abc import Collection, Iterable, Iterator
 from dataclasses import replace
 import functools
 from itertools import chain, islice, repeat
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
@@ -251,10 +252,14 @@ def _by_hand(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes]) -
 
 def _waiting(git: Git, case: Case, trial: Trial, unmerged: Iterable[str], own: Collection[str], links: Collection[str]) -> set[str]:
     """The unmerged files that still are as Git left them, whatever both sides are called beside the markers there. Nobody has settled yet what stays."""
+    if not trial.tree:  # Then it shows only in a file that one side alone has: Git puts no markers into that.
+        there, *versions = (git.read(commit, unmerged) for commit in (None, *(commit for _, commit in case.sides)))
+        return {name for name in unmerged if [version[name] for version in versions if name in version] == [there.get(name)]}
     left = {name: held for name in unmerged if (held := trial.unmerged.get(name))}
     known = {name for name, held in left.items() if name in links or held == name not in own}
     more = {name: held for name, held in left.items() if name not in known}
     there, made, sides = git.read(None, more), git.read(trial.tree, more.values()), (case.start, *(commit for _, commit in case.sides))
+    there |= {name: [os.readlink(git.root / name).replace(os.sep, "/")] for name in more if (git.root / name).is_symlink()}  # Git keeps a link as this one line.
 
     def same(lines: list[str] | None, others: list[str] | None) -> bool:
         return lines is not None and others is not None and len(lines) == len(others) and all(
@@ -330,7 +335,9 @@ def _behind(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], me
     whole = [_whole(stop, changes) for stop in still if not stop.lines or stop.names[0] in tried and not any(_blocks(tried[stop.names[0]]))]
     texts = git.read(case.result if later is None else None, marked)
     inside = {(path, number) for path, lines in texts.items() for start, end, *_ in _blocks(lines) for number in range(start, end + 1)}
-    report: dict[str, Any] = _judged(git, case, trial, changes, merged, later, unmerged)[0] | {
+    judged, waiting = _judged(git, case, trial, changes, merged, later, unmerged)
+    whole += [] if trial.tree else [_whole(Stop((name,), _merge_trial.UNMERGED), changes) for name in sorted(waiting)]
+    report: dict[str, Any] = judged | {
         "state": "open" if marked or whole else "settled",
         "not_added": [name for name in edited if name in touched and (case.result == "" or name not in marked)],
         "markers": [f"{path}:{number}" for path, numbers in marked.items() for number in numbers if (path, number) not in inside]}
@@ -365,14 +372,15 @@ def check(root: Path, base: str | None = None, commit: str | None = None, before
                   "generated": sorted(name for name in (changes[0].keys() & changes[1].keys()) | trial.unmerged.keys() if _loss.generated(name)), **found,
                   "clashes": [_clash(git, case, changes, most, place) for place in clashes[:SHOWN]], "more_clashes": len(clashes) > SHOWN,
                   "leads": leads[:SHOWN], "more_leads": max(0, len(leads) - SHOWN)}
-        return report | {"next_action": _next(case, report, trial.needs)}
+        return report | {"next_action": _next(git, case, report, trial.needs)}
 
 
-def _next(case: Case, report: dict[str, Any], needs: tuple[str, ...]) -> str:
+def _next(git: Git, case: Case, report: dict[str, Any], needs: tuple[str, ...]) -> str:
     theirs, tests = case.sides[1][0], "the tests that both sides came with"
     if case.planned:
         if not (report["clashing"] or report["leads"]):
-            return f"It merges without a clash. Merge {theirs}, then run {tests}: two changes can still contradict each other."
+            unless = f", unless your setting `{setting}` changes that, which was not tried" if (setting := _merge_trial.untried(git)) else ""
+            return f"It merges without a clash{unless}. Merge {theirs}, then run {tests}: two changes can still contradict each other."
         return (f"Run `{shlex.join(['git', *needs, 'merge', '--no-commit', theirs])}` and settle each place so that it does what both sides wanted. "
                 "Where they contradict each other, ask the user. Then run this again before you commit.")
     if report["state"] == "open":

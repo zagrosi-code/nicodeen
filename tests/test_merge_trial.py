@@ -187,6 +187,15 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
         ({"up/old/a": A, "up/old/b": B, "up/k": "k\n", "x": C}, {"up/old/a": A, "up/old/b": B, "up/old/x": C, "up/k": "1\n"},
          {"up/one/a": A, "up/other/b": B, "up/k": "k\n", "up/m": "2\n", "x": C}),
         [("up/old", SPLIT.replace(" old ", " up/old "), ["x is now up/old/x"], ["up/old/a is now up/one/a", "up/old/b is now up/other/b"])], [], {"up/old": ["up/old/x"]}),
+    "a picture and a folder": (
+        ({"x": b"\0a"}, {"x": b"\0b"}, {"x/in": "1\n"}),
+        [("x~HEAD", "CONFLICT (file/directory): directory in the way of x from ours-25; moving it to x~HEAD instead.", [], []),
+         ("x~HEAD", "CONFLICT (modify/delete): x~HEAD deleted in in/theirs-25 and modified in ours-25. Version ours-25 of x~HEAD left in tree.", [], [])],
+        ["x~HEAD", "x~HEAD"], {}),
+    "a link and a folder": (
+        ({"y": (LINK, "to/k")}, {"x": (LINK, "to/k")}, {"x/in": "1\n"}),
+        [("x~HEAD", "CONFLICT (rename/delete): y renamed to x in ours-26, but deleted in in/theirs-26.", [], []),
+         ("x~HEAD", "CONFLICT (file/directory): directory in the way of x from ours-26; moving it to x~HEAD instead.", [], [])], ["x~HEAD", "x~HEAD"], {}),
     "two files that get one name": (
         ({"a": LONG, "b": "1\n2\n"}, {"a": LONG, "x": "1\n2\n"}, {"b": "1\n2\n", "x": LONG}), [("x", "", ["1", "2"], [*LONG.splitlines()])], ["x"], {}),
 }
@@ -228,7 +237,8 @@ def test_every_way_in_which_git_stops(forge, shop, copy, number):
     for clash in planned["clashes"]:  # Of the file in x/y ours never knew: it only moved what is two folders above it.
         ours, theirs = ([line.split(" ", 1)[1] for line in side["commits"]] for side in clash["sides"])
         assert theirs == [f"in/theirs-{number}"] and ours == ([] if clash["path"] == "x/y/in" else [f"ours-{number}"])
-    assert left | aside.keys() <= {*planned["clashing"]} and stops == bool(planned["clashing"]) == bool(rehearsed(forge, shop, copy, number))
+    ahead = rehearsed(forge, shop, copy, number)
+    assert left | aside.keys() <= {*planned["clashing"]} and stops == bool(planned["clashing"]) == bool(ahead) and "~" not in "".join(ahead)
     assert planned["next_action"].startswith(f"Run `{shlex.join(['git', *trial.needs, 'merge', '--no-commit', f'in/theirs-{number}'])}`" if stops else "It merges without a clash.")
     if not stops:
         return
@@ -490,13 +500,25 @@ def test_what_people_set_decides_where_a_merge_stops(forge, tmp_path, which):
             pytest.skip("This Git's own merge doesn't follow that.")
 
 
-@pytest.mark.parametrize("where", ("shop/.git/info/attributes", "attributes"))
+@pytest.mark.parametrize(("name", "value", "named"), (
+    ("branch.ours-0.mergeOptions", "--no-ff -Xno-renames", True), ("branch.ours-0.mergeOptions", "--no-ff", False), ("branch.other.mergeOptions", "-s ours", False),
+    ("pull.twohead", "resolve", True), ("pull.twohead", "ort", False)))
+def test_a_setting_that_no_trial_follows_is_named(forge, tmp_path, name, value, named):
+    root = tmp_path / "shop"
+    commits(root, ({"a": A, "k": "k\n"}, {"a": A, "k": "1\n"}, {"b": A, "k": "k\n"}))
+    clean(root, 0)
+    git(root, "config", name, value)
+    unless = f", unless your setting `{name.replace('O', 'o')} = {value}` changes that, which was not tried" if named else ""
+    assert forge.pr_conflicts.check(root, "in/theirs-0")["next_action"].startswith(f"It merges without a clash{unless}. Merge in/theirs-0, then run")
+
+
+@pytest.mark.parametrize("where", ("shop/.git/info/attributes", "attributes", "shop/.git/more"))
 def test_attributes_that_no_commit_holds(forge, tmp_path, where):
     """A merge goes by them, and so does the copy where merges are rehearsed."""
     root = tmp_path / "shop"
     commits(root, BOTH)
     clean(root, 0)
-    git(root, "config", "core.attributesFile", (tmp_path / "attributes").as_posix())
+    git(root, "config", "core.attributesFile", ".git/more" if where.endswith("more") else (tmp_path / "attributes").as_posix())
     (tmp_path / where).write_text("* merge=union\n")
     with forge.rehearsal.scratch(root, os.environ) as copy:
         assert not forge.pr_conflicts.check(root, "in/theirs-0")["clashing"] and not rehearsed(forge, root, copy, 0) and not merged(root, 0, ())[0]
@@ -527,7 +549,7 @@ def test_what_git_says_of_older_merges_is_no_clash_of_this_one(forge, tmp_path, 
 def test_a_git_that_cannot_say(forge, tmp_path, monkeypatch):
     """One from before 2.38 tries no merge, and one to come may stop over something that it has no words for."""
     root = tmp_path / "shop"
-    commits(root, *(CASES[name][0] for name in ("a folder that went two ways", "marks too short to know", "two pictures")))
+    commits(root, *(CASES[name][0] for name in ("a folder that went two ways", "marks too short to know", "two pictures", "another name, and gone")))
     clean(root, 2)
     merged(root, 2, ())
     pictures = forge.pr_conflicts.check(root)
@@ -544,6 +566,13 @@ def test_a_git_that_cannot_say(forge, tmp_path, monkeypatch):
     merged(root, 2, ())
     assert [clash["path"] for clash in pictures["clashes"]] == ["x"] and not pictures["findings"] and not (found := forge.pr_conflicts.check(root))["clashes"]
     assert [finding["text"] for finding in found["findings"]] == ["both sides changed it, and the version from in/theirs-2 is out"]
+    clean(root, 3)
+    assert merged(root, 3, ())[2] == {"b"} and not (found := forge.pr_conflicts.check(root))["findings"]
+    assert found["state"] == "open" and [(clash["path"], clash["text"]) for clash in found["clashes"]] == [("b", "Git leaves it unmerged.")]
+    (root / "b").write_text("something else\n")
+    assert forge.pr_conflicts.check(root)["findings"] and not forge.pr_conflicts.check(root)["clashes"]
+    clean(root, 2)
+    merged(root, 2, ())
     answers.update(code=1, out=git(root, "rev-parse", "HEAD^{tree}").strip().encode() + b"\0\0")
     with pytest.raises(ValueError, match="Git would stop this merge, and doesn't say over what"):
         forge.merge_trial.ahead(root, "in/theirs-0", "main")

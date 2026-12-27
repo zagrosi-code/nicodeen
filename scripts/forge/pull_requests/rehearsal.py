@@ -85,7 +85,8 @@ def merge(checkout, setup, commit):
         return []
     if not (over := over or merge_trial.stopped(checkout, commit, setup)):
         raise ValueError("Git could not merge the selected revisions.")
-    return over
+    # Git moves a file out of the way of a folder under a name that neither branch knows.
+    return [*dict.fromkeys(name.removesuffix("~HEAD").removesuffix(f"~{commit}") for name in over)]
 
 
 def _differing(project, checkout, commit):
