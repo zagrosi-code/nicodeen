@@ -187,6 +187,11 @@ class File:
                 yield one, one.words[0][1] if one.words else 1 + text.count("\n", 0, said.start()) + text.count(JOINED, 0, said.start()), found
 
     @functools.cached_property
+    def installs_by(self) -> set[str]:
+        """The variables by which its commands install."""
+        return {used for one in self.commands.installs for word, _ in one.words for used in self.variables.used(word)}
+
+    @functools.cached_property
     def wanting(self) -> list[tuple[_beside.Install, int, str]]:
         """The commands with a variable to which this file gives no value, each with its line and that. `ARG TOOLS` gives none."""
         return [(one, line, name) for one in self.commands.installs for word, line in one.words for name in sorted(needed([self], self.variables.used(word)) - {*WORDS, "_"})

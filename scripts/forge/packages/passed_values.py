@@ -173,7 +173,7 @@ class _Flow(_names.Files):
     def needed(self) -> set[str]:
         """The variables by which the install commands go to which anything new can get."""
         files = [self.file(name) for name in sorted(self.reached(*self.sources))]
-        found = _file.needed(files, (used for file in files for one in file.commands.installs for word, _ in one.words for used in file.variables.used(word)))
+        found = _file.needed(files, set().union(*(file.installs_by for file in files)))
         return _file.needed(files, {*found, *(used for file in files for _, words, _ in self.calls(file.name) for used in file.variables.used(" ".join(words)))}) if found & _file.WORDS else found
 
     @functools.cached_property
@@ -183,8 +183,8 @@ class _Flow(_names.Files):
                        *(name for name in self.touched if name in self.readers or any(self.below(name)))})
 
     def _moved(self, name: str, variable: str, value: str) -> bool:
-        """Whether another file gave a value before to what gets it from this one now."""
-        return any(other != name and value in self.old(other).values(variable) and not self.reached(name).isdisjoint(self.past.reached(other)) for other in self.past.sources)
+        """Whether another file gave a value before to a file that gets it from this one now and installs by such values."""
+        return any(other != name and value in self.old(other).values(variable) and any(self.file(end).installs_by for end in self.reached(name) & self.past.reached(other)) for other in self.past.sources)
 
     def news(self) -> Iterator[tuple[str, dict[str, _Origin], dict[str, dict[str, _Origin]]]]:
         """For each such file, the needed variables that have another value there, and for each script that it calls with other words what that calls them."""

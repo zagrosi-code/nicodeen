@@ -273,9 +273,10 @@ def test_a_value_that_only_moved(step):
     assert said(step(files, {"b.env": files["a.env"], CI: files[CI].replace("a.env", "b.env")}, gone=["a.env"])) == ({}, "")
 
 
-def test_values_that_two_files_swap(step):
-    """Each script installs what only the other one did."""
-    files = {"package.json": SHOP, "a.env": "TOOLS=ruff\n", "b.env": "TOOLS=black\n", "a.sh": ". ./a.env\n" + SCRIPTED, "b.sh": ". ./b.env\n" + SCRIPTED}
+@pytest.mark.parametrize("both", ["echo $TOOLS\n", "pip install wheel\n"])
+def test_values_that_two_files_swap(step, both):
+    """Each script installs what only the other one did. What both of them call as well has no say in it."""
+    files = {"package.json": SHOP, "a.env": "TOOLS=ruff\n", "b.env": "TOOLS=black\n", "say.sh": both, **{f"{name}.sh": f". ./{name}.env\n{SCRIPTED}./say.sh\n" for name in "ab"}}
     told = said(step(files, {"a.env": files["b.env"], "b.env": files["a.env"]}))[1]
     assert "a.env:1 changes TOOLS, by which a.sh:3 installs" in told and "b.env:1 changes TOOLS, by which b.sh:3 installs" in told
 
