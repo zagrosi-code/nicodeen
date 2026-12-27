@@ -13,10 +13,12 @@ from dataclasses import replace
 
 from .caller_checks import CHECK, CHECK_TEXT, Door, Followed
 from .project_code import Sources
-from .python_requests import ANY, ASKS, DEPENDS, EMPTY, FUNCTIONS, NOBODY, PERHAPS, REFUSAL, SOME, Found, Run, constant, keyword, last, parameters
+from .python_requests import ANY, ASKS, EMPTY, GUEST, NOBODY, PERHAPS, REFUSAL, SOME, Found, Run, constant
+from .python_syntax import DEPENDS, FUNCTIONS, keyword, last, needed, parameters, written
 from .scanned_code import short_code
 
 SCHEMES = frozenset({"HTTPBearer", "HTTPBasic", "HTTPDigest", "APIKeyQuery", "APIKeyHeader", "APIKeyCookie", "OAuth2", "OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OpenIdConnect"})
+HELPS = re.compile(r"(?i)db\b|database|session|setting|config|service|repo|store|manager|dao|crud|use_?case|limit|telemetry|client|cache|logg|form|param|pagin|query|strategy|engine")  # What a dependency is called that asks nobody.
 NEEDS = re.compile(r"\b(?:Request|HTTPConnection|WebSocket|Header|Cookie|Depends|Security|request|headers|cookies)\b")
 
 
@@ -31,6 +33,21 @@ def _statements(tree: ast.Module) -> Iterator[ast.AST]:
     for node in left:
         yield node
         left += (one for field in ("body", "handlers", "orelse", "finalbody", "cases") if isinstance(held := getattr(node, field, None), list) for one in held)
+
+
+def _method(node: ast.ClassDef, name: str) -> ast.stmt | None:
+    return next((one for one in node.body if isinstance(one, FUNCTIONS) and one.name == name), None)
+
+
+def _given_back(what: ast.stmt | None, call: ast.Call) -> tuple[ast.stmt | None, dict[str, str]]:
+    """The function that a call of the project's own gives FastAPI, `Depends(allow("admin"))`, with what is known of the values around it."""
+    if isinstance(what, ast.ClassDef):
+        return _method(what, "__call__"), {}
+    if not isinstance(what, FUNCTIONS) or not isinstance(what.body[-1], ast.Return):
+        return None, {}
+    given = dict(zip((one.arg for one, _ in parameters(what)), call.args))
+    known = {one.arg: constant(given.get(one.arg) or keyword(call, one.arg) or default) for one, default in parameters(what)}
+    return next((one for one in what.body if isinstance(one, FUNCTIONS) and one.name == last(what.body[-1].value)), None), known
 
 
 class Strangers:
@@ -50,13 +67,15 @@ class Strangers:
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    tree = ast.parse(self.sources.read(file).text)
+                    tree = ast.parse(self.sources.own(file))  # With its comments, since a class may hold nothing else than what it is for.
             except (SyntaxError, ValueError, RecursionError, MemoryError):
                 return found
             for node in _statements(tree):
                 if isinstance(node, (*FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign, ast.Expr)):
                     found.setdefault(node.lineno, node)
-            types.update((last(node.targets[0]), node.value) for node in tree.body if isinstance(node, ast.Assign))
+            for node in tree.body:  # `Viewer = …`, `Viewer: TypeAlias = …`, `type Viewer = …`
+                if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value or type(node).__name__ == "TypeAlias":
+                    types[last(node.targets[0] if isinstance(node, ast.Assign) else node.target if isinstance(node, ast.AnnAssign) else node.name)] = node.value
         return self._written[file]
 
     def at(self, file: str, line: int, column: int) -> int:
@@ -71,7 +90,7 @@ class Strangers:
     @functools.cache
     def find(self, file: str, node: ast.AST) -> tuple[ast.stmt | None, str]:
         """What a name, `auth.get_user`, stands for in this project, with its file."""
-        word = ast.unparse(node) if isinstance(node, (ast.Name, ast.Attribute)) else ""
+        word = written(node) if isinstance(node, (ast.Name, ast.Attribute)) else ""
         place = self.sources.place(word, file, self.span(file, node)[0]) if re.fullmatch(r"\w+(?:\.\w+)*", word) else None
         return (self.written(place[0]).get(self.sources.line(*place)), place[0]) if place and place[0].endswith(".py") else (None, file)
 
@@ -86,7 +105,7 @@ class Strangers:
 
     def alias(self, file: str, node: ast.AST) -> tuple[ast.expr | None, str]:
         """What a type of the project's own stands for, `Viewer = Annotated[User, Depends(get_current_user)]`, with its file."""
-        modules, words = self.sources.modules, ast.unparse(node).split(".")
+        modules, words = self.sources.modules, written(node).split(".")
         while words:
             self.written(file)
             if len(words) == 1 and words[0] in self._types[file]:
@@ -101,13 +120,23 @@ class Strangers:
 
     def way(self, file: str, one: ast.arg, default: ast.expr | None) -> tuple[str, str, ast.Call | None]:
         """Where a parameter comes from: a file, the type that is named in it, and the call there, `Depends(…)` or `Header(…)`, that says so."""
+        file, kind, call, said = self._way(file, one, default)
+        if call and last(call.func) in DEPENDS and not needed(call) and said:  # `user: CurrentUser = Depends()`
+            call = ast.copy_location(ast.Call(call.func, [said], []), call)
+        return file, kind, call
+
+    def _way(self, file: str, one: ast.arg, default: ast.expr | None) -> tuple[str, str, ast.Call | None, ast.expr | None]:
         said = one.annotation
         if isinstance(said, (ast.Name, ast.Attribute)) and not default and isinstance((there := self.alias(file, said))[0], ast.Subscript):
             said, file = there
         if isinstance(said, ast.Subscript) and last(said.value) == "Annotated" and isinstance(said.slice, ast.Tuple):
             call = next((part for part in said.slice.elts[1:] if isinstance(part, ast.Call)), None)
-            return file, last(said.slice.elts[0]), call
-        return file, last(said), default if isinstance(default, ast.Call) else None
+            return file, last(said.slice.elts[0]), call, said.slice.elts[0]
+        if isinstance(default, (ast.Name, ast.Attribute)):  # `user=CurrentUser`, where `CurrentUser = Depends(get_current_user)`
+            what, near = self.find(file, default)
+            if isinstance(what, (ast.Assign, ast.AnnAssign)) and isinstance(what.value, ast.Call) and last(what.value.func) in DEPENDS:
+                return near, last(said), what.value, None
+        return file, last(said), default if isinstance(default, ast.Call) else None, said
 
     def dependency(self, file: str, node: ast.AST | None, steps: int) -> Found:
         """What becomes of such a request in what `Depends(…)` is given."""
@@ -116,32 +145,62 @@ class Strangers:
             name, error = last(node.func), keyword(node, "auto_error")
             if name in SCHEMES and not isinstance(what, ast.ClassDef):
                 if error is None or constant(error) == SOME:
-                    return Found("stops")
-                return Found("passes" if constant(error) == EMPTY else "unsure", NOBODY, f"{name}(auto_error={ast.unparse(error)})")
-            return Found("passes", NOBODY, f"{name}(optional=True)") if constant(keyword(node, "optional")) == SOME and ASKS.search(name) else Found()  # fastapi-users
+                    return Found("stops", who=True)
+                return Found("passes" if constant(error) == EMPTY else "unsure", NOBODY, f"{name}(auto_error={written(error)})")
+            if constant(keyword(node, "optional")) == SOME and ASKS.search(name):  # fastapi-users
+                return Found("passes", NOBODY, f"{name}(optional=True)")
+            what, given = _given_back(what, node)
+            found = self._followed(near, what, steps, given)
+            return found._replace(setting=f"{name}(auto_error=False)") if found.ends == "unsure" and constant(error) == EMPTY else found  # The project's own scheme.
         if isinstance(what, (ast.Assign, ast.AnnAssign)) and steps:
             return self.dependency(near, what.value, steps - 1)
-        if not isinstance(what, FUNCTIONS):
-            return Found()
-        text = self.sources.read(near).block(self.at(near, what.lineno, what.col_offset))
-        if not NEEDS.search(text) and not CHECK.search(text):
-            return Found("passes")  # `get_db`
-        found = self.function(near, what, None, steps)
-        return found._replace(value=PERHAPS) if found.value == ANY else found
+        if isinstance(what, ast.ClassDef):  # FastAPI makes one, `Depends(Paging)`.
+            what = _method(what, "__init__") or (None if NEEDS.search(self._text(near, what)) else what)
+            return Found("passes") if isinstance(what, ast.ClassDef) else self._followed(near, what, steps)
+        return self._followed(near, what, steps)
 
-    def function(self, file: str, node: ast.FunctionDef | ast.AsyncFunctionDef, given: Mapping[str, str] | None, steps: int) -> Found:
-        """What becomes of it in a function, which FastAPI calls, or another function with what is `given`."""
-        key = file, node.lineno, steps, None if given is None else tuple(sorted(given.items()))
+    def _text(self, file: str, node: ast.stmt) -> str:
+        return self.sources.read(file).block(self.at(file, node.lineno, node.col_offset))
+
+    def _followed(self, file: str, node: ast.stmt | None, steps: int, around: Mapping[str, str] | None = None) -> Found:
+        """What becomes of it in a function that FastAPI calls. What it gives is somebody only where the function is about that."""
+        if not isinstance(node, FUNCTIONS):
+            return Found()
+        text = self._text(file, node)
+        about = CHECK.search(text)
+        if not NEEDS.search(text) and not about:
+            return Found("passes")  # `get_db`
+        found = self.function(file, node, None, steps, around)
+        return found if found.value not in (SOME, ANY) else found._replace(value=ANY if not about else GUEST if found.value == SOME else PERHAPS)
+
+    def function(self, file: str, node: ast.FunctionDef | ast.AsyncFunctionDef, given: Mapping[str, str] | None, steps: int, around: Mapping[str, str] | None = None) -> Found:
+        """What becomes of it in a function, which FastAPI calls, or another function with what is `given`. It may stand in a function that has these values `around` it."""
+        key = file, node.lineno, steps, None if given is None else tuple(sorted(given.items())), tuple(sorted((around or {}).items()))
         if key not in self._known:
-            self._known[key] = Found()  # It may call itself.
-            self._known[key] = Run(self, file, steps - 1).through(node, given) if steps else Found()
+            self._known[key] = Run(self, file, steps - 1).through(node, given, around) if steps else Found()
         return self._known[key]
+
+    def listed(self, file: str, node: ast.AST | None) -> Iterator[tuple[str, list[ast.Call], ast.expr | ast.keyword]]:
+        """The dependencies that a decorator or a router is given, with their file and with what stands for them there: `dependencies=SIGNED_IN` names a list."""
+        for one in ast.walk(node) if node else ():
+            if not isinstance(one, ast.keyword) or one.arg != "dependencies":
+                continue
+            names = [part for part in (one.value.elts if isinstance(one.value, (ast.List, ast.Tuple)) else [one.value]) if isinstance(part, (ast.Name, ast.Attribute))]
+            held = [(near, call) for what, near in (self.find(file, name) for name in names) if isinstance(what, (ast.Assign, ast.AnnAssign)) for call in _depending(what.value)]
+            for near in dict.fromkeys(near for near, _ in held):
+                yield near, [call for there, call in held if there == near], one
+        for call in _depending(node):
+            yield file, [call], call
+
+    def strictest(self, file: str, calls: list[ast.Call]) -> Found:
+        """What becomes of it in the one of these dependencies that asks most."""
+        return min((self.dependency(file, needed(call), 5) for call in calls), key=lambda found: ("stops", "asks", "unsure", "passes").index(found.ends))
 
     def in_front(self, file: str, at: int, text: str) -> str:
         """What a router is given at this place, without the dependencies that let everyone through."""
-        for call in _depending(self.written(file).get(self.sources.line(file, at))):
-            if self.dependency(file, call.args[0] if call.args else keyword(call, "dependency"), 5).ends == "passes":
-                text = text.replace(ast.get_source_segment(self.sources.read(file).text, call) or "", "")
+        for near, calls, shown in self.listed(file, self.written(file).get(self.sources.line(file, at))):
+            if self.strictest(near, calls).ends == "passes":
+                text = text.replace(ast.get_source_segment(self.sources.read(file).text, shown) or "", "")
         return text
 
     def asked(self, door: Door, begins: int, at: int, made: int) -> Door:
@@ -151,40 +210,44 @@ class Strangers:
         if not isinstance(node, FUNCTIONS):
             return door
         whole, behind = f"{door.text}\n{door.front}", len(door.text) + 1
-        ways = [(one, self.way(door.file, one, default)) for one, default in parameters(node)]
-        needed = [(file, call, [one, *([default] if default else [])]) for (one, default), (_, (file, _, call)) in zip(parameters(node), ways) if call and last(call.func) in DEPENDS]
-        needed += [(door.file, call, [call]) for mark in node.decorator_list for call in _depending(mark)]
-        needed += [(door.file, call, []) for call in _depending(router)]
+        ways = [(one, default, *self.way(door.file, one, default)) for one, default in parameters(node)]
+        rows = [(file, [call], [one, *([default] if default else [])], []) for one, default, file, _, call in ways if call and last(call.func) in DEPENDS]
+        rows += [(file, calls, [shown], []) for mark in node.decorator_list for file, calls, shown in self.listed(door.file, mark)]
+        rows += [(file, calls, [], [shown]) for file, calls, shown in self.listed(door.file, router)]
         opened: list[tuple[int, int]] = []
         doubtful: list[tuple[int, int]] = []
         names: list[str] = []
-        for file, call, parts in needed:
-            target = call.args[0] if call.args else keyword(call, "dependency")
-            found = self.dependency(file, target, 5)
+        turns, unread = "", False  # What turns such a request away, whatever it is called, and whether another one may do so that is not in this project.
+        for file, calls, parts, further in rows:
+            found = self.strictest(file, calls)
             if found.ends in ("stops", "asks") or found.ends == "unsure" and not found.setting:
+                word = written(needed(calls[0]) or calls[0])
+                turns, unread = turns or (word if found.who else ""), unread or found.ends == "unsure" and not HELPS.search(word)
                 continue
             spans = [(start - begins, end - begins) for start, end in (self.span(door.file, part) for part in parts)]
-            pieces = [ast.get_source_segment(self.sources.read(file).text, call) or "" if not parts else "", self.sources.definition(ast.unparse(target), file, self.span(file, target)[0]).text if isinstance(target, (ast.Name, ast.Attribute)) else ""]
+            pieces = [ast.get_source_segment(self.sources.read(door.file).text, shown) or "" for shown in further]
+            named = [target.func if isinstance(target, ast.Call) else target for target in map(needed, calls)]
+            pieces += [self.sources.definition(written(target), file, self.span(file, target)[0]).text for target in named if isinstance(target, (ast.Name, ast.Attribute))]
             spans += [(start, start + len(piece)) for piece in pieces if piece and (start := whole.find(piece, behind)) >= 0]
             if not any(CHECK.search(whole, *span) or CHECK_TEXT.search(whole, *span) for span in spans):
                 continue
             (opened if found.ends == "passes" else doubtful).extend(spans)
-            word = ast.unparse(target)
+            word = written(needed(calls[0]) or calls[0])
             names.append(word if not found.setting or word.partition("(")[0] == found.setting.partition("(")[0] else f"{word} with {found.setting}")
         if not names:
             return door
         told = Followed(tuple(opened), tuple(doubtful), short_code(names[0], 90))
         less = replace(door, followed=told)
-        if opened:
-            run = Run(self, door.file, 5, answers=True)
-            found = run.through(node, None)
-            if found.ends == "passes":  # What it says itself stops nobody either, `if not user:` behind a dependency that makes up a guest.
-                return replace(door, followed=told._replace(open=(*opened, (self.at(door.file, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)))))
-            if less.optional or not less.check:  # Its words say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
-                if found.ends == "stops":
-                    return replace(door, followed=told._replace(optional="", asks=short_code(run.at)))
-                return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful)))
-        return less
+        if not opened:
+            return less
+        run = Run(self, door.file, 5, door.name)
+        found = run.through(node, None)
+        silent = less.optional or not less.check  # Its words say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
+        if silent and (found.ends == "stops" or turns):
+            return replace(door, followed=told._replace(optional="", asks=short_code(turns or run.at)))
+        if found.ends == "passes" and not (silent and unread):  # What it says itself stops nobody either, `if not user:` behind a dependency that makes up a guest.
+            return replace(door, followed=told._replace(open=(*opened, (self.at(door.file, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)))))
+        return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful))) if silent else less
 
 
 strangers_of = functools.lru_cache(maxsize=2)(Strangers)

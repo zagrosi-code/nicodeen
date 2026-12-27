@@ -615,6 +615,7 @@
   "scripts/forge/security/python_requests.py",
   "scripts/forge/security/python_routes.py",
   "scripts/forge/security/python_strangers.py",
+  "scripts/forge/security/python_syntax.py",
   "scripts/forge/security/python_views.py",
   "scripts/forge/security/route_files.py",
   "scripts/forge/security/running_names.py",

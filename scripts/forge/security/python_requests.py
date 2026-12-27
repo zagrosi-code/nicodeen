@@ -6,19 +6,27 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from typing import NamedTuple, Protocol
 
-DEPENDS = frozenset({"Depends", "Security"})
+from .python_syntax import DEPENDS, FUNCTIONS, LEAVES, holds, keyword, last, leaves, needed, parameters, written
+
 # What a value is in such a request: the sign-in that is not there, perhaps that one, a user made up in its place, nothing, false or true where one asks, the request, what it brings along, its cookies, or not known.
 NOBODY, PERHAPS, GUEST, NOTHING, EMPTY, SOME, REQUEST, SENT, COOKIES, ANY = "nobody", "perhaps", "guest", "nothing", "empty", "some", "request", "sent", "cookies", "any"
 FALSE, TOLD = (NOBODY, NOTHING, EMPTY), (NOBODY, PERHAPS, GUEST, REQUEST, SENT, COOKIES)
-WHO = re.compile(r"(?i)auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature|\bsid")
+APART = "(apart)"  # Beside the values, whether only such a request gets to a place, `if not user:`, which is SOME, or others may as well, PERHAPS.
+WHO = re.compile(r"(?i)auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature|\bsid|log_?in\b")
+NOBODYS = re.compile(r"(?i)author(?!i)|key(?:words?|board)|(?:idempotency|cache|sort|object|storage)[-_]?key|(?:page|next|continuation|max)[-_]?tokens?|user[-_]?agent")  # They only sound so.
+SECRETS = {"Query": re.compile(r"(?i)auth|token|api[-_]?key|jwt|credential|bearer|secret|signature|session"), "Header": re.compile(r"(?i)auth|token|key|jwt|credential|bearer|secret|signature|session")}
 ASKS = re.compile(r"(?i)auth|token|user|credential|permission|login|signature")
+# What a route answers whom it does not know: an error, or the way to its sign-in, unless that is what it is there for.
+REFUSES, SIGNS_IN = re.compile(r"(?i)\b4[0-2]\d\b|HTTP_4|redirect|unauth|forbid|denied|deny|not.?allowed|\berror|'(?:success|ok)': False"), re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b")
+UNKNOWN = re.compile(r"(?i)\b401\b|HTTP_401|unauthori[sz]ed|unauthenticated|not.?authenticated|credentials?_?exc")
+TURNS = re.compile(r"(?i)abort|deny|denied|reject|refus|forbid|unauth|raise|fail|requir|redirect|\b4[0-2]\d\b")  # What a function is called that does so.
 # Calls that turn nobody away, wherever they are written. A name with a capital makes something, `Order(user=user)`.
 HARMLESS = re.compile(r"(?:self\.)?_*(?i:log|logg(?:er|ing)|structlog|warnings|time|datetime|metrics?)\b|(?:len|int|str|bool|set|dict|list|tuple|sorted|any|all|min|max|repr|print|isinstance|hasattr|getattr)\Z|(?:\w+\.)*[A-Z]\w*\Z")
 REFUSAL = frozenset({"HTTPException"})
-FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+MOST = 1_000_000  # Values copied for the ways through one function, more than any has that is written by hand.
 
 
 class Found(NamedTuple):
@@ -26,7 +34,8 @@ class Found(NamedTuple):
     ends: str = "unsure"
     value: str = ANY  # What the function gives,
     setting: str = ""  # what makes a sign-in optional in it,
-    error: frozenset[str] = REFUSAL  # and the names of the error with which it stops.
+    error: frozenset[str] = REFUSAL  # the names of the error with which it stops,
+    who: bool = False  # and whether it stops because of who asks.
 
 
 class Project(Protocol):
@@ -44,15 +53,16 @@ class Project(Protocol):
 
 
 class Stopped(Exception):
-    """The request ends here with an error, which has the names of its class and of those behind it."""
+    """The request ends here with an error, which has the names of its class and of those behind it, because of `who` asks or for another reason."""
 
-    def __init__(self, node: ast.AST, error: frozenset[str] = REFUSAL) -> None:
+    def __init__(self, node: ast.AST, error: frozenset[str] = REFUSAL, who: bool = True) -> None:
         super().__init__(*error)
-        self.node, self.error = node, error
+        self.node, self.error, self.who = node, error, who
 
 
-def last(node: ast.AST | None) -> str:
-    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+def signs(text: str) -> bool:
+    """Whether this names something that says who asks."""
+    return bool(WHO.search(NOBODYS.sub("", text)))
 
 
 def constant(node: ast.AST | None) -> str:
@@ -73,67 +83,77 @@ def _catches(handler: ast.ExceptHandler, error: frozenset[str]) -> bool:
     return not kinds.isdisjoint({"Exception", "BaseException", *error}) or not error.isdisjoint(REFUSAL) and any(kind.endswith("HTTPException") for kind in kinds)
 
 
-def parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[tuple[ast.arg, ast.expr | None]]:
-    """What a function takes, each with what it is where nothing is given."""
-    plain = [*node.args.posonlyargs, *node.args.args]
-    yield from zip(plain, [*[None] * (len(plain) - len(node.args.defaults)), *node.args.defaults])
-    yield from zip(node.args.kwonlyargs, node.args.kw_defaults)
-
-
-def keyword(call: ast.Call, name: str) -> ast.expr | None:
-    return next((key.value for key in call.keywords if key.arg == name), None)
-
-
 class Run:
     """One function, read from its first statement to where such a request leaves it."""
 
-    def __init__(self, project: Project, file: str, steps: int, answers: bool = False) -> None:
+    def __init__(self, project: Project, file: str, steps: int, answers: str = "") -> None:
         self.project, self.file, self.steps = project, file, steps
-        self.answers = answers  # It answers the request: that it may fail says nothing about who asks, unless a sign-in that is not there is why.
+        self.answers = answers  # The route that it answers, if any: that it may fail says nothing about who asks, unless a sign-in that is not there is why.
         self.gives: set[str] = set()
-        self.refuses = self.unsure = False
+        self.turns: set[bool] = set()  # Of each place where it may turn such a request away, whether that is because of who asks,
+        self.made: set[str] = set()  # the names of what it makes from a sign-in, whatever that is,
+        self.broken: list[dict[str, str]] = []  # and what is known of each value where a loop is left.
+        self.unsure, self.copied = False, 0
         self.setting = self.at = ""
 
-    def through(self, node: ast.FunctionDef | ast.AsyncFunctionDef, given: Mapping[str, str] | None) -> Found:
-        values: dict[str, str] = {}
+    def through(self, node: ast.FunctionDef | ast.AsyncFunctionDef, given: Mapping[str, str] | None, around: Mapping[str, str] | None = None) -> Found:
+        """What becomes of such a request in a function, which is `given` this, or which FastAPI calls. `around` are the values of the function that it stands in."""
+        values = {**(around or {}), APART: (given or {}).get(APART, ANY)}
         try:
             for one, default in parameters(node):
                 values[one.arg] = self.parameter(one, default) if given is None else given.get(one.arg, constant(default))
             if self.block(node.body, values):
                 self.gives.add(NOTHING)
-        except (Stopped, RecursionError) as error:
-            if isinstance(error, RecursionError):
-                return Found()
+        except RecursionError:
+            return Found()
+        except Stopped as error:
             if not self.gives:
-                self.at = self.at or ast.unparse(error.node)
-                return Found("stops", setting=self.setting, error=error.error)
-            self.refuses = True
+                self.at = self.at or written(error.node)
+                return Found("stops", setting=self.setting, error=error.error, who=error.who)
+            self.stops(error)
         value = _one_of({NOBODY if one == NOTHING and given is None else one for one in self.gives} or {NOTHING})
-        return Found("asks" if self.refuses and not self.answers else "unsure" if self.unsure else "passes", value, self.setting)
+        return Found("asks" if self.turns and not self.answers else "unsure" if self.unsure else "passes", value, self.setting, who=True in self.turns)
 
     def parameter(self, one: ast.arg, default: ast.expr | None) -> str:
         """What FastAPI gives for a parameter."""
         file, kind, call = self.project.way(self.file, one, default)
         name = last(call.func) if call else ""
         if name in DEPENDS:
-            found = self.project.dependency(file, call.args[0] if call.args else keyword(call, "dependency"), self.steps)
+            found = self.project.dependency(file, needed(call), self.steps)
             self.setting = self.setting or found.setting
             if found.ends == "stops":
-                raise Stopped(call)
-            self.note(found.ends, not self.answers)
-            return GUEST if found.value == SOME else found.value
+                raise Stopped(call, who=found.who)
+            self.note(found, not self.answers)
+            return found.value
         if kind in ("Request", "HTTPConnection", "WebSocket") or one.arg == "request" and not one.annotation:
             return REQUEST
-        if name in ("Header", "Cookie", "Query") and (name == "Cookie" or WHO.search(f"{one.arg} {ast.unparse(call)}")):
+        alias = keyword(call, "alias") if call else None
+        said = NOBODYS.sub("", f"{one.arg} {written(alias) if alias else ''}")
+        if name in ("Header", "Cookie", "Query") and (name == "Cookie" or WHO.search(said)):
             fallback = default if default is not call else call.args[0] if call.args else keyword(call, "default")
-            if fallback is None or isinstance(fallback, ast.Constant) and fallback.value is Ellipsis:
+            if not (fallback is None or isinstance(fallback, ast.Constant) and fallback.value is Ellipsis):
+                return NOBODY if constant(fallback) == NOTHING else constant(fallback)
+            if name == "Cookie" or SECRETS[name].search(said):
                 raise Stopped(call)
-            return NOBODY if constant(fallback) == NOTHING else constant(fallback)
+            if name == "Header":  # What stands in front of the project may put it there, `X-User-Id`, and so may anybody who calls it directly.
+                self.unsure, self.setting = True, self.setting or f"{one.arg} from a header"
         return ANY
 
-    def note(self, ends: str, counts: bool) -> None:
-        self.refuses |= ends == "asks" and not self.answers
-        self.unsure |= counts and (ends == "unsure" or ends == "asks" and self.answers)
+    def note(self, found: Found, counts: bool) -> None:
+        """What may become of the request in something that this function calls or depends on."""
+        if found.ends == "asks" and not self.answers:
+            self.turns.add(found.who)
+        self.unsure |= counts and found.ends == "unsure" or bool(self.answers) and found.ends == "asks" and (counts or found.who)
+
+    def stops(self, error: Stopped) -> None:
+        """The request may end so."""
+        self.turns.add(error.who)
+        self.unsure |= bool(self.answers) and error.who
+
+    def asks(self, node: ast.AST, values: Mapping[str, str], guests: bool = True) -> bool:
+        """Whether this looks at who asks: at a sign-in, at what was made from one, or at where the request brings it along. That there is somebody holds for `guests` too."""
+        held = {NOBODY if one.id in self.made else values.get(one.id) for one in ast.walk(node) if isinstance(one, ast.Name)}
+        return not held.isdisjoint((NOBODY, PERHAPS, COOKIES, GUEST if guests else NOBODY)) or not held.isdisjoint((REQUEST, SENT)) and signs(written(node))
 
     # Statements. Each says whether the request gets to what stands behind it.
     def block(self, body: list[ast.stmt], values: dict[str, str]) -> bool:
@@ -141,83 +161,140 @@ class Run:
 
     def step(self, node: ast.stmt, values: dict[str, str]) -> bool:
         if isinstance(node, ast.Return) or isinstance(node, ast.Expr) and isinstance(node.value, ast.Yield):
-            self.gives.add(self.value(node.value if isinstance(node, ast.Return) else node.value.value, values))
-            return False
+            return self.leave(node.value if isinstance(node, ast.Return) else node.value.value, values)
         if isinstance(node, ast.Raise):
-            raise Stopped(node, self.project.kinds(self.file, node.exc))
-        if isinstance(node, (ast.If, ast.While)):
-            asked = self.truth(node.test, values)
-            if isinstance(node, ast.While):
-                return asked is False or self.either([node.body, []], values) or True
-            if asked is not None:
-                return self.block(node.body if asked else node.orelse, values)
-            before, self.refuses = self.refuses, False
-            goes_on = self.either([node.body, node.orelse], values)
-            self.unsure |= self.answers and self.refuses and any(isinstance(one, ast.Name) and values.get(one.id) in TOLD for one in ast.walk(node.test))
-            self.refuses |= before
-            return goes_on
+            raise Stopped(node, self.project.kinds(self.file, node.exc), values[APART] != ANY or bool(UNKNOWN.search(written(node))))
+        if isinstance(node, (ast.Break, ast.Continue)):
+            self.broken.append(dict(values))
+            return False
+        if isinstance(node, ast.If):
+            return self.choose(node, values)
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            return self.loop(node, values)
         if isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
             return self.attempt(node, values)
         if isinstance(node, (ast.With, ast.AsyncWith)):
             for one in node.items:
+                if isinstance(one.context_expr, ast.Call) and last(one.context_expr.func) == "suppress":
+                    return self.attempt(ast.Try(node.body, [ast.ExceptHandler(ast.Tuple(one.context_expr.args), None, [ast.Pass()])], [], []), values)
                 self.bind(one.optional_vars, self.value(one.context_expr, values) and ANY, values)
             return self.block(node.body, values)
-        if isinstance(node, (ast.For, ast.AsyncFor)):
-            self.bind(node.target, self.value(node.iter, values) and ANY, values)
-            self.either([node.body, []], values)
-        elif isinstance(node, ast.Match):
+        if isinstance(node, ast.Match):
             self.value(node.subject, values)
-            return self.either([*(case.body for case in node.cases), []], values)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and node.value:
-            value = self.value(node.value, values)
+            return self.either([*(case.body for case in node.cases), []], values, PERHAPS if self.asks(node.subject, values) else "")
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and node.value:
+            value, made = self.value(node.value, values), values[APART] != ANY or self.asks(node.value, values)
             for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                self.bind(target, ANY if isinstance(node, ast.AugAssign) else value, values)
+                if last(target) == "status_code" and values[APART] != ANY and REFUSES.search(written(node.value)):  # `response.status_code = 401`
+                    raise Stopped(node)
+                self.bind(target, ANY if isinstance(node, ast.AugAssign) else value, values, made)
         elif isinstance(node, ast.Assert):
-            if self.truth(node.test, values) is False:
-                raise Stopped(node, frozenset({"AssertionError"}))
+            if (asked := self.truth(node.test, values)) is not True:
+                error = Stopped(node, frozenset({"AssertionError"}), self.asks(node.test, values))
+                if asked is False:
+                    raise error
+                self.stops(error)
         elif isinstance(node, ast.Expr):
             self.value(node.value, values)
+        elif isinstance(node, FUNCTIONS) and self.answers:  # `def rows(): yield user.name`, which it streams, runs later or never.
+            self.unsure |= Run(self.project, self.file, self.steps).through(node, {}, values).who
         return True
+
+    def leave(self, node: ast.expr | None, values: dict[str, str]) -> bool:
+        """The function gives this and ends. Where that is the answer to such a request alone, it may be a refusal."""
+        if isinstance(node, ast.IfExp):
+            return self.choose(ast.If(node.test, [ast.Return(node.body)], [ast.Return(node.orelse)]), values)
+        value, apart = self.value(node, values), values[APART]
+        if self.answers and apart != ANY:
+            text = written(node) if node else ""
+            if REFUSES.search(text) or SIGNS_IN.search(text) and not SIGNS_IN.search(self.answers):
+                raise Stopped(ast.Return(node))
+            self.unsure |= apart == SOME
+        self.gives.add(value)
+        return False
+
+    def choose(self, node: ast.If, values: dict[str, str]) -> bool:
+        asked, before = self.truth(node.test, values), values[APART]
+        who = self.asks(node.test, values, asked is None)
+        if asked is None:
+            return self.either([node.body, node.orelse], values, PERHAPS if who else "")
+        runs, idle = (node.body, node.orelse) if asked else (node.orelse, node.body)
+        values[APART] = SOME if who else before
+        goes_on = self.block(runs, values)
+        if who:
+            values[APART] = self.behind(idle, before)
+        return goes_on
+
+    @staticmethod
+    def behind(others: list[ast.stmt], before: str) -> str:
+        """Who gets to what stands behind statements that only others run: such a request alone where those always leave."""
+        return SOME if before == SOME or leaves(others) else PERHAPS if holds(LEAVES, others) else before
+
+    def loop(self, node: ast.For | ast.AsyncFor | ast.While, values: dict[str, str]) -> bool:
+        """A loop may not run at all, and what stands behind its `else` runs unless something breaks it off."""
+        asked = self.truth(node.test, values) if isinstance(node, ast.While) else None
+        if not isinstance(node, ast.While):
+            self.bind(node.target, self.value(node.iter, values) and ANY, values, self.asks(node.iter, values))
+        if asked is False:
+            return self.block(node.orelse, values)
+        outer, self.broken = self.broken, []
+        try:
+            goes_on = self.either([node.body] if asked else [node.body, []], values)
+            ways = [*([dict(values)] if goes_on else []), *self.broken]
+        finally:
+            self.broken = outer
+        self.join(ways, values)
+        if not ways or not node.orelse:
+            return bool(ways)
+        return self.either([node.orelse, *([[]] if holds(ast.Break, node.body) else [])], values, PERHAPS if self.asks(node, values) else "")
 
     def attempt(self, node: ast.Try, values: dict[str, str]) -> bool:
         """What is tried, and what catches its error: `except JWTError: return None` lets go on whom the code above it turned away."""
-        before, self.refuses, self.unsure = (self.refuses, self.unsure), False, False
+        before, self.turns, self.unsure = (self.turns, self.unsure), set(), False
         own, stopped, goes_on = dict(values), None, False
         try:
             goes_on = self.block(node.body, own) and self.block(node.orelse, own)
         except Stopped as error:
             stopped = error
-        shaky, all_caught = self.refuses or self.unsure, any(_catches(one, REFUSAL) for one in node.handlers)
-        self.refuses, self.unsure = before[0] or self.refuses and not all_caught, before[1] or self.unsure and not all_caught
+        shaky, all_caught = self.turns or self.unsure, any(_catches(one, REFUSAL) for one in node.handlers)
+        who = stopped.who if stopped else self.unsure or True in self.turns
+        self.turns, self.unsure = before[0] | (set() if all_caught else self.turns), before[1] or self.unsure and not all_caught
         handlers = [one for one in node.handlers if _catches(one, stopped.error)][:1] if stopped else node.handlers if shaky else []
         after = [own] if goes_on else []
         caught = {name: value if values.get(name) == value else ANY for name, value in own.items()}
         try:
             if stopped and not handlers:
                 raise stopped
-            if handlers and self.either([one.body for one in handlers], caught):
+            if handlers and self.either([one.body for one in handlers], caught, SOME if who else ""):
                 after.append(caught)
-        except Stopped:
+        except Stopped as error:
             if stopped:
                 self.block(node.finalbody, dict(values))
                 raise
-            self.refuses = True
+            self.stops(error)
+        apart = self.behind([*node.body, *node.orelse], values[APART]) if stopped and who else ANY
         self.join(after, values)
+        values[APART] = values[APART] if apart == ANY else apart
         return self.block(node.finalbody, values) and bool(after)
 
-    def either(self, bodies: list[list[ast.stmt]], values: dict[str, str]) -> bool:
-        """One of these runs, and nobody can tell which."""
-        after, stopped = [], []
+    def either(self, bodies: list[list[ast.stmt]], values: dict[str, str], mark: str = "") -> bool:
+        """One of these runs, and nobody can tell which. The `mark` says so where that may hang on who asks."""
+        after, stopped, before = [], [], values[APART]
+        self.copied += len(values) * len(bodies)
+        if self.copied > MOST:
+            raise RecursionError("too many ways through one function")
         for body in bodies:
-            own = dict(values)
+            own = {**values, APART: before if before == SOME or not mark else mark}
             try:
                 if self.block(body, own):
+                    own[APART] = before if own[APART] == mark else own[APART]
                     after.append(own)
             except Stopped as error:
                 stopped.append(error)
         if stopped and len(stopped) == len(bodies):
             raise stopped[0]
-        self.refuses |= bool(stopped)
+        for error in stopped:
+            self.stops(error)
         self.join(after, values)
         return bool(after)
 
@@ -227,12 +304,18 @@ class Run:
         for name in {name for one in after for name in one}:
             values[name] = _one_of({one.get(name, ANY) for one in after})
 
-    def bind(self, target: ast.expr | None, value: str, values: dict[str, str]) -> None:
+    def bind(self, target: ast.expr | None, value: str, values: dict[str, str], made: bool = False) -> None:
+        """Give a name a value, which may be `made` from a sign-in."""
         if isinstance(target, ast.Name):
             values[target.id] = value
+            self.made |= {target.id} if made else set()
         elif isinstance(target, (ast.Tuple, ast.List)):
             for one in target.elts:
-                self.bind(one, ANY, values)
+                self.bind(one, ANY, values, made)
+        elif isinstance(target, (ast.Attribute, ast.Subscript)):  # `user.seen = now()`, while `request.state.user = user` asks nothing.
+            unsure = self.unsure
+            self.part(target, self.value(target.value, values), values, True)
+            self.unsure = unsure
 
     # Expressions.
     def truth(self, node: ast.expr, values: dict[str, str]) -> bool | None:
@@ -253,7 +336,7 @@ class Run:
             if len(others) > 1 or not isinstance(how, (ast.Is, ast.IsNot, ast.Eq, ast.NotEq, ast.In, ast.NotIn)):
                 return None
             if isinstance(how, (ast.In, ast.NotIn)):
-                named = right == COOKIES or right == SENT and isinstance(node.left, ast.Constant) and WHO.search(str(node.left.value))
+                named = right in (COOKIES, EMPTY) or right == SENT and isinstance(node.left, ast.Constant) and signs(str(node.left.value))
                 return isinstance(how, ast.NotIn) if named else None
             if {ANY, PERHAPS} & {left, right} or not {left, right} & {NOBODY, NOTHING}:
                 return None
@@ -264,8 +347,8 @@ class Run:
         """The same of a condition that is only asked where the one before it says so."""
         try:
             return self.truth(node, values)
-        except Stopped:
-            self.refuses = True
+        except Stopped as error:
+            self.stops(error)
             return None
 
     def value(self, node: ast.expr | None, values: dict[str, str]) -> str:
@@ -276,46 +359,66 @@ class Run:
         if isinstance(node, ast.Await):
             return self.value(node.value, values)
         if isinstance(node, ast.NamedExpr):
-            self.bind(node.target, value := self.value(node.value, values), values)
+            self.bind(node.target, value := self.value(node.value, values), values, self.asks(node.value, values))
             return value
         if isinstance(node, ast.BoolOp):
-            for one in node.values:
+            for number, one in enumerate(node.values):
                 value = self.value(one, values)
                 if (asked := _truth(value)) is None:
-                    for other in node.values[node.values.index(one) + 1:]:
+                    for other in node.values[number + 1:]:
                         self.maybe(other, dict(values))
                     return ANY
                 if asked is isinstance(node.op, ast.Or):
                     return value
+                values = {**values, APART: SOME} if self.asks(one, values) else values  # `user or abort(401)`
             return value
         if isinstance(node, ast.IfExp):
             asked = self.truth(node.test, values)
+            who = self.asks(node.test, values, asked is None)
+            own = {**values, APART: SOME if asked is not None else PERHAPS} if who and values[APART] != SOME else dict(values)
             if asked is not None:
-                return self.value(node.body if asked else node.orelse, values)
+                return self.value(node.body if asked else node.orelse, own)
             for one in (node.body, node.orelse):
-                self.maybe(one, dict(values))
+                self.maybe(one, own)
             return ANY
         if isinstance(node, ast.Compare) or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             asked = self.truth(node, values)
             return ANY if asked is None else SOME if asked else EMPTY
         if isinstance(node, (ast.Attribute, ast.Subscript)):
-            return self.part(node, self.value(node.value, values))
+            return self.part(node, self.value(node.value, values), values)
         if isinstance(node, ast.Call):
             return self.call(node, values)
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            return self.each(node, dict(values))
+        if isinstance(node, ast.Lambda):
+            self.maybe(node.body, {**values, **{one.arg: ANY for one, _ in parameters(node)}})
+            return SOME
+        for one in ast.iter_child_nodes(node):
+            self.value(one, values) if isinstance(one, ast.expr) else None
         if isinstance(node, (ast.Dict, ast.List, ast.Tuple, ast.Set)):
-            for one in ast.iter_child_nodes(node):
-                self.value(one, values) if isinstance(one, ast.expr) else None
             return SOME if (node.keys if isinstance(node, ast.Dict) else node.elts) else EMPTY
         return SOME if isinstance(node, ast.JoinedStr) else ANY
 
-    def part(self, node: ast.Attribute | ast.Subscript, whole: str) -> str:
-        """`request.headers`, `credentials.username` or `request.headers["authorization"]`"""
+    def each(self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp, values: dict[str, str]) -> str:
+        """`[one for one in orders if one.owner == user.id]`, of which only the list itself is surely looked at."""
+        for number, part in enumerate(node.generators):
+            self.maybe(part.iter, values) if number else self.value(part.iter, values)
+            self.bind(part.target, ANY, values)
+            for one in part.ifs:
+                self.maybe(one, values)
+        for one in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+            self.maybe(one, values)
+        return ANY
+
+    def part(self, node: ast.Attribute | ast.Subscript, whole: str, values: dict[str, str], given: bool = False) -> str:
+        """`request.headers`, `credentials.username` or `request.headers["authorization"]`, or what is `given` a value there."""
         if whole in (NOBODY, NOTHING):
             raise Stopped(node, frozenset({"AttributeError" if isinstance(node, ast.Attribute) else "TypeError"}))
         if isinstance(node, ast.Attribute):
-            self.unsure |= whole == REQUEST and node.attr in ("user", "auth", "state")  # A middleware put it there, and may have turned everybody else away.
+            self.unsure |= whole == REQUEST and node.attr in ("user", "auth", "state", "scope")  # A middleware put it there, and may have turned everybody else away.
             return {"cookies": COOKIES, "session": COOKIES, "headers": SENT, "query_params": SENT}.get(node.attr, ANY) if whole == REQUEST else ANY
-        if whole == COOKIES or whole == SENT and isinstance(node.slice, ast.Constant) and WHO.search(str(node.slice.value)):
+        self.value(node.slice, values)
+        if not given and (whole == COOKIES or whole == SENT and isinstance(node.slice, ast.Constant) and signs(str(node.slice.value))):
             raise Stopped(node, frozenset({"KeyError"}))
         return ANY
 
@@ -325,9 +428,11 @@ class Run:
             raise Stopped(node, frozenset({"AttributeError"}))
         given = [self.value(one.value if isinstance(one, ast.Starred) else one, values) for one in node.args]
         named = {key.arg or "**": self.value(key.value, values) for key in node.keywords}
-        name, text = last(node.func), ast.unparse(node.func)
+        name, text, apart = last(node.func), written(node.func), values[APART]
         if on in (REQUEST, SENT, COOKIES):
-            asked = on == COOKIES or on == SENT and node.args and WHO.search(ast.unparse(node.args[0]))
+            if name == "close" and apart != ANY:  # `await websocket.close(code=1008)`
+                raise Stopped(node)
+            asked = on == COOKIES or on == SENT and node.args and signs(written(node.args[0]))
             return next(iter([*given[1:], *named.values()]), NOBODY) if asked and name == "get" else ANY
         if on == EMPTY or name == "getattr" and given[:1] == [NOBODY] and len(given) > 2:
             return EMPTY if on else given[2]
@@ -338,15 +443,18 @@ class Run:
         if HARMLESS.match(text):
             self.unsure |= handed and isinstance(what, ast.ClassDef) and any(isinstance(one, FUNCTIONS) for one in what.body)  # `ChatService(token)` may ask later.
             return SOME if name[:1].isupper() else ANY
-        told = name != "get" and (handed or bool(ASKS.search(text)))  # `USERS.get(token)` finds somebody or nobody.
-        takes = [one.arg for one, _ in parameters(what)] if isinstance(what, FUNCTIONS) else []
-        if takes and len(given) <= len(takes) and named.keys() <= {*takes} and not any(isinstance(one, ast.Starred) for one in node.args):
-            found = self.project.function(file, what, {**dict(zip(takes, given)), **named}, self.steps)
-            self.setting = self.setting or found.setting
-            if found.ends == "stops":
-                self.at = ast.unparse(node)
-                raise Stopped(node, found.error)
-            self.note(found.ends, told or not self.answers)
-            return found.value
+        told = (name != "get" or not node.args) and (handed or bool(ASKS.search(text)))  # `USERS.get(token)` finds somebody or nobody, `current_user.get()` whom a middleware put there.
+        told |= apart != ANY and bool(TURNS.search(written(node)))  # `if not user: abort(401)`
+        if isinstance(what, FUNCTIONS) and "**" not in named and not any(isinstance(one, ast.Starred) for one in node.args):
+            takes = [one.arg for one, _ in parameters(what)]
+            takes = takes[1:] if isinstance(node.func, ast.Attribute) and takes[:1] in (["self"], ["cls"]) else takes
+            if len(given) <= len(takes) and named.keys() <= {*takes}:
+                found = self.project.function(file, what, {**dict(zip(takes, given)), **named, **({} if apart == ANY else {APART: apart})}, self.steps)
+                self.setting = self.setting or found.setting
+                if found.ends == "stops":
+                    self.at = written(node)
+                    raise Stopped(node, found.error, found.who)
+                self.note(found, told or not self.answers)
+                return found.value
         self.unsure |= told
         return ANY

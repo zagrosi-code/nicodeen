@@ -99,11 +99,11 @@ class Sources:
 
     def read(self, name: str) -> Code:
         if name not in self._read:
-            code = self._read[name] = Code(self._own(name), PurePosixPath(name).suffix.lower())
+            code = self._read[name] = Code(self.own(name), PurePosixPath(name).suffix.lower())
             code.elsewhere = functools.partial(self.go.elsewhere, name) if name.endswith(".go") else code.elsewhere
         return self._read[name]
 
-    def _own(self, name: str) -> str:
+    def own(self, name: str) -> str:
         """The text of a file, without the tests that Rust keeps in it; also of one that is no code of this project's own, such as a migration."""
         return self.code[name] if name in self.code else self.text(name)
 

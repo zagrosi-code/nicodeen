@@ -46,21 +46,21 @@ _TURNS_AWAY = (
     _VERB.replace("VERBS", r"[rR]equire[ds]?|[eE]nsure|[aA]ssert|[cC]heck|[vV]erify|[vV]alidate|[pP]rotect|[mM]ust|[oO]nly|[rR]estrict"),
     rf"\badmin_view\(|\bget_?[A-Za-z_]*?[aA]uthori[sz]ation_?(?i:header|data){_THE_CALL}",
     r"\b(?i:log_?in|jwt|token|auth|roles?|permissions?|admin|staff|staff_member|superuser|api_?key|scopes?|user|session|access|member|owner|verified|mfa|otp)(?:_required|Required)\b",
-    r"@(?:\w+\.)*requires\([^()\n]*|\b(?i:admin|auth|user|member|owner|staff|login|logged_?in|signed_?in)s?(?:_only|Only)\b|\bprotect(?:Route)?\b|\brestrictTo\b|\buser_passes_test\b|\bpermission_(?!classes\b)\w+",
+    r"\b(?i:admin|auth|user|member|owner|staff|login|logged_?in|signed_?in)s?(?:_only|Only)\b|\bprotect(?:Route)?\b|\brestrictTo\b|\buser_passes_test\b|\bpermission_(?!classes\b)\w+",
     rf"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:(?:new\s+)?{_OTHER_GUARD}(?:\s*\(\s*\))?\s*(?:,\s*|(?=\))))*\))[^()\n]*|\b(?=[A-Z]\w*Guard\b)(?!{_OTHER_GUARD})(?=\w*{_WHO})\w+",
     r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\b(?:express|koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)(?:Middleware|Proxy)\(|\bgetToken\(\s*\{[^}]*\breq\b",
     r"\bconstruct_?[eE]vent\w*|\b(?:wh|svix|receiver|[wW]ebhooks?)\.(?:verify|unwrap)\b|\btimingSafeEqual\b|\bcompare_digest\b|\bConstantTimeCompare\b|\bhmac\b",
     r"\b(?i:protected|admin|authed|authenticated|private|user|member|org\w*|owner|staff|secure|signed_?in|logged_?in)_?[pP]rocedure\b|@[\w.]+\([^\n]*\bauth\s*=\s*(?!None\b)\w",
     r"\bHTTP(?:Bearer|Basic|Digest|AuthorizationCredentials)\b|\bAPIKey(?:Header|Query|Cookie)\b|\b[oO][aA]uth2_?\w*[sS]cheme\b",
     r"\b(?:Depends|Security)\(\s*(?!\w*(?i:service|repo|store|manager|dao|crud|settings|use_?case|db\b))(?:\w+\.)*\w*(?i:user|auth|admin|token|permission|role|login|principal|identity|api_?key|owner|member)\w*",
-    r"\bdependencies\s*=\s*(?:\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]|(?!\w*LIMIT)_*[A-Z]*_?(?:AUTH|PERMISSION|PRINCIPAL)[A-Z_]*\b(?!\())",  # `dependencies=[ServiceToken]`, `dependencies=AUTH_DEPENDENCIES`
+    r"\bdependencies\s*=\s*(?:\[(?:\s*\w+\s*,)*\s*\w*(?i:auth|token|permission|principal|identity|api_?key)\w*(?:\s*,\s*\w+)*\s*\]|(?!(?i:\w*(?:limit|optional|public|unauth|author(?!i))|_*no_))(?:\w+\.)*\w*(?i:auth|permission|principal|signed_?in|log_?in)\w*\b(?![\w.(]))",  # `dependencies=[ServiceToken]`, `dependencies=AUTH_DEPENDENCIES`
     # It refuses someone. A comparison with 401 is about another server's answer.
     r"(?<![=!<>]= )(?<![=!<>]=)\b401\b|\bHTTP_401_\w+|\b(?!reject|IsErr[A-Z]|(?i:check|verify|handle))\w*(?i:unauthori[sz]ed|unauthenticated|not_?authenticated)\w*")
 _REFUSES = r"(?<![=!<>]= )(?<![=!<>]=)\b403\b|\bHTTP_403_\w+|\b(?!reject|IsErr[A-Z])\w*(?i:forbidden|access_?denied|permission_?denied)\w*"  # For any reason.
 # What refuses where nobody has to be signed in: `!isAdmin(user)`, `if (!user) throw redirect("/")`, `if not request.user: raise PermissionDenied`. The statement behind
 # such a question sends whoever asks to another address or answers with 403. A name in capitals is a setting.
 _SENDS_OFF = (r"\s*\{?\s*(?:(?:throw|raise)\s+(?:new\s+)?(?:\w+\.)*\w*(?:[aA]uth|[pP]ermission|[dD]enied|[fF]orbidden)|(?:(?:return|throw|raise|await|new)\s+)*(?:\w+\.)*"
-              r"(?:redirect\b|\w*[rR]edirect\(|\w*Forbidden\(|\w+\((?=(?:[^()]|\([^()]*\))*?\b(?:HTTP_403_|403\b))))")
+              r"(?:redirect\b|\w*[rR]edirect(?:Response)?\(|\w*Forbidden\(|\w+\((?=(?:[^()]|\([^()]*\))*?\b(?:HTTP_403_|403\b))))")
 _DENIES = (r"(?:(?<!!)!\s*|\bnot\s+)(?:\(\s*)?(?:await\s+)?(?:\w+\??\.)*(?=\w*(?i:admin|staff|superuser|permission|role|owner|access|member)\w*\()" + _VERB.replace("VERBS", "[iI]s|[hH]as|[cC]an"),
            r"\b[aA]uthori[sz]e(?=_|[A-Z])(?!\w*(?i:ur[li]\b|redirect|access_?token|public))\w+\(",
            rf"\bif\s*\(\s*!\s*(?:\w+\??\.)*(?=\w*{_WHO})(?![A-Z_]+\b)\w+(?:\([^()]*\))?[^(){{}};]*\)(?={_SENDS_OFF})",
@@ -68,6 +68,7 @@ _DENIES = (r"(?:(?<!!)!\s*|\bnot\s+)(?:\(\s*)?(?:await\s+)?(?:\w+\??\.)*(?=\w*(?
 CHECK, TURNS_AWAY = re.compile("|".join((*_NAMES, *_TURNS_AWAY, _REFUSES))), re.compile("|".join((*_TURNS_AWAY, *_DENIES)))
 # The same in the text of strings: a header, a session's entry or a secret setting that the request is compared with.
 CHECK_TEXT = re.compile("|".join((
+    r"@(?:\w+\.)*requires\((?=[^()\n]*(?i:auth(?!or(?!i))|user|admin|staff|owner|member|role|permission|log_?in|signed_?in))[^()\n]*",
     r"\b(?:[gG]et|[hH]eaders?|getHeader|META)\s*(?:\(\s*(?:\w+\s*,\s*)?|\[\s*)[\"'`](?i:(?:http_)?authorization|[\w-]*(?:signature|secret|api[-_]key|auth[-_]token))[\"'`]\s*[\])](?!\s*=[^=])",
     r"\b(?:session|cookies?(?:\(\s*\))?\)?)(?:\??\.[gG]et\(|\[)\s*[\"'][\w.-]*(?i:user|id\b|admin|auth|logged|session|token|jwt|sid)\w*[\"'](?!\s*\]\s*=(?!=))",
     r"\b(?:c|ctx|context)\.(?:[gG]et|MustGet)\(\s*[\"'](?i:user\w*|jwtPayload|session\w*|auth\w*|account\w*|claims)[\"']",
@@ -81,7 +82,7 @@ PUBLIC = re.compile(r"\b(?:permission|authentication)_classes\s*[=(]\s*[\[(]*\s*
 # What lets everyone through as well, though it asks: `getOptionalUser(req)`, `auth.optional` or `Option<Claims>` anywhere, and `auth({ optional: true })`, `jwt({ passthrough: true })`,
 # `Authenticated({ public: true })` or `auth_required = False` in front of the function that answers. In that function `savePost({ public: true })` is about a post.
 _SOMEONE = r"(?i:auth|user|session|login|logged|jwt|token|api_?key|identity|admin)"
-MAYBE = re.compile(rf"\b(?=\w*{_SOMEONE})\w++\((?=[^()\n]*\boptional[\"']?\s*[=:]\s*[tT]rue\b)[^()\n]*|\b(?=\w*{_SOMEONE})\w*(?:[oO]ptional|[mM]aybe)\w*|\bauth\??\.\s*[oO]ptional\b|\bOption<\s*(?:\w+::)*(?=\w*(?:{_SOMEONE}|[cC]laims))\w+")
+MAYBE = re.compile(rf"\b\w*{_SOMEONE}(?i:enticat\w+|ori[sz]\w+|_?(?:id|info|context|claims|in_?request|from|or_)\w*)?\((?=[^()\n]*\boptional[\"']?\s*[=:]\s*[tT]rue\b)[^()\n]*|\b(?=\w*{_SOMEONE})\w*(?:[oO]ptional|[mM]aybe)\w*|\bauth\??\.\s*[oO]ptional\b|\bOption<\s*(?:\w+::)*(?=\w*(?:{_SOMEONE}|[cC]laims))\w+")
 OPTIONAL = re.compile(rf"{MAYBE.pattern}|\b(?=\w*{_SOMEONE})\w++\((?=[^()\n]*\b(?:(?:optional|public|passthrough)[\"']?\s*[=:]\s*[tT]rue|required[\"']?\s*[=:]\s*[fF]alse)\b)[^()\n]*"
                       r"|\b(?:(?=\w*(?i:auth|credentials|log_?in|permission|sign_?in))\w++(?<=[rR]equired)|[rR]equires?_?(?i:auth|log_?in|sign_?in)\w*+)[\"']?\s*(?::?=|:)\s*[fF]alse\b")
 # Settings that make a sign-in optional from inside the call that asks for it: `expressjwt({ credentialsRequired: false })`, `passport.authenticate(["jwt", "anonymous"])`.
