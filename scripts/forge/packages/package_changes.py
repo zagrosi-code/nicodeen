@@ -25,6 +25,7 @@ from . import package_rows as _rows
 from . import package_settings as _settings
 from . import package_sources as _sources
 from . import package_suppliers as _suppliers
+from . import passed_values as _passed
 from . import version_ranges as _ranges
 
 LIMITS = {"constraints", "constraint-dependencies"}  # They only say which versions others may take.
@@ -264,6 +265,7 @@ class _Comparison:
             yield f"{_wording.plural(len(aside), 'file')} in folders for tests or examples changed and {'was' if len(aside) == 1 else 'were'} not read: {_wording.some(aside, 4)}"
         yield from self._gone(ours)
         yield from self._beside([file for file in self.touched if _beside.may(file) and file not in self.now.aside])
+        yield from _passed.news(self.now, self.before, {*self.touched, *self.now.files.fresh}, self.only)
         if copies := [file for file in self.touched if "node_modules" in file.split("/")[:-1] and self.only != "pypi"]:
             folders = sorted({file[:file.index("node_modules/") + 12] for file in copies})
             yield f"{_wording.plural(len(copies), 'file')} that Git tracks in {_wording.some(folders, 3)} changed, and nobody looked at that code"

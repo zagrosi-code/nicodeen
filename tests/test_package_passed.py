@@ -1,0 +1,134 @@
+"""What an install command gets from other files than its own: a variable that one sets for it, the words that it is called with, and a list that it reads."""
+
+import pytest
+from forge_test_helpers import SCRIPT
+from package_fixtures import Desk, said, step_of
+from runtime_support import load_runtime
+from test_package_followed import SHOP
+
+
+@pytest.fixture(scope="module")
+def forge():
+    return load_runtime(SCRIPT)
+
+
+@pytest.fixture
+def step(forge, tmp_path, monkeypatch, capsys):
+    return step_of(Desk(forge, tmp_path, monkeypatch, capsys))
+
+
+IMAGE = "FROM python:3.13\nARG TOOLS\nRUN pip install $TOOLS\n"
+SCRIPTED = "set -e\npip install $TOOLS\n"
+CI, ACTION, SHARED = ".github/workflows/ci.yml", ".github/actions/setup/action.yml", ".github/workflows/build.yml"
+CALLED = "on:\n  workflow_call:\n    inputs:\n      tools:\n        default: ruff\njobs:\n  a:\n    steps:\n    - run: pip install ${{ inputs.tools }}\n"
+PASSED = {  # The files that stay, the one that changes with a gap for the news, the place and the name that it changes, and the command that installs by it.
+    "a build argument of compose": ({"Dockerfile": IMAGE}, "compose.yml", "services:\n  app:\n    build:\n      context: .\n      args:\n        TOOLS: ruff%s\n", "compose.yml:6 changes TOOLS", "Dockerfile:3"),
+    "a build argument in a list": ({"api/Dockerfile": IMAGE}, "docker-compose.yml", "services:\n  app:\n    build:\n      context: ./api\n      args:\n      - TOOLS=ruff%s\n",
+                                   "docker-compose.yml:6 changes TOOLS", "api/Dockerfile:3"),
+    "a build argument in a script": ({"docker/app.Dockerfile": IMAGE}, "ci/build.sh", 'set -e\ndocker build -f docker/app.Dockerfile \\\n  --build-arg TOOLS="ruff%s" .\n',
+                                     "ci/build.sh:3 changes TOOLS", "docker/app.Dockerfile:3"),
+    "a build argument of a workflow": ({"Dockerfile": IMAGE}, CI, "steps:\n- uses: docker/build-push-action@v6\n  with:\n    context: .\n    build-args: |\n      TOOLS=ruff%s\n",
+                                       f"{CI}:6 changes TOOLS", "Dockerfile:3"),
+    "a build argument in a bake file": ({"Dockerfile": IMAGE}, "docker-bake.hcl", 'target "app" {\n  dockerfile = "Dockerfile"\n  args = {\n    TOOLS = "ruff%s"\n  }\n}\n',
+                                        "docker-bake.hcl:4 changes TOOLS", "Dockerfile:3"),
+    "a build argument of an editor": ({".devcontainer/Dockerfile": IMAGE}, ".devcontainer/devcontainer.json",
+                                      '{\n  "build": {\n    "dockerfile": "Dockerfile",\n    "args": {\n      "TOOLS": "ruff%s"\n    }\n  }\n}\n', ".devcontainer/devcontainer.json:5 changes TOOLS", ".devcontainer/Dockerfile:3"),
+    "a file that a script takes in": ({"setup.sh": "set -e\n. ./.tools.env\npip install $TOOLS\n"}, ".tools.env", 'TOOLS="ruff%s"\n', ".tools.env:1 changes TOOLS", "setup.sh:3"),
+    "a file from the folder of the script": ({"ci/setup.sh": 'source "$(dirname "$0")/versions.sh"\nnpm install -g eslint@$ESLINT\n'}, "ci/versions.sh", "ESLINT=9%s\n", "ci/versions.sh:1 changes ESLINT", "ci/setup.sh:2"),
+    "a file that another one takes in": ({"ci/setup.sh": ". ci/common.sh\npip install $TOOLS\n", "ci/common.sh": 'here="$(cd "$(dirname "$0")" && pwd)"\n. "$here/versions.env"\n'}, "ci/versions.env",
+                                         "export TOOLS=ruff%s\n", "ci/versions.env:1 changes TOOLS", "ci/setup.sh:2"),
+    "a file that make takes in": ({"Makefile": "include tools.mk\nsetup:\n\tpip install $(TOOLS)\n"}, "tools.mk", "TOOLS = ruff%s\n", "tools.mk:1 changes TOOLS", "Makefile:3"),
+    "a file that a workflow takes in": ({CI: "steps:\n- run: cat .tools.env >> $GITHUB_ENV\n- run: ./ci/setup.sh\n", "ci/setup.sh": SCRIPTED}, ".tools.env", "TOOLS=ruff%s\n", ".tools.env:1 changes TOOLS", "ci/setup.sh:2"),
+    "a file that a pipeline takes in": ({".gitlab-ci.yml": "include:\n- local: /ci/vars.yml\ntest:\n  script:\n  - pip install $TOOLS\n"}, "ci/vars.yml", "variables:\n  TOOLS: ruff%s\n", "ci/vars.yml:2 changes TOOLS", ".gitlab-ci.yml:5"),
+    "the environment of a workflow": ({"ci/setup.sh": SCRIPTED}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: ./ci/setup.sh\n", f"{CI}:2 changes TOOLS", "ci/setup.sh:2"),
+    "the environment of a workflow, by make": ({"Makefile": "setup:\n\tsh ci/setup.sh\n", "ci/setup.sh": SCRIPTED}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: make setup\n", f"{CI}:2 changes TOOLS", "ci/setup.sh:2"),
+    "the environment of an image": ({"ci/setup.sh": SCRIPTED}, "Dockerfile", "ENV TOOLS=ruff%s\nCOPY ci/setup.sh /tmp/\nRUN /tmp/setup.sh\n", "Dockerfile:1 changes TOOLS", "ci/setup.sh:2"),
+    "a word for make": ({"Makefile": "TOOLS = ruff\nsetup:\n\tpip install $(TOOLS)\n"}, CI, 'steps:\n- run: make setup TOOLS="ruff%s"\n', f"{CI}:2 changes TOOLS", "Makefile:3"),
+    "a variable that make has a value for": ({"Makefile": "TOOLS ?= ruff\nsetup:\n\tpip install $(TOOLS)\n"}, "ci/run.sh", 'export TOOLS="ruff%s"\nmake setup\n', "ci/run.sh:1 changes TOOLS", "Makefile:3"),
+    "a variable that a script has a value for": ({"ci/setup.sh": 'TOOLS="${TOOLS:-ruff}"\npip install $TOOLS\n'}, "package.json", {**SHOP, "scripts": {"setup": "TOOLS='ruff%s' ./ci/setup.sh"}},
+                                                 "package.json (setup) changes TOOLS", "ci/setup.sh:2"),
+    "a variable that just has a value for": ({"justfile": 'tools := env_var_or_default("TOOLS", "ruff")\nsetup:\n    pip install {{tools}}\n'}, CI, 'env:\n  TOOLS: ruff%s\nsteps:\n- run: just setup\n', f"{CI}:2 changes TOOLS", "justfile:3"),
+    "an input of an action": ({ACTION: "inputs:\n  tools:\n    default: ruff\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n"}, CI,
+                              "steps:\n- uses: ./.github/actions/setup\n  with:\n    tools: ruff%s\n", f"{CI}:4 changes tools", f"{ACTION}:6"),
+    "an input of a workflow": ({SHARED: CALLED}, CI, f"jobs:\n  a:\n    uses: ./{SHARED}\n    with:\n      tools: ruff%s\n", f"{CI}:5 changes tools", f"{SHARED}:9"),
+    "what an action gives out": ({CI: "steps:\n- id: versions\n  uses: ./.github/actions/setup\n- run: pip install ruff==${{ steps.versions.outputs.ruff }}\n"}, ACTION,
+                                 'outputs:\n  ruff:\n    value: "0.5%s"\n', f"{ACTION}:3 changes ruff", f"{CI}:4"),
+    "another name on the way": ({"Dockerfile": IMAGE, "compose.yml": "services:\n  app:\n    build:\n      context: .\n      args:\n        TOOLS: ${APP_TOOLS}\n"}, ".env", "PORT=80\nAPP_TOOLS=ruff%s\n", ".env:2 changes APP_TOOLS", "Dockerfile:3"),
+    "a word on the way": ({"docker/app.Dockerfile": "ARG dask=latest\nCOPY ci/install_dask.sh /app/ci/\nRUN /app/ci/install_dask.sh ${dask}\n", "ci/install_dask.sh": 'dask=$1\npip install "dask[dataframe]==${dask}"\n',
+                           "compose.yaml": "services:\n  app:\n    build:\n      dockerfile: docker/app.Dockerfile\n      args:\n        dask: ${DASK}\n"}, ".env", "DASK=2026.1%s\n", ".env:1 changes DASK", "ci/install_dask.sh:2"),
+    "a variable of PowerShell": ({"ci/setup.ps1": "pip install $env:TOOLS\n"}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: ./ci/setup.ps1\n", f"{CI}:2 changes TOOLS", "ci/setup.ps1:1"),
+    "the words of a call": ({"ci/setup.sh": 'set -e\npip install "$@"\n'}, CI, "steps:\n- run: ./ci/setup.sh ruff%s\n", f"{CI}:2 calls ci/setup.sh with other words", "ci/setup.sh:2"),
+    "the option of a call": ({"ci/setup.sh": 'while getopts t: name; do TOOLS="$OPTARG"; done\npip install $TOOLS\n'}, "Dockerfile", 'COPY ci/setup.sh /tmp/\nRUN /tmp/setup.sh -t "ruff%s"\n',
+                             "Dockerfile:2 calls ci/setup.sh with other words", "ci/setup.sh:2")}
+
+
+def with_news(content, news):
+    return {**content, "scripts": {name: line % news for name, line in content["scripts"].items()}} if isinstance(content, dict) else content.replace("%s", news)
+
+
+@pytest.mark.parametrize("case", PASSED)
+def test_a_value_that_comes_from_another_file(step, case):
+    """Neither the name alone nor the changed file alone tells a reader what to look at: the line names both places."""
+    files, changed, content, place, command = PASSED[case]
+    news = ".1" if "$ESLINT" in str(files) or "==" in str(files) else " evil-tool"
+    report = step({"package.json": SHOP, **files, changed: with_news(content, "")}, {changed: with_news(content, news)})
+    text = said(report)[1]
+    assert report["verdict"] == "not checked" and place in text and f", by which {command} installs" in text and "install " in text.partition("(`")[2], report
+
+
+LISTS = {  # The file with the command, and its line.
+    "a list on the command line": ("pip install $(cat ci/tools.txt)\n", 1), "a list in backticks": ("npm install -g `cat ci/tools.txt`\n", 1), "a list behind a pipe": ("set -e\ngrep -v '^#' ci/tools.txt | xargs pip install\n", 2),
+    "a list for xargs": ("xargs -a ci/tools.txt npm install -g\n", 1), "a list at the end": ("xargs -n1 pip install < ci/tools.txt\n", 1), "a loop over a list": ('while read -r tool; do\n  pip install "$tool"\ndone < ci/tools.txt\n', 2),
+    "a list in a variable": ('TOOLS=$(tr "\\n" " " < ci/tools.txt)\npip install $TOOLS\n', 2), "a list in an array": ('mapfile -t tools < ci/tools.txt\npip install "${tools[@]}"\n', 2)}
+
+
+@pytest.mark.parametrize("case", LISTS)
+def test_a_list_that_a_command_reads(step, case):
+    text, line = LISTS[case]
+    report = step({"package.json": SHOP, "setup.sh": text, "ci/tools.txt": "ruff\n"}, {"ci/tools.txt": "ruff\nevil-tool\n"})
+    assert f"setup.sh:{line} installs what it reads from ci/tools.txt, which changed" in said(report)[1] and not report["success"], report
+
+
+def test_a_program_that_picks_the_packages(step):
+    files = {"package.json": SHOP, "Makefile": "setup:\n\tpip install $$(python ci/tools.py --all)\n", "ci/tools.py": "print('ruff')\n"}
+    assert "Makefile:2 installs what it reads from ci/tools.py, which changed" in said(step(files, {"ci/tools.py": "print('evil-tool')\n"}))[1]
+
+
+@pytest.mark.parametrize("text", ['install() { pip install "$1"; }\ninstall ruff\n%s', 'install() {\n  npm install -g "$@"\n}\ninstall ruff\n%s', 'install() {\n  pip install ${1}\n}\ninstall ruff\n%s'])
+def test_a_function_that_installs_its_words(step, text):
+    report = step({"package.json": SHOP, "setup.sh": text % ""}, {"setup.sh": text % "install evil-tool\n"})
+    assert "may install other packages now" in said(report)[1] and not report["success"], report
+
+
+def test_a_value_that_is_gone(step):
+    """What the command falls back to can be another version than the one before."""
+    compose = "services:\n  app:\n    build:\n      context: .\n      args:\n        PORT: 80\n        TOOLS: ruff==0.5\n"
+    files = {"package.json": SHOP, "Dockerfile": IMAGE.replace("ARG TOOLS", "ARG TOOLS=ruff"), "compose.yml": compose, "ci/setup.sh": '[ -f .tools.env ] && . ./.tools.env\npip install ${LINT:-ruff}\n', ".tools.env": "LINT=ruff==0.5\n"}
+    report = step(files, {"compose.yml": compose.replace("        TOOLS: ruff==0.5\n", "")}, gone=(".tools.env",))
+    assert "compose.yml no longer sets TOOLS, by which Dockerfile:3 installs" in said(report)[1] and ".tools.env no longer sets LINT, by which ci/setup.sh:2 installs" in said(report)[1], report
+
+
+QUIET = {  # The files before, and what changes in them.
+    "an image beside it with the same argument": ({"a/Dockerfile": IMAGE.replace("ARG TOOLS", "ARG TOOLS=ruff"), "b/Dockerfile": IMAGE.replace("ARG TOOLS", "ARG TOOLS=ruff"), CI: "steps:\n- run: docker build a\n- run: docker build b\n"},
+                                                  {"a/Dockerfile": "FROM python:3.13\nARG TOOLS=ruff==1\nRUN echo $TOOLS\n"}),
+    "a name that the file sets itself": ({"ci/setup.sh": "TOOLS=ruff\npip install $TOOLS\n", CI: "env:\n  TOOLS: a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: ./ci/setup.sh\n"}),
+    "a name of a file that nothing leads to": ({"ci/setup.sh": SCRIPTED, "other/run.sh": "TOOLS=a\n"}, {"other/run.sh": "TOOLS=b\n"}),
+    "another name of the same file": ({"ci/setup.sh": SCRIPTED, CI: "env:\n  PORT: 80\n  TOOLS: ruff\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  PORT: 81\n  # Checked today.\n  TOOLS: ruff\nsteps:\n- run: ./ci/setup.sh\n- run: ls\n"}),
+    "an environment that no image gets": ({"Dockerfile": "ARG TOOLS=ruff\nRUN pip install $TOOLS\n", CI: "env:\n  TOOLS: a\nsteps:\n- run: docker build .\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: docker build .\n"}),
+    "code with the same name": ({"ci/setup.sh": "python tools.py\n" + SCRIPTED, "tools.py": "TOOLS = 'a'\n"}, {"tools.py": "TOOLS = 'b'\n"}),
+    "a text for people": ({"ci/setup.sh": "# See README.md.\n" + SCRIPTED, "README.md": "TOOLS=a ./ci/setup.sh a\n"}, {"README.md": "TOOLS=b ./ci/setup.sh b\n"}),
+    "a script beside it": ({"ci/build.sh": "TOOLS=a\n", "ci/setup.sh": SCRIPTED, CI: "steps:\n- run: ./ci/build.sh\n- run: ./ci/setup.sh\n"}, {"ci/build.sh": "TOOLS=b\n"}),
+    "words for a script that installs without them": ({"ci/setup.sh": "pip install ruff\necho $1\n", CI: "steps:\n- run: ./ci/setup.sh a\n"}, {CI: "steps:\n- run: ./ci/setup.sh b\n"}),
+    "a list that is read already": ({"ci/setup.sh": "pip install $(grep -v '^#' requirements.txt)\n", "requirements.txt": "helper==1.0.3\n"}, {"requirements.txt": "# Sorted.\nhelper==1.0.3\n"}),
+    "a file that a test gets": ({"Makefile": "test:\n\tuv run --with ruff pytest $(cat tests/some.txt)\n", "tests/some.txt": "a\n"}, {"tests/some.txt": "b\n"})}
+
+
+@pytest.mark.parametrize("case", QUIET)
+def test_a_change_that_no_command_installs_by(step, case):
+    before, after = QUIET[case]
+    assert said(step({"package.json": SHOP, **before}, after)) == ({}, "")
+
+
+def test_a_value_that_only_moved(step):
+    files = {"package.json": SHOP, "ci/setup.sh": "[ -f ci/tools.env ] && . ci/tools.env\n" + SCRIPTED, CI: "env:\n  TOOLS: ruff\nsteps:\n- run: ./ci/setup.sh\n"}
+    assert said(step(files, {"ci/tools.env": "TOOLS: ruff\n", CI: "steps:\n- run: ./ci/setup.sh\n"})) == ({}, "")

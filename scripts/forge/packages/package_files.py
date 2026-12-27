@@ -51,7 +51,8 @@ class Files(NamedTuple):
     nested: list[str]
     closed: list[str]
     skipped: frozenset[str] = frozenset()  # Files that a sparse checkout left out.
-    loose: frozenset[str] = frozenset()  # Files that may hold commands and that Git does not know yet.
+    fresh: frozenset[str] = frozenset()  # Files that Git does not know yet,
+    loose: frozenset[str] = frozenset()  # and those of them that may hold commands.
 
 
 def above(folder: str) -> list[str]:
@@ -155,11 +156,11 @@ def on_disk(root: Path) -> Files:
     nested = sorted({file for _, mode, file in rows if mode == "160000"})
     names = {file for _, mode, file in rows if mode != "160000" and _matters(file) and not _ignored(file, tracked=True)}
     skipped = frozenset(file for tag, _, file in rows if tag == "S" and file in names)
-    unknown = [file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and (_matters(file) or commands(file)) and not _ignored(file, tracked=False)]
-    names.update(filter(_matters, unknown))
+    fresh = [file for name in (loose or b"").split(b"\0") if (file := os.fsdecode(name)) and not file.endswith("/") and not _ignored(file, tracked=False)]
+    names.update(filter(_matters, fresh))
     if not rows and not loose:
         names = {file for file in walked(root, closed) if _matters(file)}
-    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped, frozenset(filter(commands, unknown)))
+    return Files(sorted(file for file in names if file in skipped or there(root / file)), nested, closed, skipped, frozenset(fresh), frozenset(filter(commands, fresh)))
 
 
 def in_commit(root: Path, commit: str) -> Files:
