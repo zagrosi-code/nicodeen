@@ -132,6 +132,14 @@ def _text(data: bytes | None) -> str:
         return "\0" if b"\0" in data else data.decode("latin-1")
 
 
+def _told(pairs: dict[str, tuple[bool, ...]]) -> list[str]:
+    return [f"{what} now" if now else f"no longer {what}" for what, (before, now) in pairs.items() if before != now]
+
+
+def _kind(was: str, path: str, base: _change_snapshot.Snapshot, head: _change_snapshot.Snapshot) -> dict[str, tuple[bool, ...]]:
+    return {"a program": (was in base.executable, path in head.executable), "a link": (was in base.links, path in head.links)}
+
+
 def _state(file: File, base: _change_snapshot.Snapshot, head: _change_snapshot.Snapshot) -> str:
     """What changed beside the lines: whether the file is new or gone, who may run it, whether it is a link, and how it is written."""
     was = file.was or file.path
@@ -140,12 +148,11 @@ def _state(file: File, base: _change_snapshot.Snapshot, head: _change_snapshot.S
         return "now what could not be read" if file.path in head.listed else "gone" if old else "gone, and was empty"
     fresh = "in place of what could not be read" if was in base.listed else "new"
     said = [fresh if new else f"{fresh} and empty"] if old is None else ["empty now"] if old and not new else []
-    pairs: dict[str, tuple[bool, ...]] = {"a program": (was in base.executable, file.path in head.executable), "a link": (was in base.links, file.path in head.links)}
+    pairs = _kind(was, file.path, base, head)
     if old and new:
         pairs |= {"in UTF-8": tuple(_utf8(side) for side in (old, new)), "with a byte order mark": tuple(side.startswith(codecs.BOM_UTF8) for side in (old, new)),
                   "with a line break at its end": tuple(side.endswith((b"\n", b"\r")) for side in (old, new)), "with CRLF at its line ends": (b"\r\n" in old, b"\r\n" in new)}
-    said += [f"{what} now" if now else f"no longer {what}" for what, (before, now) in pairs.items() if before != now]
-    return ", ".join(said) or ("" if file.patch or old == new else "with other line ends")
+    return ", ".join(said + _told(pairs)) or ("" if file.patch or old == new else "with other line ends")
 
 
 def _utf8(data: bytes) -> bool:
@@ -203,7 +210,8 @@ def read(base: _change_snapshot.Snapshot, head: _change_snapshot.Snapshot, chang
         before, after = map(_text, sides)
         if name.startswith(lent) or _made(name, [data for data in sides if data is not None]):
             tools.add(name)
-        label = f"{name} (new)" if sides[0] is None else f"{name} (gone)" if sides[1] is None else name
+        said = ["gone"] if sides[1] is None else [*(["new"] if sides[0] is None else []), *_told(_kind(name, name, base, head))]
+        label = f"{name} ({', '.join(said)})" if said else name
         if _project_copy.is_env_file(name):
             apart[PRIVATE].append(label)
         elif "\0" in before or "\0" in after:
