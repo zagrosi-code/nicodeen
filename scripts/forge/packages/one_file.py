@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import bisect
+import contextlib
 import functools
 import json
 import posixpath
 import re
+import shlex
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
@@ -16,15 +19,17 @@ from . import named_registries as _registries
 JOINED = _lines.JOINED
 IMAGE = re.compile(r"(?i)(?:docker|container)file(?:[-.][^/]*)?$")
 ARGUMENTS = ("args", "build_args", "build_arg", "buildArgs")  # What the arguments of an image are called where somebody has it built.
+TABLE = re.compile(r"(?m)^[ \t]*\[(?:[\w-]+\.)*args\]([^\[]*)")  # The same as a table in TOML.
 ALL = ("@", "*", "OPTARG", "args")  # What a script calls the words that it is called with, and any single one of them.
 WORDS = {*"123456789", *ALL}
 # A name that a file leaves to others, although it has a value for it: an argument of an image, `?=` of make, or a test whether it is set.
 LEFT = re.compile(r"""\bARG[ \t]+(\w+)|(?<![\w.$-])(\w+)[ \t]*\?=|-[zn][ \t]+["']?\$\{?(\w+)|\b(?:ifn?def|defined)[ \t]+(\w+)""")
-NEXT = re.compile(rf"""[ \t{JOINED},{{]+(?:--?[\w-]+[= \t]+)?["']?[A-Za-z_][\w.-]*["']?[ \t]*(?:=(?!=)|:[ \t])""")  # Where the next name is set on a line.
-READS = re.compile(r"\$+\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
+NEXT = re.compile(rf"""(?<![ \t{JOINED},{{])[ \t{JOINED},{{]+(?:--?[\w-]+[= \t]+)?["']?[A-Za-z_][\w.-]*["']?[ \t]*(?:=(?!=)|:[ \t])""")  # Where the next name is set on a line.
+READS = re.compile(r"(?<!\$)\$+\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
 KEEPS = re.compile(r"(?i)\bget-content\b")  # Where all of a line is about the value.
 WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvariable|exportVariable|setOutput")  # By this, a workflow goes on with a value.
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
+COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 LOOP = r"\b(?:read|mapfile|readarray)\b[^\n;]*\b(?:{0})\b"  # Where a variable gets what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
@@ -45,7 +50,8 @@ class File:
         elif name.endswith(".hcl"):
             text = BARE.sub(r"\1${\2}", text)
         self.commands = _beside.Commands(text, name.endswith((".yml", ".yaml")))
-        self.text, self.uses, self.said = self.commands.text, functools.cache(self._uses), functools.cache(self._said)
+        self.text = self.commands.text
+        self.uses, self.said, self.looped = map(functools.cache, (self._uses, self._said, self._looped))
 
     @property
     def variables(self) -> _beside.Variables:
@@ -94,7 +100,16 @@ class File:
 
     def line(self, at: int) -> int:
         """The number of the line in which a sign of the text stands."""
-        return 1 + self.text.count("\n", 0, at) + self.text.count(JOINED, 0, at)
+        return 1 + bisect.bisect_left(self.ends, at)
+
+    @functools.cached_property
+    def ends(self) -> list[int]:
+        """Where the lines of the file end."""
+        return [match.start() for match in re.finditer(rf"[\n{JOINED}]", self.text)]
+
+    def begin(self, at: int) -> int:
+        """Where the line begins in which a sign of the text stands."""
+        return 1 + self.text.rfind("\n", 0, at)
 
     def _said(self, at: int) -> str:
         """What a line that sets a variable says, up to its end."""
@@ -111,7 +126,7 @@ class File:
             return line
         return "\n".join(map("".join, READS.findall(self.said(at)))) if re.search(r"\$\(|[`<]", line) else ""
 
-    def reads(self) -> Iterator[tuple[_beside.Install, int, str]]:
+    def reads(self) -> Iterator[tuple[_beside.Install, int, list[str]]]:
         """The commands whose words come from somewhere else, each with its line and what this file says about it."""
         for one in self.commands.installs:
             said, text = one.said, one.said.string
@@ -123,11 +138,15 @@ class File:
                 found += [ahead] if re.search(rf"\bxargs\b|\|[ \t{JOINED}]*$", ahead) or "_" in names else []
             known = needed([self], names)
             found += filter(None, (self.read(at) for name in known for at in self.variables.setting.get(name, ())))
-            if lost := [re.escape(name) for name in known if name not in self.variables.setting]:
-                if loops := re.findall(LOOP.format("|".join(lost)) + r"[^\n]*", self.text):
-                    found += [*loops, *(part[2] for part in READS.findall(self.text))]
+            if lost := frozenset(known - self.variables.setting.keys()):
+                found.append(self.looped(lost))
             if found:
-                yield one, one.words[0][1] if one.words else 1 + text.count("\n", 0, said.start()) + text.count(JOINED, 0, said.start()), "\n".join(found)
+                yield one, one.words[0][1] if one.words else 1 + text.count("\n", 0, said.start()) + text.count(JOINED, 0, said.start()), found
+
+    def _looped(self, names: frozenset[str]) -> str:
+        """The loops that read some variables line by line, and all that this file reads by `<`."""
+        loops = re.findall(LOOP.format("|".join(map(re.escape, names))) + r"[^\n]*", self.text)
+        return "\n".join((*loops, *(part[2] for part in READS.findall(self.text)))) if loops else ""
 
     def called(self, numbers: Iterable[int]) -> set[str]:
         """What this script calls some of the words that it is called with. Where it drops the first ones by `shift`, any can be any."""
@@ -156,12 +175,21 @@ class File:
     def builds_with(self, name: str) -> bool:
         """Whether this file gives a value to an argument of an image."""
         word = re.compile(rf"\b{re.escape(name)}\b")
-        return (re.search(rf"(?:--build-arg[= \t{JOINED}]+[\"']?|\bargs\.){word.pattern}", self.text) is not None
+        return (re.search(rf"(?:--build-arg[= \t{JOINED}]+[\"']?|\bargs\.){word.pattern}", self.text) is not None or any(map(word.search, TABLE.findall(self.text)))
                 or any(word.search(self.said(at)) for key in ARGUMENTS for at in self.variables.setting.get(key, ())))
 
 
 def _deep(line: str) -> int:
     return len(line) - len(line.lstrip())
+
+
+def words(text: str) -> list[str]:
+    """The words of a call. A quote that ends behind them and began before is none of theirs, as in `sh -c './setup.sh ruff'`."""
+    last = max(map(text.rfind, "\"'`"))
+    for said in (text, text[:last] + text[last + 1:]):
+        with contextlib.suppress(ValueError):
+            return shlex.split(said)
+    return text.split()
 
 
 def needed(files: list[File], names: Iterable[str]) -> set[str]:

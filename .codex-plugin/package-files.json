@@ -445,6 +445,7 @@
   "scripts/forge/packages/manager_commands.py",
   "scripts/forge/packages/named_registries.py",
   "scripts/forge/packages/npm_manifests.py",
+  "scripts/forge/packages/one_file.py",
   "scripts/forge/packages/one_project.py",
   "scripts/forge/packages/own_names.py",
   "scripts/forge/packages/package_changes.py",

@@ -66,14 +66,14 @@ OWN_VALUED = {"npm": {"-w"}, "npx": {"-w"}, "pip": {"-d", "-w"}}  # Others mean 
 WORD = re.compile(r"(?=.*[A-Za-z])@?[A-Za-z0-9].*|\$+[\w{(@*].*")  # What can be a package, or a variable that stands for one.
 FILE = re.compile(r"\.(?:txt|in|toml|lock|cfg|json|whl|tgz|gz|zip)$")
 # Or an alias in YAML, whose anchor stands elsewhere, a list in PowerShell, or what a justfile asks the environment for. `$1` and `$@` are the words of a call.
-VARIABLE = re.compile(r"""(?:\$+\{?(?:env:)?|(?<=[ \[])\*(?=\w)|\A@(?!.*/)|\benv\w*\([ \t]*["']?)(\w+|[@*])""")
+VARIABLE = re.compile(r"""(?:(?<!\$)\$+\{?(?:env:)?|(?<=[ \[])\*(?=\w)|\A@(?!.*/)|\benv\w*\([ \t]*["']?)(\w+|[@*])""")
 SETS = re.compile("|".join((
     r"""(?<![\w.$-])(?<!\$[{(])\$?([A-Za-z_][\w.-]*)["']?(?:[ \t]*(?:[:?+]?=|:)|[ \t]+in[ \t])""", r"\$\{(\w+):?=",  # `TOOLS=ruff`, `TOOLS: ruff`, `for TOOL in ruff` and `${TOOLS:=ruff}`.
     r'\bENV[ \t]+(\w+)[ \t]|\b(?:ARG|variable)[ \t]+"?(\w+)',  # Lines of an image, of which `ARG TOOLS` says that whoever builds it gives the value, and of a bake file.
     r"""\b(?:exportVariable|setOutput|SetEnvironmentVariable|(?:put|set)env)\([ \t]*["']?(\w+)["']?[ \t,]|\[["'](\w+)["']\][ \t]*=(?!=)""",  # What code calls for that, and `os.environ["TOOLS"] = "ruff"`.
     r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)")))  # Other shells, and what a script prints for Azure or GitHub to read.
-ITEM, VALUE = re.compile(r"""[ \t]*(?:- +)?name:[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
-QUOTED = re.compile(r""""(?:[^"\\]|\\.)*"|(?<![A-Za-z])'[^']*'""")  # An apostrophe inside a word is no quote.
+ITEM, VALUE = re.compile(r"""(?i)[ \t]*(?:- +)?(?:name|key):[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"(?i)[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
+QUOTED = re.compile(r"""(?<!\\)"(?:[^"\\]|\\.)*"|(?<![A-Za-z])'[^']*'""")  # An apostrophe inside a word is no quote.
 LONGEST = 200  # Lines of the longest value that is taken apart.
 # What stands for a value in workflows and justfiles, for CircleCI, in batch files, and for make and Azure.
 EXPRESSION = re.compile(r"\$?\{\{((?:[^{}\n]|\{\w*\})*)\}\}|<<[ \t]*([A-Za-z]\w*\.[\w.-]+)[ \t]*>>|%([A-Za-z_]\w+)%|%%([A-Za-z])\b|%(\d)(?![\w%])|\$\(([\w.-]+)\)")
@@ -286,9 +286,11 @@ class Variables:
 
 def _left(text: str) -> str:
     """What a text opens and does not close: brackets, and a quote behind which nothing else counts."""
-    text = QUOTED.sub("", text)
-    if quote := re.search(r"""(?<![A-Za-z])'|\"""", text):
-        text = text[:quote.start()]
+    quote = None
+    if '"' in text or "'" in text:
+        text = QUOTED.sub("", text)
+        if quote := re.search(r"""(?<![A-Za-z])'|(?<!\\)\"""", text):
+            text = text[:quote.start()]
     return "(" * (sum(map(text.count, "([{")) - sum(map(text.count, ")]}"))) + (quote[0] if quote else "")
 
 

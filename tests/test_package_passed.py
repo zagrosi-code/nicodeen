@@ -36,6 +36,7 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "a script that a variable names": ({"ci/install_lint.sh": SCRIPTED}, "ci/all.sh", 'export TOOLS="ruff%s"\n./ci/install_$KIND.sh\n', "ci/all.sh:1 changes TOOLS", "ci/install_lint.sh:2"),
     "a build argument of an editor": ({".devcontainer/Dockerfile": IMAGE}, ".devcontainer/devcontainer.json",
                                       '{\n  "build": {\n    "dockerfile": "Dockerfile",\n    "args": {\n      "TOOLS": "ruff%s"\n    }\n  }\n}\n', ".devcontainer/devcontainer.json:5 changes TOOLS", ".devcontainer/Dockerfile:3"),
+    "a build argument for Fly": ({"Dockerfile": IMAGE}, "fly.toml", '[build]\n[build.args]\nTOOLS = "ruff%s"\n', "fly.toml:3 changes TOOLS", "Dockerfile:3"),
     "a file that a script takes in": ({"setup.sh": "set -e\n. ./.tools.env\npip install $TOOLS\n"}, ".tools.env", 'TOOLS="ruff%s"\n', ".tools.env:1 changes TOOLS", "setup.sh:3"),
     "a file from the folder of the script": ({"ci/setup.sh": 'source "$(dirname "$0")/versions.sh"\nnpm install -g eslint@$ESLINT\n'}, "ci/versions.sh", "ESLINT=9%s\n", "ci/versions.sh:1 changes ESLINT", "ci/setup.sh:2"),
     "a file that another one takes in": ({"ci/setup.sh": ". ci/common.sh\npip install $TOOLS\n", "ci/common.sh": 'here="$(cd "$(dirname "$0")" && pwd)"\n. "$here/versions.env"\n'}, "ci/versions.env",
@@ -46,6 +47,7 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "the environment of a workflow": ({"ci/setup.sh": SCRIPTED}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: ./ci/setup.sh\n", f"{CI}:2 changes TOOLS", "ci/setup.sh:2"),
     "the environment of a workflow, by make": ({"Makefile": "setup:\n\tsh ci/setup.sh\n", "ci/setup.sh": SCRIPTED}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: make setup\n", f"{CI}:2 changes TOOLS", "ci/setup.sh:2"),
     "the environment of an image": ({"ci/setup.sh": SCRIPTED}, "Dockerfile", "ENV TOOLS=ruff%s\nCOPY ci/setup.sh /tmp/\nRUN /tmp/setup.sh\n", "Dockerfile:1 changes TOOLS", "ci/setup.sh:2"),
+    "a makefile of another folder": ({"api/Makefile": "setup:\n\tpip install $(TOOLS)\n"}, "Makefile", "export TOOLS = ruff%s\nsetup:\n\t$(MAKE) -C api setup\n", "Makefile:1 changes TOOLS", "api/Makefile:2"),
     "a word for make": ({"Makefile": "TOOLS = ruff\nsetup:\n\tpip install $(TOOLS)\n"}, CI, 'steps:\n- run: make setup TOOLS="ruff%s"\n', f"{CI}:2 changes TOOLS", "Makefile:3"),
     "a variable that make has a value for": ({"Makefile": "TOOLS ?= ruff\nsetup:\n\tpip install $(TOOLS)\n"}, "ci/run.sh", 'export TOOLS="ruff%s"\nmake setup\n', "ci/run.sh:1 changes TOOLS", "Makefile:3"),
     "a variable that a script has a value for": ({"ci/setup.sh": 'TOOLS="${TOOLS:-ruff}"\npip install $TOOLS\n'}, "package.json", {**SHOP, "scripts": {"setup": "TOOLS='ruff%s' ./ci/setup.sh"}},
@@ -65,6 +67,7 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
                            "compose.yaml": "services:\n  app:\n    build:\n      dockerfile: docker/app.Dockerfile\n      args:\n        dask: ${DASK}\n"}, ".env", "DASK=2026.1%s\n", ".env:1 changes DASK", "ci/install_dask.sh:2"),
     "a variable of PowerShell": ({"ci/setup.ps1": "pip install $env:TOOLS\n"}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: ./ci/setup.ps1\n", f"{CI}:2 changes TOOLS", "ci/setup.ps1:1"),
     "the words of a call": ({"ci/setup.sh": 'set -e\npip install "$@"\n'}, CI, "steps:\n- run: ./ci/setup.sh ruff%s\n", f"{CI}:2 calls ci/setup.sh with other words", "ci/setup.sh:2"),
+    "the words of a call in quotes": ({"ci/setup.sh": 'pip install "ruff==$2"\n'}, CI, "steps:\n- run: sh -c './ci/setup.sh \"a b\" 0.5%s'\n", f"{CI}:2 calls ci/setup.sh with other words", "ci/setup.sh:1"),
     "one word of a call": ({"ci/setup.sh": 'pip install "ruff==$2"\n'}, "ci/all.sh", "ci/setup.sh linux 0.5%s\n", "ci/all.sh:1 calls ci/setup.sh with other words", "ci/setup.sh:1"),
     "a word of a call behind others": ({"ci/setup.sh": 'shift\npip install "$1"\n'}, "ci/all.sh", "ci/setup.sh linux ruff%s\n", "ci/all.sh:1 calls ci/setup.sh with other words", "ci/setup.sh:2"),
     "a script that hands a value on": ({CI: "steps:\n- run: ./ci/versions.sh\n- run: pip install $TOOLS\n"}, "ci/versions.sh", 'echo "TOOLS=ruff%s" >> "$GITHUB_ENV"\n', "ci/versions.sh:1 changes TOOLS", f"{CI}:3"),
@@ -74,6 +77,8 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "a script that prints a value for Azure": ({"azure-pipelines.yml": "steps:\n- script: ./ci/versions.sh\n- script: pip install $(TOOLS)\n"}, "ci/versions.sh", 'echo "##vso[task.setvariable variable=TOOLS]ruff%s"\n',
                                                "ci/versions.sh:1 changes TOOLS", "azure-pipelines.yml:3"),
     "a value below its name": ({"ci/setup.sh": SCRIPTED}, "deploy/job.yaml", "command: [ci/setup.sh]\nenv:\n- name: TOOLS\n  value: ruff%s\n", "deploy/job.yaml:4 changes TOOLS", "ci/setup.sh:2"),
+    "a value below its key": ({"ci/setup.sh": SCRIPTED}, "render.yaml", "services:\n- buildCommand: ci/setup.sh\n  envVars:\n  - key: TOOLS\n    value: ruff%s\n", "render.yaml:5 changes TOOLS", "ci/setup.sh:2"),
+    "a file that just finds by itself": ({"justfile": "set dotenv-load\nsetup:\n    pip install $TOOLS\n"}, ".env", "TOOLS=ruff%s\n", ".env:1 changes TOOLS", "justfile:3"),
     "the option of a call": ({"ci/setup.sh": 'while getopts t: name; do TOOLS="$OPTARG"; done\npip install $TOOLS\n'}, "Dockerfile", 'COPY ci/setup.sh /tmp/\nRUN /tmp/setup.sh -t "ruff%s"\n',
                              "Dockerfile:2 calls ci/setup.sh with other words", "ci/setup.sh:2")}
 
@@ -110,6 +115,15 @@ def test_a_value_that_is_read_on_the_way(step):
     files = {"package.json": SHOP, "Dockerfile": IMAGE, "Chart.yaml": "name: shop\nappVersion: 1.0\n",
              CI: "steps:\n- id: chart\n  run: |\n    echo \"tools=$(yq .appVersion Chart.yaml)\" >> $GITHUB_OUTPUT\n- run: |\n    docker build \\\n      --build-arg TOOLS=shop==${{ steps.chart.outputs.tools }} .\n"}
     assert f"{CI}:4 reads tools from Chart.yaml, which changed, by which Dockerfile:3 installs" in said(step(files, {"Chart.yaml": "name: shop\nappVersion: 1.1\n"}))[1]
+
+
+def test_a_file_whose_name_is_a_word_like_others(step):
+    """As the name of a file, `VERSION` counts only where a command reads one."""
+    files = {"package.json": SHOP, "Dockerfile": IMAGE, "VERSION": "1.0\n", "setup.sh": "pip install shop==$(cat VERSION)\n", "ci/setup.sh": 'echo VERSION\npip install "$1"\n',
+             CI: "steps:\n- run: docker build --build-arg TOOLS=shop==$(cat VERSION) .\n- run: ./ci/setup.sh shop==$(cat VERSION)\n"}
+    lines = said(step(files, {"VERSION": "1.1\n"}))[1]
+    assert "setup.sh:1 installs what it reads from VERSION, which changed" in lines and f"{CI}:2 reads TOOLS from VERSION, which changed, by which Dockerfile:3 installs" in lines
+    assert f"{CI}:3 calls ci/setup.sh with what it reads from VERSION, which changed, by which ci/setup.sh:2 installs" in lines and lines.count("VERSION, which") == 3, lines
 
 
 def test_a_program_that_picks_the_packages(step):
@@ -149,6 +163,7 @@ QUIET = {  # The files before, and what changes in them.
     "the interpreter for a package": ({"ci/setup.sh": 'pipx install ${PYTHON:+--python "$PYTHON"} ruff\n', CI: "env:\n  PYTHON: a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  PYTHON: b\nsteps:\n- run: ./ci/setup.sh\n"}),
     "a variable that no image is given": ({"Dockerfile": "RUN pip install $TOOLS\n", CI: "env:\n  TOOLS: a\nsteps:\n- run: docker build .\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: docker build .\n"}),
     "another key of the same file": ({"ci/setup.sh": "pip install ruff==$(jq -r .ruff ci/versions.json)\n", "ci/versions.json": '{\n  "black": "1",\n  "ruff": "2"\n}\n'}, {"ci/versions.json": '{\n  "black": "3",\n  "ruff": "2"\n}\n'}),
+    "a file with the name of a key": ({CI: "steps:\n- run: pip install $(cat ci/tools.txt)\n", "ci/tools.txt": "ruff\n", "run": "a\n"}, {"run": "b\n"}),
     "a list of who looks after a script": ({"ci/setup.sh": 'pip install "$1"\n', "CODEOWNERS": "/ci/setup.sh @one\n", CI: "steps:\n- run: cat CODEOWNERS\n"}, {"CODEOWNERS": "/ci/setup.sh @two\n"}),
     "another word of the same call": ({"ci/setup.sh": 'echo "$1"\npip install "$2"\n', "ci/all.sh": "ci/setup.sh linux ruff\n"}, {"ci/all.sh": "ci/setup.sh mac ruff\n"}),
     "the first word of another script": ({"ci/setup.sh": 'pip install "$1"\n', "ci/all.sh": 'echo "$1"\nci/setup.sh ruff\n', CI: "steps:\n- run: ./ci/all.sh a\n"}, {CI: "steps:\n- run: ./ci/all.sh b\n"}),

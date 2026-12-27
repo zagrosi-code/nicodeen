@@ -27,7 +27,7 @@ BESIDE = {"tox.ini", "tox.toml", "noxfile.py", ".pre-commit-config.yaml"}  # Fil
 # Files that run commands, and all those that may hold one. A command may install packages of its own.
 RUNS = "|".join((r"\.(?:sh|bash|zsh|ps1|cmd|bat|mk)$", r"(?:^|/)(?:(?:GNU)?[mM]akefile|[jJ]ustfile|(?:Proc|Jenkins|Vagrant)file|(?:[^/]*[-.])?(?:[dD]ocker|[cC]ontainer)file(?:[-.][^/]*)?|tox\.ini)$",
                  r"(?:^|/)(?:\.husky/[^/_]+|(?:bin|ci|scripts?|tools|\.githooks)/[^/.]+)$"))
-COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:(?:devcontainer|package|vercel)\.json|(?:pyproject|tox|hatch|netlify)\.toml)$")
+COMMANDS = re.compile(rf"{RUNS}|\.(?:ya?ml|ipynb)$|(?:^|/)(?:(?:devcontainer|package|vercel)\.json|(?:pyproject|tox|hatch|netlify|fly)\.toml)$")
 OF_YARN = re.compile(r"(?:^|/)\.yarn/(?:releases|plugins)/.+\.[cm]?js$")  # Code that a project keeps and that yarn runs at each command.
 RUNTIMES = {".nvmrc": "npm", ".node-version": "npm", ".python-version": "pypi"}
 # Folders that stand in for other projects: what they ask for is no part of this one.

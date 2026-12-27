@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 JOINED = "\x1f"  # Stands where a command goes on in the next line, so that lines can still be counted.
-COMMENT = re.compile(r"""(?m)"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|(?:^|[ \t])#.*$""")  # Or a text in quotes, in which a `#` begins none.
+COMMENT = re.compile(r"""(?m)(?<!\\)"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|(?:^|[ \t])#.*$""")  # Or a text in quotes, in which a `#` begins none.
 # Where a command goes on in the next line, in a Dockerfile also behind a comment and an empty line. PowerShell and batch files have signs of their own for it.
 GOES_ON = re.compile(r"(?:\\|(?<=[ \t])[`^])[ \t]*\n(?:[ \t]*\n)*")
 # A line of YAML: how deep it stands, in which lists, under which key, and what it says there, which goes on in the deeper lines below.
