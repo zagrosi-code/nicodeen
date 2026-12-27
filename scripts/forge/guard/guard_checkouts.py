@@ -70,17 +70,23 @@ class _Looks:
 
     def unsaved(self, path: str, parts: frozenset[str]) -> dict[str, str]:
         """What goes with these parts of a checkout and is nowhere else, in words."""
-        call = GitCall(path, (), None, [])
-        said = {"files": self._files(call, path) if "files" in parts else ""}
-        if "commits" in parts:
-            said["commits"] = self._commits(call, path) if _own(self.context, path) else self._loose_commits(call)
-        return {part: text for part, text in said.items() if text}
+        call, said = GitCall(path, (), None, []), {}
+        top, folder, shared = (*git_lines(self.ask(call, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir")), "", "")[:3]
+        if not os.path.samefile(top, path):  # Its .git is broken, so Git answers for the checkout around it.
+            return said
+        # A submodule's commits stay in the repository around it, also those on no branch.
+        commits = self._commits if _own(self.context, path) else self._loose_commits if folder != shared else None
+        for part, look in ("files", self._files), ("commits", commits):
+            with suppress(GuardError, OSError):  # One question without an answer leaves the other.
+                if part in parts and look and (text := look(call)):
+                    said[part] = text
+        return said
 
-    def _files(self, call: GitCall, path: str) -> str:
+    def _files(self, call: GitCall) -> str:
         """The files that Git could not bring back. It could those that are only gone, and tools make theirs again."""
         wording, made = runtime("core.wording"), runtime("core.tool_files").is_tool_file
         options = ["--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]
-        if self.context.key(path) not in self.ours:
+        if self.context.key(call.cwd) not in self.ours:
             # In a folder from elsewhere, `git status` would run what its own settings, or a submodule's, name as a filter.
             found = self.context.git(call, "config", "--show-scope", "--name-only", "--get-regexp", r"^filter\.", timeout=self.left())
             if found.returncode > 1 or re.search(rb"^(?:local|worktree)\t", found.stdout, re.M):
@@ -110,13 +116,13 @@ class _Looks:
             self.ask(call, "-c", "log.showSignature=false", "log", "-g", "--format=%gs", "HEAD")))
         return f"{runtime('core.wording').plural(lost, 'commit')} on no branch" if made else ""
 
-    def _commits(self, call: GitCall, path: str) -> str:
+    def _commits(self, call: GitCall) -> str:
         """The commits and stashes that only a repository of its own has. What it fetched, a tag or a single commit too, the
         remote has."""
         if self.ask(call, "remote").strip():
             lost = self._count(call, "--all", "--not", "--remotes", "--tags", "FETCH_HEAD")
             return f"{lost} commit{'' if lost == 1 else 's'} or stash{'' if lost == 1 else 'es'} that no remote has" if lost else ""
-        with os.scandir(self.context.path.join(path, ".git")) as entries:
+        with os.scandir(self.context.path.join(call.cwd, ".git")) as entries:
             if time.time() - min(entry.stat().st_mtime for entry in entries) < TRIAL:
                 return ""
         lost = self._count(call, "--all")

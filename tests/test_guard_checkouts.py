@@ -295,13 +295,38 @@ def test_a_session_in_a_worktree_sees_the_others(guard, worktrees):
 
 
 def test_what_git_cannot_answer_passes_as_before(forge, guard, worktrees, monkeypatch):
-    (worktrees / WORK / "login/.git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+    place = worktrees / WORK / "login/.git"
+    place.unlink()  # Git hides it on Windows, where a hidden file can't be written over.
+    place.write_text("gitdir: /nowhere\n", encoding="utf-8")
     assert judge(guard, worktrees, f"rm -rf {WORK}/login") is None
     git(worktrees, "worktree", "add", "-q", "-b", "third", f"{WORK}/third")
     (worktrees / WORK / "third/x.md").write_text("x\n", encoding="utf-8")
     assert "third" in (judge(guard, worktrees, f"rm -rf {WORK}") or "")  # One that is broken hides no other.
     monkeypatch.setattr(forge.guard_checkouts, "LOOKS", 0.0)
     assert judge(guard, worktrees, f"rm -rf {WORK}") is None  # No time is left to look.
+
+
+def test_git_never_answers_for_the_checkout_around_a_broken_one(guard, repo):
+    (repo / "README.md").write_text("changed\n", encoding="utf-8")
+    (repo / "broken/.git").mkdir(parents=True)
+    (repo / "broken/a.md").write_text("x\n", encoding="utf-8")
+    assert judge(guard, repo, "rm -rf broken") is None  # Git goes on to `R` there, whose work stays.
+
+
+def test_the_commits_of_a_submodule_stay_in_the_repository_around_it(guard, repo, clone):
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(clone), "part")
+    git(repo / "part", "checkout", "-q", "--detach")
+    commit(repo / "part", "c.txt")
+    assert judge(guard, repo, "rm -rf part") is None
+    (repo / "part/d.txt").write_text("x\n", encoding="utf-8")
+    assert "saved nowhere else: 1 new file (d.txt). To allow" in (judge(guard, repo, "rm -rf part") or "")
+
+
+def test_no_question_to_git_opens_a_connection(forge, repo, clone):
+    """A partial clone fetches what it lacks, through a program that its own settings may name."""
+    context = forge.guard_context.Context(event("Bash", {"command": "ls"}, repo), str(repo), "claude")
+    answer = context.git(forge.guard_git.GitCall(str(clone), (), None, []), "ls-remote", "origin")
+    assert answer.returncode == 128 and b"not allowed" in answer.stderr
 
 
 @pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
