@@ -173,10 +173,11 @@ class _Users:
             self.indexes[side] = impact.Index(self.files[side], [])
         return self.indexes[side]
 
-    def left(self, files: list[reading_order.File]) -> None:
+    def left(self, files: list[reading_order.File], listed: set[str]) -> None:
         """Note in each file that moved or is gone where it is still imported: put back among the others, it is found by an import that leads nowhere
-        without it."""
-        gone = {file.was or file.path: file for file in files if file.status in "DR" and (file.was or file.path) in self.files["before"]}
+        without it. One that is `listed` in another language by the same name, as Cython has it, is still there for them."""
+        gone = {name: file for file in files if file.status in "DR" and (name := file.was or file.path) in self.files["before"] and listed.isdisjoint(
+            Path(name).with_suffix("").as_posix() + end for end in (change_snapshot.UNREAD[True] if name.endswith(".py") else (*change_snapshot.UNREAD[False], ".json")))}
         if not gone:
             return
         names = {Path(name).name.split(".")[0] for name in gone}
@@ -186,7 +187,7 @@ class _Users:
         found = {(link.path, link.line, link.local): name for name in gone for link, guess in back.incoming[name] if not guess and link.path not in gone}
         for path, links in self._index("now").incoming.items() if found else ():
             for link, _ in links:
-                if (place := (link.path, link.line, link.local)) in found and (link.name == "*" or re.search(rf"(?<![\w$]){re.escape(link.name)}(?![\w$])", self.files["now"][path])):
+                if (place := (link.path, link.line, link.local)) in found and (link.name == "*" or re.search(rf"(?<![\w$]){re.escape(link.name)}(?![\w$])|import \*", self.files["now"][path])):
                     del found[place]
         for name, file in gone.items():
             file.left = _few([f"{path}:{line}" for path, line in sorted({place[:2] for place, held in found.items() if held == name})])
@@ -302,7 +303,7 @@ def _review(args) -> dict[str, Any]:
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
     files, others = reading_order.read(base, change_snapshot.as_told(root, head), changed)
     users = _Users(old, new)
-    users.left(files)
+    users.left(files, head.listed)
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
     files = reading_order.in_order(files, others)
     apart = others | {why: sorted(held) for why, held in apart.items()}

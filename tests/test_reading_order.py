@@ -199,6 +199,9 @@ def test_who_still_imports_what_moved_or_is_gone_is_named(shop):
     assert report["not_shown"] == ["2 files moved and otherwise the same: shop/pack.py → shop/pack/__init__.py, shop/right.py → shop/new/right.py"]
     shop.commit({"web/parts/index.ts": None})
     assert [file["still_imported"] for file in shop.review()["files"]] == [["web/parts/use.ts:1"]]
+    shop.commit({"fast.py": of("fast"), "use.py": "import fast\nfrom shop import stars\n", "shop/stars.py": of("stars")})
+    shop.commit({"fast.py": None, "fast.pyx": of("fast"), "shop/stars.py": None, "shop/new/stars.py": of("stars"), "shop/__init__.py": "from shop.new.stars import *\n"})
+    assert not any("still_imported" in file for file in shop.review()["files"])
 
 
 def test_a_test_that_moved_where_nothing_runs_it_is_shown(shop):

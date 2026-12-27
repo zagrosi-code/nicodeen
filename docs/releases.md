@@ -3,7 +3,7 @@
 ## 0.19.4 — a review reads the riskiest files first
 
 - **Nothing is cut any more.** `review-diff` showed the files of a change by name and left out all that came after 64,000 characters. In nicodeen’s own history, that hid half of the files whose faults were found later. Now sign-in, payments, the database and checks that may be gone come first, then other code, settings, tests and docs, each with its reason. A long change comes in parts that Claude Code, Codex and Gemini CLI all show whole, and each names the command for the next.
-- **Moves and deletions show what they break.** Files that still import one by its old name are listed, though they did not change themselves. A file that moved and changed shows only what changed in it.
+- **Moves and deletions show what they may break.** Files that still import one by its old name are listed, though they did not change themselves. A file that moved and changed shows only what changed in it.
 - Files that nobody has to read are all named with the reason: written by a tool, only moved, or without text. A file that became a program, a link or empty says so.
 - `review-diff --base main` starts where your branch left `main`. What others merged since no longer looks like something that you took out.
 - `pr queue` says “read closely” for a pull request that changes only a database migration. Before, it took the migration for a generated file.
