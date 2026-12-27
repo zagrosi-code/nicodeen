@@ -364,24 +364,25 @@ RUNTIME_MANIFEST = {
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "423b4a54f0f71a13c0231d877ff6189b20530f6d0a6a357bd8ad99e7b766a97f",
     "forge/detached/sources.py": "b24561393329dc21d5e68f92c9e5d91bf2ff03c15e487f2e46852a3aa14187b9",
-    "forge/detached/test_hashes.py": "b06bc0665270ffe24c15eb368421bdeb36f406b15f4051db678eaa7b5a95a882",
+    "forge/detached/test_hashes.py": "5b2d42cb4ee233551184e830ffe889c94b392274dfff0145a2a9aa2fa27e3a23",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "0483a8a61c34add850a872717590575409db24813af947bf78ab03852130287f",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
     "forge/guard/__init__.py": "edc203b516c7f48a1242c8608600864f7a87ab8e7b6566ffe6f78d783edab0f6",
     "forge/guard/guard_binary.py": "8c7c710d6ca3d28b583191a57c3ba03a2cc0d0c6883655d31747edbc159f35cc",
+    "forge/guard/guard_checkouts.py": "aa15b8eadb1da5c44ab85c9577fc5daaaf30984e68b144920ee8a117e70ea625",
     "forge/guard/guard_config.py": "b1d4b1fae6216b305ad8ae398faaa96290d89daa1eab35c719a0fa31b2ec88d8",
-    "forge/guard/guard_context.py": "d192d8bda19edd21d9248e10c3249bba2d6dd15af2170124ab94488590742c49",
+    "forge/guard/guard_context.py": "50f733ffb0300c91a5b6c995abd3cef7920069445f42f91f3811a8a119bdb5ab",
     "forge/guard/guard_copies.py": "1f33ff129d00233d926d05be95eff721b2d4fc7e9a0366830d9f9f8a8d47a026",
     "forge/guard/guard_curl.py": "c10e1d83cd57ddd4da6d7792e2b179a68ee769e21b4758b83d8d39ac6efd0c79",
     "forge/guard/guard_data.py": "9ace637b4c65b69bf0e05121cff296777387d3f5d4258d56b620f4a43d71a287",
-    "forge/guard/guard_delete.py": "6677526ef3360fcb9e31993a2e0f16850d6b588500042ebbe34c820eba62d3e6",
+    "forge/guard/guard_delete.py": "7a892911452842becac36f12e5ba6c8b736b45f2694a5939096a15325d0e4356",
     "forge/guard/guard_edits.py": "996379f5a7f955ec7425de14857d807d3a7565ab6de81363fc534b26073e3661",
     "forge/guard/guard_fetch.py": "9468250354db38b17483e9fdf7b5e7969b6d0311a55761119cddc11d3533218d",
     "forge/guard/guard_files.py": "803bfa00b79d600700bcdc33b17463a06302207c790247663f9b900b319e089d",
-    "forge/guard/guard_find.py": "821f25782879c3f87fd47b20e808dac215ddccebef91d2946ac7e4a68e4500d0",
-    "forge/guard/guard_git.py": "f74303704631dcd32b14166c3ac9e7b37a659a7273236f593685cf015cfbc03f",
-    "forge/guard/guard_git_options.py": "2cad43428534ff61056c8bbfab002e8ad690d56a1edce2de3e6cf5a73dfe6abb",
+    "forge/guard/guard_find.py": "ece0259bc7aa79bab12184ffb02dd4018afb0692b68a47ec2872142fafd39364",
+    "forge/guard/guard_git.py": "423aa978b5422581c920eeec5cf537bce645d320f18f7b3965f602bd34553404",
+    "forge/guard/guard_git_options.py": "b3cf2f6afe5c575406a99a877933622712c9d6aabf9335a5a9f253936d8ade60",
     "forge/guard/guard_powershell.py": "4c51aae8faf56ee0b24a1ea57e596189a7cd695594ace614fdb875cafcc88f60",
     "forge/guard/guard_push.py": "86fedbf502fa3582ee1272b085b572b11df2a5a93ea5e6cb1f7e75dab9393f9b",
     "forge/guard/guard_push_targets.py": "54ee2c7a94e714de34017b1e60b17678270de655f0e0520717052504302f2d80",
@@ -391,7 +392,7 @@ RUNTIME_MANIFEST = {
     "forge/guard/guard_tamper.py": "d82b8e1ab1a619188603d5f466638f694a2c6c91b7ddf570540586535d6e4dc1",
     "forge/guard/guard_text.py": "98f3eebbf0a735da5d613d8e53dd9f3a15e68a698e935a7b5886148566d5dc42",
     "forge/guard/guard_wget.py": "6e543565a063394deada7af332696ad47d74f908f37407d62cd47726dda96c50",
-    "forge/guard/guardrails.py": "4d3513bbfc86d995cb7022ec9f73e81ad561c568a95f38ddbd906c774e312d71",
+    "forge/guard/guardrails.py": "8ba539479b4f4ffba9aae718fbc0ca15870f8d3e6673ac6ebda3a8c89aa44eb5",
     "forge/guard/shell_effects.py": "367da4617f2f786751844931895e60d25b092c3884618c5168c832f0335b9241",
     "forge/guard/shell_expansion.py": "4750126e2c9b6eaebe8cf98bed1b523d54455fa5ed5402b1f0f8618ececb388b",
     "forge/guard/shell_globs.py": "96ebb1d9e95b1c5f6a5c5721d50d599b2bca6ed7eae2c262266b680d52a2b019",
@@ -402,10 +403,10 @@ RUNTIME_MANIFEST = {
     "forge/guard/shell_reader.py": "1aec23e5706ee528bf0cfce507dbcf9097f4c1b8a127b3c1be636bca4a6b2621",
     "forge/guard/shell_scopes.py": "8f0832e2e00495fc01ebeadf07fb9d40ab2b6ec37ed0716fb7de3098712b10d3",
     "forge/guard/shell_state.py": "fe74f6ff91b5dc193e3deaca3370483be38d801a7e0ad91aa0f0ca5bfff43821",
-    "forge/guard/shell_targets.py": "efc42185ce8a462e6fafe72ca49f8e888207d06001e8cf230d181f3063885dc7",
+    "forge/guard/shell_targets.py": "ec9f5e55b8dad0e1b0172afd7c89cf0437d02cac5f348d1baa19adb1d7e1e1a1",
     "forge/guard/shell_windows.py": "eb662c92959c90ce5ea7cc3b71efa1cb646b9993ddfe72acbbf2310024eef946",
     "forge/guard/shell_words.py": "bb06bd198611f6e0a1d6cc2f9a0ef57eb13d126ea0356416a1964fa6b0d4363e",
-    "forge/guard/shell_wrappers.py": "a35d93e6c53989850753613e01c4fc90b1fb1610bda845b98c529adb0306e5da",
+    "forge/guard/shell_wrappers.py": "2b46b32cc8187e12af08adab1555d62eb88998a4b067d8a2fa18255a0bf2741e",
     "forge/guard/wipe_addresses.py": "0e421166bbf446cad8f60693d743c40b50eed8a090e5455c9274807c97354c78",
     "forge/guard/wipe_calls.py": "87b3d9dec1bc1955e430e5f444568fa68859dc95b7d947e1c423cef4f2de9276",
     "forge/guard/wipe_places.py": "3a0f3791435acd64bb4664907b8b710c7d6b3160610f509586e21d14cacb77d2",
@@ -792,11 +793,24 @@ def light_run(raw_args: list[str]) -> bool:
     return raw_args[:2] == ["hooks", "run"] and len(raw_args) > 2 and raw_args[2] in LIGHT_HOOKS
 
 
-def guard_unavailable() -> int:
+def guard_unavailable(deadline: float = 20.0) -> int:
     """The guard's answer while the runtime fails its integrity check: a deny for every PreToolUse call, so a
-    changed install never lets calls through unchecked, and nothing for other events. It logs nothing."""
+    changed install never lets calls through unchecked, and nothing for other events. It logs nothing. A host may leave
+    its input open, and lets a call through when a hook takes too long, so what came within `deadline` seconds counts."""
+    import threading
+
+    # Past Python's own buffer, as `hook_calls.read_event` reads: Python ends with an error while a thread waits in that.
+    raw, stream = bytearray(), getattr(sys.stdin.buffer, "raw", sys.stdin.buffer)
+
+    def read() -> None:
+        while len(raw) <= GUARD_INPUT_LIMIT and (part := stream.read(65536)):
+            raw.extend(part)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(deadline)
     try:
-        event = json.loads(sys.stdin.buffer.read(GUARD_INPUT_LIMIT + 1))
+        event = json.loads(bytes(raw))
     except ValueError:  # Unreadable input is denied, as the guard denies it.
         event = None
     fields = event if isinstance(event, dict) else {}

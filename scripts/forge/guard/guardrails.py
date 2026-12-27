@@ -22,7 +22,7 @@ from typing import Any
 from ..core import policy as _policy
 from .guard_config import RULES, Config, runtime
 from .guard_context import PLAINLY, Context, Finding, acts, sentence
-from .guard_delete import delete_rule
+from .guard_delete import delete_rule, deletes
 from .guard_secrets import secret_rule
 from .guard_tamper import tamper_rule
 from .guard_text import PLAIN_READERS, cli_words
@@ -203,6 +203,16 @@ def _runs_git(context: Context, *commands: str) -> bool:
 
 # A rule that few calls can break loads its code only for those: the guard starts anew for every call.
 
+def _delete_rule(context: Context) -> Iterator[Finding]:
+    found = list(delete_rule(context))
+    yield from found
+    if all(finding.allow for finding in found) and (
+            deletes(context) or _runs_git(context, "worktree", "clean", "rm", "submodule")):
+        from .guard_checkouts import checkout_rule
+
+        yield from checkout_rule(context)
+
+
 def _push_remote_rule(context: Context) -> Iterator[Finding]:
     if _runs_git(context, "push", "send-pack"):
         from .guard_push import push_remote_rule
@@ -238,5 +248,5 @@ def _wipe_rule(context: Context) -> Iterator[Finding]:
 
 
 _CHECKS: dict[str, Callable[[Context], Iterator[Finding]]] = {
-    RULES[0]: delete_rule, RULES[1]: _push_remote_rule, RULES[2]: _force_push_rule, RULES[3]: secret_rule,
+    RULES[0]: _delete_rule, RULES[1]: _push_remote_rule, RULES[2]: _force_push_rule, RULES[3]: secret_rule,
     RULES[4]: _binary_rule, RULES[5]: tamper_rule, RULES[6]: _wipe_rule}

@@ -122,7 +122,8 @@ class Context(GitReader):
 
 
 def quoted(path: str) -> str:
-    return f'"{path}"'
+    """A path in quotes. One with a quote or a line end in it, which would pass for the guard's own words, is escaped."""
+    return f'"{path}"' if path.isprintable() and '"' not in path else json.dumps(path)
 
 
 def acts(shell: Shell) -> bool:

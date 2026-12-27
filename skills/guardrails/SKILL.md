@@ -35,7 +35,7 @@ pre-approvals match. Under `run_workflow.py`, use its supplied Python.
 
 | The user wants | Option |
 |---|---|
-| No deletes outside the project, no reading `.env` files and keys, no push to another remote, no force push to the main branch, no screenshots or large binaries in commits, no wiping of remote databases or cloud resources | `--guardrails` |
+| No deletes outside the project or of worktrees with unsaved work, no reading `.env` files and keys, no push to another remote, no force push to the main branch, no screenshots or large binaries in commits, no wiping of remote databases or cloud resources | `--guardrails` |
 | Tests pass before the agent says it is done | `--check "npm test"`, with this project's own command |
 | Every turn can be taken back | `--undo` |
 | The rules for a file appear when it is read | `--rule-briefs`, once the project has [rules](../../docs/rules.md) |
