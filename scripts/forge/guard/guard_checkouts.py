@@ -36,8 +36,8 @@ _FILES, _COMMITS = frozenset({"files"}), frozenset({"commits"})  # What of a che
 _WHOLE = _FILES | _COMMITS
 _ANY = "\x7f" * 9  # Stands for a checkout's own files. Only a pattern that means every name matches it.
 _CLUTTER = frozenset({".DS_Store", "Thumbs.db"})
-# How a reflog tells of what Git makes or moves alone, such as a clean merge. A commit that came in any other way is somebody's work.
-_ALONE = re.compile(r"(?:clone|checkout|reset|[Bb]ranch|fetch|merge|pull|cherry-pick|revert)\b|rebase(?!.*\(continue\))|$")
+# How a reflog tells of what Git moves or joins alone, such as a clean merge. A commit that came in any other way is somebody's work.
+_ALONE = re.compile(r"(?:clone|checkout|reset|[Bb]ranch|fetch|merge|pull)\b|rebase(?!.*\(continue\))|$")
 _IN_WORKTREE = re.compile(r"[/\\]worktrees[/\\][^/\\]+[/\\]modules[/\\]")  # Where the submodules of a linked worktree have their repositories.
 
 

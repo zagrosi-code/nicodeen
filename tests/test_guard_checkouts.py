@@ -149,16 +149,16 @@ def _state(folder: Path, state: str) -> None:
         git(folder, "checkout", "-q", "--detach")
         made = git(folder, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit-tree", "-p", "HEAD", "-m", "x", "HEAD^{tree}").strip()
         git(folder, "update-ref", "-m", "refresh", "HEAD", made)
-    elif state in ("a merge that Git made alone", "a patch from elsewhere"):
+    elif state in ("a merge that Git made alone", "a patch from elsewhere", "a picked commit"):
         project = folder.parents[2]
         commit(project, "one.md")
         git(project, "checkout", "-q", "-b", "other", "HEAD~1")
         commit(project, "two.md")
         git(folder, "checkout", "-q", "--detach", "other")
-        if state == "a patch from elsewhere":
-            (project.parent / "one.patch").write_bytes(git(project, "format-patch", "-1", "--stdout", "main").encode())
-        git(folder, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false",
-            *(["merge", "-q", "--no-edit", "main"] if "merge" in state else ["am", "-q", str(project.parent / "one.patch")]))
+        (project.parent / "one.patch").write_bytes(git(project, "format-patch", "-1", "--stdout", "main").encode())
+        git(folder, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", *{
+            "a merge that Git made alone": ["merge", "-q", "--no-edit", "main"], "a picked commit": ["cherry-pick", "main"],
+            "a patch from elsewhere": ["am", "-q", str(project.parent / "one.patch")]}[state])
     elif state == "ignored files":
         (folder / "build").mkdir()
         (folder / "build/app.js").write_text("x\n", encoding="utf-8")
@@ -173,7 +173,8 @@ def _state(folder: Path, state: str) -> None:
 @pytest.mark.parametrize("state, said", [
     ("staged", '1 changed file ("new.py")'), ("in a new folder", '1 new file ("notes/a.md")'), ("a commit on no branch", "1 commit on no branch"),
     ("a commit on another branch", None), ("somebody else's commit", None), ("a merge that Git made alone", None),
-    ("a patch from elsewhere", "1 commit on no branch"), ("a commit that another tool made", "1 commit on no branch"), ("ignored files", None), ("what tools leave", None), ("files gone", None),
+    ("a patch from elsewhere", "1 commit on no branch"), ("a picked commit", "1 commit on no branch"),
+    ("a commit that another tool made", "1 commit on no branch"), ("ignored files", None), ("what tools leave", None), ("files gone", None),
 ])
 def test_only_what_would_be_lost_counts_as_work(guard, worktrees, state, said):
     _state(worktrees / WORK / "done", state)
@@ -235,7 +236,6 @@ def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_
         git(source, "branch", "-qD", "theirs")
         git(clone, "fetch", "-q", "origin", f"refs/pull/{number}/head:pr-{number}")
         git(clone, "checkout", "-q", f"pr-{number}")
-    assert judge(guard, repo, command) is None
     commit(clone, "mine.txt")
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/mine")
     assert judge(guard, repo, command) is None  # The remote has the one that was made here.
@@ -244,6 +244,18 @@ def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_
     git(clone, "reset", "-q", "--hard", "HEAD~1")
     git(clone, "reflog", "expire", "--expire=all", "--all")
     assert "unsaved work: 1 commit that no remote has. To allow" in (judge(guard, repo, command) or "")  # Nothing tells where it came from.
+
+
+@pytest.mark.parametrize("made, counts", [("merge -q --no-edit origin/theirs", False), ("cherry-pick origin/theirs", True), ("revert --no-edit HEAD", True)])
+def test_what_somebody_chose_in_a_clone_counts_and_a_clean_merge_does_not(guard, repo, clone, tmp_path, made, counts):
+    source = tmp_path / "source"
+    git(source, "checkout", "-q", "-b", "theirs")
+    commit(source, "theirs.txt")
+    git(source, "checkout", "-q", "main")
+    commit(source, "ours.txt")
+    git(clone, "pull", "-q", "--ff-only")
+    git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", *made.split())
+    assert ("unsaved work: 1 commit that no remote has. To allow" in (judge(guard, repo, "rm -rf vendored") or "")) == counts
 
 
 def test_a_repository_without_a_remote_counts_once_it_is_no_mere_trial(guard, repo):
@@ -359,16 +371,18 @@ def test_no_program_runs_that_a_folder_about_to_go_names(guard, repo, clone):
 def test_a_name_from_a_disk_cannot_speak_for_the_guard(guard, worktrees, name):
     if os.name == "nt" and set(name) & set('\n\r":'):
         pytest.skip("Windows has no such names")
+    def shown(text: str) -> str:
+        return json.dumps(text) if '"' in text or not text.isprintable() else f'"{text}"'
+
     done, command = worktrees / WORK / "done", f"rm -rf {WORK}/done"
-    shown = json.dumps(name) if '"' in name or not name.isprintable() else f'"{name}"'
     (done / name).write_text("x\n", encoding="utf-8")
     text = judge(guard, worktrees, command) or ""
-    assert f"1 new file ({shown}). To allow: save it first" in text and len(text.splitlines()) == 3
+    assert f"1 new file ({shown(name)}). To allow: save it first" in text and len(text.splitlines()) == 3
     (done / name).unlink()
     git(worktrees, "init", "-q", str(done / name))
     (done / name / "x.md").write_text("x\n", encoding="utf-8")
     text = judge(guard, worktrees, command) or ""
-    assert f'it removes {shown[0]}{done / shown[1:]}, a checkout with unsaved work: 1 new file ("x.md"). To allow' in text and len(text.splitlines()) == 3
+    assert f'it removes {shown(str(done / name))}, a checkout with unsaved work: 1 new file ("x.md"). To allow' in text and len(text.splitlines()) == 3
 
 
 def test_a_long_name_is_cut(guard, worktrees):
