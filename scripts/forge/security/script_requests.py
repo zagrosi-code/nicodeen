@@ -34,7 +34,7 @@ MOST = 200  # More steps than any has that is written by hand.
 CALLS = re.compile(r"(?<![\w$.])(?P<name>[\w$]+(?:\s*\??\.\s*[\w$]+|\[[^\][]*\])*)\s*(?P<open>\()")
 HEARS = re.compile(r"\s*(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*(?P<error>e|_\w*|err\w*)\b[^,()]*(?:,\s*(?P<who>\w+)[^()]*)?\)")  # `(error, user) => { … }` is told that the call failed.
 # The parts of an expression, the weakest first.
-EITHER, BOTH, SAME = re.compile(r"\|\||\?\?"), re.compile(r"&&"), re.compile(r"(?<![=!<>])(?:[=!]==?|[<>]=?)(?![=>])")
+ELSEWISE, EITHER, BOTH, SAME = re.compile(r"\?\?"), re.compile(r"\|\|"), re.compile(r"&&"), re.compile(r"(?<![=!<>])(?:[=!]==?|[<>]=?)(?![=>])")
 LITERAL = re.compile(r"(?:(?P<nobody>null|undefined|void\s+0)|(?P<no>false)|(?P<zero>0)|(?P<some>true|\d[\w.]*|new\s+[\w$.]+\s*(?:\(\s*\))?))\s*\Z")
 NAMED, LINK = re.compile(r"[\w$]+(?:\s*\??\.\s*[\w$]+)*"), re.compile(r"\s*!?\s*(?:(?P<maybe>\?)?\.\s*(?P<name>[\w$]+)|(?P<may>\?\.)?\s*(?P<open>[\[(]))")
 TYPED, TYPEOF = re.compile(r"\s*!?\s*(?:\b(?:as|satisfies)\s[\w$.<>\[\]|&\s]*)?\Z"), re.compile(r"\s*typeof\b")
@@ -46,6 +46,7 @@ HARMLESS = re.compile(r"(?:if|for|while|switch|catch|function|return|await|async
                       rf"|.*\.(?:includes|trim|split|replace|startsWith|endsWith|toLowerCase|slice|substring|match|test|indexOf|join|map|filter|find|some|push|switchToHttp|getRequest|getResponse|getHandler|getClass)\Z|{FINDS}")
 THROWS = re.compile(r"(?i:jwt|jsonwebtoken|jose)\.\w*verify\w*\Z|jwtVerify\Z|(?:\w+\.)*verifyIdToken\Z")
 GIVES_NOBODY, HELPS = re.compile(rf"(?:jwt|jsonwebtoken)\.decode\Z|{FINDS}"), re.compile(rf"(?:[\w$]+\.)*[\w$]*(?i:{WORDS})[\w$]*\Z")  # `extractToken(req)`
+ASKS_WHETHER = re.compile(r"\b(?:is|has)(?=[A-Z_])\w+\Z")  # It says no, and not nobody: `hasToken(req) ?? true`.
 # Calls that turn nobody away in the function that answers, whatever they are given: they answer or go through a list. And those that make something, `new Orders(req.user)`, whose own functions may.
 LETS = re.compile(r"(?:res\w*|rep\w*|h|ctx|context|c|)\??\.(?:json|send\w*|end|render|view|response|file|status|type|code|set|header|cookie|write)\Z|.*\.(?:forEach|every|reduce|flatMap|findIndex|sort|concat|then|catch|finally)\Z|(?:reply|validationResult)\Z")
 MAKES, FOUND, USED = re.compile(r"(?:\w+\.)*[A-Z]\w*\Z"), re.compile(r".*\.(?:find|match|pop|shift|at)\Z"), re.compile(r"\)\s*!?\s*[.\[]")  # `users.find(…).id` fails where nobody is found.
@@ -144,12 +145,12 @@ class Body:
             holds = _truth(self.value(start, asks, deep + 1))
             ways = {self.value(*way, deep + 1) for way, runs in (((asks + 1, other), holds), ((other + 1, end), holds is not None and not holds)) if runs or holds is None}
             return ways.pop() if len(ways) == 1 else None
-        for joins, ends in ((EITHER, True), (BOTH, False)):
+        for joins, ends in ((ELSEWISE, None), (EITHER, True), (BOTH, False)):
             if cuts := [match.span() for match in joins.finditer(flat)]:
                 said: list[str | None] = []
                 for first, last in zip([0, *(cut[1] for cut in cuts)], [*(cut[0] for cut in cuts), len(flat)]):
                     said.append(self.value(start + first, start + last, deep + 1))
-                    if _truth(said[-1]) is ends:
+                    if said[-1] != NOBODY if ends is None else _truth(said[-1]) is ends:  # `false ?? true` stays `false`.
                         return said[-1]
                 return None if None in map(_truth, said) else said[-1]
         if cuts := [match for match in SAME.finditer(flat)]:
@@ -182,7 +183,7 @@ class Body:
             close, name = code.end(call.start("open")), re.sub(r"\s|\?(?=\.)", "", call["name"])
             given = self.value(call.end(), close, deep + 1) if name in ("Boolean", "String") else None
             said = _says(_truth(given)) if name == "Boolean" else given if name == "String" and given == EMPTY else FAILS if self._fails(call, deep) and "=>" not in bare[call.end():close] \
-                else NOBODY if GIVES_NOBODY.match(name) and self.about(call.end(), close) or not self.answers and HELPS.match(name) and re.fullmatch(rf"\s*(?:{self.req})\s*", bare[call.end():close]) else None  # In the function that answers, `getUser(req)` can be whom the address names.
+                else (NO if ASKS_WHETHER.search(name) else NOBODY) if GIVES_NOBODY.match(name) and self.about(call.end(), close) or not self.answers and HELPS.match(name) and re.fullmatch(rf"\s*(?:{self.req})\s*", bare[call.end():close]) else None  # In the function that answers, `getUser(req)` can be whom the address names.
             return self._on(said, close + 1, end)
         return None
 
@@ -344,7 +345,8 @@ class Body:
             front = code.flat(max(next(code.around(at), -1) + 1, self.begins), at).rstrip()
             parted = [one.end() for one in PARTED.finditer(front)]
             start = at - len(code.bare[:at]) + len(code.bare[:at].rstrip()) - len(front) + (parted[-1] if parted else 0)
-            holds, how = _truth(self.value(start, at)), match[0]
+            said, how = self.value(start, at), match[0]
+            holds = said != NOBODY if how == "??" and _truth(said) is not None else _truth(said)
             end = code.until(match.end())
             flat, why = code.flat(match.end(), end), code.text[start:at].strip()
             if how == "?":

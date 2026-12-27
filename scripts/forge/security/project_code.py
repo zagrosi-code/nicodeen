@@ -65,6 +65,13 @@ def _lets_on(text: str) -> bool:
     return any(setting.search(text) for setting, *_ in SETTINGS)
 
 
+def _changes(code: Code, name: str) -> bool:
+    """Whether the file changes such a setting in a constant that it has made: `config.authRequired = true`, `strategies.pop()`, `Object.assign(config, own)`. To set `config.baseURL` changes none."""
+    sets = r"\s*(?:\|\||&&|\?\?)?=(?!=)"
+    return bool(re.search(rf"(?<![\w$.]){name}\s*(?:\.\s*(?:(?:(?:credentials|auth)Required|length){sets}|(?:pop|shift|splice|fill)\s*\()|\[[^\]\n]{{0,80}}\]{sets})"
+                          rf"|\b(?:assign|merge|extend|define\w+|defaults\w*|set)\(\s*{name}\s*,|\bdelete\s+{name}\b", code.bare))
+
+
 def told(code: Code, start: int, text: str) -> str:
     """The text of this place in a script, with what a call in it is told by a constant of the file where that makes a sign-in optional: `auth(config)`."""
     held = [*HELD.finditer(code.bare, start, start + len(text))] if code.script else []
@@ -74,7 +81,7 @@ def told(code: Code, start: int, text: str) -> str:
         except Unsure:
             continue
         at = value(code, given.end) if given and given.how == "assigned" else None
-        if at is not None and code.bare[at] in "[{" and _lets_on(said := code.text[at:code.end(at) + 1]):
+        if at is not None and code.bare[at] in "[{" and _lets_on(said := code.text[at:code.end(at) + 1]) and not _changes(code, re.escape(match["name"])):
             text = text[:match.start("name") - start] + said + text[match.end("name") - start:]
     return text
 
