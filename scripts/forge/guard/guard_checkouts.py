@@ -126,7 +126,8 @@ class _Looks:
             code, name = entry[:2], entry[3:]
             if code in (" D", "D ") or code == "??" and (made(name) or name.rpartition("/")[2] in ("", *_CLUTTER)):
                 continue  # Git has the first, and a final / is a checkout's.
-            if not self._copied(path, name):
+            staged = code != "??" and " " not in code  # Staged in another version than the file beside it.
+            if staged or not self._copied(path, name):
                 (new if code == "??" else changed).append(name)
         if not (names := [*changed, *new]):
             return ""

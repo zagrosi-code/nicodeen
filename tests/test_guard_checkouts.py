@@ -263,13 +263,18 @@ def test_a_checkout_inside_another_goes_with_it_and_is_no_file_of_it(guard, work
 def test_a_file_that_the_project_keeps_as_it_is_would_not_be_lost(forge, guard, worktrees, monkeypatch):
     """A session copies its new test into a worktree of an older state, to see it fail there."""
     done, command = worktrees / WORK / "done", f"git worktree remove --force {WORK}/done"
+    said = "saved nowhere else: 1 changed file (README.md). To allow"
     for name in ("README.md", "test_new.py"):
         for folder in (worktrees, done):
             (folder / name).write_text("x = 1\n", encoding="utf-8")
     assert judge(guard, worktrees, command) is None
     assert "saved nowhere else: 1 new file (test_new.py). To allow" in (judge(guard, worktrees, f"rm -f test_new.py; {command}") or "")
+    git(done, "add", "README.md")
+    assert judge(guard, worktrees, command) is None
     (worktrees / "README.md").write_text("x = 2\n", encoding="utf-8")
-    assert "saved nowhere else: 1 changed file (README.md). To allow" in (judge(guard, worktrees, command) or "")
+    assert said in (judge(guard, worktrees, command) or "")
+    (done / "README.md").write_text("x = 2\n", encoding="utf-8")
+    assert said in (judge(guard, worktrees, command) or "")  # The project has this file, but not the version staged there.
     monkeypatch.setattr(forge.guard_checkouts, "COMPARED", 1)
     assert "1 changed file and 1 new (README.md, test_new.py)" in (judge(guard, worktrees, command) or "")
 
