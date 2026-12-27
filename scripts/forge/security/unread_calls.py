@@ -28,8 +28,9 @@ OWN = re.compile(r"\.\s*(?:api_)?route\b|\.\s*add_(?:api_route|url_rule|route|re
 APPLIED = re.compile(r"(?<=\.)(?P<verb>get|post|put|patch|delete|head|route|api_route|websocket)(?P<open>\()(?=\s*[rRfF]?[\"'])[^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)\(")  # `app.get("/orders")(list_orders)`
 ADDS = re.compile(r"(?<!def )(?:add_(?:url_rule|api_route|(?:api_)?websocket_route)\b|(?<=\bapi\.)add_resource\b|(?<=\brouter\.)add_)")  # These add one whatever stands for its address: `app.add_url_rule(path, view_func=view)`.
 KEYED = re.compile(r"(?:path|rule|uri)\s*=(?!=)")  # `Route(endpoint=show, path="/orders")`
-# `server.route(orders)`, `app.get(where, list)`, `app.get(`${base}/orders`, list)`, `app.get(path.join(base, "orders"), list)`, whatever that holds, and `routerOf(shop).openapi(LIST, list)`, wherever it stands
-HANDED = re.compile(r"(?:(?<![\w$.])(?P<on>fastify|server|app|router)\s*\.\s*(?P<link>route|get|post|put|patch|delete)(?=\s*+\(\s*+(?![\"'/{)]|`[^`$]*+`\s*+,))"
+# `server.route(orders)`, `app.get(where, list)`, `app.get(`${base}/orders`, list)`, `app.get(path.join(base, "orders"), list)`, whatever that holds, and `routerOf(shop).openapi(LIST, list)`, wherever it stands.
+# NestJS's `app.get(ConfigService<Settings, true>)` only finds something.
+HANDED = re.compile(r"(?:(?<![\w$.])(?P<on>fastify|server|app|router)\s*\.\s*(?P<link>route|get|post|put|patch|delete)(?=\s*+\(\s*+(?![\"'/{)]|`[^`$]*+`\s*+,|[\w$.]++<[^()]*+\)))"
                     r"|\.\s*openapi(?=\s*+\(\s*+[^\"'`\s]))\s*(?P<open>\()")
 GO_NEW = re.compile(r"\bNew(?:Get|Post|Put|Patch|Delete|Head|Options)?Route\s*(?P<open>\()")
 GO_FRAMES = r"\"github\.com/(?:gin-gonic/gin|labstack/echo|go-chi/chi|gofiber/fiber|gorilla/mux)\b"

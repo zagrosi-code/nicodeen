@@ -951,6 +951,7 @@ def test_a_server_in_a_comment_is_none(scan, file, text):
     ("orders.js", 'module.exports = (app) => {\n  app.get(where, list);\n  app.post(where, signedIn, add);\n};\n', "get, post"),
     ("orders.js", 'module.exports = (app, base) => {\n  app.get(`${base}/orders`, list);\n  app.post(base + "/orders", signedIn, add);\n};\n', "get, post"),
     ("orders.js", 'module.exports = (app, base) => {\n  app.get(path.join(base, "orders"), list);\n  app.post([url("/orders")], signedIn, add);\n  app.put(`${base}orders`, change);\n  app.set(name(base), 1);\n};\n', "get, post, put"),
+    ("orders.ts", 'export default (app) => {\n  app.delete(url<Shop>("/orders"), drop);\n};\n', "delete"),
     ("app.ts", 'const v1 = (options) => createRoute({ ...options, path: `/v1${options.path}` });\nconst app = new OpenAPIHono();\napp.get("/a", list);\napp.openapi(v1({ method: "get", path: "/b" }), list);\n', "openapi"),
     ("web.py", 'from aiohttp import web\n\napp.router.add_get("/a", a)\napp.router.add_resource(where).add_route("GET", b)\n', "add_resource"),
     ("web.py", 'from aiohttp import web\n\n\n@routes.get("/a")\nasync def a(request):\n    return 1\n\n\n@routes.route("*", "/b")\nasync def b(request):\n    return 2\n', "route"),
@@ -964,7 +965,7 @@ def test_calls_that_add_a_route_in_an_unknown_way_are_named(scan, file, text, ca
 
 @pytest.mark.parametrize("file,text", [
     ("app.ts", 'const app = express();\napp.get("/a", (req, res) => res.end());\napp.options("/a", cors());\napp.use("/api", limit, log);\napp.use("/files", express.static("public"));\napp.set("/x", 1);\nconst found = path.join("/a", name);\nfetchAll("/a", 1);\nrouter.push("/a", undefined);\nres.redirect("/a", 302);\napp.emit("/a", 1);\n'),
-    ("main.ts", 'import { NestFactory } from "@nestjs/core";\nconst log = app.get(Log, { strict: false });\nconst port = app.get(PORT);\nconst found = await server.get(url, { headers });\n'), ("a.ts", 'const route = subject.route("all");\nrouter.resolve(route);\n'),
+    ("main.ts", 'import { NestFactory } from "@nestjs/core";\nconst log = app.get(Log, { strict: false });\nconst port = app.get(PORT);\nconst config = app.get(ConfigService<Settings, true>);\nconst found = await server.get(url, { headers });\n'), ("a.ts", 'const route = subject.route("all");\nrouter.resolve(route);\n'),
     ("orders.ts", 'export const Id = z.string().openapi("Id");\nexport const Order = z.object({ id: Id.openapi({ example: "1" }) }).openapi("Order", { description: "One order" });\nexport const Late = Order.openapi({ title: "Late" }, { type: "object" });\nexport const Kept = Order.openapi(kept);\n'), ("trips.py", 'from fastapi import FastAPI\n\ntrip = Route(path=start, end=end)\n'),
     ("orders.tsx", 'import { router } from "@inertiajs/react";\nexport const save = (url, order) => router.post(url, order);\n'), ("late.ts", 'import { router } from "@inertiajs/react";\nexport const late = (id, order) => router.put(`${id}/late`, order);\n'),
     ("routing.py", 'from fastapi.routing import APIRoute\n\n\nclass Route(APIRoute, Timed):\n    def add_route(self, path=None, view=None):\n        pass\n'),
