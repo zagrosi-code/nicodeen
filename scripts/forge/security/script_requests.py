@@ -447,7 +447,7 @@ class Body:
         """Whether everyone gets on to where this code `goes`, as it `turns` nobody away who brings no sign-in along. None where only what it calls can tell."""
         went = [match.start() for match in goes.finditer(self.text, self.begins)]
         away = [match.start() for match in itertools.islice(turns.finditer(self.text, self.begins), MOST)]
-        if not went or not any(self._alone(at) and not turns.search(self.text, at, self.code.until(at)) for at in went[:MOST]) and not all(
+        if not went or not any(self._alone(at) and not turns.search(self.text[at:self.code.until(at)].partition(" : ")[0]) for at in went[:MOST]) and not all(
                 any(start <= at < end for start, end in self.elsewhy) and not WHOM.search(self.code.text, at, min(self.code.until(at), at + MOST)) for at in away):
             return False
         held = all(any(start <= at < end and not any(first <= one < last for one in went for first, last in others) for start, end, others in self.unsure) for at in went)  # `if (key === KEY) next();`
