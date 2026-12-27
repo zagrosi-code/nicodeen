@@ -294,7 +294,7 @@ class Code:
             return self._indented(start, longest)
         at, limit = start, min(len(self.bare), start + longest)
         while self.script and (mark := _MARK.match(self.bare, at)):
-            at = self.end(mark.end()) + 1 if mark.end() in self.closing else mark.end()
+            at = _BLANK.match(self.bare, self.end(mark.end()) + 1).end() if mark.end() in self.closing else mark.end()
         while step := _END[self.script].search(self.bare, at, limit):
             if step[0] == "\n":
                 if (at := self._behind(start, step.start())) < 0:
@@ -381,9 +381,9 @@ def written(path: Path, largest: int = LARGEST) -> str:
         return ""
 
 
-def short_code(text: str) -> str:
+def short_code(text: str, longest: int = 50) -> str:
     """A piece of code for a person to read, on one line and with the brackets closed that it leaves open."""
-    text, opened = " ".join(text.split())[:50].strip(" ,"), []
+    text, opened = " ".join(text.split())[:longest].strip(" ,"), []
     for letter in text:
         if letter in PAIRS:
             opened.append(PAIRS[letter])
@@ -414,6 +414,7 @@ class Answer(NamedTuple):
     file: str = ""
     start: int = 0  # Where in that file its code begins.
     idle: tuple[int, int] = (0, 0)  # Where the route names a function that never runs, as what it is given to makes nothing of it.
+    ahead: tuple[tuple[str, str], ...] = ()  # The functions that the route itself names in front of the one that answers, each with its code.
 
 
 def hashed(*texts: str) -> str:

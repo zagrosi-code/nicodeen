@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Iterator
 
 from . import meanings as _meanings
+from . import python_strangers as _strangers
 from .addresses import addresses, beginning, join_address
 from .caller_checks import CHECK, Door
 from .project_code import NO_NAME, WORD, Sources
@@ -198,7 +199,8 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 if written["kind"] == "class":
                     yield from _per_method(sources, name, first[0], address, Answer(whole, file=name, start=begins), scope.asks, one.start("open"))
                 else:
-                    yield Door(_verbs(code, spans if one["verb"] in ("route", "api_route") else []) or ROUTED[one["verb"]], address, name, sources.line(name, first[0]), whole, f"{scope.asks}\n{front}", other, sent, opening=one.start("open"))
+                    yield _strangers.asked(sources, Door(_verbs(code, spans if one["verb"] in ("route", "api_route") else []) or ROUTED[one["verb"]], address, name, sources.line(name, first[0]), whole,
+                                                         f"{scope.asks}\n{front}", other, sent, opening=one.start("open")), begins, written.start("kind"), scope.given)
     for match in added(code):
         opening = match.start("open")
         spans = code.parts(opening)

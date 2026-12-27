@@ -9,6 +9,7 @@ from collections.abc import Iterator
 
 from . import constants as _constants
 from . import meanings as _meanings
+from . import script_strangers as _strangers
 from .addresses import addresses, beginning, is_setting, join_address, unwrapped
 from .caller_checks import OPTIONAL, PUBLIC, Door
 from .held_members import takes
@@ -131,15 +132,15 @@ def based(code: Code, opening: int) -> str:
     return functools.reduce(join_address, (path for at in openings if (spans := code.parts(at)) for path in addresses(code, *spans[0], True)[:1]), "")
 
 
-def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], list[tuple[int, int]]]:
-    """What `{ method: "GET", path: "/orders", handler }` adds, as Fastify and hapi take it, and what answers there."""
+def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], list[tuple[int, int]], tuple[int, int] | None]:
+    """What `{ method: "GET", path: "/orders", handler }` adds, as Fastify and hapi take it, what answers there and what hapi is told of who may ask."""
     entries = code.entries(span[0])
     verbs = re.findall(r"[\"'`](\w+|\*)[\"'`]", code.text[slice(*entries.get("method", (0, 0)))])
     address = entries.get("url") or entries.get("path")
     within = next((entries[key] for key in ("options", "config") if key in entries and code.bare[entries[key][0]] == "{"), None)
     handler = entries.get("handler") or within and code.entries(within[0]).get("handler")
     return ([(verb.upper().replace("*", "ALL"), one) for verb in verbs or ["ALL"] for one in addresses(code, *address, True)] if address else [],
-            [*(entries[key] for key in FASTIFY_FIRST if key in entries), handler or span])
+            [*(entries[key] for key in FASTIFY_FIRST if key in entries), handler or span], code.entries(within[0]).get("auth") if within else None)
 
 
 def _passed(sources: Sources, name: str, start: int, end: int) -> str:
@@ -216,9 +217,10 @@ def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         entries = code.entries(span[0])
         within = code.text[slice(*(entries.get("options") or entries.get("config") or (0, 0)))]  # A site that shows what an API takes lists methods and paths as well, and nothing that answers.
         if "method" in entries and entries.keys() & {"path", "url"} and ("handler" in entries or HANDLED.search(within if within[:1] in ("", "{") else sources.definition(within, name, span[0]).text)):
-            places, rest = _entry(code, span)
+            places, rest, auth = _entry(code, span)
             behind = sources.follow(name, code, rest) if rest[-1] != span else Answer()
-            yield from (Door(verb, one, name, sources.line(name, span[0]), f"{code.text[slice(*span)]}\n{behind.text}", behind.front, behind.missing, opening=span[0]) for verb, one in places)
+            text = f"{code.text[slice(*span)]}\n{behind.text}"
+            yield from (Door(verb, one, name, sources.line(name, span[0]), text, behind.front, behind.missing, opening=span[0], followed=_strangers.said(code, auth, text)) for verb, one in places)
 
 
 def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -268,7 +270,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             first, rest, call = spans[0], spans[1:], code.settled(at, code.end(opening) + 1, opening)
             shape = code.bare[first[0]]
             places: list[tuple[str, str]] = []
-            where = first[0]
+            where, auth = first[0], None
             if link in METHODS and path is not None:
                 if link == "all" and opening != links[-1][2]:  # `.all(requireUser)` stands in front of the methods after it.
                     asks += call
@@ -287,7 +289,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 named = not verbs and hono and shape not in "\"'`"
                 places, rest = [(verb, one) for verb in (["ALL"] if named else verbs) for one in addresses(code, *spans[1], not named or sure == 2)], spans[2:]
             elif link == "route" and shape == "{":
-                places, rest = _entry(code, first)
+                places, rest, auth = _entry(code, first)
             elif link == "openapi" and rest:
                 places = _described(sources, name, code, first)
             elif link == "route" and not rest:
@@ -309,8 +311,9 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 continue
             behind = sources.follow(name, code, rest)
             text = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, opening, idle=behind.idle) if any(behind.idle) else call, behind.text)))
+            followed = _strangers.said(code, auth, text) if auth else _strangers.passed(text, behind, [code.text[slice(*span)] for span in rest[:-1]])
             yield from (Door(verb, join_address(begins, one), name, sources.line(name, where), text, behind.front, behind.missing, tuple(own for own in filled if re.search(rf":{own}\b", one)), opening=opening,
-                             hung=(scope.hung,) if scope.hung >= 0 else ()) for verb, one in places)
+                             hung=(scope.hung,) if scope.hung >= 0 else (), followed=followed) for verb, one in places)
 
 
 def _by_place(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -415,7 +418,8 @@ def _classes(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 said = [re.escape(one[0].partition("(")[0]) for one in OPTIONAL.finditer(marks) if "(" in one[0]]
                 over = "" if PUBLIC.search(marks) else re.sub(rf"@(?:{'|'.join(said)})\b", "", code.text[slice(*held.span("marks"))]) if said else code.text[slice(*held.span("marks"))]
                 text = f"{over}\n{marks}{code.block(opening + 1 + member.end('marks'))}"
-                yield from (Door(verb, path if verb.isupper() else path or member["name"], name, sources.line(name, mark.start()), text) for path in paths)
+                followed = _strangers.guarded(sources, name, text, held.start())
+                yield from (Door(verb, path if verb.isupper() else path or member["name"], name, sources.line(name, mark.start()), text, followed=followed) for path in paths)
 
 
 def script_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:

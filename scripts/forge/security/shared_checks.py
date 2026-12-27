@@ -8,13 +8,14 @@ from typing import Any
 
 from ..testing import line_mutants as _line_mutants
 from .addresses import addresses
-from .caller_checks import CHECK, CHECK_TEXT, OPTIONAL, PUBLIC
+from .caller_checks import CHECK, CHECK_TEXT, OPTIONAL, PUBLIC, blank
 from .project_code import NO_NAME, WORD, Sources
 from .route_files import ROUTE_CALL
 from .scanned_code import hashed, short_code
+from .script_strangers import MODE
 
 # What stands in front of several doors: a call, an entry or a file.
-IN_FRONT = re.compile(r"\.(?:use|Use|addHook|useGlobalGuards|layer|route_layer|wrap|add_middleware|onBeforeHandle|(?P<given>include_router))\s*(?P<open>\()|\b(?P<made>APIRouter|FastAPI|NinjaAPI|Router)(?P<call>\()"
+IN_FRONT = re.compile(r"\.(?:use|Use|addHook|useGlobalGuards|layer|route_layer|wrap|add_middleware|onBeforeHandle|(?P<default>auth\.default)|(?P<given>include_router))\s*(?P<open>\()|\b(?P<made>APIRouter|FastAPI|NinjaAPI|Router)(?P<call>\()"
                       r"|\bAPP_GUARD\b(?P<set>[^}]*)|\bDEFAULT_PERMISSION_CLASSES\b(?P<classes>[^\])]*)|\b(?P<django>LoginRequiredMiddleware)\b|@[\w.]+\.(?P<before>before_request|before_app_request|before_serving)\b")
 BEFORE_PAGES = re.compile(r"(?:^|/)(?:middleware|proxy|hooks\.server|\+layout\.server)\.[jt]s$|(?:^|/)server/middleware/.+\.[jt]s$|(?:^|/)app/(?:.*/)?layout\.[jt]sx?$")
 NEXT = re.compile(r"next/server|next-auth|astro:middleware|\bmatcher\b|clerkMiddleware|\bhandle\b|EventHandler\b|\bload\b|\blayout\b|/layout\.")
@@ -41,7 +42,7 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
         if front:
             note = ", before the addresses it is set for"
             whole = "" if re.search(r"layout[\w.]*$", name) else code.text  # A middleware says anywhere in it whom it lets through and where, and a layout mostly draws.
-            if found := CHECK.search(code.bare) or CHECK_TEXT.search(code.text):
+            if found := CHECK.search(PUBLIC.sub(blank, code.bare)) or CHECK_TEXT.search(code.text):
                 row(name, found.start(), code.text[found.start():found.start() + 200], note, whole=whole)
             elif found := HANDED_ON.search(code.text):
                 rows.append({"file": name, "line": sources.line(name, found.start()), "text": f"{found[0]}{note}", "fingerprint": hashed(found[0], whole)})
@@ -56,6 +57,9 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
                 row(name, match.start(), code.block(match.start()), under="")
             elif opening is None:
                 row(name, match.start(), match["set"] or match["classes"] or match["django"] or "")
+            elif match["default"]:  # hapi's, for each route that says nothing else.
+                said = code.text[opening:code.end(opening) + 1]
+                (mode := MODE.search(said)) and mode["open"] or row(name, match.start() + 1, match["default"], short_code(said), whole=said)
             elif match["given"] or match["made"]:
                 if asks := re.search(r"\b(?:dependencies|auth)\s*=[\s\S]*", code.text[opening:code.end(opening)]):
                     row(name, match.start(), asks[0], whole=f"{asks[0]}\n{sources.in_front(asks[0], name, opening)}")

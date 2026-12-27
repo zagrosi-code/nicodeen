@@ -270,9 +270,10 @@ class Sources:
             idle, last = (last.answer[1], last.answer[1] + len(last.answer[0])), last._replace(answer=None)  # `listOrders(findUser)` answers by itself.
         word, at = last.answer or (front.pop() if last.front and not last.written and not last.unread else ("", 0))  # `makeList(db)`
         behind = self._function(word, name, at, further) if word and not last.given else Answer()
-        ahead = [self._function(word, name, at, further) for word, at in front if not OPTIONAL.match(code.text, at)]  # `auth({ optional: true })` lets everyone through.
-        first = [*(text for one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start, further)]
-        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle)
+        ahead = [(word, self._function(word, name, at, further)) for word, at in front if not OPTIONAL.match(code.text, at)]  # `auth({ optional: true })` lets everyone through.
+        first = [*(text for _, one in ahead for text in (one.text, one.front)), behind.front, self.in_front(behind.text, behind.file, behind.start, further)]
+        return Answer(behind.text, "\n".join(filter(None, first)), behind.missing if behind.text else last.given or re.sub(r"\s+", "", word) or last.unread or None, behind.file, behind.start, idle,
+                      tuple((word, one.text) for word, one in ahead if one.text))
 
     def _reached(self, name: str, code: Code, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
         """These arguments of a script up to the first that answers and takes no `next`, as none behind it runs, and without those that only run after an error:

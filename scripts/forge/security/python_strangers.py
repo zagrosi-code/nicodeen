@@ -1,0 +1,178 @@
+"""Follow a request of somebody who is not signed in through what a route of FastAPI depends on.
+
+A name such as `get_current_user` promises a check. Where its scheme is told to raise no error, only what it does with a sign-in that is not there says whether it keeps that promise."""
+
+from __future__ import annotations
+
+import ast
+import functools
+import re
+import warnings
+from collections.abc import Iterator, Mapping
+from dataclasses import replace
+
+from .caller_checks import CHECK, CHECK_TEXT, Door, Followed
+from .project_code import Sources
+from .python_requests import ANY, ASKS, DEPENDS, EMPTY, FUNCTIONS, NOBODY, PERHAPS, REFUSAL, SOME, Found, Run, constant, keyword, last, parameters
+from .scanned_code import short_code
+
+SCHEMES = frozenset({"HTTPBearer", "HTTPBasic", "HTTPDigest", "APIKeyQuery", "APIKeyHeader", "APIKeyCookie", "OAuth2", "OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OpenIdConnect"})
+NEEDS = re.compile(r"\b(?:Request|HTTPConnection|WebSocket|Header|Cookie|Depends|Security|request|headers|cookies)\b")
+
+
+def _depending(node: ast.AST | None) -> Iterator[ast.Call]:
+    """The calls `Depends(…)` and `Security(…)` in this code."""
+    return (one for one in ast.walk(node) if isinstance(one, ast.Call) and last(one.func) in DEPENDS) if node else iter(())
+
+
+class Strangers:
+    """The functions of a project, as somebody who is not signed in meets them."""
+
+    def __init__(self, sources: Sources) -> None:
+        self.sources = sources
+        self.needed = any(name.endswith(".py") and re.search(r"\b(?:Depends|Security)\(", text) for name, text in sources.code.items())
+        self._written: dict[str, dict[int, ast.stmt]] = {}
+        self._types: dict[str, dict[str, ast.expr]] = {}  # What the names at the top of a file stand for.
+        self._known: dict[tuple[object, ...], Found] = {}
+
+    def written(self, file: str) -> dict[int, ast.stmt]:
+        """The functions, classes and names that a file writes, by the line on which they begin. None where it is no Python that can be read."""
+        if file not in self._written:
+            found, types = self._written.setdefault(file, {}), self._types.setdefault(file, {})
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    tree = ast.parse(self.sources.read(file).text)
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
+                return found
+            for node in ast.walk(tree):
+                if isinstance(node, (*FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign)):
+                    found.setdefault(node.lineno, node)
+            types.update((last(node.targets[0]), node.value) for node in tree.body if isinstance(node, ast.Assign))
+        return self._written[file]
+
+    def at(self, file: str, line: int, column: int) -> int:
+        """Where in the text of a file this is, whose parser counts the bytes of a line."""
+        code = self.sources.read(file)
+        start = code.start(line)
+        return start + len(code.text[start:start + column].encode()[:column].decode(errors="ignore"))
+
+    def span(self, file: str, node: ast.expr | ast.arg) -> tuple[int, int]:
+        return self.at(file, node.lineno, node.col_offset), self.at(file, node.end_lineno, node.end_col_offset)
+
+    def find(self, file: str, node: ast.AST) -> tuple[ast.stmt | None, str]:
+        """What a name, `auth.get_user`, stands for in this project, with its file."""
+        word = ast.unparse(node) if isinstance(node, (ast.Name, ast.Attribute)) else ""
+        place = self.sources.place(word, file, self.span(file, node)[0]) if re.fullmatch(r"\w+(?:\.\w+)*", word) else None
+        return (self.written(place[0]).get(self.sources.line(*place)), place[0]) if place and place[0].endswith(".py") else (None, file)
+
+    def kinds(self, file: str, node: ast.expr | None, steps: int = 5) -> frozenset[str]:
+        """The names of an error that is raised, its own and those of the classes behind it."""
+        node = node.func if isinstance(node, ast.Call) else node
+        what, near = self.find(file, node) if node else (None, file)
+        if isinstance(what, (ast.Assign, ast.AnnAssign)) and steps:  # `raise credentials_exception`
+            return self.kinds(near, what.value, steps - 1)
+        bases = what.bases if isinstance(what, ast.ClassDef) and steps else []
+        return frozenset({last(node)}.union(*(self.kinds(near, base, steps - 1) for base in bases))) if last(node)[:1].isupper() else REFUSAL
+
+    def alias(self, file: str, node: ast.AST) -> tuple[ast.expr | None, str]:
+        """What a type of the project's own stands for, `Viewer = Annotated[User, Depends(get_current_user)]`, with its file."""
+        modules, words = self.sources.modules, ast.unparse(node).split(".")
+        while words:
+            self.written(file)
+            if len(words) == 1 and words[0] in self._types[file]:
+                return self._types[file][words[0]], file
+            module, own = modules.imports(file).get(words[0]) or ("", "")
+            inner = modules.file(f"{module}/{own}", file) if own else None  # `from shop import deps`
+            there, words = inner or module and modules.file(module, file), words[1:] if inner or not own else [own, *words[1:]]
+            if not there or there == file:
+                break
+            file = there
+        return None, file
+
+    def way(self, file: str, one: ast.arg, default: ast.expr | None) -> tuple[str, str, ast.Call | None]:
+        """Where a parameter comes from: a file, the type that is named in it, and the call there, `Depends(…)` or `Header(…)`, that says so."""
+        said = one.annotation
+        if isinstance(said, (ast.Name, ast.Attribute)) and not default and isinstance((there := self.alias(file, said))[0], ast.Subscript):
+            said, file = there
+        if isinstance(said, ast.Subscript) and last(said.value) == "Annotated" and isinstance(said.slice, ast.Tuple):
+            call = next((part for part in said.slice.elts[1:] if isinstance(part, ast.Call)), None)
+            return file, last(said.slice.elts[0]), call
+        return file, last(said), default if isinstance(default, ast.Call) else None
+
+    def dependency(self, file: str, node: ast.AST | None, steps: int) -> Found:
+        """What becomes of such a request in what `Depends(…)` is given."""
+        what, near = self.find(file, node.func if isinstance(node, ast.Call) else node) if node else (None, file)
+        if isinstance(node, ast.Call):
+            name, error = last(node.func), keyword(node, "auto_error")
+            if name in SCHEMES and not isinstance(what, ast.ClassDef):
+                if error is None or constant(error) == SOME:
+                    return Found("stops")
+                return Found("passes" if constant(error) == EMPTY else "unsure", NOBODY, f"{name}(auto_error={ast.unparse(error)})")
+            return Found("passes", NOBODY, f"{name}(optional=True)") if constant(keyword(node, "optional")) == SOME and ASKS.search(name) else Found()  # fastapi-users
+        if isinstance(what, (ast.Assign, ast.AnnAssign)) and steps:
+            return self.dependency(near, what.value, steps - 1)
+        if not isinstance(what, FUNCTIONS):
+            return Found()
+        text = self.sources.read(near).block(self.at(near, what.lineno, what.col_offset))
+        if not NEEDS.search(text) and not CHECK.search(text):
+            return Found("passes")  # `get_db`
+        found = self.function(near, what, None, steps)
+        return found._replace(value=PERHAPS) if found.value == ANY else found
+
+    def function(self, file: str, node: ast.FunctionDef | ast.AsyncFunctionDef, given: Mapping[str, str] | None, steps: int) -> Found:
+        """What becomes of it in a function, which FastAPI calls, or another function with what is `given`."""
+        key = file, node.lineno, steps, None if given is None else tuple(sorted(given.items()))
+        if key not in self._known:
+            self._known[key] = Found()  # It may call itself.
+            self._known[key] = Run(self, file, steps - 1).through(node, given) if steps else Found()
+        return self._known[key]
+
+    def asked(self, door: Door, begins: int, at: int, made: int) -> Door:
+        """The same door with what became of such a request that was followed through it."""
+        nodes = self.written(door.file)
+        node, router = nodes.get(self.sources.line(door.file, at)), nodes.get(self.sources.line(door.file, made)) if made >= 0 else None
+        if not isinstance(node, FUNCTIONS):
+            return door
+        whole, behind = f"{door.text}\n{door.front}", len(door.text) + 1
+        ways = [(one, self.way(door.file, one, default)) for one, default in parameters(node)]
+        needed = [(file, call, [one, *([default] if default else [])]) for (one, default), (_, (file, _, call)) in zip(parameters(node), ways) if call and last(call.func) in DEPENDS]
+        needed += [(door.file, call, [call]) for mark in node.decorator_list for call in _depending(mark)]
+        needed += [(door.file, call, []) for call in _depending(router)]
+        opened: list[tuple[int, int]] = []
+        doubtful: list[tuple[int, int]] = []
+        names: list[str] = []
+        for file, call, parts in needed:
+            target = call.args[0] if call.args else keyword(call, "dependency")
+            found = self.dependency(file, target, 5)
+            if found.ends in ("stops", "asks") or found.ends == "unsure" and not found.setting:
+                continue
+            spans = [(start - begins, end - begins) for start, end in (self.span(door.file, part) for part in parts)]
+            pieces = [ast.get_source_segment(self.sources.read(file).text, call) or "" if not parts else "", self.sources.definition(ast.unparse(target), file, self.span(file, target)[0]).text if isinstance(target, (ast.Name, ast.Attribute)) else ""]
+            spans += [(start, start + len(piece)) for piece in pieces if piece and (start := whole.find(piece, behind)) >= 0]
+            if not any(CHECK.search(whole, *span) or CHECK_TEXT.search(whole, *span) for span in spans):
+                continue
+            (opened if found.ends == "passes" else doubtful).extend(spans)
+            word = ast.unparse(target)
+            names.append(word if not found.setting or word.partition("(")[0] == found.setting.partition("(")[0] else f"{word} with {found.setting}")
+        if not names:
+            return door
+        told = Followed(tuple(opened), tuple(doubtful), short_code(names[0], 90))
+        less = replace(door, followed=told)
+        if opened and (less.optional or not less.check):  # The words in the function that answers say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
+            run = Run(self, door.file, 5, answers=True)
+            found = run.through(node, None)
+            if found.ends == "stops":
+                return replace(door, followed=told._replace(optional="", asks=short_code(run.at)))
+            if found.ends == "unsure":
+                return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful)))
+        return less
+
+
+_strangers = functools.lru_cache(maxsize=2)(Strangers)
+
+
+def asked(sources: Sources, door: Door, begins: int, at: int, made: int) -> Door:
+    """A door whose check may be a sign-in that is optional, once that was followed. In its file its text begins at one place, its function at another, and its router is made at a third, if at all."""
+    strangers = _strangers(sources)
+    return strangers.asked(door, begins, at, made) if door.check and strangers.needed else door
