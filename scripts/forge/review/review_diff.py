@@ -317,15 +317,12 @@ def _review(args) -> dict[str, Any]:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
     base, head, apart = _snapshots(root, args, about)
     old, new = base.sources(), head.sources()
-    digest = hashlib.sha256(f"{base.digest()} {head.digest()}".encode()).hexdigest()  # A branch that was merged in part starts somewhere else.
     told = change_snapshot.as_told(root, base, head)
     changed = base.differing(told)
     if not changed and not apart:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(_within(base.gaps + head.gaps, GAPS)))
         raise ValueError("No changed files found between the selected revisions.")
-    if args.digest and not digest.startswith(args.digest):
-        raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
     files, others = reading_order.read(base, told, changed)
     users = _Users(old, new)
     unread = users.old_imports(files, head.listed)
@@ -336,6 +333,9 @@ def _review(args) -> dict[str, Any]:
     apart = others | {why: sorted(held) for why, held in apart.items()}
     parts = reading_order.parts(files) or [[]]
     not_shown, names_of_all = reading_order.not_shown(apart, parts[0])
+    digest = hashlib.sha256(json.dumps([[[piece.shown() for piece in part] for part in parts], not_shown, names_of_all]).encode()).hexdigest()
+    if args.digest and not digest.startswith(args.digest):
+        raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
     count = len(parts) + len(names_of_all)
     if not 1 <= args.part <= count:
         raise ValueError(f"This change has {plural(count, 'part')}.")

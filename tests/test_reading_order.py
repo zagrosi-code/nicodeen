@@ -351,6 +351,11 @@ def test_the_parts_are_of_one_change(shop):
     shop.write({"src/b.py": "B = 3\n"})
     code, later = shop.run(*shlex.split(report["next_command"])[2:])
     assert code == 1 and later["error"] == "The change is another one now than when you read its first part. Start again without --part and --digest."
+    git_out(shop.root, "config", "core.fileMode", "false")  # Then only the index knows who may run a file.
+    said = shop.review("--base", "HEAD")["next_command"]
+    git_out(shop.root, "update-index", "--chmod=+x", "src/b.py")
+    code, later = shop.run(*shlex.split(said)[2:])
+    assert code == 1 and later["error"].startswith("The change is another one now")
     code, later = shop.run("review-diff", "--target-dir", str(shop.root), "--base", "HEAD", "--head", "topci")
     assert code == 1 and later["error"] == "topci names no commit here."
     code, later = shop.run("review-diff", "--target-dir", str(shop.root), "--part", "99")
