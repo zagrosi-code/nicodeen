@@ -39,6 +39,7 @@ def seconds(guard, repo, tmp_path, monkeypatch):
     pytest.param("ls" + " | cat" * 6_000, id="a long pipeline"),
     pytest.param("git switch -c x main && git push origin x\n" * 250, id="many pushes"),
     pytest.param("sed '" + " " * 40_000 + "Z' notes.md", id="blanks in a sed script"),
+    pytest.param("ls " + "[" * 80_000, id="brackets that stay open"),
     pytest.param("psql -c 'drop table x' '" + "a" * 60_000 + "'", id="a long word for a database"),
     pytest.param("psql -c 'select 1;" + "\n" * 40_000 + "select 2'", id="blank lines in a query"),
     pytest.param("psql -c 'drop table x' -h '${a=" + "a" * 60_000 + "'", id="a variable without an end")])
