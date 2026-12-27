@@ -37,7 +37,7 @@ from . import parallel_worker as _worker
 from . import parallel_worktree as _worktree
 
 SECONDS = 540  # For one check, as implement-verify takes it.
-MERGE = ["git", "-c", "rerere.enabled=false", "merge", "--no-ff"]  # What Git learned from a merge that was taken back must not settle the next one.
+MERGE = ["-c", "rerere.enabled=false", "merge", "--no-ff"]  # What Git learned from a merge that was taken back must not settle the next one.
 DEFERRED = ["--review-status", _policy.DEFERRED_REVIEW]  # How a section is recorded whose review waits for the one of the whole change.
 # Tests that stand in a source file: Rust's, its examples in comments, those of Python and Elixir, Vitest's, Zig's and D's.
 INSIDE = re.compile(r"#\[(?:\w+::)*test\b|#\[cfg\(test\)\]|^\s*//[/!]\s*```|^[\s/#*!]*(?:>>>|iex(?:\(\d+\))?>) |\bimport\.meta\.vitest\b|^\s*(?:test \"[^\"]*\"|unittest)\s*\{")
@@ -141,7 +141,7 @@ class _Merge:
             return
         if hidden := _ignored.in_the_way(root, commit):
             raise NotIn("checkout", f"Git ignores {_wording.some(hidden)} in {root}, so a merge would write over what is there without a word. Move it away")
-        code, said = _worktree.run(root, [*MERGE, "--no-edit", worker.branch])
+        code, said = _worktree.run(root, ["git", *_merge_trial.needs(root, commit), *MERGE, "--no-edit", worker.branch])
         if code:
             clashes = _merge_trial.stopped(root, commit)
             self.undo()
@@ -389,7 +389,7 @@ def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool
         if hidden := _ignored.in_the_way(folder, head):
             raise NotIn("folder", f"What came in since it started would write over {_wording.some(hidden)} in {folder}, which Git ignores. Move it away")
         with _worktree.without(folder, worker.leave_out):
-            _, said = _worktree.run(folder, [*MERGE, "--no-edit" if commit else "--no-commit", head])
+            _, said = _worktree.run(folder, ["git", *_merge_trial.needs(folder, head), *MERGE, "--no-edit" if commit else "--no-commit", head])
         if not any(_provenance.is_ancestor(folder, head, side) for side in ("HEAD", "MERGE_HEAD")):
             raise NotIn("folder", f"What came in since it started does not go into {folder}: {said}")
     _ledger.change(run, worker.section, base=head)

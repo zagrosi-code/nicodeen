@@ -76,7 +76,8 @@ def _lend(source, checkout, setup):
 
 def merge(checkout, setup, commit):
     """Merge a commit into the checkout, and return the paths that conflict: files, or a folder whose files went two ways."""
-    if _git(checkout, setup, "merge", "--no-ff", "--no-edit", "--quiet", commit, allow_conflict=True) is not None:
+    needs = merge_trial.needs(checkout, commit, setup)
+    if _git(checkout, setup, *needs, "merge", "--no-ff", "--no-edit", "--quiet", commit, allow_conflict=True) is not None:
         return []
     if not (over := merge_trial.stopped(checkout, commit, setup)):
         raise ValueError("Git could not merge the selected revisions.")

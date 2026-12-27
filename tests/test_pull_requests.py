@@ -185,6 +185,20 @@ def test_the_branch_itself(repo):
     assert "To settle" in text and "Left behind" in text and "[chat-note] src/app.py:1" in text
 
 
+def test_a_new_file_in_a_folder_that_went_two_ways_is_a_conflict(repo):
+    """Git stops for it, and leaves no file unmerged."""
+    commit(repo, {f"lib/{name}.md": "".join(f"{name} {n}\n" for n in range(20)) for name in "ab"})
+    branch(repo, {"lib/new.md": "new\n"})
+    git(repo, "switch", "-q", "main")
+    for name in "ab":
+        (repo / name).mkdir()
+        git(repo, "mv", f"lib/{name}.md", f"{name}/{name}.md")
+    git(repo, "commit", "-qm", "move")
+    git(repo, "switch", "-q", "side")
+    [problem] = ready(repo)["problems"]
+    assert problem["kind"] == "conflict" and problem["text"] == "It conflicts with the base in lib."
+
+
 def test_weaker_tests_and_a_new_test_that_skips_a_platform(repo):
     branch(repo, {"tests/test_app.py": "import pytest\n\n@pytest.mark.skip\ndef test_load():\n    assert load\n",
                   "tests/test_new.py": "import pytest\n\n@pytest.mark.skipif(1, reason='windows')\ndef test_new():\n    assert load\n"})

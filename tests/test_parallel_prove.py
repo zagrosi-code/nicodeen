@@ -311,6 +311,9 @@ CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
     "two folders that became one": (
         {"p/a.md": LONG, "q/b.md": OTHER}, {"p/a.md": None, "q/b.md": None, "r/a.md": LONG, "r/b.md": OTHER}, {"p/two.md": "two\n", "q/two.md": "too\n"},
         {"p/two.md": None, "q/two.md": None, "r/two.md": "two, too\n"}),
+    "a merge at which Git itself fails": (
+        {"old/x": LONG}, {"old/x": None, "x": LONG}, {"old/x": None, "old/x/y/two.md": "two\n", "old/two.md": "too\n"},
+        {"x": f"{LONG}two, too\n", "old/x/y/two.md": None, "old/two.md": None}),
     "no lines": ({"a.bin": "\0"}, {"a.bin": "\0one"}, {"a.bin": "\0two"}, {"a.bin": "\0one, two"}),
     "a file that the project joins in its own way": (
         {".gitattributes": "a.md -merge\n", "a.md": "alpha\n"}, {"a.md": "alpha\none\n"}, {"a.md": "alpha\ntwo\n"}, {"a.md": "alpha\none\ntwo\n"}),
@@ -318,9 +321,9 @@ CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
 
 
 def put(folder: Path, files: Mapping[str, str | None]) -> None:
-    write_files(folder, {f"shared/{name}": text for name, text in files.items() if text is not None})
     for name in (name for name, text in files.items() if text is None):
         (folder / "shared" / name).unlink()
+    write_files(folder, {f"shared/{name}": text for name, text in files.items() if text is not None})
 
 
 def settled(runtime, two: Desk, *settles: Callable[[], None]) -> None:
