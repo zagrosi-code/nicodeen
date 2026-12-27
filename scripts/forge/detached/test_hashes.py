@@ -114,7 +114,7 @@ TEST_MANIFEST = {
     "test_guard_answers.py": "c014d223123cfdd97d06288e17fc2ab2560ebf1f97000254555548c82b282cdd",
     "test_guard_binary_commit.py": "7f518ff27a6c86a8fed36cf14d0b205dbe8a8293c4ea5eedcc27079ee59a510b",
     "test_guard_checkouts.py": "f49420b622f22c59a5a771e14655e9d18f5ccbe4c99585ab58d41346a8edb6ed",
-    "test_guard_delete.py": "09bfea825153acdaa158c8129f61d896601a79cdc9570b8b1a7df1c4ae6464c0",
+    "test_guard_delete.py": "e0255937d941bba868e596a611a3ded330cc7cedd63868f2d36b115d840b7799",
     "test_guard_install.py": "303740569e382d30293fb02a2c7b6ddcc9909b6d6c26f6fef93866e94e8c1791",
     "test_guard_push.py": "d59b463792299ffce648d075c0e3938ce7a6cb625ef6de4664c4a44da582b549",
     "test_guard_secrets.py": "98dd4ea23fdd93338eb55512f33705e036b62cf044531f8c8a9822bd842debd0",

@@ -278,7 +278,7 @@ def test_delete_rule_passes_dot_globs_that_match_neither_dot_name(guard, tree):
         assert guard.decide(bash(command, tree), tree) is None, command
     (tree / "build").mkdir(exist_ok=True)
     for command in ("rm -rf build/* build/.*", "rm -rf build/{*,.*}", "cd build && rm -rf * .*"):  # rm declines both.
-        assert guard.decide(bash(command, tree), tree) is None, command
+        assert guard.decide(bash(command, tree), tree, host="claude") is None, command
     assert "the project root" in denied(guard, tree, bash("rimraf build/.*", tree))
     assert "a glob holds more parts" in denied(guard, tree, bash("rm -rf .*/.*/.*/.*/victim", tree))
 
