@@ -133,7 +133,7 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])):
                 continue
             rest = spans[1:] if verbs or link in ("Handle", "Add", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
-            found = [path] if path is not None else addresses(code, *rest[0], known or link in ("Handle", "HandleFunc") and bare[rest[0][0]] in "\"`") if len(rest) > 1 else []
+            found = [path] if path is not None and rest else addresses(code, *rest[0], known or link in ("Handle", "HandleFunc") and bare[rest[0][0]] in "\"`") if len(rest) > 1 else []
             behind = sources.follow(name, code, rest if path is not None else (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
             for one in found:
                 said = GO_WRITTEN.match(one)

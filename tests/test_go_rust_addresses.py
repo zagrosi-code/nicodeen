@@ -69,6 +69,7 @@ CASES = {
     "one method that an address lets pass": (server(STRIPPED.replace('"/api/"', '"GET /api/"').replace('"GET /orders"', '"/orders"') % "api"), ["GET /api/"], ["ALL /api/orders"], ""),
     "a router of Go's own below one that takes nothing off": (chi('\tapi := http.NewServeMux()\n\tapi.HandleFunc("GET /api/orders", list)\n\tr.Mount("/api", api)\n'), ["GET /api/orders"], [], ""),
     # Go: a router hung up as it is
+    "a request that a client puts together": (chi('\tr.Get("/orders", list)\n\tapi := client.New()\n\tapi.Path("/users").Method("GET")\n'), ["GET /orders"], [], ""),
     "a router for each check, all behind one address": (server(
         LOGGING + 'func main() {\n\trouter := http.NewServeMux()\n\trouter.HandleFunc("GET /orders", list)\n\tadmin := http.NewServeMux()\n\tadmin.HandleFunc("DELETE /orders/{id}", remove)\n\trouter.Handle("/", logging(admin))\n'
         '\tv1 := http.NewServeMux()\n\tv1.Handle("/v1/", http.StripPrefix("/v1", router))\n\thttp.ListenAndServe(":80", v1)\n}\n'), ["ALL /v1", "ALL /v1/", "DELETE /v1/orders/{id}", "GET /v1/orders"], [], ""),

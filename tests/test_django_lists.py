@@ -40,7 +40,7 @@ def django(urls: str, files: dict[str, str]) -> dict[str, str]:
         ("a router added to the table", f"{ROUTER}urlpatterns = [path('me/', views.index)]\nurlpatterns += router.urls\n", {}, ["/me/", "/orders"], []),
         ("a router and the name of its app", f"{ROUTER}urlpatterns = [path('api/', include((router.urls, 'shop'), namespace='shop'))]\n", {}, ["/api/orders"], []),
         ("the routers of another file's table", "from shop import api\nurlpatterns = [path('api/', include(api))]\n", {"api.py": f"{HEAD}{ROUTER}urlpatterns = router.urls\n"}, ["/api/orders"], []),
-        ("no slash in between", "urlpatterns = [\n    path('v2', include([path('users', views.index)])),\n    path('v3', include([path('/users', views.index)])),\n]\n", {}, ["/v3/users"], ["/v2/users"]),
+        ("no slash in between", "urlpatterns = [\n    path('v2', include([path('users', views.index)])),\n    path('v3', include([path('/users', views.index)])),\n    path('v4', include([path('/users', views.index), more()])),\n]\n", {}, ["/v3/users"], ["/v2/users", "/v4/users"]),
         ("the table inside itself", "from django.conf import settings\nurlpatterns = [path('orders/', views.index)]\nif settings.BASE:\n    urlpatterns = [path('base/', include(urlpatterns))]\n", {}, [], ["/base/orders/"]),
         ("a list out of a dictionary", "PATTERNS = {'shop': [path('orders/', views.index)]}\nurlpatterns = [path('api/', include(PATTERNS['shop']))]\n", {}, [], ["/orders/"]),
         ("a part of a list", "shop = [path('orders/', views.index), path('users/', views.index)]\nurlpatterns = [path('api/', include(shop[1:]))]\n", {}, [], ["/orders/", "/users/"]),

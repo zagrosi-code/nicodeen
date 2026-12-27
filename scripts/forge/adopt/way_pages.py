@@ -34,7 +34,7 @@ SHOWN = re.compile(r"(?<![\w-])(?:element|[cC]omponent|render|lazy)\s*=")
 BELOW = re.compile(r"\s*(?:\{[^{}]*\}\s*)*<\w*Route\b")
 KEY = re.compile(r"(?<![\w$.])(?:path[\"']?\s*:(?!\s*(?:\{|\[?\s*(?:PropTypes|(?:[\w$]+\.)*[sS]tring)\b))(?P<name>\s*[\w$]+(?=\s*(?:[,}]|=(?![=>]))))?|index[\"']?\s*:\s*true\b)")  # A type has `path: string`, what a component takes `path: String`, and a row of a list `index: number`.
 TAKEN = re.compile(r"\s*(?:of\b|(?::(?:[^(){};=\n]|\{[^{}]*\})*+)?=(?![=>]))")  # What follows `{ path: at, component }` where it only takes both out of something: `= props`, `: Props = props`, `of places`.
-BODY = re.compile(r"\s*(?::\s*[\w$][^(){};=]*)?(?:=>|\{)")  # And what follows the brackets around what a function takes.
+BODY = re.compile(r"\s*(?::\s*(?:[\w$][^(){};=]*|\{[^{}]*\}\s*))?(?:=>|\{)")  # And what follows the brackets around what a function takes.
 ANSWERS = {"element", "Component", "component", "components", "lazy", "loadComponent", "loadChildren"}
 ANSWERED = re.compile(rf"\b(?:{'|'.join(sorted(ANSWERS))})\s*[:(,}}]")
 FILE_ROUTE = re.compile(r"\bcreate(?:Lazy)?FileRoute(?P<open>\()")
@@ -148,9 +148,10 @@ def _objects(project: Project, name: str, code: _scanned_code.Code) -> Iterator[
     def takes(at: int) -> bool:
         """Whether an object only takes its parts out of something: `({ path: at, component }) => …`, `const { path: at, component } = props`."""
         for outer in itertools.islice(code.around(at), 8):
-            if code.bare[outer] == "(":
-                if code.bare[max(0, at - 200):at].rstrip()[-1:] in ("(", ",") and BODY.match(code.bare, code.end(outer) + 1):
-                    return True
+            front = code.bare[max(0, at - 200):at].rstrip()[-1:]
+            if code.bare[outer] == "(" and front in ("(", ",") and BODY.match(code.bare, code.end(outer) + 1):
+                return True
+            if code.bare[outer] == "(" or front not in ("[", ",", ":"):  # Behind `const` stands the whole of it, in a function too.
                 break
             at = outer
         return TAKEN.match(code.bare, code.end(at) + 1) is not None

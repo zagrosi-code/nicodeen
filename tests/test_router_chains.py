@@ -674,6 +674,7 @@ def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_n
       "\thttp.ListenAndServe(\":80\", r)\n\tr.Host(\"files.shop\").Handler(http.StripPrefix("}, ["GET /list"]),
     (AXUM | {"src/orders.rs": "use axum::{routing::get, Router};\nuse ::*;\npub fn router() -> Router { Router::new().route(\"/list\", get(list)) }\n",
              "src/main.rs": "mod orders;\nasync fn main() { serve(Router::new().nest(\"/orders\", orders::router())); }\n"}, ["GET /orders/list"]),
+    (AXUM | {"src/main.rs": "'a: loop {}\nuse axum::{routing::get, Router};\nasync fn main() { serve(orders()); }\nfn orders() -> Router { Router::new().route(\"/list\", get(list)) }\nfn users() -> Router {\n    Router::new().route(\"/u\n"}, ["GET /list"]),
 ])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)

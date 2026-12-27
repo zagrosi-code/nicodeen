@@ -250,10 +250,11 @@ DECLARED = {
         "rows.push({ component: Card, index: 3 });\nexport const links = places.map(({ element, path: own }) => own);\nexport function show({ element, path: own }: Place): ReactNode { return element; }\n"
         "export const Row = ({ component, path: own = '/' }) => own;\nexport function Guard({ component, path: own }: { component: Item; path: string }) { return component; }\n"
         "Guard.propTypes = { component: PropTypes.elementType, path: PropTypes.string.isRequired };\nfor (const { element, path: own } of Object.values(places)) show(element);\n"
+        "export function Held(props) {\n  const { element, path: own } = props;\n  const { row: { element: shown, path: at } }: Held = props;\n  return element;\n}\nexport function both({ all = [{ path: first, element: <First /> }] }) { return all; }\n"
         "const [{ path: own, element }] = places;\nconst place = z.object({ path: z.string(), component: z.any() });\nexport const props = { path: { type: String, required: true }, component: Object };\n"
         "export const at = ({ element, path: own }, index = 0) => own;\nfor (const one of [{ path: more, element: <More /> }]) places.push(one);\nexport function all(rows = [{ path: last, element: <Last /> }]) { return rows; }\n"
         "export const places = [{ index: true, element: <Home /> }, { path: paths.orders, element: <Orders /> }, { path: users, element: <Users /> }];\n")},
-        ["page /", "page /${last}", "page /${more}", "page /${paths.orders}", "page /${users}"]),
+        ["page /", "page /${first}", "page /${last}", "page /${more}", "page /${paths.orders}", "page /${users}"]),
     "react router's own list": ({"package.json": '{"dependencies": {"react-router": "7", "@react-router/dev": "7"}}',
         "app/routes.ts": 'import { type RouteConfig, index, layout, prefix, route } from "@react-router/dev/routes";\nexport default [\n  index("routes/home.tsx"),\n  layout("./auth/frame.tsx", [route("login", "./auth/login.tsx")]),\n'
                          '  route("orders", "./orders/frame.tsx", [index("./orders/all.tsx"), route(":id", "./orders/one.tsx")]),\n  ...prefix("api", [route("hooks/pay", "./pay.ts")]),\n] satisfies RouteConfig;\n',

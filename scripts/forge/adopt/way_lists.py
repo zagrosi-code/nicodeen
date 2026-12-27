@@ -263,7 +263,7 @@ class Lists(Hangers):
         for first, last, whole in (one for value in values for one in self._put(part.file, value.start, value.end)):
             if found := self._stands(part.file, first, last) if whole else []:
                 inner += found
-            elif whole or (opening := code.bare.find("(", first, last)) >= 0 and (not (front := SLASHED.match(code.text, code.parts(opening)[0][0])) or not front["slash"] and TAKES.search(code.bare, first, last)):
+            elif whole or (opening := code.bare.find("(", first, last)) >= 0 and (not (front := (takes := code.parts(opening)) and SLASHED.match(code.text, takes[0][0])) or not front["slash"] and TAKES.search(code.bare, first, last)):
                 return False
         return all(self._led(one, steps - 1) for one in inner)
 

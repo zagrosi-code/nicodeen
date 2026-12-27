@@ -80,7 +80,8 @@ def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
     at, path, named = start, "", False
     while piece := PIECE.match(code.bare, at, end):
         if piece["text"]:
-            at = code.bare.find(piece["text"][-1], piece.end(), end) + 1
+            if not (at := code.bare.find(piece["text"][-1], piece.end(), end) + 1):  # Somebody still types it.
+                break
             filled = FILLED.get("`" if piece["text"][-1] == "`" else "f" if "f" in piece["text"].lower() else "")
             written = code.text[piece.end():at - 1]
             path += filled.sub(lambda match: told(match[1]) if match[1] else match[0][0], written) if filled else written
