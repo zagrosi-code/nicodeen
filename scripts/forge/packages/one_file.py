@@ -10,6 +10,7 @@ import json
 import posixpath
 import re
 import shlex
+import sys
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
@@ -19,6 +20,7 @@ from . import named_registries as _registries
 
 JOINED = _lines.JOINED
 IMAGE = re.compile(r"(?i)(?:docker|container)file(?:[-.][^/]*)?$")
+MADE = re.compile(r"(?i)(?:makefile|justfile|\.mk)$")
 ARGUMENTS = ("args", "build_args", "build_arg", "buildArgs")  # What the arguments of an image are called where somebody has it built.
 TABLE = re.compile(r"(?m)^[ \t]*\[(?:[\w-]+\.)*args\]([^\[]*)")  # The same as a table in TOML.
 ALL = ("@", "*", "OPTARG", "args")  # What a script calls the words that it is called with, and any single one of them.
@@ -34,11 +36,14 @@ WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvaria
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
+# A line that sets a variable for all that follows, unlike `[ "$CI" ] && TOOLS=ruff` and `TOOLS=ruff ./setup.sh`.
+SURE = rf"""[ \t]*(?:(?:ARG|declare|ENV|env|export|for|local|readonly|set|setenv|typeset)\b[^=\n]*?)?["']?\$?(?:env:)?%s\b(?!=(?:[^\s"']|"[^"\n]*"|'[^'\n]*')*[ \t{JOINED}]+[^\s#;&|])"""
 FUNCTION, SEVERAL = re.compile(r"(?m)^([ \t]*)(?:function[ \t]+)?([\w-]+)[ \t]*\(\)[^\n]*"), re.compile(r"""\w<<["']?(\w+)""")  # Where a function of a script begins, and a value for GitHub that goes on up to this word.
 ALIAS, ANCHOR = re.compile(r"(?<=\s)\*([\w-]+)"), re.compile(r"(?<=\s)&([\w-]+)")  # Where YAML takes a part from another place, and that place.
 LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
 NEAR, BODY = 1000, 4000  # How many signs around a command may belong to it, and how many lie between the two ends of a loop.
+END = sys.maxsize  # A line behind all others.
 
 
 class File:
@@ -56,7 +61,8 @@ class File:
             text = BARE.sub(r"\1${\2}", text)
         self.commands = _beside.Commands(text, name.endswith((".yml", ".yaml")))
         self.text = self.commands.text
-        self.uses, self.said, self.looped = map(functools.cache, (self._uses, self._said, self._looped))
+        self.uses, self.said, self.rows, self.looped, self.sources, self.values, self.sure = map(functools.cache, (
+            self._uses, self._said, self._rows, self._looped, self._sources, self._values, self._sure))
 
     @property
     def variables(self) -> _beside.Variables:
@@ -130,13 +136,13 @@ class File:
         """What a line that sets a variable says, up to its end."""
         return " ".join(line for _, line in self.variables.value(at))
 
-    def rows(self, name: str) -> set[str]:
+    def _rows(self, name: str) -> str:
         """What the lines say that set a variable, each up to its end."""
-        return {self.said(at) for at in self.variables.setting.get(name, ())}
+        return "\n".join(sorted({self.said(at) for at in self.variables.setting.get(name, ())}))
 
     def _uses(self, name: str) -> set[str]:
         """The variables in the value that this file gives to one."""
-        return {used for said in self.rows(name) for used in self.variables.used(said)}
+        return set(self.variables.used(self.rows(name)))
 
     @functools.cached_property
     def functions(self) -> dict[str, str]:
@@ -156,6 +162,10 @@ class File:
             return "\n".join(itertools.takewhile(lambda below: several[1] not in below, self.variables.lines[at + 1:at + _beside.LONGEST]))
         return "\n".join(map("".join, READS.findall(self.said(at)))) if re.search(r"\$\(|[`<]", line) else ""
 
+    def _sources(self, name: str) -> list[str]:
+        """The same for all lines that set it."""
+        return list(dict.fromkeys(filter(None, map(self.read, self.variables.setting.get(name, ())))))
+
     def reads(self) -> Iterator[tuple[_beside.Install, int, list[str]]]:
         """The commands whose words come from somewhere else, each with its line and what this file says about it."""
         for one in self.commands.installs:
@@ -170,7 +180,7 @@ class File:
                 found += [ahead] if re.search(rf"\bxargs\b|\|[ \t{JOINED}]*$", ahead) or "_" in names else []
             known = sorted(needed([self], names))
             found += filter(None, (self.functions.get(name, "") for name in known))  # `$(tools)` can be a call without words.
-            found += filter(None, (self.read(at) for name in known for at in self.variables.setting.get(name, ())))
+            found += (text for name in known for text in self.sources(name))
             if lost := frozenset(known).difference(self.variables.setting):
                 found.append(self.looped(lost))
             if found:
@@ -201,13 +211,35 @@ class File:
         numbers = set(numbers)
         return WORDS if numbers and "shift" in self.words else {*map(str, numbers), *ALL} if numbers else set()
 
-    def left(self, name: str) -> bool:
-        """Whether a value from elsewhere counts for a variable in this file."""
-        if name not in self.variables.setting:
-            return not _beside.GIVEN.fullmatch(name)
-        return name in self.open or name in self.uses(name)
+    @functools.cached_property
+    def closing(self) -> list[int]:
+        """For each line, the first one below that stands further out, since a branch or a function ends there."""
+        found, waiting = [END + 1] * len(self.variables.lines), []
+        for at, line in enumerate(self.variables.lines):
+            while waiting and _deep(self.variables.lines[waiting[-1]]) > _deep(line):
+                found[waiting.pop()] = self.variables.numbers[at]
+            waiting.append(at)
+        return found
 
-    def values(self, name: str) -> dict[str, tuple[str, list[tuple[int, str]]]]:
+    def _sure(self, name: str) -> list[tuple[int, int]]:
+        """The lines that set a variable for all that follows, each with the one where that ends."""
+        sets = re.compile(SURE % re.escape(name))
+        return [(self.variables.numbers[at], self.closing[at]) for at in self.variables.setting.get(name, ()) if sets.match(self.variables.lines[at])]
+
+    def keeps(self, name: str, since: int, line: int = END) -> bool:
+        """Whether a value that a variable got from elsewhere on one line still counts on another one. Below zero, nothing here can change it."""
+        if since < 0 or name not in self.variables.setting or name in self.open or name in self.uses(name):
+            return True
+        if self.commands.yaml or MADE.search(self.name):  # There, the order of the lines says little.
+            return all(self.variables.numbers[at] <= since for at in self.variables.setting[name])
+        ahead = itertools.takewhile(lambda one: one[0] > since, reversed(self.sure(name)[:bisect.bisect_left(self.sure(name), (line,))]))
+        return all(ends <= line for _, ends in ahead)
+
+    def sets(self, name: str, used: str, since: int) -> bool:
+        """Whether this file sets a variable by another one, whose value got there on some line, where that still counts."""
+        return since < 0 or any(self.keeps(used, since, self.variables.numbers[at]) for at in self.variables.setting[name] if used in self.variables.used(self.said(at)))
+
+    def _values(self, name: str) -> dict[str, tuple[str, list[tuple[int, str]]]]:
         """What this file sets a variable to: each value with the name as it is written there, and the lines that say so."""
         found = {}
         for value, written, rows in self.each(name):

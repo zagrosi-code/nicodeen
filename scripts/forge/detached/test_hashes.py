@@ -196,7 +196,7 @@ TEST_MANIFEST = {
     "test_package_locks.py": "6bddaa8c6d55f59e2c963339a6ca35696e89a0ad7b276bae4d273aa3f59f636a",
     "test_package_managers.py": "ceda483a7bea3f7a1cd5e171e71fa8043956e7887fe5846b386492b1f6250314",
     "test_package_news.py": "91f7b24c1363e4305bc13618bd10e5fa32e038cdfc0715bf2bd90286b2095f98",
-    "test_package_passed.py": "6ac530a502664f24d4c9bb3ff66f37c2e737c3a0b2439a4efcf82dcca56391cd",
+    "test_package_passed.py": "712de8ce2e300425a773a8d7639638f5e032f7cedcf286754fec14ad35fcd524",
     "test_package_plans.py": "8673c626aba78a829dd31a7320b89710f5c2e9798609c50061f58c0ee70b7983",
     "test_package_private.py": "bb4e4b757f02ba7e8e4d333fd586b56c6842d7eedb20830da0824923fae8e673",
     "test_package_projects.py": "e732c0cf4998be6822eaa187fac30480e6b67ee92fe4b5cb9cddab03ac8e8ba7",

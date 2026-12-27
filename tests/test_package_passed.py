@@ -269,3 +269,22 @@ def test_a_call_without_its_words(step):
 def test_a_value_that_only_moved(step):
     files = {"package.json": SHOP, "ci/setup.sh": "[ -f ci/tools.env ] && . ci/tools.env\n" + SCRIPTED, CI: "env:\n  TOOLS: ruff\nsteps:\n- run: ./ci/setup.sh\n"}
     assert said(step(files, {"ci/tools.env": "TOOLS: ruff\n", CI: "steps:\n- run: ./ci/setup.sh\n"})) == ({}, "")
+    files = {"a.env": "TOOLS=ruff\n", "ci/setup.sh": SCRIPTED, CI: "steps:\n- run: cat a.env >> $GITHUB_ENV\n- run: ./ci/setup.sh\n"}
+    assert said(step(files, {"b.env": files["a.env"], CI: files[CI].replace("a.env", "b.env")}, gone=["a.env"])) == ({}, "")
+
+
+def test_values_that_two_files_swap(step):
+    """Each script installs what only the other one did."""
+    files = {"package.json": SHOP, "a.env": "TOOLS=ruff\n", "b.env": "TOOLS=black\n", "a.sh": ". ./a.env\n" + SCRIPTED, "b.sh": ". ./b.env\n" + SCRIPTED}
+    told = said(step(files, {"a.env": files["b.env"], "b.env": files["a.env"]}))[1]
+    assert "a.env:1 changes TOOLS, by which a.sh:3 installs" in told and "b.env:1 changes TOOLS, by which b.sh:3 installs" in told
+
+
+@pytest.mark.parametrize("lines, told", [
+    ("pip install $TOOLS\nTOOLS=black\npip install $TOOLS\n", 2), ("./run.sh $TOOLS\nTOOLS=black\n", "run.sh:1"), ("TOOLS=black\npip install $TOOLS\n", None), ("TOOLS=black\nMORE=\"$TOOLS a\"\npip install $MORE\n", None),
+    ("if [ $CI ]; then\n  TOOLS=black\nfi\npip install $TOOLS\n", 5), ("if [ $CI ]; then\n  TOOLS=black\n  pip install $TOOLS\nfi\n", None), ("[ $CI ] && TOOLS=black\npip install $TOOLS\n", 3), ("TOOLS=black ./other.sh\npip install $TOOLS\n", 3)])
+def test_a_variable_that_is_set_again(step, lines, told):
+    """What a script takes in counts up to where it surely sets the variable itself."""
+    report = said(step({"package.json": SHOP, "tools.env": "TOOLS=ruff\n", "run.sh": 'pip install "$1"\n', "setup.sh": ". ./tools.env\n" + lines}, {"tools.env": "TOOLS=evil-tool\n"}))[1]
+    place = told if isinstance(told, str) else f"setup.sh:{told}"
+    assert report == "" if told is None else f"tools.env:1 changes TOOLS, by which {place} installs (" in report, report

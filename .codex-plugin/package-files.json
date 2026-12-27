@@ -443,6 +443,7 @@
   "scripts/forge/packages/locked_demands.py",
   "scripts/forge/packages/locked_requests.py",
   "scripts/forge/packages/manager_commands.py",
+  "scripts/forge/packages/named_files.py",
   "scripts/forge/packages/named_registries.py",
   "scripts/forge/packages/npm_manifests.py",
   "scripts/forge/packages/one_file.py",
