@@ -160,24 +160,35 @@ def test_what_changed_beside_the_lines_is_said(shop):
     assert patches([report])["latin.php"][1:] == ["-Größe = 1", "+Größe = 2"]
 
 
+def test_line_ends_that_git_makes_on_disk_are_no_change(shop):
+    shop.commit({"a.py": "A = 1\nB = 1\n"})
+    git_out(shop.root, "config", "core.autocrlf", "true")
+    shop.write({"a.py": "A = 2\r\nB = 1\r\n"})
+    assert shop.review("--base", "HEAD")["files"] == [{"path": "a.py", "why": "code", "patch": "@@ -1,2 +1,2 @@\n-A = 1\n+A = 2\n B = 1"}]
+
+
 def test_who_still_imports_what_moved_or_is_gone_is_named(shop):
     """They did not change, so nobody would look at them."""
     def of(name):
         return f"def {name}():\n    return '{name}'\n" + rows(f"# {name}", 9)
 
     shop.commit({"shop/__init__.py": "", "shop/moved.py": of("moved"), "shop/dropped.py": of("dropped"), "shop/pack.py": of("pack"), "shop/right.py": of("right"), "shop/offered.py": of("offered"),
-                 "shop/changed.py": of("changed"), "app.py": "import os\nfrom shop import moved\nimport shop.dropped as kit\n", "ok.py": "from shop.right import right\nfrom shop import offered\nimport shop.pack\n",
-                 "both.py": "import shop.dropped\n", "tools/helper.py": of("helper"), "maybe.py": "import helper\n", "late.py": "from shop.changed import changed\nchanged()\n", "web/kit.ts": of("export const kit"), "web/app.ts": "import { kit } from './kit'\n"})
-    shop.commit({"shop/moved.py": None, "shop/new/moved.py": of("moved"), "shop/dropped.py": None, "both.py": None, "tools/helper.py": None, "shop/pack.py": None, "shop/pack/__init__.py": of("pack"), "shop/right.py": None,
+                 "shop/changed.py": of("changed"), "app.py": "import os\nfrom shop import moved\nimport shop.dropped as kit\nmoved.moved(), kit.dropped()\n", "ok.py": "from shop.right import right\nfrom shop import offered\nimport shop.pack\n",
+                 "both.py": "import shop.dropped\n", "kit/__init__.py": "", "kit/helper.py": of("helper"), "kit/maybe.py": "import helper\n", "late.py": "from shop.changed import changed\nchanged()\n", "web/kit.ts": of("export const kit"), "web/app.ts": "import { kit } from './kit'\n",
+                 "tsconfig.json": '{"compilerOptions": {"paths": {"@/*": ["./web/*"]}}}', "web/far.ts": "import { kit } from '@/kit'\n", "web/parts/index.ts": of("export const part"),
+                 "web/parts/use.ts": "import { part } from '.'\n"})
+    shop.commit({"shop/moved.py": None, "shop/new/moved.py": of("moved"), "shop/dropped.py": None, "both.py": None, "kit/helper.py": None, "shop/pack.py": None, "shop/pack/__init__.py": of("pack"), "shop/right.py": None,
                  "shop/new/right.py": of("right"), "shop/offered.py": None, "shop/__init__.py": "from shop.new.right import right as offered\n", "ok.py": "from shop.new.right import right\nfrom shop import offered\nimport shop.pack\n",
                  "shop/changed.py": None, "shop/new/changed.py": of("changed") + "LAST = 1\n", "web/kit.ts": None, "web/new/kit.ts": of("export const kit")})
     report = shop.review()
     named = {file["path"]: file.get("still_imported") for file in report["files"]}
-    assert named == {"shop/new/moved.py": ["app.py:2"], "shop/dropped.py": ["app.py:3"], "shop/new/changed.py": ["late.py:1"], "web/new/kit.ts": ["web/app.ts:1"],
-                     "shop/__init__.py": None, "ok.py": None, "shop/offered.py": None, "both.py": None, "tools/helper.py": None}
+    assert named == {"shop/new/moved.py": ["app.py:2"], "shop/dropped.py": ["app.py:3"], "shop/new/changed.py": ["late.py:1"], "web/new/kit.ts": ["web/app.ts:1", "web/far.ts:1"],
+                     "shop/__init__.py": None, "ok.py": None, "shop/offered.py": None, "both.py": None, "kit/helper.py": None}
     assert not any("app.py" in place for row in report["impact"] for place in row.get("before", []))
     assert all(file["why"] == "still imported by its old name" for file in report["files"][:4])
     assert report["not_shown"] == ["2 files moved and otherwise the same: shop/pack.py → shop/pack/__init__.py, shop/right.py → shop/new/right.py"]
+    shop.commit({"web/parts/index.ts": None})
+    assert [file["still_imported"] for file in shop.review()["files"]] == [["web/parts/use.ts:1"]]
 
 
 def test_a_test_that_moved_where_nothing_runs_it_is_shown(shop):
