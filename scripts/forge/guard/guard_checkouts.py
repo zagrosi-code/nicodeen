@@ -385,7 +385,7 @@ def _taken(looks: _Looks) -> dict[str, frozenset[str]]:
     for path in [path for path, parts in taken.items() if _STORE <= parts and os.path.isdir(context.path.join(path, ".git", "worktrees"))]:
         with suppress(GuardError):  # The repository holds the indexes of its linked worktrees, wherever those lie.
             for tree in looks.worktrees(path)[1:]:
-                taken.setdefault(tree, frozenset({"index"}))
+                taken[tree] = taken.get(tree, frozenset()) | {"index"}
     return taken
 
 

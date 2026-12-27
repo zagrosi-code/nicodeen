@@ -264,6 +264,8 @@ def test_a_repository_holds_what_is_staged_in_its_worktrees(guard, repo, clone):
     for command in commands:
         assert (f'it removes the .git of "{repo / "side"}", a checkout with unsaved work: 1 staged file ("a.txt"). To allow: save it first in '
                 "a call of its own: commit it there, on a branch; otherwise") in (judge(guard, repo, command) or ""), command
+    (repo / "side/a.txt").unlink()  # Also when the call takes the files of the worktree as well.
+    assert 'unsaved work: 1 staged file ("a.txt"). To allow' in (judge(guard, repo, "rm -rf vendored/.git side/*") or "")
 
 
 def test_a_push_that_git_has_no_note_of_is_not_called_missing(guard, repo, clone, tmp_path):
