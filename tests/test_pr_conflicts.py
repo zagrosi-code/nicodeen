@@ -3,6 +3,7 @@
 import base64
 from collections import defaultdict
 import json
+import os
 import random
 import subprocess
 
@@ -69,6 +70,10 @@ def merge(root, files=None, how=("merge", "--no-edit", "main")):
     except subprocess.CalledProcessError:
         assert files is not None
     write(root, own(files or {}))
+
+
+def git_version(root):
+    return [int(part) for part in git(root, "version").split()[2].split(".")[:2]]
 
 
 def told(report):
@@ -370,6 +375,40 @@ def test_clashes_that_are_not_about_lines(parted, tool):
                             "logo.png": [("file", None, "both sides changed it, and the version from main is out")]}
 
 
+@pytest.mark.parametrize("how", (("merge", "main"), ("merge", "main~0"), ("cherry-pick", "main")), ids=("a branch", "a commit", "one commit carried over"))
+def test_a_file_that_git_moves_out_of_the_way_goes_by_the_name_that_it_has(parted, tool, how):
+    root = parted({"x/in.txt": "1\n"}, {"x": "2\n"}, {"k.txt": "k\n"})
+    merge(root, {}, how=[git(root, "rev-parse", word).strip() if "~" in word else word for word in how])
+    if how[0] == "cherry-pick" and git_version(root) < [2, 40]:
+        pytest.skip("this Git can't try to carry a commit over")
+    [there] = [path.name for path in root.glob("x~*")]
+    report = tool.check(root)
+    [clash] = report["clashes"]
+    assert report["state"] == "open" and clash["path"] == there and f"; moving it to {there} instead." in clash["text"] and report["not_added"] == [there]
+    assert [[line.split(" ", 1)[1] for line in side["commits"]] for side in clash["sides"]] == [["ours"], ["theirs"]]
+
+
+def test_a_merge_goes_by_the_attributes_that_it_began_with(parted, tool):
+    root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS, ".gitattributes": "shop.py -merge\n"}, {"shop.py": BODY})
+    merge(root, {})
+    [clash, *rest] = tool.check(root)["clashes"]
+    if rest and git_version(root) < [2, 43]:
+        pytest.skip("This Git reads them from the files on disk alone.")
+    assert not rest and clash["line"] == 9 and not clash["text"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such names")
+@pytest.mark.parametrize("name", ("a\\b.py", "a\tb.py", 'a"b.py', "\\x41.py"))
+def test_names_that_git_prints_in_quotes(parted, tool, name):
+    root = parted({name: BODY + OURS}, {name: BODY + THEIRS}, {name: BODY})
+    merge(root, {})
+    report = tool.check(root)
+    assert [(clash["path"], clash["line"]) for clash in report["clashes"]] == [(name, 9)] and not report["markers"]
+    write(root, own({name: BODY + OURS + THEIRS.replace(LAST, "")}))
+    report = tool.check(root)
+    assert [(finding["path"], finding["kind"]) for finding in report["findings"]] == [(name, "lost")] and report["not_added"] == [name]
+
+
 def test_changes_that_no_line_shows(parted, tool):
     """What a merge drops of a file without lines, of a mode and of a name: Git shows no line of it."""
     root = parted({"note.md": "ours\n"}, {}, {"note.md": "x\n", "logo.png": b"\0a", "old.png": b"\0a", "run.sh": "echo\n", "shop.py": BODY})
@@ -482,7 +521,9 @@ def test_files_that_a_tool_writes(parted, tool):
     lock = "".join(f'"part-{number}": "1.0.{number}"\n' for number in range(9))
     root = parted(*({"package-lock.json": lock.replace("1.0.4", f"1.{number}.4")} for number in (1, 2)), {"package-lock.json": lock})
     report = tool.check(root, "main")
-    assert report["generated"] == report["clashing"] == ["package-lock.json"] and not report["clashes"]
+    assert report["generated"] == report["clashing"] == ["package-lock.json"]
+    clash, = report["clashes"]
+    assert clash["text"] == "CONFLICT (content): Merge conflict in package-lock.json" and not any(side["lines"] for side in clash["sides"])
     merge(root, {"package-lock.json": lock})
     report = tool.check(root)
     assert not report["findings"] and report["wrote"] == 0 and "a tool writes them" in "\n".join(tool._text(report))
@@ -512,6 +553,23 @@ def test_a_file_that_goes_by_another_name(parted, tool):
     assert told(tool.check(root)) == {
         "a/shop.py": [("lost", 5, ("main", "gone", ["    result_a = sum(rows, 1)"]), ("main", "back", ["    result_a = sum(rows)"]))],
         "db/0008_fee.sql": [("lost", 3, ("main", "gone", ["select 7;"]), ("written", ["select 8;"]))]}
+
+
+def test_nobody_undid_what_git_made_of_other_names(parted, tool):
+    """It takes no file that still is there for one that moved."""
+    shop = parted({"a.png": b"\0b", "b.png": None, "n.png": b"\0a"}, {"a.png": None, "m.png": b"\0a"}, {"a.png": b"\0a", "b.png": b"\0b"})
+    merge(shop)
+    assert not (report := tool.check(shop))["findings"] and not report["strays"]
+
+
+def test_one_empty_file_is_not_another_one(parted, tool):
+    """Git's merge doesn't take the new one for the old one, which our side took away as well."""
+    shop = parted({"old/__init__.py": None}, {"old/__init__.py": None, "new/__init__.py": ""}, {"old/__init__.py": "", "shop.py": BODY})
+    merge(shop, {"new/__init__.py": BODY}, how=("merge", "--no-commit", "main"))
+    git(shop, "add", "-A")
+    assert told(tool.check(shop))["new/__init__.py"][0] == ("file", None, "main changed it, and the result has another version")
+    git(shop, "rm", "-qf", "new/__init__.py")
+    assert told(tool.check(shop)) == {"new/__init__.py": [("file", None, "main added it, and it is gone")]}
 
 
 def test_what_comes_in_by_its_name(clashing, tool):
@@ -558,6 +616,22 @@ def test_sides_that_took_each_other_in_before(parted, tool):
     assert not report["findings"] and report["kept"] == report["wrote"] == 2
 
 
+def test_sides_that_took_in_a_folder_that_moved(parted, tool):
+    """Where Git joins two places where the sides part, it moves no file after its folder. So this file is where one side brought it, and stays there."""
+    root = parted({"old/a.txt": None, "new/a.txt": "a = 1\n"}, {"old/n.txt": "b = 1\n"}, {"old/a.txt": "a = 1\n"})
+    tips = [git(root, "rev-parse", name).strip() for name in ("work", "main")]
+    for branch, other, follows in (("main", tips[0], "false"), ("work", tips[1], "true")):
+        git(root, "switch", "-q", branch)
+        git(root, "-c", f"merge.directoryRenames={follows}", "merge", "-q", "--no-edit", other)
+    commit(root, "in the way", {"third/n.txt": "c = 1\n"})
+    git(root, "switch", "-q", "main")
+    commit(root, "again", {"new/a.txt": None, "third/a.txt": "a = 1\n"})
+    git(root, "switch", "-q", "work")
+    assert (root / "new/n.txt").is_file() and tool.check(root, "main")["clashing"] == ["third/n.txt", "new/n.txt"]
+    merge(root, {})
+    assert [(finding["path"], finding["quoted"]) for finding in tool.check(root)["findings"]] == [("third/n.txt", ["new/n.txt"])]
+
+
 def test_a_rebase_from_its_first_stop_to_its_end(clashing, tool):
     old = commit(clashing, "more", {"shop.py": BODY + OURS.replace("RATE", "RATE * 2")})
     merge(clashing, {}, how=("rebase", "main"))
@@ -597,6 +671,39 @@ def test_a_commit_carried_over_brings_nothing_else_along(parted, tool, tmp_path)
     assert [clash["path"] for clash in tool.check(root, "main")["clashes"]] == ["notes.txt", "shop.py"]
     merge(root, {}, how=("cherry-pick", "main"))
     assert [clash["path"] for clash in tool.check(root)["clashes"]] == ["shop.py"]
+
+
+def test_a_commit_carried_over_does_not_stop_over_what_came_before_it(parted, tool):
+    """The folder that went two ways before it stays out of it."""
+    root = parted({"old/n.py": "n = 1\n", "k.py": "k = 1\n"}, {"old/a.py": None, "old/b.py": None, "one/a.py": CHAIN, "two/b.py": CHAIN.replace("a", "b")},
+                  {"old/a.py": CHAIN, "old/b.py": CHAIN.replace("a", "b"), "k.py": "k = 0\n"})
+    git(root, "switch", "-q", "main")
+    commit(root, "then", {"k.py": "k = 2\n"})
+    git(root, "switch", "-q", "work")
+    assert tool.check(root, "main")["clashing"] == ["k.py", "old"]
+    merge(root, {}, how=("cherry-pick", "main"))
+    report = tool.check(root)
+    assert [clash["path"] for clash in report["clashes"]] == ["k.py"] and not report["findings"]
+
+
+def test_sides_that_share_no_history(clashing, tool):
+    """Before their merge that is an error. Whoever told Git to merge them all the same is told what of each is there."""
+    git(clashing, "switch", "-q", "--orphan", "other")
+    commit(clashing, "elsewhere", {"shop.py": BODY + THEIRS, "logo.png": b"\0b"})
+    git(clashing, "switch", "-q", "work")
+    commit(clashing, "ours", {"logo.png": b"\0a"})
+    with pytest.raises(ValueError, match="work and other share no history"):
+        tool.check(clashing, "other")
+    with pytest.raises(ValueError, match="work before and other share no history"):
+        tool.check(clashing, "other", before="HEAD~1")
+    merge(clashing, {}, how=("merge", "--allow-unrelated-histories", "other"))
+    report = tool.check(clashing)
+    assert [(clash["path"], [side["commits"][0].split(" ", 1)[1] for side in clash["sides"]]) for clash in report["clashes"]] == [
+        ("logo.png", ["ours", "elsewhere"]), ("shop.py", ["ours", "elsewhere"])]
+    write(clashing, own({"shop.py": BODY + OURS}))
+    git(clashing, "add", "-A")
+    git(clashing, "commit", "-qm", "together")
+    assert [kind for kind, *_ in told(tool.check(clashing, commit="HEAD"))["shop.py"]] == ["lost"]
 
 
 def test_settings_change_nothing(parted, tool, tmp_path, monkeypatch):
@@ -687,21 +794,6 @@ def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):
     git(clashing, "add", "more.py")
     report = tool.check(clashing)
     assert told(report) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]} and report["strays"] == ["more.py"]
-
-
-def test_what_a_merge_stops_over_although_no_file_of_it_is_left_unmerged(parted, tool, monkeypatch):
-    """A folder whose files went two ways and a name that two new files would get, both beside a file that clashes."""
-    a, b, c, d = ("".join(f"{word} {number}\n" for number in range(20)) for word in ("a", "b", "c", "d"))
-    root = parted({"shop.py": BODY + OURS, "old/new.txt": "1\n", "p/new.txt": "2\n", "q/new.txt": "3\n"},
-                  {"shop.py": BODY + THEIRS, "old/a.txt": None, "old/b.txt": None, "p/c.txt": None, "q/d.txt": None,
-                   "one/a.txt": a, "other/b.txt": b, "r/c.txt": c, "r/d.txt": d},
-                  {"shop.py": BODY, "old/a.txt": a, "old/b.txt": b, "p/c.txt": c, "q/d.txt": d})
-    found = tool.stops(root, "work", "main")
-    assert {name: said.partition(":")[0] for name, said in found.items()} == {
-        "old": "CONFLICT (directory rename split)", "r/new.txt": "CONFLICT (implicit dir rename)"}
-    assert not tool.stops(root, "work", "work~1") and not git(root, "status", "--porcelain")
-    monkeypatch.setattr(tool.Git, "run", lambda self, *args, **rest: subprocess.CompletedProcess(args, 129, b"", b"usage: git merge-tree <base>"))
-    assert not tool.stops(root, "work", "main"), "a Git before 2.38 cannot say"
 
 
 def test_from_the_command_line(clashing):

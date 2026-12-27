@@ -1,10 +1,17 @@
 # Releases
 
-## 0.19.1 — a session can't delete what another has not saved
+## 0.19.2 — a session can't delete what another has not saved
 
 - With [guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) on, `rm -rf .claude/worktrees/login`, `git worktree remove --force` and `git clean -ffdx` no longer take a worktree that holds changed files or commits on no branch. The agent reads which one, what is in it, such as `1 changed file and 1 new ("README.md", "notes.md")`, and how to save it first. A clone inside the project counts too, with its unpushed commits and stashes, and so does a submodule.
 - A worktree goes without a word when its work is committed or the project holds the same files, and a clone when its commits are pushed.
 - When nicodeen's own files were changed, the guard refuses every call. It now does so within 20 seconds also while the host leaves its input open. Before, the host could stop waiting and let the call through.
+
+## 0.19.1 — every place where Git will stop a merge
+
+- `pr conflicts --base main` says “It merges without a clash” only where Git can join both branches by itself. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place. If your `mergeOptions` for the branch name another strategy, it says that it did not try that.
+- `pr ready`, `delivery rehearse` and [parallel builds](https://zagrosi-code-nicodeen.docs7.io/parallel) take their answer from the same code. Before, `pr ready` passed over these merges, rehearsals ignored your settings and attributes that decide where Git stops, such as `merge.directoryRenames`, and a parallel build took in a section whose agent had left such a clash as it was. Merge drivers of your own still stay out of a rehearsal.
+- At a few merges Git itself fails: it breaks off with half of the files written, or merges over a clash and then lacks one side’s work or commits its own conflict markers. nicodeen sees that coming, names the command that gets through and uses it for its own merges. Where there is none, it leaves the merge to you.
+- It also names clashes in files that a tool writes, in a file that got another name on each side, and between an added program and an added plain file. It no longer says that lines are lost in a file which nobody has settled yet, or that an empty file such as `__init__.py` came back when the other side only added one elsewhere.
 
 ## 0.19.0 — take over a codebase that nobody planned
 
