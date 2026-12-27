@@ -82,7 +82,8 @@ def wrong(trial, stops: bool, said: list[str], left: set[str]) -> list[str]:
     # A file that goes for good stood in the way of a folder only until then. Two versions of a text are shown, not told.
     unsaid = [line for line in said if line not in told and "CONFLICT (content)" not in line and "CONFLICT (add/add)" not in line and "CONFLICT (submodule)" not in line
               and not ("CONFLICT (file/directory)" in line and line.rpartition(" moving it to ")[2].removesuffix(" instead.") not in left)]
-    return [*(["whether it stops"] if stops != (bool(trial.stops) and trial.fails not in trial.stops) else []), *(["what stays unmerged"] if left != {*trial.unmerged} else []),
+    expected = trial.unmerged if trial.needs else trial.stops and trial.fails not in trial.stops  # Told to move no file after its folder, Git says nothing of those.
+    return [*(["whether it stops"] if stops != bool(expected) else []), *(["what stays unmerged"] if left != {*trial.unmerged} else []),
             *(["a file without a word"] if left - {name for stop in trial.stops for name in stop.names} else []), *unsaid]
 
 
@@ -154,11 +155,14 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
     "a file that would follow its folder to where a file stands": (
         ({"a/x": A}, {"x": A}, {"a/x/y/in": "1\n", "a/y": "2\n"}),
         [("x/y/in", f"CONFLICT (file location): a/x/y/in added in in/theirs-17 inside a directory that was renamed in ours-17, suggesting it should perhaps be moved to "
-          f"x/y/in. {FAILS}", [], ["added a/x/y/in"]), ("x", "CONFLICT (rename/delete): a/x renamed to x in ours-17, but deleted in in/theirs-17.", [], [])], ["x"], {}),
+          f"x/y/in. {FAILS}", [], ["added a/x/y/in"]),
+         ("y", "CONFLICT (file location): a/y added in in/theirs-17 inside a directory that was renamed in ours-17, suggesting it should perhaps be moved to y.",
+          ["a/x is now x"], ["added a/y"]),
+         ("x", "CONFLICT (rename/delete): a/x renamed to x in ours-17, but deleted in in/theirs-17.", [], [])], ["x"], {"x/y/in": ["a/x/y/in"], "y": ["a/y"]}),
     "a file that would follow its folder and is gone": (
         ({"a/f": A, "a/x/x": B}, {"a/x": B, "new/f": (LINK, "k")}, {"new/f": A}),
         [("new/x", f"CONFLICT (file location): a/x/x renamed to a/x in ours-18, inside a directory that was renamed in in/theirs-18, suggesting it should perhaps be moved to "
-          f"new/x. {FAILS}", ["a/x/x is now a/x", "deleted a/f", "added new/f"], ["deleted a/x/x", "a/f is now new/f"]),
+          f"new/x. {FAILS}", ["a/x/x is now a/x"], ["deleted a/x/x", "a/f is now new/f"]),
          ("a/x", "CONFLICT (rename/delete): a/x/x renamed to a/x in ours-18, but deleted in in/theirs-18.", [], []),
          ("new/f", "CONFLICT (rename/delete): a/f renamed to new/f in in/theirs-18, but deleted in ours-18.", [], []),
          ("new/f", "CONFLICT (distinct types): new/f had different types on each side; renamed one of them so each can be recorded somewhere. See also "
@@ -168,8 +172,8 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
     "a file that would follow its folder to where a folder stands": (
         ({"a/n": A, "a/x/f": B}, {"a/n": A, "a/x": "1\n"}, {"b/n": A, "b/x/f": B}),
         [("b/x~HEAD", f"CONFLICT (file location): a/x added in ours-21 inside a directory that was renamed in in/theirs-21, suggesting it should perhaps be moved to b/x. {FAILS}",
-          ["added a/x", "deleted a/x/f"], ["a/n is now b/n", "a/x/f is now b/x/f"]),
-         ("b/x/f", "CONFLICT (rename/delete): a/x/f renamed to b/x/f in in/theirs-21, but deleted in ours-21.", [], [])], ["b/x/f"], {}),
+          ["added a/x", "deleted a/x/f"], ["a/x/f is now b/x/f", "a/n is now b/n"]),
+         ("b/x/f", "CONFLICT (rename/delete): a/x/f renamed to b/x/f in in/theirs-21, but deleted in ours-21.", [], [])], ["b/x/f"], {"b/x~HEAD": ["a/x"]}),
     "a clash that Git calls settled, beside one that it leaves": (
         ({**ONE, "old": A, "k": "k\n"}, {**ONE, "new": OURS, "k": "1\n"}, {**ONE, "old": THEIRS, "new": OURS, "k": "2\n"}),
         [("new", f"{COLLIDES} {PASSES}", ["old is now new"], ["added new", "changed old"]), ("old", f"{LINELESS} {PASSES}", ["old is now new"], ["changed old"]),
@@ -179,6 +183,10 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
         [("old", SPLIT, ["added old/n"], ["added old", "old/a is now one/a", "old/b is now other/b"]),
          ("old~in_theirs-23", "CONFLICT (file/directory): directory in the way of old from in/theirs-23; moving it to old~in_theirs-23 instead.", [], [])],
         ["old~in_theirs-23"], {"old": ["old/n"]}),
+    "a folder that went two ways in another one, and a file that got a name in it": (
+        ({"up/old/a": A, "up/old/b": B, "up/k": "k\n", "x": C}, {"up/old/a": A, "up/old/b": B, "up/old/x": C, "up/k": "1\n"},
+         {"up/one/a": A, "up/other/b": B, "up/k": "k\n", "up/m": "2\n", "x": C}),
+        [("up/old", SPLIT.replace(" old ", " up/old "), ["x is now up/old/x"], ["up/old/a is now up/one/a", "up/old/b is now up/other/b"])], [], {"up/old": ["up/old/x"]}),
 }
 
 
@@ -221,13 +229,13 @@ def test_every_way_in_which_git_stops(forge, shop, copy, number):
         return
     found = forge.pr_conflicts.check(shop)
     assert found["state"] == ("open" if clashing else "settled") and sorted(clash["path"] for clash in found["clashes"]) == clashing
-    assert {finding["path"]: finding["quoted"] for finding in found["findings"] if finding["kind"] == "file"} == aside
+    assert {finding["path"]: finding["quoted"] for finding in found["findings"]} == aside and not found["strays"], "of a clash nothing else is told as long as it is one"
     assert {*forge.merge_trial.stopped(shop, f"in/theirs-{number}")} == {*trial.over(trial.unmerged)}
 
 
 @pytest.mark.parametrize(("theirs", "state", "says", "then"), (
     ({"old": THEIRS, "new": ""}, "open", [], ["in/theirs-0 added it, and another file has its name now"]),
-    ({**ONE, "old": THEIRS, "new": OURS}, "settled", [f"{COLLIDES} {PASSES} Still as Git left it:"], [])), ids=("conflict markers in the commit", "a version less"))
+    ({**ONE, "old": THEIRS, "new": OURS}, "settled", [f"{COLLIDES} {PASSES} Still as Git left it"], [])), ids=("conflict markers in the commit", "a version less"))
 def test_a_clash_that_git_goes_through(forge, tmp_path, theirs, state, says, then):
     """It is named before the merge and after it, until somebody changes what Git made of it, and none of nicodeen's own merges goes through it."""
     root, more = tmp_path / "shop", {name: held for name, held in theirs.items() if name in ONE}
@@ -272,11 +280,12 @@ def test_a_trial_that_looks_clean_and_a_merge_that_breaks_off(forge, tmp_path):
         pytest.skip("This Git gets to the end of that merge by itself.")
     assert planned["clashing"] == ["a/y", "b/y"] and [clash["text"] for clash in planned["clashes"]] == [
         f"Path updated: b/y added in ours-0 inside a directory that was renamed in in/theirs-0; moving it to a/y. {FAILS}"]
-    assert [side["lines"] for side in planned["clashes"][0]["sides"]] == [["added b/y", "deleted b/y/f"], ["b/k is now a/k", "deleted b/y/f"]]
+    assert [side["lines"] for side in planned["clashes"][0]["sides"]] == [["added b/y", "deleted b/y/f"], ["deleted b/y/f", "b/k is now a/k"]]
     assert planned["next_action"].startswith("Run `git -c merge.directoryRenames=false merge --no-commit in/theirs-0`")
     with forge.rehearsal.scratch(root, os.environ) as copy:
-        assert not rehearsed(forge, root, copy, 0) and git(copy[0], "show", "HEAD:b/y") == "mine\n"
+        assert rehearsed(forge, root, copy, 0) == ["a/y", "b/y"], "Git says nothing of it then"
     assert not merged(root, 0, ("-c", "merge.directoryRenames=false"))[0]
+    assert [(finding["path"], finding["quoted"]) for finding in forge.pr_conflicts.check(root)["findings"]] == [("a/y", ["b/y"])]
 
 
 def test_a_merge_at_which_git_breaks_off_by_itself(forge, tmp_path, monkeypatch):
@@ -290,7 +299,7 @@ def test_a_merge_at_which_git_breaks_off_by_itself(forge, tmp_path, monkeypatch)
     planned = forge.pr_conflicts.check(root, "in/theirs-0")
     assert planned["clashing"] == ["."] and planned["next_action"].startswith("Run `git -c merge.directoryRenames=false merge --no-commit in/theirs-0`")
     assert [clash["text"] for clash in planned["clashes"]] == [f"git: merge-ort.c:3989: process_entry: Assertion `ci' failed. {FAILS}"]
-    assert forge.merge_trial.needs(root, "in/theirs-0") == stay
+    assert forge.merge_trial.needs(root, "in/theirs-0") == (stay, [])
     works[0] = False
     with pytest.raises(ValueError, match=r"Git could not try the merge: git: merge-ort.c:3989: .* its merge breaks off halfway\.$"):
         forge.pr_conflicts.check(root, "in/theirs-0")
@@ -396,12 +405,18 @@ LINES = """} } { a(); } b(); if(x){ } return; if(x){ if(x){ if(x){ if(x){
 } } if(x){ a(); } if(x){ } return; if(x){ if(x){ if(x){ if(x){ return; { a(); }
 return; } { a(); a(); } b(); if(x){ } return; if(x){ return; if(x){ if(x){ if(x){"""
 MOVED = {"old/a": A}, {"old/a": A, "old/n": "1\n"}, {"new/a": A}
+ENDS = {"g": "g\n", ".gitattributes": "f text\n"}
 SETTINGS = {
     # What stands where the sides part and what either makes of it, whether Git's merge stops there, what somebody set, and whether it stops with that.
-    "a new file follows its folder": (MOVED, True, ("merge.directoryRenames", "true"), False),
-    "a new file stays": (MOVED, True, ("merge.directoryRenames", "false"), False),
-    "no other names": (({"a": A}, {"b": A}, {"a": f"{A}more\n"}), False, ("merge.renames", "false"), True),
-    "a way to compare": (tuple({"f": "".join(f"{word}\n" for word in line.split())} for line in LINES.splitlines()), False, ("diff.algorithm", "patience"), True),
+    "a new file follows its folder": (MOVED, True, "[merge]\ndirectoryRenames = true", False),
+    "a new file stays": (MOVED, True, "[merge]\ndirectoryRenames = false", False),
+    "no other names": (({"a": A}, {"b": A}, {"a": f"{A}more\n"}), False, "[merge]\nrenames = false", True),
+    "other names of a few files": (
+        ({"a": A, "b": B}, {"x": f"{A}1\n", "y": f"{B}1\n"}, {"a": f"0\n{A}", "b": f"0\n{B}"}), False, "[merge]\nrenameLimit = 1", True),
+    "other ends of lines": (
+        ({**ENDS, "f": b"1\r\n2\r\n3\r\n"}, {**ENDS, "f": "1\n2\n3\n"}, {**ENDS, "f": b"1\r\ntwo\r\n3\r\n"}), True, "[merge]\nrenormalize", False),
+    "both versions": (({"a": "1\n"}, {"a": "1\nours\n"}, {"a": "1\ntheirs\n"}), True, "[merge]\ndefault = union", False),
+    "a way to compare": (tuple({"f": "".join(f"{word}\n" for word in line.split())} for line in LINES.splitlines()), False, "[diff]\nalgorithm = patience", True),
 }
 
 
@@ -413,7 +428,8 @@ def test_what_people_set_decides_where_a_merge_stops(forge, tmp_path, which):
     commits(root, case, case)
     for number, expected in enumerate((usually, then)):
         if number:
-            git(root, "config", *setting)
+            with (root / ".git/config").open("a") as config:
+                config.write(f"{setting}\n")
         clean(root, number)
         with forge.rehearsal.scratch(root, os.environ) as copy:
             said = forge.pr_conflicts.check(root, f"in/theirs-{number}")["clashing"], rehearsed(forge, root, copy, number)
@@ -455,7 +471,7 @@ def test_a_git_that_cannot_say(forge, tmp_path, monkeypatch):
     run, answers = forge.merge_case.Git.run, {"code": 129, "out": b"", "err": b"usage: git merge-tree <base>"}
     monkeypatch.setattr(forge.merge_case.Git, "run", lambda self, *args, **rest: subprocess.CompletedProcess(args, answers["code"], answers["out"], answers["err"])
                         if "merge-tree" in args else run(self, *args, **rest))
-    assert forge.merge_trial.stopped(root, "in/theirs-1") == ["a"] and forge.merge_trial.needs(root, "in/theirs-1") == ()
+    assert forge.merge_trial.stopped(root, "in/theirs-1") == ["a"] and forge.merge_trial.needs(root, "in/theirs-1") == ((), [])
     with pytest.raises(ValueError, match=r"needs Git 2.38. Run `git merge --no-commit --no-ff main`, then this again"):
         forge.merge_trial.ahead(root, "in/theirs-0", "main")
     answers.update(code=1, out=git(root, "rev-parse", "HEAD^{tree}").strip().encode() + b"\0\0")

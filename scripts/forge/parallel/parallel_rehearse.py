@@ -40,7 +40,7 @@ def ahead(run: _ledger.Run, workers: Iterable[_ledger.Worker]) -> list[Clash]:
             names = changed(worker, commit)
             if paths := names and _rehearsal.merge(checkout, setup, commit):
                 clashes.append(Clash(worker.section, [name for name, theirs in came.items() if any(_collisions._owns(paths, path) for path in theirs)], sorted(paths)))
-                _rehearsal._git(checkout, setup, "merge", "--abort")
+                _rehearsal._git(checkout, setup, "reset", "--quiet", "--hard")
             else:
                 came[worker.section] = names
     return clashes

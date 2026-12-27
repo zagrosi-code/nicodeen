@@ -306,7 +306,8 @@ def _branch_problems(root: Path, start: _change_range.Start, tip: str, files: li
     found = []
     try:
         if names := _merge_trial.ahead(root, tip, start.ref or tip):
-            found.append(_problem("conflict", f"It conflicts with the base in {_wording.some(names)}.", "Merge the base in and settle it."))
+            where = "" if names == ["."] else f" in {_wording.some(names)}"
+            found.append(_problem("conflict", f"It conflicts with the base{where}.", "Merge the base in and settle it."))
     except ValueError:
         gaps.append("Conflicts with the base: Git could not try the merge, which takes version 2.38 or later and a shared history.")
     if dirty:

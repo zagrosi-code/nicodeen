@@ -159,7 +159,7 @@ TEST_MANIFEST = {
     "test_lessons_store.py": "554a39cd1fc70c702454b65fe7b299aac3d3626a25f391e24644d08af44c70bf",
     "test_lock_files.py": "bf9d72da5675d2804956669453389873f46ca6f619416cacff64e65dd408eca1",
     "test_lost_files.py": "92f025a0ba7656ebf315c3477eae78a3ba3e23a2f6077aea72b86cca7bbcaf07",
-    "test_merge_trial.py": "478b92034394813a3ca0a1c68e0643886b11f0511ababf55183ad5e4fe102b36",
+    "test_merge_trial.py": "0616bec4df214ab4adf0343facc57b9fd1cbf3077b4384e00b7fe527df1b86af",
     "test_mutable_state.py": "cb60afa02def5444f19fbbf9a61695f510818c2686fa5996110329be6dc7d8a1",
     "test_mutable_state_safety.py": "04a31ed9bca77c2aa6fe80ce3a06426b0c81f84dec44ec7ce196e9f4351e7f24",
     "test_mutation_gaps.py": "469922d48bd2e717f6d7169d1d563c82c62eda2fa6fdfff61fc50f1fd1b8c18a",

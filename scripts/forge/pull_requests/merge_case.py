@@ -85,6 +85,7 @@ class Case:
     result: str | None = None
     planned: bool = False
     picked: bool = False  # One commit is carried over, so the sides part at its parent.
+    unrelated: bool = False  # They share no history, so they start from nothing.
 
 
 def _commit(git: Git, name: str) -> str:
@@ -152,7 +153,9 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
 
     def between(ours: tuple[str, str], theirs: tuple[str, str], **rest: Any) -> Case:
         if not (starts := git.ask("merge-base", "--all", ours[1], theirs[1]).split()):
-            raise ValueError(f"{ours[0]} and {theirs[0]} share no history.{shallow()}")
+            if (cut := shallow()) or rest.get("planned"):
+                raise ValueError(f"{ours[0]} and {theirs[0]} share no history.{cut}")
+            return Case(git.run("hash-object", "-t", "tree", "--stdin", stdin=b"").stdout.decode().strip(), (ours, theirs), unrelated=True, **rest)
         return Case(functools.reduce(functools.partial(_joint, git), starts), (ours, theirs), **rest)
 
     def merged(merge: str) -> Case:

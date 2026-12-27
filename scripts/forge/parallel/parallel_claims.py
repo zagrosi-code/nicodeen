@@ -398,18 +398,21 @@ def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
         case = _merge_case.find(git, commit=merge)
         case = replace(case, result=None, sides=(("its own side", case.sides[0][1]), (others, case.sides[1][1])))  # Against the files as they are now.
         sides = [_pr_conflicts._changes(git, case.start, side, "--") for _, side in case.sides]
-        found = _pr_conflicts._judged(git, case, _merge_trial.run(git, case), sides, _pr_conflicts._on_disk(git, case, sides), None)["findings"]
-    lost: dict[str, list[str]] = {}
-    for item in found:
+        unmerged = git.names("diff", "--name-only", "--diff-filter=U", "-z")
+        judged, waiting = _pr_conflicts._judged(git, case, _merge_trial.run(git, case, unmerged), sides, _pr_conflicts._on_disk(git, case, sides), None, unmerged)
+    lost: dict[str, list[str]] = {name: ["it clashes, and nobody has settled it. Change it, or `git add` it if it stays so"] for name in sorted(waiting)}
+    for item in judged["findings"]:
         said = [f"it lost {_wording.plural(side['lost'], 'line')} of {others}: {_wording.some([f'`{line.strip()}`' for line in side['gone']], 3)}"
                 for side in item.get("sides", ()) if side["name"] == others and side["gone"]]
         said += [f"it has lines again that {others} had taken out: {_wording.some([f'`{line.strip()}`' for line in side['back']], 3)}"
                  for side in item.get("sides", ()) if side["name"] == others and side["back"]]
-        if item["kind"] in {"twice", "both"} or others in item.get("text", ""):
+        if item["kind"] == "left":
+            said += [f"{item['text']}: {_wording.some(item['quoted'])}"]
+        elif item["kind"] in {"twice", "both"} or others in item.get("text", ""):
             said += [item["text"] + "".join(f": `{line}`" for line in item["quoted"][:1])]
-        if said and item["kind"] != "joined" and not _collisions._owns(worker.leave_out, item["path"]):
+        if said and item["kind"] != "joined":
             lost.setdefault(item["path"], []).extend(said)
-    for path, says in lost.items():
+    for path, says in ((path, says) for path, says in lost.items() if not _collisions._owns(worker.leave_out, path)):
         yield Finding("lost", _from_target(worker, path), f"{path} is not what both sides of a merge wanted: {'; '.join(says)}", True, _digest(sorted(says)))
 
 

@@ -141,9 +141,10 @@ class _Merge:
             return
         if hidden := _ignored.in_the_way(root, commit):
             raise NotIn("checkout", f"Git ignores {_wording.some(hidden)} in {root}, so a merge would write over what is there without a word. Move it away")
-        code, said = _worktree.run(root, ["git", *_merge_trial.needs(root, commit), *MERGE, "--no-edit", worker.branch])
+        needs, clashes = _merge_trial.needs(root, commit)
+        code, said = (1, "") if clashes else _worktree.run(root, ["git", *needs, *MERGE, "--no-edit", worker.branch])
         if code:
-            clashes = _merge_trial.stopped(root, commit)
+            clashes = clashes or _merge_trial.stopped(root, commit)
             self.undo()
             if clashes:
                 raise NotIn("conflict", self._clash(head), theirs=True)
@@ -389,7 +390,8 @@ def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool
         if hidden := _ignored.in_the_way(folder, head):
             raise NotIn("folder", f"What came in since it started would write over {_wording.some(hidden)} in {folder}, which Git ignores. Move it away")
         with _worktree.without(folder, worker.leave_out):
-            _, said = _worktree.run(folder, ["git", *_merge_trial.needs(folder, head), *MERGE, "--no-edit" if commit else "--no-commit", head])
+            needs, clashes = _merge_trial.needs(folder, head)
+            _, said = _worktree.run(folder, ["git", *needs, *MERGE, "--no-edit" if commit and not clashes else "--no-commit", head])
         if not any(_provenance.is_ancestor(folder, head, side) for side in ("HEAD", "MERGE_HEAD")):
             raise NotIn("folder", f"What came in since it started does not go into {folder}: {said}")
     _ledger.change(run, worker.section, base=head)
@@ -452,12 +454,6 @@ def _tree(root: Path, commit: str) -> str:
     return (_provenance.git(root, "rev-parse", f"{commit}^{{tree}}") or "").strip()
 
 
-def _settled(root: Path, merge: str) -> bool:
-    """Whether somebody had a hand in a merge, which is not what Git makes of its two sides by itself then. One before 2.38 cannot say, so it may be."""
-    code, said = _worktree.run(root, ["git", "merge-tree", "--write-tree", f"{merge}^1", f"{merge}^2"])
-    return bool(code) or said.split()[0] != _tree(root, merge)
-
-
 def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     """Put right what a command left that ended in the middle of a merge, and what somebody did by hand; what that was, or nothing."""
     root, folder, head, step = Path(run.root), Path(worker.worktree), worker.merging, _Merge(run, worker)
@@ -474,7 +470,7 @@ def settle(run: _ledger.Run, worker: _ledger.Worker) -> str:
     if there:  # Nothing proved it yet, and the next section must not come in on top of it.
         if not step.ours or _provenance.commit_id(root, "HEAD") != step.after:
             return ""
-        if _settled(root, step.after):  # Nobody takes back what somebody settled or repaired. It has to show here that it works.
+        if _merge_trial.by_hand(root, step.after):  # Nobody takes back what somebody settled or repaired. It has to show here that it works.
             _ledger.change(run, worker.section, merging="")
             return ""
         if not (stays := step.take_back()):
