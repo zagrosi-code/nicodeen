@@ -34,10 +34,11 @@ NAMED, NAME = 3, 80  # Files, and checkouts, that a reason names, and the charac
 COMPARED = 1 << 26  # Bytes: a larger file isn't read to see whether the project has it too.
 _FILES, _COMMITS = frozenset({"files"}), frozenset({"commits"})  # What of a checkout goes.
 _WHOLE = _FILES | _COMMITS
-_ANY = "\x7f" * 9  # Stands for a checkout's own files. Only a pattern that means every name matches it.
+_ANY = "\x7f" * 9  # Stands for a file or folder of any name. Only a pattern that means every name matches it.
 _CLUTTER = frozenset({".DS_Store", "Thumbs.db"})
-# How a reflog tells of what Git moves or joins alone, such as a clean merge. A commit that came in any other way is somebody's work.
-_ALONE = re.compile(r"(?:clone|checkout|reset|[Bb]ranch|fetch|merge|pull)\b|rebase(?!.*\(continue\))|$")
+# How a reflog tells of a commit that was there before, and of a clean merge. One that came in any other way was made there.
+_MOVED = re.compile(r"(?:clone|checkout|reset|[Bb]ranch|fetch)\b|(?:merge|pull)\b.*: Fast-forward")
+_TRIED = re.compile(rf"{_MOVED.pattern}|(?:merge|pull)\b.*: (?:Merge made by|In-index merge)|$")  # A new worktree's first entry is empty.
 _IN_WORKTREE = re.compile(r"[/\\]worktrees[/\\][^/\\]+[/\\]modules[/\\]")  # Where the submodules of a linked worktree have their repositories.
 
 
@@ -46,7 +47,7 @@ class _Looks:
 
     def __init__(self, context: Context):
         self.context, self.until = context, time.monotonic() + LOOKS
-        self.gone: set[str] = set()  # What the call takes, a folder with all that is in it; of a `find` the folder it starts in.
+        self.gone: dict[str, list[Shell | None]] = {}  # The folders that the call names, each with the deletes that do, or None for Git's.
 
     def left(self) -> float:
         if (left := self.until - time.monotonic()) <= 0:
@@ -58,22 +59,31 @@ class _Looks:
         call = place if isinstance(place, GitCall) else GitCall(place, (), None, [])
         return self.context.git_text(call, *args, data=data, timeout=self.left())
 
+    def name(self, folders: Iterable[str], shell: Shell | None = None) -> None:
+        for folder in folders:
+            self.gone.setdefault(self.context.key(folder), []).append(shell)
+
+    def reached(self, shell: Shell, paths: list[str]) -> set[str]:
+        """Which of these paths a delete surely takes."""
+        return {path for path, _ in traversed_guard_files(self.context, shell, paths, sure=True)}
+
     def takes(self, path: str) -> bool:
         """Whether the call takes a path, by itself or with a folder above it."""
-        return any(self.context.key(folder) in self.gone for folder in self.context.lineage(path))
+        return any(shell is None or self.reached(shell, [path]) for folder in self.context.lineage(path)
+                   for shell in self.gone.get(self.context.key(folder), ()))
 
     def worktrees(self, place: str | GitCall) -> list[str]:
         """The checkouts of the repository that a folder or a call belongs to, the main one first."""
         return [path for line in git_lines(self.ask(place, "worktree", "list", "--porcelain")) if line.startswith("worktree ")
                 and (path := self.context.resolve(line.removeprefix("worktree "), None, follow=True))]
 
-    def within(self, folders: Iterable[str]) -> set[str]:
+    def within(self, folders: Iterable[str], shell: Shell | None = None) -> set[str]:
         """The checkouts that go with folders: linked worktrees at any depth, and others that lie directly in one of the
         folders or in a checkout that goes."""
         context, found, tops = self.context, set[str](), set[str | None]()
         places = {context.key(folder): folder for folder in folders}
-        self.gone.update(places)
-        places = {key: folder for key, folder in places.items() if os.path.isdir(folder)}
+        self.name(places.values(), shell)
+        places = {key: folder for key, folder in places.items() if os.path.isdir(folder) and not os.path.islink(folder)}
 
         def add(paths: Iterable[str]) -> None:
             for path in paths:
@@ -120,9 +130,11 @@ class _Looks:
         above, folder, shared = (*git_lines(self.ask(path, "rev-parse", "--show-cdup", "--git-dir", "--git-common-dir")), "", "")[:3]
         if above:  # Its .git is broken, so Git answers for the checkout around it.
             return said, []
-        place, linked = self.context.path.join(path, folder), folder != shared
-        # The repository around a submodule keeps its commits, also those on no branch, unless it goes too.
-        goes = not linked and (self.takes(place) or bool(_IN_WORKTREE.search(place)))
+        join, linked = self.context.path.join, folder != shared
+        # The repository around a submodule keeps its commits, also those on no branch, unless it goes too, or the linked worktree.
+        goes = not linked and (self.takes(join(path, folder, "HEAD")) or _IN_WORKTREE.search(folder) is not None and any(
+            _is_checkout(self.context, tree) and self.takes(join(tree, ".git"))
+            for tree in self.context.lineage(self.context.path.dirname(path))))
         for part, look in ("files", self._files), ("commits", self._loose_commits if linked else self._commits if goes else None):
             with suppress(GuardError, OSError):  # One question without an answer leaves the other.
                 if part in parts and look and (text := look(path)):
@@ -130,7 +142,7 @@ class _Looks:
         if linked and "files" not in said:
             return said, ["give its commits a branch there, with git switch -c NAME"]
         if goes:
-            return said, ["move the folder elsewhere"] * _own(self.context, path) + ["commit and push it there"]
+            return said, ["move the folder elsewhere"] * (_own(self.context, path) and _FILES <= parts) + ["commit and push it there"]
         return said, ["commit it there, on a branch"] + ["use git worktree remove without --force, which keeps changed files"] * linked
 
     def _files(self, path: str) -> str:
@@ -158,26 +170,29 @@ class _Looks:
         here, there = (self.context.path.join(folder, name) for folder in (path, self.home or path))
         with suppress(OSError):
             return (time.monotonic() < self.until and os.path.getsize(here) <= COMPARED and not os.path.samefile(here, there)
-                    and not self.takes(there) and filecmp.cmp(here, there, shallow=False))
+                    and filecmp.cmp(here, there, shallow=False) and not self.takes(there))
         return False
 
     def _count(self, path: str, *revisions: str, data: bytes | None = None) -> int:
         return int(self.ask(path, "rev-list", "--count", "--ignore-missing", *revisions, data=data))
 
-    def _log(self, path: str, what: str) -> list[list[str]]:
-        """The entries of reflogs, the newest first: the ref, the commit and how it came there."""
-        return [line.split("\t", 2) for line in git_lines(
-            self.ask(path, "-c", "log.showSignature=false", "log", "-g", "--format=%gD%x09%H%x09%gs", what))]
+    def _log(self, path: str, *what: str) -> list[list[str]]:
+        """The entries of reflogs, the newest first: the ref, the commit and how it came there. None where Git can't tell."""
+        with suppress(GuardError):
+            return [line.split("\t", 2) for line in git_lines(self.ask(
+                path, "-c", "log.showSignature=false", "-c", "log.date=default", "log", "-g", "--format=%gD%x09%H%x09%gs", *what))]
+        return []
 
-    def _made(self, path: str, log: list[list[str]], *kept: str) -> bool:
-        """Whether somebody made one of these commits here and nothing of `kept` has it."""
-        made = "".join(f"{commit}\n" for ref, commit, how in log if not ref.startswith("refs/stash@") and not _ALONE.match(how))
+    def _made(self, path: str, log: list[list[str]], known: re.Pattern[str], *kept: str) -> bool:
+        """Whether a commit was made here, as the log doesn't tell of it in a `known` way, and nothing of `kept` has it."""
+        made = "".join(f"{commit}\n" for ref, commit, how in log if not ref.startswith("refs/stash@") and not known.match(how))
         return bool(made) and self._count(path, "--stdin", "--not", *kept, data=made.encode()) > 0
 
     def _loose_commits(self, path: str) -> str:
-        """The commits made in a linked worktree that no branch or tag has. The others stay in the repository."""
+        """The commits made in a linked worktree that no branch or tag has. The others stay in the repository. A clean merge is
+        made to see whether two fit."""
         lost = self._count(path, "HEAD", "--not", "--glob=refs/*")
-        made = lost and self._made(path, self._log(path, "HEAD"), "--glob=refs/*")
+        made = lost and self._made(path, self._log(path, "HEAD"), _TRIED, "--glob=refs/*")
         return f"{runtime('core.wording').plural(lost, 'commit')} on no branch" if made else ""
 
     def _commits(self, path: str) -> str:
@@ -188,8 +203,8 @@ class _Looks:
                 if time.time() - min(entry.stat().st_mtime for entry in entries) < TRIAL:
                     return ""
         kept = ("--remotes", "--tags", "FETCH_HEAD") if remote else ()
-        lost, log = self._count(path, "--exclude=refs/stash", "--all", "--not", *kept), self._log(path, "--all")
-        if any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log) and not self._made(path, log, *kept):
+        lost, log = self._count(path, "--exclude=refs/stash", "--all", "--not", *kept), self._log(path, "--exclude=refs/remotes/*", "--all")
+        if any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log) and not self._made(path, log, _MOVED, *kept):
             lost = 0  # The log goes back to the clone, so they came from elsewhere, such as a pull request's.
         stashes = sum(ref.startswith("refs/stash@") for ref, _, _ in log)
         what = [runtime("core.wording").plural(lost, "commit")] * bool(lost) + [f"{stashes} stash{'' if stashes == 1 else 'es'}"] * bool(stashes)
@@ -226,13 +241,15 @@ def _deleted(looks: _Looks, shell: Shell, targets: list[Target]) -> Iterator[tup
              if target.path and not context.remote(target.path) and not context.in_temp(target.path)]
     if not paths or _spared(context, shell):
         return
-    found = looks.within(paths)
+    found = looks.within(paths, shell)
     bare = {folder for folder, name in map(context.path.split, paths) if name == ".git" and _is_checkout(context, folder)}
-    marks = {join(path, _ANY): (path, _FILES) for path in found}  # `rm -rf NAME/*` leaves .git and takes the others.
-    marks |= {join(path, ".git", "HEAD") if _own(context, path) else join(path, ".git"): (path, _COMMITS) for path in found | bare}
-    for file, _ in traversed_guard_files(context, shell, list(marks), sure=True):
-        if looks.left():
-            yield marks[file]
+    heads = {path: join(path, ".git", "HEAD") if _own(context, path) else join(path, ".git") for path in found | bare}
+    files = {path: {join(path, _ANY), join(path, _ANY, _ANY)} for path in found}  # At the top alone it takes a part.
+    reached = looks.reached(shell, [*heads.values(), *(mark for marks in files.values() for mark in marks)])
+    for path, head in heads.items():
+        parts = [_FILES] * (path in files and files[path] <= reached) + [_COMMITS] * (head in reached)  # `rm -rf NAME/*` leaves .git.
+        if parts and looks.left():
+            yield path, frozenset().union(*parts)
 
 
 def _removed(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
@@ -257,17 +274,19 @@ def _removed(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, 
 
 
 def _emptied(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
-    """The submodules that `git rm` and `git submodule deinit` empty, which take --force for one that isn't clean."""
+    """The submodules that `git rm` and `git submodule deinit` empty, which take --force for one that isn't clean. Git tells
+    which ones the words mean."""
     context = looks.context
     pairs = list(option_pairs(call.args, names=GIT_RM_NAMES))
     options, words = settled_options(pairs, GIT_RM_ALIASES), [values for option, values in pairs if option is None]
     if "--force" not in options or options.keys() & {"--cached", "--dry-run"} or call.command == "submodule" and (
             not words or single(words.pop(0)) != "deinit"):
         return
-    linked = looks.worktrees(call)
-    known = [value for values in words for value in values or [] if value.feed is None]
-    paths = [target.path for target in context.targets(known, call.cwd) if target.path]
-    yield from ((path, _FILES) for path in looks.within(paths) if not _own(context, path) and path not in linked)
+    named = [value.text for values in words for value in values or [] if value.feed is None] or [":/"] * ("--all" in options)
+    listed = git_paths(looks.ask(call, "ls-files", "--stage", "-z", "--", *named)) if named else []
+    place = context.resolve(".", call.cwd) or ""
+    paths = [context.path.normpath(context.path.join(place, entry.partition("\t")[2])) for entry in listed if entry.startswith("160000 ")]
+    yield from ((path, _FILES) for path in looks.within(paths) if not _own(context, path))
 
 
 def _cleaned(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
@@ -289,7 +308,7 @@ def _cleaned(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, 
         return [context.path.normpath(context.path.join(place, line.removeprefix(start))) for line in lines if line.startswith(start)]
 
     removed, left = said("-nff", "Would remove "), said("-nf", "Would skip repository ")
-    looks.gone.update(map(context.key, removed))
+    looks.name(removed)
     yield from ((path, _WHOLE) for path in looks.within(
         path for path in (*removed, *left) if _is_checkout(context, path) and looks.takes(path)))
 
@@ -314,14 +333,15 @@ def checkout_rule(context: Context) -> Iterator[Finding]:
     """One finding for the checkouts with work that a call takes away, unless they are temporary or allowed."""
     rule, looks = RULES[0], _Looks(context)
     lost: dict[str, tuple[dict[str, str], list[str]]] = {}
-    for path, parts in sorted(_taken(looks).items()):
+    taken = _taken(looks)
+    for path, parts in sorted(taken.items()):
         if len(lost) <= NAMED and not context.in_temp(path) and not context.allowed(rule, path):
             with suppress(GuardError, OSError):
                 if (found := looks.unsaved(path, parts))[0]:
                     lost[path] = found
     if not lost:
         return
-    named = [(quoted(path), " and ".join(said.values())) for path, (said, _) in lost.items()][:NAMED]
+    named = [("the .git of " * (taken[path] == _COMMITS) + quoted(path), " and ".join(said.values())) for path, (said, _) in lost.items()][:NAMED]
     listed = [f"{path} with {what}" for path, what in named]
     many = len(lost) > NAMED  # It stopped to look there.
     reason = (f"it removes {named[0][0]}, a checkout with unsaved work: {named[0][1]}." if len(lost) == 1 else

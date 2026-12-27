@@ -91,6 +91,11 @@ def _kind(path: str, follow: bool, missing: str | None = None) -> str | None:
     return "d" if stat.S_ISDIR(mode) else "f" if stat.S_ISREG(mode) else None
 
 
+def _stand_in(sure: bool, folder: bool) -> str | None:
+    """The type of a path that isn't there: to be `sure`, one stands for a file of any name, in folders of any name."""
+    return ("d" if folder else "f") if sure else None
+
+
 def _wild(pattern: str, texts: tuple[str, ...] | None) -> set[bool]:
     """Whether a shell pattern matches each text, in any case, as a disk may ignore it; either when a text is
     unknown or the pattern holds an escape or a class Python reads otherwise."""
@@ -230,7 +235,6 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
     if sure and not (tree and named <= _FIND_SURE):
         return
     prunes = sure and "-prune" in named and not named & {"-depth", "-d"}  # The others count what may lie below.
-    missing = "f" if sure else None  # Then what isn't there stands for a file of any name.
     limits = {name: [int(node[1]) for node in (_find_primaries(tree) if tree else ()) if node[0] == name
                      and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
     low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
@@ -251,7 +255,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                         # GNU drops a doubled `/` after a start that ends in one; BSD keeps it.
                         None if prefix is None else tuple(dict.fromkeys((
                             prefix.rstrip("/") + "/" + below, prefix + "/" + below))) if depth else (prefix,),
-                        _kind(context.path.join(start.path, *parts[:depth]), follow, missing), depth)
+                        _kind(context.path.join(start.path, *parts[:depth]), follow, _stand_in(sure, depth < len(parts))), depth)
                     if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts)[1]):
                         yield path, start.path
                         break
@@ -289,7 +293,7 @@ def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iter
                     continue
                 for depth in range(min(len(parts), deepest or len(parts)) if start.path else len(parts), 0, -1):
                     name = parts[depth - 1]
-                    kind = _kind(context.path.join(start.path, *parts[:depth]), False, "f" if sure else None) if start.path else None
+                    kind = start.path and _kind(context.path.join(start.path, *parts[:depth]), False, _stand_in(sure, depth < len(parts)))
                     if ((kind not in ("f", "d") or not kinds or kind in kinds)
                             and all(_picks(values, name, windows=True) for values in names)
                             and (not includes or any(_picks([item], name, windows=False) for item in includes))):

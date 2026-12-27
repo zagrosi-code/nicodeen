@@ -52,6 +52,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
     "find . -name login -prune -exec rm -rf {} +", f"find {WORK}/login -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {{}} +",
     f"rsync -a --delete dist/ {WORK}/", f"rsync -a --delete . {WORK}/login",
+    f"rsync -a --delete host::module {WORK}/login", f"rsync -a --delete rsync://host/module {WORK}/login",
     f"git worktree remove --force {WORK}/login", "git worktree remove -f login", f"git worktree remove {WORK}/login --force",
     f"git -C {WORK} worktree remove --force ./login", f"cd {WORK}/login && git worktree remove --force .",
     f"for w in done login; do git worktree remove --force {WORK}/$w; done",
@@ -94,7 +95,8 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     "find . -name '*.pyc' -delete", "find . -type d -empty -delete", f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec rm -rf {{}} +",
     "find . -path ./.claude -prune -o -type f -name '*.md' -exec rm {} +", "find . -name node_modules -prune -exec rm -rf {} +",
     f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"rm -rf {WORK}/login/.git",
-    f"rsync -an --delete dist/ {WORK}/login/", f"rsync -a --delete node_modules {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
+    f"rsync -an --delete dist/ {WORK}/login/", f"rsync -a --delete node_modules {WORK}/login/", f"rsync -aR --delete dist/ {WORK}/login/",
+    f"rsync -a --delete host::module/dist {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
     f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec git worktree remove --force {{}} \\;", f"find {WORK}/login -type l -delete",
     f"find {WORK}/login -mindepth 1 -type d -exec rm -rf {{}} +",
 ])
@@ -149,7 +151,7 @@ def _state(folder: Path, state: str) -> None:
         git(folder, "checkout", "-q", "--detach")
         made = git(folder, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit-tree", "-p", "HEAD", "-m", "x", "HEAD^{tree}").strip()
         git(folder, "update-ref", "-m", "refresh", "HEAD", made)
-    elif state in ("a merge that Git made alone", "a patch from elsewhere", "a picked commit"):
+    elif state in ("a merge that Git made alone", "a patch from elsewhere", "a picked commit", "a rebased commit"):
         project = folder.parents[2]
         commit(project, "one.md")
         git(project, "checkout", "-q", "-b", "other", "HEAD~1")
@@ -158,7 +160,7 @@ def _state(folder: Path, state: str) -> None:
         (project.parent / "one.patch").write_bytes(git(project, "format-patch", "-1", "--stdout", "main").encode())
         git(folder, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", *{
             "a merge that Git made alone": ["merge", "-q", "--no-edit", "main"], "a picked commit": ["cherry-pick", "main"],
-            "a patch from elsewhere": ["am", "-q", str(project.parent / "one.patch")]}[state])
+            "a rebased commit": ["rebase", "-q", "main"], "a patch from elsewhere": ["am", "-q", str(project.parent / "one.patch")]}[state])
     elif state == "ignored files":
         (folder / "build").mkdir()
         (folder / "build/app.js").write_text("x\n", encoding="utf-8")
@@ -173,7 +175,7 @@ def _state(folder: Path, state: str) -> None:
 @pytest.mark.parametrize("state, said", [
     ("staged", '1 changed file ("new.py")'), ("in a new folder", '1 new file ("notes/a.md")'), ("a commit on no branch", "1 commit on no branch"),
     ("a commit on another branch", None), ("somebody else's commit", None), ("a merge that Git made alone", None),
-    ("a patch from elsewhere", "1 commit on no branch"), ("a picked commit", "1 commit on no branch"),
+    ("a patch from elsewhere", "1 commit on no branch"), ("a picked commit", "1 commit on no branch"), ("a rebased commit", "1 commit on no branch"),
     ("a commit that another tool made", "1 commit on no branch"), ("ignored files", None), ("what tools leave", None), ("files gone", None),
 ])
 def test_only_what_would_be_lost_counts_as_work(guard, worktrees, state, said):
@@ -216,8 +218,10 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     text = judge(guard, repo, commands[0]) or ""
     assert "unsaved work: 1 commit that no remote has. To allow: save it first" in text
     assert "move the folder elsewhere, or commit and push it there; otherwise the user adds" in text and "git worktree remove" not in text
+    git(clone, "config", "log.date", "nonsense")
     for command in ("rm -rf vendored/.git", "find vendored -name .git -exec rm -rf {} +"):
-        assert "unsaved work: 1 commit that no remote has. To allow" in (judge(guard, repo, command) or ""), command
+        assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 commit that no remote has. To allow: save it first in a call '
+                "of its own: commit and push it there; otherwise") in (judge(guard, repo, command) or ""), command
     text = judge(guard, clone, "rm -rf .git") or ""  # Here it is the project itself, which no `allow` may name.
     assert "1 commit that no remote has" in text and "; otherwise the user runs it, or sets rules.delete-outside-project.enabled" in text
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/kept")
@@ -236,6 +240,10 @@ def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_
         git(source, "branch", "-qD", "theirs")
         git(clone, "fetch", "-q", "origin", f"refs/pull/{number}/head:pr-{number}")
         git(clone, "checkout", "-q", f"pr-{number}")
+    git(clone, "checkout", "-q", "main")
+    git(clone, "merge", "-q", "--ff-only", "pr-12")
+    git(clone, "checkout", "-q", "pr-13")
+    assert judge(guard, repo, command) is None
     commit(clone, "mine.txt")
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/mine")
     assert judge(guard, repo, command) is None  # The remote has the one that was made here.
@@ -246,16 +254,21 @@ def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_
     assert "unsaved work: 1 commit that no remote has. To allow" in (judge(guard, repo, command) or "")  # Nothing tells where it came from.
 
 
-@pytest.mark.parametrize("made, counts", [("merge -q --no-edit origin/theirs", False), ("cherry-pick origin/theirs", True), ("revert --no-edit HEAD", True)])
-def test_what_somebody_chose_in_a_clone_counts_and_a_clean_merge_does_not(guard, repo, clone, tmp_path, made, counts):
-    source = tmp_path / "source"
+@pytest.mark.parametrize("made", [
+    "merge -q --no-edit origin/theirs", "cherry-pick origin/theirs", "revert --no-edit HEAD", "rebase -q origin/theirs"])
+def test_what_is_made_in_a_clone_counts_until_it_is_pushed(guard, repo, clone, tmp_path, made):
+    """Also by Git alone: its branches are there to be pushed, and nothing else keeps them."""
+    source, command = tmp_path / "source", "rm -rf vendored"
     git(source, "checkout", "-q", "-b", "theirs")
     commit(source, "theirs.txt")
     git(source, "checkout", "-q", "main")
     commit(source, "ours.txt")
     git(clone, "pull", "-q", "--ff-only")
+    assert judge(guard, repo, command) is None
     git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", *made.split())
-    assert ("unsaved work: 1 commit that no remote has. To allow" in (judge(guard, repo, "rm -rf vendored") or "")) == counts
+    assert "that no remote has. To allow" in (judge(guard, repo, command) or "")
+    git(clone, "push", "-q", "origin", "HEAD:refs/heads/made")
+    assert judge(guard, repo, command) is None
 
 
 def test_a_repository_without_a_remote_counts_once_it_is_no_mere_trial(guard, repo):
@@ -349,6 +362,21 @@ def test_a_file_that_the_project_keeps_as_it_is_would_not_be_lost(forge, guard, 
     assert said in (judge(guard, worktrees, command) or "")  # The project has this file, but not the version staged there.
     monkeypatch.setattr(forge.guard_checkouts, "COMPARED", 1)
     assert '1 changed file and 1 new ("README.md", "test_new.py")' in (judge(guard, worktrees, command) or "")
+
+
+def test_a_find_that_takes_the_worktree_alone_leaves_the_projects_copies(guard, worktrees):
+    for name in ("README.md", "notes.md"):
+        shutil.copyfile(worktrees / WORK / "login" / name, worktrees / name)
+    assert judge(guard, worktrees, "find . -name login -prune -exec rm -rf {} +") is None
+    assert '("README.md", "notes.md")' in (judge(guard, worktrees, "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +") or "")
+
+
+@pytest.mark.parametrize("command, tool", [
+    ("find . -maxdepth 1 -type f -delete", "Bash"), ("find . -maxdepth 1 -type f | xargs rm -f", "Bash"),
+    ("Get-ChildItem . -File | Remove-Item -Force", "PowerShell")])
+def test_the_files_at_the_top_are_a_part_of_a_checkout(guard, repo, command, tool):
+    (repo / "sub/new.txt").write_text("x\n", encoding="utf-8")
+    assert judge(guard, repo, command, tool=tool) is None
 
 
 def test_no_program_runs_that_a_folder_about_to_go_names(guard, repo, clone):
@@ -446,8 +474,9 @@ def test_a_submodule_holds_its_files_and_the_repository_around_it_its_commits(gu
     git(repo, "commit", "-qm", "part")
     git(repo / "part", "checkout", "-q", "--detach")
     commit(repo / "part", "c.txt")
-    commands = "rm -rf part", "git rm -rf part", "git submodule deinit -f part"
-    assert [judge(guard, repo, command) for command in commands] == [None] * 3
+    commands = ("rm -rf part", "git rm -rf part", "git rm -rf 'par*'", "git rm -rf -- .", "cd sub && git rm -rf ../part",
+                "git submodule deinit -f part", "git submodule deinit -f --all")
+    assert [judge(guard, repo, command) for command in commands] == [None] * 7
     (repo / "part/d.txt").write_text("x\n", encoding="utf-8")
     for command in commands:
         assert ('unsaved work: 1 new file ("d.txt"). To allow: save it first in a call of its own: commit it there, on a branch, or delete there, '
@@ -467,6 +496,8 @@ def test_a_linked_worktree_takes_the_commits_of_its_submodules_along(guard, repo
     text = judge(guard, repo, "git worktree remove --force side") or ""
     assert f'it removes "{repo / "side" / "part"}", a checkout with unsaved work: 1 commit that no remote has. ' in text
     assert "To allow: save it first in a call of its own: commit and push it there; otherwise" in text
+    assert judge(guard, repo, "rm -rf side/part") is None  # Then its repository stays with the worktree's.
+    assert "1 commit that no remote has" in (judge(guard, repo, "rm -rf side") or "")
 
 
 def test_no_question_to_git_opens_a_connection(forge, repo, clone):
@@ -479,8 +510,10 @@ def test_no_question_to_git_opens_a_connection(forge, repo, clone):
 @pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
 def test_a_link_into_a_checkout_goes_alone_and_is_no_copy(guard, worktrees):
     (worktrees / "link").symlink_to(WORK + "/login")
+    (worktrees / "trees").symlink_to(WORK)
     (worktrees / "notes.md").symlink_to(WORK + "/login/notes.md")
-    assert judge(guard, worktrees, "rm -rf link") is None
+    assert [judge(guard, worktrees, command) for command in ("rm -rf link", "rm -rf trees")] == [None] * 2
+    assert "1 changed file and 1 new" in (judge(guard, worktrees, "rm -rf trees/login") or "")
     assert '1 changed file and 1 new ("README.md", "notes.md")' in (judge(guard, worktrees, f"rm -rf {WORK}/login") or "")
     for name, place in (("models", worktrees / "sub"), ("lost", worktrees / "nowhere")):
         (worktrees / WORK / "done" / name).symlink_to(place)

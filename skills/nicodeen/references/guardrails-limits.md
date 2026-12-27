@@ -14,11 +14,11 @@ It never gives full protection:
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
 - **Work in other checkouts.** It asks Git for up to 8 seconds, and lets through what it can't tell: names only
-  the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, changes in submodules, repositories whose
-  settings name filters, as git-crypt does, or deeper than one folder below what goes. Part of a checkout,
-  `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, commits Git made alone, such as a
-  clean merge, tagged ones and a clean repository without a remote in its first hour pass. It reads no check in the
-  command, so it refuses `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
+  the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, loose commits over 30 days old,
+  repositories whose settings name filters, as git-crypt does, or deeper than one folder below what goes. Part of a
+  checkout, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean merge on no branch,
+  tagged commits and a clean repository without a remote in its first hour pass. It reads no check in the command, so it
+  refuses `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
@@ -28,7 +28,7 @@ It never gives full protection:
   Where several may win, one elsewhere counts. Prisma, artisan and `manage.py` never read `.env.local`. It reads
   neither SQL files, scripts, a tool's own config such as `database.yml`, secrets managers, requests to a cloud API nor
   a server that SQL switches to, as psql's `\connect` does. It knows common database clients, migration
-  and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
+  and cloud tools, not all. An address on this computer counts as local even when a tunnel leads
   elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and
   a cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
@@ -47,7 +47,7 @@ It never gives full protection:
   change them. `binary-commit` misses files an earlier command in the call writes, commits these commands make
   on their own, and what a commit hook stages.
 - **Git configuration the agent changes** with `git config` or `git remote` counts from the next call. Install
-  trusts `origin` as it stands, so check the `push_allow` it reports. Git can also run programs the repository's
+  trusts `origin` as it stands, so check the `push_allow` it reports. Git can run programs the repository's
   configuration names, such as clean filters, so don't rely on the guard where an untrusted agent could change
   `.git/config`.
 - **The guard itself.** It runs the newest version in its plugin cache folder. The host's plugin commands and
@@ -64,4 +64,4 @@ It never gives full protection:
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still
   holds.
 - Each matched call takes about 0.2 seconds.
-- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents.
+- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents that try.
