@@ -25,6 +25,11 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "a build argument of compose": ({"Dockerfile": IMAGE}, "compose.yml", "services:\n  app:\n    build:\n      context: .\n      args:\n        TOOLS: ruff%s\n", "compose.yml:6 changes TOOLS", "Dockerfile:3"),
     "a build argument in a list": ({"api/Dockerfile": IMAGE}, "docker-compose.yml", "services:\n  app:\n    build:\n      context: ./api\n      args:\n      - TOOLS=ruff%s\n",
                                    "docker-compose.yml:6 changes TOOLS", "api/Dockerfile:3"),
+    "build arguments that an alias stands for": ({"Dockerfile": IMAGE}, "compose.yml", "x-args: &common\n  TOOLS: ruff%s\nservices:\n  app:\n    build:\n      context: .\n      args:\n        <<: *common\n        PORT: 80\n",
+                                                 "compose.yml:2 changes TOOLS", "Dockerfile:3"),
+    "a build argument that compose takes from around": ({"Dockerfile": IMAGE, "compose.yml": "services:\n  app:\n    build:\n      context: .\n      args:\n        TOOLS:\n        PORT: 80\n"}, ".env", "TOOLS=ruff%s\n", ".env:1 changes TOOLS", "Dockerfile:3"),
+    "the environment of a container": ({"Dockerfile": "FROM python:3.13\nCOPY start.sh /\nENTRYPOINT [\"/start.sh\"]\n", "start.sh": SCRIPTED}, "compose.yml", "services:\n  app:\n    build: .\n    environment:\n      TOOLS: ruff%s\n",
+                                       "compose.yml:5 changes TOOLS", "start.sh:2"),
     "a build argument in a script": ({"docker/app.Dockerfile": IMAGE}, "ci/build.sh", 'set -e\ndocker build -f docker/app.Dockerfile \\\n  --build-arg TOOLS="ruff%s" .\n',
                                      "ci/build.sh:3 changes TOOLS", "docker/app.Dockerfile:3"),
     "a build argument of a workflow": ({"Dockerfile": IMAGE}, CI, "steps:\n- uses: docker/build-push-action@v6\n  with:\n    context: .\n    build-args: |\n      TOOLS=ruff%s\n",
@@ -37,6 +42,7 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "a build argument of an editor": ({".devcontainer/Dockerfile": IMAGE}, ".devcontainer/devcontainer.json",
                                       '{\n  "build": {\n    "dockerfile": "Dockerfile",\n    "args": {\n      "TOOLS": "ruff%s"\n    }\n  }\n}\n', ".devcontainer/devcontainer.json:5 changes TOOLS", ".devcontainer/Dockerfile:3"),
     "a build argument for Fly": ({"Dockerfile": IMAGE}, "fly.toml", '[build]\n[build.args]\nTOOLS = "ruff%s"\n', "fly.toml:3 changes TOOLS", "Dockerfile:3"),
+    "a variable of a task file": ({"ci/setup.sh": 'pip install "$@"\n'}, "Taskfile.yml", "vars:\n  TOOLS: ruff%s\ntasks:\n  setup:\n    cmds:\n    - ./ci/setup.sh {{.TOOLS}}\n", "Taskfile.yml:2 changes TOOLS", "ci/setup.sh:1"),
     "a file that a script takes in": ({"setup.sh": "set -e\n. ./.tools.env\npip install $TOOLS\n"}, ".tools.env", 'TOOLS="ruff%s"\n', ".tools.env:1 changes TOOLS", "setup.sh:3"),
     "a file from the folder of the script": ({"ci/setup.sh": 'source "$(dirname "$0")/versions.sh"\nnpm install -g eslint@$ESLINT\n'}, "ci/versions.sh", "ESLINT=9%s\n", "ci/versions.sh:1 changes ESLINT", "ci/setup.sh:2"),
     "a file that another one takes in": ({"ci/setup.sh": ". ci/common.sh\npip install $TOOLS\n", "ci/common.sh": 'here="$(cd "$(dirname "$0")" && pwd)"\n. "$here/versions.env"\n'}, "ci/versions.env",
@@ -117,6 +123,15 @@ def test_a_value_that_is_read_on_the_way(step):
     assert f"{CI}:4 reads tools from Chart.yaml, which changed, by which Dockerfile:3 installs" in said(step(files, {"Chart.yaml": "name: shop\nappVersion: 1.1\n"}))[1]
 
 
+@pytest.mark.parametrize("matrix", ["${{ fromJson(needs.pick.outputs.found) }}", "\n        include: ${{ fromJson(needs.pick.outputs.found) }}"])
+def test_a_matrix_that_a_job_works_out(step, matrix):
+    """No line of the workflow sets `matrix.tool`: the file that the job reads does."""
+    picks = 'jobs:\n  pick:\n    steps:\n    - run: |\n        found=$(jq -c . ci/tools.json)\n        echo "found=$found" >> $GITHUB_OUTPUT\n'
+    files = {"package.json": SHOP, "ci/tools.json": '{"tool": ["ruff"]}\n', CI: f"{picks}  test:\n    strategy:\n      matrix: {matrix}\n    steps:\n    - run: pip install ${{{{ matrix.tool }}}}\n"}
+    lines = said(step(files, {"ci/tools.json": '{"tool": ["ruff", "evil-tool"]}\n'}))[1]
+    assert "installs what it reads from ci/tools.json, which changed" in lines and lines.count("pip install") == 1, lines
+
+
 def test_a_file_whose_name_is_a_word_like_others(step):
     """As the name of a file, `VERSION` counts only where a command reads one."""
     files = {"package.json": SHOP, "Dockerfile": IMAGE, "VERSION": "1.0\n", "setup.sh": "pip install shop==$(cat VERSION)\n", "ci/setup.sh": 'echo VERSION\npip install "$1"\n',
@@ -161,6 +176,9 @@ QUIET = {  # The files before, and what changes in them.
     "paths that a workflow only lists": ({"ci/setup.sh": SCRIPTED, CI: "on:\n  push:\n    paths:\n    - ci/setup.sh\nenv:\n  TOOLS: a\n"}, {CI: "on:\n  push:\n    paths:\n    - ci/setup.sh\nenv:\n  TOOLS: b\n"}),
     "a workflow that another one only names": ({SHARED: CALLED, CI: f"env:\n  tools: a\nsteps:\n- run: cat {SHARED}\n"}, {CI: f"env:\n  tools: b\nsteps:\n- run: cat {SHARED}\n"}),
     "the interpreter for a package": ({"ci/setup.sh": 'pipx install ${PYTHON:+--python "$PYTHON"} ruff\n', CI: "env:\n  PYTHON: a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  PYTHON: b\nsteps:\n- run: ./ci/setup.sh\n"}),
+    "the environment of a container for its image": ({"Dockerfile": "ARG TOOLS=ruff\nRUN pip install $TOOLS\n", "compose.yml": "services:\n  app:\n    build: .\n    environment:\n      TOOLS: a\n"},
+                                                    {"compose.yml": "services:\n  app:\n    build: .\n    environment:\n      TOOLS: b\n"}),
+    "a value that an action keeps": ({CI: "steps:\n- uses: ./.github/actions/setup\n- run: pip install $TOOLS\n", ACTION: "runs:\n  steps:\n  - run: echo $TOOLS\n    env:\n      TOOLS: a\n"}, {ACTION: "runs:\n  steps:\n  - run: echo $TOOLS\n    env:\n      TOOLS: b\n"}),
     "a variable that no image is given": ({"Dockerfile": "RUN pip install $TOOLS\n", CI: "env:\n  TOOLS: a\nsteps:\n- run: docker build .\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: docker build .\n"}),
     "another key of the same file": ({"ci/setup.sh": "pip install ruff==$(jq -r .ruff ci/versions.json)\n", "ci/versions.json": '{\n  "black": "1",\n  "ruff": "2"\n}\n'}, {"ci/versions.json": '{\n  "black": "3",\n  "ruff": "2"\n}\n'}),
     "a file with the name of a key": ({CI: "steps:\n- run: pip install $(cat ci/tools.txt)\n", "ci/tools.txt": "ruff\n", "run": "a\n"}, {"run": "b\n"}),

@@ -84,7 +84,7 @@ GIVEN = re.compile(r"HOME|HOSTNAME|PATH|PWD|RANDOM|TMPDIR|USER|(?:GITHUB|RUNNER)
 PRINTED = re.compile(r"\b(?:echo|printf)[ \t][^\n;&|]*")  # What a script only prints.
 TITLES = re.compile(rf"(?m)^[ \t]*(?:- +)?(?:name|description):.*$|{PRINTED.pattern}")  # Texts for people in a workflow too.
 BINS = re.compile(r'(?m)"bin": \{([^{}]*)\}|^  bin:\n((?:    .*\n?)+)')
-PROGRAM = re.compile(r"""(?m)(?:^|,)\s*"?([\w.@/-]+)"?:""")
+PROGRAM = re.compile(r"""(?m)(?:^|,)[ \t]*"?([\w.@/-]+)"?:""")
 
 
 def may(file: str) -> bool:
@@ -213,7 +213,7 @@ class Commands:
 
     def _short(self, match: re.Match[str]) -> str:
         """An expression as a variable, with the names that lines of its file may set: `tool` for `${{ matrix.tool.name }}` as well as for `${{ steps.pick.outputs.tool }}`."""
-        said = next(filter(None, match.groups()), "").strip()
+        said = next(filter(None, match.groups()), "").strip(" \t.-") or "_"  # In a task file, `{{.TOOL}}` is one.
         word, parts = re.sub(r"\W", "_", said), [(context, path.split(".")[1:]) for context, path in REFERENCE.findall(said) if match.lastindex in (1, 2)]
         names = [(re.sub(r"\W", "_", path[0 if context == "matrix" else -1]), {context, *path[:-1]}) for context, path in parts if context not in ELSEWHERE or "inputs" in path]
         self.names[word], self.wrote[word] = [name for name, _ in names] if parts else [word], match[0]
@@ -257,9 +257,10 @@ class Variables:
                 self.setting[item[1]].append(at)
 
     def used(self, words: str) -> Iterator[str]:
-        """The names that the variables in some words have where they are set."""
+        """The names that the variables in some words have where they are set. Of a matrix that a workflow works out first, no line sets the single ones."""
         for word in VARIABLE.findall(words):
             yield from self.names.get(word, [word])
+            yield from (name for name in ("matrix", "include") if "matrix_" in word and any("$" in self.lines[at] for at in self.setting.get(name, ())))
 
     def signs(self, words: str) -> Iterator[str]:
         """For each variable in some words, a sign of the lines that set it and of the variables in those. Where none does in a way that is known here, the whole file counts."""

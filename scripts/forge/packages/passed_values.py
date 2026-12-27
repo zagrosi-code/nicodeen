@@ -36,8 +36,10 @@ FOUND = [(re.compile(file), set(words.split())) for file, words in (
     (r"(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml", "compose"), (r"docker-bake(?:\.override)?\.(?:hcl|json)", "bake"), (r"package\.json", "npm pnpm yarn bun"))]
 MADE = re.compile(r"(?i)(?:makefile|justfile|\.mk)$")
 ACTION, USES = re.compile(r"(?:^|/)action\.ya?ml$|(?:^|/)\.github/workflows/"), re.compile(r"""\buses:[ \t]*["']?[.$]/([^\s"'@#]+)""")  # Neither an action nor a workflow is run in another way.
+STARTS, CONTAINED = re.compile(r"[ \t]*(?:ENTRYPOINT|CMD)\b"), re.compile(r"\benvironment\b|\benv_file\b|[ \t](?:-e|--env(?:-file)?)[ \t=]")  # What an image runs in the end, and words that give a container variables for that.
 COMPOSE = re.compile(r"(?:^|/)(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$")
-TAKES = re.compile(r"""(?:^|[\s;&|({"'`-])(?:\.|source|call|import|s?include)[ \t]+[^;|&\n\x1f]*$""")  # Where a script takes in another file, up to the name of that.
+# Where a script takes in another file, up to the name of that. A dot does so only where a command begins: `jq . a.json` and `docker build . -f a` say something else.
+TAKES = re.compile(r"""(?:(?:^|[;&|({"'`\x1f]|\b(?:then|do|else|if|RUN)[ \t]|[\w"]:[ \t]|-[ \t])[ \t]*\.|(?:^|[\s;&|({"'`-])(?:source|call|import|s?include))[ \t]+[^;|&\n\x1f]*$""")
 INSIDE = re.compile(r"""(\b(?:export|eval|env)[ \t]+["']?)?(?:\$\(|`)[^()`]*$""")  # A file that a command reads whose output is a value. Behind these words, it is a list of variables.
 DATA, SHARES = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$"), re.compile(r"""\b(?:include|local|template|extends|env[_-]?file)["']?:[ \t]*["']?/?$""")  # Files whose keys are no variables, but where one shares them.
 CALL, AGAIN = re.compile(rf"""["']?[ \t{JOINED}]+([^\n;|&)]*)"""), 4  # The words behind a script, and how often its name may follow in one command: `docker run -v ./setup.sh:/setup.sh image /setup.sh ruff`.
@@ -170,6 +172,9 @@ class _Flow:
             for other, words in homes[folder]:
                 if other not in found and words & file.words:
                     found[other] = []
+        for image in [other for other in found if _file.IMAGE.search(other)] if CONTAINED.search(file.text) and not _file.IMAGE.search(name) else ():
+            starts = self.file(image)
+            found |= {other: [] for other, places in self.named(image).items() if other not in found and any(STARTS.match(starts.text, starts.begin(at)) for at, _ in places)}
         found.pop(name, None)
         return found
 
@@ -196,7 +201,7 @@ class _Flow:
 
     def _asks(self, name: str, end: int) -> str:
         """The file that changed and from which some words of a call come, as in `./setup.sh $(cat VERSION)`."""
-        said = self.file(name).text[end:].partition("\n")[0]
+        said = self.file(name).text[end:end + _file.NEAR].partition("\n")[0]
         return next(iter(self.new("\n".join(map("".join, _file.READS.findall(said))), name)), "")
 
     @functools.cached_property
@@ -216,8 +221,9 @@ class _Flow:
         file, found = self.file(name), {}
         for other, places in self.named(name).items():
             for start, _ in places or [(0, 0)]:
-                begins, ends = file.begin(start), file.text.find("\n", start)
-                before, line = file.text[max(begins, start - _file.NEAR):start], file.text[begins:min(start + _file.NEAR, ends if ends >= 0 else len(file.text))] if places else ""
+                begins = file.begin(start)
+                before = file.text[max(begins, start - _file.NEAR):start]
+                line = before + file.text[start:start + _file.NEAR].partition("\n")[0] if places else ""
                 inside = INSIDE.search(before)
                 if TAKES.search(before) or inside and inside[1] or not inside and _file.WRITES.search(line):
                     found[other] = (file.line(start), None)
@@ -393,7 +399,8 @@ def news(now: _one.Project, before: _one.Project, files: Iterable[str], only: st
                 found[origin].setdefault(flow.file(other).place(line), _shown(flow.file(other), one))
     for origin, places in found.items():
         yield f"{origin.place} {origin.what}, by which {_wording.some(list(places), 3)} {'installs' if len(places) == 1 else 'install'} (`{next(iter(places.values()))}`)"
+    told = {(origin.place.rpartition(":")[0], place) for origin, places in found.items() for place in places}
     for name in flow.near:
         for one, line, other in flow.lists(name):
-            if only in ("", one.ecosystem):
-                yield f"{flow.file(name).place(line)} installs what it reads from {other}, which changed (`{_shown(flow.file(name), one)}`)"
+            if only in ("", one.ecosystem) and (other, place := flow.file(name).place(line)) not in told:
+                yield f"{place} installs what it reads from {other}, which changed (`{_shown(flow.file(name), one)}`)"

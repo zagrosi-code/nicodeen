@@ -31,6 +31,7 @@ WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvaria
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
+ALIAS, ANCHOR = re.compile(r"(?<=\s)\*([\w-]+)"), re.compile(r"(?<=\s)&([\w-]+)")  # Where YAML takes a part from another place, and that place.
 LOOP = r"\b(?:read|mapfile|readarray)\b[^\n;]*\b(?:{0})\b"  # Where a variable gets what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
 NEAR = 1000  # How many signs around a command may belong to it.
@@ -63,8 +64,10 @@ class File:
 
     @functools.cached_property
     def open(self) -> set[str]:
-        """The names that this file leaves to others although it may have a value for them."""
-        return self.commands.given | {name for names in LEFT.findall(self.text) for name in names if name}
+        """The names that this file leaves to others although it may have a value for them. In compose, a key without a value is one."""
+        lines, found = [*self.variables.lines, ""], self.commands.given | {name for names in LEFT.findall(self.text) for name in names if name}
+        return found | {name for name, places in self.variables.setting.items() if self.commands.yaml and any(
+            lines[at].rstrip().endswith(":") and _deep(lines[at + 1]) <= _deep(lines[at]) and not lines[at + 1].lstrip().startswith("- ") for at in places)}
 
     @functools.cached_property
     def arguments(self) -> set[str]:
@@ -172,11 +175,17 @@ class File:
             found.setdefault(" ".join(filter(None, (row for _, row in rows))), (written, rows))
         return found
 
+    @functools.cached_property
+    def building(self) -> str:
+        """What this file says to the images that it has built, with what the aliases in that stand for."""
+        said = " ".join((*TABLE.findall(self.text), *(self.said(at) for key in ARGUMENTS for at in self.variables.setting.get(key, ()))))
+        marks = set(ALIAS.findall(said))
+        return " ".join((said, *(self.said(at) for at, line in enumerate(self.variables.lines) if marks.intersection(ANCHOR.findall(line)))))
+
     def builds_with(self, name: str) -> bool:
         """Whether this file gives a value to an argument of an image."""
-        word = re.compile(rf"\b{re.escape(name)}\b")
-        return (re.search(rf"(?:--build-arg[= \t{JOINED}]+[\"']?|\bargs\.){word.pattern}", self.text) is not None or any(map(word.search, TABLE.findall(self.text)))
-                or any(word.search(self.said(at)) for key in ARGUMENTS for at in self.variables.setting.get(key, ())))
+        word = rf"\b{re.escape(name)}\b"
+        return re.search(rf"(?:--build-arg[= \t{JOINED}]+[\"']?|\bargs\.){word}", self.text) is not None or re.search(word, self.building) is not None
 
 
 def _deep(line: str) -> int:
