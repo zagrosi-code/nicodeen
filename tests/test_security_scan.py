@@ -92,9 +92,9 @@ def listed(report):
       'app.put(`${API}/d`, (req, res) => res.end());\napp.post(ROUTES.pay, (req, res) => res.end());\napp.use("/raw", (req, res) => res.json(1));\napp.use("/log", (req, res, next) => next());\n'},
      "ALL /raw, GET /a, GET /b, GET /fly$/, POST ${ROUTES.pay}, POST /api/c, PUT /api/d"),
     ({"app.js": 'const app = express();\nconst admin = express.Router();\nadmin.get("/users", (req, res) => res.end());\napp.use("/admin", requireAdmin, admin);\n'}, "GET /admin/users asks"),
-    ({"app.ts": 'const app = express();\nconst protectRoute = (req, res, next) => (req.user ? next() : res.sendStatus(401));\nconst basePath = process.env.BASE;\n' + "".join(
-        f'const {name} = express.Router();\n{name}.get("/{name}", (req, res) => res.end());\napp.use({front}, {name});\n' for name, front in (("one", "protectRoute"), ("two", "protectRoute as RequestHandler"), ("three", "[protectRoute, log]"), ("four", "basePath as string")))},
-     "GET /${basePath}/four, GET /one asks, GET /three asks, GET /two asks"),
+    ({"app.ts": 'const app = express();\nconst protectRoute = (req, res, next) => (req.user ? next() : res.sendStatus(401));\nconst basePath = process.env.BASE;\nconst apiPath = (name) => `/api/${name}`;\n' + "".join(
+        f'const {name} = express.Router();\n{name}.get("/{name}", (req, res) => res.end());\napp.use({front}, {name});\n' for name, front in (("one", "protectRoute"), ("two", "protectRoute as RequestHandler"), ("three", "[protectRoute, log]"), ("four", "basePath as string"), ("five", '[apiPath("five"), "/old"]')))},
+     'GET /${apiPath("five")}/five, GET /${basePath}/four, GET /old/five, GET /one asks, GET /three asks, GET /two asks'),
     ({"app.js": 'const app = express(), api = new Router({ prefix: "/api" });\napi.get("/me", (req, res) => res.end());\napp.use("/v1", api);\napp.use(["/v2", "/v3"], requireUser, api);\n'},
      "GET /v1/api/me, GET /v2/api/me asks, GET /v3/api/me asks"),
     ({"src/orders.ts": 'export default async function orders(app: FastifyInstance) {\n  app.route({\n    method: ["POST", "PUT"],\n    url: "/pay",\n    async handler(req) { return 1; },\n  });\n'
@@ -129,6 +129,7 @@ def listed(report):
     ({"web.py": 'from aiohttp import (\n    hdrs,\n    web,\n)\n\nfor method in METHODS:\n    app.router.add_route(method, BASE + "/all", forward)\napp.router.add_route(hdrs.METH_POST, ORDERS, add)\napp.router.add_route(hdrs.METH_ANY, "/any", any)\napp.router.add_route("get", "/low", low)\n',
       "shop.py": 'app = Flask(__name__)\napp.add_url_rule("/some", view_func=some, methods=SOME)\n'}, "ALL ${BASE}/all, ALL /any, ALL /some, GET /low, POST ${ORDERS}"),
     ({"app.py": 'bp = Blueprint("bp", __name__, url_prefix="/v1")\nif DEBUG: bp.add_url_rule("/orders", view_func=orders)\nrule = bp.add_url_rule("/lines", view_func=lines)\n(bp\n .add_url_rule("/late", view_func=late))\n'}, "ALL /v1/late, ALL /v1/lines, ALL /v1/orders"),
+    ({"routes.py": 'def includeme(config):\n    config.add_route("new", "/new", request_method="POST")\n'}, "POST /new"),
     ({"main.py": 'import aiohttp\nimport falcon.asgi\n\nHEALTH = "/health"\napp = falcon.asgi.App()\napp.add_route(HEALTH, Health())\n'}, "ALL /health"),
     ({"web.py": 'web = Blueprint("web", __name__)\n\n\n@web.route("/orders")\n@login_required\ndef orders():\n    pass\n', "mock.py": 'mock = Flask(__name__)\n\n\n@mock.route("/charges", methods=["POST"])\ndef charge():\n    pass\n\n\n@mock.patch("/charges/<id>")\ndef change(id):\n    pass\n'},
      "GET /orders asks, PATCH /charges/<id>, POST /charges"),
@@ -196,10 +197,11 @@ def listed(report):
     ({"shop/apps.py": 'class Shop(AppConfig):\n    def get_urls(self):\n        return [\n            path("cart/", self.cart_view.as_view()),\n            path("mine/", login_required(self.mine_view.as_view())),\n        ]\n'}, "ALL /cart/, ALL /mine/ asks"),
     ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n\tg.Match(verbs, "/any", any)\n}\n',
       "some.go": 'package a\n\nfunc some() {\n\tr := gin.New()\n\tr.Match(verbs, "/some", some)\n}\n',
+      "safe.go": 'package a\n\nfunc safe(router *gin.Engine, conf *Config) {\n\trouter.Match(getHead, conf.BaseUri("/"), safe)\n}\n\nfunc late() {\n\trouter.Match(MethodsGetHead, Base+"/late", late)\n}\n',
       "asked.go": 'package a\n\nimport "github.com/go-chi/chi/v5"\n\nfunc known(r chi.Router, req *http.Request) bool {\n\treturn r.Match(chi.NewRouteContext(), req.Method, req.URL.Path)\n}\n',
       "rules/rules.go": 'package rules\n\nfunc allowed(rules []Rule, method, path, role string) bool {\n\tfor _, r := range rules {\n\t\tif r.Match(method, path, role) {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n',
       "asked/mux.go": 'package asked\n\nfunc known(r *mux.Router, req *http.Request) bool {\n\tvar found mux.RouteMatch\n\treturn r.Match(req, &found)\n}\n'},
-     "ALL /any, ALL /some, GET /health, GET /open/a, HEAD /health, POST /user asks"),
+     'ALL ${Base}/late, ALL ${conf.BaseUri("/")}, ALL /any, ALL /some, GET /health, GET /open/a, HEAD /health, POST /user asks'),
     ({"web.go": 'func routes(m *web.Router) {\n\tm.Group("/orders", func() {\n\t\tm.Get("/{id}", show)\n\t\tm.Combo("/{id}/lines").Get(lines).Post(add)\n\t}, requireUser)\n\tm.Group("/open", func() {\n\t\tm.Combo("/b", requireAdmin).Delete(drop)\n\t\tm.Get("/a", list)\n\t})\n'
       '\tm.Methods("GET, HEAD", "/health", health)\n\tm.Methods("PUT", "/all", requireAdmin, all)\n\tm.Methods(someOf, "/any", any)\n\tm.Methods(http.MethodPut, "/set", set)\n}\n'},
      "ALL /any, DELETE /open/b asks, GET /health, GET /open/a, GET /orders/{id} asks, GET /orders/{id}/lines asks, HEAD /health, POST /orders/{id}/lines asks, PUT /all asks, PUT /set"),

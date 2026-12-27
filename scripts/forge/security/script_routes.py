@@ -165,7 +165,7 @@ def _acts(sources: Sources, name: str, code: Code, span: tuple[int, int]) -> boo
     if code.bare[span[0]] == "[":  # The first of a list says what all of it is, `app.use([protectRoute, log], orders)`.
         return any(_acts(sources, name, code, one) for one in code.parts(span[0])[:1])
     word = PLAIN.match(code.bare, *span)
-    place = sources.place(word[0], name, span[0]) if word else None
+    place = sources.place(word[0], name, span[0]) if word and not _meanings.CALLED.match(code.bare, word.end()) else None  # What a call gives can be an address.
     return bool(place) and made_there(sources.read(place[0]), place[1]) is None
 
 

@@ -165,7 +165,8 @@ MARKED = {
     **{f"an own function that hands a router its options, {how}": (koa("const { createRouter } = require('./lib');\nconst router = createRouter();\nrouter.get('/open', list);\n", lib=f"const Router = require('@koa/router');\nconst options = {{ prefix: '/api' }};\n{text}exports.createRouter = createRouter;\n"), "GET /open") for how, text in (
         ("by name", "const createRouter = () => new Router(options);\n"), ("spread", "function createRouter() {\n  const router = new Router({ ...options, strict: true });\n  return router;\n}\n"))},
     **{f"an address that is put together, {how}": ({"package.json": EXPRESS, "app.js": f"const express = require('express');\nconst {{ version }} = require('./version');\nconst app = express();\nconst orders = express.Router();\norders.get('/open', list);\nconst base = {value};\napp.use(base, orders);\napp.listen(3000);\n"}, "GET /open") for how, value in (
-        ("of a text and a name", "'/api' + version"), ("as a pattern", "/^\\/(shop|store)/"), ("out of a list", "['/a', '/b'][version]"))},
+        ("of a text and a name", "'/api' + version"), ("as a pattern", "/^\\/(shop|store)/"), ("out of a list", "['/a', '/b'][version]"),
+        ("in brackets", "(process.env.BASE || '').replace(/\\/$/, '')"), ("out of an object", "{ a: '/a', b: '/b' }[version]"))},
     "an own class of FastAPI that hands on options": ({"main.py": FAST + "OPTIONS = {'prefix': '/api'}\nclass ShopRouter(APIRouter):\n    def __init__(self):\n        super().__init__(**OPTIONS)\n" + OWN}, "GET /shop/open"),
 }
 

@@ -20,7 +20,7 @@ FURTHER = re.compile(r"\s*@")
 ROUTED = {**{verb: METHODS[verb] for verb in ("get", "post", "put", "patch", "delete")}, "route": "GET", "api_route": "GET", "websocket": "WEBSOCKET", "on_request": "onRequest", "on_call": "onCall"}
 ADDED = re.compile(r"(?<!\bdef )(?<!\bclass )\b(?:add_url_rule|add_api_route|add_api_websocket_route|add_websocket_route|add_resource|add_route|add_view|web\.(?:route|view)|(?:WebSocket|API)?Route|(?:add_|web\.)(?P<verb>get|post|put|patch|delete|head|options))(?P<open>\()")
 ON = re.compile(r"(?P<marks>@)?(?P<on>(?:\w+\s*\.\s*)*)\Z")  # What a call stands on, `return router.add_api_route(…)`, and whether that marks a function.
-HTTP_METHODS = re.compile(r"methods?\s*=(?!=)")
+HTTP_METHODS = re.compile(r"(?:request_)?methods?\s*=(?!=)")
 VERBS = re.compile(r"(?:[\"']|\.(?=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b)|\bMETH_(?!ANY\b))([A-Z]{3,}|get|head|post|put|patch|delete|options)\b")
 OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
 NAMED_ROUTER = re.compile(r"(?i:app|api|bp|blueprint|router)\.\Z")

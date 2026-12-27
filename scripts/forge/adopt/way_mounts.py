@@ -90,9 +90,11 @@ class Mounts(GoMounts):
         code = self.sources.read(file)
         if code.bare[start] == "[":  # `app.use([signedIn, log], orders)`
             return all(self._runs(file, *one, steps) for one in code.parts(start))
-        word = None if _held_members.FUNCTION.match(code.bare, start, end) else NAMED.match(code.bare, start, end)
-        if not word or not steps:
-            return bool(steps) and code.bare[start] not in "\"'`/"
+        start += 3 * code.bare.startswith("...", start)  # `app.use(...guards, orders)`
+        function = _held_members.FUNCTION.match(code.bare, start, end)
+        word = None if function else NAMED.match(code.bare, start, end)
+        if not word or not steps:  # `(process.env.BASE || "").replace(/\/$/, "")`, a text and an object are none.
+            return bool(steps and function)
         flat = code.flat(start, end)
         called, dotted = flat[word.end() - start:].strip(), "." in word["word"]
         if place := self.sources.place(word["word"], file, start):
