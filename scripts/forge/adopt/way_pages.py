@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import PurePosixPath
+import itertools
 import re
 
 from ..security import addresses as _addresses
@@ -31,8 +32,9 @@ TAG_END = re.compile(r"[{>]")
 GIVEN = re.compile(r"(?<![\w-])path\s*=\s*(?P<value>[\"'`{])")
 SHOWN = re.compile(r"(?<![\w-])(?:element|[cC]omponent|render|lazy)\s*=")
 BELOW = re.compile(r"\s*(?:\{[^{}]*\}\s*)*<\w*Route\b")
-KEY = re.compile(r"(?<![\w$.])(?:path[\"']?\s*:(?!\s*string\b)(?P<name>\s*[\w$]+(?=\s*[,}]))?|index[\"']?\s*:\s*true\b)")  # A type has `path: string`, and a row of a list `index: number`.
-TAKEN = re.compile(r"\s*(?::[^(){};=]*)?(?:=(?![=>])|[^(){};=]*\)\s*(?::\s*[\w$][^(){};=]*)?(?:=>|\{))")  # What follows `{ path: at, component }` where it only takes both out of something.
+KEY = re.compile(r"(?<![\w$.])(?:path[\"']?\s*:(?!\s*(?:\{|\[?\s*(?:PropTypes|(?:[\w$]+\.)*[sS]tring)\b))(?P<name>\s*[\w$]+(?=\s*(?:[,}]|=(?![=>]))))?|index[\"']?\s*:\s*true\b)")  # A type has `path: string`, what a component takes `path: String`, and a row of a list `index: number`.
+TAKEN = re.compile(r"\s*(?:of\b|(?::(?:[^(){};=\n]|\{[^{}]*\})*+)?=(?![=>]))")  # What follows `{ path: at, component }` where it only takes both out of something: `= props`, `: Props = props`, `of places`.
+BODY = re.compile(r"\s*(?::\s*[\w$][^(){};=]*)?(?:=>|\{)")  # And what follows the brackets around what a function takes.
 ANSWERS = {"element", "Component", "component", "components", "lazy", "loadComponent", "loadChildren"}
 ANSWERED = re.compile(rf"\b(?:{'|'.join(sorted(ANSWERS))})\s*[:(,}}]")
 FILE_ROUTE = re.compile(r"\bcreate(?:Lazy)?FileRoute(?P<open>\()")
@@ -143,12 +145,22 @@ def _objects(project: Project, name: str, code: _scanned_code.Code) -> Iterator[
         above = address(holder) if inside else ""
         return _below(above, project.known("".join(_addresses.addresses(code, *path, True)[:1]), name, path[0]) if path else "")
 
+    def takes(at: int) -> bool:
+        """Whether an object only takes its parts out of something: `({ path: at, component }) => …`, `const { path: at, component } = props`."""
+        for outer in itertools.islice(code.around(at), 8):
+            if code.bare[outer] == "(":
+                if code.bare[max(0, at - 200):at].rstrip()[-1:] in ("(", ",") and BODY.match(code.bare, code.end(outer) + 1):
+                    return True
+                break
+            at = outer
+        return TAKEN.match(code.bare, code.end(at) + 1) is not None
+
     read: dict[int, dict[str, tuple[int, int]]] = {}
     seen = set()
     for key in KEY.finditer(code.bare):
         opening = next(code.around(key.start()), None)
         if (opening is not None and opening not in seen and code.bare[opening] == "{" and entries(opening).keys() & ANSWERS and entries(opening).keys() & {"path", "index"}
-                and not (key["name"] and TAKEN.match(code.bare, code.end(opening) + 1))):
+                and not (key["name"] and takes(opening))):
             seen.add(opening)
             yield address(opening), opening
 
