@@ -79,16 +79,20 @@ def test_guard_fails_closed_at_the_deadline(forge, guard, root, capsys, monkeypa
     assert text.endswith("Not logged: no answer within 0.1 s.")
 
 
-def test_guard_ends_without_an_error_when_the_host_leaves_its_input_open(root):
+@pytest.mark.parametrize("call, answer", [
+    ("guardrails.run_event(sys.argv[1], deadline=1)", "no answer within 1 s."),
+    ("entrypoint.guard_unavailable(1)", "nicodeen's runtime files fail their integrity check."),
+])
+def test_guard_ends_without_an_error_when_the_host_leaves_its_input_open(root, call, answer):
     """Codex reads an answer only when the hook ends well, and the guard's reader still waits for more input then."""
     program = ("import sys\nfrom forge_test_helpers import SCRIPT\nfrom runtime_support import load_runtime\n"
-               "sys.exit(load_runtime(SCRIPT).guardrails.run_event(sys.argv[1], deadline=1))")
+               f"sys.exit(load_runtime(SCRIPT).{call})")
     with subprocess.Popen([sys.executable, "-c", program, str(root)], cwd=ROOT / "tests", stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as hook:
         hook.stdin.write(json.dumps(bash("rm -rf ~", root)).encode())
         hook.stdin.flush()
         assert hook.wait(CLI_TIMEOUT_SECONDS) == 0, hook.stderr.read().decode()
-        assert "no answer within 1 s." in reason(json.loads(hook.stdout.read()))
+        assert answer in reason(json.loads(hook.stdout.read()))
 
 
 @UNKNOWN_HOME

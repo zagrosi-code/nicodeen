@@ -18,7 +18,7 @@ or remove it. Guardrails are off until you ask, and they are not a sandbox.
 
 | Rule | Blocks |
 | --- | --- |
-| `delete-outside-project` | Recursive or forced deletes of the project root, the home folder or anything else outside the project, except in a temp folder |
+| `delete-outside-project` | Recursive or forced deletes of the project root, the home folder or anything else outside the project, except in a temp folder; also of a worktree or clone with unsaved work |
 | `push-remote` | A `git push` to a repository you have not listed |
 | `force-push-default` | Forcing or deleting the remote's default branch |
 | `secret-read` | Reading `.env` files, private keys and credential files. Samples such as `.env.example` pass |
@@ -26,10 +26,14 @@ or remove it. Guardrails are off until you ask, and they are not a sandbox.
 | `guard-tamper` | Changing the guardrails file or hook settings |
 | `wipe-data` | Dropping or emptying a database on another computer, or destroying cloud resources, as `terraform destroy` does |
 
-Deletes inside the project pass, such as `rm -rf src`. Turn on [undo](/undo#turn-it-on) as well to get
-those files back.
+Other deletes inside the project pass, such as `rm -rf src`. Turn on [undo](/undo#turn-it-on) as well to
+get those files back.
 
-A blocked call tells the agent which rule stopped it and what would allow it:
+Before a worktree or clone goes, also by `git worktree remove --force` or `git clean -ffdx`, the hook asks Git
+what is in it. With changed files, or commits found nowhere else, it stays, and the agent reads how to save
+them.
+
+A blocked call names the rule and what would allow it:
 
 ```text
 nicodeen guardrails denied this Bash call:
@@ -49,13 +53,13 @@ python3 "$helper" hooks self-test --host claude --target-dir "$PWD" --pretty
 ```
 
 The first `install` only shows the change. The second adds a `PreToolUse` hook to
-`.claude/settings.json`, or to `.codex/hooks.json`, keeps your other settings, and creates
-`.nicodeen/guardrails.json`, which allows pushes to your `origin` remote. Claude Code runs project hooks
-once you trust the folder. Codex skips a hook until you open `/hooks` and approve it.
+`.claude/settings.json` or `.codex/hooks.json` and creates `.nicodeen/guardrails.json`, which allows pushes
+to your `origin` remote. Claude Code runs project hooks once you trust the folder, Codex once you
+approve them in `/hooks`.
 
-Then commit the rules file and keep the settings file out of Git, because it holds paths from this
-machine. Until you do both, agents cannot run `git stash -u` or `git clean -fd`, which would discard
-them. For Codex, exclude `.codex/hooks.json` instead.
+Then commit the rules file, and keep the settings file out of Git, since it holds this machine's paths.
+Until then, agents cannot run `git stash -u` or `git clean -fd`, which would discard them. For Codex,
+exclude `.codex/hooks.json` instead.
 
 ```bash
 git add .nicodeen/guardrails.json
@@ -81,13 +85,13 @@ Guard rules that denied their probes: binary-commit, delete-outside-project, for
 ```
 
 A last line, `Not called by Claude Code yet: guard`, goes with the agent's next command. If it stays, trust
-the folder or, in Codex, approve the hook in `/hooks`. On `FAIL`, follow `Next action`, usually to run
+the folder or, in Codex, approve the hook in `/hooks`. On `FAIL`, follow `Next action`, usually
 `hooks install` again.
 
 ## Allow a blocked command
 
 Edit `.nicodeen/guardrails.json` yourself, because agents cannot. Add the value that the denial names to
-its rule's `allow` list, then ask the agent to repeat the command. The next call reads the new file.
+its rule's `allow` list, then ask the agent to repeat the command.
 
 ```json
 {
@@ -101,9 +105,8 @@ its rule's `allow` list, then ask the agent to repeat the command. The next call
 }
 ```
 
-Run the self-test again to check that the hook can read the file. An unknown key or invalid JSON switches
-off every exception. Denials then add a `config ignored:` line that names the problem, and the self-test
-fails.
+Then run the self-test again. It fails on an unknown key or invalid JSON, which switches off every exception
+and adds a `config ignored:` line to denials.
 
 ## Turn off one rule
 
@@ -126,17 +129,16 @@ without `push-remote` every push is blocked.
 tail -n 5 .nicodeen/guardrails/denials.jsonl
 ```
 
-The log starts with the first denial. Each line holds the time, host, session, tool, folder, rules and a
-redacted copy of the input. With [project hooks](/hooks) installed for a plan, the log sits in that plan's
-folder.
+The log starts with the first denial. Each line holds the time, host, session, tool, folder, rules and
+redacted input. With [project hooks](/hooks) installed for a plan, the log sits in that plan's folder.
 
 ## Keep guardrails through updates
 
 The hook runs the newest copy of nicodeen that the host has installed, so an update needs no reinstall and
 no new approval in Codex.
 
-Only a hook that a version before 0.9.13 installed needs [one reinstall](#install-guardrails-yourself): its
-self-test says `differs from what this nicodeen installs`. Your rules file stays as it was.
+Only a hook from before 0.9.13 needs [one reinstall](#install-guardrails-yourself): its self-test says
+`differs from what this nicodeen installs`.
 
 ## Remove guardrails
 
@@ -145,12 +147,11 @@ helper=$(command ls -t ~/.claude/plugins/cache/zagrosi/nicodeen/*/scripts/zagros
 python3 "$helper" hooks uninstall --host claude --target-dir "$PWD" --guardrails
 ```
 
-Run it yourself: agents can't. The rules file and the log stay. Without `--guardrails`, this removes every
-nicodeen hook for that host. For Codex, write `~/.codex` and `--host codex`.
+Run it yourself: agents can't. The rules file and the log stay. Without `--guardrails`, every nicodeen hook
+for that host goes. For Codex, write `~/.codex` and `--host codex`.
 
 Do this before you uninstall nicodeen: a hook without a copy to run blocks every call it checks and says
-`nicodeen guard hook failed`. To end that, reinstall nicodeen or delete the hook's entry from the settings
-file yourself.
+`nicodeen guard hook failed`. To end that, reinstall nicodeen or delete the hook's entry from the settings.
 
 ## Know the limits
 
