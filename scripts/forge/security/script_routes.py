@@ -38,6 +38,7 @@ LISTED = re.compile(r"[\[,]\s*(?P<open>\{)(?=[^{}]*\bmethod\s*:)")  # An entry o
 HANDLED = re.compile(r"\bhandler\b")
 OBJECT = re.compile(r"\(\s*(?=\{)")  # `createRoute({`
 FURTHER = re.compile(r"(?<![\w$.])[\w$.]+\s*\(\s*\{[^{}]*\.\.\.")  # `v1({ method: "get", ...options })`, which may change the path.
+WRAPPED = re.compile(r"\bcreateRoute\s*\(\s*[\w$.]+\s*\(|\.\.\.\s*[\w$.]+\s*\(\s*[A-Za-z_$][\w$]*\s*\)")  # `createRoute(v1({ … }))`, and `createRoute({ ...v1(options) })`
 VERB = re.compile(r"(?:\s*:)?\s*[\"'`](\w+)")
 OWN_PATH = re.compile(r"\bpath\b(?!\s*:\s*(?:string|[A-Z](?:\w*[a-z]\w*)?)\s*[;,}])")  # `{ ...options, path: `/v1${options.path}` }`, and not the type `{ path: P }`.
 HELD = re.compile(r"\$\{\s*(?!(?:process|import\.meta)\.env\b)([\w$]+)")
@@ -141,8 +142,8 @@ def _entry(code: Code, span: tuple[int, int]) -> tuple[list[tuple[str, str]], li
 
 def _described(sources: Sources, name: str, code: Code, span: tuple[int, int]) -> list[tuple[str, str]]:
     """The method and the address of what `openapi` of Hono is given: `createRoute({ method: "get", path: "/orders", … })`, or a name for it. A function of the
-    project can put the method in, `getRoute({ path: "/orders" })`. One that also speaks of the path or of other methods, `v1(createRoute({ … }))`, and a name that may
-    mean something else here than in the file where the route is written, say nothing."""
+    project can put the method in, `getRoute({ path: "/orders" })`. One that also speaks of the path or of other methods, `v1(createRoute({ … }))`, or hands
+    that on, and a name that may mean something else here than in the file where the route is written, say nothing."""
     made = sources.definition(code.bare[slice(*span)], name, span[0])
     there, start = (sources.read(made.file), made.start) if made.file else (code, span[0])
     end = start + len(there.block(start)) if made.file else span[1]
@@ -151,7 +152,7 @@ def _described(sources: Sources, name: str, code: Code, span: tuple[int, int]) -
     call = OBJECT.search(there.bare, start, end)
     given = start if there.bare.startswith("{", start) else call.end() if call else None  # `openapi({ method: "get", … }, list)`
     path = there.setting(given, "path")[0] if given is not None else None
-    if not path or OWN_PATH.search(helper.bare) or "createRoute" not in helper.bare and FURTHER.search(helper.bare):
+    if not path or OWN_PATH.search(helper.bare) or (WRAPPED if "createRoute" in (said := there.bare[start:given] + helper.bare) else FURTHER).search(said):
         return []
     method, others = there.entries(given).get("method"), [match.end() for match in re.finditer(r"\bmethod\b", helper.bare)]
     verb = VERB.match(there.text, *method) if method else VERB.match(helper.text, others[0]) if len(others) == 1 else None
