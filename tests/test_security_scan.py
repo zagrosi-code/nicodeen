@@ -197,11 +197,11 @@ def listed(report):
     ({"shop/apps.py": 'class Shop(AppConfig):\n    def get_urls(self):\n        return [\n            path("cart/", self.cart_view.as_view()),\n            path("mine/", login_required(self.mine_view.as_view())),\n        ]\n'}, "ALL /cart/, ALL /mine/ asks"),
     ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n\tg.Match(verbs, "/any", any)\n}\n',
       "some.go": 'package a\n\nfunc some() {\n\tr := gin.New()\n\tr.Match(verbs, "/some", some)\n}\n',
-      "safe.go": 'package a\n\nfunc safe(router *gin.Engine, conf *Config) {\n\trouter.Match(getHead, conf.BaseUri("/"), safe)\n}\n\nfunc late() {\n\trouter.Match(MethodsGetHead, Base+"/late", late)\n}\n',
+      "safe.go": 'package a\n\nfunc safe(router *gin.Engine, conf *Config) {\n\trouter.Match(MethodsGetHead, conf.BaseUri("/"), safe)\n}\n\nfunc fits(ctx context.Context, kind, name string) bool {\n\tm := match.New()\n\treturn m.Match(ctx, kind, name)\n}\n',
       "asked.go": 'package a\n\nimport "github.com/go-chi/chi/v5"\n\nfunc known(r chi.Router, req *http.Request) bool {\n\treturn r.Match(chi.NewRouteContext(), req.Method, req.URL.Path)\n}\n',
       "rules/rules.go": 'package rules\n\nfunc allowed(rules []Rule, method, path, role string) bool {\n\tfor _, r := range rules {\n\t\tif r.Match(method, path, role) {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false\n}\n',
       "asked/mux.go": 'package asked\n\nfunc known(r *mux.Router, req *http.Request) bool {\n\tvar found mux.RouteMatch\n\treturn r.Match(req, &found)\n}\n'},
-     'ALL ${Base}/late, ALL ${conf.BaseUri("/")}, ALL /any, ALL /some, GET /health, GET /open/a, HEAD /health, POST /user asks'),
+     'ALL ${conf.BaseUri("/")}, ALL /any, ALL /some, GET /health, GET /open/a, HEAD /health, POST /user asks'),
     ({"web.go": 'func routes(m *web.Router) {\n\tm.Group("/orders", func() {\n\t\tm.Get("/{id}", show)\n\t\tm.Combo("/{id}/lines").Get(lines).Post(add)\n\t}, requireUser)\n\tm.Group("/open", func() {\n\t\tm.Combo("/b", requireAdmin).Delete(drop)\n\t\tm.Get("/a", list)\n\t})\n'
       '\tm.Methods("GET, HEAD", "/health", health)\n\tm.Methods("PUT", "/all", requireAdmin, all)\n\tm.Methods(someOf, "/any", any)\n\tm.Methods(http.MethodPut, "/set", set)\n}\n'},
      "ALL /any, DELETE /open/b asks, GET /health, GET /open/a, GET /orders/{id} asks, GET /orders/{id}/lines asks, HEAD /health, POST /orders/{id}/lines asks, PUT /all asks, PUT /set"),

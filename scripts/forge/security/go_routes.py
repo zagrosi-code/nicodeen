@@ -22,7 +22,7 @@ GO_ON = re.compile(rf"(?<![\w.)\]])(?P<on>[A-Za-z_]\w*(?:\.\w+)*?)(?=\s*\.\s*(?:
 GO_ROUTERS = re.compile(r"^(?:r|e|g|api|v\d|app|mux|http|router|\w*(?:[rR]outer|[gG]roup|[mM]ux))$")
 GO_METHOD = re.compile(r"^(?:\w+\.Method([A-Z][a-z]+)|\"([A-Z]+)\")$")
 GO_PUT = re.compile(r"\A\$\{(?:\w+\.Method([A-Z][a-z]+)|[\w.]+)\}\s+(?=\S)")  # `mux.HandleFunc(http.MethodPost+" /orders", add)`
-GO_SEVERAL = re.compile(r"\[\]string\b|[\w.]*(?i:methods|verbs)\w*\Z")  # What gin's and Echo's `Match` takes first. A rule for who may do what has one as well: `rule.Match(method, path, role)`.
+GO_SEVERAL = re.compile(r"\[\]string\b|[\w.]*(?i:methods|verbs)\w{0,40}\Z")  # What gin's and Echo's `Match` takes first. A rule for who may do what has one as well: `rule.Match(method, path, role)`.
 GO_NAMED = re.compile(r"\"([A-Za-z]+)\"|\bMethod([A-Z][a-z]+)\b")
 GO_ADDS = re.compile(r"labstack/echo|gofiber/fiber")  # Whose routers have an `Add(method, path, handler)`. A cache has one as well.
 GO_WRITTEN = re.compile(r"([A-Z]+)[ \t]+(?=\S)")  # Go's own server: "DELETE /orders/{id}".
@@ -133,7 +133,7 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             verbs = re.findall(r"[A-Z]+", text[slice(*spans[0])] if text[spans[0][0]] in "\"`" else "") if several else [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
                 [(word or verb).upper() for word, verb in GO_NAMED.findall(text, *spans[0])] if link == "Match" else [])
             if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])) or link == "Match" and (
-                    len(spans) < 3 or "go-chi/chi" in text or not verbs and not scope.end and not GO_SEVERAL.match(bare, *spans[0]) and not re.match(r"[\"`]/", text[slice(*spans[1])])):
+                    len(spans) < 3 or "go-chi/chi" in text or not verbs and not GO_SEVERAL.match(bare, *spans[0]) and not re.match(r"[\"`]/", text[slice(*spans[1])])):
                 continue  # A cache has an `Add` as well, and chi and gorilla ask with `Match` whether a route is there.
             rest = spans[1:] if verbs or several or link in ("Handle", "Add", "Match", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
             found = [path] if path is not None and rest else addresses(code, *rest[0], known or link in ("Handle", "HandleFunc") and (match["on"] == "http" or bare[rest[0][0]] in "\"`")) if len(rest) > 1 else []
