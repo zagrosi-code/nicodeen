@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 from collections import defaultdict, deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from typing import NamedTuple
 
 from ..changes import provenance as _provenance
@@ -42,6 +42,7 @@ COMPOSE = re.compile(r"(?:^|/)(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$")
 TAKES = re.compile(r"""(?:(?:^|[;&|({"'`\x1f]|\b(?:then|do|else|if|RUN)[ \t]|[\w"]:[ \t]|-[ \t])[ \t]*\.|(?:^|[\s;&|({"'`-])(?:source|call|import|s?include))[ \t]+[^;|&\n\x1f]*$""")
 INSIDE = re.compile(r"""(\b(?:export|eval|env)[ \t]+["']?)?(?:\$\(|`)[^()`]*$""")  # A file that a command reads whose output is a value. Behind these words, it is a list of variables.
 DATA, SHARES = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$"), re.compile(r"""\b(?:include|local|template|extends|env[_-]?file)["']?:[ \t]*["']?/?$""")  # Files whose keys are no variables, but where one shares them.
+ASKED = re.compile(r"(?i)dependenc|packagemanager|\brequires\b(?!-)")  # What a manifest asks for by these names is looked up anyway.
 CALL, AGAIN = re.compile(rf"""["']?[ \t{JOINED}]+([^\n;|&)]*)"""), 4  # The words behind a script, and how often its name may follow in one command: `docker run -v ./setup.sh:/setup.sh image /setup.sh ruff`.
 UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
 PLACES = (*_registries.FILES, "ci/*", "*/ci/*", "tools/*", "*/tools/*", "*.githooks/*", "*.hcl", "*Vagrantfile")
@@ -87,11 +88,12 @@ class _Flow:
         self.named, self.takes, self.calls, self.like, self.new, self.asks, self.gives, self.had = map(functools.cache, (
             self._named, self._takes, self._calls, self._like, self._new, self._asks, self._gives, self._had))
 
-    def _read(self, name: str, old: bool = False) -> _file.File:
+    def _read(self, name: str, old: bool = False, data: bool = False) -> _file.File:
+        """A file with its commands, or as data, since those of a `package.json` are only its scripts."""
         if old and name not in self.touched:
             return self.file(name)
         try:
-            return _file.File(name, _locks.decoded((self.before if old else self.now).data(name, _locks.LARGEST)))
+            return _file.File(f"{name}5" if data else name, _locks.decoded((self.before if old else self.now).data(name, _locks.LARGEST)))
         except (OSError, ValueError):
             return _file.File(name, "")  # It is not there, or it is no text.
 
@@ -188,18 +190,25 @@ class _Flow:
         return ["/".join(max(found, key=len))] if found else []
 
     def _new(self, text: str, name: str) -> list[str]:
-        """The files that changed and from which some words of a file read something new. Where they name keys of a data file, only the values of those count."""
-        found, variables = [], self.file(name).variables
-        names = "\n".join((text, *(self.file(name).said(at) for used in variables.used(text) for at in variables.setting.get(used, ()))))  # A variable can stand for the file.
+        """The files that changed and from which some words of a file read something new."""
+        found, file = [], self.file(name)
+        names = "\n".join((text, *(said for used in file.variables.used(text) for said in file.rows(used)), *(file.functions.get(word, "") for word in set(re.findall(r"[\w-]+", text)))))  # A variable or a function can stand for the file.
         others = self._find(names, posixpath.dirname(name), read=True)
         elsewhere = {token.rpartition("/")[2] for token in PATH.findall(names)} - set(map(posixpath.basename, others))  # Such as `/tmp/tools.txt`, where an image has a copy.
         for other in (*others, *(other for other in self.named(name) if posixpath.basename(other) in elsewhere)):
-            if other in self.touched and other != name and not (_files.manifest(other) or _files.lockfile(other)):
-                now, old = self.file(other), self.old(other)
-                keys = {word.replace("-", "_") for word in re.findall(r"[\w-]+", text)} & (now.variables.setting.keys() | old.variables.setting.keys()) if DATA.search(other) or not _program(other) else ()
-                if now.text != old.text and (not keys or any(now.values(key).keys() != old.values(key).keys() for key in keys)):
-                    found.append(other)
-        return found
+            if other in self.touched and other != name and not _files.lockfile(other) and self._differs(other, text):
+                found.append(other)
+        return sorted(found)
+
+    def _differs(self, name: str, text: str) -> bool:
+        """Whether a file says something new to some words that read it. Where they name keys of a data file, as in `jq .tools.ruff`, only the values of those count."""
+        data, asks = posixpath.basename(name) == "package.json", _files.manifest(name)
+        now, old = (self._read(name, data=True), self._read(name, True, True)) if data else (self.file(name), self.old(name))
+        if not _more(now.text.split("\n"), old.text.split("\n")) or asks and ASKED.search(text):
+            return False
+        known = now.variables.setting.keys() | old.variables.setting.keys() if data or DATA.search(name) or not _program(name) else set()
+        paths = [keys for path in re.findall(r"[\w-]+(?:\.[\w-]+)*", re.sub(r"""[]["']+""", ".", text)) if path != posixpath.basename(name) and (keys := [key for key in path.replace("-", "_").split(".") if key in known])]
+        return any(_moved(keys, now, old) for keys in paths) if paths or asks else True
 
     def lists(self, name: str) -> Iterator[tuple[_beside.Install, int, str]]:
         """The commands of a file that install what they read from another one that changed, each with its line and the name of that."""
@@ -419,11 +428,27 @@ class _Flow:
 
     def _may(self, name: str, other: str, variable: str) -> bool:
         """Whether a variable may come from a changed file that another one names: a program puts out what it says, or it has a new value for a part of the name, such as for `ruff` of `RUFF_VERSION`."""
-        now, old = self.file(other), self.old(other)
+        now, old, had = self.file(other), self.old(other), self.had(variable)
         if self.takes(name).get(other, (0, None, False))[2] and variable not in now.variables.setting:
             return True
-        keys = {key for part in {variable, *variable.split("_")} for file in (now, old) for key in file.spelled.get(part.lower(), ())}
-        return any(now.values(key).keys() - self.had(variable) != old.values(key).keys() - self.had(variable) for key in keys if key.lower() != "version")
+        keys = {key for part in {variable, *variable.split("_")} for key in now.spelled.get(part.lower(), ())}
+        return any(_more(*(_worth(file, key, had) for file in (now, old))) for key in keys if key.lower() != "version")
+
+
+def _moved(keys: list[str], now: _file.File, old: _file.File) -> bool:
+    """Whether there is a new value under some keys, each of which stands in the table of the one before."""
+    return _more(*(_worth(file, keys[-1]) for file in (now, old))) and all(now.rows(table) != old.rows(table) for table in keys[:-1])
+
+
+def _worth(file: _file.File, key: str, but: Collection[str] = ()) -> list[str]:
+    """The values of a key, place by place, without some."""
+    return [value for value, _, _ in file.each(key) if value not in but]
+
+
+def _more(new: list[str], old: list[str]) -> bool:
+    """Whether anything is new in a list, or has another place in it. Where some only went, nothing is."""
+    rest = iter(old)
+    return not all(one in rest for one in new)
 
 
 def _program(name: str) -> bool:
@@ -432,8 +457,13 @@ def _program(name: str) -> bool:
 
 
 def _shown(file: _file.File, one: _beside.Install) -> str:
-    """A command as it stands in its file."""
-    return _wording.brief(re.sub(r"\$\{(\w+)\}", lambda match: file.commands.wrote.get(match[1], match[0]), one.said[0]), 100)
+    """A command as it stands in its file, up to where the brackets in it close."""
+    begins, ends = one.said.span()
+    said, rest = file.text[begins:ends], file.text[ends:ends + _file.NEAR].partition("\n")[0]
+    while said.count("(") > said.count(")") and ")" in rest:
+        more, _, rest = rest.partition(")")
+        said += more + ")"
+    return _wording.brief(re.sub(r"\$\{(\w+)\}", lambda match: file.commands.wrote.get(match[1], match[0]), said), 100)
 
 
 def news(now: _one.Project, before: _one.Project, files: Iterable[str], only: str = "") -> Iterator[str]:
@@ -457,4 +487,4 @@ def news(now: _one.Project, before: _one.Project, files: Iterable[str], only: st
     for name, one, line, variable, other in flow.unsure():
         if only in ("", one.ecosystem) and (other, place := flow.file(name).place(line)) not in told:
             told.add((other, place))
-            yield f"{place} installs by {variable}, maybe from {other}, which changed (`{_shown(flow.file(name), one)}`)"
+            yield f"{place} installs by {_wording.brief(flow.file(name).commands.wrote.get(variable, variable), 40)}, maybe from {other}, which changed (`{_shown(flow.file(name), one)}`)"

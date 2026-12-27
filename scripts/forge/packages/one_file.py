@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import contextlib
 import functools
+import itertools
 import json
 import posixpath
 import re
@@ -25,12 +26,15 @@ WORDS = {*"123456789", *ALL}
 # A name that a file leaves to others, although it has a value for it: an argument of an image, `?=` of make, or a test whether it is set.
 LEFT = re.compile(r"""\bARG[ \t]+(\w+)|(?<![\w.$-])(\w+)[ \t]*\?=|-[zn][ \t]+["']?\$\{?(\w+)|\b(?:ifn?def|defined)[ \t]+(\w+)""")
 NEXT = re.compile(rf"""(?<![ \t{JOINED},{{])[ \t{JOINED},{{]+(?:--?[\w-]+[= \t]+)?["']?[A-Za-z_][\w.-]*["']?[ \t]*(?:=(?!=)|:[ \t])""")  # Where the next name is set on a line.
-READS = re.compile(r"(?:(?<!\$)\$+|<)\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
+_FLAT = r"[^()\n]*"
+_DEEP = rf"{_FLAT}(?:\({_FLAT}(?:\({_FLAT}(?:\({_FLAT}\){_FLAT})*\){_FLAT})*\){_FLAT})*"  # With up to three pairs of brackets inside each other, as in `print(json.load(open("a.json")))`.
+READS = re.compile(rf"(?:(?<!\$)\$+|<)\(({_DEEP})|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
 KEEPS = re.compile(r"(?i)\bget-content\b|\bfor[ \t]+/f\b")  # Where all of a line is about the value.
 WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvariable|exportVariable|setOutput")  # By this, a workflow goes on with a value.
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
+FUNCTION, SEVERAL = re.compile(r"(?m)^([ \t]*)(?:function[ \t]+)?([\w-]+)[ \t]*\(\)[^\n]*"), re.compile(r"""\w<<["']?(\w+)""")  # Where a function of a script begins, and a value for GitHub that goes on up to this word.
 ALIAS, ANCHOR = re.compile(r"(?<=\s)\*([\w-]+)"), re.compile(r"(?<=\s)&([\w-]+)")  # Where YAML takes a part from another place, and that place.
 LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
@@ -126,15 +130,30 @@ class File:
         """What a line that sets a variable says, up to its end."""
         return " ".join(line for _, line in self.variables.value(at))
 
+    def rows(self, name: str) -> set[str]:
+        """What the lines say that set a variable, each up to its end."""
+        return {self.said(at) for at in self.variables.setting.get(name, ())}
+
     def _uses(self, name: str) -> set[str]:
         """The variables in the value that this file gives to one."""
-        return {used for at in self.variables.setting.get(name, ()) for used in self.variables.used(self.said(at))}
+        return {used for said in self.rows(name) for used in self.variables.used(said)}
+
+    @functools.cached_property
+    def functions(self) -> dict[str, str]:
+        """The functions of a script, each up to the bracket that closes it."""
+        found = {}
+        for match in FUNCTION.finditer(self.text):
+            ends = -1 if match[0].rstrip().endswith("}") else self.text.find(f"\n{match[1]}}}", match.end(), match.end() + BODY)
+            found[match[2]] = self.text[match.start():max(ends, match.end())]
+        return found
 
     def read(self, at: int) -> str:
         """The words of the commands by whose output a line sets a variable."""
         line = self.variables.lines[at]
         if KEEPS.search(line):
             return line
+        if several := SEVERAL.search(line):
+            return "\n".join(itertools.takewhile(lambda below: several[1] not in below, self.variables.lines[at + 1:at + _beside.LONGEST]))
         return "\n".join(map("".join, READS.findall(self.said(at)))) if re.search(r"\$\(|[`<]", line) else ""
 
     def reads(self) -> Iterator[tuple[_beside.Install, int, list[str]]]:
@@ -145,11 +164,14 @@ class File:
             if not (said["own"] or said["one"] or said["adds"]):  # Behind a program that is run stand words for that one.
                 begins, ends = text.rfind("\n", 0, said.start()) + 1, text.find("\n", said.start())
                 ahead = PARTS.split(text[max(begins, said.start() - NEAR):said.start()])[-1]
-                found += map("".join, READS.findall(PARTS.split(text[said.start():min(said.start() + NEAR, ends if ends >= 0 else len(text))])[0]))
+                behind = self.text[said.start():min(said.start() + NEAR, ends if ends >= 0 else len(text))]
+                stop = PARTS.search(READS.sub(lambda match: " " * len(match[0]), behind))  # What is read can have a `;` in it.
+                found += ("".join(match.groups("")) for match in READS.finditer(behind) if not stop or match.start() < stop.start())
                 found += [ahead] if re.search(rf"\bxargs\b|\|[ \t{JOINED}]*$", ahead) or "_" in names else []
-            known = needed([self], names)
+            known = sorted(needed([self], names))
+            found += filter(None, (self.functions.get(name, "") for name in known))  # `$(tools)` can be a call without words.
             found += filter(None, (self.read(at) for name in known for at in self.variables.setting.get(name, ())))
-            if lost := frozenset(known - self.variables.setting.keys()):
+            if lost := frozenset(known).difference(self.variables.setting):
                 found.append(self.looped(lost))
             if found:
                 yield one, one.words[0][1] if one.words else 1 + text.count("\n", 0, said.start()) + text.count(JOINED, 0, said.start()), found
@@ -187,18 +209,23 @@ class File:
 
     def values(self, name: str) -> dict[str, tuple[str, list[tuple[int, str]]]]:
         """What this file sets a variable to: each value with the name as it is written there, and the lines that say so."""
+        found = {}
+        for value, written, rows in self.each(name):
+            found.setdefault(value, (written, rows))
+        return found
+
+    def each(self, name: str) -> Iterator[tuple[str, str, list[tuple[int, str]]]]:
+        """The same for each place, also where a value comes twice."""
         if name not in self.variables.setting:
-            return {}
+            return
         spelled = re.compile(r"(?<![\w.-])(" + re.escape(name).replace("_", r"[\W_]") + r""")(?![\w-])["']?[ \t]*(?:[:?+]?=|:|in[ \t])?""")
-        found = dict[str, tuple[str, list[tuple[int, str]]]]()
         for at in self.variables.setting[name]:
             line = self.variables.lines[at]
             begin, end, written = (match.start(), match.end(), match[1]) if (match := spelled.search(line)) else (0, line.index(":") + 1, name)  # Or its name is in the line above.
             rows = [(self.variables.numbers[at] + line.count(JOINED, 0, begin), NEXT.split(line[end:], maxsplit=1)[0]),
                     *((self.variables.numbers[below], row) for below, row in self.variables.value(at) if below > at)]
             rows = [(number, " ".join(row.split()).strip(" \"'`,;\\")) for number, row in rows]
-            found.setdefault(" ".join(filter(None, (row for _, row in rows))), (written, rows))
-        return found
+            yield " ".join(filter(None, (row for _, row in rows))), written, rows
 
     @functools.cached_property
     def building(self) -> str:

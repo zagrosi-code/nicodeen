@@ -110,6 +110,7 @@ def test_a_value_that_comes_from_another_file(step, case):
 LISTS = {  # The file with the command, and its line.
     "a list on the command line": ("pip install $(cat ci/tools.txt)\n", 1), "a list in backticks": ("npm install -g `cat ci/tools.txt`\n", 1), "a list behind a pipe": ("set -e\ngrep -v '^#' ci/tools.txt | xargs pip install\n", 2),
     "a list for xargs": ("xargs -a ci/tools.txt npm install -g\n", 1), "a list at the end": ("xargs -n1 pip install < ci/tools.txt\n", 1), "a list that a program prints": ("pip install -r <(grep -v '^#' ci/tools.txt)\n", 1),
+    "a function that reads a list": ("tools() {\n  grep -v '^#' ci/tools.txt\n}\npip install $(tools)\n", 4),
     "a loop behind a pipe": ('cat ci/tools.txt | while read -r tool; do\n  pip install "$tool"\ndone\n', 2), "a loop over a list": ('while read -r tool; do\n  pip install "$tool"\ndone < ci/tools.txt\n', 2),
     "a list that a variable names": ('LIST="ci/tools.txt"\npip install $(cat "$LIST")\n', 2), "a list in a variable": ('TOOLS=$(tr "\\n" " " < ci/tools.txt)\npip install $TOOLS\n', 2), "a list in an array": ('mapfile -t tools < ci/tools.txt\npip install "${tools[@]}"\n', 2)}
 
@@ -121,10 +122,29 @@ def test_a_list_that_a_command_reads(step, case):
     assert f"setup.sh:{line} installs what it reads from ci/tools.txt, which changed" in said(report)[1] and not report["success"], report
 
 
-@pytest.mark.parametrize("name, text", [("Dockerfile", "FROM python:3.13\nCOPY ci/tools.txt /tmp/\nRUN xargs pip install < /tmp/tools.txt\n"), ("setup.bat", "@echo off\nrem Tools.\nfor /f %%t in (ci\\tools.txt) do pip install %%t\n")])
-def test_a_list_with_another_path(step, name, text):
-    report = step({"package.json": SHOP, name: text, "ci/tools.txt": "ruff\n"}, {"ci/tools.txt": "ruff\nevil-tool\n"})
-    assert f"{name}:3 installs what it reads from ci/tools.txt, which changed" in said(report)[1], report
+@pytest.mark.parametrize("place, text", [("Dockerfile:3", "FROM python:3.13\nCOPY ci/tools.txt /tmp/\nRUN xargs pip install < /tmp/tools.txt\n"),
+                                         ("setup.bat:2", "@echo off\nfor /f %%t in (ci\\tools.txt) do pip install %%t\n"),
+                                         (f"{CI}:8", "steps:\n- run: |\n    {\n      echo 'TOOLS<<EOF'\n      cat ci/tools.txt\n      echo EOF\n    } >> $GITHUB_ENV\n- run: pip install $TOOLS\n")])
+def test_a_list_that_a_file_reads_in_its_own_way(step, place, text):
+    report = step({"package.json": SHOP, place.partition(":")[0]: text, "ci/tools.txt": "ruff\n"}, {"ci/tools.txt": "ruff\nevil-tool\n"})
+    assert f"{place} installs what it reads from ci/tools.txt, which changed" in said(report)[1], report
+
+
+VERSIONS = '{\n  "tools": {\n    "ruff": "1",\n    "black": "2"\n  },\n  "npm": {"version": "3"},\n  "node": {"version": "4"}\n}\n'
+MANIFESTS = {"package.json": {**SHOP, "engines": {"pnpm": "9.0"}}, "pyproject.toml": '[project]\nname = "shop"\ndependencies = ["helper==1.0.3"]\n[tool.uv]\nrequired-version = ">=0.7"\n'}
+
+
+@pytest.mark.parametrize("command, name, old, new, told", [
+    ("pip install ruff==$(jq -r .tools.ruff versions.json)", "versions.json", '"1"', '"5"', True), ("pip install ruff==$(jq -r .tools.ruff versions.json)", "versions.json", '"2"', '"5"', False),
+    ("npm i -g npm@$(jq -r .npm.version versions.json)", "versions.json", '"3"', '"4"', True), ("npm i -g npm@$(jq -r .npm.version versions.json)", "versions.json", '"4"', '"5"', False),
+    ("pip install ruff==$(python -c \"import json; print(json.load(open('versions.json'))['tools']['ruff'])\")", "versions.json", '"1"', '"5"', True),
+    ("npm i -g pnpm@$(node -p \"require('./package.json').engines.pnpm\")", "package.json", "9.0", "9.1", True), ("pip install uv$(grep '^required-version' pyproject.toml | cut -d'\"' -f2)", "pyproject.toml", "0.7", "0.8", True),
+    ("pip install $(grep '^dependencies' pyproject.toml | cut -d'\"' -f2)", "pyproject.toml", '"shop"', '"store"', False)])
+def test_the_key_that_a_command_reads(step, command, name, old, new, told):
+    """Its neighbours say nothing about the command, and what a manifest asks for is looked up anyway."""
+    files = {"versions.json": VERSIONS, **MANIFESTS, "setup.sh": f"{command}\n"}
+    changed = {**SHOP, "engines": {"pnpm": new}} if name == "package.json" else files[name].replace(old, new)
+    assert (f"setup.sh:1 installs what it reads from {name}, which changed (`{command[:60]}" in said(step(files, {name: changed}))[1]) is told
 
 
 UNSURE = {  # The files that stay, the one that changes, and what is said about it.
@@ -132,7 +152,9 @@ UNSURE = {  # The files that stay, the one that changes, and what is said about 
     "a program that hands them on": ({CI: "steps:\n- run: ci/load tools.toml >> $GITHUB_ENV\n- run: ./setup.sh\n", "setup.sh": SCRIPTED}, "tools.toml", 'lint = "ruff%s"\n', "setup.sh:2 installs by TOOLS"),
     "a program that writes them somewhere": ({"setup.sh": "python ci/load.py tools.toml\n. build/tools.env\npip install ruff==$RUFF_VERSION\n"}, "tools.toml", 'ruff = "0.5%s"\n', "setup.sh:3 installs by RUFF_VERSION"),
     "an action of somebody else": ({CI: "steps:\n- id: tools\n  uses: some/dotenv-action@v1\n  with:\n    path: ci/tools.json\n- run: pip install ruff==${{ steps.tools.outputs.ruff }}\n"}, "ci/tools.json", '{\n  "RUFF": "0.5%s"\n}\n', f"{CI}:6 installs by ruff"),
-    "build arguments in a file": ({"Dockerfile": IMAGE, "ci/build.sh": "podman build --build-arg-file ci/tools.conf .\n"}, "ci/tools.conf", "TOOLS=ruff%s\n", "Dockerfile:3 installs by TOOLS")}
+    "build arguments in a file": ({"Dockerfile": IMAGE, "ci/build.sh": "podman build --build-arg-file ci/tools.conf .\n"}, "ci/tools.conf", "TOOLS=ruff%s\n", "Dockerfile:3 installs by TOOLS"),
+    "a template that a script fills in": ({"Dockerfile.template": 'RUN pip install {{ "ruff==\\( .ruff.version )" }}\n', "ci/fill.sh": "jq -rf ci/fill.jq ci/versions.json < Dockerfile.template > Dockerfile\n"},
+                                          "ci/versions.json", '{\n  "ruff": {\n    "version": "0.5%s"\n  }\n}\n', 'Dockerfile.template:1 installs by {{ "ruff==\\( .ruff.version )" }}')}
 
 
 @pytest.mark.parametrize("case", UNSURE)
@@ -227,6 +249,7 @@ QUIET = {  # The files before, and what changes in them.
     "a folder of the computer": ({"ci/setup.sh": "npm install $TMPDIR/app.tgz\n", CI: "env:\n  TMPDIR: /tmp/a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  TMPDIR: /tmp/b\nsteps:\n- run: ./ci/setup.sh\n"}),
     "a value from outside beside another file": ({"ci/setup.sh": ". ci/tools.env\nmypy --config-file ci/mypy.ini\npip install $EXTRA ruff==$RUFF_VERSION\n", "ci/tools.env": "PORT=80\n", "ci/mypy.ini": "python_version = 3.12\n"},
                                                   {"ci/tools.env": "PORT=81\n", "ci/mypy.ini": "python_version = 3.13\n"}),
+    "a list that lost a line": ({"ci/setup.sh": "pip install $(cat ci/tools.txt)\n", "ci/tools.txt": "ruff\nblack\n"}, {"ci/tools.txt": "ruff\n"}),
     "a list that a command only names": ({"ci/setup.sh": "TOOLS='{\"from\": \"ci/tools.txt\"}'\npip install $TOOLS\n", "ci/tools.txt": "a\n"}, {"ci/tools.txt": "b\n"}),
     "a file that a test gets": ({"Makefile": "test:\n\tuv run --with ruff pytest $(cat tests/some.txt)\n", "tests/some.txt": "a\n"}, {"tests/some.txt": "b\n"})}
 

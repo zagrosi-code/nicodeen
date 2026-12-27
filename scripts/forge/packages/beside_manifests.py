@@ -72,7 +72,7 @@ SETS = re.compile("|".join((
     r'\bENV[ \t]+(\w+)[ \t]|\b(?:ARG|variable)[ \t]+"?(\w+)',  # Lines of an image, of which `ARG TOOLS` says that whoever builds it gives the value, and of a bake file.
     r"""\b(?:exportVariable|setOutput|SetEnvironmentVariable|(?:put|set)env)\([ \t]*["']?(\w+)["']?[ \t,]|\[["'](\w+)["']\][ \t]*=(?!=)""",  # What code calls for that, and `os.environ["TOOLS"] = "ruff"`.
     r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)",  # Other shells, and what a script prints for Azure or GitHub to read.
-    r"""\bfor[ \t]+(?:/\w+[ \t]+)*(?:"[^"\n]*"[ \t]+)?\$\{(\w+)\}[ \t]+in\b""")))  # A loop of a batch file.
+    r"""\bfor[ \t]+(?:/\w+[ \t]+)*(?:"[^"\n]*"[ \t]+)?\$\{(\w+)\}[ \t]+in\b|(?<![\w$-])([A-Za-z_][\w-]*)<<\w""")))  # A loop of a batch file, and a value of several lines for GitHub: `TOOLS<<EOF`.
 ITEM, VALUE = re.compile(r"""(?i)[ \t]*(?:- +)?(?:name|key):[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"(?i)[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
 # In YAML, blocks whose keys name jobs, services and the like, which are no variables, and such a key.
 THINGS, NAME = re.compile(r"""[ \t]*["']?(?:commands|executors|jobs|services|tasks|workflows)["']?:[ \t]*"""), re.compile(r"""[ \t]*["']?[\w.-]+["']?:[ \t]*(?:&[\w-]+[ \t]*)?""")
@@ -229,8 +229,9 @@ class Commands:
 
     @functools.cached_property
     def installs(self) -> list[Install]:
-        text = (TITLES if self.yaml else PRINTED).sub(lambda match: JOINED * match[0].count(JOINED), self.text)
-        text = re.sub(r"""["'`][ \t]*[,\]]""", ";", text)  # In a list of commands, one ends with its quotes.
+        """The commands that fetch packages. A place in the text that they are found in is the same one in the file."""
+        text = (TITLES if self.yaml else PRINTED).sub(lambda match: re.sub(f"[^{JOINED}]", " ", match[0]), self.text)
+        text = re.sub(r"""["'`][ \t]*[,\]]""", lambda match: ";".ljust(len(match[0])), text)  # In a list of commands, one ends with its quotes.
         ends, found = [match.start() for match in re.finditer(rf"[\n{JOINED}]", text)], []
         for match in COMMAND.finditer(text):
             tool = re.split("[^a-z]", match[0], maxsplit=1)[0]
