@@ -206,32 +206,39 @@ class _Looks:
                 path, "-c", "log.showSignature=false", "-c", "log.date=default", "log", "-g", "--format=%gD%x09%H%x09%gs", *what))]
         return []
 
-    def _made(self, path: str, log: list[list[str]], known: re.Pattern[str], *kept: str) -> bool:
-        """Whether a commit was made here, as the log doesn't tell of it in a `known` way, and nothing of `kept` has it."""
-        made = "".join(f"{commit}\n" for ref, commit, how in log if not ref.startswith("refs/stash@") and not known.match(how))
-        return bool(made) and self._count(path, "--stdin", "--not", *kept, data=made.encode()) > 0
+    def _new(self, path: str, made: set[str], *kept: str, data: str = "") -> bool:
+        """Whether nothing of `kept` has one of the commits made here."""
+        return bool(made) and self._count(path, "--stdin", "--not", *kept, data=(data + "".join(f"{commit}\n" for commit in made)).encode()) > 0
 
     def _loose_commits(self, path: str) -> str:
         """The commits made in a linked worktree that no branch or tag has. The others stay in the repository. A clean merge is
         made to see whether two fit."""
         lost = self._count(path, "HEAD", "--not", "--glob=refs/*")
-        made = lost and self._made(path, self._log(path, "HEAD"), _TRIED, "--glob=refs/*")
-        return f"{runtime('core.wording').plural(lost, 'commit')} on no branch" if made else ""
+        new = lost and self._new(path, _made(self._log(path, "HEAD"), _TRIED), "--glob=refs/*")
+        return f"{runtime('core.wording').plural(lost, 'commit')} on no branch" if new else ""
 
     def _commits(self, path: str) -> str:
         """The commits and stashes that only a repository of its own has. What it fetched, a tag or a single commit too, the
-        remote has."""
+        remote has, but not what a tag names that was made here."""
         if not (remote := bool(self.ask(path, "remote").strip())):
             with os.scandir(self.context.path.join(path, ".git")) as entries:
                 if time.time() - min(entry.stat().st_mtime for entry in entries) < TRIAL:
                     return ""
-        kept = ("--remotes", "--tags", "FETCH_HEAD") if remote else ()
-        lost, log = self._count(path, "--exclude=refs/stash", "--all", "--not", *kept), self._log(path, "--exclude=refs/remotes/*", "--all")
-        if any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log) and not self._made(path, log, _MOVED, *kept):
+        log = self._log(path, "--exclude=refs/remotes/*", "--all")
+        made, kept = _made(log, _MOVED), ("--remotes", "FETCH_HEAD") if remote else ()
+        named = git_lines(self.ask(path, "for-each-ref", "--format=%(objectname) %(*objectname)", "refs/tags")) if remote else []
+        tags = "".join(f"^{commit}\n" for commit in {line.split()[-1] for line in named} - made)
+        lost = self._count(path, "--stdin", "--exclude=refs/stash", "--all", "--not", *kept, data=tags.encode())
+        if any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log) and not self._new(path, made, *kept, data=tags):
             lost = 0  # The log goes back to the clone, so they came from elsewhere, such as a pull request's.
         stashes = sum(ref.startswith("refs/stash@") for ref, _, _ in log)
         what = [runtime("core.wording").plural(lost, "commit")] * bool(lost) + [f"{stashes} stash{'' if stashes == 1 else 'es'}"] * bool(stashes)
         return f"{' and '.join(what)} {'that no remote has' if remote else 'in a repository without a remote'}" if what else ""
+
+
+def _made(log: list[list[str]], known: re.Pattern[str]) -> set[str]:
+    """The commits made in a checkout, those of which its log doesn't tell in a `known` way."""
+    return {commit for ref, commit, how in log if not ref.startswith("refs/stash@") and not known.match(how)}
 
 
 def _own(context: Context, path: str) -> bool:

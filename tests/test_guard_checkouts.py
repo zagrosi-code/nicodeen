@@ -283,6 +283,20 @@ def test_what_is_made_in_a_clone_counts_until_it_is_pushed(guard, repo, clone, t
     assert judge(guard, repo, command) is None
 
 
+@pytest.mark.parametrize("tag", ["tag kept", "tag -a -m kept kept"])
+def test_a_tag_made_in_a_clone_goes_with_it(guard, repo, clone, tag):
+    said, command = "unsaved work: 1 commit that no remote has. To allow", "rm -rf vendored"
+    git(clone, "checkout", "-q", "off-the-branch")
+    assert judge(guard, repo, command) is None  # That one came from the remote.
+    commit(clone, "mine.txt")
+    git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "tag.gpgsign=false", *tag.split())
+    assert said in (judge(guard, repo, command) or "")
+    git(clone, "checkout", "-q", "main")
+    assert said in (judge(guard, repo, command) or "")  # Only the tag has it now.
+    git(clone, "push", "-q", "origin", "kept^{commit}:refs/heads/kept")
+    assert judge(guard, repo, command) is None
+
+
 def test_a_repository_without_a_remote_counts_once_it_is_no_mere_trial(guard, repo):
     git(repo, "init", "-q", "trial")
     assert judge(guard, repo, "rm -rf trial") is None  # There is nothing in it.
