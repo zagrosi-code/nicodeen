@@ -628,6 +628,14 @@ def test_a_linked_worktree_takes_the_commits_of_its_submodules_along(guard, repo
     assert "To allow: save it first in a call of its own: commit and push it there; otherwise" in text
     assert judge(guard, repo, "rm -rf side/part") is None  # Then its repository stays with the worktree's.
     assert "1 commit that no remote has" in (judge(guard, repo, "rm -rf side") or "")
+    git(repo / "side/part", "push", "-q", "origin", "HEAD:refs/heads/kept")
+    git(repo / "side/part", "checkout", "-q", "HEAD~1")  # As after a merge that brought a newer one.
+    assert judge(guard, repo, "git worktree remove --force side") is None
+    git(repo / "side", "add", "part")
+    assert judge(guard, repo, "git worktree remove --force side") is None
+    (repo / "side/new.txt").write_text("x\n", encoding="utf-8")  # Git removes no worktree with submodules without --force.
+    assert ('1 new file ("new.txt"). To allow: save it first in a call of its own: commit it there, on a branch, or delete there, by name, '
+            "what nobody needs; otherwise") in (judge(guard, repo, "git worktree remove --force side") or "")
 
 
 def test_no_question_to_git_opens_a_connection(forge, repo, clone):

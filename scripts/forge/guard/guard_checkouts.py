@@ -124,16 +124,16 @@ class _Looks:
         """The checkout that the project is in."""
         return self.context.toplevel(self.context.target)
 
-    def status(self, path: str, *options: str) -> str:
-        """`git status` of a checkout. In one from elsewhere it would run what its own settings, or a submodule's, name as a
-        filter."""
-        if self.context.key(path) in self.ours:
-            return self.ask(path, "status", *options)
-        found = self.context.git(GitCall(path, (), None, []), "config", "--show-scope", "--name-only", "--get-regexp", r"^filter\.",
-                                 timeout=self.left())
-        if found.returncode > 1 or re.search(rb"^(?:local|worktree)\t", found.stdout, re.M):
-            raise GuardError("the settings of the checkout may name programs for Git to run")
-        return self.ask(path, "status", *options, "--ignore-submodules=dirty")
+    def status(self, path: str, ignored: str, *options: str) -> str:
+        """`git status` of a checkout, with what of its submodules is `ignored`. In a checkout from elsewhere it would run what
+        its own settings, or a submodule's, name as a filter."""
+        if self.context.key(path) not in self.ours:
+            found = self.context.git(GitCall(path, (), None, []), "config", "--show-scope", "--name-only", "--get-regexp", r"^filter\.",
+                                     timeout=self.left())
+            if found.returncode > 1 or re.search(rb"^(?:local|worktree)\t", found.stdout, re.M):
+                raise GuardError("the settings of the checkout may name programs for Git to run")
+            ignored = "all" if ignored == "all" else "dirty"
+        return self.ask(path, "status", f"--ignore-submodules={ignored}", *options)
 
     def unsaved(self, path: str, parts: frozenset[str]) -> tuple[dict[str, str], list[str]]:
         """What goes with these parts of a checkout and isn't saved, in words, and the safe ways to go on."""
@@ -158,15 +158,15 @@ class _Looks:
             return said, ["give its commits a branch there, with git switch -c NAME"]
         if goes:
             return said, ["move the folder elsewhere"] * (_own(self.context, path) and _FILES <= parts) + ["commit and push it there"]
-        return said, ["commit it there, on a branch"] + [
-            "use git worktree remove without --force, which keeps changed files"] * (linked and _FILES <= parts)
+        unforced = linked and _FILES <= parts and not os.path.isdir(join(path, folder, "modules"))  # Git leaves one with submodules.
+        return said, ["commit it there, on a branch"] + ["use git worktree remove without --force, which keeps changed files"] * unforced
 
     def _files(self, path: str, index: bool, store: bool) -> dict[str, str]:
         """The files that go in a version that neither Git nor the project has: the one there or, with the `index`, the one
         staged, which stays with a file that stays unless the `store` goes. A submodule is looked at by itself."""
         plural, join = runtime("core.wording").plural, self.context.path.join
         codes = {entry[3:]: entry[:2] for entry in git_paths(self.status(
-            path, "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=untracked"))}
+            path, "all", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"))}
         rest, gone, lost = list(codes), set[str](), list[str]()
         while rest and len(lost) < MANY and time.monotonic() < self.until:
             names, rest = rest[:MANY], rest[MANY:]
@@ -323,7 +323,7 @@ def _removed(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, 
         paths = named if len(named) == 1 else [target.path for target in context.targets([value], call.cwd, follow=True)]
         gone.update(tree for tree in listed[1:] if any(path and names_same_file(context, path, tree) for path in paths))
     yield from ((path, _WHOLE) for path in looks.within(
-        path for path in gone if forced or not looks.status(path, "--porcelain", "--ignore-submodules=none")))
+        path for path in gone if forced or not looks.status(path, "none", "--porcelain")))
 
 
 def _emptied(looks: _Looks, shell: Shell, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
