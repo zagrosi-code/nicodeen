@@ -5,6 +5,8 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import cached_property, wraps
@@ -59,6 +61,7 @@ class Context(GitReader):
         self.found: dict[Callable[..., Any], Any] = {}  # What `once` keeps.
         self.inodes: dict[str, set[tuple[int, int]]] = {}
         self.identities: dict[str, tuple[frozenset[str], tuple[int, int] | None]] = {}
+        self.anchors: dict[str, tuple[tuple[int, int] | None, tuple[str, ...]]] = {}
 
     def items(self, feed: Shell) -> list[Target]:
         return piped_items(self, feed)
@@ -136,27 +139,34 @@ def values_within(context: Context, values: list[Value] | None, folder: str | No
             if value.feed is None else value for value in values]
 
 
+def _inode(context: Context, path: str) -> tuple[int, int] | None:
+    """The device and inode of what stands at a path, or None where nothing does."""
+    try:
+        info = None if context.remote(path) else os.stat(path)
+    except (OSError, ValueError):
+        return None
+    return (info.st_dev, info.st_ino) if info else None
+
+
 def file_identity(context: Context, path: str) -> tuple[frozenset[str], tuple[int, int] | None]:
     """A path's spellings, as written and through links, and its device and inode while it exists; read once."""
     if path not in context.identities:
         keys = frozenset({context.key(path), context.key(context.resolve(path, None, follow=True) or path)})
-        try:
-            info = None if context.remote(path) else os.stat(path)
-        except (OSError, ValueError):
-            info = None
-        context.identities[path] = (keys, (info.st_dev, info.st_ino) if info else None)
+        context.identities[path] = (keys, _inode(context, path))
     return context.identities[path]
 
 
-def _anchor(context: Context, path: str) -> tuple[tuple[int, int] | None, tuple[str, ...]]:
-    """The nearest existing folder above a path, by device and inode, and the names below it, case-folded."""
-    names: list[str] = []
-    while (parent := context.path.dirname(path)) != path:
-        names.append(context.path.basename(path).casefold())
-        if (found := file_identity(context, parent)[1]) is not None:
-            return found, tuple(reversed(names))
-        path = parent
-    return None, ()
+def anchor(context: Context, path: str) -> tuple[tuple[int, int] | None, tuple[str, ...]]:
+    """The nearest existing folder above a path, by device and inode, and the names below it, case-folded; read once. All that
+    lies below a missing folder is missing, so halving finds it."""
+    if path not in context.anchors:
+        separator = r"[\\/]" if context.nt else "/"
+        ends = [found.start() for found in re.finditer(separator, path)][1:] + [len(path)]
+        there = bisect_left(ends, True, key=lambda end: _inode(context, context.path.dirname(path[:end])) is None)
+        folder = context.path.dirname(path[:ends[max(0, there - 1)]])
+        names = tuple(filter(None, re.split(separator, path[len(folder):].casefold())))
+        context.anchors[path] = (_inode(context, folder) if there else None, names)
+    return context.anchors[path]
 
 
 def names_same_file(context: Context, path: str, other: str) -> bool:
@@ -169,8 +179,8 @@ def names_same_file(context: Context, path: str, other: str) -> bool:
         return found == other_found
     if context.remote(path) or context.remote(other):
         return False
-    anchor = _anchor(context, path)
-    return anchor[0] is not None and anchor == _anchor(context, other)
+    nearest = anchor(context, path)
+    return nearest[0] is not None and nearest == anchor(context, other)
 
 
 def path_below(context: Context, path: str, folder: str) -> str | None:

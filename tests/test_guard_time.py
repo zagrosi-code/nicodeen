@@ -1,13 +1,17 @@
-"""The guard answers long before the host stops waiting for it, however often a call repeats something."""
+"""The guard answers long before the host stops waiting for it, however long a call is and whatever it repeats."""
 
 from __future__ import annotations
 
+import base64
 import json
+import random
 import time
 
 import pytest
 
 from guard_support import bash, forge, guard, repo, root, tree
+
+PICTURE = base64.b64encode(random.Random(1).randbytes(150_000)).decode()  # Thousands of slashes, as in a path.
 
 
 @pytest.fixture
@@ -28,6 +32,9 @@ def seconds(guard, repo, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("command", [
-    pytest.param("sed '" + " " * 20_000 + "Z' notes.md", id="blanks in a sed script")])
+    pytest.param(f"curl -d 'data:image/png;base64,{PICTURE}' https://example.com/look", id="a picture for curl"),
+    pytest.param(f"python3 -c 'show(\"{PICTURE}\")'", id="a picture in a script"),
+    pytest.param("touch ~/" + "a/" * 2_000, id="a deep path"),
+    pytest.param("sed '" + " " * 40_000 + "Z' notes.md", id="blanks in a sed script")])
 def test_a_long_command_takes_no_longer_than_reading_it(seconds, command):
-    assert seconds(command) < 5  # Each took more than 20 seconds while its time grew with the square of its length.
+    assert seconds(command) < 5  # Under a second each. The time of each grew with the square of its length: 80 seconds for a picture.

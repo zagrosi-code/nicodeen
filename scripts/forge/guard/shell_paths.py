@@ -12,6 +12,7 @@ from typing import Any
 
 from .shell_words import GuardError
 
+LONGEST_PATH = 4096  # Characters: no system opens a longer path as it stands.
 TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 # Where temporary files go without them; on a Mac, `mktemp` takes a folder of its own.
 TEMPS = ("/tmp", "/private/tmp", *filter(None, [os.confstr(65537) if sys.platform == "darwin" else None]))
@@ -56,6 +57,7 @@ class ShellPaths:
         if not isinstance(tool, str) or not isinstance(data, dict):
             raise GuardError("the event holds no tool_name and tool_input object")
         self.event, self.tool, self.data = event, tool, data
+        self._followed: dict[str, str] = {}
         target = self.resolve(os.fspath(target_dir), None, follow=True)
         if target is None:
             raise GuardError(f"the project root {os.fspath(target_dir)!r} is not an absolute path")
@@ -101,8 +103,16 @@ class ShellPaths:
         stripped = absolute.rstrip("/\\") or absolute
         head, tail = self.path.split(stripped)
         if follow or stripped != absolute or tail in ("", ".", ".."):
-            return self.path.realpath(absolute)
-        return self.path.join(self.path.realpath(head), tail)
+            return self._follow(absolute)
+        return self.path.join(self._follow(head), tail)
+
+    def _follow(self, path: str) -> str:
+        """An absolute path with its links resolved, looked up once for a call. One that is too long to open, as a picture's
+        base64 looks with a folder at every slash, is read as a program that folds it first would."""
+        if path not in self._followed:
+            short = path if len(path) <= LONGEST_PATH else self.path.normpath(path)
+            self._followed[path] = self.path.realpath(short) if len(short) <= LONGEST_PATH else short
+        return self._followed[path]
 
     def remote(self, path: str) -> bool:
         """A Windows UNC path, compared as written: resolving or globbing it would wait on the network."""

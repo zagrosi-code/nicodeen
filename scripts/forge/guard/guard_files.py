@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ..core import policy as _policy
 from .guard_config import runtime
-from .guard_context import Context, names_same_file, once
+from .guard_context import Context, anchor, names_same_file, once
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"  # Windows' default.
 
@@ -96,9 +96,11 @@ def changes_copy(context: Context, path: str) -> str | None:
     if not _copies(context) or context.remote(path):
         return None
     followed = context.resolve(path, None, follow=True) or path
-    lineage = dict.fromkeys([*context.lineage(path), *context.lineage(followed)])
+    ways = {way: len(anchor(context, way)[1]) for way in (path, followed)}
     for copies in _copies(context):
-        if any(names_same_file(context, folder, copies) for folder in lineage):
+        below = len(anchor(context, copies)[1])  # Folders that lie further below an existing one can't be the same.
+        if any(names_same_file(context, folder, copies) for way, missing in ways.items()
+               for folder in context.lineage(way)[max(0, missing - below):]):
             return f"a copy of {_policy.PRODUCT} the guard may start"
         if any(names_same_file(context, path, folder) for folder in context.lineage(copies)[1:4]):
             return f"a folder above the copies of {_policy.PRODUCT} the guard may start"
