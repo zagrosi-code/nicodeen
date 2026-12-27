@@ -53,7 +53,7 @@ Nothing of a package runs. `npm:` or `pypi:` before a name says which registry y
   only once the user says they are no secret. For Cargo, Go and other registries, look up age, source and
   advisories yourself.
 
-Where `--changed` says “by which” another file installs, read both and check that package by name. Code that calls a
+Where `--changed` says “by which” or “maybe from”, read both files and check that package by name. Code that calls a
 package manager is yours to read.
 
 ## Bring everything up to date

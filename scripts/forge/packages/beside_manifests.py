@@ -68,10 +68,11 @@ FILE = re.compile(r"\.(?:txt|in|toml|lock|cfg|json|whl|tgz|gz|zip)$")
 # Or an alias in YAML, whose anchor stands elsewhere, a list in PowerShell, or what a justfile asks the environment for. `$1` and `$@` are the words of a call.
 VARIABLE = re.compile(r"""(?:(?<!\$)\$+\{?(?:env:)?|(?<=[ \[])\*(?=\w)|\A@(?!.*/)|\benv\w*\([ \t]*["']?)(\w+|[@*])""")
 SETS = re.compile("|".join((
-    r"""(?<![\w.$-])(?<!\$[{(])\$?([A-Za-z_][\w.-]*)["']?(?:[ \t]*(?:[:?+]?=|:)|[ \t]+in[ \t])""", r"\$\{(\w+):?=",  # `TOOLS=ruff`, `TOOLS: ruff`, `for TOOL in ruff` and `${TOOLS:=ruff}`.
+    r"""(?<![\w.$-])(?<!\$[{(])\$?([A-Za-z_][\w.-]*)["']?(?:[ \t]*(?:[:?+]?=(?!=)|:)|[ \t]+in[ \t])""", r"\$\{(\w+):?=",  # `TOOLS=ruff`, `TOOLS: ruff`, `for TOOL in ruff` and `${TOOLS:=ruff}`.
     r'\bENV[ \t]+(\w+)[ \t]|\b(?:ARG|variable)[ \t]+"?(\w+)',  # Lines of an image, of which `ARG TOOLS` says that whoever builds it gives the value, and of a bake file.
     r"""\b(?:exportVariable|setOutput|SetEnvironmentVariable|(?:put|set)env)\([ \t]*["']?(\w+)["']?[ \t,]|\[["'](\w+)["']\][ \t]*=(?!=)""",  # What code calls for that, and `os.environ["TOOLS"] = "ruff"`.
-    r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)")))  # Other shells, and what a script prints for Azure or GitHub to read.
+    r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)",  # Other shells, and what a script prints for Azure or GitHub to read.
+    r"""\bfor[ \t]+(?:/\w+[ \t]+)*(?:"[^"\n]*"[ \t]+)?\$\{(\w+)\}[ \t]+in\b""")))  # A loop of a batch file.
 ITEM, VALUE = re.compile(r"""(?i)[ \t]*(?:- +)?(?:name|key):[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"(?i)[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
 # In YAML, blocks whose keys name jobs, services and the like, which are no variables, and such a key.
 THINGS, NAME = re.compile(r"""[ \t]*["']?(?:commands|executors|jobs|services|tasks|workflows)["']?:[ \t]*"""), re.compile(r"""[ \t]*["']?[\w.-]+["']?:[ \t]*(?:&[\w-]+[ \t]*)?""")
@@ -82,7 +83,7 @@ EXPRESSION = re.compile(r"\$?\{\{((?:[^{}\n]|\{\w*\})*)\}\}|<<[ \t]*([A-Za-z]\w*
 REFERENCE = re.compile(r"(?<![\w.'-])([A-Za-z_][\w-]*)((?:\.[\w-]+)+)")  # `matrix.tool` in such an expression.
 GIVES = {"inputs", "outputs", "parameters"}  # What another file may give there: whoever uses an action or a workflow, or the one that is used.
 ELSEWHERE = {"github", "job", "runner", "secrets", "strategy", "vars"}  # What no line of a workflow sets, but for the inputs in `github.event`.
-GIVEN = re.compile(r"HOME|HOSTNAME|PATH|PWD|RANDOM|TMPDIR|USER|(?:GITHUB|RUNNER)_\w+")  # What a shell or a workflow has by itself.
+GIVEN = re.compile(r"0|HOME|HOSTNAME|PATH|PWD|RANDOM|TMPDIR|USER|(?:GITHUB|RUNNER)_\w+")  # What a shell or a workflow has by itself.
 PRINTED = re.compile(r"\b(?:echo|printf)[ \t][^\n;&|]*")  # What a script only prints.
 TITLES = re.compile(rf"(?m)^[ \t]*(?:- +)?(?:name|description):.*$|{PRINTED.pattern}")  # Texts for people in a workflow too.
 BINS = re.compile(r'(?m)"bin": \{([^{}]*)\}|^  bin:\n((?:    .*\n?)+)')

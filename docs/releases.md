@@ -3,7 +3,7 @@
 ## 0.19.1 — a package that another file brings in
 
 - [`packages check --changed`](https://zagrosi-code-nicodeen.docs7.io/packages#look-yourself) no longer says “No package changed.” when a line in another file decides what gets installed: a version in `.env`, `compose.yml`, `versions.mk` or a workflow, another word behind `./setup.sh`, or a list that a command reads. It names that line and the command that installs by it, and its exit code stops CI.
-- It follows such a value through scripts, images, actions, called workflows and makefiles, and only where one file leads to the other. In the last 300 changes of each of 40 open-source projects it spoke up nine times: six changed what gets installed, and three another part of a file that an install reads or calls.
+- It follows such a value through scripts, images, actions, called workflows and makefiles, and only where one file leads to the other. Where a program in between gives values other names, it says which changed file one may come from. In the last 300 changes of each of 40 open-source projects it spoke up nine times: six changed what gets installed, and three another part of a file that an install reads or calls.
 - `packages outdated` no longer takes `--catalog`, which wrote a list that nothing read.
 
 ## 0.19.0 — take over a codebase that nobody planned

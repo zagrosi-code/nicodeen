@@ -25,16 +25,16 @@ WORDS = {*"123456789", *ALL}
 # A name that a file leaves to others, although it has a value for it: an argument of an image, `?=` of make, or a test whether it is set.
 LEFT = re.compile(r"""\bARG[ \t]+(\w+)|(?<![\w.$-])(\w+)[ \t]*\?=|-[zn][ \t]+["']?\$\{?(\w+)|\b(?:ifn?def|defined)[ \t]+(\w+)""")
 NEXT = re.compile(rf"""(?<![ \t{JOINED},{{])[ \t{JOINED},{{]+(?:--?[\w-]+[= \t]+)?["']?[A-Za-z_][\w.-]*["']?[ \t]*(?:=(?!=)|:[ \t])""")  # Where the next name is set on a line.
-READS = re.compile(r"(?<!\$)\$+\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
-KEEPS = re.compile(r"(?i)\bget-content\b")  # Where all of a line is about the value.
+READS = re.compile(r"(?:(?<!\$)\$+|<)\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
+KEEPS = re.compile(r"(?i)\bget-content\b|\bfor[ \t]+/f\b")  # Where all of a line is about the value.
 WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvariable|exportVariable|setOutput")  # By this, a workflow goes on with a value.
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 ALIAS, ANCHOR = re.compile(r"(?<=\s)\*([\w-]+)"), re.compile(r"(?<=\s)&([\w-]+)")  # Where YAML takes a part from another place, and that place.
-LOOP = r"\b(?:read|mapfile|readarray)\b[^\n;]*\b(?:{0})\b"  # Where a variable gets what stands in a file, line by line.
+LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
-NEAR = 1000  # How many signs around a command may belong to it.
+NEAR, BODY = 1000, 4000  # How many signs around a command may belong to it, and how many lie between the two ends of a loop.
 
 
 class File:
@@ -61,6 +61,14 @@ class File:
     @functools.cached_property
     def words(self) -> set[str]:
         return set(re.findall(r"\w+", self.text))
+
+    @functools.cached_property
+    def spelled(self) -> dict[str, list[str]]:
+        """The names that this file sets, by how they are written in small letters."""
+        found = defaultdict(list)
+        for name in self.variables.setting:
+            found[name.lower()].append(name)
+        return found
 
     @functools.cached_property
     def open(self) -> set[str]:
@@ -146,10 +154,25 @@ class File:
             if found:
                 yield one, one.words[0][1] if one.words else 1 + text.count("\n", 0, said.start()) + text.count(JOINED, 0, said.start()), found
 
+    @functools.cached_property
+    def wanting(self) -> list[tuple[_beside.Install, int, str]]:
+        """The commands with a variable to which this file gives no value, each with its line and that. `ARG TOOLS` gives none."""
+        return [(one, line, name) for one in self.commands.installs for word, line in one.words for name in sorted(needed([self], self.variables.used(word)) - {*WORDS, "_"})
+                if not any(self.values(name)) and not self.looped(frozenset({name}))]
+
+    @functools.cached_property
+    def loops(self) -> dict[str, dict[int, None]]:
+        """By variable, where the lines begin on which a loop reads it."""
+        found = defaultdict(dict)
+        for match in LOOP.finditer(self.text):
+            for name in re.findall(r"\w+", match[0]):
+                found[name][self.begin(match.start())] = None
+        return found
+
     def _looped(self, names: frozenset[str]) -> str:
-        """The loops that read some variables line by line, and all that this file reads by `<`."""
-        loops = re.findall(LOOP.format("|".join(map(re.escape, names))) + r"[^\n]*", self.text)
-        return "\n".join((*loops, *(part[2] for part in READS.findall(self.text)))) if loops else ""
+        """The lines with a loop that reads some variables, and what is read by `<` from there on, since that stands at the end of a loop."""
+        loops = {at: None for name in names for at in self.loops.get(name, ())}
+        return "\n".join(said for at in loops for said in (self.text[at:at + NEAR].partition("\n")[0], *(part[2] for part in READS.findall(self.text[at:at + BODY]))))
 
     def called(self, numbers: Iterable[int]) -> set[str]:
         """What this script calls some of the words that it is called with. Where it drops the first ones by `shift`, any can be any."""
@@ -164,9 +187,11 @@ class File:
 
     def values(self, name: str) -> dict[str, tuple[str, list[tuple[int, str]]]]:
         """What this file sets a variable to: each value with the name as it is written there, and the lines that say so."""
+        if name not in self.variables.setting:
+            return {}
         spelled = re.compile(r"(?<![\w.-])(" + re.escape(name).replace("_", r"[\W_]") + r""")(?![\w-])["']?[ \t]*(?:[:?+]?=|:|in[ \t])?""")
         found = dict[str, tuple[str, list[tuple[int, str]]]]()
-        for at in self.variables.setting.get(name, ()):
+        for at in self.variables.setting[name]:
             line = self.variables.lines[at]
             begin, end, written = (match.start(), match.end(), match[1]) if (match := spelled.search(line)) else (0, line.index(":") + 1, name)  # Or its name is in the line above.
             rows = [(self.variables.numbers[at] + line.count(JOINED, 0, begin), NEXT.split(line[end:], maxsplit=1)[0]),
@@ -203,12 +228,9 @@ def words(text: str) -> list[str]:
 
 def needed(files: list[File], names: Iterable[str]) -> set[str]:
     """Some variables, and those by which one of these files sets any of them."""
-    found, waiting, setting = set(), list(names), defaultdict(list)
-    for file in files:
-        for name in file.variables.setting:
-            setting[name].append(file)
+    found, waiting = set(), list(names)
     while waiting:
         if (name := waiting.pop()) not in found and not _beside.GIVEN.fullmatch(name):
             found.add(name)
-            waiting += [used for file in setting.get(name, ()) for used in file.uses(name)]
+            waiting += [used for file in files if name in file.variables.setting for used in file.uses(name)]
     return found

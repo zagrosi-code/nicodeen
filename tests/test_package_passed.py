@@ -109,7 +109,8 @@ def test_a_value_that_comes_from_another_file(step, case):
 
 LISTS = {  # The file with the command, and its line.
     "a list on the command line": ("pip install $(cat ci/tools.txt)\n", 1), "a list in backticks": ("npm install -g `cat ci/tools.txt`\n", 1), "a list behind a pipe": ("set -e\ngrep -v '^#' ci/tools.txt | xargs pip install\n", 2),
-    "a list for xargs": ("xargs -a ci/tools.txt npm install -g\n", 1), "a list at the end": ("xargs -n1 pip install < ci/tools.txt\n", 1), "a loop over a list": ('while read -r tool; do\n  pip install "$tool"\ndone < ci/tools.txt\n', 2),
+    "a list for xargs": ("xargs -a ci/tools.txt npm install -g\n", 1), "a list at the end": ("xargs -n1 pip install < ci/tools.txt\n", 1), "a list that a program prints": ("pip install -r <(grep -v '^#' ci/tools.txt)\n", 1),
+    "a loop behind a pipe": ('cat ci/tools.txt | while read -r tool; do\n  pip install "$tool"\ndone\n', 2), "a loop over a list": ('while read -r tool; do\n  pip install "$tool"\ndone < ci/tools.txt\n', 2),
     "a list that a variable names": ('LIST="ci/tools.txt"\npip install $(cat "$LIST")\n', 2), "a list in a variable": ('TOOLS=$(tr "\\n" " " < ci/tools.txt)\npip install $TOOLS\n', 2), "a list in an array": ('mapfile -t tools < ci/tools.txt\npip install "${tools[@]}"\n', 2)}
 
 
@@ -118,6 +119,29 @@ def test_a_list_that_a_command_reads(step, case):
     text, line = LISTS[case]
     report = step({"package.json": SHOP, "setup.sh": text, "ci/tools.txt": "ruff\n"}, {"ci/tools.txt": "ruff\nevil-tool\n"})
     assert f"setup.sh:{line} installs what it reads from ci/tools.txt, which changed" in said(report)[1] and not report["success"], report
+
+
+@pytest.mark.parametrize("name, text", [("Dockerfile", "FROM python:3.13\nCOPY ci/tools.txt /tmp/\nRUN xargs pip install < /tmp/tools.txt\n"), ("setup.bat", "@echo off\nrem Tools.\nfor /f %%t in (ci\\tools.txt) do pip install %%t\n")])
+def test_a_list_with_another_path(step, name, text):
+    report = step({"package.json": SHOP, name: text, "ci/tools.txt": "ruff\n"}, {"ci/tools.txt": "ruff\nevil-tool\n"})
+    assert f"{name}:3 installs what it reads from ci/tools.txt, which changed" in said(report)[1], report
+
+
+UNSURE = {  # The files that stay, the one that changes, and what is said about it.
+    "a program that prints the variables": ({"setup.sh": 'eval "$(python ci/load.py tools.toml)"\npip install $TOOLS\n', "ci/load.py": "print('TOOLS=ruff')\n"}, "tools.toml", 'lint = "ruff%s"\n', "setup.sh:2 installs by TOOLS"),
+    "a program that hands them on": ({CI: "steps:\n- run: ci/load tools.toml >> $GITHUB_ENV\n- run: ./setup.sh\n", "setup.sh": SCRIPTED}, "tools.toml", 'lint = "ruff%s"\n', "setup.sh:2 installs by TOOLS"),
+    "a program that writes them somewhere": ({"setup.sh": "python ci/load.py tools.toml\n. build/tools.env\npip install ruff==$RUFF_VERSION\n"}, "tools.toml", 'ruff = "0.5%s"\n', "setup.sh:3 installs by RUFF_VERSION"),
+    "an action of somebody else": ({CI: "steps:\n- id: tools\n  uses: some/dotenv-action@v1\n  with:\n    path: ci/tools.json\n- run: pip install ruff==${{ steps.tools.outputs.ruff }}\n"}, "ci/tools.json", '{\n  "RUFF": "0.5%s"\n}\n', f"{CI}:6 installs by ruff"),
+    "build arguments in a file": ({"Dockerfile": IMAGE, "ci/build.sh": "podman build --build-arg-file ci/tools.conf .\n"}, "ci/tools.conf", "TOOLS=ruff%s\n", "Dockerfile:3 installs by TOOLS")}
+
+
+@pytest.mark.parametrize("case", UNSURE)
+def test_a_way_that_cannot_be_followed(step, case):
+    """No file here gives the command its value, and a changed one that is read on the way may."""
+    files, changed, content, command = UNSURE[case]
+    news = ".1" if "0.5" in content else " evil-tool"
+    report = step({"package.json": SHOP, **files, changed: content % ""}, {changed: content % news})
+    assert f"{command}, maybe from {changed}, which changed (`pip install " in said(report)[1] and not report["success"], report
 
 
 def test_a_value_that_is_read_on_the_way(step):
@@ -201,6 +225,8 @@ QUIET = {  # The files before, and what changes in them.
     "the first word of another script": ({"ci/setup.sh": 'pip install "$1"\n', "ci/all.sh": 'echo "$1"\nci/setup.sh ruff\n', CI: "steps:\n- run: ./ci/all.sh a\n"}, {CI: "steps:\n- run: ./ci/all.sh b\n"}),
     "a script of another place": ({"ci/setup.sh": SCRIPTED, CI: "env:\n  TOOLS: a\nsteps:\n- run: curl https://example.com/ci/setup.sh | sh\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: curl https://example.com/ci/setup.sh | sh\n"}),
     "a folder of the computer": ({"ci/setup.sh": "npm install $TMPDIR/app.tgz\n", CI: "env:\n  TMPDIR: /tmp/a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  TMPDIR: /tmp/b\nsteps:\n- run: ./ci/setup.sh\n"}),
+    "a value from outside beside another file": ({"ci/setup.sh": ". ci/tools.env\nmypy --config-file ci/mypy.ini\npip install $EXTRA ruff==$RUFF_VERSION\n", "ci/tools.env": "PORT=80\n", "ci/mypy.ini": "python_version = 3.12\n"},
+                                                  {"ci/tools.env": "PORT=81\n", "ci/mypy.ini": "python_version = 3.13\n"}),
     "a list that a command only names": ({"ci/setup.sh": "TOOLS='{\"from\": \"ci/tools.txt\"}'\npip install $TOOLS\n", "ci/tools.txt": "a\n"}, {"ci/tools.txt": "b\n"}),
     "a file that a test gets": ({"Makefile": "test:\n\tuv run --with ruff pytest $(cat tests/some.txt)\n", "tests/some.txt": "a\n"}, {"tests/some.txt": "b\n"})}
 

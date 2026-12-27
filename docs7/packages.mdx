@@ -117,8 +117,8 @@ python3 "$helper" packages upgrade next --to 15 --pretty
 ```
 
 `--changed` checks what your branch added or moved; what was true before too, such as a licence, is only
-noted. It also names each Dockerfile, script or workflow that may install something else now, and the line
-elsewhere that decides it:
+noted. It names each Dockerfile, script or workflow that may install something else now, and the line or
+file elsewhere that decides it:
 
 ```text
 .env:2 changes APP_TOOLS, by which Dockerfile:3 installs (`pip install $TOOLS`)
@@ -128,4 +128,4 @@ It can't see your CI service's settings, or what code hands to pip or npm.
 
 Exit code 0 means every package it saw is fine, so CI can use it; let `actions/checkout` fetch the whole
 history (`fetch-depth: 0`), since it compares with where the branch began. For a push to `main`, add
-`--base HEAD^`. Answers are kept for six hours, with their date shown; `--fresh` asks again.
+`--base HEAD^`. Answers are kept six hours, with their date shown; `--fresh` asks again.
