@@ -15,8 +15,8 @@ rest. It is no sandbox: read its [limits](guardrails-limits.md).
 
 Each rule gets one line, with two more findings after `Also:`.
 
-Work is changed or new files that aren't ignored, and commits on no branch; in a repository of its own, commits and
-stashes no remote has. Commit it there in an earlier call, and push from a repository of its own.
+Work is changed or new files, unless ignored or the same in the project, and commits on no branch; in a repository of
+its own, commits and stashes no remote has. Commit it there in an earlier call; push a repository of its own.
 `git worktree remove` without `--force` keeps changed files.
 
 Write commands plainly: what the guard can't resolve counts as the worst case.
@@ -54,7 +54,7 @@ The guard reads `.nicodeen/guardrails.json` in the project on every call:
 }}
 ```
 
-Each rule takes `enabled`, true by default, and `allow`, a list of paths or globs; relative paths start at the
+Each rule takes `enabled`, true by default, and `allow`, paths or globs; relative ones start at the
 project root. Any other key, a wrong type or invalid JSON makes the guard ignore the file: every rule
 stays on with nothing allowed, and each reason starts with `config ignored: <why>`.
 

@@ -86,7 +86,8 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     "git clean -fdx", "git clean -ffd", "git clean -ffdxn", "git clean -ffdx sub", "git clean -ffdx -e .claude", "git clean -ffdx -e login",
     "find . -name '*.pyc' -delete", "find . -type d -empty -delete", f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec rm -rf {{}} +",
     "find . -path ./.claude -prune -o -type f -name '*.md' -exec rm {} +", "find . -name node_modules -prune -exec rm -rf {} +",
-    f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"rm -rf {WORK}/login/.git", f"rsync -an --delete dist/ {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
+    f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"rm -rf {WORK}/login/.git",
+    f"rsync -an --delete dist/ {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
 ])
 def test_what_takes_no_work_goes_through(guard, worktrees, command):
     assert judge(guard, worktrees, command) is None
@@ -234,11 +235,37 @@ def test_a_long_list_of_checkouts_stays_short(guard, worktrees):
     assert "; otherwise the user runs it, or sets rules.delete-outside-project.enabled to false" in text
 
 
-def test_a_checkout_inside_another_is_no_file_of_it(guard, worktrees):
-    git(worktrees, "worktree", "add", "-q", "-b", "inner", f"{WORK}/done/inner")
-    assert judge(guard, worktrees, f"git worktree remove --force {WORK}/done") is None
-    (worktrees / WORK / "done/inner/x.md").write_text("x\n", encoding="utf-8")
-    assert f"done{os.sep}inner" in (judge(guard, worktrees, f"rm -rf {WORK}/done") or "").replace("\\\\", "\\")
+@pytest.mark.parametrize("place", ["inner", ".claude/worktrees/inner", "build"])  # Git ignores the last two.
+def test_a_checkout_inside_another_goes_with_it_and_is_no_file_of_it(guard, worktrees, clone, place):
+    done = worktrees / WORK / "done"
+    if place == "build":
+        clone.rename(done / place)
+    else:
+        git(worktrees, "worktree", "add", "-q", "-b", "inner", str(done / place))
+    commands = (f"rm -rf {WORK}/done", f"git worktree remove --force {WORK}/done", f"git worktree remove {WORK}/done",
+                "git clean -ffdx .claude -e login")
+    assert [judge(guard, worktrees, command) for command in commands] == [None] * 4
+    (done / place / "x.md").write_text("x\n", encoding="utf-8")
+    for command in commands:
+        text = judge(guard, worktrees, command)
+        if place == "inner" and "remove" in command and "--force" not in command:
+            assert text is None  # Git itself keeps `done`, which isn't clean then.
+        else:
+            assert f'it removes "{done / place}", a checkout with work that is saved nowhere else: 1 new file (x.md).' in (text or ""), command
+
+
+def test_a_file_that_the_project_keeps_as_it_is_would_not_be_lost(forge, guard, worktrees, monkeypatch):
+    """A session copies its new test into a worktree of an older state, to see it fail there."""
+    done, command = worktrees / WORK / "done", f"git worktree remove --force {WORK}/done"
+    for name in ("README.md", "test_new.py"):
+        for folder in (worktrees, done):
+            (folder / name).write_text("x = 1\n", encoding="utf-8")
+    assert judge(guard, worktrees, command) is None
+    assert "saved nowhere else: 1 new file (test_new.py). To allow" in (judge(guard, worktrees, f"rm -f test_new.py; {command}") or "")
+    (worktrees / "README.md").write_text("x = 2\n", encoding="utf-8")
+    assert "saved nowhere else: 1 changed file (README.md). To allow" in (judge(guard, worktrees, command) or "")
+    monkeypatch.setattr(forge.guard_checkouts, "COMPARED", 1)
+    assert "1 changed file and 1 new (README.md, test_new.py)" in (judge(guard, worktrees, command) or "")
 
 
 def test_no_program_runs_that_a_folder_about_to_go_names(guard, repo, clone):
@@ -330,9 +357,11 @@ def test_no_question_to_git_opens_a_connection(forge, repo, clone):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="links need a privilege on Windows")
-def test_a_link_to_a_checkout_goes_alone(guard, worktrees):
+def test_a_link_into_a_checkout_goes_alone_and_is_no_copy(guard, worktrees):
     (worktrees / "link").symlink_to(WORK + "/login")
+    (worktrees / "notes.md").symlink_to(WORK + "/login/notes.md")
     assert judge(guard, worktrees, "rm -rf link") is None
+    assert "1 changed file and 1 new (README.md, notes.md)" in (judge(guard, worktrees, f"rm -rf {WORK}/login") or "")
 
 
 def test_deletes_without_a_checkout_in_reach_ask_git_nothing(forge, guard, repo, monkeypatch):
