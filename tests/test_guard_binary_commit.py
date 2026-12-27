@@ -400,6 +400,8 @@ def test_binary_commit_reads_the_pathspec_variables_git_inherits(guard, repo, mo
 def test_binary_commit_reads_attribute_pathspecs_from_the_attribute_source(guard, repo):
     """`:(attr:…)` pathspecs match the attributes of the tree --attr-source names, which do not decide what counts as
     binary; GIT_ATTR_SOURCE set in the command is a guard error."""
+    if subprocess.run(["git", "--attr-source=HEAD", "version"], capture_output=True).returncode:
+        pytest.skip("Git before 2.41 refuses --attr-source, whatever the guard says.")
     (repo / ".gitattributes").write_text("*.png shot\n*.bin diff\n", encoding="utf-8")
     git(repo, "add", ".gitattributes")
     git(repo, "commit", "-qm", "attributes")

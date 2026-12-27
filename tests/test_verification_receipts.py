@@ -751,6 +751,7 @@ REDACTIONS = {
                                          + fake("5b3e7f2a-", "9c1d-4e8b") + " FERNET_KEY=" + fake("ZmDfcTF7", "_60GrrY167"),
                                          "RABBITMQ_DEFAULT_PASS=[REDACTED] secret_id=[REDACTED] FERNET_KEY=[REDACTED]"),
     "key on one line": (f"-----BEGIN PRIVATE KEY----- {KEY_LINE} {KEY_LINE} -----END PRIVATE KEY-----", "[REDACTED]"),
+    "key without a space": (f"-----BEGIN RSA PRIVATE KEY-----{KEY_LINE}{KEY_LINE}-----END RSA PRIVATE KEY-----", "[REDACTED]"),
     "key escaped twice": ('{"body": "{\\"key\\": \\"-----BEGIN PRIVATE KEY-----\\\\n' + KEY_LINE
                           + '\\\\n-----END PRIVATE KEY-----\\\\n\\"}"}',
                           '{"body": "{\\"key\\": \\"[REDACTED]\\\\n\\"}"}'),

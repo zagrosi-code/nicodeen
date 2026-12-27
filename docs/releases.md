@@ -6,6 +6,11 @@
 - A worktree goes without a word when its work is committed or the project holds the same files, and a clone when its commits are pushed.
 - When nicodeen's own files were changed, the guard refuses every call. It now does so within 20 seconds also while the host leaves its input open. Before, the host could stop waiting and let the call through.
 
+## 0.19.2 — read code right on early versions of Python 3.11
+
+- Python 3.11.0 to 3.11.4 finds the wrong end for some regular expressions. Node images such as `node:24.18.0-bookworm` bring such a version. There nicodeen took some docstrings and comments for code, and printed a private key whose lines were joined with spaces instead of hiding it. It now reads both as on every later version.
+- On every Python, it now also hides a private key whose lines were joined without spaces.
+
 ## 0.19.1 — every place where Git will stop a merge
 
 - `pr conflicts --base main` says “It merges without a clash” only where Git can join both branches by itself. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place. If your `mergeOptions` for the branch name another strategy, it says that it did not try that.
