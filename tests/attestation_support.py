@@ -49,9 +49,16 @@ def commit(repo: Path, message: str = "change") -> None:
     git(repo, "commit", "-q", "--allow-empty", "-m", message)
 
 
+def without_upkeep(repo: Path) -> None:
+    """Commits start detached maintenance whose locks and packs come and go while tests copy or list `.git`."""
+    git(repo, "config", "maintenance.auto", "false")
+    git(repo, "config", "gc.auto", "0")
+
+
 @contextmanager
 def read_only_git(repo: Path) -> Iterator[None]:
     """Keep Git's own folder as it is, as Codex's sandbox does."""
+    assert git(repo, "config", "--default", "true", "--get", "maintenance.auto") == "false", "Call `without_upkeep` before the first commit."
     modes = {path: path.stat().st_mode for path in (repo / ".git", *(repo / ".git").rglob("*"))}
     for path, mode in modes.items():
         path.chmod(mode & ~0o222)
@@ -66,9 +73,7 @@ def new_repository(repo: Path, *, ignore: str = "") -> Path:
     """A Git work tree holding one source file and a compact single-section plan; `ignore` fills .gitignore."""
     repo.mkdir(parents=True)
     git(repo, "init", "-q")
-    # Commits start detached maintenance whose locks and packs come and go while tests copy `.git`.
-    git(repo, "config", "maintenance.auto", "false")
-    git(repo, "config", "gc.auto", "0")
+    without_upkeep(repo)
     git(repo, "config", "user.email", "nicodeen@example.test")
     git(repo, "config", "user.name", "nicodeen tests")
     git(repo, "config", "commit.gpgsign", "false")
