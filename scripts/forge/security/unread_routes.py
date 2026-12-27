@@ -56,7 +56,7 @@ SETS = tuple((re.compile(files), re.compile(content, re.MULTILINE)) for files, c
     (r"(?:^|/)next\.config\.[cm]?[jt]s$", r"\b(?:rewrites|redirects|i18n)\b"), (r"(?:^|/)astro\.config\.[cm]?[jt]s$", r"\b(?:redirects|i18n|srcDir)\s*:"),
     (r"(?:^|/)(?:nuxt|nitro)\.config\.[cm]?[jt]s$", r"\b(?:\w*[hH]andlers|serverDir|scanDirs|apiDir|routesDir|i18n|proxy|redirect)\s*:|\bignore\s*:[^\]]*\bpages/"), (r"(?:^|/)svelte\.config\.[cm]?[jt]s$", r"\broutes\s*:"),
     (r"(?:^|/)(?:react-router|remix|vite)\.config\.[cm]?[jt]s$", r"\bappDirectory\b|\bdefineRoutes\b"), (r"(?:^|/)app/routes\.[jt]s$", r"\brootDirectory\b"), (_SCRIPT, r"injectRoute\("),
-    (r"(?:^|/)(?:vercel|firebase)\.json$", r"\"(?:rewrites|redirects|routes)\""), (r"(?:^|/)netlify\.toml$", r"^\s*\[\[(?:redirects|edge_functions)\]\]|^\s*(?:functions|directory)\s*="),
+    (r"(?:^|/)(?:vercel|firebase)\.json$", r"\"(?:rewrites|redirects|routes)\""), (r"(?:^|/)netlify\.toml$", r"^[ \t]*\[\[(?:redirects|edge_functions)\]\]|^[ \t]*(?:functions|directory)\s*="),
     (r"(?:^|/)serverless\.ya?ml$", r"\bhttp(?:Api)?\s*:"), (r"(?:^|/)template\.ya?ml$", r"\bAWS::Serverless::")))
 STARS = re.compile(r"\bexport\s*\*\s*from\b")
 LISTENS = re.compile(r"\.listen\(\s*(?:\d|\{|\w*(?:port|PORT)\b|process\.env|Number\()|\bListenAndServe(?:TLS)?\(|\buvicorn\.run\(|\bserve_forever\(|\bapp\.run\(|\bmake_server\(")

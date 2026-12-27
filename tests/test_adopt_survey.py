@@ -701,9 +701,10 @@ def test_a_command_covers_those_below_it(tmp_path):
 
 
 def test_long_lines_and_many_files_take_no_longer_than_their_size(tmp_path):
-    """A test that holds a picture as text, addresses in one line, and Django code that names no route."""
+    """A test that holds a picture as text, addresses in one line, Django code that names no route, and settings with nothing but empty lines."""
     write(tmp_path, {"package.json": EXPRESS, "app.js": 'const app = express();\napp.get("/a", (req, res) => res.end());\n', "tests/a.test.js": f"const picture = '{'ab09' * 100_000}';\nconst all = '{'/a/b' * 50_000}';\nfetch('/a')\n",
-                     "shop/urls.py": "urlpatterns = []\n", "shop/data.py": f"NAMES = '{'a.b.' * 50_000}'\nMORE = '{'x' * 200_000}'\n"})
+                     "shop/urls.py": "urlpatterns = []\n", "shop/data.py": f"NAMES = '{'a.b.' * 50_000}'\nMORE = '{'x' * 200_000}'\n",
+                     "netlify.toml": "\n" * 200_000})
     started = time.process_time()
     _, found = survey(tmp_path, "--all")
     assert [(one["name"], one["why"]) for one in found["list"]] == [("GET /a", [])] and time.process_time() - started < 15  # Under a second here.

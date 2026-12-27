@@ -142,12 +142,13 @@ def _described(code: Code, start: int, end: int) -> list[tuple[str, str]]:
     return []
 
 
-def _behind_name(code: Code, span: tuple[int, int], koa: bool) -> bool:
-    """Whether the address stands here, behind the name of a route: `router.get("order", "/orders/:id", show)` of Koa."""
+def _behind_name(sources: Sources, name: str, code: Code, span: tuple[int, int], koa: bool) -> bool:
+    """Whether the address stands here, behind the name of a route: `router.get("order", "/orders/:id", show)` of Koa. A name that the project does not
+    explain is taken for one, as an address without a slash in front, `router.get("slack", signedIn, show)`, is rare."""
     if not koa:
         return bool(re.match(r"[\"'`]/", code.text[slice(*span)]))
     word = PLAIN.fullmatch(code.bare, *span)
-    return bool(BEHIND_NAME.match(code.bare, *span) or word and (addresses(code, *span, False) or is_setting(code, word[0], span[0])))
+    return bool(BEHIND_NAME.match(code.bare, *span) or word and (not sources.place(word[0], name, span[0]) or addresses(code, *span, False) or is_setting(code, word[0], span[0])))
 
 
 def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -220,7 +221,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 places, rest, where = [(METHODS[link], one) for one in last], spans, at
             elif link in METHODS and rest:
                 loose = sure == 2 or bool(ASKED.match(code.bare, rest[-1][0]) or sure and ANSWERED.match(code.bare, rest[-1][0]))
-                if len(rest) > 1 and shape in "\"'`" and code.text[first[0] + 1].isalnum() and _behind_name(code, rest[0], koa):
+                if len(rest) > 1 and shape in "\"'`" and code.text[first[0] + 1].isalnum() and _behind_name(sources, name, code, rest[0], koa):
                     first, rest, where, loose = rest[0], rest[1:], rest[0][0], True
                 places = [(METHODS[link], one) for one in addresses(code, *first, loose)]
                 last = [one for _, one in places] if hono else []

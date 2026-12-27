@@ -191,7 +191,7 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         flask = match[0].startswith(("add_url_rule", "add_resource"))
         rest = [span for span in spans if span not in paths and not HANDLER_NAME.match(bare[slice(*span)]) and not (flask and FLASK_NAME.match(bare[slice(*span)]))]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
-        listed = "|".join(re.findall(r"[\"']([A-Z]{3,7})[\"']", " ".join(text[slice(*span)] for span in spans if span not in paths))) or ("WEBSOCKET" if "websocket" in match[0].lower() else "") or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
+        listed = "|".join(dict.fromkeys(re.findall(r"[\"']([A-Z]{3,7})[\"']", " ".join(text[slice(*span)] for span in spans if span not in paths)))) or ("WEBSOCKET" if "websocket" in match[0].lower() else "") or ("ALL" if re.match(r"\(\s*[\"']\*[\"']", text[opening:]) else "")
         for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
