@@ -540,7 +540,7 @@ def forge_060(tmp_path_factory):
                              capture_output=True, check=True, timeout=60).stdout
     root = tmp_path_factory.mktemp("forge-0.6.0")
     with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
-        bundle.extractall(root, filter="data")
+        bundle.extractall(root, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))  # Python before 3.11.4 has none.
     return root / "scripts/zagrosi_skills.py"
 
 
