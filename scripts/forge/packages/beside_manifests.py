@@ -67,8 +67,12 @@ WORD = re.compile(r"(?=.*[A-Za-z])@?[A-Za-z0-9].*|\$+[\w{(@*].*")  # What can be
 FILE = re.compile(r"\.(?:txt|in|toml|lock|cfg|json|whl|tgz|gz|zip)$")
 # Or an alias in YAML, whose anchor stands elsewhere, a list in PowerShell, or what a justfile asks the environment for. `$1` and `$@` are the words of a call.
 VARIABLE = re.compile(r"""(?:\$+\{?(?:env:)?|(?<=[ \[])\*(?=\w)|\A@(?!.*/)|\benv\w*\([ \t]*["']?)(\w+|[@*])""")
-# `TOOLS=ruff`, `TOOLS: ruff` and `for TOOL in ruff`; `${TOOLS:=ruff}`; two lines of an image, of which `ARG TOOLS` says that whoever builds it gives the value.
-SETS = re.compile(r"""(?<![\w.$-])(?<!\$[{(])\$?([A-Za-z_][\w.-]*)["']?(?:[ \t]*(?:[:?+]?=|:)|[ \t]+in[ \t])|\$\{(\w+):?=|\bENV[ \t]+(\w+)[ \t]|\bARG[ \t]+(\w+)""")
+SETS = re.compile("|".join((
+    r"""(?<![\w.$-])(?<!\$[{(])\$?([A-Za-z_][\w.-]*)["']?(?:[ \t]*(?:[:?+]?=|:)|[ \t]+in[ \t])""", r"\$\{(\w+):?=",  # `TOOLS=ruff`, `TOOLS: ruff`, `for TOOL in ruff` and `${TOOLS:=ruff}`.
+    r'\bENV[ \t]+(\w+)[ \t]|\b(?:ARG|variable)[ \t]+"?(\w+)',  # Lines of an image, of which `ARG TOOLS` says that whoever builds it gives the value, and of a bake file.
+    r"""\b(?:exportVariable|setOutput|SetEnvironmentVariable|(?:put|set)env)\([ \t]*["']?(\w+)["']?[ \t,]|\[["'](\w+)["']\][ \t]*=(?!=)""",  # What code calls for that, and `os.environ["TOOLS"] = "ruff"`.
+    r"\b(?:setenv|set[ \t]+-\w*x\w*)[ \t]+(\w+)|\b(?:setvariable[ \t]+variable|set-(?:env|output)[ \t]+name)=(\w+)")))  # Other shells, and what a script prints for Azure or GitHub to read.
+ITEM, VALUE = re.compile(r"""[ \t]*(?:- +)?name:[ \t]+["']?(\w+)["']?[ \t]*$"""), re.compile(r"[ \t]*value:")  # A variable in a list: its name, and its value in the line below.
 QUOTED = re.compile(r""""(?:[^"\\]|\\.)*"|(?<![A-Za-z])'[^']*'""")  # An apostrophe inside a word is no quote.
 LONGEST = 200  # Lines of the longest value that is taken apart.
 # What stands for a value in workflows and justfiles, for CircleCI, in batch files, and for make and Azure.
@@ -249,6 +253,8 @@ class Variables:
         for at, line in enumerate(self.lines):
             for name in {re.sub(r"\W", "_", "".join(groups)) for groups in SETS.findall(line)}:
                 self.setting[name].append(at)
+            if at and VALUE.match(line) and (item := ITEM.match(self.lines[at - 1])):
+                self.setting[item[1]].append(at)
 
     def used(self, words: str) -> Iterator[str]:
         """The names that the variables in some words have where they are set."""
