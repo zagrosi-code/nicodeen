@@ -114,7 +114,7 @@ def script_scopes(code: Code) -> Iterator[tuple[Scope, int, int]]:
             if link == "basePath" and spans:
                 prefix = join_address(prefix, "".join(addresses(code, *spans[0], True)[:1]))
             elif (link == "use" or link == "guard" and len(spans) == 1) and spans and code.bare[spans[0][0]] not in "\"'`":
-                asks += code.settled(at, code.end(opened) + 1, opened)
+                asks += told(code, at, code.settled(at, code.end(opened) + 1, opened))
         made.append(Scope(0, 0, match["name"] or "", prefix, asks, given=match.start("name")))
         yield made[-1], opening, end + 1
     for match in BASED.finditer(code.bare) if "basePath" in code.words else ():
@@ -245,8 +245,8 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         if named in names:
             held = (scopes_of(made, named, given := _meanings.place(code, named, spans[-1][0])) or [Scope(0, 0, named)])[-1]
             paths = addresses(code, *spans[0], False) if len(spans) > 1 and code.text[slice(*spans[0])] not in names and not _acts(sources, name, code, spans[0]) else []
-            call, front = code.settled(match.start(), spans[-1][0], match.start("open")), match.end() - match.start()
-            asks = call[:front] + call[spans[0][1] - match.start() if paths else front:] + held.asks
+            call, behind = code.settled(match.start(), spans[-1][0], match.start("open")), spans[0][1] if paths else match.end()
+            asks = call[:match.end() - match.start()] + told(code, behind, call[behind - match.start():]) + held.asks
             mounted += [held._replace(prefix=join_address(join_address(based(code, match.start("open")), path), held.prefix), asks=asks, given=given, hung=match.start("open")) for path in paths or [""]]
     # How sure it is that this is a router: 2 made here, 1 named like one, 0 neither. What `new Hono().use(requireUser).get(…)` asks is read on the way.
     chains = [(2, one._replace(asks=one.asks.removesuffix(scope.asks)), end) for scope, end in own for one in scopes_of(mounted, scope.name, scope.given) or [scope]]

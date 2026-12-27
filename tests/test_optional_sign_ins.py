@@ -132,6 +132,8 @@ OPEN = [
     ("one that chooses in a line", asks("const header = req.get('authorization');", "const token = header ? header.split(' ')[1] : undefined;", "return token ? check(token, req, res, next) : next();"), "authenticate"),
     ("one with nothing behind its return", asks("req.user = req.session.user;", "return next();", "res.sendStatus(401);"), "authenticate"),
     ("one that a library makes", express("const authenticate = expressjwt({ secret, algorithms: ['HS256'], credentialsRequired: false });", "(req, res) => res.json(1)"), "authenticate"),
+    ("a router behind express-jwt and its constant", {"s.js": f"const app = express();\n{LOOSE}const router = express.Router();\nrouter.get('/', (req, res) => res.json(1));\napp.use('/x', expressjwt(options), router);\n"}, "credentialsRequired: false"),
+    ("Hono behind express-jwt and its constant", {"s.js": f"{LOOSE}const app = new Hono().use(expressjwt(options)).get('/x', (c) => c.json(1));\n"}, "credentialsRequired: false"),
     ("one that a library makes from a constant", express(f"{LOOSE}const authenticate = expressjwt(options);", "(req, res) => res.json(1)"), "authenticate"),
     ("one in front of the router", {"s.js": "const app = express();\n" + READS_TOKEN % "next()" + "const router = express.Router();\nrouter.get('/x', (req, res) => res.json(1));\napp.use('/', authenticate, router);\n"}, "authenticate"),
     ("one in a chain", {"s.js": "const app = express();\n" + READS_TOKEN % "next()" + "app.route('/x').all(authenticate).get((req, res) => res.json(1));\n"}, "authenticate"),
@@ -210,6 +212,7 @@ CLOSED = [
     ("one that only goes on with the right key", asks("const token = req.cookies.token;", "if (token) {", "  req.user = jwt.verify(token, KEY);", "  next();", "} else {", "  res.sendStatus(401);", "}"), "authenticate"),
     ("one that makes up a user for development", asks("if (process.env.DEV) req.user = { id: 1 };", "if (!req.user) return res.sendStatus(401);", "next();"), "authenticate"),
     ("one that a setting switches off", {"s.js": "const app = express();\nfunction authenticate(options) {\n  if (options.off) return (req, res, next) => next();\n  return (req, res, next) => {\n    if (!req.cookies.token) return res.sendStatus(401);\n    next();\n  };\n}\napp.get('/x', authenticate({ off: false }), (req, res) => res.json(1));\n"}, "authenticate"),
+    ("one with several ways to sign in", asks("if (req.user) return next();", "const key = await keys.find(req.get('x-api-key'));", "if (key) return next();", "res.sendStatus(401);"), "authenticate"),
     ("one with a function for the token", asks("const tokenOf = (one) => one.cookies.token;", "const token = tokenOf(req);", "if (!token) return res.sendStatus(401);", "next();"), "authenticate"),
     ("one that clears the cookie first", asks("users.find(req.cookies.token).then((user) => {", "  if (!user) return res.clearCookie('token').redirect('/login');", "  next();", "});"), "authenticate"),
     ("one that reads a text that is not there", asks("try {", "  req.user = JSON.parse(req.cookies.user);", "} catch {", "  return res.redirect('/login');", "}", "next();"), "authenticate"),
@@ -229,6 +232,7 @@ CLOSED = [
     ("the route that chooses in a line", express("const authenticate = (req, res, next) => {\n  req.userId = req.session.userId;\n  next();\n};", "({ userId }, res) => userId ? res.json(1) : res.status(404).end()"), "userId"),
     ("the route in another file", {"s.js": "const { orders } = require('./orders');\nconst app = express();\n" + READS_TOKEN % "next()" + "app.get('/x', authenticate, orders);\n", "orders.js": "exports.orders = async (req, res) => {\n  if (!req.user) return res.status(404).end();\n  res.json(1);\n};\n"}, "if (!req.user)"),
     ("hapi before version 17", {"s.js": HAPI % ("auth: { mode: 'try' }", "function (request, reply) { if (!request.auth.credentials) { return reply(Boom.notFound()); } reply(1); }")}, "if (!request.auth.credentials)"),
+    ("a guard of NestJS that answers itself", {"a.ts": NEST % "handleRequest(err, user, info, context) {\n    if (err || !user) {\n      const res = context.switchToHttp().getResponse();\n      return res.status(401).redirect('/login');\n    }\n    return user;\n  }"}, "UseGuards(JwtGuard)"),
     ("a guard of NestJS that refuses", {"a.ts": NEST % "handleRequest(err, user) {\n    if (err || !user) throw err || new UnauthorizedException();\n    return user;\n  }"}, "UseGuards(JwtGuard)"),
     ("a method of NestJS that finds nobody", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@CurrentUser() user) {\n    if (!user) throw new NotFoundException();\n    return 1;\n  }")}, "if (!user)"),
     ("one that takes nobody and then refuses", {"a.ts": NEST % "handleRequest(err, user) {\n    return user;\n  }\n  async canActivate(context) {\n    await super.canActivate(context);\n    if (!context.getRequest().user) return false;\n    return true;\n  }"}, "UseGuards(JwtGuard)"),
@@ -240,6 +244,8 @@ CLOSED = [
 # What the project's own code does not say: the check stays, with a mark.
 UNSURE = [
     ("nobody is handed to code out of reach", needs("return who", route=SAFE.replace("{\"ok\": True}", "vault.show(user)")), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
+    ("a cookie that nobody has to bring goes to code out of reach", needs("token = request.cookies.get('token')\nreturn vault.find(token)", source="request: Request"), "Depends(get_current_user)", "get_current_user"),
+    ("a header that may be missing goes there through a helper", needs("return vault.find(token_of(request))", source="request: Request", route=f"\n\n\ndef token_of(request: Request):\n    return request.headers.get('Authorization'){SAFE}"), "Depends(get_current_user)", "get_current_user"),
     ("a function out of reach may refuse", needs("return vault.whoever(who)"), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
     ("a route behind one that only sounds like a check", needs("return vault.whoever(who)", route=SAFE.replace("return {\"ok\": True}", "return permission_service.shown(user)")), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
     ("a route that asks for a role", answers("require_role('admin')", "return 1"), "require_role", f"get_current_user with {BEARER}"),
@@ -251,6 +257,8 @@ UNSURE = [
     ("a middleware calls code out of reach", express("const authenticate = async (req, res, next) => {\n  req.user = await users.current(req);\n  next();\n};"), "authenticate", "authenticate"),
     ("one that asks what Directus says of everyone", asks("if (req.accountability) await validateAccess(req.accountability);", "next();"), "authenticate", "authenticate"),
     ("one that turns away who comes too often", asks("if (limits.full(req.ip)) return res.status(429).end();", "if (req.cookies.token) req.user = jwt.verify(req.cookies.token, KEY);", "next();"), "authenticate", "authenticate"),
+    ("one that a setting makes strict", asks("const token = req.cookies.token;", "if (!token) {", "  if (settings.strict) return res.sendStatus(401);", "  return next();", "}", "req.user = jwt.verify(token, KEY);", "next();"), "authenticate", "authenticate"),
+    ("one that a setting makes strict in a line", asks("const token = req.cookies.token;", "if (!token) return settings.strict ? res.sendStatus(401) : next();", "req.user = jwt.verify(token, KEY);", "next();"), "authenticate", "authenticate"),
     ("one that answers some requests itself", asks("if (req.method === 'OPTIONS') return res.sendStatus(204);", "if (!shops.has(req.hostname)) return res.status(404).end();", "if (req.cookies.token) req.user = jwt.verify(req.cookies.token, KEY);", "next();"), "authenticate", "authenticate"),
     ("one that takes the token from a helper", asks("const token = tokenOf(req);", "if (!token) return next();", "req.user = jwt.verify(token, KEY);", "next();"), "authenticate", "authenticate"),
     ("a route that answers users first", shows("if (req.currentUser) return res.json(orders.all());", "res.json([]);"), "authenticate", "authenticate"),
@@ -311,6 +319,14 @@ def test_the_report_says_what_lets_everyone_through(forge, scan):
     assert "whether it really asks\n  GET /x  b/app.py:17 (Depends(get_current_user))" in text
 
 
+def test_a_file_that_python_cannot_read_is_named(forge, scan):
+    app = needs(GUEST)["app.py"]
+    report = scan({"app.py": f"{app}\ndef broken(:\n"})
+    assert said(report) == ("Depends(get_current_user)", None)
+    assert [gap for gap in report["gaps"] if gap.startswith("app.py is no Python that ") and gap.endswith(" can read, so a sign-in there counts by its name, optional or not.")]
+    assert not scan({"app.py": app})["gaps"]
+
+
 @pytest.mark.parametrize("files,shared", [
     ({"s.js": "server.auth.default('session');\n"}, ["auth.default('session')"]),
     ({"s.js": "server.auth.default({ strategy: 'session', mode: 'try' });\n"}, []),
@@ -320,6 +336,7 @@ def test_the_report_says_what_lets_everyone_through(forge, scan):
     ({"middleware.ts": "import { NextRequest } from 'next/server';\nexport default authkitMiddleware();\n"}, []),
     ({"middleware.ts": "export { auth as middleware } from '@/auth';\n", "auth.ts": "export const { auth } = NextAuth({ providers: [] });\n"}, []),
     ({"middleware.ts": "export { auth as middleware } from '@/auth';\n", "auth.ts": "export const { auth } = NextAuth({ callbacks: { authorized: ({ auth }) => !!auth } });\n"}, ["auth as middleware, before the addresses it is set for"]),
+    ({"middleware.ts": "export { auth as middleware } from '@/auth';\n", "auth.ts": "const authorized = ({ auth }) => !!auth;\nexport const { auth } = NextAuth({ callbacks: { authorized } });\n"}, ["auth as middleware, before the addresses it is set for"]),
     ({"s.js": "const app = express();\napp.use(expressjwt({ secret, algorithms: ['HS256'], credentialsRequired: false }));\n"}, []),
     ({"s.js": "const app = express();\napp.use(auth({ authRequired: false }));\n"}, []),
     ({"s.js": "const app = express();\nconst config = {\n  authRequired: false, // the pages ask\n  auth0Logout: true,\n};\napp.use(auth(config));\n"}, []),

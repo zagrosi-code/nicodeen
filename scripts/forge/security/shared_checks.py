@@ -21,7 +21,7 @@ IN_FRONT = re.compile(r"\.(?:use|Use|addHook|useGlobalGuards|layer|route_layer|w
 BEFORE_PAGES = re.compile(r"(?:^|/)(?:middleware|proxy|hooks\.server|\+layout\.server)\.[jt]s$|(?:^|/)server/middleware/.+\.[jt]s$|(?:^|/)app/(?:.*/)?layout\.[jt]sx?$")
 NEXT = re.compile(r"next/server|next-auth|astro:middleware|\bmatcher\b|clerkMiddleware|\bhandle\b|EventHandler\b|\bload\b|\blayout\b|/layout\.")
 HANDED_ON = re.compile(r"(?P<told>\bauth\s+as\s+(?:middleware|proxy|default)\b|\bdefault\s+auth\b)|next-auth/middleware")  # A middleware in one line.
-AUTHORIZED = re.compile(r"\b(?:(?P<made>NextAuth\s*\()|authorized\s*[(:])")  # Where the project makes Auth.js, only this callback has the first of them turn anybody away.
+AUTHORIZED = re.compile(r"\b(?:(?P<made>NextAuth\s*\()|authorized\s*[(:,}])")  # Where the project makes Auth.js, only this callback has the first of them turn anybody away.
 READS_ONLY = re.compile(r"\b(?:clerk|authkit)(?:Middleware|Proxy)\b")  # Its import is no check where its call is none.
 
 

@@ -38,7 +38,8 @@ class Found(NamedTuple):
     value: str = ANY  # What the function gives,
     setting: str = ""  # what makes a sign-in optional in it,
     error: frozenset[str] = REFUSAL  # the names of the error with which it stops,
-    who: bool = False  # and whether it stops because of who asks.
+    who: bool = False  # whether it stops because of who asks,
+    reads: bool = False  # and whether it reads a sign-in and goes on where there is none, `request.cookies.get("token")`.
 
 
 class Project(Protocol):
@@ -96,7 +97,8 @@ class Run:
         self.turns: set[bool] = set()  # Of each place where it may turn such a request away, whether that is because of who asks,
         self.made: set[str] = set()  # the names of what it makes from a sign-in, whatever that is,
         self.broken: list[dict[str, str]] = []  # and what is known of each value where a loop is left.
-        self.unsure, self.copied = False, 0
+        self.unsure = self.reads = False
+        self.copied = 0
         self.setting = self.at = ""
 
     def through(self, node: ast.FunctionDef | ast.AsyncFunctionDef, given: Mapping[str, str] | None, around: Mapping[str, str] | None = None) -> Found:
@@ -117,7 +119,7 @@ class Run:
             self.stops(error)
         value = _one_of({NOBODY if one == NOTHING and given is None else one for one in self.gives} or {NOTHING})
         ends = "unsure" if self.unsure else "asks" if self.turns and not self.answers else "passes"  # `asks` for a reason of its own, `raise HTTPException(429)`, unless it is because of who does.
-        return Found("asks" if True in self.turns and not self.answers else ends, value, self.setting, who=True in self.turns)
+        return Found("asks" if True in self.turns and not self.answers else ends, value, self.setting, who=True in self.turns, reads=self.reads)
 
     def parameter(self, one: ast.arg, default: ast.expr | None) -> str:
         """What FastAPI gives for a parameter."""
@@ -138,6 +140,7 @@ class Run:
             fallback = default if default is not call else call.args[0] if call.args else keyword(call, "default")
             if not (fallback is None or isinstance(fallback, ast.Constant) and fallback.value is Ellipsis):
                 self.made.add(one.arg)
+                self.reads = True
                 return NOBODY if constant(fallback) == NOTHING else constant(fallback)
             if name == "Cookie" or SECRETS[name].search(said):
                 raise Stopped(call)
@@ -147,6 +150,7 @@ class Run:
 
     def note(self, found: Found, counts: bool) -> None:
         """What may become of the request in something that this function calls or depends on."""
+        self.reads |= found.reads
         if found.ends == "asks" and not self.answers:
             self.turns.add(found.who)
         self.unsure |= counts and found.ends == "unsure" or bool(self.answers) and found.ends == "asks" and (counts or found.who)
@@ -451,6 +455,7 @@ class Run:
             if name == "close" and apart != ANY:  # `await websocket.close(code=1008)`
                 raise Stopped(node)
             asked = on == COOKIES and signs(written(node)) or on == SENT and node.args and signs(written(node.args[0]))
+            self.reads |= bool(asked) and name == "get"
             return next(iter([*given[1:], *named.values()]), NOBODY) if asked and name == "get" else ANY
         if on == EMPTY and name == "get":  # `claims.get("sub")`, where these are `{}`
             return next(iter([*given[1:], *named.values()]), NOBODY)

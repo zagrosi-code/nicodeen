@@ -59,6 +59,7 @@ class Strangers:
         self._written: dict[str, dict[int, ast.stmt]] = {}
         self._types: dict[str, dict[str, ast.expr]] = {}  # What the names at the top of a file stand for.
         self._known: dict[tuple[object, ...], Found] = {}
+        self.unread: list[str] = []  # The files that no parser of this Python can read.
 
     def written(self, file: str) -> dict[int, ast.stmt]:
         """The functions, classes, names and calls that a file writes, by the line on which they begin. None where it is no Python that can be read."""
@@ -69,6 +70,7 @@ class Strangers:
                     warnings.simplefilter("ignore")
                     tree = ast.parse(self.sources.own(file))  # With its comments, since a class may hold nothing else than what it is for.
             except (SyntaxError, ValueError, RecursionError, MemoryError):
+                self.unread.append(file)
                 return found
             for node in _statements(tree):
                 if isinstance(node, (*FUNCTIONS, ast.ClassDef, ast.Assign, ast.AnnAssign, ast.Expr)):
@@ -225,7 +227,7 @@ class Strangers:
         turns, unread = "", False  # What turns such a request away, whatever it is called, and whether another one may do so that is not in this project.
         for file, calls, spans, pieces in rows:
             found = self.strictest(file, calls)
-            if found.ends == "stops" or found.ends == "asks" and found.who or found.ends == "unsure" and not found.setting:
+            if found.ends == "stops" or found.ends == "asks" and found.who or found.ends == "unsure" and not (found.setting or found.reads):
                 word = written(needed(calls[0]) or calls[0])
                 turns, unread = turns or (word if found.who else ""), unread or found.ends == "unsure" and not HELPS.search(word)
                 continue

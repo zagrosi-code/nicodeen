@@ -11,6 +11,7 @@ import base64
 from collections.abc import Iterator
 import json
 from pathlib import Path, PurePosixPath
+import platform
 import re
 from typing import Any
 
@@ -32,6 +33,7 @@ from . import security_doors as _doors
 from . import security_sheet as _sheet
 from . import shared_checks as _shared_checks
 from . import unread_routes as _unread_routes
+from .python_strangers import strangers_of
 
 SHOWN = 60
 SECRET_NAME = r"\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|SALT|PRIVATE_KEY|API_KEY|SIGNING_KEY|ENCRYPTION_KEY)\w*"
@@ -290,6 +292,7 @@ def scan(root: Path) -> tuple[dict[str, Any], list[_sheet.Row]]:
         door.above = " ".join(one["fingerprint"] for one in above)
         if above and not door.check:
             row["maybe"] = f"{above[-1]['text'].partition(', for ')[0]} in line {above[-1]['line']}"
+    unknown += [f"{name} is no Python that {platform.python_version()} can read, so a sign-in there counts by its name, optional or not." for name in strangers_of(sources).unread]
     shown = [{name: value for name, value in row.items() if name != "fingerprint"} for row in findings[:SHOWN]]  # A weak secret can be guessed from it.
     report = {"success": True, "doors": rows, "shared_checks": shared, "tables": [table.as_dict() for table in tables], "findings": shown, "more": max(0, len(findings) - SHOWN),
               "starting_it_touches": _reach(sources), "absent": _absent(sources) if doors else [], "gaps": gaps + unknown + _unread_routes.unread(sources, doors)}
@@ -330,7 +333,7 @@ def _text(report: dict[str, Any]) -> list[str]:
     group("Leads", [f"[{row['kind']}] {_where(row)} {row['text']}" for row in report["findings"]], report["more"])
     group("Nothing here", [f"{row['what']}: {row['why']}" for row in report["absent"]])
     group("Not looked at", report["gaps"])
-    group("Counted as checked, for the word in brackets: read whether it really asks", [door(row) for row in asked if not row["takes_id"] and row not in doubted])
+    group("Counted as checked, for the word in brackets: read whether it really asks", [door(row) for row in asked if not row["takes_id"] and "optional" not in row])
     return lines + _sheet.lines(report.get("sheet"))
 
 

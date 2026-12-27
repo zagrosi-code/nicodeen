@@ -54,6 +54,7 @@ OBJECT = re.compile(r"(?:[(,\[=:?]|&&|\|\||\breturn)\s*\Z")  # What stands in fr
 REFUSES = re.compile(r"\bthrow\b|\bBoom\.|\bauth\??\.error\b|(?i:redirect|\b4[0-2]\d\b|unauth|forbid|denied|deny|not.?allowed)|\b[eE]rror\w*\s*\(|\bnew\s+(?:\w+\.)*\w*Error\b|\berrors?[\"']?\s*:\s*(?:[\"'`](?![\"'`])|true\b|\d|new\b|\{|\[(?!\s*\]))|\b(?:success|ok)[\"']?\s*:\s*false\b|\breject\w*\(|\bnext\(\s*(?![)\s]|[\"'`]route)")
 WHOM = re.compile(r"(?i)\b40[13]\b|unauth|forbid|denied|deny|not.?allowed|token|jwt|credential|session|(?:log|sign)[-_ ]?(?:in|on)\b")  # What only somebody is told who is not signed in,
 WHOSE = re.compile(rf"(?<![\w-]){WHO}")  # and what a condition is about that asks who that is.
+ELSEWHERE = re.compile(r"\.\s*(?:method|path|pathname|url|originalUrl|baseUrl|hostname)\b")
 SENT_ON = re.compile(r"(?i)redirect|errors?[\"']?\s*:")  # Everyone may be sent on, or get a page that has a place for errors.
 SIGNS_IN, ANSWERS = re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b"), re.compile(r"\breturn\b|\b\w+\s*\.\s*(?:json|send\w*|end|render|view|response|file|status|type|code)\s*\(|\breply\s*\(")
 
@@ -139,6 +140,7 @@ class Body:
         self.sure = {match.start("open") for match in TRIED.finditer(code.bare, begins)}  # The blocks that surely run, as far as nothing fails.
         self.perhaps: list[tuple[int, int]] = []  # What a condition holds back that nobody can tell,
         self.elsewhy: list[tuple[int, int]] = []  # or one that says nothing about who asks, `if (limits.full())`,
+        self.elsewhere: list[tuple[int, int]] = []  # and one for other requests only, `if (req.method === "OPTIONS")`,
         self.apart: list[Apart] = []  # what only somebody who is not signed in gets to,
         self.unsure: list[tuple[int, int, tuple[tuple[int, int], ...]]] = []  # and what hangs on who asks, though nobody can tell how, with where everyone else gets to.
         self.tripped: list[int] = []  # Where it fails for nobody.
@@ -350,6 +352,7 @@ class Body:
     def _perhaps(self, runs: tuple[int, int], other: tuple[int, int], why: tuple[int, int]) -> None:
         self.perhaps += runs, other
         self.elsewhy += () if WHOSE.search(self.code.text, *why) or self.about(*why) else (runs, other)
+        self.elsewhere += (runs, other) if ELSEWHERE.search(self.code.bare, *why) else ()
 
     def _answers(self, start: int, end: int) -> bool:
         """Whether somebody is answered here, and not only turned away or sent on to another page."""
@@ -444,7 +447,8 @@ class Body:
         """Whether everyone gets on to where this code `goes`, as it `turns` nobody away who brings no sign-in along. None where only what it calls can tell."""
         went = [match.start() for match in goes.finditer(self.text, self.begins)]
         away = [match.start() for match in itertools.islice(turns.finditer(self.text, self.begins), MOST)]
-        if not went or not all(any(start <= at < end for start, end in self.elsewhy) and not WHOM.search(self.code.text, at, min(self.code.until(at), at + MOST)) for at in away):
+        if not went or not any(self._alone(at) and not turns.search(self.text, at, self.code.until(at)) for at in went[:MOST]) and not all(
+                any(start <= at < end for start, end in self.elsewhy) and not WHOM.search(self.code.text, at, min(self.code.until(at), at + MOST)) for at in away):
             return False
         held = all(any(start <= at < end and not any(first <= one < last for one in went for first, last in others) for start, end, others in self.unsure) for at in went)  # `if (key === KEY) next();`
         for start, end in self.caught:
@@ -453,6 +457,11 @@ class Body:
         if any(throws for _, throws in left):
             return False
         return None if away or left or held or self.trips(self.begins, len(self.text)) else True
+
+    def _alone(self, at: int) -> bool:
+        """Whether only somebody who is not signed in gets to this place, and by nothing else that says who it is: `if (!token) { if (strict) return deny(res); next(); }`."""
+        begins = max((one.start for one in self.apart if one.start <= at < one.end), default=None)
+        return begins is not None and not any(start <= at < end for start, end in self.elsewhere) and not any(begins <= start <= at < end for start, end, _ in self.unsure)
 
     def set_apart(self, address: str) -> tuple[str, bool]:
         """The condition with which the function that answers turns such a request away, and whether it may do so where nobody can tell. The way to the sign-in is none at that `address`."""
