@@ -164,6 +164,6 @@ def test_data_that_stayed_the_same_counts_towards_no_limit(forge, mixed, monkeyp
     monkeypatch.setattr(forge.change_snapshot, "MAX_BYTES", 1200)
     review = ["review-diff", "--target-dir", str(mixed)]
     assert forge.entrypoint.main(review) == 0
-    assert "data/later.bin" in json.loads(capsys.readouterr().out)["not_shown"][0]
+    assert "data/later.bin" in [file["path"] for file in json.loads(capsys.readouterr().out)["files"]]
     assert forge.entrypoint.main([*review, "--", sys.executable, "-c", "pass"]) == 1  # It runs in a copy of the whole project.
     assert "Snapshot exceeds" in json.loads(capsys.readouterr().out)["error"]
