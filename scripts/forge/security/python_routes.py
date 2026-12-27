@@ -166,13 +166,13 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             spans = code.parts(one.start("open")) if one["open"] else []
             if one["verb"] in ("on_request", "on_call"):
                 yield Door(ROUTED[one["verb"]], written["name"], name, sources.line(name, one.start()), whole, front, other)
-            if one["verb"] not in ROUTED or not spans:
+            if one["verb"] not in ROUTED or not spans or one["on"].endswith("mock."):  # `@mock.patch(NAME)`
                 continue
             scope = held(one["on"].rstrip("."), one.start())
             named = next((start + key.end() for start, end in spans if (key := re.match(r"(?:path|rule|route)\s*=\s*", bare[start:end]))), None)
             first = spans[0] if named is None else (named, next(end for start, end in spans if start < named <= end))
             several = [first, *(span for span in spans[1:] if written["kind"] == "class" and re.match(r"[rRfF]?[\"']/", text[slice(*span)]))]  # `@api.route("/cats", "/kittens")`
-            paths = [path for span in several for path in addresses(code, *span, bool(scope.end or NAMED_ROUTER.search(one["on"]))) if path.startswith(("/", "$", "{")) or not path and one["on"]]
+            paths = [path for span in several for path in addresses(code, *span, bool(scope.end or one["on"] and one["verb"] in ("route", "api_route") or NAMED_ROUTER.search(one["on"]))) if path.startswith(("/", "$", "{")) or not path and one["on"]]
             for path in paths if "=" not in bare[slice(*first)] else ():
                 address = join_address(scope.prefix, path or "/")
                 if written["kind"] == "class":

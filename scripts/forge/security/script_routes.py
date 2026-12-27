@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from . import constants as _constants
 from . import meanings as _meanings
-from .addresses import addresses, beginning, join_address
+from .addresses import addresses, beginning, is_setting, join_address
 from .caller_checks import OPTIONAL, PUBLIC, Door
 from .held_members import text_of
 from .project_code import Sources
@@ -29,7 +29,7 @@ PREFIX = re.compile(rf"{_meanings.BEGINS}(?P<on>(?:this\s*\.\s*)?[A-Za-z_$][\w$]
 ROUTES = re.compile(rf"\.\s*(?:{'|'.join(METHODS)}|use|register|redirect)\s*(?:<[^()]*>\s*)?\(")
 ASKED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(?\s*(?:_?req|_?request|ctx|c|context)\b(?!\s*\??\.)[^()]*\)?\s*(?::[^=]+)?(?:=>|\{)")
 ANSWERED = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*\(\s*\)|\(\s*\)\s*(?::[^=]+)?=>)")  # `async () => "ok"`, which only a router is given.
-BEHIND_NAME = re.compile(r"[\"'`]/"), re.compile(r"[\"'`]/|[A-Za-z_$][\w$.]*\s*\Z")  # The address behind the name of a route, `router.get("order", "/orders/:id", show)`; for Koa it can stand in a name itself.
+PLAIN = re.compile(r"[A-Za-z_$][\w$.]*")
 ANSWERS = re.compile(r"(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*\w+\s*,\s*(?!next\b)(\w+)\s*\)[\s\S]*\b\1\s*\.\s*(?:json|send\w*|end|render|redirect|download|status)\b")
 PARAM = re.compile(r"\.\s*param\(\s*[\"'`](\w+)[\"'`]\s*,")  # `app.param("user", find)` puts there what the address names, and not who is calling.
 INNER = re.compile(r"(?:async\s*)?\(?\s*(\w+)\b[^()]*\)?\s*=>")  # `(app) => app.get(…)`
@@ -200,8 +200,10 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 places, rest, where = [(METHODS[link], one) for one in last], spans, at
             elif link in METHODS and rest:
                 loose = sure == 2 or bool(ASKED.match(code.bare, rest[-1][0]) or sure and ANSWERED.match(code.bare, rest[-1][0]))
-                if len(rest) > 1 and shape in "\"'`" and code.text[first[0] + 1].isalnum() and BEHIND_NAME[koa].match(code.text, *rest[0]):
-                    first, rest, where, loose = rest[0], rest[1:], rest[0][0], True
+                if len(rest) > 1 and shape in "\"'`" and code.text[first[0] + 1].isalnum():  # Koa's `router.get("order", "/orders/:id", show)`
+                    word = PLAIN.fullmatch(code.bare[slice(*rest[0])].strip()) if koa else None
+                    if re.match(r"[\"'`]/", code.text[slice(*rest[0])]) or word and (addresses(code, *rest[0], False) or is_setting(code, word[0], rest[0][0])):
+                        first, rest, where, loose = rest[0], rest[1:], rest[0][0], True
                 places = [(METHODS[link], one) for one in addresses(code, *first, loose)]
                 last = [one for _, one in places] if hono else []
             elif link == "on" and len(spans) > 2:  # Hono's own, `app.on(["GET", "PURGE"], "/orders", list)`, whose verbs can also stand in a name.

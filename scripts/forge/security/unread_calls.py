@@ -56,7 +56,7 @@ def _chained(code: Code, openings: list[int], read: Read) -> Iterator[Call]:
         links = list(code.links(start))
         for (link, at, opening), after in zip(links, [*links[1:], None]):
             spans = code.parts(opening)
-            if after and not ADDRESS.match(code.text, after[2] + 1) and read(after[2], after[2]):
+            if after and link != "openapi" and not ADDRESS.match(code.text, after[2] + 1) and read(after[2], after[2]):
                 continue  # `r.Combo("/orders", mayRead).Get(list)` names the address of what follows it.
             table = link == "openapi" or link == "route" and spans and code.bare[spans[0][0]] in "{["
             adds = link == "redirect" or link == "register" and len(spans) > 2  # `router.register("/orders", ["GET"], list)` of Koa

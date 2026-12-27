@@ -86,6 +86,8 @@ class Mounts(GoMounts):
     def _runs(self, file: str, start: int, end: int, steps: int = 4) -> bool:
         """Whether what stands here is for certain what runs in front of the routes, and no text."""
         code = self.sources.read(file)
+        if code.bare[start] == "[":  # `app.use([signedIn, log], orders)`
+            return all(self._runs(file, *one, steps) for one in code.parts(start))
         word = None if _held_members.FUNCTION.match(code.bare, start, end) else NAMED.match(code.bare, start, end)
         if not word or not steps:
             return bool(steps)

@@ -51,7 +51,7 @@ def beginning(code: Code, opening: int) -> str:
     return found
 
 
-def _setting(code: Code, name: str, at: int) -> bool:
+def is_setting(code: Code, name: str, at: int) -> bool:
     """Whether a name stands for a setting of the environment, as `process.env.BASE` and `const base = env("BASE")` do, and not for what a caller gives."""
     if SETTING.match(name):
         return True
@@ -66,7 +66,9 @@ def _setting(code: Code, name: str, at: int) -> bool:
 def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
     """The addresses an argument names: a string, a list of them, a pattern, or parts put together. Unless `loose`, one has to look like a path."""
     if code.bare[start:end][:1] == "[" and code.bare[code.end(start) + 1:end].strip() in ("", ".concat()"):
-        paths = [path for one in code.parts(start) for path in addresses(code, *one, loose or code.end(start) != end - 1)]
+        parts = code.parts(start)
+        loose = loose or code.end(start) != end - 1 or any(code.text.startswith("/", one + 1) and code.bare[one] in "\"'`" for one, _ in parts)  # Beside an address, a name stands for one as well.
+        paths = [path for one in parts for path in addresses(code, *one, loose)]
         return paths if code.end(start) == end - 1 else ["".join(paths)]  # `[base, "/orders"].concat()`
     if code.bare[start:end][:1] == "(" and code.end(start) == end - 1:
         return addresses(code, *(code.parts(start) or [(end, end)])[0], loose)
@@ -96,7 +98,7 @@ def addresses(code: Code, start: int, end: int, loose: bool) -> list[str]:
             return [path]
         if rest.startswith(("||", "??")):
             loose = loose or named
-            if piece["name"] and _setting(code, piece["name"], start):  # `process.env.BASE || "/api"`: what stands there unless someone sets another.
+            if piece["name"] and is_setting(code, piece["name"], start):  # `process.env.BASE || "/api"`: what stands there unless someone sets another.
                 return addresses(code, end - len(rest[2:].lstrip()), end, loose)
         if beside := piece["text"] and re.match(r"[rRfFbB]{0,2}[\"']", rest):  # `r"^orders/" r"(?P<id>\d+)/$"`
             at = end - len(rest)

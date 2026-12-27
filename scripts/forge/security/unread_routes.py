@@ -63,7 +63,7 @@ LISTENS = re.compile(r"\.listen\(\s*(?:\d|\{|\w*(?:port|PORT)\b|process\.env|Num
 ROUTE_FILE = re.compile(r"(?:^|/)routes?/(?!\+)[^/]+\.[cm]?[jt]s$|(?:^|/)routes?/[^/]+\.(?:py|go)$|\.(?:routes?|router)\.[cm]?[jt]s$")
 # `router[method](path, handler)`, `router.route("/orders")[method](list)`, `const orders = router.route("/orders");`
 ANY_ROUTE = re.compile(r"\b(?:app|router|server|fastify)\s*\[\s*[\w.]+(?:\(\))?\s*\]\s*\("
-                       r"|(?P<kept>=\s*+[\w$]++\s*+)?\.\s*+route\(\s*+([\"'`])[^\"'`\n]*+\2\s*+\)(?(kept)(?!\s*+\.)|\s*+\[)")
+                       r"|(?P<kept>=\s*+[\w$]++\s*+)?\.\s*+route\(\s*+([\"'`])/[^\"'`\n]*+\2\s*+\)(?(kept)(?!\s*+\.)|\s*+\[)")
 
 
 def _holds(sources: Sources, name: str, pattern: re.Pattern[str]) -> re.Match[str] | None:

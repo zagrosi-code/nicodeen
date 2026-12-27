@@ -220,6 +220,9 @@ FOLLOWED = {
         {"package.json": EXPRESS, "app.js": APP + "const { role, plan } = require('./guards');\napp.use(role('admin'), require('./a'));\napp.use(plan('paid'), require('./b'));\n", "a.js": ROUTER, "b.js": ROUTER.replace("list'", "bills'"),
          "guards.js": "exports.role = (name) => (req, res, next) => {\n  if (!req.user) return next(new ApiError(401, 'Please authenticate'));\n  next();\n};\nexports.plan = (name) => (req, res, next) => req.user ? next() : res.status(402).send('Pay first');\n"},
         ["GET /list", "GET /bills"]),
+    "a list of addresses, one of them in a name": (
+        {"package.json": EXPRESS, "app.js": APP + "const base = process.env.BASE, old = '/v1';\napp.use([base, old, '/v2'], require('./a'));\napp.use([guard, (req, res, next) => next()], require('./b'));\n", "a.js": ROUTER, "b.js": ROUTER.replace("list'", "bills'")},
+        ["GET /${base}/list", "GET /v1/list", "GET /v2/list", "GET /bills"]),
     "an address that a list joins": (
         {"package.json": EXPRESS, "app.js": APP + "const base = '/api';\napp.use([base, '/shop'].concat(), require('./a'));\n", "a.js": ROUTER}, ["GET /api/shop/list"]),
     "Hono's router whose routes hang on the call that makes it": (
@@ -315,6 +318,7 @@ def test_a_chain_that_the_project_proves_is_followed(tmp_path, case):
 # Where the beginning of an address, or what stands below a call, is known only to the running program: the ways in, those that say so, and the place that the list names.
 UNREAD = {
     "a router that nothing hangs up": ({"package.json": EXPRESS, "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
+    "a router under a list of names": ({"package.json": EXPRESS, "app.js": APP + "const base = process.env.BASE;\napp.use([base, process.env.OTHER], require('./a'));\n", "a.js": ROUTER}, ["GET /list"], ["GET /list"], "a.js:2"),
     **{f"an application loaded by {how}": ({"package.json": EXPRESS, "src/app.js": f"{APP}for (const name of names) app.use('/' + name, {load});\napp.listen(3000);\n", "src/parts/orders.js": PART}, ["GET /list"], ["GET /list"], "src/parts/orders.js:3")
        for how, load in (("a folder and a name", "require('./parts/' + name)"), ("a template", "(await import(`./parts/${name}.js`)).default"), ("joined folders", "require(path.join(__dirname, 'parts', name))"),
                          ("the folder of its file", "require(__dirname + '/parts/' + name)"), ("a variable", "require(name)"), ("a function of its own", "require(join(__dirname, 'parts', name))"),
