@@ -37,6 +37,9 @@ def shop(tmp_path, forge, capsys):
             git_out(self.root, "add", "-A")
             for args in also:
                 git_out(self.root, *args)
+            self.record()
+
+        def record(self):
             git_out(self.root, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "change")
 
         def run(self, *args):
@@ -361,6 +364,14 @@ def test_no_answer_is_longer_than_a_host_shows(shop):
     first = shop.review("--base", "HEAD~1", "--", sys.executable, "-c", printed)
     assert first["reproduction"]["diagnostic"].endswith("┃ gröber 🪨 ") and 2200 < len(json.dumps(first["reproduction"]["diagnostic"])) <= 2400 and len(first["findings"]) == 5 and first["findings"][-1]["reason"].endswith("So may 35 more functions here.")
     assert len(first["not_shown"]) == 4 and first["gaps"][-1].endswith(" more gaps.") and first["impact"] and len(shop.parts()) == first["parts"] > 5
+
+
+def test_an_error_is_no_longer_than_an_answer(shop):
+    outside = git_out(shop.root, "hash-object", "-w", "--stdin", stdin="/etc/hosts").strip()
+    git_out(shop.root, "update-index", "--add", "--index-info", stdin="".join(f"120000 {outside}\tlink-out-of-the-project-{number}\n" for number in range(500)))
+    shop.record()
+    code, report = shop.run("review-diff", "--target-dir", str(shop.root), "--base", "HEAD", "--head", "HEAD")
+    assert code == 1 and report["error"].startswith("Comparison incomplete. Skipped link link-out-of-the-project-0.") and report["error"].endswith(" more gaps.")
 
 
 def test_what_was_found_in_a_file_takes_room_in_its_part(shop):

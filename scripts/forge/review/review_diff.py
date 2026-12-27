@@ -296,7 +296,7 @@ def _review(args) -> dict[str, Any]:
     changed = change_snapshot.changed(root, base, head).difference(*apart.values())
     if not changed and not apart:
         if base.gaps or head.gaps:
-            raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
+            raise ValueError("Comparison incomplete. " + " ".join(_within(base.gaps + head.gaps, GAPS)))
         raise ValueError("No changed files found between the selected revisions.")
     if args.digest and not digest.startswith(args.digest):
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
