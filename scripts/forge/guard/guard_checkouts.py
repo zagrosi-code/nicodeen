@@ -167,7 +167,8 @@ def _deleted(looks: _Looks, shell: Shell, targets: list[Target]) -> Iterator[tup
     marks |= {join(target.path, "any file"): (target.path, _FILES) for target in targets
               if target.path in found and skips_hidden(shell, target)}
     for file, _ in traversed_guard_files(context, shell, list(marks), sure=True):
-        yield marks[file]
+        if looks.left():
+            yield marks[file]
 
 
 def _removed(looks: _Looks, call: GitCall) -> Iterator[tuple[str, frozenset[str]]]:
@@ -198,9 +199,13 @@ def _cleaned(looks: _Looks, call: GitCall) -> Iterator[tuple[str, frozenset[str]
         return
     rest = (*(flag for flag in ("-d", "-x", "-X") if flag in options), *(f"--exclude={text}" for text in kept if text), "--",
             *(text for text in (*words, *after) if text))
-    removed, left = ([path for line in git_lines(looks.ask(call, "-c", "core.quotePath=false", "clean", forced, *rest))
-                      if line.startswith(says) and (path := context.resolve(line.removeprefix(says), call.cwd))]
-                     for forced, says in (("-nff", "Would remove "), ("-nf", "Would skip repository ")))
+
+    def said(forced: str, start: str) -> list[str]:
+        lines = git_lines(looks.ask(call, "-c", "core.quotePath=false", "clean", forced, *rest))
+        place = context.resolve(".", call.cwd) or ""
+        return [context.path.normpath(context.path.join(place, line.removeprefix(start))) for line in lines if line.startswith(start)]
+
+    removed, left = said("-nff", "Would remove "), said("-nf", "Would skip repository ")
     gone = set(map(context.key, removed))
     yield from ((path, _FILES | _COMMITS) for path in (*removed, *left)
                 if _is_checkout(context, path) and any(context.key(folder) in gone for folder in context.lineage(path)))
