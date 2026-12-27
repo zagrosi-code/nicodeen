@@ -52,6 +52,8 @@ FUNCTION, CHAINED = re.compile(r"=>|\bfunction\b"), re.compile(r"\)\s*(?P<name>\
 QUIET = re.compile(r"\b(?i:console|\w*log\w*|winston)\s*\.\s*error\s*\(")  # It only writes a log.
 OBJECT = re.compile(r"(?:[(,\[=:?]|&&|\|\||\breturn)\s*\Z")  # What stands in front of the brackets of an object and not of a block.
 REFUSES = re.compile(r"\bthrow\b|\bBoom\.|\bauth\??\.error\b|(?i:redirect|\b4[0-2]\d\b|unauth|forbid|denied|deny|not.?allowed)|\b[eE]rror\w*\s*\(|\bnew\s+(?:\w+\.)*\w*Error\b|\berrors?[\"']?\s*:\s*(?:[\"'`](?![\"'`])|true\b|\d|new\b|\{|\[(?!\s*\]))|\b(?:success|ok)[\"']?\s*:\s*false\b|\breject\w*\(|\bnext\(\s*(?![)\s]|[\"'`]route)")
+WHOM = re.compile(r"(?i)\b40[13]\b|unauth|forbid|denied|deny|not.?allowed|token|jwt|credential|session|(?:log|sign)[-_ ]?(?:in|on)\b")  # What only somebody is told who is not signed in,
+WHOSE = re.compile(rf"(?<![\w-]){WHO}")  # and what a condition is about that asks who that is.
 SENT_ON = re.compile(r"(?i)redirect|errors?[\"']?\s*:")  # Everyone may be sent on, or get a page that has a place for errors.
 SIGNS_IN, ANSWERS = re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b"), re.compile(r"\breturn\b|\b\w+\s*\.\s*(?:json|send\w*|end|render|view|response|file|status|type|code)\s*\(|\breply\s*\(")
 
@@ -63,13 +65,13 @@ def _brings(req: str, answers: bool) -> re.Pattern[str]:
     cookies = rf"(?:cookies|signedCookies|session)\??(?:\.|\[\s*[\"'`]?)(?=[\w.-]*(?i:{WORDS}|\bsid|passport|account|admin|member|log))" if answers else r"(?:cookies|signedCookies|session)\??[.\[]"
     sent = r"(?!)" if answers else r"(?:query|body|params)\??(?:\.|\[\s*[\"'`])\w*(?i:token|jwt|api_?key|secret|signature)"
     put = r"(?!(?i:user_?agent|is(?:Un)?Authenticated|accountability|cookieAuth))\w*(?i:user|account|member|auth)\w*(?!\??\.(?:mode|strategy|error|isInjected)\b)"  # What a middleware leaves there, `req.userId`.
-    return re.compile(rf"(?<![\w$.])(?:{req})\??\.(?:(?:headers(?:\??\.)?\[?|(?:get|header)\(\s*)[\"'`]?{WHO}|{cookies}{kept}|(?:auth\??\.(?:credentials|artifacts|isAuthenticated)|oidc\??\.(?:user|\w+Token)|accountability\??\.(?:user|role|admin|oauth)|{put}|token)\b|(?P<asks>(?:oidc\??\.)?isAuthenticated)\(|(?P<not>isUnauthenticated)\(|{sent})")
+    return re.compile(rf"(?<![\w$.])(?:\w+\.locals\??\.{put}\b|(?:{req})\??\.(?:(?:headers(?:\??\.)?\[?|(?:get|header)\(\s*)[\"'`]?{WHO}|{cookies}{kept}|(?:auth\??\.(?:credentials|artifacts|isAuthenticated)|oidc\??\.(?:user|\w+Token)|accountability\??\.(?:user|role|admin|oauth)|{put}|token)\b|(?P<asks>(?:oidc\??\.)?isAuthenticated)\(|(?P<not>isUnauthenticated)\(|{sent}))")
 
 
 @functools.lru_cache(512)
 def _trips(req: str) -> str:
     """What fails where nobody has signed in, `req.user.id`."""
-    return rf"(?:{req})\.(?:(?:user|oidc\.user|session\.\w*(?i:user|account|passport|auth|member|admin)\w*|auth\.(?:credentials|artifacts))\s*[.\[]|auth\.(?!isAuthenticated|credentials|artifacts|mode|strategy|error)\w|headers\.\w*(?i:auth|token|key)\w*\s*[.\[])"
+    return rf"(?:{req})\.(?:(?:user|oidc\.user|session\.\w*(?i:user|account|passport|auth|member|admin)\w*|auth\.(?:credentials|artifacts))\s*[.\[]|auth\.(?!isAuthenticated|credentials|artifacts|mode|strategy|error)\w|headers\.\w*(?i:auth|token|key)\w*\s*[.\[])|\w+\.locals\.\w*(?i:user|account|member)\w*\s*[.\[]"
 
 
 def _truth(said: str | None) -> bool | None:
@@ -130,21 +132,23 @@ class Body:
     def __init__(self, code: Code, text: str, begins: int, req: str, looks: str = r"(?!)", names: Mapping[str, str | None] = {}, answers: bool = False) -> None:
         self.code, self.text, self.begins, self.req, self.looks = code, text, begins, req, looks
         self.loud = QUIET.sub(blank, code.bare)
-        self.own, self.helps = _brings(req, answers), re.compile(rf"\w*(?i:{WORDS})\w*\(\s*(?:{req})\s*\)")  # `getUser(req)`
+        self.own, self.helps = _brings(req, answers), re.compile(rf"\w*(?i:{WORDS}|logged_?in|signed_?in)\w*\(\s*(?:{req})\s*[,)]")  # `getUser(req)`
         self.names: dict[str, str | None] = {f"{req}{name}" if name.startswith(".") else name: said for name, said in names.items() if name}
         self.told = {name for name in self.names if name}  # The names whose value hangs on who asks,
         self.parts: dict[str, str] = {}  # and those of a part of the request, `const { session } = req`.
         self.sure = {match.start("open") for match in TRIED.finditer(code.bare, begins)}  # The blocks that surely run, as far as nothing fails.
         self.perhaps: list[tuple[int, int]] = []  # What a condition holds back that nobody can tell,
+        self.elsewhy: list[tuple[int, int]] = []  # or one that says nothing about who asks, `if (limits.full())`,
         self.apart: list[Apart] = []  # what only somebody who is not signed in gets to,
         self.unsure: list[tuple[int, int, tuple[tuple[int, int], ...]]] = []  # and what hangs on who asks, though nobody can tell how, with where everyone else gets to.
         self.tripped: list[int] = []  # Where it fails for nobody.
         self.failed: dict[int, int] = {}  # Where such a request fails in a `try`,
         self.caught: list[tuple[int, int]] = []  # and what is caught if it fails.
         self.calls = [(match, [heard for start, _ in code.parts(match.start("open")) if (heard := HEARS.match(text, start))]) for match in CALLS.finditer(text, begins)]
-        for heard in (one for match, every in self.calls if THROWS.match(match["name"]) for one in every):  # `jwt.verify(token, KEY, (error, user) => { … })` tells of an error and of nobody.
-            self.names |= {heard["error"]: SOME, **({heard["who"]: NOBODY} if heard["who"] else {})}
-            self.told |= {heard["error"], heard["who"] or ""}
+        for match, heard in ((match, one) for match, every in self.calls for one in every):  # `jwt.verify(token, KEY, (error, user) => { … })` tells of an error and of nobody.
+            fails = bool(THROWS.match(match["name"]))
+            self.names |= {heard["error"]: SOME, **({heard["who"]: NOBODY} if heard["who"] else {})} if fails else {}
+            self.told |= {heard["error"], heard["who"] or ""} if fails else {heard["who"]} if heard["who"] and self.about(match.end(), heard.start()) else set()
         if ends := self._ends(begins - 1, len(code.bare)) if code.bare.startswith("{", begins - 1) else None:  # Nobody gets behind it.
             self._blank(code.until(ends.end()), len(text))
         for match in itertools.islice(STEP.finditer(code.bare, begins), MOST):
@@ -326,7 +330,7 @@ class Body:
         then = _statement(code, closes + 1)
         other = _statement(code, said.end()) if (said := ELSE.match(code.bare, then[1])) else (then[1], then[1])
         if holds is None:
-            self.perhaps += then, other
+            self._perhaps(then, other, (match.start(), closes))
             if about:
                 behind = other[1], self._block(match.start())
                 self.unsure += (*then, (other, behind)), (*other, (then, behind)), *((*behind, (one,)) for one in (then, other) if one[0] < one[1] and self._ends(*one))
@@ -342,6 +346,10 @@ class Body:
                 self.apart.append(Apart(*rest, why, self._answers(*idle), rest=True))
         self._blank(*idle)
         self._leave(*runs, other[1])
+
+    def _perhaps(self, runs: tuple[int, int], other: tuple[int, int], why: tuple[int, int]) -> None:
+        self.perhaps += runs, other
+        self.elsewhy += () if WHOSE.search(self.code.text, *why) or self.about(*why) else (runs, other)
 
     def _answers(self, start: int, end: int) -> bool:
         """Whether somebody is answered here, and not only turned away or sent on to another page."""
@@ -373,7 +381,7 @@ class Body:
                 runs, idle = (match.end(), match.end() + next((one.start() for one in STOPS["&&" if how == "&&" else "||"].finditer(flat)), len(flat))), (0, 0)
             if holds is None:
                 self.unsure += ((*runs, (idle,)), (*idle, (runs,))) if self.about(start, at) else ()
-                self.perhaps += runs, idle
+                self._perhaps(runs, idle, (start, at))
                 continue
             runs, idle = (idle, runs) if holds is (how in ("||", "??")) else (runs, idle)
             if self.about(start, at):
@@ -435,7 +443,8 @@ class Body:
     def lets_on(self, turns: re.Pattern[str], goes: re.Pattern[str]) -> bool | None:
         """Whether everyone gets on to where this code `goes`, as it `turns` nobody away who brings no sign-in along. None where only what it calls can tell."""
         went = [match.start() for match in goes.finditer(self.text, self.begins)]
-        if turns.search(self.text, self.begins) or not went:
+        away = [match.start() for match in itertools.islice(turns.finditer(self.text, self.begins), MOST)]
+        if not went or not all(any(start <= at < end for start, end in self.elsewhy) and not WHOM.search(self.code.text, at, min(self.code.until(at), at + MOST)) for at in away):
             return False
         held = all(any(start <= at < end and not any(first <= one < last for one in went for first, last in others) for start, end, others in self.unsure) for at in went)  # `if (key === KEY) next();`
         for start, end in self.caught:
@@ -443,7 +452,7 @@ class Body:
         left = self._left(self.begins, len(self.text))
         if any(throws for _, throws in left):
             return False
-        return None if left or held or self.trips(self.begins, len(self.text)) else True
+        return None if away or left or held or self.trips(self.begins, len(self.text)) else True
 
     def set_apart(self, address: str) -> tuple[str, bool]:
         """The condition with which the function that answers turns such a request away, and whether it may do so where nobody can tell. The way to the sign-in is none at that `address`."""

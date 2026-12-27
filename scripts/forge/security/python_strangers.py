@@ -200,7 +200,7 @@ class Strangers:
         """What a router is given at this place, without the dependencies that let everyone through."""
         for near, calls, shown in self.listed(file, self.written(file).get(self.sources.line(file, at))):
             if self.strictest(near, calls).ends == "passes":
-                text = text.replace(ast.get_source_segment(self.sources.read(file).text, shown) or "", "")
+                text = text.replace(self.sources.read(file).text[slice(*self.span(file, shown))], "")
         return text
 
     def _places(self, file: str, begins: int, *parts: ast.expr | ast.arg | ast.keyword) -> list[tuple[int, int]]:
@@ -218,7 +218,7 @@ class Strangers:
                 for file, _, call in [self.way(own, one, default)] if call and last(call.func) in DEPENDS]
         rows += [(file, calls, self._places(own, begins, shown), []) for mark in node.decorator_list for file, calls, shown in self.listed(own, mark)]
         rows += [(file, calls, self._places(door.file, hung, shown), []) for file, calls, shown in self.listed(door.file, call)]
-        rows += [(file, calls, [], [ast.get_source_segment(self.sources.read(door.file).text, shown) or ""]) for file, calls, shown in self.listed(door.file, router)]
+        rows += [(file, calls, [], [self.sources.read(door.file).text[slice(*self.span(door.file, shown))]]) for file, calls, shown in self.listed(door.file, router)]
         opened: list[tuple[int, int]] = []
         doubtful: list[tuple[int, int]] = []
         names: list[str] = []
