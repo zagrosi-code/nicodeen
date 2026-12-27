@@ -211,6 +211,11 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     for command in commands:
         assert ('1 changed file ("a.txt"). To allow: save it first in a call of its own: move the folder elsewhere, or commit and push it there, '
                 "or delete there, by name, what nobody needs; otherwise") in (judge(guard, repo, command) or ""), command
+    git(clone, "add", "a.txt")
+    assert judge(guard, repo, "rm -rf vendored/.git") is None  # The file stays as it is.
+    (clone / "a.txt").write_text("changed again\n", encoding="utf-8")
+    assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 staged file ("a.txt"). To allow: save it first in a call '
+            "of its own: commit and push it there; otherwise") in (judge(guard, repo, "rm -rf vendored/.git") or "")
     git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "stash", "-q")
     assert "unsaved work: 1 stash that no remote has. To allow" in (judge(guard, repo, commands[0]) or "")
     git(clone, "stash", "drop", "-q")

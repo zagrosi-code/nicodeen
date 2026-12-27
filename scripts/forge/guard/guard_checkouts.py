@@ -135,17 +135,24 @@ class _Looks:
         goes = not linked and (self.takes(join(path, folder, "HEAD")) or _IN_WORKTREE.search(folder) is not None and any(
             _is_checkout(self.context, tree) and self.takes(join(tree, ".git"))
             for tree in self.context.lineage(self.context.path.dirname(path))))
-        for part, look in ("files", self._files), ("commits", self._loose_commits if linked else self._commits if goes else None):
+        whole = _FILES <= parts
+        files = self._files if whole else self._staged if goes else None
+        commits = None if _COMMITS.isdisjoint(parts) else self._loose_commits if linked else self._commits if goes else None
+        for part, look in ("files" if whole else "staged", files), ("commits", commits):
             with suppress(GuardError, OSError):  # One question without an answer leaves the other.
-                if part in parts and look and (text := look(path)):
+                if look and (text := look(path)):
                     said[part] = text
         if linked and "files" not in said:
             return said, ["give its commits a branch there, with git switch -c NAME"]
         if goes:
-            return said, ["move the folder elsewhere"] * (_own(self.context, path) and _FILES <= parts) + ["commit and push it there"]
+            return said, ["move the folder elsewhere"] * (_own(self.context, path) and whole) + ["commit and push it there"]
         return said, ["commit it there, on a branch"] + ["use git worktree remove without --force, which keeps changed files"] * linked
 
-    def _files(self, path: str) -> str:
+    def _staged(self, path: str) -> str:
+        """The files staged in another version than the one beside it, which only .git has."""
+        return self._files(path, beside=False)
+
+    def _files(self, path: str, beside: bool = True) -> str:
         """The files that neither Git nor the project has as they are. Tools make theirs again."""
         wording, made = runtime("core.wording"), runtime("core.tool_files").is_tool_file
         changed, new = [], []
@@ -155,11 +162,11 @@ class _Looks:
                                                          or os.path.islink(self.context.path.join(path, name))):
                 continue  # Git has the first, a final / is a checkout's, and a link holds nothing itself.
             staged = code != "??" and " " not in code  # Staged in another version than the file beside it.
-            if staged or not self._copied(path, name):
+            if staged or beside and not self._copied(path, name):
                 (new if code == "??" else changed).append(name)
         if not (names := [*changed, *new]):
             return ""
-        counts = [wording.plural(len(changed), "changed file")] * bool(changed) + [
+        counts = [wording.plural(len(changed), "changed file" if beside else "staged file")] * bool(changed) + [
             f"{len(new)} new" if changed else wording.plural(len(new), "new file")] * bool(new)
         more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
         shown = ", ".join(quoted(name if len(name) <= NAME else f"{name[:NAME]}…") for name in names[:NAMED])
