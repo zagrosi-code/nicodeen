@@ -183,7 +183,7 @@ class _Looks:
             f"{len(new)} new" if changed else plural(len(new), "new file")] * bool(new)
         more = f" and {len(lost) - NAMED} more" if len(lost) > NAMED else ""
         shown = ", ".join(quoted(name if len(name) <= NAME else f"{name[:NAME]}…") for name in [*changed, *new][:NAMED])
-        return {part: f"{'at least ' * bool(rest)}{' and '.join(counts)} ({shown}{more})"}
+        return {part: f"{'at least ' * (bool(rest) or time.monotonic() >= self.until)}{' and '.join(counts)} ({shown}{more})"}
 
     def _holds(self, path: str, name: str, code: str, index: bool) -> bool:
         """Whether a file is there, or with the `index` staged, in a version that Git won't keep. Tools make theirs again, a link
@@ -194,11 +194,12 @@ class _Looks:
         return code != "D " and (index and code[0] in "MAT" or code[1] != " " and os.path.lexists(file))
 
     def _copied(self, path: str, name: str) -> bool:
-        """Whether the project has the same file and keeps it, as when a session tries its new test on an older state."""
+        """Whether the project has the same file and keeps it, as when a session tries its new test on an older state. It may
+        have the ones that no time is left for."""
         here, there = (self.context.path.join(folder, name) for folder in (path, self.home or path))
         with suppress(OSError):
-            return (time.monotonic() < self.until and os.path.getsize(here) <= COMPARED and not os.path.samefile(here, there)
-                    and filecmp.cmp(here, there, shallow=False) and not self.takes(there))
+            return time.monotonic() >= self.until or (os.path.getsize(here) <= COMPARED and not os.path.samefile(here, there)
+                                                      and filecmp.cmp(here, there, shallow=False) and not self.takes(there))
         return False
 
     def _count(self, path: str, *revisions: str, data: bytes | None = None) -> int:

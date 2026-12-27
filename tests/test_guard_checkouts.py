@@ -518,6 +518,25 @@ def test_thousands_of_new_files_need_no_look_at_each(forge, guard, worktrees, mo
     assert 'unsaved work: 5 new files ("new-30.txt", "new-31.txt", "new-32.txt" and 2 more). To allow' in text  # It reads on for them.
 
 
+def test_files_that_no_time_is_left_to_compare_are_not_called_lost(forge, guard, worktrees, monkeypatch):
+    done, command, looks = worktrees / WORK / "done", f"rm -rf {WORK}/done", forge.guard_checkouts._Looks
+    for number in range(6):
+        for folder in (worktrees, done):
+            (folder / f"new-{number}.txt").write_text("x\n", encoding="utf-8")
+    real, looked = looks._copied, []
+
+    def copied(self, path, name):
+        looked.append(name)
+        self.until = 0.0 if len(looked) % 6 == 4 else self.until
+        return real(self, path, name)
+
+    monkeypatch.setattr(looks, "_copied", copied)
+    assert judge(guard, worktrees, command) is None
+    (done / "new-1.txt").write_text("changed\n", encoding="utf-8")
+    looked.clear()
+    assert 'unsaved work: at least 1 new file ("new-1.txt"). To allow' in (judge(guard, worktrees, command) or "")
+
+
 def test_a_long_name_is_cut(guard, worktrees):
     (worktrees / WORK / "done" / ("x" * 150)).write_text("x\n", encoding="utf-8")
     assert f'1 new file ("{"x" * 80}…"). To allow' in (judge(guard, worktrees, f"rm -rf {WORK}/done") or "")
