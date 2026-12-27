@@ -196,6 +196,9 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
         ({"y": (LINK, "to/k")}, {"x": (LINK, "to/k")}, {"x/in": "1\n"}),
         [("x~HEAD", "CONFLICT (rename/delete): y renamed to x in ours-26, but deleted in in/theirs-26.", [], []),
          ("x~HEAD", "CONFLICT (file/directory): directory in the way of x from ours-26; moving it to x~HEAD instead.", [], [])], ["x~HEAD", "x~HEAD"], {}),
+    "a file that Git writes otherwise than it keeps it, and gone": (
+        ({".gitattributes": "x ident\n", "x": f"$Id$\n{A}"}, {".gitattributes": "x ident\n", "x": f"$Id$\n{A}more\n"}, {".gitattributes": "x ident\n"}),
+        [("x", "CONFLICT (modify/delete): x deleted in in/theirs-27 and modified in ours-27. Version ours-27 of x left in tree.", [], [])], ["x"], {}),
     "two files that get one name": (
         ({"a": LONG, "b": "1\n2\n"}, {"a": LONG, "x": "1\n2\n"}, {"b": "1\n2\n", "x": LONG}), [("x", "", ["1", "2"], [*LONG.splitlines()])], ["x"], {}),
 }
