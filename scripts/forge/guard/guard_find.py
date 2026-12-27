@@ -36,8 +36,8 @@ _FIND_TRUE = frozenset((  # Primaries that hold for every file.
     "-xdev -mount -x -noleaf -follow -daystart -regextype -warn -nowarn -ignore_readdir_race "
     "-noignore_readdir_race").split())
 # Primaries whose answer the guard can tell. With any other, such as -mtime, it can only say what find may reach.
-_FIND_SURE = _FIND_TRUE - {"-quit"} | FIND_EXECS | {
-    "-delete", "-false", "-type", "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
+_FIND_SURE = _FIND_TRUE - {"-quit"} | {
+    "-exec", "-execdir", "-delete", "-false", "-type", "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
 _LIST_SURE = {*PWSH_PATHS, "filter", "include", "file", "directory", "recurse", "depth", "force"}  # Get-ChildItem's.
 
 
@@ -96,29 +96,32 @@ def _stand_in(sure: bool, folder: bool) -> str | None:
     return ("d" if folder else "f") if sure else None
 
 
-def _wild(pattern: str, texts: tuple[str, ...] | None) -> set[bool]:
-    """Whether a shell pattern matches each text, in any case, as a disk may ignore it; either when a text is
-    unknown or the pattern holds an escape or a class Python reads otherwise."""
+def _wild(pattern: str, texts: tuple[str, ...] | None, exact: bool = False) -> set[bool]:
+    """Whether a shell pattern matches each text, in any case, as a disk may ignore it, unless `exact`; either when a
+    text is unknown or the pattern holds an escape or a class Python reads otherwise."""
     if texts is None or re.search(r"\\|\[\^|\[:", pattern):
         return {True, False}
-    return {fnmatch.fnmatchcase(text.casefold(), pattern.casefold()) for text in texts}
+    fold = str if exact else str.casefold
+    return {fnmatch.fnmatchcase(fold(text), fold(pattern)) for text in texts}
 
 
-def _picks(values: list[Value] | None, name: str, windows: bool) -> bool:
-    """Whether a pattern argument, any value it may hold, may pick a name; an unknown or escaped one may."""
-    return values is None or any(value.feed is not None or "`" in value.text or (
-        _windows_wild(value.text, name) if windows else True in _wild(value.text, (name,))) for value in values)
+def _picks(values: list[Value] | None, name: str, windows: bool, sure: bool) -> bool:
+    """Whether a pattern argument, any value it may hold, may pick a name, or does for `sure`; an unknown or escaped
+    one may."""
+    if values is None or any(value.feed is not None or "`" in value.text for value in values):
+        return not sure
+    return any(_windows_wild(value.text, name, sure) if windows else True in _wild(value.text, (name,)) for value in values)
 
 
-def _windows_wild(pattern: str, name: str) -> bool:
-    """Whether a Windows file pattern picks a name, as del and -Filter match: in any case, `[` as itself, and
-    through the short names Windows may give files, a three-letter extension also longer ones and a `~` and digit
-    any name."""
+def _windows_wild(pattern: str, name: str, sure: bool = False) -> bool:
+    """Whether a Windows file pattern picks a name, as del and -Filter match: in any case, `[` as itself, and,
+    unless it is to be `sure`, through the short names Windows may give files, a three-letter extension also longer
+    ones and a `~` and digit any name."""
     _, dot, extension = pattern.rpartition(".")
     short = bool(dot) and len(extension) == 3 and not re.search(r"[*?]", extension)
     pattern, name = pattern.casefold().replace("[", "[[]"), name.casefold()
-    return bool(re.search(r"~\d", pattern)) or fnmatch.fnmatchcase(name, pattern) or (
-        short and fnmatch.fnmatchcase(name, pattern + "*"))
+    return fnmatch.fnmatchcase(name, pattern) or not sure and (
+        bool(re.search(r"~\d", pattern)) or short and fnmatch.fnmatchcase(name, pattern + "*"))
 
 
 def _find_tree(shell: Shell, start: int) -> tuple | None:
@@ -217,10 +220,11 @@ def _find_outcomes(node: tuple, visit: _Visit, acts: frozenset[str], sure: bool 
         return {True}, kind in acts
     if kind == "-false":
         return {False}, False
+    exact = sure and not kind.startswith("-i")
     if kind in ("-name", "-iname"):
-        return _wild(node[1], None if visit.name is None else (visit.name,)), False
+        return _wild(node[1], None if visit.name is None else (visit.name,), exact), False
     if kind in ("-path", "-ipath", "-wholename", "-iwholename"):
-        return _wild(node[1], visit.printed), False
+        return _wild(node[1], visit.printed, exact), False
     if kind == "-type" and visit.kind is not None:
         return {visit.kind in node[1].split(",")}, False
     return {True, False}, kind in acts
@@ -233,10 +237,11 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
     -maxdepth allow; any when the guard cannot read its expression, or none when only `sure` ones count."""
     follow, starts, index = find_parts(find)
     tree = _find_tree(find, index)
-    named = {node[0] for node in _find_primaries(tree)} if tree else set()
-    if sure and not (tree and named <= _FIND_SURE):
-        return
-    prunes = sure and "-prune" in named and not named & {"-depth", "-d"}  # The others count what may lie below.
+    words = [node[0] for node in _find_primaries(tree)] if tree else []
+    named = set(words)
+    if sure and not (tree and named <= _FIND_SURE and (acts.isdisjoint(FIND_EXECS) or sum(word in FIND_EXECS for word in words) == 1)):
+        return  # Of two -exec commands one may be a test.
+    prunes = sure and "-prune" in named and not named & {"-depth", "-d", "-delete"}  # The others count what may lie below.
     limits = {name: [int(node[1]) for node in (_find_primaries(tree) if tree else ()) if node[0] == name
                      and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
     low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
@@ -252,7 +257,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                 if start.path is None:  # The guard cannot tell where it lies below the start.
                     yield path, start.shown
                     continue
-                for depth in range(0 if subtree else len(parts), len(parts) + 1):
+                for depth in range(0 if subtree or prunes else len(parts), len(parts) + 1):
                     below = "/".join(parts[:depth])
                     visit = _Visit(
                         parts[depth - 1] if depth else stripped and (stripped.rsplit("/", 1)[-1] or stripped),
@@ -260,11 +265,20 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                         None if prefix is None else tuple(dict.fromkeys((
                             prefix.rstrip("/") + "/" + below, prefix + "/" + below))) if depth else (prefix,),
                         _kind(context.path.join(start.path, *parts[:depth]), follow, _stand_in(sure, depth < len(parts))))
-                    if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts, sure)[1]):
+                    if (subtree or depth == len(parts)) and low <= depth <= high and (
+                            tree is None or _find_outcomes(tree, visit, acts, sure)[1]):
                         yield path, start.path
                         break
                     if prunes and tree and low <= depth and _find_outcomes(tree, visit, frozenset({"-prune"}))[1]:
                         break  # It goes no deeper.
+
+
+def _handing(shell: Shell, find: Shell) -> frozenset[str]:
+    """What hands a command the very paths that a find visits: the -exec that runs it, or else what prints them."""
+    by = shell.by
+    while by is not None and by is not find:
+        by = by.by
+    return FIND_EXECS if by else frozenset({"-print", "-print0"})
 
 
 def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iterator[tuple[str, str]]:
@@ -281,7 +295,7 @@ def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iter
     # The levels it lists: -Depth counts those below the first; None for every level.
     deepest = (max(known) + 1 if known and len(known) == len(depths) else None) if recurse else 1
     filters = [*named.get("filter", []), *([bound["filter"]] if "filter" in bound else [])]
-    includes = [value for values in named.get("include", []) if recurse for value in values or [Value("*")]]
+    includes = [value for values in named.get("include", []) if recurse for value in values or [Value("" if sure else "*")]]
     kinds = {kind for key, kind in (("file", "f"), ("directory", "d")) if key in named}
     for values in paths or ([bound["path"]] if "path" in bound else [[Value(".")]]):
         names = list(filters)
@@ -301,8 +315,8 @@ def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iter
                     name = parts[depth - 1]
                     kind = start.path and _kind(context.path.join(start.path, *parts[:depth]), False, _stand_in(sure, depth < len(parts)))
                     if ((kind not in ("f", "d") or not kinds or kind in kinds)
-                            and all(_picks(values, name, windows=True) for values in names)
-                            and (not includes or any(_picks([item], name, windows=False) for item in includes))):
+                            and all(_picks(values, name, True, sure) for values in names)
+                            and (not includes or any(_picks([item], name, False, sure) for item in includes))):
                         yield path, start.path or start.shown
                         break
 
@@ -385,7 +399,7 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
         feeds[id(piped)] = piped
     for feed in feeds.values():
         if feed.program == "find" and context.lister(feed):
-            yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=subtree, sure=sure)
+            yield from _find_reaches(context, feed, files, _handing(shell, feed) if sure else FIND_EXECS | _FIND_OUTPUTS, subtree, sure)
         elif context.lists_children(feed):
             if not sure or subtree and _LIST_SURE.issuperset(pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)[0]) and not any(
                     other.feed is feed and other.program in PASSERS for other in context.commands):  # As Where-Object.
@@ -393,8 +407,9 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
         else:
             continue
         judged.update(target.path for target in piped_items(context, feed) if target.path)
-    yield from _deleted_by_pattern(context, shell, files)
-    yield from _git_removed(context, shell, files)
+    if not sure:  # Their patterns say what may go.
+        yield from _deleted_by_pattern(context, shell, files)
+        yield from _git_removed(context, shell, files)
     if targets := [target for target in targets if target.path not in judged]:
         below = _by_folder(context, files)
         for target in targets:

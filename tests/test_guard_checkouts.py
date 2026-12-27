@@ -104,13 +104,19 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     f"rm -f {WORK}/login", f"rm -f {WORK}/*", f"rm $FLAGS {WORK}/login", f"find {WORK} -type d -exec rm -f {{}} +",
     f"find {WORK} -name login | xargs rm -f",
     f"find {WORK}/login ! -name '*.md' -exec rm -f {{}} +", f"rm -rf {WORK}/login/[!Rn]*", f"find {WORK}/login/* -type d -exec rm -rf {{}} +",
+    # find goes into no folder that it prunes, and tells names apart by case.
+    f"find {WORK} -path {WORK}/login -prune -o -type f | xargs rm -f", f"find {WORK} -name login -prune -o -type f -exec rm -f {{}} +",
+    f"find {WORK} -name LOGIN -exec rm -rf {{}} +",
 ])
 def test_what_takes_no_work_goes_through(guard, worktrees, command):
     assert judge(guard, worktrees, command) is None
 
 
 @pytest.mark.parametrize("command", [
-    # The guard can't tell which ones these take: a name only the shell knows, tests by age or size, a list of exceptions.
+    # The guard can't tell which ones these take: a name only the shell knows, tests by age, size or a program, a list of exceptions.
+    f"find {WORK} -mindepth 1 -maxdepth 1 -exec test -e {{}}/old \\; -exec rm -rf {{}} +",
+    f"find {WORK}/login -type f -exec grep -l TODO {{}} + | xargs rm -f",
+    f"find {WORK} -mindepth 1 -maxdepth 1 -printf '%f\\n' | xargs rm -rf", f"find {WORK} -mindepth 1 -maxdepth 1 -ok rm -rf {{}} \\;",
     'git worktree remove --force "$W"', "for w in $(git worktree list | cut -d' ' -f1); do git worktree remove --force $w; done",
     "git worktree list | cut -d' ' -f1 | xargs -n1 git worktree remove --force",
     f"find {WORK} -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {{}} +", "find . -empty -delete", "find . -size 0 | xargs rm -f",
@@ -129,6 +135,7 @@ def test_what_the_guard_cannot_read_passes_as_before(guard, worktrees, command):
     f"Get-ChildItem {WORK} -Exclude login | Remove-Item -Recurse -Force", f"Remove-Item {WORK}/* -Exclude login -Recurse -Force",
     f"Remove-Item {WORK}/* -Fi d* -Recurse -Force", f"Remove-Item {WORK}/login -Recurse -Force -WhatIf",
     f"Remove-Item {WORK}/login -Force", f"Get-ChildItem {WORK}/login -Force | Remove-Item -Force",
+    f"Get-ChildItem {WORK} -Filter $Name | Remove-Item -Recurse -Force", f"Get-ChildItem {WORK} -Recurse -Include $Name | Remove-Item -Recurse -Force",
 ])
 def test_powershell_may_leave_the_checkout_out(guard, worktrees, command):
     assert judge(guard, worktrees, command, tool="PowerShell") is None
@@ -417,6 +424,7 @@ def test_a_find_that_takes_the_worktree_alone_leaves_the_projects_copies(guard, 
 def test_only_the_files_that_a_delete_picks_count(guard, worktrees):
     login, command = worktrees / WORK / "login", f"find {WORK}/login -type f ! -name '*.md' -delete"
     assert judge(guard, worktrees, command) is None  # README.md and notes.md stay.
+    assert '1 changed file ("README.md")' in (judge(guard, worktrees, command.replace("*.md'", "README.MD' ! -name 'notes.md'")) or "")
     git(login, "checkout", "-q", "--detach")
     git(login, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "on no branch")
     git(login, "add", "README.md")
