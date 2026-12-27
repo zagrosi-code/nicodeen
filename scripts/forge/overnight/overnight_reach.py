@@ -129,7 +129,7 @@ def _sed_patterns(closing: str, label: str) -> tuple[re.Pattern[str], re.Pattern
     def line(name: str) -> str:
         return rf"(?:\d+(?:~\d+)?|\$|(?:(?=/)|\\){mark(name)}{pattern(name)}[IM]*)"
 
-    where = rf"[\s;]*(?:{line('a')}(?:\s*,\s*(?:[+~]\d+|{line('b')}))?)?[\s!]*"
+    where = rf"[\s;]*+(?:{line('a')}(?:\s*+,\s*+(?:[+~]\d+|{line('b')}))?)?[\s!]*+"  # Blanks given back would be tried in every split.
     screen = r"w[^\S\n]*/dev/std(?:out|err)(?=\n|\Z)"
     return re.compile(rf"{where}(?:[{{}}=dDgGhHnNpPxzF]|[lLqQ][^\S\n]*\d*|v[^\S\n]*[\d.]*(?=[\s;}}]|\Z)|[:btT][^\S\n]*{label}|[rR#][^\n]*"
                       rf"|[aic](?>[^\\\n]|\\.)*+|{screen}|s{mark('s')}{pattern('s')}{text('s')}[gpIiMm\d]*(?:{screen})?"

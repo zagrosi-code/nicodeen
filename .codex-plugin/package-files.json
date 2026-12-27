@@ -942,6 +942,7 @@
   "tests/test_guard_shell.py",
   "tests/test_guard_shell_state.py",
   "tests/test_guard_tamper.py",
+  "tests/test_guard_time.py",
   "tests/test_guard_wipe_data.py",
   "tests/test_handoff_authority.py",
   "tests/test_handoff_failures.py",
