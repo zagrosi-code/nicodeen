@@ -1,5 +1,6 @@
 """The order and the parts in which `review-diff` shows a change, and what it leaves out by name."""
 import json
+import os
 import shlex
 import sys
 import time
@@ -163,11 +164,17 @@ def test_what_changed_beside_the_lines_is_said(shop):
     assert patches([report])["latin.php"][1:] == ["-Größe = 1", "+Größe = 2"]
 
 
-def test_line_ends_that_git_makes_on_disk_are_no_change(shop):
-    shop.commit({"a.py": "A = 1\nB = 1\n"})
-    git_out(shop.root, "config", "core.autocrlf", "true")
-    shop.write({"a.py": "A = 2\r\nB = 1\r\n"})
-    assert shop.review("--base", "HEAD")["files"] == [{"path": "a.py", "why": "code", "patch": "@@ -1,2 +1,2 @@\n-A = 1\n+A = 2\n B = 1"}]
+def test_what_only_the_disk_says_is_no_change(shop):
+    """Git may end lines in CRLF there. Windows keeps no execute bits, and often a file with its target in place of a link."""
+    link = git_out(shop.root, "hash-object", "-w", "--stdin", stdin="a.py").strip()
+    shop.commit({"a.py": "A = 1\nB = 1\n", "run.sh": "echo 1\n", "same.txt": "C = 1\n"}, ("update-index", "--chmod=+x", "run.sh"), ("update-index", "--add", "--cacheinfo", f"120000,{link},link"))
+    for name, value in {"core.autocrlf": "true", "core.fileMode": "false", "core.symlinks": "false", "diff.autoRefreshIndex": "false"}.items():
+        git_out(shop.root, "config", name, value)
+    shop.write({"a.py": "A = 2\r\nB = 1\r\n", "run.sh": "echo 2\n", "link": "run.sh"})
+    os.utime(shop.root / "same.txt", (1, 1))
+    report = shop.review("--base", "HEAD")
+    assert "not_shown" not in report and {file["path"]: file["patch"] for file in report["files"] if "state" not in file} == {
+        "a.py": "@@ -1,2 +1,2 @@\n-A = 1\n+A = 2\n B = 1", "run.sh": "@@ -1 +1 @@\n-echo 1\n+echo 2", "link": "@@ -1 +1 @@\n-a.py\n+run.sh"}
 
 
 def test_who_still_imports_what_moved_or_is_gone_is_named(shop):

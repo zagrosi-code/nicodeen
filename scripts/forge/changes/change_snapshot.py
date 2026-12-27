@@ -404,21 +404,28 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     return before, after
 
 
-def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
-    """The names that differ. For files on disk, Git's settings decide: a line may end in CRLF there and in LF in a commit, and where
-    the file system keeps no execute bit, or a file with its target stands for a link, only the index knows of it."""
-    if head.revision != WORKTREE:
-        return base.differing(head)
-    lacks = {name for name in ("filemode", "symlinks") if (git(root, "config", "--bool", "--get", f"core.{name}", check=False) or "").strip() == "false"}
+def as_told(root: Path, side: Snapshot) -> Snapshot:
+    """A side with the modes that Git goes by: on disk, where the file system keeps no execute bit, or a file with its target stands for a link,
+    only the index knows of it."""
+    lacks = {name for name in ("filemode", "symlinks") if side.revision == WORKTREE
+             and (git(root, "config", "--bool", "--get", f"core.{name}", check=False) or "").strip() == "false"}
     if lacks:
         entries = (entry.partition("\t") for entry in git(root, "ls-files", "--stage", "-z").split("\0"))
-        modes = {name: told[:6] for told, _, name in entries if name in head.listed}
+        modes = {name: told[:6] for told, _, name in entries if name in side.listed}
         if "filemode" in lacks:
-            head = replace(head, executable={name for name, mode in modes.items() if mode == "100755"})
+            side = replace(side, executable={name for name, mode in modes.items() if mode == "100755"})
         if "symlinks" in lacks:
-            head = replace(head, links=head.links | {name: head.files[name].decode(errors="replace") for name, mode in modes.items()
-                                                     if mode == "120000" and name in head.files})
+            side = replace(side, links=side.links | {name: side.files[name].decode(errors="replace") for name, mode in modes.items()
+                                                     if mode == "120000" and name in side.files})
+    return side
+
+
+def changed(root: Path, base: Snapshot, head: Snapshot) -> set[str]:
+    """The names that differ. For files on disk, Git's settings decide: a line may end in CRLF there and in LF in a commit."""
+    head = as_told(root, head)
     differ = base.differing(head)
+    if head.revision != WORKTREE:
+        return differ
     endings = {name for name in differ - (base.executable ^ head.executable) if b"\r\n" in head.files.get(name, b"")
                and head.files[name].replace(b"\r\n", b"\n") == base.files.get(name)}
     if endings:

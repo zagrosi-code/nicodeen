@@ -57,7 +57,7 @@ def impact_command(args):
 
 def _sides(root, base, head, *, whole=False):
     """Both sides of the change, and by the reason the files in it of which the new side holds nothing."""
-    rows = git(root, "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
+    rows = git(root, "-c", "diff.autoRefreshIndex=true", "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
     before, after = change_snapshot.compare(root, base, head, whole=whole)
     told = dict(zip(rows[1::2], rows[::2]))
     modules = {name for name, row in told.items() if "160000" in row[1:14]}
@@ -300,7 +300,7 @@ def _review(args) -> dict[str, Any]:
         raise ValueError("No changed files found between the selected revisions.")
     if args.digest and not digest.startswith(args.digest):
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
-    files, others = reading_order.read(base, head, changed)
+    files, others = reading_order.read(base, change_snapshot.as_told(root, head), changed)
     users = _Users(old, new)
     users.left(files)
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
