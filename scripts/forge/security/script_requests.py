@@ -13,6 +13,7 @@ from typing import NamedTuple
 from .caller_checks import blank
 from .constants import controlled
 from .scanned_code import Code, blanked, short_code
+from .script_syntax import BLANKS, ELSE, WORD, one_way, picked, prefixes, statement
 
 # What a value is for such a request: what is not there, what says no, an empty text, the list that one is split into, how long these two are, something, or a call that fails. None is not known.
 NOBODY, NO, EMPTY, LIST, ZERO, ONE, SOME, FAILS = "nobody", "no", "empty", "list", "0", "1", "some", "fails"
@@ -22,8 +23,8 @@ MADE = {EMPTY: {"length": ZERO, "split": LIST, "match": NOBODY, **dict.fromkeys(
         LIST: {"length": ONE, "includes": NO, **dict.fromkeys(("pop", "shift", "at", "join"), EMPTY)}}
 WORDS = r"auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature"
 WHO = rf"(?![\w-]*(?i:user-?agent|csrf|xsrf|idempotency))[\w-]*(?i:{WORDS})"
-TRIED, CAUGHT, BLANKS, AWAITS = re.compile(r"\btry\s*(?P<open>\{)"), re.compile(r"\}\s*catch\b\s*(?:\([^()]*\))?"), re.compile(r"\s*"), re.compile(r"\s*(?:await\b\s*)*")
-ASKED, ELSE, LEAVES, OTHERWISE = re.compile(r"\bif\s*(?P<open>\()"), re.compile(r"\s*else\b"), re.compile(r"\b(?:return|throw)\b"), re.compile(r"\belse\s*\Z")
+TRIED, CAUGHT, AWAITS = re.compile(r"\btry\s*(?P<open>\{)"), re.compile(r"\}\s*catch\b\s*(?:\([^()]*\))?"), re.compile(r"\s*(?:await\b\s*)*")
+LEAVES, OTHERWISE = re.compile(r"\b(?:return|throw)\b"), re.compile(r"\belse\s*\Z")
 # A condition, or a name that is given a value, `let token`, `req.user = found` or `const { token } = req.cookies`.
 STEP = re.compile(r"\bif\s*(?P<asks>\()|\b(?:let|var)\s+(?P<bare>[\w$]+(?:\s*,\s*[\w$]+)*)\s*(?::[^=;,\n]*)?(?=[;\n])|\b(?:const|let|var)\s*(?P<taken>[\[{])"
                   r"|(?<![\w$.])(?P<name>[\w$]+(?:\??\.[\w$]+)*)\s*(?::[^=;\n(){}?]{0,80})?=(?![=>])")
@@ -33,10 +34,10 @@ MOST = 200  # More steps than any has that is written by hand.
 CALLS = re.compile(r"(?<![\w$.])(?P<name>[\w$]+(?:\s*\??\.\s*[\w$]+|\[[^\][]*\])*)\s*(?P<open>\()")
 HEARS = re.compile(r"\s*(?:async\s*)?(?:function\b\s*\w*\s*)?\(\s*(?P<error>e|_\w*|err\w*)\b[^,()]*(?:,\s*(?P<who>\w+)[^()]*)?\)")  # `(error, user) => { … }` is told that the call failed.
 # The parts of an expression, the weakest first.
-PICKS, EITHER, BOTH, SAME = re.compile(r"(?<!\?)\?(?![?.])|:"), re.compile(r"\|\||\?\?"), re.compile(r"&&"), re.compile(r"(?<![=!<>])(?:[=!]==?|[<>]=?)(?![=>])")
+EITHER, BOTH, SAME = re.compile(r"\|\||\?\?"), re.compile(r"&&"), re.compile(r"(?<![=!<>])(?:[=!]==?|[<>]=?)(?![=>])")
 LITERAL = re.compile(r"(?:(?P<nobody>null|undefined|void\s+0)|(?P<no>false)|(?P<zero>0)|(?P<some>true|\d[\w.]*|new\s+[\w$.]+\s*(?:\(\s*\))?))\s*\Z")
 NAMED, LINK = re.compile(r"[\w$]+(?:\s*\??\.\s*[\w$]+)*"), re.compile(r"\s*!?\s*(?:(?P<maybe>\?)?\.\s*(?P<name>[\w$]+)|(?P<may>\?\.)?\s*(?P<open>[\[(]))")
-TYPED, TYPEOF, WORD = re.compile(r"\s*!?\s*(?:\b(?:as|satisfies)\s[\w$.<>\[\]|&\s]*)?\Z"), re.compile(r"\s*typeof\b"), re.compile(r"[\w$]+")
+TYPED, TYPEOF = re.compile(r"\s*!?\s*(?:\b(?:as|satisfies)\s[\w$.<>\[\]|&\s]*)?\Z"), re.compile(r"\s*typeof\b")
 PARTED = re.compile(r"[;,{}\n:]|(?<!\?)\?(?![?.])|=>|(?<![=!<>])=(?![=>])|\b(?:return|throw|case|await|else|do)\b")
 JOINS, STOPS = re.compile(r"&&|\|\||\?\?|(?<!\?)\?(?![?.])"), {"&&": re.compile(r"\|\||\?\?|(?<!\?)\?(?![?.])|[:,;]"), "||": re.compile(r"(?<!\?)\?(?![?.])|[:,;]")}
 # Calls that turn nobody away: they write a log, read a text or, of the request and its response, only look or set something for later. And those that end with an error where no token is.
@@ -45,8 +46,9 @@ HARMLESS = re.compile(r"(?:if|for|while|switch|catch|function|return|await|async
                       rf"|.*\.(?:includes|trim|split|replace|startsWith|endsWith|toLowerCase|slice|substring|match|test|indexOf|join|map|filter|find|some|push|switchToHttp|getRequest|getResponse|getHandler|getClass)\Z|{FINDS}")
 THROWS = re.compile(r"(?i:jwt|jsonwebtoken|jose)\.\w*verify\w*\Z|jwtVerify\Z|(?:\w+\.)*verifyIdToken\Z")
 GIVES_NOBODY, HELPS = re.compile(rf"(?:jwt|jsonwebtoken)\.decode\Z|{FINDS}"), re.compile(rf"(?:[\w$]+\.)*[\w$]*(?i:{WORDS})[\w$]*\Z")  # `extractToken(req)`
-# Calls that turn nobody away in the function that answers, whatever they are given: they answer, go through a list or make something.
-LETS = re.compile(r"[\w$]*\??\.(?:json|send\w*|end|render|view|response|file|status|type|code|set|header|cookie|write)\Z|.*\.(?:forEach|every|reduce|flatMap|findIndex|sort|concat|has|get|set|add|then|catch|finally)\Z|(?:\w+\.)*[A-Z]\w*\Z|(?:reply|validationResult)\Z")
+# Calls that turn nobody away in the function that answers, whatever they are given: they answer or go through a list. And those that make something, `new Orders(req.user)`, whose own functions may.
+LETS = re.compile(r"(?:res\w*|rep\w*|h|ctx|context|c|)\??\.(?:json|send\w*|end|render|view|response|file|status|type|code|set|header|cookie|write)\Z|.*\.(?:forEach|every|reduce|flatMap|findIndex|sort|concat|then|catch|finally)\Z|(?:reply|validationResult)\Z")
+MAKES, FOUND, USED = re.compile(r"(?:\w+\.)*[A-Z]\w*\Z"), re.compile(r".*\.(?:find|match|pop|shift|at)\Z"), re.compile(r"\)\s*!?\s*[.\[]")  # `users.find(…).id` fails where nobody is found.
 FUNCTION, CHAINED = re.compile(r"=>|\bfunction\b"), re.compile(r"\)\s*(?P<name>\??\.\s*[\w$]+)\s*(?P<open>\()")  # `services.get(Orders).of(req.user)`
 # What a function answers whom it does not know: an error, or the way to the sign-in.
 QUIET = re.compile(r"\b(?i:console|\w*log\w*|winston)\s*\.\s*error\s*\(")  # It only writes a log.
@@ -83,40 +85,6 @@ def _says(holds: bool | None) -> str | None:
     return None if holds is None else SOME if holds else NO
 
 
-def _picked(flat: str) -> tuple[int, int] | None:
-    """Where the `?` and the `:` stand of `asked ? one : other`."""
-    asks = open_ = 0
-    for mark in PICKS.finditer(flat):
-        if mark[0] == "?":
-            asks, open_ = asks if open_ else mark.start(), open_ + 1
-        elif open_:
-            open_ -= 1
-            if not open_:
-                return asks, mark.start()
-    return None
-
-
-def _prefixes(named: str) -> list[tuple[str, int]]:
-    """`req.user.id`, `req.user` and `req`, each with where it ends in the code."""
-    parts = [*WORD.finditer(named)]
-    return [(".".join(part[0] for part in parts[:number]), parts[number - 1].end()) for number in range(len(parts), 0, -1)]
-
-
-def _statement(code: Code, at: int) -> tuple[int, int]:
-    """Where the statement begins and ends that stands here, with the `else` of an `if`."""
-    start = at = BLANKS.match(code.bare, at).end()
-    asks = False
-    while True:
-        if asked := ASKED.match(code.bare, at):
-            at, asks = BLANKS.match(code.bare, code.end(asked.start("open")) + 1).end(), True
-            continue
-        end = code.end(at) + 1 if code.bare.startswith("{", at) else code.until(at)
-        end += code.bare.startswith(";", end)
-        if not asks or not (other := ELSE.match(code.bare, end)):
-            return start, end
-        at = BLANKS.match(code.bare, other.end()).end()
-
-
 class Apart(NamedTuple):
     """What only somebody who is not signed in gets to."""
 
@@ -130,13 +98,14 @@ class Apart(NamedTuple):
 class Body:
     """What a request without a sign-in gets to in a function, with blanks in place of the rest of its code. `names` are what is known of values beforehand, those on the request with a dot in front."""
 
-    def __init__(self, code: Code, text: str, begins: int, req: str, looks: str = r"(?!)", names: Mapping[str, str | None] = {}, answers: bool = False) -> None:
-        self.code, self.text, self.begins, self.req, self.looks = code, text, begins, req, looks
+    def __init__(self, code: Code, text: str, begins: int, req: str, looks: str = r"(?!)", names: Mapping[str, str | None] = {}, answers: bool = False,
+                 parts: Mapping[str, str] = {}) -> None:
+        self.code, self.text, self.begins, self.req, self.looks, self.answers = code, text, begins, req, looks, answers
         self.loud = QUIET.sub(blank, code.bare)
-        self.own, self.helps = _brings(req, answers), re.compile(rf"\w*(?i:{WORDS}|logged_?in|signed_?in)\w*\(\s*(?:{req})\s*[,)]")  # `getUser(req)`
+        self.own, self.helps = _brings(req, answers), re.compile(rf"(?<![\w$])(?=\w*(?i:{WORDS}|logged_?in|signed_?in))\w+\(\s*(?:{req})\s*[,)]")  # `getUser(req)`
         self.names: dict[str, str | None] = {f"{req}{name}" if name.startswith(".") else name: said for name, said in names.items() if name}
         self.told = {name for name in self.names if name}  # The names whose value hangs on who asks,
-        self.parts: dict[str, str] = {}  # and those of a part of the request, `const { session } = req`.
+        self.parts = {**parts}  # and those of a part of the request, `const { session } = req`.
         self.sure = {match.start("open") for match in TRIED.finditer(code.bare, begins)}  # The blocks that surely run, as far as nothing fails.
         self.perhaps: list[tuple[int, int]] = []  # What a condition holds back that nobody can tell,
         self.elsewhy: list[tuple[int, int]] = []  # or one that says nothing about who asks, `if (limits.full())`,
@@ -169,8 +138,8 @@ class Body:
         if bare[start] == "(" and code.end(start) == end - 1:
             return self.value(start + 1, end - 1, deep + 1)
         flat = code.flat(start, end)
-        if picked := _picked(flat):
-            asks, other = start + picked[0], start + picked[1]
+        if signs := picked(flat):
+            asks, other = start + signs[0], start + signs[1]
             holds = _truth(self.value(start, asks, deep + 1))
             ways = {self.value(*way, deep + 1) for way, runs in (((asks + 1, other), holds), ((other + 1, end), holds is not None and not holds)) if runs or holds is None}
             return ways.pop() if len(ways) == 1 else None
@@ -201,7 +170,7 @@ class Body:
         if bare[start] == "(":
             return self._on(self.value(start + 1, code.end(start), deep + 1), code.end(start) + 1, end)
         if named := NAMED.match(bare, start, end):
-            if known := next(((name, behind) for name, behind in _prefixes(named[0]) if name in self.names), None):  # `req.user`, once a middleware has put somebody there, before what `req` is.
+            if known := next(((name, behind) for name, behind in prefixes(named[0]) if name in self.names), None):  # `req.user`, once a middleware has put somebody there, before what `req` is.
                 return self._on(self.names[known[0]], start + known[1], end)
         part = self.parts.get(first[0], "") if (first := WORD.match(bare, start, end)) else ""
         if own := self.own.match(f"{part}{code.text[first.end():end]}") if part else self.own.match(code.text, start, end):
@@ -212,7 +181,7 @@ class Body:
             close, name = code.end(call.start("open")), re.sub(r"\s|\?(?=\.)", "", call["name"])
             given = self.value(call.end(), close, deep + 1) if name in ("Boolean", "String") else None
             said = _says(_truth(given)) if name == "Boolean" else given if name == "String" and given == EMPTY else FAILS if self._fails(call, deep) and "=>" not in bare[call.end():close] \
-                else NOBODY if GIVES_NOBODY.match(name) and self.about(call.end(), close) or HELPS.match(name) and re.fullmatch(rf"\s*(?:{self.req})\s*", bare[call.end():close]) else None
+                else NOBODY if GIVES_NOBODY.match(name) and self.about(call.end(), close) or not self.answers and HELPS.match(name) and re.fullmatch(rf"\s*(?:{self.req})\s*", bare[call.end():close]) else None  # In the function that answers, `getUser(req)` can be whom the address names.
             return self._on(said, close + 1, end)
         return None
 
@@ -261,8 +230,9 @@ class Body:
 
     def about(self, start: int, end: int) -> bool:
         """Whether this looks at who asks."""
-        named = (_prefixes(match[0]) for match in NAMED.finditer(self.code.bare, start, end))
-        return bool(self.own.search(self.code.text, start, end) or self.helps.search(self.code.bare, start, end)) or any(not self.told.isdisjoint(name for name, _ in one) for one in named)
+        named = [*NAMED.finditer(self.code.bare, start, end)]
+        return bool(self.own.search(self.code.text, start, end) or self.helps.search(self.code.bare, start, end)) or any(not self.told.isdisjoint(name for name, _ in prefixes(one[0])) for one in named) or any(
+            part and self.own.match(f"{part}{self.code.text[one.start() + len(first):end]}") for one in named for first in WORD.findall(one[0])[:1] for part in (self.parts.get(first),))
 
     # What such a request gets to.
     def _blank(self, start: int, end: int) -> None:
@@ -303,7 +273,7 @@ class Body:
         elif said == FAILS:
             self.names.setdefault(name, NOBODY)
         else:  # Nobody can tell who is there behind `if (process.env.DEMO) req.user = { id: 1 };`.
-            before = self.names.get(name, said if not re.match(rf"(?:{self.req})\.", name) else NOBODY if self.own.match(name) else None)
+            before = self.names.get(name, said if not re.match(rf"(?:{self.req}|\w+\.locals)\.", name) else NOBODY if self.own.match(name) else None)
             self.names[name] = said if before == said or self._surely(match.start()) else None
         self.told |= {name} if told or not self._surely(match.start()) and any(start <= match.start() < end for start, end, _ in self.unsure) else set()
 
@@ -329,8 +299,8 @@ class Body:
         """`if (token) { … }` is not for such a request, and `if (!token) return next();` ends it."""
         code, closes = self.code, self.code.end(match.start("asks"))
         about, holds = self.about(match.end(), closes), _truth(self.value(match.end(), closes))
-        then = _statement(code, closes + 1)
-        other = _statement(code, said.end()) if (said := ELSE.match(code.bare, then[1])) else (then[1], then[1])
+        then = statement(code, closes + 1)
+        other = statement(code, said.end()) if (said := ELSE.match(code.bare, then[1])) else (then[1], then[1])
         if holds is None:
             self._perhaps(then, other, (match.start(), closes))
             if about:
@@ -377,7 +347,7 @@ class Body:
             end = code.until(match.end())
             flat, why = code.flat(match.end(), end), code.text[start:at].strip()
             if how == "?":
-                if (colon := (_picked(f"?{flat}") or (0, 0))[1] - 1) < 0:
+                if (colon := (picked(f"?{flat}") or (0, 0))[1] - 1) < 0:
                     continue
                 runs, idle = (match.end(), match.end() + colon), (match.end() + colon + 1, end)
             else:
@@ -414,10 +384,11 @@ class Body:
                 break
         self._blank(behind, over)
 
-    def _left(self, start: int, end: int) -> list[tuple[re.Match[str], bool]]:
-        """The calls between two places that may turn somebody away, each with whether it fails without a token."""
-        calls = (match for match, heard in self.calls if start <= match.start() < end and not heard and not self._gone(match.start()) and not re.match(self.looks, match["name"]))
-        return [(match, fails) for match in calls if (fails := self._fails(match)) or not HARMLESS.match(match["name"])]
+    def _left(self, start: int, end: int, hears: bool = False) -> list[tuple[re.Match[str], bool]]:
+        """The calls between two places that may turn somebody away, each with whether it fails without a token. One that `hears` of an error in a function of its own counts only if told so."""
+        calls = (match for match, heard in self.calls if start <= match.start() < end and (hears or not heard) and not self._gone(match.start()) and not re.match(self.looks, match["name"]))
+        return [(match, fails) for match in calls if (fails := self._fails(match)) or not HARMLESS.match(match["name"])
+                or FOUND.match(match["name"]) and not GIVES_NOBODY.match(match["name"]) and USED.match(self.code.bare, self.code.end(match.start("open")))]
 
     def _attempts(self) -> None:
         """What fails in a `try` is caught. Then only what the `catch` does says whether such a request goes on, and it does nothing where nothing can fail."""
@@ -426,7 +397,7 @@ class Body:
             opens, closes = match.start("open"), code.end(match.start("open"))
             if self._gone(match.start()) or not (caught := CAUGHT.match(code.bare, closes)):
                 continue
-            handler, left = _statement(code, caught.end()), self._left(opens, closes)
+            handler, left = statement(code, caught.end()), self._left(opens, closes)
             fails = [call.start() for call, throws in left if throws and next((one for one in code.around(call.start()) if code.bare[one] == "{"), -1) == opens]
             fails += [self.failed[opens]] if opens in self.failed else []
             if fails:
@@ -447,7 +418,7 @@ class Body:
         """Whether everyone gets on to where this code `goes`, as it `turns` nobody away who brings no sign-in along. None where only what it calls can tell."""
         went = [match.start() for match in goes.finditer(self.text, self.begins)]
         away = [match.start() for match in itertools.islice(turns.finditer(self.text, self.begins), MOST)]
-        if not went or not any(self._alone(at) and not turns.search(self.text[at:self.code.until(at)].partition(" : ")[0]) for at in went[:MOST]) and not all(
+        if not went or not any(self._alone(at) and not turns.search(self.text[at:at + one_way(self.code.flat(at, self.code.until(at)))]) for at in went[:MOST]) and not all(
                 any(start <= at < end for start, end in self.elsewhy) and not WHOM.search(self.code.text, at, min(self.code.until(at), at + MOST)) for at in away):
             return False
         held = all(any(start <= at < end and not any(first <= one < last for one in went for first, last in others) for start, end, others in self.unsure) for at in went)  # `if (key === KEY) next();`
@@ -485,14 +456,15 @@ class Body:
     def _hands_on(self) -> bool:
         """Whether it gives the request, or who asks, to a function that may turn somebody away, `orders.of(req.user)`."""
         chained = (call for call in CHAINED.finditer(self.text, self.begins) if not HARMLESS.match(call["name"]))
-        calls = (call for call in itertools.chain((call for call, _ in self._left(self.begins, len(self.text))), chained) if not LETS.match(call["name"]))
+        calls = (call for call in itertools.chain((call for call, _ in self._left(self.begins, len(self.text), True)), chained)
+                 if not LETS.match(call["name"]) and (not MAKES.match(call["name"]) or CHAINED.match(self.text, self.code.end(call.start("open")))))
         spans = (span for call in itertools.islice(calls, MOST) for span in self.code.parts(call.start("open")))
         return any(not FUNCTION.search(self.code.flat(*span)) and (self.about(*span) or re.fullmatch(self.req, self.code.bare[slice(*span)].strip())) for span in spans)
 
     def gives(self, goes: re.Pattern[str]) -> dict[str, str | None]:
-        """What it leaves on the request for the next function, by names with a dot in front: nobody where such a request never gets to what sets it, and not known behind a place where it `goes` on."""
+        """What it leaves on the request for the next function, by names with a dot in front, and in `res.locals`: nobody where such a request never gets to what sets it, and not known behind a place where it `goes` on."""
         bare, on = self.code.bare, found.start() if (found := goes.search(self.text, self.begins)) else len(self.text)
-        steps = (match for match in itertools.islice(STEP.finditer(bare, self.begins), MOST) if match["name"] and re.match(rf"(?:{self.req})\.", match["name"]))
+        steps = (match for match in itertools.islice(STEP.finditer(bare, self.begins), MOST) if match["name"] and re.match(rf"(?:{self.req}|\w+\.locals)\.", match["name"]))
         sets = [(match["name"], match.start(), bare[match.start():self.code.until(match.end())].rstrip()) for match in steps]
         kept = {name: at > on for name, at, whole in sets if not self._gone(at + len(whole) - 1)}  # `req.user = jwt.verify(token)` sets nothing where it fails.
-        return {name[name.index("."):]: NOBODY if name not in kept or self.names.get(name) == NOBODY else None if kept[name] else self.names.get(name) for name, *_ in sets}
+        return {name if ".locals." in name else name[name.index("."):]: NOBODY if name not in kept or self.names.get(name) == NOBODY else None if kept[name] else self.names.get(name) for name, *_ in sets}

@@ -62,7 +62,7 @@ def without_rust_tests(text: str) -> str:
 
 @functools.lru_cache(8)
 def _lets_on(text: str) -> bool:
-    return any(setting.search(text) for setting, _ in SETTINGS)
+    return any(setting.search(text) for setting, *_ in SETTINGS)
 
 
 def told(code: Code, start: int, text: str) -> str:

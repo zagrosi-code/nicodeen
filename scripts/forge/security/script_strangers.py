@@ -22,7 +22,9 @@ LOOKS = r"\??\.(?:\w+\??\.)*(?:get|header|is|accepts|param|on|once|set|setHeader
 # The function that answers: `(req, res) => …`, `({ user }, res) => …`, `req => …` or `list(req, res) { … }`.
 HEAD = re.compile(r"(?:\(\s*(?:(?P<req>[\w$]+)|(?P<parts>\{))[^()]*(?:\([^()]*\)[^()]*)*\)\s*(?::[^={;]*)?(?:=>|(?=\{))|(?<![\w$.])(?P<only>[\w$]+)\s*=>)\s*\{?")
 # The same of NestJS: what a guard writes over, and the one behind it, which turns a stranger away with an error and never says no.
-TOLD = re.compile(r"\s*(?:@(?P<how>\w+)\((?:[^()]|\([^()]*\))*\)\s*)+(?P<name>[\w$]+)")  # `@CurrentUser() user: User`
+TOLD = re.compile(r"\s*(?:@(?P<how>\w+)\((?P<what>(?:[^()]|\([^()]*\))*)\)\s*)+(?:(?P<name>[\w$]+)|(?P<open>\{))")  # `@CurrentUser() user: User` or `@Req() { user }`
+PARTS = {"Session": "session", "Cookies": "cookies", "SignedCookies": "signedCookies", "Headers": "headers"}  # What NestJS gives a method with these, and what says nothing about who asks.
+PLAIN = frozenset("Body Param Query Res Response Next Ip HostParam UploadedFile UploadedFiles RawBody Args Parent Root Info Payload MessageBody ConnectedSocket".split())
 GUARDS = re.compile(r"@UseGuards\((?P<names>(?:[^()]|\([^()]*\))*)\)")
 OVER, BASE = re.compile(r"(?<![\w.])(?P<how>handleRequest|canActivate)\s*(?:<[^()]*>\s*)?(?P<open>\()"), re.compile(r"\bclass\s+\w+\s+extends\s+([\w$]+)\s*(?:<[^{}()]*>\s*)?(?:implements\b[^{}()]*)?\{")
 BEHIND = re.compile(r"(?P<gives>\breturn[\s(]*+(?:await\b[\s(]*+)?)?\bsuper\s*\.\s*canActivate\([^()]*\)(?(gives)\)*(?:\s*as\s+[\w<>| ]+)?)")
@@ -49,7 +51,7 @@ def _one(code: Code, taken: re.Match[str], ends: int) -> tuple[bool | None, Mapp
         return False, {}
     req, res = taken["req"], taken["res"]
     heard = next((heard for match in PASSPORT.finditer(code.bare, taken.end(), ends) for start, _ in code.parts(match.start("open")) if (heard := HEARS.match(code.bare, start))), None)
-    turns = re.compile(rf"\bthrow\b|\b{res}\b(?!{SETS})|\b{res}{SETS}[^;{{}}]{{0,300}}?\)\s*\.\s*(?:status|sendStatus|send|json|end|redirect|render)\b|\bnext\(\s*[^)\s]|\b(?:reject|assert)\w*\(")
+    turns = re.compile(rf"\bthrow\b|\b{res}\b(?!{SETS})|\b{res}{SETS}(?:[^;{{}}]|\{{[^;{{}}]{{0,300}}\}}){{0,300}}?\)\s*\.\s*(?:status|sendStatus|send|json|end|redirect|render)\b|\bnext\(\s*[^)\s]|\b(?:reject|assert)\w*\(")
     text = blanked(code.bare, ends, len(code.bare))
     body = Body(code, HANDED_ON.sub(blank, text) if heard else text, taken.end(), req, rf"(?:{req}|{res}){LOOKS}", {heard["error"]: NOBODY, heard["who"] or "": NO} if heard else {})
     fails = FAILED.search(body.text, body.begins)
@@ -99,7 +101,7 @@ def _answered(told: Followed, answers: str, address: str, given: Mapping[str, st
     code = Code(answers, ".ts") if told.open or told.doubtful else None
     if not code or not (head := HEAD.search(code.bare)):
         return told
-    names = {f".{name}": said for name, said in ((name.lstrip("."), said) for name, said in given.items())}
+    names = {name if ".locals." in name else f".{name.lstrip('.')}": said for name, said in given.items()}
     if head["parts"]:
         names |= {key[2] or key[1]: given.get(f".{key[1]}", NOBODY) for start, end in code.parts(head.start("parts")) if (key := KEY.match(code.bare, start, end)) and (key[1] in ("user", "auth", "token") or f".{key[1]}" in given)}
     return _judged(told, Body(code, code.bare, head.end(), head["req"] or head["only"] or "(?!)", names=names, answers=True), address)
@@ -135,9 +137,32 @@ def guarded(sources: Sources, name: str, text: str, at: int, method: str, addres
     begins = next((match.end() for match in re.finditer(r"\{", code.bare) if code.end(match.start()) >= last), 0)
     if not begins or not (told.open or told.doubtful):
         return told
-    given = {match["name"]: match["how"] for start, end in code.parts(code.bare.find("(")) if (match := TOLD.match(code.bare, start, end))}
-    req = next((name for name, how in given.items() if how in ("Req", "Request")), "(?!)")
-    return _judged(told, Body(code, code.bare, begins, req, names={name: NOBODY for name, how in given.items() if re.match(WHO, how)}, answers=True), address)
+    return _answers(told, code, begins, address)
+
+
+def _answers(told: Followed, code: Code, begins: int, address: str) -> Followed:
+    """The same once a method of NestJS has shown whether it turns somebody away, by what its decorators give it."""
+    takes = [match for start, end in code.parts(code.bare.find("(")) if (match := TOLD.match(code.bare, start, end))]
+    req = next((match["name"] for match in takes if match["how"] in ("Req", "Request") and match["name"]), "")
+    names: dict[str, str | None] = {}
+    parts: dict[str, str] = {}
+    fails = False  # Nobody has no `id` to take: `@CurrentUser() { id }`.
+    for match in takes:
+        how, what, name = match["how"], code.text[slice(*match.span("what"))].strip(), match["name"]
+        keys = {key[2] or key[1]: key[1] for start, end in code.parts(match.start("open")) if (key := KEY.match(code.bare, start, end))} if match["open"] else {}
+        if how in ("Req", "Request"):
+            names |= {own: NOBODY for own, key in keys.items() if key in ("user", "auth", "token")}
+            parts |= {own: f"{req or 'req'}.{key}" for own, key in keys.items() if key in PARTS.values()}
+        elif how in PARTS and not what:
+            names |= {own: NOBODY for own, key in keys.items() if re.match(WHO, key)}
+            parts |= {name: f"{req or 'req'}.{PARTS[how]}"} if name else {}
+        elif how in PARTS:  # `@Cookies("token") token`
+            names |= {name: NOBODY} if name and re.match(WHO, what[1:]) else {}
+        elif how not in PLAIN:  # A decorator of the project, `@CurrentUser()` or `@Me()`.
+            names |= {name: NOBODY if re.match(WHO, how) else None} if name else {}
+            fails |= bool(keys)
+    found = _judged(told, Body(code, code.bare, begins, req or r"(?:this\.)?req(?:uest)?", names=names, answers=True, parts=parts), address)
+    return found._replace(doubtful=told.open + told.doubtful) if fails and not found.asks else found
 
 
 def _lets_pass(sources: Sources, word: str, name: str, at: int, further: int = 4) -> bool | None:

@@ -11,14 +11,15 @@ import warnings
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
-from .caller_checks import CHECK, CHECK_TEXT, Door, Followed
+from .caller_checks import CHECK, CHECK_TEXT, MAYBE, Door, Followed
 from .project_code import Sources
 from .python_requests import ANY, ASKS, EMPTY, GUEST, NOBODY, PERHAPS, REFUSAL, SOME, Found, Run, constant
 from .python_syntax import DEPENDS, FUNCTIONS, keyword, last, needed, parameters, written
 from .scanned_code import short_code
 
 SCHEMES = frozenset({"HTTPBearer", "HTTPBasic", "HTTPDigest", "APIKeyQuery", "APIKeyHeader", "APIKeyCookie", "OAuth2", "OAuth2PasswordBearer", "OAuth2AuthorizationCodeBearer", "OpenIdConnect"})
-HELPS = re.compile(r"(?i)db\b|database|session|setting|config|service|repo|store|manager|dao|crud|use_?case|limit|telemetry|client|cache|logg|form|param|pagin|query|strategy|engine")  # What a dependency is called that asks nobody.
+HELPS = re.compile(r"(?i)db\b|database|session|setting|config|service|repo|store|manager|dao|crud|use_?case|limit|telemetry|client|cache|logg|form|param|pagin|query|strategy|engine")  # What a dependency is called that asks nobody,
+ANYBODY = re.compile(r"(?i)optional|maybe|anonymous|guest|or_?none|or_?null")  # and one that takes everybody.
 NEEDS = re.compile(r"\b(?:Request|HTTPConnection|WebSocket|Header|Cookie|Depends|Security|request|headers|cookies)\b")
 
 
@@ -141,19 +142,29 @@ class Strangers:
         return file, last(said), default if isinstance(default, ast.Call) else None, said
 
     def dependency(self, file: str, node: ast.AST | None, steps: int) -> Found:
-        """What becomes of such a request in what `Depends(…)` is given."""
+        """What becomes of such a request in what `Depends(…)` is given. Where the code in reach cannot say it, a name does that sounds like a check, `current_active_user`."""
+        found, name = self._depended(file, node, steps), last(node.func if isinstance(node, ast.Call) else node)
+        if ANYBODY.search(name):
+            return found._replace(who=min(found.who, 1)) if found.ends == "asks" else found
+        told = found.ends == "asks" and found.who or found.ends == "unsure" and not (found.setting or found.reads)
+        made = isinstance(node, ast.Name) and name[:1].isupper()  # `policy: AuthenticationPolicy = Depends()` makes one and asks nobody.
+        return found._replace(ends="asks", who=2) if told and not made and CHECK.search(f"Depends({name})") and not HELPS.search(name) else found
+
+    def _depended(self, file: str, node: ast.AST | None, steps: int) -> Found:
         what, near = self.find(file, node.func if isinstance(node, ast.Call) else node) if node else (None, file)
         if isinstance(node, ast.Call):
             name, error = last(node.func), keyword(node, "auto_error")
             if name in SCHEMES and not isinstance(what, ast.ClassDef):
                 if error is None or constant(error) == SOME:
-                    return Found("stops", who=True)
+                    return Found("stops", who=2)
                 return Found("passes" if constant(error) == EMPTY else "unsure", NOBODY, f"{name}(auto_error={written(error)})")
             if constant(keyword(node, "optional")) == SOME and ASKS.search(name):  # fastapi-users
                 return Found("passes", NOBODY, f"{name}(optional=True)")
             what, given = _given_back(what, node)
             found = self._followed(near, what, steps, given)
             return found._replace(ends="unsure", setting=f"{name}(auto_error=False)") if found.ends in ("asks", "unsure") and constant(error) == EMPTY else found  # The project's own scheme.
+        if not what and MAYBE.search(last(node)):  # `get_optional_user` of a package
+            return Found("passes", NOBODY)
         if isinstance(what, (ast.Assign, ast.AnnAssign)) and steps:
             return self.dependency(near, what.value, steps - 1)
         if isinstance(what, ast.ClassDef):  # FastAPI makes one, `Depends(Paging)`.
@@ -226,28 +237,33 @@ class Strangers:
         names: list[str] = []
         turns, unread = "", False  # What turns such a request away, whatever it is called, and whether another one may do so that is not in this project.
         for file, calls, spans, pieces in rows:
+            spans += [(start, start + len(piece)) for piece in pieces if piece and (start := whole.find(piece, behind)) >= 0]
+            if not any(whole[slice(*span)].strip() for span in spans):  # Only a condition puts it there.
+                continue
             found = self.strictest(file, calls)
             if found.ends == "stops" or found.ends == "asks" and found.who or found.ends == "unsure" and not (found.setting or found.reads):
                 word = written(needed(calls[0]) or calls[0])
-                turns, unread = turns or (word if found.who else ""), unread or found.ends == "unsure" and not HELPS.search(word)
+                turns, unread = turns or (word if found.who > (not door.check and found.ends == "asks") else ""), unread or found.ends == "unsure" and not HELPS.search(word)
                 continue
             named = [target.func if isinstance(target, ast.Call) else target for target in map(needed, calls)]
-            pieces += [self.sources.definition(written(target), file, self.span(file, target)[0]).text for target in named if isinstance(target, (ast.Name, ast.Attribute))]
+            pieces = [self.sources.definition(written(target), file, self.span(file, target)[0]).text for target in named if isinstance(target, (ast.Name, ast.Attribute))]
             spans += [(start, start + len(piece)) for piece in pieces if piece and (start := whole.find(piece, behind)) >= 0]
             if not any(CHECK.search(whole, *span) or CHECK_TEXT.search(whole, *span) for span in spans):
                 continue
             (opened if found.ends == "passes" else doubtful).extend(spans)
             word = written(needed(calls[0]) or calls[0])
-            names.append(word if not found.setting or word.partition("(")[0] == found.setting.partition("(")[0] else f"{word} with {found.setting}")
+            names.append(word if not found.setting or word.partition("(")[0].rpartition(".")[2] == found.setting.partition("(")[0] else f"{word} with {found.setting}")
         if not names:
-            return door
+            return replace(door, followed=Followed(asks=short_code(turns))) if turns and not door.check else door
         told = Followed(tuple(opened), tuple(doubtful), short_code(names[0], 90))
         less = replace(door, followed=told)
         run = Run(self, own, 5, door.name)
         found = run.through(node, None)
         silent = less.optional or not less.check  # Its words say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
-        if silent and (found.ends == "stops" or turns):
+        if silent and (found.ends == "stops" and found.who or turns):
             return replace(door, followed=told._replace(optional="", asks=short_code(turns or run.at)))
+        if not door.check:  # Its name says already that nobody has to sign in, `get_optional_user`.
+            return door
         does = self.at(own, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)
         if found.ends == "passes" and not (silent and unread):  # What it says itself stops nobody either, `if not user:` behind a dependency that makes up a guest.
             return replace(door, followed=told._replace(open=(*opened, does)))
@@ -260,7 +276,7 @@ strangers_of = functools.lru_cache(maxsize=2)(Strangers)
 
 
 def asked(sources: Sources, door: Door, own: str, begins: int, at: int, made: int, hung: int = -1) -> Door:
-    """A door whose check may be a sign-in that is optional, once that was followed. The file of its `own` function says where that begins and from where on the text of the door
+    """A door that may have a sign-in which is optional, once that was followed. The file of its `own` function says where that begins and from where on the text of the door
     is its text, and the file of the door where its router is `made` and where a call has `hung` it there, if one did."""
     strangers = strangers_of(sources)
-    return strangers.asked(door, own, begins, at, made, hung) if door.check and strangers.needed else door
+    return strangers.asked(door, own, begins, at, made, hung) if strangers.needed else door

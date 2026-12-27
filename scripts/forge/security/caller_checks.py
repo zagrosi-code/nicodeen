@@ -85,9 +85,11 @@ _SOMEONE = r"(?i:auth|user|session|login|logged|jwt|token|api_?key|identity|admi
 MAYBE = re.compile(rf"\b\w*{_SOMEONE}(?i:enticat\w+|ori[sz]\w+|_?(?:id|info|context|claims|in_?request|from|or_)\w*)?\((?=[^()\n]*\boptional[\"']?\s*[=:]\s*[tT]rue\b)[^()\n]*|\b(?=\w*{_SOMEONE})\w*(?:[oO]ptional|[mM]aybe)\w*|\bauth\??\.\s*[oO]ptional\b|\bOption<\s*(?:\w+::)*(?=\w*(?:{_SOMEONE}|[cC]laims))\w+")
 OPTIONAL = re.compile(rf"{MAYBE.pattern}|\b(?=\w*{_SOMEONE})\w++\((?=[^()\n]*\b(?:(?:optional|public|passthrough)[\"']?\s*[=:]\s*[tT]rue|required[\"']?\s*[=:]\s*[fF]alse)\b)[^()\n]*"
                       r"|\b(?:(?=\w*(?i:auth|credentials|log_?in|permission|sign_?in))\w++(?<=[rR]equired)|[rR]equires?_?(?i:auth|log_?in|sign_?in)\w*+)[\"']?\s*(?::?=|:)\s*[fF]alse\b")
-# Settings that make a sign-in optional from inside the call that asks for it: `expressjwt({ credentialsRequired: false })`, `passport.authenticate(["jwt", "anonymous"])`.
-SETTINGS = tuple((re.compile(setting), re.compile(call)) for setting, call in (
-    (r"\b(?:credentials|auth)Required[\"']?\s*:\s*false\b", r"\b\w*(?i:jwt|auth)\w*\s*\Z"), (r"[\"'`]anonymous[\"'`]", r"\b(?:\w+\.)*authenticate\s*\Z")))
+# Settings that make a sign-in optional from inside the call that asks for it, each with what may stand in front of it there: `expressjwt({ credentialsRequired: false })`,
+# `passport.authenticate(["jwt", "anonymous"])`. Behind the strategies, `{ failureMessage: "anonymous" }`, that word lets nobody on.
+SETTINGS = tuple((re.compile(setting), re.compile(call), re.compile(front)) for setting, call, front in (
+    (r"\b(?:credentials|auth)Required[\"']?\s*:\s*false\b", r"\b\w*(?i:jwt|auth)\w*\s*\Z", r"[\s\S]*"),
+    (r"[\"'`]anonymous[\"'`]", r"\b(?:\w+\.)*authenticate\s*\Z", r"[^,(){}\[\]]*(?:\[[^(){}\[\]]*)?")))
 HELD = re.compile(r"\b\w*(?i:jwt|auth|authenticate)\s*\(\s*(?:[\"'`][\w-]+[\"'`]\s*,\s*)?(?P<name>[A-Za-z_$][\w$]*)\s*[,)]")  # The same where a constant holds them: `auth(config)`
 # What lets everyone read and asks only whoever changes something, `IsAuthenticatedOrReadOnly`.
 READS = re.compile(r"\b(?:\w+\.)*\w+Or(?:Anon)?ReadOnly\b(?:\(\s*\))?")
@@ -138,11 +140,12 @@ def settings(text: str, suffix: str) -> Iterator[tuple[int, int, str]]:
     """Where a call stands that asks for a sign-in, and what in it says that there need not be one."""
     if any(word in text for word in ("credentialsRequired", "anonymous", "authRequired")):
         code = Code(text, suffix)
-        for setting, call in SETTINGS:
+        for setting, call, front in SETTINGS:
             for match in setting.finditer(code.text):
                 for opening in itertools.islice(code.around(match.start()), 4):
                     if named := call.search(code.bare, max(0, opening - 80), opening):
-                        yield named.start(), code.end(opening) + 1, match[0]
+                        if front.fullmatch(code.bare, opening + 1, match.start()):
+                            yield named.start(), code.end(opening) + 1, match[0]
                         break
 
 

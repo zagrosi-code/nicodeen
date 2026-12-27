@@ -32,6 +32,9 @@ REFUSING = "\n\n@app.get('/x')\ndef x(user=Depends(get_current_user)):\n    if %
 READS_TOKEN = "const authenticate = (req, res, next) => {\n  const token = req.cookies.token;\n  if (!token) return %s;\n  req.user = jwt.verify(token, KEY);\n  next();\n};\n"
 LOOSE = "const options = { secret, algorithms: ['HS256'], credentialsRequired: false };\n"
 STARLETTE = "from starlette.authentication import requires\n\n@requires(%s)\nasync def x(request):\n    return page()\n\napp = Starlette(routes=[Route('/x', x)])\n"
+# What stands between somebody and a route of FastAPI, with a name that is no word for a check, and a router behind it.
+DEPENDS = API + "%s\n\n\nrouter = APIRouter(prefix='/x', dependencies=[Depends(%s)])\n\n\n@router.get('/')\ndef x():\n    return 1\n\n\napp.include_router(router)\n"
+MAYBE = API + "\n\ndef get_optional_user(token=Depends(oauth)):\n    return decode(token) if token else None\n\n\n@app.get('/x')\ndef x(user=Depends(get_optional_user)):\n    %s\n"
 
 
 @pytest.fixture(scope="module")
@@ -154,6 +157,16 @@ OPEN = [
     ("one that asks as its base does and takes nobody", {"a.ts": NEST % "canActivate(context) {\n    return super.canActivate(context);\n  }\n  handleRequest(err, user) {\n    return user || null;\n  }"}, "JwtGuard"),
     ("one that asks whoever brings a token", {"a.ts": NEST % "canActivate(context) {\n    const request = context.switchToHttp().getRequest();\n    if (!request.headers.authorization) return true;\n    return super.canActivate(context);\n  }"}, "JwtGuard"),
     ("one whose base says yes", {"a.ts": (NEST % "").replace("extends AuthGuard('jwt')", "extends LooksGuard") + "class LooksGuard extends AuthGuard('jwt') {\n  handleRequest(err, user) {\n    return user;\n  }\n}\n"}, "JwtGuard"),
+    ("fastapi-users takes nobody", {"app.py": "from users import fastapi_users\napp = FastAPI()\n\n@app.get('/x')\ndef x(user=Depends(fastapi_users.current_user(optional=True))):\n    return 1\n"}, "fastapi_users.current_user(optional=True)"),
+    ("one whose name says so", {"app.py": MAYBE % "return {'mine': bool(user)}"}, "get_optional_user"),
+    ("one with another name that takes nobody", {"app.py": DEPENDS % ("\n\ndef signed_in(token=Depends(oauth)):\n    return decode(token) if token else None", "signed_in")}, None),
+    ("one that only a setting puts there", {"app.py": API + "\n\ndef signed_in(token=Depends(oauth)):\n    if token is None:\n        raise HTTPException(status_code=401)\n\n\nrouter = APIRouter(dependencies=[Depends(signed_in)] if STRICT else [])\n\n\n@router.get('/x')\ndef x():\n    return 1\n\n\napp.include_router(router)\n"}, None),
+    ("one that asks for a license", {"app.py": DEPENDS % ("\n\ndef licensed():\n    if not os.environ.get('LICENSE_KEY'):\n        raise HTTPException(status_code=403)", "licensed")}, None),
+    ("one that has no database", {"app.py": DEPENDS % ("\n\ndef get_db_session(request: Request):\n    try:\n        return request.state.async_session\n    except AttributeError as error:\n        raise RuntimeError('no session') from error", "get_db_session")}, None),
+    ("one that a package makes for the sign-in itself", {"app.py": API + "\n\n@app.post('/x')\ndef x(form: Annotated[OAuth2PasswordRequestForm, Depends()]):\n    return 1\n"}, None),
+    ("one that keeps a guest in its answer", express("const authenticate = (req, res, next) => {\n  res.locals.user = req.cookies.token ? jwt.verify(req.cookies.token, KEY) : { name: 'guest' };\n  next();\n};", "(req, res) => {\n  if (!res.locals.user) return res.status(404).end();\n  res.json(res.locals.user.name);\n}"), "authenticate"),
+    ("one that finds nobody in a list", asks("req.user = users.find((one) => one.token === req.cookies.token);", "next();"), "authenticate"),
+    ("a method of NestJS that looks for a cart", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@Session() session) {\n    if (!session.cart) throw new NotFoundException();\n    return session.cart;\n  }")}, "JwtGuard"),
     ("Flask looks for a token", {"app.py": "@app.get('/x')\ndef x():\n    verify_jwt_in_request(optional=True)\n    return page(get_jwt_identity())\n"}, "verify_jwt_in_request(optional=True)"),
 ]
 # These turn a stranger away, though a part of them is optional.
@@ -218,7 +231,7 @@ CLOSED = [
     ("one that reads a text that is not there", asks("try {", "  req.user = JSON.parse(req.cookies.user);", "} catch {", "  return res.redirect('/login');", "}", "next();"), "authenticate"),
     ("one that is no call of Passport", {"s.js": "const app = express();\n" + READS_TOKEN % "res.sendStatus(401)" + "app.get('/x', authenticate((err, user) => 1), (req, res) => res.json(1));\n"}, "authenticate"),
     ("the route that answers with 404", shows("if (!req.currentUser) return res.status(404).end();", "res.json(1);"), "if (!req.currentUser)"),
-    ("the route that looks for the user itself", shows("const user = await getUser(req);", "if (!user) return res.status(404).end();", "res.json(user.orders);"), "if (!user)"),
+    ("the route that looks for the user itself", shows("const user = await getUser(req);", "if (!user) return res.status(401).end();", "res.json(user.orders);"), "401"),
     ("the route that throws", shows("const user = req.currentUser;", "if (!user) throw new Error('who?');", "res.json(1);"), "if (!user)"),
     ("the route that refuses at last", shows("if (req.currentUser) return res.json(1);", "if (!orders.has(req.params.id)) return res.status(404).end();", "res.status(403).end();"), "if (req.currentUser)"),
     ("the route that asks Auth0", shows("if (!req.oidc.isAuthenticated()) return res.redirect('/login');", "res.json(1);"), "if (!req.oidc.isAuthenticated())"),
@@ -237,6 +250,16 @@ CLOSED = [
     ("a method of NestJS that finds nobody", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@CurrentUser() user) {\n    if (!user) throw new NotFoundException();\n    return 1;\n  }")}, "if (!user)"),
     ("one that takes nobody and then refuses", {"a.ts": NEST % "handleRequest(err, user) {\n    return user;\n  }\n  async canActivate(context) {\n    await super.canActivate(context);\n    if (!context.getRequest().user) return false;\n    return true;\n  }"}, "UseGuards(JwtGuard)"),
     ("one that asks and then says yes", {"a.ts": NEST % "async canActivate(context) {\n    await super.canActivate(context);\n    return true;\n  }"}, "UseGuards(JwtGuard)"),
+    ("a method of NestJS that takes the request apart", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@Req() { user }: Request) {\n    if (!user) throw new NotFoundException();\n    return 1;\n  }")}, "if (!user)"),
+    ("a method of NestJS that looks into the session", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@Session() session) {\n    if (!session.user) throw new NotFoundException();\n    return 1;\n  }")}, "if (!session.user)"),
+    ("a method of NestJS that asks for a cookie", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@Cookies('token') value: string) {\n    if (!value) throw new NotFoundException();\n    return 1;\n  }")}, "if (!value)"),
+    ("one that clears the cookie with its path first", asks("users.find(req.cookies.token).then((user) => {", "  if (!user) return res.clearCookie('token', { path: '/' }).redirect('/login');", "  next();", "});"), "authenticate"),
+    ("one that signs a demo in", asks("if (process.env.DEMO) res.locals.user = { id: 1 };", "if (!res.locals.user) return res.sendStatus(401);", "next();"), "authenticate"),
+    ("one that takes apart whom it finds", asks("try {", "  req.user = users.find((one) => one.token === req.cookies.token).id;", "} catch {", "  return res.redirect('/login');", "}", "next();"), "authenticate"),
+    ("Passport with a message that sounds so", {"s.js": "const app = express();\napp.get('/x', passport.authenticate('jwt', { session: false, failureMessage: 'anonymous' }), (req, res) => res.json(1));\n"}, "authenticate"),
+    ("the route behind one whose name says that it takes nobody", {"app.py": MAYBE % "if not user:\n        raise HTTPException(status_code=404)\n    return 1"}, "raise HTTPException(status_code=404)"),
+    ("one of a router with a name that is no word for a check", {"app.py": DEPENDS % ("\n\ndef signed_in(token=Depends(oauth)):\n    if token is None:\n        raise HTTPException(status_code=401)\n    return decode(token)", "signed_in")}, "signed_in"),
+    ("one that asks whom a package finds", {"app.py": DEPENDS % ("\n\ndef staff(user=Depends(current_active_user)):\n    if not user.is_staff:\n        raise HTTPException(status_code=403)", "staff")}, "staff"),
     ("Starlette asks", {"app.py": STARLETTE % "'authenticated'"}, "@requires('authenticated')"),
     ("Starlette asks for more", {"app.py": STARLETTE % "['authenticated', 'admin'], status_code=404"}, "@requires(['authenticated', 'admin'], status_code=)"),
     ("a list of dependencies with a name", {"app.py": "app = FastAPI()\nAUTH_DEPENDENCIES = [Depends(signed_in)]\n\n@app.get('/x', dependencies=AUTH_DEPENDENCIES)\ndef x():\n    return 1\n"}, "dependencies=AUTH_DEPENDENCIES"),
@@ -287,6 +310,13 @@ UNSURE = [
     ("a route that refuses whom a record is not for", shows("const order = orders.get(req.params.id);", "if (order.owner !== req.currentUser?.id) return res.status(404).end();", "res.json(order);"), "authenticate", "authenticate"),
     ("a method of NestJS that trips over nobody", {"a.ts": (NEST % LETS).replace("req.user?.name", "orders.of(req.user.id)")}, "UseGuards(JwtGuard)", "JwtGuard"),
     ("a method of NestJS that hands on who asks", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@CurrentUser() user) { return this.orders.of(user); }")}, "UseGuards(JwtGuard)", "JwtGuard"),
+    ("a method of NestJS that takes apart who asks", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@CurrentUser() { id }: User) { return this.orders.of(id); }")}, "UseGuards(JwtGuard)", "JwtGuard"),
+    ("a route that finds whom the address names", shows("const user = await getUser(req);", "if (!user) return res.status(404).end();", "res.json(user);"), "authenticate", "authenticate"),
+    ("a route that hands on who asks and waits for an error", shows("ordersOf(req.currentUser, (error, orders) => {", "  if (error) return next(error);", "  res.json(orders);", "});"), "authenticate", "authenticate"),
+    ("a route that adds something for who asks", shows("res.json(orders.add(req.currentUser, req.body));"), "authenticate", "authenticate"),
+    ("a route that makes something for who asks and runs it", shows("res.json(new Orders(req.currentUser).all());"), "authenticate", "authenticate"),
+    ("a middleware that goes either way in one word", asks("if (!req.cookies.token) return settings.guests?next():res.sendStatus(401);", "req.user = jwt.verify(req.cookies.token, KEY);", "next();"), "authenticate", "authenticate"),
+    ("a route that turns away whom it does not find", needs("return who", route="\n\n@app.get('/x')\ndef x(request: Request, user=Depends(get_current_user)):\n    try:\n        return SESSIONS[request.cookies.get('session')]\n    except KeyError:\n        raise HTTPException(status_code=401)\n"), "cookies.get('session')", f"get_current_user with {BEARER}"),
     ("a guard of NestJS calls code out of reach", {"a.ts": NEST % "handleRequest(err, user) {\n    return this.users.checked(user);\n  }"}, "UseGuards(JwtGuard)", "JwtGuard"),
     ("a guard of NestJS that is closed at times", {"a.ts": NEST.replace("extends AuthGuard('jwt')", "implements CanActivate") % "canActivate(context) {\n    const request = context.switchToHttp().getRequest();\n    if (this.settings.closed) throw new ServiceUnavailableException();\n    if (request.headers.authorization) request.user = decode(request.headers.authorization);\n    return true;\n  }"}, "UseGuards(JwtGuard)", "JwtGuard"),
     ("a setting decides", {"app.py": API.replace("HTTPBearer(auto_error=False)", "HTTPBearer(auto_error=settings.strict)") + "\n\n@app.get('/x')\ndef x(who=Depends(bearer)):\n    return 1\n"}, "HTTPBearer", "bearer with HTTPBearer(auto_error=settings.strict)"),
@@ -350,6 +380,7 @@ def test_a_file_that_python_cannot_read_is_named(forge, scan):
     ({"main.ts": NEST % "" + "app.useGlobalGuards(new JwtGuard());\n"}, ["JwtGuard"]),
     ({"main.ts": NEST % LETS + "@Module({ providers: [{ provide: APP_GUARD, useClass: JwtGuard }] })\nexport class App {}\n"}, []),
     (needs("return who", route="\n\nrouter = APIRouter(dependencies=[Depends(get_current_user)])\n"), []),
+    ({"main.py": "app.include_router(orders.router, dependencies=[Depends(get_optional_current_user)])\n"}, []),
     (needs("return who", "who=Depends(strict)", "\n\nrouter = APIRouter(dependencies=[Depends(get_current_user)])\n"), ["Depends(get_current_user)"]),
     (needs("return who", route="\n\napp.include_router(\n    orders.router,\n    dependencies=[Depends(get_current_user), Depends(require_admin)],\n)\n"), ["Depends(require_admin)"]),
 ])
@@ -367,7 +398,8 @@ LOOKS = asks("const token = req.headers.authorization;", "if (!token) return nex
     ("s.js", LOOKS, "  if (!token)", "".join(f"  if (req.get('a{number}') && token) {{\n    req.a{number} = seen(token) || req.a{number};\n  }}\n" for number in range(400))),
     ("a.ts", GUARD, " user;", " " * 40_000),
     ("s.js", TRIES.replace("name: ", "name: page(\n("), "request.auth.credentials", "(" * 4_000),
-], ids=["a dependency", "a middleware", "blanks behind a return", "brackets that never close"])
+    ("s.js", LOOKS.replace("const token", "const one = two;\n  const token"), "two;", "auth" * 1_000),
+], ids=["a dependency", "a middleware", "blanks behind a return", "brackets that never close", "a word over and over"])
 def test_twice_the_code_takes_about_twice_the_time(scan, name, text, at, more):
     took = []
     for many in (1, 2, 4):

@@ -13,9 +13,9 @@ A check that may let everyone through: ask as a stranger
 ```
 
 - **What it knows:** FastAPI's schemes with `auto_error=False` and what the functions behind them do with nobody, hapi's `mode: 'try'` and `'optional'`, Passport's own callbacks, middlewares of Express that go on without a token, guards of NestJS that let everyone pass, `express-jwt` and Auth0's middleware where a setting requires no sign-in, Django REST framework's `…OrReadOnly`, and Clerk's, Auth.js' and WorkOS' middleware where it only reads who is there.
-- **Where the project's code lets a stranger on to code out of reach,** the route keeps its check, under the second heading above, and the first line of the report counts such routes. A check that a package brings still counts by its name.
+- **Where the project's code hands a missing sign-in on to code out of reach,** the route keeps its check, under the second heading above, and the first line of the report counts such routes. A check that a package brings still counts by its name.
 - A check in front of several routes that asks nobody no longer covers the routes behind it.
-- Fewer false alarms: Starlette's `@requires("authenticated")`, a default sign-in for all of hapi's routes and a list of dependencies in a constant, `dependencies=SIGNED_IN`, now count.
+- Fewer false alarms: what a dependency of FastAPI does with a stranger now counts, whatever its name, such as `Depends(signed_in)` on a router. So do a route that turns strangers away itself behind an optional sign-in, Starlette's `@requires("authenticated")`, a default sign-in for all of hapi's routes and a list of dependencies in a constant, `dependencies=SIGNED_IN`.
 
 ## 0.19.2 — read code right on early versions of Python 3.11
 

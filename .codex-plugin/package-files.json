@@ -628,6 +628,7 @@
   "scripts/forge/security/script_requests.py",
   "scripts/forge/security/script_routes.py",
   "scripts/forge/security/script_strangers.py",
+  "scripts/forge/security/script_syntax.py",
   "scripts/forge/security/security_cli.py",
   "scripts/forge/security/security_data.py",
   "scripts/forge/security/security_doors.py",
