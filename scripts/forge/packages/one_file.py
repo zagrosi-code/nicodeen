@@ -145,6 +145,11 @@ class File:
         rows = [(number + line.count(JOINED, 0, place), line[place:match.start() if (match := NEXT.search(line, place)) and place else len(line)]) for place in places]
         yield from ((number, said) for number, row in (*rows, *below) if (said := " ".join(row.split()).strip(" \"'`,;\\{}[]()")))
 
+    def last(self, name: str) -> set[str]:
+        """What the last line that sets a variable gives it; nothing in a file with data, where each of them can count."""
+        places = [] if DATA.search(self.name) else self.variables.setting.get(name, [])
+        return {text for at in places[-1:] for _, text in self.row(name, at)}
+
     def _uses(self, name: str) -> set[str]:
         """The variables by which this file sets one."""
         return set(self.variables.used("\n".join(map(self.said, self.variables.setting.get(name, ()))))) - {name}

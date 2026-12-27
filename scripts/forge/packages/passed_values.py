@@ -325,13 +325,13 @@ class _Flow(_names.Files):
         for call in (call for name in self.past.around for call in self.past.calls(name)):
             known[call.other, call.name].add(call.text)
         for name in self.around:
-            file, touched = self.file(name), name in self.touched
+            file, old, touched = self.file(name), self.old(name), name in self.touched
             for variable in sorted(self.needed) if touched else ():
-                rows, before = file.rows(variable), {text for _, text in self.old(name).rows(variable)}
+                rows, before = file.rows(variable), {text for _, text in old.rows(variable)}
                 if fresh := [row for row in rows if row[1] not in before]:
                     yield name, variable, True, _Origin(name, file.place(fresh[0][0]), variable, frozenset(text for _, text in fresh))
-                elif before and not rows:
-                    yield name, variable, True, _Origin(name, name, variable, frozenset(before), True)
+                elif before and (not rows or file.last(variable) - old.last(variable)):  # Without the last line, one above it counts again.
+                    yield name, variable, True, _Origin(name, name, variable, frozenset(old.last(variable) if rows else before), True)
             for variable, others in self.reading.get(name, {}).items():
                 yield from ((name, variable, True, self.origin(other)) for other in others)
             saying = {(call.other, call.name) for call in self.calls(name) if call.text}
