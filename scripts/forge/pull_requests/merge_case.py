@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import functools
 import io
@@ -16,6 +17,7 @@ from typing import Any
 from ..changes import integrity as _integrity
 from ..changes import provenance as _provenance
 from ..core import git_files as _git_files
+from ..core.throwaway import ThrowawayFolder
 from ..team.team_git import _REPOSITORY_ENV
 
 MERGED = re.compile(r"Merge (?:[^']*'(?P<name>[^']+)'(?: of \S+)?(?: into '?(?P<into>[^\s']+))?|pull request \S+ from (?P<pull>\S+))")
@@ -25,11 +27,11 @@ SUBJECT = ("log", "-1", "--no-show-signature", "--format=%s")
 class Git:
     """Git in one repository, which stays as it is and may be read-only: what a trial merge writes goes to a folder of its own."""
 
-    def __init__(self, root: Path, own: str):
+    def __init__(self, root: Path, own: str, env: Mapping[str, str] | None = None):
         self.root = root
         objects = (root / (_provenance.git(root, "rev-parse", "--git-path", "objects") or "").strip()).resolve()
-        # What Git says is read, so it stays English; and a merge may need objects that a partial clone fetches when asked.
-        self.env = {key: value for key, value in os.environ.items() if key not in _REPOSITORY_ENV and key != "GIT_DIFF_OPTS"} | {
+        # What Git says is read, so it stays English and as long as usual; and a merge may need objects that a partial clone fetches when asked.
+        self.env = {key: value for key, value in (env or os.environ).items() if key not in _REPOSITORY_ENV | {"GIT_DIFF_OPTS", "GIT_MERGE_VERBOSITY"}} | {
             "GIT_OBJECT_DIRECTORY": Path(own).as_posix(), "GIT_ALTERNATE_OBJECT_DIRECTORIES": json.dumps(objects.as_posix(), ensure_ascii=False),
             "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
@@ -48,6 +50,15 @@ class Git:
         """The files that Git lists with `-z`."""
         return [name for name in self.text(*args).split("\0") if name]
 
+    @functools.cached_property
+    def config(self) -> dict[str, str]:
+        """What people set for Git here, by names in lower case."""
+        return dict(entry.partition("\n")[::2] for entry in self.names("config", "--null", "--list"))
+
+    def each(self, names: list[str], *args: str) -> list[str]:
+        """The line that Git prints for each name it reads."""
+        return self.run(*args, stdin="".join(f"{name}\n" for name in names).encode()).stdout.decode("utf-8", "replace").splitlines() if names else []
+
     def read(self, commit: str | None, paths: Iterable[str]) -> dict[str, list[str]]:
         """The lines of many files at once, in a commit, in the index if it is "", or on disk, where Git may have written them with CRLF; a file that
         isn't there is left out."""
@@ -57,11 +68,22 @@ class Git:
         told = io.BytesIO(self.run("cat-file", "--batch", stdin="".join(f"{commit}:{path}\n" for path in asked).encode()).stdout if asked else b"")
         for path in asked:
             if (size := told.readline().rpartition(b" ")[2].strip()).isdigit():
-                found[path] = [line.removesuffix("\r") for line in told.read(int(size) + 1)[:-1].decode("utf-8", "replace").removesuffix("\n").split("\n")]
+                text = told.read(int(size) + 1)[:-1].decode("utf-8", "replace")
+                found[path] = [line.removesuffix("\r") for line in text.removesuffix("\n").split("\n")] if text else []
         return found
 
     def lines(self, path: str, commit: str | None) -> list[str]:
         return self.read(commit, [path]).get(path, [])
+
+
+@contextmanager
+def opened(root: Path, env: Mapping[str, str] | None = None) -> Generator[Git]:
+    """Git in one repository, for as long as somebody reads what its trial merges write."""
+    with ThrowawayFolder(prefix="nicodeen-") as own:
+        try:
+            yield Git(root, own, env)
+        except _integrity.IntegrityError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -73,6 +95,7 @@ class Case:
     result: str | None = None
     planned: bool = False
     picked: bool = False  # One commit is carried over, so the sides part at its parent.
+    unrelated: bool = False  # They share no history, so they start from nothing.
 
 
 def _commit(git: Git, name: str) -> str:
@@ -95,8 +118,9 @@ def _name(git: Git, commit: str, said: re.Match[str] | None) -> str:
 
 
 def _joint(git: Git, one: str, other: str) -> str:
-    """The commit that stands for two where the sides part, when each took in the other before: both merged, as Git does it."""
-    tree = git.run("merge-tree", "--write-tree", one, other, fetch=True).stdout.decode("utf-8", "replace").split("\n")[0]
+    """The commit that stands for two where the sides part, when each took in the other before: both merged, as Git does it, which moves no file after
+    its folder there."""
+    tree = git.run("-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", one, other, fetch=True).stdout.decode("utf-8", "replace").split("\n")[0]
     return git.ask("-c", "user.name=nicodeen", "-c", "user.email=nicodeen@example.invalid", "commit-tree", tree, "-p", one, "-p", other, "-m", "start") or one
 
 
@@ -132,12 +156,16 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
     """The merge, rebase, cherry-pick or revert under way, the finished one that is named, the one to come, or the newest."""
     head = _commit(git, "HEAD")
     here = git.ask("symbolic-ref", "--short", "-q", "HEAD") or head[:12]
-    cut = git.ask("rev-parse", "--is-shallow-repository") == "true"
-    shallow = " This clone holds only the newest commits: `git fetch --unshallow` brings the others." if cut else ""
+
+    def shallow() -> str:
+        return (" This clone holds only the newest commits: `git fetch --unshallow` brings the others."
+                if git.ask("rev-parse", "--is-shallow-repository") == "true" else "")
 
     def between(ours: tuple[str, str], theirs: tuple[str, str], **rest: Any) -> Case:
         if not (starts := git.ask("merge-base", "--all", ours[1], theirs[1]).split()):
-            raise ValueError(f"{ours[0]} and {theirs[0]} share no history.{shallow}")
+            if (cut := shallow()) or rest.get("planned") or not theirs[1]:
+                raise ValueError(f"{ours[0]} and {theirs[0]} share no history.{cut}")
+            return Case(git.run("hash-object", "-t", "tree", "--stdin", stdin=b"").stdout.decode().strip(), (ours, theirs), unrelated=True, **rest)
         return Case(functools.reduce(functools.partial(_joint, git), starts), (ours, theirs), **rest)
 
     def merged(merge: str) -> Case:
@@ -147,8 +175,9 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
             squashed = _short(base)
             parents.append(_commit(git, base))
         if len(parents) != 2:
+            cut = shallow()
             squash = " If it is a squashed one, name the branch it took in with --base." if len(parents) == 1 and not cut else ""
-            raise ValueError(f"{merge[:12]} is no merge of two branches.{shallow}{squash}")
+            raise ValueError(f"{merge[:12]} is no merge of two branches.{cut}{squash}")
         said = MERGED.match(git.ask(*SUBJECT, merge))
         into = here if merge == head else said and said["into"] or "the branch it went into"
         return between((into, parents[0]), (squashed or _name(git, parents[1], said), parents[1]), result=merge)
@@ -175,6 +204,6 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
     if newest := git.ask("rev-list", "--merges", "--first-parent", "-n", "1", head, *(() if tip == head else ("--not", tip))):
         return merged(newest)
     if tip == head and not base:
-        raise ValueError(f"Say with --base which branch comes into {here}.{shallow}")
-    raise ValueError(f"{here} already holds all of {into}, and no merge is on this branch.{shallow} After a rebase, name the commit where the "
+        raise ValueError(f"Say with --base which branch comes into {here}.{shallow()}")
+    raise ValueError(f"{here} already holds all of {into}, and no merge is on this branch.{shallow()} After a rebase, name the commit where the "
                      "branch stood before it with --before, such as `@{1}` right after it.")
