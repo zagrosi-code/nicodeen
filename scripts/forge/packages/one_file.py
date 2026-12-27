@@ -284,7 +284,8 @@ class File:
         """In YAML, by each line of a `command` that is a list, the words of that and of the `args` beside it, each with its line."""
         found = {}
         for at in (at for key in ("command", "entrypoint") for at in self.variables.setting.get(key, ()) if self.commands.yaml):
-            rows = [(number, line) for one in self.step(at) if self.keys.get(one, set()) & {"args"} or one == at for number, line in self.value(one) if one != at or line.startswith("- ")]
+            beside = next((one for one in self.step(at) if "args" in self.keys.get(one, ())), None)
+            rows = [*(row for row in self.value(at) if row[1].startswith("- ")), *(self.value(beside) if beside is not None else ())]
             found.update(dict.fromkeys((self.variables.numbers[at], *(number for number, _ in rows)), rows))
         return found
 

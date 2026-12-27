@@ -207,7 +207,7 @@ TEST_MANIFEST = {
     "test_package_steps.py": "88558e004bbc3c9e67c246f4759dda6e77eede00ff0877e1911423baacf4c835",
     "test_package_suppliers.py": "c933071089b03ea9b7c30822e05663b95a33366d231bed9c714db9e6f9d970b1",
     "test_package_upgrades.py": "487bfc5cada96a0c6988c67add9d12a542ad79891a14c4515baaf9deab12ec69",
-    "test_package_upkeep.py": "e73fd730609ec8911097f028250699edd17816fee01eefb4ef290909b06ac359",
+    "test_package_upkeep.py": "4d1c9a552d905ff1743fac8c9382891b34f73a8efff679ddc99d50b2022b0ad9",
     "test_package_uses.py": "5267ac41d13f06b9ab5429a22c4a6df30de265af203ab40a8a6fde8e6b5b8b83",
     "test_package_waiting.py": "272f03aadabae4307ec74317018869b8d0bf2be8b722228728c328dae3c6e387",
     "test_package_yaml.py": "f9a75e2f25b101bb4b185fd901f94cf5b2c4907b14f45b39f1d244c88f3d0d2b",

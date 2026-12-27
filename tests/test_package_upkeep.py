@@ -1,6 +1,4 @@
-"""`packages outdated`: every package of a project in the order in which to renew it, and the catalogue of its versions."""
-
-import json
+"""`packages outdated`: every package of a project in the order in which to renew it."""
 
 import pytest
 from forge_test_helpers import SCRIPT
