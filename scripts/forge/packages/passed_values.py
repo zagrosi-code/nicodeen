@@ -76,7 +76,7 @@ class _Flow(_names.Files):
     def past(self) -> _Flow:
         """The same the other way round, with the ways as they were before."""
         past = _Flow(self.before, self.now, self.touched)
-        past.past = self
+        past.past, past.file = self, functools.cache(lambda name: past.read(name) if name in self.touched else self.file(name))
         return past
 
     def _fresh(self, name: str) -> list[tuple[int, frozenset[str], frozenset[str]]]:
@@ -200,7 +200,7 @@ class _Flow(_names.Files):
         found = defaultdict[str, dict[str, list[str]]](dict)
         for name in self.near:
             file = self.file(name)
-            for variable in dict.fromkeys((*filter(file.counts, file.variables.setting), *file.loops)):
+            for variable in dict.fromkeys((*file.variables.setting, *file.loops)):
                 if new := list(dict.fromkeys(other for text in file.sources(variable) for other in self.new(text, name))):
                     found[name][variable] = new
         return found
@@ -237,6 +237,7 @@ class _Flow(_names.Files):
                     begins, stop = file.begin(start), file.stop(start)
                     if not _file.COPIES.match(file.text, begins):
                         said |= {-begins: slice(begins, stop)} if "xargs" in file.text[begins:start] else {stop: slice(start, stop)}
+                        found += (_Call(other, WORDS, text, number) for number, text in file.listed.get(file.line(start), ()) if number > file.line(start))
                 found += (_Call(other, WORDS, " ".join(file.text[part].replace(JOINED, " ").split()).strip("\"' "), file.line(part.start)) for part in said.values())
         if theirs := {function: other for other in self.upstream(name, code=True)[1:] for function in self.file(other).commands.functions}:
             for number, line in zip(file.variables.numbers, file.variables.lines):
@@ -341,7 +342,7 @@ class _Flow(_names.Files):
         """Whether the value of a variable in one file may be the one in another that it runs or takes in."""
         file = self.file(other)
         if _file.IMAGE.search(other) and "{{" not in file.commands.wrote.get(variable, ""):  # Whoever fills in a template gives that.
-            return variable in file.arguments and any(flow.file(name).builds_with(variable) for flow in (self, self.past))
+            return variable in file.arguments and any(more or variable in names for names, more in (self.file(name).building, self.past.file(name).building))
         return self.file(name).shares(variable) and variable not in file.commands.given and (not file.own(variable) or _file.MADE.search(other) is not None and variable in self.file(name).making)
 
     def told(self) -> Iterator[tuple[_Origin, str, _beside.Install, int]]:

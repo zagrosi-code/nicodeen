@@ -175,7 +175,7 @@ def _rows(root: Path, revision: str | None) -> tuple[str, list[bytes], list[str]
     return sha, git_bytes(root, "ls-tree", "-rlz", sha).split(b"\0")[:-1], []
 
 
-def _blobs(root: Path, blobs: dict[str, tuple[bytes, int]]) -> dict[str, bytes]:
+def blobs_of(root: Path, blobs: dict[str, tuple[bytes, int]]) -> dict[str, bytes]:
     """Each name's bytes, by its object and size."""
     stream = io.BytesIO(git_bytes(root, "cat-file", "--batch", data=b"".join(oid + b"\n" for oid, _ in blobs.values())) if blobs else b"")
     found = {}
@@ -235,7 +235,7 @@ def look(root: Path, revision: str | None = None, *, first: Collection[str] = ()
                 result.unread[name] = exc.strerror or "closed to this user"
         else:
             blobs[name] = (place, size)
-    for name, data in (_blobs(root, blobs) if revision is not None else blobs).items():
+    for name, data in (blobs_of(root, blobs) if revision is not None else blobs).items():
         if b"\0" in data[:8000]:
             result.unread[name] = "not text"
         else:
@@ -322,7 +322,7 @@ def _contents(root: Path, files: dict[str, _File]) -> dict[str, bytes]:
             continue
         if len(held[name]) != size:
             raise ValueError(CHANGING)
-    return held | _blobs(root, stored)
+    return held | blobs_of(root, stored)
 
 
 def _named(file: _File, like: str) -> str | None:

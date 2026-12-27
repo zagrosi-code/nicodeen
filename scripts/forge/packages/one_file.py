@@ -38,6 +38,7 @@ ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filt
 SHARED = re.compile(r"""(?i)[\s"'-]*(?:[\w.-]*(?:env|var|arg|param|subst)[\w.-]*["']?:(?=\s|$)|[\w.-]+["']?:\s+&)""")
 KEY, KEYS = re.compile(r"""(?<![\w$:.-])([\w.-]+)["']?(?::(?=\s|$)|\s+=)"""), re.compile(r"""(?i)[\s"']*(?!value|default|description|type|options|expand)[^\s-][^:]*:(?:\s|$)""")
 TEMPLATE = re.compile(r"\.(?:jinja2?|j2|tpl|tmpl)$")
+FILTER = re.compile(r"(?<![\w./${}*-])[\w./${}*-]*\*\*[\w./${}*-]*")  # A path such as `**/tools.env`, by which a program only picks files.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 MAKING = re.compile(r"\b(?:g?make|MAKE|just|task)\b([^\n;&|]*)")  # What make is told, whose variables count for more than those in its file.
@@ -60,7 +61,8 @@ class File:
                 text = ""
         elif name.endswith(".hcl"):
             text = BARE.sub(r"\1${\2}", text)
-        self.commands = _beside.Commands(text.replace("%~dp0", ""), name.endswith((".yml", ".yaml")))  # The folder of a batch file, as others say `./`.
+        text = FILTER.sub(lambda match: " " * len(match[0]), text.replace("%~dp0", ""))  # The folder of a batch file, as others say `./`.
+        self.commands = _beside.Commands(text, name.endswith((".yml", ".yaml")))
         self.text = self.commands.text
         self.value, self.rows, self.uses, self.read, self.sources, self.own = map(functools.cache, (self._value, self._rows, self._uses, self._read, self._sources, self._own))
 
@@ -75,14 +77,6 @@ class File:
         for at, line in enumerate(self.variables.lines):
             for word in re.findall(r"\w+", line):
                 found.setdefault(word, at)
-        return found
-
-    @functools.cached_property
-    def spelled(self) -> dict[str, list[str]]:
-        """The names that this file sets, by how they are written in small letters."""
-        found = defaultdict(list)
-        for name in self.variables.setting:
-            found[name.lower()].append(name)
         return found
 
     def place(self, line: int) -> str:
@@ -163,15 +157,6 @@ class File:
             if WRITES.search(line):  # Code opens that file first and writes later, and a script can write several lines at once.
                 found |= not _registries.PROGRAM.search(self.name) and self.keys.get(at) or self.variables.setting.keys()
         return found
-
-    @functools.cached_property
-    def used(self) -> set[str]:
-        """The names of the variables that stand anywhere in the file."""
-        return set(self.variables.used(self.text))
-
-    def counts(self, name: str) -> bool:
-        """Whether a name that this file sets is a variable at all: here or for others."""
-        return name in self.shared or name in self.used or name in self.handed
 
     def shares(self, name: str) -> bool:
         """Whether another file may have a variable from this one, which may have it from others itself."""
@@ -289,14 +274,19 @@ class File:
         said = " ".join((*TABLE.findall(self.text), *(self.said(at) for key in ARGUMENTS for at in self.variables.setting.get(key, ()))))
         return {*ARGUMENT.findall(self.text), *re.findall(r"\w+", said)}, MORE.search(f"{said} {self.text if 'build-arg' in self.text else ''}") is not None
 
-    def builds_with(self, name: str) -> bool:
-        names, more = self.building
-        return more or name in names
-
     @functools.cached_property
     def making(self) -> set[str]:
         """The variables that this file sets on a command line of make."""
         return {name for said in MAKING.findall(self.text) for name in re.findall(r"(\w+)=", said)}
+
+    @functools.cached_property
+    def listed(self) -> dict[int, list[tuple[int, str]]]:
+        """In YAML, by each line of a `command` that is a list, the words of that and of the `args` beside it, each with its line."""
+        found = {}
+        for at in (at for key in ("command", "entrypoint") for at in self.variables.setting.get(key, ()) if self.commands.yaml):
+            rows = [(number, line) for one in self.step(at) if self.keys.get(one, set()) & {"args"} or one == at for number, line in self.value(one) if one != at or line.startswith("- ")]
+            found.update(dict.fromkeys((self.variables.numbers[at], *(number for number, _ in rows)), rows))
+        return found
 
     def step(self, at: int) -> Iterator[int]:
         """The lines of the item or the map in YAML that one belongs to, such as the step that uses an action."""

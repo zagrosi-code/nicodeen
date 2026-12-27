@@ -289,8 +289,9 @@ class _Comparison:
         brings = functools.partial(_beside.brings, ours=lambda word: word in names or word in programs())
         found = {file: {sign: place for sign, place in brings(self.now, file).items() if not self.only or sign[0] in ("", self.only)} for file in files}
         new = {sign for signs in found.values() for sign in signs}
+        self.before.ahead.update(files)
         for file in sorted(files, key=lambda file: not found[file]):
-            if new:  # Each look at the base is a call of Git.
+            if new:
                 new -= brings(self.before, file).keys()
         if places := [f"{file}{place}" for file, signs in found.items() for place in dict.fromkeys(place for sign, place in signs.items() if sign in new)]:
             yield f"{_wording.some(places, 4)} may install other packages now, which are not read here"

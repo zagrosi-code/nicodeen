@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import os
 import posixpath
 import re
 from collections import defaultdict
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ..changes import change_snapshot as _snapshot
 from ..changes import provenance as _provenance
 from ..core import storage as _storage
 from . import npm_manifests as _npm
@@ -24,6 +26,7 @@ from . import waiting_times as _waiting
 from . import workspace_folders as _workspaces
 
 UNLOCKED = re.compile(rf"{_npm.CONFIG}|{_python.UNLOCKED.pattern}")  # Kinds that no lockfile answers for.
+BLOB, SMALL = re.compile(rb"([0-9a-f]{40,64}) blob (\d{1,7})"), 1024 * 1024  # What Git says of a file in a commit, and how large those are that are read together.
 above = _files.above
 
 
@@ -62,6 +65,8 @@ class Project:
     near: str = ""  # The folder that somebody asked about, where that is only a part of this one.
     changed: set[str] = field(default_factory=set)  # For a commit, the files that Git tracks and that are different on the disk.
     parsed: dict[str, _rows.Lock] = field(default_factory=dict, repr=False)  # Every lockfile that was read, for a second reading of the same project.
+    ahead: set[str] = field(default_factory=set, repr=False)  # Files of its commit that are read together once somebody asks for one of them, as Git takes about as long for a single one,
+    _blobs: dict[str, bytes | None] = field(default_factory=dict, repr=False)  # and what is in them, or nothing for one that the commit does not have.
     _around: dict[tuple[str, str], str] | None = field(default=None, repr=False)
     _folders: set[str] | None = field(default=None, repr=False)
     _pythons: dict[str, list[str]] | None = field(default=None, repr=False)
@@ -74,10 +79,22 @@ class Project:
         same = not self.commit or file in self.files.names and file not in self.changed
         if same and (_files.there(path) or not self.commit and file not in self.files.skipped):
             return _storage.read_no_follow(str(path), limit)
-        data = _provenance.git_bytes(self.root, "cat-file", "blob", f"{self.commit}:./{file}") or b""
+        if file in self.ahead:
+            self._blobs |= self._together([name for name in self.ahead if "\n" not in name])
+            self.ahead = set()
+        data = self._blobs[file] if file in self._blobs else _provenance.git_bytes(self.root, "cat-file", "blob", f"{self.commit}:./{file}")
+        if data is None:
+            raise ValueError(f"is not in {self.commit}")
         if len(data) > limit:
             raise ValueError(f"is larger than {limit // 1024 // 1024} MB")
         return data
+
+    def _together(self, files: list[str]) -> dict[str, bytes | None]:
+        """What is in many files of the commit, without the large ones."""
+        said = _provenance.git_bytes(self.root, "cat-file", "--batch-check", data=b"".join(os.fsencode(f"{self.commit}:./{file}\n") for file in files)) or b""
+        rows = dict(zip(files, said.split(b"\n")))
+        found = {file: (blob[1], int(blob[2])) for file, row in rows.items() if (blob := BLOB.fullmatch(row))}
+        return {**{file: None for file, row in rows.items() if row.endswith(b" missing")}, **_snapshot.blobs_of(self.root, {file: blob for file, blob in found.items() if blob[1] <= SMALL})}
 
     def missing(self, beside: Collection[str] | None = None) -> list[str]:
         """The gaps about its manifests and lockfiles. With the files that some packages stand in, only those that say what is around them: in its own folder, in theirs and above.

@@ -22,7 +22,7 @@ from . import package_files as _files
 from . import package_locks as _locks
 
 PATH = re.compile(r"(?:\$\w+(?=/))?(/?[\w.-]+(?:/[\w.-]+)*)")  # Without the variable that it may begin with.
-MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*(?!\*))(?:[\w./${}-]|\*(?!\*))*(?!\*)")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`. Those with `**` only filter.
+MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*)[\w./${}*-]*")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`.
 PRINTS = re.compile(r"\.(?:sh|bash|zsh|ps1|cmd|bat|[cm]?[jt]s|py|rb)$|(?:^|/)(?:bin|ci|scripts?|tools)/[^/.]+$")  # Scripts whose output others may read,
 SHOWS = re.compile(r"(?:\b(?:cat|cut|grep|head|sed|sort|tail|tr)\b|<)[^\n;|&)]*")  # and where one reads a file whatever that is called.
 UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
@@ -69,6 +69,7 @@ class Files:
 
     def __init__(self, now: _one.Project, before: _one.Project, touched: Iterable[str]) -> None:
         self.now, self.before, self.touched = now, before, set(touched)
+        before.ahead |= self.touched
         self.file, self.old = functools.cache(self.read), functools.cache(functools.partial(self.read, old=True))
         self.named, self.like, self.paths = map(functools.cache, (self._named, self._like, self._paths))
 
