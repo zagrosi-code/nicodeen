@@ -96,8 +96,9 @@ def listed(report):
      "GET /v1/api/me, GET /v2/api/me asks, GET /v3/api/me asks"),
     ({"src/orders.ts": 'export default async function orders(app: FastifyInstance) {\n  app.route({\n    method: ["POST", "PUT"],\n    url: "/pay",\n    async handler(req) { return 1; },\n  });\n'
       '  app.get<{ Params: P }>("/x", { onRequest: [app.authenticate] }, async (req) => 1);\n}\n'}, "GET /x asks, POST /pay, PUT /pay"),
-    ({"src/app.ts": 'const api = new Hono().basePath("/api");\napi.on(["PUT", "DELETE"], "/post", (c) => c.text("x"));\nconst authed = new Hono().use(authMiddleware);\nauthed.get("/me", (c) => c.text("x"));\n'},
-     "DELETE /api/post, GET /me asks, PUT /api/post"),
+    ({"src/app.ts": 'const api = new Hono().basePath("/api");\napi.on(["PUT", "DELETE"], "/post", (c) => c.text("x"));\nconst authed = new Hono().use(authMiddleware);\nauthed.get("/me", (c) => c.text("x"));\n'
+      'api.on(VERBS, "/any", list);\napi.on([...VERBS], "/all", list);\napi.on("purge", "/old", drop);\n'},
+     "ALL /api/all, ALL /api/any, DELETE /api/post, GET /me asks, PURGE /api/old, PUT /api/post"),
     ({"src/app.ts": 'const app = new OpenAPIHono();\nconst list = createRoute({ method: "get", path: "/users", request: {} });\napp.openapi(list, (c) => c.json(1));\n'}, "GET /users"),
     ({"server.js": 'const orders = new Router({ prefix: "/orders" });\norders.del("/:id", async (ctx) => { ctx.body = 1; });\n'}, "DELETE /orders/:id"),
     ({"server.js": 'const router = new Router();\nrouter.get("order", "/orders/:id", requireUser, async (ctx) => { ctx.body = 1; });\n'}, "GET /orders/:id asks"),
@@ -149,8 +150,10 @@ def listed(report):
       "src/web.rs": 'fn app() {\n    App::new().service(web::scope("/api").service(web::resource("/pay").route(web::post().to(pay)))).route("/me", web::get().to(me));\n}\n\n#[route("/multi", method = "GET", method = "POST")]\nasync fn multi() {}\n'},
      "DELETE /x/{id} asks, GET /me, GET /orders, GET|POST /multi, POST /api/pay, POST /orders"),
     ({"shop/apps.py": 'class Shop(AppConfig):\n    def get_urls(self):\n        return [\n            path("cart/", self.cart_view.as_view()),\n            path("mine/", login_required(self.mine_view.as_view())),\n        ]\n'}, "ALL /cart/, ALL /mine/ asks"),
-    ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n}\n'},
-     "GET /health, GET /open/a, HEAD /health, POST /user asks"),
+    ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n\tg.Match(verbs, "/any", any)\n}\n',
+      "asked.go": 'package a\n\nimport "github.com/go-chi/chi/v5"\n\nfunc known(r chi.Router, req *http.Request) bool {\n\treturn r.Match(chi.NewRouteContext(), req.Method, req.URL.Path)\n}\n',
+      "asked/mux.go": 'package asked\n\nfunc known(r *mux.Router, req *http.Request) bool {\n\tvar found mux.RouteMatch\n\treturn r.Match(req, &found)\n}\n'},
+     "ALL /any, GET /health, GET /open/a, HEAD /health, POST /user asks"),
     ({"web.go": 'func routes(m *web.Router) {\n\tm.Group("/orders", func() {\n\t\tm.Get("/{id}", show)\n\t\tm.Combo("/{id}/lines").Get(lines).Post(add)\n\t}, requireUser)\n\tm.Group("/open", func() {\n\t\tm.Combo("/b", requireAdmin).Delete(drop)\n\t\tm.Get("/a", list)\n\t})\n'
       '\tm.Methods("GET, HEAD", "/health", health)\n\tm.Methods("PUT", "/all", requireAdmin, all)\n\tm.Methods(someOf, "/any", any)\n\tm.Methods(http.MethodPut, "/set", set)\n}\n'},
      "ALL /any, DELETE /open/b asks, GET /health, GET /open/a, GET /orders/{id} asks, GET /orders/{id}/lines asks, HEAD /health, POST /orders/{id}/lines asks, PUT /all asks, PUT /set"),
@@ -845,6 +848,7 @@ def test_routes_it_cannot_read_are_named(scan):
     ("index.js", "exports.handler = async (event) => 1;\n", "Lambda handlers"), ("app/routes.ts", 'export default [route("/a", "a.tsx")];\n', "npx react-router routes"), ("main.py", "import tornado.web\n", "Tornado routes"),
     ("requirements.txt", "litestar==2.1\n", "Routes in litestar"), ("package.json", '{"dependencies": {"@strapi/strapi": "5"}}', "Routes in @strapi/strapi"), ("api.proto", "service Orders {\n}\n", "gRPC services"),
     ("src/routes/orders.js", 'module.exports = (x) => {\n  x.get("/orders", list);\n};\n', "Not every route could be read in src/routes/orders.js"), ("src/a.js", "for (const [method, path] of table) app[method](path, run);\n", "Not every route could be read in src/a.js"),
+    ("src/a.js", 'app.route("/orders")[method](list);\n', "Not every route could be read in src/a.js"), ("src/a.js", 'const orders = app.route("/orders");\norders.get(list);\n', "Not every route could be read in src/a.js"),
     ("src/a.js", "app.listen(3000);\n", "No route was found in 1 code file, though src/a.js listens for requests"), ("src/a.js", "export const a = 1;\n", "No route was found in 1 code file."),
     ("src/big.js", "//" + "x" * 1024 * 1024, "larger than 1 MiB: src/big.js"), ("src/fire.ts", 'import { getFirestore } from "firebase/firestore";\n', "Firebase's rules are not in this project")], ids=lambda value: value[:30].strip())
 def test_what_is_left_out_is_said(scan, file, text, said):

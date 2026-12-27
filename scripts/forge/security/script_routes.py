@@ -200,9 +200,10 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                     first, rest, where = rest[0], rest[1:], rest[0][0]
                 places = [(METHODS[link], one) for one in addresses(code, *first, sure == 2 or bool(ASKED.match(code.bare, rest[-1][0])))]
                 last = [one for _, one in places] if hono else []
-            elif link == "on" and len(spans) > 2:
-                verbs = re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*first)])
-                places, rest = [(verb, one) for verb in verbs if verb.isupper() for one in addresses(code, *spans[1], True)], spans[2:]
+            elif link == "on" and len(spans) > 2:  # Hono's own, `app.on(["GET", "PURGE"], "/orders", list)`, whose verbs can also stand in a name.
+                verbs = [verb.upper() for verb in re.findall(r"[\"'`](\w+)[\"'`]", code.text[slice(*first)]) if hono and sure == 2 or verb.isupper()]
+                named = not verbs and hono and shape not in "\"'`"
+                places, rest = [(verb, one) for verb in (["ALL"] if named else verbs) for one in addresses(code, *spans[1], not named or sure == 2)], spans[2:]
             elif link == "route" and shape == "{":
                 places, rest = _entry(code, first)
             elif link == "openapi" and rest:

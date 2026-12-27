@@ -130,9 +130,9 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 continue
             verbs = re.findall(r"[A-Z]+", text[slice(*spans[0])] if text[spans[0][0]] in "\"`" else "") if several else [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
                 [(word or verb).upper() for word, verb in GO_NAMED.findall(text, *spans[0])] if link == "Match" else [])
-            if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])):
-                continue
-            rest = spans[1:] if verbs or several or link in ("Handle", "Add", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
+            if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])) or link == "Match" and (len(spans) < 3 or "go-chi/chi" in text):
+                continue  # A cache has an `Add` as well, and chi and gorilla ask with `Match` whether a route is there.
+            rest = spans[1:] if verbs or several or link in ("Handle", "Add", "Match", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
             found = [path] if path is not None and rest else addresses(code, *rest[0], known or link in ("Handle", "HandleFunc") and bare[rest[0][0]] in "\"`") if len(rest) > 1 else []
             behind = sources.follow(name, code, rest if path is not None else (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
             for one in found:

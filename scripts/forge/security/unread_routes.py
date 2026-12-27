@@ -61,7 +61,9 @@ SETS = tuple((re.compile(files), re.compile(content, re.MULTILINE)) for files, c
 STARS = re.compile(r"\bexport\s*\*\s*from\b")
 LISTENS = re.compile(r"\.listen\(\s*(?:\d|\{|\w*(?:port|PORT)\b|process\.env|Number\()|\bListenAndServe(?:TLS)?\(|\buvicorn\.run\(|\bserve_forever\(|\bapp\.run\(|\bmake_server\(")
 ROUTE_FILE = re.compile(r"(?:^|/)routes?/(?!\+)[^/]+\.[cm]?[jt]s$|(?:^|/)routes?/[^/]+\.(?:py|go)$|\.(?:routes?|router)\.[cm]?[jt]s$")
-ANY_ROUTE = re.compile(r"\b(?:app|router|server|fastify)\s*\[\s*[\w.]+(?:\(\))?\s*\]\s*\(")  # `router[method](path, handler)`
+# `router[method](path, handler)`, `router.route("/orders")[method](list)`, `const orders = router.route("/orders");`
+ANY_ROUTE = re.compile(r"\b(?:app|router|server|fastify)\s*\[\s*[\w.]+(?:\(\))?\s*\]\s*\("
+                       r"|(?P<kept>=\s*+[\w$]++\s*+)?\.\s*+route\(\s*+([\"'`])[^\"'`\n]*+\2\s*+\)(?(kept)(?!\s*+\.)|\s*+\[)")
 
 
 def _holds(sources: Sources, name: str, pattern: re.Pattern[str]) -> re.Match[str] | None:
