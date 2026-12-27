@@ -242,6 +242,10 @@ def test_an_old_python_reads_a_repeat_that_gives_nothing_back_as_later_ones_do(b
             (r"(?P<mark>'{3})(?:\\.|(?!(?P=mark)).)*+(?P=mark)", "'''a \\''' b''' c", "'''a \\''' b'''"), (r"(?:.(?!D))++", "ABCDE", "AB"), (probe, "aca", "ac"),
             (r"(?:a|\{(?:b|\{b\})*\}){1,3}+\{", "a{b}{b", "a{b}{"), (r"(?:(?<=a)b|a)?+b", "ab", "ab"), (r"[^c]*+c", "abc", "abc")) if mended else ():
         assert compiler.compile(pattern).match(text)[0] == found, pattern
+    if mended:  # A Python without the fault finds all of these by itself, so look at what was written, too.
+        code, names = [], importlib.import_module("re._constants")
+        compiler._compile(code, importlib.import_module("re._parser").parse("(?:ab?c){2,5}+"), 0)
+        assert code[2:5] == [2, 5, names.BRANCH] and code[6 + code[5]] == names.FAILURE
 
 
 def test_independent_entrypoints_keep_module_and_session_identity_separate(bundle, tmp_path):

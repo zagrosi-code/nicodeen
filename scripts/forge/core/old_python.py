@@ -1,4 +1,4 @@
-"""Have Python 3.11.0 to 3.11.4 read a repeat that gives nothing back, such as `(?:a|"b)*+`, as later versions do."""
+"""Have Python 3.11.0 to 3.11.4 read a repeat that gives nothing back, such as `(?:ab?c)*+`, as later versions do."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ PROBE = "(?:ab?c)*+", "aca", "ac"  # What it is, what it reads, and what it has 
 
 
 def mend() -> None:
-    """Asks this Python itself, since a distribution may have mended its own: Debian 12 did, in a later 3.11.2."""
+    """Changes how this Python compiles such repeats, if it reads them wrongly. It is asked, as a distribution may have mended its own."""
     compiler: Any = importlib.import_module("re._compiler")
     pattern, text, found = PROBE
     if compiler.compile(pattern).match(text)[0] != found:
@@ -26,7 +26,7 @@ def _mended(compiler: Any) -> Callable[[list[int], Any, int], None]:
     def compile_(code: list[int], pattern: Any, flags: int) -> None:
         parts = []
         for name, held in pattern:
-            if name is names.POSSESSIVE_REPEAT and not compiler._simple(held[2]):  # One character has no way to get to.
+            if name is names.POSSESSIVE_REPEAT and not compiler._simple(held[2]):  # A single character is never half read.
                 held = (*held[:2], [(names.BRANCH, (None, [held[2], [(names.FAILURE, None)]]))])
             parts.append((name, held))
         write(code, parts, flags)

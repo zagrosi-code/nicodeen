@@ -2,7 +2,8 @@
 
 ## 0.19.2 — read code right on early versions of Python 3.11
 
-- Python 3.11.0 to 3.11.4 finds the wrong end for some regular expressions. Node images built on a Debian 12 that is some months old still bring such a version. There nicodeen took some docstrings and comments for code, and printed a private key that stands on one line instead of hiding it. It now reads both as on every later version.
+- Python 3.11.0 to 3.11.4 finds the wrong end for some regular expressions. Node images such as `node:24.18.0-bookworm` bring such a version. There nicodeen took some docstrings and comments for code, and printed a private key whose lines were joined with spaces instead of hiding it. It now reads both as on every later version.
+- On every Python, it now also hides a private key whose lines were joined without spaces.
 
 ## 0.19.1 — every place where Git will stop a merge
 
