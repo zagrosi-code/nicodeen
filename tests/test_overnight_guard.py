@@ -65,6 +65,20 @@ def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, com
     assert judged(command) is None
 
 
+def test_an_approved_command_takes_no_other_checkout_with_unsaved_work(judged, runtime, monkeypatch):
+    monkeypatch.setattr(runtime.shell_paths, "TEMPS", ())  # Pytest's folders are temporary, and such a checkout never counts.
+    for key, value in (("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        git(judged.root, "config", key, value)
+    commit(judged.root)
+    git(judged.root, "worktree", "add", "-q", "-b", "side", "side")
+    approved = {"commands": [["git", "clean", "-ffdx"], ["git", "worktree", "remove", "--force", "side"]]}
+    commands = "git clean -ffdx", "git worktree remove --force side"
+    assert [judged(command, **approved) for command in commands] == [None, None]
+    (judged.root / "side/b.js").write_text("x\n", encoding="utf-8")
+    for command in commands:
+        assert 'a checkout with unsaved work: 1 new file ("b.js").' in (judged(command, **approved) or ""), command
+
+
 @pytest.mark.parametrize("command, shown", [
     ("npm run reset-data", "npm run reset-data"), ("npm run lint", "npm run lint"), ("cd web && npm run build", "npm run build"),
     ("./node --version", "./node --version"), ("cd src && npm run deploy", "npm run deploy"), ("npm", "npm"),

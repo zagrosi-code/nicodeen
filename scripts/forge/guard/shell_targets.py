@@ -14,18 +14,22 @@ from .shell_paths import ShellPaths
 from .shell_state import Shell, Value
 
 GLOB_LIMIT = 4096  # Paths one wildcard may match before it counts as unresolvable.
+WILDCARDS = re.compile(r"(?:\*+|\?|\[[^\]]*\])+")  # A last name made of nothing else means what lies in the folder.
 _CHILD_LISTERS = frozenset({"get-childitem", "gci", "dir"})  # Get-ChildItem's names; on Windows `ls` too.
-_PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
+PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
 
 
 @dataclass(frozen=True)
 class Target:
-    """A path a command acts on, or None when no value is known; `contents` means only what lies inside it, and
-    `unplaced` a path written relative to a folder the guard cannot resolve."""
+    """A path a command acts on, or None when no value is known; `contents` means only what lies inside it, `flat` that a
+    folder stays, as with `rm -f`, `fed` that a lister such as find hands it on, and `unplaced` a path written relative to a
+    folder the guard cannot resolve."""
     path: str | None
     shown: str
     contents: bool = False
     unplaced: bool = False
+    flat: bool = False
+    fed: bool = False
 
 
 class ShellTargets(ShellPaths):
@@ -39,7 +43,7 @@ class ShellTargets(ShellPaths):
         found: list[Target] = []
         for value in values:
             if value.feed is not None:
-                found.extend(self.items(value.feed))
+                found.extend(replace(target, fed=True) for target in self.items(value.feed))
             elif value.pattern is None:
                 found.append(self._target(value.text, cwd, follow))
             else:
@@ -60,7 +64,7 @@ class ShellTargets(ShellPaths):
         separators = "\\/" if self.nt else "/"
         text, pattern = value.text.rstrip(separators), (value.pattern or "").rstrip(separators)
         tail = re.split(f"[{re.escape(separators)}]", pattern)[-1]
-        if text == value.text and re.fullmatch(r"(?:\*+|\?|\[[^\]]*\])+", tail):
+        if text == value.text and WILDCARDS.fullmatch(tail):
             cut, pattern_cut = (max(item.rfind(separator) for separator in separators) for item in (text, pattern))
             folder = Value(text[:cut + 1] if cut >= 0 else ".", pattern[:pattern_cut + 1] if pattern_cut >= 0 else ".")
             return [Target(target.path, value.text, unplaced=target.unplaced)
@@ -136,6 +140,6 @@ class ShellTargets(ShellPaths):
     @staticmethod
     def items_source(feed: Shell | None) -> Shell | None:
         """The command whose items a PowerShell pipeline hands on, past Where-Object and Sort-Object."""
-        while feed is not None and feed.feed is not None and feed.dialect == "pwsh" and feed.program in _PASSERS:
+        while feed is not None and feed.feed is not None and feed.dialect == "pwsh" and feed.program in PASSERS:
             feed = feed.feed
         return feed
