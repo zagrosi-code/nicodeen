@@ -232,12 +232,12 @@ class _Looks:
         log = self._log(path, "--exclude=refs/remotes/*", "--all")
         lost, stashes = self._unpushed(path, log, remotes), sum(ref.startswith("refs/stash@") for ref, _, _ in log)
         what = [runtime("core.wording").plural(lost, "commit")] * bool(lost) + [f"{stashes} stash{'' if stashes == 1 else 'es'}"] * bool(stashes)
-        return f"{' and '.join(what)} {'that no remote has' if remotes else 'in a repository without a remote'}" if what else ""
+        return f"{' and '.join(what)} {'that no remote is known to have' if remotes else 'in a repository without a remote'}" if what else ""
 
     def _unpushed(self, path: str, log: list[list[str]], remotes: list[str]) -> int:
         """How many commits no remote has. What was fetched, a tag or a single commit too, one has, but not what a tag names that
-        was made here. A branch whose upstream is gone was pushed once. Git notes a push only for branches that it fetches, so in
-        a clone of one branch, as --depth makes it, the guard can't tell."""
+        was made here. A branch whose upstream of the same name is gone was pushed once, unless the remote never had a branch.
+        Git notes a push only for branches that it fetches, so in a clone of one branch, as --depth makes it, the guard can't tell."""
         made, kept, data = _made(log, _MOVED), ("--remotes", "FETCH_HEAD") if remotes else (), ""
         if remotes:
             fetched: list[str] = []
@@ -245,10 +245,12 @@ class _Looks:
                 fetched = git_lines(self.ask(path, "config", "--get-regexp", r"^remote\..+\.fetch$"))
             if not {f"remote.{name}.fetch" for name in remotes} <= {line.split(" ")[0] for line in fetched if _EVERY_BRANCH.search(line)}:
                 return 0
-            for line in git_lines(self.ask(path, "for-each-ref", "refs/heads", "refs/tags",
-                                           "--format=%(refname)%09%(upstream:track)%09%(objectname)%09%(*objectname)")):
-                ref, track, commit, target = line.split("\t")
-                if track == "[gone]" or ref.startswith("refs/tags/") and (target or commit) not in made:
+            had = self.ask(path, "for-each-ref", "--count=1", "refs/remotes")
+            for line in git_lines(self.ask(path, "for-each-ref", "refs/heads", "refs/tags", "--format=%(refname)%09%(upstream:track)%09"
+                                           "%(upstream:short)%09%(objectname)%09%(*objectname)")):
+                ref, track, upstream, commit, target = line.split("\t")
+                if (had and track == "[gone]" and upstream.endswith(ref.removeprefix("refs/heads"))
+                        or ref.startswith("refs/tags/") and (target or commit) not in made):
                     data += f"^{commit}\n"
         lost = self._count(path, "--stdin", "--exclude=refs/stash", "--all", "--not", *kept, data=data.encode())
         cloned = any(ref.startswith("HEAD@") and how.startswith("clone: ") for ref, _, how in log)

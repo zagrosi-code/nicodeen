@@ -234,20 +234,21 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 staged file ("a.txt"). To allow: save it first in a call '
             "of its own: commit and push it there; otherwise") in (judge(guard, repo, "rm -rf vendored/.git") or "")
     git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "stash", "-q")
-    assert "unsaved work: 1 stash that no remote has. To allow" in (judge(guard, repo, commands[0]) or "")
+    assert "unsaved work: 1 stash that no remote is known to have. To allow" in (judge(guard, repo, commands[0]) or "")
     git(clone, "stash", "drop", "-q")
     commit(clone, "c.txt")
     text = judge(guard, repo, commands[0]) or ""
-    assert "unsaved work: 1 commit that no remote has. To allow: save it first" in text
+    assert "unsaved work: 1 commit that no remote is known to have. To allow: save it first" in text
     assert "move the folder elsewhere, or commit and push it there; otherwise the user adds" in text and "git worktree remove" not in text
     for command in ("find vendored -name HEAD -delete", "find vendored -maxdepth 2 -type f -delete"):
         assert judge(guard, repo, command) is None, command  # The commits lie deeper in the .git.
     git(clone, "config", "log.date", "nonsense")
     for command in ("rm -rf vendored/.git", "find vendored -name .git -exec rm -rf {} +"):
-        assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 commit that no remote has. To allow: save it first in a call '
-                "of its own: commit and push it there; otherwise") in (judge(guard, repo, command) or ""), command
+        assert (f'it removes the .git of "{clone}", a checkout with unsaved work: 1 commit that no remote is known to have. To allow: save it '
+                "first in a call of its own: commit and push it there; otherwise") in (judge(guard, repo, command) or ""), command
     text = judge(guard, clone, "rm -rf .git") or ""  # Here it is the project itself, which no `allow` may name.
-    assert "1 commit that no remote has" in text and "; otherwise the user runs it, or sets rules.delete-outside-project.enabled" in text
+    assert "1 commit that no remote is known to have" in text
+    assert "; otherwise the user runs it, or sets rules.delete-outside-project.enabled" in text
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/kept")
     for command in (commands[0], "rm -rf vendored/.git", "rm -rf vendored/.git/hooks sub"):
         assert judge(guard, repo, command) is None, command
@@ -278,7 +279,32 @@ def test_a_push_that_git_has_no_note_of_is_not_called_missing(guard, repo, clone
     assert judge(guard, repo, "rm -rf vendored") is None
     (repo / "one/a.txt").write_text("changed\n", encoding="utf-8")
     git(repo / "one", "-c", "user.email=t@example.com", "-c", "user.name=T", "stash", "-q")
-    assert "unsaved work: 1 stash that no remote has. To allow" in (judge(guard, repo, "rm -rf one") or "")
+    assert "unsaved work: 1 stash that no remote is known to have. To allow" in (judge(guard, repo, "rm -rf one") or "")
+
+
+def test_an_upstream_that_is_gone_tells_only_of_a_push_of_the_same_branch(guard, repo, clone, tmp_path):
+    """In a clone of an empty repository Git calls it gone from the start."""
+    git(tmp_path, "init", "-q", "--bare", "empty.git")
+    git(repo, "clone", "-q", str(tmp_path / "empty.git"), "fresh")
+    for name in "abc":
+        commit(repo / "fresh", name)
+    assert "unsaved work: 3 commits that no remote is known to have. To allow" in (judge(guard, repo, "rm -rf fresh") or "")
+    git(repo / "fresh", "push", "-q", "origin", "HEAD")
+    assert judge(guard, repo, "rm -rf fresh") is None
+
+    def pruned(name: str) -> None:
+        git(tmp_path / "source", "branch", "-qD", name)
+        git(clone, "fetch", "-q", "--prune")
+
+    git(tmp_path / "source", "branch", "part-1")
+    git(clone, "fetch", "-q")
+    git(clone, "checkout", "-q", "-b", "part-2", "origin/part-1")
+    commit(clone, "mine.txt")
+    pruned("part-1")
+    assert "unsaved work: 1 commit that no remote is known to have. To allow" in (judge(guard, repo, "rm -rf vendored") or "")
+    git(clone, "push", "-q", "-u", "origin", "HEAD:refs/heads/me/part-2")
+    pruned("me/part-2")
+    assert judge(guard, repo, "rm -rf vendored") is None
 
 
 def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_path):
@@ -300,10 +326,10 @@ def test_what_a_clone_only_fetched_came_from_the_remote(guard, repo, clone, tmp_
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/mine")
     assert judge(guard, repo, command) is None  # The remote has the one that was made here.
     commit(clone, "more.txt")
-    assert "unsaved work: 2 commits that no remote has. To allow" in (judge(guard, repo, command) or "")
+    assert "unsaved work: 2 commits that no remote is known to have. To allow" in (judge(guard, repo, command) or "")
     git(clone, "reset", "-q", "--hard", "HEAD~1")
     git(clone, "reflog", "expire", "--expire=all", "--all")
-    assert "unsaved work: 1 commit that no remote has. To allow" in (judge(guard, repo, command) or "")  # Nothing tells where it came from.
+    assert "unsaved work: 1 commit that no remote is known to have. To allow" in (judge(guard, repo, command) or "")  # No log tells whence.
 
 
 @pytest.mark.parametrize("made", [
@@ -318,14 +344,14 @@ def test_what_is_made_in_a_clone_counts_until_it_is_pushed(guard, repo, clone, t
     git(clone, "pull", "-q", "--ff-only")
     assert judge(guard, repo, command) is None
     git(clone, "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", *made.split())
-    assert "that no remote has. To allow" in (judge(guard, repo, command) or "")
+    assert "that no remote is known to have. To allow" in (judge(guard, repo, command) or "")
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/made")
     assert judge(guard, repo, command) is None
 
 
 @pytest.mark.parametrize("tag", ["tag kept", "tag -a -m kept kept"])
 def test_a_tag_made_in_a_clone_goes_with_it(guard, repo, clone, tag):
-    said, command = "unsaved work: 1 commit that no remote has. To allow", "rm -rf vendored"
+    said, command = "unsaved work: 1 commit that no remote is known to have. To allow", "rm -rf vendored"
     git(clone, "checkout", "-q", "off-the-branch")
     assert judge(guard, repo, command) is None  # That one came from the remote.
     commit(clone, "mine.txt")
@@ -481,7 +507,7 @@ def test_what_get_childitem_hides_stays(guard, repo, clone):
     commit(clone, "c.txt")
     assert judge(guard, repo, "Get-ChildItem vendored | Remove-Item -Recurse -Force", tool="PowerShell") is None
     for command in ("Get-ChildItem vendored -Force | Remove-Item -Recurse -Force", "Get-ChildItem . -Filter vend* | Remove-Item -Recurse -Force"):
-        assert "1 commit that no remote has" in (judge(guard, repo, command, tool="PowerShell") or ""), command
+        assert "1 commit that no remote is known to have" in (judge(guard, repo, command, tool="PowerShell") or ""), command
 
 
 @pytest.mark.parametrize("name", [
@@ -616,7 +642,7 @@ def test_a_clone_in_a_submodule_goes_with_it(guard, repo, clone):
     assert [judge(guard, repo, command) for command in commands] == [None] * 3
     commit(repo / "part/nested", "c.txt")
     for command in commands:
-        assert (f'it removes "{repo / "part" / "nested"}", a checkout with unsaved work: 1 commit that no remote has. To allow'
+        assert (f'it removes "{repo / "part" / "nested"}", a checkout with unsaved work: 1 commit that no remote is known to have. To allow'
                 in (judge(guard, repo, command) or "")), command
 
 
@@ -644,10 +670,10 @@ def test_a_linked_worktree_takes_the_commits_of_its_submodules_along(guard, repo
     commit(repo / "side/part", "c.txt")
     git(repo / "side", "commit", "-qam", "newer part")  # Its branch stays, and names a commit that is nowhere then.
     text = judge(guard, repo, "git worktree remove --force side") or ""
-    assert f'it removes "{repo / "side" / "part"}", a checkout with unsaved work: 1 commit that no remote has. ' in text
+    assert f'it removes "{repo / "side" / "part"}", a checkout with unsaved work: 1 commit that no remote is known to have. ' in text
     assert "To allow: save it first in a call of its own: commit and push it there; otherwise" in text
     assert judge(guard, repo, "rm -rf side/part") is None  # Then its repository stays with the worktree's.
-    assert "1 commit that no remote has" in (judge(guard, repo, "rm -rf side") or "")
+    assert "1 commit that no remote is known to have" in (judge(guard, repo, "rm -rf side") or "")
     git(repo / "side/part", "push", "-q", "origin", "HEAD:refs/heads/kept")
     git(repo / "side/part", "checkout", "-q", "HEAD~1")  # As after a merge that brought a newer one.
     assert judge(guard, repo, "git worktree remove --force side") is None
