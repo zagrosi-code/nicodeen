@@ -57,7 +57,7 @@ GENERATED = re.compile(rf"""
 WARNS = re.compile(rb"\bdo\snot\s(?:edit|modify)\b", re.IGNORECASE)
 # An assistant, or a command that starts a project, writes a file once, and some headers say as much: people keep it from then on, unless it warns them.
 ONCE = re.compile(rb"\b(?:by|using)\W+(?:[\w.-]+\W+){0,4}?(?:(?-i:AI|LLM)|claude|chatgpt|gpt|copilot|codex|cursor|gemini|devin|windsurf|lovable|v0(?:\.dev)?"
-                  rb"|init|scaffold\w*|quickstart|startproject)(?![\w/-]|\.\w)|\b(?:feel\sfree|(?<!not\s)safe)\sto\s(?:edit|change|modify)\b"
+                  rb"|init|\w+:install|scaffold\w*|quickstart|startproject)(?![\w/-]|\.\w)|\b(?:feel\sfree|(?<!not\s)safe)\sto\s(?:edit|change|modify)\b"
                   rb"|\b(?:and|then|now)\s(?:is\s)?(?:edited|kept|maintained|changed)\sby\shand\b", re.IGNORECASE)
 DATA = re.compile(rb"\bRun(?:Python|SQL)\(")  # Django writes the frame of such a migration, and people what it does.
 # Not further in, where it is about a field.

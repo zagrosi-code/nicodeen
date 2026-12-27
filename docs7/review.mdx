@@ -12,7 +12,7 @@ Use nicodeen to review pull request 42 against main. Change nothing.
 ```
 
 It works on any change, whoever or whatever wrote it. It reads first what costs most when it is wrong:
-sign-in, payments, the database and checks that are gone, then other code. You get confirmed findings
+sign-in, payments, the database and checks that may be gone, then other code. You get confirmed findings
 first, each with its file, line, confidence and the case that shows it, then what it did not read or
 could not check. The review never edits a file, posts a comment or approves.
 
@@ -59,7 +59,7 @@ The patches are in the JSON, without --pretty.
 
 Open each linked caller and check that the change still suits it. A gap names something the report could
 not check, `Not shown` the files that nobody has to read, such as a lock file or one that only moved, and
-`Still imported` the files that import one by its old name after it moved or was deleted. A change too long for
+`Imports to check` who still imports a code file that moved or was deleted. A change too long for
 one answer comes in parts, each with the command for the next. Check excerpts for private data before you share a report.
 
 Before you edit a file, `workflow brief --file src/labels.py --pretty` names what imports it, its tests, examples to

@@ -27,7 +27,7 @@ class Link:
     kind: str = "import"
     exports: tuple[str, ...] = ()
     uncertain: bool = False
-    module: str = ""  # What the import calls it, where that leads to no file here and to no installed package.
+    module: str = ""  # What the import calls it, unless that leads to no file here but to an installed package.
 
 
 # How Python loads a module by a text, or by the beginning of one that goes on with a value, or by neither.
@@ -95,7 +95,7 @@ class Index:
                 if standard and not inside:  # Python takes its own module, unless it runs a file beside the one of the same name.
                     files = dict.fromkeys(files, True)
                 if files or not standard:
-                    self._link(files, Link(path, name.lineno, "*", local, "namespace", module="" if files else self.modules.outer(module)))
+                    self._link(files, Link(path, name.lineno, "*", local, "namespace", module=module if files else self.modules.outer(module)))
                 if posixpath.basename(module) in self.modules.folders:
                     reached[local, module] = name.lineno, 1
                 if inside and not name.asname and self.modules.found(path, first) and re.search(
@@ -134,8 +134,8 @@ class Index:
             # Where one of the two is here, the other is no import that leads nowhere.
             outer = "" if whole or part else module if node.level else self.modules.outer(module)
             if whole or not part:
-                self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*", module=outer))
-            self._link(part, Link(path, name.lineno, "*", local, "namespace", exports, module=submodule if outer and not file else ""))
+                self._link(whole, Link(path, name.lineno, name.name, local, "import", exports, uncertain=name.name == "*", module=module if whole else outer))
+            self._link(part, Link(path, name.lineno, "*", local, "namespace", exports, module=submodule if part or outer and not file else ""))
 
     def _loads(self, path, source):
         """What a Python file loads by a text."""
@@ -150,7 +150,7 @@ class Index:
                 continue
             module = posixpath.normpath(posixpath.join(folder, named)) + "/" * named.endswith("/") if dots else named
             files = self.modules.exact(module) if dots else self.modules.found(path, module)
-            link = Link(path, line, "*", "*", "dynamic", uncertain=True, module="" if files else self.modules.outer(module))
+            link = Link(path, line, "*", "*", "dynamic", uncertain=True, module=module if files else self.modules.outer(module))
             if match["whole"]:
                 self._link(files, link)
             else:  # Two slashes stand for the top of the project.
@@ -169,7 +169,7 @@ class Index:
         def link(module, line, name, local, kind, exports=(), uncertain=False, whole=False):
             module = module.rpartition("!")[2].partition("?")[0]  # The rest is for the bundler.
             files = self.scripts.found(path, module)  # An address is `whole`, so one that leads to no script means another file.
-            self._link(files, Link(path, line, name, local, kind, exports, uncertain, "" if files or whole else self.scripts.outer(module)))
+            self._link(files, Link(path, line, name, local, kind, exports, uncertain, module if files else "" if whole else self.scripts.outer(module)))
 
         def loads(texts):
             """Link to whatever these beginnings of a path lead to."""
@@ -212,7 +212,7 @@ class Index:
                         links.append((line, module, name, local, exporting))
             elif match[0].startswith(("/**", "///")):
                 for found, below in module_names.numbered(match[0], module_names.NOTED.finditer(match[0])):
-                    self._link(dict.fromkeys(self.scripts.found(path, found["module"]), True), Link(path, line + below, "*", "*", "dynamic", uncertain=True))
+                    self._link(dict.fromkeys(self.scripts.found(path, found["module"]), True), Link(path, line + below, "*", "*", "dynamic", uncertain=True, module=found["module"]))
             elif match[0].startswith("`"):
                 for name, below in module_names.inserted(match[0]):
                     members.setdefault(name, line + below)

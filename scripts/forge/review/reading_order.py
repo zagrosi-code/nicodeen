@@ -40,11 +40,11 @@ HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # stop has seen the most files by then, and on two projects' histories that found more of the later mended files early than any other order did.
 CARE, CODE, OTHER, WEAKER, TESTS, DOCS, LONG = range(7)
 SAID = {CODE: "code", OTHER: "settings and other files", WEAKER: "asks for less than before", TESTS: "tests", DOCS: "docs", LONG: "long, and data or written by a tool"}
-UNGUARDED, LEFT = "a check may be gone", "still imported by its old name"
+UNGUARDED, LEFT = "a check may be gone", "imports to check"
 LIGHT = {"CI or deployment", "dependencies"}  # Care that a file of settings asks for.
 MADE, MOVED, SAME, PRIVATE, NO_TEXT, HUGE, UNREAD, MODULE = (
     "written by a tool or taken from elsewhere", "moved and otherwise the same", "without a changed line", "that may hold secrets", "without text",
-    f"of more than {LONGEST:,} characters", "that could not be read, such as a link out of the project", "at another commit")
+    f"of more than {LONGEST:,} characters", "that could not be read, such as a link out of the project", "that changed")
 
 
 @dataclass
@@ -56,7 +56,7 @@ class File:
     was: str = ""  # Its name before it moved.
     made: bool = False  # A tool wrote it, and it is read all the same because it changes the database.
     state: str = ""  # What changed beside its lines.
-    left: list[str] = field(default_factory=list)  # Where it is still imported, though it moved or is gone.
+    left: list[str] = field(default_factory=list)  # Where it is imported as before, though it moved or is gone.
     group: int = CODE
     why: str = ""
     findings: list[dict[str, Any]] = field(default_factory=list)  # Checks that its code no longer makes.
@@ -77,7 +77,7 @@ class Piece:
     def shown(self) -> dict[str, Any]:
         file = self.file
         return {"path": file.path, "why": file.why, "patch": "\n".join(self.patch), **({"was": file.was} if file.was else {}), **({"state": file.state} if file.state else {}),
-                **({"still_imported": file.left} if file.left else {}), **({"piece": f"{self.number} of {self.of}"} if self.of > 1 else {})}
+                **({"imports_to_check": file.left} if file.left else {}), **({"piece": f"{self.number} of {self.of}"} if self.of > 1 else {})}
 
 
 def _size(value: Any) -> int:
@@ -114,11 +114,12 @@ def _patch(before: str, after: str) -> list[str]:
 
 
 def _made(path: str, sides: Iterable[bytes]) -> bool:
-    """Whether a tool wrote this, and what stood there before as well, or it comes from elsewhere. Long lines are a sign of it in code alone, and not
-    where they hold a picture; the tag that names a generator is none, as people write templates with it."""
+    """Whether a tool wrote this, and what stood there before as well, or it comes from elsewhere. Long lines are a sign of it in code, and in data that
+    risks nothing, but not where they hold a picture; the tag that names a generator is none, as people write templates with it."""
     if PurePosixPath(path).name in _review_map.GENERATED_NAMES or _own_code.MADE.search(path):
         return True
-    return all(_own_code._made(path, re.sub(PICTURE.encode() + rb"|<meta name=.generator", b"", data)) if _own_code.is_code(path) or path.endswith(".json")
+    by_length = _own_code.is_code(path) or path.endswith(".json") and not _path_kinds.risks_of(path)
+    return all(_own_code._made(path, re.sub(PICTURE.encode() + rb"|<meta name=.generator", b"", data)) if by_length
                else _own_code._signed(data[:2000], warned=False) for data in sides)
 
 
@@ -126,7 +127,7 @@ def _text(data: bytes | None) -> str:
     """What a file holds, also in an encoding of its own, as Git shows it. A zero stands for what is no text."""
     data = data or b""
     try:
-        return data.decode("utf-8-sig")
+        return data.decode("utf-16" if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig")
     except UnicodeError:
         return "\0" if b"\0" in data else data.decode("latin-1")
 
@@ -136,15 +137,13 @@ def _state(file: File, base: _change_snapshot.Snapshot, head: _change_snapshot.S
     was = file.was or file.path
     old, new = base.content(was), head.content(file.path)
     if new is None:
-        return "gone" if old else "gone, and was empty"
-    said = ["new" if new else "new and empty"] if old is None else ["empty now"] if old and not new else []
+        return "now what could not be read" if file.path in head.listed else "gone" if old else "gone, and was empty"
+    fresh = "in place of what could not be read" if was in base.listed else "new"
+    said = [fresh if new else f"{fresh} and empty"] if old is None else ["empty now"] if old and not new else []
     pairs: dict[str, tuple[bool, ...]] = {"a program": (was in base.executable, file.path in head.executable), "a link": (was in base.links, file.path in head.links)}
     if old and new:
         pairs |= {"in UTF-8": tuple(_utf8(side) for side in (old, new)), "with a byte order mark": tuple(side.startswith(codecs.BOM_UTF8) for side in (old, new)),
-                  "with a line break at its end": tuple(side.endswith((b"\n", b"\r")) for side in (old, new))}
-        # On disk, Git's settings may ask for CRLF where a commit holds LF. `change_snapshot.changed` minds them only for a file that changed in nothing else.
-        if not file.patch or head.revision != _change_snapshot.WORKTREE or b"\r\n" in old:
-            pairs["with CRLF at its line ends"] = b"\r\n" in old, b"\r\n" in new
+                  "with a line break at its end": tuple(side.endswith((b"\n", b"\r")) for side in (old, new)), "with CRLF at its line ends": (b"\r\n" in old, b"\r\n" in new)}
     said += [f"{what} now" if now else f"no longer {what}" for what, (before, now) in pairs.items() if before != now]
     return ", ".join(said) or ("" if file.patch or old == new else "with other line ends")
 
@@ -204,16 +203,17 @@ def read(base: _change_snapshot.Snapshot, head: _change_snapshot.Snapshot, chang
         before, after = map(_text, sides)
         if name.startswith(lent) or _made(name, [data for data in sides if data is not None]):
             tools.add(name)
+        label = f"{name} (new)" if sides[0] is None else f"{name} (gone)" if sides[1] is None else name
         if _project_copy.is_env_file(name):
-            apart[PRIVATE].append(name)
+            apart[PRIVATE].append(label)
         elif "\0" in before or "\0" in after:
-            apart[NO_TEXT].append(name)
+            apart[NO_TEXT].append(label)
         elif name in tools and _path_kinds.SCHEMA not in _path_kinds.risks_of(name):
-            apart[MADE].append(name)
+            apart[MADE].append(label)
             old, new = Counter(_lines(before)), Counter(_lines(after))
             made += (old - new).total() + (new - old).total()
         elif max(len(before), len(after)) > LONGEST:
-            apart[HUGE].append(name)
+            apart[HUGE].append(label)
         else:
             texts[name] = before, after
     gone = {name: before for name, (before, _) in texts.items() if head.content(name) is None}
@@ -322,7 +322,7 @@ def some(names: list[str]) -> str:
 def not_shown(apart: dict[str, list[str]], first: list[Piece]) -> tuple[list[str], list[list[str]]]:
     """What the first part says of the files that are not shown, and all their names for parts of their own, where it has no room for them."""
     rows = {f"{_wording.plural(len(names), 'submodule' if why == MODULE else 'file')} {why}: ":
-            sorted(names, key=lambda name: (not _path_kinds.risks_of(name), not _own_code.is_code(name), name)) for why, names in apart.items()}
+            sorted(names, key=lambda name: (not _path_kinds.risks_of(plain := name.partition(" (")[0]), not _own_code.is_code(plain), name)) for why, names in apart.items()}
     short, full = ([why + told(names) for why, names in rows.items()] for told in (some, ", ".join))
     if short == full or _size([piece.shown() for piece in first]) + _size(full) <= ROOM:
         return full, []

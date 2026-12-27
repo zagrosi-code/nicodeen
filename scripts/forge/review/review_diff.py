@@ -5,7 +5,7 @@ import ast
 import hashlib
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -56,12 +56,18 @@ def impact_command(args):
 
 
 def _sides(root, base, head, *, whole=False):
-    """Both sides of the change, and by the reason the files in it of which the new side holds nothing."""
+    """Both sides of the change, and by the reason what it changed that neither holds as a file: submodules, and links that lead nowhere here."""
     rows = git(root, "-c", "diff.autoRefreshIndex=true", "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
     before, after = change_snapshot.compare(root, base, head, whole=whole)
-    told = dict(zip(rows[1::2], rows[::2]))
-    modules = {name for name, row in told.items() if "160000" in row[1:14]}
-    unread = {name for name in ({name for name, row in told.items() if row[-1] != "D"} | after.listed - before.listed) - modules if after.content(name) is None}
+    modules, unread = [], [f"{name} (new)" for name in after.listed - before.listed if after.content(name) is None]
+    for row, name in zip(rows[::2], rows[1::2]):
+        old, new = row[1:7] == "160000", row[8:14] == "160000"
+        if old or new:
+            modules.append(f"{name} ({'at another commit' if old and new else 'gone' if old else 'new'})")
+        elif row[-1] == "D" and before.content(name) is None:
+            unread.append(f"{name} (gone)")
+        elif row[-1] != "D" and name in before.listed and after.content(name) is None:
+            unread.append(name)
     return before, after, {why: names for why, names in ((reading_order.MODULE, modules), (reading_order.UNREAD, unread)) if names}
 
 
@@ -162,35 +168,53 @@ def _few(places: list[str]) -> list[str]:
     return [*places[:MOST], *([f"{len(places) - MOST} more"] if len(places) > MOST else [])]
 
 
+def _runs(link: impact.Link, path: str) -> bool:
+    """Whether a script that imports this gets code of it: a declaration of types has none, and an ending such as .cjs has to be named."""
+    special = re.search(r"\.(?:(d)\.[cm]?ts|[cm][jt]s)$", path)
+    return not special or not special[1] and bool(re.search(r"\.[cm][jt]s$", link.module))
+
+
 class _Users:
     """Who uses a name, before the change and after it."""
 
     def __init__(self, before: dict[str, str], now: dict[str, str]) -> None:
         self.files, self.indexes, self.gaps = {"before": before, "now": now}, {}, []
+        self.old: dict[str, list[str]] = {}  # Where a file that moved or is gone is imported as before.
 
     def _index(self, side: str) -> impact.Index:
         if side not in self.indexes:
             self.indexes[side] = impact.Index(self.files[side], [])
         return self.indexes[side]
 
-    def left(self, files: list[reading_order.File], listed: set[str]) -> None:
-        """Note in each file that moved or is gone where it is still imported: put back among the others, it is found by an import that leads nowhere
-        without it. One that is `listed` in another language by the same name, as Cython has it, is still there for them."""
-        gone = {name: file for file in files if file.status in "DR" and (name := file.was or file.path) in self.files["before"] and listed.isdisjoint(
-            Path(name).with_suffix("").as_posix() + end for end in (change_snapshot.UNREAD[True] if name.endswith(".py") else (*change_snapshot.UNREAD[False], ".json")))}
+    def old_imports(self, files: list[reading_order.File], listed: set[str]) -> list[str]:
+        """Note who imports a file that moved or is gone as before: who leads to it once it is put back, and for sure to no other module without it.
+        Whether that still works is for the reader to say, as a package, a build or an installation may offer the name. The answer is what was not read."""
+        gone = {name: file for file in files if file.status in "DR" and (name := file.was or file.path) in self.files["before"]}
         if not gone:
-            return
-        names = {Path(name).name.split(".")[0] for name in gone}
-        short = names & {"__init__", "index"}  # Such a file goes by the name of its folder, or by a dot.
-        texts = {path: text if short or path.endswith(".json") or not names.isdisjoint(re.findall(r"[\w$-]+", text)) else "" for path, text in self.files["now"].items()}
-        back = impact.Index(texts | {name: self.files["before"][name] for name in gone}, [])
-        found = {(link.path, link.line, link.local): name for name in gone for link, guess in back.incoming[name] if not guess and link.path not in gone}
-        for path, links in self._index("now").incoming.items() if found else ():
-            for link, _ in links:
-                if (place := (link.path, link.line, link.local)) in found and (link.name == "*" or re.search(rf"(?<![\w$]){re.escape(link.name)}(?![\w$])|import \*", self.files["now"][path])):
-                    del found[place]
+            return []
+        python, scripts = {Path(name).stem for name in gone if name.endswith(".py")}, any(not name.endswith(".py") for name in gone)
+
+        def may_import(path: str, text: str) -> bool:
+            """In Python an import names the module, or the folder of a package. The settings of a script give a file any name."""
+            return ("__init__" in python or not python.isdisjoint(re.findall(r"\w+", text))) if path.endswith(".py") else scripts
+
+        put_back = {name: self.files["before"][name] for name in gone}
+        back, now = impact.Index({path: text if may_import(path, text) else "" for path, text in self.files["now"].items()} | put_back, []), self._index("now")
+        sure: Counter[impact.Link] = Counter()
+        for path, links in now.incoming.items():
+            for link, guess in links:
+                sure[link] += _runs(link, path) * (1 if guess else 2)  # Where it may lead to one of two, it does lead to one.
+        modules = {(link.path, link.line, link.local) for link in sure if link.kind == "namespace" and sure[link] > 1}
+
+        def leads_on(link: impact.Link) -> bool:
+            paths = now.modules if link.path.endswith(".py") else now.scripts
+            return sure[link] > 1 or (link.path, link.line, link.local) in modules or bool(link.module) and not paths.outer(link.module)
+
         for name, file in gone.items():
-            file.left = _few([f"{path}:{line}" for path, line in sorted({place[:2] for place, held in found.items() if held == name})])
+            self.old[name] = [f"{path}:{line}" for path, line in sorted({(link.path, link.line) for link, _ in back.incoming[name] if link.path not in gone and not leads_on(link)})]
+            file.left = _few(self.old[name])
+        kinds = (*(change_snapshot.UNREAD[True] if python else ()), *(change_snapshot.UNREAD[False] if scripts else ()))
+        return now.gaps + change_snapshot.not_searched(sorted(name for name in listed if f"/{name}".endswith(kinds)))
 
     def of(self, file: reading_order.File, name: str, gone: bool) -> dict[str, Any] | None:
         found: dict[str, list[str]] = defaultdict(list)
@@ -199,7 +223,7 @@ class _Users:
                 continue
             result = self._index(side).analyze(path, name)
             self.gaps += result["gaps"]
-            still = {place.rpartition(":")[0] for places in (*found.values(), file.left) for place in places}
+            still = {place.rpartition(":")[0] for places in (*found.values(), self.old.get(file.was or file.path, ())) for place in places}
             for row in result["callers"]:
                 kind = "callers" if row["confidence"] == "static" else "possible"
                 if side == "now" or row["path"] not in still:
@@ -252,7 +276,7 @@ def _page(report: dict[str, Any]) -> list[str]:
     lines = [f"{report['base']} → {report['head']}", f"Review of {plural(report['file_count'], 'changed file')}{part}"]
     lines += [f"In the parts · {'; '.join(report['order'])}"] if "order" in report else []
     lines += [f"Read in this order · {some([row['path'] + ' (' + row['why'] + ')' for row in report['files']], 12)}"] if report["files"] else []
-    lines += [f"Still imported · {row.get('was', row['path'])} in {', '.join(row['still_imported'])}" for row in report["files"] if "still_imported" in row]
+    lines += [f"Imports to check · {row.get('was', row['path'])} in {', '.join(row['imports_to_check'])}" for row in report["files"] if "imports_to_check" in row]
     lines += [f"Not shown · {left}" for left in report.get("not_shown", [])]
     for item in report["findings"][:5]:
         lines.append(f"- {item['path']}:{item['line']} ({item['confidence']}) {item['reason']} {item['check']}")
@@ -294,17 +318,19 @@ def _review(args) -> dict[str, Any]:
     base, head, apart = _snapshots(root, args, about)
     old, new = base.sources(), head.sources()
     digest = hashlib.sha256(f"{base.digest()} {head.digest()}".encode()).hexdigest()  # A branch that was merged in part starts somewhere else.
-    changed = change_snapshot.changed(root, base, head).difference(*apart.values())
+    told = change_snapshot.as_told(root, base, head)
+    changed = base.differing(told)
     if not changed and not apart:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(_within(base.gaps + head.gaps, GAPS)))
         raise ValueError("No changed files found between the selected revisions.")
     if args.digest and not digest.startswith(args.digest):
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
-    files, others = reading_order.read(base, change_snapshot.as_told(root, head), changed)
+    files, others = reading_order.read(base, told, changed)
     users = _Users(old, new)
-    users.left(files, head.listed)
+    unread = users.old_imports(files, head.listed)
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
+    lost = sorted(file.was or file.path for file in files if file.status in "RD" and file.path not in names)
     files = reading_order.in_order(files, others)
     apart = others | {why: sorted(held) for why, held in apart.items()}
     parts = reading_order.parts(files) or [[]]
@@ -321,11 +347,12 @@ def _review(args) -> dict[str, Any]:
     doubts = {
         "Who uses these is not listed here. In a checkout that holds the file, `impact --file FILE --symbol NAME` lists it:": left,
         "Python cannot be read in": [file.path for file in here if names.get(file.path, {}) is None],
+        "Who uses these, which moved or are gone, is not looked up:": lost if first else [],
         "Callers are looked up in Python, JavaScript and TypeScript alone, not for": [
-            file.path for file in here if file.path not in names and file.group <= reading_order.CODE],
+            file.path for file in here if file.path not in names and file.group <= reading_order.CODE and file.status not in "RD"],
         "Check imports and side effects, as no changed declaration was found in": [file.path for file in here if names.get(file.path) == {} and file.patch]}
     gaps = [*(["No check ran. Confirm each candidate with a targeted reproduction."] if first and not reproduction else []), *about,
-            *(f"{doubt} {reading_order.some(held)}." for doubt, held in doubts.items() if held), *users.gaps, *(base.gaps + base.unread + head.gaps + head.unread if first else [])]
+            *(f"{doubt} {reading_order.some(held)}." for doubt, held in doubts.items() if held), *users.gaps, *(unread + base.gaps + base.unread + head.gaps + head.unread if first else [])]
     return {"success": True, "base": base.revision, "head": head.revision, "digest": digest, "file_count": len(files) + sum(map(len, apart.values())),
             **({"part": args.part, "parts": count} if count > 1 else {}),
             **({"order": reading_order.plan(parts, len(names_of_all))} if first and not last else {}),
