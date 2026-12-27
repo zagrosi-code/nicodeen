@@ -1,6 +1,6 @@
 # What the guard cannot stop
 
-The guard is best effort. It never gives full protection:
+It never gives full protection:
 
 - **Calls it never sees.** Codex Code Mode `exec` can run commands without PreToolUse
   ([openai/codex#23411](https://github.com/openai/codex/issues/23411)), and input sent to a running command with
@@ -13,6 +13,11 @@ The guard is best effort. It never gives full protection:
   `--body-file`. A `git commit` message counts as text and may name them. Readers such as `grep` get the same
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
+- **Work in other checkouts.** It asks Git for up to 8 seconds a call, and lets through what it can't tell: names only
+  the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, changes in submodules, repositories whose
+  own settings name filters, as git-crypt does, or that lie deeper than one folder below what goes. Part of a checkout,
+  `git -C NAME reset --hard`, tagged commits and a clean repository without a remote in its first hour pass too. It
+  doesn't read a check in the command itself, such as `git diff --quiet && rm -rf NAME`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
@@ -21,8 +26,8 @@ The guard is best effort. It never gives full protection:
   host variable or MySQL's option files, then by any other address in the command, the environment or a `.env` file.
   Where several may win, one elsewhere counts. Prisma, artisan and `manage.py` never read `.env.local`. It reads
   neither SQL files, scripts, a tool's own config such as `database.yml`, secrets managers, requests to a cloud API nor
-  a server that SQL switches to, as psql's `\connect` does. It knows the common database clients and the usual
-  migration and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
+  a server that SQL switches to, as psql's `\connect` does. It knows the common database clients, migration
+  and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
   elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and
   a cluster by its context's name.
 - **Values only the shell knows.** A path built as the command runs is unknown, and so is a folder after a
@@ -35,7 +40,7 @@ The guard is best effort. It never gives full protection:
   virtual environment that exists, as in `source .venv/bin/activate`, is safe.
 - **Syntax it refuses.** A `trap`, an `alias`, `declare -n`, `enable`, `mapfile -C`, a `coproc` of a compound
   command, a Git alias starting with `!`, and quotes or `printf` text that shells read differently make it deny
-  the call. Write the command out instead.
+  the call.
 - **Git's own changes.** `git merge`, `pull`, `rebase`, `cherry-pick` and `stash apply` or `pop` can bring in
   the config or hook settings, and `git apply`, `checkout-index`, `read-tree -u` and `sparse-checkout` can
   change them. `binary-commit` misses files an earlier command in the call writes, commits these commands make
@@ -51,7 +56,7 @@ The guard is best effort. It never gives full protection:
 - **Windows** paths compare without case across drive letters, shares, separators and MSYS `/c/…`. `PowerShell`
   calls read as PowerShell, Claude Code's `Bash` calls as Git Bash, and Codex's as both.
 - **Shell start-up files.** It doesn't read them, so a `cd` that a profile wraps, or a `CDPATH` set there, can
-  change folders without it knowing.
+  change folders unseen.
 - **Windows.** The guard's command starts with `python`, which cmd and libuv look for in the working
   folder before `PATH`. It denies commands that name a file such as `python.exe` or `python.bat` there, unless
   they only read it or look it up, as `where` does. A share named by another address reads as another machine's path.

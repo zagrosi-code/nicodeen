@@ -1,5 +1,11 @@
 # Releases
 
+## 0.19.1 — a session can't delete what another has not saved
+
+- With [guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) on, `rm -rf .claude/worktrees/login`, `git worktree remove --force` and `git clean -ffdx` no longer take a worktree that holds changed files or commits on no branch. The agent reads which one, what is in it, such as `1 changed file and 1 new (README.md, notes.md)`, and how to save it first. A clone inside the project counts too, with its unpushed commits and stashes.
+- A worktree whose work is committed goes without a word, and so does a clone whose commits are pushed.
+- When nicodeen's own files were changed, the guard refuses every call. It now does so within 20 seconds also while the host leaves its input open. Before, the host could stop waiting and let the call through.
+
 ## 0.19.0 — take over a codebase that nobody planned
 
 Say “use nicodeen to take over this codebase”. You get a list of what the product does today, each line tied to its code and to a test that fails without it, and later changes are held to that list. The [guide](https://zagrosi-code-nicodeen.docs7.io/adopt) shows it on a small shop.
