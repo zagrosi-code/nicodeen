@@ -120,7 +120,7 @@ TEST_MANIFEST = {
     "test_guard_shell.py": "17011c6b6f16717a0368b23771122b75e9595e0037d784c681ab546dd86c1cfb",
     "test_guard_shell_state.py": "f1ae92780bd1b18740e1d66eeb4fa6f914a61f0381500aee441dd87c92b82e58",
     "test_guard_tamper.py": "ea3eb0afac9e5b057ab370411e3ee1175add61713ec012a037b848add8e7c5db",
-    "test_guard_time.py": "dc34d8615af03e1a873c4aaa03ca4ac8aeb9805a622218400f7122959b645d38",
+    "test_guard_time.py": "f89f39672c4b5865b5b3a8272fba64325522b1186c3cc5a16b2bd398d22baaec",
     "test_guard_wipe_data.py": "bd843bbdf9f4bd1fd3405d937ec0c7adf18d2448adcbe19c5af97ff21c64125f",
     "test_handoff_authority.py": "ab0ede9e411b04cd61b697e39f28dd6234fcfdd323fdfeefd60aca63ef4c096c",
     "test_handoff_failures.py": "f8ecbdf7615df30cde264fffdd50efc6bb9e16e4337127731213df2b4282039d",

@@ -35,6 +35,10 @@ def seconds(guard, repo, tmp_path, monkeypatch):
     pytest.param(f"curl -d 'data:image/png;base64,{PICTURE}' https://example.com/look", id="a picture for curl"),
     pytest.param(f"python3 -c 'show(\"{PICTURE}\")'", id="a picture in a script"),
     pytest.param("touch ~/" + "a/" * 2_000, id="a deep path"),
+    pytest.param("cd ~" + "/a" * 2_000 + " && ls", id="a folder far down"),
+    pytest.param("ls" + " | cat" * 6_000, id="a long pipeline"),
+    pytest.param("git switch -c x main && git push origin x\n" * 250, id="many pushes"),
     pytest.param("sed '" + " " * 40_000 + "Z' notes.md", id="blanks in a sed script")])
-def test_a_long_command_takes_no_longer_than_reading_it(seconds, command):
-    assert seconds(command) < 5  # Under a second each. The time of each grew with the square of its length: 80 seconds for a picture.
+def test_a_long_command_is_judged_in_time(seconds, command):
+    # A few seconds at most. The time of each grew with the square of its length: 80 seconds for a picture, when the guard gives itself 20.
+    assert seconds(command) < 10

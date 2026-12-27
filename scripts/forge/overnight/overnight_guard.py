@@ -211,14 +211,15 @@ class Night:
 
     def _approved(self, shell: Shell, words: list[str | None]) -> list[str]:
         """The words of the approved command that covers this one, or none."""
-        decisions, reads, here = self.approved["decisions"], self._reads(shell), self.context.folder(shell)
+        here = self.context.folder(shell)
         for command in self.allowed:
-            if _unattended.covers(command, _given(shell, words, len(command)), decisions, reads):
-                return command
             folder, inner = _words.in_folder(command)
-            if folder and here is not None and _unattended.covers(inner, _given(shell, words, len(inner)), decisions, reads) and (
-                    self.context.key(here) == self.context.key(self.context.resolve(folder, self.root, follow=True) or "")):
-                return inner
+            there = folder and here is not None and (
+                self.context.key(here) == self.context.key(self.context.resolve(folder, self.root, follow=True) or ""))
+            for whole in [command, inner] if there else [command]:
+                if words[:len(whole)] == whole and _unattended.covers(whole, _given(shell, words, len(whole)), self.approved["decisions"],
+                                                                      self._reads(shell)):
+                    return whole
         return []
 
     def _reads(self, shell: Shell) -> list[str]:

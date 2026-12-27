@@ -12,7 +12,7 @@ from typing import Any
 
 from .shell_words import GuardError
 
-LONGEST_PATH = 4096  # Characters: no system opens a longer path as it stands.
+LONGEST_PATH = 32_767 if os.name == "nt" else 4096  # Characters: no system opens a longer path as it stands.
 TEMP_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 # Where temporary files go without them; on a Mac, `mktemp` takes a folder of its own.
 TEMPS = ("/tmp", "/private/tmp", *filter(None, [os.confstr(65537) if sys.platform == "darwin" else None]))
@@ -180,7 +180,7 @@ class ShellPaths:
         for text in texts:
             if isinstance(text, str) and (path := self.absolute(text, None)) and not self.remote(path):
                 name = self.path.normpath(path)
-                if self.key(self.path.realpath(name)) == self.key(folder):
+                if self.key(self._follow(name)) == self.key(folder):
                     names.add(self._canonical(name))
         return tuple(sorted(names))
 
@@ -189,8 +189,8 @@ class ShellPaths:
         does unless a link or junction lies on the way; otherwise `name`."""
         if self.remote(name):
             return name
-        logical, real = name, (physical := self.path.realpath(name))
-        while self.key(self.path.realpath(logical)) == self.key(real):
+        logical, real = name, (physical := self._follow(name))
+        while physical != name and self.key(self._follow(logical)) == self.key(real):
             parent, real_parent = self.path.dirname(logical), self.path.dirname(real)
             if parent == logical or real_parent == real:  # A root.
                 return physical if parent == logical and real_parent == real else name

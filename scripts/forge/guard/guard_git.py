@@ -12,6 +12,7 @@ import subprocess
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from typing import Any
 
 from .shell_expansion import GIT_ENVIRONMENT
@@ -101,10 +102,12 @@ class GitReader(ShellReader):
             raise GuardError(f"the command sets {found} for Git, which the guard does not follow")
         options = [item for name, value in pairs
                    if name not in ("-c", "--config-env") or _GIT_SETTINGS.match(value) for item in (name, value)]
-        inherited = {name: value for name, value in os.environ.items() if name.upper() not in _PATHSPEC_VARIABLES}
-        environment = {**inherited, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1",
-                       "LC_ALL": "C"}
-        return ["git", "-C", call.cwd, *options, *call.modes, "-c", "core.fsmonitor=false", *args], environment
+        return ["git", "-C", call.cwd, *options, *call.modes, "-c", "core.fsmonitor=false", *args], self._git_environment
+
+    @cached_property
+    def _git_environment(self) -> dict[str, str]:
+        inherited = {name: value for name, value in self.env.items() if name.upper() not in _PATHSPEC_VARIABLES}
+        return {**inherited, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C"}
 
     def toplevel(self, cwd: str) -> str | None:
         try:
