@@ -58,8 +58,8 @@ def _brings(req: str, answers: bool) -> re.Pattern[str]:
     kept = r"(?!(?:destroy|save|regenerate|reload|touch|cookie|id|flash)\b)"
     cookies = rf"(?:cookies|signedCookies|session)\??(?:\.|\[\s*[\"'`]?)(?=[\w.-]*(?i:{WORDS}|\bsid|passport|account|admin|member|log))" if answers else r"(?:cookies|signedCookies|session)\??[.\[]"
     sent = r"(?!)" if answers else r"(?:query|body|params)\??(?:\.|\[\s*[\"'`])\w*(?i:token|jwt|api_?key|secret|signature)"
-    put = r"(?!(?i:user_?agent|is(?:Un)?Authenticated))\w*(?i:user|account|member|auth)\w*(?!\??\.(?:mode|strategy|error|isInjected)\b)"  # What a middleware leaves there, `req.userId`.
-    return re.compile(rf"(?<![\w$.])(?:{req})\??\.(?:(?:headers(?:\??\.)?\[?|(?:get|header)\(\s*)[\"'`]?{WHO}|{cookies}{kept}|(?:auth\??\.(?:credentials|artifacts|isAuthenticated)|oidc\??\.(?:user|\w+Token)|{put}|token)\b|(?P<asks>(?:oidc\??\.)?isAuthenticated)\(|(?P<not>isUnauthenticated)\(|{sent})")
+    put = r"(?!(?i:user_?agent|is(?:Un)?Authenticated|accountability|cookieAuth))\w*(?i:user|account|member|auth)\w*(?!\??\.(?:mode|strategy|error|isInjected)\b)"  # What a middleware leaves there, `req.userId`.
+    return re.compile(rf"(?<![\w$.])(?:{req})\??\.(?:(?:headers(?:\??\.)?\[?|(?:get|header)\(\s*)[\"'`]?{WHO}|{cookies}{kept}|(?:auth\??\.(?:credentials|artifacts|isAuthenticated)|oidc\??\.(?:user|\w+Token)|accountability\??\.(?:user|role|admin|oauth)|{put}|token)\b|(?P<asks>(?:oidc\??\.)?isAuthenticated)\(|(?P<not>isUnauthenticated)\(|{sent})")
 
 
 @functools.lru_cache(512)
