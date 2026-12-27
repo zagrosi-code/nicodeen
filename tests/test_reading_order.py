@@ -237,11 +237,12 @@ def test_no_one_who_imports_as_before_counts_as_gone(shop):
 
 
 def test_files_whose_imports_nobody_read_are_named(shop):
-    shop.commit({"old.py": of("old"), "legacy.py": "from old import old\nprint 'x'\n", "web/kit.ts": of("kit", TS), "web/App.vue": "<script setup>\nimport { kit } from './kit'\n</script>\n", "api.rb": rows("puts", 9), "data.json": '{"a": 1}\n'})
-    shop.commit({"old.py": None, "new.py": of("old"), "web/kit.ts": None, "web/new.ts": of("kit", TS), "api.rb": None, "lib/api.rb": rows("puts", 9), "data.json": None})
+    shop.commit({"old.py": of("old"), "legacy.py": "from old import old\nprint 'x'\n", "web/kit.ts": of("kit", TS), "web/App.vue": "<script setup>\nimport { kit } from './kit'\n</script>\n", "api.rb": rows("puts", 9), "data.json": '{"a": 1}\n',
+                 "logo.png": b"\x00\x01", "web/api.gen.ts": of("api", TS)})
+    shop.commit({"old.py": None, "new.py": of("old"), "web/kit.ts": None, "web/new.ts": of("kit", TS), "api.rb": None, "lib/api.rb": rows("puts", 9), "data.json": None, "logo.png": None, "web/api.gen.ts": None})
     gaps = shop.review()["gaps"]
     assert {"legacy.py: invalid or unsupported Python. Inspect its imports manually.", "Their imports are not read, so search them: web/App.vue.",
-            "Who uses these, which moved or are gone, is not looked up: api.rb, data.json."} <= set(gaps)
+            "Who uses these, which moved or are gone, is not looked up: api.rb, data.json, logo.png, web/api.gen.ts."} <= set(gaps)
 
 
 def test_a_test_that_moved_where_nothing_runs_it_is_shown(shop):

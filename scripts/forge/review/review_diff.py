@@ -330,7 +330,8 @@ def _review(args) -> dict[str, Any]:
     users = _Users(old, new)
     unread = users.old_imports(files, head.listed)
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
-    lost = sorted(file.was or file.path for file in files if file.status in "RD" and file.path not in names)
+    lost = sorted([*(file.was or file.path for file in files if file.status in "RD" and file.path not in names),
+                   *(name.removesuffix(" (gone)") for held in others.values() for name in held if name.endswith(" (gone)"))])
     files = reading_order.in_order(files, others)
     apart = others | {why: sorted(held) for why, held in apart.items()}
     parts = reading_order.parts(files) or [[]]
