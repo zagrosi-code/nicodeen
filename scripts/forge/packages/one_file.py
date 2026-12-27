@@ -37,7 +37,11 @@ ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filt
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 # A line that sets a variable for all that follows, unlike `[ "$CI" ] && TOOLS=ruff` and `TOOLS=ruff ./setup.sh`.
-SURE = rf"""[ \t]*(?:(?:ARG|declare|ENV|env|export|for|local|readonly|set|setenv|typeset)\b[^=\n]*?)?["']?\$?(?:env:)?%s\b(?!=(?:[^\s"']|"[^"\n]*"|'[^'\n]*')*[ \t{JOINED}]+[^\s#;&|])"""
+SURE = rf"""[ \t]*(?:- +)?(?:(?:ARG|declare|ENV|env|export|for|local|readonly|set|setenv|typeset)\b[^=\n]*?)?["']?\$?(?:env:)?%s\b(?!=(?:[^\s"']|"[^"\n]*"|'[^'\n]*')*[ \t{JOINED}]+[^\s#;&|])"""
+KEY = r"""[ \t]*(?:- +)?["']?%s["']?[ \t]*:(?!=)"""  # One that does so in YAML, for the step or the job that it stands in.
+# A line that begins a branch, a loop, a function or a list, and one that ends it, since not everybody moves in what stands between them.
+OPENS = re.compile(r"(?!.*(?:\b(?:fi|done|esac)\b|\}[ \t]*$))[ \t]*(?:if|ifn?eq|ifn?def|for|while|until|case|else|elif)\b|.*[({][ \t]*$|[ \t]*[^()\s][^()]*\)[ \t]*$")
+CLOSES = re.compile(r"[ \t]*(?:(?:fi|done|esac|endif|else|elif)\b|[)}]|;;)")
 FUNCTION, SEVERAL = re.compile(r"(?m)^([ \t]*)(?:function[ \t]+)?([\w-]+)[ \t]*\(\)[^\n]*"), re.compile(r"""\w<<["']?(\w+)""")  # Where a function of a script begins, and a value for GitHub that goes on up to this word.
 ALIAS, ANCHOR = re.compile(r"(?<=\s)\*([\w-]+)"), re.compile(r"(?<=\s)&([\w-]+)")  # Where YAML takes a part from another place, and that place.
 LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
@@ -141,8 +145,9 @@ class File:
         return "\n".join(sorted({self.said(at) for at in self.variables.setting.get(name, ())}))
 
     def _uses(self, name: str) -> set[str]:
-        """The variables in the value that this file gives to one."""
-        return set(self.variables.used(self.rows(name)))
+        """The variables in the value that this file gives to one, and itself where `+=` only adds to it."""
+        rows, word = self.rows(name), rf"(?:env:)?{re.escape(name)}[ \t]*"
+        return {*self.variables.used(re.sub(rf"\$({word}=)", r"\1", rows)), *([name] if re.search(rf"\b{word}\+=", rows) else ())}  # PowerShell sets `$TOOLS = "ruff"`.
 
     @functools.cached_property
     def functions(self) -> dict[str, str]:
@@ -217,28 +222,53 @@ class File:
         return WORDS if numbers and "shift" in self.words else {*map(str, numbers), *ALL} if numbers else set()
 
     @functools.cached_property
+    def deep(self) -> list[int]:
+        """How far in each line stands, an item of a list further than its key."""
+        return [_deep(line) + line.lstrip().startswith("- ") for line in self.variables.lines]
+
+    @functools.cached_property
     def closing(self) -> list[int]:
-        """For each line, the first one below that stands further out, since a branch or a function ends there."""
-        found, waiting = [END + 1] * len(self.variables.lines), []
+        """For each line, the first one below where the branch, the loop or the function ends that it stands in."""
+        deep, found, waiting = self.deep, [END + 1] * len(self.deep), []
         for at, line in enumerate(self.variables.lines):
-            while waiting and _deep(self.variables.lines[waiting[-1]]) > _deep(line):
-                found[waiting.pop()] = self.variables.numbers[at]
+            closes = CLOSES.match(line) is not None
+            while waiting and deep[waiting[-1]] + closes > deep[at]:
+                last = waiting.pop()
+                found[last] = self.variables.numbers[at]
+                closes = closes and not (deep[last] == deep[at] and OPENS.match(self.variables.lines[last]))
             waiting.append(at)
         return found
 
-    def _sure(self, name: str) -> list[tuple[int, int]]:
-        """The lines that set a variable for all that follows, each with the one where that ends."""
-        sets = re.compile(SURE % re.escape(name))
-        return [(self.variables.numbers[at], self.closing[at]) for at in self.variables.setting.get(name, ()) if sets.match(self.variables.lines[at])]
+    @functools.cached_property
+    def owners(self) -> list[tuple[int, int]]:
+        """For each line of YAML, the one above that it belongs to, if any, and the first one below that does not belong to it."""
+        above, ends, waiting = [], [END + 1] * len(self.deep), [-1]
+        for at, deep in enumerate(self.deep):
+            while waiting[-1] >= 0 and self.deep[waiting[-1]] >= deep:
+                ends[waiting.pop()] = self.variables.numbers[at]
+            above.append(waiting[-1])
+            waiting.append(at)
+        return [*zip(above, ends)]
+
+    def _sure(self, name: str) -> list[tuple[int, int, int]]:
+        """The lines that set a variable for sure, each with the first one for which that counts, and the first one behind those."""
+        lines, numbers, found = self.variables.lines, self.variables.numbers, []
+        sets, key = re.compile(SURE % re.escape(name)), re.compile(KEY % re.escape(name).replace("_", r"[\W_]"))
+        for at in self.variables.setting.get(name, ()):
+            if self.commands.yaml and key.match(lines[at]):  # Below `env` or `variables`, which belong to a step, a job or the whole file.
+                above = self.owners[at][0]
+                above = above if above < 0 or lines[above].lstrip().startswith("- ") else self.owners[above][0]
+                found.append((numbers[at], *((numbers[above], self.owners[above][1]) if above >= 0 else (0, END + 1))))
+            elif sets.match(lines[at]):
+                found.append((numbers[at], numbers[at] + 1, self.closing[at]))
+        return found
 
     def keeps(self, name: str, since: int, line: int = END) -> bool:
         """Whether a value that a variable got from elsewhere on one line still counts on another one. Below zero, nothing here can change it."""
         if since < 0 or name not in self.variables.setting or name in self.open or name in self.uses(name):
             return True
-        if self.commands.yaml or MADE.search(self.name):  # There, the order of the lines says little.
-            return all(self.variables.numbers[at] <= since for at in self.variables.setting[name])
-        ahead = itertools.takewhile(lambda one: one[0] > since, reversed(self.sure(name)[:bisect.bisect_left(self.sure(name), (line,))]))
-        return all(ends <= line for _, ends in ahead)
+        line = END if MADE.search(self.name) else line  # Make reads all of a file first.
+        return not any(number > since and first <= line < ends for number, first, ends in reversed(self.sure(name)))
 
     def sets(self, name: str, used: str, since: int) -> bool:
         """Whether this file sets a variable by another one, whose value got there on some line, where that still counts."""

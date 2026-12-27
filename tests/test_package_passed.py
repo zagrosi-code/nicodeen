@@ -281,13 +281,36 @@ def test_values_that_two_files_swap(step, both):
     assert "a.env:1 changes TOOLS, by which a.sh:3 installs" in told and "b.env:1 changes TOOLS, by which b.sh:3 installs" in told
 
 
-@pytest.mark.parametrize("lines, told", [
-    ("pip install $TOOLS\nTOOLS=black\npip install $TOOLS\n", 2), ("./run.sh $TOOLS\nTOOLS=black\n", "run.sh:1"), ("TOOLS=black\npip install $TOOLS\n", None), ("TOOLS=black\nMORE=\"$TOOLS a\"\npip install $MORE\n", None),
-    ("if [ $CI ]; then\n  TOOLS=black\nfi\npip install $TOOLS\n", 5), ("if [ $CI ]; then\n  TOOLS=black\n  pip install $TOOLS\nfi\n", None), ("[ $CI ] && TOOLS=black\npip install $TOOLS\n", 3), ("TOOLS=black ./other.sh\npip install $TOOLS\n", 3)])
-def test_a_variable_that_is_set_again(step, lines, told):
-    """What a script takes in counts up to where it surely sets the variable itself."""
-    report = said(step({"package.json": SHOP, "tools.env": "TOOLS=ruff\n", "run.sh": 'pip install "$1"\n', "setup.sh": ". ./tools.env\n" + lines}, {"tools.env": "TOOLS=evil-tool\n"}))[1]
-    place = told if isinstance(told, str) else f"setup.sh:{told}"
+TAKES = ". ./tools.env\n"
+STEPS = "jobs:\n  a:\n    steps:\n    - run: cat tools.env >> $GITHUB_ENV\n"
+MADE = "include tools.env\nsetup:\n\tpip install $(TOOLS)\n"
+
+
+@pytest.mark.parametrize("name, text, told", [
+    ("setup.sh", TAKES + "pip install $TOOLS\nTOOLS=black\npip install $TOOLS\n", 2),
+    ("setup.sh", TAKES + "./run.sh $TOOLS\nTOOLS=black\n", "run.sh:1"),
+    ("setup.sh", TAKES + "TOOLS=black # ours\nif [ $CI ]; then\necho a\nfi\npip install $TOOLS\n", None),
+    ("setup.sh", TAKES + "TOOLS=black\nMORE=\"$TOOLS a\"\npip install $MORE\n", None),
+    ("setup.sh", TAKES + "TOOLS+=' black'\npip install $TOOLS\n", 3),
+    ("setup.sh", TAKES + "if [ $CI ]; then\n  TOOLS=black\nfi\npip install $TOOLS\n", 5),
+    ("setup.sh", TAKES + "if [ $CI ]; then\n  TOOLS=black\n  pip install $TOOLS\nfi\n", None),
+    ("setup.sh", TAKES + "if [ $CI ]; then\nTOOLS=black\nif a; then b; fi\nelse\npip install $TOOLS\nfi\n", 6),  # Not everybody moves in what stands in a branch.
+    ("setup.sh", TAKES + "case $1 in\na)\nTOOLS=black\n;;\nb)\npip install $TOOLS\n;;\nesac\n", 7),
+    ("setup.sh", TAKES + "[ $CI ] && TOOLS=black\npip install $TOOLS\n", 3),
+    ("setup.sh", TAKES + "TOOLS=black ./other.sh\npip install $TOOLS\n", 3),
+    ("setup.ps1", TAKES + "$TOOLS = 'black'\npip install $TOOLS\n", None),
+    ("setup.ps1", TAKES + "if ($CI) {\n$TOOLS = 'black'\n}\npip install $TOOLS\n", 5),
+    ("Makefile", MADE + "TOOLS = black\n", None), ("Makefile", "TOOLS = black\n" + MADE, 4), ("Makefile", MADE + "TOOLS += black\n", 3),
+    ("Makefile", MADE + "ifeq ($(CI),1)\nTOOLS = black\nendif\n", 3), ("Makefile", MADE + "lint: TOOLS = black\n", 3),
+    (CI, STEPS + "    - run: pip install $TOOLS\n      env:\n        TOOLS: black\n", None),
+    (CI, STEPS + "    - run: pip install $TOOLS\n    - env:\n        TOOLS: black\n      run: echo $TOOLS\n", 5),
+    (CI, STEPS + "    - run: pip install $TOOLS\n  b:\n    env:\n      TOOLS: black\n", 5),
+    (CI, STEPS + "    - run: |\n        TOOLS=black\n        pip install $TOOLS\n", None),
+    (CI, STEPS + "    - run: |\n        TOOLS=black\n    - run: pip install $TOOLS\n", 7)])
+def test_a_variable_that_is_set_again(step, name, text, told):
+    """What a file takes in counts up to where it surely sets the variable itself, and that only for the branch, the step or the job in which it does."""
+    report = said(step({"package.json": SHOP, "tools.env": "TOOLS=ruff\n", "run.sh": 'pip install "$1"\n', name: text}, {"tools.env": "TOOLS=evil-tool\n"}))[1]
+    place = told if isinstance(told, str) else f"{name}:{told}"
     assert report == "" if told is None else f"tools.env:1 changes TOOLS, by which {place} installs (" in report, report
 
 
