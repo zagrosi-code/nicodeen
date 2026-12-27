@@ -11,9 +11,10 @@ fresh context, follows it to the code that calls it, and drops what it can't bac
 Use nicodeen to review pull request 42 against main. Change nothing.
 ```
 
-It works on any change, whoever or whatever wrote it. You get confirmed findings first, each with its
-file, line, confidence and the case that shows it, then what it could not check. The review never edits
-a file, posts a comment or approves.
+It works on any change, whoever or whatever wrote it. It reads first what costs most when it is wrong:
+sign-in, payments, the database and checks that are gone, then other code. You get confirmed findings
+first, each with its file, line, confidence and the case that shows it, then what it did not read or
+could not check. The review never edits a file, posts a comment or approves.
 
 ## Ask for the review you need
 
@@ -43,12 +44,12 @@ python3 "$helper" review-diff --pretty
 ```
 
 The first command finds static references; check dynamic imports yourself. The second compares the
-working tree with HEAD, including untracked files that Git does not ignore. For a change to one file, it
-prints a report like this:
+working tree with HEAD, including new files that Git does not ignore:
 
 ```text
 1583428a048c9829e09cd3ddb90eb270c033aa0f → worktree
-Review of 1 changed files
+Review of 1 changed file
+Read in this order · labels.py (code)
 No automatic findings. Review the patch and caller contracts manually.
 Linked callers · tests/test_labels.py:3
 - Gap: No check ran. Confirm each candidate with a targeted reproduction.
@@ -56,8 +57,9 @@ Linked callers · tests/test_labels.py:3
 ```
 
 Open each linked caller and check that the change still suits it. A gap names something the report could
-not check. With nothing to compare, the command stops with `No changed files found`. Drop `--pretty` for
-JSON with the patches, and check excerpts for private data before you share a report.
+not check, and `Not shown` the files that nobody has to read, such as a lock file or one that only moved.
+Drop `--pretty` for JSON with the patches. A change too long for one answer comes in parts, and `Next`
+gives the command for the one after. Check excerpts for private data before you share a report.
 
 Before you edit a file, `workflow brief --file src/labels.py --pretty` names what imports it, its tests, examples to
 follow and [what else to mind](https://github.com/zagrosi-code/nicodeen/blob/main/docs/workflow.md#look-ahead).
@@ -70,10 +72,10 @@ python3 "$helper" review-diff --base main --head topic --pretty
 python3 "$helper" review-diff --pr 42 --base main --pretty
 ```
 
-Both print the same kind of report as [for a local change](#find-affected-callers). The second needs a
-clone whose `origin` holds the pull request. It fetches into a disposable repository, so your checkout
-stays as it is, and it cannot run tests. To reproduce a finding there, read the branch, fetch it, then
-[run the test](#reproduce-a-caller-regression) with `--base main --head <branch>` before the `--`.
+The second needs a clone whose `origin` holds the pull request. It fetches into a disposable repository,
+so your checkout stays as it is, and it cannot run tests. To reproduce a finding there, read the branch,
+fetch it, then [run the test](#reproduce-a-caller-regression) with `--base main --head <branch>` before
+the `--`.
 
 ## Reproduce a caller regression
 

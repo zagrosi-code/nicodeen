@@ -36,7 +36,8 @@ def redirected(forge, encoding, *args):
 
 @pytest.mark.parametrize("encoding, arrow", [("utf-8", "→"), ("cp1252", "->"), ("ascii", "->")])
 def test_redirected_pretty_preserves_results_and_exit_codes(forge, monkeypatch, encoding, arrow):
-    review = {"success": True, "base": "before", "head": "after", "page": "café/東京.py"}
+    review = {"success": True, "base": "before", "head": "after", "file_count": 1, "files": [{"path": "café/東京.py", "why": "code", "patch": ""}], "findings": [], "impact": [],
+              "reproduction": None, "gaps": []}
     monkeypatch.setattr(forge.review_diff, "_review", lambda args: review)
     code, text = redirected(forge, encoding, "review-diff", "--pretty")
     assert code == 0 and f"before {arrow} after" in text

@@ -463,7 +463,7 @@ def test_users_that_are_uncertain_raise_the_depth_too(module):
 
 
 def test_every_kind_of_risk_that_sorts_pull_requests_has_its_rollout_note(module):
-    assert module.ROLLOUT.keys() == module.pull_requests.RISKS.keys() and set(module.DEEP) < module.ROLLOUT.keys()
+    assert module.ROLLOUT.keys() == module.path_kinds.RISKS.keys() and set(module.DEEP) < module.ROLLOUT.keys()
 
 
 def test_money_in_a_caller_leaves_the_depth_and_much_use_raises_it(shop):

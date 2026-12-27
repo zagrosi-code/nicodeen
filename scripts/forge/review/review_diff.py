@@ -2,17 +2,27 @@
 from __future__ import annotations
 
 import ast
-import difflib
+import json
 import re
+from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
-from ..changes import change_snapshot, impact, module_names
+from ..changes import change_range, change_snapshot, impact, integrity, module_names
 from ..changes.provenance import git, repo_root
 from ..core import output
+from ..core.command_args import command
 from ..core.models import TeamError
 from ..core.throwaway import ThrowawayFolder
+from ..core.wording import plural, shell_command, some
 from ..team import team
 from ..testing import project_copy, python_in_copy
+from . import reading_order
+
+# Characters of JSON for what calls the code of one part, its gaps and what a check printed, beside `reading_order.ROOM`.
+CALLERS, GAPS, PRINTED = 3000, 1800, 2400
+CHECKS = 100  # Names whose callers are looked up for one part.
+MOST = 5  # Callers named of one name, and findings of one file.
 
 
 def _impact_lines(result):
@@ -44,9 +54,12 @@ def impact_command(args):
         return output.print_json({"success": False, "error": str(exc)}, 1)
 
 
-def _snapshots(root, args):
+def _snapshots(root, args, gaps):
+    """Both sides of the change. What others added to its base since it began is none of it."""
     if args.pr is None:
-        return change_snapshot.compare(root, args.base or "HEAD", args.head, whole=bool(args.argv))
+        start = change_range.start_of(root, args.base or "HEAD", args.head or "HEAD")
+        gaps += [start.note] if start.note else []
+        return change_snapshot.compare(root, start.commit, args.head, whole=bool(args.argv))
     if args.pr < 1 or not args.base or not re.fullmatch(r"[\w.-]+", args.remote) or args.remote.startswith("-"):
         raise ValueError("Review a positive PR number with its target branch after --base and a named remote.")
     git(root, "check-ref-format", "refs/heads/" + args.base)
@@ -106,21 +119,67 @@ def _weakened_guards(path, name, old, new, source):
                 break
 
 
-def _inspect(path, before, after, findings, gaps):
-    if path.endswith(".py"):
-        try:
-            old, new = _definitions(before), _definitions(after)
-        except (SyntaxError, ValueError, RecursionError):
-            gaps.append(f"Could not parse Python in {path}.")
-            return []
-        names = []
-        for name, node in old.items():
-            if name not in new or ast.dump(node) != ast.dump(new[name]):
-                names.append(name)
-                if name in new and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and isinstance(new[name], type(node)):
-                    findings.extend(_weakened_guards(path, name, node, new[name], after))
-        return names + sorted(new.keys() - old.keys())
-    return sorted({*module_names.exported(before), *module_names.exported(after)})
+def _inspect(file: reading_order.File) -> dict[str, bool] | None:
+    """The names that this change may have altered for those who use them, and whether each is gone; None where Python cannot be read. Checks that
+    the change dropped go to the file's findings."""
+    if not file.path.endswith(".py"):
+        old, new = module_names.exported(file.before), module_names.exported(file.after)
+        said = set(re.findall(r"[\w$]+", "\n".join(line for line in file.patch if line[:1] in "+-")))
+        return {name: name not in new for name in sorted({*old, *new}, key=lambda name: (name not in said, name))}
+    try:
+        old, new = _definitions(file.before), _definitions(file.after)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    names, dropped = {}, []
+    for name, node in old.items():
+        if name not in new or ast.dump(node) != ast.dump(new[name]):
+            names[name] = name not in new
+            if name in new and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and isinstance(new[name], type(node)):
+                dropped.extend(_weakened_guards(file.path, name, node, new[name], file.after))
+    file.findings = dropped[:MOST]
+    if len(dropped) > MOST:
+        file.findings[-1]["reason"] += f" So may {len(dropped) - MOST} more functions here."
+    return names | dict.fromkeys(sorted(new.keys() - old.keys()), False)
+
+
+class _Users:
+    """Who uses a name, before the change and after it."""
+
+    def __init__(self, before: dict[str, str], now: dict[str, str]) -> None:
+        self.files, self.indexes, self.gaps = {"before": before, "now": now}, {}, []
+
+    def of(self, file: reading_order.File, name: str, gone: bool) -> dict[str, Any] | None:
+        found: dict[str, list[str]] = defaultdict(list)
+        for side, path in (("now", file.path), ("before", file.was or file.path)):
+            if path not in self.files[side]:
+                continue
+            if side not in self.indexes:
+                self.indexes[side] = impact.Index(self.files[side], [])
+            result = self.indexes[side].analyze(path, name)
+            self.gaps += result["gaps"]
+            still = {place.rpartition(":")[0] for places in found.values() for place in places}
+            for row in result["callers"]:
+                kind = "callers" if row["confidence"] == "static" else "possible"
+                if side == "now" or row["path"] not in still:
+                    found[kind if side == "now" else side].append(f"{row['path']}:{row['line']}")
+        shown = {kind: [*places[:MOST], *([f"{len(places) - MOST} more"] if len(places) > MOST else [])] for kind, places in found.items()}
+        return {"path": file.path, "symbol": name, **({"gone": True} if gone else {}), **shown} if shown else None
+
+    def of_all(self, files: list[reading_order.File], names: dict[str, dict[str, bool] | None]) -> tuple[list[dict[str, Any]], list[str]]:
+        """As many rows as one answer has room for, and the names that have none. Nobody calls a test."""
+        rows, left, room, checks = [], [], CALLERS, 0
+        for file in files:
+            for name, gone in (names.get(file.path) or {}).items():
+                if file.group in (reading_order.WEAKER, reading_order.TESTS) and name.lower().startswith("test"):
+                    continue
+                checks += 1
+                row = self.of(file, name, gone) if checks <= CHECKS and room > 0 else None
+                room -= len(json.dumps(row)) if row else 0
+                if checks > CHECKS or room <= 0:
+                    left.append(f"{name} in {file.path}")
+                elif row:
+                    rows.append(row)
+        return rows, left
 
 
 def _reproduce(root, base, head, changed, args, gaps):
@@ -138,94 +197,100 @@ def _reproduce(root, base, head, changed, args, gaps):
         gaps.insert(0, note)
     if before["returncode"] or before["timed_out"] or after["timed_out"]:
         gaps.insert(0, "Probe timed out or the baseline failed. The result cannot isolate a regression.")
+    printed = (after["stderr"] or after["stdout"])[-1800:]
     return {"before": before["returncode"], "after": after["returncode"],
             "timed_out": before["timed_out"] or after["timed_out"],
-            "diagnostic": (after["stderr"] or after["stdout"])[-1800:]}
+            "diagnostic": printed[-len(printed) * PRINTED // max(PRINTED, len(json.dumps(printed))):]}  # A box or an accent takes six characters.
 
 
-def _page(changed, findings, analyses, gaps, reproduction):
-    lines = [f"Review of {len(changed)} changed files"]
-    for item in findings[:5]:
+def _page(report: dict[str, Any]) -> list[str]:
+    part = f", part {report['part']} of {report['parts']}" if "parts" in report else ""
+    lines = [f"{report['base']} → {report['head']}", f"Review of {plural(report['file_count'], 'changed file')}{part}"]
+    lines += [f"In the parts · {'; '.join(report['order'])}"] if "order" in report else []
+    lines += [f"Read in this order · {some([row['path'] + ' (' + row['why'] + ')' for row in report['files']], 12)}"] if report["files"] else []
+    lines += [f"Not shown · {left}" for left in report.get("not_shown", [])]
+    for item in report["findings"][:5]:
         lines.append(f"- {item['path']}:{item['line']} ({item['confidence']}) {item['reason']} {item['check']}")
-    if not findings:
+    if not report["findings"]:
         lines.append("No automatic findings. Review the patch and caller contracts manually.")
-    for confidence, label, limit in (("static", "Linked callers", 8), ("uncertain", "Possible matches", 3)):
-        callers = sorted({f"{row['path']}:{row['line']}" for entry in analyses
-                          for row in entry["callers"] if row["confidence"] == confidence})
-        if callers:
-            suffix = f" and {len(callers) - limit} more" if len(callers) > limit else ""
-            lines.append(f"{label} · " + ", ".join(callers[:limit]) + suffix)
-    if reproduction:
-        lines.append(f"Probe exit codes before {reproduction['before']}, after {reproduction['after']}.")
-    lines.extend(f"- Gap: {gap}" for gap in gaps[:6])
-    if len(gaps) > 6:
-        lines.append(f"See JSON for {len(gaps) - 6} additional gaps.")
-    return "\n".join(lines)
+    for kind, label, limit in (("callers", "Linked callers", 8), ("possible", "Possible matches", 3), ("before", "Callers before the change alone", 3)):
+        if places := sorted({place for row in report["impact"] for place in row.get(kind, []) if ":" in place}):
+            lines.append(f"{label} · {some(places, limit)}")
+    if probe := report["reproduction"]:
+        lines.append(f"Probe exit codes before {probe['before']}, after {probe['after']}.")
+    lines += [f"- Gap: {gap}" for gap in report["gaps"][:6]]
+    if len(report["gaps"]) > 6:
+        lines.append(f"See JSON for {len(report['gaps']) - 6} additional gaps.")
+    return [*lines, *([f"Next: {report['next_command']}"] if "next_command" in report else [])]
 
 
-def _review(args):
-    root = repo_root(Path(args.target_dir))
-    base, head = _snapshots(root, args)
-    old, new = base.sources(), head.sources()
-    changed = sorted(change_snapshot.changed(root, base, head))
+def _next(args, base: str, head: str, digest: str) -> str:
+    """The command for the part after this one, of the very same change."""
+    which = (["--pr", str(args.pr), "--base", args.base, "--remote", args.remote] if args.pr
+             else ["--base", base, *(["--head", head] if args.head else [])])
+    return shell_command(command("review-diff", "--target-dir", args.target_dir, *which, "--part", str(args.part + 1), "--digest", digest[:12]))
+
+
+def _names(names: list[str]) -> str:
+    """The first few, by the room that they take, and how many more there are."""
+    most = 1
+    while most < len(names) and len(json.dumps(names[:most + 1])) <= 300:
+        most += 1
+    return some(names, most)
+
+
+def _within(gaps: list[str], room: int) -> list[str]:
+    """As many as there is room for, each once, and how many more there are."""
+    shown = []
+    for gap in (gaps := list(dict.fromkeys(gaps))):
+        room -= len(json.dumps(gap))
+        if room < 0:
+            return [*shown, f"{len(gaps) - len(shown)} more gaps."]
+        shown.append(gap)
+    return shown
+
+
+def _review(args) -> dict[str, Any]:
+    root, about = repo_root(Path(args.target_dir)), []
+    if args.pr and args.argv:
+        raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
+    base, head = _snapshots(root, args, about)
+    old, new, digest = base.sources(), head.sources(), head.digest()
+    changed = change_snapshot.changed(root, base, head)
     if not changed:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
         raise ValueError("No changed files found between the selected revisions.")
-    gaps, findings, analyses, patches = base.gaps + base.unread + head.gaps + head.unread, [], [], {}
-    indexes = {}
-    remaining = 64000
-    for path in changed:
-        contents = (base.content(path) or b"", head.content(path) or b"")
-        if max(map(len, contents)) > 500000:
-            gaps.append(f"Review oversized source {path} separately.")
-            continue
-        try:
-            before, after = (data.decode("utf-8-sig") for data in contents)
-        except UnicodeError:
-            gaps.append(f"Inspect non-UTF-8 file {path} separately.")
-            continue
-        if "\0" in before or "\0" in after or Path(path).name.startswith(".env"):
-            gaps.append(f"Inspect binary or private file {path} separately.")
-            continue
-        patch = "\n".join(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm=""))
-        if not patch:
-            gaps.append(f"Check {path} for a mode, link, encoding, empty file or newline change.")
-        if len(patch) > remaining:
-            gaps.append(f"Patch excerpt truncated for {path}.")
-        patches[path] = patch[:remaining]
-        remaining -= len(patches[path])
-        if path not in old and path not in new:
-            gaps.append(f"Inspect {path} manually. No caller analysis for this file.")
-            continue
-        symbols = _inspect(path, before, after, findings, gaps)
-        if not symbols:
-            gaps.append(f"No changed declaration resolved in {path}. Check imports and side effects.")
-        for name in symbols:
-            if len(analyses) >= 100:
-                gaps.append("Caller review limited to the first 100 declaration checks.")
-                break
-            for label, files in (("base", old), ("candidate", new)):
-                if path not in files:
-                    continue
-                if label not in indexes:
-                    indexes[label] = impact.Index(files, [])
-                result = indexes[label].analyze(path, name)
-                gaps.extend(result["gaps"])
-                analyses.append({"revision": label, **result})
-    if args.pr and args.argv:
-        raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    reproduction = _reproduce(root, base, head, changed, args, gaps) if args.argv else None
-    if not reproduction:
-        gaps.insert(0, "No check ran. Confirm each candidate with a targeted reproduction.")
-    gaps = list(dict.fromkeys(gaps))
-    return {"success": True, "base": base.revision, "head": head.revision, "digest": head.digest(),
-            "changed": changed, "patches": patches, "findings": findings, "impact": analyses,
-            "reproduction": reproduction, "gaps": gaps, "page": _page(changed, findings, analyses, gaps, reproduction)}
+    if args.digest and not digest.startswith(args.digest):
+        raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
+    files, apart = reading_order.read(base, head, changed)
+    names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
+    parts = reading_order.parts(reading_order.in_order(files)) or [[]]
+    if not 1 <= args.part <= len(parts):
+        raise ValueError(f"This change has {plural(len(parts), 'part')}.")
+    here = [piece.file for piece in parts[args.part - 1] if piece.number == 1]
+    first, last, users = args.part == 1, args.part == len(parts), _Users(old, new)
+    rows, left = users.of_all(here, names)
+    reproduction = _reproduce(root, base, head, changed, args, about) if args.argv else None
+    doubts = {
+        "Who uses these is not listed here, but `impact --file FILE --symbol NAME` lists it:": left,
+        "Python cannot be read in": [file.path for file in here if names.get(file.path, {}) is None],
+        "Callers are looked up in Python, JavaScript and TypeScript alone, not for": [
+            file.path for file in here if file.path not in names and file.group <= reading_order.CODE],
+        "Check imports and side effects, as no changed declaration was found in": [file.path for file in here if names.get(file.path) == {}]}
+    gaps = [*(["No check ran. Confirm each candidate with a targeted reproduction."] if first and not reproduction else []), *about,
+            *(f"{doubt} {_names(held)}." for doubt, held in doubts.items() if held), *users.gaps, *(base.gaps + base.unread + head.gaps + head.unread if first else [])]
+    return {"success": True, "base": base.revision, "head": head.revision, "digest": digest, "file_count": len(files) + sum(map(len, apart.values())),
+            **({"part": args.part, "parts": len(parts)} if len(parts) > 1 else {}),
+            **({"order": reading_order.plan(parts)} if first and not last else {}),
+            **({} if last else {"next_command": _next(args, base.revision, head.revision, digest)}),
+            **({"not_shown": [f"{plural(len(held), 'file')} {why}: {_names(held)}" for why, held in apart.items()]} if first and apart else {}),
+            "files": [piece.shown() for piece in parts[args.part - 1]], "findings": [item for file in here for item in file.findings], "impact": rows,
+            "reproduction": reproduction, "gaps": _within(gaps, GAPS)}
 
 
 def run(args):
     try:
-        return output.print_json(_review(args), text=lambda report: [f"{report['base']} → {report['head']}", report["page"]])
-    except (OSError, ValueError, RecursionError) as exc:
+        return output.print_json(_review(args), text=_page)
+    except (OSError, ValueError, RecursionError, integrity.IntegrityError) as exc:
         return output.print_json({"success": False, "error": str(exc)}, 1)

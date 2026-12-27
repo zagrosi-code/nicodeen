@@ -518,7 +518,7 @@ def test_a_file_that_holds_what_a_link_did_has_changed_unless_git_writes_links_s
     assert report["integration"]["exit"] == 0 and not report["current"] and "also.py" in report["error"]
     there, here = snapshots.read(shop, "HEAD"), snapshots.read(shop)
     assert here.files["also.py"] == b"ui.py" and snapshots.changed(shop, there, here) == {"also.py"}
-    assert json.loads(run_raw("review-diff", "--target-dir", str(shop)).stdout)["changed"] == ["also.py"]
+    assert json.loads(run_raw("review-diff", "--target-dir", str(shop)).stdout)["not_shown"][0].endswith(": also.py")
     git_out(shop, "config", "core.symlinks", "false")
     assert not snapshots.changed(shop, there, here)
     (shop / "also.py").write_text("src/forms.py")

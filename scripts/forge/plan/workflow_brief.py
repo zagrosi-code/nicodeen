@@ -7,11 +7,11 @@ import re
 from typing import Any
 import unicodedata
 
-from ..changes import change_range, change_snapshot, impact, integrity, leftovers, module_names, provenance
+from ..changes import change_range, change_snapshot, impact, integrity, leftovers, module_names, path_kinds, provenance
 from ..core import models, output, recognize_tests, storage, wording
 from ..packages import package_files
 from ..project import features, handover, lesson_commands, lessons, rule_scope
-from ..pull_requests import pr_split, pull_requests
+from ..pull_requests import pr_split
 from ..team import team, team_state
 from . import declared_packages
 
@@ -109,7 +109,7 @@ def _why_unknown(root: Path, path: str, accepted: set[str], index: impact.Index,
 
 
 def _rollout(files: list[str]) -> list[dict[str, Any]]:
-    kinds = {path: {*pull_requests.risks_of(path), *(["dependencies"] if _builds(path) else [])} for path in files if not recognize_tests.is_test_path(path)}
+    kinds = {path: {*path_kinds.risks_of(path), *(["dependencies"] if _builds(path) else [])} for path in files if not recognize_tests.is_test_path(path)}
     rows = [{"kind": kind, "files": [path for path in kinds if kind in kinds[path]], "note": note} for kind, note in ROLLOUT.items()]
     return [row for row in rows if row["files"]]
 

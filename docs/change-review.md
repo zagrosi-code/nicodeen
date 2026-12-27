@@ -8,11 +8,14 @@ holds the limits and the performance check. Set `helper` to the absolute path of
 
 ## Limits
 
-- Local review compares the working tree with HEAD, including untracked files Git doesn't ignore. `--pr` reads
-  the chosen remote's base and pull ref into a disposable repository and compares the merge base with the head.
+- Local review compares the working tree with HEAD, including untracked files Git doesn't ignore. With `--base` it
+  starts where the branch left that one, so what others merged since is left out. `--pr` reads the chosen remote's
+  base and pull ref into a disposable repository and compares the same way.
   For a server other than GitHub, compare two local revisions.
 - A review holds at most 128 MiB and 50,000 files of code and changes, and a check after `--` as much of the whole
-  project. Check unresolved items and large or unsupported files by hand.
+  project. Each answer stays under 30,000 characters, as hosts cut longer ones. `not_shown` names what no part
+  holds: files that a tool writes or that only moved, `.env` files, those that hold no text and those over 500,000
+  characters. Check them, and unresolved items, by hand.
 - Static matches are leads: follow re-exports, and check dynamic imports and runtime uses yourself. Success
   means the report was produced. Its excerpts can hold private code.
 - A check after `--` runs on two temporary copies without Git metadata or ignored dependencies, each with

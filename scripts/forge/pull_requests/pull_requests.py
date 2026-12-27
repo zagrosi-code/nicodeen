@@ -13,7 +13,7 @@ import re
 import shutil
 from typing import Any, NamedTuple
 
-from ..changes import changed_file as _changed_file
+from ..changes import path_kinds as _path_kinds
 from ..changes import provenance as _provenance
 from ..core import child_process as _child_process
 from ..core import output as _output
@@ -54,15 +54,6 @@ QUEUE = f"""query($owner: String!, $name: String!) {{ repository(owner: $owner, 
     closingIssuesReferences(first: 1) {{ totalCount }}
     reviewThreads(last: 50) {{ totalCount nodes {{ isResolved }} }}
     {CHECKS} }} }} }} }}"""
-# Paths where a mistake costs most, so a person reads them first. A word counts only where it stands alone: the tokens of a theme are no sign-in.
-RISKS = {
-    "sign-in or permissions": r"(?<![a-z0-9])(?:auth(?!or(?!i[sz]))[a-z]*|log[_-]?(?:in|out)|sign[_-]?(?:in|out|up)|sessions?|permissions?|polic(?:y|ies)|rbac|acls?|oauth|saml|sso"
-                              r"|jwt|token|(?:access|api|csrf|refresh)[_-]?tokens|password(?:s|less)?|credentials?|security)(?![a-z])",
-    "payments": r"(?<![a-z0-9])(?:payments?|billing|checkouts?|invoic(?:es?|ing)|stripe|subscriptions?|refunds?)(?![a-z])",
-    "database schema": r"(?:^|/)(?:migrations?|db/(?:migrate|changelog)|alembic/versions|drizzle)/|(?:^|/)(?:schema\.\w+|structure\.sql)$",
-    "CI or deployment": r"^\.github/|^\.gitlab-ci|(?:^|/)(?:Dockerfile|docker-compose[^/]*|[^/]+\.tf|helm/|k8s/)",
-    "dependencies": r"(?:^|/)(?:package\.json|requirements[\w.-]*\.txt|pyproject\.toml|Cargo\.toml|go\.mod|Gemfile)$",
-}
 
 
 # Talking to GitHub.
@@ -349,18 +340,12 @@ def _blocked(pull: dict[str, Any]) -> list[str]:
 
 # Sorting the open ones.
 
-def risks_of(path: str) -> list[str]:
-    """The kinds of care that a path asks for, by the words in it, which createPayment.ts and create_payment.py both hold."""
-    apart = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "-", path)
-    return [kind for kind, pattern in RISKS.items() if any(re.search(pattern, name, re.IGNORECASE) for name in (path, apart))]
-
-
 def _row(pull: dict[str, Any], sharing: dict[str, list[int]]) -> dict[str, Any]:
     checks = _checks(pull)
     files = pull["files"]["nodes"]
-    paths = [item["path"] for item in files if not _changed_file.GENERATED.search(item["path"])]
-    kinds = {path: risks_of(path) for path in paths}
-    risks = [name for name in RISKS if any(name in kinds[path] and not _recognize_tests.is_test_path(path) for path in paths)]
+    paths = [item["path"] for item in files if not _path_kinds.made(item["path"])]
+    kinds = {path: _path_kinds.risks_of(path) for path in paths}
+    risks = [name for name in _path_kinds.RISKS if any(name in kinds[path] and not _recognize_tests.is_test_path(path) for path in paths)]
     if any(item["changeType"] == "DELETED" and _recognize_tests.is_test_path(item["path"]) for item in files):
         risks.append("deleted tests")
     code = sum(item["additions"] + item["deletions"] for item in files if item["path"] in paths and not _recognize_tests.is_test_path(item["path"])
@@ -394,7 +379,7 @@ def queue(root: Path, name: str | None) -> dict[str, Any]:
     sharing: dict[str, list[int]] = {}
     for pull in pulls["nodes"]:
         for item in pull["files"]["nodes"]:
-            if not _changed_file.GENERATED.search(item["path"]):
+            if not _path_kinds.made(item["path"]):
                 sharing.setdefault(item["path"], []).append(pull["number"])
     rows = sorted((_row(pull, sharing) for pull in pulls["nodes"]), key=lambda row: (PILES.index(row["pile"]), row["approved"], row["opened"]))
     return {"success": True, "repository": "/".join(place[1:]), "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "open": pulls["totalCount"],

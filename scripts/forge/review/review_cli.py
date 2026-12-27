@@ -23,6 +23,8 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     revisions.add_argument("--head", help="Candidate revision. Defaults to the working tree.")
     revisions.add_argument("--pr", type=int, help="Read a remote pull request. Requires --base.")
     p.add_argument("--remote", default="origin")
+    p.add_argument("--part", type=int, default=1, help="Which part of a large change to show. The first holds the riskiest files.")
+    p.add_argument("--digest", help="Stop if the change is no longer the one with this digest, as its first part gave it.")
     p.add_argument("argv", nargs=argparse.REMAINDER, help="Explicit trusted probe after --, run in copies.")
     p.set_defaults(handler=("review.review_diff", "run"))
 

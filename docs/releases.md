@@ -1,5 +1,12 @@
 # Releases
 
+## 0.19.3 — a review reads the riskiest files first
+
+- **Nothing is cut any more.** `review-diff` showed the files of a change by name and left out all that came after 64,000 characters. In nicodeen’s own history, that hid half of the files whose faults were found later. Now sign-in, payments, the database and checks that are gone come first, then other code, settings, tests and docs, each with its reason. A long change comes in parts that Claude Code, Codex and Gemini CLI all show whole, and each names the command for the next.
+- Files that nobody has to read are named with the reason: written by a tool, only moved, or holding no text. A file that moved and changed shows only what changed in it.
+- `review-diff --base main` starts where your branch left `main`. What others merged since no longer looks like something that you took out.
+- `pr queue` says “read closely” for a pull request that changes only a database migration. Before, it took the migration for a generated file.
+
 ## 0.19.1 — every place where Git will stop a merge
 
 - `pr conflicts --base main` says “It merges without a clash” only where Git can join both branches by itself. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place. If your `mergeOptions` for the branch name another strategy, it says that it did not try that.
