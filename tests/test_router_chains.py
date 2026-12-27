@@ -668,6 +668,8 @@ def test_each_of_several_routers_of_go_in_one_line_keeps_its_own_address_or_is_n
       "a.js": "module.exports = { plugin: require('./b').plugin };\n", "b.js": "module.exports = { plugin: require('./a').plugin };\nserver.route({ method: 'GET', path: '/list', handler: list });\n"}, []),
     ({"requirements.txt": "fastapi==0.115.0\n", "main.py": "from fastapi import APIRouter, FastAPI\nr1200 = FastAPI()\n" + "".join(f"r{at} = APIRouter()\nr{at + 1}.include_router(r{at}, prefix='/a')\n" for at in reversed(range(1200))) + "@r0.get('/list')\ndef all(): ...\n"}, []),
     (go("\ts := &server{}\n\ts.api = s.api.Group(\"/api\")\n\ts.api.Get(\"/list\", list)\n}\ntype server struct{ api *web.Group }\nfunc run() {\n"), []),
+    ({"package.json": EXPRESS, "app.js": f"{APP}app.get('/list', list);\napp.listen(3000);\napp.use('/files', [guard, express.static("}, ["GET /list"]),
+    ({"Cargo.toml": "[dependencies]\nactix-web = \"4\"\n", "src/main.rs": "async fn main() {\n    let app = App::new().route(\"/list\", web::get().to(list));\n    serve(app);\n}\nfn files() {\n    App::new().service(web::scope(\"/shop\").service(Files::new(\"/"}, ["GET /list"]),
 ])
 def test_a_line_that_somebody_still_types_or_that_only_looks_like_something_else_ends_no_survey(tmp_path, files, certain):
     write(tmp_path, files)

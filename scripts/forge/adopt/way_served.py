@@ -71,14 +71,14 @@ def served(project: Project, mounts: Mounts) -> Iterator[Way]:
             places += [match.start() for match in FLASK.finditer(code.bare)]
         left += [f"{name}:{code.line(at)}" for at in places if not any(start <= at < end for start, end in read)]
     if left := [place for place in dict.fromkeys(left) if not ASIDE.search(place)]:
-        project.gaps.append(f"What {some(left)} serves is not in this list: read there which files it hands out, or what else answers, and below which address.")
+        project.gaps.append(f"Files served at {some(left)} are not in this list: read there which ones, or what else answers, and below which address.")
 
 
 def _hung(mounts: Mounts, kind: Kind, name: str, code: _scanned_code.Code, made: re.Match[str]) -> Served | None:
     """The call that says where such files are served."""
     start, opening, given = made.start(), made.start("open"), code.parts(made.start("open"))
     if not name.endswith(".go"):
-        around = code.outer[opening]
+        around = code.outer.get(opening)
         if around is None or not (call := kind.hung.search(code.bare, max(0, around - 40), around)):
             return None
         start, opening = call.start(), around

@@ -9,7 +9,8 @@ from ..changes import integrity as _integrity
 from ..core import wording as _wording
 from .caller_checks import Door
 from .project_code import Sources
-from .route_files import JS, ROUTE_CALL, is_addressed
+from .route_files import HOSTED, JS, ROUTE_CALL, is_addressed, placed
+from .script_routes import is_hosted
 from .security_doors import READERS
 from .unread_calls import unread_calls
 
@@ -46,7 +47,7 @@ UNREAD = tuple((what, re.compile(files), re.compile(content, re.MULTILINE), how)
     ("Messages over a socket", _SCRIPT, r"\bio\.on\(\s*[\"']connection[\"']|\bnew\s+(?:WebSocketServer|WebSocket\.Server)\(", "read what each message may do"),
     ("Meteor methods", _SCRIPT, r"\bMeteor\.(?:methods|publish)\(", "read each method and publication"), ("Vapor routes", r"\.swift$", r"\bimport\s+Vapor\b", "run swift run App routes"),
     ("Play routes", r"(?:^|/)conf/routes$", "", "read conf/routes"), ("Routes in a C++ server", r"\.(?:cc|cpp|cxx|h|hpp)$", r"\bCROW_ROUTE\(|\bhttplib::(?:SSL)?Server\b|\bdrogon::app\(", "read each route"),
-    ("Routes in {}", _MANIFEST, r"[\"'](@strapi/strapi|payload|@keystone-6/core|@feathersjs/feathers|@loopback/rest|sails|@adonisjs/core|@redwoodjs/api|blitz|@midwayjs/core|@foal/core|@tsed/[\w-]+|@medusajs/[\w-]+|@solidjs/start|@(?:nestjsx|dataui)/crud|@ts-rest/nest|inversify-express-utils|encore\.dev|moleculer-web|egg|cakephp/cakephp|codeigniter4/framework|yiisoft/yii2|laminas/laminas-mvc|drupal/core)[\"']\s*:"
+    ("Routes in {}", _MANIFEST, r"[\"'](@strapi/strapi|payload|@keystone-6/core|@feathersjs/feathers|@loopback/rest|sails|@adonisjs/core|@redwoodjs/api|blitz|@midwayjs/core|@foal/core|@tsed/(?:common|platform-http)|@medusajs/medusa|@solidjs/start|@(?:nestjsx|dataui)/crud|@ts-rest/nest|inversify-express-utils|encore\.dev|moleculer-web|egg|cakephp/cakephp|codeigniter4/framework|yiisoft/yii2|laminas/laminas-mvc|drupal/core)[\"']\s*:"
      r"|\bgem\s+[\"'](hanami|roda|padrino|cuba)[\"']|\b(gobuffalo/buffalo|beego/beego|revel/revel|zeromicro/go-zero|gogf/gf|danielgtaylor/huma|connectrpc\.com/connect|kataras/iris)\b"
      r"|^(warp|poem|salvo|tide|gotham|ntex|loco-rs)\s*=|(?:^|[\"'])(?i:(cherrypy|web2py|masonite|robyn|litestar|falcon|pyramid))(?=[\"'\[<>=~!;\s]|$)|\b(compojure|metosin/reitit|pedestal)\b|^[ \t]+(shelf_router|dart_frog|serverpod)\s*:", "read its route files or run its own listing")))
 # Settings that add addresses, change them or say where the files are whose place is one: the files, and what stands in them.
@@ -69,6 +70,12 @@ def _holds(sources: Sources, name: str, pattern: re.Pattern[str]) -> re.Match[st
     return pattern.search(sources.read(name).text) if found and text and PurePosixPath(name).suffix.lower() in READERS else found
 
 
+def _hands_on(sources: Sources, name: str) -> bool:
+    """Whether a file whose place is an address only says `export * from "./orders"`."""
+    return (bool(STARS.search(sources.code[name])) and is_addressed(name, sources.settings)
+            and any(is_hosted(sources, name) if place is HOSTED else not place.needs.pattern for place, _, _ in placed(name, sources.settings)))
+
+
 def unread(sources: Sources, found: list[Door], aside: re.Pattern[str] | None = None) -> list[str]:
     """What this list leaves out, and how to list it. Files that match `aside` say nothing about the program."""
     gaps: dict[str, str] = {}
@@ -85,10 +92,10 @@ def unread(sources: Sources, found: list[Door], aside: re.Pattern[str] | None = 
         calls = {name: left for name, some in calls.items() if (left := [call for call in some if call != "expose"])}
     if silent := [f"{name} (see {', '.join(calls[name][:3])})" if name in calls else name for name in sources.code if not (aside and aside.search(name))
                   and (name in calls or name not in files and ROUTE_FILE.search(name) and _holds(sources, name, ROUTE_CALL)
-                       or PurePosixPath(name).suffix.lower() in JS and (_holds(sources, name, ANY_ROUTE) or name not in files and STARS.search(sources.code[name]) and is_addressed(name, sources.settings)))]:
+                       or PurePosixPath(name).suffix.lower() in JS and (_holds(sources, name, ANY_ROUTE) or name not in files and _hands_on(sources, name)))]:
         rows.append(f"Not every route could be read in {_wording.some(silent)}: list them by hand.")
     if told := [name for name in sources.names if not (aside and aside.search(name)) and name not in sources.tests and any(files.search(name) and _holds(sources, name, content) for files, content in SETS)]:
-        rows.append(f"Addresses that {_wording.some(told)} adds or changes are not in this list: read its rewrites, redirects, handlers and folders.")
+        rows.append(f"Addresses added or changed in {_wording.some(told)} are not in this list: read the rewrites, redirects, handlers and folders there.")
     if sources.large:
         rows.append(f"Files larger than 1 MiB: {_wording.some(sources.large)}.")
     code = [name for name in sources.code if PurePosixPath(name).suffix.lower() in _integrity.CODE_SUFFIXES]

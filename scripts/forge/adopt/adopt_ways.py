@@ -339,8 +339,9 @@ def find(root: Path) -> tuple[Project, list[Way], list[str]]:
     for what, files, content, how, needs in _patterns.GAPS:
         held = [name for name in project.sources.code if files.search(name) and not ASIDE.search(name)]
         if "config" in files.pattern:  # Settings can take theirs from another file.
-            held = list(dict.fromkeys(one for name in held for one in (name, *project.sources.modules.taken(name), *project.sources.modules.required(name))))
-        held = [name for name in held if content(project.sources.code[name])]
+            modules = project.sources.modules
+            held = [one for name in held for one in ([name] if content(project.sources.code[name]) else dict.fromkeys([*modules.taken(name), *modules.required(name)]))]
+        held = [name for name in dict.fromkeys(held) if content(project.sources.code[name])]
         if held and (not needs or any(needs(text) for text in project.sources.code.values())):
             gaps.append(f"{what} are not in this list: {how} in {some(held)}.")
     if unsure := [f"{way.file}:{way.line}" for way in ways if way.unsure]:

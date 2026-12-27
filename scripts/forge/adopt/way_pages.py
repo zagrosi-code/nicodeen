@@ -15,7 +15,7 @@ from .way import Project, Way
 PAGES = tuple((re.compile(files), re.compile(needs), aside) for files, needs, aside in (
     (r"(?:^|/)app/(?:(?P<path>(?!(?:.*/)?(?:_|\(\.)).*)/)?page\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", _route_files.SLOT),
     (r"(?:^|/)pages/(?P<path>(?!api/|_\w+\.).+?)\.(?:[jt]sx?|mdx?)$", r"\"next\"|@next/", _route_files.LAST),
-    (r"(?:^|/)pages/(?P<path>.+?)\.vue$", r"\"nuxt3?\"", _route_files.USUAL),
+    (r"(?:^|/)pages/(?P<path>.+?)\.vue$", r"\"nuxt3?\"", rf"{_route_files.GROUP}|(?:^|/)index(?=/|$)"),  # Nuxt leaves out a folder that is called index too.
     (r"(?:^|/)src/routes/(?:(?P<path>.*)/)?\+page(?:@[^/]*)?\.(?:svelte|md)$", r"", _route_files.GROUP),
     (r"(?:^|/)src/pages/(?P<path>(?!_|.*/_).+?)\.(?:astro|mdx?)$", r"\"astro\"", _route_files.LAST),
     (r"(?:^|/)app/routes/(?P<path>.+)\.[jt]sx$", r"@remix-run/|@react-router/", None),

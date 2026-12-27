@@ -23,8 +23,8 @@ LOADER = "export async function loader() {\n  return [];\n}\n"
 REMIX = package("@remix-run/node", "@remix-run/react")
 ROUTER = package("react-router", "@react-router/dev")
 APP = "const express = require('express');\nconst app = express();\n%sapp.listen(3000);\n"
-SETS = "Addresses that %s adds or changes are not in this list: read its rewrites, redirects, handlers and folders."
-SERVES = "What %s serves is not in this list: read there which files it hands out, or what else answers, and below which address."
+SETS = "Addresses added or changed in %s are not in this list: read the rewrites, redirects, handlers and folders there."
+SERVES = "Files served at %s are not in this list: read there which ones, or what else answers, and below which address."
 NONE = "No route was found in %s."
 
 # Each with the routes and pages that are certain, those that are marked, and a line that is said of what is not in the list.
@@ -40,6 +40,7 @@ PLACED = {
     "a page of Next that shows above another": ({"package.json": NEXT, "app/photo/[id]/page.tsx": PAGE, "app/feed/(..)photo/[id]/page.tsx": PAGE}, ["page /photo/[id]"], [], ""),
     "what Nitro reads from the end of a name": (
         {"package.json": NUXT, "server/api/orders.head.ts": EVENT, "server/routes/debug.dev.ts": EVENT, "server/routes/feed.get.prod.ts": EVENT}, ["ALL /debug", "GET /feed", "HEAD /api/orders"], [], ""),
+    "a folder of Nuxt that is called index": ({"package.json": NUXT, "pages/index.vue": "<template/>", "pages/index/[shop].vue": "<template/>", "server/api/index/orders.get.ts": EVENT}, ["GET /api/index/orders", "page /", "page /[shop]"], [], ""),
     "a sign of SvelteKit in its code": ({"package.json": KIT, "src/routes/[x+2e]well-known/security.txt/+server.ts": GET}, ["GET /.well-known/security.txt"], [], ""),
     "files of Remix beside a route": (
         {"package.json": REMIX, "app/routes/orders/route.tsx": LOADER, "app/routes/orders/queries.ts": LOADER, "app/routes/_auth.api.me.ts": LOADER, "app/routes/orders/login.server.ts": LOADER}, ["GET /api/me", "GET /orders"], [], ""),
@@ -149,3 +150,13 @@ def test_what_settings_add_is_said(tmp_path, name):
     ids=["settings of another file", "a star", "files that Next writes", "Nitro alone", "Expo", "a package", "OPTIONS", "tables alone"])
 def test_what_is_not_read_has_a_line(tmp_path, files, said):
     assert said in routes(tmp_path, files)[2]
+
+
+@pytest.mark.parametrize("files,word", [
+    ({"package.json": EXPRESS, "api/index.ts": "export * from './orders';\n", "api/orders.ts": "export const open = 1;\n"}, "api/index.ts"),
+    ({"package.json": EXPRESS, "src/functions/index.ts": "export * from './orders';\n", "src/functions/orders.ts": "export const open = 1;\n"}, "functions/index.ts"),
+    ({"package.json": package("express", "@medusajs/admin-sdk"), "app.js": APP % ""}, "@medusajs"),
+    ({"package.json": NEXT, "next.config.js": "const base = require('./base');\nmodule.exports = { ...base, basePath: '/shop' };\n", "base.js": "module.exports = { basePath: '/a' };\n"}, "base.js")],
+    ids=["a star in a folder that no host reads", "a star among functions", "a package without routes", "settings that say it themselves"])
+def test_no_line_names_what_it_is_not_about(tmp_path, files, word):
+    assert word not in routes(tmp_path, files)[2]
