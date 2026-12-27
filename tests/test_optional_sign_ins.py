@@ -175,6 +175,7 @@ def test_the_report_says_what_lets_everyone_through(forge, scan):
 @pytest.mark.parametrize("files,shared", [
     ({"s.js": "server.auth.default('session');\n"}, ["auth.default('session')"]),
     ({"s.js": "server.auth.default({ strategy: 'session', mode: 'try' });\n"}, []),
+    ({"s.py": "import google.auth\n\nkey, project = google.auth.default()\n"}, []),
     ({"middleware.ts": "import { clerkMiddleware } from '@clerk/nextjs/server';\nexport default clerkMiddleware();\n"}, []),
     ({"middleware.ts": "export default clerkMiddleware(async (auth) => {\n  await auth.protect();\n});\n"}, ["clerkMiddleware(), before the addresses it is set for"]),
     ({"middleware.ts": "import { NextRequest } from 'next/server';\nexport default authkitMiddleware();\n"}, []),

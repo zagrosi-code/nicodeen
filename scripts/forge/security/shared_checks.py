@@ -52,7 +52,7 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
             continue
         for match in IN_FRONT.finditer(code.text):
             opening = match.start("open") if match["open"] else match.start("call") if match["call"] else None
-            if opening is not None and code.bare[opening] != "(":  # It stands in a string.
+            if opening is not None and code.bare[opening] != "(" or match["default"] and not code.script:  # It stands in a string, or is `google.auth.default()`.
                 continue
             if match["before"]:
                 row(name, match.start(), code.block(match.start()), under="")

@@ -1,5 +1,22 @@
 # Releases
 
+## 0.19.1 — a sign-in that nobody has to bring is no check
+
+`security-scan` counted a route as checked when a word in its code sounded like a sign-in. Some of those let a stranger in all the same, and nobody looks again at a route with a check. The scan now follows a request without a sign-in through the project's own code, and says beside the route what lets it through:
+
+```text
+No check in sight: ask as a stranger
+  POST /orders  app.py:14 (get_current_user with HTTPBearer(auto_error=False) lets everyone through)
+
+A check that may let everyone through: ask as a stranger
+  GET /orders  app.py:20 (Depends(get_current_user), get_current_user with HTTPBearer(auto_error=False) may let everyone through)
+```
+
+- **What it knows:** FastAPI's schemes with `auto_error=False` and what the functions behind them do with nobody, hapi's `mode: 'try'` and `'optional'`, Passport's own callbacks, middlewares in Express that go on without a token, guards in NestJS that let everyone pass, `express-jwt` without required credentials, Django REST framework's `…OrReadOnly`, and Clerk's, Auth.js' and WorkOS' middleware that only read who is there.
+- **Where the project's own code can't tell,** the route keeps its check, under the second heading above, and the first line of the report counts such routes.
+- The same goes for a check in front of several routes: one that asks nobody no longer covers those behind it.
+- Fewer false alarms: Starlette's `@requires("authenticated")`, a default sign-in for all of hapi's routes, dependencies named in a constant and checks behind `@Injectable()` now count.
+
 ## 0.19.0 — take over a codebase that nobody planned
 
 Say “use nicodeen to take over this codebase”. You get a list of what the product does today, each line tied to its code and to a test that fails without it, and later changes are held to that list. The [guide](https://zagrosi-code-nicodeen.docs7.io/adopt) shows it on a small shop.
