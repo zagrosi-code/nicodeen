@@ -449,7 +449,8 @@ class Body:
         """The condition with which the function that answers turns such a request away, and whether it may do so where nobody can tell. The way to the sign-in is none at that `address`."""
         text = QUIET.sub(blank, self.text)
         ways = () if SIGNS_IN.search(address) else (SIGNS_IN,)
-        places = [(match.start(), bool(SENT_ON.match(match[0])) and not any(way.search(self.code.text, match.end(), self.code.until(match.end())) for way in ways)) for how in (REFUSES, *ways) for match in how.finditer(text, self.begins)]
+        places = [(match.start(), bool(SENT_ON.match(match[0])) and not any(way.search(self.code.text, match.end(), min(self.code.until(match.end()), match.end() + MOST)) for way in ways))
+                  for how in (REFUSES, *ways) for match in how.finditer(text, self.begins)]
         silent = not ANSWERS.search(text, self.begins)  # Such a request is answered nowhere.
 
         def refuses(start: int, end: int, alone: bool = True) -> list[int]:
