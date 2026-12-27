@@ -8,6 +8,13 @@
 - `review-diff --base main` starts where your branch left `main`. What others merged since no longer looks like something that you took out.
 - `pr queue` says “read closely” for a pull request that changes only a database migration. Before, it took the migration for a generated file.
 
+## 0.19.3 — a session can't delete what another has not saved
+
+- With [guardrails](https://zagrosi-code-nicodeen.docs7.io/guardrails) on, `rm -rf .claude/worktrees/login`, `git worktree remove --force` and `git clean -ffdx` no longer take a worktree that holds changed files or commits on no branch. The agent reads which one, what is in it, such as `1 changed file and 1 new ("README.md", "notes.md")`, and how to save it first. A clone inside the project counts too, with its unpushed commits and stashes, and so does a submodule.
+- A worktree goes without a word when its work is committed or the project holds the same files, and a clone when its commits are pushed.
+- `rm -rf build/* build/.*` passes. The guard took it for a delete of the project, because older versions of bash find `..` there, which `rm` leaves alone.
+- When nicodeen's own files were changed, the guard refuses every call. It now does so within 20 seconds also while the host leaves its input open. Before, the host could stop waiting and let the call through.
+
 ## 0.19.2 — read code right on early versions of Python 3.11
 
 - Python 3.11.0 to 3.11.4 finds the wrong end for some regular expressions. Node images such as `node:24.18.0-bookworm` bring such a version. There nicodeen took some docstrings and comments for code, and printed a private key whose lines were joined with spaces instead of hiding it. It now reads both as on every later version.

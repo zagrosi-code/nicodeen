@@ -391,10 +391,11 @@ def _shell_operands(shell: Shell) -> tuple[int, str] | None:
 
 def _placed(values: list[Value] | None, placeholder: str, fed: list[Value]) -> list[Value] | None:
     """An argument once `find -exec` or `xargs -I` puts each input in for the placeholder: the input, when the
-    placeholder starts it and no `..` leaves it, or else a value only running it knows."""
+    placeholder starts it and no `..` leaves it, or else a value only running it knows. The text behind it stays, as in
+    `{}/build`."""
     texts = [value.text for value in values] if values else []
     if not any(placeholder in text for text in texts):
         return values
     if all(text.startswith(placeholder) and ".." not in re.split(r"[\\/]", text) for text in texts):
-        return fed
+        return [replace(value, text=value.text + text.removeprefix(placeholder)) for text in texts for value in fed]
     return None
