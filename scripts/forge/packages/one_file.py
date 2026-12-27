@@ -34,7 +34,10 @@ READS = re.compile(rf"(?:(?<!\$)\$+|<)\(({_DEEP})|`([^`\n]*)`|(?<!<)<[ \t]*([^\s
 KEEPS = re.compile(r"(?i)\bget-content\b|\bfor[ \t]+/f\b|^\s*(?:function\s+)?[\w-]+\s*\(\)")  # Where all is about the value: in PowerShell, in a batch file and in a function.
 WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvariable|exportVariable|setOutput")  # By this, a workflow goes on with a value.
 ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
-SHARED, KEY = re.compile(r"(?i)env|var|arg|param|subst|&"), re.compile(r"""([\w.-]+)["']?:(?=\s|$)""")  # Keys in YAML below which others are variables, or an anchor, by which a block can stand in such a place.
+# In YAML, keys below which others are variables, or with an anchor, by which the block can stand in such a place. A variable has no keys below it, but for those that say its value and more about it.
+SHARED = re.compile(r"""(?i)[\s"'-]*(?:[\w.-]*(?:env|var|arg|param|subst)[\w.-]*["']?:(?=\s|$)|[\w.-]+["']?:\s+&)""")
+KEY, KEYS = re.compile(r"""(?<![\w$:.-])([\w.-]+)["']?(?::(?=\s|$)|\s+=)"""), re.compile(r"""(?i)[\s"']*(?!value|default|description|type|options|expand)[^\s-][^:]*:(?:\s|$)""")
+TEMPLATE = re.compile(r"\.(?:jinja2?|j2|tpl|tmpl)$")
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
 MAKING = re.compile(r"\b(?:g?make|MAKE|just|task)\b([^\n;&|]*)")  # What make is told, whose variables count for more than those in its file.
@@ -161,23 +164,33 @@ class File:
                 found |= not _registries.PROGRAM.search(self.name) and self.keys.get(at) or self.variables.setting.keys()
         return found
 
+    @functools.cached_property
+    def used(self) -> set[str]:
+        """The names of the variables that stand anywhere in the file."""
+        return set(self.variables.used(self.text))
+
+    def counts(self, name: str) -> bool:
+        """Whether a name that this file sets is a variable at all: here or for others."""
+        return name in self.shared or name in self.used or name in self.handed
+
     def shares(self, name: str) -> bool:
         """Whether another file may have a variable from this one, which may have it from others itself."""
         return name in self.shared or name not in self.variables.setting
 
     @functools.cached_property
     def shared(self) -> set[str]:
-        """The names that this file sets for others too. In YAML, a key such as `version` is none, but for one below `env` and the like."""
-        if not self.commands.yaml:
+        """The names that this file sets for others too. In YAML, a key such as `version` is none, but for one below `env` and the like that has a value."""
+        if not (self.commands.yaml or TEMPLATE.search(self.name)):
             return {*self.variables.setting}
         found, above = set[str](), [(-1, False)]
-        for at, line in enumerate(self.variables.lines):
+        for at, (line, below) in enumerate(itertools.pairwise([*self.variables.lines, ""])):
             while above[-1][0] >= _key(line):
                 above.pop()
             shared = above[-1][1]
-            mere = set() if shared else {re.sub(r"\W", "_", key) for key in KEY.findall(line)}.difference(re.findall(r"(\w+)=", line))
+            block = _beside.NAME.fullmatch(line) and _key(below) > _key(line) and KEYS.match(below)
+            mere = set() if shared and not block else {re.sub(r"\W", "_", key) for key in KEY.findall(line)}.difference(re.findall(r"(\w+)=", line))
             found |= self.keys.get(at, set()) - mere
-            above.append((_key(line), shared or SHARED.search(line) is not None))
+            above.append((_key(line), shared or SHARED.match(line) is not None))
         return found
 
     def _own(self, name: str) -> bool:

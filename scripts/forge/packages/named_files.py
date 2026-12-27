@@ -22,7 +22,7 @@ from . import package_files as _files
 from . import package_locks as _locks
 
 PATH = re.compile(r"(?:\$\w+(?=/))?(/?[\w.-]+(?:/[\w.-]+)*)")  # Without the variable that it may begin with.
-MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*)[\w./${}*-]*")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`.
+MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*(?!\*))(?:[\w./${}-]|\*(?!\*))*(?!\*)")  # One with a variable or a sign for any name in it, such as `docker/$NAME/Dockerfile` and `mk/*.mk`. Those with `**` only filter.
 PRINTS = re.compile(r"\.(?:sh|bash|zsh|ps1|cmd|bat|[cm]?[jt]s|py|rb)$|(?:^|/)(?:bin|ci|scripts?|tools)/[^/.]+$")  # Scripts whose output others may read,
 SHOWS = re.compile(r"(?:\b(?:cat|cut|grep|head|sed|sort|tail|tr)\b|<)[^\n;|&)]*")  # and where one reads a file whatever that is called.
 UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
@@ -131,7 +131,7 @@ class Files:
         found = dict[str, str]()
         for line in self.file(name).text.split("\n"):
             for token in PATH.findall(line):
-                if re.search("[./]", token) and not token.startswith("/dev/"):
+                if re.search(r"\w[./]|[./]\w", token) and not token.startswith("/dev/"):
                     found.setdefault(token, line)
         return found
 
@@ -176,8 +176,8 @@ class Files:
         if "*" not in "".join(parts) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
             return []
         shapes, ends = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)], parts[-1].rpartition("*")[2]
-        return ["/".join(own) for word, places in self.known.items() if word.endswith(ends) and shapes[0].fullmatch(word)
-                for own in places if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
+        return ["/".join(own) for word in (self.known if "*" in parts[-1] else parts[-1:]) if word.endswith(ends) and shapes[0].fullmatch(word)
+                for own in self.known.get(word, ()) if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
 
     def _named(self, name: str) -> dict[str, list[tuple[int, int]]]:
         """The files that one names, each with the places in its text where it does, and those that a program finds by itself where this one runs it."""

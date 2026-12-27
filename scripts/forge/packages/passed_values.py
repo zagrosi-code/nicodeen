@@ -32,7 +32,7 @@ TAKES = re.compile(r"""(?:(?:^|[;&|({"'`\x1f]|\b(?:then|do|else|if|RUN)[ \t]|[\w
 INSIDE = re.compile(r"""(\b(?:export|eval|env)[ \t]+["']?)?(?:\$\(|`)[^()`]*$""")  # A file that a command reads whose output is a value. Behind these words, it is a list of variables.
 DATA, SHARES = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$"), re.compile(r"""\b(?:include|local|template|extends|env[_-]?file)["']?:[ \t]*["']?/?$""")  # Files whose keys are no variables, but where one shares them.
 ASKED = re.compile(r"(?i)dependenc|packagemanager|\brequires\b(?!-)")  # What a manifest asks for by these names is looked up anyway.
-JUST = re.compile(r"\bjust\b")
+JUST, COMMON = re.compile(r"\bjust\b"), {"", "dir", "file", "id", "key", "name", "path", "tag", "type", "url", "value", "version"}  # Parts of names that say nothing about what they are for.
 PROGRAM = re.compile(r"(?:^|[|;&(`])[ \t]*[\w./-]+(?=[ \t])")  # What a command runs, whose name is no key.
 
 
@@ -200,7 +200,7 @@ class _Flow(_names.Files):
         found = defaultdict[str, dict[str, list[str]]](dict)
         for name in self.near:
             file = self.file(name)
-            for variable in dict.fromkeys((*file.variables.setting, *file.loops)):
+            for variable in dict.fromkeys((*filter(file.counts, file.variables.setting), *file.loops)):
                 if new := list(dict.fromkeys(other for text in file.sources(variable) for other in self.new(text, name))):
                     found[name][variable] = new
         return found
@@ -226,7 +226,7 @@ class _Flow(_names.Files):
                 places = [match.span() for match in JUST.finditer(file.text)]
             elif _file.IMAGE.search(other) or _file.MADE.search(other):
                 continue
-            if file.commands.yaml and other.endswith((".yml", ".yaml")) and (given := self.file(other).commands.given):
+            if file.commands.yaml and (_names.ACTION.search(other) or other in self.takes(name)) and (given := self.file(other).commands.given):
                 lines = {at for start, _ in places for at in file.step(file.at(start))}
                 found += (_Call(other, key, text, number) for key in given for at in file.variables.setting.get(key, ()) if at in lines for number, text in file.row(key, at))
             elif _names.runs(other) and not _names.ACTION.search(other):
@@ -329,8 +329,8 @@ class _Flow(_names.Files):
 
     def alike(self, name: str, variable: str) -> bool:
         """Whether a changed file has something new for a part of the name of a variable, such as `ruff` or `ruff.version` for `RUFF_VERSION`, that a program may put out under that name."""
-        parts = {part for part in variable.lower().split("_") if part not in ("", "version")} | {variable.lower()}
-        return any(key.lower() in parts for _, above, own in self.fresh(name) for key in (own if own != {"version"} else above))
+        parts = {variable.lower(), *variable.lower().split("_")} - COMMON
+        return any(key.lower() in parts for _, above, own in self.fresh(name) for key in (own - COMMON or above))
 
     def keeps(self, name: str, other: str, variable: str) -> bool:
         """Whether the value of a variable that a file takes in from another one may count there: not if the first that it says behind that is one of its own."""
