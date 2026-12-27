@@ -12,7 +12,7 @@ from ..checks import mutable_inputs
 from ..core import child_process, output
 from ..core.throwaway import ThrowawayFolder
 from ..delivery import delivery
-from . import pr_conflicts
+from . import merge_trial
 from ..testing import project_copy, python_in_copy
 
 
@@ -51,8 +51,9 @@ def scratch(source, environment, within=None):
     """A disposable checkout that shares the source's objects, `within` a folder or among the system's temporary ones, and the environment for Git in it."""
     env = {key: value for key, value in environment.items() if not key.startswith("GIT_")}
     # Keep hooks, merge drivers, URL rewrites and the source repository's remotes
-    # out of the scratch merge. Only the explicit check runs with the user's config.
-    setup = dict(env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+    # out of the scratch merge. Only the explicit check runs with the user's config,
+    # and what decides where Git's own merge stops counts here too.
+    setup = dict(env, **merge_trial.settings(Path(source)), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                  GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
                  GIT_AUTHOR_NAME="nicodeen", GIT_COMMITTER_NAME="nicodeen",
                  GIT_AUTHOR_EMAIL="nicodeen@example.invalid", GIT_COMMITTER_EMAIL="nicodeen@example.invalid")
@@ -77,11 +78,9 @@ def merge(checkout, setup, commit):
     """Merge a commit into the checkout, and return the paths that conflict: files, or a folder whose files went two ways."""
     if _git(checkout, setup, "merge", "--no-ff", "--no-edit", "--quiet", commit, allow_conflict=True) is not None:
         return []
-    if paths := _git(checkout, setup, "diff", "--name-only", "--diff-filter=U", "-z"):
-        return paths.rstrip("\0").split("\0")
-    if not (over := pr_conflicts.stops(checkout, "HEAD", commit)):
+    if not (over := merge_trial.stopped(checkout, commit, setup)):
         raise ValueError("Git could not merge the selected revisions.")
-    return [*over]
+    return over
 
 
 def _differing(project, checkout, commit):

@@ -26,6 +26,7 @@ from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
 from ..review import doc_check as _doc_check
 from ..security import security_scan as _security_scan
+from . import merge_trial as _merge_trial
 
 LONG_TEXT = 3000
 LARGE = 400  # Changed lines of code beyond which reviewers miss more and wait longer.
@@ -300,18 +301,18 @@ def _uncommitted(root: Path, body_file: Path | None) -> list[str]:
     return found
 
 
-def _branch_problems(root: Path, base: str, tip: str, files: list[_changed_file.Changed], about: dict[str, Any], dirty: list[str],
+def _branch_problems(root: Path, start: _change_range.Start, tip: str, files: list[_changed_file.Changed], about: dict[str, Any], dirty: list[str],
                      gaps: list[str]) -> list[dict[str, Any]]:
     found = []
-    merged = _integrity._git(root, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", tip, "HEAD")
-    if merged.returncode == 1 and (names := [name for name in merged.stdout.decode("utf-8", "replace").split("\0")[1:] if name]):
-        found.append(_problem("conflict", f"It conflicts with the base in {_wording.some(names)}.", "Merge the base in and settle it."))
-    elif merged.returncode > 1:
+    try:
+        if names := _merge_trial.ahead(root, tip, start.ref or tip):
+            found.append(_problem("conflict", f"It conflicts with the base in {_wording.some(names)}.", "Merge the base in and settle it."))
+    except ValueError:
         gaps.append("Conflicts with the base: Git could not try the merge, which takes version 2.38 or later and a shared history.")
     if dirty:
         found.append(_problem("uncommitted", f"{_wording.plural(len(dirty), 'uncommitted file')}: {_wording.some(dirty)}.", "Commit them, or leave them out on purpose."))
     found += [_problem("weaker-tests", f"{flag['kind']}: {flag['text']}", "Undo it, or tell reviewers why.", f"{flag['path']}:{flag['line']}")
-              for flag in _weaker(root, base, "HEAD")]
+              for flag in _weaker(root, start.commit, "HEAD")]
     paths = [file.path for file in files]
     tested = any(file.test or file.path.endswith(".feature") or any(number > file.shipped or INLINE_TEST.match(file.line(number)) for number in file.added)
                  for file in files)
@@ -324,7 +325,7 @@ def _branch_problems(root: Path, base: str, tip: str, files: list[_changed_file.
     if rule := next((rule for rule in about["rules"] if rule["about"] == "sign-off" and SIGNED.search(rule["text"])), None):
         # A merge has no author's work of its own, and the checks that ask for sign-offs pass over it.
         unsigned = [line.strip() for line in _git(root, "log", "-z", "--no-merges", "--no-show-signature", "--format=%h %(trailers:key=Signed-off-by,valueonly,separator=%x2C)",
-                                                  f"{base}..HEAD").split("\0") if line.strip() and " " not in line.strip()]
+                                                  f"{start.commit}..HEAD").split("\0") if line.strip() and " " not in line.strip()]
         if unsigned:
             found.append(_problem("no-sign-off", f"{_wording.plural(len(unsigned), 'commit')} without a sign-off: {_wording.some(unsigned)}",
                                   "The person signs off, never an agent.", f"{rule['path']}:{rule['line']}"))
@@ -368,7 +369,7 @@ def check(root: Path, base: str | None, body: str | None, title: str, since: str
     dirty = _uncommitted(root, body_file)
     # A check that ran on code which the commit lacks proves nothing about the commit.
     proof = _finish_check.proof(root) if all(PurePosixPath(name).suffix.lower() in _finish_check.IDLE or _finish_check.OURS.search(name) for name in dirty) else None
-    problems = _secrets(root, start.commit, files, gaps) + _branch_problems(root, start.commit, tip, files, about, dirty, gaps)
+    problems = _secrets(root, start.commit, files, gaps) + _branch_problems(root, start, tip, files, about, dirty, gaps)
     if since:
         told = {(problem["kind"], problem["text"]) for problem in problems}
         problems += [problem for problem in _since(root, since, start.commit) if (problem["kind"], problem["text"]) not in told]

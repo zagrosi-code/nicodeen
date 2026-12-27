@@ -30,10 +30,10 @@ from ..core import recognize_tests as _recognize_tests
 from ..core import storage as _storage
 from ..core import wording as _wording
 from ..core.command_args import command
-from ..core.throwaway import ThrowawayFolder
 from ..plan import sections as _sections
 from ..project import journeys as _journeys
 from ..pull_requests import merge_case as _merge_case
+from ..pull_requests import merge_trial as _merge_trial
 from ..pull_requests import pr_conflicts as _pr_conflicts
 from . import parallel_checks as _checks
 from . import parallel_collisions as _collisions
@@ -394,12 +394,11 @@ def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
     merge = next((commit for commit, _, *came in map(str.split, merges) if base in came), None)
     if not merge and _provenance.commit_id(root, "MERGE_HEAD") != base:
         return
-    with ThrowawayFolder(prefix="nicodeen-") as own:
-        git = _merge_case.Git(root, own)
+    with _merge_case.opened(root) as git:
         case = _merge_case.find(git, commit=merge)
         case = replace(case, result=None, sides=(("its own side", case.sides[0][1]), (others, case.sides[1][1])))  # Against the files as they are now.
         sides = [_pr_conflicts._changes(git, case.start, side, "--") for _, side in case.sides]
-        found = _pr_conflicts._judged(git, case, _pr_conflicts._try(git, case), sides, _pr_conflicts._on_disk(git, case, sides), None)["findings"]
+        found = _pr_conflicts._judged(git, case, _merge_trial.run(git, case), sides, _pr_conflicts._on_disk(git, case, sides), None)["findings"]
     lost: dict[str, list[str]] = {}
     for item in found:
         said = [f"it lost {_wording.plural(side['lost'], 'line')} of {others}: {_wording.some([f'`{line.strip()}`' for line in side['gone']], 3)}"

@@ -23,6 +23,7 @@ from ..core import recognize_tests as _recognize_tests
 from ..core import wording as _wording
 from ..implement import state as _state
 from ..project import journeys as _journeys
+from ..pull_requests import merge_trial as _merge_trial
 from ..pull_requests import pr_conflicts as _pr_conflicts
 from . import parallel_checks as _checks
 from . import parallel_claims as _claims
@@ -142,9 +143,9 @@ class _Merge:
             raise NotIn("checkout", f"Git ignores {_wording.some(hidden)} in {root}, so a merge would write over what is there without a word. Move it away")
         code, said = _worktree.run(root, [*MERGE, "--no-edit", worker.branch])
         if code:
-            clashes = _provenance.git(root, "diff", "--name-only", "--diff-filter=U")
+            clashes = _merge_trial.stopped(root, commit)
             self.undo()
-            if clashes or _pr_conflicts.stops(root, head, commit):
+            if clashes:
                 raise NotIn("conflict", self._clash(head), theirs=True)
             raise NotIn("checkout", f"Git does not merge it into {root}: {said}")
         self._merged(commit)
@@ -204,8 +205,7 @@ class _Merge:
         """Put a clash into the worktree, where its worker can settle it, and say what each side wanted."""
         folder, base = Path(self.worker.worktree), self.worker.base
         _follow(self.run, self.worker, head, commit=False)
-        over = _pr_conflicts.stops(folder, "HEAD", head)
-        names = [*(name for name in (_provenance.git(folder, "diff", "--name-only", "--diff-filter=U", "-z") or "").split("\0") if name), *over]
+        names = _merge_trial.stopped(folder, head)
         self.worker, paths = _ledger.change(self.run, self.worker.section, clashes=names), [f":(literal,top){name}" for name in names]
         others = [other.section for other in self.run.workers.values() if other.merge and not _provenance.is_ancestor(self.root, other.merge, base)
                   and paths and _provenance.git(self.root, "diff", "--name-only", f"{other.merge}^1", other.merge, "--", *paths)]
@@ -213,7 +213,7 @@ class _Merge:
             wanted = [line for line in _pr_conflicts._text(_pr_conflicts.check(folder))[2:] if not line.startswith("Next: ")]
         except (OSError, ValueError) as exc:
             wanted = [f"git diff shows both sides ({exc})."]
-        both = "\n".join([*over.values(), *wanted]).strip()
+        both = "\n".join(wanted).strip()
         return (f"it clashes with what came in since it started{' (' + _wording.some(others) + ')' if others else ''}. Both sides are in its folder now. Settle each "
                 f"clash so that both keep what they wanted, take the marks out, and record the checks passing again:\n{both}")
 
@@ -410,7 +410,7 @@ def bring_in(run: _ledger.Run, worker: _ledger.Worker, review: Collection[str], 
         if why.kind in {"together", "red"} and step.since != worker.base:
             try:
                 _follow(run, run.workers[worker.section], step.since)
-                clash = _provenance.git(Path(worker.worktree), "diff", "--name-only", "--diff-filter=U")
+                clash = _merge_trial.stopped(Path(worker.worktree), step.since)
                 says.append(step._clash(step.since) if clash else "What came in since it started is in its folder now.")
             except (OSError, ValueError) as stuck:
                 left = "\n".join(filter(None, [left, str(stuck)]))

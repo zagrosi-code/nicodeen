@@ -561,6 +561,7 @@
   "scripts/forge/pull_requests/merge_case.py",
   "scripts/forge/pull_requests/merge_leads.py",
   "scripts/forge/pull_requests/merge_loss.py",
+  "scripts/forge/pull_requests/merge_trial.py",
   "scripts/forge/pull_requests/pr_conflicts.py",
   "scripts/forge/pull_requests/pr_ready.py",
   "scripts/forge/pull_requests/pr_split.py",

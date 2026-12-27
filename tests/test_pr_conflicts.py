@@ -482,7 +482,9 @@ def test_files_that_a_tool_writes(parted, tool):
     lock = "".join(f'"part-{number}": "1.0.{number}"\n' for number in range(9))
     root = parted(*({"package-lock.json": lock.replace("1.0.4", f"1.{number}.4")} for number in (1, 2)), {"package-lock.json": lock})
     report = tool.check(root, "main")
-    assert report["generated"] == report["clashing"] == ["package-lock.json"] and not report["clashes"]
+    assert report["generated"] == report["clashing"] == ["package-lock.json"]
+    clash, = report["clashes"]
+    assert clash["text"] == "CONFLICT (content): Merge conflict in package-lock.json" and not any(side["lines"] for side in clash["sides"])
     merge(root, {"package-lock.json": lock})
     report = tool.check(root)
     assert not report["findings"] and report["wrote"] == 0 and "a tool writes them" in "\n".join(tool._text(report))
@@ -687,21 +689,6 @@ def test_what_it_cannot_compare(clashing, tool, tmp_path, monkeypatch):
     git(clashing, "add", "more.py")
     report = tool.check(clashing)
     assert told(report) == {"shop.py": [("lost", 7, ("main", "gone", lines(THEIRS)[2:]))]} and report["strays"] == ["more.py"]
-
-
-def test_what_a_merge_stops_over_although_no_file_of_it_is_left_unmerged(parted, tool, monkeypatch):
-    """A folder whose files went two ways and a name that two new files would get, both beside a file that clashes."""
-    a, b, c, d = ("".join(f"{word} {number}\n" for number in range(20)) for word in ("a", "b", "c", "d"))
-    root = parted({"shop.py": BODY + OURS, "old/new.txt": "1\n", "p/new.txt": "2\n", "q/new.txt": "3\n"},
-                  {"shop.py": BODY + THEIRS, "old/a.txt": None, "old/b.txt": None, "p/c.txt": None, "q/d.txt": None,
-                   "one/a.txt": a, "other/b.txt": b, "r/c.txt": c, "r/d.txt": d},
-                  {"shop.py": BODY, "old/a.txt": a, "old/b.txt": b, "p/c.txt": c, "q/d.txt": d})
-    found = tool.stops(root, "work", "main")
-    assert {name: said.partition(":")[0] for name, said in found.items()} == {
-        "old": "CONFLICT (directory rename split)", "r/new.txt": "CONFLICT (implicit dir rename)"}
-    assert not tool.stops(root, "work", "work~1") and not git(root, "status", "--porcelain")
-    monkeypatch.setattr(tool.Git, "run", lambda self, *args, **rest: subprocess.CompletedProcess(args, 129, b"", b"usage: git merge-tree <base>"))
-    assert not tool.stops(root, "work", "main"), "a Git before 2.38 cannot say"
 
 
 def test_from_the_command_line(clashing):
