@@ -40,7 +40,6 @@ GIVEN = re.compile(r"(?P<what>[^\n;,]+)")
 TYPED = re.compile(r"\s*[?!]?:\s*(?P<what>\w[\w.]*)(?=\s*(?:[,)=;}\n]|\Z))")  # `orders: OrdersRoutes`
 KEYWORD = re.compile(r"(\w+)\s*=(?!=)\s*")
 CHOSEN = re.compile(r"(?<![\w$.])(?:if|or|and)(?![\w$])|\|\||&&|\?(?!\.)")  # `old if LEGACY else new`: which of them it is, only the running program knows.
-WRITTEN = re.compile(r"(?:async\s+)?function\b|class\b")
 INCLUDE = re.compile(r"(?:\w+\.)*include\s*(\()")
 ROUTES = re.compile(r"(?:[(,]\s*routes\s*=(?!=)\s*|\bRouter\(\s*(?=\[))(?P<what>\[|\w+)")  # `Starlette(routes=[…])` and `Router([…])`
 REST = re.compile(r"\b(?P<name>\w+)\s*=\s*(?:(?P<on>\w+)\.namespace|(?:\w+\.)*Api)\s*(?P<open>\()")  # `api = Api(blueprint)` of Flask-RESTful, and `carts = api.namespace("carts")`
@@ -51,6 +50,7 @@ CONFIGURED = r"[\w.]*\bget_app_config\(\s*[\"'](?P<label>\w+)[\"']\s*\)"
 ALLOWED = re.compile(r"[\w$.]+\.allowedMethods\s*\(")  # Of Koa, which answers for the methods that no route has.
 KOA = re.compile(r"(?P<on>[\w$.]+)\.(?:routes|middleware)")  # What a router of Koa gives for the app to use.
 CALLED = re.compile(r"(?:(?<![\w$.])(?P<word>[A-Za-z_$][\w$]*(?:\.[\w$]+)*)|\brequire\(\s*[\"'`](?P<path>[^\"'`\n]+)[\"'`]\s*\)(?:\.default)?)\s*$")
+COLLECTED = re.compile(r"[A-Z][A-Z\d_]+(?:\.\w+)*|(?:[\w$]+\.)*\w*(?:[rR]oute|[pP]ath|[uU]rl|[eE]ndpoint|[pP]refixe)s(?:\.\w+)+")  # Names that addresses have, and no function: `API`, `ROUTES.orders`, `endpoints.orders`.
 TEXT = re.compile(r"get(?:OrThrow|String)?|join|resolve|concat|String|toString|format|replace\w*|trim|str|string|env|\w*(?:[pP]refix|[pP]ath|[uU]rl|URL|[bB]ase|[rR]oot)|[A-Z][A-Z\d]*_[A-Z\d_]+")  # Names of what gives a text, and no function.
 RUST_WEB = re.compile(r"\b(?:axum|actix_web|rocket)\b")
 RUST_NAME = re.compile(r"(?:self\.)?(?:\w+::)*\w+(?![\w!:])")
@@ -80,42 +80,51 @@ class Mounts(GoMounts):
         """The address with which a script's hanging call begins, none where a function stands there that runs in front of the routes, and whether that is certain.
         In Hono's `app.route(segment, orders)` it is `always` an address, also without a slash. A function can have a name that sounds like one, `protectRoute`."""
         paths = _addresses.addresses(code, start, end, code.bare[start] in "\"'`")
-        if paths and (always or not all(NAME_ALONE.fullmatch(self.project.known(path, name, start)) for path in paths) or not self._runs(name, start, end)):
+        named = not always and all(NAME_ALONE.fullmatch(self.project.known(path, name, start)) for path in paths)
+        runs = self._runs(name, start, end) if named or not paths else False
+        if paths and runs is False:
             return paths, True
         told = [path for path in (self.project.known(path, name, start) for path in _addresses.addresses(code, start, end, True)) if always or path.startswith("/")]
-        return told, bool(told) or self._runs(name, start, end)
+        return told, bool(told) or bool(runs)
 
-    def _runs(self, file: str, start: int, end: int, steps: int = 4) -> bool:
-        """Whether what stands here is for certain what runs in front of the routes, and no text."""
+    def _runs(self, file: str, start: int, end: int, says: bool | None = True, steps: int = 4) -> bool | None:
+        """Whether what stands here is for certain what runs in front of the routes, and no text. What no file of the project explains is what its name `says`:
+        a function, `requireUser`, an address, `ROUTES.orders`, or either, `ordersRoute`, for which there is None."""
         code = self.sources.read(file)
         if code.bare[start] == "[":  # `app.use([signedIn, log], orders)`
-            return all(self._runs(file, *one, steps) for one in code.parts(start))
-        start += 3 * code.bare.startswith("...", start)  # `app.use(...guards, orders)`
+            return min((self._runs(file, *one, says, steps) for one in code.parts(start)), key=(False, None, True).index, default=True)
+        start, end = _addresses.unwrapped(code, start + 3 * code.bare.startswith("...", start), end)  # `app.use(...guards, orders)`
         function = _held_members.FUNCTION.match(code.bare, start, end)
         word = None if function else NAMED.match(code.bare, start, end)
         if not word or not steps:  # `(process.env.BASE || "").replace(/\/$/, "")`, a text and an object are none.
             return bool(steps and function)
         flat = code.flat(start, end)
-        called, dotted = flat[word.end() - start:].strip(), "." in word["word"]
+        called, dotted = re.sub(r"^\s*(?:as|satisfies)\b.*|\s+", "", flat[word.end() - start:], flags=re.DOTALL), "." in word["word"]  # `protectRoute as RequestHandler<User>`
+        last = word["word"].rpartition(".")[2] if called else word["word"]
+        if says and (self._text(word["word"]) or _addresses.PATH_NAME.match(last) and not (called and last.endswith("s"))):  # Koa's `app.use(shop.routes(), …)`
+            says = False if self._text(word["word"]) or not called and COLLECTED.fullmatch(last) else None
         if place := self.sources.place(word["word"], file, start):
             there = self.sources.read(place[0])
-            named = re.compile(r"[\w$]+").match(there.bare, place[1])
-            value = _constants.value(there, named.end()) if named else None
-            if value is not None or _script_names.NAMED.match(there.bare, place[1]) and not WRITTEN.match(there.bare, place[1]):  # `const base = config.get("base")`
-                value = place[1] if value is None else value
-                if not _held_members.FUNCTION.match(there.bare, value):
-                    return self._runs(place[0], value, there.until(value), steps - 1)
+            if span := _script_names.made_there(there, place[1]):  # `const base = config.get("base")`
+                return self._runs(place[0], *span, says, steps - 1)
             if not called or _script_names.CLASS.match(there.bare, place[1]):
                 return True
             try:
-                return not any(self._text(there.text[slice(*span)]) for span in _held_members.gives_back(there, place[1]))
+                spans = _held_members.gives_back(there, place[1])
             except _meanings.Unsure:
                 return False
+            if any(self._text(there.text[slice(*span)]) for span in spans):
+                return False
+            return all(_held_members.FUNCTION.match(there.bare, *span) for span in spans) or says
         how, _, given = _given(code, word["word"], start)
         if how == "assigned" and (value := _constants.value(code, given)) is not None:
-            return self._runs(file, value, code.until(value), steps - 1)
+            return self._runs(file, value, code.until(value), says, steps - 1)
         alone = how != "imported" and (not dotted or bool(called))  # What a file of the project gives, and was not found there, may be a text.
-        return how not in ("bound", "taken", "unclear") and (alone or self._foreign(file, word["word"])) and not self._text(flat)
+        if how in ("bound", "taken", "unclear") or not (alone or self._foreign(file, word["word"])) or self._text(flat):
+            return False
+        if says is None and code.bare[word.end():word.end() + 1] == "(":  # `const ordersRoute = Router()`, `const protectRoute = asyncHandler(async (req, res, next) => …)`
+            return last[0].isupper() or any(_held_members.FUNCTION.match(code.bare, *one) for one in code.parts(word.end())) or None
+        return says
 
     @staticmethod
     def _text(what: str) -> bool:

@@ -9,7 +9,7 @@ from collections.abc import Iterator
 
 from . import constants as _constants
 from . import meanings as _meanings
-from .addresses import addresses, beginning, is_setting, join_address
+from .addresses import addresses, beginning, is_setting, join_address, unwrapped
 from .caller_checks import OPTIONAL, PUBLIC, Door
 from .project_code import Sources
 from .route_files import HOSTED, MADE, METHODS, VERCEL, Place, is_beside, place_address, placed, told_of
@@ -162,9 +162,9 @@ def visits(code: Code) -> set[str]:
 
 def _acts(sources: Sources, name: str, code: Code, span: tuple[int, int]) -> bool:
     """Whether a function of the project stands here, `protectRoute`, and no address, whatever its name sounds like."""
-    if code.bare[span[0]] == "[":  # The first of a list says what all of it is, `app.use([protectRoute, log], orders)`.
-        return any(_acts(sources, name, code, one) for one in code.parts(span[0])[:1])
-    word = PLAIN.match(code.bare, *span)
+    if code.bare[span[0]] == "[":  # One of a list says what all of it is, `app.use([log, protectRoute], orders)`.
+        return any(_acts(sources, name, code, one) for one in code.parts(span[0]))
+    word = PLAIN.match(code.bare, *(span := unwrapped(code, *span)))
     place = sources.place(word[0], name, span[0]) if word and not _meanings.CALLED.match(code.bare, word.end()) else None  # What a call gives can be an address.
     return bool(place) and made_there(sources.read(place[0]), place[1]) is None
 

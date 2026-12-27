@@ -93,8 +93,8 @@ def listed(report):
      "ALL /raw, GET /a, GET /b, GET /fly$/, POST ${ROUTES.pay}, POST /api/c, PUT /api/d"),
     ({"app.js": 'const app = express();\nconst admin = express.Router();\nadmin.get("/users", (req, res) => res.end());\napp.use("/admin", requireAdmin, admin);\n'}, "GET /admin/users asks"),
     ({"app.ts": 'const app = express();\nconst protectRoute = (req, res, next) => (req.user ? next() : res.sendStatus(401));\nconst basePath = process.env.BASE;\nconst apiPath = (name) => `/api/${name}`;\n' + "".join(
-        f'const {name} = express.Router();\n{name}.get("/{name}", (req, res) => res.end());\napp.use({front}, {name});\n' for name, front in (("one", "protectRoute"), ("two", "protectRoute as RequestHandler"), ("three", "[protectRoute, log]"), ("four", "basePath as string"), ("five", '[apiPath("five"), "/old"]')))},
-     'GET /${apiPath("five")}/five, GET /${basePath}/four, GET /old/five, GET /one asks, GET /three asks, GET /two asks'),
+        f'const {name} = express.Router();\n{name}.get("/{name}", (req, res) => res.end());\napp.use({front}, {name});\n' for name, front in (("one", "protectRoute"), ("two", "protectRoute as RequestHandler"), ("three", "[protectRoute, log]"), ("four", "basePath as string"), ("five", '[apiPath("five"), "/old"]'), ("six", "[log, protectRoute]")))},
+     'GET /${apiPath("five")}/five, GET /${basePath}/four, GET /old/five, GET /one asks, GET /six asks, GET /three asks, GET /two asks'),
     ({"app.js": 'const app = express(), api = new Router({ prefix: "/api" });\napi.get("/me", (req, res) => res.end());\napp.use("/v1", api);\napp.use(["/v2", "/v3"], requireUser, api);\n'},
      "GET /v1/api/me, GET /v2/api/me asks, GET /v3/api/me asks"),
     ({"src/orders.ts": 'export default async function orders(app: FastifyInstance) {\n  app.route({\n    method: ["POST", "PUT"],\n    url: "/pay",\n    async handler(req) { return 1; },\n  });\n'
@@ -126,8 +126,8 @@ def listed(report):
     ({"server.js": 'const Router = require("@koa/router");\nconst router = new Router();\nconst ORDERS = "/orders";\nrouter.get("order", ORDERS + "/:id", show);\nrouter.get("late", BASE + LATE, late);\nrouter.get("old", /^\\/old/, old);\nrouter.get("all", paths.ALL, list);\nrouter.post("add", `${ORDERS}/new`, add);\n'},
      "GET ${BASE}${LATE}, GET ${paths.ALL}, GET /^\\/old/, GET /orders/:id, POST /orders/new"),
     ({"web.py": 'from aiohttp import web\n\nlines = app.router.add_resource("/lines")\nlines.add_route("POST", add)\n'}, "ALL /lines"),
-    ({"web.py": 'from aiohttp import (\n    hdrs,\n    web,\n)\n\nfor method in METHODS:\n    app.router.add_route(method, BASE + "/all", forward)\napp.router.add_route(hdrs.METH_POST, ORDERS, add)\napp.router.add_route(hdrs.METH_ANY, "/any", any)\napp.router.add_route("get", "/low", low)\n',
-      "shop.py": 'app = Flask(__name__)\napp.add_url_rule("/some", view_func=some, methods=SOME)\n'}, "ALL ${BASE}/all, ALL /any, ALL /some, GET /low, POST ${ORDERS}"),
+    ({"web.py": 'from aiohttp import (\n    hdrs,\n    web,\n)\n\nfor method in METHODS:\n    app.router.add_route(method, BASE + "/all", forward)\napp.router.add_route(hdrs.METH_POST, ORDERS, add)\napp.router.add_route(hdrs.METH_ANY, "/any", any)\napp.router.add_route("get", "/low", low)\napp.router.add_route("PUT", "/new", handler=put)\napp.add_routes([web.route("*", "/each", handler=each)])\n',
+      "shop.py": 'app = Flask(__name__)\napp.add_url_rule("/some", view_func=some, methods=SOME)\n'}, "ALL ${BASE}/all, ALL /any, ALL /each, ALL /some, GET /low, POST ${ORDERS}, PUT /new"),
     ({"app.py": 'bp = Blueprint("bp", __name__, url_prefix="/v1")\nif DEBUG: bp.add_url_rule("/orders", view_func=orders)\nrule = bp.add_url_rule("/lines", view_func=lines)\n(bp\n .add_url_rule("/late", view_func=late))\n'}, "ALL /v1/late, ALL /v1/lines, ALL /v1/orders"),
     ({"routes.py": 'def includeme(config):\n    config.add_route("new", "/new", request_method="POST")\n'}, "POST /new"),
     ({"main.py": 'import aiohttp\nimport falcon.asgi\n\nHEALTH = "/health"\napp = falcon.asgi.App()\napp.add_route(HEALTH, Health())\n'}, "ALL /health"),

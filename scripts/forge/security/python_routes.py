@@ -209,7 +209,8 @@ def python_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
         rest = [span for span in spans if span not in paths and not names_only(code, opening, span)]
         behind = sources.follow(name, code, sorted(rest, key=lambda span: not bare.startswith(("dependencies", "decorators"), span[0])))
         plain = [span for span in spans if not KEYWORD.match(bare, *span)]  # aiohttp's `add_route("GET", "/orders", list)`, Starlette's `add_route("/orders", list, ["GET"])`
-        listed = "WEBSOCKET" if "websocket" in match[0].lower() else _verbs(code, spans, [span for span in plain if span not in paths] if match[0].endswith("route(") and len(plain) > 2 else None)
+        handed = any(re.match(r"handler\s*=", bare[slice(*span)]) for span in spans)  # `add_route("POST", "/orders", handler=add)`
+        listed = "WEBSOCKET" if "websocket" in match[0].lower() else _verbs(code, spans, [span for span in plain if span not in paths] if match[0].endswith("route(") and len(plain) + handed > 2 else None)
         for path in (path or "/" for span in paths for path in addresses(code, *span, True)):
             if re.search(r"^class\s", behind.text, re.MULTILINE) and not listed:
                 yield from _per_method(sources, name, paths[0][0], join_address(asks.prefix, path), behind, asks.asks, opening)
