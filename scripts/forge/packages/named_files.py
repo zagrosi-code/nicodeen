@@ -110,13 +110,13 @@ class Files:
     def find(self, text: str, here: str, read: bool = False) -> dict[str, list[tuple[int, int]]]:
         """The files that a text names, each with the places where it does. `here` is the folder of the file that the text is from, and `read` says that it is all about files."""
         words, found = defaultdict(set), defaultdict[str, list[tuple[int, int]]](list)
-        for token in set(PATH.findall(text)):
+        for token in sorted(set(PATH.findall(text))):
             if (word := token.rpartition("/")[2]) in self.known:
                 words[word].update(self._meant(token, here, read))
         for word, files in words.items():
             # Where one path leads to a file, the others of the same name count for it too: an image runs a script from where it was copied to.
             if files and (places := list(_places(word, text))):
-                found.update((file, list(places)) for file in files)
+                found.update((file, list(places)) for file in sorted(files))
         for match in MIXED.finditer(text):
             for file in self.like(re.sub(r"\$\{\w+\}|\$\w+", "*", match[0])):
                 found[file].append(match.span())

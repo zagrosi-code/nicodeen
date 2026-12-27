@@ -288,3 +288,9 @@ def test_a_variable_that_is_set_again(step, lines, told):
     report = said(step({"package.json": SHOP, "tools.env": "TOOLS=ruff\n", "run.sh": 'pip install "$1"\n', "setup.sh": ". ./tools.env\n" + lines}, {"tools.env": "TOOLS=evil-tool\n"}))[1]
     place = told if isinstance(told, str) else f"setup.sh:{told}"
     assert report == "" if told is None else f"tools.env:1 changes TOOLS, by which {place} installs (" in report, report
+
+
+def test_the_same_words_each_time(step):
+    names = [f"ci/{letter}.sh" for letter in "fedcba"]
+    files = {"package.json": SHOP, "tools.env": "TOOLS=ruff\n", "setup.sh": ". ./tools.env\n" + "".join(f"./{name}\n" for name in names), **dict.fromkeys(names, SCRIPTED)}
+    assert "by which ci/a.sh:2, ci/b.sh:2, ci/c.sh:2 and 3 more install (" in said(step(files, {"tools.env": "TOOLS=evil-tool\n"}))[1]

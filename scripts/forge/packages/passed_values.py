@@ -193,13 +193,13 @@ class _Flow(_names.Files):
             called[other].append(words)
         for name in self.sources:
             file, old, found = self.file(name), self.old(name), {variable: origin for variable, origin in self.reading.get(name, {}).items() if variable in self.needed}
-            for variable in self.needed & file.variables.setting.keys():
+            for variable in sorted(self.needed & file.variables.setting.keys()):
                 had = old.values(variable)
                 for value, (spelled, rows) in file.values(variable).items():
                     if value not in had and not self._moved(name, variable, value):
                         before = {row for _, lines in had.values() for _, row in lines}
                         found.setdefault(variable, _Origin(file.place(next((number for number, row in rows if row not in before), rows[0][0])), f"changes {spelled}", name))
-            for variable in self.needed & old.variables.setting.keys() - file.variables.setting.keys():
+            for variable in sorted(self.needed & old.variables.setting.keys() - file.variables.setting.keys()):
                 values = old.values(variable)
                 if values and not any(self.past._moved(name, variable, value) for value in values):
                     found[variable] = _Origin(name, f"no longer sets {next(iter(values.values()))[0]}", name)
@@ -216,7 +216,7 @@ class _Flow(_names.Files):
     def _spread(self, name: str, news: dict[str, _Origin]) -> dict[str, _Origin]:
         """Some variables that have another value in a file, and those that it sets by them."""
         file, found, waiting, users = self.file(name), dict(news), list(news), defaultdict(list)
-        for other in self.needed & file.variables.setting.keys():
+        for other in sorted(self.needed & file.variables.setting.keys()):
             for used in file.uses(other):
                 users[used].append(other)
         while waiting:
