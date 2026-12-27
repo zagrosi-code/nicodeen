@@ -13,11 +13,11 @@ nowhere: no conflict, no diff that anyone reads, often no failing test.
    python3 "{plugin_root}/scripts/zagrosi_skills.py" --pretty pr conflicts --target-dir "{target_dir}" --base origin/main
    ```
 
-   It shows both versions of each clash with the commits behind them. *No clash for Git* lists what merges by itself and
-   still breaks, such as a call to a function that the other side renamed.
+   It names all that Git will stop over, with both versions and the commits behind them. *No clash for Git* lists what
+   merges by itself and still breaks, such as a call to a function that the other side renamed.
 3. **Read why.** Open those commits and their pull requests. Say for each clash, in a line, what either side wanted.
 4. **Merge the way the project does,** but stop before the commit: `git merge --no-commit origin/main`, unless its rules
-   or the user say rebase.
+   or the user say rebase. Where `Next:` puts a `-c` into that command, keep it: Git breaks off halfway without it.
 
 ## Settle each clash
 
@@ -32,6 +32,8 @@ nowhere: no conflict, no diff that anyone reads, often no failing test.
 - **Lock files and others that a tool writes:** settle what they are made from, take the base's version and run the tool
   on it. Without one it would update every package.
 - **Two migrations with one number or one predecessor:** the one that has run anywhere keeps it; the other follows.
+- **A folder that went two ways, a file in the way, two files for one name:** Git marks no file for these. Move each file
+  that is `still at the old place` to where its neighbours went.
 - Change nothing else on the way. `git merge --abort` and `git rebase --abort` bring back the start.
 
 ## Check before you commit
@@ -46,6 +48,7 @@ would take, and names the files that you edited after adding them:
 | `stands 2 times`, `has both versions` | Keep one |
 | `1 } missing`, `can't be read any more` | Read where both blocks end: Git shows a last line they share, such as `}` or `break;`, only once |
 | `is out`, `another version`, `its old name` | One side's change to a whole file: take it over, or ask |
+| `Still at the old place` | Move the file, or tell the user why it stays |
 | `written in the merge, on neither side` | Fine if you wrote it to join both; tell the user |
 | `Changed in the merge`, `Put together by hand` | Read it once more |
 | `uses`, `calls` or `imports` | Change that line to what is there now |
