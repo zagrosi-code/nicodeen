@@ -514,14 +514,17 @@ def scan_diff(text: str) -> list[dict[str, Any]]:
     return scan(parse_diff(text))
 
 
-def _scripts(file: str, text: str, number: int, side: dict[int, str], heading: str) -> list[tuple[str, list[str], str]]:
-    """The scripts on a line, or the Make target it belongs to: the name, the commands it runs, and its text."""
+def _scripts(file: str, text: str, number: int, side: dict[int, str], heading: str, heads: dict[int, str | None]) -> list[tuple[str, list[str], str]]:
+    """The scripts on a line, or the Make target it belongs to: the name, the commands it runs, and its text. `heads` keeps what
+    stands above the lines that were read before."""
     if file in SCRIPT_FILES:
         return [(match["name"], [part.strip() for part in match["command"].split("&&")], match[0]) for match in SCRIPT.finditer(text)]
     if text.startswith((" ", "\t")) and text.strip():
-        above: str | None = ""
+        above, at = "", number
         while above is not None and (not above.strip() or above.startswith((" ", "\t", "#"))):
-            above = side.get(number := number - 1)
+            at -= 1
+            above = heads[at] if at in heads else side.get(at)
+        heads[number] = above
         if match := RECIPE.match(heading if above is None else above):
             return [(match["name"], [text.strip().removeprefix("@")], text)]
     return []
@@ -537,8 +540,9 @@ def _script_flags(change: FileChange, scripts: Collection[str]) -> list[dict[str
     shown: dict[str, tuple[int, str]] = {}
     for hunk in change.hunks:
         for found, lines, side in ((before, hunk.removed, hunk.old_side), (after, hunk.added, hunk.new_side)):
+            heads: dict[int, str | None] = {}
             for number, text in lines:
-                for name, commands, said in _scripts(file, text, number, side, hunk.heading):
+                for name, commands, said in _scripts(file, text, number, side, hunk.heading, heads):
                     if name in scripts or TEST_SCRIPT.fullmatch(name):
                         found.setdefault(name, []).extend(commands)
                         if found is after:

@@ -38,7 +38,7 @@ DEFINED = re.compile(
     r"(?:[\w<>\[\],.?*&]+\s+)*(?P<method>[A-Za-z_$][\w$]*)\s*\([^;]*\)[^;(]*\{\s*$"
     r"|(?:public|private|protected|internal|static)\s+(?:[\w<>\[\],.?*&]+\s+)*(?P<signature>[A-Za-z_$][\w$]*)\s*\([^;]*\)\s*$)")
 # Files that a tool writes, beyond the lock files that `review_map` knows.
-MADE = re.compile(r"\.(?:lock|lockb|lockfile|snap|map|min\.\w+|(?:g|pb|gen)\.\w+)$|_pb2(?:_grpc)?\.pyi?$|(?:^|/)(?:dist|vendor|node_modules|__generated__)/"
+MADE = re.compile(r"\.(?:lock|lockb|lockfile|snap|\w+\.map|min\.\w+|(?:g|pb|gen)\.\w+)$|_pb2(?:_grpc)?\.pyi?$|(?:^|/)(?:dist|vendor|node_modules|__generated__)/"
                   r"|(?:^|/)(?:Package\.resolved|packages\.lock\.json|db/(?:schema\.rb|structure\.sql))$")
 # Strings come first, because the spaces in them count. The apostrophe of `don't` begins none, unlike the quote in `f'…'`.
 SPACES = re.compile(r"""("[^"]*"|(?<!\w\w)'[^']*'|`[^`]*`)|\s+""")

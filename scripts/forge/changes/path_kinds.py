@@ -28,8 +28,8 @@ def risks_of(path: str) -> list[str]:
 
 
 def made(path: str, signed: bool = False) -> bool:
-    """Whether a tool writes what stands here, so that nobody has to read it. A change of the database is read, whoever wrote it."""
-    return (signed or bool(_changed_file.GENERATED.search(path))) and SCHEMA not in risks_of(path)
+    """Whether a tool writes what stands here, so that nobody has to read it. A folder of migrations alone does not say so."""
+    return signed or any(hit[0].strip("/") != "migrations" for hit in _changed_file.GENERATED.finditer(path))
 
 
 def kind(path: str, signed: bool = False) -> str:

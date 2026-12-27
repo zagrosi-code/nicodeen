@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..changes import change_range, change_snapshot, impact, integrity, module_names
-from ..changes.provenance import git, repo_root
+from ..changes.provenance import commit_id, git, repo_root
 from ..core import output
 from ..core.command_args import command
 from ..core.models import TeamError
@@ -56,14 +56,20 @@ def impact_command(args):
 
 
 def _sides(root, base, head, *, whole=False):
-    """Both sides of the change, and the submodules in it, of which neither side holds anything."""
+    """Both sides of the change, and by the reason the files in it of which the new side holds nothing."""
     rows = git(root, "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
-    return *change_snapshot.compare(root, base, head, whole=whole), [name for told, name in zip(rows[::2], rows[1::2]) if "160000" in told[1:14]]
+    before, after = change_snapshot.compare(root, base, head, whole=whole)
+    told = dict(zip(rows[1::2], rows[::2]))
+    modules = {name for name, row in told.items() if "160000" in row[1:14]}
+    unread = {name for name in ({name for name, row in told.items() if row[-1] != "D"} | after.listed - before.listed) - modules if after.content(name) is None}
+    return before, after, {why: names for why, names in ((reading_order.MODULE, modules), (reading_order.UNREAD, unread)) if names}
 
 
 def _snapshots(root, args, gaps):
     """What `_sides` says. What others added to its base since the change began is none of it."""
     if args.pr is None:
+        if args.head and commit_id(root, args.head) is None:
+            raise ValueError(f"{args.head} names no commit here.")
         start = change_range.start_of(root, args.base or "HEAD", args.head or "HEAD")
         gaps += [start.note] if start.note else []
         return _sides(root, start.commit, args.head, whole=bool(args.argv))
@@ -98,10 +104,13 @@ def _definitions(text):
 
 
 def _guards(function):
+    """The types that a function insists on, each alone or as one of several reasons to raise."""
     for node in function.body:
-        if (isinstance(node, ast.If) and isinstance(node.test, ast.UnaryOp)
-                and isinstance(node.test.op, ast.Not) and any(isinstance(n, ast.Raise) for n in node.body)):
-            test = node.test.operand
+        if not isinstance(node, ast.If) or not any(isinstance(n, ast.Raise) for n in node.body):
+            continue
+        several = isinstance(node.test, ast.BoolOp) and isinstance(node.test.op, ast.Or)
+        for reason in node.test.values if several else [node.test]:
+            test = reason.operand if isinstance(reason, ast.UnaryOp) and isinstance(reason.op, ast.Not) else None
             if (isinstance(test, ast.Call) and isinstance(test.func, ast.Name) and test.func.id == "isinstance"
                     and len(test.args) == 2 and isinstance(test.args[0], ast.Name)):
                 yield test.args[0].id, ast.unparse(test.args[1]), node.lineno
@@ -119,7 +128,7 @@ def _weakened_guards(path, name, old, new, source):
             if isinstance(owner, ast.Name) and owner.id == var:
                 yield {"path": path, "line": call.lineno, "confidence": "candidate", "symbol": name,
                        "evidence": source.splitlines()[call.lineno - 1].strip()[:180],
-                       "reason": f"The {kind} check at base line {line} was removed. "
+                       "reason": f"The {kind} check at base line {line} {'is another one now' if any(var == other for other, _ in remaining) else 'was removed'}. "
                                  f"{name} can call {var}.{call.func.attr}() on a different type.",
                        "check": f"Pass a non-{kind} object with a recording {call.func.attr} method. "
                                 "Check the public error and zero calls."}
@@ -149,27 +158,52 @@ def _inspect(file: reading_order.File) -> dict[str, bool] | None:
     return names | dict.fromkeys(sorted(new.keys() - old.keys()), False)
 
 
+def _few(places: list[str]) -> list[str]:
+    return [*places[:MOST], *([f"{len(places) - MOST} more"] if len(places) > MOST else [])]
+
+
 class _Users:
     """Who uses a name, before the change and after it."""
 
     def __init__(self, before: dict[str, str], now: dict[str, str]) -> None:
         self.files, self.indexes, self.gaps = {"before": before, "now": now}, {}, []
 
+    def _index(self, side: str) -> impact.Index:
+        if side not in self.indexes:
+            self.indexes[side] = impact.Index(self.files[side], [])
+        return self.indexes[side]
+
+    def left(self, files: list[reading_order.File]) -> None:
+        """Note in each file that moved or is gone where it is still imported: put back among the others, it is found by an import that leads nowhere
+        without it."""
+        gone = {file.was or file.path: file for file in files if file.status in "DR" and (file.was or file.path) in self.files["before"]}
+        if not gone:
+            return
+        names = {Path(name).name.split(".")[0] for name in gone}
+        short = names & {"__init__", "index"}  # Such a file goes by the name of its folder, or by a dot.
+        texts = {path: text if short or path.endswith(".json") or not names.isdisjoint(re.findall(r"[\w$-]+", text)) else "" for path, text in self.files["now"].items()}
+        back = impact.Index(texts | {name: self.files["before"][name] for name in gone}, [])
+        found = {(link.path, link.line, link.local): name for name in gone for link, guess in back.incoming[name] if not guess and link.path not in gone}
+        for path, links in self._index("now").incoming.items() if found else ():
+            for link, _ in links:
+                if (place := (link.path, link.line, link.local)) in found and (link.name == "*" or re.search(rf"(?<![\w$]){re.escape(link.name)}(?![\w$])", self.files["now"][path])):
+                    del found[place]
+        for name, file in gone.items():
+            file.left = _few([f"{path}:{line}" for path, line in sorted({place[:2] for place, held in found.items() if held == name})])
+
     def of(self, file: reading_order.File, name: str, gone: bool) -> dict[str, Any] | None:
         found: dict[str, list[str]] = defaultdict(list)
         for side, path in (("now", file.path), ("before", file.was or file.path)):
             if path not in self.files[side]:
                 continue
-            if side not in self.indexes:
-                self.indexes[side] = impact.Index(self.files[side], [])
-            result = self.indexes[side].analyze(path, name)
+            result = self._index(side).analyze(path, name)
             self.gaps += result["gaps"]
-            still = {place.rpartition(":")[0] for places in found.values() for place in places}
+            still = {place.rpartition(":")[0] for places in (*found.values(), file.left) for place in places}
             for row in result["callers"]:
                 kind = "callers" if row["confidence"] == "static" else "possible"
                 if side == "now" or row["path"] not in still:
                     found[kind if side == "now" else side].append(f"{row['path']}:{row['line']}")
-        shown = {kind: [*places[:MOST], *([f"{len(places) - MOST} more"] if len(places) > MOST else [])] for kind, places in found.items()}
+        shown = {kind: _few(places) for kind, places in found.items()}
         return {"path": file.path, "symbol": name, **({"gone": True} if gone else {}), **shown} if shown else None
 
     def of_all(self, files: list[reading_order.File], names: dict[str, dict[str, bool] | None]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -204,10 +238,12 @@ def _reproduce(root, base, head, changed, args, gaps):
         gaps.insert(0, note)
     if before["returncode"] or before["timed_out"] or after["timed_out"]:
         gaps.insert(0, "Probe timed out or the baseline failed. The result cannot isolate a regression.")
-    printed = (after["stderr"] or after["stdout"])[-1800:]
+    printed = (after["stderr"] or after["stdout"])[-PRINTED:]
+    while len(json.dumps(printed)) > PRINTED:  # A box or an accent takes six characters.
+        printed = printed[len(printed) // 20 + 1:]
     return {"before": before["returncode"], "after": after["returncode"],
             "timed_out": before["timed_out"] or after["timed_out"],
-            "diagnostic": printed[-len(printed) * PRINTED // max(PRINTED, len(json.dumps(printed))):]}  # A box or an accent takes six characters.
+            "diagnostic": printed}
 
 
 def _page(report: dict[str, Any]) -> list[str]:
@@ -215,6 +251,7 @@ def _page(report: dict[str, Any]) -> list[str]:
     lines = [f"{report['base']} → {report['head']}", f"Review of {plural(report['file_count'], 'changed file')}{part}"]
     lines += [f"In the parts · {'; '.join(report['order'])}"] if "order" in report else []
     lines += [f"Read in this order · {some([row['path'] + ' (' + row['why'] + ')' for row in report['files']], 12)}"] if report["files"] else []
+    lines += [f"Still imported · {row.get('was', row['path'])} in {', '.join(row['still_imported'])}" for row in report["files"] if "still_imported" in row]
     lines += [f"Not shown · {left}" for left in report.get("not_shown", [])]
     for item in report["findings"][:5]:
         lines.append(f"- {item['path']}:{item['line']} ({item['confidence']}) {item['reason']} {item['check']}")
@@ -228,7 +265,7 @@ def _page(report: dict[str, Any]) -> list[str]:
     lines += [f"- Gap: {gap}" for gap in report["gaps"][:6]]
     if len(report["gaps"]) > 6:
         lines.append(f"See JSON for {len(report['gaps']) - 6} additional gaps.")
-    return [*lines, *([f"Next: {report['next_command']}"] if "next_command" in report else [])]
+    return [*lines, "The patches are in the JSON, without --pretty." + (f" The part after this one: {report['next_command']}" if "next_command" in report else "")]
 
 
 def _next(args, base: str, head: str, digest: str) -> str:
@@ -236,14 +273,6 @@ def _next(args, base: str, head: str, digest: str) -> str:
     which = (["--pr", str(args.pr), "--base", args.base, "--remote", args.remote] if args.pr
              else ["--base", base, *(["--head", head] if args.head else [])])
     return shell_command(command("review-diff", "--target-dir", args.target_dir, *which, "--part", str(args.part + 1), "--digest", digest[:12]))
-
-
-def _names(names: list[str]) -> str:
-    """The first few, by the room that they take, and how many more there are."""
-    most = 1
-    while most < len(names) and len(json.dumps(names[:most + 1])) <= 300:
-        most += 1
-    return some(names, most)
 
 
 def _within(gaps: list[str], room: int) -> list[str]:
@@ -261,40 +290,47 @@ def _review(args) -> dict[str, Any]:
     root, about = repo_root(Path(args.target_dir)), []
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    base, head, modules = _snapshots(root, args, about)
+    base, head, apart = _snapshots(root, args, about)
     old, new = base.sources(), head.sources()
     digest = hashlib.sha256(f"{base.digest()} {head.digest()}".encode()).hexdigest()  # A branch that was merged in part starts somewhere else.
-    changed = change_snapshot.changed(root, base, head)
-    if not changed and not modules:
+    changed = change_snapshot.changed(root, base, head).difference(*apart.values())
+    if not changed and not apart:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
         raise ValueError("No changed files found between the selected revisions.")
     if args.digest and not digest.startswith(args.digest):
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
-    files, apart = reading_order.read(base, head, changed)
-    apart |= {reading_order.MODULE: modules} if modules else {}
+    files, others = reading_order.read(base, head, changed)
+    users = _Users(old, new)
+    users.left(files)
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
-    parts = reading_order.parts(reading_order.in_order(files)) or [[]]
-    if not 1 <= args.part <= len(parts):
-        raise ValueError(f"This change has {plural(len(parts), 'part')}.")
-    here = [piece.file for piece in parts[args.part - 1] if piece.number == 1]
-    first, last, users = args.part == 1, args.part == len(parts), _Users(old, new)
+    files = reading_order.in_order(files, others)
+    apart = others | {why: sorted(held) for why, held in apart.items()}
+    parts = reading_order.parts(files) or [[]]
+    not_shown, names_of_all = reading_order.not_shown(apart, parts[0])
+    count = len(parts) + len(names_of_all)
+    if not 1 <= args.part <= count:
+        raise ValueError(f"This change has {plural(count, 'part')}.")
+    pieces = parts[args.part - 1] if args.part <= len(parts) else []
+    not_shown = not_shown if args.part == 1 else [] if pieces else names_of_all[args.part - len(parts) - 1]
+    here = [piece.file for piece in pieces if piece.number == 1]
+    first, last = args.part == 1, args.part == count
     rows, left = users.of_all(here, names)
     reproduction = _reproduce(root, base, head, changed, args, about) if args.argv else None
     doubts = {
-        "Who uses these is not listed here, but `impact --file FILE --symbol NAME` lists it:": left,
+        "Who uses these is not listed here. In a checkout that holds the file, `impact --file FILE --symbol NAME` lists it:": left,
         "Python cannot be read in": [file.path for file in here if names.get(file.path, {}) is None],
         "Callers are looked up in Python, JavaScript and TypeScript alone, not for": [
             file.path for file in here if file.path not in names and file.group <= reading_order.CODE],
-        "Check imports and side effects, as no changed declaration was found in": [file.path for file in here if names.get(file.path) == {}]}
+        "Check imports and side effects, as no changed declaration was found in": [file.path for file in here if names.get(file.path) == {} and file.patch]}
     gaps = [*(["No check ran. Confirm each candidate with a targeted reproduction."] if first and not reproduction else []), *about,
-            *(f"{doubt} {_names(held)}." for doubt, held in doubts.items() if held), *users.gaps, *(base.gaps + base.unread + head.gaps + head.unread if first else [])]
+            *(f"{doubt} {reading_order.some(held)}." for doubt, held in doubts.items() if held), *users.gaps, *(base.gaps + base.unread + head.gaps + head.unread if first else [])]
     return {"success": True, "base": base.revision, "head": head.revision, "digest": digest, "file_count": len(files) + sum(map(len, apart.values())),
-            **({"part": args.part, "parts": len(parts)} if len(parts) > 1 else {}),
-            **({"order": reading_order.plan(parts)} if first and not last else {}),
+            **({"part": args.part, "parts": count} if count > 1 else {}),
+            **({"order": reading_order.plan(parts, len(names_of_all))} if first and not last else {}),
             **({} if last else {"next_command": _next(args, base.revision, head.revision, digest)}),
-            **({"not_shown": [f"{plural(len(held), 'submodule' if why == reading_order.MODULE else 'file')} {why}: {_names(held)}" for why, held in apart.items()]} if first and apart else {}),
-            "files": [piece.shown() for piece in parts[args.part - 1]], "findings": [item for file in here for item in file.findings], "impact": rows,
+            **({"not_shown": not_shown} if not_shown else {}),
+            "files": [piece.shown() for piece in pieces], "findings": [item for file in here for item in file.findings], "impact": rows,
             "reproduction": reproduction, "gaps": _within(gaps, GAPS)}
 
 

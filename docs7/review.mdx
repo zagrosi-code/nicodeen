@@ -54,12 +54,13 @@ No automatic findings. Review the patch and caller contracts manually.
 Linked callers · tests/test_labels.py:3
 - Gap: No check ran. Confirm each candidate with a targeted reproduction.
 - Gap: Static imports cannot prove runtime use, reflection, external consumers or test coverage.
+The patches are in the JSON, without --pretty.
 ```
 
 Open each linked caller and check that the change still suits it. A gap names something the report could
-not check, and `Not shown` the files that nobody has to read, such as a lock file or one that only moved.
-Drop `--pretty` for JSON with the patches. A change too long for one answer comes in parts, and `Next`
-gives the command for the one after. Check excerpts for private data before you share a report.
+not check, `Not shown` the files that nobody has to read, such as a lock file or one that only moved, and
+`Still imported` the files that import one by its old name after it moved or was deleted. A change too long for
+one answer comes in parts, each with the command for the next. Check excerpts for private data before you share a report.
 
 Before you edit a file, `workflow brief --file src/labels.py --pretty` names what imports it, its tests, examples to
 follow and [what else to mind](https://github.com/zagrosi-code/nicodeen/blob/main/docs/workflow.md#look-ahead).
