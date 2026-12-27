@@ -668,7 +668,7 @@ RUNTIME_MANIFEST = {
     "forge/security/meanings.py": "3792d64124e4d0ddc24f0bfa9f5fea8400fe1dad00a280a8ea21f6183d8c6838",
     "forge/security/module_files.py": "b5f91600a6d73189924adfd8e76b6231dbb113118c0f6fcac56496cf1c21c285",
     "forge/security/project_code.py": "c8dcb05eaa3b821da9a406beafd4c91336bc714768d681022ec23e037e1c3c67",
-    "forge/security/python_routes.py": "b2855e5a326e7bb90e3c080ace9c7594281025fb996ac0f6a94bef1228501cd9",
+    "forge/security/python_routes.py": "ff6292b3ccc9fbdc427c06a5f5da41bd8bf1fb9c6dcaec585687fcd326c9c774",
     "forge/security/python_views.py": "53d792ff60b5ecb960625b4d338d7f4b2ddb76a530964da95184725fbc0699d3",
     "forge/security/route_files.py": "3ff4bd2f25e24ffcf1da1824001b093c78333c45912b776459fa3ad4dfa41710",
     "forge/security/running_names.py": "0adc3d79e3cdb4e0a60653ecc02a9ca515e259cdef8da82870605d00dc68462c",

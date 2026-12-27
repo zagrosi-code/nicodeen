@@ -25,7 +25,7 @@ VERBS = re.compile(r"(?:[\"']|\.(?=(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b)
 OTHER_PATH = re.compile(r"(?:\"\"|''|(?:\w+\.)*[A-Z][A-Z\d_]{2,}\b(?!\s*[.(]))")  # The router's own address, and one that a constant holds.
 NAMED_ROUTER = re.compile(r"(?i:app|api|bp|blueprint|router)\.\Z")
 # Which argument is the address, by the framework that a file names: Starlette's `Route(where, view)`, aiohttp's `add_route("GET", where, view)`, Sanic's `add_route(view, where)`.
-_AIOHTTP = r"aiohttp\.web\w*|from\s+aiohttp\s+import\b(?:\s*\([^()]*|[^\n(]*)\bweb"  # Many a program only asks others with it.
+_AIOHTTP = r"aiohttp\.web\w*|from\s+aiohttp\s+import\b(?:\s*\([^()]{0,800}|[^\n(]{0,400})\bweb"  # Many a program only asks others with it.
 PLACES = tuple((re.compile(rf"\b(?:{framework})\b"), re.compile(call), at) for framework, call, at in (
     (r"(?:starlette|fastapi)\.routing", "(?:WebSocket|API)?Route", 0), ("starlette|fastapi", "add_route", 0),
     (_AIOHTTP, r"(?:web\.|add_)route", 1), (_AIOHTTP, r"(?:web\.|add_)(?:view|get|post|put|patch|delete|head|options)", 0), ("sanic", "add_route", 1)))
