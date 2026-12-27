@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import re
 from collections import defaultdict
@@ -255,7 +256,8 @@ def _review(args) -> dict[str, Any]:
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
     base, head = _snapshots(root, args, about)
-    old, new, digest = base.sources(), head.sources(), head.digest()
+    old, new = base.sources(), head.sources()
+    digest = hashlib.sha256(f"{base.digest()} {head.digest()}".encode()).hexdigest()  # A branch that was merged in part starts somewhere else.
     changed = change_snapshot.changed(root, base, head)
     if not changed:
         if base.gaps or head.gaps:

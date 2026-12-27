@@ -53,7 +53,7 @@ COMMAND_CATALOG = [
     },
     {
         "name": "review-diff", "phase": "utility",
-        "summary": "Show a diff, the riskiest files first",
+        "summary": "Show a diff by risk",
         "aliases": [], "examples": ["review-diff --base main"],
     },
     {

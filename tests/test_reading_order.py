@@ -62,6 +62,7 @@ def shop(tmp_path, forge, capsys):
     shop = Shop()
     shop.root.mkdir()
     git_out(shop.root, "init", "-q", "-b", "main")
+    git_out(shop.root, "config", "core.autocrlf", "false")  # With it, Git on Windows sees no change where only line ends did.
     return shop
 
 
@@ -178,6 +179,22 @@ def test_the_parts_are_of_one_change(shop):
     assert code == 1 and later["error"] == "The change is another one now than when you read its first part. Start again without --part and --digest."
     code, later = shop.run("review-diff", "--target-dir", str(shop.root), "--part", "99")
     assert code == 1 and later["error"] == f"This change has {report['parts']} parts."
+
+
+def test_a_pull_request_is_another_change_once_its_base_took_a_part_of_it(shop):
+    shop.commit({"src/a.py": "A = 1\n", "src/b.py": "B = 1\n"})
+    shop.commit({"src/b.py": "B = 2\n"})
+    shop.commit({"src/a.py": rows("# is", 900)})
+    server = shop.root.parent / "server"
+    git_out(shop.root, "clone", "-q", "--bare", ".", str(server))
+    git_out(shop.root, "remote", "add", "origin", str(server))
+    git_out(server, "update-ref", "refs/pull/7/head", "main")
+    git_out(server, "update-ref", "refs/heads/main", "main~2")
+    reports = shop.parts("--pr", "7", "--base", "main")
+    assert patches(reports).keys() == {"src/a.py", "src/b.py"}
+    git_out(server, "update-ref", "refs/heads/main", "refs/pull/7/head~1")
+    code, later = shop.run(*shlex.split(reports[0]["next_command"])[2:])
+    assert code == 1 and later["error"].startswith("The change is another one now")
 
 
 def test_what_others_added_to_the_base_since_is_none_of_the_change(shop):
