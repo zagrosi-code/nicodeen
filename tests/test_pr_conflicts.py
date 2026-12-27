@@ -3,6 +3,7 @@
 import base64
 from collections import defaultdict
 import json
+import os
 import random
 import subprocess
 
@@ -370,6 +371,38 @@ def test_clashes_that_are_not_about_lines(parted, tool):
                             "logo.png": [("file", None, "both sides changed it, and the version from main is out")]}
 
 
+@pytest.mark.parametrize("how", (("merge", "main"), ("merge", "main~0"), ("cherry-pick", "main")), ids=("a branch", "a commit", "one commit carried over"))
+def test_a_file_that_git_moves_out_of_the_way_goes_by_the_name_that_it_has(parted, tool, how):
+    root = parted({"x/in.txt": "1\n"}, {"x": "2\n"}, {"k.txt": "k\n"})
+    merge(root, {}, how=[git(root, "rev-parse", word).strip() if "~" in word else word for word in how])
+    [there] = [path.name for path in root.glob("x~*")]
+    report = tool.check(root)
+    [clash] = report["clashes"]
+    assert report["state"] == "open" and clash["path"] == there and f"; moving it to {there} instead." in clash["text"] and report["not_added"] == [there]
+    assert [[line.split(" ", 1)[1] for line in side["commits"]] for side in clash["sides"]] == [["ours"], ["theirs"]]
+
+
+def test_a_merge_goes_by_the_attributes_that_it_began_with(parted, tool):
+    root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS, ".gitattributes": "shop.py -merge\n"}, {"shop.py": BODY})
+    merge(root, {})
+    [clash, *rest] = tool.check(root)["clashes"]
+    if rest and [int(part) for part in git(root, "version").split()[2].split(".")[:2]] < [2, 43]:
+        pytest.skip("This Git reads them from the files on disk alone.")
+    assert not rest and clash["line"] == 9 and not clash["text"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such names")
+@pytest.mark.parametrize("name", ("a\\b.py", "a\tb.py", 'a"b.py', "\\x41.py"))
+def test_names_that_git_prints_in_quotes(parted, tool, name):
+    root = parted({name: BODY + OURS}, {name: BODY + THEIRS}, {name: BODY})
+    merge(root, {})
+    report = tool.check(root)
+    assert [(clash["path"], clash["line"]) for clash in report["clashes"]] == [(name, 9)] and not report["markers"]
+    write(root, own({name: BODY + OURS + THEIRS.replace(LAST, "")}))
+    report = tool.check(root)
+    assert [(finding["path"], finding["kind"]) for finding in report["findings"]] == [(name, "lost")] and report["not_added"] == [name]
+
+
 def test_changes_that_no_line_shows(parted, tool):
     """What a merge drops of a file without lines, of a mode and of a name: Git shows no line of it."""
     root = parted({"note.md": "ours\n"}, {}, {"note.md": "x\n", "logo.png": b"\0a", "old.png": b"\0a", "run.sh": "echo\n", "shop.py": BODY})
@@ -615,6 +648,35 @@ def test_a_commit_carried_over_brings_nothing_else_along(parted, tool, tmp_path)
     assert [clash["path"] for clash in tool.check(root, "main")["clashes"]] == ["notes.txt", "shop.py"]
     merge(root, {}, how=("cherry-pick", "main"))
     assert [clash["path"] for clash in tool.check(root)["clashes"]] == ["shop.py"]
+
+
+def test_a_commit_carried_over_does_not_stop_over_what_came_before_it(parted, tool):
+    """The folder that went two ways before it stays out of it."""
+    root = parted({"old/n.py": "n = 1\n", "k.py": "k = 1\n"}, {"old/a.py": None, "old/b.py": None, "one/a.py": CHAIN, "two/b.py": CHAIN.replace("a", "b")},
+                  {"old/a.py": CHAIN, "old/b.py": CHAIN.replace("a", "b"), "k.py": "k = 0\n"})
+    git(root, "switch", "-q", "main")
+    commit(root, "then", {"k.py": "k = 2\n"})
+    git(root, "switch", "-q", "work")
+    assert tool.check(root, "main")["clashing"] == ["k.py", "old"]
+    merge(root, {}, how=("cherry-pick", "main"))
+    report = tool.check(root)
+    assert [clash["path"] for clash in report["clashes"]] == ["k.py"] and not report["findings"]
+
+
+def test_sides_that_share_no_history(clashing, tool):
+    """Before their merge that is an error. Whoever told Git to merge them all the same is told what of each is there."""
+    git(clashing, "switch", "-q", "--orphan", "other")
+    commit(clashing, "elsewhere", {"shop.py": BODY + THEIRS, "more.py": "more = 1\n"})
+    git(clashing, "switch", "-q", "work")
+    with pytest.raises(ValueError, match="work and other share no history"):
+        tool.check(clashing, "other")
+    merge(clashing, {}, how=("merge", "--allow-unrelated-histories", "other"))
+    report = tool.check(clashing)
+    assert [(clash["path"], [side["commits"][0].split(" ", 1)[1] for side in clash["sides"]]) for clash in report["clashes"]] == [("shop.py", ["ours", "elsewhere"])]
+    write(clashing, own({"shop.py": BODY + OURS}))
+    git(clashing, "add", "-A")
+    git(clashing, "commit", "-qm", "together")
+    assert [kind for kind, *_ in told(tool.check(clashing, commit="HEAD"))["shop.py"]] == ["lost"]
 
 
 def test_settings_change_nothing(parted, tool, tmp_path, monkeypatch):

@@ -352,6 +352,10 @@ def test_whatever_git_does_not_settle_goes_to_the_agent_that_comes_second(runtim
     clash_, = parallel(runtime, one.repo, "status", "--ahead")["ahead"]
     says = merge(runtime, one.repo, code=1)["not_in"][TWO]
     assert clash_["section"] == TWO and "it clashes with what came in since it started" in says and all(name in says for name in clash_["paths"]), says
+    parallel(runtime, two.repo, "resume", "--section", "two")
+    two.verify()
+    nothing_done = two.report()
+    assert nothing_done and all(name.startswith("lost:") for name in nothing_done) and all(path in str(nothing_done) for path in clash_["paths"]), nothing_done
     settled(runtime, two, lambda: put(two.folder, both))
     assert {name: (one.repo / "shared" / name).read_text() if (one.repo / "shared" / name).exists() else None for name in both} == both
 

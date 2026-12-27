@@ -291,7 +291,7 @@ def test_a_trial_that_looks_clean_and_a_merge_that_breaks_off(forge, tmp_path):
 def test_a_merge_at_which_git_breaks_off_by_itself(forge, tmp_path, monkeypatch):
     """The trial breaks off as the merge would. What gets Git through is tried and named, and where nothing does, no command merges."""
     root = tmp_path / "shop"
-    commits(root, MOVED)
+    commits(root, MOVED, tuple({**files, "k": f"{number}\n"} for number, files in enumerate(MOVED)))
     clean(root, 0)
     run, stay, works = forge.merge_case.Git.run, ("-c", "merge.directoryRenames=false"), [True]
     broken = subprocess.CompletedProcess((), -6, b"", b"git: merge-ort.c:3989: process_entry: Assertion `ci' failed.")
@@ -299,12 +299,18 @@ def test_a_merge_at_which_git_breaks_off_by_itself(forge, tmp_path, monkeypatch)
     planned = forge.pr_conflicts.check(root, "in/theirs-0")
     assert planned["clashing"] == ["."] and planned["next_action"].startswith("Run `git -c merge.directoryRenames=false merge --no-commit in/theirs-0`")
     assert [clash["text"] for clash in planned["clashes"]] == [f"git: merge-ort.c:3989: process_entry: Assertion `ci' failed. {FAILS}"]
-    assert forge.merge_trial.needs(root, "in/theirs-0") == (stay, [])
+    assert forge.merge_trial.needs(root, "in/theirs-0") == (stay, []) and forge.merge_trial.ahead(root, "in/theirs-0", "main") == ["."]
+    clean(root, 1)
+    planned = forge.pr_conflicts.check(root, "in/theirs-1")
+    assert planned["clashing"] == ["k"] and [clash["path"] for clash in planned["clashes"]] == [".", "k"]
+    clean(root, 0)
     works[0] = False
     with pytest.raises(ValueError, match=r"Git could not try the merge: git: merge-ort.c:3989: .* its merge breaks off halfway\.$"):
         forge.pr_conflicts.check(root, "in/theirs-0")
     with pytest.raises(ValueError, match=r"can't be trusted with that merge: git: merge-ort.c:3989: .* halfway\. Merge it by hand\."):
         forge.merge_trial.needs(root, "in/theirs-0")
+    works[0] = True
+    assert not merged(root, 0, stay)[0] and not forge.merge_trial.by_hand(root, "HEAD")
 
 
 # Histories drawn at random
@@ -393,6 +399,8 @@ def test_histories_drawn_at_random(forge, tmp_path):
             seen.update([real[0], *(["aside"] if any(stop.stays is not None for stop in trial.stops) else []), *(["fails"] if trial.fails else [])])
             if faults := wrong(trial, *real):
                 found[number] = faults
+            elif not real[0] and forge.merge_trial.by_hand(root, "HEAD") != bool(trial.over(())):
+                found[number] = ["whether somebody had a hand in it"]
             elif real[0] and {*forge.merge_trial.stopped(root, f"in/theirs-{number}")} != {*trial.over(trial.unmerged)}:
                 found[number] = ["what the open merge stopped over"]
     assert not found and min(seen[True], seen[False]) > count // 5 and seen["aside"] > 1, (found, seen)
@@ -405,7 +413,7 @@ LINES = """} } { a(); } b(); if(x){ } return; if(x){ if(x){ if(x){ if(x){
 } } if(x){ a(); } if(x){ } return; if(x){ if(x){ if(x){ if(x){ return; { a(); }
 return; } { a(); a(); } b(); if(x){ } return; if(x){ return; if(x){ if(x){ if(x){"""
 MOVED = {"old/a": A}, {"old/a": A, "old/n": "1\n"}, {"new/a": A}
-ENDS = {"g": "g\n", ".gitattributes": "f text\n"}
+ENDS, BOTH = {"g": "g\n", ".gitattributes": "f text\n"}, ({"a": "1\n"}, {"a": "1\nours\n"}, {"a": "1\ntheirs\n"})
 SETTINGS = {
     # What stands where the sides part and what either makes of it, whether Git's merge stops there, what somebody set, and whether it stops with that.
     "a new file follows its folder": (MOVED, True, "[merge]\ndirectoryRenames = true", False),
@@ -415,7 +423,8 @@ SETTINGS = {
         ({"a": A, "b": B}, {"x": f"{A}1\n", "y": f"{B}1\n"}, {"a": f"0\n{A}", "b": f"0\n{B}"}), False, "[merge]\nrenameLimit = 1", True),
     "other ends of lines": (
         ({**ENDS, "f": b"1\r\n2\r\n3\r\n"}, {**ENDS, "f": "1\n2\n3\n"}, {**ENDS, "f": b"1\r\ntwo\r\n3\r\n"}), True, "[merge]\nrenormalize", False),
-    "both versions": (({"a": "1\n"}, {"a": "1\nours\n"}, {"a": "1\ntheirs\n"}), True, "[merge]\ndefault = union", False),
+    "both versions": (BOTH, True, "[merge]\ndefault = union", False),
+    "what stood there before": (tuple({"f": "".join(f"{word}\n" for word in words)} for words in ("b}aa", "bb}}a", "}b}a")), False, "[merge]\nconflictStyle = diff3", True),
     "a way to compare": (tuple({"f": "".join(f"{word}\n" for word in line.split())} for line in LINES.splitlines()), False, "[diff]\nalgorithm = patience", True),
 }
 
@@ -438,6 +447,18 @@ def test_what_people_set_decides_where_a_merge_stops(forge, tmp_path, which):
         if stops != expected:
             assert number
             pytest.skip("This Git's own merge doesn't follow that.")
+
+
+@pytest.mark.parametrize("where", ("shop/.git/info/attributes", "attributes"))
+def test_attributes_that_no_commit_holds(forge, tmp_path, where):
+    """A merge goes by them, and so does the copy where merges are rehearsed."""
+    root = tmp_path / "shop"
+    commits(root, BOTH)
+    clean(root, 0)
+    git(root, "config", "core.attributesFile", (tmp_path / "attributes").as_posix())
+    (tmp_path / where).write_text("* merge=union\n")
+    with forge.rehearsal.scratch(root, os.environ) as copy:
+        assert not forge.pr_conflicts.check(root, "in/theirs-0")["clashing"] and not rehearsed(forge, root, copy, 0) and not merged(root, 0, ())[0]
 
 
 def test_what_git_says_of_older_merges_is_no_clash_of_this_one(forge, tmp_path, monkeypatch):
@@ -465,7 +486,10 @@ def test_what_git_says_of_older_merges_is_no_clash_of_this_one(forge, tmp_path, 
 def test_a_git_that_cannot_say(forge, tmp_path, monkeypatch):
     """One from before 2.38 tries no merge, and one to come may stop over something that it has no words for."""
     root = tmp_path / "shop"
-    commits(root, *([*CASES.values()][number][0] for number in (0, 7)))
+    commits(root, *(CASES[name][0] for name in ("a folder that went two ways", "marks too short to know", "two pictures")))
+    clean(root, 2)
+    merged(root, 2, ())
+    pictures = forge.pr_conflicts.check(root)
     clean(root, 1)
     assert merged(root, 1, ())[0]
     run, answers = forge.merge_case.Git.run, {"code": 129, "out": b"", "err": b"usage: git merge-tree <base>"}
@@ -474,8 +498,19 @@ def test_a_git_that_cannot_say(forge, tmp_path, monkeypatch):
     assert forge.merge_trial.stopped(root, "in/theirs-1") == ["a"] and forge.merge_trial.needs(root, "in/theirs-1") == ((), [])
     with pytest.raises(ValueError, match=r"needs Git 2.38. Run `git merge --no-commit --no-ff main`, then this again"):
         forge.merge_trial.ahead(root, "in/theirs-0", "main")
+    assert forge.merge_trial.by_hand(root, "HEAD"), "it may be"
+    clean(root, 2)
+    merged(root, 2, ())
+    assert [clash["path"] for clash in pictures["clashes"]] == ["x"] and not pictures["findings"] and not (found := forge.pr_conflicts.check(root))["clashes"]
+    assert [finding["text"] for finding in found["findings"]] == ["both sides changed it, and the version from in/theirs-2 is out"]
     answers.update(code=1, out=git(root, "rev-parse", "HEAD^{tree}").strip().encode() + b"\0\0")
     with pytest.raises(ValueError, match="Git would stop this merge, and doesn't say over what"):
         forge.merge_trial.ahead(root, "in/theirs-0", "main")
     answers["out"] += b"1\0lib\0CONFLICT (of a new kind)\0CONFLICT (new): lib is odd\0Recursive merging with submodules currently only supports trivial cases.\n"
     assert forge.merge_trial.ahead(root, "in/theirs-0", "main") == ["lib"]
+
+    def breaks(self, *args, **rest):
+        raise forge.integrity.IntegrityError("timeout", "Git needs too long")
+    monkeypatch.setattr(forge.merge_case.Git, "run", breaks)
+    with pytest.raises(ValueError, match="Git needs too long"):
+        forge.merge_trial.ahead(root, "in/theirs-0", "main")

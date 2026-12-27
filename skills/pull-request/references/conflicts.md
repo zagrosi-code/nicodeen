@@ -34,7 +34,8 @@ nowhere: no conflict, no diff that anyone reads, often no failing test.
   on it. Without one it would update every package.
 - **Two migrations with one number or one predecessor:** the one that has run anywhere keeps it; the other follows.
 - **A folder that went two ways, a file in the way, two files for one name:** Git marks no file for these. Move each file
-  that is `still at the old place` to where its neighbours went.
+  that is `still at the old place` to where its neighbours went, or, if they parted, to those it belongs with. Where a
+  file has its name there already, join both or find another name; a plain `mv` would write over it.
 - Change nothing else on the way. `git merge --abort` and `git rebase --abort` bring back the start.
 
 ## Check before you commit

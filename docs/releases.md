@@ -2,10 +2,10 @@
 
 ## 0.19.1 — every place where Git will stop a merge
 
-- `pr conflicts --base main` says “It merges without a clash” only where `git merge` goes through. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place.
-- `pr ready`, `delivery rehearse` and [parallel builds](https://zagrosi-code-nicodeen.docs7.io/parallel) take their answer from the same code. Before, `pr ready` passed over these merges, and rehearsals ignored settings that decide where your Git stops, such as `merge.directoryRenames`.
+- `pr conflicts --base main` says “It merges without a clash” only where Git can join both branches by itself. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place.
+- `pr ready`, `delivery rehearse` and [parallel builds](https://zagrosi-code-nicodeen.docs7.io/parallel) take their answer from the same code. Before, `pr ready` passed over these merges, rehearsals ignored your settings and attributes that decide where Git stops, such as `merge.directoryRenames`, and a parallel build took in a section whose agent had left such a clash as it was. Merge drivers of your own still stay out of a rehearsal.
 - At a few merges Git itself fails: it breaks off with half of the files written, or merges over a clash and then lacks one side’s work or commits its own conflict markers. nicodeen sees that coming, names the command that gets through and uses it for its own merges. Where there is none, it leaves the merge to you.
-- It also names clashes in files that a tool writes, in a file that got another name on each side, and between an added program and an added plain file. A file that nobody has settled yet is no longer listed as a lost version too.
+- It also names clashes in files that a tool writes, in a file that got another name on each side, and between an added program and an added plain file. Of a file that nobody has settled yet, it no longer says too that lines are lost.
 
 ## 0.19.0 — take over a codebase that nobody planned
 
