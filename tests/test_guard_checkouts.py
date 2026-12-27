@@ -49,7 +49,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
     f"for w in done login; do rm -rf {WORK}/$w; done", f"rm -rf {WORK}/login/*",
     f"find {WORK} -delete", f"find {WORK} -type f -delete", f"find {WORK} -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +",
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
-    f"rsync -a --delete dist/ {WORK}/",
+    "find . -name login -prune -exec rm -rf {} +", f"rsync -a --delete dist/ {WORK}/",
     f"git worktree remove --force {WORK}/login", "git worktree remove -f login", f"git worktree remove {WORK}/login --force",
     f"git -C {WORK} worktree remove --force ./login", f"cd {WORK}/login && git worktree remove --force .",
     f"for w in done login; do git worktree remove --force {WORK}/$w; done",
@@ -83,8 +83,9 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     f"rm -rf {WORK}/done", "rm -rf build dist node_modules", f"rm -rf {WORK}/login/build", "rm -rf sub/*", f"rm -f {WORK}/*.log",
     f"git worktree remove --force {WORK}/done", f"git worktree remove {WORK}/login", "git worktree remove --force elsewhere",
     "git worktree prune", "git worktree list", f"git worktree add -f {WORK}/third && rm -rf {WORK}/third",
-    "git clean -fdx", "git clean -ffd", "git clean -ffdxn", "git clean -ffdx sub", "git clean -ffdx -e .claude",
+    "git clean -fdx", "git clean -ffd", "git clean -ffdxn", "git clean -ffdx sub", "git clean -ffdx -e .claude", "git clean -ffdx -e login",
     "find . -name '*.pyc' -delete", "find . -type d -empty -delete", f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec rm -rf {{}} +",
+    "find . -path ./.claude -prune -o -type f -name '*.md' -exec rm {} +", "find . -name node_modules -prune -exec rm -rf {} +",
     f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"ls {WORK}/login", f"grep -r x {WORK}",
 ])
 def test_what_takes_no_work_goes_through(guard, worktrees, command):
@@ -96,7 +97,7 @@ def test_what_takes_no_work_goes_through(guard, worktrees, command):
     'git worktree remove --force "$W"', "for w in $(git worktree list | cut -d' ' -f1); do git worktree remove --force $w; done",
     "git worktree list | cut -d' ' -f1 | xargs -n1 git worktree remove --force",
     f"find {WORK} -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {{}} +", "find . -empty -delete", "find . -size 0 | xargs rm -f",
-    "find . -path ./.claude -prune -o -type f -name '*.md' -exec rm {} +", f"rsync -a --delete --exclude .git dist/ {WORK}/login/",
+    f"rsync -a --delete --exclude .git dist/ {WORK}/login/",
     'git clean -ffdx "$X"', f"GIT_DIR=.git git worktree remove --force {WORK}/login",
 ])
 def test_what_the_guard_cannot_read_passes_as_before(guard, worktrees, command):

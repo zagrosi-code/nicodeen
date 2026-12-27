@@ -1,8 +1,8 @@
 """Rule delete-outside-project for other checkouts: a command that takes one is refused while it holds work.
 
-A delete, `git worktree remove` and a `git clean` given --force twice take whole checkouts with them: linked worktrees and
-repositories of their own. The guard looks at each and speaks up only for what Git would have nowhere else. What it cannot
-read, or has no time for, passes.
+A delete, `git worktree remove` and a `git clean` given --force twice take whole checkouts with them: linked worktrees, and
+repositories of their own that they name or that lie directly in a folder they name. The guard looks at each and speaks up
+only for what Git would have nowhere else. What it cannot read, or has no time for, passes.
 """
 
 from __future__ import annotations
@@ -36,15 +36,26 @@ class _Looks:
     def __init__(self, context: Context):
         self.context, self.until = context, time.monotonic() + LOOKS
 
-    def ask(self, call: GitCall, *args: str) -> str:
+    def left(self) -> float:
         if (left := self.until - time.monotonic()) <= 0:
             raise GuardError("no time is left to look")
-        return self.context.git_text(call, *args, timeout=left)
+        return left
+
+    def ask(self, call: GitCall, *args: str) -> str:
+        return self.context.git_text(call, *args, timeout=self.left())
 
     def worktrees(self, call: GitCall) -> list[str]:
         """The checkouts of the repository a call works in, the main one first."""
         return [path for line in git_lines(self.ask(call, "worktree", "list", "--porcelain")) if line.startswith("worktree ")
                 and (path := self.context.resolve(line.removeprefix("worktree "), None, follow=True))]
+
+    def named(self, folder: str) -> Iterator[str]:
+        """The checkouts that go with a folder by their place alone: itself, and those directly in it."""
+        if _is_checkout(self.context, folder):
+            yield folder
+        with suppress(OSError), os.scandir(folder) as entries:
+            yield from (entry.path for entry in entries
+                        if self.left() and entry.is_dir(follow_symlinks=False) and _is_checkout(self.context, entry.path))
 
     def unsaved(self, path: str, files: bool) -> str:
         """What goes with a checkout and is nowhere else, in words: changed and new files, if `files` go, and commits."""
@@ -101,24 +112,20 @@ def _is_checkout(context: Context, path: str) -> bool:
     return os.path.lexists(context.path.join(path, ".git")) and not os.path.islink(path)
 
 
-def _below(context: Context, paths: list[str], folders: dict[str, str]) -> Iterator[str]:
-    """The paths at or below one of the folders, given by their keys."""
-    yield from (path for path in paths if any(context.key(folder) in folders for folder in context.lineage(path)))
-
-
 def _deleted(looks: _Looks, shell: Shell) -> Iterator[str]:
-    """The checkouts that a delete takes: one whose folder it names, and linked worktrees anywhere below."""
+    """The checkouts that a delete takes: those its folders name, and linked worktrees anywhere below."""
     context, join = looks.context, looks.context.path.join
     if any(_SPARES.match(shell.text(index) or "") for index in range(1, len(shell.argv))):
         return
     places = {context.key(target.path): target.path for target in deleted_targets(context, shell)
               if target.path and not context.remote(target.path) and not context.in_temp(target.path)}
-    found = {path for path in places.values() if _is_checkout(context, path)}
+    found = {path for folder in places.values() for path in looks.named(folder)}
     for top in {next((above for above in context.lineage(folder) if _is_checkout(context, above)), None)
                 for folder in found | {context.path.dirname(path) for path in places.values()}}:
         if top and (not _own(context, top) or os.path.isdir(join(top, ".git", "worktrees"))):  # Else none is linked to it.
             with suppress(GuardError):
-                found.update(_below(context, looks.worktrees(GitCall(top, (), None, [])), places))
+                found.update(path for path in looks.worktrees(GitCall(top, (), None, []))
+                             if any(context.key(folder) in places for folder in context.lineage(path)))
     # A checkout goes when the file goes that makes it one.
     files = {join(path, ".git", "HEAD") if _own(context, path) else join(path, ".git"): path
              for path in found if _is_checkout(context, path)}
@@ -145,20 +152,22 @@ def _removed(looks: _Looks, call: GitCall) -> Iterator[tuple[str, bool]]:
 
 
 def _cleaned(looks: _Looks, call: GitCall) -> Iterator[str]:
-    """The checkouts that `git clean` takes, by its own dry run. It passes over them unless --force is given twice."""
+    """The checkouts that `git clean` takes, which needs --force twice. In a dry run Git names the folders that it would then
+    remove, and with one --force the checkouts in them that it would leave."""
     context = looks.context
     pairs, (options, words, after) = rewriter_pairs(call), rewriter_parts(call)
     kept = [single(values) for option, values in pairs if option in ("-e", "--exclude")]
     if (sum(option in ("-f", "--force") for option, _ in pairs) < 2 or options.keys() & {"--dry-run", "--interactive", "-i"}
             or None in (*kept, *words, *after)):
         return
-    said = looks.ask(call, "-c", "core.quotePath=false", "clean", "-nff", *(flag for flag in ("-d", "-x", "-X") if flag in options),
-                     *(f"--exclude={text}" for text in kept if text), "--", *(text for text in (*words, *after) if text))
-    gone = {context.key(path): path for line in git_lines(said) if line.startswith("Would remove ") and line.endswith("/")
-            and (path := context.resolve(line.removeprefix("Would remove "), call.cwd))}
-    yield from (path for path in gone.values() if _is_checkout(context, path))
-    if gone:
-        yield from _below(context, looks.worktrees(call), gone)
+    rest = (*(flag for flag in ("-d", "-x", "-X") if flag in options), *(f"--exclude={text}" for text in kept if text), "--",
+            *(text for text in (*words, *after) if text))
+    removed, left = ([path for line in git_lines(looks.ask(call, "-c", "core.quotePath=false", "clean", forced, *rest))
+                      if line.startswith(says) and (path := context.resolve(line.removeprefix(says), call.cwd))]
+                     for forced, says in (("-nff", "Would remove "), ("-nf", "Would skip repository ")))
+    gone = set(map(context.key, removed))
+    yield from (path for path in (*removed, *left)
+                if _is_checkout(context, path) and any(context.key(folder) in gone for folder in context.lineage(path)))
 
 
 def _taken(looks: _Looks, shell: Shell) -> Iterator[tuple[str, bool]]:

@@ -36,7 +36,7 @@ _FIND_TRUE = frozenset((  # Primaries that hold for every file.
     "-xdev -mount -x -noleaf -follow -daystart -regextype -warn -nowarn -ignore_readdir_race "
     "-noignore_readdir_race").split())
 # Primaries whose answer the guard can tell. With any other, such as -mtime, it can only say what find may reach.
-_FIND_SURE = _FIND_TRUE - {"-prune", "-quit"} | FIND_EXECS | {
+_FIND_SURE = _FIND_TRUE - {"-quit"} | FIND_EXECS | {
     "-delete", "-false", "-type", "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename"}
 _LIST_SURE = {*PWSH_PATHS, "filter", "include", "file", "directory", "recurse", "depth", "force"}  # Get-ChildItem's.
 
@@ -210,8 +210,10 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
     -maxdepth allow; any when the guard cannot read its expression, or none when only `sure` ones count."""
     follow, starts, index = find_parts(find)
     tree = _find_tree(find, index)
-    if sure and not (tree and all(node[0] in _FIND_SURE for node in _find_primaries(tree))):
+    named = {node[0] for node in _find_primaries(tree)} if tree else set()
+    if sure and not (tree and named <= _FIND_SURE):
         return
+    prunes = sure and "-prune" in named and not named & {"-depth", "-d"}  # The others count what may lie below.
     limits = {name: [int(node[1]) for node in (_find_primaries(tree) if tree else ()) if node[0] == name
                      and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
     low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
@@ -225,7 +227,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                 if start.path is None:  # The guard cannot tell where it lies below the start.
                     yield path, start.shown
                     continue
-                for depth in range(len(parts), -1 if subtree else len(parts) - 1, -1):
+                for depth in range(0 if subtree else len(parts), len(parts) + 1):
                     below = "/".join(parts[:depth])
                     visit = _Visit(
                         parts[depth - 1] if depth else stripped and (stripped.rsplit("/", 1)[-1] or stripped),
@@ -236,6 +238,8 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                     if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts)[1]):
                         yield path, start.path
                         break
+                    if prunes and tree and low <= depth and _find_outcomes(tree, visit, frozenset({"-prune"}))[1]:
+                        break  # It goes no deeper.
 
 
 def _listed(context: Context, feed: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
