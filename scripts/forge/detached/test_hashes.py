@@ -173,7 +173,7 @@ TEST_MANIFEST = {
     "test_native_workflow_trials.py": "bd4d594e3c7c624eb1eb5be19b8fddf13fceeb5f327a6c803f38516e11a7de07",
     "test_npm_package.py": "d829cb55e1970be77c922e30d845f5440ffdb175cc4f4a0d4c1d1979e525b7d5",
     "test_ollama_review.py": "2b69a1385ddd924e7e8cd83730d3f96e8830b9b6f58470907603440aaa38c517",
-    "test_optional_sign_ins.py": "1fc65aea067e1fd6a9e9f97b4f04b25e9bee64ad32b65977a9e8e71a6e930bee",
+    "test_optional_sign_ins.py": "b154437d18185d5d6dc1d9453c656111d7d9692f47e65eac7ea2a171e665004f",
     "test_outcomes.py": "cbaa593e1aee6aaab938ddced859171872a5793a2046ce2abb7136bcffc158c5",
     "test_outside_files.py": "117c216be8f3c851e9ed87bc4e4f77b088879b8074c2ce06a17e7ebc90d88129",
     "test_overnight_branch.py": "b6472dc722a466d331ed61db2afbc63e5b8417cc0e3b330865d89b82868ea41e",

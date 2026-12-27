@@ -241,8 +241,6 @@ class Strangers:
             return door
         told = Followed(tuple(opened), tuple(doubtful), short_code(names[0], 90))
         less = replace(door, followed=told)
-        if not opened:
-            return less
         run = Run(self, own, 5, door.name)
         found = run.through(node, None)
         silent = less.optional or not less.check  # Its words say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
@@ -252,7 +250,7 @@ class Strangers:
         if found.ends == "passes" and not (silent and unread):  # What it says itself stops nobody either, `if not user:` behind a dependency that makes up a guest.
             return replace(door, followed=told._replace(open=(*opened, does)))
         if silent:
-            return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful)))
+            return replace(door, followed=told._replace(doubtful=(*opened, *doubtful)))
         return replace(door, followed=told._replace(doubtful=(*doubtful, does))) if found.ends == "unsure" and not turns else less
 
 

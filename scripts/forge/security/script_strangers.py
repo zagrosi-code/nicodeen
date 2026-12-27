@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from .caller_checks import CHECK, CHECK_TEXT, OPTIONAL, PUBLIC, Followed, blank, settings
 from .project_code import Sources
 from .scanned_code import Answer, Code, blanked, short_code
-from .script_requests import HEARS, KEY, LEAVES, NO, NOBODY, Body
+from .script_requests import HEARS, KEY, LEAVES, NO, NOBODY, WHO, Body
 
 # A middleware of Express that has its request, response and next step named, and where what it does begins.
 TAKES = re.compile(r"\(\s*(?P<req>\w+)(?:\s*:[^,()]*)?,\s*(?P<res>\w+)(?:\s*:[^,()]*)?,\s*next(?:\s*:[^()]*)?\s*\)\s*(?::[^={]*)?(?:=>\s*\{?|\{)")
@@ -17,10 +17,12 @@ GOES, FAILED = re.compile(r"\bnext\(\s*\)"), re.compile(r"\bif\s*\(\s*(err\w*)\s
 PASSPORT = re.compile(r"\.authenticate\s*(?P<open>\()")  # `passport.authenticate("jwt", (error, user) => { … })(req, res, next)`, where only the function in it decides.
 HANDED_ON = re.compile(r"\)\s*\(\s*\w+\s*,\s*\w+\s*,\s*next\s*\)")
 CALLED = re.compile(r"\A\s*(?:export\s+)?(?:default\s+)?(?:(?:const|let|var|async\s+function|function)\s+[\w$]+|(?:module\.)?exports\.[\w$]+)")
+SETS = r"\.(?:locals|set|setHeader|header|cookie|clearCookie|on|once)\b"
 LOOKS = r"\??\.(?:\w+\??\.)*(?:get|header|is|accepts|param|on|once|set|setHeader|cookie|clearCookie|isAuthenticated|isUnauthenticated)\Z"
 # The function that answers: `(req, res) => …`, `({ user }, res) => …`, `req => …` or `list(req, res) { … }`.
 HEAD = re.compile(r"(?:\(\s*(?:(?P<req>[\w$]+)|(?P<parts>\{))[^()]*(?:\([^()]*\)[^()]*)*\)\s*(?::[^={;]*)?(?:=>|(?=\{))|(?<![\w$.])(?P<only>[\w$]+)\s*=>)\s*\{?")
 # The same of NestJS: what a guard writes over, and the one behind it, which turns a stranger away with an error and never says no.
+TOLD = re.compile(r"\s*(?:@(?P<how>\w+)\((?:[^()]|\([^()]*\))*\)\s*)+(?P<name>[\w$]+)")  # `@CurrentUser() user: User`
 GUARDS = re.compile(r"@UseGuards\((?P<names>(?:[^()]|\([^()]*\))*)\)")
 OVER, BASE = re.compile(r"(?<![\w.])(?P<how>handleRequest|canActivate)\s*(?:<[^()]*>\s*)?(?P<open>\()"), re.compile(r"\bclass\s+\w+\s+extends\s+([\w$]+)\s*(?:<[^{}()]*>\s*)?(?:implements\b[^{}()]*)?\{")
 BEHIND = re.compile(r"(?P<gives>\breturn[\s(]*+(?:await\b[\s(]*+)?)?\bsuper\s*\.\s*canActivate\([^()]*\)(?(gives)\)*(?:\s*as\s+[\w<>| ]+)?)")
@@ -33,15 +35,23 @@ STRATEGY = re.compile(r"[\"'`]|\{(?=[^{}]*\b(?:strateg(?:y|ies)|scope|access|mod
 @functools.lru_cache(4096)
 def _through(text: str) -> tuple[bool | None, Mapping[str, str | None]]:
     """Whether a middleware of Express lets everyone go on, None where only what it calls can tell, and what it leaves on the request."""
-    code = Code(text, ".ts")
-    if not (taken := TAKES.search(code.bare)):
-        return _made(text), {}
-    if not GOES.search(code.bare, taken.end()):
+    code, at, says, given = Code(text, ".ts"), 0, set(), {}
+    while taken := TAKES.search(code.bare, at):  # There are two in `if (options.disabled) return (req, res, next) => next(); return (req, res, next) => { … }`.
+        at = code.end(taken.end() - 1) if taken[0].endswith("{") else code.until(taken.end())
+        one, gives = _one(code, taken, at)
+        says, given = says | {one}, {name: gives.get(name) if given.get(name, gives.get(name)) == gives.get(name) else None for name in (*given, *gives)}
+    return (None if None in says and False not in says else says == {True}, given) if says else (_made(text), {})
+
+
+def _one(code: Code, taken: re.Match[str], ends: int) -> tuple[bool | None, Mapping[str, str | None]]:
+    """The same of one function that ends there."""
+    if not GOES.search(code.bare, taken.end(), ends):
         return False, {}
     req, res = taken["req"], taken["res"]
-    heard = next((heard for match in PASSPORT.finditer(code.bare, taken.end()) for start, _ in code.parts(match.start("open")) if (heard := HEARS.match(code.bare, start))), None)
-    turns = re.compile(rf"\bthrow\b|\b{res}\b(?!\.(?:locals|set|setHeader|header|cookie|clearCookie|on|once)\b)|\bnext\(\s*[^)\s]|\b(?:reject|assert)\w*\(")
-    body = Body(code, HANDED_ON.sub(blank, code.bare) if heard else code.bare, taken.end(), req, rf"(?:{req}|{res}){LOOKS}", {heard["error"]: NOBODY, heard["who"] or "": NO} if heard else {})
+    heard = next((heard for match in PASSPORT.finditer(code.bare, taken.end(), ends) for start, _ in code.parts(match.start("open")) if (heard := HEARS.match(code.bare, start))), None)
+    turns = re.compile(rf"\bthrow\b|\b{res}\b(?!{SETS})|\b{res}{SETS}[^;{{}}]{{0,300}}?\)\s*\.\s*(?:status|sendStatus|send|json|end|redirect|render)\b|\bnext\(\s*[^)\s]|\b(?:reject|assert)\w*\(")
+    text = blanked(code.bare, ends, len(code.bare))
+    body = Body(code, HANDED_ON.sub(blank, text) if heard else text, taken.end(), req, rf"(?:{req}|{res}){LOOKS}", {heard["error"]: NOBODY, heard["who"] or "": NO} if heard else {})
     fails = FAILED.search(body.text, body.begins)
     body.text = FAILED.sub(blank, body.text)
     given = body.gives(GOES)
@@ -63,11 +73,13 @@ def goes_on(text: str) -> bool | None:
 
 def passed(text: str, behind: Answer, ahead: Iterable[tuple[str, str]], answers: str, address: str) -> Followed:
     """The middlewares of a route that let everyone go on, or may do so, by the names in its call and by their code, which can stand in the call itself."""
-    whole, names, given = f"{text}\n{behind.front}", [], {}
+    whole, names, given, others = f"{text}\n{behind.front}", [], {}, []
     spans: dict[bool | None, list[tuple[int, int]]] = {True: [], None: []}
     for word, own in (*behind.ahead, *ahead):
         (says, gives), loose = _through(own), next((loose[2] for loose in settings(own, ".ts")), "")
-        if says is False or not (loose or CHECK.search(f"{word}\n{own}") or CHECK_TEXT.search(own)):
+        asks = CHECK.search(f"{word}\n{own}") or CHECK_TEXT.search(own)
+        if says is False or not (loose or asks):
+            others += [own] if not asks else []
             continue
         names.append(word or loose or own)
         given |= gives
@@ -77,6 +89,8 @@ def passed(text: str, behind: Answer, ahead: Iterable[tuple[str, str]], answers:
         if not any(first <= start < last for first, last in (*spans[True], *spans[None])):
             names.append(loose)
             spans[True].append((start, end))
+    if given and any(re.search(rf"(?:{'|'.join(map(re.escape, given))})\b", own) for own in others):  # `if (!req.customer) return res.redirect("/start")`, behind the one that looks for a customer.
+        spans[None], spans[True] = spans[True] + spans[None], []
     return _answered(Followed(tuple(spans[True]), tuple(spans[None]), short_code(", ".join(dict.fromkeys(names)))), answers, address, given)
 
 
@@ -88,10 +102,14 @@ def _answered(told: Followed, answers: str, address: str, given: Mapping[str, st
     names = {f".{name}": said for name, said in ((name.lstrip("."), said) for name, said in given.items())}
     if head["parts"]:
         names |= {key[2] or key[1]: given.get(f".{key[1]}", NOBODY) for start, end in code.parts(head.start("parts")) if (key := KEY.match(code.bare, start, end)) and (key[1] in ("user", "auth", "token") or f".{key[1]}" in given)}
-    why, may = Body(code, code.bare, head.end(), head["req"] or head["only"] or "(?!)", names=names, answers=True).set_apart(address)
+    return _judged(told, Body(code, code.bare, head.end(), head["req"] or head["only"] or "(?!)", names=names, answers=True), address)
+
+
+def _judged(told: Followed, body: Body, address: str) -> Followed:
+    why, may = body.set_apart(address)
     if why:
         return Followed(told.open + told.doubtful, asks=why)
-    return told._replace(open=(), doubtful=told.open + told.doubtful) if may else told
+    return told._replace(doubtful=told.open + told.doubtful) if may else told
 
 
 def asking_guards(sources: Sources, name: str, text: str, at: int) -> str:
@@ -99,8 +117,8 @@ def asking_guards(sources: Sources, name: str, text: str, at: int) -> str:
     return re.sub(r"\b[A-Z]\w*Guard\b", lambda word: "" if _lets_pass(sources, word[0], name, at) else word[0], text)
 
 
-def guarded(sources: Sources, name: str, text: str, at: int) -> Followed:
-    """The guards of NestJS above a method that let everyone pass, or may do so."""
+def guarded(sources: Sources, name: str, text: str, at: int, method: str, address: str) -> Followed:
+    """The guards of NestJS above a method that let everyone pass, or may do so, once the method has shown whether it asks itself who is there."""
     idle: list[str] = []
     spans: dict[bool | None, list[tuple[int, int]]] = {True: [], None: []}
     for marked in GUARDS.finditer(text):
@@ -112,7 +130,14 @@ def guarded(sources: Sources, name: str, text: str, at: int) -> Followed:
         else:
             for word, one in zip(words, says):
                 spans.get(one, []).append(word.span())
-    return Followed(tuple(spans[True]), tuple(spans[None]), ", ".join(dict.fromkeys(idle)))
+    told, code = Followed(tuple(spans[True]), tuple(spans[None]), ", ".join(dict.fromkeys(idle))), Code(method, ".ts")
+    last = len(code.bare.rstrip()) - 1
+    begins = next((match.end() for match in re.finditer(r"\{", code.bare) if code.end(match.start()) >= last), 0)
+    if not begins or not (told.open or told.doubtful):
+        return told
+    given = {match["name"]: match["how"] for start, end in code.parts(code.bare.find("(")) if (match := TOLD.match(code.bare, start, end))}
+    req = next((name for name, how in given.items() if how in ("Req", "Request")), "(?!)")
+    return _judged(told, Body(code, code.bare, begins, req, names={name: NOBODY for name, how in given.items() if re.match(WHO, how)}, answers=True), address)
 
 
 def _lets_pass(sources: Sources, word: str, name: str, at: int, further: int = 4) -> bool | None:

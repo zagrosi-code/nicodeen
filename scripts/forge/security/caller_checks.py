@@ -171,7 +171,7 @@ def _whose(text: str, given: set[str]) -> tuple[bool, bool]:
 class Followed(NamedTuple):
     """What became of a request without a sign-in that was followed through the code of a door. The places are those in its text and, one line behind that, in what stands in front of it."""
     open: tuple[tuple[int, int], ...] = ()  # What sounds like a check there and turns nobody away,
-    doubtful: tuple[tuple[int, int], ...] = ()  # and where nobody can tell from the project's own code.
+    doubtful: tuple[tuple[int, int], ...] = ()  # and where nobody can tell from the project's own code. What is in both lets on whom the function that answers may turn away.
     optional: str = ""  # What makes the sign-in optional, or may do so.
     asks: str = ""  # What turns a stranger away although no word in it says so.
 
@@ -206,8 +206,8 @@ class Door:
         if not self.check and told.asks:
             self.check = told.asks
         elif not self.check and told.doubtful:
-            self.check, loose = self._asked(suffix, told.open)
-            self.optional = self.optional if self.check else loose
+            self.check, loose = self._asked(suffix, tuple(span for span in told.open if span not in told.doubtful))
+            self.optional = self.optional if self.check or told.open else loose
         named = {name for match in PARAMETER.finditer(self.path) for name in match.groups() if name}
         takes, self.owner = _whose(self.text.replace(self.path, ""), named)
         # A middleware that signs someone in names them too: it only compares a record's owner if it is given the id of one.

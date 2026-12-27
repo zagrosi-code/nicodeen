@@ -430,8 +430,8 @@ def _classes(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 # What a method says about who may call it goes before what its class says with the same decorator, `@Authenticated({ public: true })`.
                 said = [re.escape(one[0].partition("(")[0]) for one in OPTIONAL.finditer(marks) if "(" in one[0]]
                 over = "" if PUBLIC.search(marks) else re.sub(rf"@(?:{'|'.join(said)})\b", "", code.text[slice(*held.span("marks"))]) if said else code.text[slice(*held.span("marks"))]
-                text = f"{over}\n{marks}{code.block(opening + 1 + member.end('marks'))}"
-                followed = _strangers.guarded(sources, name, text, held.start())
+                text = f"{over}\n{marks}{(method := code.block(opening + 1 + member.end('marks')))}"
+                followed = _strangers.guarded(sources, name, text, held.start(), method, paths[0] if paths else "")
                 yield from (Door(verb, path if verb.isupper() else path or member["name"], name, sources.line(name, mark.start()), text, followed=followed) for path in paths)
 
 

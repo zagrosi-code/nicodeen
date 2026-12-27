@@ -45,10 +45,14 @@ HARMLESS = re.compile(r"(?:if|for|while|switch|catch|function|return|await|async
                       rf"|.*\.(?:includes|trim|split|replace|startsWith|endsWith|toLowerCase|slice|substring|match|test|indexOf|join|map|filter|find|some|push|switchToHttp|getRequest|getResponse|getHandler|getClass)\Z|{FINDS}")
 THROWS = re.compile(r"(?i:jwt|jsonwebtoken|jose)\.\w*verify\w*\Z|jwtVerify\Z|(?:\w+\.)*verifyIdToken\Z")
 GIVES_NOBODY, HELPS = re.compile(rf"(?:jwt|jsonwebtoken)\.decode\Z|{FINDS}"), re.compile(rf"(?:[\w$]+\.)*[\w$]*(?i:{WORDS})[\w$]*\Z")  # `extractToken(req)`
+# Calls that turn nobody away in the function that answers, whatever they are given: they answer, go through a list or make something.
+LETS = re.compile(r"[\w$]*\??\.(?:json|send\w*|end|render|view|response|file|status|type|code|set|header|cookie|write)\Z|.*\.(?:forEach|every|reduce|flatMap|findIndex|sort|concat|has|get|set|add|then|catch|finally)\Z|(?:\w+\.)*[A-Z]\w*\Z|(?:reply|validationResult)\Z")
+FUNCTION, CHAINED = re.compile(r"=>|\bfunction\b"), re.compile(r"\)\s*(?P<name>\??\.\s*[\w$]+)\s*(?P<open>\()")  # `services.get(Orders).of(req.user)`
 # What a function answers whom it does not know: an error, or the way to the sign-in.
 QUIET = re.compile(r"\b(?i:console|\w*log\w*|winston)\s*\.\s*error\s*\(")  # It only writes a log.
 OBJECT = re.compile(r"(?:[(,\[=:?]|&&|\|\||\breturn)\s*\Z")  # What stands in front of the brackets of an object and not of a block.
 REFUSES = re.compile(r"\bthrow\b|\bBoom\.|\bauth\??\.error\b|(?i:redirect|\b4[0-2]\d\b|unauth|forbid|denied|deny|not.?allowed)|\b[eE]rror\w*\s*\(|\bnew\s+(?:\w+\.)*\w*Error\b|\berrors?[\"']?\s*:\s*(?:[\"'`](?![\"'`])|true\b|\d|new\b|\{|\[(?!\s*\]))|\b(?:success|ok)[\"']?\s*:\s*false\b|\breject\w*\(|\bnext\(\s*(?![)\s]|[\"'`]route)")
+SENT_ON = re.compile(r"(?i)redirect|errors?[\"']?\s*:")  # Everyone may be sent on, or get a page that has a place for errors.
 SIGNS_IN, ANSWERS = re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b"), re.compile(r"\breturn\b|\b\w+\s*\.\s*(?:json|send\w*|end|render|view|response|file|status|type|code)\s*\(|\breply\s*\(")
 
 
@@ -126,7 +130,7 @@ class Body:
     def __init__(self, code: Code, text: str, begins: int, req: str, looks: str = r"(?!)", names: Mapping[str, str | None] = {}, answers: bool = False) -> None:
         self.code, self.text, self.begins, self.req, self.looks = code, text, begins, req, looks
         self.loud = QUIET.sub(blank, code.bare)
-        self.own = _brings(req, answers)
+        self.own, self.helps = _brings(req, answers), re.compile(rf"\w*(?i:{WORDS})\w*\(\s*(?:{req})\s*\)")  # `getUser(req)`
         self.names: dict[str, str | None] = {f"{req}{name}" if name.startswith(".") else name: said for name, said in names.items() if name}
         self.told = {name for name in self.names if name}  # The names whose value hangs on who asks,
         self.parts: dict[str, str] = {}  # and those of a part of the request, `const { session } = req`.
@@ -201,18 +205,25 @@ class Body:
         if call := CALLS.match(bare, start, end):
             close, name = code.end(call.start("open")), re.sub(r"\s|\?(?=\.)", "", call["name"])
             given = self.value(call.end(), close, deep + 1) if name in ("Boolean", "String") else None
-            said = _says(_truth(given)) if name == "Boolean" else given if name == "String" and given == EMPTY else FAILS if THROWS.match(name) and "=>" not in bare[call.end():close] \
+            said = _says(_truth(given)) if name == "Boolean" else given if name == "String" and given == EMPTY else FAILS if self._fails(call, deep) and "=>" not in bare[call.end():close] \
                 else NOBODY if GIVES_NOBODY.match(name) and self.about(call.end(), close) or HELPS.match(name) and re.fullmatch(rf"\s*(?:{self.req})\s*", bare[call.end():close]) else None
             return self._on(said, close + 1, end)
         return None
 
+    def _fails(self, call: re.Match[str], deep: int = 0) -> bool:
+        """Whether a call ends with an error where nobody has signed in, `jwt.verify(token, KEY)` or `JSON.parse(req.cookies.user)`."""
+        return bool(THROWS.match(call["name"])) or call["name"] == "JSON.parse" and self.value(call.end(), self.code.end(call.start("open")), deep + 1) in (NOBODY, EMPTY)
+
     def _on(self, said: str | None, at: int, end: int) -> str | None:
         """What is left of a value behind `.trim()`, `[1]` and the like."""
+        part = False
         while link := LINK.match(self.code.bare, at, end):
             inside = link.start("open") + 1 if link["open"] else 0
             at = min(end, self.code.end(inside - 1) + 1) if inside else link.end()
             if link["open"] == "(":
+                said, part = said if part else None, False  # What a function gives, `tokenOf(req)`.
                 continue
+            part = bool(link["name"])
             if said in NONE:
                 if link["maybe"] or link["may"]:  # `req.user?.name.first`: the rest is not looked at.
                     return NOBODY
@@ -245,7 +256,7 @@ class Body:
     def about(self, start: int, end: int) -> bool:
         """Whether this looks at who asks."""
         named = (_prefixes(match[0]) for match in NAMED.finditer(self.code.bare, start, end))
-        return bool(self.own.search(self.code.text, start, end)) or any(not self.told.isdisjoint(name for name, _ in one) for one in named)
+        return bool(self.own.search(self.code.text, start, end) or self.helps.search(self.code.bare, start, end)) or any(not self.told.isdisjoint(name for name, _ in one) for one in named)
 
     # What such a request gets to.
     def _blank(self, start: int, end: int) -> None:
@@ -285,8 +296,9 @@ class Body:
             return
         elif said == FAILS:
             self.names.setdefault(name, NOBODY)
-        else:
-            self.names[name] = said if name not in self.names or self.names[name] == said or self._surely(match.start()) else None
+        else:  # Nobody can tell who is there behind `if (process.env.DEMO) req.user = { id: 1 };`.
+            before = self.names.get(name, said if not re.match(rf"(?:{self.req})\.", name) else NOBODY if self.own.match(name) else None)
+            self.names[name] = said if before == said or self._surely(match.start()) else None
         self.told |= {name} if told or not self._surely(match.start()) and any(start <= match.start() < end for start, end, _ in self.unsure) else set()
 
     def _take(self, opening: int, begins: int, end: int, told: bool) -> None:
@@ -393,8 +405,8 @@ class Body:
 
     def _left(self, start: int, end: int) -> list[tuple[re.Match[str], bool]]:
         """The calls between two places that may turn somebody away, each with whether it fails without a token."""
-        return [(match, bool(THROWS.match(match["name"]))) for match, heard in self.calls if start <= match.start() < end and not heard and not self._gone(match.start())
-                and not HARMLESS.match(match["name"]) and not re.match(self.looks, match["name"])]
+        calls = (match for match, heard in self.calls if start <= match.start() < end and not heard and not self._gone(match.start()) and not re.match(self.looks, match["name"]))
+        return [(match, fails) for match in calls if (fails := self._fails(match)) or not HARMLESS.match(match["name"])]
 
     def _attempts(self) -> None:
         """What fails in a `try` is caught. Then only what the `catch` does says whether such a request goes on, and it does nothing where nothing can fail."""
@@ -436,19 +448,27 @@ class Body:
     def set_apart(self, address: str) -> tuple[str, bool]:
         """The condition with which the function that answers turns such a request away, and whether it may do so where nobody can tell. The way to the sign-in is none at that `address`."""
         text = QUIET.sub(blank, self.text)
-        places = [match.start() for how in (REFUSES, *(() if SIGNS_IN.search(address) else (SIGNS_IN,))) for match in how.finditer(text, self.begins)]
+        ways = () if SIGNS_IN.search(address) else (SIGNS_IN,)
+        places = [(match.start(), bool(SENT_ON.match(match[0])) and not any(way.search(self.code.text, match.end(), self.code.until(match.end())) for way in ways)) for how in (REFUSES, *ways) for match in how.finditer(text, self.begins)]
         silent = not ANSWERS.search(text, self.begins)  # Such a request is answered nowhere.
 
-        def refuses(start: int, end: int) -> list[int]:
-            return [at for at in places if start <= at < end]
+        def refuses(start: int, end: int, alone: bool = True) -> list[int]:
+            return [at for at, sent in places if start <= at < end and (alone or not sent)]
 
         def surely(one: Apart) -> bool:
             before = [span for span in self.perhaps if one.start <= span[0] and self._answers(*span)]
-            return any(self._surely(at, one.start) and not any(end <= at for _, end in before) for at in refuses(one.start, one.end))
+            return any(self._surely(at, one.start) and not any(end <= at for _, end in before) for at in refuses(one.start, one.end, one.others or not one.rest))
 
         why = next((one.why for one in self.apart if surely(one)), "")
-        return short_code(why), self.trips(self.begins, len(text)) or any(refuses(start, end) for start, end, _ in self.unsure) or any(
+        return short_code(why), self.trips(self.begins, len(text)) or self._hands_on() or any(refuses(start, end) for start, end, _ in self.unsure) or any(
             one.others and (silent or ANSWERS.search(text, one.start, one.end)) or not one.rest and refuses(one.start, one.end) for one in self.apart)
+
+    def _hands_on(self) -> bool:
+        """Whether it gives the request, or who asks, to a function that may turn somebody away, `orders.of(req.user)`."""
+        chained = (call for call in CHAINED.finditer(self.text, self.begins) if not HARMLESS.match(call["name"]))
+        calls = (call for call in itertools.chain((call for call, _ in self._left(self.begins, len(self.text))), chained) if not LETS.match(call["name"]))
+        spans = (span for call in itertools.islice(calls, MOST) for span in self.code.parts(call.start("open")))
+        return any(not FUNCTION.search(self.code.flat(*span)) and (self.about(*span) or re.fullmatch(self.req, self.code.bare[slice(*span)].strip())) for span in spans)
 
     def gives(self, goes: re.Pattern[str]) -> dict[str, str | None]:
         """What it leaves on the request for the next function, by names with a dot in front: nobody where such a request never gets to what sets it, and not known behind a place where it `goes` on."""

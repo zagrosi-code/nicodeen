@@ -22,10 +22,11 @@ oauth = OAuth2PasswordBearer(tokenUrl="token", auto_error=False)
 SAFE = "\n\n@app.get(\"/x\")\ndef x(user=Depends(get_current_user)):\n    return {\"ok\": True}\n"
 BEARER = "HTTPBearer(auto_error=False)"
 HAPI = "const server = Hapi.server({ port: 3000 });\nserver.route({ method: 'GET', path: '/x', options: { %s, handler: %s } });\n"
-SHOWS = "(request) => page(request.auth.credentials)"
+SHOWS = "(request) => ({ name: request.auth.credentials?.name })"
 TRIES = HAPI % ("auth: { mode: 'try', strategy: 'session' }", SHOWS)
 NEST = ("import { AuthGuard } from '@nestjs/passport';\n\n@Injectable()\nexport class JwtGuard extends AuthGuard('jwt') {\n  %s\n}\n"
-        "@Controller('x')\nexport class Orders {\n  @UseGuards(JwtGuard)\n  @Get()\n  all(@Req() req) { return shown(req.user); }\n}\n")
+        "@Controller('x')\nexport class Orders {\n  @UseGuards(JwtGuard)\n  @Get()\n  all(@Req() req) { return req.user?.name; }\n}\n")
+LETS = "handleRequest(err, user) {\n    return user;\n  }"
 GUEST = "if who is None:\n    return {'name': 'guest'}\nreturn decode(who.credentials)"
 REFUSING = "\n\n@app.get('/x')\ndef x(user=Depends(get_current_user)):\n    if %s:\n        raise HTTPException(status_code=401)\n    return 1\n"
 READS_TOKEN = "const authenticate = (req, res, next) => {\n  const token = req.cookies.token;\n  if (!token) return %s;\n  req.user = jwt.verify(token, KEY);\n  next();\n};\n"
@@ -63,7 +64,7 @@ def answers(*lines, above=""):
     return needs("return who", route=f"\n\n\n{above}@app.get('/x')\nasync def x(user=Depends(get_current_user)):\n    {route}\n")
 
 
-def express(middleware, handler="(req, res) => res.json(shown(req.user))"):
+def express(middleware, handler="(req, res) => res.json(req.user?.name)"):
     return {"s.js": f"const app = express();\n{middleware}\napp.get('/x', authenticate, {handler});\n"}
 
 
@@ -103,13 +104,17 @@ OPEN = [
     ("a route that only writes a log", answers("if not user:", "    log.error('nobody')", "return 1"), f"get_current_user with {BEARER}"),
     ("a route that turns away only another user", answers("order = find(1)", "mine = user.get('id') if user else None", "if mine and order.owner not in (mine, 'guest'):", "    raise HTTPException(status_code=403)", "return order"), f"get_current_user with {BEARER}"),
     ("a page that sends users on", answers("if user:", "    return RedirectResponse('/home')", "return page()"), f"get_current_user with {BEARER}"),
+    ("a route that sends everyone on", answers("return RedirectResponse('/orders')"), f"get_current_user with {BEARER}"),
+    ("a route that asks for a cart", needs("return who", route="\n\n\n@app.get('/x')\ndef x(request: Request, user=Depends(get_current_user)):\n    if not request.session.get('cart'):\n        raise HTTPException(status_code=400)\n    return 1\n"), f"get_current_user with {BEARER}"),
     ("a router whose dependency asks nobody", {"app.py": API + "router = APIRouter(dependencies=[Depends(get_current_user)])\n\n\ndef get_current_user(who=Depends(bearer)):\n    return who\n\n\n@router.get('/x')\ndef x():\n    return 1\n"}, f"get_current_user with {BEARER}"),
     ("hapi tries", {"s.js": TRIES}, "mode: 'try'"),
     ("hapi takes one that is there", {"s.js": HAPI % ("auth: { strategies: ['session'], mode: 'optional' }", SHOWS)}, "mode: 'optional'"),
     ("hapi does not ask", {"s.js": HAPI % ("auth: false", SHOWS)}, "auth: false"),
-    ("Passport also takes nobody", {"s.js": "const app = express();\napp.get('/x', passport.authenticate(['jwt', 'anonymous'], { session: false }), (req, res) => res.json(shown(req.user)));\n"}, "'anonymous'"),
+    ("hapi does not ask and its function hands the request on", {"s.js": HAPI % ("auth: false", "(request) => orders.all(request)")}, "auth: false"),
+    ("hapi before version 17 shows who is there", {"s.js": HAPI % ("auth: { mode: 'try' }", "function (request, reply) { reply(request.auth.credentials || {}); }")}, "mode: 'try'"),
+    ("Passport also takes nobody", {"s.js": "const app = express();\napp.get('/x', passport.authenticate(['jwt', 'anonymous'], { session: false }), (req, res) => res.json(req.user?.name));\n"}, "'anonymous'"),
     ("Passport asks a function that goes on", express("const authenticate = (req, res, next) => {\n  passport.authenticate('jwt', (err, user) => {\n    if (err) return next(err);\n    req.user = user;\n    next();\n  })(req, res, next);\n};"), "authenticate"),
-    ("express-jwt goes on without a token", {"s.js": "const app = express();\napp.get('/x', expressjwt({ secret, algorithms: ['HS256'], credentialsRequired: false }), (req, res) => res.json(shown(req.auth)));\n"}, "credentialsRequired: false"),
+    ("express-jwt goes on without a token", {"s.js": "const app = express();\napp.get('/x', expressjwt({ secret, algorithms: ['HS256'], credentialsRequired: false }), (req, res) => res.json(req.auth?.name));\n"}, "credentialsRequired: false"),
     ("express-jwt is told so by a constant", {"s.js": f"const app = express();\n{LOOSE}app.get('/x', expressjwt(options), (req, res) => res.json(1));\n"}, "credentialsRequired: false"),
     ("a middleware that only loads", express("const authenticate = (req, res, next) => {\n  const token = req.cookies.token;\n  if (token) req.user = decode(token);\n  next();\n};"), "authenticate"),
     ("one that goes on without a token", express("const authenticate = (req, res, next) => {\n  const token = req.headers.authorization;\n  if (!token) return next();\n  if (!known(token)) return res.status(401).end();\n  next();\n};"), "authenticate"),
@@ -132,6 +137,7 @@ OPEN = [
     ("one in a chain", {"s.js": "const app = express();\n" + READS_TOKEN % "next()" + "app.route('/x').all(authenticate).get((req, res) => res.json(1));\n"}, "authenticate"),
     ("a route that shows a guest less", shows("const mine = req.currentUser ? orders.of(req.currentUser.id) : [];", "res.render('home', { mine, error: null });"), "authenticate"),
     ("a route that sends a user on", shows("if (req.currentUser) return res.redirect('/orders');", "res.render('start');"), "authenticate"),
+    ("a route that turns some users away and sends everyone on", shows("if (req.currentUser?.banned) return res.status(403).end();", "res.redirect('/orders');"), "authenticate"),
     ("a route that finds nothing", shows("const order = orders.get(req.params.id);", "if (!order) return res.status(404).end();", "res.json({ order, user: req.currentUser });"), "authenticate"),
     ("a route that sends a user on and then finds nothing", shows("if (req.currentUser) return res.redirect('/');", "const one = users.get(req.body.name);", "if (!one) return res.status(404).end();", "res.json(one);"), "authenticate"),
     ("a route that only writes a log", shows("if (!req.currentUser) {", "  console.error('nobody');", "}", "res.json(1);"), "authenticate"),
@@ -140,7 +146,7 @@ OPEN = [
     ("one that asks Directus who it is", asks("if (!req.accountability?.user) return next();", "await validateAccess(req.accountability);", "next();"), "authenticate"),
     ("hapi shows a guest its page", {"s.js": HAPI % ("auth: { mode: 'try' }", "(request, h) => { if (request.auth.isAuthenticated) { return h.redirect('/orders'); } return h.view('start'); }")}, "mode: 'try'"),
     ("Clerk only reads who signed in", {"s.ts": "const app = express();\napp.get('/x', clerkMiddleware(), (req, res) => res.json(1));\n"}, "clerkMiddleware()"),
-    ("a guard of NestJS that takes nobody", {"a.ts": NEST % "handleRequest(err, user) {\n    return user;\n  }"}, "JwtGuard"),
+    ("a guard of NestJS that takes nobody", {"a.ts": NEST % LETS}, "JwtGuard"),
     ("one that only says yes", {"a.ts": NEST % "canActivate() {\n    return true;\n  }"}, "JwtGuard"),
     ("one that asks and lets a failure go on", {"a.ts": NEST % "async canActivate(context) {\n    try {\n      return (await super.canActivate(context)) as boolean;\n    } catch {\n      return true;\n    }\n  }"}, "JwtGuard"),
     ("one that asks as its base does and takes nobody", {"a.ts": NEST % "canActivate(context) {\n    return super.canActivate(context);\n  }\n  handleRequest(err, user) {\n    return user || null;\n  }"}, "JwtGuard"),
@@ -168,6 +174,11 @@ CLOSED = [
     ("the route that trips in a text", answers("return {'hello': f'hi {user.name}'}"), "user.name"),
     ("the route that trips in a sum", answers("return 'hi ' + user['name']"), "user['name']"),
     ("a socket that is closed", {"app.py": needs("return who", route="")["app.py"] + "\n\n@app.websocket('/x')\nasync def x(websocket: WebSocket, user=Depends(get_current_user)):\n    if user is None:\n        await websocket.close(code=1008)\n        return\n    await websocket.accept()\n"}, "websocket.close(code=1008)"),
+    ("one whose token is an empty text", needs("try:\n    return jwt.decode(token, KEY)\nexcept jwt.PyJWTError:\n    raise HTTPException(status_code=401)", "token: str = Cookie('')"), "Depends(get_current_user)"),
+    ("one whose users have a key each", needs("try:\n    return USERS[token]\nexcept KeyError:\n    raise HTTPException(status_code=401)", "token=Depends(oauth)"), "Depends(get_current_user)"),
+    ("one that makes a number of nobody", needs("try:\n    return int(user)\nexcept (TypeError, ValueError):\n    raise HTTPException(status_code=401)", "user=Cookie(None)"), "Depends(get_current_user)"),
+    ("one whose claims are empty", needs("claims = decode(token) if token else {}\nif claims.get('sub') is None:\n    raise HTTPException(status_code=401)\nreturn claims", "token=Depends(oauth)"), "Depends(get_current_user)"),
+    ("one that refuses once nothing has failed", needs("try:\n    user = SESSIONS.get(who)\nexcept Exception:\n    log('no store')\nelse:\n    if not user:\n        raise HTTPException(status_code=401)\n    return user"), "Depends(get_current_user)"),
     ("one that finds no key", needs("for key in KEYS:\n    if who and key == who.credentials:\n        break\nelse:\n    raise HTTPException(status_code=401)\nreturn who"), "Depends(get_current_user)"),
     ("a second dependency that refuses", needs("return who", route="\n\n\ndef by_password(who=Depends(HTTPBasic())):\n    return who" + SAFE.replace("(user=", "(one=Depends(by_password), user=")), "HTTPBasic"),
     ("one in front of a route that may refuse", needs("return who", route="\n\n\n@app.get('/x', dependencies=[Depends(HTTPBasic())])\ndef x(user=Depends(get_current_user)):\n    if not orders.get(user).shared:\n        raise HTTPException(status_code=401)\n    return 1\n"), "HTTPBasic"),
@@ -197,8 +208,14 @@ CLOSED = [
     ("one that takes a part of the request", asks("const { session } = req;", "if (!session.user) return res.redirect('/login');", "next();"), "authenticate"),
     ("one whose text has no parts", asks("const parts = (req.headers.authorization || '').split(' ');", "if (parts.length !== 2) return res.sendStatus(401);", "next();"), "authenticate"),
     ("one that only goes on with the right key", asks("const token = req.cookies.token;", "if (token) {", "  req.user = jwt.verify(token, KEY);", "  next();", "} else {", "  res.sendStatus(401);", "}"), "authenticate"),
+    ("one that makes up a user for development", asks("if (process.env.DEV) req.user = { id: 1 };", "if (!req.user) return res.sendStatus(401);", "next();"), "authenticate"),
+    ("one that a setting switches off", {"s.js": "const app = express();\nfunction authenticate(options) {\n  if (options.off) return (req, res, next) => next();\n  return (req, res, next) => {\n    if (!req.cookies.token) return res.sendStatus(401);\n    next();\n  };\n}\napp.get('/x', authenticate({ off: false }), (req, res) => res.json(1));\n"}, "authenticate"),
+    ("one with a function for the token", asks("const tokenOf = (one) => one.cookies.token;", "const token = tokenOf(req);", "if (!token) return res.sendStatus(401);", "next();"), "authenticate"),
+    ("one that clears the cookie first", asks("users.find(req.cookies.token).then((user) => {", "  if (!user) return res.clearCookie('token').redirect('/login');", "  next();", "});"), "authenticate"),
+    ("one that reads a text that is not there", asks("try {", "  req.user = JSON.parse(req.cookies.user);", "} catch {", "  return res.redirect('/login');", "}", "next();"), "authenticate"),
     ("one that is no call of Passport", {"s.js": "const app = express();\n" + READS_TOKEN % "res.sendStatus(401)" + "app.get('/x', authenticate((err, user) => 1), (req, res) => res.json(1));\n"}, "authenticate"),
     ("the route that answers with 404", shows("if (!req.currentUser) return res.status(404).end();", "res.json(1);"), "if (!req.currentUser)"),
+    ("the route that looks for the user itself", shows("const user = await getUser(req);", "if (!user) return res.status(404).end();", "res.json(user.orders);"), "if (!user)"),
     ("the route that throws", shows("const user = req.currentUser;", "if (!user) throw new Error('who?');", "res.json(1);"), "if (!user)"),
     ("the route that refuses at last", shows("if (req.currentUser) return res.json(1);", "if (!orders.has(req.params.id)) return res.status(404).end();", "res.status(403).end();"), "if (req.currentUser)"),
     ("the route that asks Auth0", shows("if (!req.oidc.isAuthenticated()) return res.redirect('/login');", "res.json(1);"), "if (!req.oidc.isAuthenticated())"),
@@ -212,6 +229,7 @@ CLOSED = [
     ("the route in another file", {"s.js": "const { orders } = require('./orders');\nconst app = express();\n" + READS_TOKEN % "next()" + "app.get('/x', authenticate, orders);\n", "orders.js": "exports.orders = async (req, res) => {\n  if (!req.user) return res.status(404).end();\n  res.json(1);\n};\n"}, "if (!req.user)"),
     ("hapi before version 17", {"s.js": HAPI % ("auth: { mode: 'try' }", "function (request, reply) { if (!request.auth.credentials) { return reply(Boom.notFound()); } reply(1); }")}, "if (!request.auth.credentials)"),
     ("a guard of NestJS that refuses", {"a.ts": NEST % "handleRequest(err, user) {\n    if (err || !user) throw err || new UnauthorizedException();\n    return user;\n  }"}, "UseGuards(JwtGuard)"),
+    ("a method of NestJS that finds nobody", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@CurrentUser() user) {\n    if (!user) throw new NotFoundException();\n    return 1;\n  }")}, "if (!user)"),
     ("one that takes nobody and then refuses", {"a.ts": NEST % "handleRequest(err, user) {\n    return user;\n  }\n  async canActivate(context) {\n    await super.canActivate(context);\n    if (!context.getRequest().user) return false;\n    return true;\n  }"}, "UseGuards(JwtGuard)"),
     ("one that asks and then says yes", {"a.ts": NEST % "async canActivate(context) {\n    await super.canActivate(context);\n    return true;\n  }"}, "UseGuards(JwtGuard)"),
     ("Starlette asks", {"app.py": STARLETTE % "'authenticated'"}, "@requires('authenticated')"),
@@ -222,6 +240,11 @@ CLOSED = [
 UNSURE = [
     ("nobody is handed to code out of reach", needs("return who", route=SAFE.replace("{\"ok\": True}", "vault.show(user)")), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
     ("a function out of reach may refuse", needs("return vault.whoever(who)"), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
+    ("a route behind one that only sounds like a check", needs("return vault.whoever(who)", route=SAFE.replace("return {\"ok\": True}", "return permission_service.shown(user)")), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
+    ("a route that asks for a role", answers("require_role('admin')", "return 1"), "require_role", f"get_current_user with {BEARER}"),
+    ("a route that asks for a secret", needs("return who", route="\n\n\n@app.get('/x')\ndef x(body: Deploy, user=Depends(get_current_user)):\n    if body.secret != settings.SECRET:\n        raise HTTPException(status_code=403)\n    return 1\n"), "!= settings.SECRET", f"get_current_user with {BEARER}"),
+    ("one that turns away whoever comes too often", needs("if limits.hit():\n    raise HTTPException(status_code=429)\nreturn who"), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
+    ("a scheme of the project with a switch", {"app.py": API + "\n\nclass ByCookie(OAuth2):\n    async def __call__(self, request: Request):\n        token = request.cookies.get('token')\n        if not token and self.auto_error:\n            raise HTTPException(status_code=401)\n        return token\n\n\nby_cookie = ByCookie(auto_error=False)\n\n\ndef get_current_user(token=Depends(by_cookie)):\n    return token" + SAFE}, "Depends(get_current_user)", "get_current_user with ByCookie(auto_error=False)"),
     ("nobody goes through a helper", needs("return who", route="\n\n\nasync def retried(what, *args):\n    return await what(*args)" + SAFE.replace("return {\"ok\": True}", "return retried(load, user)")), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
     ("a class of the project gets nobody", needs("return who", route="\n\n\nclass Chat:\n    def __init__(self, user):\n        self.user = user" + SAFE.replace("return {\"ok\": True}", "return Chat(user).start()")), "Depends(get_current_user)", f"get_current_user with {BEARER}"),
     ("a middleware calls code out of reach", express("const authenticate = async (req, res, next) => {\n  req.user = await users.current(req);\n  next();\n};"), "authenticate", "authenticate"),
@@ -233,6 +256,10 @@ UNSURE = [
     ("one that lets on whom a key names", asks("const key = req.get('x-api-key');", "if (key === settings.key) next();"), "authenticate", "authenticate"),
     ("a finder that may throw", asks("req.user = await users.findOrThrow({ token: req.cookies.token });", "next();"), "authenticate", "authenticate"),
     ("a route that trips over nobody", shows("res.json(orders.of(req.currentUser.id));"), "authenticate", "authenticate"),
+    ("a route that hands on who asks", shows("res.json(orders.of(req.currentUser));"), "authenticate", "authenticate"),
+    ("a route that hands on the request", shows("res.json(viewer(req).orders);"), "authenticate", "authenticate"),
+    ("a route that hands on who asks in a chain", shows("res.json(await services.get(Orders).of(req.currentUser));"), "authenticate", "authenticate"),
+    ("one behind another that turns away", {"s.js": "const app = express();\nconst authenticate = (req, res, next) => {\n  req.customer = req.session.customer;\n  next();\n};\nconst needsCustomer = (req, res, next) => {\n  if (!req.customer) return res.redirect('/start');\n  next();\n};\napp.get('/x', authenticate, needsCustomer, (req, res) => res.json(1));\n"}, "authenticate", "authenticate"),
     ("a route that takes nobody apart", shows("const { id } = req.currentUser;", "res.json(orders.of(id));"), "authenticate", "authenticate"),
     ("a route behind one that names a guest too late", express("const authenticate = async (req, res, next) => {\n  try {\n    req.user = await User.findOne({ token: req.cookies.token });\n    return next();\n  } catch {\n    req.user = null;\n  }\n  req.user = { guest: true };\n  next();\n};", "(req, res) => {\n  if (!req.user) throw new Error('who?');\n  res.json(1);\n}"), "authenticate", "authenticate"),
     ("a route that trips behind a library", {"s.js": f"const app = express();\n{LOOSE}app.get('/x', expressjwt(options), (req, res) => res.json(orders.of(req.auth.sub)));\n"}, "expressjwt()", "credentialsRequired: false"),
@@ -245,6 +272,8 @@ UNSURE = [
     ("a route that refuses in a loop", shows("if (req.currentUser) return res.json(1);", "for (const name of req.body.names) {", "  if (!names.ok(name)) return res.status(400).end();", "}", "res.json(2);"), "authenticate", "authenticate"),
     ("a route that answers strangers first", shows("if (!req.currentUser) {", "  return res.json([]);", "}", "res.json(orders.all());"), "authenticate", "authenticate"),
     ("a route that refuses whom a record is not for", shows("const order = orders.get(req.params.id);", "if (order.owner !== req.currentUser?.id) return res.status(404).end();", "res.json(order);"), "authenticate", "authenticate"),
+    ("a method of NestJS that trips over nobody", {"a.ts": (NEST % LETS).replace("req.user?.name", "orders.of(req.user.id)")}, "UseGuards(JwtGuard)", "JwtGuard"),
+    ("a method of NestJS that hands on who asks", {"a.ts": (NEST % LETS).replace("@Req() req) { return req.user?.name; }", "@CurrentUser() user) { return this.orders.of(user); }")}, "UseGuards(JwtGuard)", "JwtGuard"),
     ("a guard of NestJS calls code out of reach", {"a.ts": NEST % "handleRequest(err, user) {\n    return this.users.checked(user);\n  }"}, "UseGuards(JwtGuard)", "JwtGuard"),
     ("a setting decides", {"app.py": API.replace("HTTPBearer(auto_error=False)", "HTTPBearer(auto_error=settings.strict)") + "\n\n@app.get('/x')\ndef x(who=Depends(bearer)):\n    return 1\n"}, "HTTPBearer", "bearer with HTTPBearer(auto_error=settings.strict)"),
     ("hapi goes by a setting", {"s.js": HAPI % ("auth: { mode: local ? 'try' : 'required' }", "(request) => 1")}, "auth: { mode: local ? 'try' : 'required' }", "mode: local ? 'try' : 'required'"),
@@ -294,9 +323,9 @@ def test_the_report_says_what_lets_everyone_through(forge, scan):
     ({"s.js": "const app = express();\n" + READS_TOKEN % "res.status(401).end()" + "app.use('/api', authenticate);\n"}, ["authenticate, for /api"]),
     ({"auth.js": READS_TOKEN % "next()" + "module.exports = { authenticate };\n", "s.js": "const { authenticate } = require('./auth');\nconst router = express.Router();\nrouter.use(authenticate);\n"}, []),
     ({"s.js": "const app = express();\n" + READS_TOKEN % "next()" + "app.use(authenticate, requireLogin);\n"}, ["requireLogin"]),
-    ({"main.ts": NEST % "handleRequest(err, user) { return user; }" + "app.useGlobalGuards(new JwtGuard());\n"}, []),
+    ({"main.ts": NEST % LETS + "app.useGlobalGuards(new JwtGuard());\n"}, []),
     ({"main.ts": NEST % "" + "app.useGlobalGuards(new JwtGuard());\n"}, ["JwtGuard"]),
-    ({"main.ts": NEST % "handleRequest(err, user) { return user; }" + "@Module({ providers: [{ provide: APP_GUARD, useClass: JwtGuard }] })\nexport class App {}\n"}, []),
+    ({"main.ts": NEST % LETS + "@Module({ providers: [{ provide: APP_GUARD, useClass: JwtGuard }] })\nexport class App {}\n"}, []),
     (needs("return who", route="\n\nrouter = APIRouter(dependencies=[Depends(get_current_user)])\n"), []),
     (needs("return who", "who=Depends(strict)", "\n\nrouter = APIRouter(dependencies=[Depends(get_current_user)])\n"), ["Depends(get_current_user)"]),
     (needs("return who", route="\n\napp.include_router(\n    orders.router,\n    dependencies=[Depends(get_current_user), Depends(require_admin)],\n)\n"), ["Depends(require_admin)"]),
@@ -306,7 +335,7 @@ def test_a_check_in_front_of_several_doors_asks_as_well(scan, files, shared):
 
 
 LONG = needs("if who is None:\n    return None\nreturn decode(who.credentials)")["app.py"]
-GUARD = NEST % "handleRequest(err, user) {\n    return user;\n  }"
+GUARD = NEST % LETS
 LOOKS = asks("const token = req.headers.authorization;", "if (!token) return next();", "next();")["s.js"]
 
 
@@ -314,7 +343,7 @@ LOOKS = asks("const token = req.headers.authorization;", "if (!token) return nex
     ("app.py", LONG, "    if who is None", "".join(f"    if user.get('a{number}'):\n        user = seen(user, 'a{number}')\n" for number in range(400))),
     ("s.js", LOOKS, "  if (!token)", "".join(f"  if (req.get('a{number}') && token) {{\n    req.a{number} = seen(token) || req.a{number};\n  }}\n" for number in range(400))),
     ("a.ts", GUARD, " user;", " " * 40_000),
-    ("s.js", TRIES.replace("page(", "page(\n("), "request.auth.credentials", "(" * 4_000),
+    ("s.js", TRIES.replace("name: ", "name: page(\n("), "request.auth.credentials", "(" * 4_000),
 ], ids=["a dependency", "a middleware", "blanks behind a return", "brackets that never close"])
 def test_twice_the_code_takes_about_twice_the_time(scan, name, text, at, more):
     took = []
