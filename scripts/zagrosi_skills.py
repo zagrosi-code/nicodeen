@@ -363,7 +363,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "423b4a54f0f71a13c0231d877ff6189b20530f6d0a6a357bd8ad99e7b766a97f",
     "forge/detached/sources.py": "b24561393329dc21d5e68f92c9e5d91bf2ff03c15e487f2e46852a3aa14187b9",
-    "forge/detached/test_hashes.py": "ff0a0794b055f6e3991368128b73b520e1aa896606f5d202fca8d67015af085e",
+    "forge/detached/test_hashes.py": "56a034e89cb4faa2c038a34d1ab07b9dd5ea529d119ff788c420090caa02a720",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "0483a8a61c34add850a872717590575409db24813af947bf78ab03852130287f",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",
@@ -791,11 +791,24 @@ def light_run(raw_args: list[str]) -> bool:
     return raw_args[:2] == ["hooks", "run"] and len(raw_args) > 2 and raw_args[2] in LIGHT_HOOKS
 
 
-def guard_unavailable() -> int:
+def guard_unavailable(deadline: float = 20.0) -> int:
     """The guard's answer while the runtime fails its integrity check: a deny for every PreToolUse call, so a
-    changed install never lets calls through unchecked, and nothing for other events. It logs nothing."""
+    changed install never lets calls through unchecked, and nothing for other events. It logs nothing. A host may leave
+    its input open, and lets a call through when a hook takes too long, so what came within `deadline` seconds counts."""
+    import threading
+
+    # Past Python's own buffer, as `hook_calls.read_event` reads: Python ends with an error while a thread waits in that.
+    raw, stream = bytearray(), getattr(sys.stdin.buffer, "raw", sys.stdin.buffer)
+
+    def read() -> None:
+        while len(raw) <= GUARD_INPUT_LIMIT and (part := stream.read(65536)):
+            raw.extend(part)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(deadline)
     try:
-        event = json.loads(sys.stdin.buffer.read(GUARD_INPUT_LIMIT + 1))
+        event = json.loads(bytes(raw))
     except ValueError:  # Unreadable input is denied, as the guard denies it.
         event = None
     fields = event if isinstance(event, dict) else {}
