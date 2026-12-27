@@ -153,7 +153,7 @@ TEST_MANIFEST = {
     "test_issue_source.py": "ade0eff6c7b23f0aa86d2eec23474aa4c1555d4dc1d38fc8eaa9fe1b76108757",
     "test_issues.py": "82c6bf699775abe52e59d9c02f45d69c4f92ff96c387e56e6e7108585cab25e6",
     "test_journey_review.py": "d7f156fb9f62801aa341b18471ddbefca09f7d4706004bdc89096313988a3420",
-    "test_large_projects.py": "bf2ba28fca9d0aaf5cbc7309be88e28d22b6234eef4f8f370b0d7fb827acee9e",
+    "test_large_projects.py": "02475810f61337576d84a312a78d426177d8d0d9109d1c2ac0dae5fe73bf3be6",
     "test_leftovers.py": "5f08717741ea6c7e5fd0f77025f50942cf39b8e33efdb5a4dfcb6aba0d4f2abf",
     "test_lessons.py": "a2c1fa7984bdbfbbab9b27268939aaf5ab2a30887dc828f09b2087d122648458",
     "test_lessons_store.py": "554a39cd1fc70c702454b65fe7b299aac3d3626a25f391e24644d08af44c70bf",

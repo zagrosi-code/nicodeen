@@ -105,8 +105,9 @@ def mixed(tmp_path):
 def test_a_comparison_keeps_code_and_what_changed(forge, mixed, head):
     snapshots = forge.change_snapshot
     read = snapshots.read(mixed, "HEAD~2"), snapshots.read(mixed, head)
+    programs = snapshots.as_told(mixed, *read).executable  # Windows keeps no execute bit on disk.
     changed = {name for name in read[0].files.keys() | read[1].files.keys() if read[0].files.get(name) != read[1].files.get(name)
-               or (name in read[0].executable) != (name in read[1].executable)}
+               or (name in read[0].executable) != (name in programs)}
     assert changed > {"data/edited.bin", "data/grown.bin", "data/gone.bin", "data/new.bin", "lib/area_0/part_1.py"}
     for whole in (False, True):
         for kept, side in zip(snapshots.compare(mixed, "HEAD~2", head, whole=whole), read):

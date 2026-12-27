@@ -385,13 +385,13 @@ def compare(root: Path, base: str, head: str | None, *, whole: bool = False) -> 
     """Both sides of a diff. Unless they are wanted `whole`, they keep only code and what changed, so that a project with
     more pictures and data than memory holds can still be compared."""
     (before, old), (after, new) = _listed(root, base), _listed(root, head)
-    after = as_told(root, before, after)  # A mode that only the index knows of is a change as well.
+    programs = as_told(root, before, after).executable  # A mode that only the index knows of is a change as well.
     like = before.revision
     before.names = {name: _named(file, like) for name, file in old.items()}
 
     def changed(name: str, file: _File) -> bool:
         return (name not in old or file.link or old[name].link or old[name].size != file.size
-                or (name in before.executable) != (name in after.executable) or _named(file, like) != before.names[name])
+                or (name in before.executable) != (name in programs) or _named(file, like) != before.names[name])
 
     kept = {name: file for name, file in new.items() if whole or file.code or changed(name, file)}
     after.files = _contents(root, kept)
