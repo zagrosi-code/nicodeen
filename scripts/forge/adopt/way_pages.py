@@ -32,7 +32,7 @@ TAG_END = re.compile(r"[{>]")
 GIVEN = re.compile(r"(?<![\w-])path\s*=\s*(?P<value>[\"'`{])")
 SHOWN = re.compile(r"(?<![\w-])(?:element|[cC]omponent|render|lazy)\s*=")
 BELOW = re.compile(r"\s*(?:\{[^{}]*\}\s*)*<\w*Route\b")
-KEY = re.compile(r"(?<![\w$.])(?:path[\"']?\s*:(?!\s*(?:\{|\[?\s*(?:PropTypes|(?:[\w$]+\.)*[sS]tring)\b))(?P<name>\s*[\w$]+(?=\s*(?:[,}]|=(?![=>]))))?|index[\"']?\s*:\s*true\b)")  # A type has `path: string`, what a component takes `path: String`, and a row of a list `index: number`.
+KEY = re.compile(r"(?<![\w$.])(?:path[\"']?\s*:(?!\s*+(?:\{|\[?\s*+(?:PropTypes|(?:[\w$]+\.)*[sS]tring)\b))(?P<name>\s*[\w$]+(?=\s*(?:[,}]|=(?![=>]))))?|index[\"']?\s*:\s*true\b)")  # A type has `path: string`, what a component takes `path: String`, and a row of a list `index: number`.
 TAKEN = re.compile(r"\s*(?:of\b|(?::(?:[^(){};=\n]|\{[^{}]*\})*+)?=(?![=>]))")  # What follows `{ path: at, component }` where it only takes both out of something: `= props`, `: Props = props`, `of places`.
 BODY = re.compile(r"\s*(?::\s*(?:[\w$][^(){};=]*|\{[^{}]*\}\s*))?(?:=>|\{)")  # And what follows the brackets around what a function takes.
 ANSWERS = {"element", "Component", "component", "components", "lazy", "loadComponent", "loadChildren"}
