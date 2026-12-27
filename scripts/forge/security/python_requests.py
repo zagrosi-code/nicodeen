@@ -17,7 +17,7 @@ NOBODY, PERHAPS, GUEST, NOTHING, EMPTY, SOME, REQUEST, SENT, COOKIES, ANY = "nob
 FALSE, TOLD = (NOBODY, NOTHING, EMPTY), (NOBODY, PERHAPS, GUEST, REQUEST, SENT, COOKIES)
 APART = "(apart)"  # Beside the values, whether only such a request gets to a place, `if not user:`, which is SOME, or others may as well, PERHAPS.
 WHO = re.compile(r"(?i)auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature|\bsid|log_?in\b")
-NOBODYS = re.compile(r"(?i)author(?!i)|key(?:words?|board)|(?:idempotency|cache|sort|object|storage)[-_]?key|(?:page|next|continuation|max)[-_]?tokens?|user[-_]?agent"
+NOBODYS = re.compile(r"(?i)author(?!i)|key(?:words?|board)|(?<![\w-])(?=[\w-]*(?:[cx]srf|captcha))[\w-]+|(?:idempotency|cache|sort|object|storage)[-_]?key|(?:page|next|continuation|max|reset|invite|invitation|unsubscribe)[-_]?tokens?|user[-_]?agent"
                      r"|(?:session|cookies)(?:\.\w+\(|\[)\s*['\"][^'\"]*(?:cart|basket|csrf|xsrf|lang|locale|theme|flash|messages|currency|consent)[^'\"]*")  # They only sound so.
 SECRETS = {"Query": re.compile(r"(?i)auth|token|api[-_]?key|jwt|credential|bearer|secret|signature"), "Header": re.compile(r"(?i)auth|token|key|jwt|credential|bearer|secret|signature|session")}
 ASKS = re.compile(r"(?i)auth|token|user|credential|permission|login|signature")
@@ -136,7 +136,7 @@ class Run:
             return REQUEST
         alias = keyword(call, "alias") if call else None
         said = NOBODYS.sub("", f"{one.arg} {written(alias) if alias else ''}")
-        if name in ("Header", "Cookie", "Query") and (name == "Cookie" or WHO.search(said)):
+        if name in ("Header", "Cookie", "Query") and WHO.search(said):
             fallback = default if default is not call else call.args[0] if call.args else keyword(call, "default")
             if not (fallback is None or isinstance(fallback, ast.Constant) and fallback.value is Ellipsis):
                 self.made.add(one.arg)
