@@ -38,7 +38,7 @@ _Line = tuple[int, frozenset[str], frozenset[str]]  # Its number, the keys above
 
 
 class _Origin(NamedTuple):
-    """Something new that a command may go by: the changed file, the place in it, and for a variable its name and the values that may only have moved: those that it has where no line set it before, or had where none does any more."""
+    """Something new that a command may go by: the changed file, the place in it, and for a variable its name and the values that it has now, or had where no line sets it any more."""
 
     file: str
     place: str
@@ -329,7 +329,7 @@ class _Flow(_names.Files):
             for variable in sorted(self.needed) if touched else ():
                 rows, before = file.rows(variable), {text for _, text in old.rows(variable)}
                 if fresh := [row for row in rows if row[1] not in before]:
-                    yield name, variable, True, _Origin(name, file.place(fresh[0][0]), variable, frozenset(() if before else (text for _, text in fresh)))
+                    yield name, variable, True, _Origin(name, file.place(fresh[0][0]), variable, frozenset(text for _, text in fresh))
                 elif before and not rows:
                     yield name, variable, True, _Origin(name, name, variable, frozenset(before), True)
                 elif file.last(variable) - old.last(variable):  # Without the last line, one above it counts again.
@@ -399,9 +399,9 @@ class _Flow(_names.Files):
         return found
 
     def moved(self, origin: _Origin, name: str) -> bool:
-        """Whether a file got the same values before from any other one, or still gets from another one what this one no longer says."""
+        """Whether a file got the same values before from any other one, or still gets from another one what this one no longer says. Where there is a further value, nobody knows which of them counted."""
         flow = self if origin.gone else self.past
-        return bool(origin.values) and origin.values <= {text for other in flow.around if name in flow.reached(other) for one in flow.upstream(other)
+        return bool(origin.values) and origin.values == {text for other in flow.around if name in flow.reached(other) for one in flow.upstream(other)
                                                          if one != origin.file or not origin.gone for _, text in flow.file(one).rows(origin.name)}
 
     def sure(self, origin: _Origin, name: str, line: int, one: _beside.Install) -> bool:
