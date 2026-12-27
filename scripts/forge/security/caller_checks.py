@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, NamedTuple
 
 from ..core import redaction as _redaction
 from ..testing import line_mutants as _line_mutants
-from .scanned_code import Code, hashed, short_code
+from .scanned_code import Code, blanked, hashed, short_code
 
 CHANGES = re.compile(r"POST|PUT|PATCH|DELETE|ALL|action|mutation|command|form|message|onRequest|createServerFn", re.IGNORECASE)
 
@@ -148,13 +148,6 @@ def blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match[0])
 
 
-def _without(text: str, places: Iterable[tuple[int, int, str]]) -> str:
-    """The text with blanks in these places."""
-    for start, end, _ in places:
-        text = text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
-    return text
-
-
 def _idle(match: re.Match[str]) -> str:
     """Blanks for a function of Python inside another one that nothing there names, so that it never runs."""
     above, text = match.string[:match.start()], match.string
@@ -230,7 +223,8 @@ class Door:
         if loose or _optional(whole):
             begins = found.start() if (found := FUNCTION.search(self.text)) else ends
             loose += ((*match.span(), "") for match in (*OPTIONAL.finditer(whole, 0, begins), *MAYBE.finditer(whole, begins, ends)))
-            text = _without(text, (*loose, *((*match.span(), "") for match in OPTIONAL.finditer(whole, ends))))
+            for start, end, _ in (*loose, *((*match.span(), "") for match in OPTIONAL.finditer(whole, ends))):
+                text = blanked(text, start, end)
         if "UseGuards(" in text:
             text = TOLD.sub(lambda match: match[0] if re.search(rf"@(?:\w*|SetMetadata\(\s*[^()\s]*)(?i:{match[1]})\w*[\"']?\s*[(,]", text) else " " * len(match[0]), text)
         code = _line_mutants.code(text, suffix)

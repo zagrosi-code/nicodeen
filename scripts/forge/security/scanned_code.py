@@ -285,7 +285,7 @@ class Code:
         text = self.text[start:end]
         parts = (span for opening in openings for span in self.parts(opening) if (_IF_PYTHON if self.python else _IF).search(self.flat(*span)))
         for first, last in (*parts, *([idle] if start <= idle[0] < idle[1] <= end else [])):
-            text = text[:first - start] + re.sub(r"[^\n]", " ", text[first - start:last - start]) + text[last - start:]
+            text = blanked(text, first - start, last - start)
         return text
 
     def block(self, start: int, longest: int = BODY_CHARS) -> str:
@@ -379,6 +379,11 @@ def written(path: Path, largest: int = LARGEST) -> str:
         return decoded(path.read_bytes() if path.stat().st_size <= largest else b"", largest)
     except OSError:
         return ""
+
+
+def blanked(text: str, start: int, end: int) -> str:
+    """The text with blanks from one place to another, and its lines where they were."""
+    return text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
 
 
 def short_code(text: str, longest: int = 50) -> str:
