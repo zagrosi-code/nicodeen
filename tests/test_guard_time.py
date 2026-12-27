@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from contextlib import suppress
 import json
+import os
 import random
 import time
 
@@ -52,7 +53,8 @@ def judged(guard, repo, tmp_path, monkeypatch):
     pytest.param("git switch -c x main && git push origin x\n" * 250, ["push-remote"], ["push-remote", "unattended"], id="many pushes"),
     pytest.param("sed '" + " " * 40_000 + "Z' notes.md", [], ["unattended"], id="blanks in a sed script"),
     pytest.param("ls " + "[" * 80_000, [], [], id="brackets that stay open"),
-    pytest.param("X='" + "[" * 40_000 + " ]'; ls $X", [], [], id="brackets that a blank ends"),
+    pytest.param("X='" + "[" * 40_000 + " ]'; ls $X", [], ["unattended"] if os.name == "nt" else [],  # PowerShell knows no `X=`.
+                 id="brackets that a blank ends"),
     pytest.param("psql -c 'drop table x' '" + "a" * 60_000 + "'", [], ["unattended"], id="a long word for a database"),
     pytest.param("psql -c 'select 1;" + "\n" * 40_000 + "select 2'", [], ["unattended"], id="blank lines in a query"),
     pytest.param("psql -c 'drop table x' -h '${a=" + "a" * 60_000 + "'", ["wipe-data"], ["wipe-data", "unattended"], id="a variable without an end"),
