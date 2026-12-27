@@ -76,7 +76,7 @@ def test_an_approved_command_takes_no_other_checkout_with_unsaved_work(judged, r
     assert [judged(command, **approved) for command in commands] == [None, None]
     (judged.root / "side/b.js").write_text("x\n", encoding="utf-8")
     for command in commands:
-        assert "a checkout with work that is saved nowhere else: 1 new file (b.js)." in (judged(command, **approved) or ""), command
+        assert 'a checkout with unsaved work: 1 new file ("b.js").' in (judged(command, **approved) or ""), command
 
 
 @pytest.mark.parametrize("command, shown", [

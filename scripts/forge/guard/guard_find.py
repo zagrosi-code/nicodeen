@@ -16,7 +16,7 @@ from .guard_powershell import (GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES, PWSH_PATHS
                                pwsh_arguments)
 from .shell_options import find_parts, option_pairs
 from .shell_state import Shell, Value, single
-from .shell_targets import Target
+from .shell_targets import PASSERS, Target
 from .shell_words import GuardError
 
 FIND_EXECS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
@@ -64,7 +64,7 @@ def _names_below(context: Context, start: Target, path: str) -> list[str] | None
     return None
 
 
-def skips_hidden(shell: Shell, start: Target) -> bool:
+def _skips_hidden(shell: Shell, start: Target) -> bool:
     """Whether a start stands for what a POSIX shell's `X/*` matches, which leaves out names with a leading dot."""
     return shell.dialect == "posix" and re.search(r"(?:^|/)(?:\*|\?|\[[^\]]*\])+/?$", start.shown) is not None
 
@@ -75,17 +75,17 @@ def _reached(context: Context, shell: Shell, start: Target, path: str, sure: boo
     names = _names_below(context, start, path)
     if not sure:
         return names
-    if start.path is None or names and names[0].startswith(".") and skips_hidden(shell, start):
+    if start.path is None or names and names[0].startswith(".") and _skips_hidden(shell, start):
         return None
     return [] if names is None and context.key(path) == context.key(start.path) else names
 
 
-def _kind(path: str, follow: bool) -> str | None:
-    """A path's type letter as find's -type reads it; None when find follows a link or the guard cannot tell."""
+def _kind(path: str, follow: bool, missing: str | None = None) -> str | None:
+    """A path's type letter as find's -type reads it, or `missing`; None when find follows a link or the guard cannot tell."""
     try:
         mode = os.lstat(path).st_mode
     except (OSError, ValueError):
-        return None
+        return missing
     if stat.S_ISLNK(mode):
         return None if follow else "l"
     return "d" if stat.S_ISDIR(mode) else "f" if stat.S_ISREG(mode) else None
@@ -230,6 +230,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
     if sure and not (tree and named <= _FIND_SURE):
         return
     prunes = sure and "-prune" in named and not named & {"-depth", "-d"}  # The others count what may lie below.
+    missing = "f" if sure else None  # Then what isn't there stands for a file of any name.
     limits = {name: [int(node[1]) for node in (_find_primaries(tree) if tree else ()) if node[0] == name
                      and node[1].isdigit()] for name in ("-mindepth", "-maxdepth")}
     low, high = min(limits["-mindepth"], default=0), max(limits["-maxdepth"], default=float("inf"))
@@ -250,7 +251,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                         # GNU drops a doubled `/` after a start that ends in one; BSD keeps it.
                         None if prefix is None else tuple(dict.fromkeys((
                             prefix.rstrip("/") + "/" + below, prefix + "/" + below))) if depth else (prefix,),
-                        _kind(context.path.join(start.path, *parts[:depth]), follow), depth)
+                        _kind(context.path.join(start.path, *parts[:depth]), follow, missing), depth)
                     if low <= depth <= high and (tree is None or _find_outcomes(tree, visit, acts)[1]):
                         yield path, start.path
                         break
@@ -258,7 +259,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
                         break  # It goes no deeper.
 
 
-def _listed(context: Context, feed: Shell, files: list[str]) -> Iterator[tuple[str, str]]:
+def _listed(context: Context, feed: Shell, files: list[str], sure: bool) -> Iterator[tuple[str, str]]:
     """The guard files Get-ChildItem may hand down a pipe, each with the folder it lists: the file, or a folder
     holding it, as -Recurse, -Depth, -Filter, -Include, -File and -Directory allow. A wildcard path recursed
     filters names as -Filter does."""
@@ -288,7 +289,7 @@ def _listed(context: Context, feed: Shell, files: list[str]) -> Iterator[tuple[s
                     continue
                 for depth in range(min(len(parts), deepest or len(parts)) if start.path else len(parts), 0, -1):
                     name = parts[depth - 1]
-                    kind = _kind(context.path.join(start.path, *parts[:depth]), False) if start.path else None
+                    kind = _kind(context.path.join(start.path, *parts[:depth]), False, "f" if sure else None) if start.path else None
                     if ((kind not in ("f", "d") or not kinds or kind in kinds)
                             and all(_picks(values, name, windows=True) for values in names)
                             and (not includes or any(_picks([item], name, windows=False) for item in includes))):
@@ -343,6 +344,16 @@ def _git_removed(context: Context, shell: Shell, files: list[str]) -> Iterator[t
                     yield path, start.path or start.shown
 
 
+def _by_folder(context: Context, files: list[str]) -> dict[str, dict[str, None]]:
+    """The files that lie at or below each folder, as written or through links."""
+    found: dict[str, dict[str, None]] = {}
+    for path in files:
+        for spelling in {path, context.resolve(path, None, follow=True) or path}:
+            for folder in context.lineage(spelling):
+                found.setdefault(context.key(folder), {})[path] = None
+    return found
+
+
 def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, sure: bool = False
                           ) -> Iterator[tuple[str, str]]:
     """Guard files a command may change below a folder it names, each with that folder: what its own find -delete,
@@ -363,15 +374,16 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
         if feed.program == "find" and context.lister(feed):
             yield from _find_reaches(context, feed, files, FIND_EXECS | _FIND_OUTPUTS, subtree=True, sure=sure)
         elif context.lists_children(feed):
-            if not sure or feed is shell.feed and _LIST_SURE.issuperset(
-                    pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)[0]):
-                yield from _listed(context, feed, files)
+            if not sure or _LIST_SURE.issuperset(pwsh_arguments(context, feed, GET_CHILD_ITEM, GET_CHILD_ITEM_VALUES)[0]) and not any(
+                    other.feed is feed and other.program in PASSERS for other in context.commands):  # As Where-Object.
+                yield from _listed(context, feed, files, sure)
         else:
             continue
         judged.update(target.path for target in piped_items(context, feed) if target.path)
     yield from _deleted_by_pattern(context, shell, files)
     yield from _git_removed(context, shell, files)
-    for target in deleted_targets(context, shell):
-        if target.path not in judged:
-            yield from ((path, target.path or target.shown) for path in files
+    if targets := [target for target in deleted_targets(context, shell) if target.path not in judged]:
+        below = _by_folder(context, files)
+        for target in targets:
+            yield from ((path, target.path or target.shown) for path in (below.get(context.key(target.path), ()) if target.path else files)
                         if _reached(context, shell, target, path, sure) is not None)

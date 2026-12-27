@@ -206,7 +206,8 @@ def _runs_git(context: Context, *commands: str) -> bool:
 def _delete_rule(context: Context) -> Iterator[Finding]:
     found = list(delete_rule(context))
     yield from found
-    if all(finding.allow for finding in found) and (deletes(context) or _runs_git(context, "worktree", "clean")):
+    if all(finding.allow for finding in found) and (
+            deletes(context) or _runs_git(context, "worktree", "clean", "rm", "submodule")):
         from .guard_checkouts import checkout_rule
 
         yield from checkout_rule(context)

@@ -5,7 +5,7 @@ rest. It is no sandbox: read its [limits](guardrails-limits.md).
 
 | Rule | Denies | To allow |
 |---|---|---|
-| `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `find -delete`, `rsync --delete` and their like) of a root, the home folder, the project root, their parents, a path outside the project or unknown, or another checkout with work, `git worktree remove` and `git clean -ff` included | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
+| `delete-outside-project` | A recursive or forced delete (`rm -r` or `-f`, `Remove-Item -Recurse` or `-Force`, `find -delete`, `rsync --delete` and their like) of a root, the home folder, the project root, their parents, a path outside the project or unknown, or another checkout with work or only its `.git`, `git worktree remove`, `git clean -ff` and `git rm -f` included | Add the path or a glob. Roots, home, the project and their parents can't be allowed |
 | `push-remote` | `git push` to a URL that `allow` doesn't list | Add `host/path`, or a local repository's full path in its own case, with any `.git` suffix it has. A glob matches one segment, as in `github.com/acme/*` |
 | `force-push-default` | Forcing or deleting the remote's default branch (`origin/HEAD`, else `main` and `master`) | Add `<url>:<branch>`, as in `github.com/acme/app:main`, or a bare branch for every remote. Either part may be a glob. A remote with several push URLs needs an entry matching each |
 | `secret-read` | Reading `.env*` files other than samples such as `.env.example`, private keys, or credential files in the home folder, in any case and through links, with `Read`, `Grep`, shell readers, network clients or Git paths | Add the path or a glob |
@@ -15,9 +15,9 @@ rest. It is no sandbox: read its [limits](guardrails-limits.md).
 
 Each rule gets one line, with two more findings after `Also:`.
 
-Work is changed or new files, unless ignored or the same in the project, and commits on no branch; in a repository of
-its own, commits and stashes no remote has. Commit it there in an earlier call; push a repository of its own.
-`git worktree remove` without `--force` keeps changed files.
+Work is changed or new files, unless ignored, links or the same in the project, and commits made there on no branch; in
+a repository of its own, commits and stashes no remote has. Commit it there in an earlier call; push a repository of its
+own.
 
 Write commands plainly: what the guard can't resolve counts as the worst case.
 
@@ -35,8 +35,8 @@ Write commands plainly: what the guard can't resolve counts as the worst case.
   and configs of curl, wget, `Invoke-WebRequest` and `Invoke-RestMethod`. A file only the shell knows is denied,
   as in `curl -d "$BODY"`. These pass: `curl "$URL"`, unless the call names a secret file or `file:`; a value the
   call sets; `--data-raw` and `--form-string`; and `curl -H "Authorization: Bearer $TOKEN"`.
-- **Bulk changes** count by what they reach: `find . -name '*.pyc' -delete` passes and
-  `find . -name '*.json' -delete` is denied, since it can match the settings.
+- **Bulk changes** count by what they reach: `find . -name '*.pyc' -delete` passes,
+  `find . -name '*.json' -delete` is denied: it can match the settings.
 
 Unreadable input, an error, 20 seconds without an answer or a copy that fails its integrity check denies the
 call. Without a copy to run, the hook exits 2 with the cause and the way out.

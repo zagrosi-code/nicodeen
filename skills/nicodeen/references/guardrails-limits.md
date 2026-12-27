@@ -13,11 +13,12 @@ It never gives full protection:
   `--body-file`. A `git commit` message counts as text and may name them. Readers such as `grep` get the same
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
-- **Work in other checkouts.** It asks Git for up to 8 seconds a call, and lets through what it can't tell: names only
+- **Work in other checkouts.** It asks Git for up to 8 seconds, and lets through what it can't tell: names only
   the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, changes in submodules, repositories whose
-  own settings name filters, as git-crypt does, or that lie deeper than one folder below what goes. Part of a checkout,
-  `git -C NAME reset --hard`, commits Git made alone, such as a clean merge, tagged ones and a clean repository without a
-  remote in its first hour pass. It reads no check in the command itself, such as `git diff --quiet && rm -rf NAME`.
+  settings name filters, as git-crypt does, or deeper than one folder below what goes. Part of a checkout,
+  `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, commits Git made alone, such as a
+  clean merge, tagged ones and a clean repository without a remote in its first hour pass. It reads no check in the
+  command, so it refuses `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
@@ -36,8 +37,8 @@ It never gives full protection:
   pushes or discards changes after a `source`d file or `eval`: run it in a separate call. A function's or script's
   arguments are unknown too. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
   when the call starts. `secret-read` and `guard-tamper` deny an unknown value only when the command names a secret file, the
-  config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of a
-  virtual environment that exists, as in `source .venv/bin/activate`, is safe.
+  config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of an
+  existing virtual environment, as in `source .venv/bin/activate`, is safe.
 - **Syntax it refuses.** A `trap`, an `alias`, `declare -n`, `enable`, `mapfile -C`, a `coproc` of a compound
   command, a Git alias starting with `!`, and quotes or `printf` text that shells read differently make it deny
   the call.
@@ -51,14 +52,13 @@ It never gives full protection:
   `.git/config`.
 - **The guard itself.** It runs the newest version in its plugin cache folder. The host's plugin commands and
   nicodeen's own `install` put versions there, and a program the guard can't read
-  can replace the guard by writing there, unless the host's sandbox or permissions stop it. A copy elsewhere,
-  such as a checkout, isn't protected.
+  can replace the guard by writing there, unless the host stops it. A copy elsewhere, such as a checkout, isn't protected.
 - **Windows** paths compare without case across drive letters, shares, separators and MSYS `/c/…`. `PowerShell`
   calls read as PowerShell, Claude Code's `Bash` calls as Git Bash, and Codex's as both.
-- **Shell start-up files.** It doesn't read them, so a `cd` that a profile wraps, or a `CDPATH` set there, can
+- **Shell start-up files.** It doesn't read them, so a `cd` that a profile wraps, or a `CDPATH`, can
   change folders unseen.
 - **Windows.** The guard's command starts with `python`, which cmd and libuv look for in the working
-  folder before `PATH`. It denies commands that name a file such as `python.exe` or `python.bat` there, unless
+  folder before `PATH`. It denies commands that name a file such as `python.exe` there, unless
   they only read it or look it up, as `where` does. A share named by another address reads as another machine's path.
 - `rsync --delete` to a remote destination isn't checked. Claude Code can label a successful run as a hook error
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still

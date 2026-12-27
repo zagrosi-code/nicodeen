@@ -15,7 +15,7 @@ from .shell_state import Shell, Value
 
 GLOB_LIMIT = 4096  # Paths one wildcard may match before it counts as unresolvable.
 _CHILD_LISTERS = frozenset({"get-childitem", "gci", "dir"})  # Get-ChildItem's names; on Windows `ls` too.
-_PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
+PASSERS = frozenset({"where-object", "where", "?", "sort-object"})  # Cmdlets handing on the items they get, or some.
 
 
 @dataclass(frozen=True)
@@ -136,6 +136,6 @@ class ShellTargets(ShellPaths):
     @staticmethod
     def items_source(feed: Shell | None) -> Shell | None:
         """The command whose items a PowerShell pipeline hands on, past Where-Object and Sort-Object."""
-        while feed is not None and feed.feed is not None and feed.dialect == "pwsh" and feed.program in _PASSERS:
+        while feed is not None and feed.feed is not None and feed.dialect == "pwsh" and feed.program in PASSERS:
             feed = feed.feed
         return feed

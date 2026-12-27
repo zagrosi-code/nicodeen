@@ -50,7 +50,7 @@ REWRITERS = {  # Per command: short options taking a value, long ones taking a v
         "--pathspec-file-nul"), {"-s": "--source", "-S": "--staged", "-W": "--worktree"}),
     "clean": ("e", ("--exclude",), ("--dry-run", "--force", "--interactive", "--quiet"), {"-n": "--dry-run"}),
 }
-GIT_RM_ALIASES = {"-n": "--dry-run"}
+GIT_RM_ALIASES = {"-n": "--dry-run", "-f": "--force"}
 
 
 def negatable(*names: str) -> tuple[str, ...]:

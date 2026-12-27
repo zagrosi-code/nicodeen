@@ -30,7 +30,7 @@ Other deletes inside the project pass, such as `rm -rf src`. Turn on [undo](/und
 get those files back.
 
 Before a worktree or clone goes, also by `git worktree remove --force` or `git clean -ffdx`, the hook asks Git
-what is in it. With changed files or commits found nowhere else it stays, and the agent reads how to save
+what is in it. With changed files, or commits found nowhere else, it stays, and the agent reads how to save
 them.
 
 A blocked call names the rule and what would allow it:
