@@ -1,11 +1,16 @@
 # Releases
 
-## 0.19.3 — a review reads the riskiest files first
+## 0.19.4 — a review reads the riskiest files first
 
 - **Nothing is cut any more.** `review-diff` showed the files of a change by name and left out all that came after 64,000 characters. In nicodeen’s own history, that hid half of the files whose faults were found later. Now sign-in, payments, the database and checks that are gone come first, then other code, settings, tests and docs, each with its reason. A long change comes in parts that Claude Code, Codex and Gemini CLI all show whole, and each names the command for the next.
 - Files that nobody has to read are named with the reason: written by a tool, only moved, or holding no text. A file that moved and changed shows only what changed in it.
 - `review-diff --base main` starts where your branch left `main`. What others merged since no longer looks like something that you took out.
 - `pr queue` says “read closely” for a pull request that changes only a database migration. Before, it took the migration for a generated file.
+
+## 0.19.2 — read code right on early versions of Python 3.11
+
+- Python 3.11.0 to 3.11.4 finds the wrong end for some regular expressions. Node images such as `node:24.18.0-bookworm` bring such a version. There nicodeen took some docstrings and comments for code, and printed a private key whose lines were joined with spaces instead of hiding it. It now reads both as on every later version.
+- On every Python, it now also hides a private key whose lines were joined without spaces.
 
 ## 0.19.1 — every place where Git will stop a merge
 

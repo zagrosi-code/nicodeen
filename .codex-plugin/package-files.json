@@ -218,6 +218,7 @@
   "scripts/forge/core/markdown_layout.py",
   "scripts/forge/core/model_names.py",
   "scripts/forge/core/models.py",
+  "scripts/forge/core/old_python.py",
   "scripts/forge/core/output.py",
   "scripts/forge/core/plan_blocks.py",
   "scripts/forge/core/policy.py",
