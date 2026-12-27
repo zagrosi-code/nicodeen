@@ -58,6 +58,13 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
                            "compose.yaml": "services:\n  app:\n    build:\n      dockerfile: docker/app.Dockerfile\n      args:\n        dask: ${DASK}\n"}, ".env", "DASK=2026.1%s\n", ".env:1 changes DASK", "ci/install_dask.sh:2"),
     "a variable of PowerShell": ({"ci/setup.ps1": "pip install $env:TOOLS\n"}, CI, "env:\n  TOOLS: ruff%s\nsteps:\n- run: ./ci/setup.ps1\n", f"{CI}:2 changes TOOLS", "ci/setup.ps1:1"),
     "the words of a call": ({"ci/setup.sh": 'set -e\npip install "$@"\n'}, CI, "steps:\n- run: ./ci/setup.sh ruff%s\n", f"{CI}:2 calls ci/setup.sh with other words", "ci/setup.sh:2"),
+    "one word of a call": ({"ci/setup.sh": 'pip install "ruff==$2"\n'}, "ci/all.sh", "ci/setup.sh linux 0.5%s\n", "ci/all.sh:1 calls ci/setup.sh with other words", "ci/setup.sh:1"),
+    "a word of a call behind others": ({"ci/setup.sh": 'shift\npip install "$1"\n'}, "ci/all.sh", "ci/setup.sh linux ruff%s\n", "ci/all.sh:1 calls ci/setup.sh with other words", "ci/setup.sh:2"),
+    "a script that hands a value on": ({CI: "steps:\n- run: ./ci/versions.sh\n- run: pip install $TOOLS\n"}, "ci/versions.sh", 'echo "TOOLS=ruff%s" >> "$GITHUB_ENV"\n', "ci/versions.sh:1 changes TOOLS", f"{CI}:3"),
+    "code that hands a value on": ({CI: "steps:\n- run: python ci/versions.py\n- run: pip install $TOOLS\n"}, "ci/versions.py",
+                                   'import os\nwith open(os.environ["GITHUB_ENV"], "a") as file:\n    file.write("TOOLS=ruff%s")\n', "ci/versions.py:3 changes TOOLS", f"{CI}:3"),
+    "code that hands a value on by a function": ({CI: "steps:\n- run: node ci/versions.js\n- run: pip install $TOOLS\n"}, "ci/versions.js", 'core.exportVariable("TOOLS", "ruff%s")\n', "ci/versions.js:1 speaks of TOOLS", f"{CI}:3"),
+    "a value below its name": ({"ci/setup.sh": SCRIPTED}, "deploy/job.yaml", "command: [ci/setup.sh]\nenv:\n- name: TOOLS\n  value: ruff%s\n", "deploy/job.yaml:4 speaks of TOOLS", "ci/setup.sh:2"),
     "the option of a call": ({"ci/setup.sh": 'while getopts t: name; do TOOLS="$OPTARG"; done\npip install $TOOLS\n'}, "Dockerfile", 'COPY ci/setup.sh /tmp/\nRUN /tmp/setup.sh -t "ruff%s"\n',
                              "Dockerfile:2 calls ci/setup.sh with other words", "ci/setup.sh:2")}
 
@@ -120,6 +127,12 @@ QUIET = {  # The files before, and what changes in them.
     "a script beside it": ({"ci/build.sh": "TOOLS=a\n", "ci/setup.sh": SCRIPTED, CI: "steps:\n- run: ./ci/build.sh\n- run: ./ci/setup.sh\n"}, {"ci/build.sh": "TOOLS=b\n"}),
     "words for a script that installs without them": ({"ci/setup.sh": "pip install ruff\necho $1\n", CI: "steps:\n- run: ./ci/setup.sh a\n"}, {CI: "steps:\n- run: ./ci/setup.sh b\n"}),
     "a list that is read already": ({"ci/setup.sh": "pip install $(grep -v '^#' requirements.txt)\n", "requirements.txt": "helper==1.0.3\n"}, {"requirements.txt": "# Sorted.\nhelper==1.0.3\n"}),
+    "a list of who looks after a script": ({"ci/setup.sh": 'pip install "$1"\n', "CODEOWNERS": "/ci/setup.sh @one\n", CI: "steps:\n- run: cat CODEOWNERS\n"}, {"CODEOWNERS": "/ci/setup.sh @two\n"}),
+    "another word of the same call": ({"ci/setup.sh": 'echo "$1"\npip install "$2"\n', "ci/all.sh": "ci/setup.sh linux ruff\n"}, {"ci/all.sh": "ci/setup.sh mac ruff\n"}),
+    "the first word of another script": ({"ci/setup.sh": 'pip install "$1"\n', "ci/all.sh": 'echo "$1"\nci/setup.sh ruff\n', CI: "steps:\n- run: ./ci/all.sh a\n"}, {CI: "steps:\n- run: ./ci/all.sh b\n"}),
+    "a script of another place": ({"ci/setup.sh": SCRIPTED, CI: "env:\n  TOOLS: a\nsteps:\n- run: curl https://example.com/ci/setup.sh | sh\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: curl https://example.com/ci/setup.sh | sh\n"}),
+    "a folder of the computer": ({"ci/setup.sh": "npm install $TMPDIR/app.tgz\n", CI: "env:\n  TMPDIR: /tmp/a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  TMPDIR: /tmp/b\nsteps:\n- run: ./ci/setup.sh\n"}),
+    "a list that a command only names": ({"ci/setup.sh": "TOOLS='{\"from\": \"ci/tools.txt\"}'\npip install $TOOLS\n", "ci/tools.txt": "a\n"}, {"ci/tools.txt": "b\n"}),
     "a file that a test gets": ({"Makefile": "test:\n\tuv run --with ruff pytest $(cat tests/some.txt)\n", "tests/some.txt": "a\n"}, {"tests/some.txt": "b\n"})}
 
 
@@ -127,6 +140,12 @@ QUIET = {  # The files before, and what changes in them.
 def test_a_change_that_no_command_installs_by(step, case):
     before, after = QUIET[case]
     assert said(step({"package.json": SHOP, **before}, after)) == ({}, "")
+
+
+def test_a_call_without_its_words(step):
+    """The script falls back to a value of its own, which can be another version."""
+    files = {"package.json": SHOP, "ci/setup.sh": 'pip install "ruff==${1:-0.4}"\n', CI: "steps:\n- run: ./ci/setup.sh 0.5\n"}
+    assert f"{CI}:2 calls ci/setup.sh with other words, by which ci/setup.sh:1 installs" in said(step(files, {CI: "steps:\n- run: ./ci/setup.sh\n"}))[1]
 
 
 def test_a_value_that_only_moved(step):
