@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import os
 import posixpath
 import re
@@ -26,7 +27,7 @@ from . import waiting_times as _waiting
 from . import workspace_folders as _workspaces
 
 UNLOCKED = re.compile(rf"{_npm.CONFIG}|{_python.UNLOCKED.pattern}")  # Kinds that no lockfile answers for.
-BLOB, SMALL = re.compile(rb"([0-9a-f]{40,64}) blob (\d{1,7})"), 1024 * 1024  # What Git says of a file in a commit, and how large those are that are read together.
+BLOB, TOGETHER = re.compile(rb"([0-9a-f]{40,64}) blob (\d{1,8})"), 64 * 1024 * 1024  # What Git says of a file in a commit, and how much is read together.
 above = _files.above
 
 
@@ -80,8 +81,9 @@ class Project:
         if same and (_files.there(path) or not self.commit and file not in self.files.skipped):
             return _storage.read_no_follow(str(path), limit)
         if file in self.ahead:
-            self._blobs |= self._together([name for name in self.ahead if "\n" not in name])
-            self.ahead = set()
+            files, self.ahead = [name for name in self.ahead if "\n" not in name], set()
+            with contextlib.suppress(ValueError):  # Then each is read by itself.
+                self._blobs |= self._together(files)
         data = self._blobs[file] if file in self._blobs else _provenance.git_bytes(self.root, "cat-file", "blob", f"{self.commit}:./{file}")
         if data is None:
             raise ValueError(f"is not in {self.commit}")
@@ -90,11 +92,12 @@ class Project:
         return data
 
     def _together(self, files: list[str]) -> dict[str, bytes | None]:
-        """What is in many files of the commit, without the large ones."""
+        """What is in many files of the commit, the smallest first."""
         said = _provenance.git_bytes(self.root, "cat-file", "--batch-check", data=b"".join(os.fsencode(f"{self.commit}:./{file}\n") for file in files)) or b""
         rows = dict(zip(files, said.split(b"\n")))
-        found = {file: (blob[1], int(blob[2])) for file, row in rows.items() if (blob := BLOB.fullmatch(row))}
-        return {**{file: None for file, row in rows.items() if row.endswith(b" missing")}, **_snapshot.blobs_of(self.root, {file: blob for file, blob in found.items() if blob[1] <= SMALL})}
+        found = sorted((int(blob[2]), file, blob[1]) for file, row in rows.items() if (blob := BLOB.fullmatch(row)))
+        small = {file: (oid, size) for (size, file, oid), sum_ in zip(found, itertools.accumulate(size for size, _, _ in found)) if sum_ <= TOGETHER}
+        return {**{file: None for file, row in rows.items() if row.endswith(b" missing")}, **_snapshot.blobs_of(self.root, small)}
 
     def missing(self, beside: Collection[str] | None = None) -> list[str]:
         """The gaps about its manifests and lockfiles. With the files that some packages stand in, only those that say what is around them: in its own folder, in theirs and above.
@@ -133,7 +136,7 @@ class Project:
         root = top = self.root.resolve()
         with contextlib.suppress(ValueError):  # Without Git, nobody can tell what else belongs to it.
             top = _provenance.repo_root(root)
-        whole = Project(top, self.commit)
+        whole = Project(top, self.commit, changed=self.changed)
         if top != root:
             whole.files, whole.changed = (_files.in_commit(top, self.commit), _files.moved(top, self.commit)) if self.commit else (_files.on_disk(top), set())
         return whole, [file for file in whole.files.names if not (top / file).is_relative_to(root)]

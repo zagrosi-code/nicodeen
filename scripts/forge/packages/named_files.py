@@ -10,6 +10,7 @@ import functools
 import os
 import posixpath
 import re
+import string
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 
@@ -26,7 +27,9 @@ MIXED = re.compile(r"(?<![\w./${}*-])[\w./-]*(?:\$\{?\w+\}?|\*)[\w./${}*-]*")  #
 PRINTS = re.compile(r"\.(?:sh|bash|zsh|ps1|cmd|bat|[cm]?[jt]s|py|rb)$|(?:^|/)(?:bin|ci|scripts?|tools)/[^/.]+$")  # Scripts whose output others may read,
 SHOWS = re.compile(r"(?:\b(?:cat|cut|grep|head|sed|sort|tail|tr)\b|<)[^\n;|&)]*")  # and where one reads a file whatever that is called.
 UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
-LONGEST = 300  # How many signs a path may have.
+LONGEST, LARGEST = 300, 4 * 1024 * 1024  # How many signs a path may have, and how large a file is that somebody writes.
+SIGNS, ITEM = f"{string.ascii_letters}{string.digits}_./${{}}*-", re.compile(r"""[ \t]*-[ \t]+["']?""")  # What a path is made of, and what stands before one in a list.
+MERE = re.compile(r"""^[ \t]*(?:-[ \t]+)*(?:["']?[\w.-]+["']?:[ \t]+)?$|\[[^\]]*$""")  # Before a path that is all of a value in YAML, or in a list on one line.
 # Files that a program finds by itself in the folder where it runs, each with words that say so.
 FOUND = [(re.compile(file), set(words.split())) for file, words in (
     (r"(?:[dD]ocker|[cC]ontainer)file", "docker podman buildah buildx build kaniko context target"), (r"(?:GNU)?[mM]akefile", "make gmake MAKE"), (r"[jJ]ustfile", "just"), (r"[tT]askfile(?:\.dist)?\.ya?ml", "task"), (r"tox\.ini", "tox"),
@@ -64,6 +67,15 @@ def program(name: str) -> bool:
     return runs(name) or _registries.PROGRAM.search(name) is not None
 
 
+def _picks(text: str, start: int, end: int) -> bool:
+    """Whether a path with `**` in it only says which files a program looks at: in quotes, or as a value in YAML. A shell fills in one that stands by itself, and others may take in what it means."""
+    line = text[max(text.rfind("\n", 0, start) + 1, start - _file.NEAR):start]
+    before = line.rstrip(SIGNS)
+    if "**" not in line[len(before):] + text[start:end] or _file.TAKES.search(before) or _file.SHARES.search(before) or ITEM.fullmatch(before) and "include:" in text:
+        return False
+    return before[-1:] not in ("", " ", "\t", "<") or MERE.search(before) is not None
+
+
 class Files:
     """The files of a repository after a change and before it, and which of them one names. All have their names from the top of the repository."""
 
@@ -79,7 +91,7 @@ class Files:
             return self.file(name)
         text = ""
         with contextlib.suppress(OSError, ValueError):  # It is not there, or it is too large.
-            found = (self.before if old else self.now).data(name, _locks.LARGEST)
+            found = (self.before if old else self.now).data(name, LARGEST)
             try:
                 text = _locks.decoded(found)
             except ValueError:
@@ -96,6 +108,11 @@ class Files:
         for name in sorted(names.union(self.touched, self.scripts)):
             found[posixpath.basename(name)].append(name.split("/"))
         return found
+
+    @functools.cached_property
+    def words(self) -> str:
+        """The names of these files, each on a line of its own."""
+        return "\n".join(self.known)
 
     @functools.cached_property
     def homes(self) -> tuple[set[str], dict[str, list[tuple[str, set[str]]]]]:
@@ -153,7 +170,7 @@ class Files:
         for match in MIXED.finditer(text):
             for file in self.like(re.sub(r"\$\{\w+\}|\$\w+", "*", match[0])):
                 found[file].append(match.span())
-        return found
+        return found if read or "**" not in text else {file: kept for file, places in found.items() if (kept := [place for place in places if not _picks(text, *place)])}
 
     def _meant(self, token: str, here: str, read: bool) -> list[str]:
         """The files that a path can mean: the one in its place, or else those whose path ends alike."""
@@ -176,8 +193,8 @@ class Files:
             parts.pop(0)
         if "*" not in "".join(parts) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
             return []
-        shapes, ends = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)], parts[-1].rpartition("*")[2]
-        return ["/".join(own) for word in (self.known if "*" in parts[-1] else parts[-1:]) if word.endswith(ends) and shapes[0].fullmatch(word)
+        shapes = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)]
+        return ["/".join(own) for word in (re.findall(rf"(?m)^{shapes[0].pattern}$", self.words) if "*" in parts[-1] else parts[-1:])
                 for own in self.known.get(word, ()) if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
 
     def _named(self, name: str) -> dict[str, list[tuple[int, int]]]:
@@ -186,7 +203,7 @@ class Files:
             return {}  # A list of who looks after which script runs none of them.
         file, here = self.file(name), posixpath.dirname(name)
         found = {other: places for other, places in self.find(file.text, here).items() if not ACTION.search(other)}
-        if file.aside:
+        if found and file.aside:
             found = {other: kept for other, places in found.items() if (kept := [place for place in places if file.line(file.begin(place[0])) not in file.aside])}
         for match in USES.finditer(file.text):
             for other in self._action([part for part in posixpath.normpath(match[1]).split("/") if part not in ("", ".")]):

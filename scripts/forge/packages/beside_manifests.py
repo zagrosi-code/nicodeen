@@ -63,6 +63,7 @@ VALUED = {
         --retries --rev --root --root-user-action --script --skip --source --src --suffix --tag --target --timeout --torch-backend --trusted-host --upgrade-group --upgrade-package
         --upgrade-strategy --uploaded-prior-to --use-deprecated --use-feature --with-editable --with-requirements""".split()}}
 OWN_VALUED = {"npm": {"-w"}, "npx": {"-w"}, "pip": {"-d", "-w"}}  # Others mean something else by these.
+LISTED = re.compile(rf"""[ \t{JOINED}](-[rc]|--requirements?|--constraints?|--with-requirements)[= \t{JOINED}]*["']?([^\s"']+)""")  # A file with packages to install.
 WORD = re.compile(r"(?=.*[A-Za-z])@?[A-Za-z0-9].*|\$+[\w{(@*].*")  # What can be a package, or a variable that stands for one.
 FILE = re.compile(r"\.(?:txt|in|toml|lock|cfg|json|whl|tgz|gz|zip)$")
 # Or an alias in YAML, whose anchor stands elsewhere, a list in PowerShell, or what a justfile asks the environment for. `$1` and `$@` are the words of a call.
@@ -116,7 +117,7 @@ def programs(project: _one.Project) -> set[str]:
 
 
 def brings(project: _one.Project, file: str, ours: Callable[[str], bool]) -> dict[Sign, str]:
-    """What a file installs by itself, each with the place in it that says so. `ours` knows the programs that the project has, which `npx` takes from there."""
+    """What a file installs by itself, each with the place in it that says so. `ours` knows the programs that the project has, which `npx` takes from there, and the lists that are read."""
     try:
         text = _locks.decoded(project.data(file, _locks.LARGEST))
     except (OSError, ValueError):
@@ -202,14 +203,18 @@ def _commands(text: str, ours: Callable[[str], bool], yaml: bool = False) -> Ite
         for word, line, _ in one.words:
             if not (one.said["own"] and ours(word)):
                 yield one.ecosystem, " ".join((word, *(commands.variables.signs(word) if VARIABLE.search(word) else ()))), line
+        for file, line in one.lists:
+            if not ("://" in file or _files.manifest(file) or ours(file)):
+                yield one.ecosystem, " ".join(("-r", file, *commands.variables.signs(file))), line
 
 
 class Install(NamedTuple):
-    """A command that fetches packages, and the words in it that name some, each with its line and its place in the text."""
+    """A command that fetches packages, the words in it that name some, each with its line and its place in the text, and the files in which it finds others, each with its line."""
 
     ecosystem: str
     said: re.Match[str]
     words: list[tuple[str, int, int]]
+    lists: list[tuple[str, int]]
 
 
 class Commands:
@@ -268,7 +273,9 @@ class Commands:
             ecosystem = "npm" if tool in OF_NPM else "pypi"
             words = [(word, 1 + bisect.bisect_left(ends, place), place) for word, place in _named(match, tool, VALUED[ecosystem] | OWN_VALUED.get(tool, set()))
                      if "://" in word or WORD.fullmatch(word) and not FILE.search(word) and (ecosystem == "npm" or "/" not in word)]
-            found.append(Install(ecosystem, match, words))
+            whole = ecosystem == "pypi" and not (match["own"] or match["one"] or match["adds"])  # Behind the name of a program, `-c` is an option of that one.
+            lists = [(said[2], 1 + bisect.bisect_left(ends, match.start("words") + said.start(2))) for said in LISTED.finditer(match["words"]) if whole or said[1] == "--with-requirements"]
+            found.append(Install(ecosystem, match, words, lists))
         return found
 
 
@@ -276,19 +283,23 @@ class Variables:
     """What the variables in the commands of a file stand for, as far as this file says so."""
 
     def __init__(self, text: str, names: Mapping[str, list[str]], functions: Mapping[str, str], parameters: Mapping[str, set[str]]) -> None:
-        self.lines, self.numbers, self.names, self.functions, number = [], [], names, functions, 1  # Lines with something in them, and which of the file they are.
+        self.lines, self.numbers, number = list[str](), list[int](), 1  # Lines with something in them, and which of the file they are.
+        self.names, self.functions, self.parameters = names, functions, parameters
         for line in text.split("\n"):
             if line.strip():
                 self.lines.append(line)
                 self.numbers.append(number)
             number += 1 + line.count(JOINED)
         self.all, self.known = _rows.mark("\n".join(self.lines)), dict[str, str]()
-        self.setting: dict[str, list[int]] = defaultdict(list)  # By variable, the lines that set it.
-        blocks: list[list[int]] = []  # For each such block around a line, how deep it stands, and how deep its keys.
+
+    @functools.cached_property
+    def setting(self) -> dict[str, list[int]]:
+        """By variable, the lines that set it."""
+        found, blocks = defaultdict[str, list[int]](list), list[list[int]]()  # For each block of things around a line, how deep it stands, and how deep its keys.
         for at, line in enumerate(self.lines):
             for call in (*([WORDS] if " -- " in line and "set -- " in line else ()), *(f"{WORDS}{function}" for function in self.calls(line))):
-                for name in (call, *parameters.get(call, ())):
-                    self.setting[name].append(at)
+                for name in (call, *self.parameters.get(call, ())):
+                    found[name].append(at)
             deep = len(line) - len(line.lstrip())
             while blocks and deep <= blocks[-1][0]:
                 blocks.pop()
@@ -299,9 +310,10 @@ class Variables:
             if THINGS.fullmatch(line):
                 blocks.append([deep, 0])
             for name in {re.sub(r"\W", "_", "".join(groups)) for groups in SETS.findall(line)}:
-                self.setting[name].append(at)
+                found[name].append(at)
             if at and VALUE.match(line) and (item := ITEM.match(self.lines[at - 1])):
-                self.setting[item[1]].append(at)
+                found[item[1]].append(at)
+        return found
 
     def calls(self, line: str) -> set[str]:
         """The functions of this file that a line names, but for the one that begins there."""

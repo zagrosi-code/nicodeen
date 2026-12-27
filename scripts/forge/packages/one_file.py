@@ -38,10 +38,13 @@ ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filt
 SHARED = re.compile(r"""(?i)[\s"'-]*(?:[\w.-]*(?:env|var|arg|param|subst)[\w.-]*["']?:(?=\s|$)|[\w.-]+["']?:\s+&)""")
 KEY, KEYS = re.compile(r"""(?<![\w$:.-])([\w.-]+)["']?(?::(?=\s|$)|\s+=)"""), re.compile(r"""(?i)[\s"']*(?!value|default|description|type|options|expand)[^\s-][^:]*:(?:\s|$)""")
 TEMPLATE = re.compile(r"\.(?:jinja2?|j2|tpl|tmpl)$")
-FILTER = re.compile(r"(?<![\w./${}*-])[\w./${}*-]*\*\*[\w./${}*-]*")  # A path such as `**/tools.env`, by which a program only picks files.
+TAKES = re.compile(r"""(?:(?:^|[;&|({"'`\x1f]|\b(?:then|do|else|if|RUN)[ \t]|[\w"]:[ \t]|-[ \t])[ \t]*\.|(?:^|[\s;&|({"'`-])(?:source|call|import|s?include))[ \t]+[^;|&\n\x1f]*$""")
+SHARES = re.compile(r"""\b(?:include|local|template|extends|env[_-]?file)["']?:[ \t]*["']?/?$""")  # Where a file with values shares them.
 TRIPLE = re.compile(r"""(?m)(^[ \t]*[rRuU]?)?(\"{3}|'{3})(?s:.*?)\2""")  # A text in a Python program that goes over several lines.
+BEGINS = re.compile(r"^\s*(?:(?:async\s+)?def\b|class\b|\)).*:$|#|<<")  # The last line before the text for people of a function, a class or a script.
 COPIES = re.compile(r"[ \t]*(?:COPY|ADD)\b")  # A line of an image that only names a file.
 PARTS = re.compile(r";|&&|\|\|")
+HANDS = re.compile(rf"\bxargs\b|\|[ \t{JOINED}]*$")  # What stands before a command that gets its words from there.
 MAKING = re.compile(r"\b(?:g?make|MAKE|just|task)\b([^\n;&|]*)")  # What make is told, whose variables count for more than those in its file.
 SEVERAL = re.compile(r"""\w<<["']?(\w+)""")  # Where a value for GitHub begins that goes on up to this word.
 LOOP = re.compile(r"\b(?:read|mapfile|readarray)\b[^\n;]{0,300}")  # Where variables get what stands in a file, line by line.
@@ -50,9 +53,9 @@ NEAR, BODY = 1000, 4000  # How many signs around a command may belong to it, and
 
 
 def _untold(match: re.Match[str]) -> str:
-    """Such a text, but only its lines where it tells people what a file, a script in it, a class or a function is for: there it stands alone, behind a colon or a comment."""
+    """Such a text, but only its lines where it tells people what a file, a script in it, a class or a function is for: there it stands alone, first of all or behind a comment."""
     before = match.string[max(0, match.start() - NEAR):match.start()].rstrip().rpartition("\n")[2]
-    return "\n" * match[0].count("\n") if match[1] is not None and (not before or before[-1] == ":" or "#" in before or "<<" in before) else match[0]
+    return "\n" * match[0].count("\n") if match[1] is not None and (not before or BEGINS.search(before)) else match[0]
 
 
 class File:
@@ -68,7 +71,7 @@ class File:
                 text = ""
         elif name.endswith(".hcl"):
             text = BARE.sub(r"\1${\2}", text)
-        text = FILTER.sub(lambda match: " " * len(match[0]), TRIPLE.sub(_untold, text).replace("%~dp0", ""))  # The folder of a batch file, as others say `./`.
+        text = TRIPLE.sub(_untold, text).replace("%~dp0", "")  # The folder of a batch file, as others say `./`.
         self.commands = _beside.Commands(text, name.endswith((".yml", ".yaml")))
         self.text = self.commands.text
         self.value, self.rows, self.uses, self.read, self.sources, self.own = map(functools.cache, (self._value, self._rows, self._uses, self._read, self._sources, self._own))
@@ -180,7 +183,7 @@ class File:
                 above.pop()
             shared = above[-1][1]
             block = _beside.NAME.fullmatch(line) and _key(below) > _key(line) and KEYS.match(below)
-            mere = set() if shared and not block else {re.sub(r"\W", "_", key) for key in KEY.findall(line)}.difference(re.findall(r"(\w+)=", line))
+            mere = {re.sub(r"\W", "_", key) for key in (*re.findall(r"\$(\w+):", line), *(() if shared and not block else KEY.findall(line)))}.difference(re.findall(r"(\w+)=", line))  # `$env:PATH` sets no `env`.
             found |= self.keys.get(at, set()) - mere
             above.append((_key(line), shared or SHARED.match(line) is not None))
         return found
@@ -248,26 +251,32 @@ class File:
         """The variables by which the commands of this file install, each with those and their lines."""
         found = defaultdict(list)
         for one in self.commands.installs:
-            for word, line, _ in one.words:
+            ahead = self.around(one)[0]
+            for word, line in (*((word, line) for word, line, _ in one.words), *one.lists, *([(ahead, self.line(one.said.start()))] if HANDS.search(ahead) else ())):
                 for name in self.variables.used(word):
                     found[name].append((one, line))
         return found
 
+    def around(self, one: _beside.Install) -> tuple[str, str]:
+        """What stands before a command in its line, and the command itself up to where it ends. What it reads can have a `;` in it."""
+        start = one.said.start()
+        behind = self.text[start:start + NEAR].partition("\n")[0]
+        stop = PARTS.search(READS.sub(lambda match: " " * len(match[0]), behind))
+        return PARTS.split(self.text[max(self.begin(start), start - NEAR):start])[-1], behind[:stop.start()] if stop else behind
+
     def reads(self) -> Iterator[tuple[_beside.Install, int, str]]:
         """The commands that install what they read, each with its line and the words that say where."""
         for one in self.commands.installs:
-            text, start = self.text, one.said.start()
-            behind = text[start:start + NEAR].partition("\n")[0]
-            stop = PARTS.search(READS.sub(lambda match: " " * len(match[0]), behind))  # What is read can have a `;` in it.
-            found = [match for match in READS.finditer(behind) if not stop or match.start() < stop.start()]
+            text, start, (ahead, behind) = self.text, one.said.start(), self.around(one)
+            found = [*READS.finditer(behind)]
+            yield from ((one, line, said) for said, line in one.lists)
             line = one.words[0][1] if one.words else self.line(start)
             if one.said["own"] or one.said["one"] or one.said["adds"]:  # Behind the package stand words for the program that it brings.
                 ends = [(place, place + len(text[place:place + NEAR].split(maxsplit=1)[0])) for _, _, place in one.words]
                 yield from ((one, line, "".join(match.groups(""))) for match in found if any(begins <= start + match.start() < end for begins, end in ends))
                 continue
             yield from ((one, line, "".join(match.groups(""))) for match in found)
-            ahead = PARTS.split(text[max(self.begin(start), start - NEAR):start])[-1]
-            if re.search(rf"\bxargs\b|\|[ \t{JOINED}]*$", ahead) or "_" in self.by:
+            if HANDS.search(ahead) or "_" in self.by:
                 yield one, line, ahead
 
     @functools.cached_property
@@ -287,22 +296,34 @@ class File:
         return {name for said in MAKING.findall(self.text) for name in re.findall(r"(\w+)=", said)}
 
     @functools.cached_property
-    def listed(self) -> dict[int, list[tuple[int, str]]]:
-        """In YAML, by each line of a `command` that is a list, the words of that and of the `args` beside it, each with its line."""
+    def listed(self) -> dict[int, tuple[list[tuple[int, str]], list[tuple[int, str]]]]:
+        """In YAML, by each line of a command, the items in which it stands and those beside it that go on with it, as `args` does with `command`, each with its line."""
         found = {}
-        for at in (at for key in ("command", "entrypoint") for at in self.variables.setting.get(key, ()) if self.commands.yaml):
-            beside = next((one for one in self.step(at) if "args" in self.keys.get(one, ())), None)
-            rows = [*(row for row in self.value(at) if row[1].startswith("- ")), *(self.value(beside) if beside is not None else ())]
-            found.update(dict.fromkeys((self.variables.numbers[at], *(number for number, _ in rows)), rows))
+        for key, more in (("command", "args"), ("entrypoint", "command")) if self.commands.yaml else ():
+            for at in self.variables.setting.get(key, ()):
+                deep, items = _key(self.variables.lines[at]), self.items(at)
+                beside = next((self.items(one) for one in self.step(at) if more in self.keys.get(one, ()) and _key(self.variables.lines[one]) == deep), [])
+                found |= {number: (beside, []) for number, _ in beside} | {number: (items, beside) for number in (self.variables.numbers[at], *(number for number, _ in items))}
         return found
+
+    def items(self, at: int) -> list[tuple[int, str]]:
+        """What a list in YAML holds, line by line, or what stands behind its key."""
+        (number, line), *rows = self.value(at)
+        said = line.partition(":")[2].strip()
+        return [(number, said)] if said[:1] not in ("", "|", ">") else [row for row in rows if rows[0][1][0] == "[" or row[1].startswith("- ")] if not said else []
+
+    def behind(self, line: int) -> list[tuple[int, str]]:
+        """The words that a program gets from the other lines of such a list."""
+        items, beside = self.listed.get(line, ((), ()))
+        return [*(row for row in items if row[0] > line), *beside]
 
     def step(self, at: int) -> Iterator[int]:
         """The lines of the item or the map in YAML that one belongs to, such as the step that uses an action."""
         lines = self.variables.lines
         deep, first, last = _key(lines[at]), at, at + 1
-        while first and not (lines[first].lstrip().startswith("- ") and _key(lines[first]) == deep) and _key(lines[first - 1]) >= deep:
+        while first > max(0, at - _beside.LONGEST) and not (lines[first].lstrip().startswith("- ") and _key(lines[first]) == deep) and _key(lines[first - 1]) >= deep:
             first -= 1
-        while last < len(lines) and (_key(lines[last]) > deep or _key(lines[last]) == deep and not lines[last].lstrip().startswith("- ")):
+        while last < min(len(lines), at + _beside.LONGEST) and (_key(lines[last]) > deep or _key(lines[last]) == deep and not lines[last].lstrip().startswith("- ")):
             last += 1
         return iter(range(first, last))
 
