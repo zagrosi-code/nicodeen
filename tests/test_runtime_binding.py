@@ -224,6 +224,26 @@ def test_cached_bytecode_cannot_replace_verified_source(bundle, tmp_path):
     assert module.__cached__ is None
 
 
+@pytest.mark.parametrize(("version", "wrong", "mended"), (((3, 11, 4), True, True), ((3, 11, 2), False, False), ((3, 11, 5), True, False)))
+def test_an_old_python_reads_a_repeat_that_gives_nothing_back_as_later_ones_do(bundle, monkeypatch, version, wrong, mended):
+    """Before 3.11.5 it goes on from wherever the first try that fails had got to, so a docstring was code."""
+    compiler = importlib.import_module("re._compiler")
+    usual, real, probe = compiler._compile, compiler.compile, r"(?:ab?c)*+"
+    monkeypatch.setattr(compiler, "_compile", usual)  # Puts it back afterwards.
+    monkeypatch.setattr(compiler, "compile", lambda pattern, flags=0: real(
+        ("aca" if wrong else "ac") if pattern == probe and compiler._compile is usual else pattern, flags))
+    monkeypatch.setattr(sys, "version_info", (*version, "final", 0))
+    states = []
+    for _ in range(2):  # Loaded twice, it is mended once.
+        load_entrypoint(bundle / "scripts/zagrosi_skills.py").load_runtime()
+        states.append(compiler._compile)
+    assert (states[0] is not usual) == mended and states[0] is states[1]
+    for pattern, text, found in (
+            (r"(?P<mark>'{3})(?:\\.|(?!(?P=mark)).)*+(?P=mark)", "'''a \\''' b''' c", "'''a \\''' b'''"), (r"(?:.(?!D))++", "ABCDE", "AB"), (probe, "aca", "ac"),
+            (r"(?:a|\{(?:b|\{b\})*\}){1,3}+\{", "a{b}{b", "a{b}{"), (r"(?:(?<=a)b|a)?+b", "ab", "ab"), (r"[^c]*+c", "abc", "abc")) if mended else ():
+        assert compiler.compile(pattern).match(text)[0] == found, pattern
+
+
 def test_independent_entrypoints_keep_module_and_session_identity_separate(bundle, tmp_path):
     second = copy_implementation_plugin(tmp_path / "other")
     first_package = load_entrypoint(bundle / "scripts/zagrosi_skills.py").load_runtime()

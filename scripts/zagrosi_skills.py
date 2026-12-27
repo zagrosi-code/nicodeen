@@ -184,7 +184,7 @@ def bootstrap(manifest: dict[str, str], cli_path: Path, namespace: str):
 
 # BEGIN RUNTIME MANIFEST
 RUNTIME_MANIFEST = {
-    "forge/__init__.py": "f6b2a10e6ee7118cac49c823f53216f5952058d206db18bf681db53864afa73f",
+    "forge/__init__.py": "ff6702479361e7a32adde3da19091e39984efb009f18de8b33d939a7ab65e5b0",
     "forge/adopt/__init__.py": "7a24c43b87e4b7b53a9a34b487804298b78380b69da5b356c49952f2100d1f43",
     "forge/adopt/adopt_area.py": "9f6544193139d0ce46a056c43fbad2466d8ef14e3d5ece16623abcb2bcd2f3d2",
     "forge/adopt/adopt_check.py": "b3ea171d27b570b04eb4ee9a683282d1fa449499b472f8cee43da34e6c787727",
@@ -280,6 +280,7 @@ RUNTIME_MANIFEST = {
     "forge/core/markdown_layout.py": "9b8346d244abc03a850163f621d130d996230bd805f0bbd0b745bfeb15f716a8",
     "forge/core/model_names.py": "d7e41901fac1ef9f614f6b14462053a7faf314cf5103e54414596e28fe9e8219",
     "forge/core/models.py": "d559705fa0ef6b19824fefd243e938417edca6748a43a467425bdf9c51977e23",
+    "forge/core/old_python.py": "5c913e91964325a6298d66871b153e5be471061a95695a1aef28c6d20688582b",
     "forge/core/output.py": "0a3dc4cd237490203416f7c81f147f0d753a153f680ec0ee157aff8c17301213",
     "forge/core/plan_blocks.py": "9bde41573c53b803124c39b6c582012bef7d179f56cf5bdba5b4e491e2868fa7",
     "forge/core/policy.py": "45262a1728682e9dd14d5c0c07384281192b84dd4edd4471e8bb42fc0a1c82c2",
@@ -363,7 +364,7 @@ RUNTIME_MANIFEST = {
     "forge/detached/recovery.py": "7221b25c4d656888fd1b3ea3d829f1c2d9a0bc4507d06b4a1b2ca83a5a2e4649",
     "forge/detached/secure_io.py": "423b4a54f0f71a13c0231d877ff6189b20530f6d0a6a357bd8ad99e7b766a97f",
     "forge/detached/sources.py": "b24561393329dc21d5e68f92c9e5d91bf2ff03c15e487f2e46852a3aa14187b9",
-    "forge/detached/test_hashes.py": "8fb9ec6d93bfea326d1e1182de0a6f736806ba4b41b59095e61c85c34e764247",
+    "forge/detached/test_hashes.py": "bfeb71101c6df6545eda262f30306c410e4c77522a6342a81058f8d9cb4d5e16",
     "forge/detached/transaction_io.py": "fe9486ee699f30f77b8b49fb09480009b6a3b5492b24c6fa14c21f97655c0be6",
     "forge/detached/transaction_state.py": "0483a8a61c34add850a872717590575409db24813af947bf78ab03852130287f",
     "forge/detached/unit12_adapter.py": "1b51a650381436058329ac489070cfcde4ef5b9855dac5962a091b818d9f7a0a",

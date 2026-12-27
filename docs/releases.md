@@ -1,5 +1,9 @@
 # Releases
 
+## 0.19.2 — read code right on early versions of Python 3.11
+
+- Python 3.11.0 to 3.11.4 finds the wrong end for some regular expressions. Node images built on a Debian 12 that is some months old still bring such a version. There nicodeen took docstrings and comments for code without a word. It now reads them as on every later version.
+
 ## 0.19.1 — every place where Git will stop a merge
 
 - `pr conflicts --base main` says “It merges without a clash” only where Git can join both branches by itself. It now names what Git stops over without marking any file: a new file in a folder that the other branch split in two, a file that stands where another one would follow its folder, and two files that would get one name. It says what each side did there and, once you merge, which files are still at their old place. If your `mergeOptions` for the branch name another strategy, it says that it did not try that.
