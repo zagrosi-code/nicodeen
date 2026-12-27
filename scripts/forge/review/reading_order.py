@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 import difflib
 import json
@@ -21,9 +21,9 @@ from ..core import recognize_tests as _recognize_tests
 from ..core import throwaway as _throwaway
 from ..core import wording as _wording
 from ..hooks import finish_check as _finish_check
-from ..pull_requests import merge_loss as _merge_loss
 from ..search import own_code as _own_code
 from ..testing import project_copy as _project_copy
+from . import review_map as _review_map
 
 # Characters of JSON that the files of one part take. Claude Code shows 30,000 characters of what a command says, Codex 10,000 tokens and Gemini CLI
 # 40,000 characters, and what `review_diff` says about the files comes on top.
@@ -41,9 +41,9 @@ CARE, CODE, OTHER, WEAKER, TESTS, DOCS, LONG = range(7)
 SAID = {CODE: "code", OTHER: "settings and other files", WEAKER: "asks for less than before", TESTS: "tests", DOCS: "docs", LONG: "long, and neither code, tests nor docs"}
 UNGUARDED = "a check is gone"
 LIGHT = {"CI or deployment", "dependencies"}  # Care that a file of settings asks for.
-MADE, MOVED, PRIVATE, NO_TEXT, HUGE, SAME = (
+MADE, MOVED, PRIVATE, NO_TEXT, HUGE, MODULE, SAME = (
     "written by a tool or taken from elsewhere", "moved and otherwise the same", "that may hold secrets", "that hold no text",
-    f"of more than {LONGEST:,} characters", "with no changed line, but another mode, link, encoding or line end, or empty")
+    f"of more than {LONGEST:,} characters", "at another commit", "with no changed line, but another mode, link, encoding or line end, or empty")
 
 
 @dataclass
@@ -109,13 +109,14 @@ def _patch(before: str, after: str) -> list[str]:
     return lines[next((at for at, line in enumerate(lines) if HUNK.match(line)), len(lines)):]
 
 
-def _made(path: str, data: bytes) -> bool:
-    """Whether a tool wrote this, or it comes from elsewhere. A database is no such case, and long lines of prose or with a picture are no sign of it."""
+def _made(path: str, sides: Iterable[bytes]) -> bool:
+    """Whether a tool wrote this, and what stood there before as well, or it comes from elsewhere. A database is no such case, and long lines of prose or
+    with a picture are no sign of it."""
     if _path_kinds.SCHEMA in _path_kinds.risks_of(path):
         return False
-    if _merge_loss.generated(path) or _own_code.MADE.search(path):
+    if PurePosixPath(path).name in _review_map.GENERATED_NAMES or _own_code.MADE.search(path):
         return True
-    return _own_code._signed(data[:2000], warned=False) if _doc(path) else _own_code._made(path, re.sub(PICTURE.encode(), b"", data))
+    return all(_own_code._signed(data[:2000], warned=False) if _doc(path) else _own_code._made(path, re.sub(PICTURE.encode(), b"", data)) for data in sides)
 
 
 def _doc(path: str) -> bool:
@@ -161,16 +162,16 @@ def read(base: _change_snapshot.Snapshot, head: _change_snapshot.Snapshot, chang
     lent, made = _own_code._lent(head.listed | base.listed), 0
     texts: dict[str, tuple[str, str]] = {}
     for name in sorted(changed):
-        contents = base.content(name) or b"", head.content(name) or b""
+        sides = base.content(name), head.content(name)
         try:
-            before, after = (data.decode("utf-8-sig") for data in contents)
+            before, after = ((data or b"").decode("utf-8-sig") for data in sides)
         except UnicodeError:
             before = after = "\0"
         if _project_copy.is_env_file(name):
             apart[PRIVATE].append(name)
         elif "\0" in before or "\0" in after:
             apart[NO_TEXT].append(name)
-        elif name.startswith(lent) or _made(name, contents[1] or contents[0]):
+        elif name.startswith(lent) or _made(name, [data for data in sides if data is not None]):
             apart[MADE].append(name)
             old, new = Counter(_lines(before)), Counter(_lines(after))
             made += (old - new).total() + (new - old).total()

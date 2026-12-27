@@ -55,12 +55,18 @@ def impact_command(args):
         return output.print_json({"success": False, "error": str(exc)}, 1)
 
 
+def _sides(root, base, head, *, whole=False):
+    """Both sides of the change, and the submodules in it, of which neither side holds anything."""
+    rows = git(root, "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=dirty", base, *([head] if head else []), "--").split("\0")
+    return *change_snapshot.compare(root, base, head, whole=whole), [name for told, name in zip(rows[::2], rows[1::2]) if "160000" in told[1:14]]
+
+
 def _snapshots(root, args, gaps):
-    """Both sides of the change. What others added to its base since it began is none of it."""
+    """What `_sides` says. What others added to its base since the change began is none of it."""
     if args.pr is None:
         start = change_range.start_of(root, args.base or "HEAD", args.head or "HEAD")
         gaps += [start.note] if start.note else []
-        return change_snapshot.compare(root, start.commit, args.head, whole=bool(args.argv))
+        return _sides(root, start.commit, args.head, whole=bool(args.argv))
     if args.pr < 1 or not args.base or not re.fullmatch(r"[\w.-]+", args.remote) or args.remote.startswith("-"):
         raise ValueError("Review a positive PR number with its target branch after --base and a named remote.")
     git(root, "check-ref-format", "refs/heads/" + args.base)
@@ -76,7 +82,7 @@ def _snapshots(root, args, gaps):
         git(scratch, "fetch", "--no-tags", "--no-recurse-submodules", "--", url,
             f"refs/heads/{args.base}:refs/heads/base", f"refs/pull/{args.pr}/head:refs/heads/proposal", timeout=120)
         common = git(scratch, "merge-base", "base", "proposal").strip()
-        return change_snapshot.compare(scratch, common, "proposal")
+        return _sides(scratch, common, "proposal")
 
 
 def _definitions(text):
@@ -255,17 +261,18 @@ def _review(args) -> dict[str, Any]:
     root, about = repo_root(Path(args.target_dir)), []
     if args.pr and args.argv:
         raise ValueError("Remote PR code is read-only. Inspect and trust it before probing a local --head.")
-    base, head = _snapshots(root, args, about)
+    base, head, modules = _snapshots(root, args, about)
     old, new = base.sources(), head.sources()
     digest = hashlib.sha256(f"{base.digest()} {head.digest()}".encode()).hexdigest()  # A branch that was merged in part starts somewhere else.
     changed = change_snapshot.changed(root, base, head)
-    if not changed:
+    if not changed and not modules:
         if base.gaps or head.gaps:
             raise ValueError("Comparison incomplete. " + " ".join(dict.fromkeys(base.gaps + head.gaps)))
         raise ValueError("No changed files found between the selected revisions.")
     if args.digest and not digest.startswith(args.digest):
         raise ValueError("The change is another one now than when you read its first part. Start again without --part and --digest.")
     files, apart = reading_order.read(base, head, changed)
+    apart |= {reading_order.MODULE: modules} if modules else {}
     names = {file.path: _inspect(file) for file in files if change_snapshot.SOURCE_SUFFIXES & {Path(file.path).suffix, Path(file.was).suffix}}
     parts = reading_order.parts(reading_order.in_order(files)) or [[]]
     if not 1 <= args.part <= len(parts):
@@ -286,7 +293,7 @@ def _review(args) -> dict[str, Any]:
             **({"part": args.part, "parts": len(parts)} if len(parts) > 1 else {}),
             **({"order": reading_order.plan(parts)} if first and not last else {}),
             **({} if last else {"next_command": _next(args, base.revision, head.revision, digest)}),
-            **({"not_shown": [f"{plural(len(held), 'file')} {why}: {_names(held)}" for why, held in apart.items()]} if first and apart else {}),
+            **({"not_shown": [f"{plural(len(held), 'submodule' if why == reading_order.MODULE else 'file')} {why}: {_names(held)}" for why, held in apart.items()]} if first and apart else {}),
             "files": [piece.shown() for piece in parts[args.part - 1]], "findings": [item for file in here for item in file.findings], "impact": rows,
             "reproduction": reproduction, "gaps": _within(gaps, GAPS)}
 

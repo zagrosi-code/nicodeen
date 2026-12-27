@@ -264,5 +264,6 @@ def test_skipped_gitlink_does_not_hide_changes(project):
     git_out(project, "update-index", "--add", "--cacheinfo", f"160000,{head},dependency")
     git_out(project, "-c", "commit.gpgsign=false", "commit", "-qm", "gitlink")
     run = run_raw("review-diff", "--target-dir", str(project), "--base", head, "--head", "HEAD")
-    error = json.loads(run.stdout)["error"]
-    assert run.returncode and "incomplete" in error and "dependency" in error
+    report = json.loads(run.stdout)
+    assert (report["files"], report["not_shown"]) == ([], ["1 submodule at another commit: dependency"])
+    assert "Skipped link or submodule dependency." in report["gaps"]
