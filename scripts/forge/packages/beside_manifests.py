@@ -299,7 +299,7 @@ def _named(match: re.Match[str], tool: str, valued: set[str]) -> Iterator[tuple[
         return  # `npx --no` fetches nothing.
     before, named = "", False
     for part in re.finditer(r"\S+", words):
-        word, option = re.sub(r"""["'`\\]""", "", part[0]), before
+        word, option = re.sub(r"""["'`\\]|\$\{\w+:?[-+=](?=["']?-)""", "", part[0]), before  # `${PYTHON:+--python "$PYTHON"}` is an option too.
         before = ""
         if word.startswith("-"):
             before, given, word = word.partition("=")

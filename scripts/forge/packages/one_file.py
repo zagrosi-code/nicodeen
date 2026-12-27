@@ -11,6 +11,7 @@ from collections.abc import Iterable, Iterator
 
 from . import beside_manifests as _beside
 from . import command_lines as _lines
+from . import named_registries as _registries
 
 JOINED = _lines.JOINED
 IMAGE = re.compile(r"(?i)(?:docker|container)file(?:[-.][^/]*)?$")
@@ -21,7 +22,9 @@ WORDS = {*"123456789", *ALL}
 LEFT = re.compile(r"""\bARG[ \t]+(\w+)|(?<![\w.$-])(\w+)[ \t]*\?=|-[zn][ \t]+["']?\$\{?(\w+)|\b(?:ifn?def|defined)[ \t]+(\w+)""")
 NEXT = re.compile(rf"""[ \t{JOINED},{{]+(?:--?[\w-]+[= \t]+)?["']?[A-Za-z_][\w.-]*["']?[ \t]*(?:=(?!=)|:[ \t])""")  # Where the next name is set on a line.
 READS = re.compile(r"\$+\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)|`([^`\n]*)`|<[ \t]*([^\s<>(;|&]+)")  # What a command in the words of another one reads.
-KEEPS = re.compile(r"GITHUB_(?:ENV|OUTPUT)|(?i:\bget-content\b)")  # Where all of a line is about the value.
+KEEPS = re.compile(r"(?i)\bget-content\b")  # Where all of a line is about the value.
+WRITES = re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-(?:env|output)|setvariable|exportVariable|setOutput")  # By this, a workflow goes on with a value.
+ASIDE = ("cache_dependency_path", "changes", "exclude", "exists", "files", "filters", "key", "paths", "paths_ignore", "restore_keys", "sparse_checkout")  # Below these, a workflow only lists paths.
 PARTS = re.compile(r";|&&|\|\|")
 LOOP = r"\b(?:read|mapfile|readarray)\b[^\n;]*\b(?:{0})\b"  # Where a variable gets what stands in a file, line by line.
 BARE = re.compile(r"(?m)(=[ \t]*)([A-Za-z_]\w*)(?=[ \t]*$)")  # The name of a variable as a bake file writes it.
@@ -42,7 +45,7 @@ class File:
         elif name.endswith(".hcl"):
             text = BARE.sub(r"\1${\2}", text)
         self.commands = _beside.Commands(text, name.endswith((".yml", ".yaml")))
-        self.text, self.uses = self.commands.text, functools.cache(self._uses)
+        self.text, self.uses, self.said = self.commands.text, functools.cache(self._uses), functools.cache(self._said)
 
     @property
     def variables(self) -> _beside.Variables:
@@ -62,6 +65,30 @@ class File:
         """What somebody who has an image built can say to it."""
         return {name for line in re.findall(r"(?m)^[ \t]*ARG\b(.*)", self.text) for name in re.findall(r"(?:^|\s)(\w+)", line)} if IMAGE.search(self.name) else set()
 
+    @functools.cached_property
+    def handed(self) -> set[str]:
+        """The names with whose values a workflow goes on that runs this file: the outputs of an action, and what it writes for the steps behind it."""
+        lines, found, by_line = self.variables.lines, set[str](), defaultdict(set)
+        for name, places in self.variables.setting.items():
+            for at in places:
+                by_line[at].add(name)
+        for at in self.variables.setting.get("outputs", ()):
+            below = [index for index, _ in self.variables.value(at) if index > at]
+            found.update(name for index in below if _deep(lines[index]) == _deep(lines[below[0]]) for name in by_line[index])
+        for at, line in enumerate(lines):
+            if WRITES.search(line):  # Code opens that file first and writes later, and a script can write several lines at once.
+                found |= not _registries.PROGRAM.search(self.name) and by_line[at] or self.variables.setting.keys()
+        return found
+
+    @functools.cached_property
+    def aside(self) -> set[int]:
+        """The numbers of the lines that only list paths."""
+        return self.below(*ASIDE) if self.commands.yaml else set()
+
+    def below(self, *keys: str) -> set[int]:
+        """The numbers of the lines that belong to some keys."""
+        return {self.variables.numbers[index] for key in keys for at in self.variables.setting.get(key, ()) for index, _ in self.variables.value(at)}
+
     def place(self, line: int) -> str:
         return f"{self.name}{self.scripts[line - 1] if self.scripts else f':{line}'}"
 
@@ -69,13 +96,20 @@ class File:
         """The number of the line in which a sign of the text stands."""
         return 1 + self.text.count("\n", 0, at) + self.text.count(JOINED, 0, at)
 
-    def said(self, name: str) -> Iterator[str]:
-        """The lines that set a variable."""
-        yield from (line for at in self.variables.setting.get(name, ()) for _, line in self.variables.value(at))
+    def _said(self, at: int) -> str:
+        """What a line that sets a variable says, up to its end."""
+        return " ".join(line for _, line in self.variables.value(at))
 
     def _uses(self, name: str) -> set[str]:
         """The variables in the value that this file gives to one."""
-        return {used for line in self.said(name) for used in self.variables.used(line)}
+        return {used for at in self.variables.setting.get(name, ()) for used in self.variables.used(self.said(at))}
+
+    def read(self, at: int) -> str:
+        """The words of the commands by whose output a line sets a variable."""
+        line = self.variables.lines[at]
+        if KEEPS.search(line):
+            return line
+        return "\n".join(map("".join, READS.findall(self.said(at)))) if re.search(r"\$\(|[`<]", line) else ""
 
     def reads(self) -> Iterator[tuple[_beside.Install, int, str]]:
         """The commands whose words come from somewhere else, each with its line and what this file says about it."""
@@ -85,10 +119,10 @@ class File:
             if not (said["own"] or said["one"] or said["adds"]):  # Behind a program that is run stand words for that one.
                 begins, ends = text.rfind("\n", 0, said.start()) + 1, text.find("\n", said.start())
                 ahead = PARTS.split(text[max(begins, said.start() - NEAR):said.start()])[-1]
-                found += ["".join(part) for part in READS.findall(PARTS.split(text[said.start():min(said.start() + NEAR, ends if ends >= 0 else len(text))])[0])]
+                found += map("".join, READS.findall(PARTS.split(text[said.start():min(said.start() + NEAR, ends if ends >= 0 else len(text))])[0]))
                 found += [ahead] if re.search(rf"\bxargs\b|\|[ \t{JOINED}]*$", ahead) or "_" in names else []
             known = needed([self], names)
-            found += ["".join(part) for name in known for line in self.said(name) for part in ([line] if KEEPS.search(line) else READS.findall(line))]
+            found += filter(None, (self.read(at) for name in known for at in self.variables.setting.get(name, ())))
             if lost := [re.escape(name) for name in known if name not in self.variables.setting]:
                 if loops := re.findall(LOOP.format("|".join(lost)) + r"[^\n]*", self.text):
                     found += [*loops, *(part[2] for part in READS.findall(self.text))]
@@ -122,7 +156,12 @@ class File:
     def builds_with(self, name: str) -> bool:
         """Whether this file gives a value to an argument of an image."""
         word = re.compile(rf"\b{re.escape(name)}\b")
-        return re.search(rf"(?:--build-arg[= \t{JOINED}]+[\"']?|\bargs\.){word.pattern}", self.text) is not None or any(word.search(line) for key in ARGUMENTS for line in self.said(key))
+        return (re.search(rf"(?:--build-arg[= \t{JOINED}]+[\"']?|\bargs\.){word.pattern}", self.text) is not None
+                or any(word.search(self.said(at)) for key in ARGUMENTS for at in self.variables.setting.get(key, ())))
+
+
+def _deep(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def needed(files: list[File], names: Iterable[str]) -> set[str]:

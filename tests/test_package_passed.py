@@ -32,6 +32,8 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "a build argument in a bake file": ({"Dockerfile": IMAGE}, "docker-bake.hcl", 'target "app" {\n  dockerfile = "Dockerfile"\n  args = {\n    TOOLS = "ruff%s"\n  }\n}\n',
                                         "docker-bake.hcl:4 changes TOOLS", "Dockerfile:3"),
     "a variable of a bake file": ({"Dockerfile": IMAGE}, "docker-bake.hcl", 'variable "APP_TOOLS" {\n  default = "ruff%s"\n}\ntarget "app" {\n  args = {\n    TOOLS = APP_TOOLS\n  }\n}\n', "docker-bake.hcl:2 changes APP_TOOLS", "Dockerfile:3"),
+    "images in folders that a matrix names": ({"docker/app/Dockerfile": IMAGE}, CI, "steps:\n- run: docker build -f docker/${{ matrix.image }}/Dockerfile --build-arg TOOLS='ruff%s' .\n", f"{CI}:2 changes TOOLS", "docker/app/Dockerfile:3"),
+    "a script that a variable names": ({"ci/install_lint.sh": SCRIPTED}, "ci/all.sh", 'export TOOLS="ruff%s"\n./ci/install_$KIND.sh\n', "ci/all.sh:1 changes TOOLS", "ci/install_lint.sh:2"),
     "a build argument of an editor": ({".devcontainer/Dockerfile": IMAGE}, ".devcontainer/devcontainer.json",
                                       '{\n  "build": {\n    "dockerfile": "Dockerfile",\n    "args": {\n      "TOOLS": "ruff%s"\n    }\n  }\n}\n', ".devcontainer/devcontainer.json:5 changes TOOLS", ".devcontainer/Dockerfile:3"),
     "a file that a script takes in": ({"setup.sh": "set -e\n. ./.tools.env\npip install $TOOLS\n"}, ".tools.env", 'TOOLS="ruff%s"\n', ".tools.env:1 changes TOOLS", "setup.sh:3"),
@@ -51,6 +53,10 @@ PASSED = {  # The files that stay, the one that changes with a gap for the news,
     "a variable that just has a value for": ({"justfile": 'tools := env_var_or_default("TOOLS", "ruff")\nsetup:\n    pip install {{tools}}\n'}, CI, 'env:\n  TOOLS: ruff%s\nsteps:\n- run: just setup\n', f"{CI}:2 changes TOOLS", "justfile:3"),
     "an input of an action": ({ACTION: "inputs:\n  tools:\n    default: ruff\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n"}, CI,
                               "steps:\n- uses: ./.github/actions/setup\n  with:\n    tools: ruff%s\n", f"{CI}:4 changes tools", f"{ACTION}:6"),
+    "an input of an action in a folder of its own": ({ACTION: "inputs:\n  tools:\n    default: ruff\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n"}, CI,
+                                                    "steps:\n- uses: actions/checkout@v6\n  with:\n    path: shop\n- uses: ./shop/.github/actions/setup\n  with:\n    tools: ruff%s\n", f"{CI}:7 changes tools", f"{ACTION}:6"),
+    "an input of an action of the same commit": ({ACTION: "inputs:\n  tools:\n    default: ruff\nruns:\n  steps:\n  - run: pip install ${{ inputs.tools }}\n"}, CI,
+                                                "steps:\n- uses: $/.github/actions/setup\n  with:\n    tools: ruff%s\n", f"{CI}:4 changes tools", f"{ACTION}:6"),
     "an input of a workflow": ({SHARED: CALLED}, CI, f"jobs:\n  a:\n    uses: ./{SHARED}\n    with:\n      tools: ruff%s\n", f"{CI}:5 changes tools", f"{SHARED}:9"),
     "what an action gives out": ({CI: "steps:\n- id: versions\n  uses: ./.github/actions/setup\n- run: pip install ruff==${{ steps.versions.outputs.ruff }}\n"}, ACTION,
                                  'outputs:\n  ruff:\n    value: "0.5%s"\n', f"{ACTION}:3 changes ruff", f"{CI}:4"),
@@ -99,6 +105,13 @@ def test_a_list_that_a_command_reads(step, case):
     assert f"setup.sh:{line} installs what it reads from ci/tools.txt, which changed" in said(report)[1] and not report["success"], report
 
 
+def test_a_value_that_is_read_on_the_way(step):
+    """The file that has the news is data, whose keys are no variables: another one reads it and hands the value on."""
+    files = {"package.json": SHOP, "Dockerfile": IMAGE, "Chart.yaml": "name: shop\nappVersion: 1.0\n",
+             CI: "steps:\n- id: chart\n  run: |\n    echo \"tools=$(yq .appVersion Chart.yaml)\" >> $GITHUB_OUTPUT\n- run: |\n    docker build \\\n      --build-arg TOOLS=shop==${{ steps.chart.outputs.tools }} .\n"}
+    assert f"{CI}:4 reads tools from Chart.yaml, which changed, by which Dockerfile:3 installs" in said(step(files, {"Chart.yaml": "name: shop\nappVersion: 1.1\n"}))[1]
+
+
 def test_a_program_that_picks_the_packages(step):
     files = {"package.json": SHOP, "Makefile": "setup:\n\tpip install $$(python ci/tools.py --all)\n", "ci/tools.py": "print('ruff')\n"}
     assert "Makefile:2 installs what it reads from ci/tools.py, which changed" in said(step(files, {"ci/tools.py": "print('evil-tool')\n"}))[1]
@@ -130,6 +143,12 @@ QUIET = {  # The files before, and what changes in them.
     "a script beside it": ({"ci/build.sh": "TOOLS=a\n", "ci/setup.sh": SCRIPTED, CI: "steps:\n- run: ./ci/build.sh\n- run: ./ci/setup.sh\n"}, {"ci/build.sh": "TOOLS=b\n"}),
     "words for a script that installs without them": ({"ci/setup.sh": "pip install ruff\necho $1\n", CI: "steps:\n- run: ./ci/setup.sh a\n"}, {CI: "steps:\n- run: ./ci/setup.sh b\n"}),
     "a list that is read already": ({"ci/setup.sh": "pip install $(grep -v '^#' requirements.txt)\n", "requirements.txt": "helper==1.0.3\n"}, {"requirements.txt": "# Sorted.\nhelper==1.0.3\n"}),
+    "a key of a manifest with the same name": ({"ci/setup.sh": "grep '^requires' pyproject.toml\npip install ruff==$version\n", "pyproject.toml": '[project]\nname = "shop"\nversion = "1"\n'}, {"pyproject.toml": '[project]\nname = "shop"\nversion = "2"\n'}),
+    "paths that a workflow only lists": ({"ci/setup.sh": SCRIPTED, CI: "on:\n  push:\n    paths:\n    - ci/setup.sh\nenv:\n  TOOLS: a\n"}, {CI: "on:\n  push:\n    paths:\n    - ci/setup.sh\nenv:\n  TOOLS: b\n"}),
+    "a workflow that another one only names": ({SHARED: CALLED, CI: f"env:\n  tools: a\nsteps:\n- run: cat {SHARED}\n"}, {CI: f"env:\n  tools: b\nsteps:\n- run: cat {SHARED}\n"}),
+    "the interpreter for a package": ({"ci/setup.sh": 'pipx install ${PYTHON:+--python "$PYTHON"} ruff\n', CI: "env:\n  PYTHON: a\nsteps:\n- run: ./ci/setup.sh\n"}, {CI: "env:\n  PYTHON: b\nsteps:\n- run: ./ci/setup.sh\n"}),
+    "a variable that no image is given": ({"Dockerfile": "RUN pip install $TOOLS\n", CI: "env:\n  TOOLS: a\nsteps:\n- run: docker build .\n"}, {CI: "env:\n  TOOLS: b\nsteps:\n- run: docker build .\n"}),
+    "another key of the same file": ({"ci/setup.sh": "pip install ruff==$(jq -r .ruff ci/versions.json)\n", "ci/versions.json": '{\n  "black": "1",\n  "ruff": "2"\n}\n'}, {"ci/versions.json": '{\n  "black": "3",\n  "ruff": "2"\n}\n'}),
     "a list of who looks after a script": ({"ci/setup.sh": 'pip install "$1"\n', "CODEOWNERS": "/ci/setup.sh @one\n", CI: "steps:\n- run: cat CODEOWNERS\n"}, {"CODEOWNERS": "/ci/setup.sh @two\n"}),
     "another word of the same call": ({"ci/setup.sh": 'echo "$1"\npip install "$2"\n', "ci/all.sh": "ci/setup.sh linux ruff\n"}, {"ci/all.sh": "ci/setup.sh mac ruff\n"}),
     "the first word of another script": ({"ci/setup.sh": 'pip install "$1"\n', "ci/all.sh": 'echo "$1"\nci/setup.sh ruff\n', CI: "steps:\n- run: ./ci/all.sh a\n"}, {CI: "steps:\n- run: ./ci/all.sh b\n"}),

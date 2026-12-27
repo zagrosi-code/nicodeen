@@ -1,4 +1,4 @@
-"""What an install command gets from other files than its own: a variable that one of them sets, the words of a call, and a list that it reads.
+"""What an install command gets from other files than its own: a variable that one of them sets, the words of a call, and what it reads there.
 
 Many files call something `VERSION`, so the same name in two of them says little. A value is followed where one file names the other: up to
 those that take it in, by `source`, `include` or `env_file`, and from there down to the scripts, images, actions and workflows that they run.
@@ -30,16 +30,18 @@ from . import package_locks as _locks
 JOINED = _lines.JOINED
 ROUNDS = 4  # How often to look for files that take in those that were found last.
 PATH = re.compile(r"(?:\$\w+(?=/))?(/?[\w.-]+(?:/[\w.-]+)*)")  # Without the variable that it may begin with.
+MIXED = re.compile(r"(?<![\w./${}-])[\w./-]*\$\{?\w+\}?[\w./${}-]*")  # One with a variable somewhere, such as `docker/$NAME/Dockerfile`.
 LONGEST = 300  # How many signs a path may have.
-# Files that a program finds by itself in the folder where it runs, each with words that say so. An action is only found by the name of its folder.
+# Files that a program finds by itself in the folder where it runs, each with words that say so.
 FOUND = [(re.compile(file), set(words.split())) for file, words in (
-    (r"(?:[dD]ocker|[cC]ontainer)file", "docker podman buildah buildx build kaniko context target"), (r"(?:GNU)?[mM]akefile", "make gmake"), (r"[jJ]ustfile", "just"), (r"action\.ya?ml", "uses"),
-    (r"(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml", "compose"), (r"docker-bake(?:\.override)?\.(?:hcl|json)", "bake"), (r"package\.json", "npm pnpm yarn bun"), (r"tox\.ini", "tox"))]
+    (r"(?:[dD]ocker|[cC]ontainer)file", "docker podman buildah buildx build kaniko context target"), (r"(?:GNU)?[mM]akefile", "make gmake"), (r"[jJ]ustfile", "just"), (r"tox\.ini", "tox"),
+    (r"(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml", "compose"), (r"docker-bake(?:\.override)?\.(?:hcl|json)", "bake"), (r"package\.json", "npm pnpm yarn bun"))]
 MADE = re.compile(r"(?i)(?:makefile|justfile|\.mk)$")
-ACTION = re.compile(r"(?:^|/)action\.ya?ml$|(?:^|/)\.github/workflows/")
+ACTION, USES = re.compile(r"(?:^|/)action\.ya?ml$|(?:^|/)\.github/workflows/"), re.compile(r"""\buses:[ \t]*["']?[.$]/([^\s"'@#]+)""")  # Neither an action nor a workflow is run in another way.
 COMPOSE = re.compile(r"(?:^|/)(?:docker-)?compose(?:\.[\w-]+)?\.ya?ml$")
-# Where a script takes in another one, up to the name of that, and what a script or an action does whose values the workflow that runs it goes on with.
-TAKES, GIVES = re.compile(r"""(?:^|[\s;&|({"'`-])(?:\.|source|call|import|s?include)[ \t]+[^;|&\n\x1f]*$"""), re.compile(r"GITHUB_(?:ENV|OUTPUT)|BASH_ENV|set-output|setvariable|exportVariable|setOutput|(?m:^[ \t]*outputs:)")
+TAKES = re.compile(r"""(?:^|[\s;&|({"'`-])(?:\.|source|call|import|s?include)[ \t]+[^;|&\n\x1f]*$""")  # Where a script takes in another file, up to the name of that.
+INSIDE = re.compile(r"""(\b(?:export|eval|env)[ \t]+["']?)?(?:\$\(|`)[^()`]*$""")  # A file that a command reads whose output is a value. Behind these words, it is a list of variables.
+DATA, SHARES = re.compile(r"(?i)\.(?:ya?ml|json5?|toml|cfg|ini|xml|csv|tf|hcl)$"), re.compile(r"""\b(?:include|local|template|extends|env[_-]?file)["']?:[ \t]*["']?/?$""")  # Files whose keys are no variables, but where one shares them.
 CALL = re.compile(rf"""["']?[ \t{JOINED}]+([^\n;|&)]*)""")
 UNREAD = re.compile(r"(?i)\.(?:mdx?|rst|adoc|html?|svg|lock|po|snap)$|(?:^|/)(?:licen[cs]e|changelog)[^/]*$")  # Texts for people, and what tools wrote.
 PLACES = (*_registries.FILES, "ci/*", "*/ci/*", "tools/*", "*/tools/*", "*.githooks/*", "*.hcl", "*Vagrantfile")
@@ -79,19 +81,15 @@ class _Flow:
     """The ways on which a value gets from the files that changed to the commands of others. All files are named from the top of the repository."""
 
     def __init__(self, now: _one.Project, before: _one.Project, touched: Iterable[str]) -> None:
-        self.now, self.before = now.rest[0], before.rest[0]
-        self.touched = set(touched)
+        self.now, self.before, self.touched = now.rest[0], before.rest[0], set(touched)
         self.file, self.old = functools.cache(self._read), functools.cache(functools.partial(self._read, old=True))
-        self.named, self.takes, self.calls = functools.cache(self._named), functools.cache(self._takes), functools.cache(self._calls)
-
-    def _text(self, name: str, old: bool = False) -> str:
-        try:
-            return _locks.decoded((self.before if old else self.now).data(name, _locks.LARGEST))
-        except (OSError, ValueError):
-            return ""  # It is not there, or it is no text.
+        self.named, self.takes, self.calls, self.like = map(functools.cache, (self._named, self._takes, self._calls, self._like))
 
     def _read(self, name: str, old: bool = False) -> _file.File:
-        return _file.File(name, self._text(name, old))
+        try:
+            return _file.File(name, _locks.decoded((self.before if old else self.now).data(name, _locks.LARGEST)))
+        except (OSError, ValueError):
+            return _file.File(name, "")  # It is not there, or it is no text.
 
     @functools.cached_property
     def known(self) -> dict[str, list[list[str]]]:
@@ -113,16 +111,24 @@ class _Flow:
                     found["/".join(parts[:-1])].append(("/".join(parts), words))
         return {".", "..", *(folder.rpartition("/")[2] for folder in found)}, found
 
+    @functools.cached_property
+    def near(self) -> list[str]:
+        """The files that name one that changed."""
+        return self.naming(self.touched)
+
     def _find(self, text: str, here: str) -> dict[str, list[tuple[int, int]]]:
         """The files that a text names, each with the places where it does. `here` is the folder of the file that the text is from."""
-        words, found = defaultdict(set), dict[str, list[tuple[int, int]]]()
+        words, found = defaultdict(set), defaultdict[str, list[tuple[int, int]]](list)
         for token in set(PATH.findall(text)):
             if (word := token.rpartition("/")[2]) in self.known:
                 words[word].update(self._meant(token, here))
         for word, files in words.items():
             # Where one path leads to a file, the others of the same name count for it too: an image runs a script from where it was copied to.
             if files and (places := list(_places(word, text))):
-                found |= dict.fromkeys(files, places)
+                found.update((file, list(places)) for file in files)
+        for match in MIXED.finditer(text):
+            for file in self.like(re.sub(r"\$\{\w+\}|\$\w+", "*", match[0])):
+                found[file].append(match.span())
         return found
 
     def _meant(self, token: str, here: str) -> list[str]:
@@ -138,37 +144,85 @@ class _Flow:
             return []
         return [file for file, own in zip(files, self.known[word]) if all(a == b for a, b in zip(reversed(own), reversed(parts)))]
 
+    def _like(self, token: str) -> list[str]:
+        """The scripts and images that a path with variables in it can mean, each of which stands as a `*` there. One that says nothing but the kind of file means none."""
+        parts = [part for part in re.sub(r"^.*\.\./", "", token).split("/") if part not in ("", ".")]
+        while parts and not parts[0].strip("*"):
+            parts.pop(0)
+        if "*" not in "".join(parts) or not _runs("/".join(parts).replace("*", "x")) or len(parts) == 1 and not re.search(r"\w\w.*\.|file$", parts[0]):
+            return []
+        shapes = [re.compile(".*".join(map(re.escape, part.split("*")))) for part in reversed(parts)]
+        return ["/".join(own) for word, places in self.known.items() if shapes[0].fullmatch(word)
+                for own in places if len(own) >= len(shapes) and all(shape.fullmatch(part) for shape, part in zip(shapes, reversed(own)))]
+
     def _named(self, name: str, old: bool = False) -> dict[str, list[tuple[int, int]]]:
         """The files that one names, each with the places in its text where it does, and those that a program finds by itself where this one runs it."""
         if not (_holds(name) or _runs(name)):
             return {}  # A list of who looks after which script runs none of them.
         file, here = (self.old if old else self.file)(name), posixpath.dirname(name)
-        found = self._find(file.text, here)
+        found = {other: places for other, places in self._find(file.text, here).items() if not ACTION.search(other)}
+        if file.aside:
+            found = {other: kept for other, places in found.items() if (kept := [place for place in places if file.line(1 + file.text.rfind("\n", 0, place[0])) not in file.aside])}
+        for path in USES.findall(file.text):
+            found |= dict.fromkeys(self._action(path.strip("/").split("/")), [])
         ends, homes = self.homes
         folders = {posixpath.normpath(posixpath.join(place, token.lstrip("/"))) for token in set(PATH.findall(file.text)) if token.rpartition("/")[2] in ends for place in (here, "")}
         for folder in ({"" if place == "." else place for place in folders} | {here, ""}) & homes.keys():
             for other, words in homes[folder]:
-                if other not in found and words & file.words and (folder not in (here, "") or not ACTION.search(other)):
+                if other not in found and words & file.words:
                     found[other] = []
         found.pop(name, None)
         return found
 
+    def _action(self, parts: list[str]) -> list[str]:
+        """The action or the workflow of this repository that a workflow uses, also where that has it in a folder of its own."""
+        found = [own for end in ([], ["action.yml"], ["action.yaml"]) for own in self.known.get((parts + end)[-1], ()) if own == (parts + end)[-len(own):]]
+        return ["/".join(max(found, key=len))] if found else []
+
+    def _new(self, text: str, name: str) -> Iterator[str]:
+        """The files that changed and from which some words of a file read something new. Where they name keys of a data file, only the values of those count."""
+        for other in self._find(text, posixpath.dirname(name)):
+            if other in self.touched and other != name and not (_files.manifest(other) or _files.lockfile(other)):
+                now, old = self.file(other), self.old(other)
+                keys = set(re.findall(r"\w+", text)) & (now.variables.setting.keys() | old.variables.setting.keys()) if DATA.search(other) or not _program(other) else ()
+                if now.text != old.text and (not keys or any(now.values(key).keys() != old.values(key).keys() for key in keys)):
+                    yield other
+
     def lists(self, name: str) -> Iterator[tuple[_beside.Install, int, str]]:
         """The commands of a file that install what they read from another one that changed, each with its line and the name of that."""
         for one, line, text in self.file(name).reads():
-            yield from ((one, line, other) for other in self._find(text, posixpath.dirname(name)) if other in self.touched and other != name and not (_files.manifest(other) or _files.lockfile(other)))
+            yield from ((one, line, other) for other in self._new(text, name))
 
-    def _takes(self, name: str) -> dict[str, int]:
-        """The files whose values hold in another one from some line on."""
+    @functools.cached_property
+    def reading(self) -> dict[str, dict[str, _Origin]]:
+        """For each file, the variables that it sets by what it reads from another one that changed."""
+        found = defaultdict(dict)
+        for name in self.near:
+            file = self.file(name)
+            for variable, places in file.variables.setting.items():
+                for at in places:
+                    if (text := file.read(at)) and (other := next(self._new(text, name), "")):
+                        found[name].setdefault(variable, _Origin(file.place(file.variables.numbers[at]), f"reads {variable} from {other}, which changed"))
+        return found
+
+    def _takes(self, name: str) -> dict[str, tuple[int, set[str] | None]]:
+        """The files with whose values another one goes on: from which line on, and with which of them if not with all."""
         file, found = self.file(name), {}
         for other, places in self.named(name).items():
             for start, _ in places or [(0, 0)]:
-                begins = 1 + max(file.text.rfind("\n", 0, start), file.text.rfind(JOINED, 0, start))
-                if not _runs(other) or TAKES.search(file.text[begins:start]) or GIVES.search(self.file(other).text):
-                    found.setdefault(other, file.line(start))
+                begins, ends = 1 + file.text.rfind("\n", 0, start), file.text.find("\n", start)
+                before, line = file.text[max(begins, start - _file.NEAR):start], file.text[begins:min(start + _file.NEAR, ends if ends >= 0 else len(file.text))] if places else ""
+                inside = INSIDE.search(before)
+                if TAKES.search(before) or inside and inside[1] or not inside and _file.WRITES.search(line):
+                    found[other] = (file.line(start), None)
+                elif _program(other):
+                    if handed := self.file(other).handed:
+                        found.setdefault(other, (file.line(start), handed))
+                elif not inside and (SHARES.search(before) or file.line(begins) in file.below("include", "env_file") if DATA.search(other) else not re.match(r"[ \t]*(?:COPY|ADD)\b", before)):
+                    found.setdefault(other, (file.line(start), None))
         near = posixpath.join(posixpath.dirname(name), ".env")
         if near in self.touched and (COMPOSE.search(name) or "dotenv" in file.text):
-            found.setdefault(near, 0)
+            found.setdefault(near, (0, None))
         return found
 
     def naming(self, files: Iterable[str]) -> list[str]:
@@ -176,19 +230,21 @@ class _Flow:
         words = {posixpath.basename(posixpath.dirname(name) if posixpath.basename(name) in ("action.yml", "action.yaml") else name) for name in files} - {""}
         return sorted(filter(_holds, _registries.holding(self.now.root, self.now.commit, sorted(words), *(f":(icase){name}" for name in PLACES)) or ())) if words else []
 
+    @functools.cached_property
     def readers(self) -> dict[str, list[str]]:
-        """For each file that changed, and for each that takes one in, those that take it in themselves."""
-        found, seen, new = defaultdict(list), set(self.touched), [name for name in sorted(self.touched) if not _registries.PROGRAM.search(name) or GIVES.search(self._text(name))]
+        """For each file that has something new, and for each that takes one in, those that take it in themselves."""
+        found, new, holding = defaultdict(list), {*self.touched, *self.reading}, [*self.near, *self.naming(self.reading)]
+        seen = set(new)
+        beside = {posixpath.dirname(name) for name in new if posixpath.basename(name) == ".env"}
+        holding += ["/".join(parts) for word, places in self.known.items() if beside and COMPOSE.search(word) for parts in places if "/".join(parts[:-1]) in beside]
         for _ in range(ROUNDS):
-            beside = [posixpath.join(folder, "/".join(parts[-1:])) for name in new if posixpath.basename(name) == ".env" for folder in [posixpath.dirname(name)]
-                      for word, places in self.known.items() if COMPOSE.search(word) for parts in places if "/".join(parts[:-1]) == folder]
-            holding, last, new = [*self.naming(new), *beside], set(new), []
+            last, new = new, set()
             for name in dict.fromkeys(holding):
                 for other in self.takes(name).keys() & last:
                     found[other].append(name)
-                    if name not in seen:
-                        seen.add(name)
-                        new.append(name)
+                    new |= {name} - seen
+            seen |= new
+            holding = self.naming(new)
         return found
 
     def _calls(self, name: str, old: bool = False) -> list[tuple[str, list[str], int]]:
@@ -203,35 +259,41 @@ class _Flow:
                             found.append((other, shlex.split(match[1].replace(JOINED, " ")) if match else [], end))
         return found
 
-    def needed(self, sources: list[str], readers: dict[str, list[str]]) -> set[str]:
-        """The variables by which the install commands go to which anything can get from some files."""
-        names, waiting = set(sources), list(sources)
+    @functools.cached_property
+    def needed(self) -> set[str]:
+        """The variables by which the install commands go to which anything new can get."""
+        names, waiting = set(self.sources), list(self.sources)
         while waiting:
             name = waiting.pop()
-            new = {*readers.get(name, ()), *filter(_runs, self.named(name))} - names
+            new = {*self.readers.get(name, ()), *filter(_runs, self.named(name))} - names
             names |= new
             waiting += new
         files = [self.file(name) for name in names]
         found = _file.needed(files, (used for file in files for one in file.commands.installs for word, _ in one.words for used in file.variables.used(word)))
         return _file.needed(files, {*found, *(used for file in files for _, words, _ in self.calls(file.name) for used in file.variables.used(" ".join(words)))}) if found & _file.WORDS else found
 
-    def news(self, sources: list[str], needed: set[str]) -> Iterator[tuple[str, dict[str, _Origin], dict[str, dict[str, _Origin]]]]:
-        """For each file that changed, the needed variables that have another value there, and for each script that it calls with other words what that calls them."""
+    @functools.cached_property
+    def sources(self) -> list[str]:
+        """The files with something new for others."""
+        return sorted({*self.reading, *(name for name in self.touched if name in self.readers or any(map(_runs, self.named(name))))})
+
+    def news(self) -> Iterator[tuple[str, dict[str, _Origin], dict[str, dict[str, _Origin]]]]:
+        """For each such file, the needed variables that have another value there, and for each script that it calls with other words what that calls them."""
         had, has, called = defaultdict(dict), defaultdict(dict), defaultdict(list)
-        for other, words, _ in (call for name in sources for call in self.calls(name, True)):
+        for other, words, _ in (call for name in self.sources for call in self.calls(name, True)):
             called[other].append(words)
-        for name in sources:
+        for name in self.sources:
             for file, values in ((self.old(name), had), (self.file(name), has)):
-                for variable in needed & file.variables.setting.keys():
+                for variable in self.needed & file.variables.setting.keys():
                     values[variable].update(file.values(variable))
-        for name in sources:
-            file, old, found = self.file(name), self.old(name), dict[str, _Origin]()
-            for variable in needed & file.variables.setting.keys():
+        for name in self.sources:
+            file, old, found = self.file(name), self.old(name), {variable: origin for variable, origin in self.reading.get(name, {}).items() if variable in self.needed}
+            for variable in self.needed & file.variables.setting.keys():
                 for value, (spelled, rows) in file.values(variable).items():
                     if value not in had[variable]:
                         before = {row for _, lines in had[variable].values() for _, row in lines}
                         found.setdefault(variable, _Origin(file.place(next((number for number, row in rows if row not in before), rows[0][0])), f"changes {spelled}"))
-            for variable in needed & old.variables.setting.keys() - file.variables.setting.keys():
+            for variable in self.needed & old.variables.setting.keys() - file.variables.setting.keys():
                 values = old.values(variable)
                 if values and not values.keys() & has[variable].keys():
                     found[variable] = _Origin(name, f"no longer sets {next(iter(values.values()))[0]}")
@@ -243,10 +305,10 @@ class _Flow:
                     calls[other] |= dict.fromkeys(self.file(other).called(number + 1 for number in new), _Origin(file.place(file.line(end)), f"calls {other} with other words"))
             yield name, found, calls
 
-    def _spread(self, name: str, news: dict[str, _Origin], wanted: set[str]) -> dict[str, _Origin]:
-        """Some variables that have another value in a file, and those of the wanted ones that it sets by them."""
+    def _spread(self, name: str, news: dict[str, _Origin]) -> dict[str, _Origin]:
+        """Some variables that have another value in a file, and those that it sets by them."""
         file, found, more = self.file(name), dict(news), dict(news)
-        wanted &= file.variables.setting.keys()
+        wanted = self.needed & file.variables.setting.keys()
         while more:
             more = {other: found[used] for other in wanted - found.keys() for used in file.uses(other) if used in found}
             found |= more
@@ -269,30 +331,34 @@ class _Flow:
         return found
 
     def _taken(self, name: str, other: str, news: dict[str, _Origin]) -> dict[str, _Origin]:
-        """Of the variables that have another value in one file, those that have it in another one that takes it in, too: all that this does not set again below."""
-        since, file = self.takes(other)[name], self.file(other)
-        return {variable: origin for variable, origin in news.items()
-                if file.left(variable) or not any(file.variables.numbers[at] > since for at in file.variables.setting.get(variable, ()))}
+        """Of the variables that have another value in one file, those that have it in another one that goes on with it, too: all that this does not set again below."""
+        (since, names), file = self.takes(other)[name], self.file(other)
+        return {variable: origin for variable, origin in news.items() if (names is None or variable in names)
+                and (file.left(variable) or not any(file.variables.numbers[at] > since for at in file.variables.setting.get(variable, ())))}
 
-    def follow(self, source: str, news: dict[str, _Origin], calls: dict[str, dict[str, _Origin]], readers: dict[str, list[str]], needed: set[str]) -> Iterator[tuple[_Origin, str, _beside.Install, int]]:
+    def follow(self, source: str, news: dict[str, _Origin], calls: dict[str, dict[str, _Origin]]) -> Iterator[tuple[_Origin, str, _beside.Install, int]]:
         """The commands of other files that go by what is new in one, each with what that is."""
         given = {(source, True): news} | {(other, False): origins for other, origins in calls.items()}
         waiting, seen = deque(given), defaultdict(set)
         while waiting:
             name, up = place = waiting.popleft()
-            file = self.file(name)
-            held = {variable: origin for variable, origin in self._spread(name, given.pop(place), needed).items() if variable not in seen[place]}
+            held = {variable: origin for variable, origin in self._spread(name, given.pop(place)).items() if variable not in seen[place]}
             seen[place] |= held.keys()
-            for one in file.commands.installs if name != source else ():
+            for one in self.file(name).commands.installs if name != source else ():
                 for word, line in one.words:
-                    if origin := next((held[used] for used in file.variables.used(word) if used in held), None):
+                    if origin := next((held[used] for used in self.file(name).variables.used(word) if used in held), None):
                         yield origin, name, one, line
-            for other, on in [*((other, True) for other in (readers.get(name, ()) if up else ())), *((other, False) for other in filter(_runs, self.named(name)))] if held else ():
+            for other, on in [*((other, True) for other in (self.readers.get(name, ()) if up else ())), *((other, False) for other in filter(_runs, self.named(name)))] if held else ():
                 handed = self._taken(name, other, held) if on else self._handed(name, other, held)
                 if new := {variable: origin for variable, origin in handed.items() if variable not in seen[other, on]}:
                     if (other, on) not in given:
                         waiting.append((other, on))
                     given.setdefault((other, on), {}).update(new)
+
+
+def _program(name: str) -> bool:
+    """Whether a file is a script or other code, whose variables are its own."""
+    return _runs(name) or _registries.PROGRAM.search(name) is not None
 
 
 def _shown(file: _file.File, one: _beside.Install) -> str:
@@ -305,17 +371,14 @@ def news(now: _one.Project, before: _one.Project, files: Iterable[str], only: st
     top, root = now.rest[0].root, now.root.resolve()
     flow = _Flow(now, before, ((root / file).relative_to(top).as_posix() for file in files
                                if not UNREAD.search(file) and not _files.lockfile(file) and not {*_files.FIXTURES, "node_modules"} & set(file.split("/"))))
-    readers = flow.readers()
-    sources = [name for name in sorted(flow.touched) if name in readers and (not _registries.PROGRAM.search(name) or GIVES.search(flow.file(name).text)) or any(map(_runs, flow.named(name)))]
     found = defaultdict(dict)
-    needed = flow.needed(sources, readers)
-    for name, values, calls in flow.news(sources, needed) if needed else ():
-        for origin, other, one, line in flow.follow(name, values, calls, readers, needed):
+    for name, values, calls in flow.news() if flow.sources and flow.needed else ():
+        for origin, other, one, line in flow.follow(name, values, calls):
             if only in ("", one.ecosystem):
                 found[origin].setdefault(flow.file(other).place(line), _shown(flow.file(other), one))
     for origin, places in found.items():
         yield f"{origin.place} {origin.what}, by which {_wording.some(list(places), 3)} {'installs' if len(places) == 1 else 'install'} (`{next(iter(places.values()))}`)"
-    for name in flow.naming(flow.touched):
+    for name in flow.near:
         for one, line, other in flow.lists(name):
             if only in ("", one.ecosystem):
                 yield f"{flow.file(name).place(line)} installs what it reads from {other}, which changed (`{_shown(flow.file(name), one)}`)"
