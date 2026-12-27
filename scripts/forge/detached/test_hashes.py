@@ -113,7 +113,7 @@ TEST_MANIFEST = {
     "test_group_binding.py": "e1d08381988dac690dee00bd95cc6cbf674d71bdc9b4b22bbdd62ed934d57b57",
     "test_guard_answers.py": "2b6c7d81680e284da7e93ac8cca6d159ce87bd367efcfef88141a3aaf8cddacc",
     "test_guard_binary_commit.py": "1cfe9bbc1738137a1ae45c5cc7d8c85cb28177d0d4127feef095570846061af0",
-    "test_guard_checkouts.py": "aaf71e3687b1467ae79e8b74d4857ccafe94974487f72744e0ff47790f12f544",
+    "test_guard_checkouts.py": "802970f87c7962cdd1e504b150f684197542f5199a9bd03b283901cc2bb9aa5f",
     "test_guard_delete.py": "cd9a090507481f5a8f63990a1e5768e01d4ca4e7e08585f4b311cf181d32e64f",
     "test_guard_install.py": "303740569e382d30293fb02a2c7b6ddcc9909b6d6c26f6fef93866e94e8c1791",
     "test_guard_push.py": "d59b463792299ffce648d075c0e3938ce7a6cb625ef6de4664c4a44da582b549",

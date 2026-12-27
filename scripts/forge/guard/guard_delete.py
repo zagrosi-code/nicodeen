@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from itertools import takewhile
 
 from .guard_config import RULES
-from .guard_context import Context, Finding, acts, quoted
+from .guard_context import Context, Finding, acts, once, quoted
 from .guard_copies import rsync_deleted
 from .guard_powershell import ITEM_VALUES, PWSH_PATHS, REMOVE_ITEM, piped_items
 from .shell_options import abbreviation
@@ -101,6 +101,13 @@ def deleted_targets(context: Context, shell: Shell) -> list[Target]:
     return [target for values in operands for target in context.targets(values, shell.cwd)]
 
 
+@once
+def deletes(context: Context) -> list[tuple[Shell, list[Target]]]:
+    """The commands of a call that delete, each with what `deleted_targets` finds."""
+    return [(shell, targets) for shell in context.commands
+            if acts(shell) and (targets := deleted_targets(context, shell))] if context.shell_call else []
+
+
 def _delete_finding(context: Context, target: Target) -> Finding | None:
     rule = RULES[0]
     path = target.path
@@ -121,10 +128,7 @@ def _delete_finding(context: Context, target: Target) -> Finding | None:
 
 
 def delete_rule(context: Context) -> Iterator[Finding]:
-    if not context.shell_call:
-        return
-    for shell in context.commands:
-        if acts(shell):
-            for target in deleted_targets(context, shell):
-                if finding := _delete_finding(context, target):
-                    yield finding
+    for _, targets in deletes(context):
+        for target in targets:
+            if finding := _delete_finding(context, target):
+                yield finding

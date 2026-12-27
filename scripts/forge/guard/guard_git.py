@@ -104,7 +104,7 @@ class GitReader(ShellReader):
                    if name not in ("-c", "--config-env") or _GIT_SETTINGS.match(value) for item in (name, value)]
         inherited = {name: value for name, value in os.environ.items() if name.upper() not in _PATHSPEC_VARIABLES}
         environment = {**inherited, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1",
-                       "LC_ALL": "C"}
+                       "GIT_ALLOW_PROTOCOL": "none", "LC_ALL": "C"}  # A Git before 2.45 knows only this one.
         return ["git", "-C", call.cwd, *options, *call.modes, "-c", "core.fsmonitor=false", *args], environment
 
     def toplevel(self, cwd: str) -> str | None:

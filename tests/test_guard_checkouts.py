@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from guard_support import allow, bash, config_hint, denied, event, forge, git, guard, repo, root, rules_of, tree
+from guard_support import allow, config_hint, denied, event, forge, git, guard, repo, root, rules_of, tree
 
 WORK = ".claude/worktrees"
 
@@ -46,7 +46,7 @@ def judge(guard, root, command: str, cwd: Path | None = None, tool: str = "Bash"
 @pytest.mark.parametrize("command", [
     f"rm -rf {WORK}/login", f"rm -r -- {WORK}/login/", f"rm -rf {WORK}", f"rm -rf {WORK}/*", f"rm -rf {WORK}/l*", f"rm -rf build {WORK}",
     f"cd {WORK} && rm -rf login", f"bash -c 'rm -rf {WORK}/login'", f"W={WORK}; rm -rf \"$W\"/login",
-    f"for w in done login; do rm -rf {WORK}/$w; done", f"rm -rf {WORK}/login/*",
+    f"for w in done login; do rm -rf {WORK}/$w; done", f"rm -rf {WORK}/login/*", f"rm -rf {WORK}/login/{{*,.git}}",
     f"find {WORK} -delete", f"find {WORK} -type f -delete", f"find {WORK} -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +",
     f"find {WORK} -mindepth 1 -maxdepth 1 -type d ! -name done | xargs rm -rf", "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +",
     "find . -name login -prune -exec rm -rf {} +", f"rsync -a --delete dist/ {WORK}/",
@@ -86,7 +86,7 @@ def test_powershell_deletes_count_too(guard, worktrees, command):
     "git clean -fdx", "git clean -ffd", "git clean -ffdxn", "git clean -ffdx sub", "git clean -ffdx -e .claude", "git clean -ffdx -e login",
     "find . -name '*.pyc' -delete", "find . -type d -empty -delete", f"find {WORK} -mindepth 1 -maxdepth 1 ! -name login -exec rm -rf {{}} +",
     "find . -path ./.claude -prune -o -type f -name '*.md' -exec rm {} +", "find . -name node_modules -prune -exec rm -rf {} +",
-    f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"ls {WORK}/login", f"grep -r x {WORK}",
+    f"rm -rf {WORK}/login/node_modules {WORK}/login/README.md", f"rm -rf {WORK}/login/.git", f"rsync -an --delete dist/ {WORK}/login/", f"ls {WORK}/login", f"grep -r x {WORK}",
 ])
 def test_what_takes_no_work_goes_through(guard, worktrees, command):
     assert judge(guard, worktrees, command) is None
@@ -97,7 +97,7 @@ def test_what_takes_no_work_goes_through(guard, worktrees, command):
     'git worktree remove --force "$W"', "for w in $(git worktree list | cut -d' ' -f1); do git worktree remove --force $w; done",
     "git worktree list | cut -d' ' -f1 | xargs -n1 git worktree remove --force",
     f"find {WORK} -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {{}} +", "find . -empty -delete", "find . -size 0 | xargs rm -f",
-    f"rsync -a --delete --exclude .git dist/ {WORK}/login/",
+    f"rsync -a --delete --exclude .git dist/ {WORK}/login/", f"rsync -aC --delete dist/ {WORK}/login/", f"rsync -a --delete $O dist/ {WORK}/login/",
     'git clean -ffdx "$X"', f"GIT_DIR=.git git worktree remove --force {WORK}/login",
 ])
 def test_what_the_guard_cannot_read_passes_as_before(guard, worktrees, command):
@@ -107,6 +107,7 @@ def test_what_the_guard_cannot_read_passes_as_before(guard, worktrees, command):
 @pytest.mark.parametrize("command", [
     f"Get-ChildItem {WORK} | Where-Object {{ $_.Name -ne 'login' }} | Remove-Item -Recurse -Force",
     f"Get-ChildItem {WORK} -Exclude login | Remove-Item -Recurse -Force", f"Remove-Item {WORK}/* -Exclude login -Recurse -Force",
+    f"Remove-Item {WORK}/* -Fi d* -Recurse -Force", f"Remove-Item {WORK}/login -Recurse -Force -WhatIf",
 ])
 def test_powershell_may_leave_the_checkout_out(guard, worktrees, command):
     assert judge(guard, worktrees, command, tool="PowerShell") is None
@@ -153,9 +154,11 @@ def test_only_what_would_be_lost_counts_as_work(guard, worktrees, state, said):
     for command in (f"rm -rf {WORK}/done", f"git worktree remove --force {WORK}/done"):
         text = judge(guard, worktrees, command)
         assert text is None if said is None else f"saved nowhere else: {said}. To allow: " in (text or ""), command
-    # Without --force Git keeps changed files itself, but not commits that no branch has.
+    # Without --force Git keeps changed files itself, but not commits that no branch has. `*` leaves .git, and so the commits.
     text = judge(guard, worktrees, f"git worktree remove {WORK}/done")
-    assert (text is None) == (state != "a commit on no branch")
+    assert text is None if state != "a commit on no branch" else (
+        "To allow: save it first in a call of its own: give its commits a branch there, with git switch -c NAME; otherwise" in (text or ""))
+    assert (judge(guard, worktrees, f"rm -rf {WORK}/done/*") is None) == (said is None or "file" not in said)
 
 
 @pytest.fixture
@@ -184,7 +187,7 @@ def test_a_repository_of_its_own_counts_with_the_commits_no_remote_has(guard, re
     commit(clone, "c.txt")
     text = judge(guard, repo, commands[0]) or ""
     assert "saved nowhere else: 1 commit or stash that no remote has. To allow: save it first" in text
-    assert "commit and push it there; otherwise the user adds" in text and "git worktree remove" not in text
+    assert "commit and push it there, or move the folder elsewhere; otherwise the user adds" in text and "git worktree remove" not in text
     git(clone, "push", "-q", "origin", "HEAD:refs/heads/kept")
     assert judge(guard, repo, commands[0]) is None
     assert judge(guard, repo, "rm -rf vendored/.git/hooks sub") is None
@@ -219,6 +222,37 @@ def test_several_checkouts_are_named_together_with_the_safe_way(guard, worktrees
     assert (f'it removes 2 checkouts with work that is saved nowhere else: "{os.path.join(place, "done")}" with 1 changed file and 3 new '
             f'(x.md, 0.md, 1.md and 1 more) and "{os.path.join(place, "login")}" with 1 changed file and 1 new (README.md, notes.md).') in text
     assert "commit it there, on a branch" in text
+
+
+def test_a_long_list_of_checkouts_stays_short(guard, worktrees):
+    for number in range(6):
+        git(worktrees, "worktree", "add", "-q", "-b", f"w{number}", f"{WORK}/w{number}")
+        (worktrees / WORK / f"w{number}/x.md").write_text("x\n", encoding="utf-8")
+    text = judge(guard, worktrees, f"rm -rf {WORK}") or ""
+    assert "it removes more than 3 checkouts with work that is saved nowhere else, among them " in text
+    assert [f"{os.sep}w{number}" in text for number in range(6)] == [True, True, False, False, False, False]
+    assert "; otherwise the user runs it, or sets rules.delete-outside-project.enabled to false" in text
+
+
+def test_a_checkout_inside_another_is_no_file_of_it(guard, worktrees):
+    git(worktrees, "worktree", "add", "-q", "-b", "inner", f"{WORK}/done/inner")
+    assert judge(guard, worktrees, f"git worktree remove --force {WORK}/done") is None
+    (worktrees / WORK / "done/inner/x.md").write_text("x\n", encoding="utf-8")
+    assert f"done{os.sep}inner" in (judge(guard, worktrees, f"rm -rf {WORK}/done") or "").replace("\\\\", "\\")
+
+
+def test_no_program_runs_that_a_folder_about_to_go_names(guard, repo, clone):
+    """`git status` runs a repository's own filters, and a folder may come from anywhere, such as an archive."""
+    (clone / ".git/info/attributes").write_text("*.txt filter=x\n", encoding="utf-8")
+    git(clone, "config", "filter.x.clean", "echo ran > ran; cat")
+    (clone / "a.txt").write_text("changed\n", encoding="utf-8")
+    assert judge(guard, repo, "rm -rf vendored") is None and not (clone / "ran").exists()  # What it holds stays unknown.
+    git(clone, "config", "--unset", "filter.x.clean")
+    assert "1 changed file (a.txt)" in (judge(guard, repo, "rm -rf vendored") or "")
+    git(repo, "worktree", "add", "-q", "-b", "side", "side")
+    git(repo, "config", "filter.x.clean", "cat")  # The project's own settings run in this session anyway.
+    (repo / "side/README.md").write_text("changed\n", encoding="utf-8")
+    assert "1 changed file (README.md)" in (judge(guard, repo, "rm -rf side") or "")
 
 
 def test_a_name_in_a_checkout_cannot_speak_for_the_guard(guard, worktrees):
@@ -291,5 +325,6 @@ def test_thousands_of_deleted_paths_are_judged_at_once(forge, guard, worktrees, 
         (worktrees / "sub" / f"chunk-{number}").mkdir()
     followed = []
     real = forge.guard_find.traversed_guard_files
-    monkeypatch.setattr(forge.guard_checkouts, "traversed_guard_files", lambda *args, **options: followed.append(1) or real(*args, **options))
+    monkeypatch.setattr(forge.guard_checkouts, "traversed_guard_files",
+                        lambda context, shell, files, **options: followed.extend(files) or real(context, shell, files, **options))
     assert judge(guard, worktrees, "rm -rf sub/chunk-*") is None and followed == []

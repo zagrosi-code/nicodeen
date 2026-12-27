@@ -22,7 +22,7 @@ from typing import Any
 from ..core import policy as _policy
 from .guard_config import RULES, Config, runtime
 from .guard_context import PLAINLY, Context, Finding, acts, sentence
-from .guard_delete import delete_rule, deleted_targets
+from .guard_delete import delete_rule, deletes
 from .guard_secrets import secret_rule
 from .guard_tamper import tamper_rule
 from .guard_text import PLAIN_READERS, cli_words
@@ -206,8 +206,7 @@ def _runs_git(context: Context, *commands: str) -> bool:
 def _delete_rule(context: Context) -> Iterator[Finding]:
     found = list(delete_rule(context))
     yield from found
-    if all(finding.allow for finding in found) and (_runs_git(context, "worktree", "clean") or context.shell_call and any(
-            acts(shell) and deleted_targets(context, shell) for shell in context.commands)):
+    if all(finding.allow for finding in found) and (deletes(context) or _runs_git(context, "worktree", "clean")):
         from .guard_checkouts import checkout_rule
 
         yield from checkout_rule(context)

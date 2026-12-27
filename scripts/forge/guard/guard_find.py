@@ -64,6 +64,22 @@ def _names_below(context: Context, start: Target, path: str) -> list[str] | None
     return None
 
 
+def skips_hidden(shell: Shell, start: Target) -> bool:
+    """Whether a start stands for what a POSIX shell's `X/*` matches, which leaves out names with a leading dot."""
+    return shell.dialect == "posix" and re.search(r"(?:^|/)(?:\*|\?|\[[^\]]*\])+/?$", start.shown) is not None
+
+
+def _reached(context: Context, shell: Shell, start: Target, path: str, sure: bool) -> list[str] | None:
+    """`_names_below`; while only what is `sure` counts, None too for a start that is unknown or skips the first name, and
+    no name for the start itself."""
+    names = _names_below(context, start, path)
+    if not sure:
+        return names
+    if start.path is None or names and names[0].startswith(".") and skips_hidden(shell, start):
+        return None
+    return [] if names is None and context.key(path) == context.key(start.path) else names
+
+
 def _kind(path: str, follow: bool) -> str | None:
     """A path's type letter as find's -type reads it; None when find follows a link or the guard cannot tell."""
     try:
@@ -222,7 +238,7 @@ def _find_reaches(context: Context, find: Shell, files: list[str], acts: frozens
         stripped = prefix and (prefix.rstrip("/") or prefix)
         for start in context.targets(values, find.cwd, follow=follow):
             for path in files:
-                if (parts := _names_below(context, start, path)) is None:
+                if (parts := _reached(context, find, start, path, sure)) is None:
                     continue
                 if start.path is None:  # The guard cannot tell where it lies below the start.
                     yield path, start.shown
@@ -331,7 +347,7 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
                           ) -> Iterator[tuple[str, str]]:
     """Guard files a command may change below a folder it names, each with that folder: what its own find -delete,
     a find feeding it or Get-ChildItem piping to it may pick, and what a recursive delete, rsync --delete, del /s
-    or git rm reaches. `sure` leaves out what a find or Get-ChildItem picks by a test that the guard cannot tell."""
+    or git rm reaches. `sure` leaves out what the guard cannot tell, such as what a find picks by -mtime."""
     if not files:
         return
     if shell.program == "find":
@@ -358,4 +374,4 @@ def traversed_guard_files(context: Context, shell: Shell, files: list[str], *, s
     for target in deleted_targets(context, shell):
         if target.path not in judged:
             yield from ((path, target.path or target.shown) for path in files
-                        if _names_below(context, target, path) is not None)
+                        if _reached(context, shell, target, path, sure) is not None)
