@@ -89,7 +89,7 @@ def _option(match: re.Match) -> str:
 
 _KEYS = [
     (re.compile(rf"{_BEGIN}{_INSIDE}{_NEXT_LINE}-----END {_LABEL}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
-    (re.compile(rf"-----BEGIN {_LABEL}[ \t]++[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]++-----END {_LABEL}"),
+    (re.compile(rf"-----BEGIN {_LABEL}[ \t]*+[A-Za-z0-9+/=]{{16,}}+(?:[ \t]++[A-Za-z0-9+/=]++)*+[ \t]*+-----END {_LABEL}"),
      REDACTED),
     (re.compile(rf"{_BEGIN}{_INSIDE}{_BODY_LINE}", re.MULTILINE), rf"\g<prefix>{REDACTED}"),
 ]

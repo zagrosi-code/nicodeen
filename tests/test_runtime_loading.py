@@ -29,7 +29,7 @@ def test_runtime_manifest_keys_and_cli_dispatch_ignore_native_path_separators(tm
 
 def test_small_unit_fixture_loads_only_requested_modules():
     runtime = load_runtime(SCRIPT)
-    assert loaded_modules(runtime.package) == set()
+    assert loaded_modules(runtime.package) == ({"old_python"} if sys.version_info < (3, 11, 5) else set())
     assert runtime.markdown.requirement_ids("REQ-1 REQ-10") == ["REQ-1", "REQ-10"]
     loaded = loaded_modules(runtime.package)
     assert "markdown" in loaded
