@@ -49,6 +49,12 @@ def git_name(name: str) -> str:
                                 name[1:-1].encode("utf-8", "surrogateescape")))
 
 
+def raw_name(name: str) -> str:
+    """A name from `git_name` as the disk and `git … -z` have it."""
+    return re.sub(rb"\\(?:\\|x([0-9a-f]{2}))", lambda match: bytes.fromhex(match[1].decode()) if match[1] else b"\\",
+                  name.encode("utf-8", "surrogateescape")).decode("utf-8", "replace") if "\\" in name else name
+
+
 def header_name(header: str) -> str | None:
     """New-side name of `diff --git <old> <new>`; None when unquoted spaces leave it ambiguous."""
     if quoted := _QUOTED_NAME.match(header):

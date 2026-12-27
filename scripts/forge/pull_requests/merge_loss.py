@@ -133,8 +133,9 @@ def _written(hunk: _integrity.Hunk, place: str, standing: Counter[str]) -> list[
 class File:
     """What both sides did to one file, and what the result did."""
 
-    def __init__(self, name: str, sides: tuple[_integrity.FileChange | None, ...], now: _integrity.FileChange | None):
+    def __init__(self, name: str, sides: tuple[_integrity.FileChange | None, ...], now: _integrity.FileChange | None, taken: bool):
         self.name, self.sides, self.result = name, sides, now
+        self.taken = taken  # Whether another file has its name in the result.
         self.path = now.path if now else name
         self.stays = now.status != "D" if now else any(side and side.status != "A" for side in sides)
         self.later: File | None = None  # The file after work that followed the merge.
@@ -317,7 +318,7 @@ def rivals(file: File) -> Iterator[tuple[Line, Line]]:
                 yield stands[min(ours)], stands[min(theirs)]
 
 
-def whole(file: File, names: list[str], by_hand: bool) -> Iterator[str]:
+def whole(file: File, names: list[str]) -> Iterator[str]:
     """What no count of lines tells: a side's change to a file without lines, to its name or its mode that the result doesn't have."""
     now = file.result
     for name, other, change, across in zip(names, reversed(names), file.sides, reversed(file.sides)):
@@ -329,14 +330,14 @@ def whole(file: File, names: list[str], by_hand: bool) -> Iterator[str]:
                 yield f"{name} had deleted it, and it is back"
         elif not file.stays:
             if silent:
-                yield f"{name} {'added' if change.status == 'A' else 'changed'} it, and it is gone"
+                yield f"{name} {'added' if change.status == 'A' else 'changed'} it, and {'another file has its name now' if file.taken else 'it is gone'}"
         else:
             if change.status == "R" and file.path == file.name:
                 yield f"{name} had renamed it to {change.path}, and it has its old name"
             if silent and (stands := now.blob if now else "") != change.blob:
                 if not across or across.blob in ("", change.blob):
                     yield f"{name} changed it, and the result has another version"
-                elif stands != across.blob or by_hand:
+                else:
                     yield f"both sides changed it, and the version from {name} is out" + ("" if stands == across.blob else f", like the one from {other}")
             if change.mode == "100755" and (now.mode if now else "") != "100755":
                 yield f"{name} made it executable, and it is not"
@@ -399,6 +400,7 @@ def held(sides: list[Changes], result: Changes, own: set[str] | None) -> tuple[i
     strays = {name: change for name, change in result.items() if name not in known and change.path not in known and not generated(change.path)
               and (own is None or change.path in own)}
     new = {name: change for name, change in strays.items() if change.status == "A"}
+    moved = {change.path for change in result.values() if change.status == "R"}
     for name in sorted(names):
         if generated(name):
             continue
@@ -411,5 +413,5 @@ def held(sides: list[Changes], result: Changes, own: set[str] | None) -> tuple[i
         else:
             by_hand = not own.isdisjoint({name, *(change.path for change in (*changes, now) if change)})
         if by_hand or not only:
-            (files if by_hand else clean).append(File(name, changes, now))
+            (files if by_hand else clean).append(File(name, changes, now, now is None and name in moved))
     return total, files, clean, sorted(name for name, change in strays.items() if change.status != "A" or name in new)
