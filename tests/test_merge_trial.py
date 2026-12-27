@@ -225,6 +225,9 @@ def test_every_way_in_which_git_stops(forge, shop, copy, number):
     assert not wrong(trial, stops, said, left) and planned["clashing"] == trial.over()
     told = [(clash["path"], clash["text"], *(side["lines"] for side in clash["sides"])) for clash in planned["clashes"]]
     assert [(path, text[:len(start)], *lines) for (path, text, *lines), (_, start, *_) in zip(told, before)] == before and len(told) == len(before), told
+    for clash in planned["clashes"]:  # Of the file in x/y ours never knew: it only moved what is two folders above it.
+        ours, theirs = ([line.split(" ", 1)[1] for line in side["commits"]] for side in clash["sides"])
+        assert theirs == [f"in/theirs-{number}"] and ours == ([] if clash["path"] == "x/y/in" else [f"ours-{number}"])
     assert left | aside.keys() <= {*planned["clashing"]} and stops == bool(planned["clashing"]) == bool(rehearsed(forge, shop, copy, number))
     assert planned["next_action"].startswith(f"Run `{shlex.join(['git', *trial.needs, 'merge', '--no-commit', f'in/theirs-{number}'])}`" if stops else "It merges without a clash.")
     if not stops:
@@ -237,6 +240,19 @@ def test_every_way_in_which_git_stops(forge, shop, copy, number):
         git(shop, "add", "-A")
         git(shop, "commit", "-qm", "as it is")
         assert forge.merge_trial.by_hand(shop, "HEAD"), "somebody let it stand"
+
+
+def test_a_checkout_that_keeps_no_modes(forge, tmp_path):
+    """On Windows nobody had a hand in a file that one side took away and the other only made executable."""
+    root, files = tmp_path / "shop", {"empty.txt": "", "logo.png": b"\0a", "run": A}
+    commits(root, ({**files, "k": "k\n"}, {"k": "k\n"}, {"k": "k\n", **{name: (PROGRAM, held) for name, held in files.items()}}))
+    clean(root, 0)
+    git(root, "config", "core.fileMode", "false")
+    assert merged(root, 0, ())[2] == files.keys()
+    found = forge.pr_conflicts.check(root)
+    assert [clash["path"] for clash in found["clashes"]] == [*files] and not found["findings"]
+    (root / "logo.png").write_bytes(b"\0b")
+    assert {finding["path"] for finding in forge.pr_conflicts.check(root)["findings"]} == {"logo.png"}, "but in this one"
 
 
 @pytest.mark.parametrize(("theirs", "state", "says", "then"), (

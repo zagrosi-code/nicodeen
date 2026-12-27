@@ -390,8 +390,8 @@ def _follow(run: _ledger.Run, worker: _ledger.Worker, head: str, *, commit: bool
         if hidden := _ignored.in_the_way(folder, head):
             raise NotIn("folder", f"What came in since it started would write over {_wording.some(hidden)} in {folder}, which Git ignores. Move it away")
         with _worktree.without(folder, worker.leave_out):
-            needs, clashes = _merge_trial.needs(folder, head)
-            _, said = _worktree.run(folder, ["git", *needs, *MERGE, "--no-edit" if commit and not clashes else "--no-commit", head])
+            needs, _ = _merge_trial.needs(folder, head)  # What that leaves behind is named when its worker reports.
+            _, said = _worktree.run(folder, ["git", *needs, *MERGE, "--no-edit" if commit else "--no-commit", head])
         if not any(_provenance.is_ancestor(folder, head, side) for side in ("HEAD", "MERGE_HEAD")):
             raise NotIn("folder", f"What came in since it started does not go into {folder}: {said}")
     _ledger.change(run, worker.section, base=head)

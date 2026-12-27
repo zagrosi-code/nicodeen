@@ -172,8 +172,7 @@ def _records(case: Case, there: Collection[str], parts: list[str]) -> Iterator[t
         paths, kind, text = [next(rest) for _ in range(int(count))], next(rest), " ".join(next(rest).split())
         if kind.startswith(("CONFLICT", FOLLOWED)):
             names = [_called(case, there, path) for path in paths]
-            yield paths, names, kind, _renamed(text, {commit: name for name, commit in case.sides} | {
-                path: name for path, name in zip(paths, names) if _apart(case, path)})
+            yield paths, names, kind, _renamed(text, {commit: name for name, commit in case.sides} | dict(zip(paths, names)))
 
 
 def _stops(case: Case, held: Iterable[str], modes: dict[str, dict[str, str]], there: Collection[str],

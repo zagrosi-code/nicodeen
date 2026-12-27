@@ -260,7 +260,11 @@ def _waiting(git: Git, case: Case, trial: Trial, unmerged: Iterable[str], own: C
         return lines is not None and others is not None and len(lines) == len(others) and all(
             line == other or other.partition(" ")[2].startswith(sides) and line.partition(" ")[0] == other.partition(" ")[0] for line, other in zip(lines, others))
 
-    return known | {name for name, held in more.items() if same(there.get(name), made.get(held))}
+    # A checkout that keeps no modes, as on Windows, seems to differ where a side made a file executable, and a picture has no lines that tell.
+    bare = [name for name in more if name not in there and "\n" not in name and (git.root / name).is_file()]
+    now = git.each(bare, "hash-object", "--stdin-paths")
+    was = git.each([f"{trial.tree}:{more[name]}" for name in bare], "cat-file", "--batch-check=%(objectname)")
+    return known | {name for name, *held in zip(bare, now, was) if held[0] == held[1]} | {name for name, held in more.items() if same(there.get(name), made.get(held))}
 
 
 def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], result: _loss.Changes, later: _loss.Changes | None,

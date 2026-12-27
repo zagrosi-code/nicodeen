@@ -50,6 +50,10 @@ class Git:
         """The files that Git lists with `-z`."""
         return [name for name in self.text(*args).split("\0") if name]
 
+    def each(self, names: list[str], *args: str) -> list[str]:
+        """The line that Git prints for each name it reads."""
+        return self.run(*args, stdin="".join(f"{name}\n" for name in names).encode()).stdout.decode("utf-8", "replace").splitlines() if names else []
+
     def read(self, commit: str | None, paths: Iterable[str]) -> dict[str, list[str]]:
         """The lines of many files at once, in a commit, in the index if it is "", or on disk, where Git may have written them with CRLF; a file that
         isn't there is left out."""
@@ -59,7 +63,8 @@ class Git:
         told = io.BytesIO(self.run("cat-file", "--batch", stdin="".join(f"{commit}:{path}\n" for path in asked).encode()).stdout if asked else b"")
         for path in asked:
             if (size := told.readline().rpartition(b" ")[2].strip()).isdigit():
-                found[path] = [line.removesuffix("\r") for line in told.read(int(size) + 1)[:-1].decode("utf-8", "replace").removesuffix("\n").split("\n")]
+                text = told.read(int(size) + 1)[:-1].decode("utf-8", "replace")
+                found[path] = [line.removesuffix("\r") for line in text.removesuffix("\n").split("\n")] if text else []
         return found
 
     def lines(self, path: str, commit: str | None) -> list[str]:

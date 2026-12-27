@@ -72,6 +72,10 @@ def merge(root, files=None, how=("merge", "--no-edit", "main")):
     write(root, own(files or {}))
 
 
+def git_version(root):
+    return [int(part) for part in git(root, "version").split()[2].split(".")[:2]]
+
+
 def told(report):
     """What is said of each file: the kind, the line and what it names."""
     rows = defaultdict(list)
@@ -375,6 +379,8 @@ def test_clashes_that_are_not_about_lines(parted, tool):
 def test_a_file_that_git_moves_out_of_the_way_goes_by_the_name_that_it_has(parted, tool, how):
     root = parted({"x/in.txt": "1\n"}, {"x": "2\n"}, {"k.txt": "k\n"})
     merge(root, {}, how=[git(root, "rev-parse", word).strip() if "~" in word else word for word in how])
+    if how[0] == "cherry-pick" and git_version(root) < [2, 40]:
+        pytest.skip("this Git can't try to carry a commit over")
     [there] = [path.name for path in root.glob("x~*")]
     report = tool.check(root)
     [clash] = report["clashes"]
@@ -386,7 +392,7 @@ def test_a_merge_goes_by_the_attributes_that_it_began_with(parted, tool):
     root = parted({"shop.py": BODY + OURS}, {"shop.py": BODY + THEIRS, ".gitattributes": "shop.py -merge\n"}, {"shop.py": BODY})
     merge(root, {})
     [clash, *rest] = tool.check(root)["clashes"]
-    if rest and [int(part) for part in git(root, "version").split()[2].split(".")[:2]] < [2, 43]:
+    if rest and git_version(root) < [2, 43]:
         pytest.skip("This Git reads them from the files on disk alone.")
     assert not rest and clash["line"] == 9 and not clash["text"]
 
@@ -549,15 +555,21 @@ def test_a_file_that_goes_by_another_name(parted, tool):
         "db/0008_fee.sql": [("lost", 3, ("main", "gone", ["select 7;"]), ("written", ["select 8;"]))]}
 
 
-@pytest.mark.parametrize("start,ours,theirs", [
-    ({"old/__init__.py": ""}, {"old/__init__.py": None}, {"old/__init__.py": None, "new/__init__.py": ""}),
-    ({"a.png": b"\0a", "b.png": b"\0b"}, {"a.png": b"\0b", "b.png": None, "n.png": b"\0a"}, {"a.png": None, "m.png": b"\0a"})],
-    ids=["empty files", "pictures that change their names"])
-def test_nobody_undid_what_git_made_of_other_names(parted, tool, start, ours, theirs):
-    """It takes no empty file for another one, and none that still is there for one that moved."""
-    shop = parted(ours, theirs, {**start, "shop.py": BODY})
+def test_nobody_undid_what_git_made_of_other_names(parted, tool):
+    """It takes no file that still is there for one that moved."""
+    shop = parted({"a.png": b"\0b", "b.png": None, "n.png": b"\0a"}, {"a.png": None, "m.png": b"\0a"}, {"a.png": b"\0a", "b.png": b"\0b"})
     merge(shop)
     assert not (report := tool.check(shop))["findings"] and not report["strays"]
+
+
+def test_one_empty_file_is_not_another_one(parted, tool):
+    """Git's merge doesn't take the new one for the old one, which our side took away as well."""
+    shop = parted({"old/__init__.py": None}, {"old/__init__.py": None, "new/__init__.py": ""}, {"old/__init__.py": "", "shop.py": BODY})
+    merge(shop, {"new/__init__.py": BODY}, how=("merge", "--no-commit", "main"))
+    git(shop, "add", "-A")
+    assert told(tool.check(shop))["new/__init__.py"][0] == ("file", None, "main changed it, and the result has another version")
+    git(shop, "rm", "-qf", "new/__init__.py")
+    assert told(tool.check(shop)) == {"new/__init__.py": [("file", None, "main added it, and it is gone")]}
 
 
 def test_what_comes_in_by_its_name(clashing, tool):
@@ -682,6 +694,8 @@ def test_sides_that_share_no_history(clashing, tool):
     commit(clashing, "ours", {"logo.png": b"\0a"})
     with pytest.raises(ValueError, match="work and other share no history"):
         tool.check(clashing, "other")
+    with pytest.raises(ValueError, match="work before and other share no history"):
+        tool.check(clashing, "other", before="HEAD~1")
     merge(clashing, {}, how=("merge", "--allow-unrelated-histories", "other"))
     report = tool.check(clashing)
     assert [(clash["path"], [side["commits"][0].split(" ", 1)[1] for side in clash["sides"]]) for clash in report["clashes"]] == [

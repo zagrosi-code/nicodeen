@@ -314,6 +314,9 @@ CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
     "a merge at which Git itself fails": (
         {"old/x": LONG}, {"old/x": None, "x": LONG}, {"old/x": None, "old/x/y/two.md": "two\n", "old/two.md": "too\n"},
         {"x": f"{LONG}two, too\n", "old/x/y/two.md": None, "old/two.md": None}),
+    "a merge that gets through once Git leaves a file behind": (
+        {"old/a.md": LONG, "old/x/b.md": OTHER}, {"old/a.md": None, "old/x/b.md": None, "new/a.md": LONG}, {"old/x/b.md": None, "old/x": "two\n"},
+        {"old/x": None, "new/x": "two\n"}),
     "no lines": ({"a.bin": "\0"}, {"a.bin": "\0one"}, {"a.bin": "\0two"}, {"a.bin": "\0one, two"}),
     "a file that the project joins in its own way": (
         {".gitattributes": "a.md -merge\n", "a.md": "alpha\n"}, {"a.md": "alpha\none\n"}, {"a.md": "alpha\ntwo\n"}, {"a.md": "alpha\none\ntwo\n"}),
@@ -322,7 +325,9 @@ CLASHES: dict[str, tuple[dict[str, str | None], ...]] = {
 
 def put(folder: Path, files: Mapping[str, str | None]) -> None:
     for name in (name for name, text in files.items() if text is None):
-        (folder / "shared" / name).unlink()
+        (path := folder / "shared" / name).unlink()
+        if not any(path.parent.iterdir()):
+            path.parent.rmdir()
     write_files(folder, {f"shared/{name}": text for name, text in files.items() if text is not None})
 
 
