@@ -248,9 +248,12 @@ class Strangers:
         silent = less.optional or not less.check  # Its words say nothing: does it turn a stranger away with another one, `user = find_user(token)`?
         if silent and (found.ends == "stops" or turns):
             return replace(door, followed=told._replace(optional="", asks=short_code(turns or run.at)))
+        does = self.at(own, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)
         if found.ends == "passes" and not (silent and unread):  # What it says itself stops nobody either, `if not user:` behind a dependency that makes up a guest.
-            return replace(door, followed=told._replace(open=(*opened, (self.at(own, node.body[0].lineno, node.body[0].col_offset) - begins, len(door.text)))))
-        return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful))) if silent else less
+            return replace(door, followed=told._replace(open=(*opened, does)))
+        if silent:
+            return replace(door, followed=told._replace(open=(), doubtful=(*opened, *doubtful)))
+        return replace(door, followed=told._replace(doubtful=(*doubtful, does))) if found.ends == "unsure" and not turns else less
 
 
 strangers_of = functools.lru_cache(maxsize=2)(Strangers)

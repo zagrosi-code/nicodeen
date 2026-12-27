@@ -12,9 +12,9 @@ A check that may let everyone through: ask as a stranger
   GET /orders  app.py:20 (Depends(get_current_user), get_current_user with HTTPBearer(auto_error=False) may let everyone through)
 ```
 
-- **What it knows:** FastAPI's schemes with `auto_error=False` and what the functions behind them do with nobody, hapi's `mode: 'try'` and `'optional'`, Passport's own callbacks, middlewares in Express that go on without a token, guards in NestJS that let everyone pass, `express-jwt` without required credentials, Django REST framework's `…OrReadOnly`, and Clerk's, Auth.js' and WorkOS' middleware that only read who is there.
+- **What it knows:** FastAPI's schemes with `auto_error=False` and what the functions behind them do with nobody, hapi's `mode: 'try'` and `'optional'`, Passport's own callbacks, middlewares of Express that go on without a token, guards of NestJS that let everyone pass, `express-jwt` and Auth0's middleware where a setting requires no sign-in, Django REST framework's `…OrReadOnly`, and Clerk's, Auth.js' and WorkOS' middleware where it only reads who is there.
 - **Where the project's own code can't tell,** the route keeps its check, under the second heading above, and the first line of the report counts such routes.
-- The same goes for a check in front of several routes: one that asks nobody no longer covers those behind it.
+- A check in front of several routes that asks nobody no longer covers the routes behind it.
 - Fewer false alarms: Starlette's `@requires("authenticated")`, a default sign-in for all of hapi's routes, dependencies named in a constant and checks behind `@Injectable()` now count.
 
 ## 0.19.0 — take over a codebase that nobody planned

@@ -15,7 +15,7 @@ from ..changes import provenance as _provenance
 from ..core import recognize_tests as _recognize_tests
 from ..plan import evidence as _evidence
 from .addresses import NOTHING, addresses
-from .caller_checks import OPTIONAL
+from .caller_checks import HELD, OPTIONAL, SETTINGS
 from .constants import value
 from . import held_members as _held_members
 from . import meanings as _meanings
@@ -57,6 +57,20 @@ def without_rust_tests(text: str) -> str:
     for match in RUST_TESTS.finditer(code.bare):
         start, end = match.start(), code.end(match.start("open")) + 1
         text = text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
+    return text
+
+
+def told(code: Code, start: int, text: str) -> str:
+    """The text of this place in a script, with what a call in it is told by a constant of the file where that makes a sign-in optional: `auth(config)`."""
+    held = [*HELD.finditer(code.bare, start, start + len(text))] if code.script else []
+    for match in reversed(held if held and any(setting.search(code.text) for setting, _ in SETTINGS) else []):
+        try:
+            given = _meanings.meaning(code, match["name"], match.start("name"))
+        except Unsure:
+            continue
+        at = value(code, given.end) if given and given.how == "assigned" else None
+        if at is not None and code.bare[at] in "[{" and any(setting.search(said := code.text[at:code.end(at) + 1]) for setting, _ in SETTINGS):
+            text = text[:match.start("name") - start] + said + text[match.end("name") - start:]
     return text
 
 
@@ -236,7 +250,7 @@ class Sources:
             return own._replace(missing=short_code(code.text[slice(*span)]))
         made, behind = self.running(place[0], *span), self.follow(place[0], code, [span], further - 1)  # `const list = asyncHandler(show)`
         shown = not (made.answer or made.unread or made.given) and re.search(r"\{|\A(?:await\s+)?new\b", code.bare[slice(*span)])  # What `router({ list: … })` is given stands there.
-        return own._replace(text=f"{code.settled(start, start + len(own.text), idle=behind.idle)}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
+        return own._replace(text=f"{told(code, start, code.settled(start, start + len(own.text), idle=behind.idle))}\n{behind.text}", front=behind.front, missing=None if shown else behind.missing)
 
     def _exported(self, file: str, name: str) -> tuple[str, int] | None:
         """Where the function or class is written that a script gives others under a name, None where the project's own files don't prove it."""

@@ -48,7 +48,7 @@ _TURNS_AWAY = (
     r"\b(?i:log_?in|jwt|token|auth|roles?|permissions?|admin|staff|staff_member|superuser|api_?key|scopes?|user|session|access|member|owner|verified|mfa|otp)(?:_required|Required)\b",
     r"\b(?i:admin|auth|user|member|owner|staff|login|logged_?in|signed_?in)s?(?:_only|Only)\b|\bprotect(?:Route)?\b|\brestrictTo\b|\buser_passes_test\b|\bpermission_(?!classes\b)\w+",
     rf"\b(?:Login|Permission|UserPassesTest|Access)\w*Mixin\b|\bpermission_classes\s*[=(]\s*[\[(]*\s*[\w.]+|\bUseGuards\((?!\s*(?:(?:new\s+)?{_OTHER_GUARD}(?:\s*\(\s*\))?\s*(?:,\s*|(?=\))))*\))[^()\n]*|\b(?=[A-Z]\w*Guard\b)(?!{_OTHER_GUARD})(?=\w*{_WHO})\w+",
-    r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\b(?:express|koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)(?:Middleware|Proxy)\(|\bgetToken\(\s*\{[^}]*\breq\b",
+    r"\bjwt\.verify\b|\bjwt\.decode\([^(){}]*,(?!\s*\{)|\bjwt_?[vV]erify\b|\bexpress[jJ]wt\(|\b(?:koa)?[jJ]wt\(\s*\{|\b[bB](?:earer|asic)_?[aA]uth\b|\b(?:clerk|authkit)(?:Middleware|Proxy)\b|\bgetToken\(\s*\{[^}]*\breq\b",
     r"\bconstruct_?[eE]vent\w*|\b(?:wh|svix|receiver|[wW]ebhooks?)\.(?:verify|unwrap)\b|\btimingSafeEqual\b|\bcompare_digest\b|\bConstantTimeCompare\b|\bhmac\b",
     r"\b(?i:protected|admin|authed|authenticated|private|user|member|org\w*|owner|staff|secure|signed_?in|logged_?in)_?[pP]rocedure\b|@[\w.]+\([^\n]*\bauth\s*=\s*(?!None\b)\w",
     r"\bHTTP(?:Bearer|Basic|Digest|AuthorizationCredentials)\b|\bAPIKey(?:Header|Query|Cookie)\b|\b[oO][aA]uth2_?\w*[sS]cheme\b",
@@ -87,7 +87,8 @@ OPTIONAL = re.compile(rf"{MAYBE.pattern}|\b(?=\w*{_SOMEONE})\w++\((?=[^()\n]*\b(
                       r"|\b(?:(?=\w*(?i:auth|credentials|log_?in|permission|sign_?in))\w++(?<=[rR]equired)|[rR]equires?_?(?i:auth|log_?in|sign_?in)\w*+)[\"']?\s*(?::?=|:)\s*[fF]alse\b")
 # Settings that make a sign-in optional from inside the call that asks for it: `expressjwt({ credentialsRequired: false })`, `passport.authenticate(["jwt", "anonymous"])`.
 SETTINGS = tuple((re.compile(setting), re.compile(call)) for setting, call in (
-    (r"\bcredentialsRequired[\"']?\s*:\s*false\b", r"\b\w*(?i:jwt|auth)\w*\s*\Z"), (r"[\"'`]anonymous[\"'`]", r"\b(?:\w+\.)*authenticate\s*\Z")))
+    (r"\b(?:credentials|auth)Required[\"']?\s*:\s*false\b", r"\b\w*(?i:jwt|auth)\w*\s*\Z"), (r"[\"'`]anonymous[\"'`]", r"\b(?:\w+\.)*authenticate\s*\Z")))
+HELD = re.compile(r"\b\w*(?i:jwt|auth|authenticate)\s*\(\s*(?:[\"'`][\w-]+[\"'`]\s*,\s*)?(?P<name>[A-Za-z_$][\w$]*)\s*[,)]")  # The same where a constant holds them: `auth(config)`
 # What lets everyone read and asks only whoever changes something, `IsAuthenticatedOrReadOnly`.
 READS = re.compile(r"\b(?:\w+\.)*\w+Or(?:Anon)?ReadOnly\b(?:\(\s*\))?")
 # NestJS's guide writes these guards so that they let everyone pass where no decorator, `@Roles("admin")`, says who may.
@@ -133,9 +134,9 @@ def _optional(text: str) -> bool:
     return any(word in text for word in ("ptional", "public", "equire", "aybe", "passthrough", "Option<"))
 
 
-def _settings(text: str, suffix: str) -> Iterator[tuple[int, int, str]]:
+def settings(text: str, suffix: str) -> Iterator[tuple[int, int, str]]:
     """Where a call stands that asks for a sign-in, and what in it says that there need not be one."""
-    if "credentialsRequired" in text or "anonymous" in text:
+    if any(word in text for word in ("credentialsRequired", "anonymous", "authRequired")):
         code = Code(text, suffix)
         for setting, call in SETTINGS:
             for match in setting.finditer(code.text):
@@ -205,8 +206,8 @@ class Door:
         if not self.check and told.asks:
             self.check = told.asks
         elif not self.check and told.doubtful:
-            self.check = self._asked(suffix, told.open)[0]
-            self.optional = self.optional if self.check else None
+            self.check, loose = self._asked(suffix, told.open)
+            self.optional = self.optional if self.check else loose
         named = {name for match in PARAMETER.finditer(self.path) for name in match.groups() if name}
         takes, self.owner = _whose(self.text.replace(self.path, ""), named)
         # A middleware that signs someone in names them too: it only compares a record's owner if it is given the id of one.
@@ -220,7 +221,8 @@ class Door:
         """The code that turns someone away who is not signed in, and what says that nobody has to be. What is `idle` asks nobody."""
         whole = f"{self.text}\n{self.front}"
         text, begins, ends = f"{self._asking(suffix)}\n{self.front}", len(self.text), len(self.text)
-        loose = [*((*span, "") for span in idle), *((*match.span(), "") for match in PUBLIC.finditer(whole)), *_settings(whole, suffix)]
+        loose = [*((*span, "") for span in idle), *((*match.span(), "") for match in PUBLIC.finditer(whole)),
+                 *(one for one in settings(whole, suffix) if not any(start <= one[0] < end for start, end in self.followed.doubtful))]
         if loose or _optional(whole):
             begins = found.start() if (found := FUNCTION.search(self.text)) else ends
             loose += ((*match.span(), "") for match in (*OPTIONAL.finditer(whole, 0, begins), *MAYBE.finditer(whole, begins, ends)))

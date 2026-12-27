@@ -17,10 +17,10 @@ FALSE, TOLD = (NOBODY, NOTHING, EMPTY), (NOBODY, PERHAPS, GUEST, REQUEST, SENT, 
 APART = "(apart)"  # Beside the values, whether only such a request gets to a place, `if not user:`, which is SOME, or others may as well, PERHAPS.
 WHO = re.compile(r"(?i)auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature|\bsid|log_?in\b")
 NOBODYS = re.compile(r"(?i)author(?!i)|key(?:words?|board)|(?:idempotency|cache|sort|object|storage)[-_]?key|(?:page|next|continuation|max)[-_]?tokens?|user[-_]?agent")  # They only sound so.
-SECRETS = {"Query": re.compile(r"(?i)auth|token|api[-_]?key|jwt|credential|bearer|secret|signature|session"), "Header": re.compile(r"(?i)auth|token|key|jwt|credential|bearer|secret|signature|session")}
+SECRETS = {"Query": re.compile(r"(?i)auth|token|api[-_]?key|jwt|credential|bearer|secret|signature"), "Header": re.compile(r"(?i)auth|token|key|jwt|credential|bearer|secret|signature|session")}
 ASKS = re.compile(r"(?i)auth|token|user|credential|permission|login|signature")
 # What a route answers whom it does not know: an error, or the way to its sign-in, unless that is what it is there for.
-REFUSES, SIGNS_IN = re.compile(r"(?i)\b4[0-2]\d\b|HTTP_4|redirect|unauth|forbid|denied|deny|not.?allowed|\berror|'(?:success|ok)': False"), re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b")
+REFUSES, SIGNS_IN = re.compile(r"(?i)\b4[0-2]\d\b|HTTP_4|redirect|unauth|forbid|denied|deny|not.?allowed|\berror\w*\(|\berrors?'?\s*[:=]\s*(?:f?['\"](?!['\"])|True\b|\d|\{[^}]|\[[^\]])|'(?:success|ok)': False"), re.compile(r"(?i)(?:log|sign)[-_ ]?(?:in|on)\b")
 UNKNOWN = re.compile(r"(?i)\b401\b|HTTP_401|unauthori[sz]ed|unauthenticated|not.?authenticated|credentials?_?exc")
 TURNS = re.compile(r"(?i)abort|deny|denied|reject|refus|forbid|unauth|raise|fail|requir|redirect|\b4[0-2]\d\b")  # What a function is called that does so.
 # Calls that turn nobody away, wherever they are written. A name with a capital makes something, `Order(user=user)`.
@@ -104,6 +104,7 @@ class Run:
                 values[one.arg] = self.parameter(one, default) if given is None else given.get(one.arg, constant(default))
             if self.block(node.body, values):
                 self.gives.add(NOTHING)
+                self.unsure |= bool(self.answers) and values[APART] == SOME  # Everyone else had an answer.
         except RecursionError:
             return Found()
         except Stopped as error:
@@ -137,7 +138,7 @@ class Run:
                 raise Stopped(call)
             if name == "Header":  # What stands in front of the project may put it there, `X-User-Id`, and so may anybody who calls it directly.
                 self.unsure, self.setting = True, self.setting or f"{one.arg} from a header"
-        return ANY
+        return NOBODY if not call and constant(default) == NOTHING and SECRETS["Query"].search(said) else ANY  # `token: str | None = None` stands in the address.
 
     def note(self, found: Found, counts: bool) -> None:
         """What may become of the request in something that this function calls or depends on."""
@@ -230,8 +231,9 @@ class Run:
 
     @staticmethod
     def behind(others: list[ast.stmt], before: str) -> str:
-        """Who gets to what stands behind statements that only others run: such a request alone where those always leave."""
-        return SOME if before == SOME or leaves(others) else PERHAPS if holds(LEAVES, others) else before
+        """Who gets to what stands behind statements that only others run: such a request alone where those had their answer, and not only an error or the way to another page."""
+        answered = leaves(others) and not (isinstance(others[-1], ast.Raise) or isinstance(others[-1], ast.Return) and REFUSES.search(written(others[-1])))
+        return SOME if before == SOME or answered else PERHAPS if holds(LEAVES, others) else before
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While, values: dict[str, str]) -> bool:
         """A loop may not run at all, and what stands behind its `else` runs unless something breaks it off."""

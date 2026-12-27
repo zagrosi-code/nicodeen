@@ -623,6 +623,7 @@
   "scripts/forge/security/rust_routes.py",
   "scripts/forge/security/scanned_code.py",
   "scripts/forge/security/script_names.py",
+  "scripts/forge/security/script_requests.py",
   "scripts/forge/security/script_routes.py",
   "scripts/forge/security/script_strangers.py",
   "scripts/forge/security/security_cli.py",

@@ -11,9 +11,9 @@ from . import constants as _constants
 from . import meanings as _meanings
 from . import script_strangers as _strangers
 from .addresses import addresses, beginning, is_setting, join_address, unwrapped
-from .caller_checks import OPTIONAL, PUBLIC, Door
+from .caller_checks import CHECK, OPTIONAL, PUBLIC, Door
 from .held_members import takes
-from .project_code import Sources
+from .project_code import WORD, Sources, told
 from .route_files import HOSTED, MADE, METHODS, VERCEL, Place, is_beside, place_address, placed, told_of
 from .scanned_code import BODY_CHARS, Answer, Code, Scope, scopes_of
 from .script_names import made_there
@@ -44,6 +44,7 @@ PART = re.compile(r"\s*\??\.(?!\s*path\b)")  # `route.tags`, and not `route.path
 BODY, OWN = re.compile(r"=>|\{"), re.compile(r"(?<!\bas )\b(?:const|let|var)\s")  # Where a function gives names of its own to what it is given: `const next = { ...route };`
 VERB = re.compile(r"(?:\s*:)?\s*[\"'`](\w+)")
 OWN_PATH = re.compile(r"\bpath\s*(?::(?!\s*(?:z\.|(?:string|[A-Z](?:[^\Wa-z]*+[a-z]\w*+)?|(?:[\w$]+\.)*path)\s*[;,})]))|\+?=(?![=>]))")  # `{ ...options, path: `/v1${options.path}` }`, and neither a type, `{ path: P }`, `{ path: z.string() }`, nor `path: options.path`.
+LETS_ON = re.compile(r"\bnext\b|Required\b|\banonymous\b")  # A middleware that stands in the call itself.
 HELD = re.compile(r"\$\{\s*(?!(?:process|import\.meta)\.env\b)([\w$]+)")
 VISITS = re.compile(r"\{(?P<names>[^{}]*)\}\s*(?:from|=\s*require\s*\()\s*[\"']@inertiajs/")
 FASTIFY_FIRST = ("onRequest", "preValidation", "preHandler")
@@ -210,6 +211,11 @@ def _behind_name(sources: Sources, name: str, code: Code, span: tuple[int, int],
         not sources.place(word[0], name, span[0]) or bool(addresses(code, *span, False)) or is_setting(code, word[0], span[0]))
 
 
+def _answering(code: Code, spans: list[tuple[int, int]], behind: Answer) -> str:
+    """The function that answers, which stands in the call itself or is only named there."""
+    return code.text[slice(*spans[-1])] if spans and _strangers.HEAD.search(code.bare, *spans[-1]) else behind.text
+
+
 def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     """The entries of a list such as `[{ method: "GET", path: "/orders", handler }, …]`, wherever the list is handed to the server."""
     for match in LISTED.finditer(code.bare):
@@ -220,7 +226,7 @@ def _listed(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             places, rest, auth = _entry(code, span)
             behind = sources.follow(name, code, rest) if rest[-1] != span else Answer()
             text = f"{code.text[slice(*span)]}\n{behind.text}"
-            yield from (Door(verb, one, name, sources.line(name, span[0]), text, behind.front, behind.missing, opening=span[0], followed=_strangers.said(code, auth, text)) for verb, one in places)
+            yield from (Door(verb, one, name, sources.line(name, span[0]), text, behind.front, behind.missing, opening=span[0], followed=_strangers.said(code, auth, text, _answering(code, rest, behind), one)) for verb, one in places)
 
 
 def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
@@ -254,6 +260,12 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
     chains += [(1, Scope(0, 0, one), start) for start, one in given_by.items() if start not in starts]
     for picked in filter(PICKED.fullmatch, handed):
         chains += [(1, Scope(0, 0, ""), match.end()) for match in re.finditer(rf"(?<![\w$.]){re.escape(picked)}(?=\s*\??\.)", code.text) if code.bare[match.start()] == picked[0] and match.end() not in starts]
+
+    @functools.cache
+    def hung(asks: str, at: int) -> list[tuple[str, str]]:
+        """The functions named where a router is made or hung up, `app.use("/api", authenticate, router)`, each with its code."""
+        return [(word, own) for word in dict.fromkeys(WORD.findall(asks)) if CHECK.search(word) and (own := sources.definition(word, name, at).text)]
+
     hono, koa, scope_ends = "hono" in code.text.lower(), "koa" in code.text.lower(), {scope.given: end for scope, end in own}  # Where a router is made, its own chain has said how it begins.
     inside: dict[int, tuple[str, str, str]] = {}  # Elysia's `.guard({ beforeHandle: signedIn }, (app) => app.get(…))`: how it calls the application there, and what holds for that.
     for sure, scope, start in chains:
@@ -267,7 +279,7 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
             spans = code.parts(opening)
             if not spans:
                 continue
-            first, rest, call = spans[0], spans[1:], code.settled(at, code.end(opening) + 1, opening)
+            first, rest, call = spans[0], spans[1:], told(code, at, code.settled(at, code.end(opening) + 1, opening))
             shape = code.bare[first[0]]
             places: list[tuple[str, str]] = []
             where, auth = first[0], None
@@ -310,8 +322,9 @@ def _called(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                     asks += call  # It stands in front of the rest of the chain.
                 continue
             behind = sources.follow(name, code, rest)
-            text = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, opening, idle=behind.idle) if any(behind.idle) else call, behind.text)))
-            followed = _strangers.said(code, auth, text) if auth else _strangers.passed(text, behind, [code.text[slice(*span)] for span in rest[:-1]])
+            text = "\n".join(filter(None, (asks, told(code, at, code.settled(at, code.end(opening) + 1, opening, idle=behind.idle)) if any(behind.idle) else call, behind.text)))
+            answers, address = _answering(code, rest, behind), join_address(begins, places[0][1])
+            followed = _strangers.said(code, auth, text, answers, address) if auth else _strangers.passed(text, behind, [*hung(asks, at), *(("", own) for span in rest[:-1] if LETS_ON.search(own := told(code, span[0], code.text[slice(*span)])))], answers, address)
             yield from (Door(verb, join_address(begins, one), name, sources.line(name, where), text, behind.front, behind.missing, tuple(own for own in filled if re.search(rf":{own}\b", one)), opening=opening,
                              hung=(scope.hung,) if scope.hung >= 0 else (), followed=followed) for verb, one in places)
 
