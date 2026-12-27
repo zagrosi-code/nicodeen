@@ -6,7 +6,7 @@ It never gives full protection:
   ([openai/codex#23411](https://github.com/openai/codex/issues/23411)), and input sent to a running command with
   `write_stdin` goes unchecked. Codex sends `apply_patch` to PreToolUse only from 0.123
   ([openai/codex#16732](https://github.com/openai/codex/issues/16732)). Both hosts let a call through when they
-  can't start `python3` or the hook runs past its 30 seconds.
+  can't start `python3` at all or the hook runs past its 30 seconds.
 - **Code it can't read.** It doesn't follow what scripts, interpreters (`python -c`, `node -e`), MCP tools,
   `su -c`, `docker run` or output piped into a shell, as in `curl … | sh`, do. There it judges only text naming
   the config, a settings file, `hooks uninstall` or `hooks install --guardrails`, so a `gh pr create --body` naming one is denied; use
@@ -17,8 +17,7 @@ It never gives full protection:
   the shell knows, `find` by age or size, filters of `rsync` or `Remove-Item`, changes in submodules, repositories whose
   own settings name filters, as git-crypt does, or that lie deeper than one folder below what goes. Part of a checkout,
   `git -C NAME reset --hard`, commits Git made alone, such as a clean merge, tagged ones and a clean repository without a
-  remote in its first hour pass too. It doesn't read a check in the command itself, such as
-  `git diff --quiet && rm -rf NAME`.
+  remote in its first hour pass. It reads no check in the command itself, such as `git diff --quiet && rm -rf NAME`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
   unread programs carry them on. A recursive read, such as `grep -r key .`, passes unless the folder is itself
   secret, such as `~/.ssh`. Of programs that send files, it reads only curl, wget, the web cmdlets, `scp` and `rsync`, so
@@ -27,7 +26,7 @@ It never gives full protection:
   host variable or MySQL's option files, then by any other address in the command, the environment or a `.env` file.
   Where several may win, one elsewhere counts. Prisma, artisan and `manage.py` never read `.env.local`. It reads
   neither SQL files, scripts, a tool's own config such as `database.yml`, secrets managers, requests to a cloud API nor
-  a server that SQL switches to, as psql's `\connect` does. It knows the common database clients, migration
+  a server that SQL switches to, as psql's `\connect` does. It knows common database clients, migration
   and cloud tools, not every one. An address on this computer counts as local even when a tunnel leads
   elsewhere, a host of one word such as `db` as a container here unless its name says `prod`, `staging` or `live`, and
   a cluster by its context's name.
@@ -65,4 +64,4 @@ It never gives full protection:
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still
   holds.
 - Each matched call takes about 0.2 seconds.
-- Only users run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents.
+- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents.
