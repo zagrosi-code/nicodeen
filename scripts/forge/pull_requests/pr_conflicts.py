@@ -260,10 +260,11 @@ def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], re
     files, clean = ([file for file in listed if file.path not in open_files] for listed in (files, clean))
     found: list[tuple[str, Any]] = [(place["kind"], (file, place)) for file, place in _loss.judge(files)]
     stand = {change.path for change in (result if later is None else later).values() if change.status != "D"}
+    known = {*open_files}  # Whoever changed since what Git calls settled knows of it.
+    if any(stop.passed for stop in trial.stops):
+        known |= (own if later is None else _by_hand(git, replace(case, result=None), trial, changes)) or set()
     for stop in trial.stops:
-        # Whoever changed since what Git calls settled knows of it.
-        here = stand - {*open_files, *(_by_hand(git, case if later is None else replace(case, result=None), trial, changes) or ())} if stop.passed else stand
-        if left := [name for name in stop.stays or () if name in here]:
+        if left := [name for name in stop.stays or () if name in stand and not (stop.passed and name in known)]:
             found.append(("file", {"path": stop.names[0], "kind": "file", "line": None, "quoted": _shown(left),
                                    "text": f"{stop.text.removesuffix('.')}. Still {'as Git left it' if stop.passed else 'at the old place'}:"}))
     for file, by_hand in chain(zip(files, repeat(True)), zip(clean, repeat(False))):
