@@ -152,8 +152,8 @@ def listed(report):
     ({"router.go": 'func Create() {\n\tg := gin.New()\n\tg.Group("/user").Use(RequireAdmin).POST("", add)\n\tg.Group("/open").GET("/a", list)\n\tg.Match([]string{http.MethodGet, "HEAD"}, "/health", health)\n}\n'},
      "GET /health, GET /open/a, HEAD /health, POST /user asks"),
     ({"web.go": 'func routes(m *web.Router) {\n\tm.Group("/orders", func() {\n\t\tm.Get("/{id}", show)\n\t\tm.Combo("/{id}/lines").Get(lines).Post(add)\n\t}, requireUser)\n\tm.Group("/open", func() {\n\t\tm.Combo("/b", requireAdmin).Delete(drop)\n\t\tm.Get("/a", list)\n\t})\n'
-      '\tm.Methods("GET, HEAD", "/health", health)\n\tm.Methods("PUT", "/all", requireAdmin, all)\n}\n'},
-     "DELETE /open/b asks, GET /health, GET /open/a, GET /orders/{id} asks, GET /orders/{id}/lines asks, HEAD /health, POST /orders/{id}/lines asks, PUT /all asks"),
+      '\tm.Methods("GET, HEAD", "/health", health)\n\tm.Methods("PUT", "/all", requireAdmin, all)\n\tm.Methods(someOf, "/any", any)\n\tm.Methods(http.MethodPut, "/set", set)\n}\n'},
+     "ALL /any, DELETE /open/b asks, GET /health, GET /open/a, GET /orders/{id} asks, GET /orders/{id}/lines asks, HEAD /health, POST /orders/{id}/lines asks, PUT /all asks, PUT /set"),
     ({"src/lib.rs": 'fn app() -> Router {\n    Router::new().route("/a", get(list))\n}\n\n#[cfg(test)]\nmod tests {\n    fn one() -> Router {\n        Router::new().route("/made-up", get(list))\n    }\n}\n'}, "GET /a"),
     ({"src/app.ts": 'import { Hono } from "hono";\nconst orders = new Hono().get("/open", list).use(requireUser).post("/", add);\nconst staff = new Hono().get("/all", all);\nconst app = new Hono();\napp.route("/orders", orders);\napp.use("/staff", requireAdmin, staff);\n'},
      "GET /orders/open, GET /staff/all asks, POST /orders asks"),

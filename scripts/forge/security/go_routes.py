@@ -128,11 +128,11 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 under = join_address(under, "".join(addresses(code, *spans[0], True)[:1])) if link in ("Group", "Party") and spans else under
                 asks += text[at:code.end(opening) + 1] if link in ("With", "Group", "Use", "Combo") else ""
                 continue
-            verbs = re.findall(r"[A-Z]+", text[slice(*spans[0])]) if several else [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
+            verbs = re.findall(r"[A-Z]+", text[slice(*spans[0])] if text[spans[0][0]] in "\"`" else "") if several else [(found[1] or found[2]).upper() for start, end in spans[:1] if (found := GO_METHOD.match(text[start:end]))] or (
                 [(word or verb).upper() for word, verb in GO_NAMED.findall(text, *spans[0])] if link == "Match" else [])
             if link == "Add" and not verbs and (len(spans) < 3 or not GO_ADDS.search(text) and not re.search(r"[mM]ethod", bare[slice(*spans[0])])):
                 continue
-            rest = spans[1:] if verbs or link in ("Handle", "Add", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
+            rest = spans[1:] if verbs or several or link in ("Handle", "Add", "Method", "MethodFunc") and len(spans) > 2 else spans  # `r.Handle(one.Method, one.Path, one.Handler)`
             found = [path] if path is not None and rest else addresses(code, *rest[0], known or link in ("Handle", "HandleFunc") and bare[rest[0][0]] in "\"`") if len(rest) > 1 else []
             behind = sources.follow(name, code, rest if path is not None else (rest[2:] + rest[1:2] if "labstack/echo" in text else rest[1:]) or rest)  # Echo names what comes first last.
             for one in found:
@@ -140,5 +140,5 @@ def go_doors(sources: Sources, name: str, code: Code) -> Iterator[Door]:
                 written, address = (said[1], one[said.end():]) if said else ("", one)
                 address = GO_HOST.sub("", address) if link in ("Handle", "HandleFunc") else address
                 call = "\n".join(filter(None, (asks, code.settled(at, code.end(opening) + 1, idle=behind.idle), behind.text)))
-                for verb in [written] if written in VERBS else verbs or [verb.upper() for verb in named] or [GO_DOORS[link]]:
+                for verb in [written] if written in VERBS else verbs or [verb.upper() for verb in named] or [GO_DOORS.get(link, "ALL")]:
                     yield Door(verb, join_address(under, address), name, sources.line(name, rest[0][0]), call, behind.front, behind.missing, opening=opening)
