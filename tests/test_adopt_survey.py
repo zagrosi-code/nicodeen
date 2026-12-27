@@ -245,6 +245,11 @@ DECLARED = {
                                ["table users", "table posts", "table payments"]),
     "migrations run in the order of their numbers": ({"db/V2__a.sql": "CREATE TABLE carts (id int);", "db/V10__b.sql": "DROP TABLE carts;\nALTER TABLE old RENAME TO renamed;", "db/V1__c.sql": "CREATE TABLE old (id int);\nINSERT INTO old VALUES ('create table fake (id int)');"}, ["table renamed"]),
     "a drop says nothing about another database": ({"billing/1.sql": "CREATE TABLE events (id int);", "shop/1.sql": "CREATE TABLE events (id int);\nDROP TABLE events;"}, ["table events"]),
+    "a type and what a function takes, which only look like pages": ({"package.json": '{"dependencies": {"react-router": "7"}}', "src/router.tsx": (
+        "type Row = { component: Item; index: number };\ntype Place = { element: ReactNode, path: string };\nconst { component, index: at } = props;\nconst { element, path: own }: Place = place;\n"
+        "rows.push({ component: Card, index: 3 });\nexport const links = places.map(({ element, path: own }) => own);\nexport function show({ element, path: own }: Place): ReactNode { return element; }\n"
+        "export const places = [{ index: true, element: <Home /> }, { path: paths.orders, element: <Orders /> }, { path: users, element: <Users /> }];\n")},
+        ["page /", "page /${paths.orders}", "page /${users}"]),
     "react router's own list": ({"package.json": '{"dependencies": {"react-router": "7", "@react-router/dev": "7"}}',
         "app/routes.ts": 'import { type RouteConfig, index, layout, prefix, route } from "@react-router/dev/routes";\nexport default [\n  index("routes/home.tsx"),\n  layout("./auth/frame.tsx", [route("login", "./auth/login.tsx")]),\n'
                          '  route("orders", "./orders/frame.tsx", [index("./orders/all.tsx"), route(":id", "./orders/one.tsx")]),\n  ...prefix("api", [route("hooks/pay", "./pay.ts")]),\n] satisfies RouteConfig;\n',

@@ -31,7 +31,8 @@ TAG_END = re.compile(r"[{>]")
 GIVEN = re.compile(r"(?<![\w-])path\s*=\s*(?P<value>[\"'`{])")
 SHOWN = re.compile(r"(?<![\w-])(?:element|[cC]omponent|render|lazy)\s*=")
 BELOW = re.compile(r"\s*(?:\{[^{}]*\}\s*)*<\w*Route\b")
-KEY = re.compile(r"(?<![\w$.])(?:path|index)[\"']?\s*:")
+KEY = re.compile(r"(?<![\w$.])(?:path[\"']?\s*:(?!\s*string\b)(?P<name>\s*[\w$]+(?=\s*[,}]))?|index[\"']?\s*:\s*true\b)")  # A type has `path: string`, and a row of a list `index: number`.
+TAKEN = re.compile(r"\s*(?::[^(){};=]*)?(?:=(?![=>])|[^(){};=]*\)\s*(?::\s*[\w$][^(){};=]*)?(?:=>|\{))")  # What follows `{ path: at, component }` where it only takes both out of something.
 ANSWERS = {"element", "Component", "component", "components", "lazy", "loadComponent", "loadChildren"}
 ANSWERED = re.compile(rf"\b(?:{'|'.join(sorted(ANSWERS))})\s*[:(,}}]")
 FILE_ROUTE = re.compile(r"\bcreate(?:Lazy)?FileRoute(?P<open>\()")
@@ -146,7 +147,8 @@ def _objects(project: Project, name: str, code: _scanned_code.Code) -> Iterator[
     seen = set()
     for key in KEY.finditer(code.bare):
         opening = next(code.around(key.start()), None)
-        if opening is not None and opening not in seen and code.bare[opening] == "{" and entries(opening).keys() & ANSWERS:
+        if (opening is not None and opening not in seen and code.bare[opening] == "{" and entries(opening).keys() & ANSWERS and entries(opening).keys() & {"path", "index"}
+                and not (key["name"] and TAKEN.match(code.bare, code.end(opening) + 1))):
             seen.add(opening)
             yield address(opening), opening
 
