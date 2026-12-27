@@ -315,6 +315,7 @@ UNSURE = [
     ("a route that hands on who asks and waits for an error", shows("ordersOf(req.currentUser, (error, orders) => {", "  if (error) return next(error);", "  res.json(orders);", "});"), "authenticate", "authenticate"),
     ("a route that adds something for who asks", shows("res.json(orders.add(req.currentUser, req.body));"), "authenticate", "authenticate"),
     ("a route that makes something for who asks and runs it", shows("res.json(new Orders(req.currentUser).all());"), "authenticate", "authenticate"),
+    ("a route that makes something for who asks and runs it later", shows("const orders = new Orders(req.currentUser);", "res.json(orders.all());"), "authenticate", "authenticate"),
     ("a middleware that goes either way in one word", asks("if (!req.cookies.token) return settings.guests?next():res.sendStatus(401);", "req.user = jwt.verify(req.cookies.token, KEY);", "next();"), "authenticate", "authenticate"),
     ("a route that turns away whom it does not find", needs("return who", route="\n\n@app.get('/x')\ndef x(request: Request, user=Depends(get_current_user)):\n    try:\n        return SESSIONS[request.cookies.get('session')]\n    except KeyError:\n        raise HTTPException(status_code=401)\n"), "cookies.get('session')", f"get_current_user with {BEARER}"),
     ("a guard of NestJS calls code out of reach", {"a.ts": NEST % "handleRequest(err, user) {\n    return this.users.checked(user);\n  }"}, "UseGuards(JwtGuard)", "JwtGuard"),

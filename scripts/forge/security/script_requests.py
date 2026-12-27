@@ -49,6 +49,7 @@ GIVES_NOBODY, HELPS = re.compile(rf"(?:jwt|jsonwebtoken)\.decode\Z|{FINDS}"), re
 # Calls that turn nobody away in the function that answers, whatever they are given: they answer or go through a list. And those that make something, `new Orders(req.user)`, whose own functions may.
 LETS = re.compile(r"(?:res\w*|rep\w*|h|ctx|context|c|)\??\.(?:json|send\w*|end|render|view|response|file|status|type|code|set|header|cookie|write)\Z|.*\.(?:forEach|every|reduce|flatMap|findIndex|sort|concat|then|catch|finally)\Z|(?:reply|validationResult)\Z")
 MAKES, FOUND, USED = re.compile(r"(?:\w+\.)*[A-Z]\w*\Z"), re.compile(r".*\.(?:find|match|pop|shift|at)\Z"), re.compile(r"\)\s*!?\s*[.\[]")  # `users.find(…).id` fails where nobody is found.
+GETS = re.compile(r"(?<![\w$.])(?P<name>[\w$]+)\s*(?::[^=;\n]{0,60})?=\s*new\s+\Z")  # `const orders = new Orders(req.user)`
 FUNCTION, CHAINED = re.compile(r"=>|\bfunction\b"), re.compile(r"\)\s*(?P<name>\??\.\s*[\w$]+)\s*(?P<open>\()")  # `services.get(Orders).of(req.user)`
 # What a function answers whom it does not know: an error, or the way to the sign-in.
 QUIET = re.compile(r"\b(?i:console|\w*log\w*|winston)\s*\.\s*error\s*\(")  # It only writes a log.
@@ -456,8 +457,10 @@ class Body:
     def _hands_on(self) -> bool:
         """Whether it gives the request, or who asks, to a function that may turn somebody away, `orders.of(req.user)`."""
         chained = (call for call in CHAINED.finditer(self.text, self.begins) if not HARMLESS.match(call["name"]))
+        served = {WORD.match(call["name"])[0] for call, _ in self.calls if "." in call["name"]}  # `orders` of `orders.all()`
         calls = (call for call in itertools.chain((call for call, _ in self._left(self.begins, len(self.text), True)), chained)
-                 if not LETS.match(call["name"]) and (not MAKES.match(call["name"]) or CHAINED.match(self.text, self.code.end(call.start("open")))))
+                 if not LETS.match(call["name"]) and (not MAKES.match(call["name"]) or CHAINED.match(self.text, self.code.end(call.start("open")))
+                                                      or (gets := GETS.search(self.text, max(self.begins, call.start() - 99), call.start())) and gets["name"] in served))
         spans = (span for call in itertools.islice(calls, MOST) for span in self.code.parts(call.start("open")))
         return any(not FUNCTION.search(self.code.flat(*span)) and (self.about(*span) or re.fullmatch(self.req, self.code.bare[slice(*span)].strip())) for span in spans)
 
