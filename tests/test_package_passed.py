@@ -289,6 +289,16 @@ def test_the_last_line_that_sets_a_value(step, before, after, told):
     assert (look("tools.env", "setup.sh:3") in said(report)[1]) == told == (report["verdict"] != "fine")
 
 
+@pytest.mark.parametrize("files, place, before, after, command", [
+    ({"Dockerfile": IMAGE.replace("ARG TOOLS", "ARG TOOLS=ruff")}, "compose.yml:6", *(f"services:\n  app:\n    build:\n      context: .\n      args:\n        TOOLS: {one}\n" for one in ("black", "ruff")), "Dockerfile:3"),
+    ({"setup.sh": f". ./a.env\n. ./b.env\n{SCRIPTED}", "a.env": "TOOLS=ruff\n"}, "b.env:1", "TOOLS=black\n", "TOOLS=ruff\n", "setup.sh:4"),
+    ({"setup.sh": f". ./a.env\n. ./b.env\n{SCRIPTED}", "a.env": "TOOLS=black\n"}, "b.env", "TOOLS=ruff\nTOOLS=black\n", "TOOLS=ruff\n", "setup.sh:4")], ids=["an image", "a later file", "a later line"])
+def test_a_value_that_another_file_gives_too(step, files, place, before, after, command):
+    """The command got the one that the change takes away, so that the other one is new for it."""
+    name = place.partition(":")[0]
+    assert look(place, command) in said(step({"package.json": SHOP, **files, name: before}, {name: after}))[1]
+
+
 def test_a_value_that_is_gone(step):
     """What the command falls back to can be another version than the one before."""
     compose = "services:\n  app:\n    build:\n      context: .\n      args:\n        PORT: 80\n        TOOLS: ruff==0.5\n"
