@@ -153,7 +153,7 @@ def find(git: Git, base: str | None = None, commit: str | None = None, before: s
 
     def between(ours: tuple[str, str], theirs: tuple[str, str], **rest: Any) -> Case:
         if not (starts := git.ask("merge-base", "--all", ours[1], theirs[1]).split()):
-            if (cut := shallow()) or rest.get("planned"):
+            if (cut := shallow()) or rest.get("planned") or not theirs[1]:
                 raise ValueError(f"{ours[0]} and {theirs[0]} share no history.{cut}")
             return Case(git.run("hash-object", "-t", "tree", "--stdin", stdin=b"").stdout.decode().strip(), (ours, theirs), unrelated=True, **rest)
         return Case(functools.reduce(functools.partial(_joint, git), starts), (ours, theirs), **rest)

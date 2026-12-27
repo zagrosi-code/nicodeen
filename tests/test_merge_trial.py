@@ -98,7 +98,7 @@ FAILS = "Git itself fails at that: its merge breaks off halfway, unless each fil
 COLLIDES = "CONFLICT (rename involved in collision): rename of old -> new has content conflicts AND collides with another path; this may result in nested conflict markers."
 PASSES = "Git calls it settled all the same, though the result can lack one side's work or hold conflict markers."
 OURS, THEIRS, ONE = A.replace("a 3\n", "ours\n"), A.replace("a 3\n", "theirs\n"), {".gitattributes": "old -merge\nnew -merge\n"}
-LOCK = "package-lock.json"
+LOCK, LONG = "package-lock.json", "".join(f"a line that is long {number}\n" for number in range(4))
 Said = tuple[str, str, list[str], list[str]]
 CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[str, list[str]]]] = {
     "a folder that went two ways": (
@@ -167,7 +167,7 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
          ("new/f", "CONFLICT (rename/delete): a/f renamed to new/f in in/theirs-18, but deleted in ours-18.", [], []),
          ("new/f", "CONFLICT (distinct types): new/f had different types on each side; renamed one of them so each can be recorded somewhere. See also "
           "new/f~in_theirs-18.", [], [])], ["a/x", "new/f", "new/f"], {}),
-    "nothing, though Git speaks of a clash": (({"x": A, "k": "k\n"}, {"x/in": "1\n", "k": "k\n"}, {"x": A, "k": "2\n"}), [], [], {}),
+    "nothing, though Git speaks of a clash": (({"x": A, "m": B}, {"x/m": B}, {"x": A, "m": f"{B}more\n"}), [], [], {}),
     "nothing": (({"a": A, "k": "k\n"}, {"a": A, "k": "2\n"}, {"a": f"{A}more\n", "k": "k\n"}), [], [], {}),
     "a file that would follow its folder to where a folder stands": (
         ({"a/n": A, "a/x/f": B}, {"a/n": A, "a/x": "1\n"}, {"b/n": A, "b/x/f": B}),
@@ -187,6 +187,8 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
         ({"up/old/a": A, "up/old/b": B, "up/k": "k\n", "x": C}, {"up/old/a": A, "up/old/b": B, "up/old/x": C, "up/k": "1\n"},
          {"up/one/a": A, "up/other/b": B, "up/k": "k\n", "up/m": "2\n", "x": C}),
         [("up/old", SPLIT.replace(" old ", " up/old "), ["x is now up/old/x"], ["up/old/a is now up/one/a", "up/old/b is now up/other/b"])], [], {"up/old": ["up/old/x"]}),
+    "two files that get one name": (
+        ({"a": LONG, "b": "1\n2\n"}, {"a": LONG, "x": "1\n2\n"}, {"b": "1\n2\n", "x": LONG}), [("x", "", ["1", "2"], [*LONG.splitlines()])], ["x"], {}),
 }
 
 
@@ -231,6 +233,10 @@ def test_every_way_in_which_git_stops(forge, shop, copy, number):
     assert found["state"] == ("open" if clashing else "settled") and sorted(clash["path"] for clash in found["clashes"]) == clashing
     assert {finding["path"]: finding["quoted"] for finding in found["findings"]} == aside and not found["strays"], "of a clash nothing else is told as long as it is one"
     assert {*forge.merge_trial.stopped(shop, f"in/theirs-{number}")} == {*trial.over(trial.unmerged)}
+    if "lib" not in trial.unmerged:  # Nothing is checked out there that could be added.
+        git(shop, "add", "-A")
+        git(shop, "commit", "-qm", "as it is")
+        assert forge.merge_trial.by_hand(shop, "HEAD"), "somebody let it stand"
 
 
 @pytest.mark.parametrize(("theirs", "state", "says", "then"), (
@@ -253,6 +259,23 @@ def test_a_clash_that_git_goes_through(forge, tmp_path, theirs, state, says, the
     (root / "new").write_bytes(A.replace("a 3\n", "ours\ntheirs\n").encode())
     found = forge.pr_conflicts.check(root)
     assert found["state"] == "settled" and [finding["text"] for finding in found["findings"]] == then
+
+
+def test_what_is_still_at_the_old_place_is_named_until_it_moves(forge, tmp_path):
+    """Also when somebody writes in it, which would do for a clash that Git calls settled."""
+    root = tmp_path / "shop"
+    commits(root, ({**ONE, "old": A, "up/a": B, "up/b": C}, {**ONE, "new": OURS, "up/a": B, "up/b": C, "up/n": "1\n"},
+                   {**ONE, "old": THEIRS, "new": OURS, "one/a": B, "other/b": C}))
+    clean(root, 0)
+    assert merged(root, 0, ())[0]
+    for left in ({"new": ["new"], "up": ["up/n"]}, {"up": ["up/n"]}, {}):
+        assert {finding["path"]: finding["quoted"] for finding in forge.pr_conflicts.check(root)["findings"] if finding["kind"] == "left"} == left
+        if "new" in left:
+            for name in ("new", "up/n"):
+                (root / name).write_text("ours, theirs\n")
+        elif left:
+            (root / "up/n").rename(root / "one/n")
+        git(root, "add", "-A")
 
 
 def test_a_file_that_an_older_git_loses(forge, tmp_path):
@@ -299,7 +322,9 @@ def test_a_merge_at_which_git_breaks_off_by_itself(forge, tmp_path, monkeypatch)
     planned = forge.pr_conflicts.check(root, "in/theirs-0")
     assert planned["clashing"] == ["."] and planned["next_action"].startswith("Run `git -c merge.directoryRenames=false merge --no-commit in/theirs-0`")
     assert [clash["text"] for clash in planned["clashes"]] == [f"git: merge-ort.c:3989: process_entry: Assertion `ci' failed. {FAILS}"]
-    assert forge.merge_trial.needs(root, "in/theirs-0") == (stay, []) and forge.merge_trial.ahead(root, "in/theirs-0", "main") == ["."]
+    assert forge.merge_trial.ahead(root, "in/theirs-0", "main") == ["."]
+    with pytest.raises(ValueError, match=r"halfway, unless each file stays where it is when its folder moves\. Merge it by hand\.$"):
+        forge.merge_trial.needs(root, "in/theirs-0")  # Nobody knows which files that leaves behind.
     clean(root, 1)
     planned = forge.pr_conflicts.check(root, "in/theirs-1")
     assert planned["clashing"] == ["k"] and [clash["path"] for clash in planned["clashes"]] == [".", "k"]

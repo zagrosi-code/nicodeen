@@ -40,7 +40,7 @@ PAIRS = ("()", "[]", "{}")
 DID = {"A": "added", "D": "deleted"}
 BRACKETS = _integrity.CODE_SUFFIXES | _changed_file.STYLES | {".json", ".jsonc", ".json5", ".tf", ".hcl", ".proto", ".graphql", ".prisma", ".sol", ".zig"}
 DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--unified=0", "--inter-hunk-context=0", "--find-renames",
-        "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none")
+        "--no-rename-empty", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=none")
 
 
 def _changes(git: Git, *between: str) -> _loss.Changes:
@@ -145,7 +145,7 @@ def _commits(git: Git, case: Case, side: int, paths: list[str], lines: list[str]
     """The commits of one side that wrote or removed the most telling of these lines, or the last that touched the file."""
     telling = max((line.strip() for line in lines), key=len, default="")[:WIDTH]
     asked = ("log", "--no-show-signature", "--format=%h %s")
-    within = (*([] if case.unrelated else [f"^{case.start}"]), case.sides[side][1], "--", *paths)
+    within = (f"{case.start}..{case.sides[side][1]}", "--", *paths)
     found = git.ask(*asked, "-n", "2", f"-S{telling}", *within) if len(telling) > 3 else ""
     return [_redaction.redact(line)[:WIDTH] for line in (found or git.ask(*asked, "-n", "1", *within)).splitlines()]
 
@@ -204,7 +204,7 @@ def _said(git: Git, case: Case, file: _loss.File, commit: str | None, by_hand: b
         return {"path": file.path, "kind": kind, "line": lines[0].number if lines else None, "text": text,
                 "quoted": _shown([line.text.strip() for line in lines])}
 
-    for text in _loss.whole(file, [name for name, _ in case.sides], by_hand):
+    for text in _loss.whole(file, [name for name, _ in case.sides]) if by_hand else ():  # Git goes by names of its own.
         yield finding("file", text)
     if not file.stays:
         return
@@ -252,13 +252,15 @@ def _by_hand(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes]) -
 def _waiting(git: Git, case: Case, trial: Trial, unmerged: Iterable[str], own: Collection[str], links: Collection[str]) -> set[str]:
     """The unmerged files that still are as Git left them, whatever both sides are called beside the markers there. Nobody has settled yet what stays."""
     left = {name: held for name in unmerged if (held := trial.unmerged.get(name))}
-    there, made, sides = git.read(None, left), git.read(trial.tree, left.values()), (case.start, *(commit for _, commit in case.sides))
+    known = {name for name, held in left.items() if name in links or held == name not in own}
+    more = {name: held for name, held in left.items() if name not in known}
+    there, made, sides = git.read(None, more), git.read(trial.tree, more.values()), (case.start, *(commit for _, commit in case.sides))
 
     def same(lines: list[str] | None, others: list[str] | None) -> bool:
         return lines is not None and others is not None and len(lines) == len(others) and all(
             line == other or other.partition(" ")[2].startswith(sides) and line.partition(" ")[0] == other.partition(" ")[0] for line, other in zip(lines, others))
 
-    return {name for name, held in left.items() if name in links or held == name not in own or same(there.get(name), made.get(held))}
+    return known | {name for name, held in more.items() if same(there.get(name), made.get(held))}
 
 
 def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], result: _loss.Changes, later: _loss.Changes | None,
@@ -276,14 +278,14 @@ def _judged(git: Git, case: Case, trial: Trial, changes: list[_loss.Changes], re
             if file.name in now:
                 file.settle(now[file.name])
     open_files = {*waiting, *_marked(changes, later if later is not None else result)}
-    files, clean = ([file for file in listed if file.path not in open_files] for listed in (files, clean))
+    files, clean = ([file for file in listed if open_files.isdisjoint((file.path, *chain(*file.names)))] for listed in (files, clean))
     found: list[tuple[str, Any]] = [(place["kind"], (file, place)) for file, place in _loss.judge(files)]
     stand = {change.path for change in (result if later is None else later).values() if change.status != "D"}
-    known = {*open_files}  # Whoever changed since what Git calls settled knows of it.
+    seen: set[str] = set()  # Whoever changed since what Git calls settled knows of it.
     if any(stop.passed for stop in trial.stops):
-        known |= (own if later is None else _by_hand(git, replace(case, result=None), trial, changes)) or set()
+        seen = (own if later is None else _by_hand(git, replace(case, result=None), trial, changes)) or seen
     for stop in trial.stops:
-        if left := [name for name in stop.stays or () if name in stand and name not in (known if stop.passed else waiting)]:
+        if left := [name for name in stop.stays or () if name in stand and name not in open_files and not (stop.passed and name in seen)]:
             found.append(("left", {"path": stop.names[0], "kind": "left", "line": None, "quoted": _shown(left),
                                    "text": f"{stop.said} Still as Git left it" if stop.passed else f"{stop.text.removesuffix('.')}. Still at the old place"}))
     for file, by_hand in chain(zip(files, repeat(True)), zip(clean, repeat(False))):

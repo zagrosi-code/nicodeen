@@ -549,6 +549,17 @@ def test_a_file_that_goes_by_another_name(parted, tool):
         "db/0008_fee.sql": [("lost", 3, ("main", "gone", ["select 7;"]), ("written", ["select 8;"]))]}
 
 
+@pytest.mark.parametrize("start,ours,theirs", [
+    ({"old/__init__.py": ""}, {"old/__init__.py": None}, {"old/__init__.py": None, "new/__init__.py": ""}),
+    ({"a.png": b"\0a", "b.png": b"\0b"}, {"a.png": b"\0b", "b.png": None, "n.png": b"\0a"}, {"a.png": None, "m.png": b"\0a"})],
+    ids=["empty files", "pictures that change their names"])
+def test_nobody_undid_what_git_made_of_other_names(parted, tool, start, ours, theirs):
+    """It takes no empty file for another one, and none that still is there for one that moved."""
+    shop = parted(ours, theirs, {**start, "shop.py": BODY})
+    merge(shop)
+    assert not (report := tool.check(shop))["findings"] and not report["strays"]
+
+
 def test_what_comes_in_by_its_name(clashing, tool):
     """Another branch on the same commit, before it in the alphabet, is no name for what was merged."""
     git(clashing, "branch", "another", "main")
@@ -666,13 +677,15 @@ def test_a_commit_carried_over_does_not_stop_over_what_came_before_it(parted, to
 def test_sides_that_share_no_history(clashing, tool):
     """Before their merge that is an error. Whoever told Git to merge them all the same is told what of each is there."""
     git(clashing, "switch", "-q", "--orphan", "other")
-    commit(clashing, "elsewhere", {"shop.py": BODY + THEIRS, "more.py": "more = 1\n"})
+    commit(clashing, "elsewhere", {"shop.py": BODY + THEIRS, "logo.png": b"\0b"})
     git(clashing, "switch", "-q", "work")
+    commit(clashing, "ours", {"logo.png": b"\0a"})
     with pytest.raises(ValueError, match="work and other share no history"):
         tool.check(clashing, "other")
     merge(clashing, {}, how=("merge", "--allow-unrelated-histories", "other"))
     report = tool.check(clashing)
-    assert [(clash["path"], [side["commits"][0].split(" ", 1)[1] for side in clash["sides"]]) for clash in report["clashes"]] == [("shop.py", ["ours", "elsewhere"])]
+    assert [(clash["path"], [side["commits"][0].split(" ", 1)[1] for side in clash["sides"]]) for clash in report["clashes"]] == [
+        ("logo.png", ["ours", "elsewhere"]), ("shop.py", ["ours", "elsewhere"])]
     write(clashing, own({"shop.py": BODY + OURS}))
     git(clashing, "add", "-A")
     git(clashing, "commit", "-qm", "together")

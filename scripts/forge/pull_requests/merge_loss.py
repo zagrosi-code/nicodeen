@@ -318,7 +318,7 @@ def rivals(file: File) -> Iterator[tuple[Line, Line]]:
                 yield stands[min(ours)], stands[min(theirs)]
 
 
-def whole(file: File, names: list[str], by_hand: bool) -> Iterator[str]:
+def whole(file: File, names: list[str]) -> Iterator[str]:
     """What no count of lines tells: a side's change to a file without lines, to its name or its mode that the result doesn't have."""
     now = file.result
     for name, other, change, across in zip(names, reversed(names), file.sides, reversed(file.sides)):
@@ -337,7 +337,7 @@ def whole(file: File, names: list[str], by_hand: bool) -> Iterator[str]:
             if silent and (stands := now.blob if now else "") != change.blob:
                 if not across or across.blob in ("", change.blob):
                     yield f"{name} changed it, and the result has another version"
-                elif stands != across.blob or by_hand:
+                else:
                     yield f"both sides changed it, and the version from {name} is out" + ("" if stands == across.blob else f", like the one from {other}")
             if change.mode == "100755" and (now.mode if now else "") != "100755":
                 yield f"{name} made it executable, and it is not"

@@ -93,9 +93,11 @@ def compare(run: _ledger.Run, worker: _ledger.Worker, said: dict[str, Any]) -> l
     if not said:
         return [Finding("no-report", "", "it ended without a report")]
     try:
-        text, lost = _diff(worker), [*_lost(worker)]
+        text = _diff(worker)
         changed = _changed(worker, text)
-        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, list(changed)), *_change(worker, text, changed), *lost,
+        change = [*_change(worker, text, changed)]
+        lost = [*_lost(worker, {item.at for item in change if item.kind == "conflict"})]
+        found = [*_branch(worker), *_files(run, worker, said, changed), *_runs(worker, said, list(changed)), *change, *lost,
                  *(item for item in _took(run, worker, text) if item.at not in {other.at for other in lost})]
     except _integrity.IntegrityError as exc:
         raise ValueError(str(exc)) from exc
@@ -386,9 +388,9 @@ def _change(worker: _ledger.Worker, text: str, changed: Mapping[str, str]) -> It
                       _digest(sorted(item.text for item in items)))
 
 
-def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
+def _lost(worker: _ledger.Worker, marked: Collection[str]) -> Iterator[Finding]:
     """What others brought in and is gone again, or stands twice, since a worker has their work in its branch: it can settle a clash with its own
-    side alone."""
+    side alone, or not at all. Files that are `marked` as a conflict say so themselves."""
     root, base, others = Path(worker.worktree), worker.base, "what came in"
     merges = (_provenance.git(root, "log", "--merges", "--first-parent", "--format=%H %P", f"{base}..HEAD") or "").splitlines()
     merge = next((commit for commit, _, *came in map(str.split, merges) if base in came), None)
@@ -400,7 +402,8 @@ def _lost(worker: _ledger.Worker) -> Iterator[Finding]:
         sides = [_pr_conflicts._changes(git, case.start, side, "--") for _, side in case.sides]
         unmerged = git.names("diff", "--name-only", "--diff-filter=U", "-z")
         judged, waiting = _pr_conflicts._judged(git, case, _merge_trial.run(git, case, unmerged), sides, _pr_conflicts._on_disk(git, case, sides), None, unmerged)
-    lost: dict[str, list[str]] = {name: ["it clashes, and nobody has settled it. Change it, or `git add` it if it stays so"] for name in sorted(waiting)}
+    lost: dict[str, list[str]] = {name: ["it clashes, and nobody has settled it. Change it, or `git add` it if it stays so"]
+                                  for name in sorted(waiting) if _from_target(worker, name) not in marked}
     for item in judged["findings"]:
         said = [f"it lost {_wording.plural(side['lost'], 'line')} of {others}: {_wording.some([f'`{line.strip()}`' for line in side['gone']], 3)}"
                 for side in item.get("sides", ()) if side["name"] == others and side["gone"]]

@@ -161,7 +161,7 @@ def _called(case: Case, there: Collection[str], name: str) -> str:
 
 def _renamed(text: str, names: dict[str, str]) -> str:
     """Words with other names in them, each put in once, because a file's name can hold that of a commit."""
-    return re.sub("|".join(map(re.escape, sorted(names, key=len, reverse=True))), lambda was: names[was[0]], text)
+    return re.sub("|".join(map(re.escape, names)), lambda was: names[was[0]], text)
 
 
 def _records(case: Case, there: Collection[str], parts: list[str]) -> Iterator[tuple[list[str], list[str], str, str]]:
@@ -227,10 +227,10 @@ def ahead(root: Path, commit: str, name: str) -> list[str]:
 
 def needs(root: Path, commit: str, env: Mapping[str, str] | None = None) -> tuple[tuple[str, ...], list[str]]:
     """What `git merge` has to be told so that it comes out right when a commit comes into the one checked out here; and what has to be settled if it
-    then leaves files at the old place of a folder that moved, because it says nothing of them. ValueError where nothing helps."""
+    then leaves files at the old place of a folder that moved, because it says nothing of them. ValueError where that can't be known, or nothing helps."""
     with _merge_case.opened(root, env) as git:
         trial = run(git, Case("", (("HEAD", "HEAD"), (commit, commit))))
-    if trial.fails and not trial.needs:
+    if trial.fails and (not trial.needs or "." in trial.fails.names):  # Without a word from Git, nobody knows which files it would leave behind.
         raise ValueError(f"Git can't be trusted with that merge: {trial.fails.said} Merge it by hand.")
     return trial.needs, trial.over(trial.unmerged) if trial.needs and trial.over(()) else []
 

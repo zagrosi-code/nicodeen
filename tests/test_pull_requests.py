@@ -199,6 +199,14 @@ def test_a_new_file_in_a_folder_that_went_two_ways_is_a_conflict(repo):
     assert problem["kind"] == "conflict" and problem["text"] == "It conflicts with the base in lib."
 
 
+def test_a_merge_that_breaks_off_without_a_word_is_a_conflict_without_a_place(forge, repo, monkeypatch, capsys):
+    branch(repo, CHANGE)
+    monkeypatch.setattr(forge.merge_trial, "ahead", lambda *_: ["."])
+    assert forge.entrypoint.main(["pr", "ready", "--target-dir", str(repo)]) == 0
+    [problem] = json.loads(capsys.readouterr().out)["problems"]
+    assert problem["kind"] == "conflict" and problem["text"] == "It conflicts with the base."
+
+
 def test_weaker_tests_and_a_new_test_that_skips_a_platform(repo):
     branch(repo, {"tests/test_app.py": "import pytest\n\n@pytest.mark.skip\ndef test_load():\n    assert load\n",
                   "tests/test_new.py": "import pytest\n\n@pytest.mark.skipif(1, reason='windows')\ndef test_new():\n    assert load\n"})

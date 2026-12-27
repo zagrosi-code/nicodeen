@@ -489,12 +489,12 @@ def test_who_settled_a_clash_shows_in_the_checkout(runtime, tmp_path):
     assert not begun() and begun(shared=both) and begun("add", "shared.md") and begun("rm", "-qf", "shared.md")
     assert begun(other="two\n"), "and they began with another file"
     begun("commit", "-qam", "settled", shared=both)
-    assert steps._settled(repo, "HEAD")
+    assert runtime.merge_trial.by_hand(repo, "HEAD")
     git(repo, "merge", "-q", "--no-ff", "--no-edit", "beside")
-    assert not steps._settled(repo, "HEAD")
+    assert not runtime.merge_trial.by_hand(repo, "HEAD")
     write_files(repo, {"new.txt": "repaired\n"})
     git(repo, "commit", "-qa", "--amend", "--no-edit")
-    assert steps._settled(repo, "HEAD")
+    assert runtime.merge_trial.by_hand(repo, "HEAD")
 
 
 def settles(runtime, monkeypatch, repo: Path, text: str, at: str = "undo") -> None:
