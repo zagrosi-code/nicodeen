@@ -67,6 +67,8 @@ def test_a_session_runs_what_was_approved_and_looks_at_what_it_needs(judged, com
 
 def test_an_approved_command_takes_no_other_checkout_with_unsaved_work(judged, runtime, monkeypatch):
     monkeypatch.setattr(runtime.shell_paths, "TEMPS", ())  # Pytest's folders are temporary, and such a checkout never counts.
+    for key, value in (("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        git(judged.root, "config", key, value)
     commit(judged.root)
     git(judged.root, "worktree", "add", "-q", "-b", "side", "side")
     approved = {"commands": [["git", "clean", "-ffdx"], ["git", "worktree", "remove", "--force", "side"]]}

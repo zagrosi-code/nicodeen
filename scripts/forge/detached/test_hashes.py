@@ -176,7 +176,7 @@ TEST_MANIFEST = {
     "test_outcomes.py": "cbaa593e1aee6aaab938ddced859171872a5793a2046ce2abb7136bcffc158c5",
     "test_outside_files.py": "117c216be8f3c851e9ed87bc4e4f77b088879b8074c2ce06a17e7ebc90d88129",
     "test_overnight_branch.py": "b6472dc722a466d331ed61db2afbc63e5b8417cc0e3b330865d89b82868ea41e",
-    "test_overnight_guard.py": "66f19fe4b65171df2202ec195594a96fd6178b975f983e53f44ee9285019d108",
+    "test_overnight_guard.py": "98e485ca918463fbe8435cdec49c40707b14f59c8138cbe694bf41937a87a032",
     "test_overnight_guide.py": "74f20036c14e7277a103e0152c7d3e3afd7c79b59fca4a9979c2d1f5bbb54d80",
     "test_overnight_report.py": "1727f76bb3d0f2e20e27625d8c592bb5cf98e1d6fcd0a6864aca149c2769968d",
     "test_overnight_run.py": "63ac58f31b3652826d8740ac7a6e2d0f0da3fff94f9d49f7d1f0af451881d3fb",
