@@ -174,6 +174,11 @@ CASES: dict[str, tuple[tuple[Files, Files, Files], list[Said], list[str], dict[s
         ({**ONE, "old": A, "k": "k\n"}, {**ONE, "new": OURS, "k": "1\n"}, {**ONE, "old": THEIRS, "new": OURS, "k": "2\n"}),
         [("new", f"{COLLIDES} {PASSES}", ["old is now new"], ["added new", "changed old"]), ("old", f"{LINELESS} {PASSES}", ["old is now new"], ["changed old"]),
          ("k", "", ["1"], ["2"])], ["k"], {"new": ["new"]}),
+    "a folder that went two ways, beside a file with its name": (
+        ({"old/a": A, "old/b": B}, {"old/a": A, "old/b": B, "old/n": "1\n"}, {"one/a": A, "other/b": B, "old": "2\n"}),
+        [("old", SPLIT, ["added old/n"], ["added old", "old/a is now one/a", "old/b is now other/b"]),
+         ("old~in_theirs-23", "CONFLICT (file/directory): directory in the way of old from in/theirs-23; moving it to old~in_theirs-23 instead.", [], [])],
+        ["old~in_theirs-23"], {"old": ["old/n"]}),
 }
 
 
@@ -253,6 +258,25 @@ def test_a_file_that_an_older_git_loses(forge, tmp_path):
         assert rehearsed(forge, root, copy, 0) or {"ours", "theirs"} <= {*git(copy[0], "grep", "-h", "", "HEAD").splitlines()}
     stops = merged(root, 0, ())[0]
     assert stops != ("-c merge.directoryRenames=false" in planned["next_action"])
+
+
+def test_a_trial_that_looks_clean_and_a_merge_that_breaks_off(forge, tmp_path):
+    """Git moves a file after its folder to where a folder stood, and has no version of it then."""
+    root = tmp_path / "shop"
+    commits(root, ({"b/k": A, "b/y/f": B}, {"b/k": A, "b/y": "mine\n"}, {"a/k": A}))
+    git(root, "config", "merge.directoryRenames", "true")
+    clean(root, 0)
+    planned = forge.pr_conflicts.check(root, "in/theirs-0")
+    if not planned["clashing"]:
+        assert not merged(root, 0, ())[0]
+        pytest.skip("This Git gets to the end of that merge by itself.")
+    assert planned["clashing"] == ["a/y", "b/y"] and [clash["text"] for clash in planned["clashes"]] == [
+        f"Path updated: b/y added in ours-0 inside a directory that was renamed in in/theirs-0; moving it to a/y. {FAILS}"]
+    assert [side["lines"] for side in planned["clashes"][0]["sides"]] == [["added b/y", "deleted b/y/f"], ["b/k is now a/k", "deleted b/y/f"]]
+    assert planned["next_action"].startswith("Run `git -c merge.directoryRenames=false merge --no-commit in/theirs-0`")
+    with forge.rehearsal.scratch(root, os.environ) as copy:
+        assert not rehearsed(forge, root, copy, 0) and git(copy[0], "show", "HEAD:b/y") == "mine\n"
+    assert not merged(root, 0, ("-c", "merge.directoryRenames=false"))[0]
 
 
 def test_a_merge_at_which_git_breaks_off_by_itself(forge, tmp_path, monkeypatch):

@@ -107,8 +107,9 @@ def _name(git: Git, commit: str, said: re.Match[str] | None) -> str:
 
 
 def _joint(git: Git, one: str, other: str) -> str:
-    """The commit that stands for two where the sides part, when each took in the other before: both merged, as Git does it."""
-    tree = git.run("merge-tree", "--write-tree", one, other, fetch=True).stdout.decode("utf-8", "replace").split("\n")[0]
+    """The commit that stands for two where the sides part, when each took in the other before: both merged, as Git does it, which moves no file after
+    its folder there."""
+    tree = git.run("-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", one, other, fetch=True).stdout.decode("utf-8", "replace").split("\n")[0]
     return git.ask("-c", "user.name=nicodeen", "-c", "user.email=nicodeen@example.invalid", "commit-tree", tree, "-p", one, "-p", other, "-m", "start") or one
 
 

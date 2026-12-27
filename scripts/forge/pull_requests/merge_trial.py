@@ -29,7 +29,7 @@ SPLIT = "CONFLICT(directory rename unclear split)"
 MOVED = {SPLIT, "CONFLICT (file in way of directory rename)", "CONFLICT(directory rename collision)"}
 # What it can tell of and then go on as if nothing were left to settle.
 PASSED = {BINARY, "CONFLICT (rename involved in collision)", "CONFLICT (directory rename suggested)"}
-IN_THE_WAY = "CONFLICT (file/directory)"
+IN_THE_WAY, FOLLOWED = "CONFLICT (file/directory)", "Path updated due to directory rename"
 DECIDING = r"^(diff|merge)\.(algorithm|conflictstyle|directoryrenames|renamelimit|renames|renormalize)$"
 
 
@@ -103,18 +103,21 @@ def _tried(git: Git, case: Case, there: Collection[str], needs: tuple[str, ...] 
     for entry in rest[:end]:
         what, _, path = entry.partition("\t")
         modes.setdefault(path, {})[what[-1]] = what[:6]  # 1 is where the sides part, 2 is ours, 3 is theirs.
-    said = [*_records(rest[end + 1:])]
+    said = [*_records(case, there, rest[end + 1:])]
     if not (ran.returncode or said):
         return Trial(git, command, tree, needs=needs)
-    held = git.names("ls-tree", "-r", "--full-tree", "--name-only", "-z", tree)
-    stops, standing, fails = _stops(case, held, modes, there, said), {*held}, None
+    held = {path: what.split()[2] for what, _, path in (entry.partition("\t") for entry in git.names("ls-tree", "-r", "--full-tree", "-z", tree))}
+    stops, fails = _stops(case, held, modes, there, said), None
     if ran.returncode and not stops and case.planned:
         raise ValueError(f"Git would stop this merge, and doesn't say over what. {again}")
     # A trial goes on where the merge itself breaks off: at a file that it moves after a folder, and then has no version of, or no place for.
-    lost = [_called(case, there, path) for path, sides in modes.items() if NOTHING in sides.values() or path not in standing and sides.keys() != {"1"}]
+    lost = [_called(case, there, path) for path in (
+        *(path for path, sides in modes.items() if NOTHING in sides.values() or path not in held and sides.keys() != {"1"}),
+        *(path for path, blob in held.items() if not blob.strip("0")))]
     if lost:
-        why = next((stop for stop in stops if not {*stop.names}.isdisjoint(lost)), Stop((), ""))
-        fails = Stop((*dict.fromkeys([*lost, *why.names]),), f"{why.text} {FAILS}".strip(), stays=())
+        told = [*((stop.names, stop.text) for stop in stops), *((names, text) for _, names, _, text in said)]
+        names, text = next((each for each in told if not {*each[0]}.isdisjoint(lost)), ((), ""))
+        fails = Stop((*dict.fromkeys([*lost, *names]),), f"{text} {FAILS}".strip(), stays=())
     elif stops and not ran.returncode:
         fails = stops[0]
     return Trial(git, command, tree, {_called(case, there, path): path for path in modes}, tuple(stops), fails, needs)
@@ -139,33 +142,37 @@ def _called(case: Case, there: Collection[str], name: str) -> str:
         return name
     (stem, side), mine = moved, f"{moved[0]}~HEAD"
     usual = f"{stem}~{case.sides[1][0].replace('/', '_')}" if side else mine
-    return next((other for other in there if other.startswith(f"{stem}~") and other.startswith(mine) != bool(side)), usual)
+    known = [other for other in there if other.startswith(f"{stem}~") and other.startswith(mine) != bool(side)]
+    return usual if usual in known or not known else known[0]
 
 
-def _records(parts: list[str]) -> Iterator[tuple[list[str], str, str]]:
-    """Each clash that Git tells of: the files it is about, its kind and its words."""
+def _records(case: Case, there: Collection[str], parts: list[str]) -> Iterator[tuple[list[str], list[str], str, str]]:
+    """Each clash that Git tells of, and each file that it moved after its folder: the files it is about, how the merge calls them, its kind, and Git's
+    words with those names and each side's."""
     rest = iter(parts)
     while (count := next(rest, "")).isdigit():  # An older Git ends with advice about nested repositories.
         paths, kind, text = [next(rest) for _ in range(int(count))], next(rest), " ".join(next(rest).split())
-        if kind.startswith("CONFLICT"):
-            yield paths, kind, text
+        if kind.startswith(("CONFLICT", FOLLOWED)):
+            names = [_called(case, there, path) for path in paths]
+            for was, name in [*zip(paths, names), *((commit, name) for name, commit in case.sides)]:
+                text = text.replace(was, name)
+            yield paths, names, kind, text
 
 
-def _stops(case: Case, held: list[str], modes: dict[str, dict[str, str]], there: Collection[str], said: list[tuple[list[str], str, str]]) -> list[Stop]:
+def _stops(case: Case, held: Iterable[str], modes: dict[str, dict[str, str]], there: Collection[str],
+           said: list[tuple[list[str], list[str], str, str]]) -> list[Stop]:
     """Everything that Git stops over, whole files first, with each file as the merge calls it and each side by its name. `held` are the files of the
     tree that it makes, `modes` those that it leaves unmerged with the mode of each version, and `said` what it tells of."""
     stops: list[Stop] = []
     versions: dict[str, Stop] = {}  # Two versions of one file, of which Git may say more in another sentence.
     away = {moved[0]: path for path in modes if (moved := _apart(case, path))}
-    for paths, kind, text in said:
-        names, stays = [_called(case, there, path) for path in paths], None
-        for was, name in [*zip(paths, names), *((commit, name) for name, commit in case.sides)]:
-            text = text.replace(was, name)
-        paths = [path if path in modes else away.get(path, path) for path in paths]  # Git may move a file out of the way after it spoke of it.
-        sides = modes.get(paths[0], {})
-        if kind == IN_THE_WAY and not sides:
-            continue  # The file goes for good, so the folder can have its name.
-        names = tuple(dict.fromkeys([_called(case, there, path) for path in paths] + names + [stem for stem, path in away.items() if path in paths]))
+    for paths, called, kind, text in said:
+        if kind != SPLIT:  # Git may move a file out of the way after it spoke of it.
+            paths = [path if path in modes else away.get(path, path) for path in paths]
+        sides, stays = modes.get(paths[0], {}), None
+        if kind == FOLLOWED or kind == IN_THE_WAY and not sides:
+            continue  # It is where it belongs; or the file goes for good, so the folder can have its name.
+        names = tuple(dict.fromkeys([_called(case, there, path) for path in paths] + called + [stem for stem, path in away.items() if path in paths]))
         if kind == LINES:
             lines = {LINK, NESTED}.isdisjoint(sides.values())
             versions[names[0]] = Stop(names, text if lines else LINELESS, lines=lines)

@@ -560,6 +560,22 @@ def test_sides_that_took_each_other_in_before(parted, tool):
     assert not report["findings"] and report["kept"] == report["wrote"] == 2
 
 
+def test_sides_that_took_in_a_folder_that_moved(parted, tool):
+    """Where Git joins two places where the sides part, it moves no file after its folder. So this file is where one side brought it, and stays there."""
+    root = parted({"old/a.txt": None, "new/a.txt": "a = 1\n"}, {"old/n.txt": "b = 1\n"}, {"old/a.txt": "a = 1\n"})
+    tips = [git(root, "rev-parse", name).strip() for name in ("work", "main")]
+    for branch, other, follows in (("main", tips[0], "false"), ("work", tips[1], "true")):
+        git(root, "switch", "-q", branch)
+        git(root, "-c", f"merge.directoryRenames={follows}", "merge", "-q", "--no-edit", other)
+    commit(root, "in the way", {"third/n.txt": "c = 1\n"})
+    git(root, "switch", "-q", "main")
+    commit(root, "again", {"new/a.txt": None, "third/a.txt": "a = 1\n"})
+    git(root, "switch", "-q", "work")
+    assert (root / "new/n.txt").is_file() and tool.check(root, "main")["clashing"] == ["third/n.txt", "new/n.txt"]
+    merge(root, {})
+    assert [(finding["path"], finding["quoted"]) for finding in tool.check(root)["findings"]] == [("third/n.txt", ["new/n.txt"])]
+
+
 def test_a_rebase_from_its_first_stop_to_its_end(clashing, tool):
     old = commit(clashing, "more", {"shop.py": BODY + OURS.replace("RATE", "RATE * 2")})
     merge(clashing, {}, how=("rebase", "main"))
