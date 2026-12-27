@@ -10,9 +10,10 @@ from ..testing import line_mutants as _line_mutants
 from .addresses import addresses
 from .caller_checks import CHECK, CHECK_TEXT, OPTIONAL, PUBLIC, blank
 from .project_code import NO_NAME, WORD, Sources
+from .python_strangers import strangers_of
 from .route_files import ROUTE_CALL
 from .scanned_code import hashed, short_code
-from .script_strangers import MODE
+from .script_strangers import MODE, asking_guards, goes_on
 
 # What stands in front of several doors: a call, an entry or a file.
 IN_FRONT = re.compile(r"\.(?:use|Use|addHook|useGlobalGuards|layer|route_layer|wrap|add_middleware|onBeforeHandle|(?P<default>auth\.default)|(?P<given>include_router))\s*(?P<open>\()|\b(?P<made>APIRouter|FastAPI|NinjaAPI|Router)(?P<call>\()"
@@ -56,22 +57,25 @@ def shared(sources: Sources) -> list[dict[str, Any]]:
             if match["before"]:
                 row(name, match.start(), code.block(match.start()), under="")
             elif opening is None:
-                row(name, match.start(), match["set"] or match["classes"] or match["django"] or "")
+                row(name, match.start(), asking_guards(sources, name, match["set"], match.start()) if match["set"] else match["classes"] or match["django"] or "")
             elif match["default"]:  # hapi's, for each route that says nothing else.
                 said = code.text[opening:code.end(opening) + 1]
                 (mode := MODE.search(said)) and mode["open"] or row(name, match.start() + 1, match["default"], short_code(said), whole=said)
             elif match["given"] or match["made"]:
                 if asks := re.search(r"\b(?:dependencies|auth)\s*=[\s\S]*", code.text[opening:code.end(opening)]):
-                    row(name, match.start(), asks[0], whole=f"{asks[0]}\n{sources.in_front(asks[0], name, opening)}")
+                    row(name, match.start(), strangers_of(sources).in_front(name, match.start(), asks[0]), whole=f"{asks[0]}\n{sources.in_front(asks[0], name, opening)}")
             else:
                 spans = code.parts(opening)
                 under = (addresses(code, *spans[0], False) or [""])[0].rstrip("/*") if spans else ""
                 # A bare `auth` in a list of arguments is a check, unless it is the router for /auth.
                 call = f",{code.text[opening + 1:code.end(opening)]}" + ("" if under.endswith("auth") else ",")
-                call = OPTIONAL.sub(lambda match: " " * len(match[0]), call)  # It lets everyone through.
+                call = asking_guards(sources, name, OPTIONAL.sub(lambda match: " " * len(match[0]), call), opening)  # It lets everyone through.
                 note = f", for {under}" if under else ""
-                own, first = sources.follow(name, code, spans)[:2]
-                own = "" if spans and OPTIONAL.match(code.text, spans[-1][0]) else own
+                behind = sources.follow(name, code, spans)
+                own, first = "" if spans and OPTIONAL.match(code.text, spans[-1][0]) else behind.text, behind.front
+                for word, said in (*behind.ahead, *([(code.text[slice(*spans[-1])], behind.text)] if spans else [])):
+                    if goes_on(said):  # So does this one.
+                        call, first, own = re.sub(rf"(?<![\w$.]){re.escape(word)}(?![\w$])", "", call), first.replace(said, ""), own.replace(said, "")
                 whole = "\n".join([call, first, "" if ROUTE_CALL.search(own) else own])  # The routes it stands in front of are no part of a check.
                 row(name, match.start() + 1, call, note, under, whole) or row(name, match.start() + 1, f"{own}\n{first}", note, under, whole)
     return rows

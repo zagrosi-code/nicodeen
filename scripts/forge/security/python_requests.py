@@ -10,9 +10,9 @@ from collections.abc import Iterator, Mapping
 from typing import NamedTuple, Protocol
 
 DEPENDS = frozenset({"Depends", "Security"})
-# What a value is in such a request: the sign-in that is not there, perhaps that one, nothing, false or true where one asks, the request, what it brings along, its cookies, or not known.
-NOBODY, PERHAPS, NOTHING, EMPTY, SOME, REQUEST, SENT, COOKIES, ANY = "nobody", "perhaps", "nothing", "empty", "some", "request", "sent", "cookies", "any"
-FALSE, TOLD = (NOBODY, NOTHING, EMPTY), (NOBODY, PERHAPS, REQUEST, SENT, COOKIES)
+# What a value is in such a request: the sign-in that is not there, perhaps that one, a user made up in its place, nothing, false or true where one asks, the request, what it brings along, its cookies, or not known.
+NOBODY, PERHAPS, GUEST, NOTHING, EMPTY, SOME, REQUEST, SENT, COOKIES, ANY = "nobody", "perhaps", "guest", "nothing", "empty", "some", "request", "sent", "cookies", "any"
+FALSE, TOLD = (NOBODY, NOTHING, EMPTY), (NOBODY, PERHAPS, GUEST, REQUEST, SENT, COOKIES)
 WHO = re.compile(r"(?i)auth|token|key|session|cookie|user|jwt|credential|bearer|secret|signature|\bsid")
 ASKS = re.compile(r"(?i)auth|token|user|credential|permission|login|signature")
 # Calls that turn nobody away, wherever they are written. A name with a capital makes something, `Order(user=user)`.
@@ -65,7 +65,7 @@ def _one_of(values: set[str]) -> str:
 
 
 def _truth(value: str) -> bool | None:
-    return False if value in FALSE else True if value in (SOME, REQUEST, SENT) else None
+    return False if value in FALSE else True if value in (SOME, GUEST, REQUEST, SENT) else None
 
 
 def _catches(handler: ast.ExceptHandler, error: frozenset[str]) -> bool:
@@ -121,7 +121,7 @@ class Run:
             if found.ends == "stops":
                 raise Stopped(call)
             self.note(found.ends, not self.answers)
-            return found.value
+            return GUEST if found.value == SOME else found.value
         if kind in ("Request", "HTTPConnection", "WebSocket") or one.arg == "request" and not one.annotation:
             return REQUEST
         if name in ("Header", "Cookie", "Query") and (name == "Cookie" or WHO.search(f"{one.arg} {ast.unparse(call)}")):

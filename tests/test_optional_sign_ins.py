@@ -23,8 +23,12 @@ SAFE = "\n\n@app.get(\"/x\")\ndef x(user=Depends(get_current_user)):\n    return
 BEARER = "HTTPBearer(auto_error=False)"
 HAPI = "const server = Hapi.server({ port: 3000 });\nserver.route({ method: 'GET', path: '/x', options: { %s, handler: %s } });\n"
 SHOWS = "(request) => page(request.auth.credentials)"
+TRIES = HAPI % ("auth: { mode: 'try', strategy: 'session' }", SHOWS)
 NEST = ("import { AuthGuard } from '@nestjs/passport';\n\n@Injectable()\nexport class JwtGuard extends AuthGuard('jwt') {\n  %s\n}\n"
         "@Controller('x')\nexport class Orders {\n  @UseGuards(JwtGuard)\n  @Get()\n  all(@Req() req) { return shown(req.user); }\n}\n")
+GUEST = "if who is None:\n    return {'name': 'guest'}\nreturn decode(who.credentials)"
+REFUSING = "\n\n@app.get('/x')\ndef x(user=Depends(get_current_user)):\n    if %s:\n        raise HTTPException(status_code=401)\n    return 1\n"
+READS_TOKEN = "const authenticate = (req, res, next) => {\n  const token = req.cookies.token;\n  if (!token) return %s;\n  req.user = jwt.verify(token, KEY);\n  next();\n};\n"
 STARLETTE = "from starlette.authentication import requires\n\n@requires(%s)\nasync def x(request):\n    return page()\n\napp = Starlette(routes=[Route('/x', x)])\n"
 
 
@@ -70,11 +74,12 @@ OPEN = [
     ("one that refuses only a wrong token", needs("if not who:\n    return None\nif not known(who.credentials):\n    raise HTTPException(status_code=401)\nreturn who"), f"get_current_user with {BEARER}"),
     ("one that catches its own refusal", needs("try:\n    if not who:\n        raise HTTPException(status_code=401)\n    return decode(who)\nexcept HTTPException:\n    return None"), f"get_current_user with {BEARER}"),
     ("one that makes up a guest", needs("return {'name': 'Dr. Guest', 'role': 'admin'}", "token=Depends(oauth)"), "get_current_user with OAuth2PasswordBearer(auto_error=False)"),
+    ("a guest whom the route takes for a user", needs(GUEST, route=REFUSING % "not user"), f"get_current_user with {BEARER}"),
     ("one that reads the header itself", needs("if not authorization:\n    return None\nreturn decode(authorization)", "authorization: str | None = Header(None)"), "get_current_user"),
     ("two functions behind each other", needs("return who", route="\n\n\ndef get_active_user(user=Depends(get_current_user)):\n    return user" + SAFE.replace("get_current_user", "get_active_user")), f"get_active_user with {BEARER}"),
     ("a type that stands for both", needs("return who", route="\n\nCurrentUser = Annotated[dict, Depends(get_current_user)]\n\n@app.get('/x')\ndef x(user: CurrentUser):\n    return 1\n"), f"get_current_user with {BEARER}"),
     ("a router whose dependency asks nobody", {"app.py": API + "router = APIRouter(dependencies=[Depends(get_current_user)])\n\n\ndef get_current_user(who=Depends(bearer)):\n    return who\n\n\n@router.get('/x')\ndef x():\n    return 1\n"}, f"get_current_user with {BEARER}"),
-    ("hapi tries", {"s.js": HAPI % ("auth: { mode: 'try', strategy: 'session' }", SHOWS)}, "mode: 'try'"),
+    ("hapi tries", {"s.js": TRIES}, "mode: 'try'"),
     ("hapi takes one that is there", {"s.js": HAPI % ("auth: { strategies: ['session'], mode: 'optional' }", SHOWS)}, "mode: 'optional'"),
     ("hapi does not ask", {"s.js": HAPI % ("auth: false", SHOWS)}, "auth: false"),
     ("Passport also takes nobody", {"s.js": "const app = express();\napp.get('/x', passport.authenticate(['jwt', 'anonymous'], { session: false }), (req, res) => res.json(shown(req.user)));\n"}, "'anonymous'"),
@@ -127,6 +132,7 @@ CLOSED = [
     ("Starlette asks", {"app.py": STARLETTE % "'authenticated'"}, "@requires('authenticated')"),
     ("Starlette asks for more", {"app.py": STARLETTE % "['authenticated', 'admin'], status_code=404"}, "@requires(['authenticated', 'admin'], status_code=)"),
     ("a list of dependencies with a name", {"app.py": "app = FastAPI()\nAUTH_DEPENDENCIES = [Depends(signed_in)]\n\n@app.get('/x', dependencies=AUTH_DEPENDENCIES)\ndef x():\n    return 1\n"}, "dependencies=AUTH_DEPENDENCIES"),
+    ("a guest whom the route turns away", needs(GUEST, route=REFUSING % "user['name'] == 'guest'"), "401"),
 ]
 # What the project's own code does not say: the check stays, with a mark.
 UNSURE = [
@@ -158,7 +164,7 @@ def test_a_check_that_nobody_can_follow_is_marked(scan, files, check, why):
 
 
 def test_the_report_says_what_lets_everyone_through(forge, scan):
-    scan({"s.js": OPEN[11][1]["s.js"], "a/app.py": UNSURE[0][1]["app.py"], "b/app.py": CLOSED[1][1]["app.py"]})
+    scan({"s.js": TRIES, "a/app.py": UNSURE[0][1]["app.py"], "b/app.py": CLOSED[1][1]["app.py"]})
     text = "\n".join(forge.security_scan._text(forge.security_scan.scan(scan.root)[0]))
     assert text.startswith("3 doors, 1 with no check in sight and 1 whose check may let everyone through. 0 tables")
     assert "ask as a stranger\n  GET /x  s.js:2 (mode: 'try' lets everyone through)\n" in text
@@ -173,6 +179,16 @@ def test_the_report_says_what_lets_everyone_through(forge, scan):
     ({"middleware.ts": "export default clerkMiddleware(async (auth) => {\n  await auth.protect();\n});\n"}, ["clerkMiddleware(), before the addresses it is set for"]),
     ({"middleware.ts": "import { NextRequest } from 'next/server';\nexport default authkitMiddleware();\n"}, []),
     ({"middleware.ts": "import { NextRequest } from 'next/server';\nexport default authkitMiddleware({ middlewareAuth: { enabled: true, unauthenticatedPaths: [] } });\n"}, ["authkitMiddleware(), before the addresses it is set for"]),
+    ({"s.js": "const app = express();\n" + READS_TOKEN % "next()" + "app.use(authenticate);\n"}, []),
+    ({"s.js": "const app = express();\n" + READS_TOKEN % "res.status(401).end()" + "app.use('/api', authenticate);\n"}, ["authenticate, for /api"]),
+    ({"auth.js": READS_TOKEN % "next()" + "module.exports = { authenticate };\n", "s.js": "const { authenticate } = require('./auth');\nconst router = express.Router();\nrouter.use(authenticate);\n"}, []),
+    ({"s.js": "const app = express();\n" + READS_TOKEN % "next()" + "app.use(authenticate, requireLogin);\n"}, ["requireLogin"]),
+    ({"main.ts": NEST % "handleRequest(err, user) { return user; }" + "app.useGlobalGuards(new JwtGuard());\n"}, []),
+    ({"main.ts": NEST % "" + "app.useGlobalGuards(new JwtGuard());\n"}, ["JwtGuard"]),
+    ({"main.ts": NEST % "handleRequest(err, user) { return user; }" + "@Module({ providers: [{ provide: APP_GUARD, useClass: JwtGuard }] })\nexport class App {}\n"}, []),
+    (needs("return who", route="\n\nrouter = APIRouter(dependencies=[Depends(get_current_user)])\n"), []),
+    (needs("return who", "who=Depends(strict)", "\n\nrouter = APIRouter(dependencies=[Depends(get_current_user)])\n"), ["Depends(get_current_user)"]),
+    (needs("return who", route="\n\napp.include_router(\n    orders.router,\n    dependencies=[Depends(get_current_user), Depends(require_admin)],\n)\n"), ["Depends(require_admin)"]),
 ])
 def test_a_check_in_front_of_several_doors_asks_as_well(scan, files, shared):
     assert [row["text"] for row in scan(files)["shared_checks"]] == shared
@@ -190,7 +206,7 @@ def test_long_and_broken_code_costs_no_time(scan):
     assert took[2] < 8 * took[0] + 1
     middleware = express("const authenticate = (req, res, next) => {\n  const token = req.headers.authorization;\n  if (!token) return next();\n  next();\n};")["s.js"]
     chance = random.Random(4)
-    for text, name in [(whole, "app.py"), (middleware, "s.js"), (NEST % "handleRequest(err, user) {\n    return user;\n  }", "a.ts"), (OPEN[11][1]["s.js"], "s.js")]:
+    for text, name in [(whole, "app.py"), (middleware, "s.js"), (NEST % "handleRequest(err, user) {\n    return user;\n  }", "a.ts"), (TRIES, "s.js")]:
         for _ in range(12):
             start = chance.randrange(len(text))
             scan({name: text[:start] + text[start + chance.randrange(1, 40):]})

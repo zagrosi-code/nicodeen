@@ -53,8 +53,12 @@ Counted as checked, for the word in brackets: read whether it really asks
 ```
 
 Each line is a question, not a verdict. A route can be public on purpose, and one with a check in
-sight can still hand out the wrong customer's data. “Nothing here” names what no file does: here,
-nothing limits how often someone may try. What the scan can't read stands under “Not looked at”.
+sight can still hand out the wrong customer's data. “Nothing here” names what no file does. What the
+scan can't read stands under “Not looked at”.
+
+A sign-in that nobody has to bring, such as `HTTPBearer(auto_error=False)`, is no check, and the line
+names what lets everyone through. Where the project's own code can't tell, the route stands under “A
+check that may let everyone through”.
 
 ## What it looks for
 
@@ -67,7 +71,7 @@ nothing limits how often someone may try. What the scan can't read stands under 
 | Someone with a script | No rate limit on sign-ins, emails or calls to a paid AI service |
 | Someone who types code into a field | Input ends up in SQL, a shell command or the page as it is |
 
-It reads routes in Next.js, Express, Fastify, Hono, NestJS, SvelteKit, Remix, Nuxt, Astro, tRPC,
+It reads routes in Next.js, Express, Fastify, hapi, Hono, NestJS, SvelteKit, Remix, Nuxt, Astro, tRPC,
 FastAPI, Flask, Django, Go, Axum and Actix, and in Supabase, Firebase and Convex functions. Other servers
 it knows, such as Rails, Laravel, Phoenix, Spring or .NET, stand under “Not looked at”, with how to list
 their routes.

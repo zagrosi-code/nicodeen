@@ -198,6 +198,11 @@ def passed(text: str, behind: Answer, written: list[str]) -> Followed:
     return Followed(tuple(spans[True]), tuple(spans[None]), short_code(", ".join(names)))
 
 
+def asking_guards(sources: Sources, name: str, text: str, at: int) -> str:
+    """The text without the guards of NestJS that let everyone pass."""
+    return re.sub(r"\b[A-Z]\w*Guard\b", lambda word: "" if passes(sources.definition(word[0], name, at).text) else word[0], text)
+
+
 def guarded(sources: Sources, name: str, text: str, at: int) -> Followed:
     """The guards of NestJS above a method that let everyone pass, or may do so."""
     idle: list[str] = []
