@@ -107,7 +107,8 @@ def create_split_folders(args: argparse.Namespace) -> int:
     created: list[str] = []
     existing: list[str] = []
     missing_specs: list[str] = []
-    for split in splits:
+    adopted = _projects.read_manifest(planning_dir, []).ownership.adopted  # `adopt area` makes a folder once an area is taken over.
+    for split in (split for split in splits if split not in adopted):
         directory = planning_dir / split
         if _storage.looked_up(directory).exists():
             existing.append(str(directory))

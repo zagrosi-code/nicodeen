@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,8 @@ from .unit_evidence import Unit, has_replaceable_record, hashed_files, ledger_fo
 DIGEST = re.compile(r"[0-9a-f]{64}")  # A listing's checks_sha256.
 
 
-def _eligible(project_dir: Path, split: str) -> Unit:
-    unit = read_unit(project_dir / split)
+def _eligible(project_dir: Path, split: str, adopted: bool = False) -> Unit:
+    unit = read_unit(project_dir / split, adopted)
     if unit.state == "untracked":
         raise ValueError(f"{split} is a Direct or state-first unit, whose evidence covers the whole tree: rerun its "
                          "checks through its own status.")
@@ -221,7 +222,7 @@ def _rerun_action(project_dir: Path, split: str, reported: list[dict[str, Any]],
     return ledger["next_action"], ledger.get("next_command")
 
 
-def _reverify(args) -> tuple[dict[str, Any], int]:
+def _reverify(args, again: Callable[..., tuple[dict[str, Any], int]]) -> tuple[dict[str, Any], int]:
     project = storage.resolve_path(args.planning_dir)
     if not 0 < args.timeout <= 86400:
         raise ValueError("Use a timeout from 1 to 86400 seconds.")
@@ -233,7 +234,9 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     split, unit_dir = args.unit, project / args.unit
     if split not in manifest.splits:
         raise ValueError(f"{split} is not a unit of {manifest.path}; its units: {', '.join(manifest.splits) or 'none'}.")
-    _eligible(project, split)  # Before the lock, which writes into the unit's implementation folder.
+    # Before the lock, which writes into the unit's implementation folder.
+    if (unit := _eligible(project, split, split in manifest.ownership.adopted)).adopted:
+        return again(args, project, unit)
     with verification.verification_lock(unit_dir):
         unit = _eligible(project, split)
         recorded = [name for name, entry in unit.sections.items() if entry["status"] == "recorded"]
@@ -272,10 +275,11 @@ def _reverify(args) -> tuple[dict[str, Any], int]:
     return with_debug(payload, project, True), 1 if unproven else 0
 
 
-def reverify(args) -> int:
-    """`project-reverify`: list a unit's recorded checks, then rerun them once their digest comes back approved."""
+def reverify(args, again: Callable[..., tuple[dict[str, Any], int]]) -> int:
+    """List a unit's recorded checks, then rerun them once their digest comes back approved. `again` does so for an
+    adopted area."""
     try:
-        payload, code = _reverify(args)
+        payload, code = _reverify(args, again)
     except (OSError, ValueError) as exc:
         return output.print_json({"success": False, **output.error_fields(exc)}, 1)
     return output.print_json(payload, code, text=rerun_text)

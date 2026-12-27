@@ -1,10 +1,10 @@
 # Path-scoped rules
 
 nicodeen reads the rules a repository already keeps, selects those that cover the files a change touches, and
-asks plan review and Finish for one verdict per binding rule. It never edits a rule source; project only adds a
-rule file for each architectural decision a brief settles, as
-[architecture rules](../skills/project/references/architecture-rules.md) describe. Paths are relative to the
-target folder, usually the repository root.
+asks plan review and Finish for one verdict per binding rule. It never edits a rule source. Its own files, in
+`.nicodeen/rules/`, come from project, for each [decision](../skills/project/references/architecture-rules.md) a
+brief settles, and from [adopt](../skills/adopt/SKILL.md), for each adopted area and confirmed line of structure.
+Paths are relative to the target folder, usually the repository root.
 
 ## Where rules come from
 
@@ -38,7 +38,7 @@ A governing ADR is one `MUST` rule. `paths:` in its front matter scopes it. Its 
 leading digits (`0007-use-postgresql.md` gives `ADR-0007`), or the whole name when it has none or shares them.
 Its text is the title and up to 500 characters of `## Decision` or `## Decision Outcome`.
 
-**Rule files.** Each `.actual/rules/*.md` file, and each `.nicodeen/rules/*.md` file project writes:
+**Rule files.** Each `*.md` file in `.actual/rules/` and `.nicodeen/rules/`:
 
 ```markdown
 ---
@@ -140,11 +140,11 @@ as it now reads.
   base, and with `rules-bad-record` on a record it can't read. `next_action` says to run
   `rules check --stage finish`.
 - It fails closed on what may hide a rule: a skipped file or folder, a malformed rule item, and a repeated id, a
-  lesson's included. `unread` lists each one, and `next_action` says to tell the user which file to fix, as
-  nicodeen never edits one. Other lesson warnings never block it.
+  lesson's included. `unread` lists each one, and `next_action` says to tell the user which file to fix. Other
+  lesson warnings never block it.
 - A lesson written after the check waits for the next run, while a new rule file or ADR governs at once.
-- When no MUST rule governs, it passes as `no rules apply`. A run set up before the gate existed passes with a
-  `pre-gate:` warning.
+- When no MUST rule governs, it passes as `no rules apply`. A run older than the gate passes with a `pre-gate:`
+  warning.
 
 The postflight lists the gate's warnings under `warnings`. Learn never edits an ADR or rule file: when the user
 accepts a replacement, it retires the lesson or marks it `superseded_by:` and names each file the user should

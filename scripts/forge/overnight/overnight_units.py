@@ -56,16 +56,22 @@ def choose(project: Path) -> Step:
     for start, done in (("project complete", "complete"), ("ask the user: ", "waiting")):
         if action.startswith(start):
             return Step(None, action, done)
+    if any(row["state"] == "waiting" and action.endswith(row["adopt_command"]) for row in found["ledger"]["units"]):
+        return Step(None, action, "complete")  # Existing code is taken over together with the user.
     named = {match.start(): row["unit"] for row in found["ledger"]["units"] if not action.startswith("repair the project")
              and (match := re.search(rf"(?<![\w-]){re.escape(row['unit'])}(?![\w-])", action))}
     return Step(named[min(named)] if named else None, action)
+
+
+def _read(project: Path, name: str) -> _unit_evidence.Unit:
+    return _unit_evidence.read_unit(project / name, name in _projects.read_manifest(project, []).ownership.adopted)
 
 
 def standing(project: Path, name: str | None) -> Standing:
     questions = _questions.load(project)
     if name is None:
         return Standing("project", [], {}, sorted(questions), _mutable_inputs.digest([choose(project).action]))
-    unit = _unit_evidence.read_unit(project / name)
+    unit = _read(project, name)
     asked = sorted(key for key, question in questions.items() if name in _questions.units(question["blocks"]))
     built, begun = _begun(project / name, unit.state)
     counted = [unit.state, unit.finished, {section: [entry["status"], entry["state"]] for section, entry in unit.sections.items()},
@@ -111,7 +117,7 @@ def tried(standing: Standing) -> list[str]:
 
 
 def done(project: Path, unit: str) -> bool:
-    found = _unit_evidence.read_unit(project / unit)
+    found = _read(project, unit)
     return found.finished or found.state == "done"
 
 

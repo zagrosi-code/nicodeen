@@ -59,10 +59,12 @@ def find(path: str | None, name: str | None = None) -> Place:
 
 
 def requirements(here: Place) -> dict[str, str | None]:
-    """Each requirement and the unit that owns it."""
+    """Each requirement that an answer can belong to, and the unit that owns it. What an adopted area lists is what its code
+    does today: an answer beside it would say that a second time, and otherwise."""
     if here.project:
-        return dict.fromkeys((manifest := _projects.read_manifest(here.root, [])).source_ids) | {
-            name: unit for unit, names in manifest.ownership.requirements.items() for name in names}
+        owned = (manifest := _projects.read_manifest(here.root, [])).ownership
+        every = dict.fromkeys(manifest.source_ids) | {name: unit for unit, names in owned.requirements.items() for name in names}
+        return {name: unit for name, unit in every.items() if unit not in owned.adopted}
     spec = _artifacts.requirement_source_spec(here.root)
     return dict.fromkeys(_markdown.requirement_ids(_storage.read_text(spec)) if spec else [])
 
@@ -137,7 +139,7 @@ def ask(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(f"Give up to {len(LETTERS)} options, each a whole statement that could stand in the brief.")
     owners, settles = requirements(here), list(dict.fromkeys([*earlier["requirements"], *args.requirement]))
     if unknown := [requirement for requirement in args.requirement if requirement not in owners]:
-        raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement.")
+        raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement to build.")
     if owners and not settles:
         mine = [name for name, unit in owners.items() if unit == here.unit] or list(owners)
         raise ValueError(f"Name the --requirement it settles, one of {_wording.some(mine, 12)}: the answer is written beside it, "

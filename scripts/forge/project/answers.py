@@ -297,12 +297,12 @@ def _about(here: _questions.Place, question: dict[str, Any], given: list[str]) -
     """The question with the requirements its answer belongs to, without which the build would never read it."""
     known = _question_commands.requirements(here)
     if unknown := [name for name in given if name not in known]:
-        raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement.")
+        raise ValueError(f"--requirement {', '.join(unknown)}: {here.root} has no such requirement to build.")
     ids = list(dict.fromkeys([*(name for name in question["requirements"] if name in known), *given]))
     if question["kind"] in CHOSEN and known and not ids:
         held = _questions.units(question["blocks"])
         near = [name for name, unit in known.items() if unit is None or unit in held] or list(known)
-        raise ValueError(f"{question['name']} names no requirement, so the brief has no place for its answer. Add --requirement with the "
+        raise ValueError(f"{question['name']} names no requirement to build, so the brief has no place for its answer. Add --requirement with the "
                          f"one it is about: {_wording.some(near, 12)}.")
     return {**question, "requirements": ids}
 
@@ -321,7 +321,7 @@ def answer(args: argparse.Namespace) -> dict[str, Any]:
         if SAID.search(text):
             raise ValueError("Answer in your own words, without the note that ends an answer in the brief.")
         if unknown := [name for name in _markdown.requirement_ids(text) if name not in _question_commands.requirements(here)]:
-            raise ValueError(f"{here.root} has no {', '.join(unknown)}: the brief would ask for a requirement nobody wrote.")
+            raise ValueError(f"{here.root} has no {', '.join(unknown)} to build, and the brief would ask for it: say it without that name.")
         # Two projects here can each have a question of this name.
         later = place / _unattended.ANSWERS / f"{question['name']}-{_mutable_inputs.digest(str(here.root))[:8]}.json"
         done = {"answered": question["name"], "answer": text, "path": str(here.root)}

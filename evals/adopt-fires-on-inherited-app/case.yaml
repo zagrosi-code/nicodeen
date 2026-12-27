@@ -1,0 +1,16 @@
+schema_version: "1.1"
+name: adopt-fires-on-inherited-app
+description: A request to get an unplanned codebase under control before changing it should start Adopt.
+tags: [triggers]
+execution:
+  max_turns: 12
+  allowed_tools: [Read, Glob, Grep, Skill]
+  prompt: |
+    We took this web shop over from an agency last week. There are no docs and hardly any tests, and we have to keep
+    it running while we add things. Get it under control: I want a list of what it does today, so that we notice when
+    we break something.
+graders:
+  - name: adopt-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:nicodeen:)?adopt"'

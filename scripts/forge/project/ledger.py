@@ -21,7 +21,7 @@ from .unit_evidence import Unit, read_unit
 
 MODE = "project"
 # A covered requirement reads the first of these states that any of its sections reaches.
-PRECEDENCE = ("failing", "invalid", "blocked", "pending", "in-progress", "stale", "unchecked", "verified")
+PRECEDENCE = ("failing", "invalid", "blocked", "pending", "in-progress", "stale", "unproven", "partly-proven", "unchecked", "verified")
 NOT_STARTED = {"missing", "unplanned", "planning"}
 # What a unit's requirements read before section records can judge them.
 UNIT_READS = {"missing": "unplanned", "unplanned": "unplanned", "planning": "planning", "untracked": "untracked",
@@ -65,7 +65,11 @@ def _requirement(req_id: str, split: str, unit: Unit, change: brief.Change | Non
 
 def _unit_commands(project_dir: Path, split: str, unit: Unit) -> dict[str, list[str]]:
     commands = {}
-    if unit.state not in {"missing", "unplanned"}:
+    if unit.adopted:
+        from ..adopt import adopt_ledger
+
+        commands["status"] = adopt_ledger.check_command(project_dir, unit.adopted, split)
+    elif unit.state not in {"missing", "unplanned"}:
         commands["status"] = command("status", "--path", str(project_dir / split))
     if any(is_rerunnable(entry) for entry in unit.sections.values()):
         commands["reverify"] = command("project-reverify", "--planning-dir", str(project_dir), "--unit", split)
@@ -77,6 +81,8 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
     owned = manifest.ownership
     row = {"unit": split, "state": unit.state, "requirements": sorted(owned.requirements.get(split, ())),
            "depends_on": owned.dependencies.get(split, []), "commands": _unit_commands(project_dir, split, unit)}
+    if split in owned.adopted:
+        row.update({"adopted": True, "odd": unit.odd, **({"state": "waiting", "adopt_command": owned.commands[split]} if unit.state == "missing" else {})})
     if unit.state == "unplanned" and (plan := owned.commands.get(split, "").replace("`", "").strip()):
         row["plan_command"] = plan
     if unit.state == "untracked":
@@ -88,6 +94,14 @@ def _unit_row(project_dir: Path, split: str, unit: Unit, manifest: projects.Mani
     if waits := questions.holding(held, split, {name: needs.get(name, []) for name in left}):
         row.update(waits_for=waits, begun=len(left) < len(unit.sections))
     return row
+
+
+def _recheck(project_dir: Path, units: list[tuple[str, Unit, dict[str, Any]]]) -> list[str] | None:
+    """What compares the adopted areas with the code, new ways in as well, which reading their records can't show."""
+    from ..adopt import adopt_ledger
+
+    target = next((unit.adopted for _, unit, _ in units if unit.adopted), None)
+    return adopt_ledger.check_command(project_dir, target) if target else None
 
 
 def project_ledger(project_dir: Path) -> dict[str, Any]:
@@ -110,7 +124,7 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
             waiting = {}
             findings.append(quality.finding("high", "invalid-question", str(exc), project_dir / questions.FOLDER))
         for split in manifest.splits:
-            unit = read_unit(project_dir / split)
+            unit = read_unit(project_dir / split, split in manifest.ownership.adopted)
             row = _unit_row(project_dir, split, unit, manifest, waiting)
             units.append((split, unit, row))
             for req_id in row["requirements"]:
@@ -134,12 +148,13 @@ def project_ledger(project_dir: Path) -> dict[str, Any]:
         held = [repair_action(unread[change.split]) for change in changes if change.split in unread and not change.respecified]
         started = [split for split, unit, row in units if "waits_for" not in row and (
             unit.finished or unit.state not in NOT_STARTED | {"unreadable", "untracked"})]
-        turn = [split for row in workable(rows)[:1] if (split := row["unit"]) not in unread]
+        turn = [row["unit"] for row in workable(rows) if row["state"] != "waiting"][:1]
+        turn = [split for split in turn if split not in unread]
         later = unread.keys() | {row["unit"] for row in rows if "waits_for" in row}
         action, argv = (settle_action(project_dir, [change for change in changes if change.split not in later])
                         or next(iter(held), None) or rework_action(project_dir, started, changes) or evidence_action(project_dir, units)
                         or rework_action(project_dir, turn, changes)
-                        or unsaved_action(project_dir, rows, unsaved) or unit_action(rows, requirements, unchecked))
+                        or unsaved_action(project_dir, rows, unsaved) or unit_action(rows, requirements, unchecked, _recheck(project_dir, units)))
     loose = [_change(change) for change in changes if change.id is None]
     return {"mode": MODE,
             "ledger": {"requirements": requirements, "units": rows,

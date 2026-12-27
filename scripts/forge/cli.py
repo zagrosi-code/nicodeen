@@ -15,6 +15,7 @@ from importlib import import_module
 from typing import Any, NoReturn
 
 from . import CLI_PATH, exact_handoff_cli_shape, selects_handoff
+from .adopt import adopt_cli
 from .changes import changes_cli
 from .checks import checks_cli
 from .core import agent_view as _agent_view
@@ -50,9 +51,9 @@ from .undo import undo_cli
 from .undo import undo_marks as _undo_marks
 
 # In the order `--help` lists their commands.
-FOLDERS = (project_cli, plan_cli, workflow_cli, implement_cli, parallel_cli, overnight_cli, detached_cli, testing_cli, checks_cli,
-           changes_cli, review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, search_cli, design_cli, security_cli,
-           packages_cli, undo_cli, hooks_cli, install_cli)
+FOLDERS = (project_cli, adopt_cli, plan_cli, workflow_cli, implement_cli, parallel_cli, overnight_cli, detached_cli, testing_cli,
+           checks_cli, changes_cli, review_cli, pull_requests_cli, issues_cli, delivery_cli, team_cli, search_cli, design_cli,
+           security_cli, packages_cli, undo_cli, hooks_cli, install_cli)
 
 
 def invoke_command(args: argparse.Namespace) -> int:

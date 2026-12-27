@@ -16,7 +16,8 @@ Use nicodeen to split @planning/shop/requirements.md into parts I can build one 
 
 Split a brief when each part can be tested and accepted on its own, such as sign-in, billing
 and a dashboard. Keep parts together that change the same files or only make sense as one.
-A single feature needs no split: [ask for it](/build).
+A single feature needs no split: [ask for it](/build). Existing code joins in areas:
+[take it over](/adopt).
 
 ## Put the architecture in the brief
 
@@ -45,10 +46,9 @@ rules and the planning folder.
 ## Build one unit at a time
 
 Repeat this prompt for each unit, and commit the unit with the planning folder before you start
-the next. A fresh session is fine, and so is a new clone or worktree, even in the middle of a unit:
-commit what is built, install the project's dependencies there and use the same prompt. Before nicodeen
-calls the unit done, it runs the checks of the earlier sections there too, failing without their code and
-passing with it.
+the next. A fresh session, clone or worktree is fine, even in the middle of a unit: commit what
+is built, install the project's dependencies there and use the same prompt. Before nicodeen calls the
+unit done, it runs the checks of the earlier sections there too, failing without their code and passing with it.
 
 ```text
 Use nicodeen to plan and build the next unit of planning/shop, then stop.
@@ -106,7 +106,7 @@ builds what doesn't depend on them, and reports on one page in the morning. See 
 ## Change a requirement after it is built
 
 Edit the brief and ask where the project stands again. The requirement reads `changed`, shows what it
-affects and comes before other work:
+affects and comes first:
 
 ```text
 REQ-001 · 01-authentication · changed · requirements.md#L3 · 418a307f

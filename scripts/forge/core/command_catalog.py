@@ -82,6 +82,11 @@ COMMAND_CATALOG = [
         "aliases": [], "examples": ["security-scan --target-dir . --pretty"],
     },
     {
+        "name": "adopt", "phase": "project",
+        "summary": "Take over a codebase",
+        "aliases": [], "examples": ["adopt survey --target-dir . --pretty", "adopt check --target-dir . --pretty"],
+    },
+    {
         "name": "leftovers", "phase": "utility",
         "summary": "Find junk in a diff",
         "aliases": [], "examples": ["leftovers --target-dir . --pretty"],

@@ -6,7 +6,7 @@ How to change this repository. Codex reads this file directly, Claude Code throu
 ## Layout
 
 - `skills/`: each skill's `SKILL.md`, its Codex listing in `agents/openai.yaml` and
-  usually a `references/` folder read on demand.
+  usually a `references/` folder.
 - `agents/`: Claude Code's subagents.
 - `scripts/zagrosi_skills.py`: the helper every skill runs, with
   [its modules](#modules) in `scripts/forge/`. It uses only the Python 3.11
@@ -17,7 +17,7 @@ How to change this repository. Codex reads this file directly, Claude Code throu
   live on every merge to `main`. `context7.json` picks what Context7 indexes.
 - `docs/`: reference pages and the changelog, `docs/releases.md`. Git ignores
   `docs/development/`, for local plans and reports.
-- `examples/`: the [first task](examples/first-task/README.md), example briefs and
+- `examples/`: the [first task](examples/first-task/README.md), briefs and
   the plans `eval-suite` scores in CI.
 - `assets/`: the icon and two README pictures. The rest are at `refs/readme/media`.
 - `evals/`: `claude plugin eval` cases: which skill a request starts.
@@ -36,6 +36,7 @@ its `__init__.py`:
 - `project`, `plan`, `implement`: the skills' phases
 - `parallel`: one plan, built by several agents
 - `overnight`: unattended builds
+- `adopt`: code that nicodeen never planned
 - `checks`: a plan's checks and their receipts
 - `testing`: planted mistakes, sealed tests, generated inputs
 - `changes`: what changed in Git, by whom and why
@@ -127,7 +128,7 @@ merging, choose **Actions → Validate nicodeen → Run workflow** and select th
 branch. The required `validate` check waits for every job.
 
 List a new test module in one pytest step of `.github/workflows/validate.yml`.
-`tools/ci_matrix.py` groups those steps into jobs. Balance them by the step times, and
+`tools/ci_matrix.py` groups those steps into jobs. Balance them by step times, and
 split a slow job before it reaches 30 minutes. `tests/test_ci_coverage.py` checks each
 schedule independently of the shards: update its job counts when splitting a job, its
 expected modules when changing the targeted PR checks, and `LINUX_ONLY` or `POSIX_ONLY`
@@ -143,7 +144,7 @@ for modules other systems cannot run. Guard a Linux-only step with
 - `tests/test_doc_limits.py` gives every page 1,000 words, and
   `tests/test_code_layout.py` every module 500 lines. Longer ones have a ceiling there
   that may only go down.
-- Write nicodeen in lowercase, even at the start of a sentence; only `NICODEEN_*`
+- Write nicodeen in lowercase, even to start a sentence; only `NICODEEN_*`
   markers are uppercase. Forge-era names appear only where the allowlist in
   `tests/test_release_identity.py` cites a reason.
 - Keep the parody line as it is: the README ends with the parody warning and the

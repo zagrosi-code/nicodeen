@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from ..checks import verification
@@ -9,23 +10,31 @@ from ..core import readable_run, wording
 
 APPROVAL = "reverify-approval-needed"
 TAIL_LINES = 5  # Of each output stream of a check that did not pass, in --pretty.
+SHOWN = 2  # Reasons why an adopted requirement is not verified, in --pretty.
 
 
 def status_text(payload: dict[str, Any]) -> list[str]:
     """`status --pretty` for a project: one line per unit and per requirement, then the next action."""
     ledger = payload["ledger"]
     lines = [f"Project ledger · {payload['planning_dir']}", *(payload.get("issues") or {}).get("says", [])]
+    verified = Counter(row["unit"] for row in ledger["requirements"] if row["state"] == "verified")
     for unit in ledger["units"]:
         after = f" · after {', '.join(unit['depends_on'])}" if unit["depends_on"] else ""
-        state_text = f"{unit['state']} (final suite passed)" if unit.get("finished") else unit["state"]
+        state_text = unit["state"] + (" (final suite passed)" if unit.get("finished") else " (adopted)" if unit.get("adopted") else "")
+        if unit.get("adopted") and unit["state"] == "done":  # Its list is, whatever is proven.
+            state_text = f"listed, {verified[unit['unit']]} of {len(unit['requirements'])} verified (adopted)"
+        if unit.get("odd"):
+            state_text += f", odd behavior waits for the user in {wording.plural(unit['odd'], 'row')}"
         lines.append(f"Unit {unit['unit']} · {state_text} · {', '.join(unit['requirements']) or 'no requirements'}{after}")
     for row in ledger["requirements"]:
         errors = [error for entry in row["sections"]
                   if (error := entry.get("error") or entry.get("reverification", {}).get("error"))]
         failed = [f"{entry['section']} {_verdict(check)}" for entry in row["sections"]
                   for check in entry.get("reverification", {}).get("checks", [])]
-        changed = [f"changed: {', '.join(row['stale_files'])}"] if row.get("stale_files") else []
-        detail = "".join(f" · {part}" for part in ("; ".join(failed), *changed, "; ".join(errors)) if part)
+        why = [reason for entry in row["sections"] for reason in entry.get("why", [])]  # Of an adopted requirement.
+        why[SHOWN:] = [f"and {len(why) - SHOWN} more"] if len(why) > SHOWN else []
+        changed = [f"changed: {', '.join(row['stale_files'])}"] if row.get("stale_files") and not why else []
+        detail = "".join(f" · {part}" for part in ("; ".join(failed), *changed, "; ".join([*errors, *why])) if part)
         if "change" in row:
             affects = row["affects"]
             lines.extend(_reworded(f"{row['id']} · {row['unit']}", row["change"], detail))

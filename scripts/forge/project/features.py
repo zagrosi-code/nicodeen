@@ -1,18 +1,22 @@
 """Read a project's feature map. A journey declaration owns its check and evidence."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 import re
 from subprocess import TimeoutExpired
+from typing import Any
 import unicodedata
 
 from ..core import output, storage, wording
 from ..core.policy import FEATURE_MAP, SECTION_RE
 
+SHOWN = 5  # Requirements of an adopted area that --pretty shows in full.
 BINDING = {"plan", "section", "journey"}
-FIELDS = BINDING | {"name", "aliases", "entry", "driver", "route", "controls", "prerequisites",
+FIELDS = BINDING | {"name", "aliases", "entry", "area", "driver", "route", "controls", "prerequisites",
                     "readiness", "cleanup"}
+Join = Callable[[Path, list[dict[str, Any]], dict[str, list[dict[str, Any]]]], Callable[[dict[str, Any] | None, str], dict[str, Any]]]
 
 
 def _key(text: str) -> str:
@@ -59,6 +63,7 @@ def _index(rows) -> dict[str, list[dict]]:
 
 
 def _declaration(target: Path, row: dict) -> dict | None:
+    from ..adopt import observed
     from ..changes import change_snapshot
     from . import journeys
     from ..core import plan_blocks
@@ -66,7 +71,7 @@ def _declaration(target: Path, row: dict) -> dict | None:
 
     def require(path):
         if not check_managed_path(target, path, single_link=True):
-            raise ValueError(f"Missing {path.relative_to(target)}. Repair its reference in {FEATURE_MAP}.")
+            raise ValueError(f"Missing {path.relative_to(target).as_posix()}. Repair its reference in {FEATURE_MAP}.")
 
     def resolve(field):
         try:
@@ -77,6 +82,10 @@ def _declaration(target: Path, row: dict) -> dict | None:
     require(resolve("entry"))
     if "driver" in row:
         require(resolve("driver"))
+    if "area" in row:
+        require(spec := resolve("area") / "spec.md")
+        if not observed.is_observed(storage.read_text(spec)):
+            raise ValueError(f"{row['area']} is no adopted area. Repair its reference in {FEATURE_MAP}.")
     if "plan" not in row:
         return None
     planning = target if row["plan"] == "." else resolve("plan")
@@ -144,16 +153,19 @@ def journey_sources(planning: Path, target: Path, rows: list[dict] | None = None
     return sources
 
 
-def _report(target: Path, query: str | None) -> dict:
+def _report(target: Path, query: str | None, join: Join | None) -> dict:
     from . import journeys
 
     rows, index = _load_map(target)
+    asked = join(target, rows, index) if join else lambda row, query: {}
     if not rows:
         return {"status": "unconfigured", "error": f"No {FEATURE_MAP} in this project."}
     names = [row["name"] for row in rows]
     selected = rows
     if query is not None:
         matches = index.get(_key(query), [])
+        if not matches and (said := asked(None, query)):
+            return {"status": "matched", **said}
         if not matches:
             return {"status": "unknown", "choices": names, "error": "Use a listed name or an exact alias or route."}
         if len(matches) > 1:
@@ -171,7 +183,7 @@ def _report(target: Path, query: str | None) -> dict:
             errors.append(message)
             continue
         if query is not None:
-            match = {"status": "matched", "feature": row}
+            match = {"status": "matched", "feature": row, **asked(row, query)}
             if case:
                 planning = target / row["plan"]
                 # One check can serve several features. Every mapped entry and driver must be covered.
@@ -200,6 +212,10 @@ def _text(report: dict) -> list[str]:
             lines.append(f"Declared argv: {json.dumps(case['argv'])}")
             if missing := case.get("uncovered_sources"):
                 lines.append(f"Include {', '.join(missing)} in source control or section ownership and rerun the check.")
+    for own in (asked := report.get("requirements", [])):
+        lines.append(f"{own['id']} {own['title']} · {own['state']}")
+        if len(asked) <= SHOWN:
+            lines += [f"  {line}" for line in (own["says"], f"Code: {', '.join(own['code'])}", f"Proof: {', '.join(own['proof']) or 'none'}") if line]
     if "error" in report:
         lines.append(report["error"])
     lines.extend(report.get("errors", []))
@@ -209,10 +225,11 @@ def _text(report: dict) -> list[str]:
     return wording.printable_lines(lines)
 
 
-def lookup(target: Path, query: str | None) -> dict:
-    """Resolve one name, or validate the complete map when query is None. Never run a check."""
+def lookup(target: Path, query: str | None, join: Join | None = None) -> dict:
+    """Resolve one name, or validate the complete map when query is None. Never run a check. `join` adds what the map
+    does not name to its rows and index, and returns what else to say of a matched row."""
     try:
-        report = _report(storage.existing_path(target), query)
+        report = _report(storage.existing_path(target), query, join)
     except (ValueError, RecursionError, TypeError) as exc:
         report = {"status": "invalid", "error": f"Check {FEATURE_MAP} and its journey declarations: {exc}"}
     except (OSError, RuntimeError, TimeoutExpired) as exc:
@@ -221,6 +238,6 @@ def lookup(target: Path, query: str | None) -> dict:
     return {"success": success, **report}
 
 
-def run(args):
-    report = lookup(Path(args.target_dir), getattr(args, "query", None))
+def run(args, join: Join | None = None):
+    report = lookup(Path(args.target_dir), getattr(args, "query", None), join)
     return output.print_json(report, 0 if report["success"] else 1, text=_text)

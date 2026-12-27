@@ -226,6 +226,7 @@ PLAN_LOCKED = (".mutable-state", "nicodeen-progress.json", "forge-progress.json"
 # test_every_plan_lock_is_listed until it is classified here and, when a plan takes it, in policy.PLAN_LOCKS, with a
 # command in plan_run_locks that takes it.
 LOCK_SITES = {
+    ("adopted.py", "locked"): set(),  # One for each adopted area, in a folder that Git ignores, outside any plan.
     ("debugging.py", "debug_record"): {"debug.json.lock"},
     ("delivery.py", "edit_ledger"): set(),
     ("event_intake.py", "_reproduce"): set(),  # Per fingerprint under the common Git directory, outside any plan.

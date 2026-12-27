@@ -4,7 +4,7 @@ sidebarTitle: Prompts to copy
 description: What to say to nicodeen, job by job, with the words that steer it - stop after the plan, change nothing, go deeper or ask first.
 ---
 
-Say what you want in your own words and start with “Use nicodeen to”. These work in Claude Code and Codex:
+Start with “Use nicodeen to”, then say what you want. These work in Claude Code and Codex:
 change the parts about your project. Name files, pull requests and links.
 
 ## Build
@@ -16,21 +16,21 @@ change the parts about your project. Name files, pull requests and links.
 - Use nicodeen to go through our open issues.
 - Use nicodeen to file what is left as issues.
 - Use nicodeen to split @planning/shop/requirements.md into parts I can build one at a time.
+- Use nicodeen to take over this codebase, the riskiest part first.
 - Use nicodeen to upgrade our dependencies, one tested step at a time.
 - Use nicodeen to port billing.py to TypeScript, and run both on the same inputs.
 - Use nicodeen to build this plan with four agents at once.
 - Use nicodeen to carry on where we left off.
-- Use nicodeen to write down where we are, so a new session can go on.
+- Use nicodeen to save where we are for a new session.
 
 Read [Plan and build](/build), [GitHub issues](/issues), [Large projects](/large-projects),
-[Several agents](/parallel), [Overnight](/overnight) and [Resume a plan](/resume).
+[Several agents](/parallel), [Overnight](/overnight), [Take over](/adopt) and [Resume a plan](/resume).
 
 ## Fix
 
 - Use nicodeen to find out why `test_checkout` fails. Show me the cause before you fix it.
 - Use nicodeen to find which commit made the search page slow.
-- Use nicodeen to fix the double charge customers report, and add a test that would have
-  caught it.
+- Use nicodeen to fix the double charge customers report, and add a test that catches it.
 
 Read [Debug a failure](/debug).
 
@@ -40,7 +40,7 @@ Read [Debug a failure](/debug).
 - Use nicodeen to find what calls `normalize` and what breaks if it returns null.
 - Use nicodeen to show which changed lines no test would catch.
 - Use nicodeen to write the tests that `src/cart.js` is missing.
-- Use nicodeen to try this app as a new customer on a phone, and tell me where they get stuck.
+- Use nicodeen to try this app as a new customer on a phone.
 - Use nicodeen to check this app is safe to launch.
 - Use nicodeen to check `left-pad` before we add it.
 
@@ -114,7 +114,7 @@ Add any of these to a request:
 ## Name a skill yourself
 
 To choose the skill yourself, type `/nicodeen:review` in Claude Code or `$nicodeen:review` in
-Codex, then your request. The names are `nicodeen`, `project`, `plan`, `implement`, `debug`,
+Codex, then your request. The names are `nicodeen`, `project`, `plan`, `implement`, `adopt`, `debug`,
 `review`, `write-tests`, `cleanup`, `agent-ready`, `design`, `user-testing`, `security-check`, `packages`, `undo`,
 `guardrails`, `issues`, `pull-request`, `explain-code`, `agents-md` and `help`. Agents:
 [which skill fits what](/agents#pick-the-skill).

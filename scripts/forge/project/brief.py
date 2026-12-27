@@ -399,8 +399,8 @@ def _load(project_dir: Path) -> dict[str, Any] | None:
 
 
 def _owners(manifest: Manifest) -> dict[str, str]:
-    """Each requirement's unit, in manifest order."""
-    return {req_id: split for split, ids in manifest.ownership.requirements.items() for req_id in sorted(ids)}
+    """Each requirement's unit, in manifest order. An adopted area's own record holds the wording that its code meets."""
+    return {own: split for split, ids in manifest.ownership.requirements.items() if split not in manifest.ownership.adopted for own in sorted(ids)}
 
 
 def _sections(texts: Texts) -> dict[str, list[Sequence[str]]]:

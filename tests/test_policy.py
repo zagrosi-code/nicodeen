@@ -458,6 +458,7 @@ def test_any_command_runs_where_the_user_approved_any(tmp_path, approved):
         "look x.html --out o", "check x.html", "film x.html --out o", "type --text Hi --out o", "prepare x.png --out o")]),
     ("try out a release or what is installed", ["hooks self-test --host claude", "release-check --plugin-root . --run-tests"]),
     ("say that a package is public", ["packages check left-pad --public"]),
+    ("confirm what the code keeps to", ["adopt structure --confirm layers"]),
     ("put a certificate beside the checkout", ["certificate build shop.intoto.json"])])
 def test_what_only_the_user_may_do_is_refused_whatever_was_approved(tmp_path, approved, what, commands):
     """Looked up in the real command line, so that a handler with a new name cannot slip through."""

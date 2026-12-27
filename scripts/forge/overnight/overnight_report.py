@@ -61,6 +61,8 @@ def _proof(project: Path, row: Mapping[str, Any], finished: bool) -> str | None:
 def _units(project: Path, ledger: Mapping[str, Any]) -> list[dict[str, Any]]:
     found = []
     for unit in ledger["units"]:
+        if unit.get("adopted"):  # It was there before; `adopt check` says how it stands.
+            continue
         rows = [row for row in ledger["requirements"] if row["unit"] == unit["unit"]]
         finished = unit["state"] == "done" or bool(unit.get("finished"))
         sections = {entry["section"]: entry["status"] for row in rows for entry in row["sections"]}

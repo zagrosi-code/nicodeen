@@ -1,7 +1,7 @@
 ---
 title: "nicodeen commands: check a diff, find callers, test gaps, stale docs and lost work"
 sidebarTitle: Commands
-description: The commands behind the skills, for agents and for people who like to look themselves. What each one answers, how to read it and what the words in a report mean.
+description: The commands behind the skills, what each one answers, how to read it and what the words in a report mean.
 ---
 
 Say what you need and nicodeen runs these for you. Run them yourself to look at a project: those in
@@ -38,6 +38,8 @@ python3 "$helper" doc-check --pretty
 python3 "$helper" security-scan --pretty
 # Is this package safe to add?
 python3 "$helper" packages check react --pretty
+# Does an adopted codebase still match its list?
+python3 "$helper" adopt check --pretty
 # What do our open issues ask for?
 python3 "$helper" issues list --pretty
 # Which screens did this branch change?
@@ -57,7 +59,7 @@ python3 "$helper" team status --target-dir "$PWD" --pretty
 ```
 
 The guides on [plans](/resume), [parallel builds](/parallel), [projects](/overnight), [reviews](/review), [leftovers](/cleanup),
-[test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages),
+[test gaps](/write-tests), [docs](/agents-md), [security](/security-check), [packages](/packages), [adopted code](/adopt),
 [issues](/issues), [pull requests](/pull-request), [screens](/design), [undo](/undo), [searches](/agent-ready),
 [reviewers](/models) and [teams](/team) explain the results.
 
@@ -115,8 +117,7 @@ src/labels.py:12: nicodeen provenance; plain git blame: 2b17536b2313 Alex 2026-1
 ```
 
 `exact` means unchanged, `moved` that the line sits in another file and `edited` that
-someone changed it since. Any other line gets `no nicodeen provenance` and plain
-`git blame`. See
+someone changed it since. Other lines get plain `git blame`. See
 [intent blame](https://github.com/zagrosi-code/nicodeen/blob/main/docs/intent-blame.md).
 
 ## Find the rules for a file
@@ -141,8 +142,8 @@ plan="/absolute/path/to/the/saved/plan"
 python3 "$helper" build-report --planning-dir "$plan"
 ```
 
-This reports the checks a plan ran, how long they took and which ones repeated. A total of
-`null` means that a record is missing. See
+This reports the checks a plan ran, how long they took and which repeated. A total of
+`null` means a missing record. See
 [build measurements](https://github.com/zagrosi-code/nicodeen/blob/main/docs/build-measurements.md).
 
 ## Go further
