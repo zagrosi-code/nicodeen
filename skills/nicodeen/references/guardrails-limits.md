@@ -13,10 +13,10 @@ It never gives full protection:
   `--body-file`. A `git commit` message counts as text and may name them. Readers such as `grep` get the same
   check when the call sets a variable other than a locale or terminal one. Only `wipe-data` reads a database command
   handed to `su -c`, `docker` or `ssh`.
-- **Work in other checkouts.** It asks Git for up to 8 seconds, letting through what it can't tell: names only
-  the shell knows, `find` by age, size or a program, wildcards but `*`, `rsync`, filters of `Remove-Item`, commits older than
-  Git's log, in a `--depth` clone or on a branch whose upstream is gone, and repositories with filters or two or more
-  folders down. Part of a checkout, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean
+- **Work in other checkouts.** What it can't tell within 8 seconds passes: names only the shell knows, `find` from
+  `X/*`, unless to `-delete` all, or by age, size or a program, wildcards but `*`, `rsync`, `Remove-Item` with filters or,
+  in a pipe, without `-Recurse`, commits in a `--depth` clone or on a branch whose own upstream is gone, and repositories with
+  filters or two or more folders down. Part of a checkout, `git -C NAME reset --hard`, `skip-worktree` files, a branch the call deletes, a clean
   merge on no branch and a clean repository without a remote in its first hour pass. It reads no checks and refuses
   `git diff --quiet && rm -rf NAME`: use `git worktree remove` without `--force`.
 - **Secrets under other names.** `source .env && env` prints secrets, and copies made by
@@ -35,7 +35,7 @@ It never gives full protection:
   skipped branch, a failed `cd`, a `..` past a link or a `source`d file. Deletes, commits and reads of a relative
   path that may hold secrets, such as `config.json`, are denied when they depend on one, and so is Git that commits,
   pushes or discards changes after a `source`d file or `eval`: run it in a separate call. A function's or script's
-  arguments are unknown too. But `eval "$X"` and `bash -c "$X"` themselves pass unread, and paths are judged as they stand
+  arguments are unknown too. But `eval "$X"` and `bash -c "$X"` pass unread, and paths are judged as they stand
   when the call starts. `secret-read` and `guard-tamper` deny an unknown value only when the command names a secret file, the
   config or a settings file, or runs `hooks` followed by a word only the shell knows. The activate script of an
   existing virtual environment, as in `source .venv/bin/activate`, is safe.
@@ -52,7 +52,7 @@ It never gives full protection:
   `.git/config`.
 - **The guard itself.** It runs the newest version in its plugin cache folder. The host's plugin commands and
   nicodeen's own `install` put versions there, and a program the guard can't read
-  can replace the guard by writing there, unless the host stops it. A copy elsewhere, such as a checkout, isn't protected.
+  can replace the guard by writing there, unless the host stops it. Copies elsewhere, as in a checkout, aren't protected.
 - **Windows** paths compare without case across drive letters, shares, separators and MSYS `/c/…`. `PowerShell`
   calls read as PowerShell, Claude Code's `Bash` calls as Git Bash, and Codex's as both.
 - **Shell start-up files.** It doesn't read them, so a `cd` that a profile wraps, or a `CDPATH`, can
@@ -64,4 +64,4 @@ It never gives full protection:
   ([anthropics/claude-code#17088](https://github.com/anthropics/claude-code/issues/17088)); the answer still
   holds.
 - Each matched call takes about 0.2 seconds.
-- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents that try.
+- Users, not agents, run `hooks uninstall` and `hooks install --guardrails`; the guard denies agents.
